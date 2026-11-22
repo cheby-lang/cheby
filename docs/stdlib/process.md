@@ -1016,6 +1016,10 @@ test "closing standard input twice is closed" {
 }
 ```
 
+## Inside a case of a property
+
+Inside a case of a property test ([`std::property`](property.md), D-1841), [`exit`](#exit) fails the case with the message `process::exit called with status n`, and the property reports the case as it reports any failing one. No signal reaches an [`until_interrupted`](#until_interrupted) scope that a case opened, as none reaches one in a test (D-1073).
+
 ## Not in tier 3
 
 Each of these can be added later without breaking a program:

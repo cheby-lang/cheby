@@ -894,6 +894,15 @@ test "a new file was modified after 2020 began" {
 }
 ```
 
+## Inside a case of a property
+
+Inside a case of a property test ([`std::property`](property.md), D-1840, D-1841):
+
+- An operation of this module runs inside its fiber's turn: the case waits for it, and no other fiber of the case acts meanwhile. The files are real, and their times are the host's, not the case's clock.
+- [`with_temp_dir`](#with_temp_dir) makes its directory under a parent of the case's own, which is removed when the case ends, however it ends. So a property that fails, skips or shrinks leaves no directories behind.
+- A `File` opened outside the case panics when it is used inside, because a fiber outside the case may hold its turn. A case opens the files it uses.
+- A case may leave files behind that the next case finds. A property whose result depends on that fails as not deterministic (D-1806).
+
 ## Not in tier 3
 
 Each of these can be added later without breaking a program (D-996):

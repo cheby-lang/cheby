@@ -31,13 +31,13 @@ A fiber gives up its thread at **suspension points**:
 - `fiber::yield_now`, which suspends the fiber once and puts it behind the fibers that can run (D-1102),
 - **yield checks**, which the compiler inserts at the entry of every function (D-028). On native targets the yield check is the same compare as the stack-limit check ([§11.8.1](11-errors-and-panics.md#1181-stack-overflow)) (D-124).
 
-Because there are no loops, every repetition goes through a function call, so on native targets the entry yield check guarantees that no fiber can hold a thread indefinitely without passing a suspension point (D-028). Preemption only happens at these points; a fiber is never interrupted in the middle of a function body without calls.
+Because there are no loops, every repetition goes through a function call, so on native targets the entry yield check guarantees that no fiber can hold a thread indefinitely without passing a suspension point (D-028). Preemption only happens at these points; a fiber is never interrupted in the middle of a function body without calls. Inside a case of a property the yield checks switch nothing ([§10.12](#1012-cases-of-a-property)) (D-1833).
 
 The operations that do not wait, `channel::send_now`, `channel::receive_now` and `selector::select_now`, are not suspension points ([§10.5.4](#1054-operations-that-do-not-wait), [§10.6](#106-selectors)) (D-1099).
 
 The JS target inserts no entry yield checks, so a JS fiber runs until its next real suspension point. Timers, including selector timer arms, fire only when the running fiber suspends, and a CPU-bound fiber can starve all others unless it calls `fiber::yield_now` now and then (D-185, D-232, D-1102, [§12.4](12-targets-and-ffi.md#124-semantic-differences-between-targets)).
 
-The scheduling order of runnable fibers is unspecified. Programs must not depend on it.
+The scheduling order of runnable fibers is unspecified. Programs must not depend on it. Inside a case of a property the order is chosen and recorded, so that a failing order can run again ([§10.12](#1012-cases-of-a-property)) (D-1832).
 
 By default the scheduler uses one OS thread per CPU core, as `runtime::cpu_count()` reports it (D-175, D-657). The thread count is always from 1 to 1024, and it changes only timing and scheduling, never a result that does not depend on them (D-232). It can be overridden in two ways:
 
@@ -101,7 +101,7 @@ A fiber can also be spawned **detached**, outside any user-visible scope, with `
 
 - is not waited for by anyone,
 - is not reached by the cancellation of any scope or timeout, including one around the code that spawned it (D-667, D-669),
-- does not cancel anything when it panics. Its panic is printed to standard error as a panic report ([§11.6](11-errors-and-panics.md#116-panic-and-todo)), after standard output has been flushed, with the two lines written together, and the fiber ends (D-669),
+- does not cancel anything when it panics. Its panic is printed to standard error as a panic report ([§11.6](11-errors-and-panics.md#116-panic-and-todo)), after standard output has been flushed, with the two lines written together, and the fiber ends (D-669). Inside a case of a property the panic fails the case instead ([§10.12](#1012-cases-of-a-property)) (D-1839),
 - is killed when the program exits ([§10.10](#1010-program-entry-and-exit)) (D-073), or, when a test or a fiber the test started spawned it, when that test ends ([§13.6](13-tooling.md#136-tests)). A test is a root like `main`, so its detached fibers end with it, including those that its scoped and detached fibers spawned. They are cancelled and unwind, and no user code runs while they do (D-040, D-073, D-723, D-799). On JS, a detached fiber that never suspends keeps the program from finishing, because `main` never gets the thread back (D-232).
 
 _Note:_ a fiber that the cancellation has not reached yet can still spawn a detached fiber while the detached fibers of its program or test are being stopped. The new fiber starts cancelled: its function is never called, and it ends at once, so the stopping never waits for a fiber its cancellation missed and no user code runs in it (D-800).
@@ -111,7 +111,7 @@ Detached fibers are the escape hatch for long-lived background work. Leaked deta
 **Deadlock.** A program is **deadlocked** when no fiber is running or runnable, no timer is pending, no IO operation or `@blocking` foreign call is in progress ([§10.9](#109-blocking-io)), and the root fiber has not finished (D-724). An IO operation is in progress while a fiber waits for it: a socket that no fiber waits on, such as an idle `net::Listener`, cannot wake anyone and does not count (D-984). Nor does a lookup or a refill that a cancelled fiber abandoned ([§10.7](#107-cancellation)): it holds no stop, and a program whose root fiber returns exits without waiting for it (D-1165). An open `process::until_interrupted` scope is not pending work either, so a program whose fibers all block inside one is deadlocked, although a signal could still cancel it (D-1073). A `time::sleep` or `time::sleep_until` that never ends ([§10.8](#108-timeouts)) arms no timer, so a fiber in it counts as blocked (D-1058). No fiber can then make progress. `cheby test` applies this rule to each test's own fibers, and the REPL to the running entry and the detached fibers of the session (D-857). Every build detects a deadlock and treats it as fatal:
 
 - `cheby run` fixes exit status `103`, flushes standard output, writes `fatal error: all fibers are blocked` to standard error, then one line per blocked fiber that names the operation it waits in and the location of that call, in a deterministic order, and ends the program with status `103` ([§10.10](#1010-program-entry-and-exit)) (D-859). A failed write after that leaves the status as it is (D-785).
-- A deadlock is not a panic. It cannot be caught by a scope or a timeout. In `cheby run`, nothing unwinds before the exit (D-859).
+- A deadlock is not a panic. It cannot be caught by a scope or a timeout. In `cheby run`, nothing unwinds before the exit (D-859). The one exception is a case of a property: when the fibers of a case are all blocked, the case fails, and the property reports it ([§10.12](#1012-cases-of-a-property)) (D-1838).
 - `cheby test` cancels the deadlocked test's root scope, so the test's fibers unwind. It fails that test with the report as its failure block and goes on with the other tests, which a deadlock of another test does not affect ([§13.6](13-tooling.md#136-tests)) (D-857, D-859).
 - The REPL cancels only the entry's root scope, so the entry's fibers unwind. The report also lists the session's blocked detached fibers, which keep waiting, and the session continues ([§13.5.4](13-tooling.md#1354-fibers-in-the-repl)) (D-859). Fibers that a `:reload` could not stop are left out of detection and of the report, so a later entry that deadlocks is still reported (D-857).
 
@@ -237,7 +237,7 @@ case selector::select(events) {
 
 - A selector is an immutable value. Adding an arm returns a new selector, and the same selector can be passed to `select` any number of times (D-673). `Selector<E>` is an external type of `std::selector`, a handle that holds its receivers and mapping functions (D-647).
 - `select` blocks until at least one arm is ready, then takes exactly one value from exactly one ready arm and returns its mapped result.
-- If several arms are ready, `select` chooses one of them uniformly at random, so it favors none (D-041, D-673).
+- If several arms are ready, `select` chooses one of them uniformly at random, so it favors none (D-041, D-673). Inside a case of a property the choice is one of the case's recorded choices ([§10.12](#1012-cases-of-a-property)) (D-1834).
 - `selector::select_now(selector)` takes a value from a ready arm without waiting, choosing among ready arms as `select` does, calls that arm's mapping function and returns `Some` of its result, or returns `None` when no arm is ready. A timer arm is ready in `select_now` only when its duration is zero or less. It is not a suspension point, so a loop that only polls keeps its thread, and on JS it starves the other fibers (D-185, D-1099).
 - The chosen arm's mapping function is called exactly once, on the calling fiber, after the value has been taken. Before that call, `select` releases its reference to the selector, and so to the receivers it holds (D-670, D-673). A panic in the mapping function is an ordinary panic of the calling fiber at that point.
 - A timer arm ([§10.8](#108-timeouts)) is ready when its duration has elapsed since `select` started waiting (D-103). Its clock starts anew in each call of `select`, not when the arm is added, and a duration of zero or less is ready at once (D-652, D-673). A timer arm of zero competes uniformly with the other ready arms, so it does not act as a default arm (D-1079). A selector may have any number of timer arms.
@@ -300,7 +300,7 @@ A function of the standard library that waits for a duration, such as `fiber::ti
 
 On JS, a timeout cannot interrupt `f` between real suspension points, so a CPU-bound `f` may run past `d`, finish and return `Ok`. To bound CPU work on JS, the work must suspend now and then. `fiber::yield_now` suspends once per call. A `time::sleep` of zero returns at once and a timer arm of zero is ready at once, so neither is sure to suspend (D-185, D-232, D-652, D-673, D-1102, [§12.4](12-targets-and-ffi.md#124-semantic-differences-between-targets)).
 
-Selectors have a timer arm for deadlines ([§10.6](#106-selectors)). Timers use the runtime's poller ([§10.9](#109-blocking-io)).
+Selectors have a timer arm for deadlines ([§10.6](#106-selectors)). Timers use the runtime's poller ([§10.9](#109-blocking-io)). A case of a property has a clock and timers of its own, and a timeout there cannot stop code that reaches no decision point ([§10.12](#1012-cases-of-a-property)) (D-1836, D-1837).
 
 ## 10.9 Blocking IO
 
@@ -318,6 +318,8 @@ _Note:_ in the reference implementation, the poller learns that a child has ende
 
 _Note:_ in the reference implementation, a fiber suspended inside a closure that the runtime itself calls, such as a standard-library function that takes a callback when it is used as a value, can resume only on its own thread. A direct call of `map::upsert`, of `list::sort_with` or of a `heap` update is no such call: generated code calls its function (D-1785, D-1787). So it waits while that thread is blocked, even when another thread is idle. A call that runs on the thread itself or a stalled standard stream can block it. The blocking pool has limits too: it holds at most 512 threads, and a queued call starts only when a thread takes it. A call on the pool that waits for a later call, or for a fiber that can run only after it returns, can therefore wait for ever, and no diagnostic reports it (D-1321).
 
+Inside a case of a property, file operations, reads of standard input and `@blocking` calls run inside their fiber's turn, and `std::net` works on a network in memory ([§10.12](#1012-cases-of-a-property)) (D-1841, D-1842).
+
 On the JS target, IO is performed through the host's asynchronous APIs, and a fiber waiting on IO is suspended in the same way ([§12.3](12-targets-and-ffi.md#123-javascript)).
 
 ## 10.10 Program entry and exit
@@ -331,7 +333,7 @@ A program runs a `main` function ([§4.2.1](04-declarations.md#421-main)) in a f
    - `0` if `main` returns `Nil` or `Ok(Nil)`,
    - `1` if `main` returns `Err(e)`, after printing `e` to standard error (D-073, D-182). `e` is printed with `Show` if its type satisfies `Show` ([§8.8](08-interfaces.md#88-standard-interfaces)), and with debug printing otherwise ([§3.13](03-types.md#313-equality-hashing-and-debug-printing)) (D-182). The text is followed by a newline and has no prefix, because the program chose it (D-529). A `fiber::Panic` shows as its panic report without the final line ending, so `main` returning `Err(p)` prints the same two lines that the panic would have printed (D-648),
    - `101` if the root fiber panics, after printing the panic ([§11.6](11-errors-and-panics.md#116-panic-and-todo)) (D-182, D-449),
-   - `103` if the program deadlocks, after printing the blocked fibers ([§10.4](#104-detached-fibers)) (D-724),
+   - `103` if the program deadlocks, after printing the blocked fibers ([§10.4](#104-detached-fibers)) (D-724). A deadlock of a case of a property is not one of the program: its property fails, which is a panic ([§10.12](#1012-cases-of-a-property)) (D-1838),
    - the status given to `process::exit`, when a fiber calls it: from `0` to `255` as given, and `255` for any other value. The program ends at once, as when a write fails below: the calling fiber stops where it is, the other fibers stop without unwinding, no drop function or other user code runs, and standard output is flushed (D-709, D-1022). Under `cheby test`, `process::exit` fails the calling test instead and the run goes on, and in the REPL it ends the session with that status ([§13.6](13-tooling.md#136-tests), [§13.5.4](13-tooling.md#1354-fibers-in-the-repl)) (D-1023).
 
 An executable that `cheby build` produces exits with the same statuses as `cheby run` for the same program (D-926).
@@ -377,6 +379,40 @@ A key is identified by its constant's path and the type of its values, so two co
 - The root fiber of a program, each test and each REPL entry start with an empty context, in which every key has its default.
 - A context holds immutable values. A value that another fiber inherits becomes shared, as a captured value does ([§9.4](09-memory-model.md#94-sharing-across-threads)) (D-072). The one exception is `std::random`'s seeded stream, which each draw advances in the drawing fiber only, and from which a spawn derives the new fiber's stream without advancing it (D-1048). A `capture` counts as a spawn: the captured context holds the stream state that a fiber spawned at that point would start from, and every `with` of it starts `body`'s stream from that state. Draws in `body` advance it for `body` alone (D-1567).
 
-Std reads only four values from context: the clock of `std::time`, the stream of `std::random`'s host functions, and the logger and the scoped fields of `std::log` (D-1046, D-1616, D-1619). Context values are implemented in M4, on native first (D-1049, D-1563).
+Std reads these values from context and no others: the clock of `std::time`, the stream of `std::random`'s host functions, the logger and the scoped fields of `std::log`, and the settings of `std::property` (D-1046, D-1616, D-1619, D-1810). Context values are implemented in M4, on native first (D-1049, D-1563).
 
 _Note:_ in the reference implementation, a fiber's bindings are a persistent map, so a spawn and a capture copy one pointer (D-1571). `provide` and `with` do not restore the context themselves when `body` unwinds. The catch point does: a scope's close puts back the context the fiber had when the scope opened. No Cheby code runs while a fiber unwinds, so the difference cannot be observed (D-1573).
+
+## 10.12 Cases of a property
+
+The standard library's [`std::property`](../stdlib/property.md) runs the body of a property many times, and each run is a **case** ([§13.6.1](13-tooling.md#1361-property-tests)). A case is a closed, controlled world: it records the choices that were made in it, and the same choices give the same run, also when the body spawns fibers, waits, reads clocks or uses the network (D-1832, [ADR-0083](../adr/0083-a-case-is-a-closed-controlled-world.md)). The rules of this section hold inside a case and nowhere else. The fibers of a case are the fiber that runs the body, for as long as the body runs, and every fiber spawned by a fiber of the case.
+
+**Schedules.** The fibers of a case act one at a time. Everything else in the program, such as the other tests of a run, goes on in parallel as before.
+
+- A fiber of a case is switched out only at a **decision point**. On native targets these are: every operation of `std::channel` and `std::selector` on a handle, the forms that do not wait included ([§10.5.4](#1054-operations-that-do-not-wait)); `fiber::spawn`, `spawn_with_stack`, `spawn_detached`, `join`, `cancel` and `yield_now`, and the close of a scope or a timeout; `time::sleep` and `time::sleep_until`; every operation of `std::file` and `std::net`, the file functions of `std::io`, a write to a standard stream and `io::read_line`; a reading of the clock; and the point where the acting fiber waits or ends. On JS a decision point is a real suspension point ([§12.3](12-targets-and-ffi.md#123-javascript)) and nothing else (D-1833).
+- The yield checks of [§10.2](#102-scheduling) switch nothing inside a case. So code that reaches no decision point cannot be interrupted there, and `fiber::timeout` cannot stop it, on native as on JS ([§10.8](#108-timeouts)) (D-1837).
+- At a decision point one of the case's recorded choices picks the fiber that acts next, among the fibers of the case that can act. They are ordered as the case spawned them, with the fiber that acted last first, so the first option is to let the same fiber go on. The arm that a `select` takes among ready arms is such a choice too ([§10.6](#106-selectors)) (D-1834).
+- A case that passes 100,000 decision points fails as one that did not finish (D-1805).
+- The decision points differ between targets, so a recorded schedule is valid on the target that recorded it (D-1835).
+
+**Time.** A case has a clock and timers of its own (D-1836).
+
+- The clock starts at 2000-01-01T00:00:00Z, and its monotonic reading at the origin. It moves only when a timer of the case fires, to that timer's deadline.
+- A timer of the case fires only when no fiber of the case can act. Then the earliest fires, and timers with equal deadlines fire in the order they were armed. Inside `property::with_timer_races`, firing the earliest timer is also one of the options at every decision point.
+- Inside a case the system clock is the case's clock, for every function of `std::time` that reads or waits. A clock provided in context still wins for the functions that read the context ([§10.11](#1011-context-values)). Timers follow the case's clock always.
+
+**Deadlock.** A case is deadlocked when the acting fiber must wait, no fiber of the case can act and no timer of the case is pending. This is not a deadlock of the program or of the test ([§10.4](#104-detached-fibers)): the fibers of the case are cancelled and unwind, and the case has failed. `std::property` reports it with the line `all fibers are blocked` and the lines `  blocked in <operation> at <location>` of [§10.4](#104-detached-fibers), in that section's order. A fiber that waits in `net::accept`, `net::connect`, `net::read_bytes`, `net::write_bytes` or `net::shutdown_write` is blocked and has its line, because a case's network is closed. User code cannot catch the deadlock of a case either. Only the library's runner does (D-1838).
+
+**The end of a case.** When the body of a case has returned or unwound, the detached fibers of the case are cancelled and unwind, and no user code runs while they do. The drop functions of user external types are called ([§9.5](09-memory-model.md#95-handles-and-drop-functions)). A panic of a detached fiber of a case fails the case (D-1839).
+
+**Handles.** An operation inside a case on a channel's `Sender` or `Receiver`, a `Selector`, a `Fiber`, a `Scope`, a `File`, a `Listener` or a `Connection` that was made outside the case panics. The standard streams, `Context` values and values of user external types may be used on both sides. Nothing made in a case leaves it (D-1840).
+
+**Files, standard input and exits.** An operation on a file, a read of standard input and a `@blocking` foreign call ([§10.9](#109-blocking-io)) run inside their fiber's turn: the case waits for them, and no other fiber of the case acts meanwhile. `process::exit` inside a case fails the case, and no signal reaches a `process::until_interrupted` scope opened in a case (D-1841).
+
+**The network.** Inside a case the functions of `std::net` work on listeners and connections in memory. A `connect` reaches only a listener of the same case, and is refused when there is none. A read may return fewer bytes than are there, though at least one, the data of one write may arrive in pieces, and inside `property::with_network_faults` a connect may be refused, a connection reset and data delayed. Each of these is a recorded choice of the case (D-1842, D-1843). The page of [`std::net`](../stdlib/net.md) has the rules for names and ports.
+
+**Seeds.** Each case runs under a seeded stream for the host functions of `std::random` and under a hash seed for the `Map` and `Set` values made in it, and both seeds are recorded choices. So those functions and the iteration order of such a collection are the same when the case runs again ([§3.8](03-types.md#38-list-map-and-set)) (D-1814, D-1815).
+
+Cases are implemented in M4, on native first, in four waves. Until controlled cases exist, a case that spawns a fiber, arms a timer or opens a socket panics and says so (D-1846, D-1847).
+
+_Note:_ in the reference implementation a case is a scope of its own kind on the fiber that called the property, with an object that every fiber of the case reaches through its control block and inherits when it is spawned. A case's fibers are in a group of their own, which holds the capture of the case's output and its detached fibers (D-1832, D-1839).

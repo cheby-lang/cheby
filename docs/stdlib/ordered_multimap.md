@@ -471,3 +471,23 @@ test "an ordered multimap shows one pair per value" {
   assert "{tags}" == "ordered_multimap::from_list([(b, 3), (b, 4), (a, 1)])"
 }
 ```
+
+## Generating values
+
+### `generator`
+
+```cheby
+pub fn generator<K, V>(
+  key: gen::Generator<K>,
+  value: gen::Generator<V>,
+) -> gen::Generator<OrderedMultimap<K, V>>
+```
+
+A generator of `OrderedMultimap<K, V>` values for property tests ([`std::gen`](gen.md), D-1821). It draws a list of pairs, as `gen::list` of `gen::pair` does, with keys from `key` and values from `value`, and builds the result with [`from_list`](#from_list). Shrinking removes pairs. The parameters are `key` and `value`, because a parameter cannot have the name of the module's function `keys` (§5.2.3).
+
+```cheby
+test "generator builds ordered multimaps from drawn pairs" {
+  let drawn = gen::sample(ordered_multimap::generator(gen::constant(1), gen::bool()), 0, 50)
+  assert list::all(drawn, fn(m) { list::all(ordered_multimap::keys(m), fn(k) { k == 1 }) })
+}
+```

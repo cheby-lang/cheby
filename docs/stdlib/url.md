@@ -118,6 +118,25 @@ test "decode_segment keeps a plus sign" {
 }
 ```
 
+## Generating values
+
+### `generator`
+
+```cheby
+pub fn generator() -> gen::Generator<String>
+```
+
+A generator of URLs, as text, for property tests ([`std::gen`](gen.md), D-1821). It gives an absolute URL with the scheme `http` or `https`, an ASCII host name, sometimes a port, a path of segments encoded as [`encode_segment`](#encode_segment) writes them, and sometimes a query written by [`encode_query`](#encode_query). Shrinking moves toward `http://a`.
+
+```cheby
+test "generator gives absolute http and https URLs" {
+  let urls = gen::sample(url::generator(), 0, 50)
+  assert list::all(urls, fn(u) {
+    string::starts_with(u, "http://") || string::starts_with(u, "https://")
+  })
+}
+```
+
 ## Not in tier 3
 
 Each of these can be added later without breaking a program:

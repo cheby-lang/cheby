@@ -602,3 +602,20 @@ test "a sorted set shows its elements in order" {
   assert "{words}" == "sorted_set::from_list([a, b])"
 }
 ```
+
+## Generating values
+
+### `generator`
+
+```cheby
+pub fn generator<T: Compare>(item: gen::Generator<T>) -> gen::Generator<SortedSet<T>>
+```
+
+A generator of `SortedSet<T>` values for property tests ([`std::gen`](gen.md), D-1821). It draws a list from `item`, as `gen::list` does, and builds the result with [`from_list`](#from_list). Shrinking removes items.
+
+```cheby
+test "generator builds sorted sets from drawn items" {
+  let drawn = gen::sample(sorted_set::generator(gen::int_between(1, 3)), 0, 50)
+  assert list::all(drawn, fn(s) { sorted_set::size(s) <= 3 })
+}
+```

@@ -257,6 +257,20 @@ test "close_listener wakes a fiber that waits to accept" {
 }
 ```
 
+## Inside a case of a property
+
+Inside a case of a property test the functions of this module work on listeners and connections that live in memory, so that a case runs the same way every time ([`std::property`](property.md), [§10.12](../spec/10-concurrency.md#1012-cases-of-a-property), D-1842, D-1843). Every rule of this page still holds there, with these additions:
+
+- **A closed network.** [`connect`](#connect) reaches only a listener of the same case. With no such listener it fails with an `Err` for which `io::is_connection_refused` holds. No real socket is opened.
+- **Names.** A host is only a name, and nothing is looked up, so `io::is_host_not_found` never holds. A listener on `0.0.0.0` or `::` accepts a connect to every name, and `localhost`, `127.0.0.1` and `::1` are one host. `io::is_address_in_use` is judged per host and port, and `io::is_permission_denied` never holds.
+- **Ports.** [`listen`](#listen) on port 0 takes the ports from 49152 upward, in order, so [`local_port`](#local_port) gives the same number when the case runs again.
+- **Reads and writes.** A [`read_bytes`](#read_bytes) may return fewer bytes than are there, though at least one, and the data of one [`write_bytes`](#write_bytes) may arrive in pieces. How many is a recorded choice of the case. A write waits while 64 KiB of its connection's data sit unread. All of this can happen on a real network too (D-999, D-1001).
+- **Faults.** Inside `property::with_network_faults` a `connect` may be refused, a connection may be reset, so that `io::is_connection_reset` holds for the error, and data may arrive after a drawn span of the case's clock.
+- **Deadlocks.** A fiber that waits in [`accept`](#accept), `connect`, `read_bytes`, `write_bytes` or [`shutdown_write`](#shutdown_write) and can never be woken is blocked, and has its line in the report of a deadlocked case, because nothing outside the case can wake it (D-1838).
+- **Handles.** A `Listener` or a `Connection` made outside the case panics when it is used inside (D-1840).
+
+The simulation lives in this module's kernels, on each target (D-1842).
+
 ## Not in tier 3
 
 Each of these can be added later without breaking a program (D-998):
