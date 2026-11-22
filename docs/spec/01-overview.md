@@ -37,6 +37,7 @@ This chapter is informative. It summarizes the language and points to the normat
 | Deadlocks detected in every build, exit status 103                            | [10](10-concurrency.md), [13](13-tooling.md)          | D-724, D-856 to D-859      |
 | Compile-time evaluated constants                                              | [4](04-declarations.md)                               | D-090                      |
 | Inline `test` blocks                                                          | [4](04-declarations.md), [13](13-tooling.md)          | D-055                      |
+| Property tests with recorded choices and controlled schedules                 | [10](10-concurrency.md), [13](13-tooling.md)          | D-1800, D-1803, D-1832     |
 | Per-target FFI through `@external` and `@target`                              | [12](12-targets-and-ffi.md)                           | D-030, D-056               |
 | C sources and system libraries in a package, through the manifest             | [12](12-targets-and-ffi.md), [13](13-tooling.md)      | D-940, D-941               |
 

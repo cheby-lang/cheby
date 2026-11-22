@@ -490,6 +490,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1788    | A matched `bytes::get` is a bounds test and a load in generated code                                |
 | D-1789    | String `==` tests the lengths first; the JSON escape scans read eight bytes at a time               |
 | D-1790    | The global allocator calls `mi_malloc` for word-aligned requests, through `libmimalloc-sys`         |
+| D-1824    | Module generators pass a 1.05 gate on compile-time readings in wave 1 of 4.10                       |
+| D-1846    | `std::gen` and `std::property` join tier 4, native first; tests on JS are OQ-P15                    |
+| D-1847    | Property testing is built in four waves, M4's workstream 4.10, after one design change              |
+| D-1848    | Std's tests adopt properties wave by wave; those of core modules live in `std::property`            |
 | D-1851    | The manifest's `kind`: `program`, the default, or `library`                                         |
 | D-1852    | `cheby build` in a library compiles every module and links nothing                                  |
 | D-1854    | Only a library can be a dependency                                                                  |
@@ -547,3 +551,4 @@ Each open question is answered through a decision-log entry before the task that
 | OQ-P12 | Whether the release-to-debug ratio of D-267 holds                                                                                      | M6        | open                       |
 | OQ-P13 | The factor by which a Cheby collection may be slower than a Rust kernel before it moves (D-274, D-336)                                 | M2 exit   | D-854, D-855               |
 | OQ-P14 | File IO, standard input and `std::env` on JS hosts, including hosts without a process such as browsers (OQ-io-3, OQ-env-1)             | M4 start  | open                       |
+| OQ-P15 | How tests run on JS: a JS form of `cheby test`, its flags and the failure file there (D-1846)                                          | M4, 4.3   | open                       |

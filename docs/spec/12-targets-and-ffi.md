@@ -79,6 +79,8 @@ A program whose result does not depend on timing or scheduling order computes th
 
 The `Int` range and recursion depth rows are the failures that happen only on JS, and both are panics. The parallelism, preemption and timeout rows affect only timing, scheduling and liveness. On JS a CPU-bound fiber holds the thread until its next real suspension point, so a timeout cannot interrupt it, and `fiber::timeout` may return `Ok` after its deadline ([§10.8](10-concurrency.md#108-timeouts)). A program that needs a timeout to bound CPU work on JS must put suspension points in that work, such as calls of `fiber::yield_now` (D-232, D-1102).
 
+Inside a case of a property ([§10.12](10-concurrency.md#1012-cases-of-a-property)) a fiber is switched only at a decision point, on native too. JS has fewer decision points than native, only its real suspension points, so the two targets explore different schedules, and a recorded schedule is valid on the target that recorded it. A case that records no choice of its world draws the same values on both targets (D-1833, D-1835).
+
 Memory management differs in mechanism but not in observable behavior: handle drop functions and channel closing happen at the same points on both targets ([§9.8](09-memory-model.md#98-memory-on-the-js-target), D-100).
 
 ## 12.5 Foreign functions

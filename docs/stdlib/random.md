@@ -78,7 +78,7 @@ fn shuffle_seed() -> Int {
 
 ## Seeded streams
 
-A seeded stream makes the host functions reproducible for the code a program calls, such as a test of code that draws with `int_between`, without passing a generator through it ([`std::context`](context.md), D-1046, D-1048).
+A seeded stream makes the host functions reproducible for the code a program calls, such as a test of code that draws with `int_between`, without passing a generator through it ([`std::context`](context.md), D-1046, D-1048). Inside a case of a property test the host functions always draw from a stream that the case provides and records, also under a context with no stream ([`std::property`](property.md), D-1814).
 
 ### `with_generator`
 

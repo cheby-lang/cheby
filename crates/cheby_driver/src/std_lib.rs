@@ -252,12 +252,14 @@ pub const STAGED_STD_MODULES: &[StdModule] = &[];
 /// Modules the standard-library spec plans that `std/` does not ship yet.
 /// Importing one is E0038, not E0039 (D-451). Sorted.
 ///
-/// Empty, which is D-989's end state: tier 3 shipped whole in M3, and
+/// D-989's end state was an empty list: tier 3 shipped whole in M3, and
 /// tier 4's `std::context` and `std::log` shipped on native before M4's
-/// JS runtime (D-1049, D-1563, D-1614). E0038 stays in the compiler for a
-/// later tier, and this crate's unit tests keep it tested on the made-up
-/// module of `PROBE_PLANNED_STD_MODULES` (D-1296, D-1633).
-pub const PLANNED_STD_MODULES: &[&str] = &[];
+/// JS runtime (D-1049, D-1563, D-1614). D-1846 plans two modules again,
+/// `std::gen` and `std::property`, whose pages are written before their
+/// first wave ships them (D-1847). This crate's unit tests also keep
+/// E0038 tested on the made-up module of `PROBE_PLANNED_STD_MODULES`
+/// (D-1296, D-1633).
+pub const PLANNED_STD_MODULES: &[&str] = &["gen", "property"];
 
 /// Spec tests of shipped modules that `std/` may lack while a milestone is
 /// in progress (D-728), as `(module, test name, milestone)`: the module's
@@ -273,9 +275,87 @@ pub const PLANNED_STD_MODULES: &[&str] = &[];
 /// `std::duration` before cancellation, timers, selectors and detached
 /// fibers existed (D-754). Their spec tests have all moved into `std/`
 /// since (D-728), and so have those of M4's native kernels (D-1097 to
-/// D-1099, D-1102). An entry's comment names what its test needs and the
+/// D-1099, D-1102). The entries of D-1821's `generator` functions wait
+/// for `std::gen`. An entry's comment names what its test needs and the
 /// package that brings it.
-pub const PENDING_SPEC_TESTS: &[(&str, &str, &str)] = &[];
+pub const PENDING_SPEC_TESTS: &[(&str, &str, &str)] = &[
+    // The `generator` functions of the modules with a data type need
+    // `std::gen`, which wave 1 of property testing ships (D-1821, D-1847).
+    (
+        "multimap",
+        "generator builds multimaps from drawn pairs",
+        "M4",
+    ),
+    (
+        "ordered_map",
+        "generator builds ordered maps from drawn pairs",
+        "M4",
+    ),
+    (
+        "ordered_multimap",
+        "generator builds ordered multimaps from drawn pairs",
+        "M4",
+    ),
+    (
+        "sorted_map",
+        "generator builds sorted maps from drawn pairs",
+        "M4",
+    ),
+    (
+        "sorted_multimap",
+        "generator builds sorted multimaps from drawn pairs",
+        "M4",
+    ),
+    (
+        "ordered_set",
+        "generator builds ordered sets from drawn items",
+        "M4",
+    ),
+    (
+        "sorted_set",
+        "generator builds sorted sets from drawn items",
+        "M4",
+    ),
+    ("heap", "generator builds heaps from drawn items", "M4"),
+    ("duration", "generator gives spans", "M4"),
+    (
+        "time",
+        "generator gives points that show and parse back",
+        "M4",
+    ),
+    (
+        "time::instant",
+        "generator gives readings at or after the origin",
+        "M4",
+    ),
+    (
+        "json",
+        "generator gives values that print and parse back",
+        "M4",
+    ),
+    (
+        "log",
+        "generator gives levels that show and parse back",
+        "M4",
+    ),
+    ("url", "generator gives absolute http and https URLs", "M4"),
+    (
+        "filepath",
+        "generator gives paths that normalize once",
+        "M4",
+    ),
+    ("http", "method_generator gives methods", "M4"),
+    (
+        "http",
+        "request_generator gives requests whose path starts with a slash",
+        "M4",
+    ),
+    (
+        "http",
+        "response_generator gives statuses from 100 to 599",
+        "M4",
+    ),
+];
 
 include!(concat!(env!("OUT_DIR"), "/std_hashes.rs"));
 
@@ -684,8 +764,8 @@ mod tests {
         );
         assert!(find("log").is_some(), "std::log is not shipped");
         assert!(!is_planned("log"), "std::log is still planned");
-        let none: &[&str] = &[];
-        assert_eq!(PLANNED_STD_MODULES, none);
+        // D-1846 plans the two modules of property testing.
+        assert_eq!(PLANNED_STD_MODULES, ["gen", "property"]);
     }
 
     /// M2 ships tier 1's seven collections, written in Cheby (D-664,

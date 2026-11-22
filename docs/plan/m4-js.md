@@ -89,6 +89,18 @@ This workstream is built on native first, as one piece of work, before the JS ba
 - What a plain `fn main` does on native in a package with `targets = ["js"]`: nothing says yet, and it runs. `main_of` reads `native` only (D-1333), so it takes a target when `--target js` lands, and the rule is settled with it.
 - Doc examples as tests, from `docs/plan/m5-tooling.md`, are generated bodies, so that slice looks at D-1328's rule.
 
+### 4.10 Property testing (tier 4)
+
+`std::gen` and `std::property` are built on native first, in four waves, and their JS side follows with 4.3 (D-1846, D-1847). The design is settled in D-1800 to D-1849, [ADR-0087](../adr/0087-recorded-choices-instead-of-shrinkers.md), [ADR-0083](../adr/0083-a-case-is-a-closed-controlled-world.md) and [ADR-0084](../adr/0084-a-failure-file-next-to-the-manifest.md).
+
+- **Wave 1, the library and the runner.** `std::gen` in Cheby over `std::random`, which first drops its imports of `std::fiber` and `std::channel` (D-1823): choices with bounds and spans, the combinators and the generators of the built-in types (D-1803, D-1818 to D-1822). The stateless part of `std::property`: `check`, `for_all`, their `try_` twins, `draw`, `assume`, `label`, the settings `with_cases` and `with_replay`, shrinking under the count budgets, the report as a panic of its own kind, and `@std_call_site` on `draw`, `for_all` and `try_for_all` (D-1804 to D-1817, D-1825 to D-1827). In `cheby test`: the session record of a test, the flags `--seed`, `--cases`, `--no-failure-file` and `--prune-failures`, the capture marks that drop the output of all runs but the reported one, and the file `cheby.failures` with its stale entries (D-1828 to D-1831). The `generator` functions of the modules of D-1821, with the readings and the 1.05 gate of D-1824. Example 035, whose `main` uses this wave only, and the properties of D-1848 for code that starts no fiber. The harnesses pass `--no-failure-file`. Until wave 2, a case that spawns a fiber, arms a timer or opens a socket panics and says that controlled cases are not built yet.
+- **Wave 2, controlled cases.** In the runtime: a case as a scope of its own kind with an object that the fibers of the case inherit, a group per case with its capture and its detached fibers, the decision points of the native table, world choices for the fiber that acts next and for the arm of a `select`, a clock and a timer heap per case, the system clock as the case's clock, deadlock as a failure of the case with the blocked fibers handed over as data, the check that a handle was made in the case, a temporary parent per case, and a seeded stream and a hash seed per case (D-1814, D-1815, D-1832 to D-1841). `with_timer_races`. `time/now_loop` and the fiber group of `bench/runtime` are measured again, under the gate of D-1577.
+- **Wave 3, machines.** `Machine`, `run_sequential` and `run_parallel` with its search for an order that explains the results (D-1844, D-1845).
+- **Wave 4, the simulated network.** The kernels of `std::net` on in-memory listeners and connections inside a case, with drawn read sizes and write pieces, and `with_network_faults` (D-1842, D-1843).
+- **Std's own tests.** Each wave adds the properties of D-1848 that it makes possible, and reports what they add to `cargo xtask test-std`.
+- **Pending tests.** The pages `gen.md` and `property.md` belong to planned modules until wave 1 ships them. The tests that the pages of shipped modules gained, one per `generator`, are in `PENDING_SPEC_TESTS` until then (D-741).
+- **On JS, with 4.3.** `std::gen` runs unchanged. `std::property` needs its kernels in `./property.mjs`, controlled cases on the cooperative scheduler with JS's own decision points (D-1833), virtual time, and the simulated network in `./net.mjs`. `http::send` and `http::serve` inside a case are open, since they run over the host's API on JS (D-1842). How tests run on JS is OQ-P15. Until it is settled, a property on JS runs with seed 0 and 100 cases and uses no failure file (D-1813).
+
 ## Status
 
 The JS work, 4.1 to 4.4, has not started. Three workstreams run ahead of it. The LSP core, 4.5, has its own status in [m5-tooling.md](m5-tooling.md#status). The native side of 4.6 is implemented:
@@ -97,12 +109,14 @@ The JS work, 4.1 to 4.4, has not started. Three workstreams run ahead of it. The
 - The key rewrite through `@std_initializer`, E0080 and E0081 with their explanations and UI tests, and the key's identity in the REPL and after `:reload` (D-1580, D-1589, D-1599, D-1600).
 - Scopes and entries restore the context, and a test pins the runtime's catch points (D-1573, D-1594).
 - `std::time`'s clocks in context, with D-1597's kernels, and `std::random`'s seeded streams, where a spawn takes its number once the fiber exists and a capture once its object is allocated (D-1047, D-1048, D-1567, D-1585, D-1597).
-- `std::log` ships on native, so no std module is planned, and E0038's probes use the made-up module `unshipped_probe` (D-1633).
+- `std::log` ships on native, so no std module was planned, and E0038's probes use the made-up module `unshipped_probe` (D-1633). Workstream 4.10 plans two again (D-1846).
 - The tests of `context.md`, `time.md` and `random.md` run, so none of them is in `PENDING_SPEC_TESTS`. Example 033, `request_context`, passes as an M3 example (D-1582).
 
 Still to come for 4.6: the final reading of the cost gate (D-1577, D-1586, D-1592, D-1596) and the full CI run, then, with 4.3, the JS side: `context.mjs` over `map.mjs`, the stream and clock kernels of `random.mjs` and `time.mjs`, and the context of a foreign callback's fiber, whose stream state per call is still open (D-1569).
 
 The native side of 4.7's first two items is implemented: `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now`, `receive_now` and `Refused`, and `selector::select_now`, over the kernels `sys_raise` (`crates/cheby_runtime/src/fiber_ops/raise.rs`), `sys_yield_now` (`fiber_ops/yielding.rs`), `sys_send_now` and `sys_receive_now` (`fiber_ops/channel.rs`) and `sys_select_now` (`fiber_ops/select.rs`). A raised panic's backtrace starts at `sys_raise`'s caller under the line `  in std::fiber::raise`, and the UI test `11-errors-and-panics/backtrace/raised_panic` pins it. `yield_now` is in `waits.rs`. Their spec tests run, so `PENDING_SPEC_TESTS` is empty (D-1097 to D-1099, D-1102). Still to come for 4.7: the `.mjs` side of these five kernels and the other JS kernels, with 4.3, and `yield_now` as a suspension point in the suspension analysis, with 4.2.
+
+Workstream 4.10, property testing, is designed and logged (D-1800 to D-1849) and has not started. Until its first wave ships them, `std::gen` and `std::property` are planned modules (D-1846).
 
 ## Exit criteria
 
@@ -115,3 +129,4 @@ The native side of 4.7's first two items is implemented: `fiber::raise`, `map`, 
 - `std::secret` passes its spec tests on native and on Node. It has no `.mjs` file either (D-1901).
 - `std::process` passes its spec tests on native and on Node through `./process.mjs`, and in a browser each of its runners fails with `io::is_unsupported` (D-1907, D-1919).
 - `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now` and `receive_now`, and `selector::select_now` pass their spec tests on native and on Node, and the JS kernels of `float::to_fixed`, `string::words` and `bytes::index_of`, and `duration::scale`'s safe-range check, pass the std tests on Node (D-1085, D-1092, D-1094, D-1097 to D-1099, D-1101, D-1102).
+- `std::gen` and `std::property` pass their spec tests on native, and on Node as far as OQ-P15 is settled (D-1846, D-1847).

@@ -182,7 +182,7 @@ A tuple has at least two elements. `(x)` is a parenthesized expression, and ther
 
 List literals and patterns are defined in [§5.13](05-expressions.md#513-list-literals) and [§6.6](06-patterns.md#66-list-patterns).
 
-`Map<K, V>` and `Set<T>` are persistent hash array mapped tries in `std::map` and `std::set` (D-039). Keys are compared with structural `==` and hashed with the built-in structural hash ([§3.13](#313-equality-hashing-and-debug-printing)). Iteration order depends on a per-process random seed and changes between runs (D-093). Two maps or sets are `==` when they contain the same entries, regardless of order (D-093).
+`Map<K, V>` and `Set<T>` are persistent hash array mapped tries in `std::map` and `std::set` (D-039). Keys are compared with structural `==` and hashed with the built-in structural hash ([§3.13](#313-equality-hashing-and-debug-printing)). Iteration order depends on a per-process random seed and changes between runs (D-093). Inside a case of a property the seed belongs to the case, so the order is the same when the case runs again ([§10.12](10-concurrency.md#1012-cases-of-a-property)) (D-1815). Two maps or sets are `==` when they contain the same entries, regardless of order (D-093).
 
 The standard library also provides these collections. They are ordinary standard-library types, not built-in ones (D-330, D-336):
 

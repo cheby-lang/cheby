@@ -40,6 +40,7 @@ pub type Logger
 - **Custom loggers.** [`custom_logger`](#custom_logger) calls a function with each record, on the fiber that logged. While that function runs, the logger in context is the silent one, so a log call inside it does nothing. A fiber that the function spawns inherits the silent logger and keeps it (D-1625).
 - **What a call does.** A log call reads the logger in context. If the call's level is below the logger's, nothing else happens: a lazy call's function is not called and the clock is not read. Otherwise the call runs its function, if it is a lazy call, reads `time::now()`, builds the record and hands it to the logger. The time comes from the clock in context ([`time::clock`](time.md#clock)), so a fixed clock makes logged lines the same on every run. A custom clock whose functions log makes the calls nest until the stack overflows, as one that calls `time::now` does (D-1570, D-1620).
 - **Tests.** [`capture`](#capture) runs a body and returns the records it logged, at every level, and writes nothing. Under `cheby test`, a test that logs to the default logger shows its lines with its output, also when it passes. A test that wants none provides [`silent_logger`](#silent_logger) or uses `capture` (D-1626, D-1634).
+- **Inside a case of a property.** What a case logs through the built-in loggers is output of the case, which `cheby test` shows only for the run that the property reports ([`std::property`](property.md), D-1816). A handle from outside a case cannot be used inside it, so a [`capture`](#capture) around a property panics at the first record: put the `capture` inside the body (D-1840).
 - **Equality and printing.** A `Field` prints as the text line writes it, as in `port=8080`, and two fields are `==` when their names, kinds and values are: `log::int("n", 1)` is not `log::field("n", 1)`. A `Logger` prints as `<Logger>`. Two built-in loggers are `==` when they have the same form and level, and `==` or hashing panics when it reaches a custom logger or the logger of a `capture`, as it does on a function value (§3.13, D-233). Both types supply these through `@std_hooks` (D-1627).
 - **Interfaces.** `Level` satisfies `Show` and `Compare` through [`show`](#show) and [`compare`](#compare), so `"{level}"` and `level >= log::Warn` work. A module's function serves one type (§8.2.1), so `Location`, `Field` and `Record` satisfy neither. A location's text is `"{place.path}:{place.line}:{place.column}"` (D-1615).
 - **Names.** Use the module qualified. Its functions have common names, such as `error`, `debug` and `int`, and an item import of one bans that name for locals in the importing module (§5.2.3, D-062). A module that imports `std::log` cannot have a local named `log`. `std/log.cheby` itself imports `std::int`, `std::float` and `std::bool` under the plural aliases `ints`, `floats` and `bools` (D-1053).
@@ -712,3 +713,20 @@ A record's JSON line is one JSON object on one line, with no spaces between its 
 - `fields` is an object with one member per field in the record's order, and `{}` when there are none. Fields are nested so that no field can take the name of one of the five keys.
 - A [`field`](#field) and an [`inspect`](#inspect) field are strings. An [`int`](#int) field is a number with all its digits. A [`float`](#float) field is what `json::to_string` writes for a `Float`, with `null` for NaN and the infinities. A [`bool`](#bool) field is `true` or `false`.
 - Strings are escaped as `json::to_string` escapes them ([`std::json`](json.md)).
+
+## Generating values
+
+### `generator`
+
+```cheby
+pub fn generator() -> gen::Generator<Level>
+```
+
+A generator of `Level`s for property tests ([`std::gen`](gen.md), D-1821): each of the four levels, equally likely. Shrinking moves toward `Debug`. The module's other types have no generator.
+
+```cheby
+test "generator gives levels that show and parse back" {
+  let levels = gen::sample(log::generator(), 0, 20)
+  assert list::all(levels, fn(level) { log::parse(log::show(level)) == Ok(level) })
+}
+```

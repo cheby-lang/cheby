@@ -417,6 +417,33 @@ test "monotonic_on reads the clock it is given" {
 }
 ```
 
+## Inside a case of a property
+
+A case of a property test has a clock and timers of its own ([`std::property`](property.md), [§10.12](../spec/10-concurrency.md#1012-cases-of-a-property), D-1836):
+
+- The case's clock starts at 2000-01-01T00:00:00Z, and its monotonic reading at `instant::from_origin(duration::zero)`. It moves only when a timer of the case fires, to that timer's deadline, so [`sleep`](#sleep) of an hour returns at once, an hour later.
+- Inside a case the system clock is the case's clock. [`now`](#now), [`monotonic`](#monotonic), [`elapsed`](#elapsed) and [`sleep_until`](#sleep_until) read it, and so do [`now_on`](#now_on) and [`monotonic_on`](#monotonic_on) when given [`system_clock`](#system_clock)`()`. This refines the rule that those two read the system clock whatever the context holds (D-1570).
+- A clock that the code provides in context, in the body or around the property, still wins for the functions that read the context. Timers never read it: `sleep`, `sleep_until`, `fiber::timeout` and a selector's timers follow the case's clock (D-1047).
+- A timer fires only when no fiber of the case can act, unless the property runs inside `property::with_timer_races`.
+- A loop that waits by reading the clock never sees it move inside a case, and ends as a case that did not finish (D-1837).
+
+## Generating values
+
+### `generator`
+
+```cheby
+pub fn generator() -> gen::Generator<Timestamp>
+```
+
+A generator of `Timestamp` values for property tests ([`std::gen`](gen.md), D-1821). It gives points from the year 0 to the year 9999, with and without a fraction of a second, and favors the Unix epoch. Shrinking moves toward the Unix epoch. Inside a case of a property `time::now` reads the case's clock, which no generator changes ([Inside a case of a property](#inside-a-case-of-a-property)).
+
+```cheby
+test "generator gives points that show and parse back" {
+  let points = gen::sample(time::generator(), 0, 50)
+  assert list::all(points, fn(stamp) { time::parse(time::show(stamp)) == Ok(stamp) })
+}
+```
+
 ## Not in tier 3
 
 Each of these can be added later without breaking a program (D-1018, D-1019):
