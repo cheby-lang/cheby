@@ -429,20 +429,7 @@ A case of a property test has a clock and timers of its own ([`std::property`](p
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator() -> gen::Generator<Timestamp>
-```
-
-A generator of `Timestamp` values for property tests ([`std::gen`](gen.md), D-1821). It gives points from the year 0 to the year 9999, with and without a fraction of a second, and favors the Unix epoch. Shrinking moves toward the Unix epoch. Inside a case of a property `time::now` reads the case's clock, which no generator changes ([Inside a case of a property](#inside-a-case-of-a-property)).
-
-```cheby
-test "generator gives points that show and parse back" {
-  let points = gen::sample(time::generator(), 0, 50)
-  assert list::all(points, fn(stamp) { time::parse(time::show(stamp)) == Ok(stamp) })
-}
-```
+The generator of `Timestamp` values for property tests is `clock::timestamp`, in [`std::gen::clock`](gen/clock.md#timestamp) (D-2016).
 
 ## Not in tier 3
 

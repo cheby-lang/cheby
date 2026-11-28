@@ -597,6 +597,7 @@ impl FunctionBuilder {
             call_locs: self.call_locs,
             call_loc_strings: self.call_loc_strings,
             positions,
+            copied_from: None,
         })
     }
 }

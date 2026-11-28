@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @decisions: D-1998, D-1999, D-2009
+//! With `CHEBY_BACKTRACE=1`, a report that is not deterministic because its rerun panicked without
+//! following its record ends with the rerun's backtrace, cut as the reported run's is: the body's
+//! frames only (§11.6).
+
+import std::channel
+import std::gen
+import std::property
+
+fn rerun_fails() {
+  panic as "the rerun fails without drawing"
+}
+
+fn main() {
+  let (runs_tx, runs) = channel::new::<Int>(1)
+  use <- property::with_replay("AQAD7JDp5tzZkw7J-efxtdafBwUA")
+  use <- property::check()
+  let first = channel::receive_now(runs) != Some(Ok(1))
+  let _ = channel::send(runs_tx, 1)
+  case first {
+    True => {
+      let _ = property::draw(gen::int_between(0, 9))
+      panic as "the first run fails"
+    }
+    False => rerun_fails()
+  }
+}

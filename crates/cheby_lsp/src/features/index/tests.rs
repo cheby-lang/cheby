@@ -281,14 +281,19 @@ fn index_covers_every_identifier_of_std() {
     assert!(stray.is_empty(), "{stray:#?}");
 }
 
-/// F §5.3's `ATTR` row on `std::context`, `std::log`, `std::option` and
-/// `std::result`: the names in `@std_hooks(…)`, `@std_initializer(…)` and
-/// `@std_call_site(…)` are uses of the module's functions, so go to
-/// definition, references and rename see them (D-1599, D-1628, D-1647).
+/// F §5.3's `ATTR` row on `std::context`, `std::log`, `std::option`,
+/// `std::result` and `std::property`: the names in `@std_hooks(…)`,
+/// `@std_initializer(…)` and `@std_call_site(…)` are uses of the module's
+/// functions, so go to definition, references and rename see them (D-1599,
+/// D-1628, D-1647, D-1965, D-2024).
 #[test]
 #[cfg_attr(
     windows,
     ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row per attribute argument that the test follows"
 )]
 fn attribute_arguments_name_functions_of_the_module() {
     let base = StdBase::build(Arc::new(Globals::new())).expect("std checks");
@@ -325,6 +330,48 @@ fn attribute_arguments_name_functions_of_the_module() {
             "@std_call_site(expect_at)",
             "expect_at",
             "fn expect_at<T, E: Show>",
+        ),
+        (
+            "property",
+            "@std_call_site(check_at)",
+            "check_at",
+            "fn check_at",
+        ),
+        (
+            "property",
+            "@std_call_site(try_check_at)",
+            "try_check_at",
+            "fn try_check_at<E>",
+        ),
+        (
+            "property",
+            "@std_call_site(for_all_at)",
+            "for_all_at",
+            "fn for_all_at<T>",
+        ),
+        (
+            "property",
+            "@std_call_site(try_for_all_at)",
+            "try_for_all_at",
+            "fn try_for_all_at<T, E>",
+        ),
+        (
+            "property",
+            "@std_call_site(draw_at)",
+            "draw_at",
+            "fn draw_at<T>",
+        ),
+        (
+            "property",
+            "@std_call_site(assume_at)",
+            "assume_at",
+            "fn assume_at",
+        ),
+        (
+            "property",
+            "@std_call_site(label_at)",
+            "label_at",
+            "fn label_at",
         ),
     ] {
         let found = module_named(index, &std_path(module));

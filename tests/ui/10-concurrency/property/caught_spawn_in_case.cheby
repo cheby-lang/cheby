@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @decisions: D-1969, D-1997
+//! A case that spawns a fiber fails with the interim panic even when a scope
+//! of its body catches it and the body goes on: the runtime marks the case,
+//! and the report ends with that panic (`std::property`, Status).
+
+import std::fiber
+import std::gen
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  case n > 3 {
+    True => {
+      let _ = fiber::scope(fn(_) { fiber::spawn_detached(fn() { n }) })
+      Nil
+    }
+    False => Nil
+  }
+}

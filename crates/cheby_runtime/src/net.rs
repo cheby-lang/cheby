@@ -79,6 +79,7 @@ use crate::fiber_ops::{needs_scheduler, running};
 use crate::handles::{self, HandleKind, HandlePayload};
 use crate::io::{err_pair, os_message};
 use crate::panic::fatal;
+use crate::property::{self, Uncontrolled};
 use crate::sched::Shared;
 use crate::sched::blocking::run_blocking_detached;
 use crate::sched::io::{Direction, IoHandle, is_closed_error};
@@ -901,6 +902,19 @@ unsafe fn scheduled<'a>(ctx: *mut ExecCtx, operation: &str) -> (&'a ExecCtx, &'a
     }
 }
 
+/// The interim panic of a kernel that opens a socket in a case of a
+/// property (D-1969), checked first, before the scheduler rule and before
+/// any socket is made: `net::listen`, `net::connect` and the TLS connect.
+///
+/// # Safety
+///
+/// `ctx` is null or the running fiber's control block.
+unsafe fn socket_uncontrolled(ctx: *mut ExecCtx) {
+    // SAFETY: forwarded from the caller.
+    let me = unsafe { running(ctx) };
+    property::uncontrolled(me, Uncontrolled::Socket);
+}
+
 /// The text of a borrowed `String` argument.
 ///
 /// # Safety
@@ -960,6 +974,8 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_listen(
     port: i64,
 ) -> Word {
     guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        unsafe { socket_uncontrolled(ctx) };
         // SAFETY: forwarded from the caller.
         let (me, runtime) = unsafe { scheduled(ctx, "net::listen") };
         // SAFETY: forwarded from the caller.
@@ -1025,6 +1041,8 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect(
     port: i64,
 ) -> Word {
     guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        unsafe { socket_uncontrolled(ctx) };
         // SAFETY: forwarded from the caller.
         let (me, runtime) = unsafe { scheduled(ctx, "net::connect") };
         // SAFETY: forwarded from the caller.
@@ -1162,6 +1180,8 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect_tls(
     port: i64,
 ) -> Word {
     guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        unsafe { socket_uncontrolled(ctx) };
         // SAFETY: forwarded from the caller.
         let (me, runtime) = unsafe { scheduled(ctx, "net::connect_tls") };
         // SAFETY: forwarded from the caller.

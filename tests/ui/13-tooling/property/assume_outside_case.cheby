@@ -1,0 +1,10 @@
+// @mode: run-fail
+// @decisions: D-1813, D-2024
+//! `property::assume` outside a case panics, and the panic is located at the
+//! place of the call (§13.6.1).
+
+import std::property
+
+fn main() {
+  property::assume(True)
+}

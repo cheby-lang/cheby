@@ -1,0 +1,3 @@
+property gave up: 10 cases skipped, 0 ran
+panicked at tests/ui/13-tooling/property/assume_skip_place.cheby:17:49:
+`property::assume` skipped the case

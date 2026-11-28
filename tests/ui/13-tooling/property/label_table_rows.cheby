@@ -1,0 +1,36 @@
+// @mode: run-pass
+// @decisions: D-1817, D-1967, D-1991, D-2001
+//! A property whose labelled cases were all skipped writes no table and no
+//! heading. The rows of a table sort by the share they show, then by text,
+//! so `50% alpha` (100 cases) comes before `50% zeta` (101 cases) (§13.6.1).
+
+import std::channel
+import std::gen
+import std::property
+
+fn main() {
+  property::with_cases(20, fn() {
+    use n <- property::for_all(gen::int_between(0, 9))
+    case n < 5 {
+      True => Nil
+      False => {
+        property::label("skipped")
+        property::assume(False)
+      }
+    }
+  })
+  let (tx, rx) = channel::new::<Int>(1)
+  let _ = channel::send(tx, 0)
+  use <- property::with_cases(200)
+  use <- property::check()
+  let assert Some(Ok(k)) = channel::receive_now(rx)
+  let _ = channel::send(tx, k + 1)
+  case k <= 100 {
+    True => property::label("zeta")
+    False => Nil
+  }
+  case k == 0 || k > 100 {
+    True => property::label("alpha")
+    False => Nil
+  }
+}

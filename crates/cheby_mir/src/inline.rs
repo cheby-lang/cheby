@@ -54,7 +54,9 @@
 //! so here no body calls its caller.
 //!
 //! Backtraces lose the inlined frames. Panic messages and their locations
-//! stay exact.
+//! stay exact. A closure copied from another unit's body keeps the name
+//! of the function it was written in ([`Function::copied_from`], D-2019,
+//! refining D-1234), though its key is the host's.
 //!
 //! # The selection ([`optimize`])
 //!
@@ -2112,7 +2114,8 @@ pub(crate) const fn closure_owner(key: FnKey) -> Option<DefId> {
 /// block `block` of function `host` (module docs of [`crate::export`]):
 /// its statics joined to the unit's, each static of the same kind, module
 /// and name being the same object (D-523); its closures renumbered after
-/// the host owner's; the shared functions the unit lacks added. Returns
+/// the host owner's, each keeping the name it had in the bundle
+/// ([`Function::copied_from`]); the shared functions the unit lacks added. Returns
 /// the function to splice and where its positions come from: its own
 /// when its unit is in the host's file, the call's otherwise. `None`, with
 /// the unit unchanged, when a static of the bundle has another's symbol
@@ -2249,6 +2252,12 @@ pub(crate) fn import(
     let mut new_functions: Vec<Function> = Vec::new();
     for c in export.closures.iter().chain(&export.helpers) {
         let mut copy = c.clone();
+        // A closure keeps the name it had where it was written (D-2019,
+        // refining D-1234): its key becomes the host's, so it is named by the key
+        // it had in the bundle, or by the one that key had kept.
+        if let FnKey::Closure { owner, index } = c.key {
+            copy.copied_from = c.copied_from.or(Some((owner, index)));
+        }
         crate::export::rewrite_function(&mut copy, &mut rekey, &mut remap_static)?;
         copy.span = span;
         copy.sites.clear();

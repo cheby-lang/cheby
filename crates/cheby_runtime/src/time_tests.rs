@@ -21,6 +21,8 @@ use crate::ctx::ExecCtx;
 use crate::entry::{EntryOutcome, run_entry};
 use crate::fiber_ops::detached_tests::{self, close_scope, release, root_outcome, unwinding};
 use crate::fiber_ops::scope::cheby_rt_scope_open;
+use crate::property::Uncontrolled;
+use crate::property::tests::{in_a_case, raised_message};
 use crate::sched::testing;
 use crate::time::{
     ASYNC_KERNELS, CONTEXT_KERNELS, PROVIDED, cheby_time_sys_monotonic,
@@ -418,6 +420,38 @@ fn time_sleep_of_zero_or_less_returns_at_once() {
             )
         });
         assert!(!raised && !parked && !armed, "at {threads} threads");
+    }
+}
+
+/// D-1969: in a case of a property, a sleep of one second and an endless
+/// sleep (D-1058) panic before they arm a timer or park, and a sleep of
+/// zero or less returns at once as outside a case.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn time_sleep_in_a_case_panics_with_the_timer_text() {
+    for threads in THREADS {
+        let (raised, quiet, armed) = on_root(threads, |me| {
+            let timers = pending_timers(me);
+            in_a_case(me, || {
+                let mut raised = Vec::new();
+                for span in [(1, 0), (i64::MAX, 999_999_999)] {
+                    raised.push((sleep(me, span), raised_message(me)));
+                }
+                let mut quiet = Vec::new();
+                for span in [(0, 0), (-1, 0)] {
+                    quiet.push((sleep(me, span), raised_message(me)));
+                }
+                (raised, quiet, pending_timers(me) != timers)
+            })
+        });
+        let timer = (true, Some(Uncontrolled::Timer.message().to_owned()));
+        assert_eq!(raised, [timer.clone(), timer], "at {threads} threads");
+        assert_eq!(
+            quiet,
+            [(false, None), (false, None)],
+            "at {threads} threads"
+        );
+        assert!(!armed, "at {threads} threads");
     }
 }
 

@@ -411,17 +411,4 @@ test "show picks the largest whole unit" {
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator() -> gen::Generator<Duration>
-```
-
-A generator of `Duration` values for property tests ([`std::gen`](gen.md), D-1821). It gives any span of the type, negative ones included, and favors `zero`, short spans and the two ends of the range. Shrinking moves toward `zero`.
-
-```cheby
-test "generator gives spans" {
-  let spans = gen::sample(duration::generator(), 0, 20)
-  assert list::all(spans, fn(d) { duration::add(d, duration::zero) == d })
-}
-```
+The generator of `Duration` values for property tests is `clock::duration`, in [`std::gen::clock`](gen/clock.md#duration) (D-2016).

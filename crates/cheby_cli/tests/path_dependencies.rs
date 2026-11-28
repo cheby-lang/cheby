@@ -501,3 +501,36 @@ fn manifest_errors_of_dependencies() {
         "error[E0036]: packages depend on each other: a -> b -> a\n --> b@0.1.0/cheby.toml:6:1\n",
     );
 }
+
+/// Only the root package's `cheby.failures` is read: a dependency's, which
+/// does not parse, is never opened and stays as it was, and the root's is
+/// judged (D-1828, D-1976, D-1982).
+#[test]
+fn only_the_root_package_s_failure_file_is_read() {
+    let packages = with_app("failures", "");
+    packages.write("geometry/cheby.failures", "junk\n");
+    packages.write("app/cheby.failures", "[app \"app's test\" 1]\nreplay: zz\n");
+    let out = packages.cheby("app", &["test"]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "test app \"app's test\" ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered out\n"
+    );
+    assert_eq!(
+        out.stderr,
+        "note: stale entry in cheby.failures: [app \"app's test\" 1] replay: zz\n"
+    );
+    let read = |path: &str| std::fs::read_to_string(packages.dir.join(path)).ok();
+    assert_eq!(read("geometry/cheby.failures").as_deref(), Some("junk\n"));
+    assert_eq!(
+        read("app/cheby.failures").as_deref(),
+        Some("[app \"app's test\" 1]\nreplay: zz\n")
+    );
+    // The dependency's own run reads its own file.
+    let own = packages.cheby("geometry", &["test"]);
+    assert_eq!(own.status, Some(1), "{}", own.stderr);
+    assert_eq!(
+        own.stderr,
+        "error: cheby.failures:1: a line outside an entry\n"
+    );
+}

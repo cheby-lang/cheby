@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @decisions: D-1997, D-2007
+//! With `CHEBY_BACKTRACE=1`, a case marked for an interim panic that a scope
+//! of its body caught is reported with that panic's backtrace, which has no
+//! frames of Cheby code, also when the body then panics otherwise (§11.6).
+
+import std::fiber
+import std::gen
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  case n > 3 {
+    True => {
+      let _ = fiber::scope(fn(_) { fiber::spawn_detached(fn() { n }) })
+      panic as "the body fails otherwise"
+    }
+    False => Nil
+  }
+}

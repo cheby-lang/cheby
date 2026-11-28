@@ -1,0 +1,1647 @@
+//! Generators for property tests (D-1800, D-1802). A `Generator<T>` draws a
+//! value of type `T` from a source of choices. A choice is an `Int` from 0 to a
+//! bound of at most `int::max_safe`, and choice 0 gives the simplest value (D-1803).
+//! `std::property` records the choices of a case and shrinks a failing case by
+//! editing that record and drawing again, so no generator shrinks a value.
+//!
+//! A source holds a tape and a sink (D-1986). The tape is fresh, a seeded
+//! `random::Generator` from which a choice is drawn with the bias of D-1818, or a
+//! replay, a function that reads one recorded choice. The sink is a function
+//! that `std::property` passes in: it copies out each choice and each span mark as
+//! it is made, so a panic inside a function given to `map` loses no choice. Spans
+//! mark each list element with its continue flag, each branch of `one_of` and
+//! `frequency`, each attempt of `filter` and each whole draw (D-1987).
+//!
+//! A draw stops with a `Stop` instead of a value when `filter` finds none, when
+//! a replay has no choice to give, when the draw makes more than 10,000
+//! choices, or when generators nest deeper than 500 (D-1805, D-1812). No
+//! generator panics (D-1822). A generator makes the same number of choices
+//! for one shape of value, so an edited choice keeps the meaning of the
+//! choices after it, and a float is built from exact powers of two, never
+//! from bits or `float::pow` (D-1820, D-1987).
+//!
+//! The module is written in Cheby with no kernels, over `std::random` and the
+//! modules of the built-in types, and it imports nothing else (D-1823). The
+//! generators of the data types of std's other modules are in five modules
+//! under it, such as `std::gen::clock` and `std::gen::collections`, so a
+//! program that imports this one does not load `std::http` or `std::json`
+//! (D-2016, D-2018). Its functions run in constants (D-1977).
+
+// The module has functions named after the modules of the built-in types,
+// so it imports those modules under other names (§7.5.1, D-062).
+import std::bytes as byte_strings
+import std::f32 as f32s
+import std::float as floats
+import std::i16 as i16s
+import std::i32 as i32s
+import std::i64 as i64s
+import std::i8 as i8s
+import std::int as ints
+import std::list as lists
+import std::map as maps
+import std::random
+import std::set
+import std::string as strings
+import std::u16 as u16s
+import std::u32 as u32s
+import std::u64 as u64s
+import std::u8 as u8s
+
+// Types
+
+/// A generator of values of type `T` (D-1802). It is opaque: a function from a
+/// source of choices to the value drawn, or to why the draw stopped, and the
+/// source after the draw (D-1986). It holds a function, so `==` panics on it
+/// and it debug-prints with `<fn>` (D-1822).
+pub type Generator<T> {
+  run: fn(Source) -> (Result<T, Stop>, Source),
+}
+
+/// Where a draw takes its choices from and where it notes them (D-1986).
+/// `count` counts the choices of the draw and `depth` the generators around the
+/// one that runs (D-1805).
+type Source {
+  tape: Tape,
+  count: Int,
+  depth: Int,
+  sink: fn(Note) -> Bool,
+}
+
+/// Where choices come from (D-1986).
+type Tape {
+  /// Fresh choices, drawn from a seeded generator with the bias of D-1818.
+  Fresh(random::Generator),
+  /// Recorded choices: called with a choice's bound, it gives the recorded
+  /// choice, or a negative number when the record has none to give.
+  Replay(fn(Int) -> Int),
+}
+
+/// What a draw tells its sink (D-1986, D-1987).
+type Note {
+  /// A choice was made.
+  Chose(Int),
+  /// A span opens.
+  Opened,
+  /// The span opened last closes.
+  Closed,
+}
+
+/// Why a draw stopped without a value (D-1805, D-1812).
+type Stop {
+  /// `filter` found no value.
+  Rejected,
+  /// A replay had no choice to give, or gave one above its bound.
+  Overrun,
+  /// The draw made more than 10,000 choices, generators nested deeper than
+  /// 500, or the sink refused a note.
+  TooLarge,
+}
+
+/// The most choices one draw makes (D-1805).
+const max_choices: Int = 10_000
+
+/// The deepest generators nest (D-1805).
+const max_depth: Int = 500
+
+/// The most elements of `list`, and the most code points of `string` (D-1818).
+const max_length: Int = 100
+
+/// How many times `filter` draws (D-1850).
+const filter_tries: Int = 10
+
+/// The highest small index that a fresh choice favors (D-1818).
+const small: Int = 16
+
+/// The low 32 bits of a `U64`, the largest part of a wide choice.
+const low_bits: U64 = 0xFFFF_FFFF
+
+/// `int::max_safe` as a `U64`: a span up to it takes one choice (D-1803).
+const safe_span: U64 = 9_007_199_254_740_991
+
+/// The highest index of a Unicode scalar value: there are 0x110000 code
+/// points, 2048 of them surrogates.
+const scalar_top: Int = 1_112_063
+
+/// The parts of a binary float type that a finite value m × 2^e is drawn
+/// from: m from 0 to `fraction_top`, e from `lowest` to `highest`, and `unit`,
+/// the exponent at which the largest fractions make numbers near 1 (D-1820).
+type Format {
+  fraction_top: Int,
+  lowest: Int,
+  highest: Int,
+  unit: Int,
+}
+
+/// The parts of a `Float`: m below 2⁵³ and e from −1074 to 971.
+const float_format: Format = Format {
+  fraction_top: 9_007_199_254_740_991,
+  lowest: -1074,
+  highest: 971,
+  unit: -53,
+}
+
+/// The parts of an `F32`: m below 2²⁴ and e from −149 to 104.
+const f32_format: Format = Format {
+  fraction_top: 16_777_215,
+  lowest: -149,
+  highest: 104,
+  unit: -24,
+}
+
+/// 2³², by which `power_of_two` steps.
+const two_to_32: Float = 4_294_967_296.0
+
+/// 2⁻³², by which `power_of_two` steps down.
+const two_to_minus_32: Float = 1.0 / two_to_32
+
+/// 2⁵³, the number of fractions `float_between` spreads over a range.
+const fractions: Float = 9_007_199_254_740_992.0
+
+// Choices
+
+/// Continues a draw with `next` on the value of `outcome`, or stops it with the
+/// stop of `outcome`.
+fn and_then<T, U>(
+  outcome: (Result<T, Stop>, Source),
+  next: fn(T, Source) -> (Result<U, Stop>, Source),
+) -> (Result<U, Stop>, Source) {
+  let (got, source) = outcome
+  case got {
+    Ok(value) => next(value, source)
+    Err(stop) => (Err(stop), source)
+  }
+}
+
+/// Runs `generator` one level deeper than `source`, and gives back the source at
+/// its own depth. A draw nested deeper than 500 stops (D-1805).
+fn nested<T>(source: Source, generator: Generator<T>) -> (Result<T, Stop>, Source) {
+  let depth = source.depth + 1
+  case depth > max_depth {
+    True => (Err(TooLarge), source)
+    False => {
+      let (got, after) = generator.run(Source { ..source, depth })
+      (got, Source { ..after, depth: source.depth })
+    }
+  }
+}
+
+/// Tells the sink of `source` of a span mark. A sink that refuses stops the draw.
+fn mark(source: Source, note: Note) -> (Result<Nil, Stop>, Source) {
+  case source.sink(note) {
+    True => (Ok(Nil), source)
+    False => (Err(TooLarge), source)
+  }
+}
+
+/// Runs `body` inside a span of its own (D-1987).
+fn in_span<T>(
+  source: Source,
+  body: fn(Source) -> (Result<T, Stop>, Source),
+) -> (Result<T, Stop>, Source) {
+  use _, opened <- and_then(mark(source, Opened))
+  use value, done <- and_then(body(opened))
+  use _, closed <- and_then(mark(done, Closed))
+  (Ok(value), closed)
+}
+
+/// Counts `index` as the next choice of the draw and tells the sink. The
+/// 10,001st choice of a draw, or one the sink refuses, stops it (D-1805).
+fn record(source: Source, index: Int) -> (Result<Int, Stop>, Source) {
+  let count = source.count + 1
+  case count > max_choices || !source.sink(Chose(index)) {
+    True => (Err(TooLarge), source)
+    False => (Ok(index), Source { ..source, count })
+  }
+}
+
+/// Makes one choice from 0 to `bound`, which is at most `int::max_safe` (D-1803). A
+/// bound of 0 makes no choice and gives 0. A fresh tape draws the choice with
+/// `fresh`, and a replay reads it, where a negative answer or one above the
+/// bound stops the draw.
+fn decide(
+  source: Source,
+  bound: Int,
+  fresh: fn(random::Generator, Int) -> (Int, random::Generator),
+) -> (Result<Int, Stop>, Source) {
+  case source.tape {
+    _ when bound <= 0 => (Ok(0), source)
+    Fresh(generator) => {
+      let (index, next) = fresh(generator, bound)
+      record(Source { ..source, tape: Fresh(next) }, index)
+    }
+    Replay(read) => {
+      let index = read(bound)
+      case index < 0 || index > bound {
+        True => (Err(Overrun), source)
+        False => record(source, index)
+      }
+    }
+  }
+}
+
+/// A fresh choice from 0 to `bound`, every index equally likely.
+fn evenly(generator: random::Generator, bound: Int) -> (Int, random::Generator) {
+  random::next_int_between(generator, 0, bound)
+}
+
+/// A fresh choice from 0 to `bound` with the bias of D-1818: most often uniform,
+/// and otherwise a small index or one of `favored`, such as the indices of a
+/// range's bounds. The mix is not promised (D-1808).
+fn biased(
+  generator: random::Generator,
+  bound: Int,
+  favored: List<Int>,
+) -> (Int, random::Generator) {
+  let (kind, next) = random::next_int_between(generator, 1, 16)
+  case {
+    kind <= 10 => random::next_int_between(next, 0, bound)
+    kind <= 13 || lists::is_empty(favored) => {
+      random::next_int_between(next, 0, ints::min(bound, small))
+    }
+    _ => {
+      let (pick, after) = random::choose(next, favored)
+      case pick {
+        Some(index) => (ints::clamp(index, 0, bound), after)
+        None => (0, after)
+      }
+    }
+  }
+}
+
+/// Makes one choice from 0 to `bound` with the bias of D-1818 toward small indices
+/// and `favored` (D-1803).
+fn choose(source: Source, bound: Int, favored: List<Int>) -> (Result<Int, Stop>, Source) {
+  decide(source, bound, fn(generator, top) { biased(generator, top, favored) })
+}
+
+/// How a list on a fresh tape draws its continue flags, for `span` elements
+/// of room past the fewest (D-1818). One list in fifty stops at the fewest, and
+/// one in fifty whose span is at most 100 runs to the most. The others continue
+/// with a chance that gives a mean of 4 elements past the fewest for a span up
+/// to 100, and of a twenty-fifth of a wider span. A replay reads the flags, so
+/// the plan draws nothing from it.
+fn list_plan(
+  source: Source,
+  span: Int,
+) -> (fn(random::Generator, Int) -> (Int, random::Generator), Source) {
+  let mean = ints::max(4, span / 25)
+  let continuing = fn(generator, _) { flag_of_mean(generator, mean) }
+  case source.tape {
+    Fresh(generator) => {
+      let (roll, next) = random::next_int_between(generator, 1, 50)
+      let planned = Source { ..source, tape: Fresh(next) }
+      case {
+        roll == 1 => (given(0), planned)
+        roll == 2 && span <= max_length => (given(1), planned)
+        _ => (continuing, planned)
+      }
+    }
+    Replay(_) => (continuing, source)
+  }
+}
+
+/// A fresh continue flag: 1 with a chance of `mean` in `mean` + 1, so a list
+/// takes `mean` more elements on average.
+fn flag_of_mean(generator: random::Generator, mean: Int) -> (Int, random::Generator) {
+  let (roll, next) = random::next_int_between(generator, 1, mean + 1)
+  case roll <= mean {
+    True => (1, next)
+    False => (0, next)
+  }
+}
+
+/// The `Int` with the 64 bits of `n` in two's complement.
+fn int_of(n: U64) -> Int {
+  ints::wrapping_from_u64(n)
+}
+
+/// The 64 bits of `n` in two's complement.
+fn bits_of(n: Int) -> U64 {
+  u64s::wrapping_from_int(n)
+}
+
+/// A fresh index from 0 to `span` for a wide choice, with the bias of `biased`.
+/// A uniform index draws its high and its low 32 bits apart, so no `Int`
+/// outside the safe range is made (D-037).
+fn wide_fresh(
+  generator: random::Generator,
+  span: U64,
+  favored: List<U64>,
+) -> (U64, random::Generator) {
+  let (kind, next) = random::next_int_between(generator, 1, 16)
+  case {
+    kind <= 10 => {
+      let top = span >> 32
+      let (high, after_high) = random::next_int_between(next, 0, int_of(top))
+      let low_top = low_bound(span, bits_of(high))
+      let (low, after_low) = random::next_int_between(after_high, 0, int_of(low_top))
+      ((bits_of(high) << 32) | bits_of(low), after_low)
+    }
+    kind <= 13 || lists::is_empty(favored) => {
+      let (index, after) = random::next_int_between(next, 0, small)
+      (u64s::min(bits_of(index), span), after)
+    }
+    _ => {
+      let (pick, after) = random::choose(next, favored)
+      case pick {
+        Some(index) => (u64s::min(index, span), after)
+        None => (0, after)
+      }
+    }
+  }
+}
+
+/// The bound of the low part of a wide choice whose high part is `high`.
+fn low_bound(span: U64, high: U64) -> U64 {
+  case high == span >> 32 {
+    True => span & low_bits
+    False => low_bits
+  }
+}
+
+/// A fresh choice that gives the part of an index drawn beforehand.
+fn given(part: Int) -> fn(random::Generator, Int) -> (Int, random::Generator) {
+  fn(generator, _) { (part, generator) }
+}
+
+/// Makes a choice from 0 to `span`, which may pass `int::max_safe`, as two
+/// choices of 32 bits each: the high part, then the low one, whose bound is
+/// always 2³² − 1, so every draw makes both (D-1803, D-1987). An index past
+/// `span` counts as `span`. A fresh tape draws the whole index first, so
+/// `favored` is favored as a whole.
+fn wide_choice(source: Source, span: U64, favored: List<U64>) -> (Result<U64, Stop>, Source) {
+  let (wanted, tape) = case source.tape {
+    Fresh(generator) => {
+      let (index, next) = wide_fresh(generator, span, favored)
+      (index, Fresh(next))
+    }
+    Replay(_) => (0, source.tape)
+  }
+  let high_part = given(int_of(wanted >> 32))
+  use high, after_high <- and_then(decide(Source { ..source, tape }, int_of(span >> 32), high_part))
+  let low_part = given(int_of(wanted & low_bits))
+  use low, after_low <- and_then(decide(after_high, int_of(low_bits), low_part))
+  (Ok(u64s::min((bits_of(high) << 32) | bits_of(low), span)), after_low)
+}
+
+// Ranges
+
+/// The offset from the target that index `i` stands for in a range with `up`
+/// numbers above the target and `down` below it: 0, 1, −1, 2, −2, … while
+/// both sides have room, then on along the side that has more (D-1803).
+fn zigzag(i: Int, up: Int, down: Int) -> Int {
+  let both = ints::min(up, down)
+  case {
+    i <= 2 * both && i % 2 == 1 => (i + 1) / 2
+    i <= 2 * both => 0 - i / 2
+    up > down => i - both
+    _ => both - i
+  }
+}
+
+/// The index that `zigzag` maps to `offset` in a range with `up` numbers above
+/// the target and `down` below it.
+fn zigzag_index(offset: Int, up: Int, down: Int) -> Int {
+  let both = ints::min(up, down)
+  case {
+    offset > both || offset < 0 - both => ints::abs(offset) + both
+    offset > 0 => 2 * offset - 1
+    _ => 0 - 2 * offset
+  }
+}
+
+/// The indices of the two bounds of a range with `up` numbers above the target
+/// and `down` below it, in the order of `zigzag`.
+fn bound_indices(up: Int, down: Int) -> List<Int> {
+  [zigzag_index(up, up, down), zigzag_index(0 - down, up, down)]
+}
+
+/// `zigzag` over `U64`: whether index `k` lies above the target, and how far.
+fn wide_zigzag(k: U64, up: U64, down: U64) -> (Bool, U64) {
+  let both = u64s::min(up, down)
+  case {
+    k <= 2 * both && k % 2 == 1 => (True, k / 2 + 1)
+    k <= 2 * both => (False, k / 2)
+    up > down => (True, k - both)
+    _ => (False, k - both)
+  }
+}
+
+/// `bound_indices` over `U64`.
+fn wide_bound_indices(up: U64, down: U64) -> List<U64> {
+  let both = u64s::min(up, down)
+  let top = case {
+    up == 0 => 0
+    up <= down => 2 * up - 1
+    _ => up + both
+  }
+  let bottom = case down <= up {
+    True => 2 * down
+    False => down + both
+  }
+  [top, bottom]
+}
+
+/// A generator of the 64-bit patterns from `start` to `end`, in the order that
+/// two's complement or plain binary gives them, through `target` between them,
+/// which index 0 gives. It makes a wide choice (D-1803).
+fn wide_between(start: U64, target: U64, end: U64) -> Generator<U64> {
+  let up = u64s::wrapping_sub(end, target)
+  let down = u64s::wrapping_sub(target, start)
+  let span = u64s::wrapping_add(up, down)
+  let favored = wide_bound_indices(up, down)
+  Generator {
+    run: fn(source) {
+      use k, after <- and_then(wide_choice(source, span, favored))
+      let value = case wide_zigzag(k, up, down) {
+        (True, offset) => u64s::wrapping_add(target, offset)
+        (False, offset) => u64s::wrapping_sub(target, offset)
+      }
+      (Ok(value), after)
+    },
+  }
+}
+
+// Looking at a generator
+
+/// Draws `count` times from `generator`, with choices that follow from `seed`,
+/// and returns the values in the order drawn. A rejected draw is left out, so
+/// the list can be shorter than `count`, and a `count` of zero or less gives
+/// `[]`. The same generator, seed and count give the same list within one
+/// toolchain version (D-1808, D-1822, D-1850).
+pub fn sample<T>(generator: Generator<T>, seed: Int, count: Int) -> List<T> {
+  sampled(generator, random::from_seed(seed), count, [])
+}
+
+test "sample draws the same values for the same seed" {
+  assert sample(int(), 7, 5) == sample(int(), 7, 5)
+  assert lists::length(sample(int(), 7, 5)) == 5
+  assert sample(int(), 7, 0) == []
+}
+
+/// The draws of `sample`: one `random::split` of `stream` per draw.
+fn sampled<T>(
+  generator: Generator<T>,
+  stream: random::Generator,
+  left: Int,
+  drawn: List<T>,
+) -> List<T> {
+  case left <= 0 {
+    True => drawn
+    False => {
+      let (mine, rest) = random::split(stream)
+      let kept = case draw_with(generator, Fresh(mine), fn(_) { True }) {
+        Ok(value) => lists::push(drawn, value)
+        Err(_) => drawn
+      }
+      sampled(generator, rest, left - 1, kept)
+    }
+  }
+}
+
+/// Runs one draw of `generator` from `tape`, telling `sink` of every choice and
+/// span, in a span of its own (D-1986, D-1987). `std::property` draws through it.
+fn draw_with<T>(generator: Generator<T>, tape: Tape, sink: fn(Note) -> Bool) -> Result<T, Stop> {
+  let source = Source { tape, count: 0, depth: 0, sink }
+  let (got, _) = in_span(source, fn(opened) { nested(opened, generator) })
+  got
+}
+
+test "a replay of zeros gives the simplest values" {
+  let zeros = Replay(fn(_) { 0 })
+  let keep = fn(_) { True }
+  assert draw_with(int(), zeros, keep) == Ok(0)
+  assert draw_with(int_between(5, 10), zeros, keep) == Ok(5)
+  assert draw_with(int_between(-10, -5), zeros, keep) == Ok(-5)
+  assert draw_with(u64(), zeros, keep) == Ok(0)
+  assert draw_with(i64(), zeros, keep) == Ok(0)
+  assert draw_with(bool(), zeros, keep) == Ok(False)
+  assert draw_with(float_between(2.0, 3.0), zeros, keep) == Ok(2.0)
+  assert draw_with(string(), zeros, keep) == Ok("")
+  assert draw_with(non_empty_list(scalar()), zeros, keep) == Ok([97])
+  assert draw_with(non_empty_list(ascii_string()), zeros, keep) == Ok([""])
+  assert draw_with(string_of("xyz"), zeros, keep) == Ok("")
+  assert draw_with(option(int()), zeros, keep) == Ok(None)
+  assert draw_with(result(int(), bool()), zeros, keep) == Ok(Ok(0))
+  assert draw_with(element("first", ["second"]), zeros, keep) == Ok("first")
+}
+
+test "a replay of the largest choices gives the far ends" {
+  let largest = Replay(fn(bound) { bound })
+  let keep = fn(_) { True }
+  assert draw_with(int_between(1, 6), largest, keep) == Ok(6)
+  assert draw_with(int_between(-6, -1), largest, keep) == Ok(-6)
+  assert draw_with(u8(), largest, keep) == Ok(255)
+  assert draw_with(u64(), largest, keep) == Ok(u64s::max_value)
+  assert draw_with(list(bool()), largest, keep) == Ok(lists::repeat(True, 100))
+  assert draw_with(element("first", ["second", "third"]), largest, keep) == Ok("third")
+  let assert Ok(not_a_number) = draw_with(float(), largest, keep)
+  assert floats::is_nan(not_a_number)
+}
+
+test "a generator makes as many choices for every draw of one shape" {
+  let fresh = fn(seed) {
+    Source { tape: Fresh(random::from_seed(seed)), count: 0, depth: 0, sink: fn(_) { True } }
+  }
+  let seeds = lists::range(0, 500)
+  let always = fn(generator: Generator<Int>, choices: Int) {
+    lists::all(seeds, fn(seed) {
+      let (_, after) = generator.run(fresh(seed))
+      after.count == choices
+    })
+  }
+  let always_float = fn(generator: Generator<Float>, choices: Int) {
+    lists::all(seeds, fn(seed) {
+      let (_, after) = generator.run(fresh(seed))
+      after.count == choices
+    })
+  }
+  assert always(int(), 2)
+  assert always(int_between(1, 6), 1)
+  assert always(int_between(-1, ints::max_safe), 2)
+  assert always(int_between(ints::min_safe, 1), 2)
+  assert always(map(i64(), fn(_) { 0 }), 2)
+  assert always(map(u64(), fn(_) { 0 }), 2)
+  assert always(map(f32(), fn(_) { 0 }), 4)
+  assert always_float(float(), 4)
+  assert always_float(finite_float(), 3)
+  assert always_float(float_between(-1.0, 1.0), 4)
+  assert always_float(float_between(0.0, 1.0), 3)
+  assert always_float(float_between(-3.0, -2.0), 3)
+  assert always_float(float_between(5.0, 5.0), 3)
+}
+
+test "a choice past the record overruns" {
+  let empty = Replay(fn(_) { -1 })
+  let keep = fn(_) { True }
+  assert draw_with(int(), empty, keep) == Err(Overrun)
+  assert draw_with(list(bool()), empty, keep) == Err(Overrun)
+  assert draw_with(constant(1), empty, keep) == Ok(1)
+  assert draw_with(int_between(1, 6), Replay(fn(bound) { bound + 1 }), keep) == Err(Overrun)
+}
+
+test "a sink that refuses makes the draw too large" {
+  let fresh = Fresh(random::from_seed(0))
+  assert draw_with(constant(1), fresh, fn(_) { False }) == Err(TooLarge)
+  let marks_only = fn(note) { note == Opened || note == Closed }
+  assert draw_with(constant(1), fresh, marks_only) == Ok(1)
+  assert draw_with(int(), fresh, marks_only) == Err(TooLarge)
+}
+
+test "a draw of more than 10,000 choices is too large" {
+  let fresh = Fresh(random::from_seed(0))
+  let keep = fn(_) { True }
+  assert draw_with(list_between(bool(), 10_001, 10_001), fresh, keep) == Err(TooLarge)
+  let assert Ok(most) = draw_with(list_between(bool(), 10_000, 10_000), fresh, keep)
+  assert lists::length(most) == 10_000
+  assert sample(list_between(int(), 5001, 5001), 0, 2) == []
+}
+
+// Combinators
+
+/// A generator that always gives `value` and makes no choice (D-1822).
+pub fn constant<T>(value: T) -> Generator<T> {
+  Generator { run: fn(source) { (Ok(value), source) } }
+}
+
+test "constant always gives its value" {
+  assert sample(constant(7), 0, 3) == [7, 7, 7]
+}
+
+/// Draws from `generator` and gives `f` of the value. It shrinks as `generator`
+/// does, and the value goes through `f` again after every shrink step (D-1803,
+/// D-1822).
+pub fn map<T, U>(generator: Generator<T>, f: fn(T) -> U) -> Generator<U> {
+  Generator {
+    run: fn(source) {
+      use value, after <- and_then(nested(source, generator))
+      (Ok(f(value)), after)
+    },
+  }
+}
+
+test "map applies its function to every value" {
+  let evens = map(int_between(0, 10), fn(n) { n * 2 })
+  assert lists::all(sample(evens, 0, 50), fn(n) { n % 2 == 0 })
+}
+
+/// Draws a value from `generator`, and then draws from the generator that
+/// `next` returns for it, so the parts of a value can depend on each other
+/// (D-1822).
+pub fn then<T, U>(generator: Generator<T>, next: fn(T) -> Generator<U>) -> Generator<U> {
+  Generator {
+    run: fn(source) {
+      use value, after <- and_then(nested(source, generator))
+      nested(after, next(value))
+    },
+  }
+}
+
+test "then draws from a generator that depends on the first value" {
+  fn ordered() -> Generator<(Int, Int)> {
+    use low <- then(int_between(0, 100))
+    use high <- map(int_between(low, 100))
+    (low, high)
+  }
+  assert lists::all(sample(ordered(), 0, 50), fn((low, high)) { low <= high })
+}
+
+/// Draws from `generator` until `keep` returns `True` for a value, ten times at
+/// most, and gives that value. When no draw passes, the draw is rejected
+/// (D-1812, D-1850).
+pub fn filter<T>(generator: Generator<T>, keep: fn(T) -> Bool) -> Generator<T> {
+  Generator { run: fn(source) { attempt(source, generator, keep, filter_tries) } }
+}
+
+test "filter keeps only what passes" {
+  let odd = filter(int_between(0, 100), fn(n) { n % 2 == 1 })
+  assert lists::all(sample(odd, 0, 50), fn(n) { n % 2 == 1 })
+}
+
+test "a filter that keeps nothing is rejected" {
+  let fresh = Fresh(random::from_seed(0))
+  let nothing = filter(int(), fn(_) { False })
+  assert draw_with(nothing, fresh, fn(_) { True }) == Err(Rejected)
+  assert sample(nothing, 0, 3) == []
+}
+
+/// The attempts of `filter`, each in a span of its own, with `tries` left.
+fn attempt<T>(
+  source: Source,
+  generator: Generator<T>,
+  keep: fn(T) -> Bool,
+  tries: Int,
+) -> (Result<T, Stop>, Source) {
+  case tries <= 0 {
+    True => (Err(Rejected), source)
+    False => {
+      let (got, after) = in_span(source, fn(opened) { nested(opened, generator) })
+      case got {
+        Ok(value) when keep(value) => (Ok(value), after)
+        Ok(_) => attempt(after, generator, keep, tries - 1)
+        Err(stop) => (Err(stop), after)
+      }
+    }
+  }
+}
+
+/// Draws from `first` or from one of `others`, each equally likely. Shrinking
+/// moves toward `first` (D-1822).
+pub fn one_of<T>(first: Generator<T>, others: List<Generator<T>>) -> Generator<T> {
+  let all = [first, ..others]
+  let last = lists::length(others)
+  Generator {
+    run: fn(source) {
+      use opened <- in_span(source)
+      use index, chose <- and_then(decide(opened, last, evenly))
+      let assert Some(branch) = lists::get(all, index)
+      nested(chose, branch)
+    },
+  }
+}
+
+test "one_of draws from one of its generators" {
+  let small_or_large = one_of(int_between(0, 9), [int_between(1000, 1009)])
+  let values = sample(small_or_large, 0, 50)
+  assert lists::all(values, fn(n) { n <= 9 || n >= 1000 })
+  assert sample(one_of(constant(1), []), 0, 2) == [1, 1]
+}
+
+/// Gives `first` or one of `others`, each equally likely. Shrinking moves toward
+/// `first` (D-1822).
+pub fn element<T>(first: T, others: List<T>) -> Generator<T> {
+  let all = [first, ..others]
+  let last = lists::length(others)
+  Generator {
+    run: fn(source) {
+      use index, after <- and_then(decide(source, last, evenly))
+      let assert Some(value) = lists::get(all, index)
+      (Ok(value), after)
+    },
+  }
+}
+
+test "element gives one of its values" {
+  let side = element("heads", ["tails"])
+  assert lists::all(sample(side, 0, 20), fn(s) { s == "heads" || s == "tails" })
+}
+
+/// Draws from one of the generators, each as likely as its weight is large
+/// among the weights. A weight of zero or less leaves its generator out, and
+/// when every weight is so, it draws from `first`'s generator. Weights whose sum
+/// passes `int::max_safe` are scaled down in proportion (D-1850, D-1985).
+/// Shrinking moves toward `first`.
+pub fn frequency<T>(first: (Int, Generator<T>), others: List<(Int, Generator<T>)>) -> Generator<T> {
+  let kept = lists::filter([first, ..others], fn((weight, _)) { weight > 0 })
+  let (_, fallback) = first
+  case kept {
+    [] => fallback
+    _ => {
+      let weights = scaled(lists::map(kept, fn((weight, _)) { weight }))
+      let generators = lists::map(kept, fn((_, generator)) { generator })
+      let total = lists::sum(weights, 0)
+      let last = lists::length(kept) - 1
+      let pick = fn(generator, _) { weighted(generator, weights, total) }
+      Generator {
+        run: fn(source) {
+          use opened <- in_span(source)
+          use index, chose <- and_then(decide(opened, last, pick))
+          let assert Some(branch) = lists::get(generators, index)
+          nested(chose, branch)
+        },
+      }
+    }
+  }
+}
+
+test "frequency leaves out a generator whose weight is zero" {
+  let others = [(1, constant(1)), (0, constant(2))]
+  let mostly_zero = frequency((9, constant(0)), others)
+  assert lists::all(sample(mostly_zero, 0, 100), fn(n) { n == 0 || n == 1 })
+}
+
+test "frequency scales weights whose sum passes max_safe" {
+  let heavy = frequency((ints::max_safe, constant(1)), [
+    (ints::max_safe, constant(2)),
+    (1, constant(3)),
+  ])
+  let values = sample(heavy, 0, 100)
+  assert lists::contains(values, 1) && lists::contains(values, 2)
+  let none_positive = frequency((0, constant(1)), [(-1, constant(2))])
+  assert sample(none_positive, 0, 3) == [1, 1, 1]
+}
+
+@target(native)
+test "frequency scales weights whose sum passes Int" {
+  let half = ints::max_value / 2
+  let heavy = frequency((half, constant(1)), [(half, constant(2)), (half, constant(3))])
+  let values = sample(heavy, 0, 100)
+  assert lists::contains(values, 1) && lists::contains(values, 2) && lists::contains(values, 3)
+}
+
+/// `weights`, all positive, scaled down in proportion when their sum could pass
+/// `int::max_safe`, each kept at 1 at least (D-1985).
+fn scaled(weights: List<Int>) -> List<Int> {
+  let share = ints::max_safe / lists::length(weights)
+  let largest = lists::fold(weights, 0, ints::max)
+  case largest <= share {
+    True => weights
+    False => {
+      let divisor = largest / share + 1
+      lists::map(weights, fn(weight) { ints::max(weight / divisor, 1) })
+    }
+  }
+}
+
+/// A fresh index into `weights`, each as likely as its weight among `total`.
+fn weighted(
+  generator: random::Generator,
+  weights: List<Int>,
+  total: Int,
+) -> (Int, random::Generator) {
+  let (roll, next) = random::next_int_between(generator, 0, total - 1)
+  (index_of_roll(weights, roll, 0), next)
+}
+
+/// The index of the weight in `weights` whose share holds `roll`, counting from
+/// `index`.
+fn index_of_roll(weights: List<Int>, roll: Int, index: Int) -> Int {
+  case weights {
+    [weight, ..rest] when roll >= weight => index_of_roll(rest, roll - weight, index + 1)
+    _ => index
+  }
+}
+
+/// Draws from `first` and then from `second`, and gives both as a tuple (D-1822).
+pub fn pair<A, B>(first: Generator<A>, second: Generator<B>) -> Generator<(A, B)> {
+  Generator {
+    run: fn(source) {
+      use a, after_first <- and_then(nested(source, first))
+      use b, after_second <- and_then(nested(after_first, second))
+      (Ok((a, b)), after_second)
+    },
+  }
+}
+
+test "pair draws a tuple" {
+  let cells = pair(int_between(0, 7), bool())
+  assert lists::all(sample(cells, 0, 20), fn((column, _)) { column >= 0 && column <= 7 })
+}
+
+/// Draws from `first`, `second` and `third` in that order, and gives the three
+/// values as a tuple (D-1822).
+pub fn triple<A, B, C>(
+  first: Generator<A>,
+  second: Generator<B>,
+  third: Generator<C>,
+) -> Generator<(A, B, C)> {
+  Generator {
+    run: fn(source) {
+      use a, after_first <- and_then(nested(source, first))
+      use b, after_second <- and_then(nested(after_first, second))
+      use c, after_third <- and_then(nested(after_second, third))
+      (Ok((a, b, c)), after_third)
+    },
+  }
+}
+
+test "triple draws three values" {
+  let colors = triple(u8(), u8(), u8())
+  assert lists::length(sample(colors, 0, 4)) == 4
+}
+
+/// A generator that calls `make` each time it draws, and draws from the
+/// generator that `make` returns, so a generator can refer to itself. A
+/// recursion that does not stop by itself is ended by the limits on choices
+/// and on nesting, and the draw is rejected (D-1805, D-1822).
+pub fn lazy<T>(make: fn() -> Generator<T>) -> Generator<T> {
+  Generator { run: fn(source) { nested(source, make()) } }
+}
+
+test "lazy lets a generator refer to itself" {
+  fn depth() -> Generator<Int> {
+    let deeper = map(lazy(depth), fn(d) { d + 1 })
+    one_of(constant(0), [deeper])
+  }
+  assert lists::all(sample(depth(), 0, 50), fn(d) { d >= 0 })
+}
+
+test "generators nest at most 500 deep" {
+  let fresh = Fresh(random::from_seed(0))
+  let keep = fn(_) { True }
+  let deepest = lists::fold(lists::range(0, 499), constant(0), fn(inner, _) {
+    map(inner, fn(n) { n + 1 })
+  })
+  assert draw_with(deepest, fresh, keep) == Ok(499)
+  let deeper = map(deepest, fn(n) { n + 1 })
+  assert draw_with(deeper, fresh, keep) == Err(TooLarge)
+}
+
+test "a runaway lazy is rejected" {
+  fn forever() -> Generator<Int> {
+    lazy(forever)
+  }
+  let fresh = Fresh(random::from_seed(0))
+  assert draw_with(forever(), fresh, fn(_) { True }) == Err(TooLarge)
+  assert sample(forever(), 0, 3) == []
+}
+
+// Numbers and Bool
+
+/// Gives `False` or `True`, each equally likely. Shrinking moves toward `False`.
+pub fn bool() -> Generator<Bool> {
+  Generator {
+    run: fn(source) {
+      use index, after <- and_then(decide(source, 1, evenly))
+      (Ok(index == 1), after)
+    },
+  }
+}
+
+test "bool gives both values" {
+  let flags = sample(bool(), 0, 100)
+  assert lists::contains(flags, True) && lists::contains(flags, False)
+}
+
+/// Gives an `Int` from `int::min_safe` to `int::max_safe`, on every target. It
+/// favors small numbers and the two bounds, and shrinks toward 0, to the
+/// positive number before the negative one of the same size (D-1819). It makes
+/// two choices, the size and then the sign, so no step of a draw leaves `Int`.
+pub fn int() -> Generator<Int> {
+  let favored = [ints::max_safe]
+  Generator {
+    run: fn(source) {
+      use size, after_size <- and_then(choose(source, ints::max_safe, favored))
+      use negative, after_sign <- and_then(decide(after_size, 1, evenly))
+      let value = case negative {
+        1 => 0 - size
+        _ => size
+      }
+      (Ok(value), after_sign)
+    },
+  }
+}
+
+test "int stays in the safe range" {
+  let numbers = sample(int(), 0, 100)
+  assert lists::all(numbers, fn(n) { n >= ints::min_safe && n <= ints::max_safe })
+}
+
+/// Gives an `Int` from `low` to `high`, both included, and swaps bounds given the
+/// wrong way round (D-654, D-1819). It favors the two bounds and the numbers
+/// near 0 in the range, and shrinks toward 0 when the range holds it, and
+/// otherwise toward the bound nearer to 0. A range wider than
+/// `int::max_safe` takes two choices (D-1803). On JS it panics when a drawn
+/// number is outside the safe range, which needs a bound outside it (D-037).
+pub fn int_between(low: Int, high: Int) -> Generator<Int> {
+  let start = ints::min(low, high)
+  let end = ints::max(low, high)
+  let target = ints::clamp(0, start, end)
+  let start_bits = bits_of(start)
+  let target_bits = bits_of(target)
+  let end_bits = bits_of(end)
+  let span = u64s::wrapping_sub(end_bits, start_bits)
+  case span <= safe_span {
+    True => narrow_between(target, end - target, target - start)
+    False => map(wide_between(start_bits, target_bits, end_bits), int_of)
+  }
+}
+
+test "int_between includes both bounds and swaps them" {
+  assert lists::all(sample(int_between(1, 6), 0, 100), fn(n) { n >= 1 && n <= 6 })
+  assert lists::all(sample(int_between(6, 1), 0, 100), fn(n) { n >= 1 && n <= 6 })
+  assert sample(int_between(3, 3), 0, 2) == [3, 3]
+}
+
+@target(native)
+test "int_between of the whole range covers both halves" {
+  let values = sample(int_between(ints::min_value, ints::max_value), 0, 100)
+  assert lists::any(values, fn(n) { n < ints::min_safe })
+  assert lists::any(values, fn(n) { n > ints::max_safe })
+  let largest = Replay(fn(bound) { bound })
+  let whole = int_between(ints::max_value, ints::min_value)
+  assert draw_with(whole, largest, fn(_) { True }) == Ok(ints::min_value)
+  assert draw_with(i64(), largest, fn(_) { True }) == Ok(i64s::min_value)
+}
+
+/// `int_between` for a range of at most `int::max_safe` numbers past `target`,
+/// with `up` of them above it and `down` below: one choice.
+fn narrow_between(target: Int, up: Int, down: Int) -> Generator<Int> {
+  let favored = bound_indices(up, down)
+  Generator {
+    run: fn(source) {
+      use index, after <- and_then(choose(source, up + down, favored))
+      (Ok(target + zigzag(index, up, down)), after)
+    },
+  }
+}
+
+/// Gives any `Float`: finite values of every size, both zeros, both infinities
+/// and NaN (D-1820). It draws a kind, a sign, an exponent and a fraction, and
+/// shrinks toward `0.0`, to whole numbers before fractions and to finite values
+/// before the infinities and NaN.
+pub fn float() -> Generator<Float> {
+  Generator {
+    run: fn(source) {
+      use kind, after_kind <- and_then(decide(source, 2, float_kind))
+      use negative, after_sign <- and_then(decide(after_kind, 1, evenly))
+      use size, after_size <- and_then(float_size(after_sign, float_format))
+      let value = case kind {
+        0 => size
+        1 => floats::infinity
+        _ => floats::nan
+      }
+      (Ok(signed(value, negative)), after_size)
+    },
+  }
+}
+
+test "float also gives values that are not finite" {
+  let values = sample(float(), 0, 1000)
+  assert lists::any(values, fn(x) { !floats::is_finite(x) })
+  assert lists::all(values, fn(x) { x == x })
+}
+
+test "a float is never -0.0 at choice 0" {
+  let zeros = Replay(fn(_) { 0 })
+  let keep = fn(_) { True }
+  let drawn = [
+    draw_with(float(), zeros, keep),
+    draw_with(finite_float(), zeros, keep),
+    draw_with(float_between(-1.0, 1.0), zeros, keep),
+  ]
+  assert lists::all(drawn, fn(x) { "{x:?}" == "Ok(0.0)" })
+  let single = draw_with(f32(), zeros, keep)
+  assert "{single:?}" == "Ok(0.0)"
+}
+
+/// Gives any finite `Float`, both zeros included, from a sign, an exponent and
+/// a fraction (D-1820).
+pub fn finite_float() -> Generator<Float> {
+  Generator {
+    run: fn(source) {
+      use negative, after_sign <- and_then(decide(source, 1, evenly))
+      use size, after_size <- and_then(float_size(after_sign, float_format))
+      (Ok(signed(size, negative)), after_size)
+    },
+  }
+}
+
+test "finite_float gives finite values only" {
+  assert lists::all(sample(finite_float(), 0, 1000), floats::is_finite)
+}
+
+/// Gives a finite `Float` from `low` to `high`, both included, and swaps bounds
+/// given the wrong way round. An infinite bound stands for the largest finite
+/// value of its sign and a NaN bound for `0.0`. It shrinks toward `0.0` when the
+/// range holds it, and otherwise toward the bound nearer to it (D-1820,
+/// D-1850).
+pub fn float_between(low: Float, high: Float) -> Generator<Float> {
+  let first = finite_bound(low)
+  let second = finite_bound(high)
+  let start = floats::min(first, second)
+  let end = floats::max(first, second)
+  let target = floats::clamp(0.0, start, end)
+  let above = end - target
+  let below = target - start
+  // Side 0 is above the target unless only the side below has room, and a
+  // range with room on one side makes no side choice.
+  let up_first = above > 0.0 || below <= 0.0
+  let sides = case above > 0.0 && below > 0.0 {
+    True => 1
+    False => 0
+  }
+  Generator {
+    run: fn(source) {
+      use kind, after_kind <- and_then(decide(source, 3, between_kind))
+      use side, after_side <- and_then(decide(after_kind, sides, evenly))
+      let fresh = case kind {
+        0 => fresh_parts
+        1 => even_parts
+        _ => no_parts
+      }
+      use (fraction, exponent), after_parts <-
+        and_then(float_parts(after_side, float_format, fresh))
+      let up = side == 0 && up_first
+      let room = case up {
+        True => above
+        False => below
+      }
+      let size = floats::from_int(fraction) * power_of_two(exponent)
+      let distance = case kind {
+        0 when size <= room => size
+        3 => 0.0
+        _ => room * (floats::from_int(fraction) / fractions)
+      }
+      let value = case (kind, up) {
+        (2, True) => end
+        (2, False) => start
+        (_, True) => target + distance
+        _ => target - distance
+      }
+      (Ok(floats::clamp(value, start, end)), after_parts)
+    },
+  }
+}
+
+test "float_between stays within its bounds" {
+  let shares = sample(float_between(0.0, 1.0), 0, 100)
+  assert lists::all(shares, fn(x) { x >= 0.0 && x <= 1.0 })
+}
+
+test "float_between of the infinities is finite" {
+  let everything = sample(float_between(floats::neg_infinity, floats::infinity), 0, 200)
+  assert lists::all(everything, floats::is_finite)
+  let shares = sample(float_between(floats::nan, 1.0), 0, 100)
+  assert lists::all(shares, fn(x) { x >= 0.0 && x <= 1.0 })
+  let negative = sample(float_between(-2.0, -1.0), 0, 100)
+  assert lists::all(negative, fn(x) { x >= -2.0 && x <= -1.0 })
+}
+
+test "float_between spreads its values over the range" {
+  let shares = sample(float_between(0.0, 1.0), 0, 100)
+  assert lists::count(shares, fn(x) { x > 1.0e-6 && x < 1.0 }) >= 60
+  let away = sample(float_between(2.0, 3.0), 0, 100)
+  assert lists::count(away, fn(x) { x > 2.0 && x < 3.0 }) >= 60
+  let below = sample(float_between(-3.0, -2.0), 0, 100)
+  assert lists::count(below, fn(x) { x > -3.0 && x < -2.0 }) >= 60
+  let values = sample(float(), 0, 200)
+  assert lists::any(values, fn(x) { x == 1.0 || x == -1.0 })
+}
+
+/// A bound of `float_between` as a finite number (D-1850).
+fn finite_bound(x: Float) -> Float {
+  case {
+    floats::is_nan(x) => 0.0
+    x == floats::infinity => floats::max_value
+    x == floats::neg_infinity => floats::min_value
+    _ => x
+  }
+}
+
+/// The kind of a drawn float: 0 finite, 1 infinite, 2 NaN. A fresh kind is
+/// finite nine times in ten.
+fn float_kind(generator: random::Generator, _bound: Int) -> (Int, random::Generator) {
+  let (roll, next) = random::next_int_between(generator, 1, 20)
+  case roll {
+    19 => (1, next)
+    20 => (2, next)
+    _ => (0, next)
+  }
+}
+
+/// The kind of a draw of `float_between`: 0 the target moved by m × 2^e when
+/// that stays in the range, 1 a point spread evenly over the side, 2 the bound
+/// of the side, 3 the target itself. A fresh kind is spread seven times in ten,
+/// moved one time in five, and each of the others one time in twenty (D-1818).
+/// A fresh point spread over the side takes a fraction drawn evenly.
+fn between_kind(generator: random::Generator, _bound: Int) -> (Int, random::Generator) {
+  let (roll, next) = random::next_int_between(generator, 1, 20)
+  case {
+    roll <= 4 => (0, next)
+    roll == 19 => (2, next)
+    roll == 20 => (3, next)
+    _ => (1, next)
+  }
+}
+
+/// `x`, negated when `negative` is 1.
+fn signed(x: Float, negative: Int) -> Float {
+  case negative {
+    1 => floats::neg(x)
+    _ => x
+  }
+}
+
+/// The fraction and the exponent of a finite float m × 2^e of `format`: two
+/// choices, the exponent in zig-zag order around 0 and then the fraction, which
+/// index 0 makes 0 (D-1820). A fresh tape draws both parts first with `fresh`,
+/// such as `fresh_parts`, and then records them.
+fn float_parts(
+  source: Source,
+  format: Format,
+  fresh: fn(random::Generator, Format) -> (Int, Int, random::Generator),
+) -> (Result<(Int, Int), Stop>, Source) {
+  let up = format.highest
+  let down = 0 - format.lowest
+  let (wanted_fraction, wanted_exponent, tape) = case source.tape {
+    Fresh(generator) => {
+      let (fraction, exponent, next) = fresh(generator, format)
+      (fraction, exponent, Fresh(next))
+    }
+    Replay(_) => (0, 0, source.tape)
+  }
+  let exponent_part = given(zigzag_index(wanted_exponent, up, down))
+  let fraction_part = given(wanted_fraction)
+  use index, after_exponent <- and_then(decide(Source { ..source, tape }, up + down, exponent_part))
+  use fraction, after <- and_then(decide(after_exponent, format.fraction_top, fraction_part))
+  (Ok((fraction, zigzag(index, up, down))), after)
+}
+
+/// A fresh fraction and exponent of `format`, with the bias of D-1818: a whole
+/// number up to 16 one time in four, a small multiple of 1/2, 1/4, 1/8 or 1/16
+/// one time in sixteen, a number from about 10⁻⁶ to 10⁶ three times in eight,
+/// any value three times in sixteen, and otherwise the largest finite value or
+/// the smallest above 0.
+fn fresh_parts(generator: random::Generator, format: Format) -> (Int, Int, random::Generator) {
+  let (style, next) = random::next_int_between(generator, 1, 16)
+  case {
+    style <= 4 => {
+      let (fraction, after) = random::next_int_between(next, 0, small)
+      (fraction, 0, after)
+    }
+    style == 5 => {
+      let (fraction, after_fraction) = random::next_int_between(next, 0, small)
+      let (exponent, after) = random::next_int_between(after_fraction, -4, -1)
+      (fraction, exponent, after)
+    }
+    style <= 11 => {
+      let (fraction, after_fraction) = random::next_int_between(next, 0, format.fraction_top)
+      let (shift, after) = random::next_int_between(after_fraction, -20, 20)
+      (fraction, format.unit + shift, after)
+    }
+    style <= 14 => {
+      let (fraction, after_fraction) = random::next_int_between(next, 0, format.fraction_top)
+      let (exponent, after) =
+        random::next_int_between(after_fraction, format.lowest, format.highest)
+      (fraction, exponent, after)
+    }
+    style == 15 => (format.fraction_top, format.highest, next)
+    _ => (1, format.lowest, next)
+  }
+}
+
+/// A fresh fraction drawn evenly, with the exponent 0, for a point that
+/// `float_between` spreads over a range.
+fn even_parts(generator: random::Generator, format: Format) -> (Int, Int, random::Generator) {
+  let (fraction, next) = random::next_int_between(generator, 0, format.fraction_top)
+  (fraction, 0, next)
+}
+
+/// Fresh parts that are both 0, for a draw that does not use them.
+fn no_parts(generator: random::Generator, _format: Format) -> (Int, Int, random::Generator) {
+  (0, 0, generator)
+}
+
+/// A finite, non-negative float of `format` from `float_parts`, as a `Float`.
+fn float_size(source: Source, format: Format) -> (Result<Float, Stop>, Source) {
+  use (fraction, exponent), after <- and_then(float_parts(source, format, fresh_parts))
+  (Ok(floats::from_int(fraction) * power_of_two(exponent)), after)
+}
+
+/// 2^e, exactly, for e from −1074 to 1023: built by steps of 2³² and a shift,
+/// never with `float::pow` (D-1820, D-1987).
+fn power_of_two(e: Int) -> Float {
+  case {
+    e >= 32 => power_of_two(e - 32) * two_to_32
+    e <= -32 => power_of_two(e + 32) * two_to_minus_32
+    e >= 0 => floats::from_int(1 << e)
+    _ => 1.0 / floats::from_int(1 << (0 - e))
+  }
+}
+
+/// Gives any `I8`, and shrinks toward 0 (D-1819).
+pub fn i8() -> Generator<I8> {
+  map(int_between(-128, 127), i8s::wrapping_from_int)
+}
+
+/// Gives any `I16`, and shrinks toward 0 (D-1819).
+pub fn i16() -> Generator<I16> {
+  map(int_between(-32_768, 32_767), i16s::wrapping_from_int)
+}
+
+/// Gives any `I32`, and shrinks toward 0 (D-1819).
+pub fn i32() -> Generator<I32> {
+  map(int_between(-2_147_483_648, 2_147_483_647), i32s::wrapping_from_int)
+}
+
+/// Gives any `I64` from two choices of 32 bits, and shrinks toward 0 (D-1819).
+pub fn i64() -> Generator<I64> {
+  let start = u64s::wrapping_from_i64(i64s::min_value)
+  let end = u64s::wrapping_from_i64(i64s::max_value)
+  map(wide_between(start, 0, end), i64s::wrapping_from_u64)
+}
+
+/// Gives any `U8`, and shrinks toward 0 (D-1819).
+pub fn u8() -> Generator<U8> {
+  map(int_between(0, 255), u8s::wrapping_from_int)
+}
+
+/// Gives any `U16`, and shrinks toward 0 (D-1819).
+pub fn u16() -> Generator<U16> {
+  map(int_between(0, 65_535), u16s::wrapping_from_int)
+}
+
+/// Gives any `U32`, and shrinks toward 0 (D-1819).
+pub fn u32() -> Generator<U32> {
+  map(int_between(0, 4_294_967_295), u32s::wrapping_from_int)
+}
+
+/// Gives any `U64` from two choices of 32 bits, and shrinks toward 0 (D-1819).
+pub fn u64() -> Generator<U64> {
+  wide_between(0, 0, u64s::max_value)
+}
+
+test "the sized integers cover their types" {
+  assert lists::length(sample(u8(), 0, 10)) == 10
+  assert lists::length(sample(i8(), 0, 10)) == 10
+  assert lists::length(sample(u64(), 0, 10)) == 10
+}
+
+/// Gives any `F32`, with the infinities and NaN, as `float` does for `Float`
+/// (D-1820). A finite one is m × 2^e with m below 2²⁴ and e from −149 to 104,
+/// which an `F32` holds exactly.
+pub fn f32() -> Generator<F32> {
+  Generator {
+    run: fn(source) {
+      use kind, after_kind <- and_then(decide(source, 2, float_kind))
+      use negative, after_sign <- and_then(decide(after_kind, 1, evenly))
+      use size, after_size <- and_then(float_size(after_sign, f32_format))
+      let value = case kind {
+        0 => f32s::from_float(size)
+        1 => f32s::infinity
+        _ => f32s::nan
+      }
+      let drawn = case negative {
+        1 => f32s::neg(value)
+        _ => value
+      }
+      (Ok(drawn), after_size)
+    },
+  }
+}
+
+test "f32 draws values" {
+  assert lists::length(sample(f32(), 0, 10)) == 10
+}
+
+// Text and bytes
+
+/// The Unicode scalar value at `index`: index 0 is `a`, the indices below 128
+/// are ASCII from there round, and the others count up, past the surrogates.
+fn scalar_at(index: Int) -> Int {
+  case {
+    index < 128 => (index + 97) % 128
+    index < 0xD800 => index
+    _ => index + 2048
+  }
+}
+
+/// A fresh index of `scalar_at`: ASCII four times in five (D-1818).
+fn mostly_ascii(generator: random::Generator, bound: Int) -> (Int, random::Generator) {
+  let (roll, next) = random::next_int_between(generator, 1, 5)
+  case roll <= 4 {
+    True => random::next_int_between(next, 0, 127)
+    False => random::next_int_between(next, 0, bound)
+  }
+}
+
+/// A generator of Unicode scalar values, mostly ASCII, that shrinks toward
+/// `a`.
+fn scalar() -> Generator<Int> {
+  Generator {
+    run: fn(source) {
+      use index, after <- and_then(decide(source, scalar_top, mostly_ascii))
+      (Ok(scalar_at(index)), after)
+    },
+  }
+}
+
+/// A generator of the printable ASCII characters, U+0020 to U+007E, each equally
+/// likely, that shrinks toward `a`.
+fn printable() -> Generator<Int> {
+  Generator {
+    run: fn(source) {
+      use index, after <- and_then(decide(source, 94, evenly))
+      (Ok(32 + (index + 65) % 95), after)
+    },
+  }
+}
+
+/// The string of `values`, which are all scalar values.
+fn text_of(values: List<Int>) -> String {
+  let assert Ok(text) = strings::from_code_point_values(values)
+  text
+}
+
+/// Gives a `String` of any Unicode scalar values, most of them ASCII, short on
+/// average and at most 100 code points long. Shrinking moves toward shorter
+/// strings and toward the letter `a` (D-1818, D-1850).
+pub fn string() -> Generator<String> {
+  map(list(scalar()), text_of)
+}
+
+test "string gives short strings" {
+  assert lists::all(sample(string(), 0, 100), fn(text) { strings::length(text) <= 100 })
+}
+
+/// Gives a `String` of printable ASCII characters, U+0020 to U+007E, with the
+/// lengths of `string`. Shrinking moves toward `a` (D-1850).
+pub fn ascii_string() -> Generator<String> {
+  map(list(printable()), text_of)
+}
+
+test "ascii_string gives printable ASCII only" {
+  let texts = sample(ascii_string(), 0, 100)
+  assert lists::all(texts, fn(text) {
+    lists::all(strings::to_code_point_values(text), fn(c) { c >= 32 && c <= 126 })
+  })
+}
+
+/// Gives a `String` whose code points all come from `alphabet`, with the lengths
+/// of `string`. An empty `alphabet` gives only `""`. Shrinking moves toward
+/// shorter strings and toward the first code point of `alphabet` (D-1850).
+pub fn string_of(alphabet: String) -> Generator<String> {
+  case strings::to_code_points(alphabet) {
+    [] => constant("")
+    [first, ..others] => map(list(element(first, others)), fn(parts) { strings::join(parts, "") })
+  }
+}
+
+test "string_of uses only its alphabet" {
+  let texts = sample(string_of("ab"), 0, 100)
+  assert lists::all(texts, fn(text) {
+    lists::all(strings::to_code_points(text), fn(c) { c == "a" || c == "b" })
+  })
+  assert sample(string_of(""), 0, 2) == ["", ""]
+}
+
+/// Gives a `Bytes` value of any bytes, short on average and at most 100 long.
+/// Shrinking moves toward shorter values and toward zero bytes (D-1818).
+pub fn bytes() -> Generator<byte_strings::Bytes> {
+  map(list(u8()), byte_strings::from_list)
+}
+
+test "bytes gives short values" {
+  assert lists::all(sample(bytes(), 0, 100), fn(data) { byte_strings::length(data) <= 100 })
+}
+
+// Collections
+
+/// Gives a list whose elements are drawn from `elements`, short on average, often
+/// empty and at most 100 long (D-1818). Each element follows a continue flag,
+/// and the two are a span, so shrinking removes elements and then makes the
+/// ones that stay simpler.
+pub fn list<T>(elements: Generator<T>) -> Generator<List<T>> {
+  list_between(elements, 0, max_length)
+}
+
+test "list gives lists of drawn elements" {
+  let rolls = sample(list(int_between(1, 6)), 0, 100)
+  assert lists::all(rolls, fn(xs) {
+    lists::length(xs) <= 100 && lists::all(xs, fn(n) { n >= 1 && n <= 6 })
+  })
+}
+
+/// As `list`, with at least one element (D-1821).
+pub fn non_empty_list<T>(elements: Generator<T>) -> Generator<List<T>> {
+  list_between(elements, 1, max_length)
+}
+
+test "non_empty_list never gives the empty list" {
+  let flags = sample(non_empty_list(bool()), 0, 100)
+  assert lists::all(flags, fn(xs) { !lists::is_empty(xs) })
+}
+
+/// Gives a list of `low` to `high` elements, both included. A bound below zero
+/// counts as zero, and the bounds swap when given the wrong way round
+/// (D-1850). The first `low` elements take no flag. Past `low` a list is short
+/// on average, and longer the wider the range is past 100 (D-1818).
+pub fn list_between<T>(elements: Generator<T>, low: Int, high: Int) -> Generator<List<T>> {
+  let fewest = ints::max(ints::min(low, high), 0)
+  let most = ints::max(ints::max(low, high), 0)
+  Generator {
+    run: fn(source) {
+      let (flag, planned) = list_plan(source, most - fewest)
+      drawn_elements(planned, elements, flag, fewest, most, 0, [])
+    },
+  }
+}
+
+test "list_between bounds the length" {
+  let hands = sample(list_between(int_between(1, 52), 5, 7), 0, 50)
+  assert lists::all(hands, fn(xs) { lists::length(xs) >= 5 && lists::length(xs) <= 7 })
+}
+
+test "list lengths follow their bounds" {
+  let long = sample(list_between(bool(), 0, 1000), 0, 300)
+  assert lists::any(long, fn(xs) { lists::length(xs) > 100 })
+  let lengths = sample(list(bool()), 0, 500)
+    |> lists::map(_, lists::length)
+  assert lists::contains(lengths, 0) && lists::contains(lengths, 100)
+}
+
+test "list_between reads a bound below zero as zero" {
+  assert sample(list_between(bool(), -5, -1), 0, 3) == [[], [], []]
+  let lengths = sample(list_between(bool(), 3, -2), 0, 50)
+    |> lists::map(_, lists::length)
+  assert lists::all(lengths, fn(n) { n <= 3 })
+}
+
+/// The elements of `list_between` from the `taken`th on, after `drawn`.
+fn drawn_elements<T>(
+  source: Source,
+  elements: Generator<T>,
+  flag: fn(random::Generator, Int) -> (Int, random::Generator),
+  fewest: Int,
+  most: Int,
+  taken: Int,
+  drawn: List<T>,
+) -> (Result<List<T>, Stop>, Source) {
+  case {
+    taken < fewest => {
+      let (got, after) = in_span(source, fn(opened) { nested(opened, elements) })
+      case got {
+        Ok(value) => {
+          let longer = lists::push(drawn, value)
+          drawn_elements(after, elements, flag, fewest, most, taken + 1, longer)
+        }
+        Err(stop) => (Err(stop), after)
+      }
+    }
+    taken >= most => (Ok(drawn), source)
+    _ => {
+      let (got, after) = in_span(source, fn(opened) { flagged(opened, elements, flag) })
+      case got {
+        Ok(Some(value)) => {
+          let longer = lists::push(drawn, value)
+          drawn_elements(after, elements, flag, fewest, most, taken + 1, longer)
+        }
+        Ok(None) => (Ok(drawn), after)
+        Err(stop) => (Err(stop), after)
+      }
+    }
+  }
+}
+
+/// A continue flag, drawn fresh with `flag`, and, when it is 1, an element drawn
+/// from `elements`.
+fn flagged<T>(
+  source: Source,
+  elements: Generator<T>,
+  flag: fn(random::Generator, Int) -> (Int, random::Generator),
+) -> (Result<Option<T>, Stop>, Source) {
+  use continued, after_flag <- and_then(decide(source, 1, flag))
+  case continued {
+    1 => {
+      use value, after <- and_then(nested(after_flag, elements))
+      (Ok(Some(value)), after)
+    }
+    _ => (Ok(None), after_flag)
+  }
+}
+
+/// Gives `None`, or `Some` of a value drawn from `value`. Shrinking moves toward
+/// `None`.
+pub fn option<T>(value: Generator<T>) -> Generator<Option<T>> {
+  one_of(constant(None), [map(value, Some)])
+}
+
+test "option gives None and Some" {
+  let values = sample(option(constant(1)), 0, 100)
+  assert lists::contains(values, None) && lists::contains(values, Some(1))
+}
+
+/// Gives `Ok` of a value drawn from `ok`, or `Err` of a value drawn from `error`.
+/// Shrinking moves toward `Ok`.
+pub fn result<T, E>(ok: Generator<T>, error: Generator<E>) -> Generator<Result<T, E>> {
+  one_of(map(ok, Ok), [map(error, Err)])
+}
+
+test "result gives Ok and Err" {
+  let values = sample(result(constant(1), constant("no")), 0, 100)
+  assert lists::contains(values, Ok(1)) && lists::contains(values, Err("no"))
+}
+
+/// Gives a `Map` built from a drawn list of pairs of a key from `keys` and a
+/// value from `values`, so a key drawn twice keeps its last value and the map
+/// can be smaller than the list (D-1821). Shrinking removes entries.
+pub fn map_of<K, V>(keys: Generator<K>, values: Generator<V>) -> Generator<maps::Map<K, V>> {
+  map(list(pair(keys, values)), maps::from_list)
+}
+
+test "map_of draws keys and values" {
+  let stock = sample(map_of(int_between(1, 9), bool()), 0, 50)
+  assert lists::all(stock, fn(m) { lists::all(maps::keys(m), fn(k) { k >= 1 && k <= 9 }) })
+}
+
+/// Gives a `Set` built from a drawn list of elements, so it can be smaller than
+/// that list (D-1821). Shrinking removes elements.
+pub fn set_of<T>(elements: Generator<T>) -> Generator<set::Set<T>> {
+  map(list(elements), set::from_list)
+}
+
+test "set_of draws elements" {
+  let hands = sample(set_of(int_between(1, 6)), 0, 50)
+  assert lists::all(hands, fn(s) { set::size(s) <= 6 })
+}
+
+test "fixed seeds draw pinned values" {
+  // The values a seed gives are not promised across versions, but within one
+  // they are (D-1808), and a change of them should be a change of this test.
+  let drawn_1 = sample(int(), 2026, 4)
+  assert "{drawn_1:?}" == "[9007199254740991, -9007199254740991, 6838740537307570, 7]"
+  let drawn_2 = sample(int_between(-50, 50), 2026, 4)
+  assert "{drawn_2:?}" == "[-50, 50, -46, 4]"
+  let drawn_3 = sample(bool(), 2026, 4)
+  assert "{drawn_3:?}" == "[True, False, True, False]"
+  let drawn_4 = sample(float(), 2026, 2)
+  assert "{drawn_4:?}" == "[NaN, 0.0015854848613531317]"
+  let drawn_5 = sample(finite_float(), 2026, 2)
+  assert "{drawn_5:?}" == "[-5.0e-324, 1.7976931348623157e308]"
+  let drawn_6 = sample(float_between(-1.0, 1.0), 2026, 3)
+  assert "{drawn_6:?}" == "[0.0, 0.0015854848613531317, 0.9515342245645555]"
+  let drawn_7 = sample(i8(), 2026, 4)
+  assert "{drawn_7:?}" == "[-128, 127, -89, 4]"
+  let drawn_8 = sample(i16(), 2026, 4)
+  assert "{drawn_8:?}" == "[-32768, 32767, -30937, 4]"
+  let drawn_9 = sample(i32(), 2026, 4)
+  assert "{drawn_9:?}" == "[-2147483648, 2147483647, -775420121, 4]"
+  let drawn_10 = sample(i64(), 2026, 3)
+  assert "{drawn_10:?}" == "[-9223372036854775808, 9223372036854775807, -3330404062292637894]"
+  let drawn_11 = sample(u8(), 2026, 4)
+  assert "{drawn_11:?}" == "[0, 255, 178, 7]"
+  let drawn_12 = sample(u16(), 2026, 4)
+  assert "{drawn_12:?}" == "[0, 65535, 61874, 7]"
+  let drawn_13 = sample(u32(), 2026, 4)
+  assert "{drawn_13:?}" == "[0, 4294967295, 1550840242, 7]"
+  let drawn_14 = sample(u64(), 2026, 3)
+  assert "{drawn_14:?}" == "[0, 18446744073709551615, 6660808124585275788]"
+  let drawn_15 = sample(f32(), 2026, 3)
+  assert "{drawn_15:?}" == "[NaN, 0.00035184936, 5.6993646e-31]"
+  let drawn_16 = sample(string(), 2026, 4)
+  assert "{drawn_16:?}" == "[\"\\u\{3}\", \"\", \"Y\", \"W\\u\{15}\"]"
+  let drawn_17 = sample(ascii_string(), 2026, 4)
+  assert "{drawn_17:?}" == "[\"b$LVw@|(d$|%8(V`\", \"\", \"J\", \"b\"]"
+  let drawn_18 = sample(string_of("abc"), 2026, 3)
+  assert "{drawn_18:?}" == "[\"cbabcaccabaacacb\", \"\", \"c\"]"
+  let drawn_19 = sample(list(int_between(0, 9)), 2026, 4)
+  assert "{drawn_19:?}" == "[[9], [], [4], [4, 9]]"
+  let drawn_20 = sample(non_empty_list(u8()), 2026, 1)
+  assert "{drawn_20:?}" == "[[255, 0]]"
+  let drawn_21 = sample(list_between(u8(), 2, 3), 2026, 3)
+  assert "{drawn_21:?}" == "[[255, 61, 106], [0, 14, 255], [140, 135, 127]]"
+  let drawn_22 = sample(option(u8()), 2026, 4)
+  assert "{drawn_22:?}" == "[Some(255), None, Some(140), None]"
+  let drawn_23 = sample(result(u8(), bool()), 2026, 4)
+  assert "{drawn_23:?}" == "[Err(True), Ok(0), Err(False), Ok(255)]"
+  let drawn_24 = sample(one_of(constant(1), [constant(2), constant(3)]), 2026, 4)
+  assert "{drawn_24:?}" == "[2, 3, 2, 2]"
+  let drawn_25 = sample(element("a", ["b", "c"]), 2026, 4)
+  assert "{drawn_25:?}" == "[\"b\", \"c\", \"b\", \"b\"]"
+  let drawn_26 = sample(frequency((1, constant(1)), [(3, constant(2))]), 2026, 4)
+  assert "{drawn_26:?}" == "[2, 2, 2, 1]"
+  let drawn_27 = sample(pair(u8(), bool()), 2026, 4)
+  assert "{drawn_27:?}" == "[(0, False), (255, True), (178, False), (7, False)]"
+  let drawn_triples = sample(triple(bool(), bool(), u8()), 2026, 3)
+  assert "{drawn_triples:?}" == "[(True, True, 255), (False, False, 27), (True, False, 14)]"
+  let bytes_values = sample(bytes(), 2026, 3)
+    |> lists::map(_, byte_strings::to_list)
+  assert "{bytes_values:?}" == "[[255], [], [14]]"
+  let sets = sample(set_of(u8()), 2026, 3)
+    |> lists::map(_, fn(s) { lists::sort(set::to_list(s)) })
+  assert "{sets:?}" == "[[255], [], [14]]"
+  let maps_drawn = sample(map_of(u8(), bool()), 2026, 3)
+  let keys = lists::map(maps_drawn, fn(m) { lists::sort(maps::keys(m)) })
+  assert "{keys:?}" == "[[0, 1, 106, 199, 234, 238, 255], [], [14, 127]]"
+}

@@ -1,0 +1,9 @@
+warning[W0015]: function calls are nested 4 deep
+  --> tests/ui/13-tooling/property/nested_generator_warns.cheby:11:43
+   |
+11 |   property::for_all(gen::list(gen::option(gen::int())), fn(values) { assert values == values })
+   |                                           ^^^^^^^^^^ this call is the fourth level
+   |
+   = note: function calls may nest three deep, as in `f(g(h(x)))`; constructors do not count
+   = help: write a pipeline with `|>`, or bind an inner call to a name with `let`
+

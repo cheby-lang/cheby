@@ -1,0 +1,11 @@
+// @mode: run-fail
+// @exit: 2
+// @command: test
+// @flags: --cases -3
+// @decisions: D-1809, D-1980, D-2002
+//! A negative number after `--cases` is the flag's value, so the usage
+//! error names the range, with status 2, before anything is compiled.
+
+test "one" {
+  assert 1 == 1
+}

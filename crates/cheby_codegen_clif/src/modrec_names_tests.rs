@@ -28,7 +28,7 @@ fn renamed(mut unit: MirModule, module: &str, items: &[&str]) -> MirModule {
 }
 
 fn name(unit: &MirModule, key: FnKey) -> Option<String> {
-    display_name(unit, key).unwrap()
+    display_name(unit, key, None).unwrap()
 }
 
 /// What `unit` defines, compiled alone with `opts`.
@@ -143,6 +143,51 @@ fn modrec_names_std_path() {
         )
         .as_deref(),
         Some("std::list::fold::{fn#0}")
+    );
+}
+
+/// D-2019, refining D-1234: a closure the release inliner copied from another
+/// unit's body is named by the owner and index it had there, its
+/// `copied_from`, not by its key, which is the host's; in a tests unit
+/// too, where only a test's own closures are named under the test.
+#[test]
+fn modrec_names_copied_closure() {
+    let mut unit = renamed(located_unit(code()), "demo", &["main", "in_span"]);
+    if let Some(in_span) = unit.names.get_mut(1) {
+        in_span.module = "std::gen".into();
+    }
+    let key = FnKey::Closure {
+        owner: def(0),
+        index: 4,
+    };
+    assert_eq!(name(&unit, key).as_deref(), Some("demo::main::{fn#4}"));
+    assert_eq!(
+        display_name(&unit, key, Some((def(1), 0)))
+            .unwrap()
+            .as_deref(),
+        Some("std::gen::in_span::{fn#0}")
+    );
+    let mut tests = renamed(
+        located_unit(UnitKind::Tests(ModuleId::from_u32(1))),
+        "demo",
+        &["adds", "in_span"],
+    );
+    if let Some(in_span) = tests.names.get_mut(1) {
+        in_span.module = "std::gen".into();
+    }
+    assert_eq!(name(&tests, key).as_deref(), Some("demo \"adds\"::{fn#4}"));
+    assert_eq!(
+        display_name(&tests, key, Some((def(1), 2)))
+            .unwrap()
+            .as_deref(),
+        Some("std::gen::in_span::{fn#2}")
+    );
+    // Only a closure is named by `copied_from`.
+    assert_eq!(
+        display_name(&unit, FnKey::Item(def(0)), Some((def(1), 0)))
+            .unwrap()
+            .as_deref(),
+        Some("demo::main")
     );
 }
 

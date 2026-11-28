@@ -524,17 +524,4 @@ test "an ordered set shows its elements in order" {
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator<T>(item: gen::Generator<T>) -> gen::Generator<OrderedSet<T>>
-```
-
-A generator of `OrderedSet<T>` values for property tests ([`std::gen`](gen.md), D-1821). It draws a list from `item`, as `gen::list` does, and builds the result with [`from_list`](#from_list). Shrinking removes items.
-
-```cheby
-test "generator builds ordered sets from drawn items" {
-  let drawn = gen::sample(ordered_set::generator(gen::int_between(1, 3)), 0, 50)
-  assert list::all(drawn, fn(s) { ordered_set::size(s) <= 3 })
-}
-```
+The generator of `OrderedSet` values for property tests is `collections::ordered_set_of`, in [`std::gen::collections`](gen/collections.md#ordered_set_of) (D-2016).

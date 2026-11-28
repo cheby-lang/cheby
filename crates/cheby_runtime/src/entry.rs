@@ -182,6 +182,12 @@ pub struct EntryConfig {
     /// Stored in its control block; the JIT fills it from its code
     /// generation options.
     pub unwind_edges: bool,
+    /// The test's session record (D-1830) for an isolated entry, which has
+    /// no group (the thread backend, D-714): stored in its control block
+    /// with a property counter of its own (D-1964). A root of a runtime
+    /// ignores it and reads its group's session instead
+    /// ([`crate::DetachedGroup::for_test`]).
+    pub session: Option<Arc<crate::property::Session>>,
 }
 
 impl EntryConfig {
@@ -197,6 +203,7 @@ impl EntryConfig {
             domain: alloc::current_domain(),
             consts: None,
             unwind_edges: true,
+            session: None,
         }
     }
 }
@@ -513,6 +520,7 @@ unsafe fn spawn_entry(
     let unwind_edges = config.unwind_edges;
     let domain = Arc::clone(&config.domain);
     let consts = config.consts.clone();
+    let session = config.session.clone();
     let (deadline, memory_limit) = match &mode {
         EntryMode::ConstEval(limits) => (limits.deadline, limits.memory),
         EntryMode::Run | EntryMode::Test | EntryMode::Repl => (None, None),
@@ -571,15 +579,23 @@ unsafe fn spawn_entry(
             unsafe { tls::set_current_fiber(ctx) };
             // SAFETY: the live block made above.
             crate::context::set_based(unsafe { &*ctx });
+            // The session and its counter live on the block (D-1964).
+            if session.is_some() {
+                // SAFETY: as above.
+                unsafe { &*ctx }.conc.property.set_home(session);
+            }
             // The caller of `spawn_entry` keeps the code `body` runs valid
             // until the host stops waiting, which is after this call
             // returns.
             let word = catch_unwinding(|| body(ctx));
+            // A property the entry unwound past ends (D-1986).
+            // SAFETY: `ctx` is the live block made above.
+            crate::property::release(unsafe { &*ctx });
             // What a `provide` that unwound to here left (I-A, D-1573),
             // released while the block is current, before the host counts
             // the domain's objects, and before a panic's report, as a root
             // releases it (D-1594).
-            // SAFETY: `ctx` is the live block made above.
+            // SAFETY: as above.
             crate::context::release(unsafe { &*ctx });
             // The entry's catch point (D-699, D-701): a panic unwound to
             // here, and the record says so, not the word (a `main` thunk's
@@ -821,11 +837,10 @@ pub unsafe fn run_main(entry: EntryFn, config: RunConfig) -> Result<i32, Runtime
     let domain = config.domain;
     let entry_config = EntryConfig {
         stack_size: config.root_stack_size,
-        mode: EntryMode::Run,
         callbacks: config.callbacks,
         domain: Arc::clone(&domain),
-        consts: None,
         unwind_edges: config.unwind_edges,
+        ..EntryConfig::new(EntryMode::Run)
     };
     // `main`'s detached fibers (D-799).
     let group = DetachedGroup::new();

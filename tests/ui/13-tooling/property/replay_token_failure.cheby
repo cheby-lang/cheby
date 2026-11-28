@@ -1,0 +1,15 @@
+// @mode: run-fail
+// @decisions: D-1827, D-1968, D-1963
+//! Inside `with_replay` a property runs the one case of the token. The case
+//! fails, runs once more, and the property fails with the report of that case,
+//! not shrunk, whose first line is `property failed on its replay token`
+//! (§13.6.1).
+
+import std::gen
+import std::property
+
+fn main() {
+  use <- property::with_replay("AQADAAAHAA")
+  use n <- property::for_all(gen::int_between(0, 9))
+  assert n < 5
+}

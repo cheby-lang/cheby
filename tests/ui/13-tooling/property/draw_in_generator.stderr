@@ -1,0 +1,5 @@
+panicked at tests/ui/13-tooling/property/draw_in_generator.cheby:13:10:
+property failed after 1 case, shrunk in 5 runs
+panicked at tests/ui/13-tooling/property/draw_in_generator.cheby:14:45:
+`property::draw` called inside a generator
+seed: 0  replay: AQAE7JDp5tzZkw7J-efxtdafBwAAAA

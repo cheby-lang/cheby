@@ -447,3 +447,46 @@ fn process_run_reports_the_status_when_sigchld_was_ignored() {
     assert_eq!(out.status, Some(0), "{}", out.stderr);
     assert_eq!(out.stdout, "Exited(3)\n");
 }
+
+/// A property whose every case runs a child with inherited output, and
+/// fails: the per-case capture covers the child, so its line shows once,
+/// from the reported run, on each stream (D-1918, D-1962).
+const PROPERTY_CHILD: &str = r#"//! A property that runs a child in every case, and fails.
+
+import std::gen
+import std::process
+import std::property
+
+test "child" {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let spec = process::command("sh", ["-c", "echo run; echo err >&2"])
+    |> process::with_stdout(_, process::inherited())
+  let assert Ok(_) = process::with_child(spec, process::wait)
+  assert n < 5
+}
+"#;
+
+/// D-1962: of a failing property whose cases each start a child, only the reported run's
+/// output is kept, the child's included.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+fn process_a_child_in_a_case_writes_into_the_case_s_capture() {
+    let tmp = FreshDir::create("process-property").unwrap();
+    let cache = HarnessCache::create_with("cli-process", None).unwrap();
+    let root = package(tmp.path(), "property_child", PROPERTY_CHILD);
+    let mut cmd = Command::new(CHEBY);
+    cmd.args(["--color=never", "test", "--no-failure-file"])
+        .current_dir(&root)
+        .env("NO_COLOR", "1");
+    cache.apply(&mut cmd);
+    let out: RunOutput = process::run(cmd, None, limit()).unwrap();
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("run\ntest property_child \"child\" ... FAILED\n"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(out.stdout.matches("run\n").count(), 1, "{}", out.stdout);
+    assert_eq!(out.stderr, "err\n");
+}

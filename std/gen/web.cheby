@@ -1,0 +1,233 @@
+//! Generators of `std::http`'s data, for property tests: methods, requests and
+//! responses as `http::serve` and `http::send` give them (D-2016). The module is
+//! Cheby over `std::gen`, `std::http` and `std::url`, and its functions run in
+//! constants (D-1977). Its tests also check that the URLs of `std::gen::text`
+//! are URLs that `http::send` accepts, and import `std::property` for the
+//! properties of `std::http` (D-2023).
+
+import std::bytes
+import std::gen
+import std::gen::text
+import std::http
+import std::list
+import std::property
+import std::string
+import std::url
+
+/// Gives an `http::Method`: each of the seven named methods, and now and then
+/// `Other` with a token of upper-case letters that is none of them. Shrinking
+/// moves toward `Get`.
+pub fn http_method() -> gen::Generator<http::Method> {
+  let named = gen::element(http::Get, [
+    http::Head,
+    http::Post,
+    http::Put,
+    http::Patch,
+    http::Delete,
+    http::Options,
+  ])
+  let letters = string::to_code_points("BCDEFGHIJKLMNOPQRSTUVWXYZ")
+  let token = gen::map(gen::list_between(gen::element("A", letters), 1, 10), fn(parts) {
+    string::join(parts, "")
+  })
+  let other = gen::map(token, other_method)
+  gen::frequency((7, named), [(1, other)])
+}
+
+/// `Other` of `token`, with an `X` after it when `token` names one of the
+/// seven methods, so that `Other` never stands for a named method.
+priv fn other_method(token: String) -> http::Method {
+  case http::method_of(token) == http::Other(token) {
+    True => http::Other(token)
+    False => http::Other(token + "X")
+  }
+}
+
+/// Gives an `http::Request` as `http::serve` hands one to a handler: a method
+/// from `http_method`, a `path` that starts with `/`, the `segments` and the `query`
+/// that this path has, a few headers with token names, and a body.
+pub fn http_request() -> gen::Generator<http::Request> {
+  let segments = gen::list_between(http_segment(), 0, 5)
+  let pairs = gen::list_between(gen::pair(gen::string(), gen::string()), 0, 4)
+  let opening = gen::triple(http_method(), segments, pairs)
+  let rest = gen::pair(http_headers(), gen::string())
+  gen::map(gen::pair(opening, rest), fn((start, end)) {
+    let (method, names, query) = start
+    let (headers, body) = end
+    let path = "/" + string::join(list::map(names, url::encode_segment), "/")
+    http::Request { method, path, segments: names, query, headers, body }
+  })
+}
+
+/// The decoded path segments of `http_request`: an ASCII letter and then any
+/// text, since `http::serve` drops empty segments. Shrinking moves toward `a`.
+priv fn http_segment() -> gen::Generator<String> {
+  let letters = string::to_code_points("bcdefghijklmnopqrstuvwxyz")
+  let first = gen::element("a", letters)
+  gen::map(gen::pair(first, gen::string()), fn((lead, tail)) { lead + tail })
+}
+
+/// The headers of `http_request` and `http_response`: up to four of
+/// `http_header`.
+priv fn http_headers() -> gen::Generator<List<(String, String)>> {
+  gen::list_between(http_header(), 0, 4)
+}
+
+/// One header of `http_headers`: a lower-case token name and a value of
+/// visible ASCII with no space at either end, as `http::serve` and
+/// `http::send` give them.
+priv fn http_header() -> gen::Generator<(String, String)> {
+  let letters = string::to_code_points("bcdefghijklmnopqrstuvwxyz")
+  let first = gen::element("a", letters)
+  let rest = gen::string_of("abcdefghijklmnopqrstuvwxyz0123456789-")
+  let name = gen::map(gen::pair(first, rest), fn((lead, tail)) { lead + tail })
+  let value =
+    gen::string_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,;:=/+*")
+  gen::pair(name, value)
+}
+
+/// Gives an `http::Response`: a status from 100 to 599, a few headers with
+/// token names, and a body.
+pub fn http_response() -> gen::Generator<http::Response> {
+  let status = gen::int_between(100, 599)
+  gen::map(gen::triple(status, http_headers(), gen::string()), fn((code, headers, body)) {
+    http::Response { status: code, headers, body }
+  })
+}
+
+test "http_method gives methods" {
+  assert list::length(gen::sample(http_method(), 0, 20)) == 20
+}
+
+test "http_method gives the named methods and other tokens that name none of them" {
+  let methods = gen::sample(http_method(), 8, 300)
+  let named = [
+    http::Get,
+    http::Head,
+    http::Post,
+    http::Put,
+    http::Patch,
+    http::Delete,
+    http::Options,
+  ]
+  assert list::all(named, fn(method) { list::contains(methods, method) })
+  let others = list::filter(methods, fn(method) { !list::contains(named, method) })
+  assert others != []
+  assert list::all(others, fn(method) { http::method_of(http::method_name(method)) == method })
+}
+
+test "http_request gives requests whose path starts with a slash" {
+  let requests = gen::sample(http_request(), 0, 20)
+  assert list::all(requests, fn(request) { string::starts_with(request.path, "/") })
+}
+
+test "http_request gives the segments that serve decodes from the path" {
+  let requests = gen::sample(http_request(), 9, 100)
+  assert list::all(requests, fn(request) {
+    http::path_segments(request.path) == Ok(request.segments)
+  })
+  assert list::any(requests, fn(request) { request.segments != [] })
+  assert list::any(requests, fn(request) { request.headers != [] })
+}
+
+/// Whether `headers` have the shape of `http_headers`: lower-case token names,
+/// and values with no white space at either end, for the tests below.
+priv fn http_header_shape(headers: List<(String, String)>) -> Bool {
+  list::all(headers, fn((name, value)) {
+    http::is_token(name) && http::ascii_lower(name) == name && string::trim(value) == value
+  })
+}
+
+test "http_request and http_response give lower-case token names and trimmed values" {
+  let requests = gen::sample(http_request(), 11, 100)
+  let responses = gen::sample(http_response(), 12, 100)
+  assert list::all(requests, fn(request) { http_header_shape(request.headers) })
+  assert list::all(responses, fn(response) { http_header_shape(response.headers) })
+  assert list::any(responses, fn(response) { response.headers != [] })
+}
+
+test "url gives URLs that http's send accepts" {
+  let addresses = gen::sample(text::url(), 13, 200)
+  assert list::all(addresses, fn(address) {
+    case http::parse_url(address) {
+      Ok(_) => True
+      Err(_) => False
+    }
+  })
+}
+
+test "http_response gives statuses from 100 to 599" {
+  let responses = gen::sample(http_response(), 0, 20)
+  assert list::all(responses, fn(response) { response.status >= 100 && response.status <= 599 })
+}
+
+// Properties of `std::http` (D-1848, D-2023). They go through the code of
+// `std::http` that std's modules see: `method_of`, `parse_url`, the server's
+// parser of request heads and `path_segments`, and the builders and readers of
+// headers.
+
+test "http method_of reads back method_name" {
+  use method <- property::for_all(http_method())
+  assert http::method_of(http::method_name(method)) == method
+}
+
+/// The query of `request` as its URL writes it: `?` and the pairs as
+/// `url::encode_query` writes them, or nothing when it has none.
+priv fn query_part(request: http::Request) -> String {
+  case request.query {
+    [] => ""
+    pairs => "?" + url::encode_query(pairs)
+  }
+}
+
+/// The head of a request with `method` to `target` and `headers`, in the form
+/// in which the private `request_bytes` of `std::http` writes the request line
+/// and its caller's headers, without the lines that it adds (D-2023).
+priv fn request_head(
+  method: http::Method,
+  target: String,
+  headers: List<(String, String)>,
+) -> bytes::Bytes {
+  let fields = list::map(headers, fn((name, value)) { name + ": " + value + "\r\n" })
+  let request_line = http::method_name(method) + " " + target + " HTTP/1.1\r\n"
+  bytes::from_string(request_line + string::join(fields, "") + "\r\n")
+}
+
+test "http serve reads back a request head in the form that send writes for a URL" {
+  use request <- property::for_all(http_request())
+  let query = query_part(request)
+  let assert Ok(target) = http::parse_url("http://example.com" + request.path + query)
+  assert target.path == request.path
+  assert target.query == query
+  let head = request_head(request.method, target.path + target.query, request.headers)
+  let assert Ok(Some((line, fields, length))) = http::sys_parse_request_head(head)
+  assert fields == request.headers
+  assert length == bytes::length(head)
+  let assert [token, sent, "HTTP/1.1"] = string::split(line, " ")
+  assert http::method_of(token) == request.method
+  let (path, raw_query) = case string::split_once(sent, "?") {
+    Some(parts) => parts
+    None => (sent, "")
+  }
+  assert http::path_segments(path) == Ok(request.segments)
+  assert url::decode_query(raw_query) == Ok(request.query)
+}
+
+test "http header reads back the header that with_header sets" {
+  use (response, (name, value)) <- property::for_all(gen::pair(http_response(), http_header()))
+  let changed = http::with_header(response, string::uppercase(name), value)
+  assert http::header(changed, name) == Some(value)
+  assert list::filter(changed.headers, fn((other, _)) { other == name }) == [(name, value)]
+  let others = list::filter(response.headers, fn((other, _)) { other != name })
+  assert changed.headers == list::push(others, (name, value))
+}
+
+test "http add_header adds a header at the end and keeps the others" {
+  use (response, (name, value)) <- property::for_all(gen::pair(http_response(), http_header()))
+  let added = http::add_header(response, string::uppercase(name), value)
+  assert added.headers == list::push(response.headers, (name, value))
+  assert case list::find(added.headers, fn((other, _)) { other == name }) {
+    Some((_, given)) => http::header(added, name) == Some(given)
+    None => False
+  }
+}

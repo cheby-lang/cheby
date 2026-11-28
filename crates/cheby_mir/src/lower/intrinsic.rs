@@ -216,9 +216,10 @@ fn list_end(
 ///
 /// The effect check comes first, so constant evaluation reaching `scope`
 /// is E0077 (D-537) before anything is open. `scope_open` may raise only
-/// out of memory, before anything is open. The body's call consumes `body`
-/// and one count of `scope`, even when it unwinds; `scope_close` consumes
-/// `scope`, even when it raises (D-698). The edges and the entry pad are
+/// out of memory and, in a case of a property, the interim panic of a timed
+/// open (D-1969), both before anything is open. The body's call consumes
+/// `body` and one count of `scope`, even when it unwinds; `scope_close`
+/// consumes `scope`, even when it raises (D-698). The edges and the entry pad are
 /// the ones the unwind pass would give each statement, since its pads are
 /// chosen by the owned set at the edge's source (D-698).
 fn scope_run(f: &thir::FnDef, sig: &FnSig, cx: &LowerCx<'_>) -> Result<Function, Ice> {

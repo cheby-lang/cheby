@@ -1,0 +1,16 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 7
+// @decisions: D-1807, D-1825, D-1830, D-1980
+//! `--seed 7` sets the run's seed, which the report's last line names. The seed picks the
+//! generated cases, so under `--seed 8`, in `property_seed_other`, the first failing case
+//! comes after another count of cases, and the token differs.
+
+import std::gen
+import std::property
+
+test "a number does not end in 9xx" {
+  use n <- property::for_all(gen::int_between(0, 1_000_000))
+  assert n % 1000 < 900
+}

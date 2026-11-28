@@ -1,0 +1,17 @@
+// @mode: run-fail
+// @decisions: D-1999, D-2009, D-2020
+//! With `CHEBY_BACKTRACE=1`, a `property::check` body whose last call, `result::expect`, panics
+//! leaves no frame of its own, and the innermost frame inward of the case's scope is a function of
+//! `std::property`. No function of `std::property` is shown, so the report's backtrace is its
+//! heading and a line that says tail calls replaced the body's frames (§11.6, D-2020).
+
+import std::property
+import std::result
+
+fn validate() -> Result<Nil, String> {
+  Err("too big")
+}
+
+fn main() {
+  property::check(fn() { result::expect(validate(), "valid") })
+}

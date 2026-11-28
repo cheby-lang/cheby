@@ -399,17 +399,4 @@ The wording reads as one line after a file name, as example 011 prints it (D-400
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator() -> gen::Generator<Value>
-```
-
-A generator of `Value`s for property tests ([`std::gen`](gen.md), D-1821). It gives every variant, with arrays and objects nested a few levels deep, and reaches itself through `gen::lazy`. Its floats are finite and its integers are in the safe range, because other numbers do not read back as they were written (D-222, D-321). Shrinking moves toward `Null` and toward shallower values.
-
-```cheby
-test "generator gives values that print and parse back" {
-  let values = gen::sample(json::generator(), 0, 50)
-  assert list::all(values, fn(v) { json::parse(json::to_string(v), json::value()) == Ok(v) })
-}
-```
+The generator of `Value`s for property tests is `text::json_value`, in [`std::gen::text`](gen/text.md#json_value) (D-2016).

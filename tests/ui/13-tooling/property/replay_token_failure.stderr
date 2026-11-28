@@ -1,0 +1,8 @@
+panicked at tests/ui/13-tooling/property/replay_token_failure.cheby:13:12:
+property failed on its replay token
+  draw at tests/ui/13-tooling/property/replay_token_failure.cheby:13:12: 7
+panicked at tests/ui/13-tooling/property/replay_token_failure.cheby:14:10:
+assertion failed: n < 5
+  left: 7
+ right: 5
+seed: 0  replay: AQADAAAHAA

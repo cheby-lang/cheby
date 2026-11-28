@@ -1,0 +1,2843 @@
+//! Property tests (D-1800). A property runs a body many times, each time on
+//! values drawn from the generators of `std::gen`, and fails when a run fails.
+//! One run is a case (D-1802). This is wave 1 of D-1847: properties run, skip,
+//! give up, label their cases, and shrink a failing case and report it with a
+//! token that replays it. Under `cheby test` a property runs its entries of
+//! `cheby.failures` first, and gives the session its verdict on each and the
+//! case it reports, which `cheby test` writes to the file (D-1829, D-1973).
+//!
+//! The case is Rust data on the fiber's control block, and std reaches it
+//! through private `@std_context` kernels: `sys_case_begin` opens a case, the
+//! sink `sys_case_note` appends each choice and span mark of a draw as it is
+//! made, and `sys_case_end` ends the case and says how (D-1986). The session of
+//! a test gives the seed, the number of cases and the test's full name, and a
+//! host without one gives seed 0, 100 cases and `""` (D-1813, D-1830). The
+//! property's number and the check that no other property runs live on the
+//! group of the test's fibers (D-1964).
+//!
+//! The first two choices of every case are the seed of its stream and its hash
+//! seed (D-1961). The body runs in a `fiber::scope` of its own, under
+//! `random::with_generator` of the first, with the second as the fiber's hash
+//! seed, so the case's random numbers and the order of a `Map` made in it follow
+//! from its record (D-1814, D-1815).
+//!
+//! A case runs in one of three modes (D-1963). A generated case draws fresh
+//! choices. A candidate of the shrinker replays an edited record leniently,
+//! with its draws not rendered and its output dropped. A token and the rerun of
+//! a failing case replay a record strictly, and the rerun, which the report
+//! shows, renders its draws and keeps its output (D-1806, D-1962). The shrinker
+//! and the token's encoding are Cheby code of this module (D-1987).
+//!
+//! `check`, `try_check`, `for_all`, `try_for_all`, `draw`, `assume` and
+//! `label` carry `@std_call_site`: the compiler calls their `_at` constructors
+//! in their place with the place where they are named, so a draw's line and a
+//! failing property's panic name it (D-1826, D-1965). Their misuse panics, and
+//! the skip panics of `assume` and of a rejected draw, are raised at that place
+//! through `option::panic_at` (D-1989, D-2024, D-2027).
+//!
+//! Every function of the module reaches a kernel that reads the fiber's state,
+//! so each is E0077 in a constant (D-1977). Each kernel also declares its JS
+//! binding, written with the JS back end (D-1846).
+
+import std::base64
+import std::bytes
+import std::channel
+import std::context
+import std::duration
+import std::f32
+import std::fiber
+import std::float
+import std::gen
+import std::hex
+import std::i16
+import std::i32
+import std::i64
+import std::i8
+import std::int
+import std::io
+import std::list
+import std::map
+import std::option
+import std::order
+import std::random
+import std::result
+import std::set
+import std::string
+import std::u16
+import std::u32
+import std::u64
+import std::u8
+
+// Settings
+
+/// The number of cases that `with_cases` sets, or `None` outside it
+/// (D-1809, D-1810).
+priv const case_count: context::Key<Option<Int>> = context::key_without_default()
+
+/// The token that `with_replay` sets, or `None` outside it (D-1827, D-1968).
+priv const replay_token: context::Key<Option<String>> = context::key_without_default()
+
+// Kernels
+
+/// Starts a property on the calling fiber and returns its number, from 1 on
+/// the fiber's group, or 0 when another property of the group is running
+/// (D-1813, D-1964).
+@std_context
+@external(native, "cheby_property_sys_property_start")
+@external(js, "./property.mjs", "sys_property_start")
+fn sys_property_start() -> Int
+
+/// Ends the calling fiber's property, which passed (D-1986).
+@std_context
+@external(native, "cheby_property_sys_property_end")
+@external(js, "./property.mjs", "sys_property_end")
+fn sys_property_end()
+
+/// The run's seed, 0 without a session (D-1807, D-1813).
+@std_context
+@external(native, "cheby_property_sys_session_seed")
+@external(js, "./property.mjs", "sys_session_seed")
+fn sys_session_seed() -> Int
+
+/// The default number of cases, 100 without a session (D-1809, D-1813).
+@std_context
+@external(native, "cheby_property_sys_session_cases")
+@external(js, "./property.mjs", "sys_session_cases")
+fn sys_session_cases() -> Int
+
+/// The test's full name, `module "name"`, or `""` without a session (D-541,
+/// D-1807).
+@std_context
+@external(native, "cheby_property_sys_session_name")
+@external(js, "./property.mjs", "sys_session_name")
+fn sys_session_name() -> String
+
+/// Opens a case in `mode`, 0 to generate, 1 lenient and 2 strict, with the
+/// record `prefix` to replay and the fresh-stream state `stream`. `render` says
+/// whether its draws render their lines, and `keep_output` whether it writes to
+/// the test's capture rather than to one of its own (D-1962, D-1963, D-1986).
+@std_context
+@external(native, "cheby_property_sys_case_begin")
+@external(js, "./property.mjs", "sys_case_begin")
+fn sys_case_begin(mode: Int, prefix: List<Int>, stream: U64, render: Bool, keep_output: Bool)
+
+/// The sink of the case's draws: a choice from 0 is appended, and `False`
+/// refuses it once the case has made 10,000; -1 opens a span and -2 closes one
+/// (D-1805, D-1986).
+@std_context
+@external(native, "cheby_property_sys_case_note")
+@external(js, "./property.mjs", "sys_case_note")
+fn sys_case_note(note: Int) -> Bool
+
+/// -1 outside a case and -2 while a draw runs (D-1966). Otherwise a draw
+/// starts, and bit 0 says that the case renders its draws and bit 1 that it
+/// replays a record.
+@std_context
+@external(native, "cheby_property_sys_case_draw_begin")
+@external(js, "./property.mjs", "sys_case_draw_begin")
+fn sys_case_draw_begin() -> Int
+
+/// The fresh-stream state of the open case, which a draw splits.
+@std_context
+@external(native, "cheby_property_sys_case_stream")
+@external(js, "./property.mjs", "sys_case_stream")
+fn sys_case_stream() -> U64
+
+/// Stores the fresh-stream state that a split left.
+@std_context
+@external(native, "cheby_property_sys_case_set_stream")
+@external(js, "./property.mjs", "sys_case_set_stream")
+fn sys_case_set_stream(state: U64)
+
+/// Ends a draw, and keeps `line` as the case's next draw line when it is not
+/// empty, with `value`, the debug text of the value it shows, which the session
+/// hands to `cheby test` (D-1826, D-1974).
+@std_context
+@external(native, "cheby_property_sys_case_draw_end")
+@external(js, "./property.mjs", "sys_case_draw_end")
+fn sys_case_draw_end(line: String, value: String)
+
+/// Sets the skip mark of the open case (D-1812).
+@std_context
+@external(native, "cheby_property_sys_case_skip")
+@external(js, "./property.mjs", "sys_case_skip")
+fn sys_case_skip()
+
+/// Counts the open case under `text` (D-1817).
+@std_context
+@external(native, "cheby_property_sys_case_label")
+@external(js, "./property.mjs", "sys_case_label")
+fn sys_case_label(text: String)
+
+/// Whether the calling fiber has an open case (D-1813).
+@std_context
+@external(native, "cheby_property_sys_case_open")
+@external(js, "./property.mjs", "sys_case_open")
+fn sys_case_open() -> Bool
+
+/// Makes `seed` the calling fiber's hash seed until the case ends (D-1815).
+@std_context
+@external(native, "cheby_property_sys_case_hash_seed")
+@external(js, "./property.mjs", "sys_case_hash_seed")
+fn sys_case_hash_seed(seed: Int)
+
+/// Ends the open case and returns its bits: 1 skipped, 2 a replay that ran
+/// past its record, 4 too large, 8 a strict replay that left choices unread,
+/// and 16, 32 or 64 for the first panic of D-1969 that the case raised, for a
+/// fiber it spawned, a timer it armed or a socket it opened (D-1805, D-1963,
+/// D-1986, D-1997).
+@std_context
+@external(native, "cheby_property_sys_case_end")
+@external(js, "./property.mjs", "sys_case_end")
+fn sys_case_end() -> Int
+
+/// The labels of the case that ended last, sorted (D-1817).
+@std_context
+@external(native, "cheby_property_sys_run_labels")
+@external(js, "./property.mjs", "sys_run_labels")
+fn sys_run_labels() -> List<String>
+
+/// The draw lines of the case that ended last, each ending in a line ending
+/// (D-1826).
+@std_context
+@external(native, "cheby_property_sys_run_draws")
+@external(js, "./property.mjs", "sys_run_draws")
+fn sys_run_draws() -> String
+
+/// Ends the calling fiber's property, which failed, and panics with `report`
+/// as the message of a panic of the property's own kind, located at
+/// `path`:`line`:`column`. With `attach`, the panic carries the backtrace of
+/// the case that ended last (D-1825, D-1965, D-1979, D-1986).
+@std_context
+@external(native, "cheby_property_sys_fail")
+@external(js, "./property.mjs", "sys_fail")
+fn sys_fail(report: String, attach: Bool, path: String, line: Int, column: Int) -> Never
+
+/// The next choice of the open case, which replays a record, for a choice from
+/// 0 to `bound`: a lenient case reads a value above the bound as the bound. -1
+/// when the record cannot give it, which marks the case overrun (D-1963).
+@std_context
+@external(native, "cheby_property_sys_case_read")
+@external(js, "./property.mjs", "sys_case_read")
+fn sys_case_read(bound: Int) -> Int
+
+/// The drawn record of the case that ended last, as it consumed it (D-1803).
+@std_context
+@external(native, "cheby_property_sys_run_record")
+@external(js, "./property.mjs", "sys_run_record")
+fn sys_run_record() -> List<Int>
+
+/// The spans of the case that ended last, as `(start, end)` indices into its
+/// record (D-1987).
+@std_context
+@external(native, "cheby_property_sys_run_spans")
+@external(js, "./property.mjs", "sys_run_spans")
+fn sys_run_spans() -> List<(Int, Int)>
+
+/// The entries of `cheby.failures` for property `number` of the calling
+/// fiber's test, as `(index, token)` pairs in the file's order, or `[]` without
+/// a session (D-1829, D-1830).
+@std_context
+@external(native, "cheby_property_sys_session_entries")
+@external(js, "./property.mjs", "sys_session_entries")
+fn sys_session_entries(number: Int) -> List<(Int, String)>
+
+/// Gives the session the verdict `verdict` on entry `index`: 0 passed, 1
+/// failed, 2 unfollowable, 3 failed with a confirming run that was not
+/// deterministic. A passing or failing verdict takes the draws of the case that
+/// ended last (D-1974, D-1989, D-1995).
+@std_context
+@external(native, "cheby_property_sys_session_verdict")
+@external(js, "./property.mjs", "sys_session_verdict")
+fn sys_session_verdict(index: Int, verdict: Int)
+
+/// Gives the session the failing case of property `number`, with `token` and
+/// the draws of the case that ended last: a new entry when `replaces` is -1,
+/// else the one that replaces entry `replaces` (D-1973).
+@std_context
+@external(native, "cheby_property_sys_session_record")
+@external(js, "./property.mjs", "sys_session_record")
+fn sys_session_record(number: Int, token: String, replaces: Int)
+
+// Running a property
+
+/// Runs a property whose cases call `body`, written with `use` so that the rest
+/// of the test's block is the body. A case fails when `body` panics. It returns
+/// when every case passed, and panics with the report when a case fails or the
+/// property gives up (D-1802, D-1811, D-1825). Through `@std_call_site`, the
+/// compiler calls `check_at` in its place with the place where it is named, so
+/// no program reaches this body (D-1630, D-1965).
+@std_call_site(check_at)
+pub fn check(body: fn() -> Nil) {
+  let _ = body
+  panic as "the compiler did not replace this call of `property::check` (D-1630)"
+}
+
+/// What a call of `check` at `path`:`line`:`column` does (D-1965).
+fn check_at(body: fn() -> Nil, path: String, line: Int, column: Int) {
+  let cases = fn() {
+    body()
+    None
+  }
+  run_at(cases, path, line, column)
+}
+
+test "an index within the list reads Some" {
+  use <- check()
+  let xs = draw(gen::non_empty_list(gen::int()))
+  let i = draw(gen::int_between(0, list::length(xs) - 1))
+  assert list::get(xs, i) != None
+}
+
+test "a failing case fails the property, and is reported shrunk" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let n = draw(gen::int_between(0, 100))
+    assert n < 50
+  }
+  let assert Err(failure) = outcome
+  assert string::starts_with(fiber::message(failure), "property failed after ")
+  assert string::contains(fiber::message(failure), ": 50\n")
+}
+
+/// As `check`, for a body that returns a `Result`, so that `use x <-
+/// result::try(…)` works in it. A case also fails when `body` returns `Err`, and
+/// the report shows the result as debug text (D-1811). Through
+/// `@std_call_site`, the compiler calls `try_check_at` in its place (D-1965).
+@std_call_site(try_check_at)
+pub fn try_check<E>(body: fn() -> Result<Nil, E>) {
+  let _ = body
+  panic as "the compiler did not replace this call of `property::try_check` (D-1630)"
+}
+
+/// What a call of `try_check` at `path`:`line`:`column` does (D-1965).
+fn try_check_at<E>(body: fn() -> Result<Nil, E>, path: String, line: Int, column: Int) {
+  run_at(fn() { error_text(body()) }, path, line, column)
+}
+
+/// The debug text of `outcome` when it is an `Err` (D-1811).
+fn error_text<E>(outcome: Result<Nil, E>) -> Option<String> {
+  case outcome {
+    Ok(_) => None
+    Err(_) => Some("{outcome:?}")
+  }
+}
+
+test "an Err fails a try_ property" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- try_check()
+    let n = draw(gen::int_between(0, 9))
+    case n < 5 {
+      True => Ok(Nil)
+      False => Err("large")
+    }
+  }
+  let assert Err(failure) = outcome
+  assert string::contains(fiber::message(failure), "Err(\"large\")")
+}
+
+/// Runs a property whose cases draw one value from `generator` and call `body`
+/// with it: `check(fn() { body(draw(generator)) })`, with the draw named by the
+/// place of `for_all` (D-1802, D-1826). Through `@std_call_site`, the compiler
+/// calls `for_all_at` in its place (D-1965).
+@std_call_site(for_all_at)
+pub fn for_all<T>(generator: gen::Generator<T>, body: fn(T) -> Nil) {
+  let _ = (generator, body)
+  panic as "the compiler did not replace this call of `property::for_all` (D-1630)"
+}
+
+/// What a call of `for_all` at `path`:`line`:`column` does (D-1826, D-1965).
+fn for_all_at<T>(
+  generator: gen::Generator<T>,
+  body: fn(T) -> Nil,
+  path: String,
+  line: Int,
+  column: Int,
+) {
+  let cases = fn() {
+    let value = draw_at(generator, path, line, column)
+    body(value)
+    None
+  }
+  run_at(cases, path, line, column)
+}
+
+test "reverse twice is the identity" {
+  use xs <- for_all(gen::list(gen::int()))
+  assert list::reverse(list::reverse(xs)) == xs
+}
+
+/// As `for_all`, for a body that returns a `Result`, with the rules of
+/// `try_check` (D-1811). Through `@std_call_site`, the compiler calls
+/// `try_for_all_at` in its place (D-1965).
+@std_call_site(try_for_all_at)
+pub fn try_for_all<T, E>(generator: gen::Generator<T>, body: fn(T) -> Result<Nil, E>) {
+  let _ = (generator, body)
+  panic as "the compiler did not replace this call of `property::try_for_all` (D-1630)"
+}
+
+/// What a call of `try_for_all` at `path`:`line`:`column` does (D-1826,
+/// D-1965).
+fn try_for_all_at<T, E>(
+  generator: gen::Generator<T>,
+  body: fn(T) -> Result<Nil, E>,
+  path: String,
+  line: Int,
+  column: Int,
+) {
+  let cases = fn() {
+    let value = draw_at(generator, path, line, column)
+    error_text(body(value))
+  }
+  run_at(cases, path, line, column)
+}
+
+test "parse reads back what show wrote" {
+  use n <- try_for_all(gen::int())
+  use back <- result::try(int::parse(int::show(n)))
+  assert back == n
+  Ok(Nil)
+}
+
+// Inside a case
+
+/// Draws a value from `generator` for the running case and returns it (D-1802).
+/// The report shows each draw of the failing case with the place where `draw`
+/// is written (D-1826). It panics outside a case and inside a generator
+/// (D-1966), and a rejected draw skips the case (D-1969). Through
+/// `@std_call_site`, the compiler calls `draw_at` in its place (D-1826).
+@std_call_site(draw_at)
+pub fn draw<T>(generator: gen::Generator<T>) -> T {
+  let _ = generator
+  panic as "the compiler did not replace this call of `property::draw` (D-1630)"
+}
+
+/// What a call of `draw` at `path`:`line`:`column` does (D-1826, D-1966,
+/// D-1969). A generated case's stream is split before the draw, so a draw that
+/// panics leaves no stale state; a replayed case reads its record (D-1963). The
+/// sink notes every choice as it is made, so a panic inside a function of
+/// `gen::map` loses none (D-1986).
+fn draw_at<T>(generator: gen::Generator<T>, path: String, line: Int, column: Int) -> T {
+  let flags = sys_case_draw_begin()
+  guard flags != -1 else {
+    option::panic_at("`property::draw` called outside a case", path, line, column)
+  }
+  guard flags != -2 else {
+    option::panic_at("`property::draw` called inside a generator", path, line, column)
+  }
+  case gen::draw_with(generator, tape(flags), sink) {
+    Ok(value) => {
+      case has(flags, 1) {
+        True => {
+          let text = "{value:?}"
+          sys_case_draw_end("  draw at {path}:{line}:{column}: {text}", text)
+        }
+        False => sys_case_draw_end("", "")
+      }
+      value
+    }
+    Err(gen::Overrun) => {
+      sys_case_draw_end("", "")
+      option::panic_at("a draw of `property::draw` ran past its record", path, line, column)
+    }
+    Err(_) => {
+      sys_case_draw_end("", "")
+      sys_case_skip()
+      let message = "a draw of `property::draw` was rejected, so the case is skipped"
+      option::panic_at(message, path, line, column)
+    }
+  }
+}
+
+/// The tape of a draw in a case whose draw flags are `flags`: the record for a
+/// replayed case, else a split of the case's fresh stream (D-1963, D-1986).
+fn tape(flags: Int) -> gen::Tape {
+  case has(flags, 2) {
+    True => gen::Replay(fn(bound) { sys_case_read(bound) })
+    False => {
+      let (mine, rest) = random::split(random::Generator { state: sys_case_stream() })
+      sys_case_set_stream(rest.state)
+      gen::Fresh(mine)
+    }
+  }
+}
+
+/// The sink of a draw: each note goes to the case (D-1986).
+fn sink(note: gen::Note) -> Bool {
+  case note {
+    gen::Chose(choice) => sys_case_note(choice)
+    gen::Opened => sys_case_note(-1)
+    gen::Closed => sys_case_note(-2)
+  }
+}
+
+test "draw outside a case panics" {
+  let outcome = fiber::scope(fn(_) { draw(gen::int()) })
+  let assert Err(failure) = outcome
+  assert fiber::message(failure) == "`property::draw` called outside a case"
+}
+
+/// Ends the running case as skipped when `condition` is `False`, and does
+/// nothing when it is `True`. `assume(False)` marks the case as skipped and then
+/// panics with `` `property::assume` skipped the case `` at the place of the call,
+/// and the runner reads the mark first, so the case is skipped even when a scope
+/// of the body catches the panic (D-1812, D-1969, D-2027). It panics outside a
+/// case, at the place of the call (D-1813, D-2024). Through `@std_call_site`,
+/// the compiler calls `assume_at` in its place.
+@std_call_site(assume_at)
+pub fn assume(condition: Bool) {
+  let _ = condition
+  panic as "the compiler did not replace this call of `property::assume` (D-1630)"
+}
+
+/// What a call of `assume` at `path`:`line`:`column` does (D-1812, D-2024, D-2027).
+fn assume_at(condition: Bool, path: String, line: Int, column: Int) {
+  guard sys_case_open() else {
+    option::panic_at("`property::assume` called outside a case", path, line, column)
+  }
+  case condition {
+    True => Nil
+    False => {
+      sys_case_skip()
+      option::panic_at("`property::assume` skipped the case", path, line, column)
+    }
+  }
+}
+
+test "assume skips the cases that do not fit" {
+  use (a, b) <- for_all(gen::pair(gen::int_between(-99, 99), gen::int_between(-9, 9)))
+  assume(b != 0)
+  assert a * b / b == a
+}
+
+test "a property that skips every case gives up" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    assume(False)
+  }
+  let assert Err(failure) = outcome
+  assert string::starts_with(fiber::message(failure), "property gave up: ")
+}
+
+/// Counts the running case under `text`. When a property that labelled a case
+/// ends, it writes a table of its labels to standard output: a line of two
+/// spaces, the share of the generated cases that ran in whole percent, rounded
+/// down, `% ` and the text, sorted by the share shown, from the largest, and
+/// then by text. The table of a later property of the test starts with
+/// `property <number>:`. A property none of whose counted cases carried a label
+/// writes no table and no heading (D-1817, D-1967, D-1991, D-2001). It panics
+/// outside a case, at the place of the call (D-1813, D-2024). Through
+/// `@std_call_site`, the compiler calls `label_at` in its place.
+@std_call_site(label_at)
+pub fn label(text: String) {
+  let _ = text
+  panic as "the compiler did not replace this call of `property::label` (D-1630)"
+}
+
+/// What a call of `label` at `path`:`line`:`column` does (D-1817, D-2024).
+fn label_at(text: String, path: String, line: Int, column: Int) {
+  guard sys_case_open() else {
+    option::panic_at("`property::label` called outside a case", path, line, column)
+  }
+  sys_case_label(text)
+}
+
+test "sort keeps the length" {
+  use xs <- for_all(gen::list(gen::int()))
+  label(case list::length(xs) {
+    0 => "empty"
+    1 => "one"
+    _ => "longer"
+  })
+  assert list::length(list::sort(xs)) == list::length(xs)
+}
+
+// Settings
+
+/// Runs `body`, and the properties that start inside it run `count` cases each,
+/// whatever `cheby test --cases` says. A `count` below 1 counts as 1 (D-1809,
+/// D-1810).
+pub fn with_cases<R>(count: Int, body: fn() -> R) -> R {
+  context::provide(case_count, Some(int::max(count, 1)), body)
+}
+
+test "with_cases sets the number of cases" {
+  use <- with_cases(1000)
+  use (a, b) <- for_all(gen::pair(gen::int_between(0, 999), gen::int_between(0, 999)))
+  assert a + b == b + a
+}
+
+/// Runs `body`, and the properties that start inside it run the one case that
+/// `token` holds instead of their own cases (D-1827). White space at both ends
+/// of `token` is trimmed first, as `string::trim` does, and the report's
+/// `replay:` line shows the trimmed token (D-2000, D-2010). The case runs
+/// strict, with its output dropped under `cheby test`. When it passes, the
+/// property returns. When it fails, it runs once more with its output kept, and
+/// the property fails with the report, whose first line is `property failed on
+/// its replay token`, without shrinking. A token that does not decode, or whose
+/// case the property cannot follow exactly or skips, fails the property with
+/// `property could not replay its token` (D-1963, D-1968, D-1994).
+pub fn with_replay<R>(token: String, body: fn() -> R) -> R {
+  context::provide(replay_token, Some(token), body)
+}
+
+test "a token that is no token fails the property" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- with_replay("not a token")
+    use n <- for_all(gen::int())
+    assert n == n
+  }
+  let assert Err(failure) = outcome
+  assert string::starts_with(fiber::message(failure), "property could not replay its token")
+}
+
+// The runner
+
+/// The place of a property's call (D-1965).
+type Place {
+  path: String,
+  line: Int,
+  column: Int,
+}
+
+/// One running property: its number, its number of cases, the run's seed,
+/// its body, where `Some` is the debug text of an `Err` of a `try_` body, and
+/// its place.
+type Run {
+  number: Int,
+  cases: Int,
+  seed: Int,
+  body: fn() -> Option<String>,
+  place: Place,
+}
+
+/// What a property has seen so far: the generated cases that ran, the ones it
+/// skipped and the labels of those that ran (D-1805, D-1991).
+type Tally {
+  ran: Int,
+  skipped: Int,
+  labels: map::Map<String, Int>,
+}
+
+/// How a case ended, apart from its skip mark: `Ok(None)` passed, `Ok(Some)`
+/// with the text of an `Err`, or the panic of its body.
+type Ended = Result<Option<String>, fiber::Panic>
+
+/// Where a case's choices come from (D-1963): a fresh stream for a generated
+/// case, a record read leniently for a shrink candidate, a record read
+/// strictly, with its draws rendered and its output kept when `shown`, for a
+/// token and for the rerun of a failing case (D-1806, D-1962), or the record of
+/// an entry of `cheby.failures`, read strictly with its draws rendered, for
+/// the session, and its output dropped (D-1974).
+type Mode {
+  Generated(random::Generator),
+  Lenient(List<Int>),
+  Strict(List<Int>, Bool),
+  FromFile(List<Int>),
+}
+
+/// Where a reported case came from, which says what the session gets (D-1973,
+/// D-1995): a generated case, which is a new entry, the entry of
+/// `cheby.failures` at this index, which it replaces, or a `with_replay` token,
+/// which is in the code already and gives no entry.
+type Origin {
+  GeneratedCase,
+  FileEntry(Int),
+  ReplayToken,
+}
+
+/// What a case's end says (D-1963, D-1989). `Unfollowed`: a replay read past
+/// its record or above a bound, or a strict one left choices unread. `Skipped`:
+/// `assume(False)`, a rejected draw or a too-large one. `Failed` holds the text
+/// of what ended the case, and whether it was a panic of the body.
+type Outcome {
+  Unfollowed,
+  Skipped,
+  Passed,
+  Failed(String, Bool),
+}
+
+/// A failing case and what the shrinker knows of it: its record as consumed,
+/// its spans, each once, largest first and then by their start, and the text of
+/// what ended it (D-1803, D-1987).
+type Found {
+  record: List<Int>,
+  spans: List<(Int, Int)>,
+  ended: String,
+}
+
+/// The shrinker's state: the simplest failing case found so far, and the runs
+/// it has spent, rejected candidates included (D-1805, D-1985).
+type Shrinking {
+  best: Found,
+  runs: Int,
+}
+
+/// The bits of `sys_case_end` (D-1986, D-1997).
+const skipped_bit: Int = 1
+
+const overrun_bit: Int = 2
+
+const unread_bit: Int = 8
+
+const spawned_bit: Int = 16
+
+const armed_bit: Int = 32
+
+const opened_bit: Int = 64
+
+/// The verdicts of `sys_session_verdict` (D-1989, D-1995).
+const passed_verdict: Int = 0
+
+const failed_verdict: Int = 1
+
+const unfollowable_verdict: Int = 2
+
+const not_deterministic_verdict: Int = 3
+
+/// The runs a shrink may spend (D-1805).
+const shrink_budget: Int = 2000
+
+/// The core of the four entry points: starts a property at `path`:`line`:`column`
+/// and runs its cases, or the one case of a `with_replay` token (D-1813,
+/// D-1964, D-1968).
+fn run_at(body: fn() -> Option<String>, path: String, line: Int, column: Int) {
+  let number = sys_property_start()
+  guard number != 0 else {
+    option::panic_at("a property was started while another was running", path, line, column)
+  }
+  let cases = option::unwrap_or(context::get(case_count), sys_session_cases())
+  let seed = sys_session_seed()
+  let run = Run { number, cases, seed, body, place: Place { path, line, column } }
+  case context::get(replay_token) {
+    Some(token) => replay_run(run, token)
+    None => {
+      run_entries(run, sys_session_entries(number))
+      let stream = base_stream(seed, sys_session_name(), number)
+      run_cases(run, stream, Tally { ran: 0, skipped: 0, labels: map::new() })
+    }
+  }
+}
+
+/// The stream that a property's cases split, from the run's seed, the test's
+/// full name and the property's number (D-1807). The mix is not promised
+/// (D-1808).
+fn base_stream(seed: Int, name: String, number: Int) -> random::Generator {
+  let named = bytes::fold(bytes::from_string(name), context::fnv_offset, context::fnv_step)
+  let seeded = u64::wrapping_add(random::mix(u64::wrapping_from_int(seed)), named)
+  let numbered = u64::wrapping_add(random::mix(seeded), u64::wrapping_from_int(number))
+  random::Generator { state: random::mix(numbered) }
+}
+
+/// The cases of `run`, each from a split of `stream`, until `run.cases` ran,
+/// a case failed, or the property skipped ten times as many as it must run
+/// (D-1805, D-1812).
+fn run_cases(run: Run, stream: random::Generator, tally: Tally) {
+  case {
+    tally.ran >= run.cases => {
+      write_labels(run.number, tally)
+      sys_property_end()
+    }
+    tally.skipped >= skip_limit(run.cases) => {
+      write_labels(run.number, tally)
+      let report = "property gave up: {tally.skipped} cases skipped, {tally.ran} ran"
+      fail(run.place, report, False)
+    }
+    _ => {
+      let (mine, rest) = random::split(stream)
+      let (status, ended) = run_case(Generated(mine), run.body)
+      case judged(status, ended) {
+        Skipped | Unfollowed => run_cases(run, rest, Tally { ..tally, skipped: tally.skipped + 1 })
+        Passed => run_cases(run, rest, counted(tally))
+        Failed(text, _) => {
+          let found = Found { record: sys_run_record(), spans: ranked_spans(), ended: text }
+          report_failure(run, counted(tally), found)
+        }
+      }
+    }
+  }
+}
+
+/// `tally` with one more case that ran, and the labels of the case that ended
+/// last (D-1817, D-1991).
+fn counted(tally: Tally) -> Tally {
+  let labels = list::fold(sys_run_labels(), tally.labels, count_label)
+  Tally { ..tally, ran: tally.ran + 1, labels }
+}
+
+/// How many skipped cases make a property of `cases` cases give up: ten times
+/// as many (D-1805).
+fn skip_limit(cases: Int) -> Int {
+  case cases > int::max_safe / 10 {
+    True => int::max_safe
+    False => cases * 10
+  }
+}
+
+/// One case in `mode`: its two seeds, then the body in a scope of its own
+/// (D-1961). Returns the bits of `sys_case_end` and how the body ended. The
+/// scope opens inside the case, never around its begin (D-1986). A generated
+/// case draws its seeds from its stream; a replayed one reads them, and one
+/// whose record cannot give them ends at once, overrun.
+fn run_case(mode: Mode, body: fn() -> Option<String>) -> (Int, Ended) {
+  case mode {
+    Generated(generator) => {
+      let (stream_seed, seeded) = random::next_int_between(generator, 0, int::max_safe)
+      let (hash_seed, rest) = random::next_int_between(seeded, 0, int::max_safe)
+      sys_case_begin(0, [], rest.state, False, False)
+      let _ = sys_case_note(stream_seed)
+      let _ = sys_case_note(hash_seed)
+      run_body(stream_seed, hash_seed, body)
+    }
+    Lenient(record) => replay_case(1, record, False, False, body)
+    Strict(record, shown) => replay_case(2, record, shown, shown, body)
+    FromFile(record) => replay_case(2, record, True, False, body)
+  }
+}
+
+/// A case of mode code `code` that replays `record`, with its draws rendered
+/// when `render` and its output kept when `keep_output` (D-1962, D-1963).
+fn replay_case(
+  code: Int,
+  record: List<Int>,
+  render: Bool,
+  keep_output: Bool,
+  body: fn() -> Option<String>,
+) -> (Int, Ended) {
+  sys_case_begin(code, record, 0, render, keep_output)
+  let stream_seed = sys_case_read(int::max_safe)
+  guard stream_seed >= 0 else {
+    (sys_case_end(), Ok(None))
+  }
+  let _ = sys_case_note(stream_seed)
+  let hash_seed = sys_case_read(int::max_safe)
+  guard hash_seed >= 0 else {
+    (sys_case_end(), Ok(None))
+  }
+  let _ = sys_case_note(hash_seed)
+  run_body(stream_seed, hash_seed, body)
+}
+
+/// The body of the open case under its seeds (D-1814, D-1815, D-1961).
+fn run_body(stream_seed: Int, hash_seed: Int, body: fn() -> Option<String>) -> (Int, Ended) {
+  sys_case_hash_seed(hash_seed)
+  let stream = random::from_seed(stream_seed)
+  let ended = fiber::scope(fn(_) { random::with_generator(stream, body) })
+  let status = sys_case_end()
+  (status, ended)
+}
+
+/// What the bits `status` and the end `ended` of a case say: the bits first, an
+/// overrun or unread choices before a skip, then the body's end, so a body whose
+/// own scope caught the panic of an overrun or of `assume` is read all the same
+/// (D-1812, D-1963).
+fn judged(status: Int, ended: Ended) -> Outcome {
+  case {
+    has(status, overrun_bit) || has(status, unread_bit) => Unfollowed
+    has(status, skipped_bit) => Skipped
+    _ => body_outcome(status, ended)
+  }
+}
+
+/// How the body of a case ended, its bits apart: the panic of D-1969 that the
+/// case raised first, also when a scope of the body caught it, in place of the
+/// body's own end (D-1997), else the body's panic, the text of its `Err`, or a
+/// pass (D-1811).
+fn body_outcome(status: Int, ended: Ended) -> Outcome {
+  case marked_ending(status) {
+    Some(text) => Failed(text, True)
+    None => {
+      case ended {
+        Ok(None) => Passed
+        Ok(Some(text)) => Failed(text, False)
+        Err(failure) => Failed(fiber::show(failure), True)
+      }
+    }
+  }
+}
+
+/// The text that `fiber::show` gives the panic of D-1969 that the bits
+/// `status` mark, an `Explicit` panic of unknown location (D-1997, D-2007), or
+/// `None` when the case raised none.
+fn marked_ending(status: Int) -> Option<String> {
+  case {
+    has(status, spawned_bit) => Some(interim_text("spawned a fiber"))
+    has(status, armed_bit) => Some(interim_text("armed a timer"))
+    has(status, opened_bit) => Some(interim_text("opened a socket"))
+    _ => None
+  }
+}
+
+/// The shown panic of a case that `did` what wave 1 does not control (D-1969).
+fn interim_text(did: String) -> String {
+  "panicked at <unknown location>:\na case {did}, and controlled cases are not built yet"
+}
+
+/// Whether `status` has `bit`.
+fn has(status: Int, bit: Int) -> Bool {
+  status / bit % 2 == 1
+}
+
+/// `count` and `noun`, with an `s` after `noun` for every count but one, as the
+/// first line of a report writes its counts (D-2025).
+fn count_of(count: Int, noun: String) -> String {
+  case count {
+    1 => "1 {noun}"
+    _ => "{count} {noun}s"
+  }
+}
+
+/// The first line of the report of a generated case that failed after `ran`
+/// cases and was shrunk in `runs` runs (D-1985, D-2025).
+fn generated_first(ran: Int, runs: Int) -> String {
+  let cases = count_of(ran, "case")
+  let shrinks = count_of(runs, "run")
+  "property failed after {cases}, shrunk in {shrinks}"
+}
+
+/// The first line of the report of an entry of `cheby.failures` that failed
+/// and was shrunk in `runs` runs (D-1985, D-2025).
+fn entry_first(runs: Int) -> String {
+  let shrinks = count_of(runs, "run")
+  "property failed on a case of cheby.failures, shrunk in {shrinks}"
+}
+
+test "a count of one takes the singular" {
+  assert count_of(1, "case") == "1 case"
+  assert count_of(1, "run") == "1 run"
+  assert count_of(0, "run") == "0 runs"
+  assert count_of(2000, "run") == "2000 runs"
+  assert generated_first(1, 0) == "property failed after 1 case, shrunk in 0 runs"
+  assert generated_first(2, 1) == "property failed after 2 cases, shrunk in 1 run"
+  assert generated_first(1, 2) == "property failed after 1 case, shrunk in 2 runs"
+  assert entry_first(0) == "property failed on a case of cheby.failures, shrunk in 0 runs"
+  assert entry_first(1) == "property failed on a case of cheby.failures, shrunk in 1 run"
+  assert entry_first(2) == "property failed on a case of cheby.failures, shrunk in 2 runs"
+}
+
+/// Fails `run` on the failing generated case `found`: shrinks it, runs the
+/// simplest case found once more, and reports it (D-1806, D-1825, D-1985).
+fn report_failure(run: Run, tally: Tally, found: Found) -> Never {
+  let shrunk = shrink(run.body, Shrinking { best: found, runs: 0 })
+  let first = generated_first(tally.ran, shrunk.runs)
+  let token = encode_token(shrunk.best.record)
+  confirm(run, tally, first, shrunk.best, token, GeneratedCase)
+}
+
+/// The rerun of D-1806: the case of `found` runs strict, with its draws
+/// rendered and its output kept. The property fails with the report, whose
+/// first line is `first`, when the case fails again and follows its record,
+/// and as not deterministic otherwise (D-1963, D-1989). The session gets the
+/// reported case as `origin` says, and nothing for a failure that is not
+/// deterministic (D-1973, D-1995). The label table comes after the last case
+/// and before the panic (D-1817).
+fn confirm(
+  run: Run,
+  tally: Tally,
+  first: String,
+  found: Found,
+  token: String,
+  origin: Origin,
+) -> Never {
+  let (status, ended) = run_case(Strict(found.record, True), run.body)
+  let draws = sys_run_draws()
+  let last = "seed: {run.seed}  replay: {token}"
+  write_labels(run.number, tally)
+  case judged(status, ended) {
+    Failed(text, attach) => {
+      record_case(run.number, token, origin)
+      fail(run.place, "{first}\n{draws}{text}\n{last}", attach)
+    }
+    _ => {
+      case origin {
+        FileEntry(index) => sys_session_verdict(index, not_deterministic_verdict)
+        GeneratedCase | ReplayToken => Nil
+      }
+      let (ending, attach) = rerun_ending(status, ended, found.ended)
+      let report = "property is not deterministic\n{draws}{ending}\n{last}"
+      fail(run.place, report, attach)
+    }
+  }
+}
+
+/// What the report of a rerun that is not deterministic ends with (D-1998):
+/// the rerun's own ending when its body panicked or returned `Err`, with its
+/// backtrace when it panicked, else `earlier`, the ending of the earlier
+/// failing run, with no backtrace: the rerun passed, read past its record or
+/// above a bound, or was skipped.
+fn rerun_ending(status: Int, ended: Ended, earlier: String) -> (String, Bool) {
+  let own = case has(status, overrun_bit) || has(status, skipped_bit) {
+    True => Passed
+    False => body_outcome(status, ended)
+  }
+  case own {
+    Failed(text, panicked) => (text, panicked)
+    Unfollowed | Skipped | Passed => (earlier, False)
+  }
+}
+
+/// Gives the session the reported case of property `number`, whose token is
+/// `token`: a new entry for a generated case, the replacement of its entry
+/// for an entry, and nothing for a `with_replay` token (D-1973, D-1974).
+fn record_case(number: Int, token: String, origin: Origin) {
+  case origin {
+    GeneratedCase => sys_session_record(number, token, -1)
+    FileEntry(index) => sys_session_record(number, token, index)
+    ReplayToken => Nil
+  }
+}
+
+/// The entries of `cheby.failures` of `run`, in the file's order, before its
+/// generated cases (D-1829). Each runs strict, with its draws rendered for the
+/// session and its output dropped, and gives the session its verdict. A
+/// failing entry is shrunk and reported, so the entries after it get no
+/// verdict (D-1989). Entries count toward neither the cases nor the label
+/// table (D-1809, D-1991).
+fn run_entries(run: Run, entries: List<(Int, String)>) {
+  let guard [(index, token), ..rest] = entries else {
+    Nil
+  }
+  run_entry(run, index, token)
+  run_entries(run, rest)
+}
+
+/// The entry of `cheby.failures` at `index`, whose token is `token` (D-1829,
+/// D-1989, D-1994).
+fn run_entry(run: Run, index: Int, token: String) {
+  let guard Ok(record) = decode_token(token) else {
+    sys_session_verdict(index, unfollowable_verdict)
+  }
+  let (status, ended) = run_case(FromFile(record), run.body)
+  case entry_outcome(status, ended) {
+    Passed => sys_session_verdict(index, passed_verdict)
+    Failed(text, _) => {
+      sys_session_verdict(index, failed_verdict)
+      let found = Found { record: sys_run_record(), spans: ranked_spans(), ended: text }
+      let shrunk = shrink(run.body, Shrinking { best: found, runs: 0 })
+      let first = entry_first(shrunk.runs)
+      let tally = Tally { ran: 0, skipped: 0, labels: map::new() }
+      let replay = encode_token(shrunk.best.record)
+      confirm(run, tally, first, shrunk.best, replay, FileEntry(index))
+    }
+    Skipped | Unfollowed => sys_session_verdict(index, unfollowable_verdict)
+  }
+}
+
+/// What the bits `status` and the end `ended` of an entry's strict run say
+/// (D-1989, D-1994): a read past its record or above a bound and a skip cannot
+/// be followed, a failure is a failure also with choices left unread, and a
+/// pass with choices left unread cannot be followed.
+fn entry_outcome(status: Int, ended: Ended) -> Outcome {
+  case {
+    has(status, overrun_bit) => Unfollowed
+    has(status, skipped_bit) => Skipped
+    _ => {
+      case body_outcome(status, ended) {
+        Passed when has(status, unread_bit) => Unfollowed
+        other => other
+      }
+    }
+  }
+}
+
+/// The one case of `token` under `with_replay` (D-1827, D-1968): it runs strict
+/// with its output dropped, and returns when it passes and follows its record.
+/// When it fails and follows its record, it runs once more and the property
+/// fails with the report, whose `replay:` line shows the token trimmed
+/// (D-2000, D-2010). Otherwise the token cannot be replayed (D-1963, D-1994).
+/// The label table counts the one case when it followed its record (D-1991).
+fn replay_run(run: Run, given: String) {
+  let token = string::trim(given)
+  let guard Ok(record) = decode_token(token) else {
+    fail(run.place, "property could not replay its token", False)
+  }
+  let (status, ended) = run_case(Strict(record, False), run.body)
+  let tally = Tally { ran: 0, skipped: 0, labels: map::new() }
+  case judged(status, ended) {
+    Passed => {
+      write_labels(run.number, counted(tally))
+      sys_property_end()
+    }
+    Failed(text, _) => {
+      let found = Found { record, spans: [], ended: text }
+      let first = "property failed on its replay token"
+      confirm(run, counted(tally), first, found, token, ReplayToken)
+    }
+    Skipped | Unfollowed => fail(run.place, "property could not replay its token", False)
+  }
+}
+
+/// Raises the property's panic with `report` at `place` (D-1825, D-1965).
+fn fail(place: Place, report: String, attach: Bool) -> Never {
+  sys_fail(report, attach, place.path, place.line, place.column)
+}
+
+// Shrinking
+
+/// Shrinks the failing case of `state` by rounds of the four passes of
+/// D-1987, until a round finds nothing simpler or the budget is spent.
+fn shrink(body: fn() -> Option<String>, state: Shrinking) -> Shrinking {
+  let deleted = delete_spans(body, state, 0)
+  let singles = delete_choices(body, deleted, 2)
+  let zeroed = zero_spans(body, singles, 0)
+  let lowered = lower_choices(body, zeroed, 2)
+  case lowered.runs >= shrink_budget || lowered.best.record == state.best.record {
+    True => lowered
+    False => shrink(body, lowered)
+  }
+}
+
+/// The spans of the case that ended last, each once, largest first, then by
+/// their start. A span that two marks share, such as a `filter` attempt that is
+/// its whole draw, is tried once.
+fn ranked_spans() -> List<(Int, Int)> {
+  let sorted = list::sort_with(sys_run_spans(), fn(a, b) {
+    let (a_start, a_end) = a
+    let (b_start, b_end) = b
+    case int::compare(b_end - b_start, a_end - a_start) {
+      Equal => int::compare(a_start, b_start)
+      other => other
+    }
+  })
+  list::unique(sorted)
+}
+
+/// The first pass: deletes the `rank`-th largest span and each after it.
+fn delete_spans(body: fn() -> Option<String>, state: Shrinking, rank: Int) -> Shrinking {
+  let guard Some((start, end)) = list::get(state.best.spans, rank) else {
+    state
+  }
+  guard state.runs < shrink_budget else {
+    state
+  }
+  let record = state.best.record
+  let candidate = list::append(list::take(record, start), list::drop(record, end))
+  let (kept, next) = attempt(body, state, candidate)
+  case kept {
+    True => delete_spans(body, next, rank)
+    False => delete_spans(body, next, rank + 1)
+  }
+}
+
+/// The second pass: deletes the choice at `index` and each after it. Choices
+/// 0 and 1, the case's seeds, are never edited (D-1961).
+fn delete_choices(body: fn() -> Option<String>, state: Shrinking, index: Int) -> Shrinking {
+  let record = state.best.record
+  guard index < list::length(record) && state.runs < shrink_budget else {
+    state
+  }
+  let candidate = list::append(list::take(record, index), list::drop(record, index + 1))
+  let (kept, next) = attempt(body, state, candidate)
+  case kept {
+    True => delete_choices(body, next, index)
+    False => delete_choices(body, next, index + 1)
+  }
+}
+
+/// The third pass: sets the choices of the `rank`-th largest span and of each
+/// after it to 0.
+fn zero_spans(body: fn() -> Option<String>, state: Shrinking, rank: Int) -> Shrinking {
+  let guard Some((start, end)) = list::get(state.best.spans, rank) else {
+    state
+  }
+  guard state.runs < shrink_budget else {
+    state
+  }
+  let record = state.best.record
+  let zeros = list::repeat(0, end - start)
+  let candidate =
+    list::append(list::take(record, start), list::append(zeros, list::drop(record, end)))
+  let (_, next) = attempt(body, state, candidate)
+  zero_spans(body, next, rank + 1)
+}
+
+/// The fourth pass: lowers the choice at `index` and each after it toward 0.
+fn lower_choices(body: fn() -> Option<String>, state: Shrinking, index: Int) -> Shrinking {
+  guard index < list::length(state.best.record) && state.runs < shrink_budget else {
+    state
+  }
+  let lowered = lower(body, state, index, -1)
+  lower_choices(body, lowered, index + 1)
+}
+
+/// Lowers the choice at `index` by binary search: `passing` is the largest
+/// value known not to fail there, -1 before the first try, which is 0.
+fn lower(body: fn() -> Option<String>, state: Shrinking, index: Int, passing: Int) -> Shrinking {
+  let guard Some(failing) = list::get(state.best.record, index) else {
+    state
+  }
+  guard passing + 1 < failing && state.runs < shrink_budget else {
+    state
+  }
+  let tried = case passing < 0 {
+    True => 0
+    False => passing + (failing - passing) / 2
+  }
+  let (kept, next) = attempt(body, state, list::set(state.best.record, index, tried))
+  case kept {
+    True => lower(body, next, index, passing)
+    False => lower(body, next, index, tried)
+  }
+}
+
+/// Runs `candidate` lenient, with its draws not rendered and its output
+/// dropped, and keeps it when its case fails, with any failure, and the record
+/// it consumed is simpler than the best one. A candidate that is not simpler
+/// than the best one is not run (D-1963, D-1987).
+fn attempt(
+  body: fn() -> Option<String>,
+  state: Shrinking,
+  candidate: List<Int>,
+) -> (Bool, Shrinking) {
+  guard state.runs < shrink_budget && simpler(candidate, state.best.record) else {
+    (False, state)
+  }
+  let (status, ended) = run_case(Lenient(candidate), body)
+  let spent = Shrinking { ..state, runs: state.runs + 1 }
+  case judged(status, ended) {
+    Failed(text, _) => {
+      let record = sys_run_record()
+      case simpler(record, state.best.record) {
+        True => {
+          let best = Found { record, spans: ranked_spans(), ended: text }
+          (True, Shrinking { ..spent, best })
+        }
+        False => (False, spent)
+      }
+    }
+    Unfollowed | Skipped | Passed => (False, spent)
+  }
+}
+
+/// Whether `a` is smaller than `b` in shortlex order: shorter, or as long and
+/// smaller from the front (D-1803).
+fn simpler(a: List<Int>, b: List<Int>) -> Bool {
+  case int::compare(list::length(a), list::length(b)) {
+    Less => True
+    Greater => False
+    Equal => list::compare(a, b) == Less
+  }
+}
+
+// Tokens
+
+/// The version byte of a token (D-1987).
+const token_version: Int = 1
+
+/// The target byte of a token whose world is empty, as every token of wave 1
+/// is: no target (D-1835, D-1987).
+const no_target: Int = 0
+
+/// The highest target byte: 1 for `native` and 2 for `js` (D-1835).
+const last_target: Int = 2
+
+/// The token of the drawn record `record` (D-1827, D-1987): the version byte,
+/// the target byte, then the length and the choices of the drawn sequence and
+/// of the world sequence, empty in wave 1, as LEB128 numbers, in URL-safe
+/// base64 without padding. The encoding is not promised (D-1808).
+fn encode_token(record: List<Int>) -> String {
+  let header = leb128([token_version, no_target], list::length(record))
+  let drawn = list::fold(record, header, leb128)
+  token_text(leb128(drawn, 0))
+}
+
+/// The URL-safe base64 text of `octets`, without padding.
+fn token_text(octets: List<Int>) -> String {
+  let letters = list::map(base64_values(octets, []), letter)
+  case string::from_code_point_values(letters) {
+    Ok(text) => text
+    Err(_) => ""
+  }
+}
+
+/// The drawn record of `token`, or `Err` when it does not decode, or holds a
+/// choice of the world, which wave 1 cannot follow (D-1992).
+fn decode_token(token: String) -> Result<List<Int>, Nil> {
+  use values <- result::try(list::try_map(string::to_code_point_values(token), value_of))
+  use octets <- result::try(octets_of(values, []))
+  let guard [version, target, ..rest] = octets else {
+    Err(Nil)
+  }
+  guard version == token_version && target <= last_target else {
+    Err(Nil)
+  }
+  use (drawn, after) <- result::try(sequence(rest))
+  use (world, left) <- result::try(sequence(after))
+  case world == [] && left == [] {
+    True => Ok(drawn)
+    False => Err(Nil)
+  }
+}
+
+/// `out` with `n`, from 0, as an unsigned LEB128 number: seven bits a byte,
+/// low ones first, with the high bit set on every byte but the last.
+fn leb128(out: List<Int>, n: Int) -> List<Int> {
+  case n < 128 {
+    True => list::push(out, n)
+    False => leb128(list::push(out, n % 128 + 128), n / 128)
+  }
+}
+
+/// A count and that many LEB128 numbers from the front of `octets`, and what
+/// follows them.
+fn sequence(octets: List<Int>) -> Result<(List<Int>, List<Int>), Nil> {
+  use (count, rest) <- result::try(leb128_of(octets, 0, 1))
+  numbers(rest, count, [])
+}
+
+/// `count` more LEB128 numbers from the front of `octets` after `out`.
+fn numbers(octets: List<Int>, count: Int, out: List<Int>) -> Result<(List<Int>, List<Int>), Nil> {
+  case count {
+    0 => Ok((out, octets))
+    _ => {
+      use (n, rest) <- result::try(leb128_of(octets, 0, 1))
+      numbers(rest, count - 1, list::push(out, n))
+    }
+  }
+}
+
+/// One LEB128 number from the front of `octets`, after the part `value` read
+/// so far with the weight `weight` for the next byte. A number above
+/// `int::max_safe` does not decode.
+fn leb128_of(octets: List<Int>, value: Int, weight: Int) -> Result<(Int, List<Int>), Nil> {
+  let guard [octet, ..rest] = octets else {
+    Err(Nil)
+  }
+  let part = octet % 128
+  guard part <= (int::max_safe - value) / weight else {
+    Err(Nil)
+  }
+  let total = value + part * weight
+  case {
+    octet < 128 => Ok((total, rest))
+    weight > int::max_safe / 128 => Err(Nil)
+    _ => leb128_of(rest, total, weight * 128)
+  }
+}
+
+/// The base64 values, six bits each, of `octets` after `out`, without padding.
+fn base64_values(octets: List<Int>, out: List<Int>) -> List<Int> {
+  case octets {
+    [a, b, c, ..rest] => {
+      let n = a * 65_536 + b * 256 + c
+      let values = [n / 262_144, n / 4096 % 64, n / 64 % 64, n % 64]
+      base64_values(rest, list::append(out, values))
+    }
+    [a, b] => {
+      let n = a * 65_536 + b * 256
+      list::append(out, [n / 262_144, n / 4096 % 64, n / 64 % 64])
+    }
+    [a] => list::append(out, [a / 4, a % 4 * 16])
+    [] => out
+  }
+}
+
+/// The octets of the base64 values `values` after `out`. Bits left over at the
+/// end must be zero.
+fn octets_of(values: List<Int>, out: List<Int>) -> Result<List<Int>, Nil> {
+  case values {
+    [a, b, c, d, ..rest] => {
+      let n = a * 262_144 + b * 4096 + c * 64 + d
+      octets_of(rest, list::append(out, [n / 65_536, n / 256 % 256, n % 256]))
+    }
+    [a, b, c] => {
+      let n = a * 262_144 + b * 4096 + c * 64
+      case n % 256 == 0 {
+        True => Ok(list::append(out, [n / 65_536, n / 256 % 256]))
+        False => Err(Nil)
+      }
+    }
+    [a, b] => {
+      case b % 16 == 0 {
+        True => Ok(list::push(out, a * 4 + b / 16))
+        False => Err(Nil)
+      }
+    }
+    [_] => Err(Nil)
+    [] => Ok(out)
+  }
+}
+
+/// The code point of the base64 value `value` in the URL-safe alphabet:
+/// `A`-`Z`, `a`-`z`, `0`-`9`, `-` and `_`.
+fn letter(value: Int) -> Int {
+  case {
+    value < 26 => 65 + value
+    value < 52 => 71 + value
+    value < 62 => value - 4
+    value == 62 => 45
+    _ => 95
+  }
+}
+
+/// The base64 value of the code point `code` in the URL-safe alphabet.
+fn value_of(code: Int) -> Result<Int, Nil> {
+  case {
+    code >= 65 && code <= 90 => Ok(code - 65)
+    code >= 97 && code <= 122 => Ok(code - 71)
+    code >= 48 && code <= 57 => Ok(code + 4)
+    code == 45 => Ok(62)
+    code == 95 => Ok(63)
+    _ => Err(Nil)
+  }
+}
+
+// Label tables
+
+/// One more case under `text` in `labels`.
+fn count_label(labels: map::Map<String, Int>, text: String) -> map::Map<String, Int> {
+  map::upsert(labels, text, fn(count) { option::unwrap_or(count, 0) + 1 })
+}
+
+/// Writes the label table of property `number` (D-1817, D-1967).
+fn write_labels(number: Int, tally: Tally) {
+  list::each(label_lines(number, tally), io::println)
+}
+
+/// The lines of the label table of property `number`, none when no case that
+/// ran carried a label: `property <number>:` from the second property on,
+/// then a line per label, by `by_share` (D-1817, D-1967, D-1991, D-2001).
+fn label_lines(number: Int, tally: Tally) -> List<String> {
+  let shares = list::map(map::to_list(tally.labels), fn((text, count)) {
+    (text, count * 100 / tally.ran)
+  })
+  let rows = list::sort_with(shares, by_share)
+  let lines = list::map(rows, fn((text, percent)) { "  {percent}% {text}" })
+  case rows == [] || number == 1 {
+    True => lines
+    False => list::prepend(lines, "property {number}:")
+  }
+}
+
+/// Falling share as shown, then rising text (D-1817, D-2001).
+fn by_share(a: (String, Int), b: (String, Int)) -> Order {
+  let (a_text, a_percent) = a
+  let (b_text, b_percent) = b
+  case int::compare(b_percent, a_percent) {
+    Equal => string::compare(a_text, b_text)
+    other => other
+  }
+}
+
+// Tests of the runner that the page does not show
+
+test "a property inside a property panics" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- with_cases(1)
+    use <- check()
+    check(fn() { Nil })
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  assert string::contains(message, "a property was started while another was running")
+  assert string::starts_with(message, "property failed after 1 case, shrunk in 0 runs\n")
+}
+
+test "a property on another fiber of the test makes a second one panic" {
+  let (started_tx, started) = channel::new::<Nil>(1)
+  let (resume_tx, resume) = channel::new::<Nil>(1)
+  let outcome = fiber::scope(fn(owner) {
+    let waiting = fiber::spawn(owner, fn() {
+      use <- with_cases(1)
+      use <- check()
+      let _ = channel::send(started_tx, Nil)
+      let assert Ok(_) = channel::receive(resume)
+    })
+    let assert Ok(_) = channel::receive(started)
+    let second = fiber::scope(fn(_) { check(fn() { Nil }) })
+    let _ = channel::send(resume_tx, Nil)
+    fiber::join(waiting)
+    second
+  })
+  let assert Ok(Err(failure)) = outcome
+  assert fiber::message(failure) == "a property was started while another was running"
+  use <- with_cases(1)
+  check(fn() { Nil })
+}
+
+test "assume skips a case whose body caught its panic" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- with_cases(1)
+    use <- check()
+    let _ = fiber::scope(fn(_) { assume(False) })
+    Nil
+  }
+  let assert Err(failure) = outcome
+  assert fiber::message(failure) == "property gave up: 10 cases skipped, 0 ran"
+}
+
+test "a panic inside a function of gen::map fails the case" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let broken = gen::map(gen::int(), fn(_) { panic as "boom" })
+    let _ = draw(broken)
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  assert string::starts_with(message, "property failed after 1 case, shrunk in ")
+  assert string::contains(message, "\nboom\nseed: ")
+  assert string::contains(message, "  replay: ")
+}
+
+test "a draw inside a generator panics" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let nested = gen::map(gen::int(), fn(_) { draw(gen::int()) })
+    let _ = draw(nested)
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  assert string::contains(message, "\n`property::draw` called inside a generator\nseed: ")
+  assert string::contains(message, "  replay: ")
+}
+
+test "label and assume outside a case panic" {
+  let assert Err(outside) = fiber::scope(fn(_) { label("x") })
+  assert fiber::message(outside) == "`property::label` called outside a case"
+  let assert Err(skipped) = fiber::scope(fn(_) { assume(True) })
+  assert fiber::message(skipped) == "`property::assume` called outside a case"
+}
+
+test "with_cases of zero runs one case" {
+  let (tx, rx) = channel::new::<Int>(8)
+  with_cases(0, fn() { check(fn() { let _ = channel::send(tx, 1) }) })
+  assert channel::receive_now(rx) == Some(Ok(1))
+  assert channel::receive_now(rx) != Some(Ok(1))
+}
+
+test "a property that a timeout cancels lets the next one run" {
+  let (tx, rx) = channel::new::<Nil>(1)
+  let outcome = fiber::timeout(duration::milliseconds(20), fn() {
+    check(fn() { let _ = channel::receive(rx) })
+  })
+  assert outcome == Err(fiber::TimedOut)
+  let _ = channel::send(tx, Nil)
+  check(fn() { Nil })
+}
+
+test "each case has a hash seed of its own" {
+  let ordered = fn(keys) {
+    use _ <- fiber::scope()
+    use <- check()
+    let m = map::from_list([("a", 1), ("b", 2)])
+    assert map::keys(m) == keys
+  }
+  let assert Err(forward) = ordered(["a", "b"])
+  let assert Err(backward) = ordered(["b", "a"])
+  assert string::starts_with(fiber::message(forward), "property failed after ")
+  assert string::starts_with(fiber::message(backward), "property failed after ")
+}
+
+// Both skip panics are located at the call, which the `panicked at` line of
+// `fiber::show` gives (D-1989, D-2027).
+test "a scope in the body sees the skip messages, and the case is skipped" {
+  let skipped = fn(seen_tx, body) {
+    use _ <- fiber::scope()
+    use <- with_cases(1)
+    use <- check()
+    let assert Err(failure) = fiber::scope(fn(_) { body() })
+    let _ = channel::send(seen_tx, fiber::show(failure))
+  }
+  let seen = fn(receiver) {
+    let assert Some(Ok(shown)) = channel::receive_now(receiver)
+    let assert [at, message] = string::split(shown, "\n")
+    let assert [path, line, column, ""] = string::split(at, ":")
+    let assert Ok(number) = int::parse(line)
+    (path, number, column, message)
+  }
+  let (assumed_tx, assumed) = channel::new::<String>(16)
+  let assert Err(gave_up) = skipped(assumed_tx, fn() { assume(False) })
+  assert fiber::message(gave_up) == "property gave up: 10 cases skipped, 0 ran"
+  let (assumed_at, assumed_line, assumed_column, assumed_message) = seen(assumed)
+  assert assumed_message == "`property::assume` skipped the case"
+  let (rejected_tx, rejected) = channel::new::<String>(16)
+  let nothing = gen::filter(gen::int(), fn(_) { False })
+  let assert Err(also_gave_up) = skipped(rejected_tx, fn() { let _ = draw(nothing) })
+  assert fiber::message(also_gave_up) == "property gave up: 10 cases skipped, 0 ran"
+  let (rejected_at, rejected_line, rejected_column, rejected_message) = seen(rejected)
+  assert rejected_message == "a draw of `property::draw` was rejected, so the case is skipped"
+  assert string::starts_with(assumed_at, "panicked at ")
+  assert string::ends_with(assumed_at, "property.cheby")
+  assert rejected_at == assumed_at
+  assert rejected_line == assumed_line + 6
+  assert assumed_column == "56"
+  assert rejected_column == "70"
+}
+
+test "with_cases sets the count, and without it a property runs 100 cases" {
+  let (count_tx, count) = channel::new::<Int>(1)
+  let bump = fn() {
+    let seen = case channel::receive_now(count) {
+      Some(Ok(n)) => n
+      _ => 0
+    }
+    let _ = channel::send(count_tx, seen + 1)
+  }
+  with_cases(7, fn() { check(bump) })
+  assert channel::receive_now(count) == Some(Ok(7))
+  check(bump)
+  assert channel::receive_now(count) == Some(Ok(100))
+}
+
+test "the count of a failure leaves the skipped cases out" {
+  let (count_tx, count) = channel::new::<Int>(1)
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let seen = case channel::receive_now(count) {
+      Some(Ok(n)) => n
+      _ => 0
+    }
+    let _ = channel::send(count_tx, seen + 1)
+    assume(seen >= 3)
+    assert seen < 5
+  }
+  let assert Err(failure) = outcome
+  let assert [first, ..] = string::split(fiber::message(failure), "\n")
+  assert string::starts_with(first, "property failed after 3 cases, shrunk in ")
+}
+
+test "an Err fails a try_for_all property" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use n <- try_for_all(gen::int_between(0, 9))
+    case n < 5 {
+      True => Ok(Nil)
+      False => Err("large")
+    }
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  assert string::starts_with(message, "property failed after ")
+  assert string::contains(message, "\n  draw at ")
+  assert string::contains(message, "\nErr(\"large\")\nseed: ")
+  assert string::contains(message, "  replay: ")
+}
+
+test "a case whose body fails after a caught assume is skipped" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- with_cases(1)
+    use <- check()
+    let _ = fiber::scope(fn(_) { assume(False) })
+    panic as "failed after the skip"
+  }
+  let assert Err(failure) = outcome
+  assert fiber::message(failure) == "property gave up: 10 cases skipped, 0 ran"
+}
+
+// The place of a caught failure is the first line of `fiber::show` (D-2005).
+test "a caught property failure is located at the call that ran it" {
+  let one = fiber::scope(fn(_) { check(fn() { panic as "one" }) })
+  let two = fiber::scope(fn(_) { check(fn() { panic as "two" }) })
+  let assert Err(one_failure) = one
+  let assert Err(two_failure) = two
+  let assert [one_at, one_line, one_column, ..] = string::split(fiber::show(one_failure), ":")
+  let assert [two_at, two_line, two_column, ..] = string::split(fiber::show(two_failure), ":")
+  assert string::starts_with(one_at, "panicked at ")
+  assert string::ends_with(one_at, "property.cheby")
+  assert two_at == one_at
+  assert one_column == "34"
+  assert two_column == one_column
+  let assert Ok(line) = int::parse(one_line)
+  assert int::parse(two_line) == Ok(line + 1)
+}
+
+test "a token round-trips" {
+  let records = [[0, 1], [5, 9_007_199_254_740_991, 0, 127, 128, 300], [1, 2, 3]]
+  list::each(records, fn(record) { assert decode_token(encode_token(record)) == Ok(record) })
+  assert decode_token(token_text([1, 0, 2, 3, 4, 0])) == Ok([3, 4])
+  assert decode_token(token_text([1, 2, 2, 3, 4, 0])) == Ok([3, 4])
+  assert decode_token(token_text([1, 0, 2, 3, 4, 1, 5])) == Err(Nil)
+  assert decode_token(token_text([2, 0, 2, 3, 4, 0])) == Err(Nil)
+  assert decode_token(token_text([1, 3, 2, 3, 4, 0])) == Err(Nil)
+  assert decode_token(token_text([1, 0, 2, 3, 4, 0, 0])) == Err(Nil)
+  assert decode_token(token_text([1, 0, 2, 3])) == Err(Nil)
+  assert decode_token(token_text([1, 0, 1, 255, 255, 255, 255, 255, 255, 255, 255, 1, 0])) ==
+    Err(Nil)
+  assert decode_token("") == Err(Nil)
+  assert decode_token("AQA=") == Err(Nil)
+  assert decode_token("AQB") == Err(Nil)
+  // D-2000: `with_replay` trims white space at both ends, not inside.
+  list::each(records, fn(record) {
+    let token = encode_token(record)
+    let padded = string::trim(" \n{token}\t\r\n ")
+    assert decode_token(padded) == Ok(record)
+    let wide = string::trim("\u{3000}{token}\u{a0}")
+    assert decode_token(wide) == Ok(record)
+    assert decode_token(" {token}") == Err(Nil)
+  })
+  let token = encode_token([1, 2, 3])
+  let twice = string::trim("{token} {token}")
+  assert decode_token(twice) == Err(Nil)
+}
+
+test "a token cut short or with a choice too many cannot be replayed" {
+  let property = fn() {
+    use _ <- fiber::scope()
+    use n <- for_all(gen::int_between(0, 100))
+    assert n < 50
+  }
+  let assert Err(failure) = property()
+  let assert Some((_, token)) = string::split_once(fiber::message(failure), "replay: ")
+  let assert Ok(record) = decode_token(token)
+  let short = encode_token(list::drop_last(record, 1))
+  let long = encode_token(list::push(record, 0))
+  let assert Err(cut) = with_replay(short, property)
+  assert fiber::message(cut) == "property could not replay its token"
+  let assert Err(extra) = with_replay(long, property)
+  assert fiber::message(extra) == "property could not replay its token"
+}
+
+test "a token whose case now skips cannot be replayed" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use n <- for_all(gen::int_between(0, 100))
+    assert n < 50
+  })
+  let assert Some((_, token)) = string::split_once(fiber::message(failure), "replay: ")
+  let assert Err(skipped) = fiber::scope(fn(_) {
+    use <- with_replay(token)
+    use n <- for_all(gen::int_between(0, 100))
+    assume(n > 100)
+  })
+  assert fiber::message(skipped) == "property could not replay its token"
+}
+
+test "the token of a failing case replays it" {
+  let property = fn() {
+    use _ <- fiber::scope()
+    use n <- for_all(gen::int_between(0, 100))
+    assert n < 50
+  }
+  let assert Err(failure) = property()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Err(replayed) = with_replay(token, property)
+  let assert [first, ..rest] = string::split(fiber::message(replayed), "\n")
+  assert first == "property failed on its replay token"
+  let assert [_, ..shrunk] = string::split(message, "\n")
+  assert rest == shrunk
+  let assert Ok(Nil) = with_replay(token, fn() {
+    use _ <- fiber::scope()
+    use n <- for_all(gen::int_between(0, 100))
+    assert n <= 50
+  })
+  // D-2000: a token copied with a line end and spaces replays its case, and
+  // the report's `replay:` line shows it trimmed (D-2010).
+  let assert Err(padded) = with_replay("  {token}\n", property)
+  let assert [padded_first, ..padded_rest] = string::split(fiber::message(padded), "\n")
+  assert padded_first == "property failed on its replay token"
+  assert padded_rest == shrunk
+  let assert Some(last) = list::last(padded_rest)
+  assert string::ends_with(last, "  replay: {token}")
+}
+
+// D-1997: a case that spawns a fiber or arms a timer fails with the interim
+// panic, also when a scope of its body caught it and the body returned or
+// panicked otherwise; a skip is read before it.
+test "a scope in the body does not hide an interim panic" {
+  let middle = fn(outcome) {
+    let assert Err(failure) = outcome
+    let lines = string::split(fiber::message(failure), "\n")
+    list::slice(lines, 1, list::length(lines) - 1)
+  }
+  let spawn = fn() { fiber::spawn_detached(fn() { Nil }) }
+  let arm = fn() {
+    let _ = fiber::timeout(duration::seconds(1), fn() { Nil })
+    Nil
+  }
+  let plain = fiber::scope(fn(_) { check(spawn) })
+  let shown = [
+    "panicked at <unknown location>:",
+    "a case spawned a fiber, and controlled cases are not built yet",
+  ]
+  assert middle(plain) == shown
+  // The body sends out what it caught, so the runtime's text is checked
+  // against the copy that `interim_text` makes.
+  let marked = fn(raise: fn() -> Nil, after: fn() -> Nil, text: String) {
+    let (caught_tx, caught) = channel::new::<String>(16)
+    let outcome = {
+      use _ <- fiber::scope()
+      use <- check()
+      let assert Err(inner) = fiber::scope(fn(_) { raise() })
+      let _ = channel::send(caught_tx, fiber::show(inner))
+      after()
+    }
+    assert channel::receive_now(caught) == Some(Ok(text))
+    assert middle(outcome) == string::split(text, "\n")
+  }
+  let spawned = interim_text("spawned a fiber")
+  assert string::split(spawned, "\n") == shown
+  marked(spawn, fn() { Nil }, spawned)
+  marked(spawn, fn() { panic as "the body fails otherwise" }, spawned)
+  marked(arm, fn() { Nil }, interim_text("armed a timer"))
+  let assert Err(skipped) = {
+    use _ <- fiber::scope()
+    use <- with_cases(1)
+    use <- check()
+    let _ = fiber::scope(fn(_) { spawn() })
+    assume(False)
+  }
+  assert fiber::message(skipped) == "property gave up: 10 cases skipped, 0 ran"
+}
+
+// D-1997, D-1998: the ending of a marked case and of a rerun that panicked
+// carries the panic's backtrace; an `Err`, a pass, a read past the record and
+// a skip carry none.
+test "a report carries a backtrace only for a panic" {
+  let ended: Ended = fiber::scope(fn(_) { panic as "the rerun fails" })
+  let assert Err(failure) = ended
+  let text = fiber::show(failure)
+  let spawned = interim_text("spawned a fiber")
+  assert rerun_ending(0, Ok(None), "e") == ("e", False)
+  assert rerun_ending(unread_bit, Ok(None), "e") == ("e", False)
+  assert rerun_ending(unread_bit, Ok(Some("x")), "e") == ("x", False)
+  assert rerun_ending(unread_bit, ended, "e") == (text, True)
+  assert rerun_ending(overrun_bit, ended, "e") == ("e", False)
+  assert rerun_ending(skipped_bit, ended, "e") == ("e", False)
+  assert rerun_ending(spawned_bit, Ok(None), "e") == (spawned, True)
+  assert rerun_ending(spawned_bit + skipped_bit, Ok(None), "e") == ("e", False)
+  assert body_outcome(0, Ok(Some("x"))) == Failed("x", False)
+  assert body_outcome(0, ended) == Failed(text, True)
+  assert body_outcome(spawned_bit, Ok(Some("x"))) == Failed(spawned, True)
+  assert body_outcome(armed_bit, ended) == Failed(interim_text("armed a timer"), True)
+  assert body_outcome(opened_bit, Ok(None)) == Failed(interim_text("opened a socket"), True)
+  assert judged(spawned_bit + skipped_bit, ended) == Skipped
+}
+
+// D-1998: a rerun that is not deterministic shows its own ending when its body
+// panicked or returned `Err`, and the earlier run's when it passed, read past
+// its record or was skipped.
+test "a report that is not deterministic ends as its rerun did" {
+  let token = encode_token([0, 0, 3])
+  let replayed = fn(later) {
+    let (count_tx, count) = channel::new::<Int>(1)
+    use _ <- fiber::scope()
+    use <- with_replay(token)
+    use <- try_check()
+    let first = channel::receive_now(count) != Some(Ok(1))
+    let _ = channel::send(count_tx, 1)
+    case first {
+      True => {
+        let _ = draw(gen::int_between(0, 5))
+        panic as "the first run fails"
+      }
+      False => later()
+    }
+  }
+  let ending = fn(outcome) {
+    let assert Err(failure) = outcome
+    let lines = string::split(fiber::message(failure), "\n")
+    let assert [first, ..] = lines
+    assert first == "property is not deterministic"
+    list::slice(lines, 1, list::length(lines) - 1)
+  }
+  let earlier = fn(lines) { list::contains(lines, "the first run fails") }
+  assert earlier(ending(replayed(fn() { Ok(Nil) })))
+  let twice = fn() {
+    let _ = draw(gen::int_between(0, 5))
+    let _ = draw(gen::int_between(0, 5))
+    Ok(Nil)
+  }
+  assert earlier(ending(replayed(twice)))
+  let skips = fn() {
+    assume(False)
+    Ok(Nil)
+  }
+  assert earlier(ending(replayed(skips)))
+  let panicked = ending(replayed(fn() { panic as "the rerun fails without its draw" }))
+  assert list::contains(panicked, "the rerun fails without its draw")
+  assert !earlier(panicked)
+  let returned = ending(replayed(fn() { Err("the rerun returns Err") }))
+  assert returned == ["Err(\"the rerun returns Err\")"]
+}
+
+test "a failing list::all property shrinks to a list of one" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use xs <- for_all(gen::list(gen::int()))
+    assert list::all(xs, fn(x) { x < 10 })
+  })
+  assert string::contains(fiber::message(failure), ": [10]\n")
+}
+
+test "two runs of one failing property shrink to the same case" {
+  let property = fn() {
+    use _ <- fiber::scope()
+    use <- check()
+    let n = draw(gen::int_between(0, 1000))
+    let m = draw(gen::int_between(0, 1000))
+    assert n < 300 || m < 200
+  }
+  let middle = fn(outcome) {
+    let assert Err(failure) = outcome
+    let lines = string::split(fiber::message(failure), "\n")
+    list::slice(lines, 1, list::length(lines) - 1)
+  }
+  let first_run = property()
+  let second_run = property()
+  assert middle(first_run) == middle(second_run)
+  let assert Err(failure) = first_run
+  let assert Some((_, token)) = string::split_once(fiber::message(failure), "replay: ")
+  let assert Err(replayed) = with_replay(token, property)
+  let assert Err(again) = with_replay(token, property)
+  assert fiber::message(again) == fiber::message(replayed)
+}
+
+test "a label table has a heading from the second property on" {
+  let labels = map::from_list([("one", 1), ("longer", 3), ("empty", 1)])
+  let tally = Tally { ran: 5, skipped: 2, labels }
+  assert label_lines(1, tally) == ["  60% longer", "  20% empty", "  20% one"]
+  assert label_lines(2, tally) == ["property 2:", "  60% longer", "  20% empty", "  20% one"]
+  assert label_lines(2, Tally { ..tally, labels: map::new() }) == []
+}
+
+// D-2001: no counted case labelled, so no table and no heading; rows sort by
+// the share shown, then by text, never by the exact count.
+test "a label table sorts its rows by the share it shows" {
+  let unlabelled = Tally { ran: 5, skipped: 3, labels: map::new() }
+  assert label_lines(1, unlabelled) == []
+  assert label_lines(3, unlabelled) == []
+  let close = Tally {
+    ran: 1000,
+    skipped: 0,
+    labels: map::from_list([("zeta", 504), ("alpha", 500), ("mid", 499), ("beta", 509)]),
+  }
+  let rows = ["  50% alpha", "  50% beta", "  50% zeta", "  49% mid"]
+  assert label_lines(1, close) == rows
+  assert label_lines(2, close) == list::prepend(rows, "property 2:")
+}
+
+test "a body that draws host numbers fails and replays the same numbers" {
+  let property = fn() {
+    use _ <- fiber::scope()
+    use <- check()
+    let n = random::int_between(0, 99)
+    assert n < 50
+  }
+  let assert Err(failure) = property()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Err(replayed) = with_replay(token, property)
+  let assert [_, ..shrunk] = string::split(message, "\n")
+  let assert [first, ..rest] = string::split(fiber::message(replayed), "\n")
+  assert first == "property failed on its replay token"
+  assert rest == shrunk
+}
+
+test "a host stream under an empty context replays the same numbers" {
+  let property = fn() {
+    use _ <- fiber::scope()
+    use <- check()
+    let generator = context::with(context::empty(), fn() { random::from_host() })
+    let (n, _) = random::next_int_between(generator, 0, 99)
+    assert n < 50
+  }
+  let assert Err(failure) = property()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Err(replayed) = with_replay(token, property)
+  let assert [_, ..shrunk] = string::split(message, "\n")
+  let assert [first, ..rest] = string::split(fiber::message(replayed), "\n")
+  assert first == "property failed on its replay token"
+  assert rest == shrunk
+}
+
+test "the choices of a generator that panics are shrunk" {
+  let risky = gen::map(gen::int_between(0, 1000), fn(n) {
+    assert n < 500
+    n
+  })
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use n <- for_all(risky)
+    assert n == n
+  })
+  assert string::contains(fiber::message(failure), "\n  left: 500\n")
+}
+
+test "a token whose confirming run does not fail the same way is not deterministic" {
+  let token = encode_token([0, 0, 3])
+  let replayed = fn(later) {
+    let (count_tx, count) = channel::new::<Int>(1)
+    use _ <- fiber::scope()
+    use <- with_replay(token)
+    use <- check()
+    let first = channel::receive_now(count) != Some(Ok(1))
+    let _ = channel::send(count_tx, 1)
+    case first {
+      True => {
+        let _ = draw(gen::int_between(0, 5))
+        panic as "the first run fails"
+      }
+      False => later()
+    }
+  }
+  let assert Err(passed) = replayed(fn() { Nil })
+  let assert [passed_first, ..] = string::split(fiber::message(passed), "\n")
+  assert passed_first == "property is not deterministic"
+  let assert Err(unread) = replayed(fn() { panic as "the second run fails without its draw" })
+  let assert [unread_first, ..] = string::split(fiber::message(unread), "\n")
+  assert unread_first == "property is not deterministic"
+}
+
+test "a token with a choice above its bound cannot be replayed" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- with_replay(encode_token([0, 0, 7]))
+    use n <- for_all(gen::int_between(0, 5))
+    assert n == n
+  })
+  assert fiber::message(failure) == "property could not replay its token"
+}
+
+test "a rerun that draws past its record is not deterministic" {
+  let (count_tx, count) = channel::new::<Int>(1)
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- check()
+    let seen = case channel::receive_now(count) {
+      Some(Ok(n)) => n
+      _ => 0
+    }
+    let _ = channel::send(count_tx, seen + 1)
+    case seen % 2 == 0 {
+      True => {
+        let _ = draw(gen::int_between(0, 9))
+        Nil
+      }
+      False => Nil
+    }
+    panic as "every run fails"
+  })
+  let assert [first, ..] = string::split(fiber::message(failure), "\n")
+  assert first == "property is not deterministic"
+}
+
+test "a failing case and its token see the same map order" {
+  let property = fn() {
+    use _ <- fiber::scope()
+    use <- check()
+    let m = map::from_list(list::map(list::range(0, 12), fn(k) { (k, k) }))
+    assert map::keys(m) == []
+  }
+  let assert Err(failure) = property()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Err(replayed) = with_replay(token, property)
+  let assert [_, ..shrunk] = string::split(message, "\n")
+  let assert [first, ..rest] = string::split(fiber::message(replayed), "\n")
+  assert first == "property failed on its replay token"
+  assert rest == shrunk
+}
+
+test "a shrink stops after 2000 runs" {
+  let element = gen::int_between(0, int::max_safe)
+  let large = gen::list_between(element, 100, 100)
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use xs <- for_all(large)
+    assert list::count(xs, fn(x) { x >= 1_000_003 }) < 50
+  })
+  let assert [first, ..] = string::split(fiber::message(failure), "\n")
+  assert string::starts_with(first, "property failed after ")
+  assert string::ends_with(first, ", shrunk in 2000 runs")
+}
+
+// Properties of `std::base64` that need this module (D-630, D-1848).
+
+test "base64 decode reads back encode" {
+  use data <- for_all(gen::bytes())
+  let text = base64::encode(data)
+  assert base64::decode(text) == Ok(data)
+  assert base64::url_decode(base64::url_encode(data)) == Ok(data)
+  assert string::length(text) == (bytes::length(data) + 2) / 3 * 4
+}
+
+// Properties of `std::bytes` that need this module (D-630, D-1848).
+
+test "bytes from_list and to_list read back" {
+  use values <- for_all(gen::list(gen::u8()))
+  let data = bytes::from_list(values)
+  assert bytes::to_list(data) == values
+  assert bytes::length(data) == list::length(values)
+  assert list::all(list::enumerate(values), fn((i, v)) { bytes::get(data, i) == Some(v) })
+}
+
+test "bytes append and slice split bytes" {
+  use (a, b) <- for_all(gen::pair(gen::bytes(), gen::bytes()))
+  let both = bytes::append(a, b)
+  let n = bytes::length(a)
+  assert bytes::slice(both, 0, n) == a
+  assert bytes::slice(both, n, bytes::length(both)) == b
+  assert bytes::concat([a, b]) == both
+  assert bytes::to_list(both) == list::append(bytes::to_list(a), bytes::to_list(b))
+}
+
+test "bytes read what push wrote, in both byte orders" {
+  use <- check()
+  let data = draw(gen::bytes())
+  let at = bytes::length(data)
+  let a = draw(gen::i8())
+  let b = draw(gen::u16())
+  let c = draw(gen::i16())
+  let d = draw(gen::u32())
+  let e = draw(gen::i32())
+  let f = draw(gen::u64())
+  let g = draw(gen::i64())
+  assert bytes::read_i8(bytes::push_i8(data, a), at) == Some(a)
+  assert bytes::read_u16_be(bytes::push_u16_be(data, b), at) == Some(b)
+  assert bytes::read_u16_le(bytes::push_u16_le(data, b), at) == Some(b)
+  assert bytes::read_i16_be(bytes::push_i16_be(data, c), at) == Some(c)
+  assert bytes::read_i16_le(bytes::push_i16_le(data, c), at) == Some(c)
+  assert bytes::read_u32_be(bytes::push_u32_be(data, d), at) == Some(d)
+  assert bytes::read_u32_le(bytes::push_u32_le(data, d), at) == Some(d)
+  assert bytes::read_i32_be(bytes::push_i32_be(data, e), at) == Some(e)
+  assert bytes::read_i32_le(bytes::push_i32_le(data, e), at) == Some(e)
+  assert bytes::read_u64_be(bytes::push_u64_be(data, f), at) == Some(f)
+  assert bytes::read_u64_le(bytes::push_u64_le(data, f), at) == Some(f)
+  assert bytes::read_i64_be(bytes::push_i64_be(data, g), at) == Some(g)
+  assert bytes::read_i64_le(bytes::push_i64_le(data, g), at) == Some(g)
+  assert bytes::length(bytes::push_u64_le(data, f)) == at + 8
+}
+
+// Properties of `std::duration` that need this module (D-630, D-1848).
+
+test "duration arithmetic is Int arithmetic on nanoseconds" {
+  let spans =
+    gen::map(gen::int_between(-1_000_000_000_000_000, 1_000_000_000_000_000), duration::nanoseconds)
+  use (a, b, k) <- for_all(gen::triple(spans, spans, gen::int_between(-8, 8)))
+  let x = duration::to_nanoseconds(a)
+  let y = duration::to_nanoseconds(b)
+  assert duration::nanoseconds(x) == a
+  assert duration::to_nanoseconds(duration::add(a, b)) == x + y
+  assert duration::to_nanoseconds(duration::sub(a, b)) == x - y
+  assert duration::to_nanoseconds(duration::neg(a)) == -x
+  assert duration::add(a, duration::neg(a)) == duration::zero
+  assert duration::to_nanoseconds(duration::scale(a, k)) == x * k
+  assert duration::compare(a, b) == int::compare(x, y)
+  assert duration::to_nanoseconds(duration::min(a, b)) == int::min(x, y)
+  assert duration::to_nanoseconds(duration::max(a, b)) == int::max(x, y)
+}
+
+test "duration units convert exactly and truncate toward zero" {
+  use n <- for_all(gen::int_between(-1_000_000_000, 1_000_000_000))
+  let d = duration::nanoseconds(n)
+  assert duration::to_microseconds(d) == n / 1000
+  assert duration::to_milliseconds(d) == n / 1_000_000
+  assert duration::to_seconds(d) == n / 1_000_000_000
+  assert duration::microseconds(n) == duration::nanoseconds(n * 1000)
+  assert duration::milliseconds(n) == duration::microseconds(n * 1000)
+  assert duration::seconds(n) == duration::milliseconds(n * 1000)
+  assert duration::minutes(n) == duration::seconds(n * 60)
+  assert duration::hours(n) == duration::minutes(n * 60)
+}
+
+// Properties of `std::f32` that need this module (D-630, D-1848).
+
+test "f32 parse reads back show" {
+  use x <- for_all(gen::f32())
+  let text = f32::show(x)
+  let assert Ok(back) = f32::parse(text)
+  assert f32::show(back) == text
+  assert back == x
+  assert f32::from_float(float::from_f32(x)) == x
+}
+
+test "f32 arithmetic is Float arithmetic rounded once" {
+  use (a, b) <- for_all(gen::pair(gen::f32(), gen::f32()))
+  let x = float::from_f32(a)
+  let y = float::from_f32(b)
+  assert f32::compare(a, b) == float::compare(x, y)
+  assert f32::add(a, b) == f32::from_float(x + y)
+  assert f32::sub(a, b) == f32::from_float(x - y)
+  assert f32::mul(a, b) == f32::from_float(x * y)
+  assert f32::div(a, b) == f32::from_float(x / y)
+}
+
+// Properties of `std::float` that need this module (D-630, D-1848).
+
+test "float parse reads back show" {
+  use x <- for_all(gen::float())
+  let text = float::show(x)
+  let assert Ok(back) = float::parse(text)
+  assert float::show(back) == text
+  assert back == x
+}
+
+test "float compare is a total order that agrees with the operators" {
+  use (a, b) <- for_all(gen::pair(gen::float(), gen::float()))
+  let ordering = float::compare(a, b)
+  assert ordering == order::reverse(float::compare(b, a))
+  assert (ordering == Equal) == (a == b)
+  assert float::is_nan(a) || float::is_nan(b) || (ordering == Less) == (a < b)
+  assert float::compare(float::min(a, b), float::max(a, b)) != Greater
+}
+
+test "float add and mul commute, and neg undoes itself" {
+  use (a, b) <- for_all(gen::pair(gen::float(), gen::float()))
+  assert a + b == b + a
+  assert a * b == b * a
+  assert float::neg(float::neg(a)) == a
+  assert float::is_nan(a) || float::abs(a) >= 0.0
+}
+
+test "float rounding brackets the value" {
+  use x <- for_all(gen::float_between(-1.0e15, 1.0e15))
+  let assert Ok(low) = float::floor(x)
+  let assert Ok(high) = float::ceil(x)
+  let assert Ok(toward) = float::truncate(x)
+  let assert Ok(nearest) = float::round(x)
+  assert float::from_int(low) <= x && x <= float::from_int(high)
+  assert high - low <= 1
+  assert toward == low || toward == high
+  assert nearest == low || nearest == high
+}
+
+test "float from_int keeps every safe Int" {
+  use n <- for_all(gen::int())
+  assert float::truncate(float::from_int(n)) == Ok(n)
+}
+
+// Properties of `std::hex` that need this module (D-630, D-1848).
+
+test "hex decode reads back encode, in either case" {
+  use data <- for_all(gen::bytes())
+  let text = hex::encode(data)
+  assert hex::decode(text) == Ok(data)
+  assert hex::decode(string::uppercase(text)) == Ok(data)
+  assert string::length(text) == 2 * bytes::length(data)
+}
+
+// Properties of `std::i16` that need this module (D-630, D-1848).
+
+test "i16 arithmetic agrees with Int arithmetic" {
+  use (a, b) <- for_all(gen::pair(gen::i16(), gen::i16()))
+  let x = int::from_i16(a)
+  let y = int::from_i16(b)
+  let quotient = case y {
+    0 => Err(Nil)
+    _ => i16::from_int(x / y)
+  }
+  let remainder = case y {
+    0 => Err(Nil)
+    _ => i16::from_int(x % y)
+  }
+  assert i16::from_int(x) == Ok(a)
+  assert i16::parse(i16::show(a)) == Ok(a)
+  assert i16::compare(a, b) == int::compare(x, y)
+  assert i16::checked_add(a, b) == i16::from_int(x + y)
+  assert i16::checked_sub(a, b) == i16::from_int(x - y)
+  assert i16::checked_mul(a, b) == result::try(int::checked_mul(x, y), i16::from_int)
+  assert i16::checked_div(a, b) == quotient
+  assert i16::checked_rem(a, b) == remainder
+  assert i16::wrapping_add(a, b) == i16::wrapping_from_int(x + y)
+  assert i16::wrapping_sub(a, b) == i16::wrapping_from_int(x - y)
+  assert i16::wrapping_mul(a, b) == i16::wrapping_from_int(x * y)
+}
+
+// Properties of `std::i32` that need this module (D-630, D-1848).
+
+test "i32 arithmetic agrees with Int arithmetic" {
+  use (a, b) <- for_all(gen::pair(gen::i32(), gen::i32()))
+  let x = int::from_i32(a)
+  let y = int::from_i32(b)
+  let quotient = case y {
+    0 => Err(Nil)
+    _ => i32::from_int(x / y)
+  }
+  let remainder = case y {
+    0 => Err(Nil)
+    _ => i32::from_int(x % y)
+  }
+  assert i32::from_int(x) == Ok(a)
+  assert i32::parse(i32::show(a)) == Ok(a)
+  assert i32::compare(a, b) == int::compare(x, y)
+  assert i32::checked_add(a, b) == i32::from_int(x + y)
+  assert i32::checked_sub(a, b) == i32::from_int(x - y)
+  assert i32::checked_mul(a, b) == result::try(int::checked_mul(x, y), i32::from_int)
+  assert i32::checked_div(a, b) == quotient
+  assert i32::checked_rem(a, b) == remainder
+  assert i32::wrapping_add(a, b) == i32::wrapping_from_int(x + y)
+  assert i32::wrapping_sub(a, b) == i32::wrapping_from_int(x - y)
+  let product = case int::checked_mul(x, y) {
+    Ok(n) => i32::wrapping_mul(a, b) == i32::wrapping_from_int(n)
+    Err(_) => True
+  }
+  assert product
+}
+
+// Properties of `std::i64` that need this module (D-630, D-1848).
+
+test "i64 checked arithmetic fails exactly when wrapping arithmetic wraps" {
+  use (a, b) <- for_all(gen::pair(gen::i64(), gen::i64()))
+  let sum = i64::wrapping_add(a, b)
+  let expected_sum = case (b > 0 && sum < a) || (b < 0 && sum > a) {
+    True => Err(Nil)
+    False => Ok(sum)
+  }
+  let difference = i64::wrapping_sub(a, b)
+  let expected_difference = case (b > 0 && difference > a) || (b < 0 && difference < a) {
+    True => Err(Nil)
+    False => Ok(difference)
+  }
+  let wraps = b != 0 && ((a == i64::min_value && b == -1) || i64::wrapping_mul(a, b) / b != a)
+  let product = case i64::checked_mul(a, b) {
+    Ok(p) => !wraps && p == i64::wrapping_mul(a, b)
+    Err(_) => wraps
+  }
+  assert i64::checked_add(a, b) == expected_sum
+  assert i64::checked_sub(a, b) == expected_difference
+  assert product
+  assert i64::wrapping_sub(sum, b) == a
+  assert i64::wrapping_add(b, a) == sum
+  assert i64::wrapping_neg(i64::wrapping_neg(a)) == a
+  assert i64::parse(i64::show(a)) == Ok(a)
+  assert i64::compare(a, b) == order::reverse(i64::compare(b, a))
+  assert (i64::compare(a, b) == Less) == (a < b)
+  assert (i64::compare(a, b) == Equal) == (a == b)
+}
+
+test "i64 keeps every safe Int" {
+  use n <- for_all(gen::int())
+  let wide = i64::from_int(n)
+  assert int::from_i64(wide) == Ok(n)
+  assert i64::show(wide) == int::show(n)
+}
+
+// Properties of `std::i8` that need this module (D-630, D-1848).
+
+test "i8 arithmetic agrees with Int arithmetic" {
+  use (a, b) <- for_all(gen::pair(gen::i8(), gen::i8()))
+  let x = int::from_i8(a)
+  let y = int::from_i8(b)
+  let quotient = case y {
+    0 => Err(Nil)
+    _ => i8::from_int(x / y)
+  }
+  let remainder = case y {
+    0 => Err(Nil)
+    _ => i8::from_int(x % y)
+  }
+  assert i8::from_int(x) == Ok(a)
+  assert i8::parse(i8::show(a)) == Ok(a)
+  assert i8::compare(a, b) == int::compare(x, y)
+  assert i8::checked_add(a, b) == i8::from_int(x + y)
+  assert i8::checked_sub(a, b) == i8::from_int(x - y)
+  assert i8::checked_mul(a, b) == result::try(int::checked_mul(x, y), i8::from_int)
+  assert i8::checked_div(a, b) == quotient
+  assert i8::checked_rem(a, b) == remainder
+  assert i8::wrapping_add(a, b) == i8::wrapping_from_int(x + y)
+  assert i8::wrapping_sub(a, b) == i8::wrapping_from_int(x - y)
+  assert i8::wrapping_mul(a, b) == i8::wrapping_from_int(x * y)
+}
+
+// Properties of `std::int` that need this module (D-630, D-1848).
+
+test "int to_base and parse_base read back" {
+  use (n, base) <- for_all(gen::pair(gen::int(), gen::int_between(2, 36)))
+  let assert Ok(text) = int::to_base(n, base)
+  assert int::parse_base(text, base) == Ok(n)
+}
+
+test "int division rebuilds the dividend" {
+  let dividends = gen::int_between(-1_000_000_000_000, 1_000_000_000_000)
+  let positive = gen::int_between(1, 1_000_000_000_000)
+  let negative = gen::int_between(-1_000_000_000_000, -1)
+  let divisors = gen::one_of(positive, [negative])
+  use (a, b) <- for_all(gen::pair(dividends, divisors))
+  let q = int::floor_div(a, b)
+  let m = int::modulo(a, b)
+  let r = int::rem(a, b)
+  assert q * b + m == a
+  assert int::div(a, b) * b + r == a
+  assert int::abs(m) < int::abs(b) && int::abs(r) < int::abs(b)
+  assert m == 0 || (m < 0) == (b < 0)
+  assert r == 0 || (r < 0) == (a < 0)
+}
+
+test "int gcd divides both, and lcm is a multiple of both" {
+  let integers = gen::int_between(-100_000, 100_000)
+  let positive = gen::int_between(1, 100_000)
+  use (a, b) <- for_all(gen::pair(integers, positive))
+  let g = int::gcd(a, b)
+  assert g > 0
+  assert a % g == 0 && b % g == 0
+  assert int::gcd(a / g, b / g) == 1
+  assert int::lcm(a, b) * g == int::abs(a * b)
+}
+
+test "int clamp, min and max stay within their bounds" {
+  use (n, a, b) <- for_all(gen::triple(gen::int(), gen::int(), gen::int()))
+  let low = int::min(a, b)
+  let high = int::max(a, b)
+  let clamped = int::clamp(n, low, high)
+  assert low <= clamped && clamped <= high
+  assert clamped == n || clamped == low || clamped == high
+  assert int::compare(a, b) == order::reverse(int::compare(b, a))
+  assert (int::compare(a, b) == Less) == (a < b)
+}
+
+// Properties of `std::list` that need this module (D-630, D-1848).
+
+test "list append keeps both lists in order" {
+  let lists = gen::list(gen::int())
+  use (a, b) <- for_all(gen::pair(lists, lists))
+  let both = list::append(a, b)
+  assert list::length(both) == list::length(a) + list::length(b)
+  assert list::take(both, list::length(a)) == a
+  assert list::drop(both, list::length(a)) == b
+  assert list::reverse(both) == list::append(list::reverse(b), list::reverse(a))
+}
+
+test "list split_at is take and drop" {
+  let lists = gen::list(gen::int())
+  use (xs, n) <- for_all(gen::pair(lists, gen::int_between(-2, 12)))
+  let (front, back) = list::split_at(xs, n)
+  assert front == list::take(xs, n)
+  assert back == list::drop(xs, n)
+  assert list::append(front, back) == xs
+}
+
+test "list get reads the first element that drop leaves" {
+  let lists = gen::list(gen::int())
+  use (xs, i) <- for_all(gen::pair(lists, gen::int_between(0, 12)))
+  assert list::get(xs, i) == list::first(list::drop(xs, i))
+  assert list::get(xs, -1 - i) == None
+}
+
+test "list sort gives the same elements in order" {
+  use xs <- for_all(gen::list(gen::int_between(-50, 50)))
+  let sorted = list::sort(xs)
+  let ordered = fn(window) {
+    case window {
+      [a, b] => a <= b
+      _ => False
+    }
+  }
+  assert list::all(list::windows(sorted, 2), ordered)
+  assert map::frequencies(sorted) == map::frequencies(xs)
+  assert list::sort(sorted) == sorted
+}
+
+test "list sort_with keeps equal elements in their order" {
+  use keys <- for_all(gen::list(gen::int_between(0, 3)))
+  let tagged = list::enumerate(keys)
+  let by_key = list::sort_with(tagged, fn((_, a), (_, b)) { int::compare(a, b) })
+  let by_key_then_index = list::sort_with(tagged, fn((i, a), (j, b)) {
+    order::then(int::compare(a, b), fn() { int::compare(i, j) })
+  })
+  assert by_key == by_key_then_index
+}
+
+test "list unique keeps the first of each element" {
+  use xs <- for_all(gen::list(gen::int_between(0, 9)))
+  let model = list::fold(xs, [], fn(seen, x) {
+    case list::contains(seen, x) {
+      True => seen
+      False => list::push(seen, x)
+    }
+  })
+  assert list::unique(xs) == model
+}
+
+test "list partition is two filters" {
+  use xs <- for_all(gen::list(gen::int()))
+  let even = fn(x) { x % 2 == 0 }
+  let odd = fn(x) { x % 2 != 0 }
+  assert list::partition(xs, even) == (list::filter(xs, even), list::filter(xs, odd))
+  assert list::count(xs, even) == list::length(list::filter(xs, even))
+}
+
+test "list unzip undoes zip up to the shorter list" {
+  let lists = gen::list(gen::int())
+  use (a, b) <- for_all(gen::pair(lists, lists))
+  let n = int::min(list::length(a), list::length(b))
+  assert list::unzip(list::zip(a, b)) == (list::take(a, n), list::take(b, n))
+}
+
+test "list chunks flatten back to the list" {
+  let lists = gen::list(gen::int())
+  use (xs, n) <- for_all(gen::pair(lists, gen::int_between(1, 5)))
+  let parts = list::chunks(xs, n)
+  assert list::flatten(parts) == xs
+  assert list::all(parts, fn(part) { list::length(part) >= 1 && list::length(part) <= n })
+  assert list::all(list::drop_last(parts, 1), fn(part) { list::length(part) == n })
+}
+
+test "list folds from both ends rebuild the list" {
+  use xs <- for_all(gen::list(gen::int()))
+  assert list::fold_right(xs, [], fn(acc, x) { list::prepend(acc, x) }) == xs
+  assert list::fold(xs, [], fn(acc, x) { list::prepend(acc, x) }) == list::reverse(xs)
+}
+
+test "list max and min bound every element" {
+  use xs <- for_all(gen::non_empty_list(gen::int_between(-1_000_000, 1_000_000)))
+  let assert Some(high) = list::max(xs)
+  let assert Some(low) = list::min(xs)
+  assert list::all(xs, fn(x) { low <= x && x <= high })
+  assert list::contains(xs, high) && list::contains(xs, low)
+  assert list::sum(xs, 0) == list::fold(xs, 0, fn(acc, x) { acc + x })
+}
+
+test "list compare is lexicographic" {
+  let lists = gen::list(gen::int_between(0, 3))
+  use (a, b) <- for_all(gen::pair(lists, lists))
+  let ordering = list::compare(a, b)
+  let by_elements = list::fold(list::zip(a, b), Equal, fn(acc, (x, y)) {
+    order::then(acc, fn() { int::compare(x, y) })
+  })
+  let expected = order::then(by_elements, fn() { int::compare(list::length(a), list::length(b)) })
+  assert ordering == expected
+  assert ordering == order::reverse(list::compare(b, a))
+  assert (ordering == Equal) == (a == b)
+}
+
+// Properties of `std::map` that need this module (D-630, D-1848).
+
+test "map from_list keeps the last value of each key" {
+  let pairs = gen::list(gen::pair(gen::int_between(0, 9), gen::int()))
+  use entries <- for_all(pairs)
+  let m = map::from_list(entries)
+  let keys = list::unique(list::map(entries, fn((k, _)) { k }))
+  let last = fn(k) {
+    let found = list::find(list::reverse(entries), fn((key, _)) { key == k })
+    option::map(found, fn((_, v)) { v })
+  }
+  assert map::size(m) == list::length(keys)
+  assert list::all(keys, fn(k) { map::get(m, k) == last(k) })
+}
+
+test "map insert and remove agree with a list of pairs" {
+  let step = gen::triple(gen::bool(), gen::int_between(0, 9), gen::int())
+  use steps <- for_all(gen::list(step))
+  let built = list::fold(steps, map::new(), fn(acc, (put, k, v)) {
+    case put {
+      True => map::insert(acc, k, v)
+      False => map::remove(acc, k)
+    }
+  })
+  let model = list::fold(steps, [], fn(pairs, (put, k, v)) {
+    let rest = list::filter(pairs, fn((key, _)) { key != k })
+    case put {
+      True => list::push(rest, (k, v))
+      False => rest
+    }
+  })
+  let held = fn(k) { list::any(model, fn((key, _)) { key == k }) }
+  assert map::to_sorted_list(built) == list::sort(model)
+  assert list::all(list::range(0, 10), fn(k) { map::has_key(built, k) == held(k) })
+}
+
+test "map merge takes the value of the other map on a shared key" {
+  let entries = gen::list(gen::pair(gen::int_between(0, 9), gen::int()))
+  use (a, b) <- for_all(gen::pair(entries, entries))
+  let merged = map::merge(map::from_list(a), map::from_list(b))
+  assert merged == map::from_list(list::append(a, b))
+}
+
+test "map filter and upsert agree with its sorted pairs" {
+  let entries = gen::list(gen::pair(gen::int_between(0, 9), gen::int()))
+  use (pairs, k) <- for_all(gen::pair(entries, gen::int_between(0, 9)))
+  let m = map::from_list(pairs)
+  let keep = fn(key, value) { key % 2 == 0 || value > 0 }
+  let kept = list::filter(map::to_sorted_list(m), fn((key, value)) { keep(key, value) })
+  let upserted = map::upsert(m, k, fn(old) { option::unwrap_or(old, 0) + 1 })
+  assert map::to_sorted_list(map::filter(m, keep)) == kept
+  assert map::get(upserted, k) == Some(map::get_or(m, k, 0) + 1)
+  assert map::remove(upserted, k) == map::remove(m, k)
+}
+
+test "map frequencies counts each element" {
+  use xs <- for_all(gen::list(gen::int_between(0, 9)))
+  let counts = map::frequencies(xs)
+  assert map::all(counts, fn(x, n) { n == list::count(xs, fn(y) { y == x }) })
+  assert map::fold(counts, 0, fn(sum, _, n) { sum + n }) == list::length(xs)
+}
+
+// Properties of `std::option` that need this module (D-630, D-1848).
+
+test "option all and values agree on a list of options" {
+  let options = gen::list(gen::option(gen::int()))
+  use drawn <- for_all(options)
+  let values = option::values(drawn)
+  let expected = case list::all(drawn, option::is_some) {
+    True => Some(values)
+    False => None
+  }
+  assert list::length(values) == list::count(drawn, option::is_some)
+  assert option::all(drawn) == expected
+}
+
+// Properties of `std::order` that need this module (D-630, D-1848).
+
+test "order then uses its second order only on Equal" {
+  let orders = gen::element(Less, [Equal, Greater])
+  use (first, second) <- for_all(gen::pair(orders, orders))
+  let expected = case first {
+    Equal => second
+    _ => first
+  }
+  assert order::then(first, fn() { second }) == expected
+  assert order::reverse(order::reverse(first)) == first
+  assert order::compare(first, second) == order::reverse(order::compare(second, first))
+}
+
+// Properties of `std::random` that need this module (D-630, D-1848).
+
+test "random draws follow the seed and stay in their range" {
+  let ranges = gen::pair(gen::int_between(-1_000_000, 1_000_000), gen::int_between(0, 1000))
+  use (seed, (low, span)) <- for_all(gen::pair(gen::int(), ranges))
+  let high = low + span
+  let (first, next) = random::next_int_between(random::from_seed(seed), low, high)
+  let (again, _) = random::next_int_between(random::from_seed(seed), low, high)
+  let (second, _) = random::next_int_between(next, low, high)
+  let (fraction, _) = random::next_fraction(random::from_seed(seed))
+  assert first == again
+  assert low <= first && first <= high
+  assert low <= second && second <= high
+  assert 0.0 <= fraction && fraction < 1.0
+}
+
+test "random shuffle and choose keep the elements" {
+  let digits = gen::list(gen::int_between(0, 9))
+  use (seed, xs) <- for_all(gen::pair(gen::int(), digits))
+  let (shuffled, _) = random::shuffle(random::from_seed(seed), xs)
+  let (chosen, _) = random::choose(random::from_seed(seed), xs)
+  assert list::sort(shuffled) == list::sort(xs)
+  assert case chosen {
+    Some(x) => list::contains(xs, x)
+    None => xs == []
+  }
+}
+
+// Properties of `std::result` that need this module (D-630, D-1848).
+
+test "result all, values and partition agree on a list of results" {
+  let results = gen::list(gen::result(gen::int(), gen::int_between(0, 9)))
+  use rs <- for_all(results)
+  let (oks, errors) = result::partition(rs)
+  let expected = case errors {
+    [] => Ok(oks)
+    [first, ..] => Err(first)
+  }
+  assert oks == result::values(rs)
+  assert list::length(oks) + list::length(errors) == list::length(rs)
+  assert result::all(rs) == expected
+}
+
+// Properties of `std::set` that need this module (D-630, D-1848).
+
+test "set union, intersection and difference agree with lists" {
+  let lists = gen::list(gen::int_between(0, 15))
+  use (a, b) <- for_all(gen::pair(lists, lists))
+  let sa = set::from_list(a)
+  let sb = set::from_list(b)
+  let sorted = fn(xs) { list::sort(list::unique(xs)) }
+  let shared = list::filter(a, fn(x) { list::contains(b, x) })
+  let only_a = list::filter(a, fn(x) { !list::contains(b, x) })
+  assert set::to_sorted_list(set::union(sa, sb)) == sorted(list::append(a, b))
+  assert set::to_sorted_list(set::intersection(sa, sb)) == sorted(shared)
+  assert set::to_sorted_list(set::difference(sa, sb)) == sorted(only_a)
+  assert set::is_subset(set::intersection(sa, sb), sa)
+  assert set::size(sa) == list::length(list::unique(a))
+}
+
+test "set insert and remove change one element" {
+  let lists = gen::list(gen::int_between(0, 15))
+  use (xs, x) <- for_all(gen::pair(lists, gen::int_between(0, 15)))
+  let s = set::from_list(xs)
+  let added = case set::contains(s, x) {
+    True => 0
+    False => 1
+  }
+  assert set::contains(set::insert(s, x), x)
+  assert !set::contains(set::remove(s, x), x)
+  assert set::remove(set::insert(s, x), x) == set::remove(s, x)
+  assert set::size(set::insert(s, x)) == set::size(s) + added
+  assert set::sum(s, 0) == list::sum(list::unique(xs), 0)
+}
+
+// Properties of `std::string` that need this module (D-630, D-1848).
+
+test "string code point values read back" {
+  use text <- for_all(gen::string())
+  let values = string::to_code_point_values(text)
+  assert string::from_code_point_values(values) == Ok(text)
+  assert list::length(values) == string::length(text)
+  assert string::join(string::to_code_points(text), "") == text
+}
+
+test "string from_bytes reads back its UTF-8" {
+  use text <- for_all(gen::string())
+  let data = bytes::from_string(text)
+  assert string::from_bytes(data) == Ok(text)
+  assert string::from_bytes_lossy(data) == text
+}
+
+test "string join undoes split" {
+  let texts = gen::string_of("ab,")
+  let separators = gen::element(",", ["a", "ab", ""])
+  use (text, separator) <- for_all(gen::pair(texts, separators))
+  assert string::join(string::split(text, separator), separator) == text
+}
+
+test "string slice and drop_start split a string" {
+  use (text, n) <- for_all(gen::pair(gen::string(), gen::int_between(0, 12)))
+  let front = string::slice(text, 0, n)
+  assert string::add(front, string::drop_start(text, n)) == text
+  assert string::starts_with(text, front)
+  assert string::length(front) == int::min(n, string::length(text))
+}
+
+test "string add keeps both parts" {
+  use (a, b) <- for_all(gen::pair(gen::string(), gen::string()))
+  let both = string::add(a, b)
+  assert string::starts_with(both, a) && string::ends_with(both, b)
+  assert string::length(both) == string::length(a) + string::length(b)
+  assert string::remove_prefix(both, a) == b
+  assert string::remove_suffix(both, b) == a
+  assert string::reverse(string::reverse(both)) == both
+}
+
+test "string trim and case changes are idempotent" {
+  use (text, ascii) <- for_all(gen::pair(gen::string(), gen::ascii_string()))
+  let trimmed = string::trim(text)
+  let lowered = string::lowercase(ascii)
+  assert string::trim(trimmed) == trimmed
+  assert string::trim_start(string::trim_end(text)) == trimmed
+  assert string::lowercase(lowered) == lowered
+  assert string::lowercase(string::uppercase(ascii)) == lowered
+}
+
+test "string pad_start and pad_end reach their width" {
+  use (text, width) <- for_all(gen::pair(gen::ascii_string(), gen::int_between(0, 30)))
+  let padded_start = string::pad_start(text, width, " ")
+  let padded_end = string::pad_end(text, width, ".")
+  let length = int::max(width, string::length(text))
+  assert string::length(padded_start) == length && string::ends_with(padded_start, text)
+  assert string::length(padded_end) == length && string::starts_with(padded_end, text)
+}
+
+// Properties of `std::u16` that need this module (D-630, D-1848).
+
+test "u16 arithmetic agrees with Int arithmetic" {
+  use (a, b) <- for_all(gen::pair(gen::u16(), gen::u16()))
+  let x = int::from_u16(a)
+  let y = int::from_u16(b)
+  let quotient = case y {
+    0 => Err(Nil)
+    _ => u16::from_int(x / y)
+  }
+  let remainder = case y {
+    0 => Err(Nil)
+    _ => u16::from_int(x % y)
+  }
+  assert u16::from_int(x) == Ok(a)
+  assert u16::parse(u16::show(a)) == Ok(a)
+  assert u16::compare(a, b) == int::compare(x, y)
+  assert u16::checked_add(a, b) == u16::from_int(x + y)
+  assert u16::checked_sub(a, b) == u16::from_int(x - y)
+  assert u16::checked_mul(a, b) == result::try(int::checked_mul(x, y), u16::from_int)
+  assert u16::checked_div(a, b) == quotient
+  assert u16::checked_rem(a, b) == remainder
+  assert u16::wrapping_add(a, b) == u16::wrapping_from_int(x + y)
+  assert u16::wrapping_sub(a, b) == u16::wrapping_from_int(x - y)
+  assert u16::wrapping_mul(a, b) == u16::wrapping_from_int(x * y)
+}
+
+// Properties of `std::u32` that need this module (D-630, D-1848).
+
+test "u32 arithmetic agrees with Int arithmetic" {
+  use (a, b) <- for_all(gen::pair(gen::u32(), gen::u32()))
+  let x = int::from_u32(a)
+  let y = int::from_u32(b)
+  let quotient = case y {
+    0 => Err(Nil)
+    _ => u32::from_int(x / y)
+  }
+  let remainder = case y {
+    0 => Err(Nil)
+    _ => u32::from_int(x % y)
+  }
+  assert u32::from_int(x) == Ok(a)
+  assert u32::parse(u32::show(a)) == Ok(a)
+  assert u32::compare(a, b) == int::compare(x, y)
+  assert u32::checked_add(a, b) == u32::from_int(x + y)
+  assert u32::checked_sub(a, b) == u32::from_int(x - y)
+  assert u32::checked_mul(a, b) == result::try(int::checked_mul(x, y), u32::from_int)
+  assert u32::checked_div(a, b) == quotient
+  assert u32::checked_rem(a, b) == remainder
+  assert u32::wrapping_add(a, b) == u32::wrapping_from_int(x + y)
+  assert u32::wrapping_sub(a, b) == u32::wrapping_from_int(x - y)
+  let product = case int::checked_mul(x, y) {
+    Ok(n) => u32::wrapping_mul(a, b) == u32::wrapping_from_int(n)
+    Err(_) => True
+  }
+  assert product
+}
+
+// Properties of `std::u64` that need this module (D-630, D-1848).
+
+test "u64 checked arithmetic fails exactly when wrapping arithmetic wraps" {
+  use (a, b) <- for_all(gen::pair(gen::u64(), gen::u64()))
+  let sum = u64::wrapping_add(a, b)
+  let expected_sum = case sum < a {
+    True => Err(Nil)
+    False => Ok(sum)
+  }
+  let expected_difference = case b > a {
+    True => Err(Nil)
+    False => Ok(u64::wrapping_sub(a, b))
+  }
+  let wraps = b != 0 && u64::wrapping_mul(a, b) / b != a
+  let product = case u64::checked_mul(a, b) {
+    Ok(p) => !wraps && p == u64::wrapping_mul(a, b)
+    Err(_) => wraps
+  }
+  assert u64::checked_add(a, b) == expected_sum
+  assert u64::checked_sub(a, b) == expected_difference
+  assert product
+  assert u64::wrapping_sub(sum, b) == a
+  assert u64::parse(u64::show(a)) == Ok(a)
+  assert u64::compare(a, b) == order::reverse(u64::compare(b, a))
+  assert (u64::compare(a, b) == Less) == (a < b)
+  assert (u64::compare(a, b) == Equal) == (a == b)
+}
+
+test "u64 keeps every Int that is not negative" {
+  use n <- for_all(gen::int_between(0, int::max_safe))
+  let assert Ok(wide) = u64::from_int(n)
+  assert int::from_u64(wide) == Ok(n)
+  assert u64::show(wide) == int::show(n)
+}
+
+// Properties of `std::u8` that need this module (D-630, D-1848).
+
+test "u8 arithmetic agrees with Int arithmetic" {
+  use (a, b) <- for_all(gen::pair(gen::u8(), gen::u8()))
+  let x = int::from_u8(a)
+  let y = int::from_u8(b)
+  let quotient = case y {
+    0 => Err(Nil)
+    _ => u8::from_int(x / y)
+  }
+  let remainder = case y {
+    0 => Err(Nil)
+    _ => u8::from_int(x % y)
+  }
+  assert u8::from_int(x) == Ok(a)
+  assert u8::parse(u8::show(a)) == Ok(a)
+  assert u8::compare(a, b) == int::compare(x, y)
+  assert u8::checked_add(a, b) == u8::from_int(x + y)
+  assert u8::checked_sub(a, b) == u8::from_int(x - y)
+  assert u8::checked_mul(a, b) == result::try(int::checked_mul(x, y), u8::from_int)
+  assert u8::checked_div(a, b) == quotient
+  assert u8::checked_rem(a, b) == remainder
+  assert u8::wrapping_add(a, b) == u8::wrapping_from_int(x + y)
+  assert u8::wrapping_sub(a, b) == u8::wrapping_from_int(x - y)
+  assert u8::wrapping_mul(a, b) == u8::wrapping_from_int(x * y)
+}

@@ -1,0 +1,7 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/property_raise_in_tail.cheby:12:3:
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/11-errors-and-panics/backtrace/property_raise_in_tail.cheby:13:40:
+inner
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA
+backtrace:
+  in std::fiber::raise

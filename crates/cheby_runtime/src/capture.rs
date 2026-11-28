@@ -151,12 +151,17 @@ pub(crate) fn file_contents(file: &std::fs::File) -> Vec<u8> {
 
 /// The capture of the running fiber's group: `None` on a host thread, on an
 /// isolated entry (which has no group) and on a fiber whose group has no
-/// capture. `std::process` keeps it for a child whose inherited output it
-/// captures (D-1918, `process.rs`).
+/// capture. Inside a case of a property that drops its output, the case's
+/// own capture instead (D-1962, `crate::property`), which the case's end
+/// drops whole; a group without a capture makes no case capture, so an
+/// uncaptured host pays only the group's test. `std::process` keeps it for
+/// a child whose inherited output it captures (D-1918, `process.rs`), so a
+/// child started in such a case writes into the case's.
 pub(crate) fn current() -> Option<Arc<Capture>> {
     let me = crate::entry::current_fiber()?;
     let group: Arc<DetachedGroup> = me.conc.group()?;
-    group.capture().map(Arc::clone)
+    let capture = group.capture()?;
+    Some(crate::property::case_capture(me).unwrap_or_else(|| Arc::clone(capture)))
 }
 
 /// Offers one write of the running fiber to its group's capture:

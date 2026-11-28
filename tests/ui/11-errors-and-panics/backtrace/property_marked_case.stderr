@@ -1,0 +1,8 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/property_marked_case.cheby:12:12:
+property failed after 1 case, shrunk in 13 runs
+  draw at tests/ui/11-errors-and-panics/backtrace/property_marked_case.cheby:12:12: 4
+panicked at <unknown location>:
+a case spawned a fiber, and controlled cases are not built yet
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwQA
+backtrace:
+  <no frames: the panic was raised in runtime code>

@@ -1,0 +1,11 @@
+// @mode: run-fail
+// @exit: 2
+// @command: test
+// @flags: --cases 0
+// @decisions: D-1809, D-1831, D-1980
+//! A property runs at least one case, so `--cases 0` is a usage error,
+//! with status 2, before anything is compiled.
+
+test "one" {
+  assert 1 == 1
+}

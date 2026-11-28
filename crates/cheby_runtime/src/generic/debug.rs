@@ -723,6 +723,17 @@ fn write_string(out: &mut impl fmt::Write, text: &str) {
     out.write_char('"').ok();
 }
 
+/// The debug text of a `String` that holds `text` (§3.13, D-531, D-557),
+/// written by the same routine that prints a `String` value, so a host
+/// that shows a name as debug text, such as a header of `cheby.failures`
+/// (D-1828, D-1975), writes the same escapes.
+#[must_use]
+pub fn string_debug_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().saturating_add(2));
+    write_string(&mut out, text);
+    out
+}
+
 /// `Bytes` as `bytes::from_list([0x66, 0x6f])` (D-388), one byte at a
 /// time.
 fn write_bytes(out: &mut impl fmt::Write, bytes: &[u8]) {
@@ -744,4 +755,35 @@ fn float_text(value: f64) -> String {
 /// The text of an `F32` (§3.3.6), judged at `F32` precision.
 fn f32_text(value: f32) -> String {
     crate::num::text::f32_to_string(value)
+}
+
+#[cfg(test)]
+mod string_debug_text_tests {
+    use super::{debug_string, string_debug_text};
+    use crate::rc;
+    use crate::values::string;
+
+    /// The text of a name and the printed `String` value of that name are
+    /// one text, escapes included (D-531, D-557, D-1975).
+    #[test]
+    fn string_debug_text_is_the_printed_string() {
+        for text in [
+            "",
+            "plain",
+            "say \"hi\"\\ {x}\n\t\r\u{1b}\u{7f}é✓",
+            "a ] bracket",
+            "\u{0}\u{7}\u{9f}",
+        ] {
+            let word = string(text);
+            // SAFETY: a live `String` this test owns.
+            let printed = unsafe { debug_string(word) };
+            assert_eq!(string_debug_text(text), printed, "{text:?}");
+            // SAFETY: the test releases the reference it owns.
+            unsafe { rc::drop(word) };
+        }
+        assert_eq!(
+            string_debug_text("say \"hi\"\\ {x}\n\u{1b}"),
+            r#""say \"hi\"\\ \{x}\n\u{1b}""#
+        );
+    }
 }

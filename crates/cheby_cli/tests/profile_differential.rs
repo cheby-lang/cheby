@@ -496,3 +496,67 @@ fn profile_differential_benchmarks() {
     assert!(programs.len() >= 20, "{} benchmarks", programs.len());
     check_all(&programs);
 }
+
+/// A failing property and a labelled passing one under `cheby test`: the
+/// report, the label table and the status are the same in the release
+/// profile as in debug (D-1825, D-1962).
+const PROPERTIES: &str = "//! Properties.
+
+import std::gen
+import std::io
+import std::property
+
+test \"labelled\" {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let rest = n % 3
+  property::label(\"{rest}\")
+  assert n <= 9
+}
+
+test \"fails\" {
+  let digits = gen::int_between(0, 100)
+  let pairs = gen::pair(digits, digits)
+  use (a, b) <- property::for_all(pairs)
+  io::println(\"saw {a} {b}\")
+  assert a + b < 120
+}
+";
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn profile_differential_property_tests() {
+    let dir = FreshDir::create("cheby-profile-properties").unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("cheby.toml"),
+        "name = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("src/main.cheby"), PROPERTIES).unwrap();
+    let program = Program {
+        name: "properties".to_owned(),
+        dir: dir.path().to_path_buf(),
+        args: Vec::new(),
+        env: Vec::new(),
+        stdin: None,
+        timing: false,
+    };
+    let cache = HarnessCache::create("profile-differential").unwrap();
+    let debug = cheby(&program, &["test", "--no-failure-file"], &cache).unwrap();
+    assert_eq!(debug.status, Some(1), "{}", debug.stderr);
+    assert!(
+        debug.stdout.contains("property failed after "),
+        "{}",
+        debug.stdout
+    );
+    let release = cheby(
+        &program,
+        &["test", "--no-failure-file", "--release"],
+        &cache,
+    )
+    .unwrap();
+    compare("cheby test --release", &debug, &release).unwrap();
+}

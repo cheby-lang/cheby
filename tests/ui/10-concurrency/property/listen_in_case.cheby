@@ -1,0 +1,13 @@
+// @mode: run-fail
+// @decisions: D-1847, D-1969
+//! Until controlled cases are built, a case that opens a socket panics, and the
+//! property shrinks and reports the case as any failing one (§10.12).
+
+import std::gen
+import std::net
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let _ = net::listen("127.0.0.1", n)
+}
