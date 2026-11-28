@@ -1,0 +1,41 @@
+// @decisions: D-1813, D-1817, D-1825, D-1991, D-1965, D-1996
+// @milestone: M3
+> import std::gen
+> import std::list
+> import std::property
+> {
+.   use xs <- property::for_all(gen::list(gen::int()))
+.   property::label(case list::is_empty(xs) {
+.     True => "empty"
+.     False => "not empty"
+.   })
+.   assert list::length(list::reverse(xs)) == list::length(xs)
+. }
+  82% not empty
+  18% empty
+> {
+.   use <- property::check()
+.   let n = property::draw(gen::int_between(0, 9))
+.   assert n < 5
+. }
+panicked at <repl:5>:2:10:
+property failed after 1 case, shrunk in 7 runs
+  draw at <repl:5>:3:11: 5
+panicked at <repl:5>:4:10:
+assertion failed: n < 5
+  left: 5
+ right: 5
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+> {
+.   use <- property::check()
+.   let n = property::draw(gen::int_between(0, 9))
+.   assert n < 5
+. }
+panicked at <repl:6>:2:10:
+property failed after 1 case, shrunk in 7 runs
+  draw at <repl:6>:3:11: 5
+panicked at <repl:6>:4:10:
+assertion failed: n < 5
+  left: 5
+ right: 5
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA

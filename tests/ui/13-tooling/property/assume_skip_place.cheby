@@ -1,0 +1,24 @@
+// @mode: run-pass
+// @decisions: D-1805, D-1810, D-1812, D-1969, D-2027
+//! The panic with which `assume(False)` skips a case is located at the place
+//! of the call, so a scope in the body that catches it sees the line of the
+//! body (§4.8).
+
+import std::channel
+import std::fiber
+import std::io
+import std::property
+
+fn main() {
+  let (shown_tx, shown) = channel::new::<String>(16)
+  let outcome = fiber::scope(fn(_) {
+    use <- property::with_cases(1)
+    use <- property::check()
+    let assert Err(skip) = fiber::scope(fn(_) { property::assume(False) })
+    let _ = channel::send(shown_tx, fiber::show(skip))
+  })
+  let assert Err(gave_up) = outcome
+  io::println(fiber::message(gave_up))
+  let assert Some(Ok(text)) = channel::receive_now(shown)
+  io::println(text)
+}

@@ -1,0 +1,17 @@
+// @mode: run-fail
+// @decisions: D-1847, D-1969
+//! Until controlled cases are built, a case that opens a `fiber::timeout`
+//! panics as one that arms a timer, also when the limit is beyond the
+//! runtime's cap and the timer would never fire (§10.12).
+
+import std::duration
+import std::fiber
+import std::gen
+import std::int
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let limit = duration::seconds(int::max_safe)
+  let _ = fiber::timeout(limit, fn() { n })
+}

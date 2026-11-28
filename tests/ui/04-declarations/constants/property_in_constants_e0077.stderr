@@ -1,0 +1,24 @@
+error[E0077]: evaluating the constant `by_check` reached an effect
+  --> tests/ui/04-declarations/constants/property_in_constants_e0077.cheby:17:7
+   |
+17 | const by_check: Int = checked()
+   |       ^^^^^^^^ this constant is computed at compile time
+   |
+   = note: it reached the external function `cheby_property_sys_property_start`; only the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes` and the numeric modules run at compile time
+
+error[E0077]: evaluating the constant `by_draw` reached an effect
+  --> tests/ui/04-declarations/constants/property_in_constants_e0077.cheby:23:7
+   |
+23 | const by_draw: Int = drawn()
+   |       ^^^^^^^ this constant is computed at compile time
+   |
+   = note: it reached the external function `cheby_property_sys_case_draw_begin`; only the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes` and the numeric modules run at compile time
+
+error[E0077]: evaluating the constant `by_with_cases` reached an effect
+  --> tests/ui/04-declarations/constants/property_in_constants_e0077.cheby:25:7
+   |
+25 | const by_with_cases: Int = property::with_cases(3, fn() { 3 })
+   |       ^^^^^^^^^^^^^ this constant is computed at compile time
+   |
+   = note: it reached the external function `cheby_context_sys_bind`; only the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes` and the numeric modules run at compile time
+

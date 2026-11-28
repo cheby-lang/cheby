@@ -1,0 +1,6 @@
+panicked at tests/ui/10-concurrency/property/caught_spawn_in_case.cheby:12:12:
+property failed after 1 case, shrunk in 13 runs
+  draw at tests/ui/10-concurrency/property/caught_spawn_in_case.cheby:12:12: 4
+panicked at <unknown location>:
+a case spawned a fiber, and controlled cases are not built yet
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwQA

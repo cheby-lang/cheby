@@ -716,17 +716,4 @@ A record's JSON line is one JSON object on one line, with no spaces between its 
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator() -> gen::Generator<Level>
-```
-
-A generator of `Level`s for property tests ([`std::gen`](gen.md), D-1821): each of the four levels, equally likely. Shrinking moves toward `Debug`. The module's other types have no generator.
-
-```cheby
-test "generator gives levels that show and parse back" {
-  let levels = gen::sample(log::generator(), 0, 20)
-  assert list::all(levels, fn(level) { log::parse(log::show(level)) == Ok(level) })
-}
-```
+The generator of `Level`s for property tests is `system::log_level`, in [`std::gen::system`](gen/system.md#log_level) (D-2016). The module's other types have none (D-1821).

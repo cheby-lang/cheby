@@ -1,0 +1,29 @@
+// @mode: check-fail
+// @decisions: D-1977, D-533
+//! Every function of `std::property` reaches a kernel that reads the fiber's
+//! state or the test's session, so a constant whose computation reaches
+//! `property::check`, `property::draw` or `property::with_cases` is E0077. The
+//! note names the first kernel reached (§4.5).
+
+import std::gen
+import std::io
+import std::property
+
+fn checked() -> Int {
+  property::check(fn() { Nil })
+  1
+}
+
+const by_check: Int = checked()
+
+fn drawn() -> Int {
+  property::draw(gen::int())
+}
+
+const by_draw: Int = drawn()
+
+const by_with_cases: Int = property::with_cases(3, fn() { 3 })
+
+fn main() {
+  io::println("{by_check} {by_draw} {by_with_cases}")
+}

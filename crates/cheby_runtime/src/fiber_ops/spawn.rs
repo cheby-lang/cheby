@@ -10,6 +10,9 @@
 //!
 //! `sys_spawn(owner, f)`, in order:
 //!
+//! 0. in a case of a property, panics with `a case spawned a fiber, and
+//!    controlled cases are not built yet` (D-1969), before anything is
+//!    allocated or reserved;
 //! 1. allocates the `Fiber` handle and its join cell, and marks the
 //!    spawner's context bindings and `f` shared, outside every lock
 //!    (D-705, D-1571), so that running out of memory raises before a member
@@ -58,6 +61,7 @@ use crate::context;
 use crate::ctx::ExecCtx;
 use crate::fiber::stack::{MAX_STACK, clamp_user_size};
 use crate::handles::{self, HandleKind};
+use crate::property::{self, Uncontrolled};
 use crate::rc;
 use crate::sched::{self, Shared, SpawnError, StartFn};
 use crate::unwind::guard::guarded;
@@ -127,6 +131,9 @@ unsafe fn spawn(
 ) -> Word {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
+    // A case of a property spawns no fiber until wave 2 (D-1969), checked
+    // before anything is made.
+    property::uncontrolled(me, Uncontrolled::Fiber);
     // SAFETY: a live `Scope` handle, borrowed.
     let scope = unsafe { state_of(owner) };
     // 1. The handle and its join cell.

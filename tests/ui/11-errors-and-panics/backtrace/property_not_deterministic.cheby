@@ -1,0 +1,26 @@
+// @mode: run-fail
+// @decisions: D-1998
+//! With `CHEBY_BACKTRACE=1`, a report that is not deterministic because its
+//! rerun passed has no backtrace, also when a scope of the rerun caught a panic
+//! (§11.6).
+
+import std::channel
+import std::fiber
+import std::gen
+import std::property
+
+fn main() {
+  let (runs_tx, runs) = channel::new::<Int>(1)
+  use <- property::with_replay("AQAD7JDp5tzZkw7J-efxtdafBwUA")
+  use <- property::check()
+  let first = channel::receive_now(runs) != Some(Ok(1))
+  let _ = channel::send(runs_tx, 1)
+  let _ = property::draw(gen::int_between(0, 9))
+  case first {
+    True => panic as "the first run fails"
+    False => {
+      let _ = fiber::scope(fn(_) { panic as "a panic that the rerun catches" })
+      Nil
+    }
+  }
+}

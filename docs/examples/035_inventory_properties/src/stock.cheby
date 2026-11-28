@@ -1,0 +1,129 @@
+//! The stock of a shop: how many of each item it holds, and the
+//! deliveries and orders that change it. Its `generator` builds a stock
+//! through `restock`, so every stock it gives keeps the stock's rule.
+
+import std::gen
+import std::list
+import std::map
+import std::property
+import std::string
+
+/// How many of each item the shop holds. An item the shop does not hold
+/// has no entry, so every level kept is above 0.
+pub type Stock {
+  levels: map::Map<String, Int>,
+}
+
+/// An order that the stock cannot fill.
+pub type Shortage {
+  item: String,
+  wanted: Int,
+  held: Int,
+}
+
+/// A stock that holds nothing.
+pub fn empty() -> Stock {
+  Stock { levels: map::new() }
+}
+
+/// How many of `item` the stock holds.
+pub fn level(stock: Stock, item: String) -> Int {
+  map::get_or(stock.levels, item, 0)
+}
+
+/// How many items the stock holds in all.
+pub fn total(stock: Stock) -> Int {
+  map::fold(stock.levels, 0, fn(sum, _, count) { sum + count })
+}
+
+/// The items the stock holds with their levels, sorted by item.
+pub fn levels(stock: Stock) -> List<(String, Int)> {
+  map::to_sorted_list(stock.levels)
+}
+
+/// The levels as text, such as `apple 3, milk 1`, or `nothing`.
+pub fn show(stock: Stock) -> String {
+  let parts = list::map(levels(stock), fn((item, count)) { "{item} {count}" })
+  case parts {
+    [] => "nothing"
+    _ => string::join(parts, ", ")
+  }
+}
+
+/// Adds `amount` of `item`. A delivery of nothing changes nothing.
+pub fn restock(stock: Stock, item: String, amount: Int) -> Stock {
+  guard amount > 0 else {
+    stock
+  }
+  Stock { levels: map::insert(stock.levels, item, level(stock, item) + amount) }
+}
+
+/// Takes `amount` of `item` for an order, or says what is missing when the
+/// stock holds less. An item that runs out leaves the stock.
+pub fn take(stock: Stock, item: String, amount: Int) -> Result<Stock, Shortage> {
+  let held = level(stock, item)
+  case {
+    amount <= 0 => Ok(stock)
+    amount > held => Err(Shortage { item: item, wanted: amount, held: held })
+    amount == held => Ok(Stock { levels: map::remove(stock.levels, item) })
+    _ => Ok(Stock { levels: map::insert(stock.levels, item, held - amount) })
+  }
+}
+
+/// Gives one of the items the shop sells. Shrinking moves toward `apple`.
+pub fn item_generator() -> gen::Generator<String> {
+  gen::element("apple", ["bread", "cheese", "milk"])
+}
+
+/// Gives a stock made by restocking an empty one with a list of deliveries
+/// of 1 to 20 items each. Shrinking moves toward the empty stock.
+pub fn generator() -> gen::Generator<Stock> {
+  let deliveries = gen::list(gen::pair(item_generator(), gen::int_between(1, 20)))
+  gen::map(deliveries, fn(pairs) {
+    list::fold(pairs, empty(), fn(stock, (item, amount)) { restock(stock, item, amount) })
+  })
+}
+
+test "an empty stock holds nothing" {
+  assert total(empty()) == 0
+  assert show(empty()) == "nothing"
+  assert take(empty(), "milk", 1) == Err(Shortage { item: "milk", wanted: 1, held: 0 })
+}
+
+test "a delivery or an order of nothing changes nothing" {
+  let start = restock(empty(), "milk", 2)
+  assert restock(start, "milk", 0) == start
+  assert restock(start, "milk", -1) == start
+  assert take(start, "milk", 0) == Ok(start)
+  assert take(start, "milk", -1) == Ok(start)
+}
+
+test "a delivery raises its item's level by its amount" {
+  let deliveries = gen::triple(generator(), item_generator(), gen::int_between(1, 50))
+  use (before, item, amount) <- property::for_all(deliveries)
+  let after = restock(before, item, amount)
+  assert level(after, item) == level(before, item) + amount
+  assert total(after) == total(before) + amount
+}
+
+test "an order the stock can fill takes exactly its amount" {
+  use <- property::check()
+  let before = property::draw(generator())
+  let item = property::draw(item_generator())
+  let held = level(before, item)
+  property::assume(held > 0)
+  let amount = property::draw(gen::int_between(1, held))
+  let assert Ok(after) = take(before, item, amount)
+  assert level(after, item) == held - amount
+  assert total(after) == total(before) - amount
+}
+
+test "an order above the level is refused and says what it lacked" {
+  use <- property::with_cases(300)
+  use <- property::check()
+  let before = property::draw(generator())
+  let item = property::draw(item_generator())
+  let held = level(before, item)
+  let wanted = held + property::draw(gen::int_between(1, 10))
+  assert take(before, item, wanted) == Err(Shortage { item: item, wanted: wanted, held: held })
+}

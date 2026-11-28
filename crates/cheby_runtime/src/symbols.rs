@@ -6,7 +6,7 @@
 //! [`sym::ALL`], then every kernel module's kernels. Each kernel module
 //! (`io`, `num`, `list`, which also holds `std::heap`'s, `text`, `bytes`,
 //! `env`, `hamt`, `consteval`, `fiber_ops`, `random`, `runtime_info`,
-//! `time`, `net`, `file`, `http`, `process`, `context`, `option`) registers its kernels through its own `kernels`
+//! `time`, `net`, `file`, `http`, `process`, `context`, `option`, `property`) registers its kernels through its own `kernels`
 //! function and names the std modules it implements completely in its
 //! `COMPLETE`, so kernel packages never edit this file.
 //!
@@ -206,6 +206,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
     crate::process::kernels(&mut out);
     context::kernels(&mut out);
     crate::option::kernels(&mut out);
+    crate::property::kernels(&mut out);
     // `cheby.h`'s functions, which C code calls (D-945): runtime exports,
     // so E0055 and the C-object check reserve them (D-944, D-1204).
     crate::ffi::kernels(&mut out);
@@ -235,6 +236,7 @@ pub fn complete_modules() -> Vec<&'static str> {
         crate::process::COMPLETE,
         context::COMPLETE,
         crate::option::COMPLETE,
+        crate::property::COMPLETE,
     ]
     .concat()
 }
@@ -885,6 +887,45 @@ mod tests {
             "the kernels that take the context pointer and the `@std_context` declarations differ"
         );
         assert_eq!(registered.len(), 7);
+    }
+
+    /// `std::property`'s kernels have the C signatures of their `@external`
+    /// declarations in `std/property.cheby`, after the context pointer, and
+    /// every one is `@std_context` (D-692, D-1986): the run's start and end,
+    /// the session's seed, case count and name, the open case's eleven
+    /// and the last case's two accessors, `sys_fail`, the replay's read
+    /// and the last case's record and spans, and the session's entries,
+    /// verdicts and recorded cases.
+    #[test]
+    fn property_kernels_match_their_declarations() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let source = std::fs::read_to_string(root.join("property.cheby")).unwrap();
+        let mut declared = BTreeMap::new();
+        let mut declared_context = BTreeSet::new();
+        for (symbol, context, signature) in kernel_declarations(&source) {
+            if context {
+                declared_context.insert(symbol.clone());
+            }
+            assert!(
+                declared.insert(symbol.clone(), signature).is_none(),
+                "{symbol} is declared twice"
+            );
+        }
+        let registered: BTreeMap<String, (Vec<&'static str>, &'static str)> =
+            crate::property::signatures()
+                .into_iter()
+                .map(|(name, params, result)| (name.to_owned(), (params.to_vec(), result)))
+                .collect();
+        assert_eq!(registered, declared);
+        let registered_context: BTreeSet<String> = crate::property::CONTEXT_KERNELS
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect();
+        assert_eq!(
+            registered_context, declared_context,
+            "the kernels that take the context pointer and the `@std_context` declarations differ"
+        );
+        assert_eq!(registered.len(), 25);
     }
 
     /// `std::heap`'s kernels have the C signatures of their `@external`

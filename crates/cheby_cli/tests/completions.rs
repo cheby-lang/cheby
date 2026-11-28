@@ -2,7 +2,7 @@
 //! <shell>` prints a script for each shell, and the built binary answers
 //! the requests such a script makes, with the subcommands, the diagnostic
 //! codes, the module paths and test names of a package, `.cheby` files and
-//! the paths `cheby doc` finds.
+//! the paths `cheby doc` finds, and the one word `cheby test --seed` takes.
 //!
 //! A request is `cheby -- <words>` with `CHEBY_COMPLETE` naming the shell.
 //! The tests ask as fish does, one candidate per line with a tab before its
@@ -234,6 +234,31 @@ fn commands_flags_and_enumerations() {
         flags,
         ["--reuse-report", "--release", "--report-failures-only"]
     );
+}
+
+/// `cheby test --seed` offers `random`, `--cases` offers nothing, and
+/// the flags of property tests complete (D-1980).
+#[test]
+fn the_flags_of_property_tests() {
+    let fixture = Fixture::new();
+    assert_eq!(
+        fixture.values("app", &["cheby", "test", "--seed", ""]),
+        ["random"]
+    );
+    assert_eq!(
+        fixture.values("app", &["cheby", "test", "--seed", "r"]),
+        ["random"]
+    );
+    assert_eq!(
+        fixture.ask("app", &["cheby", "test", "--cases", ""]),
+        Vec::<(String, String)>::new()
+    );
+    let flags = fixture.ask("", &["cheby", "test", "--pr"]);
+    let flags: Vec<&str> = flags.iter().map(|(value, _)| value.as_str()).collect();
+    assert_eq!(flags, ["--prune-failures"]);
+    let flags = fixture.ask("", &["cheby", "test", "--no-f"]);
+    let flags: Vec<&str> = flags.iter().map(|(value, _)| value.as_str()).collect();
+    assert_eq!(flags, ["--no-failure-file"]);
 }
 
 /// `cheby explain` completes every registered code, with its summary.

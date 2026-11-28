@@ -34,6 +34,7 @@ use crate::fiber_ops::detached_tests::{
 };
 use crate::fiber_ops::scope::{ScopeHandle, ScopeState};
 use crate::generic::{self, Reached};
+use crate::property::tests::{in_a_case, raised_message};
 use crate::rc;
 use crate::sched::testing;
 
@@ -1398,4 +1399,39 @@ mod tls {
             vec![Got::Failed(KIND_TLS), Got::Failed(KIND_TLS), Got::Failed(8)]
         );
     }
+}
+
+/// D-1969: in a case of a property, `net::listen`, `net::connect` and the
+/// TLS connect panic first, before the scheduler rule, a name lookup or a
+/// socket; outside the case `listen` works as before.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn net_listen_and_connect_in_a_case_panic() {
+    run_root(2, |me| {
+        let ctx = ctx_of(me);
+        let host = values::string("127.0.0.1");
+        let raised = in_a_case(me, || {
+            // SAFETY: the running fiber's context and a live string.
+            unsafe { cheby_net_sys_listen(ctx, host, 0) };
+            let listen = raised_message(me);
+            // SAFETY: as above.
+            unsafe { cheby_net_sys_connect(ctx, host, 1) };
+            let connect = raised_message(me);
+            // SAFETY: as above.
+            unsafe { cheby_net_sys_connect_tls(ctx, host, 1) };
+            [listen, connect, raised_message(me)]
+        });
+        let socket = Some(Uncontrolled::Socket.message().to_owned());
+        assert_eq!(raised, [socket.clone(), socket.clone(), socket]);
+        // SAFETY: as above.
+        let listener = result_of(unsafe { cheby_net_sys_listen(ctx, host, 0) }).unwrap();
+        for word in [host, listener] {
+            // SAFETY: owned by the test.
+            unsafe { rc::drop(word) };
+        }
+        0
+    });
 }

@@ -574,11 +574,15 @@ pub enum PanicKind {
     /// Constant evaluation reached an external function or effect it may
     /// not use (D-537, D-532). Internal: reported as E0077.
     ForbiddenEffect = 10,
+    /// A property failed (D-1825, D-1986): `std::property` raises it with
+    /// the report as its message. The runtime's only kind: generated code
+    /// never raises it, so `cheby_mir::PanicKind` has no such kind.
+    Property = 11,
 }
 
 impl PanicKind {
     /// Every kind, in numbering order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Explicit,
         Self::Todo,
         Self::Overflow,
@@ -590,6 +594,7 @@ impl PanicKind {
         Self::ShiftOutOfRange,
         Self::ConstCycle,
         Self::ForbiddenEffect,
+        Self::Property,
     ];
 
     /// The number passed at the ABI.
@@ -617,6 +622,7 @@ impl PanicKind {
             8 => Some(Self::ShiftOutOfRange),
             9 => Some(Self::ConstCycle),
             10 => Some(Self::ForbiddenEffect),
+            11 => Some(Self::Property),
             _ => None,
         }
     }
@@ -636,6 +642,7 @@ impl PanicKind {
             Self::ShiftOutOfRange => "shift amount out of range",
             Self::ConstCycle => "constant depends on itself",
             Self::ForbiddenEffect => "constant evaluation reached an effect",
+            Self::Property => "property failed",
         }
     }
 }
@@ -1224,7 +1231,9 @@ mod tests {
             assert_eq!(usize::try_from(kind.code()).ok(), Some(index));
             assert_eq!(PanicKind::from_code(kind.code()), Some(kind));
         }
-        assert_eq!(PanicKind::from_code(11), None);
+        assert_eq!(PanicKind::from_code(11), Some(PanicKind::Property));
+        assert_eq!(PanicKind::from_code(12), None);
+        assert_eq!(PanicKind::Property.default_message(), "property failed");
         assert_eq!(
             PanicKind::ConstCycle.default_message(),
             "constant depends on itself"

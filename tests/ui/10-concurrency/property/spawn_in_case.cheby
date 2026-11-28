@@ -1,0 +1,16 @@
+// @mode: run-fail
+// @decisions: D-1847, D-1969
+//! Until controlled cases are built, a case that spawns a fiber panics, and
+//! the property shrinks and reports the case as any failing one (§10.12).
+
+import std::fiber
+import std::gen
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  case n > 3 {
+    True => fiber::spawn_detached(fn() { n })
+    False => Nil
+  }
+}

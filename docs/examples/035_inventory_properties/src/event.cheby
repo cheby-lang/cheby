@@ -1,0 +1,114 @@
+//! The events of a shop's day, deliveries and orders, and what a day of
+//! them does to the stock.
+
+import std::gen
+import std::list
+import std::property
+
+import inventory_properties::stock
+
+/// Something that happens to the stock.
+pub type Event {
+  Delivery { item: String, amount: Int },
+  Order { item: String, amount: Int },
+}
+
+/// What a day did: the stock at its end, and the orders it could not fill.
+pub type Day {
+  stock: stock::Stock,
+  refused: List<stock::Shortage>,
+}
+
+/// Applies `events` to `start` in order. An order that the stock cannot
+/// fill is refused and changes nothing.
+pub fn run(start: stock::Stock, events: List<Event>) -> Day {
+  list::fold(events, Day { stock: start, refused: [] }, apply)
+}
+
+fn apply(day: Day, event: Event) -> Day {
+  case event {
+    Delivery { item, amount } => Day { ..day, stock: stock::restock(day.stock, item, amount) }
+    Order { item, amount } => fill(day, item, amount)
+  }
+}
+
+fn fill(day: Day, item: String, amount: Int) -> Day {
+  case stock::take(day.stock, item, amount) {
+    Ok(rest) => Day { ..day, stock: rest }
+    Err(shortage) => Day { ..day, refused: list::push(day.refused, shortage) }
+  }
+}
+
+/// The event as text, such as `order of 2 milk`.
+pub fn describe(event: Event) -> String {
+  case event {
+    Delivery { item, amount } => "delivery of {amount} {item}"
+    Order { item, amount } => "order of {amount} {item}"
+  }
+}
+
+/// How many items the deliveries of `events` bring.
+pub fn delivered(events: List<Event>) -> Int {
+  list::fold(events, 0, fn(sum, event) {
+    case event {
+      Delivery { amount, .. } => sum + amount
+      Order { .. } => sum
+    }
+  })
+}
+
+/// How many items the orders of `events` ask for.
+pub fn ordered(events: List<Event>) -> Int {
+  list::fold(events, 0, fn(sum, event) {
+    case event {
+      Delivery { .. } => sum
+      Order { amount, .. } => sum + amount
+    }
+  })
+}
+
+fn delivery() -> gen::Generator<Event> {
+  use item <- gen::then(stock::item_generator())
+  use amount <- gen::map(gen::int_between(1, 20))
+  Delivery { item: item, amount: amount }
+}
+
+fn order() -> gen::Generator<Event> {
+  use item <- gen::then(stock::item_generator())
+  use amount <- gen::map(gen::int_between(1, 20))
+  Order { item: item, amount: amount }
+}
+
+/// Gives a delivery or an order of 1 to 20 of one item. Shrinking moves
+/// toward a delivery of one apple.
+pub fn generator() -> gen::Generator<Event> {
+  gen::one_of(delivery(), [order()])
+}
+
+test "a refused order changes nothing" {
+  let start = stock::restock(stock::empty(), "bread", 2)
+  let day = run(start, [Order { item: "bread", amount: 3 }])
+  assert day.stock == start
+  assert list::length(day.refused) == 1
+}
+
+test "a day neither makes nor loses an item" {
+  let days = gen::pair(stock::generator(), gen::list(generator()))
+  use (start, events) <- property::for_all(days)
+  let day = run(start, events)
+  let refused = list::fold(day.refused, 0, fn(sum, shortage) { sum + shortage.wanted })
+  let expected = stock::total(start) + delivered(events) - ordered(events) + refused
+  property::label(case day.refused {
+    [] => "every order filled"
+    [_] => "one order refused"
+    _ => "several orders refused"
+  })
+  assert stock::total(day.stock) == expected
+}
+
+test "no day leaves an empty level behind" {
+  let days = gen::pair(stock::generator(), gen::list(generator()))
+  use (start, events) <- property::for_all(days)
+  let day = run(start, events)
+  assert list::all(stock::levels(day.stock), fn((_, count)) { count > 0 })
+}

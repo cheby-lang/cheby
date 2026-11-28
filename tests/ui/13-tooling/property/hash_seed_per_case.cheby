@@ -1,0 +1,42 @@
+// @mode: run-pass
+// @decisions: D-1810, D-1815, D-1961
+//! Each case builds its sets under a hash seed of its own, so the cases see
+//! more than one order of the same elements, while a set built outside the
+//! property keeps its order in every case. The hash seed is choice 1 of the
+//! case's record, so under seed 0 the first case's order is the same in
+//! every process (§10.12).
+
+import std::channel
+import std::io
+import std::list
+import std::property
+import std::set
+
+fn main() {
+  let items = list::range(0, 32)
+  let outside = set::from_list(items)
+  let before = set::to_list(outside)
+  let (orders_tx, orders) = channel::new::<List<Int>>(32)
+  let body = fn() {
+    assert set::to_list(outside) == before
+    let _ = channel::send(orders_tx, set::to_list(set::from_list(items)))
+  }
+  property::with_cases(20, fn() { property::check(body) })
+  let seen = received(orders, [])
+  let cases = list::length(seen)
+  let varied = list::length(list::unique(seen)) > 1
+  let first = case list::last(seen) {
+    Some(order) => order
+    None => []
+  }
+  io::println("cases: {cases}")
+  io::println("more than one order: {varied}")
+  io::println("first case: {first}")
+}
+
+fn received(orders: channel::Receiver<List<Int>>, seen: List<List<Int>>) -> List<List<Int>> {
+  case channel::receive_now(orders) {
+    Some(Ok(order)) => received(orders, [order, ..seen])
+    _ => seen
+  }
+}

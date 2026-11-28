@@ -82,6 +82,7 @@ use crate::ctx::ExecCtx;
 use crate::handles::{self, HandleKind, SELECTOR_AFTER, SELECTOR_EMPTY, SELECTOR_RECEIVE};
 use crate::object::cheby_rt_static_err_nil;
 use crate::panic::fatal;
+use crate::property::{self, Uncontrolled};
 use crate::rc;
 use crate::sched::{
     AfterSwitch, Deadline, TimerHandle, TimerTarget, Unlocks, WaitHeader, WaitNode, WaitOp,
@@ -461,6 +462,15 @@ unsafe fn wait(ctx: *mut ExecCtx, selector: Word) -> Word {
     // Step 1: the arms, each timer's clock started now.
     // SAFETY: a live selector, borrowed for the whole call.
     let mut arms = unsafe { gather(selector) };
+    // A timer arm above zero arms a timer, also one that never ends and
+    // arms none (D-1058): a case of a property does neither until wave 2,
+    // even when another arm is ready (D-1969). Checked before the order is
+    // drawn and any lock is taken. The arms are scanned only when the
+    // fiber holds a run.
+    property::uncontrolled_if(me, Uncontrolled::Timer, || {
+        arms.iter()
+            .any(|arm| matches!(arm.kind, Kind::After(Deadline::At(_) | Deadline::Never, _)))
+    });
     // Step 2: a uniformly random order.
     let order = random_order(me, arms.len());
     // Step 3: lock the channels in address order and scan.

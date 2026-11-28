@@ -793,49 +793,7 @@ The head kernels are `sys_parse_request_head` and `sys_parse_response_head`. The
 
 ## Generating values
 
-### `method_generator`
-
-```cheby
-pub fn method_generator() -> gen::Generator<Method>
-```
-
-A generator of `Method`s for property tests ([`std::gen`](gen.md), D-1821). It gives each of the seven named methods, and now and then `Other` with a token of upper-case letters that is none of them. Shrinking moves toward `Get`. The module has three data types, so each generator carries its type's name.
-
-```cheby
-test "method_generator gives methods" {
-  assert list::length(gen::sample(http::method_generator(), 0, 20)) == 20
-}
-```
-
-### `request_generator`
-
-```cheby
-pub fn request_generator() -> gen::Generator<Request>
-```
-
-A generator of `Request`s for property tests. It gives a request as [`serve`](#serve) hands one to a handler: a method from [`method_generator`](#method_generator), a `path` that starts with `/`, the `segments` and the `query` that this path has, a few headers with token names, and a body.
-
-```cheby
-test "request_generator gives requests whose path starts with a slash" {
-  let requests = gen::sample(http::request_generator(), 0, 20)
-  assert list::all(requests, fn(request) { string::starts_with(request.path, "/") })
-}
-```
-
-### `response_generator`
-
-```cheby
-pub fn response_generator() -> gen::Generator<Response>
-```
-
-A generator of `Response`s for property tests. It gives a status from 100 to 599, a few headers with token names, and a body.
-
-```cheby
-test "response_generator gives statuses from 100 to 599" {
-  let responses = gen::sample(http::response_generator(), 0, 20)
-  assert list::all(responses, fn(response) { response.status >= 100 && response.status <= 599 })
-}
-```
+The generators of `Method`, `Request` and `Response` values for property tests are `web::http_method`, `web::http_request` and `web::http_response`, in [`std::gen::web`](gen/web.md) (D-2016).
 
 ## Not in tier 3
 

@@ -819,6 +819,10 @@ fn give_entry_position(f: &mut Function, pos: Pos) {
 /// tag type it mentions.
 fn collect_defs(f: &Function, m: &mut Mentions) {
     key_defs(f.key, &mut m.defs);
+    // A copied closure is named after the function it came from.
+    if let Some((owner, _)) = f.copied_from {
+        m.defs.insert(owner);
+    }
     let callee = |c: &Callee, m: &mut Mentions| match c {
         // Lowering writes only `Direct`; the inference adds `Borrowing`.
         Callee::Direct(d) | Callee::Borrowing(d, _) => {

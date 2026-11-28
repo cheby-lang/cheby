@@ -1,0 +1,120 @@
+//! Generators of spans and points in time, for property tests: `Duration`,
+//! `time::instant::Instant` and `time::Timestamp` (D-2016). The module is
+//! Cheby over `std::gen`, `std::duration` and `std::time`, and its functions
+//! run in constants (D-1977). Inside a case of a property, `time::now` reads
+//! the case's clock, which no generator changes.
+
+// The module has functions named after `std::duration` and
+// `std::time::instant`, so it imports those modules under other names
+// (§7.5.1, D-062).
+import std::duration as durations
+import std::gen
+import std::int
+import std::list
+import std::time
+import std::time::instant as instants
+
+/// Gives a `Duration`: spans of either sign, with and without nanoseconds,
+/// favoring `duration::zero`, short spans and the two ends of its range. The
+/// seconds are drawn as `gen::int` draws them, so they stay within `int::min_safe`
+/// and `int::max_safe` on every target (D-1819, D-2012). Shrinking moves
+/// toward `duration::zero`.
+pub fn duration() -> gen::Generator<durations::Duration> {
+  let whole = gen::int()
+  let below_second = gen::one_of(gen::constant(0), [gen::int_between(1, durations::billion - 1)])
+  let span = gen::map(gen::pair(whole, below_second), fn((s, n)) {
+    durations::Duration { seconds: s, nanoseconds: n }
+  })
+  gen::frequency((1, gen::constant(durations::zero)), [(9, span)])
+}
+
+test "duration gives spans" {
+  let spans = gen::sample(duration(), 0, 20)
+  assert list::all(spans, fn(d) { durations::add(d, durations::zero) == d })
+}
+
+test "duration gives negative and positive spans, with and without nanoseconds" {
+  let spans = gen::sample(duration(), 3, 200)
+  assert list::any(spans, fn(d) { d.seconds < 0 })
+  assert list::any(spans, fn(d) { d.seconds > 0 })
+  assert list::any(spans, fn(d) { d.nanoseconds == 0 })
+  assert list::any(spans, fn(d) { d.nanoseconds > 0 })
+  assert list::all(spans, fn(d) { d.nanoseconds >= 0 && d.nanoseconds < durations::billion })
+}
+
+test "duration gives zero and spans at both ends of the range" {
+  let spans = gen::sample(duration(), 3, 200)
+  assert list::contains(spans, durations::zero)
+  assert list::any(spans, fn(d) { d.seconds == int::max_safe })
+  assert list::any(spans, fn(d) { d.seconds == int::min_safe })
+}
+
+/// Gives a `time::instant::Instant`: readings at or after the origin, as
+/// `instant::from_origin` of a span that is not negative, whose seconds go up to
+/// `int::max_safe` on every target (D-1819, D-2012). It favors the origin, and
+/// shrinking moves toward it.
+pub fn instant() -> gen::Generator<instants::Instant> {
+  let whole = gen::int_between(0, int::max_safe)
+  let fraction = gen::one_of(gen::constant(0), [gen::int_between(1, 999_999_999)])
+  gen::map(gen::pair(whole, fraction), fn((s, n)) {
+    instants::from_origin(durations::add(durations::seconds(s), durations::nanoseconds(n)))
+  })
+}
+
+test "instant gives readings at or after the origin" {
+  let origin = instants::from_origin(durations::zero)
+  let readings = gen::sample(instant(), 0, 50)
+  assert list::all(readings, fn(at) { instants::compare(origin, at) != Greater })
+}
+
+test "instant gives the origin and readings at the largest seconds" {
+  let readings = gen::sample(instant(), 3, 200)
+  assert list::contains(readings, instants::from_origin(durations::zero))
+  assert list::any(readings, fn(at) { durations::to_seconds(at.since_origin) == int::max_safe })
+}
+
+/// The first second of the year 0, `0000-01-01T00:00:00Z`, counted from the
+/// Unix epoch.
+const first_timestamp_second: Int = -62_167_219_200
+
+/// The last second of the year 9999, `9999-12-31T23:59:59Z`, counted from the
+/// Unix epoch.
+const last_timestamp_second: Int = 253_402_300_799
+
+/// Gives a `time::Timestamp`: points from the year 0 to the year 9999, with and
+/// without a fraction of a second, favoring the Unix epoch. Shrinking moves
+/// toward the Unix epoch. Inside a case of a property `time::now` reads the
+/// case's clock, which no generator changes.
+pub fn timestamp() -> gen::Generator<time::Timestamp> {
+  let whole = gen::int_between(first_timestamp_second, last_timestamp_second)
+  let fraction = gen::one_of(gen::constant(0), [gen::int_between(1, 999_999_999)])
+  gen::map(gen::pair(whole, fraction), fn((s, n)) {
+    time::from_unix(durations::add(durations::seconds(s), durations::nanoseconds(n)))
+  })
+}
+
+test "timestamp gives points that show and parse back" {
+  let points = gen::sample(timestamp(), 0, 50)
+  assert list::all(points, fn(stamp) { time::parse(time::show(stamp)) == Ok(stamp) })
+}
+
+/// Whether `stamp` falls inside a second rather than at its start, for the
+/// test below.
+priv fn has_fraction(stamp: time::Timestamp) -> Bool {
+  let since_epoch = stamp.since_epoch
+  durations::seconds(durations::to_seconds(since_epoch)) != since_epoch
+}
+
+test "timestamp gives points from the year 0 to the year 9999" {
+  let first = time::from_unix(durations::seconds(first_timestamp_second))
+  let last = time::from_unix(durations::seconds(last_timestamp_second + 1))
+  let points = gen::sample(timestamp(), 5, 200)
+  assert list::all(points, fn(stamp) {
+    time::compare(first, stamp) != Greater && time::compare(stamp, last) == Less
+  })
+  assert list::any(points, fn(stamp) { !has_fraction(stamp) })
+  assert list::any(points, has_fraction)
+  assert time::show(first) == "0000-01-01T00:00:00Z"
+  let last_second = time::from_unix(durations::seconds(last_timestamp_second))
+  assert time::show(last_second) == "9999-12-31T23:59:59Z"
+}

@@ -1,0 +1,6 @@
+panicked at tests/ui/13-tooling/property/nested_property.cheby:12:12:
+property failed after 1 case, shrunk in 5 runs
+  draw at tests/ui/13-tooling/property/nested_property.cheby:12:12: 0
+panicked at tests/ui/13-tooling/property/nested_property.cheby:13:3:
+a property was started while another was running
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwAA

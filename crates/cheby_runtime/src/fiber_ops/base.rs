@@ -330,6 +330,8 @@ pub(crate) unsafe fn fiber_main(ctx: *mut ExecCtx, base: Base) {
     drop(cell);
     cancel::clear_at_end(me);
     me.conc.set_spawn_scope(None);
+    // A property its owner cancelled it in ends (D-1986).
+    crate::property::release(me);
     // The bindings it inherited, or what an unwinding left (I-A).
     context::release(me);
     // 5. Leave the scope: the last touch of shared state.

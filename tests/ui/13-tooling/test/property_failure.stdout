@@ -1,0 +1,13 @@
+test ui_test "an index within the list reads Some" ... FAILED
+
+---- ui_test "an index within the list reads Some" ----
+property failed after 3 cases, shrunk in 10 runs
+  draw at tests/ui/13-tooling/test/property_failure.cheby:16:12: []
+  draw at tests/ui/13-tooling/test/property_failure.cheby:17:11: 0
+panicked at tests/ui/13-tooling/test/property_failure.cheby:18:10:
+assertion failed: list::get(xs, i) != None
+  left: None
+ right: None
+seed: 0  replay: AQAErpWasbyPrAa-rc3tl5OaAQAAAA
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

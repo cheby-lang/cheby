@@ -182,6 +182,32 @@ pub(crate) unsafe fn raise_from_runtime_at(ctx: *mut ExecCtx, report: PanicRepor
     super::guard::set_flag(fiber);
 }
 
+/// [`raise_from_runtime_at`] of a report whose backtrace the caller chose
+/// (D-1979, D-1990): records `report` as it is, capturing none, sets the
+/// flag and returns. `property::sys_fail` raises a failing property's
+/// report so, with the backtrace of the run it reports or none
+/// (`crate::property::fail_report`).
+///
+/// # Safety
+///
+/// As for [`raise_from_runtime_at`]: `ctx` is null (outside any entry,
+/// which ends the process) or the running fiber's control block, and the
+/// caller is the outermost Rust frame below generated code.
+pub(crate) unsafe fn raise_prepared_from_runtime(ctx: *mut ExecCtx, report: PanicReport) {
+    // SAFETY: forwarded from the caller.
+    let Some(fiber) = (unsafe { ctx.as_ref() }) else {
+        fatal(format_args!(
+            "a `{:?}` panic happened outside of any entry",
+            report.kind
+        ))
+    };
+    if !fiber.unwind_edges() {
+        edgeless(Some(&report));
+    }
+    record::start_panic(fiber, report);
+    super::guard::set_flag(fiber);
+}
+
 /// Ends the process for a raise in code compiled without unwind edges
 /// (D-770, refining D-742 and D-733): such code does not
 /// test the flag, so returning into it would go on as if nothing had

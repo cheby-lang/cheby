@@ -1,0 +1,15 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed +008
+// @decisions: D-1980, D-2011
+//! A seed is read as a signed decimal number, so `--seed +008` is seed 8: the report is that of
+//! `property_seed_other`, which runs under `--seed 8`.
+
+import std::gen
+import std::property
+
+test "a number does not end in 9xx" {
+  use n <- property::for_all(gen::int_between(0, 1_000_000))
+  assert n % 1000 < 900
+}

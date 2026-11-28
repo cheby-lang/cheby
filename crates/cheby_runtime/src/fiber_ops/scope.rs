@@ -49,6 +49,7 @@ use crate::context::ScopeSaved;
 use crate::ctx::ExecCtx;
 use crate::handles::{self, HandleKind, HandlePayload};
 use crate::panic::{PanicReport, fatal};
+use crate::property::{self, Uncontrolled};
 use crate::sched::{
     AfterSwitch, Deadline, FiberRef, TimerHandle, TimerTarget, Unlock, WaitOp, deadline_after,
     park, wake,
@@ -797,8 +798,9 @@ pub(crate) fn close_root_base(ctx: &ExecCtx) {
 /// scope, else the scope the fiber was spawned into; it is linked into the
 /// parent's nested scopes, records the fiber's context for the close to
 /// put back (D-1573) and is pushed on the fiber's open scopes. It may
-/// raise only out of memory, when the handle cannot be allocated, which
-/// happens before anything is open.
+/// raise only out of memory, when the handle cannot be allocated, and,
+/// in a case of a property, the interim panic of a timed open whose span
+/// is above zero (D-1969); both happen before anything is open.
 ///
 /// `timed` gives the scope a deadline `seconds` and `nanoseconds` from
 /// now (D-652's reading, `sched::deadline_after`), which only
@@ -827,7 +829,15 @@ pub(crate) unsafe extern "C" fn cheby_rt_scope_open(
         // SAFETY: forwarded from the caller.
         let me = unsafe { running(ctx) };
         let deadline = if timed {
-            match deadline_after(seconds, nanoseconds) {
+            let after = deadline_after(seconds, nanoseconds);
+            // `fiber::timeout` arms a timer, also for a limit beyond the cap
+            // that arms none (D-891): a case of a property does neither until
+            // wave 2 (D-1969), checked before anything is open. A span of
+            // zero or less counts as arming none there.
+            if after != Deadline::Elapsed {
+                property::uncontrolled(me, Uncontrolled::Timer);
+            }
+            match after {
                 Deadline::At(at) => Some(at),
                 Deadline::Elapsed => Some(Instant::now()),
                 Deadline::Never => None,

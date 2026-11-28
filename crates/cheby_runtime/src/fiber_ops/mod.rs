@@ -188,6 +188,10 @@ pub(crate) struct FiberConc {
     /// inherits its domain (D-691). Set before the fiber is first queued;
     /// `None` for an isolated entry.
     group: Mutex<Option<Arc<DetachedGroup>>>,
+    /// The property the fiber runs, and an isolated entry's own counter
+    /// and session (D-1964, D-1986, `crate::property`). Its lock is a
+    /// leaf, next to the group's.
+    pub(crate) property: crate::property::PropertySlot,
 }
 
 /// Why a scope failed (architecture §5.3), as `take_failure` reports it.

@@ -1,0 +1,15 @@
+// @mode: check-pass
+// @decisions: D-1978, D-1954
+//! W0015 counts the calls of `std::gen` as any other calls, so a property
+//! over a generator nested three deep warns, and one bound with `let` first
+//! does not.
+
+import std::gen
+import std::property
+
+fn main() {
+  property::for_all(gen::list(gen::option(gen::int())), fn(values) { assert values == values })
+  let values = gen::list(gen::option(gen::int()))
+  use drawn <- property::for_all(values)
+  assert drawn == drawn
+}

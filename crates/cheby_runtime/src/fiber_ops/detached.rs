@@ -21,6 +21,9 @@
 //!
 //! `sys_spawn_detached(f)`, in order:
 //!
+//! 0. in a case of a property, panics with `a case spawned a fiber, and
+//!    controlled cases are not built yet` (D-1969), before anything is
+//!    shared or reserved;
 //! 1. marks the spawner's context bindings and `f` shared (D-705, D-1571),
 //!    outside every lock;
 //! 2. without a runtime, ends the program (D-692);
@@ -68,6 +71,7 @@ use crate::context;
 use crate::ctx::ExecCtx;
 use crate::io;
 use crate::panic::fatal;
+use crate::property::{self, Uncontrolled};
 use crate::rc;
 use crate::sched::{self, DetachedGroup, SpawnError, StartFn};
 use crate::unwind::guard::guarded;
@@ -108,6 +112,9 @@ struct Start {
 unsafe fn spawn_detached(ctx: *mut ExecCtx, function: Word) {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
+    // A case of a property spawns no fiber until wave 2 (D-1969), checked
+    // before anything is marked or reserved.
+    property::uncontrolled(me, Uncontrolled::Fiber);
     // 1. Mark the context the fiber inherits (I-E) and the function
     // shared: every object they reach with a positive count is confined to
     // this fiber (I-1); if a walk raises, what it marked stays shared
@@ -234,8 +241,10 @@ unsafe fn detached_main(ctx: *mut ExecCtx, start: Start) {
     // comes later skips it and never reaches this fiber once it retires.
     cancel::clear_at_end(me);
     me.conc.set_spawn_scope(None);
-    // The bindings are released while the fiber is current and still in
-    // its group (I-A, D-710).
+    // A property it was cancelled in ends (D-1986), and the bindings are
+    // released, while the fiber is current and still in its group (I-A,
+    // D-710).
+    property::release(me);
     context::release(me);
     base.end_base();
     drop(base);

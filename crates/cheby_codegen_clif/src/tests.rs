@@ -335,6 +335,7 @@ fn unit() -> MirModule {
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     };
     MirModule {
         externals: Vec::new(),
@@ -474,6 +475,7 @@ fn labs_unit(index: u32, params: &[CType]) -> MirModule {
             sites: Vec::new(),
             call_locs: Vec::new(),
             call_loc_strings: IndexVec::new(),
+            copied_from: None,
         }],
         callees: vec![CalleeDecl {
             def: g,
@@ -629,6 +631,7 @@ fn blocking_fn(index: u32, symbol: &str, params: &[CType], ret: CType) -> MirMod
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     };
     MirModule {
         externals: Vec::new(),
@@ -1090,6 +1093,7 @@ fn slice_forms_unit() -> MirModule {
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     };
     MirModule {
         externals: Vec::new(),
@@ -1805,6 +1809,7 @@ fn unboxed_call_unit(ret: Repr) -> MirModule {
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     };
     let g_fn = Function {
         positions: cheby_mir::Positions::default(),
@@ -1830,6 +1835,7 @@ fn unboxed_call_unit(ret: Repr) -> MirModule {
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     };
     let sig = |ret| AbiSig::owned(Abi::Cheby, Vec::new(), ret);
     MirModule {

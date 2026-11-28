@@ -76,6 +76,7 @@ pub mod cache;
 mod code_cache;
 pub mod completion;
 pub mod dependencies;
+mod failures;
 mod fix;
 mod frontend;
 mod load_set;
@@ -1687,6 +1688,8 @@ mod code_record_repl_tests;
 mod code_record_tests;
 #[cfg(test)]
 mod dropped_tests;
+#[cfg(test)]
+mod failures_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]

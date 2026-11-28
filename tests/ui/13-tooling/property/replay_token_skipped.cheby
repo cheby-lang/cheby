@@ -1,0 +1,13 @@
+// @mode: run-fail
+// @decisions: D-1994, D-1963, D-1827
+//! A token whose case is skipped, here by `assume`, counts as not followed:
+//! the property fails with `property could not replay its token` (§13.6.1).
+
+import std::gen
+import std::property
+
+fn main() {
+  use <- property::with_replay("AQADAAAHAA")
+  use n <- property::for_all(gen::int_between(0, 9))
+  property::assume(n > 9)
+}

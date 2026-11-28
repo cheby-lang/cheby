@@ -44,9 +44,30 @@
 //! (Windows until M6, D-714), tests run one after another on the thread
 //! backend instead, uncaptured.
 //!
+//! Each selected test gets a session record (D-1830, D-1964): the run's
+//! seed (`--seed`, 0 by default) and default number of cases (`--cases`,
+//! 100), the test's full name and its entries of `cheby.failures`, which
+//! `std::property`'s private kernels read. The session hands back the
+//! number of properties the test started, a verdict on each entry that ran
+//! and the cases that failed. The root package's `cheby.failures` is read
+//! before anything is compiled, and one that does not parse is a tool error
+//! (D-1828, D-1975). Each entry goes to the selected test of its name, is an
+//! orphan when no test of that name exists on any target, or is left alone
+//! outside the filter and `--module` and on another target (D-1974). After
+//! the summary the entries are judged (`failures::judge_entries`), the file
+//! is written when the run changed it, and the notes of the stale entries
+//! and of a write that failed are returned for `cheby test` to print. A
+//! terminated run writes no file and has no notes (D-1985). The file is
+//! read again before it is written and replaced by a rename, so two runs at
+//! once in one package can lose an entry: the last rename wins (D-1975). A
+//! single file has sessions and no failure file (D-1976).
+//!
 //! The std self-test checks every shipped std module with its tests
 //! (`Tests::All`), then builds and runs one batch per module, one test at a
-//! time and uncaptured, through the same runner (D-837).
+//! time and uncaptured, through the same runner (D-837). Each std test gets
+//! a session too: the seed of `cargo xtask test-std --seed`, 0 by default,
+//! 100 cases, its full name `std::<module> "<name>"` and no entries; the
+//! self-test reads no failure file (D-1983).
 //! When a module's batch does not build, each of its tests is built alone,
 //! so the ones that build still run. A module or test that does not build
 //! is counted and reported with its codes; the other modules still run.
@@ -72,15 +93,21 @@ use cheby_runtime::entry::{
     DEFAULT_ROOT_STACK_SIZE, DEFAULT_STACK_SIZE, EntryConfig, EntryMode, EntryOutcome,
 };
 use cheby_runtime::fiber::StackError;
+use cheby_runtime::property::{Session, SessionEntry, SessionInit};
 use cheby_runtime::{DetachedGroup, RootDone, Runtime, RuntimeConfig, RuntimeError};
 use cheby_types::thir;
 
 use crate::backend::{self, Roots, TestRoot};
+use crate::failures::{self, FailureFile, RunOutcome, TestRun};
 use crate::frontend::{self, Frontend};
 use crate::{CheckOutput, Error, Module, Package, parse_file, parse_module_path, std_lib};
 
 /// Which tests `cheby test` runs (D-541).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one flag of `cheby test`, as the CLI parses it"
+)]
 pub struct TestOptions {
     /// Selects the tests whose full name, `<module path> "<test name>"`,
     /// contains this text.
@@ -98,7 +125,33 @@ pub struct TestOptions {
     /// `--release`: the tests are compiled in the release profile; debug
     /// by default.
     pub profile: crate::Profile,
+    /// `--seed`: the seed of the run's properties, from 0 to 2⁵³−1, and 0
+    /// by default (D-1807, D-1980). The CLI resolves `--seed random`
+    /// before the driver sees it.
+    pub seed: i64,
+    /// `--cases`: the number of cases of a property that sets none, from
+    /// 1; `None` is 100 (D-1809).
+    pub cases: Option<i64>,
+    /// `--no-failure-file`: `cheby.failures` is neither read nor written
+    /// (D-1828). Off by default, so the file is used.
+    pub no_failure_file: bool,
+    /// `--prune-failures`: the stale entries of `cheby.failures` are
+    /// removed after the run (D-1829).
+    pub prune_failures: bool,
 }
+
+impl TestOptions {
+    /// The number of cases of a property that sets none: `--cases`, or 100
+    /// (D-1809).
+    #[must_use]
+    pub fn default_cases(&self) -> i64 {
+        self.cases.unwrap_or(DEFAULT_CASES)
+    }
+}
+
+/// The number of cases of a property when neither `--cases` nor
+/// `property::with_cases` sets one (D-1809).
+const DEFAULT_CASES: i64 = 100;
 
 /// The outcome of [`prepare_test`].
 #[derive(Debug)]
@@ -115,6 +168,34 @@ struct Selected {
     module: String,
     name: String,
     def: DefId,
+    /// Its entries of the failure file, which its session hands its
+    /// properties (D-1829, D-1830).
+    entries: Vec<SessionEntry>,
+}
+
+impl Selected {
+    /// The test's session (D-1830, D-1964): the run's `seed` and default
+    /// number of `cases`, the test's full name, D-541's `<module>
+    /// "<name>"`, and its entries of the failure file.
+    fn session(&self, seed: i64, cases: i64) -> SessionInit {
+        SessionInit {
+            seed,
+            cases,
+            name: format!("{} \"{}\"", self.module, self.name),
+            entries: self.entries.clone(),
+        }
+    }
+}
+
+/// The failure file of a run that reads it (D-1828): the root package's
+/// directory, the file as read before the compile, how the run's selection
+/// sorts each of its entries, and whether `--prune-failures` was given.
+#[derive(Debug)]
+struct FailureState {
+    root: PathBuf,
+    file: FailureFile,
+    kinds: Vec<failures::EntryKind>,
+    prune: bool,
 }
 
 /// The compiled tests of a package, ready to run.
@@ -136,6 +217,13 @@ pub struct TestProgram {
     reuse_report: String,
     /// How the results are written ([`TestProgram::set_report`]).
     report: ReportStyle,
+    /// The run's seed and default number of cases, which each test's
+    /// session holds (D-1807, D-1809).
+    seed: i64,
+    cases: i64,
+    /// The failure file, when the run reads and writes one (D-1828,
+    /// D-1976).
+    failures: Option<FailureState>,
 }
 
 /// How `cheby test` writes its results (D-1946).
@@ -234,6 +322,12 @@ pub struct TestReport {
     /// `cheby check` prints it, in module order and then by place. Any
     /// of them fails the run (D-1955). `cheby test` leaves it empty.
     pub warnings: Vec<String>,
+    /// The notes of the failure file, each a whole `note: …` line with its
+    /// line break, to print to standard error after the summary: the stale
+    /// entries in the file's order, then a write that failed (D-1829,
+    /// D-1975). They do not change the exit status. A terminated run has
+    /// none (D-1985).
+    pub notes: Vec<String>,
 }
 
 /// Counts of one module or of a whole run.
@@ -492,14 +586,42 @@ fn prepare_test_inner(
     options: &TestOptions,
     cache: Option<&crate::Cache>,
 ) -> Result<PreparedTests, Error> {
+    // D-1828, D-1975, D-1976: the root package's `cheby.failures` is read
+    // before any compile, so a file that does not parse stops the command
+    // first. A single file has none, and `--no-failure-file` reads none.
+    let failures = match origin {
+        crate::Origin::Package(root) if !options.no_failure_file => {
+            Some((root, read_failures(root)?))
+        }
+        crate::Origin::Package(_) | crate::Origin::File(_) => None,
+    };
+    let failures = failures.as_ref().map(|(root, file)| (*root, file));
     // D-1250: a warm `cheby test` checks only what its build needs; a build
     // that then wants a hit's body starts again with every module checked.
-    match prepare_test_once(origin, options, cache, Some(options.reuse_report)) {
+    match prepare_test_once(origin, options, cache, Some(options.reuse_report), failures) {
         Err(crate::Restart::Again(mark)) => {
             crate::rollback_log(cache, mark);
-            prepare_test_once(origin, options, cache, None).map_err(crate::Restart::into_error)
+            prepare_test_once(origin, options, cache, None, failures)
+                .map_err(crate::Restart::into_error)
         }
         other => other.map_err(crate::Restart::into_error),
+    }
+}
+
+/// The failure file at `root`, or an empty one when there is none.
+///
+/// # Errors
+///
+/// A tool error `cheby.failures:<line>: <message>` for a file that does not
+/// parse (D-1975), and one for a file that cannot be read.
+fn read_failures(root: &Path) -> Result<FailureFile, Error> {
+    match failures::read(root) {
+        Ok(file) => Ok(file.unwrap_or_default()),
+        Err(failures::ReadError::Parse(error)) => Err(Error::new(error.to_string())),
+        Err(failures::ReadError::Io(error)) => Err(Error::new(format!(
+            "cannot read {}: {error}",
+            failures::FILE_NAME
+        ))),
     }
 }
 
@@ -510,6 +632,7 @@ fn prepare_test_once(
     options: &TestOptions,
     cache: Option<&crate::Cache>,
     warm: Option<bool>,
+    failures: Option<(&Path, &FailureFile)>,
 ) -> Result<PreparedTests, crate::Restart> {
     let mark = crate::log_mark(cache);
     let mut out = CheckOutput {
@@ -547,29 +670,14 @@ fn prepare_test_once(
         }
         None => None,
     };
-    let mut roots = Vec::new();
-    let mut tests = Vec::new();
-    let mut filtered_out: usize = 0;
-    for (path, module) in local_modules(&front) {
-        // A warm hit's tests come from its warm facts (D-1250).
-        let Some(module_tests) = front.tests_of(module) else {
-            continue;
-        };
-        let shown = path.to_string();
-        for test in module_tests.iter().filter(|t| on_native(&front, t)) {
-            let in_scope = scope.as_ref().is_none_or(|scope| within(&path, scope));
-            if in_scope && matches_filter(&shown, &test.name, options.filter.as_deref()) {
-                roots.push(TestRoot { module, test });
-                tests.push(Selected {
-                    module: shown.clone(),
-                    name: test.name.to_string(),
-                    def: test.def,
-                });
-            } else {
-                filtered_out = filtered_out.saturating_add(1);
-            }
-        }
-    }
+    let Selection {
+        roots,
+        mut tests,
+        filtered_out,
+        every,
+    } = select(&front, scope.as_ref(), options.filter.as_deref());
+    let failures = failures
+        .map(|(root, file)| failure_state(root, file, &mut tests, &every, scope.as_ref(), options));
     let mut reuse_report = String::new();
     let jit = if roots.is_empty() {
         None
@@ -613,7 +721,144 @@ fn prepare_test_once(
         threads: None,
         reuse_report,
         report: ReportStyle::default(),
+        seed: options.seed,
+        cases: options.default_cases(),
+        failures,
     })))
+}
+
+/// The tests of a package that `cheby test` selects (D-541).
+struct Selection<'f> {
+    roots: Vec<TestRoot<'f>>,
+    tests: Vec<Selected>,
+    /// How many tests on native the filter and `--module` left out.
+    filtered_out: usize,
+    /// Every local test on any target, for the failure file's orphans
+    /// (D-1829, D-1974).
+    every: Vec<(String, String)>,
+}
+
+/// Selects the local tests on native whose module is `scope` or inside
+/// it and whose full name contains `filter`, in module order and then in
+/// source order (D-541, D-597).
+fn select<'f>(
+    front: &'f Frontend,
+    scope: Option<&ModulePath>,
+    filter: Option<&str>,
+) -> Selection<'f> {
+    let mut selection = Selection {
+        roots: Vec::new(),
+        tests: Vec::new(),
+        filtered_out: 0,
+        every: Vec::new(),
+    };
+    for (path, module) in local_modules(front) {
+        // A warm hit's tests come from its warm facts (D-1250).
+        let Some(module_tests) = front.tests_of(module) else {
+            continue;
+        };
+        let shown = path.to_string();
+        for test in module_tests {
+            selection.every.push((shown.clone(), test.name.to_string()));
+            if !on_native(front, test) {
+                continue;
+            }
+            let in_scope = scope.is_none_or(|scope| within(&path, scope));
+            if in_scope && matches_filter(&shown, &test.name, filter) {
+                selection.roots.push(TestRoot { module, test });
+                selection.tests.push(Selected {
+                    module: shown.clone(),
+                    name: test.name.to_string(),
+                    def: test.def,
+                    entries: Vec::new(),
+                });
+            } else {
+                selection.filtered_out = selection.filtered_out.saturating_add(1);
+            }
+        }
+    }
+    selection
+}
+
+/// The failure file of a run, read at `root` as `file`, with the
+/// selection's sort of its entries (`every` holds every local test on any
+/// target), each selected test given its entries (D-1829, D-1830).
+fn failure_state(
+    root: &Path,
+    file: &FailureFile,
+    tests: &mut [Selected],
+    every: &[(String, String)],
+    scope: Option<&ModulePath>,
+    options: &TestOptions,
+) -> FailureState {
+    let kinds = entry_kinds(file, tests, every, scope, options.filter.as_deref());
+    give_entries(file, &kinds, tests);
+    FailureState {
+        root: root.to_path_buf(),
+        file: file.clone(),
+        kinds,
+        prune: options.prune_failures,
+    }
+}
+
+/// How the run's selection sorts each entry of `file` (D-1829, D-1974,
+/// D-1992): an entry whose header's full name the filter and `--module`
+/// (`scope`) select is the entry of the selected test of that name, an
+/// orphan when no local test of that name exists on any target (`every`),
+/// and untouched when the test exists but the native target leaves it out.
+/// An entry outside the filter or `--module` and a `js` entry are
+/// untouched. A `native` entry is judged as an entry with no target.
+fn entry_kinds(
+    file: &FailureFile,
+    tests: &[Selected],
+    every: &[(String, String)],
+    scope: Option<&ModulePath>,
+    filter: Option<&str>,
+) -> Vec<failures::EntryKind> {
+    file.entries
+        .iter()
+        .map(|entry| {
+            let header = &entry.header;
+            if header.target == Some(failures::EntryTarget::Js) {
+                return failures::EntryKind::Untouched;
+            }
+            let in_scope = scope.is_none_or(|scope| {
+                parse_module_path(&header.module).is_some_and(|path| within(&path, scope))
+            });
+            if !in_scope || !matches_filter(&header.module, &header.name, filter) {
+                return failures::EntryKind::Untouched;
+            }
+            let named = |module: &str, name: &str| module == header.module && name == header.name;
+            if let Some(index) = tests
+                .iter()
+                .position(|test| named(&test.module, &test.name))
+            {
+                return failures::EntryKind::Selected(index);
+            }
+            if every.iter().any(|(module, name)| named(module, name)) {
+                failures::EntryKind::Untouched
+            } else {
+                failures::EntryKind::Orphan
+            }
+        })
+        .collect()
+}
+
+/// Gives each selected test the entries of `file` that `kinds` sorts to
+/// it, in the file's order (D-1830).
+fn give_entries(file: &FailureFile, kinds: &[failures::EntryKind], tests: &mut [Selected]) {
+    for (index, (entry, kind)) in file.entries.iter().zip(kinds).enumerate() {
+        let failures::EntryKind::Selected(test) = *kind else {
+            continue;
+        };
+        if let Some(test) = tests.get_mut(test) {
+            test.entries.push(SessionEntry {
+                index,
+                property: entry.header.number,
+                token: entry.token.clone(),
+            });
+        }
+    }
 }
 
 impl TestProgram {
@@ -687,6 +932,14 @@ impl TestProgram {
             ..TestReport::default()
         };
         let mut printed = false;
+        // D-1830: a session for each selected test, which the host takes
+        // back after the run, when every test's group is torn down.
+        let sessions: Vec<Arc<Session>> = self
+            .tests
+            .iter()
+            .map(|test| Arc::new(Session::new(test.session(self.seed, self.cases))))
+            .collect();
+        let mut outcomes = Vec::new();
         if let Some(jit) = &self.jit {
             let mut runner = Runner {
                 jit,
@@ -694,10 +947,16 @@ impl TestProgram {
                 stacks: self.stacks,
                 capture: true,
                 limit: usize::MAX,
+                sessions: &sessions,
                 hooks,
             };
             let style = self.report;
             let mut sink = |test: &Selected, outcome: TestOutcome, chunks: Vec<Chunk>| {
+                outcomes.push(match outcome {
+                    TestOutcome::Passed => RunOutcome::Passed,
+                    TestOutcome::Failed(_) => RunOutcome::Failed,
+                    TestOutcome::NotBuilt(_) => RunOutcome::NotRun,
+                });
                 let passed = matches!(outcome, TestOutcome::Passed);
                 if !(passed && style.failures_only) {
                     if style.json {
@@ -743,9 +1002,75 @@ impl TestProgram {
             write_tail(&report, printed, out)
         };
         if tail.is_err() {
+            // D-1985: a terminated run writes no failure file and no notes.
             report.terminated = true;
+            return Ok(report);
+        }
+        if let Some(state) = &self.failures {
+            report.notes = settle_failures(state, &self.tests, &outcomes, &sessions);
         }
         Ok(report)
+    }
+}
+
+/// Judges the entries of the failure file of `state` after a run that no
+/// termination ended, from each selected test's outcome and what its session
+/// gave back, writes the file when the run changed it, and returns the notes:
+/// one per stale entry, in the file's order, naming its header and its token,
+/// then one for a write that failed (D-1829, D-1973, D-1974, D-1975, D-2004).
+fn settle_failures(
+    state: &FailureState,
+    tests: &[Selected],
+    outcomes: &[RunOutcome],
+    sessions: &[Arc<Session>],
+) -> Vec<String> {
+    let runs: Vec<TestRun> = tests
+        .iter()
+        .zip(sessions)
+        .enumerate()
+        .map(|(index, (test, session))| TestRun {
+            module: test.module.clone(),
+            name: test.name.clone(),
+            outcome: outcomes.get(index).copied().unwrap_or(RunOutcome::NotRun),
+            results: Some(session.take()),
+        })
+        .collect();
+    let judgement = failures::judge_entries(&state.file, &state.kinds, &runs, state.prune);
+    let mut notes: Vec<String> = judgement
+        .stale
+        .iter()
+        .filter_map(|&index| state.file.entries.get(index))
+        .map(|entry| {
+            format!(
+                "note: stale entry in {}: {} replay: {}\n",
+                failures::FILE_NAME,
+                entry.header.render(),
+                entry.token
+            )
+        })
+        .collect();
+    if !judgement.changes.is_empty()
+        && let Err(error) = failures::write(&state.root, &judgement.changes)
+    {
+        notes.push(format!(
+            "note: cannot write {}: {}\n",
+            failures::FILE_NAME,
+            write_error_text(&error)
+        ));
+    }
+    notes
+}
+
+/// The `<error>` of `note: cannot write cheby.failures: <error>` (D-1975,
+/// D-2004): the I/O error's text, or `line <N>: <message>` for a re-read
+/// that does not parse.
+fn write_error_text(error: &failures::WriteError) -> String {
+    match error {
+        failures::WriteError::Write(error)
+        | failures::WriteError::Reread(failures::ReadError::Io(error)) => error.to_string(),
+        failures::WriteError::Reread(failures::ReadError::Parse(error)) => {
+            format!("line {}: {}", error.line, error.message)
+        }
     }
 }
 
@@ -942,6 +1267,8 @@ struct Runner<'a, 'h> {
     capture: bool,
     /// At most this many tests at once: 1 for the std self-test.
     limit: usize,
+    /// The session of each test, by index (D-1830, D-1983).
+    sessions: &'a [Arc<Session>],
     hooks: &'h mut Hooks,
 }
 
@@ -1031,7 +1358,7 @@ impl Runner<'_, '_> {
         for (index, test) in tests.iter().enumerate() {
             let base = Base::of(&domain);
             let entry = self.jit.entry(EntryKind::Test(def_of(test)))?;
-            let outcome = match entry.run(&self.config(&domain))? {
+            let outcome = match entry.run(&self.config(&domain, index))? {
                 // A write failed (D-306, D-709), or the test called
                 // `process::exit` (D-1023): the entry thread is parked for
                 // good, so the JIT's code it may run is kept (leaked) for
@@ -1176,11 +1503,11 @@ impl Runner<'_, '_> {
         }
         let domain = Domain::new();
         let capture = self.capture.then(Capture::new);
-        let group = match &capture {
-            Some(capture) => DetachedGroup::with_capture(Arc::clone(capture)),
-            None => DetachedGroup::new(),
-        };
-        entry.start_root_notify(runtime, &self.config(&domain), &group, index, done.clone())?;
+        // D-1830: the test's properties read and write its session through
+        // its group.
+        let group = DetachedGroup::for_test(capture.clone(), self.sessions.get(index).cloned());
+        let config = self.config(&domain, index);
+        entry.start_root_notify(runtime, &config, &group, index, done.clone())?;
         Ok(Started {
             group,
             domain,
@@ -1188,14 +1515,16 @@ impl Runner<'_, '_> {
         })
     }
 
-    /// The configuration of a test's entry, charging `domain`: a stack as
-    /// large as the root fiber that runs `main` (D-125, D-596), the
-    /// manifest's `main-stack` (D-660), so a test behaves like the same
-    /// code run from `main`.
-    fn config(&self, domain: &Arc<Domain>) -> EntryConfig {
+    /// The configuration of test `index`'s entry, charging `domain`: a
+    /// stack as large as the root fiber that runs `main` (D-125, D-596),
+    /// the manifest's `main-stack` (D-660), so a test behaves like the same
+    /// code run from `main`, and the test's session, which an isolated
+    /// entry of the thread backend reads (D-1830).
+    fn config(&self, domain: &Arc<Domain>, index: usize) -> EntryConfig {
         EntryConfig {
             stack_size: self.stacks.main,
             domain: Arc::clone(domain),
+            session: self.sessions.get(index).cloned(),
             ..EntryConfig::new(EntryMode::Test)
         }
     }
@@ -1249,6 +1578,24 @@ fn put(slots: &mut [Slot], index: usize, slot: Slot) {
     }
 }
 
+/// The failure block of a test that panicked with `report` (D-598,
+/// D-701): the report as printed, or, for a failing property, its message
+/// alone, with no `panicked at` line, then the backtrace of the reported
+/// run when it has one (D-1825, D-1979, D-1986).
+fn panic_text(report: &cheby_runtime::panic::PanicReport) -> String {
+    if report.kind == cheby_runtime::abi::PanicKind::Property {
+        property_block(&report.message, report.backtrace())
+    } else {
+        report.to_string()
+    }
+}
+
+/// A failing property's block: `message`, a line ending, then
+/// `backtrace`, whose lines end in line endings (D-1825, D-1979).
+fn property_block(message: &str, backtrace: Option<&str>) -> String {
+    format!("{message}\n{}", backtrace.unwrap_or_default())
+}
+
 /// How a test whose entry did not end the program ended: from `outcome`
 /// and, for a passing test whose check is not `skip`ped, the objects of
 /// `domain` still live above `base` (D-458, D-541).
@@ -1270,8 +1617,9 @@ fn judge(
     // word: under the flag backend an unwound thunk returns 0.
     Ok(match outcome {
         // The captured report goes into the failure block (D-701). As in
-        // M1, a failing test gets no leak check.
-        EntryOutcome::Panicked(report) => TestOutcome::Failed(report.to_string()),
+        // M1, a failing test gets no leak check. A failing property's block
+        // is its report alone (D-1825, D-1979).
+        EntryOutcome::Panicked(report) => TestOutcome::Failed(panic_text(&report)),
         // The test's domain deadlocked (D-857): the runtime cancelled its
         // root scope, so its fibers unwound, and `finish` tore its group
         // down as at every test's end. The report is the failure block,
@@ -1353,20 +1701,45 @@ const STD_TEST_PACKAGE: &str = "std_self_test";
 /// An [`Error`] for internal failures that stop the whole run, such as a
 /// std file that does not parse.
 pub fn test_std(filter: Option<&str>) -> Result<TestReport, Error> {
-    test_std_in(filter, cheby_mir::Profile::Debug)
+    test_std_in(filter, cheby_mir::Profile::Debug, 0)
 }
 
 /// [`test_std`] with std's tests built in `profile`: `cargo xtask test-std
 /// --release` runs them on std's release code, inlined across std's
-/// modules (design T8, T9), the oracle of the release inliner.
+/// modules (design T8, T9), the oracle of the release inliner. Each test's
+/// properties run with `seed`, which `cargo xtask test-std --seed` sets
+/// and [`test_std`] gives as 0 (D-1983).
 ///
 /// # Errors
 ///
 /// As [`test_std`].
-pub fn test_std_in(filter: Option<&str>, profile: cheby_mir::Profile) -> Result<TestReport, Error> {
+pub fn test_std_in(
+    filter: Option<&str>,
+    profile: cheby_mir::Profile,
+    seed: i64,
+) -> Result<TestReport, Error> {
+    self_test(std_test_package, PackageId::STD, filter, profile, seed)
+}
+
+/// The self-test of the package that `package` builds: the tests of its
+/// modules of package `tested`, run as [`test_std_in`] says. `tested` is
+/// [`PackageId::STD`] there; a test of the self-test gives a package of
+/// its own and [`PackageId::LOCAL`], so a property that fails shows what
+/// `seed` does to the report (D-1983).
+///
+/// # Errors
+///
+/// As [`test_std`].
+fn self_test(
+    package: impl FnOnce(&mut SourceMap, &mut Vec<Diagnostic>) -> Result<Package, Error>,
+    tested: PackageId,
+    filter: Option<&str>,
+    profile: cheby_mir::Profile,
+    seed: i64,
+) -> Result<TestReport, Error> {
     let mut sources = SourceMap::new();
     let mut diagnostics = Vec::new();
-    let package = std_test_package(&mut sources, &mut diagnostics)?;
+    let package = package(&mut sources, &mut diagnostics)?;
     let front = frontend::run(
         package,
         frontend::Mode::StdTests,
@@ -1378,7 +1751,7 @@ pub fn test_std_in(filter: Option<&str>, profile: cheby_mir::Profile) -> Result<
     let mut std_modules: Vec<(ModulePath, ModuleId)> = front
         .modules
         .iter()
-        .filter(|(id, info)| info.package == PackageId::STD && *id != ModuleId::BUILTIN)
+        .filter(|(id, info)| info.package == tested && *id != ModuleId::BUILTIN)
         .map(|(id, info)| (info.path.clone(), id))
         .collect();
     std_modules.sort();
@@ -1426,14 +1799,15 @@ pub fn test_std_in(filter: Option<&str>, profile: cheby_mir::Profile) -> Result<
             continue;
         }
         report.modules.push(std_module_tests(
-            &front, &sources, module, shown, &selected, profile,
+            &front, &sources, module, shown, &selected, profile, seed,
         )?);
     }
     Ok(report)
 }
 
-/// Builds and runs one std module's selected tests: one batch, or one
-/// batch per test when the module's batch does not build.
+/// Builds and runs one std module's selected tests, their properties with
+/// `seed`: one batch, or one batch per test when the module's batch does
+/// not build.
 fn std_module_tests(
     front: &Frontend,
     sources: &SourceMap,
@@ -1441,6 +1815,7 @@ fn std_module_tests(
     path: String,
     selected: &[&thir::TestDef],
     profile: cheby_mir::Profile,
+    seed: i64,
 ) -> Result<ModuleTests, Error> {
     let roots = selected
         .iter()
@@ -1462,7 +1837,8 @@ fn std_module_tests(
                     // D-782); the runtime's token keeps the code until
                     // the runtime stops anyway.
                     Ok(jit) => {
-                        let ran = run_std_tests(&jit, runtime.as_ref(), &path, &[test], &mut tests);
+                        let ran =
+                            run_std_tests(&jit, runtime.as_ref(), &path, &[test], seed, &mut tests);
                         if let Err(error) = ran {
                             complete_halt(runtime);
                             drop(jit);
@@ -1488,7 +1864,8 @@ fn std_module_tests(
             });
         }
     };
-    if let Err(error) = run_std_tests(&batch, runtime.as_ref(), &path, selected, &mut tests) {
+    let ran = run_std_tests(&batch, runtime.as_ref(), &path, selected, seed, &mut tests);
+    if let Err(error) = ran {
         complete_halt(runtime);
         drop(batch);
         return Err(error);
@@ -1500,10 +1877,24 @@ fn std_module_tests(
     })
 }
 
+/// The session of std module `path`'s test `name` (D-1983): `seed`, 100
+/// cases, the full name `path "name"` that std's report shows, as
+/// [`Selected::session`] gives `cheby test`'s, and no entries, since the
+/// self-test reads no failure file.
+fn std_session(path: &str, name: &str, seed: i64) -> SessionInit {
+    SessionInit {
+        seed,
+        cases: DEFAULT_CASES,
+        name: format!("{path} \"{name}\""),
+        entries: Vec::new(),
+    }
+}
+
 /// Runs `tests` of `jit`, std module `path`'s, one at a time and
-/// uncaptured, each in an accounting domain of its own, through `cheby
-/// test`'s runner with a bound of one (D-542, D-837),
-/// and appends their results to `results`.
+/// uncaptured, each in an accounting domain of its own and with a session
+/// of its own whose seed is `seed` (D-1983), through `cheby test`'s runner
+/// with a bound of one (D-542, D-837), and appends their results to
+/// `results`.
 ///
 /// # Errors
 ///
@@ -1515,8 +1906,13 @@ fn run_std_tests(
     runtime: Option<&Runtime>,
     path: &str,
     tests: &[&thir::TestDef],
+    seed: i64,
     results: &mut Vec<TestResult>,
 ) -> Result<(), Error> {
+    let sessions: Vec<Arc<Session>> = tests
+        .iter()
+        .map(|test| Arc::new(Session::new(std_session(path, &test.name, seed))))
+        .collect();
     let mut hooks = Hooks::default();
     let mut runner = Runner {
         jit,
@@ -1524,6 +1920,7 @@ fn run_std_tests(
         stacks: Stacks::DEFAULT,
         capture: false,
         limit: 1,
+        sessions: &sessions,
         hooks: &mut hooks,
     };
     let end = runner.run(tests, |test| test.def, &mut |test, outcome, _chunks| {
@@ -1617,16 +2014,26 @@ pub(crate) fn std_test_package(
     sources: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Package, Error> {
+    let mut text = String::from("//! Imports every shipped std module (D-542).\n\n");
+    for module in std_lib::STD_MODULES {
+        let _ = writeln!(text, "import std::{}", module.path);
+    }
+    self_test_package(sources, diagnostics, text)
+}
+
+/// The in-memory package [`STD_TEST_PACKAGE`] of [`self_test`], whose one
+/// module, its root, is `text`.
+fn self_test_package(
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+    text: String,
+) -> Result<Package, Error> {
     let manifest_text = format!("name = \"{STD_TEST_PACKAGE}\"\nversion = \"0.0.0\"\n");
     let manifest_file = sources
         .add_file("cheby.toml", manifest_text.clone())
         .map_err(|_| Error::new("internal compiler error: the std test manifest".to_owned()))?;
     let manifest = Manifest::parse(manifest_file, &manifest_text, diagnostics)
         .ok_or_else(|| Error::from(Ice::new("the std self-test's manifest does not parse")))?;
-    let mut text = String::from("//! Imports every shipped std module (D-542).\n\n");
-    for module in std_lib::STD_MODULES {
-        let _ = writeln!(text, "import std::{}", module.path);
-    }
     let hashes = crate::SourceHashes::of(text.as_bytes());
     let source = parse_file(sources, "src/main.cheby", text.into_bytes(), diagnostics)?;
     if source.has_syntax_errors {
@@ -2260,5 +2667,759 @@ mod runner_tests {
         );
         std::fs::remove_file(&marker).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod std_session_tests {
+    //! The std self-test gives each test a session (D-1983): the seed of
+    //! `cargo xtask test-std --seed`, 100 cases and the test's full name, so
+    //! a std test's property reports that seed, and two tests with the same
+    //! body draw other cases.
+
+    use cheby_runtime::property::SessionInit;
+
+    use super::{
+        PackageId, STD_TEST_PACKAGE, TestOutcome, self_test, self_test_package, std_session,
+    };
+
+    /// Two tests with one body, a property that fails on every case.
+    const SOURCE: &str = "//! Two tests with one body.\n\n\
+         import std::gen\nimport std::property\n\n\
+         test \"a\" {\n  use n <- property::for_all(gen::int_between(0, 9))\n  assert n < 0\n}\n\n\
+         test \"b\" {\n  use n <- property::for_all(gen::int_between(0, 9))\n  assert n < 0\n}\n";
+
+    /// The last line of each test's report, `seed: <seed>  replay: <token>`,
+    /// when [`SOURCE`] runs as the self-test's tested module with `seed`,
+    /// through the path of `cargo xtask test-std --seed`: [`self_test`],
+    /// `std_module_tests` and `run_std_tests`.
+    fn last_lines(seed: i64) -> Vec<String> {
+        let report = self_test(
+            |sources, diagnostics| self_test_package(sources, diagnostics, SOURCE.to_owned()),
+            PackageId::LOCAL,
+            None,
+            cheby_mir::Profile::Debug,
+            seed,
+        )
+        .unwrap();
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let [module] = report.modules.as_slice() else {
+            panic!("not one module: {:?}", report.modules);
+        };
+        assert_eq!(module.path, STD_TEST_PACKAGE);
+        assert_eq!(module.not_built, None);
+        module
+            .tests
+            .iter()
+            .map(|result| {
+                let TestOutcome::Failed(text) = &result.outcome else {
+                    panic!("test {} did not fail: {:?}", result.name, result.outcome);
+                };
+                let last = text.lines().rfind(|line| line.starts_with("seed: "));
+                last.unwrap_or_else(|| panic!("no seed line in\n{text}"))
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// A std test's session holds the seed, 100 cases, the full name that
+    /// std's report shows and no entries (D-1983).
+    #[test]
+    fn a_std_test_has_a_session_of_its_own() {
+        assert_eq!(
+            std_session("std::list", "sort keeps the length", 7),
+            SessionInit {
+                seed: 7,
+                cases: 100,
+                name: "std::list \"sort keeps the length\"".to_owned(),
+                entries: Vec::new(),
+            }
+        );
+    }
+
+    /// The report of a self-test's property shows the seed of the run, the
+    /// seed changes the cases, and so does the test's full name: two tests
+    /// with one body draw other cases (D-1983, D-1807).
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn a_std_test_property_sees_its_seed_and_full_name() {
+        let seven = last_lines(7);
+        let zero = last_lines(0);
+        assert_eq!(seven.len(), 2, "{seven:?}");
+        assert!(
+            seven
+                .iter()
+                .all(|line| line.starts_with("seed: 7  replay: ")),
+            "{seven:?}"
+        );
+        assert!(
+            zero.iter()
+                .all(|line| line.starts_with("seed: 0  replay: ")),
+            "{zero:?}"
+        );
+        // The same body under two names, and one name under two seeds.
+        assert_ne!(seven[0], seven[1]);
+        assert_ne!(zero[0], zero[1]);
+        assert_ne!(
+            seven[0].trim_start_matches("seed: 7"),
+            zero[0].trim_start_matches("seed: 0")
+        );
+    }
+}
+
+#[cfg(test)]
+mod options_tests {
+    //! The options of `cheby test` without flags (D-1807, D-1809, D-1828).
+
+    use super::TestOptions;
+
+    /// No flag means seed 0, 100 cases and the failure file read and
+    /// written, which the derived default must give.
+    #[test]
+    fn the_default_options_run_100_cases_with_the_file() {
+        let options = TestOptions::default();
+        assert_eq!(options.seed, 0);
+        assert_eq!(options.cases, None);
+        assert_eq!(options.default_cases(), 100);
+        assert!(!options.no_failure_file);
+        assert!(!options.prune_failures);
+        let set = TestOptions {
+            cases: Some(7),
+            ..TestOptions::default()
+        };
+        assert_eq!(set.default_cases(), 7);
+    }
+}
+
+#[cfg(test)]
+mod failure_file_tests {
+    //! The failure file's side of `cheby test` (D-1829, D-1830, D-1973,
+    //! D-1974, D-1985, D-1989, D-1992, D-1995, D-2004): the test each entry
+    //! goes to, the session each selected test gets, how an entry's end is
+    //! judged, the entries a property did not reach, a terminated run, which
+    //! writes nothing, and the notes and errors of the file.
+
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+
+    use cheby_iface::{DefId, DefIndex, ModuleId};
+    use cheby_runtime::property::{SessionEntry, SessionInit};
+
+    use super::{
+        Hooks, PreparedTests, Selected, TestOptions, TestReport, entry_kinds, give_entries,
+        prepare_test, write_error_text,
+    };
+    use crate::failures::{self, EntryKind, FailureFile};
+    use crate::parse_module_path;
+
+    /// A selected test of `module` named `name`, with no entries yet.
+    fn selected(module: &str, name: &str) -> Selected {
+        Selected {
+            module: module.to_owned(),
+            name: name.to_owned(),
+            def: DefId::new(ModuleId::from_u32(1), DefIndex::from_u32(0)),
+            entries: Vec::new(),
+        }
+    }
+
+    /// Entries of a test on native (with no target, `native` and `js`),
+    /// of a test that is gone, of a test that runs only on `js`, of a
+    /// submodule's test and of a module that does not exist.
+    const FILE: &str = "[app \"a\" 1]\nreplay: A1\n\n[app \"a\" 1 js]\nreplay: A3\n\n\
+        [app \"a\" 2 native]\nreplay: A2\n\n[app \"gone\" 1]\nreplay: G\n\n\
+        [app \"js only\" 1]\nreplay: J\n\n[app::util \"b\" 1]\nreplay: B\n\n\
+        [other \"c\" 1]\nreplay: C\n";
+
+    fn file() -> FailureFile {
+        failures::parse(FILE).unwrap()
+    }
+
+    /// Every local test on any target.
+    fn every() -> Vec<(String, String)> {
+        [("app", "a"), ("app", "js only"), ("app::util", "b")]
+            .iter()
+            .map(|&(module, name)| (module.to_owned(), name.to_owned()))
+            .collect()
+    }
+
+    /// Without a filter or `--module`, an entry goes to the selected test
+    /// of its name, a `native` entry too (D-1992); one of a test that does
+    /// not exist on any target is an orphan, and a `js` entry and one of a
+    /// test that runs only on `js` are untouched (D-1829, D-1974).
+    #[test]
+    fn entries_go_to_the_selected_tests_of_their_names() {
+        let tests = [selected("app", "a"), selected("app::util", "b")];
+        let kinds = entry_kinds(&file(), &tests, &every(), None, None);
+        assert_eq!(
+            kinds,
+            [
+                EntryKind::Selected(0),
+                EntryKind::Untouched,
+                EntryKind::Selected(0),
+                EntryKind::Orphan,
+                EntryKind::Untouched,
+                EntryKind::Selected(1),
+                EntryKind::Orphan,
+            ]
+        );
+    }
+
+    /// A filter or `--module` leaves the entries outside it untouched, an
+    /// orphan included; an orphan inside it is still one (D-1974).
+    #[test]
+    fn a_filter_and_a_module_leave_other_entries_untouched() {
+        let tests = [selected("app::util", "b")];
+        let filtered = entry_kinds(&file(), &tests, &every(), None, Some("util"));
+        let scope = parse_module_path("app::util").unwrap();
+        let scoped = entry_kinds(&file(), &tests, &every(), Some(&scope), None);
+        for kinds in [filtered, scoped] {
+            assert_eq!(
+                kinds,
+                [
+                    EntryKind::Untouched,
+                    EntryKind::Untouched,
+                    EntryKind::Untouched,
+                    EntryKind::Untouched,
+                    EntryKind::Untouched,
+                    EntryKind::Selected(0),
+                    EntryKind::Untouched,
+                ]
+            );
+        }
+        let tests = [selected("app", "a")];
+        let gone = entry_kinds(&file(), &tests, &every(), None, Some("gone"));
+        assert_eq!(gone.get(3), Some(&EntryKind::Orphan));
+        assert!(
+            gone.iter()
+                .enumerate()
+                .all(|(at, kind)| at == 3 || *kind == EntryKind::Untouched)
+        );
+        let app = parse_module_path("app").unwrap();
+        let rooted = entry_kinds(&file(), &tests, &every(), Some(&app), None);
+        assert_eq!(
+            rooted.get(6),
+            Some(&EntryKind::Untouched),
+            "`other` is outside `app`"
+        );
+        assert_eq!(rooted.first(), Some(&EntryKind::Selected(0)));
+    }
+
+    /// Each selected test's session holds the run's seed and case count,
+    /// its full name and its entries, by index into the file, in the
+    /// file's order (D-1830).
+    #[test]
+    fn each_selected_test_gets_its_session() {
+        let mut tests = [selected("app", "a"), selected("app::util", "b")];
+        let file = file();
+        let kinds = entry_kinds(&file, &tests, &every(), None, None);
+        give_entries(&file, &kinds, &mut tests);
+        let [a, b] = &tests;
+        assert_eq!(
+            a.session(7, 3),
+            SessionInit {
+                seed: 7,
+                cases: 3,
+                name: "app \"a\"".to_owned(),
+                entries: vec![
+                    SessionEntry {
+                        index: 0,
+                        property: 1,
+                        token: "A1".to_owned(),
+                    },
+                    SessionEntry {
+                        index: 2,
+                        property: 2,
+                        token: "A2".to_owned(),
+                    },
+                ],
+            }
+        );
+        assert_eq!(b.session(0, 100).name, "app::util \"b\"");
+        assert_eq!(
+            b.session(0, 100).entries,
+            [SessionEntry {
+                index: 5,
+                property: 1,
+                token: "B".to_owned(),
+            }]
+        );
+    }
+
+    /// A writer whose every write fails.
+    struct Broken;
+
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("broken"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("broken"))
+        }
+    }
+
+    /// A writer that fails at the summary line, after the blocks.
+    struct BrokenAtSummary;
+
+    impl Write for BrokenAtSummary {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if String::from_utf8_lossy(bytes).contains("test result") {
+                Err(std::io::Error::other("broken"))
+            } else {
+                Ok(bytes.len())
+            }
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A root module with one failing property, shrunk to `5`.
+    const FAILS: &str = "//! Root.\n\nimport std::gen\nimport std::property\n\n\
+        test \"fails\" {\n  use n <- property::for_all(gen::int_between(0, 9))\n  \
+        assert n < 5\n}\n";
+
+    /// A fresh package `app` in a directory named after `tag`, whose root
+    /// module is `source` and whose `cheby.failures`, if any, is `failures`.
+    fn package(tag: &str, source: &str, failures: Option<&str>) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cheby_failures_{tag}_{}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("cheby.toml"),
+            "name = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/main.cheby"), source).unwrap();
+        if let Some(text) = failures {
+            std::fs::write(dir.join(failures::FILE_NAME), text).unwrap();
+        }
+        dir
+    }
+
+    /// Runs the tests of the package at `dir`, its standard output going
+    /// to `out`.
+    fn run_into(dir: &Path, out: &mut dyn Write) -> TestReport {
+        let PreparedTests::Ready(program) = prepare_test(dir, &TestOptions::default()).unwrap()
+        else {
+            panic!("the tests did not build");
+        };
+        program
+            .run_with(out, &mut std::io::sink(), &mut Hooks::default())
+            .unwrap()
+    }
+
+    /// Runs the tests of the package at `dir`: the report and the standard
+    /// output.
+    fn run(dir: &Path) -> (TestReport, String) {
+        let mut out = Vec::new();
+        let report = run_into(dir, &mut out);
+        (report, String::from_utf8(out).unwrap())
+    }
+
+    /// The package's `cheby.failures`.
+    fn failure_file(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join(failures::FILE_NAME)).unwrap()
+    }
+
+    /// The `draw:` texts of the entry of `header` and `token` in `text`.
+    fn draws_of(text: &str, header: &str, token: &str) -> Vec<String> {
+        let file = failures::parse(text).unwrap();
+        let entry = file
+            .entries
+            .iter()
+            .find(|entry| entry.header.render() == header && entry.token == token)
+            .unwrap_or_else(|| panic!("no entry {header} {token} in\n{text}"));
+        entry.draws.clone()
+    }
+
+    /// A run that a failed write ends writes no failure file and has no
+    /// notes, though its property failed (D-1985), also when only the
+    /// summary's write fails; the same run that ends writes the entry.
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn a_terminated_run_writes_no_failure_file() {
+        let dir = package("terminated", FAILS, None);
+        let report = run_into(&dir, &mut Broken);
+        assert!(report.terminated);
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert!(!dir.join(failures::FILE_NAME).exists());
+        let report = run_into(&dir, &mut BrokenAtSummary);
+        assert!(report.terminated);
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert!(!dir.join(failures::FILE_NAME).exists());
+        let (report, _) = run(&dir);
+        assert!(!report.terminated);
+        assert_eq!(report.notes, Vec::<String>::new());
+        let written = failure_file(&dir);
+        assert!(
+            written.contains("\n[app \"fails\" 1]\nreplay: "),
+            "{written}"
+        );
+        assert!(written.ends_with("\ndraw: 5\n"), "{written}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An entry runs before the generated cases. A failing one is
+    /// reported from the file and keeps its entry; a passing one without
+    /// `draw:` lines gains them; a passing one whose draws print another
+    /// text is stale, with a note that names its token, and the file is
+    /// left as it was (D-1829, D-1973, D-1974, D-1989, D-2004).
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn an_entry_runs_first_and_is_judged_by_its_end() {
+        let dir = package("entry", FAILS, None);
+        let (report, _) = run(&dir);
+        assert_eq!(report.exit_status(), 1);
+        let first = failure_file(&dir);
+        assert!(first.ends_with("\ndraw: 5\n"), "{first}");
+        let (report, out) = run(&dir);
+        assert_eq!(report.exit_status(), 1);
+        assert!(
+            out.contains("\nproperty failed on a case of cheby.failures, shrunk in "),
+            "{out}"
+        );
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert_eq!(failure_file(&dir), first);
+        std::fs::write(dir.join("src/main.cheby"), FAILS.replace("n < 5", "n <= 9")).unwrap();
+        let bare = first.replace("\ndraw: 5\n", "\n");
+        std::fs::write(dir.join(failures::FILE_NAME), &bare).unwrap();
+        let (report, _) = run(&dir);
+        assert_eq!(report.exit_status(), 0);
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert_eq!(
+            failure_file(&dir),
+            first,
+            "the passing entry gains its line"
+        );
+        let other = first.replace("\ndraw: 5\n", "\ndraw: 4\n");
+        std::fs::write(dir.join(failures::FILE_NAME), &other).unwrap();
+        let (report, _) = run(&dir);
+        assert_eq!(report.exit_status(), 0);
+        // The note names the entry's token (D-2004).
+        let parsed = failures::parse(&other).unwrap();
+        let token = &parsed.entries.first().unwrap().token;
+        assert_eq!(
+            report.notes,
+            [format!(
+                "note: stale entry in cheby.failures: [app \"fails\" 1] replay: {token}\n"
+            )]
+        );
+        assert_eq!(failure_file(&dir), other);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A property failure that the test catches, so that the test passes,
+    /// writes no entry (D-1973).
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn a_caught_failure_writes_no_entry() {
+        let source = "//! Root.\n\nimport std::fiber\nimport std::gen\nimport std::property\n\n\
+            test \"caught\" {\n  let outcome = {\n    use _ <- fiber::scope()\n    \
+            use n <- property::for_all(gen::int_between(0, 9))\n    assert n < 5\n  }\n  \
+            let assert Err(_) = outcome\n}\n";
+        let dir = package("caught", source, None);
+        let (report, _) = run(&dir);
+        assert_eq!(report.exit_status(), 0);
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert!(!dir.join(failures::FILE_NAME).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tokens of three cases of `gen::int_between(0, 9)`, `5`, `7` and
+    /// `3`, from the entries of a first run.
+    fn tokens() -> [String; 3] {
+        let test = |name: &str, value: u32| {
+            format!(
+                "test \"{name}\" {{\n  use n <- property::for_all(gen::int_between(0, 9))\n  \
+                 assert n != {value}\n}}\n"
+            )
+        };
+        let source = format!(
+            "//! Root.\n\nimport std::gen\nimport std::property\n\n{}\n{}\n{}",
+            test("five", 5),
+            test("seven", 7),
+            test("three", 3)
+        );
+        let dir = package("tokens", &source, None);
+        let (report, _) = run(&dir);
+        assert_eq!(report.exit_status(), 1);
+        let file = failures::parse(&failure_file(&dir)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        ["five", "seven", "three"].map(|name| {
+            let entry = file
+                .entries
+                .iter()
+                .find(|entry| entry.header.name == name)
+                .unwrap_or_else(|| panic!("no entry of {name}"));
+            entry.token.clone()
+        })
+    }
+
+    /// Entries that a property did not reach are left alone: those after
+    /// a `process::exit` in its second entry, whose test fails, keeping
+    /// the verdict on the first, and those after a cancellation through
+    /// its second entry, while the test's next property runs its own entry
+    /// (D-1985, D-1989). An entry whose replay is not deterministic stays
+    /// as it was, and no entry is added (D-1995).
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn entries_a_property_did_not_reach_are_left_alone() {
+        let [five, seven, three] = tokens();
+        let entries = |header: &str, tokens: &[&String]| {
+            tokens
+                .iter()
+                .map(|token| [header, "\nreplay: ", token.as_str(), "\n\n"].concat())
+                .collect::<String>()
+        };
+        let exits = "//! Root.\n\nimport std::gen\nimport std::process\nimport std::property\n\n\
+            test \"exits\" {\n  use n <- property::for_all(gen::int_between(0, 9))\n  \
+            case n == 7 {\n    True => process::exit(3)\n    False => Nil\n  }\n  \
+            assert n < 100\n}\n";
+        let header = "[app \"exits\" 1]";
+        let dir = package(
+            "exits",
+            exits,
+            Some(&entries(header, &[&five, &seven, &three])),
+        );
+        let (report, out) = run(&dir);
+        assert_eq!(report.exit_status(), 1);
+        assert!(out.contains("process::exit called with status 3"), "{out}");
+        assert_eq!(report.notes, Vec::<String>::new());
+        let written = failure_file(&dir);
+        assert_eq!(failures::parse(&written).unwrap().entries.len(), 3);
+        assert_eq!(draws_of(&written, header, &five), ["5"]);
+        assert_eq!(draws_of(&written, header, &seven), Vec::<String>::new());
+        assert_eq!(draws_of(&written, header, &three), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let cut = "//! Root.\n\nimport std::channel\nimport std::duration\nimport std::fiber\n\
+            import std::gen\nimport std::property\n\n\
+            test \"cut\" {\n  let (sender, receiver) = channel::new(0)\n  let outcome = {\n    \
+            use <- fiber::timeout(duration::milliseconds(200))\n    \
+            use n <- property::for_all(gen::int_between(0, 9))\n    let _ = case n == 7 {\n      \
+            True => channel::receive(receiver)\n      False => Ok(0)\n    }\n    \
+            assert n < 100\n  }\n  let assert Err(fiber::TimedOut) = outcome\n  \
+            let _ = channel::send_now(sender, 0)\n  \
+            use m <- property::for_all(gen::int_between(0, 9))\n  assert m < 100\n}\n";
+        let first = "[app \"cut\" 1]";
+        let second = "[app \"cut\" 2]";
+        let listed = entries(first, &[&five, &seven, &three]) + &entries(second, &[&five]);
+        let dir = package("cut", cut, Some(&listed));
+        let (report, out) = run(&dir);
+        assert_eq!(report.exit_status(), 0, "{out}");
+        assert_eq!(report.notes, Vec::<String>::new());
+        let written = failure_file(&dir);
+        assert_eq!(failures::parse(&written).unwrap().entries.len(), 4);
+        assert_eq!(draws_of(&written, first, &five), ["5"]);
+        assert_eq!(draws_of(&written, first, &seven), Vec::<String>::new());
+        assert_eq!(draws_of(&written, first, &three), Vec::<String>::new());
+        assert_eq!(draws_of(&written, second, &five), ["5"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let dir = package("flaky", "", None);
+        let marker = dir.join("marker");
+        let flaky = format!(
+            "//! Root.\n\nimport std::file\nimport std::gen\nimport std::property\n\
+             import std::result\n\n\
+             test \"flaky\" {{\n  use n <- property::for_all(gen::int_between(0, 9))\n  \
+             let created = file::create_new({:?})\n  \
+             assert result::is_error(created) || n > 100\n}}\n",
+            marker.to_str().unwrap()
+        );
+        std::fs::write(dir.join("src/main.cheby"), flaky).unwrap();
+        let listed = entries("[app \"flaky\" 1]", &[&five]);
+        std::fs::write(dir.join(failures::FILE_NAME), &listed).unwrap();
+        let (report, out) = run(&dir);
+        assert_eq!(report.exit_status(), 1);
+        assert!(out.contains("\nproperty is not deterministic\n"), "{out}");
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert_eq!(failure_file(&dir), listed, "the file is left as it was");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A property that fails on its `with_replay` token adds no entry: the
+    /// test fails with the token's report, and no file is written (D-2004).
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn a_failing_with_replay_token_adds_no_entry() {
+        let [five, _, _] = tokens();
+        let source = format!(
+            "//! Root.\n\nimport std::gen\nimport std::property\n\n\
+             test \"replayed\" {{\n  use <- property::with_replay(\"{five}\")\n  \
+             use n <- property::for_all(gen::int_between(0, 9))\n  assert n != 5\n}}\n"
+        );
+        let dir = package("replayed", &source, None);
+        let (report, out) = run(&dir);
+        assert_eq!(report.exit_status(), 1);
+        assert!(out.contains("property failed on its replay token"), "{out}");
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert!(!dir.join(failures::FILE_NAME).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A `cheby.failures` that exists and cannot be read, here a directory,
+    /// is the tool error `cannot read cheby.failures: <error>` before any
+    /// test is compiled, so a package with a type error gives it too; the
+    /// system's text is not pinned. Without the failure file the same
+    /// package fails to compile (D-2004).
+    #[test]
+    fn an_unreadable_failure_file_is_a_tool_error_before_any_compile() {
+        let source = "//! Root.\n\ntest \"typed\" {\n  let n: Int = \"one\"\n  assert n == 1\n}\n";
+        let dir = package("unreadable", source, None);
+        std::fs::create_dir(dir.join(failures::FILE_NAME)).unwrap();
+        let Err(error) = prepare_test(&dir, &TestOptions::default()) else {
+            panic!("an unreadable failure file is an error");
+        };
+        let prefix = "cannot read cheby.failures: ";
+        assert!(error.message().starts_with(prefix), "{}", error.message());
+        assert!(error.message().len() > prefix.len(), "{}", error.message());
+        let without = TestOptions {
+            no_failure_file: true,
+            ..TestOptions::default()
+        };
+        assert!(matches!(
+            prepare_test(&dir, &without),
+            Ok(PreparedTests::CompileFailed(_))
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The `<error>` of `note: cannot write cheby.failures: <error>` is the
+    /// I/O error's text, or `line <N>: <message>` for a re-read that does
+    /// not parse, without the file's name again (D-1975, D-2004).
+    #[test]
+    fn the_write_note_gives_the_error_or_the_line() {
+        let write = failures::WriteError::Write(std::io::Error::other("disk full"));
+        assert_eq!(write_error_text(&write), "disk full");
+        let reread =
+            failures::WriteError::Reread(failures::ReadError::Io(std::io::Error::other("gone")));
+        assert_eq!(write_error_text(&reread), "gone");
+        let parse =
+            failures::WriteError::Reread(failures::ReadError::Parse(failures::ParseError {
+                line: 3,
+                message: "a line outside an entry".to_owned(),
+            }));
+        assert_eq!(write_error_text(&parse), "line 3: a line outside an entry");
+    }
+
+    /// A `cheby.failures` that no longer parses when the run re-reads it
+    /// to add an entry, here one the test itself overwrote, gives the one
+    /// note `note: cannot write cheby.failures: line <N>: <message>`, keeps
+    /// the status and leaves the file as it is (D-1975, D-2004).
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn a_failure_file_that_no_longer_parses_is_a_note() {
+        let dir = package("reread", "", None);
+        let path = dir.join(failures::FILE_NAME);
+        let source = format!(
+            "//! Root.\n\nimport std::file\nimport std::gen\nimport std::property\n\n\
+             test \"junk\" {{\n  let assert Ok(_) = {{\n    \
+             use handle <- file::with_create({:?})\n    file::write(handle, \"junk\\n\")\n  }}\n  \
+             use n <- property::for_all(gen::int_between(0, 9))\n  assert n < 5\n}}\n",
+            path.to_str().unwrap()
+        );
+        std::fs::write(dir.join("src/main.cheby"), source).unwrap();
+        let (report, out) = run(&dir);
+        assert_eq!(report.exit_status(), 1, "{out}");
+        assert_eq!(
+            report.notes,
+            ["note: cannot write cheby.failures: line 1: a line outside an entry\n"]
+        );
+        assert_eq!(failure_file(&dir), "junk\n", "the file is left as it was");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A run whose failure file cannot be written, here because the
+    /// package's directory is read-only, prints `note: cannot write
+    /// cheby.failures: <error>` after the summary, writes nothing, and
+    /// keeps its status (D-1975, D-2004). The system's text is not pinned.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_is_a_note() {
+        use std::os::unix::fs::PermissionsExt as _;
+        /// Makes the directory writable again when dropped, so a panic in
+        /// `run` leaves no read-only directory behind.
+        struct Writable<'a>(&'a Path);
+        impl Drop for Writable<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let dir = package("read_only", FAILS, None);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let writable_again = Writable(&dir);
+        // Root writes into a read-only directory anyway: then there is
+        // nothing to check.
+        let probe = dir.join("probe");
+        let writable = std::fs::write(&probe, "").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        let ran = (!writable).then(|| run(&dir));
+        drop(writable_again);
+        if let Some((report, _)) = ran {
+            assert_eq!(report.exit_status(), 1);
+            let [note] = report.notes.as_slice() else {
+                panic!("one note: {:?}", report.notes);
+            };
+            let error = note.strip_prefix("note: cannot write cheby.failures: ");
+            assert!(
+                error.is_some_and(|error| !error.contains("cheby.failures")),
+                "{note}"
+            );
+            assert!(!dir.join(failures::FILE_NAME).exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod judge_tests {
+    //! The failure block of a test (D-598, D-1825).
+
+    use cheby_runtime::abi::PanicKind;
+    use cheby_runtime::panic::PanicReport;
+
+    use super::{panic_text, property_block};
+
+    /// A failing property's block is its report alone, with no `panicked
+    /// at` line, and then the backtrace of its reported run when it has
+    /// one (D-1825, D-1979). Any other panic's block is its report as
+    /// printed.
+    #[test]
+    fn a_failing_property_s_block_is_its_report() {
+        let report = "property failed after 1 case, shrunk in 0 runs\npanicked at a.cheby:2:3:\nno";
+        let property = PanicReport::new(PanicKind::Property, Some(report), "a.cheby:1:1");
+        assert_eq!(panic_text(&property), format!("{report}\n"));
+        let backtrace = "backtrace:\n  0: main\n";
+        assert_eq!(
+            property_block(report, Some(backtrace)),
+            format!("{report}\nbacktrace:\n  0: main\n")
+        );
+        let other = PanicReport::new(PanicKind::Explicit, Some("no"), "a.cheby:2:3");
+        assert_eq!(panic_text(&other), "panicked at a.cheby:2:3:\nno\n");
     }
 }

@@ -290,17 +290,4 @@ test "a type's own compare is called, and ties pop in a fixed order" {
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator<T: Compare>(item: gen::Generator<T>) -> gen::Generator<Heap<T>>
-```
-
-A generator of `Heap<T>` values for property tests ([`std::gen`](gen.md), D-1821). It draws a list from `item`, as `gen::list` does, and builds the result with [`from_list`](#from_list). Shrinking removes items.
-
-```cheby
-test "generator builds heaps from drawn items" {
-  let drawn = gen::sample(heap::generator(gen::int()), 0, 50)
-  assert list::all(drawn, fn(h) { heap::size(h) <= 100 })
-}
-```
+The generator of `Heap` values for property tests is `collections::heap_of`, in [`std::gen::collections`](gen/collections.md#heap_of) (D-2016).

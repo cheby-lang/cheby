@@ -1,0 +1,13 @@
+// @mode: check-fail
+// @decisions: D-1822, D-139, D-1977, D-2008
+//! A `gen::Generator` holds a function, so a constant cannot hold one, though
+//! the functions of `std::gen` run in constants (§4.5).
+
+import std::gen
+import std::io
+
+const numbers: gen::Generator<Int> = gen::int()
+
+fn main() {
+  io::println("{numbers:?}")
+}

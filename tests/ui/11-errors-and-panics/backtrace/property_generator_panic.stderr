@@ -1,0 +1,13 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/property_generator_panic.cheby:17:12:
+property failed after 1 case, shrunk in 5 runs
+panicked at tests/ui/11-errors-and-panics/backtrace/property_generator_panic.cheby:11:10:
+assertion failed: n < 5
+  left: 5
+ right: 5
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+backtrace:
+  in ui_test::halve at tests/ui/11-errors-and-panics/backtrace/property_generator_panic.cheby:11:10
+  in std::gen::map::{fn#1}
+  in std::gen::nested
+  in std::gen::in_span::{fn#0}
+  in std::gen::draw_with

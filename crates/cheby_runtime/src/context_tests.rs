@@ -1372,3 +1372,53 @@ fn a_spawn_that_fails_takes_no_spawn_number() {
         unbind_marked(me, bound);
     });
 }
+
+/// D-1814, D-1961: inside a case of a property, `enter` of a context
+/// captured with no stream pushes a stream derived from the fiber's, as a
+/// capture derives one, so the same case draws the same numbers inside
+/// `context::with(context::empty(), …)` again; outside a case it still
+/// pushes none (D-1567), and so does a case under no stream.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn enter_of_a_streamless_context_derives_a_stream_inside_a_case() {
+    use crate::property::{self, Mode};
+    on_a_root(1, |me| {
+        // SAFETY: the running fiber's context.
+        let empty = unsafe { cheby_context_sys_empty(ctx_of(me)) };
+        assert_eq!(parts(empty).1, None);
+        assert_eq!(property::start(me), 1);
+        property::begin(me, Mode::Generate, Vec::new(), 0, false, true);
+        let entered = enter(me, empty);
+        assert_eq!(
+            stream_parts(me),
+            ((false, 0, 0), 1),
+            "a case under no stream"
+        );
+        leave(me, entered);
+        property::end_case(me);
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            property::begin(me, Mode::Generate, Vec::new(), 0, false, true);
+            push_stream(me, true, 11);
+            let entered = enter(me, empty);
+            seen.push(stream_parts(me));
+            leave(me, entered);
+            assert_eq!(
+                stream_parts(me),
+                ((true, 11, 1), 1),
+                "the spawn number moved"
+            );
+            pop_stream(me);
+            property::end_case(me);
+        }
+        assert_eq!(seen, [((true, derive(11, 1), 0), 2); 2]);
+        property::end(me);
+        push_stream(me, true, 5);
+        let entered = enter(me, empty);
+        assert_eq!(stream_parts(me), ((false, 0, 0), 2), "outside a case");
+        leave(me, entered);
+        assert_eq!(stream_parts(me), ((true, 5, 0), 1));
+        pop_stream(me);
+        drop_word(empty);
+    });
+}

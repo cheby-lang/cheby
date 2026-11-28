@@ -1,0 +1,16 @@
+// @mode: run-fail
+// @decisions: D-1803, D-1806, D-1825, D-1965, D-1985, D-1987, D-2025
+//! A failing property under `cheby run` is printed as a panic at the call
+//! of `check`. Its report has the counts of the cases and of the shrinker's
+//! runs, `1 case` for a count of one, the draws of the shrunk case, the panic
+//! that ended it, and the seed and the replay token (§13.6.1).
+
+import std::gen
+import std::list
+import std::property
+
+fn main() {
+  use <- property::check()
+  let xs = property::draw(gen::list(gen::int_between(0, 100)))
+  assert list::length(xs) < 3
+}

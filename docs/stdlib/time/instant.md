@@ -98,18 +98,4 @@ test "between measures from the first reading to the second" {
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator() -> gen::Generator<Instant>
-```
-
-A generator of `Instant` values for property tests ([`std::gen`](../gen.md), D-1821). It gives readings at or after the origin, as [`from_origin`](#from_origin) of a span that is not negative, and favors the origin. Shrinking moves toward the origin.
-
-```cheby
-test "generator gives readings at or after the origin" {
-  let origin = instant::from_origin(duration::zero)
-  let readings = gen::sample(instant::generator(), 0, 50)
-  assert list::all(readings, fn(at) { instant::compare(origin, at) != Greater })
-}
-```
+The generator of `Instant` values for property tests is `clock::instant`, in [`std::gen::clock`](../gen/clock.md#instant) (D-2016).

@@ -70,6 +70,7 @@ use crate::context;
 use crate::ctx::ExecCtx;
 use crate::fiber_ops::{cancel, needs_scheduler, running};
 use crate::panic::fatal;
+use crate::property::{self, Uncontrolled};
 use crate::sched::{
     AfterSwitch, Deadline, TimerHandle, TimerTarget, WaitHeader, WaitOp, WaitState, begin_park,
     cancel_park, deadline_after, park, wake,
@@ -354,6 +355,9 @@ unsafe fn sleep(ctx: *mut ExecCtx, seconds: i64, nanoseconds: i64) {
     }
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
+    // A sleep above zero arms a timer, also an endless one that arms none
+    // (D-1058): a case of a property does neither until wave 2 (D-1969).
+    property::uncontrolled(me, Uncontrolled::Timer);
     let Some(shared) = me.sched.runtime() else {
         needs_scheduler("time::sleep")
     };

@@ -12,7 +12,10 @@
 //! changes (see `bless_example`).
 //!
 //! Each example also gets a second trial, `<name>::test`, that runs
-//! `cheby test` in its directory and requires exit code 0. It has no
+//! `cheby test --no-failure-file` in its directory and requires exit code
+//! 0. The flag keeps a failing property from writing `cheby.failures` into
+//! `docs/examples/` (D-1828), and after its trials the harness fails when
+//! any example's directory holds that file, whichever run wrote it. It has no
 //! goldens, so blessing never writes anything for it. It follows the
 //! example's milestone like the run, except that a failure before the
 //! milestone is pending, never required, and that a `skip-run` example's
@@ -136,7 +139,7 @@
     reason = "a test matches only the variants it checks"
 )]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::time::Duration;
@@ -210,9 +213,41 @@ fn main() -> ExitCode {
         .iter()
         .flat_map(|ex| example_trials(ex, current, &verdicts, bless, timeout, &variants, &cache))
         .collect();
+    let list = args.list;
     let conclusion = libtest_mimic::run(&args, trials);
     verdicts.report("examples");
+    let written = if list {
+        Vec::new()
+    } else {
+        failure_files(&root)
+    };
+    if !written.is_empty() {
+        for path in &written {
+            eprintln!(
+                "conformance harness: {} exists; the trials pass `--no-failure-file`, so remove it \
+                 (D-1828)",
+                path.display()
+            );
+        }
+        return ExitCode::FAILURE;
+    }
     conclusion.exit_code()
+}
+
+/// The `cheby.failures` files in the examples' directories, sorted. The
+/// `::test` trials pass `--no-failure-file`, so there should be none
+/// (D-1828).
+fn failure_files(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root.join("docs/examples")) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("cheby.failures"))
+        .filter(|path| path.exists())
+        .collect();
+    found.sort();
+    found
 }
 
 /// The run and `::test` trials of `ex`, at every variant, then its `@aot`
@@ -409,7 +444,7 @@ fn test_trial(ex: Example, current: Setting, verdicts: Verdicts, run: Run) -> Tr
     let name = run.variant.trial_name(&format!("{}::test", ex.name));
     Trial::test(name.clone(), move || {
         let result = with_dependencies(&ex, &run).and_then(|run| {
-            let out = cheby(&ex.dir, &["test"], &[], None, &run)?;
+            let out = cheby(&ex.dir, &["test", "--no-failure-file"], &[], None, &run)?;
             match out.status {
                 Some(0) => Ok(()),
                 _ => Err(format!(

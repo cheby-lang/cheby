@@ -30,6 +30,9 @@
 //!   D-657), `net` (`std::net`'s sockets on the poller, D-984), `option`
 //!   (`std::option`'s `panic_at`, D-1647) and [`hamt`], each registering its symbols in [`mod@symbols`] (plan
 //!   §4.3.3).
+//! - [`property`]: the case object, the numbering and the session record of
+//!   property tests (D-1830, D-1964, D-1986), whose private kernels
+//!   `std::property` declares.
 //!
 //! Every C-ABI entry point is `extern "C"`, so an internal Rust panic
 //! aborts rather than unwinding through JIT frames.
@@ -85,6 +88,7 @@ mod pool;
 pub mod process;
 #[cfg(test)]
 mod process_tests;
+pub mod property;
 mod random;
 pub mod rc;
 pub mod reuse;

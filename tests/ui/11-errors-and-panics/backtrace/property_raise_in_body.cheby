@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @decisions: D-1097, D-1999, D-2009
+//! With `CHEBY_BACKTRACE=1`, a body that catches a panic in a scope of its own and raises it again
+//! with `fiber::raise` keeps the line `in std::fiber::raise` and the body's frame: the cut of the
+//! runner's frames stops at the first frame of other code, and frames of `std::fiber` inward of it
+//! stay (§11.6).
+
+import std::fiber
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let outcome = fiber::scope(fn(_) { panic as "inner" })
+    case outcome {
+      Ok(_) => Nil
+      Err(failure) => {
+        fiber::raise(failure)
+        Nil
+      }
+    }
+  })
+}

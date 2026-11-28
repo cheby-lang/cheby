@@ -1351,6 +1351,11 @@ impl Runtime {
         // The detector finds the group's fibers through the domains of the
         // roots that ran in it.
         group.add_domain(&config.domain);
+        // The REPL numbers each entry's properties from 1 (D-1996); its
+        // entries run one at a time in the session's group.
+        if matches!(config.mode, EntryMode::Repl) {
+            group.restart_property_numbers();
+        }
         let seed = match &config.mode {
             EntryMode::ConstEval(limits) => limits.seed,
             EntryMode::Run | EntryMode::Test | EntryMode::Repl => generic::process_seed(),
@@ -1380,6 +1385,9 @@ impl Runtime {
             // ... and ends, under its lock, before the root reports,
             // unregisters and retires (critique C5, RISK-3).
             crate::fiber_ops::scope::close_root_base(me);
+            // A property the root unwound past ends (D-1986), so its
+            // group's next one starts.
+            crate::property::release(me);
             // What a `provide` that unwound to here left (I-A, D-1573):
             // released before the host counts the domain's objects.
             crate::context::release(me);

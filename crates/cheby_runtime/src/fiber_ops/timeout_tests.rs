@@ -35,6 +35,8 @@ use crate::ctx::{self, ExecCtx, reason};
 use crate::entry::{Callbacks, EntryConfig, EntryOutcome, run_entry};
 use crate::generic::tests::captures;
 use crate::panic::cheby_rt_panic;
+use crate::property::Uncontrolled;
+use crate::property::tests::{in_a_case, raised_message};
 use crate::sched::testing;
 use crate::unwind::flag;
 use crate::values;
@@ -557,6 +559,43 @@ fn timeout_a_limit_past_the_clock_arms_nothing() {
         drop(state);
         7
     });
+}
+
+/// D-1969: in a case of a property, `fiber::timeout`'s open with a limit
+/// above zero, and one beyond the cap that arms nothing (D-891), panic
+/// before anything is open; an untimed open and a limit of zero do not,
+/// and the limit of zero is still a deadline of now in the runtime.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn timeout_a_timed_scope_open_in_a_case_panics() {
+    for threads in THREADS {
+        run_root(threads, |me| {
+            let timers = pending_timers(me);
+            let (raised, zero) = in_a_case(me, || {
+                open_timed(me, Duration::from_secs(1));
+                let second = raised_message(me);
+                // SAFETY: the running fiber's context.
+                unsafe { cheby_rt_scope_open(ctx_of(me), true, i64::MAX, 999_999_999) };
+                let raised = [second, raised_message(me)];
+                assert_eq!(pending_timers(me), timers, "nothing was armed");
+                let untimed = open(me);
+                assert_eq!(raised_message(me), None, "an untimed open");
+                assert!(close(me, untimed));
+                let (tx, rx) = channel(me, 0);
+                let scope = open_timed(me, Duration::ZERO);
+                assert_eq!(raised_message(me), None, "a limit of zero");
+                assert!(receive_raises(me, rx));
+                let succeeded = close_body(me, scope);
+                drop_word(tx);
+                drop_word(rx);
+                (raised, verdict(me, succeeded))
+            });
+            let timer = Some(Uncontrolled::Timer.message().to_owned());
+            assert_eq!(raised, [timer.clone(), timer]);
+            assert_eq!(zero, timed_out());
+            7
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------

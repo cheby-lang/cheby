@@ -1,0 +1,15 @@
+// @mode: run-fail
+// @decisions: D-1847, D-1969
+//! Until controlled cases are built, a case whose sleep arms a timer panics,
+//! and a sleep of zero, which arms none, does not. The property shrinks the
+//! case to the shortest sleep that fails (§10.12).
+
+import std::duration
+import std::gen
+import std::property
+import std::time
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  time::sleep(duration::milliseconds(n))
+}

@@ -39,7 +39,8 @@
 //! - `test-std`: checks every shipped std module with its `test` blocks
 //!   and runs them, one batch per module (D-479, D-542), and fails on a
 //!   warning in any std module (D-1955); `--release` builds them in the
-//!   release profile.
+//!   release profile, and `--seed N`, a whole number from 0 to 2^53 - 1,
+//!   sets the seed of every std test's session, 0 by default (D-1983).
 //! - `bench-compile`: compile-speed numbers on generated projects (I1,
 //!   D-247, plan §8.5), with the size of the code and its RC operations
 //!   (D-718).
@@ -85,6 +86,10 @@ use std::time::Instant;
 use cheby_bench_gen::{Config, Shape};
 use cheby_test_support::{decisions as numbers, repo_root, ui};
 use clap::{Parser, Subcommand};
+
+/// The largest seed of `test-std --seed`, 2^53 - 1, the top of the range
+/// that `cheby test --seed` takes (D-1980, D-1983).
+const MAX_SEED: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Parser)]
 #[command(name = "cargo xtask")]
@@ -165,6 +170,15 @@ enum Cmd {
         /// across its modules
         #[arg(long)]
         release: bool,
+        /// The seed of std's properties, a whole number from 0 to 2^53 - 1
+        /// (D-1983)
+        #[arg(
+            long,
+            default_value_t = 0,
+            allow_negative_numbers = true,
+            value_parser = clap::value_parser!(i64).range(0..=MAX_SEED)
+        )]
+        seed: i64,
     },
     /// Measure compile speed on generated projects (D-247)
     BenchCompile(bench::Args),
@@ -213,7 +227,11 @@ fn main() -> ExitCode {
         Cmd::Decisions(args) => decisions::run(&root, &args),
         Cmd::Doctor => doctor::run(&root),
         Cmd::CrossCheck(args) => cross_check::run(&root, &args),
-        Cmd::TestStd { filter, release } => test_std(filter.as_deref(), release),
+        Cmd::TestStd {
+            filter,
+            release,
+            seed,
+        } => test_std(filter.as_deref(), release, seed),
         Cmd::BenchCompile(args) => bench::run(&root, &args),
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),
@@ -254,14 +272,16 @@ fn bless(root: &Path, filter: Option<&str>) -> Result<(), String> {
 /// test, the modules and tests that did not build with their codes, a
 /// block per failure, and the counts per module and in total. Fails when a
 /// test failed or did not build, or a std module has a warning (D-1955).
-/// With `release`, the tests are built in the release profile.
-fn test_std(filter: Option<&str>, release: bool) -> Result<(), String> {
+/// With `release`, the tests are built in the release profile. Every
+/// test's properties run with `seed` (D-1983).
+fn test_std(filter: Option<&str>, release: bool, seed: i64) -> Result<(), String> {
     let profile = if release {
         cheby_driver::Profile::Release
     } else {
         cheby_driver::Profile::Debug
     };
-    let report = cheby_driver::test_std_in(filter, profile).map_err(|e| e.message().to_owned())?;
+    let report =
+        cheby_driver::test_std_in(filter, profile, seed).map_err(|e| e.message().to_owned())?;
     print!("{}", report.render());
     if report.success() {
         Ok(())
@@ -453,4 +473,60 @@ fn append(path: &Path, text: &str) -> Result<(), String> {
         .open(path)
         .and_then(|mut f| f.write_all(text.as_bytes()))
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    //! The command line of `test-std` (D-1983).
+
+    use clap::Parser as _;
+
+    use super::{Cli, Cmd, MAX_SEED};
+
+    /// The filter, the release flag and the seed of a `test-std` command
+    /// line with `args`, or `None` when it does not parse.
+    fn test_std(args: &[&str]) -> Option<(Option<String>, bool, i64)> {
+        let cli = Cli::try_parse_from(["cargo xtask", "test-std"].iter().chain(args)).ok()?;
+        let Cmd::TestStd {
+            filter,
+            release,
+            seed,
+        } = cli.command
+        else {
+            panic!("not test-std: {:?}", cli.command);
+        };
+        Some((filter, release, seed))
+    }
+
+    /// `--seed N` sets the seed of std's properties, 0 without it, and takes
+    /// a whole number from 0 to 2^53 - 1 (D-1983).
+    #[test]
+    fn std_tests_take_a_seed() {
+        assert_eq!(test_std(&[]), Some((None, false, 0)));
+        assert_eq!(
+            test_std(&["--seed", "7", "property"]),
+            Some((Some("property".to_owned()), false, 7))
+        );
+        assert_eq!(
+            test_std(&["--release", "--seed", "9007199254740991"]),
+            Some((None, true, MAX_SEED))
+        );
+        for wrong in ["9007199254740992", "-1", "random", "1.5", ""] {
+            assert_eq!(test_std(&["--seed", wrong]), None, "--seed {wrong}");
+        }
+    }
+
+    /// A negative seed is read as the flag's value and reports the range,
+    /// as `cheby test --seed -3` does (D-2002), not as an unknown flag.
+    #[test]
+    fn a_negative_seed_reports_the_range() {
+        let error = Cli::try_parse_from(["cargo xtask", "test-std", "--seed", "-1"]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+        assert!(
+            error
+                .to_string()
+                .contains("-1 is not in 0..=9007199254740991"),
+            "{error}"
+        );
+    }
 }

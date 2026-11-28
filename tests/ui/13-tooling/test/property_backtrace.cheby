@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @decisions: D-1979, D-1990, D-1999, D-2009
+//! With `CHEBY_BACKTRACE=1` the failure block of a failing property is its
+//! report, then the backtrace of the panic that ended the reported run, with the body's frames
+//! only.
+
+import std::gen
+import std::property
+
+fn check_small(n: Int) {
+  assert n < 50
+}
+
+test "a failing property with its backtrace" {
+  use n <- property::for_all(gen::int_between(0, 100))
+  check_small(n)
+}

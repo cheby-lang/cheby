@@ -1,0 +1,23 @@
+// @mode: run-pass
+// @decisions: D-1969, D-1997
+//! A case that opens a socket fails with the interim panic even when a scope
+//! of its body catches it. The program prints the panic that the body caught,
+//! then the report, which ends with the same text (`std::property`, Status).
+
+import std::channel
+import std::fiber
+import std::io
+import std::net
+import std::property
+
+fn main() {
+  let (caught_tx, caught) = channel::new::<String>(16)
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- property::check()
+    let assert Err(inner) = fiber::scope(fn(_) { net::listen("127.0.0.1", 0) })
+    let _ = channel::send(caught_tx, fiber::show(inner))
+  })
+  let assert Some(Ok(text)) = channel::receive_now(caught)
+  io::println(text)
+  io::println(fiber::show(failure))
+}

@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @decisions: D-1814, D-1961, D-1968
+//! A case's host draws come from the stream whose seed is its first choice,
+//! also under `context::with(context::empty(), …)`. So the token's case and
+//! its confirming run print the same numbers (§13.6.1).
+
+import std::context
+import std::io
+import std::property
+import std::random
+
+fn main() {
+  use <- property::with_replay("AQACAAAA")
+  use <- property::check()
+  let n = random::int_between(0, 999_999)
+  let host = context::with(context::empty(), fn() { random::from_host() })
+  let (m, _) = random::next_int_between(host, 0, 999_999)
+  io::println("{n} {m}")
+  assert n < 0
+}

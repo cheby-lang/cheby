@@ -468,19 +468,4 @@ test "absolute keeps an absolute path and joins a relative one" {
 
 ## Generating values
 
-### `generator`
-
-```cheby
-pub fn generator() -> gen::Generator<String>
-```
-
-A generator of paths, as text, for property tests ([`std::gen`](gen.md), D-1821). It gives relative and absolute paths of a few components separated by `/`, with short names, some with extensions, and now and then `.`, `..`, an empty component or a trailing `/`. Shrinking moves toward the empty path.
-
-```cheby
-test "generator gives paths that normalize once" {
-  let paths = gen::sample(filepath::generator(), 0, 50)
-  assert list::all(paths, fn(p) {
-    filepath::normalize(filepath::normalize(p)) == filepath::normalize(p)
-  })
-}
-```
+The generator of paths, as text, for property tests is `text::filepath`, in [`std::gen::text`](gen/text.md#filepath) (D-2016).

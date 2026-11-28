@@ -107,10 +107,19 @@
 #   today it names none.
 #   A job cut off at its limit ends `cancelled`, where `failure()` is false,
 #   so the logs upload on `failure() || cancelled()`.
-# - The `rc_differential` fuzz jobs and both sanitizer jobs build
-#   `cheby_cli`, whose mimalloc libmimalloc-sys compiles from C, so they
-#   first run `.github/actions/c-compiler`, which checks the image's C
-#   compiler and installs nothing (D-890).
+# - `other seeds`: D-1807's exploration (D-1983). With the `cheby` it
+#   builds, it runs the tests of example 035 in a copy of its directory
+#   with `--seed random`, which prints the seed it drew, and
+#   `--no-failure-file`, so no run writes `cheby.failures` (D-1828). Then,
+#   also when the example failed, it draws a seed in the shell, prints it,
+#   and runs `cargo xtask test-std --seed` with it, so std's own properties
+#   see other cases than CI's seed 0. Both seeds go to the step summary. A failing property's report ends with its seed and token, so a
+#   finding is replayed with `cheby test --seed N` or `cargo xtask
+#   test-std --seed N` and the test's name as the filter.
+# - The `rc_differential` fuzz jobs, the `other seeds` job and both
+#   sanitizer jobs build `cheby_cli`, whose mimalloc libmimalloc-sys
+#   compiles from C, so they first run `.github/actions/c-compiler`, which
+#   checks the image's C compiler and installs nothing (D-890).
 #
 # Until the `runtime` branch is pushed, a local run of the same driver on
 # this nightly is the evidence (D-862, as D-781 did for fuzzing): both
@@ -257,3 +266,35 @@ jobs:
           name: sanitize-${{ matrix.sanitizer }}-logs
           path: ${{ runner.temp }}/sanitize-logs
           if-no-files-found: ignore
+
+  seeds:
+    name: other seeds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: seeds
+      - uses: ./.github/actions/c-compiler
+      - name: Build cheby
+        run: cargo build -p cheby_cli --locked
+      - name: Example 035's tests with a random seed
+        run: |
+          cp -R docs/examples/035_inventory_properties "$RUNNER_TEMP/example_035"
+          cd "$RUNNER_TEMP/example_035"
+          set -o pipefail
+          status=0
+          "$GITHUB_WORKSPACE/target/debug/cheby" test --seed random --no-failure-file 2>&1 \
+            | tee "$RUNNER_TEMP/example_035.log" || status=$?
+          seed=$(sed -n 's/^note: seed \([0-9]*\)$/\1/p' "$RUNNER_TEMP/example_035.log")
+          echo "Example 035: \`cheby test --seed ${seed:-?}\`" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Std's tests with a drawn seed
+        if: ${{ !cancelled() }}
+        run: |
+          seed=$(( (RANDOM << 30) | (RANDOM << 15) | RANDOM ))
+          echo "cargo xtask test-std --seed $seed"
+          echo "Std: \`cargo xtask test-std --seed $seed\`" >> "$GITHUB_STEP_SUMMARY"
+          cargo xtask test-std --seed "$seed"

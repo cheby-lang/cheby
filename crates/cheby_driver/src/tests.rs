@@ -81,9 +81,10 @@ fn examples_check_cleanly() {
         }
         checked += 1;
     }
-    // 33 since 034 checks with `std::log` shipped (D-1614, D-1635), and 34 with 036, which
-    // starts children with `std::process` (D-1920).
-    assert_eq!(checked, 34);
+    // 33 since 034 checks with `std::log` shipped (D-1614, D-1635), 34 with 036, which
+    // starts children with `std::process` (D-1920), and 35 with 035, which runs properties
+    // (D-1847, D-1993).
+    assert_eq!(checked, 35);
 }
 
 /// No example needs a std module of a later tier since `std::http` ships
@@ -311,8 +312,9 @@ fn lowering_reports_no_e0038() {
             Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    // 33 since 034 lowers with `std::log` shipped (D-1614, D-1635), and 34 with 036 (D-1920).
-    assert_eq!(lowered + not_yet, 34, "{}", failures.join("\n"));
+    // 33 since 034 lowers with `std::log` shipped (D-1614, D-1635), 34 with 036 (D-1920),
+    // and 35 with 035 (D-1847, D-1993).
+    assert_eq!(lowered + not_yet, 35, "{}", failures.join("\n"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     let mut cases = Vec::new();
     collect_ui_tests(&root, &mut cases);
@@ -610,6 +612,23 @@ fn the_attribute_constructors_borrow_nothing() {
                 .iter()
                 .any(|(m, item)| m == module && item == "expect_at"),
             "{module}::expect_at is not named by an attribute: {constructors:?}"
+        );
+    }
+    // D-1826, D-1965, D-2024: the constructors of `std::property`'s seven.
+    for item in [
+        "check_at",
+        "try_check_at",
+        "for_all_at",
+        "try_for_all_at",
+        "draw_at",
+        "assume_at",
+        "label_at",
+    ] {
+        assert!(
+            constructors
+                .iter()
+                .any(|(m, i)| m == "std::property" && i == item),
+            "std::property::{item} is not named by an attribute: {constructors:?}"
         );
     }
     for (module, item) in constructors {

@@ -1,0 +1,9 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/repeated_once.cheby:9:15:
+the bottom
+backtrace:
+  in ui_test::down at tests/ui/11-errors-and-panics/backtrace/repeated_once.cheby:9:15
+  in ui_test::down at tests/ui/11-errors-and-panics/backtrace/repeated_once.cheby:10:14
+  in ui_test::down at tests/ui/11-errors-and-panics/backtrace/repeated_once.cheby:10:14
+  in ui_test::down at tests/ui/11-errors-and-panics/backtrace/repeated_once.cheby:10:14
+  (repeated 1 more time)
+  in ui_test::main at tests/ui/11-errors-and-panics/backtrace/repeated_once.cheby:15:11

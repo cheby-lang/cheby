@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @decisions: D-1825, D-1965, D-1986, D-1807
+//! Under `cheby test` the failure block of a failing property is its report
+//! alone, with no `panicked at` line of the property's own: the first line,
+//! the draws of the shrunk case, the panic that ended it, and the run's seed,
+//! 0 without `--seed`, with the case's token (§13.6.1).
+
+import std::gen
+import std::list
+import std::property
+
+test "an index within the list reads Some" {
+  use <- property::check()
+  let xs = property::draw(gen::list(gen::int_between(0, 9)))
+  let i = property::draw(gen::int_between(0, 9))
+  assert list::get(xs, i) != None
+}

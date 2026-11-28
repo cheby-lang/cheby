@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @decisions: D-1847, D-1969
+//! Until controlled cases are built, a case whose `select` has a timer arm
+//! that has not elapsed panics as one that arms a timer, even when another
+//! arm is ready (§10.12).
+
+import std::channel
+import std::duration
+import std::gen
+import std::property
+import std::selector
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, n)
+  let ready = selector::new()
+    |> selector::receive(_, rx, fn(_) { 1 })
+    |> selector::after(_, duration::seconds(1), fn() { 2 })
+  let _ = selector::select(ready)
+}

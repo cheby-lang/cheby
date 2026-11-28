@@ -24,7 +24,7 @@ The plan is a living document. When a milestone starts, its file is refined into
 1. A reference implementation of the whole spec, shipping as one `cheby` binary with every tool of [§13.1](../spec/13-tooling.md#131-the-cheby-command) (D-031).
 2. The build order of D-099: the single-fiber core first, because the REPL gives the fastest feedback on the language design itself.
 3. Compile speed from the first milestone: the locality rule (D-246) shapes the compiler's structure, and the budgets of D-247 and D-267 are measured in CI from M1.
-4. The 35 examples in [`../examples/`](../examples/) become the end-to-end conformance suite, and every milestone is defined by which of them run.
+4. The 36 examples in [`../examples/`](../examples/) become the end-to-end conformance suite, and every milestone is defined by which of them run.
 5. Spec gaps found while implementing go back into the decision log, never into ad-hoc compiler behavior.
 
 ## Milestones
@@ -530,6 +530,25 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1958    | `cheby completions <shell>`: a script that asks `cheby`, on `clap_complete`'s unstable engine       |
 | D-1959    | Completion of diagnostic codes, module paths, `.cheby` files, test names and `cheby doc` paths      |
 | D-1960    | Bash's completion script and answers are `cheby`'s own, for `::` paths and names with spaces        |
+| D-1961    | Wave 1 of 4.10 gives each case its stream and hash seed, as choices 0 and 1 that shrinking keeps    |
+| D-1962    | Wave 1 gives each case a capture of its own; no capture marks                                       |
+| D-1970    | Wave 1 leaves outside handles, endless waits, the clock, `exit` and `with_child` uncontrolled       |
+| D-1971    | Wave 2's controlled cases may start children of `std::process`; a wait on one is never a deadlock   |
+| D-1979    | Wave 1 keeps the reported run's backtrace for `cheby test`'s failure block, a runtime change        |
+| D-1982    | The guide gains a section on property tests when wave 1 ships `std::property`                       |
+| D-1983    | Nightly steps explore example 035 and std with other seeds; `cargo xtask test-std --seed`           |
+| D-1984    | D-1824's baseline is the commit before the first module imports `std::gen`; two more programs       |
+| D-1986    | One kernel contract for `std::property`: the case is Rust data on the fiber, `std::gen` has none    |
+| D-1988    | Wave 1 pins the imports of `std::gen` and `std::property`; later-wave page tests stay pending       |
+| D-1993    | Example 035 is `035_inventory_properties`                                                           |
+| D-2013    | Std's generators move into `std::gen` after D-1824's gate stopped; see D-2016                       |
+| D-2014    | Std's properties of every module live in `std::property`; see D-2017                                |
+| D-2015    | No std module but `std::property` imports `std::gen`, none imports `std::property`; see D-2018      |
+| D-2016    | Std's generators move into five area modules under `std::gen`, which keeps D-1823's imports         |
+| D-2017    | Properties of the moved types live in their area module, which imports `std::property` for them     |
+| D-2018    | Only `std::property` and the area modules import `std::gen`; area imports pinned one by one         |
+| D-2022    | Each reading of D-1824's gate reads std's first use in 31 rounds; a STOP waits for the user         |
+| D-2023    | `std::gen::web` holds properties of `std::http` and imports `std::property` for them                |
 
 ## Open questions
 

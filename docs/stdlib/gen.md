@@ -7,14 +7,17 @@ pub type Generator<T>
 ```
 
 - **Values.** `Generator<T>` is opaque. A generator is built when its function runs, and draws nothing until `std::property` or [`sample`](#sample) uses it. It holds functions, so no constant can hold one (§4.5), `==` and hashing panic when they reach one, and it debug-prints with `<fn>` for each function (§3.13, D-233, D-1822).
+- **Constants.** The functions of this module run in constants, so a constant may hold what [`sample`](#sample) returns, though not a `Generator`, which is E0068 (D-1977).
+- **Inside a generator.** A function given to [`map`](#map), [`then`](#then) or [`filter`](#filter) must not call `property::draw`, which panics there. A value that depends on another is drawn with `then` (D-1966).
+- **Nesting.** Calls of this module count toward the three levels of W0015 as any call does, so `property::for_all(gen::list(gen::option(gen::int())))` warns. Bind a nested generator with `let` first, as in `let values = gen::list(gen::option(gen::int()))` (D-1978).
 - **Choices.** Every generator is built from choices. A choice is an `Int` from 0 to a bound of at most `int::max_safe`, and choice 0 gives the simplest value. A case of a property records its choices, and shrinking edits that record and draws again, so a generator is never asked to shrink a value (D-1803).
 - **What shrinking moves toward.** Integers move toward `0`, floats toward whole numbers and `0.0`, lists, strings and `Bytes` toward shorter, [`one_of`](#one_of) and [`element`](#element) toward their first argument, `Option` toward `None`, `Result` toward `Ok` and `Bool` toward `False`. A generator built from these inherits it. Write the simplest alternative first.
 - **No size.** No generator takes a size, and none changes over a run. Each mixes small values, the boundaries of its range and uniform draws. A list or a string is short on average and at most 100 long, unless [`list_between`](#list_between) says otherwise (D-1818).
 - **Rejected draws.** A draw is rejected when [`filter`](#filter) finds no value, when a case has made more than 10,000 choices, or when generators nest deeper than 500. `std::property` then skips the case, and `sample` leaves the draw out. No generator panics (D-1805, D-1812, D-1822).
-- **Other types.** This module holds the generators of the built-in types. Every other module of the standard library with a data type ships its own, named `generator`, such as `duration::generator()` and `sorted_map::generator(keys, values)`, and `std::http` names one per type. A package should do the same for its types: see [Generators for your own types](#generators-for-your-own-types) (D-1821).
+- **Other types.** This module holds the generators of the built-in types. Those of the data types of std's other modules are in five modules under it, such as `clock::duration()` of `std::gen::clock` and `collections::sorted_map_of(key, value)` of `std::gen::collections`: see [Types of other modules](#types-of-other-modules) (D-1821, D-2016). A package ships the generators of its own types in their modules: see [Generators for your own types](#generators-for-your-own-types) (D-1982). `std::secret` has none, and a generator of secrets is `gen::map(g, secret::new)` ([`std::secret`](secret.md), D-1972).
 - **Not promised.** Which values a seed gives, how they are distributed and what a shrink ends at may change in any release. A test must not depend on them. Native and JS draw the same values from the same choices within one toolchain version (D-232, D-1808).
-- **Written in Cheby.** The module has no kernels. It is written over `std::random`'s seeded generator and the modules of the built-in types (D-1823).
-- **Status.** This module is in tier 4 and is planned: until wave 1 ships it, importing it is E0038 (D-1846, D-1847).
+- **Written in Cheby.** The module has no kernels. It is written over `std::random`'s seeded generator and the modules of the built-in types, and it imports nothing else (D-1823, D-2016).
+- **Status.** This module is in tier 4. Wave 1 of property testing ships it whole on native, and it runs on JS unchanged with M4's JS runtime (D-1846, D-1847).
 
 Drawing costs time in proportion to the choices made, plus the calls of the functions given to the combinators. The costs are informative.
 
@@ -144,7 +147,7 @@ pub fn frequency<T>(
 ) -> Generator<T>
 ```
 
-Draws from one of the generators, each as likely as its weight is large among the weights. A weight of zero or less leaves its generator out, and when every weight is so, `frequency` draws from `first`'s generator. Shrinking moves toward `first`.
+Draws from one of the generators, each as likely as its weight is large among the weights. A weight of zero or less leaves its generator out, and when every weight is so, `frequency` draws from `first`'s generator. Weights whose sum is larger than `int::max_safe` are scaled down in proportion, so `frequency` never panics (D-1985). Shrinking moves toward `first`.
 
 ```cheby
 test "frequency leaves out a generator whose weight is zero" {
@@ -522,6 +525,21 @@ test "set_of draws elements" {
 }
 ```
 
+## Types of other modules
+
+The generators of the data types of std's other modules are in five modules under this one, each with its page, and a test imports the one it needs beside `std::gen` (D-2016):
+
+| Module                                        | Generators                                                                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`std::gen::collections`](gen/collections.md) | `heap_of`, `multimap_of`, `ordered_map_of`, `ordered_multimap_of`, `ordered_set_of`, `sorted_map_of`, `sorted_multimap_of`, `sorted_set_of` |
+| [`std::gen::clock`](gen/clock.md)             | `duration`, `instant`, `timestamp`                                                                                                          |
+| [`std::gen::text`](gen/text.md)               | `json_value`, `url`, `filepath`                                                                                                             |
+| [`std::gen::web`](gen/web.md)                 | `http_method`, `http_request`, `http_response`                                                                                              |
+| [`std::gen::system`](gen/system.md)           | `process_status`, `process_output`, `log_level`                                                                                             |
+
+Each imports `std::gen` and only the modules its generators and their tests need, so a test that imports `std::gen::clock` loads `std::time` and not `std::http`, and one that imports only `std::gen` loads none of them (D-1177, D-1824, D-2016). `std::gen::web` also imports `std::gen::text`, for a test that checks `text::url`'s URLs against `std::http`, and `std::gen::collections`, `std::gen::text` and `std::gen::web` import `std::property` for the properties of their types (D-2017, D-2023). `std::gen::clock` and `std::gen::system` have no properties and do not import it. No other module of the standard library imports `std::gen` or an area module, except `std::property`, which imports `std::gen` alone, so a program that uses `std::duration` or `std::json` without property tests loads neither (D-2018). Handles, error types, types that only carry functions and `secret::Secret` have no generator (D-1821, D-1972). A package keeps the convention of [Generators for your own types](#generators-for-your-own-types) and ships its generators in the modules of its types (D-1982, D-2016).
+
+
 ## Generators for your own types
 
 _This section is informative._ A generator for a type of your own is an ordinary function that returns a `Generator`, and the module of the type ships it as `generator`, with one parameter for each type parameter (D-1821). Nothing derives it from the type (D-057).
@@ -597,3 +615,5 @@ pub fn generator() -> gen::Generator<IdSet> {
 ```
 
 For an opaque type of another package this is the only way, because its constructors are not visible outside its package (§4.3.4).
+
+A library ships its `generator` functions as ordinary code, since a dependency's tests are not compiled in its user's build (D-1894). So a library with a generator brings `std::gen`, and every module that the generator's module imports, into the programs of its users, also when they write no property test (D-1177, D-1982). A generator built on an area module, such as `clock::duration()`, brings that module and the std modules it imports as well, `std::time` for `std::gen::clock` (D-2016).

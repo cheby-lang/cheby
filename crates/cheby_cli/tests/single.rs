@@ -267,3 +267,88 @@ fn a_module_of_a_package_is_refused() {
         two.stderr
     );
 }
+
+/// A lone file whose property fails runs with a session: `--seed` and
+/// `--cases` apply. It has no failure file, so it writes none beside it or
+/// above it, never reads one there, `--no-failure-file` is accepted and changes
+/// nothing, and `--prune-failures` is a tool error (D-1949, D-1976).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
+)]
+fn a_lone_file_s_properties_have_a_session_and_no_failure_file() {
+    let probe = "//! Properties in a lone file.
+
+import std::gen
+import std::property
+
+test \"labels\" {
+  use n <- property::for_all(gen::int_between(0, 9))
+  property::label(\"{n}\")
+  assert n <= 9
+}
+
+test \"fails\" {
+  use n <- property::for_all(gen::int_between(0, 1_000_000))
+  assert n % 1000 < 900
+}
+";
+    let dir = Dir::new(&[
+        ("pkg/cheby.toml", "name = \"app\"\nversion = \"0.1.0\"\n"),
+        ("pkg/src/main.cheby", "//! Root.\n\nfn main() {}\n"),
+        ("pkg/probe.cheby", probe),
+    ]);
+    let test = |args: &[&str]| {
+        let args = [["test", "probe.cheby"].as_slice(), args].concat();
+        dir.cheby_in("pkg", &args, None)
+    };
+    let zero = test(&[]);
+    assert_eq!(zero.status, Some(1), "{}", zero.stderr);
+    assert!(
+        zero.stdout.contains("\nseed: 0  replay: "),
+        "{}",
+        zero.stdout
+    );
+    for place in ["pkg/cheby.failures", "cheby.failures"] {
+        assert!(!dir.path().join(place).exists(), "{place}");
+    }
+    let seven = test(&["--seed", "7"]);
+    assert_eq!(seven.status, Some(1), "{}", seven.stderr);
+    assert!(
+        seven.stdout.contains("\nseed: 7  replay: "),
+        "{}",
+        seven.stdout
+    );
+    assert_ne!(
+        seven.stdout.replace("seed: 7", "seed: 0"),
+        zero.stdout,
+        "another seed tests other cases"
+    );
+    assert_eq!(test(&["--seed", "7"]).stdout, seven.stdout);
+    // One case gives one label at 100%.
+    let one = test(&["--cases", "1", "labels"]);
+    assert_eq!(one.status, Some(0), "{}", one.stderr);
+    let table: Vec<&str> = one.stdout.lines().filter(|l| l.contains('%')).collect();
+    assert_eq!(table.len(), 1, "{}", one.stdout);
+    assert!(
+        table.iter().all(|l| l.starts_with("  100% ")),
+        "{}",
+        one.stdout
+    );
+    // A failure file beside it is not read.
+    std::fs::write(dir.path().join("pkg/cheby.failures"), "junk\n").unwrap();
+    let beside = test(&[]);
+    assert_eq!(beside, zero);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("pkg/cheby.failures")).unwrap(),
+        "junk\n"
+    );
+    assert_eq!(test(&["--no-failure-file"]), zero, "the flag is accepted");
+    let prune = test(&["--prune-failures"]);
+    assert_eq!(prune.status, Some(1), "{}", prune.stderr);
+    assert_eq!(
+        prune.stderr,
+        "error: a single file has no `cheby.failures`\n"
+    );
+}

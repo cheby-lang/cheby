@@ -1,0 +1,22 @@
+// @mode: run-pass
+// @command: test
+// @decisions: D-1825
+//! A test that catches its property's failure with `fiber::scope` passes:
+//! the property's panic is the scope's `Err`, whose message is the report.
+//! This harness runs without `cheby.failures`, so that such a test writes no entry is tested
+//! by the driver's `a_caught_failure_writes_no_entry`.
+
+import std::fiber
+import std::gen
+import std::property
+import std::string
+
+test "a caught property failure" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use n <- property::for_all(gen::int_between(0, 100))
+    assert n < 50
+  }
+  let assert Err(failure) = outcome
+  assert string::starts_with(fiber::message(failure), "property failed after ")
+}

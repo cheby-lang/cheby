@@ -41,8 +41,8 @@ const MAGIC: &[u8; 4] = b"CBXB";
 /// The version of the form: 2 added the operations of the instruction
 /// kernels (`crate::kernels_instr`), 3 the exports for clones
 /// (`crate::specialize`): an export's `inline` flag, its helpers and the
-/// clone key.
-const VERSION: u8 = 3;
+/// clone key; 4 a function's [`Function::copied_from`].
+const VERSION: u8 = 4;
 
 /// The span of every function of a body in [`portable_form`]: the
 /// exporter's spans name files of its own source map, which no reader
@@ -428,6 +428,14 @@ impl Writer {
             self.u32(pos.column);
         }
         self.u32(f.positions.entry.bits());
+        match f.copied_from {
+            Some((owner, index)) => {
+                self.u8(1);
+                self.def(owner);
+                self.u32(index);
+            }
+            None => self.u8(0),
+        }
     }
 
     fn block(&mut self, b: &Block) {
@@ -1246,6 +1254,11 @@ impl<'a> Reader<'a> {
             })
         })?;
         let entry = PosRef::from_bits(self.u32()?);
+        let copied_from = match self.u8()? {
+            0 => None,
+            1 => Some((self.def()?, self.u32()?)),
+            _ => return None,
+        };
         Some(Function {
             key,
             abi,
@@ -1263,6 +1276,7 @@ impl<'a> Reader<'a> {
             call_locs,
             call_loc_strings,
             positions: Positions { table, entry },
+            copied_from,
         })
     }
 
@@ -1711,6 +1725,59 @@ mod tests {
             std::iter::once(((Box::from("app"), Box::from("f")), portable)).collect();
         let bytes = encode_bodies(&bodies);
         assert_eq!(decode_bodies(&bytes).unwrap(), bodies);
+    }
+
+    /// A copied closure's name (`Function::copied_from`, D-2019)
+    /// decodes to itself, and a function without one stays without.
+    #[test]
+    fn export_bytes_round_trip_copied_from() {
+        let def = DefId::new(ModuleId::from_u32(1), DefIndex::from_u32(0));
+        let other = DefId::new(ModuleId::from_u32(2), DefIndex::from_u32(5));
+        let returning = |key: FnKey| {
+            let mut b = crate::builder::FunctionBuilder::new(
+                key,
+                Abi::Cheby,
+                Repr::Value,
+                PLACEHOLDER_SPAN,
+            )
+            .unwrap();
+            b.terminate(Terminator::Return(Operand::Const(Const::Nil)))
+                .unwrap();
+            b.finish().unwrap()
+        };
+        let mut closure = returning(FnKey::Closure {
+            owner: def,
+            index: 0,
+        });
+        closure.copied_from = Some((other, 3));
+        let mut body = Exported {
+            def,
+            function: returning(FnKey::Item(def)),
+            closures: vec![closure],
+            shared: Vec::new(),
+            statics: Vec::new(),
+            source: None,
+            inline: true,
+            helpers: Vec::new(),
+        };
+        portable_form(&mut body);
+        let portable = PortableBody {
+            body,
+            names: vec![
+                (def, "app".into(), "f".into()),
+                (other, "app::util".into(), "g".into()),
+            ],
+        };
+        let bodies: PortableBodies =
+            std::iter::once(((Box::from("app"), Box::from("f")), portable)).collect();
+        let decoded = decode_bodies(&encode_bodies(&bodies)).unwrap();
+        assert_eq!(decoded, bodies);
+        let body = decoded.values().next().unwrap().body();
+        assert_eq!(body.function.copied_from, None);
+        assert_eq!(
+            body.closures.first().and_then(|c| c.copied_from),
+            Some((other, 3))
+        );
     }
 
     #[test]

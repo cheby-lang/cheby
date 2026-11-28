@@ -1016,9 +1016,21 @@ test "closing standard input twice is closed" {
 }
 ```
 
+## Generating values
+
+The generators of `Status` and `Output` values for property tests are `system::process_status` and `system::process_output`, in [`std::gen::system`](gen/system.md) (D-1972, D-2016).
+
 ## Inside a case of a property
 
 Inside a case of a property test ([`std::property`](property.md), D-1841), [`exit`](#exit) fails the case with the message `process::exit called with status n`, and the property reports the case as it reports any failing one. No signal reaches an [`until_interrupted`](#until_interrupted) scope that a case opened, as none reaches one in a test (D-1073).
+
+A case may start children (D-1971). Starting a child and every wait on its exit or its pipes are decision points of the case. A fiber that waits on a child waits on the outside world, so a case whose fibers wait only on children is not deadlocked, as a program is not (D-1916). Which of several children is ready first is the operating system's choice, so a property whose cases start children may fail with `property is not deterministic`, as one that reads standard input may. A `Child`, `Reader` or `Writer` made outside the case panics when the case uses it. When the case ends, its children are killed and reaped, and their inherited output goes to the case's capture, which is dropped with every run but the reported one (D-1918, D-1962).
+
+These rules come with controlled cases, in wave 2 of property testing. Until then (D-1847, D-1969, D-1970):
+
+- [`run`](#run) and [`output`](#output) spawn fibers that feed and drain the child's pipes, so inside a case they panic with `a case spawned a fiber, and controlled cases are not built yet`, and the case fails. They start the child before they spawn, so the child does start, and it is killed again before the panic ends the case, in every run of the case, the shrinker's runs included. The child is killed right after it starts, so what it does before then, in each run, may be part of its work or none of it (D-1969, D-2007).
+- [`with_child`](#with_child) spawns no fiber, so it starts its child and runs as in a plain test. Its waits are real waits, and a property whose cases use it may fail as not deterministic. A body that spawns a fiber to feed or drain a pipe panics as `run` does. The child's inherited output already goes to the case's capture, so it shows only for the reported run (D-1962).
+- [`exit`](#exit) ends the test as it does outside a case, with the report `process::exit called with status n`, and the property does not shrink the case.
 
 ## Not in tier 3
 

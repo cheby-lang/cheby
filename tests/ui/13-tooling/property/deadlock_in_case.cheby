@@ -1,0 +1,14 @@
+// @mode: run-fail
+// @exit: 103
+// @decisions: D-1970, D-859
+//! In wave 1 a case that waits forever fails as a deadlock of a plain
+//! program, unshrunk and with no report of the property (§10.12).
+
+import std::channel
+import std::property
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(1)
+  property::check(fn() { let _ = channel::receive(rx) })
+  let _ = channel::send(tx, 1)
+}

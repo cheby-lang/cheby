@@ -1,0 +1,341 @@
+//! Generators of structured text, for property tests: `json::Value`, URLs and
+//! file paths (D-2016). The module is Cheby over `std::gen`, `std::json`,
+//! `std::url` and `std::filepath`, and its functions run in constants (D-1977).
+//! Its tests import `std::property` for the properties of these types (D-2017).
+
+// The module has functions named after `std::filepath` and `std::url`, so it
+// imports those modules under other names (§7.5.1, D-062).
+import std::filepath as filepaths
+import std::gen
+import std::int
+import std::json
+import std::list
+import std::property
+import std::set
+import std::string
+import std::url as urls
+
+/// Gives paths, as text: relative and absolute paths of a few components
+/// separated by `/`, with short names, some with extensions, and now and then
+/// `.`, `..`, an empty component or a trailing `/`. Shrinking moves toward the
+/// empty path.
+pub fn filepath() -> gen::Generator<String> {
+  let root = gen::element("", ["/"])
+  let parts = gen::list_between(filepath_component(), 0, 5)
+  let ending = gen::frequency((4, gen::constant("")), [(1, gen::constant("/"))])
+  gen::map(gen::triple(root, parts, ending), fn((start, names, end)) {
+    case names {
+      [] => start
+      _ => start + string::join(names, "/") + end
+    }
+  })
+}
+
+/// The components of `filepath`'s paths: mostly a short name, now and then
+/// `.`, `..`, or a name with an empty component after it, so an empty
+/// component never comes first and an absolute path never reads as a UNC
+/// share. Shrinking moves toward a name.
+priv fn filepath_component() -> gen::Generator<String> {
+  let name = filepath_name()
+  let dot = gen::constant(".")
+  let dots = gen::constant("..")
+  let doubled = gen::map(name, fn(text) { text + "/" })
+  gen::frequency((12, name), [(1, dot), (1, dots), (1, doubled)])
+}
+
+/// The names of `filepath`'s paths: one to eight lower-case letters, digits,
+/// `-` or `_`, and sometimes an extension of one to three letters after a
+/// `.`. Shrinking moves toward `a`.
+priv fn filepath_name() -> gen::Generator<String> {
+  let characters = string::to_code_points("bcdefghijklmnopqrstuvwxyz0123456789-_")
+  let letters = string::to_code_points("bcdefghijklmnopqrstuvwxyz")
+  let body = gen::map(gen::list_between(gen::element("a", characters), 1, 8), concatenation)
+  let suffix = gen::map(gen::list_between(gen::element("a", letters), 1, 3), concatenation)
+  let dotted = gen::option(suffix)
+  gen::map(gen::pair(body, dotted), fn((text, ending)) {
+    case ending {
+      Some(letters_after) => text + "." + letters_after
+      None => text
+    }
+  })
+}
+
+/// The pieces of `parts` written one after the other.
+priv fn concatenation(parts: List<String>) -> String {
+  string::join(parts, "")
+}
+
+test "filepath gives paths that normalize once" {
+  let paths = gen::sample(filepath(), 0, 50)
+  assert list::all(paths, fn(p) {
+    filepaths::normalize(filepaths::normalize(p)) == filepaths::normalize(p)
+  })
+}
+
+test "filepath gives relative and absolute paths with dots and extensions" {
+  let paths = gen::sample(filepath(), 6, 300)
+  assert list::length(paths) == 300
+  assert list::contains(paths, "")
+  assert list::any(paths, fn(p) { string::starts_with(p, "/") })
+  assert list::any(paths, fn(p) { p != "" && !string::starts_with(p, "/") })
+  assert list::all(paths, fn(p) { !string::starts_with(p, "//") })
+  assert list::any(paths, fn(p) { list::contains(string::split(p, "/"), "..") })
+  assert list::any(paths, fn(p) { list::contains(string::split(p, "/"), ".") })
+  assert list::any(paths, fn(p) { string::contains(p, "//") })
+  assert list::any(paths, fn(p) { string::ends_with(p, "/") && p != "/" })
+  assert list::any(paths, fn(p) { filepaths::extension(p) != None })
+}
+
+/// How deep `json_value` nests arrays and objects.
+const json_depth: Int = 3
+
+/// The most elements of an array and members of an object that `json_value`
+/// gives. With three levels this keeps a value far under the budget of 10,000
+/// choices of a draw (D-1805), so no draw is rejected.
+const json_length: Int = 8
+
+/// Gives a `json::Value` of every variant, with arrays and objects nested a few
+/// levels deep, reaching itself through `gen::lazy`. Its floats are finite and its
+/// integers are in the safe range, because other numbers do not read back as
+/// they were written (D-222, D-321). An object can hold a key more than once,
+/// as `std::json` keeps repeated keys (D-223, D-2012). Shrinking moves toward
+/// `Null` and toward shallower values.
+pub fn json_value() -> gen::Generator<json::Value> {
+  json_value_at(json_depth)
+}
+
+/// The values of `json_value` whose arrays and objects nest at most `depth`
+/// levels deep: only the variants without values inside at a depth of 0.
+priv fn json_value_at(depth: Int) -> gen::Generator<json::Value> {
+  let null = gen::constant(json::Null)
+  let flag = gen::map(gen::bool(), fn(b) { json::Bool(b) })
+  let whole = gen::map(gen::int(), fn(n) { json::Int(n) })
+  let real = gen::map(gen::finite_float(), fn(x) { json::Float(x) })
+  let text = gen::map(gen::string(), fn(s) { json::String(s) })
+  case depth <= 0 {
+    True => gen::one_of(null, [flag, whole, real, text])
+    False => {
+      let inner = gen::lazy(fn() { json_value_at(depth - 1) })
+      let items = gen::list_between(inner, 0, json_length)
+      let arrays = gen::map(items, fn(elements) { json::Array(elements) })
+      let field = gen::pair(gen::string(), inner)
+      let members = gen::list_between(field, 0, json_length)
+      let objects = gen::map(members, fn(fields) { json::Object(fields) })
+      gen::one_of(null, [flag, whole, real, text, arrays, objects])
+    }
+  }
+}
+
+test "json_value gives values that print and parse back" {
+  let values = gen::sample(json_value(), 0, 50)
+  assert list::all(values, fn(v) { json::parse(json::to_string(v), json::value()) == Ok(v) })
+}
+
+/// Whether `document` is an object that holds a key more than once, for the
+/// test below.
+priv fn json_repeats_key(document: json::Value) -> Bool {
+  case document {
+    json::Object(fields) => {
+      let keys = list::map(fields, fn((key, _)) { key })
+      set::size(set::from_list(keys)) < list::length(keys)
+    }
+    json::Array(_) => False
+    json::Null | json::Bool(_) | json::Int(_) | json::Float(_) | json::String(_) => False
+  }
+}
+
+test "json_value gives objects that hold a key more than once" {
+  let values = gen::sample(json_value(), 3, 300)
+  let repeating = list::filter(values, json_repeats_key)
+  assert repeating != []
+  assert list::all(repeating, fn(v) { json::parse(json::to_string(v), json::value()) == Ok(v) })
+}
+
+/// How deep `document` nests arrays and objects: 0 for a value with no
+/// values inside, for the test below.
+priv fn json_nesting(document: json::Value) -> Int {
+  case document {
+    json::Array(items) => 1 + list::fold(items, 0, fn(most, item) {
+      int::max(most, json_nesting(item))
+    })
+    json::Object(fields) => 1 + list::fold(fields, 0, fn(most, (_, item)) {
+      int::max(most, json_nesting(item))
+    })
+    json::Null | json::Bool(_) | json::Int(_) | json::Float(_) | json::String(_) => 0
+  }
+}
+
+/// The most elements of an array or members of an object anywhere in
+/// `document`, for the test below.
+priv fn json_widest(document: json::Value) -> Int {
+  case document {
+    json::Array(items) => list::fold(items, list::length(items), fn(most, item) {
+      int::max(most, json_widest(item))
+    })
+    json::Object(fields) => list::fold(fields, list::length(fields), fn(most, (_, item)) {
+      int::max(most, json_widest(item))
+    })
+    json::Null | json::Bool(_) | json::Int(_) | json::Float(_) | json::String(_) => 0
+  }
+}
+
+/// The name of `document`'s variant, for the test below.
+priv fn json_variant(document: json::Value) -> String {
+  case document {
+    json::Null => "null"
+    json::Bool(_) => "bool"
+    json::Int(_) => "int"
+    json::Float(_) => "float"
+    json::String(_) => "string"
+    json::Array(_) => "array"
+    json::Object(_) => "object"
+  }
+}
+
+test "json_value gives every variant, nested at most a few levels deep" {
+  let values = gen::sample(json_value(), 2, 300)
+  // No draw is rejected, since `json_length` bounds every array and object.
+  assert list::length(values) == 300
+  let kinds = list::map(values, json_variant)
+  assert list::all(["null", "bool", "int", "float", "string", "array", "object"], fn(name) {
+    list::contains(kinds, name)
+  })
+  assert list::any(values, fn(v) { json_nesting(v) > 1 })
+  assert list::all(values, fn(v) { json_nesting(v) <= json_depth })
+  assert list::all(values, fn(v) { json_widest(v) <= json_length })
+}
+
+/// Gives URLs, as text: an absolute URL with the scheme `http` or `https`, an
+/// ASCII host name, sometimes a port, a path of segments encoded as
+/// `url::encode_segment` writes them, and sometimes a query written by
+/// `url::encode_query`. Shrinking moves toward `http://a`.
+pub fn url() -> gen::Generator<String> {
+  let scheme = gen::element("http", ["https"])
+  let port = gen::option(gen::int_between(1, 65_535))
+  let segment = gen::map(gen::string(), urls::encode_segment)
+  let path = gen::list_between(segment, 0, 5)
+  let pairs = gen::list_between(gen::pair(gen::string(), gen::string()), 1, 4)
+  let query = gen::option(gen::map(pairs, urls::encode_query))
+  let start = gen::triple(scheme, url_host(), port)
+  let rest = gen::pair(path, query)
+  gen::map(gen::pair(start, rest), fn((head, tail)) {
+    let (scheme_text, host, port_number) = head
+    let (segments, query_text) = tail
+    let port_text = case port_number {
+      Some(number) => ":{number}"
+      None => ""
+    }
+    let path_text = string::join(list::map(segments, fn(s) { "/" + s }), "")
+    let query_part = case query_text {
+      Some(text) => "?" + text
+      None => ""
+    }
+    scheme_text + "://" + host + port_text + path_text + query_part
+  })
+}
+
+/// The host names of `url`: one to four labels separated by `.`, each a
+/// lower-case ASCII letter and up to eleven more letters or digits, so no host
+/// reads as an IPv4 address. Shrinking moves toward `a`.
+priv fn url_host() -> gen::Generator<String> {
+  let letters = string::to_code_points("bcdefghijklmnopqrstuvwxyz")
+  let others = string::to_code_points("bcdefghijklmnopqrstuvwxyz0123456789")
+  let first = gen::element("a", letters)
+  let more = gen::list_between(gen::element("a", others), 0, 11)
+  let label = gen::map(gen::pair(first, more), fn((head, tail)) { head + string::join(tail, "") })
+  gen::map(gen::list_between(label, 1, 4), fn(labels) { string::join(labels, ".") })
+}
+
+test "url gives absolute http and https URLs" {
+  let addresses = gen::sample(url(), 0, 50)
+  assert list::all(addresses, fn(u) {
+    string::starts_with(u, "http://") || string::starts_with(u, "https://")
+  })
+}
+
+test "url gives URLs with and without a port, a path and a query" {
+  let addresses = gen::sample(url(), 4, 200)
+  assert list::length(addresses) == 200
+  let after_scheme = list::map(addresses, fn(u) {
+    let assert Some((_, rest)) = string::split_once(u, "://")
+    rest
+  })
+  assert list::any(after_scheme, fn(rest) { string::contains(rest, ":") })
+  assert list::any(after_scheme, fn(rest) { !string::contains(rest, ":") })
+  assert list::any(after_scheme, fn(rest) { string::contains(rest, "/") })
+  assert list::any(after_scheme, fn(rest) { string::contains(rest, "?") })
+  assert list::any(after_scheme, fn(rest) { !string::contains(rest, "?") })
+}
+
+// Properties of `std::json`, `std::url` and `std::filepath` (D-1848, D-2017).
+
+test "json parse_value reads back to_string and to_pretty_string" {
+  use document <- property::for_all(json_value())
+  assert json::parse_value(json::to_string(document)) == Ok(document)
+  assert json::parse_value(json::to_pretty_string(document)) == Ok(document)
+  assert json::parse(json::to_string(document), json::value()) == Ok(document)
+}
+
+/// The characters that `url::encode_segment` leaves as they are, and `%`,
+/// which starts each of its escapes.
+priv const segment_characters: String =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~%"
+
+test "url decode_segment reads back encode_segment" {
+  use segment <- property::for_all(gen::string())
+  let encoded = urls::encode_segment(segment)
+  assert urls::decode_segment(encoded) == Ok(segment)
+  assert list::all(string::to_code_points(encoded), fn(c) {
+    string::contains(segment_characters, c)
+  })
+}
+
+test "url decode_query reads back encode_query" {
+  let pair = gen::pair(gen::string(), gen::string())
+  use pairs <- property::for_all(gen::list(pair))
+  let query = urls::encode_query(pairs)
+  assert urls::decode_query(query) == Ok(pairs)
+  assert !string::contains(query, " ")
+}
+
+test "filepath normalize is idempotent and components rebuild it" {
+  use path <- property::for_all(filepath())
+  let normal = filepaths::normalize(path)
+  assert filepaths::normalize(normal) == normal
+  assert filepaths::join_all(filepaths::components(path)) == normal
+  assert filepaths::is_absolute(normal) == filepaths::is_absolute(path)
+  assert list::first(filepaths::ancestors(path)) == Some(normal)
+}
+
+test "filepath split gives the parent and the file name" {
+  use path <- property::for_all(filepath())
+  let expected = case (filepaths::parent(path), filepaths::file_name(path)) {
+    (Some(dir), Some(name)) => Some((dir, name))
+    _ => None
+  }
+  assert filepaths::split(path) == expected
+  assert case expected {
+    Some((dir, name)) => filepaths::join(dir, name) == filepaths::normalize(path)
+    None => True
+  }
+}
+
+test "filepath stem and extension make up the file name" {
+  use path <- property::for_all(filepath())
+  let name = filepaths::file_name(path)
+  let parts = (name, filepaths::stem(path), filepaths::extension(path))
+  assert case parts {
+    (Some(whole), Some(front), Some(ending)) => whole == front + "." + ending
+    (Some(whole), Some(front), None) => whole == front
+    (None, None, None) => True
+    _ => False
+  }
+}
+
+test "filepath relative_to gives a path that join takes back" {
+  use (path, base) <- property::for_all(gen::pair(filepath(), filepath()))
+  assert case filepaths::relative_to(path, base) {
+    Some(relative) => filepaths::join(base, relative) == filepaths::normalize(path)
+    None => True
+  }
+}

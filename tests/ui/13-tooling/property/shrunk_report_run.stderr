@@ -1,0 +1,8 @@
+panicked at tests/ui/13-tooling/property/shrunk_report_run.cheby:13:10:
+property failed after 1 case, shrunk in 44 runs
+  draw at tests/ui/13-tooling/property/shrunk_report_run.cheby:14:12: [0, 0, 0]
+panicked at tests/ui/13-tooling/property/shrunk_report_run.cheby:15:10:
+assertion failed: list::length(xs) < 3
+  left: 3
+ right: 3
+seed: 0  replay: AQAJ7JDp5tzZkw7J-efxtdafBwEAAQABAAAA

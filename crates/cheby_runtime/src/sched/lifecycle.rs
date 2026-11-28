@@ -17,7 +17,9 @@
 //! chooses, and the runtime tears every group down when it shuts down.
 //! A test's group carries the test's capture ([`DetachedGroup::with_capture`],
 //! D-723), which its fibers' standard-stream writes reach through the group
-//! they inherit (`crate::capture`).
+//! they inherit (`crate::capture`), and its session record
+//! ([`DetachedGroup::for_test`], D-1830). Every group numbers the
+//! properties its fibers run (D-1964, `crate::property`).
 //!
 //! # Roots a host does not block on
 //!
@@ -82,6 +84,7 @@ use crate::entry::{EntryConfig, EntryFn, EntryOutcome, RuntimeError};
 use crate::fiber_ops::cancel;
 use crate::fiber_ops::scope::ScopeState;
 use crate::panic::fatal;
+use crate::property::{PropertyHome, Session};
 
 /// How long a teardown waits for the group to become empty before it looks
 /// again for a started halt or members blocked in a system call, which do
@@ -119,6 +122,10 @@ pub struct DetachedGroup {
     /// values they release meanwhile call no user drop function (D-949,
     /// D-710; `ffi::finalize_external`, `ffi::run_deferred_drops`).
     tearing_down: AtomicBool,
+    /// Where the group's properties are counted, with the running flag
+    /// and the test's session record (D-1830, D-1964): every group has
+    /// one.
+    property: Arc<PropertyHome>,
 }
 
 /// The tracked pool jobs of a group ([`DetachedGroup::track_job`]): weak
@@ -201,7 +208,7 @@ impl DetachedGroup {
     /// An empty group.
     #[must_use]
     pub fn new() -> Arc<Self> {
-        Self::make(None)
+        Self::make(None, None)
     }
 
     /// A group whose fibers' standard-stream writes go to `capture` (a
@@ -209,11 +216,18 @@ impl DetachedGroup {
     /// nested, reaches it through the group it inherits (D-799).
     #[must_use]
     pub fn with_capture(capture: Arc<Capture>) -> Arc<Self> {
-        Self::make(Some(capture))
+        Self::make(Some(capture), None)
     }
 
-    /// An empty group with `capture`.
-    fn make(capture: Option<Arc<Capture>>) -> Arc<Self> {
+    /// A test's group (D-723, D-1830): its fibers' writes go to `capture`,
+    /// if any, and its properties read and write `session`, if any.
+    #[must_use]
+    pub fn for_test(capture: Option<Arc<Capture>>, session: Option<Arc<Session>>) -> Arc<Self> {
+        Self::make(capture, session)
+    }
+
+    /// An empty group with `capture` and `session`.
+    fn make(capture: Option<Arc<Capture>>, session: Option<Arc<Session>>) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(GroupInner::default()),
             emptied: Condvar::new(),
@@ -223,6 +237,7 @@ impl DetachedGroup {
             stuck: AtomicBool::new(false),
             jobs: Mutex::new(TrackedJobs::default()),
             tearing_down: AtomicBool::new(false),
+            property: PropertyHome::new(session),
         })
     }
 
@@ -313,6 +328,25 @@ impl DetachedGroup {
     /// The group's capture, if any.
     pub(crate) fn capture(&self) -> Option<&Arc<Capture>> {
         self.capture.as_ref()
+    }
+
+    /// The test's session record, if any (D-1830).
+    #[must_use]
+    pub fn session(&self) -> Option<&Arc<Session>> {
+        self.property.session()
+    }
+
+    /// Where the group's properties are counted (D-1964).
+    pub(crate) const fn property_home(&self) -> &Arc<PropertyHome> {
+        &self.property
+    }
+
+    /// Numbers the group's next property 1 again: the REPL counts each
+    /// entry's properties from 1 (D-1996), so a root started in
+    /// `EntryMode::Repl` calls it before it runs. A property running now
+    /// is left alone.
+    pub(crate) fn restart_property_numbers(&self) {
+        self.property.restart_numbers();
     }
 
     /// Detached fibers that have not left the group.

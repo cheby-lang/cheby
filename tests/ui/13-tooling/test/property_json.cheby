@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --format json
+// @decisions: D-1962, D-1981
+//! Under `--format json` a failing property's report is its test's
+//! `failure` text, and the output of the reported run and the label table
+//! are in its `stdout`. No key holds the seed, the token or the draws.
+
+import std::gen
+import std::io
+import std::property
+
+test "a failing property" {
+  use n <- property::for_all(gen::int_between(0, 100))
+  property::label("all")
+  io::println("saw {n}")
+  assert n < 50
+}

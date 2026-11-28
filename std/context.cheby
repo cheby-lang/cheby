@@ -28,6 +28,7 @@
 //! the JS back end (D-986, D-1563).
 
 import std::bytes
+import std::channel
 import std::fiber
 import std::map
 import std::random
@@ -398,4 +399,53 @@ test "a capture leaves the stream alone" {
     random::fraction()
   })
   assert alone == after_capture
+}
+
+test "a spawn leaves the parent's stream alone" {
+  let alone = random::with_generator(random::from_seed(42), fn() { random::fraction() })
+  let after_spawn = random::with_generator(random::from_seed(42), fn() {
+    let _ = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() { random::fraction() })
+    }
+    random::fraction()
+  })
+  assert alone == after_spawn
+}
+
+test "spawned fibers draw reproducibly and apart" {
+  fn draws() {
+    use <- random::with_generator(random::from_seed(42))
+    use owner <- fiber::scope()
+    let first = fiber::spawn(owner, fn() { random::fraction() })
+    let second = fiber::spawn(owner, fn() { random::fraction() })
+    (fiber::join(first), fiber::join(second))
+  }
+  let assert Ok((a, b)) = draws()
+  assert draws() == Ok((a, b))
+  assert a != b
+}
+
+test "spawned fibers start from the derived streams" {
+  let seed = random::from_seed(42)
+  let children = random::with_generator(seed, fn() {
+    use owner <- fiber::scope()
+    let first = fiber::spawn(owner, fn() { random::from_host() })
+    let second = fiber::spawn(owner, fn() { random::from_host() })
+    (fiber::join(first), fiber::join(second))
+  })
+  let (first, _) = random::step(random::derived(seed, 1))
+  let (second, _) = random::step(random::derived(seed, 2))
+  assert children == Ok((random::Generator { state: first }, random::Generator { state: second }))
+}
+
+test "a detached fiber starts from the derived stream" {
+  let seed = random::from_seed(7)
+  let (tx, rx) = channel::new::<random::Generator>(1)
+  let received = random::with_generator(seed, fn() {
+    fiber::spawn_detached(fn() { channel::send(tx, random::from_host()) })
+    channel::receive(rx)
+  })
+  let (output, _) = random::step(random::derived(seed, 1))
+  assert received == Ok(random::Generator { state: output })
 }

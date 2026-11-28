@@ -4,10 +4,17 @@
 //! crosses (a `priv` helper, a wait that keeps its caller's frame,
 //! D-861); positions and shared functions of the copies.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use cheby_iface::DefId;
+
 use crate::dump_function;
+use crate::export::{Exported, PLACEHOLDER_SPAN, PortableBodies, PortableBody};
 use crate::golden_tests::check_golden;
-use crate::ir::{FnKey, Function, MirModule, StaticKind};
-use crate::test_support::{lower_source, lower_source_release};
+use crate::ir::{Abi, Const, FnKey, Function, MirModule, Operand, StaticKind, Terminator};
+use crate::repr::Repr;
+use crate::test_support::{lower_source, lower_source_release, with_release_defs};
 
 /// `app::util`: a closure that captures, a static dictionary, a function
 /// value, and a public function whose body calls a `priv` helper.
@@ -121,6 +128,156 @@ fn bodies_of_another_module_come_with_their_closures_and_statics() {
             .function("app", "app::main")
             .contains("call_foreign")
     );
+}
+
+/// D-2019, refining D-1234: a copied closure keeps the name of the function it was
+/// written in, though its key is the host's: `scale`'s own closure is
+/// `app::util::scale`'s, and `list::map`'s, which `util`'s unit copied
+/// first, stays `std::list::map`'s through the second copy. A closure of
+/// the host's own is named by its key.
+#[test]
+fn a_copied_closure_keeps_the_name_of_its_function() {
+    let lowered = lower_source_release(&[("", MAIN), ("util", UTIL)], false);
+    let unit = lowered.unit("app");
+    let mut names: Vec<String> = unit
+        .functions
+        .iter()
+        .filter(|f| matches!(f.key, FnKey::Closure { .. }))
+        .map(|f| {
+            let (owner, index) = f.copied_from.unwrap_or_else(|| panic!("{:?}", f.key));
+            format!("{}::{{fn#{index}}}", unit.name(owner).unwrap().path())
+        })
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "app::util::scale::{fn#0}",
+            "std::list::map::{fn#0}",
+            "std::list::map::{fn#0}",
+            "std::list::sort::{fn#0}",
+        ],
+        "{}",
+        lowered.dump()
+    );
+    // `util`'s own closure of `scale` is named by its key.
+    let util = lowered.unit("app::util");
+    let own = util
+        .functions
+        .iter()
+        .filter(|f| matches!(f.key, FnKey::Closure { .. }) && f.copied_from.is_none())
+        .count();
+    assert!(own > 0, "{}", lowered.dump());
+}
+
+/// A program that reaches `list::map` and `list::sort`, importing
+/// `before` first, so that `std::list`'s module id depends on it.
+fn list_user(before: &str) -> String {
+    format!(
+        "//! Maps and sorts a list.
+
+{before}import std::io
+import std::list
+
+fn main() {{
+  let xs = list::sort(list::map([3, 1, 2], fn(x) {{ x * 2 }}))
+  io::println(\"{{xs}}\")
+}}
+"
+    )
+}
+
+/// The def of the function `path` names in one of `units`.
+fn item_def(units: &[MirModule], path: &str) -> DefId {
+    units
+        .iter()
+        .find_map(|u| {
+            u.functions.iter().find_map(|f| {
+                let FnKey::Item(d) = f.key else {
+                    return None;
+                };
+                u.name(d).is_ok_and(|n| n.path() == path).then_some(d)
+            })
+        })
+        .unwrap_or_else(|| panic!("no {path}"))
+}
+
+/// What a probe of [`with_release_defs`] hands back to its test.
+type Slot<T> = Rc<RefCell<Option<T>>>;
+
+/// A function of `key` that returns `Nil`.
+fn returning_nil(key: FnKey) -> Function {
+    let mut b =
+        crate::builder::FunctionBuilder::new(key, Abi::Cheby, Repr::Value, PLACEHOLDER_SPAN)
+            .unwrap();
+    b.terminate(Terminator::Return(Operand::Const(Const::Nil)))
+        .unwrap();
+    b.finish().unwrap()
+}
+
+/// D-2019, refining D-1234: a copied closure's name crosses front ends. A
+/// portable body of `std::list::map` whose closure was copied from
+/// `std::list::sort`, a def only `copied_from` names, names that def
+/// ([`PortableBody::of`]), keeps it through its bytes, and the build of
+/// another front end, where `std::list` has another module id, reads it
+/// as its own def of `std::list::sort` ([`PortableBody::import`]).
+#[test]
+fn a_copied_closure_keeps_its_name_across_front_ends() {
+    let bytes: Slot<(Vec<u8>, DefId)> = Rc::default();
+    let written = Rc::clone(&bytes);
+    with_release_defs(&[("", &list_user(""))], move |units, defs| {
+        let map = item_def(units, "std::list::map");
+        let sort = item_def(units, "std::list::sort");
+        let mut closure = returning_nil(FnKey::Closure {
+            owner: map,
+            index: 0,
+        });
+        closure.copied_from = Some((sort, 2));
+        let body = Exported {
+            def: map,
+            function: returning_nil(FnKey::Item(map)),
+            closures: vec![closure],
+            shared: Vec::new(),
+            statics: Vec::new(),
+            source: None,
+            inline: true,
+            helpers: Vec::new(),
+        };
+        let portable = PortableBody::of(body, defs).unwrap();
+        assert_eq!(portable.name_of(sort), Some(("std::list", "sort")));
+        let bodies: PortableBodies =
+            std::iter::once(((Box::from("std::list"), Box::from("map")), portable)).collect();
+        *written.borrow_mut() = Some((crate::export::encode_bodies(&bodies), sort));
+    });
+    let (encoded, theirs) = bytes.borrow_mut().take().unwrap();
+    let read = Rc::new(RefCell::new(None));
+    let seen = Rc::clone(&read);
+    let other =
+        list_user("import std::bytes\nimport std::float\nimport std::int\nimport std::string\n");
+    with_release_defs(&[("", &other)], move |units, defs| {
+        let map = item_def(units, "std::list::map");
+        let sort = item_def(units, "std::list::sort");
+        assert_ne!(
+            sort, theirs,
+            "std::list has the same module id in both builds"
+        );
+        let bodies = crate::export::decode_bodies(&encoded).unwrap();
+        let portable = bodies.values().next().unwrap();
+        let body = portable.import(defs).unwrap().unwrap();
+        *seen.borrow_mut() = Some((body, map, sort));
+    });
+    let (body, map, sort) = read.borrow_mut().take().unwrap();
+    assert_eq!(body.def, map);
+    let closure = body.closures.first().unwrap();
+    assert_eq!(
+        closure.key,
+        FnKey::Closure {
+            owner: map,
+            index: 0
+        }
+    );
+    assert_eq!(closure.copied_from, Some((sort, 2)));
+    assert_eq!(body.function.copied_from, None);
 }
 
 /// D-1172: a body from another file takes the call's position, so the

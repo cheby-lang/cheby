@@ -436,6 +436,15 @@ pub struct Function {
     /// source locations from them, which change no code; the dumps never
     /// print them. Empty with positions off.
     pub positions: crate::positions::Positions,
+    /// For a closure that the release inliner copied from another unit's
+    /// body ([`crate::inline`]), which keys it as a closure of the host:
+    /// the owner and index it had in the unit that wrote it, so that a
+    /// backtrace names it after the function it came from, as that unit
+    /// names it (D-2019, refining D-1234). A copy of a copy keeps the first. `None`
+    /// for every other function, which is named by its key. Only the
+    /// display name reads it: it changes no code, and the dumps never print
+    /// it.
+    pub copied_from: Option<(DefId, u32)>,
 }
 
 impl Function {
@@ -1402,8 +1411,9 @@ pub enum RuntimeFn {
     /// otherwise. Evaluated for effect ([`Stmt::Eval`]).
     EffectCheck,
     /// `(timed: Bool, seconds: Int, nanoseconds: Int) -> Scope`: opens a
-    /// scope (D-693). Result owned. May raise only out of memory, before
-    /// anything is open.
+    /// scope (D-693). Result owned. May raise only out of memory and, in a
+    /// case of a property, the interim panic of a timed open (D-1969), both
+    /// before anything is open.
     ScopeOpen,
     /// `(scope: Value owned, unwound: Bool) -> Bool`: waits for the
     /// scope's fibers, closes it and decides (D-693, D-666). Consumes the

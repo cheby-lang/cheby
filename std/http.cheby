@@ -687,7 +687,8 @@ priv fn request_fields(
 }
 
 /// Whether `text` is an HTTP token: one or more of RFC 9110's `tchar`.
-priv fn is_token(input: String) -> Bool {
+/// Package-visible for the tests of `std::gen::web` (D-2016).
+fn is_token(input: String) -> Bool {
   let data = bytes::from_string(input)
   !bytes::is_empty(data) && bytes::fold(data, True, fn(ok, byte) { ok && is_tchar(byte) })
 }
@@ -1053,7 +1054,8 @@ test "a refused connection is an IO failure" {
 /// Where a request goes: the scheme, the host to connect to (an IPv6
 /// address without its brackets), the port, the `host` header's value,
 /// and the path and query as sent, the query with its `?` or empty.
-priv type Target {
+/// Package-visible with `parse_url`, for the tests of `std::gen::web` (D-2016).
+type Target {
   secure: Bool,
   host: String,
   port: Int,
@@ -1076,8 +1078,9 @@ priv fn origin(target: Target) -> (Bool, String, Int) {
 /// is decimal, at most 65535, and dropped when it is the scheme's own; the
 /// path is encoded with the path percent-encode set and the query with the
 /// special-query set, an existing `%XX` kept, and `.` and `..` segments
-/// (`%2e` too) removed; a fragment is dropped.
-priv fn parse_url(input: String) -> Result<Target, Error> {
+/// (`%2e` too) removed; a fragment is dropped. Package-visible for the
+/// tests of `std::gen::web` (D-2016).
+fn parse_url(input: String) -> Result<Target, Error> {
   let cleaned = clean_url(input)
   let scheme = case string::split_once(cleaned, ":") {
     Some((name, rest)) => case ascii_lower(name) {
@@ -1765,6 +1768,16 @@ priv fn read_request_head(
   }
 }
 
+/// The decoded segments of a request's `path`, as a handler sees them:
+/// empty segments are dropped, and `Err(Nil)` when one does not decode to
+/// UTF-8. Package-visible for the tests of `std::gen::web` (D-2016).
+fn path_segments(path: String) -> Result<List<String>, Nil> {
+  path
+  |> string::split(_, "/")
+  |> list::filter(_, fn(part) { part != "" })
+  |> list::try_map(_, fn(part) { urls::decode_segment(part) })
+}
+
 /// The request that `request_head` starts, with its body read: a path, query or
 /// body that does not decode to valid UTF-8 is `400`, and a body too large
 /// or in a transfer coding other than `chunked` is refused (D-311, D-1004,
@@ -1783,10 +1796,7 @@ priv fn request_from_head(
         Some(pair) => pair
         None => (target, "")
       }
-      let decoded = raw_path
-        |> string::split(_, "/")
-        |> list::filter(_, fn(part) { part != "" })
-        |> list::try_map(_, fn(part) { urls::decode_segment(part) })
+      let decoded = path_segments(raw_path)
       let both_lengths = values_of(request_head.headers, "transfer-encoding") != []
         && values_of(request_head.headers, "content-length") != []
       let expectation =
@@ -2059,7 +2069,8 @@ priv fn request_trailers(
 
 /// The method a request line's token names: a token that names a variant
 /// is always that variant, and any other is `Other` as received (D-1005).
-priv fn method_of(token: String) -> Method {
+/// Package-visible for `web::http_method` (D-2016).
+fn method_of(token: String) -> Method {
   case token {
     "GET" => Get
     "HEAD" => Head
@@ -2720,8 +2731,8 @@ priv fn first_header(headers: List<(String, String)>, name: String) -> Option<St
 }
 
 /// `text` with its ASCII letters in lower case, every other character
-/// kept.
-priv fn ascii_lower(input: String) -> String {
+/// kept. Package-visible for the tests of `std::gen::web` (D-2016).
+fn ascii_lower(input: String) -> String {
   let data = bytes::from_string(input)
   case bytes::fold(data, False, fn(found, byte) { found || byte >= 0x41 && byte <= 0x5A }) {
     False => input
