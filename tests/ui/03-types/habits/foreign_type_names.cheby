@@ -1,8 +1,8 @@
 // @mode: check-fail
-// @decisions: D-1934, D-1931
+// @decisions: D-1934, D-1931, D-2112
 //! Type names of other languages point to the Cheby type: `Void` to `Nil`
-//! and `Vec` to `List` with an edit, `HashMap` to `map::Map` and `HashSet`
-//! to `set::Set` without one.
+//! and `Vec` to `List` with an edit, `HashMap` to `map::Map`, `HashSet`
+//! to `set::Set` and `BigInt` to `bigint::BigInt` without one.
 
 fn nothing() -> Void {
   Nil
@@ -17,6 +17,10 @@ fn size(m: HashMap<Int, Int>) -> Int {
 }
 
 fn count(s: HashSet<Int>) -> Int {
+  1
+}
+
+fn digits(n: BigInt) -> Int {
   1
 }
 

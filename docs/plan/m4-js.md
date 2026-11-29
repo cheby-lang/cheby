@@ -113,5 +113,6 @@ The native side of 4.7's first two items is implemented: `fiber::raise`, `map`, 
 - `std::context`, clocks in context and seeded random streams pass their spec tests on native and on Node (D-1049).
 - `std::log` passes its spec tests on native and on Node. It has no `.mjs` file of its own (D-1614, D-1635).
 - `std::secret` passes its spec tests on native and on Node. It has no `.mjs` file either (D-1901).
+- `std::bigint` passes its spec tests on native and on Node. Its `./bigint.mjs` implements the kernels of `std/bigint.cheby` over JS's `BigInt`, reading and writing the canonical bytes of D-2104, so a value has one form on both targets and a constant evaluated on native is valid on JS (D-2103, D-2104, D-2110).
 - `std::process` passes its spec tests on native and on Node through `./process.mjs`, and in a browser each of its runners fails with `io::is_unsupported` (D-1907, D-1919).
 - `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now` and `receive_now`, and `selector::select_now` pass their spec tests on native and on Node, and the JS kernels of `float::to_fixed`, `string::words` and `bytes::index_of`, and `duration::scale`'s safe-range check, pass the std tests on Node (D-1085, D-1092, D-1094, D-1097 to D-1099, D-1101, D-1102).

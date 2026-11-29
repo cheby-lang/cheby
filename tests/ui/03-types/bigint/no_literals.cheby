@@ -1,0 +1,18 @@
+// @mode: check-fail
+// @decisions: D-2103, D-118
+//! No literal has type `BigInt`, and both operands of an operator have
+//! one type, so a `BigInt` and an `Int` do not mix.
+
+import std::bigint
+
+fn five() -> bigint::BigInt {
+  5
+}
+
+fn next(n: bigint::BigInt) -> bigint::BigInt {
+  n + 1
+}
+
+fn main() {
+  assert next(five()) == bigint::from_int(6)
+}

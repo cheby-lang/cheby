@@ -4,6 +4,7 @@
 //!
 //! `I64` itself is a builtin item whose home module is this one (D-447).
 
+import std::bigint
 import std::int
 import std::string
 
@@ -431,4 +432,15 @@ test "i64 gcd and lcm" {
   assert lcm(-4, 6) == 12
   assert lcm(0, 6) == 0
   assert lcm(max_value, 1) == max_value
+}
+
+/// Returns `n` as an `I64`, or `Err(Nil)` when it does not fit (D-2106).
+pub fn from_bigint(n: bigint::BigInt) -> Result<I64, Nil> {
+  bigint::to_i64(n)
+}
+
+test "from_bigint returns an I64 that fits" {
+  let low = bigint::from_i64(-9_223_372_036_854_775_808)
+  assert from_bigint(low) == Ok(-9_223_372_036_854_775_808)
+  assert from_bigint(low - bigint::from_int(1)) == Err(Nil)
 }

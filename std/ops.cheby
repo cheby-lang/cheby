@@ -25,6 +25,11 @@ pub interface Div {
   fn div(Self, Self) -> Self
 }
 
+/// `a % b` (D-2105).
+pub interface Rem {
+  fn rem(Self, Self) -> Self
+}
+
 /// `-a`.
 pub interface Neg {
   fn neg(Self) -> Self

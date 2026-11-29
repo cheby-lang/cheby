@@ -268,7 +268,7 @@ Calls `f` with the result so far and each byte of `data`, front to back, startin
 ```cheby
 test "fold visits bytes front to back" {
   let data = bytes::from_list([1, 2, 3])
-  let sum: U32 = bytes::fold(data, 0, fn(total, byte) { total + u32::from_u8(byte) })
+  let sum: U8 = bytes::fold(data, 0, fn(total, byte) { total + byte })
   assert sum == 6
   assert bytes::fold(data, [], fn(found, byte) { [byte, ..found] }) == [3, 2, 1]
 }

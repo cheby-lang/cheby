@@ -74,12 +74,13 @@ fn body(line: &str) -> String {
 const MODULES: [&str; 3] = ["l", "ops", "shape"];
 
 /// The interfaces of `std::ops` through its module.
-const OPS: [&str; 6] = [
+const OPS: [&str; 7] = [
     "ops::Add",
     "ops::Compare",
     "ops::Div",
     "ops::Mul",
     "ops::Neg",
+    "ops::Rem",
     "ops::Sub",
 ];
 

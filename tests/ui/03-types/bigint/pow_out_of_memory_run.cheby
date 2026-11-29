@@ -1,0 +1,13 @@
+// @mode: run-fail
+// @decisions: D-2108, D-642
+//! A power too large to allocate panics with `out of memory` before any
+//! work.
+
+import std::bigint
+import std::int
+
+fn main() {
+  let base = bigint::pow(bigint::from_int(2), 2000)
+  let huge = bigint::pow(base, int::max_safe)
+  assert huge == bigint::from_int(0)
+}

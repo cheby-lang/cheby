@@ -235,7 +235,7 @@ Descriptors are observable only through `==` and hashing. Through them, a bound 
 
 ## 8.7 Operator interfaces
 
-Operators on non-built-in types are overloaded through interfaces (D-034, D-047, D-118):
+Operators on non-built-in types are overloaded through interfaces (D-034, D-047, D-118, D-2105):
 
 | Interface | Function                          | Operators                            |
 | --------- | --------------------------------- | ------------------------------------ |
@@ -243,6 +243,7 @@ Operators on non-built-in types are overloaded through interfaces (D-034, D-047,
 | `Sub`     | `fn sub(Self, Self) -> Self`      | `a - b`                              |
 | `Mul`     | `fn mul(Self, Self) -> Self`      | `a * b`                              |
 | `Div`     | `fn div(Self, Self) -> Self`      | `a / b`                              |
+| `Rem`     | `fn rem(Self, Self) -> Self`      | `a % b`                              |
 | `Neg`     | `fn neg(Self) -> Self`            | `-a`                                 |
 | `Compare` | `fn compare(Self, Self) -> Order` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 
@@ -253,7 +254,7 @@ Rules:
 - Both operands must have the same type (D-118). `Vector * Float` is not an operator; write `vector::scale(v, 2.0)`.
 - `a < b` and the other comparisons desugar to `compare` as defined in [§5.4.4](05-expressions.md#544-comparison) (D-047).
 - `==` and `!=` are always built-in structural equality and cannot be overloaded (D-047). A `compare` that returns `Equal` for values that are not `==` is legal but is a program bug that sorted collections may expose.
-- `%`, `&`, `|`, `^`, `<<`, `>>`, `&&`, `||` and `!` cannot be overloaded (D-118).
+- `&`, `|`, `^`, `<<`, `>>`, `&&`, `||` and `!` cannot be overloaded (D-118). `%` can, through `Rem` (D-2105).
 - A `Never` operand converts to the other operand's type, and `Never` itself provides no operator ([§3.10](03-types.md#310-never)) (D-492).
 - There are no compound assignment operators, since there is no assignment.
 
@@ -261,8 +262,8 @@ Built-in types satisfy the operator interfaces through their standard-library mo
 
 | Type                  | Interfaces                                                           |
 | --------------------- | -------------------------------------------------------------------- |
-| `Int`, sized integers | `Add Sub Mul Div Neg Compare`                                        |
-| `Float`, `F32`        | `Add Sub Mul Div Neg Compare`                                        |
+| `Int`, sized integers | `Add Sub Mul Div Rem Neg Compare`                                    |
+| `Float`, `F32`        | `Add Sub Mul Div Rem Neg Compare`                                    |
 | `String`              | `Add Compare` (D-067)                                                |
 | `Bool`                | `Compare` (D-136)                                                    |
 | `List<T>`             | `Compare` when `T` satisfies `Compare` (D-136)                       |

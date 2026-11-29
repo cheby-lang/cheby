@@ -1,0 +1,66 @@
+//! Big numbers with `std::bigint`: factorials, Fibonacci numbers and
+//! powers of two beyond 64 bits, their digits and divisors, and a sum of
+//! numbers read from text.
+//!
+//! Every line prints the same on every target: the one conversion back to
+//! `Int` is of a number within ±(2⁵³−1).
+
+import std::bigint
+import std::int
+import std::io
+import std::list
+
+/// A text with numbers of any size in it.
+const ledger: String = "debts: -18446744073709551616, 340282366920938463463374607431768211456, 7"
+
+/// `n!`.
+fn factorial(n: Int) -> bigint::BigInt {
+  fn step(k: Int, product: bigint::BigInt) -> bigint::BigInt {
+    case {
+      k > n => product
+      _ => step(k + 1, product * bigint::from_int(k))
+    }
+  }
+  step(1, bigint::from_int(1))
+}
+
+/// The `n`-th Fibonacci number, with `fibonacci(0)` 0.
+fn fibonacci(n: Int) -> bigint::BigInt {
+  fn step(left: Int, a: bigint::BigInt, b: bigint::BigInt) -> bigint::BigInt {
+    case left {
+      0 => a
+      _ => step(left - 1, b, a + b)
+    }
+  }
+  step(n, bigint::from_int(0), bigint::from_int(1))
+}
+
+/// The sum of the decimal digits of `n`.
+fn digit_sum(n: bigint::BigInt) -> Int {
+  list::sum(bigint::to_digits(n), 0)
+}
+
+fn main() {
+  let fifty = factorial(50)
+  io::println("50! = {fifty}")
+  let sum = digit_sum(factorial(100))
+  io::println("the digits of 100! add up to {sum}")
+  let fib = fibonacci(100)
+  io::println("F(100) = {fib}")
+  let common = bigint::gcd(fibonacci(60), fibonacci(45))
+  io::println("gcd(F(60), F(45)) = {common}, which is F(15)")
+  let small = int::from_bigint(fibonacci(70))
+  io::println("F(70) as an Int: {small:?}")
+  let power = bigint::pow(bigint::from_int(2), 128)
+  let hex = bigint::to_base(power, 16)
+  io::println("2^128 = {power}, {hex:?} in hex")
+  let digits = bigint::pow(bigint::from_int(2), 1000)
+    |> bigint::to_digits
+    |> list::length
+  io::println("2^1000 has {digits} digits")
+  let numbers = bigint::find_all(ledger)
+  let total = list::fold(numbers, bigint::from_int(0), bigint::add)
+  io::println("the numbers in the ledger add up to {total}")
+  let sorted = list::sort(numbers)
+  io::println("sorted: {sorted:?}")
+}

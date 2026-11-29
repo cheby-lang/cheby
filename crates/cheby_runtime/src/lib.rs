@@ -39,6 +39,7 @@ pub mod alloc;
 mod backtrace;
 #[cfg(test)]
 mod backtrace_tests;
+mod bigint;
 mod bytes;
 pub mod callback;
 pub mod capture;

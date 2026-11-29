@@ -6,7 +6,7 @@
   "answer": {
     "changeAnnotations": {
       "cheby.satisfaction": {
-        "label": "`Point` will no longer satisfy `Show`; `Int`, `Float`, `String`, `Bool`, `Nil`, `List`, `Result`, `Option`, `Order`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64` and `F32` will no longer satisfy `Pretty`",
+        "label": "`Point` will no longer satisfy `Show`; `Int`, `Float`, `String`, `Bool`, `Nil`, `List`, `Result`, `Option`, `Order`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F32` and `std::bigint::BigInt` will no longer satisfy `Pretty`",
         "needsConfirmation": true
       }
     },
@@ -64,6 +64,6 @@
     ]
   },
   "showMessage": [
-    "warning: `Point` will no longer satisfy `Show`; `Int`, `Float`, `String`, `Bool`, `Nil`, `List`, `Result`, `Option`, `Order`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64` and `F32` will no longer satisfy `Pretty`"
+    "warning: `Point` will no longer satisfy `Show`; `Int`, `Float`, `String`, `Bool`, `Nil`, `List`, `Result`, `Option`, `Order`, `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F32` and `std::bigint::BigInt` will no longer satisfy `Pretty`"
   ]
 }

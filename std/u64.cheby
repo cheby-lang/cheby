@@ -4,6 +4,7 @@
 //!
 //! `U64` itself is a builtin item whose home module is this one (D-447).
 
+import std::bigint
 import std::i64
 import std::int
 import std::string
@@ -498,4 +499,16 @@ test "u64 gcd and lcm" {
   assert lcm(4, 6) == 12
   assert lcm(0, 6) == 0
   assert lcm(max_value, 1) == max_value
+}
+
+/// Returns `n` as a `U64`, or `Err(Nil)` when it does not fit (D-2106).
+pub fn from_bigint(n: bigint::BigInt) -> Result<U64, Nil> {
+  bigint::to_u64(n)
+}
+
+test "from_bigint returns a U64 that fits" {
+  let high = bigint::from_u64(18_446_744_073_709_551_615)
+  assert from_bigint(high) == Ok(18_446_744_073_709_551_615)
+  assert from_bigint(high + bigint::from_int(1)) == Err(Nil)
+  assert from_bigint(bigint::from_int(-1)) == Err(Nil)
 }

@@ -145,21 +145,17 @@ impl BodyCx<'_> {
             return Ok(());
         };
         let span = exprs.try_get(expr, "operator")?.span;
+        // `%` is overloadable through `Rem` (D-2105).
         let overloadable = !matches!(
             op,
-            BinOpKind::Rem
-                | BinOpKind::BitOr
+            BinOpKind::BitOr
                 | BinOpKind::BitXor
                 | BinOpKind::BitAnd
                 | BinOpKind::Shl
                 | BinOpKind::Shr
         );
         let imp = if !overloadable {
-            let defined = if op == BinOpKind::Rem {
-                is_integer(ty) || is_float(ty)
-            } else {
-                is_integer(ty)
-            };
+            let defined = is_integer(ty);
             // `Never` is not numeric, so it gets E0072 like any other type,
             // as it gets E0063 for the overloadable operators below
             // (D-492).
@@ -377,13 +373,12 @@ impl BodyCx<'_> {
         Ok(())
     }
 
-    /// E0072: `%`, a bitwise operator or a shift on a type it is not
-    /// defined for (§5.4.2, §5.4.6, D-118).
+    /// E0072: a bitwise operator or a shift on a type it is not defined
+    /// for (§5.4.6, D-118). `%` goes through `Rem` instead (D-2105).
     fn invalid_operand(&self, op: BinOpKind, ty: Ty, span: Span) -> Diagnostic {
         let shown = self.show(&InferTy::Known(ty));
         let text = op_text(op);
         let (defined, help) = match op {
-            BinOpKind::Rem => ("numeric types", None),
             BinOpKind::BitAnd if ty == Ty::BOOL => {
                 ("integer types", Some("for logical and, write `&&`"))
             }
@@ -406,7 +401,8 @@ impl BodyCx<'_> {
             | BinOpKind::Add
             | BinOpKind::Sub
             | BinOpKind::Mul
-            | BinOpKind::Div => ("integer types", None),
+            | BinOpKind::Div
+            | BinOpKind::Rem => ("integer types", None),
         };
         let mut diag = Diagnostic::new(
             codes::INVALID_OPERAND,

@@ -46,3 +46,19 @@ error[E0042]: cannot find type `HashSet` in this scope
    |
    = help: Cheby's set type is `Set`: add `import std::set` and write `set::Set`
 
+warning[W0002]: unused parameter `n`
+  --> tests/ui/03-types/habits/foreign_type_names.cheby:23:11
+   |
+23 | fn digits(n: BigInt) -> Int {
+   |           ^ never used
+   |
+   = help: if this is intentional, start the name with an underscore: `_n`
+
+error[E0042]: cannot find type `BigInt` in this scope
+  --> tests/ui/03-types/habits/foreign_type_names.cheby:23:14
+   |
+23 | fn digits(n: BigInt) -> Int {
+   |              ^^^^^^ not found
+   |
+   = help: Cheby's integer of any size is `BigInt`: add `import std::bigint` and write `bigint::BigInt`
+

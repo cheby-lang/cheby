@@ -23,6 +23,10 @@ pub const STD_MODULES: &[StdModule] = &[
         source: include_str!("../../../std/base64.cheby"),
     },
     StdModule {
+        path: "bigint",
+        source: include_str!("../../../std/bigint.cheby"),
+    },
+    StdModule {
         path: "bool",
         source: include_str!("../../../std/bool.cheby"),
     },

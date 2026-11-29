@@ -526,6 +526,17 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1958    | `cheby completions <shell>`: a script that asks `cheby`, on `clap_complete`'s unstable engine       |
 | D-1959    | Completion of diagnostic codes, module paths, `.cheby` files, test names and `cheby doc` paths      |
 | D-1960    | Bash's completion script and answers are `cheby`'s own, for `::` paths and names with spaces        |
+| D-2103    | `std::bigint`: `BigInt` as a tier-4 library type, no literals, native before M4                     |
+| D-2104    | `BigInt` is `Small(Int)` within ±(2⁵³−1) on every target, else `Big(Bytes)` limbs                   |
+| D-2105    | `%` calls `rem` through `std::ops::Rem` on types other than the numeric types                       |
+| D-2106    | `bigint::from_int` and the sized `from_`; `from_bigint` in int, i64, u64 and float                  |
+| D-2107    | `std::bytes` imports no module, so `std::int` may import `std::bigint`                              |
+| D-2108    | `BigInt` arithmetic mirrors `std::int`, without the overflow-only functions                         |
+| D-2109    | `BigInt` text follows `std::int`, and its debug text is its digits                                  |
+| D-2110    | `std::bigint`'s kernels run in constants                                                            |
+| D-2111    | `BigInt` kernels: own 64-bit limbs, Karatsuba from 32 limbs, Knuth division                         |
+| D-2112    | The help for an unknown `BigInt` names `bigint::BigInt`                                             |
+| D-2113    | Example 037 computes big factorials, Fibonacci numbers and powers                                   |
 
 ## Open questions
 

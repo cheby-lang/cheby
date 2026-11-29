@@ -8,7 +8,7 @@ pub type Float
 
 Arithmetic on `Float` follows IEEE 754 with rounding to the nearest value, ties to even, so it can produce infinities and NaN and never panics (D-069). Equality is not IEEE equality: `==` is reflexive, so every NaN equals every other NaN, and `-0.0 == 0.0` (D-069). The examples below rely on this when they compare with `float::nan`.
 
-This module has every function of the float families in [Numeric modules](README.md#numeric-modules), written out in full, plus `clamp`, `to_fixed`, the conversions to `Int`, the tests for special values, square roots, powers and a few transcendental functions. `compare`, `show` and the arithmetic functions make `Float` satisfy `Compare`, `Show`, `Add`, `Sub`, `Mul`, `Div` and `Neg` (§8.7, §8.8). On `Float` operands the compiler uses the built-in operations directly (§5.4.2), so these functions exist to be passed as values and to satisfy bounds.
+This module has every function of the float families in [Numeric modules](README.md#numeric-modules), written out in full, plus `clamp`, `to_fixed`, the conversions to `Int`, the tests for special values, square roots, powers and a few transcendental functions. `compare`, `show` and the arithmetic functions make `Float` satisfy `Compare`, `Show`, `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` (§8.7, §8.8, D-2105). On `Float` operands the compiler uses the built-in operations directly (§5.4.2), so these functions exist to be passed as values and to satisfy bounds.
 
 The rounding functions `truncate`, `round`, `floor` and `ceil` return `Result<Int, Nil>` (D-132). There are no rounding functions that return a `Float`. `x % 1.0` gives the fractional part of `x`.
 
@@ -307,6 +307,26 @@ test "from_f32 is exact" {
 }
 ```
 
+### `from_bigint`
+
+```cheby
+pub fn from_bigint(n: bigint::BigInt) -> Float
+```
+
+Returns `n` as a `Float`, rounded to the nearest value, ties to even, and the infinity of `n`'s sign beyond the largest finite `Float`, so it never fails, as `from_int` and `from_u64` never do (D-2106).
+
+- **Cost:** O(n) in the number of limbs. Informative.
+
+```cheby
+test "from_bigint rounds to the nearest Float" {
+  let two = bigint::from_int(2)
+  assert float::from_bigint(bigint::from_int(-3)) == -3.0
+  assert float::from_bigint(bigint::pow(two, 53) + bigint::from_int(1)) == 9_007_199_254_740_992.0
+  assert float::from_bigint(bigint::pow(two, 1024)) == float::infinity
+  assert float::from_bigint(-bigint::pow(two, 1024)) == -float::infinity
+}
+```
+
 ## Parsing and text
 
 ### `parse`
@@ -601,7 +621,7 @@ test "div follows IEEE 754" {
 pub fn rem(a: Float, b: Float) -> Float
 ```
 
-Returns `a % b`, the remainder of `a / b` truncated toward zero, with the sign of `a`, like C's `fmod` (D-154). The result is exact. It is NaN when `b` is zero or `a` is infinite. `%` cannot be overloaded (D-118), so this function exists only to be passed as a value.
+Returns `a % b`, the remainder of `a / b` truncated toward zero, with the sign of `a`, like C's `fmod` (D-154). The result is exact. It is NaN when `b` is zero or `a` is infinite. It makes `Float` satisfy `Rem` (§8.7, D-2105).
 
 - **Cost:** O(1). Informative.
 

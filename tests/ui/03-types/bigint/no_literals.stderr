@@ -1,0 +1,16 @@
+error[E0047]: mismatched types
+ --> tests/ui/03-types/bigint/no_literals.cheby:9:3
+  |
+8 | fn five() -> bigint::BigInt {
+  |              -------------- expected because of this return type
+9 |   5
+  |   ^ expected `bigint::BigInt`, found `{integer}`
+
+error[E0047]: mismatched types
+  --> tests/ui/03-types/bigint/no_literals.cheby:13:7
+   |
+13 |   n + 1
+   |   -   ^ expected `bigint::BigInt`, found `{integer}`
+   |   |
+   |   the left operand of `+` has type `bigint::BigInt`
+
