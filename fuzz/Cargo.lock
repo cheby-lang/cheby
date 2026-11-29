@@ -61,7 +61,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cheby_codegen_clif"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_consteval"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -88,14 +88,14 @@ dependencies = [
 
 [[package]]
 name = "cheby_diag"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "unicode-width",
 ]
 
 [[package]]
 name = "cheby_driver"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_codegen_clif",
  "cheby_consteval",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_iface"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_package",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_jit"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_codegen_clif",
  "cheby_iface",
@@ -157,14 +157,14 @@ dependencies = [
 
 [[package]]
 name = "cheby_js"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_mir",
 ]
 
 [[package]]
 name = "cheby_link"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_codegen_clif",
  "cheby_runtime",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_mir"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_package"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "toml",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_pkg"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_package",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_resolve"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_runtime"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
@@ -241,14 +241,14 @@ dependencies = [
 
 [[package]]
 name = "cheby_syntax"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
 ]
 
 [[package]]
 name = "cheby_test_support"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_syntax",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_types"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
