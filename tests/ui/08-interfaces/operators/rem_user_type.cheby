@@ -1,0 +1,28 @@
+// @mode: check-pass
+// @decisions: D-2105
+//! `%` on a user type calls the `rem` of its module, and on a type
+//! parameter it comes from a bound such as `T: Rem` from `std::ops`, as
+//! the other operators do (§5.4.3, §8.7).
+
+import std::ops::{Rem}
+
+type Clock {
+  hours: Int,
+}
+
+fn rem(a: Clock, b: Clock) -> Clock {
+  Clock { hours: a.hours % b.hours }
+}
+
+fn wrap<T: Rem>(value: T, size: T) -> T {
+  value % size
+}
+
+fn main() {
+  let late = Clock { hours: 29 }
+  let day = Clock { hours: 24 }
+  assert late % day == Clock { hours: 5 }
+  assert wrap(late, day) == Clock { hours: 5 }
+  assert wrap(29, 24) == 5
+  assert wrap(7.5, 2.0) == 1.5
+}

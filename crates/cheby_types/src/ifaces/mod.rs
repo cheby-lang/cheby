@@ -108,6 +108,8 @@ pub enum OpFn {
     Mul,
     /// `div`, behind `/`.
     Div,
+    /// `rem`, behind `%` (D-2105).
+    Rem,
     /// `neg`, behind unary `-`.
     Neg,
     /// `compare`, behind `<`, `<=`, `>` and `>=`.
@@ -123,6 +125,7 @@ impl OpFn {
             BinOpKind::Sub => Self::Sub,
             BinOpKind::Mul => Self::Mul,
             BinOpKind::Div => Self::Div,
+            BinOpKind::Rem => Self::Rem,
             BinOpKind::Lt | BinOpKind::Le | BinOpKind::Gt | BinOpKind::Ge => Self::Compare,
             BinOpKind::Or
             | BinOpKind::And
@@ -132,8 +135,7 @@ impl OpFn {
             | BinOpKind::BitXor
             | BinOpKind::BitAnd
             | BinOpKind::Shl
-            | BinOpKind::Shr
-            | BinOpKind::Rem => return None,
+            | BinOpKind::Shr => return None,
         })
     }
 
@@ -145,6 +147,7 @@ impl OpFn {
             Self::Sub => "sub",
             Self::Mul => "mul",
             Self::Div => "div",
+            Self::Rem => "rem",
             Self::Neg => "neg",
             Self::Compare => "compare",
         }
@@ -158,6 +161,7 @@ impl OpFn {
             Self::Sub => "Sub",
             Self::Mul => "Mul",
             Self::Div => "Div",
+            Self::Rem => "Rem",
             Self::Neg => "Neg",
             Self::Compare => "Compare",
         }
@@ -352,7 +356,7 @@ pub(crate) fn iface_call_dict(
 
 /// How the binary operator `op` is implemented on operands of type `ty`
 /// (§5.4, §8.7): [`OpImpl::Builtin`] on the built-in numeric types, else a
-/// call of the type's `add`, `sub`, `mul`, `div` or `compare`, found by
+/// call of the type's `add`, `sub`, `mul`, `div`, `rem` or `compare`, found by
 /// name and signature in its module (no dependency on `std::ops`, D-169),
 /// through a bound for a type parameter, and by the tuple rule for
 /// comparisons of tuples. Operators that cannot be overloaded (`==`,

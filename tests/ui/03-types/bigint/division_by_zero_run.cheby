@@ -1,0 +1,12 @@
+// @mode: run-fail
+// @decisions: D-2108
+//! Dividing a `BigInt` by zero panics with `division by zero`, as `/`
+//! does on `Int`.
+
+import std::bigint
+
+fn main() {
+  let big = bigint::pow(bigint::from_int(2), 100)
+  let zero = bigint::from_int(0)
+  assert big / zero == zero
+}

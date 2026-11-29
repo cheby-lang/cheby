@@ -567,10 +567,11 @@ impl BodyCx<'_, '_> {
 /// The std modules whose kernels constant evaluation may run (D-360,
 /// D-537): effect-free, with the same result on every target. `option`'s
 /// one kernel, `panic_at`, only panics, so a failing `expect` in a
-/// constant is E0075 at its caller (D-1660).
-const CONST_SAFE_MODULES: [&str; 17] = [
+/// constant is E0075 at its caller (D-1660). `bigint`'s results have one
+/// form on every target (D-2104, D-2110).
+const CONST_SAFE_MODULES: [&str; 18] = [
     "list", "map", "set", "string", "bytes", "int", "float", "f32", "i8", "i16", "i32", "i64",
-    "u8", "u16", "u32", "u64", "option",
+    "u8", "u16", "u32", "u64", "option", "bigint",
 ];
 
 /// Whether constant evaluation may run `f`'s external: `f` is declared in

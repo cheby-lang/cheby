@@ -1590,14 +1590,15 @@ fn losses(
     out
 }
 
-/// The functions behind the overloadable operators (§8.7, D-118): name,
-/// number of parameters, the operator, and whether the function returns
-/// its type.
-const OPERATORS: [(&str, usize, &str, bool); 6] = [
+/// The functions behind the overloadable operators (§8.7, D-118, D-2105):
+/// name, number of parameters, the operator, and whether the function
+/// returns its type.
+const OPERATORS: [(&str, usize, &str, bool); 7] = [
     ("add", 2, "+", true),
     ("sub", 2, "-", true),
     ("mul", 2, "*", true),
     ("div", 2, "/", true),
+    ("rem", 2, "%", true),
     ("neg", 1, "-", true),
     ("compare", 2, "<", false),
 ];

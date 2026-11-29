@@ -75,6 +75,7 @@ Tier 3 is implemented on native in M3, in the order `std::time` with `std::time:
 
 | Module                         | Contents                                                                                     |
 | ------------------------------ | -------------------------------------------------------------------------------------------- |
+| [`std::bigint`](bigint.md)     | `BigInt`, integers of any size, with the operators of the other numeric types                |
 | [`std::context`](context.md)   | values provided for the duration of a callback, inherited by spawned fibers, and captured    |
 | [`std::filepath`](filepath.md) | lexical paths: joining, taking apart and comparing them, the same on every platform          |
 | [`std::function`](function.md) | repeating a step: `iterate` a given number of times, and `fixpoint` until nothing changes    |
@@ -82,7 +83,7 @@ Tier 3 is implemented on native in M3, in the order `std::time` with `std::time:
 | [`std::log`](log.md)           | leveled, structured logging to the logger in context, with fields and the place of each call |
 | [`std::secret`](secret.md)     | `Secret<T>`, a value that prints as `<redacted>`, for passwords and tokens in records        |
 
-Tier 4 belongs to M4. `std::context` is implemented on native first, as workstream 4.6, and its JS side follows with M4's JS runtime, workstream 4.3, and passes the same tests (D-1049, D-1563). `std::filepath` is Cheby with no kernels, so it ships before M4 and runs on JS unchanged (D-1432). So is `std::function` (D-1611). `std::heap` ships before M4 over native kernels, and its `./heap.mjs` follows with M4's JS runtime (D-1612, D-1613). `std::context` also changes three earlier modules, on native already: `std::time` reads its clock from context (D-1047), `std::random`'s host functions draw from a seeded stream when one is provided (D-1048), and every spawn of `std::fiber` copies the spawning fiber's context (D-1044). Their tests in the pages of those modules run, and none of them is pending (D-741). `std::context` is written in Cheby over seven `@std_context` kernels, `std::random` gains five for its stream, and `std::time` two that read the system clock unless a clock is provided (D-1573, D-1574, D-1597). As in tier 3, every kernel declares its JS binding now, and the `.mjs` files follow in M4 (D-986). `std::log` ships before M4 too: it is Cheby with no kernels, over `std::context`, `std::time`, `std::channel` and `io::write_stderr`, so its JS side needs no file of its own (D-1614, D-1635). `std::secret` is Cheby with no kernels and ships before M4 as well (D-1901).
+Tier 4 belongs to M4. `std::context` is implemented on native first, as workstream 4.6, and its JS side follows with M4's JS runtime, workstream 4.3, and passes the same tests (D-1049, D-1563). `std::filepath` is Cheby with no kernels, so it ships before M4 and runs on JS unchanged (D-1432). So is `std::function` (D-1611). `std::heap` ships before M4 over native kernels, and its `./heap.mjs` follows with M4's JS runtime (D-1612, D-1613). `std::context` also changes three earlier modules, on native already: `std::time` reads its clock from context (D-1047), `std::random`'s host functions draw from a seeded stream when one is provided (D-1048), and every spawn of `std::fiber` copies the spawning fiber's context (D-1044). Their tests in the pages of those modules run, and none of them is pending (D-741). `std::context` is written in Cheby over seven `@std_context` kernels, `std::random` gains five for its stream, and `std::time` two that read the system clock unless a clock is provided (D-1573, D-1574, D-1597). As in tier 3, every kernel declares its JS binding now, and the `.mjs` files follow in M4 (D-986). `std::log` ships before M4 too: it is Cheby with no kernels, over `std::context`, `std::time`, `std::channel` and `io::write_stderr`, so its JS side needs no file of its own (D-1614, D-1635). `std::secret` is Cheby with no kernels and ships before M4 as well (D-1901). `std::bigint` ships before M4 over native kernels, and its `./bigint.mjs` follows with M4's JS runtime over JS's `BigInt`. Its kernels run in constants, as the other numeric modules' do (D-2103, D-2110).
 
 ## Entry format
 
@@ -172,7 +173,7 @@ A function that visits elements calls its callback exactly once per element, fro
 ### Equality, printing and `Show`
 
 - `List`, `Map`, `Set` and every collection in this library compare with `==` by contents. Insertion-ordered collections also compare their order (D-343).
-- The sorted, insertion-ordered and multimap collections are written in Cheby (D-336), and supply their own equality, hashing and debug printing through the standard-library-only attribute `@std_hooks` (D-342, D-482, §3.13, §4.8). So do `heap::Heap`, `log::Field`, `log::Logger` and `secret::Secret` (D-1612, D-1627, D-1902).
+- The sorted, insertion-ordered and multimap collections are written in Cheby (D-336), and supply their own equality, hashing and debug printing through the standard-library-only attribute `@std_hooks` (D-342, D-482, §3.13, §4.8). So do `bigint::BigInt`, `heap::Heap`, `log::Field`, `log::Logger` and `secret::Secret` (D-1612, D-1627, D-1902, D-2109).
 - `context::key` and `context::key_without_default` carry the standard-library-only attribute `@std_initializer`, which says that each may be called only as a constant's whole initializer and names the function the compiler calls in its place (D-1599, §4.8, §10.11).
 - Eighteen functions carry the standard-library-only attribute `@std_call_site`, which names the function the compiler calls in each one's place, with the path, line and column of the call: the sixteen log functions of `std::log` (D-1628) and `option::expect` and `result::expect`, whose panics report the place of their call (D-1647, §4.8). Std's other panics keep `<unknown location>` or their place in std (D-732).
 - Debug printing of `Map` and `Set` lists entries sorted by their printed text, compared as UTF-8 bytes (D-344, D-587). A `multimap` sorts its keys by their printed text and keeps each key's pairs in insertion order. Keys with the same printed text are ordered by the text of their pairs (D-847). These three types do not satisfy `Show`. The sorted and insertion-ordered collections satisfy `Show` when their elements do (D-344).
@@ -183,6 +184,8 @@ A function that visits elements calls its callback exactly once per element, fro
 ## Numeric modules
 
 `std::int`, `std::float` and the sized modules `std::i8`, `std::i16`, `std::i32`, `std::i64`, `std::u8`, `std::u16`, `std::u32`, `std::u64` and `std::f32` share the families of functions below. [`int.md`](int.md) and [`float.md`](float.md) are written in full. Each sized file gives its type's range and a table of its functions, with one example per family (D-350).
+
+`std::bigint` is not one of them. Its page lists its functions, which follow `std::int`'s families where they apply and leave out those that exist only because of overflow, and `std::int`, `std::i64`, `std::u64` and `std::float` each have a `from_bigint` (D-2106, D-2108).
 
 In this section, `T` is the module's type and `t` its module name, such as `U8` and `u8`.
 
@@ -249,7 +252,7 @@ pub fn neg(n: T) -> T
 pub fn abs(n: T) -> T
 ```
 
-These are the operators as functions, so that the numeric types satisfy `Add`, `Sub`, `Mul`, `Div` and `Neg` (§8.7) and can be passed as values. They behave exactly like `+`, `-`, `*`, `/`, `%` and unary `-` (§5.4.2), including their panics on integer overflow and division by zero (D-025, D-069). `abs` panics for an integer type's `min_value`, like `neg`.
+These are the operators as functions, so that the numeric types satisfy `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` (§8.7, D-2105) and can be passed as values. They behave exactly like `+`, `-`, `*`, `/`, `%` and unary `-` (§5.4.2), including their panics on integer overflow and division by zero (D-025, D-069). `abs` panics for an integer type's `min_value`, like `neg`.
 
 ### Checked arithmetic (integer types)
 

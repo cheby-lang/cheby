@@ -4,7 +4,7 @@
 //!
 //! [`symbols`] lists the runtime's own symbols first, in the order of
 //! [`sym::ALL`], then every kernel module's kernels. Each kernel module
-//! (`io`, `num`, `list`, which also holds `std::heap`'s, `text`, `bytes`,
+//! (`io`, `num`, `bigint`, `list`, which also holds `std::heap`'s, `text`, `bytes`,
 //! `env`, `hamt`, `consteval`, `fiber_ops`, `random`, `runtime_info`,
 //! `time`, `net`, `file`, `http`, `process`, `context`, `option`) registers its kernels through its own `kernels`
 //! function and names the std modules it implements completely in its
@@ -55,8 +55,8 @@ use crate::reuse::{
 use crate::sched::blocking::cheby_rt_blocking_call;
 use crate::unwind::entry_slow::{cheby_rt_stack_slow_frame_unwind, cheby_rt_stack_slow_unwind};
 use crate::{
-    bytes, consteval, context, desc, env, fiber_ops, file, hamt, io, list, net, num, random,
-    runtime_info, text, time,
+    bigint, bytes, consteval, context, desc, env, fiber_ops, file, hamt, io, list, net, num,
+    random, runtime_info, text, time,
 };
 
 /// The address of a static object.
@@ -190,6 +190,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
     out.extend(crate::ffi::result_helpers());
     io::kernels(&mut out);
     num::kernels(&mut out);
+    bigint::kernels(&mut out);
     list::kernels(&mut out);
     text::kernels(&mut out);
     bytes::kernels(&mut out);
@@ -219,6 +220,7 @@ pub fn complete_modules() -> Vec<&'static str> {
     [
         io::COMPLETE,
         num::COMPLETE,
+        bigint::COMPLETE,
         list::COMPLETE,
         text::COMPLETE,
         bytes::COMPLETE,
@@ -914,6 +916,29 @@ mod tests {
                 .collect();
         assert_eq!(registered, declared);
         assert_eq!(registered.len(), 4);
+    }
+
+    /// `std::bigint`'s kernels have the C signatures of their `@external`
+    /// declarations in `std/bigint.cheby`, and none is `@std_context`
+    /// (D-2111).
+    #[test]
+    fn bigint_kernels_match_their_declarations() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let source = std::fs::read_to_string(root.join("bigint.cheby")).unwrap();
+        let mut declared = BTreeMap::new();
+        for (symbol, context, signature) in kernel_declarations(&source) {
+            assert!(!context, "{symbol} is `@std_context`");
+            assert!(
+                declared.insert(symbol.clone(), signature).is_none(),
+                "{symbol} is declared twice"
+            );
+        }
+        let registered: BTreeMap<String, (Vec<&'static str>, &'static str)> = bigint::signatures()
+            .into_iter()
+            .map(|(name, params, result)| (name.to_owned(), (params.to_vec(), result)))
+            .collect();
+        assert_eq!(registered, declared);
+        assert_eq!(registered.len(), 27);
     }
 
     #[test]

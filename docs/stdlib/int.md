@@ -8,7 +8,7 @@ pub type Int
 
 All arithmetic on `Int` is checked: a result that does not fit panics (D-025). On JS, an `Int` result outside ±(2⁵³−1) also panics (D-037), so a program panics at the same points or earlier on JS, but never computes a different value (§12.4, D-232).
 
-This module has every function of the integer families in [Numeric modules](README.md#numeric-modules), written out in full, plus `clamp`, `pow`, `checked_pow`, `floor_div`, `modulo`, `checked_floor_div`, `checked_modulo`, `find_all`, `digits` and `to_digits`. `compare`, `show` and the arithmetic functions make `Int` satisfy `Compare`, `Show`, `Add`, `Sub`, `Mul`, `Div` and `Neg` (§8.7, §8.8). On `Int` operands the compiler uses the built-in operations directly (§5.4.2), so these functions exist to be passed as values and to satisfy bounds.
+This module has every function of the integer families in [Numeric modules](README.md#numeric-modules), written out in full, plus `clamp`, `pow`, `checked_pow`, `floor_div`, `modulo`, `checked_floor_div`, `checked_modulo`, `find_all`, `digits` and `to_digits`. `compare`, `show` and the arithmetic functions make `Int` satisfy `Compare`, `Show`, `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` (§8.7, §8.8, D-2105). On `Int` operands the compiler uses the built-in operations directly (§5.4.2), so these functions exist to be passed as values and to satisfy bounds.
 
 `clamp`, `pow`, `checked_pow`, `find_all`, `digits`, `to_digits` and the floored division functions exist only in `std::int`, because the sized types are for FFI and binary data (D-105, D-389, D-1056). `to_base` is in every integer module, since the sized types write hex for binary data (D-1090).
 
@@ -277,6 +277,31 @@ test "wrapping_from_u64 covers every Int on native" {
 ```
 
 Hashes and binary formats compute in `U64` and read the result as an `Int` this way, and `u64::wrapping_from_int` goes back.
+
+### `from_bigint`
+
+```cheby
+pub fn from_bigint(n: bigint::BigInt) -> Result<Int, Nil>
+```
+
+Returns `n` as an `Int`. `bigint::from_int` converts the other way (D-2106).
+
+- **Fails:** `Err(Nil)` when `n` does not fit an `Int`, which on JS means outside ±(2⁵³−1) (D-037).
+
+```cheby
+test "from_bigint returns a value that fits" {
+  assert int::from_bigint(bigint::from_int(-42)) == Ok(-42)
+  assert int::from_bigint(bigint::pow(bigint::from_int(2), 64)) == Err(Nil)
+}
+
+@target(native)
+test "from_bigint reaches the limits of Int" {
+  assert int::from_bigint(bigint::from_int(int::max_value)) == Ok(int::max_value)
+  assert int::from_bigint(bigint::from_int(int::min_value)) == Ok(int::min_value)
+  let past = bigint::from_int(int::max_value) + bigint::from_int(1)
+  assert int::from_bigint(past) == Err(Nil)
+}
+```
 
 ## Parsing and text
 
@@ -608,7 +633,7 @@ test "div truncates toward zero" {
 pub fn rem(a: Int, b: Int) -> Int
 ```
 
-Returns `a % b`, the remainder of `div`, with the sign of `a` (D-092). `%` cannot be overloaded (D-118), so this function exists only to be passed as a value.
+Returns `a % b`, the remainder of `div`, with the sign of `a` (D-092). It makes `Int` satisfy `Rem` (§8.7, D-2105).
 
 - **Panics:** when `b` is 0 (D-069).
 - **Cost:** O(1). Informative.

@@ -1,0 +1,35 @@
+// @mode: run-pass
+// @decisions: D-2103, D-2104, D-2108, D-2109
+//! `BigInt` goes past 64 bits with the operators of the numeric types,
+//! prints its digits in text and in debug output, compares and sorts by
+//! value, and is a map key whose small and big forms meet (§8.7).
+
+import std::bigint
+import std::int
+import std::io
+import std::list
+import std::map
+
+fn factorial(n: Int) -> bigint::BigInt {
+  case n {
+    0 => bigint::from_int(1)
+    _ => bigint::from_int(n) * factorial(n - 1)
+  }
+}
+
+fn main() {
+  let big = factorial(30)
+  io::println("{big}")
+  let shown = bigint::show(big / factorial(28))
+  io::println(shown)
+  let rest = big % bigint::from_int(1_000_007)
+  io::println("{rest}")
+  let values = [big, bigint::from_int(-1), bigint::pow(bigint::from_int(2), 64)]
+  let sorted = list::sort(values)
+  io::println("{sorted:?}")
+  let counts = map::from_list([(bigint::pow(bigint::from_int(2), 10), "small")])
+  let key = bigint::pow(bigint::from_int(2), 70) / bigint::pow(bigint::from_int(2), 60)
+  assert map::get(counts, key) == Some("small")
+  let back = int::from_bigint(big / factorial(25))
+  io::println("{back:?}")
+}

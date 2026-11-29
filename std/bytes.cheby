@@ -6,8 +6,6 @@
 //! spec's signatures, `Bytes` is written unqualified in this module
 //! (D-481). It does not satisfy `Show` (D-388).
 
-import std::u32
-
 // Creating
 
 /// Returns an empty `Bytes`.
@@ -165,7 +163,7 @@ pub fn fold<A>(data: Bytes, initial: A, f: fn(A, U8) -> A) -> A {
 
 test "fold visits bytes front to back" {
   let data = from_list([1, 2, 3])
-  let sum: U32 = fold(data, 0, fn(total, byte) { total + u32::from_u8(byte) })
+  let sum: U8 = fold(data, 0, fn(total, byte) { total + byte })
   assert sum == 6
   assert fold(data, [], fn(found, byte) { [byte, ..found] }) == [3, 2, 1]
 }

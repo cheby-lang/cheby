@@ -5,6 +5,7 @@
 //! `Float` itself is a builtin item whose home module is this one (D-447).
 //! `compare` is the total order of D-135, so `<` and `>` on floats follow it.
 
+import std::bigint
 import std::f32
 import std::i32
 import std::int
@@ -582,4 +583,19 @@ test "conversions to f32 round to the nearest value" {
   assert f32::from_int(16_777_217) == 16_777_216.0
   assert f32::from_float(1.0e300) == f32::infinity
   assert from_f32(f32::from_float(0.1)) == 0.10000000149011612
+}
+
+/// Returns `n` as a `Float`, rounded to the nearest value, ties to even,
+/// and the infinity of `n`'s sign beyond the largest finite `Float`
+/// (D-2106).
+pub fn from_bigint(n: bigint::BigInt) -> Float {
+  bigint::to_float(n)
+}
+
+test "from_bigint rounds to the nearest Float" {
+  let two = bigint::from_int(2)
+  assert from_bigint(bigint::from_int(-3)) == -3.0
+  assert from_bigint(bigint::pow(two, 53) + bigint::from_int(1)) == 9_007_199_254_740_992.0
+  assert from_bigint(bigint::pow(two, 1024)) == infinity
+  assert from_bigint(-bigint::pow(two, 1024)) == -infinity
 }

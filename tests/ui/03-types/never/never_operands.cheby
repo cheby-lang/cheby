@@ -1,9 +1,8 @@
 // @mode: check-fail
-// @decisions: D-161, D-492
+// @decisions: D-161, D-492, D-2105
 //! A value of type `Never` satisfies only empty interfaces, so operators
 //! on it are errors like interpolation is: `<` needs `Compare`, unary `-`
-//! needs `Neg`, and `%` is defined only on the numeric types
-//! (D-492).
+//! needs `Neg`, and `%` needs `Rem` (D-492, D-2105).
 
 fn less() -> Bool {
   let x = panic

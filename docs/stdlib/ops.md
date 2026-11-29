@@ -1,6 +1,6 @@
 # `std::ops`
 
-The operator interfaces (§8.7, D-169). A type satisfies one of them when its module declares the function with the matching signature, with no declaration saying so (§8.2). Operators work without importing this module, because an operator is resolved through the operand type's module. Only naming an interface, in a bound or in `dyn`, needs `import std::ops` (D-169).
+The operator interfaces (§8.7, D-169, D-2105). A type satisfies one of them when its module declares the function with the matching signature, with no declaration saying so (§8.2). Operators work without importing this module, because an operator is resolved through the operand type's module. Only naming an interface, in a bound or in `dyn`, needs `import std::ops` (D-169).
 
 ```cheby
 pub interface Add {
@@ -19,6 +19,10 @@ pub interface Div {
   fn div(Self, Self) -> Self
 }
 
+pub interface Rem {
+  fn rem(Self, Self) -> Self
+}
+
 pub interface Neg {
   fn neg(Self) -> Self
 }
@@ -34,6 +38,7 @@ pub interface Compare {
 | `Sub`     | `a - b`                              | the numeric types                                                                                            |
 | `Mul`     | `a * b`                              | the numeric types                                                                                            |
 | `Div`     | `a / b`                              | the numeric types                                                                                            |
+| `Rem`     | `a % b`                              | the numeric types                                                                                            |
 | `Neg`     | `-a`                                 | the numeric types                                                                                            |
 | `Compare` | `a < b`, `a <= b`, `a > b`, `a >= b` | the numeric types, `String`, `Bool`, `Order`, and `List` and tuples whose elements satisfy it (D-136, D-167) |
 

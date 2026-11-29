@@ -175,7 +175,7 @@ The panic of a failing operator is located at the start of the whole operator ex
 
 ### 5.4.3 Overloaded arithmetic
 
-For other types, `+ - * /` and unary `-` call the `add`, `sub`, `mul`, `div` and `neg` functions of the operand type through the operator interfaces ([§8.7](08-interfaces.md#87-operator-interfaces)) (D-034, D-047, D-118). Both operands must have the same type.
+For other types, `+ - * / %` and unary `-` call the `add`, `sub`, `mul`, `div`, `rem` and `neg` functions of the operand type through the operator interfaces ([§8.7](08-interfaces.md#87-operator-interfaces)) (D-034, D-047, D-118, D-2105). Both operands must have the same type.
 
 `String` satisfies `Add`, so `+` concatenates strings (D-067):
 

@@ -5,6 +5,8 @@
 //! The functions on operators exist to be passed as values and to satisfy
 //! `Compare`, `Show`, `Add`, `Sub`, `Mul`, `Div` and `Neg`.
 
+import std::bigint
+
 // Constants
 
 /// The smallest `Int`, -2^63. It exists only on native (D-358).
@@ -780,4 +782,26 @@ test "to_digits writes the digits of the absolute value" {
 @target(native)
 test "to_digits reaches the limits of Int" {
   assert to_digits(min_value) == [9, 2, 2, 3, 3, 7, 2, 0, 3, 6, 8, 5, 4, 7, 7, 5, 8, 0, 8]
+}
+
+// Big integers. They sit at the end of the file, so no std location that a
+// golden pins moves (D-1603).
+
+/// Returns `n` as an `Int`, or `Err(Nil)` when it does not fit (D-2106).
+/// On JS an `Int` fits only within ±(2⁵³−1) (D-037).
+pub fn from_bigint(n: bigint::BigInt) -> Result<Int, Nil> {
+  bigint::to_int(n)
+}
+
+test "from_bigint returns a value that fits" {
+  assert from_bigint(bigint::from_int(-42)) == Ok(-42)
+  assert from_bigint(bigint::pow(bigint::from_int(2), 64)) == Err(Nil)
+}
+
+@target(native)
+test "from_bigint reaches the limits of Int" {
+  assert from_bigint(bigint::from_int(max_value)) == Ok(max_value)
+  assert from_bigint(bigint::from_int(min_value)) == Ok(min_value)
+  let past = bigint::from_int(max_value) + bigint::from_int(1)
+  assert from_bigint(past) == Err(Nil)
 }

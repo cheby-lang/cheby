@@ -3340,8 +3340,8 @@ fn main() {
     /// D-1187: the evaluation module of a constant in a
     /// module that imports `std::list` holds `std::list`'s whole code unit
     /// (D-966, D-1177), as the program's whole-module build has it and more
-    /// than D-510's reached view, and no unit of it carries a mask: the
-    /// package's and std's code are `plain` (D-978, D-1180).
+    /// than D-510's reached view, and no unit of the package carries a mask:
+    /// its code is `plain`, beside std's one code (D-978, D-1180).
     #[test]
     fn const_plain_evaluation_module_holds_std_list_whole_without_masks() {
         let dir = package("plainlist", "", FORCING);
@@ -3379,7 +3379,14 @@ fn main() {
         assert!(!whole.is_empty(), "no std::list unit");
         assert_eq!(whole, items(&program.units));
         assert!(whole.len() > items(&reached.units).len());
-        for unit in &evaluation.units {
+        // The package's units are plain, without borrowing. Std's are its
+        // one code, which may borrow, as `std::bigint`'s private readers do
+        // (D-978).
+        for unit in evaluation
+            .units
+            .iter()
+            .filter(|u| !u.path.starts_with("std::"))
+        {
             for function in &unit.functions {
                 assert_eq!(
                     function.borrow,

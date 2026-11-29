@@ -4,9 +4,9 @@ error[E0067]: `max_value` exists only on `native`, but `largest` also runs on `j
 10 |   int::max_value
    |   ^^^^^^^^^^^^^^ not available on `js`
    |
-  ::: std/int.cheby:22:11
+  ::: std/int.cheby:24:11
    |
-22 | pub const max_value: Int = 9_223_372_036_854_775_807
+24 | pub const max_value: Int = 9_223_372_036_854_775_807
    |           --------- `max_value` is declared here
    |
    = help: restrict `largest` to `native` with `@target(native)`, or the whole module with `@!target(native)`

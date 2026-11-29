@@ -90,7 +90,7 @@
     "a",
     "case"
   ],
-  "count": 11,
+  "count": 12,
   "isIncomplete": false,
   "items": [
     {
@@ -360,7 +360,7 @@
     "xs",
     "let"
   ],
-  "count": 11,
+  "count": 12,
   "isIncomplete": false,
   "items": [
     {
@@ -435,7 +435,7 @@
     "length",
     "l::length"
   ],
-  "count": 11,
+  "count": 12,
   "isIncomplete": false,
   "items": [
     {

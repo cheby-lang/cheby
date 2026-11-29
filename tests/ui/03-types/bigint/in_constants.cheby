@@ -1,0 +1,18 @@
+// @mode: run-pass
+// @decisions: D-2110, D-2104
+//! A constant may hold a `BigInt`: its kernels run at compile time, and
+//! the value is the same one `main` would compute.
+
+import std::bigint
+import std::io
+
+const googol: bigint::BigInt = bigint::pow(bigint::from_int(10), 100)
+
+const above_safe: bigint::BigInt = bigint::from_int(9_007_199_254_740_991) + bigint::from_int(1)
+
+fn main() {
+  assert googol == bigint::pow(bigint::from_int(10), 100)
+  let digits = bigint::to_base(googol, 7)
+  io::println("{digits:?}")
+  io::println("{above_safe}")
+}

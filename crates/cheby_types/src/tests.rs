@@ -1472,10 +1472,11 @@ fn non_overloadable_operators_need_their_types() {
     let b = check(
         "fn f(a: Bool, s: String, x: Float) {\n  let p = a & a\n  let q = s % s\n  let r = x << x\n  let t = x % x\n}\n",
     );
+    // `%` goes through `Rem`, so a type without `rem` is E0063 (D-2105).
     assert_eq!(
         b.messages(),
         [
-            "E0072: `%` cannot be applied to `String` [\"`%` on `String`\"]",
+            "E0063: `String` does not satisfy `Rem` [\"`%` calls `rem` of the operand type\"]",
             "E0072: `&` cannot be applied to `Bool` [\"`&` on `Bool`\"]",
             "E0072: `<<` cannot be applied to `Float` [\"`<<` on `Float`\"]",
         ],

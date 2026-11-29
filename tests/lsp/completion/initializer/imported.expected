@@ -104,7 +104,7 @@
 
 == src/main.cheby:8:23 completion key
 {
-  "count": 101,
+  "count": 105,
   "isIncomplete": false,
   "items": [
     {
@@ -140,7 +140,7 @@
 
 == src/main.cheby:11:23 completion key
 {
-  "count": 101,
+  "count": 105,
   "isIncomplete": false,
   "items": [
     {
@@ -178,7 +178,7 @@
   "absent": [
     "key"
   ],
-  "count": 98,
+  "count": 102,
   "isIncomplete": false,
   "items": []
 }
@@ -188,7 +188,7 @@
   "absent": [
     "key"
   ],
-  "count": 98,
+  "count": 102,
   "isIncomplete": false,
   "items": []
 }

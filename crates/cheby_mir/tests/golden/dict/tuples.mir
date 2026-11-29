@@ -127,7 +127,7 @@ bb7:
 
 fn tuple_dict_fn std::ops::Compare::compare/2(_0: value, _1: value, _2: value) -> value check str#0 {
   entry unwind bb6
-  str#0 = "std/ops.cheby:35:6"
+  str#0 = "std/ops.cheby:40:6"
 bb0:
   _3: value = field _1.0 of tuple/2
   _4: value = field _2.0 of tuple/2

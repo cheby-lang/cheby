@@ -14,7 +14,7 @@ use crate::std_names::{ItemHelp, MissingItem, StdSuggestion};
 use crate::{ItemDef, ModuleScope, Res, ResolveInput, closest_name};
 
 /// The interfaces of `std::ops` that operators dispatch to (§8.7).
-const OPERATOR_INTERFACES: [&str; 6] = ["Add", "Sub", "Mul", "Div", "Neg", "Compare"];
+const OPERATOR_INTERFACES: [&str; 7] = ["Add", "Sub", "Mul", "Div", "Rem", "Neg", "Compare"];
 
 /// The segments of a path, classified.
 pub(crate) enum PathShape {
@@ -786,9 +786,11 @@ fn foreign_type(text: &str) -> Option<(String, Option<&'static str>)> {
         "Void" | "Unit" => ("the type that carries no information is `Nil`", Some("Nil")),
         "Vec" | "Array" | "ArrayList" | "Slice" => ("Cheby's list type is `List`", Some("List")),
         "Str" | "Char" | "Rune" => ("Cheby's string type is `String`", Some("String")),
-        "Integer" | "Long" | "Usize" | "Isize" | "BigInt" => {
-            ("Cheby's integer type is `Int`", Some("Int"))
-        }
+        "Integer" | "Long" | "Usize" | "Isize" => ("Cheby's integer type is `Int`", Some("Int")),
+        "BigInt" => (
+            "Cheby's integer of any size is `BigInt`: add `import std::bigint` and write `bigint::BigInt`",
+            None,
+        ),
         "Double" | "Number" | "F64" => ("Cheby's floating-point type is `Float`", Some("Float")),
         "Boolean" => ("Cheby's boolean type is `Bool`", Some("Bool")),
         "Maybe" | "Optional" => ("Cheby's option type is `Option`", Some("Option")),

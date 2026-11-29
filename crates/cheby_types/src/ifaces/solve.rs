@@ -178,7 +178,9 @@ impl<'a> IfaceCx<'a> {
         let (params, ret): (Box<[Ty]>, Ty) = match op {
             OpFn::Neg => (Box::new([this]), this),
             OpFn::Compare => (Box::new([this, this]), Ty::ORDER),
-            OpFn::Add | OpFn::Sub | OpFn::Mul | OpFn::Div => (Box::new([this, this]), this),
+            OpFn::Add | OpFn::Sub | OpFn::Mul | OpFn::Div | OpFn::Rem => {
+                (Box::new([this, this]), this)
+            }
         };
         Required {
             name: self.input.globals.names.intern(op.fn_name()),

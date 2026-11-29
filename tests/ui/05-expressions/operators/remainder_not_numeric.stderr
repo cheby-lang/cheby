@@ -1,8 +1,8 @@
-error[E0072]: `%` cannot be applied to `String`
- --> tests/ui/05-expressions/operators/remainder_not_numeric.cheby:7:3
+error[E0063]: `String` does not satisfy `Rem`
+ --> tests/ui/05-expressions/operators/remainder_not_numeric.cheby:8:3
   |
-7 |   a % b
-  |   ^^^^^ `%` on `String`
+8 |   a % b
+  |   ^^^^^ `%` calls `rem` of the operand type
   |
-  = note: `%` is defined only on the numeric types and cannot be overloaded
+  = note: `String` gets its functions from `std::string`, which has no function `rem(String, String) -> String` (§8.2, D-447)
 

@@ -134,4 +134,4 @@ unsafe fn text_arg<'a>(text: Word) -> &'a [u8] {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
