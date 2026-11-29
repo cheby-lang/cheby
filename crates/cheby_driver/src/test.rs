@@ -802,12 +802,14 @@ fn failure_state(
 }
 
 /// How the run's selection sorts each entry of `file` (D-1829, D-1974,
-/// D-1992): an entry whose header's full name the filter and `--module`
-/// (`scope`) select is the entry of the selected test of that name, an
-/// orphan when no local test of that name exists on any target (`every`),
-/// and untouched when the test exists but the native target leaves it out.
-/// An entry outside the filter or `--module` and a `js` entry are
-/// untouched. A `native` entry is judged as an entry with no target.
+/// D-1992, D-2047): an entry whose header's full name the filter and
+/// `--module` (`scope`) select is the entry of the selected test of that
+/// name, an orphan when no local test of that name exists on any target
+/// (`every`), and untouched when the test exists but the native target
+/// leaves it out. An entry outside the filter or `--module` and a `js`
+/// entry are untouched (D-1835). A `native` entry is judged as an entry
+/// with no target: std follows the world choices of either, and finds one
+/// whose token names `js` stale.
 fn entry_kinds(
     file: &FailureFile,
     tests: &[Selected],
@@ -2846,7 +2848,7 @@ mod failure_file_tests {
     }
 
     /// Without a filter or `--module`, an entry goes to the selected test
-    /// of its name, a `native` entry too (D-1992); one of a test that does
+    /// of its name, a `native` entry too (D-1992, D-2047); one of a test that does
     /// not exist on any target is an orphan, and a `js` entry and one of a
     /// test that runs only on `js` are untouched (D-1829, D-1974).
     #[test]
@@ -3171,12 +3173,66 @@ mod failure_file_tests {
         })
     }
 
+    /// An exit outside a case cuts the property off (D-1985, D-1989,
+    /// D-2056): a detached fiber that the test spawned before its property,
+    /// outside every case, waits for the marker file that the case of entry
+    /// 7 writes before it starts a child, and then calls `process::exit`
+    /// while that case is open. The exit ends the test, not the case, so
+    /// entry 5, which passed first, gains its line, and entries 7 and 3,
+    /// which got no verdict, are left alone, and no entry is added. The
+    /// marker, not a fixed sleep, orders the exit after entry 5's replay.
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    )]
+    fn entries_an_exit_outside_a_case_cut_off_are_left_alone() {
+        let [five, seven, three] = tokens();
+        let header = "[app \"exits outside\" 1]";
+        let listed: String = [&five, &seven, &three]
+            .iter()
+            .map(|token| [header, "\nreplay: ", token.as_str(), "\n\n"].concat())
+            .collect();
+        let dir = package("exits_outside", "", Some(&listed));
+        let marker = dir.join("entry_seven");
+        let source = format!(
+            "//! Root.\n\nimport std::duration\nimport std::fiber\nimport std::gen\nimport std::io\n\
+             import std::process\nimport std::property\nimport std::result\nimport std::time\n\n\
+             /// Exits once the file at `path` exists.\n\
+             fn exit_once_marked(path: String) {{\n  case result::is_ok(io::read_file(path)) {{\n    \
+             True => process::exit(3)\n    False => {{\n      \
+             time::sleep(duration::milliseconds(5))\n      exit_once_marked(path)\n    }}\n  }}\n}}\n\n\
+             test \"exits outside\" {{\n  fiber::spawn_detached(fn() {{ exit_once_marked({marker:?}) }})\n  \
+             use n <- property::for_all(gen::int_between(0, 9))\n  case n == 7 {{\n    \
+             True => {{\n      let assert Ok(_) = io::write_file({marker:?}, \"7\")\n      \
+             let _ = process::run(process::command(\"sleep\", [\"10\"]))\n      \
+             Nil\n    }}\n    False => Nil\n  }}\n  assert n < 100\n}}\n",
+            marker = marker.to_str().unwrap()
+        );
+        std::fs::write(dir.join("src/main.cheby"), source).unwrap();
+        let (report, out) = run(&dir);
+        assert_eq!(report.exit_status(), 1, "{out}");
+        assert!(
+            out.contains("\nprocess::exit called with status 3\n"),
+            "{out}"
+        );
+        assert!(!out.contains("property failed"), "{out}");
+        assert_eq!(report.notes, Vec::<String>::new());
+        let written = failure_file(&dir);
+        assert_eq!(failures::parse(&written).unwrap().entries.len(), 3);
+        assert_eq!(draws_of(&written, header, &five), ["5"]);
+        assert_eq!(draws_of(&written, header, &seven), Vec::<String>::new());
+        assert_eq!(draws_of(&written, header, &three), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Entries that a property did not reach are left alone: those after
-    /// a `process::exit` in its second entry, whose test fails, keeping
-    /// the verdict on the first, and those after a cancellation through
-    /// its second entry, while the test's next property runs its own entry
-    /// (D-1985, D-1989). An entry whose replay is not deterministic stays
-    /// as it was, and no entry is added (D-1995).
+    /// its second entry, which fails because its case calls `process::exit`,
+    /// an ending of the case that the entry keeps its draws for (D-2056,
+    /// D-2049), so the first failing entry stops the property, and those
+    /// after a cancellation through its second entry, while the test's next
+    /// property runs its own entry (D-1985, D-1989). An entry whose replay
+    /// is not deterministic stays as it was, and no entry is added (D-1995).
     #[test]
     #[cfg_attr(
         windows,
@@ -3207,18 +3263,21 @@ mod failure_file_tests {
         let written = failure_file(&dir);
         assert_eq!(failures::parse(&written).unwrap().entries.len(), 3);
         assert_eq!(draws_of(&written, header, &five), ["5"]);
-        assert_eq!(draws_of(&written, header, &seven), Vec::<String>::new());
+        // D-2056: the exit ends the case, so entry 7 fails with its draws.
+        assert_eq!(draws_of(&written, header, &seven), ["7"]);
         assert_eq!(draws_of(&written, header, &three), Vec::<String>::new());
         std::fs::remove_dir_all(&dir).unwrap();
 
-        let cut = "//! Root.\n\nimport std::channel\nimport std::duration\nimport std::fiber\n\
-            import std::gen\nimport std::property\n\n\
-            test \"cut\" {\n  let (sender, receiver) = channel::new(0)\n  let outcome = {\n    \
+        // The case of entry 7 runs a loop that reaches no decision point,
+        // which the outer timeout cancels (D-2058).
+        let cut = "//! Root.\n\nimport std::duration\nimport std::fiber\nimport std::gen\n\
+            import std::property\n\n\
+            fn spin(n: Int) -> Int {\n  spin(n + 1)\n}\n\n\
+            test \"cut\" {\n  let outcome = {\n    \
             use <- fiber::timeout(duration::milliseconds(200))\n    \
             use n <- property::for_all(gen::int_between(0, 9))\n    let _ = case n == 7 {\n      \
-            True => channel::receive(receiver)\n      False => Ok(0)\n    }\n    \
+            True => spin(0)\n      False => 0\n    }\n    \
             assert n < 100\n  }\n  let assert Err(fiber::TimedOut) = outcome\n  \
-            let _ = channel::send_now(sender, 0)\n  \
             use m <- property::for_all(gen::int_between(0, 9))\n  assert m < 100\n}\n";
         let first = "[app \"cut\" 1]";
         let second = "[app \"cut\" 2]";

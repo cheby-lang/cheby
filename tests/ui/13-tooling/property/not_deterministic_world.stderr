@@ -1,0 +1,7 @@
+panicked at tests/ui/13-tooling/property/not_deterministic_world.cheby:54:5:
+property is not deterministic
+  draw at tests/ui/13-tooling/property/not_deterministic_world.cheby:55:15: 3
+  switch at tests/ui/13-tooling/property/not_deterministic_world.cheby:31:22 in channel::send: fiber 3 acts (spawned at tests/ui/13-tooling/property/not_deterministic_world.cheby:42:18)
+panicked at tests/ui/13-tooling/property/not_deterministic_world.cheby:58:14:
+assertion failed: count == 2 || !first
+seed: 0  replay: AQED7JDp5tzZkw7J-efxtdafBwAFAAAAAAE

@@ -1,4 +1,4 @@
-// @decisions: D-1813, D-1817, D-1825, D-1991, D-1965, D-1996
+// @decisions: D-1813, D-1817, D-1825, D-1991, D-1965, D-1996, D-1832, D-2029
 // @milestone: M3
 > import std::gen
 > import std::list
@@ -39,3 +39,33 @@ assertion failed: n < 5
   left: 5
  right: 5
 seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+> import std::channel
+> import std::fiber
+> {
+.   use <- property::check()
+.   let (tx, rx) = channel::new::<Int>(1)
+.   let assert Ok(_) = channel::send(tx, 0)
+.   let add = fn() {
+.     let assert Ok(seen) = channel::receive(rx)
+.     let assert Ok(_) = channel::send(tx, seen)
+.     let assert Ok(_) = channel::receive(rx)
+.     let assert Ok(_) = channel::send(tx, seen + 1)
+.     Nil
+.   }
+.   let assert Ok(_) = fiber::scope(fn(s) {
+.     let first = fiber::spawn(s, add)
+.     let second = fiber::spawn(s, add)
+.     fiber::join(first)
+.     fiber::join(second)
+.   })
+.   let assert Ok(count) = channel::receive(rx)
+.   assert count == 2
+. }
+panicked at <repl:9>:2:10:
+property failed after 1 case, shrunk in 18 runs
+  switch at <repl:9>:7:24 in channel::send: fiber 3 acts (spawned at <repl:9>:14:18)
+panicked at <repl:9>:19:10:
+assertion failed: count == 2
+  left: 1
+ right: 2
+seed: 0  replay: AQEC7JDp5tzZkw7J-efxtdafBwUAAAAAAQ

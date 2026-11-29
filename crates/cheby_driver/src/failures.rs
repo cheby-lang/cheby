@@ -30,7 +30,7 @@ use std::io;
 use std::path::Path;
 
 use cheby_runtime::generic::string_debug_text;
-pub(crate) use cheby_runtime::property::{Recorded, SessionResults, Verdict};
+pub(crate) use cheby_runtime::property::{Recorded, RecordedTarget, SessionResults, Verdict};
 
 /// The file's name, next to `cheby.toml` (D-1828).
 pub(crate) const FILE_NAME: &str = "cheby.failures";
@@ -47,6 +47,17 @@ pub(crate) const COMMENT_LINE: &str =
 pub(crate) enum EntryTarget {
     Js,
     Native,
+}
+
+impl From<RecordedTarget> for EntryTarget {
+    /// The target of a recorded case's token, which its entry's header
+    /// names (D-2047).
+    fn from(target: RecordedTarget) -> Self {
+        match target {
+            RecordedTarget::Js => Self::Js,
+            RecordedTarget::Native => Self::Native,
+        }
+    }
 }
 
 impl EntryTarget {
@@ -743,7 +754,10 @@ pub(crate) struct Judgement {
 ///   count of properties its test started and the test passed, and is
 ///   left alone otherwise.
 /// - The cases recorded by a failed test replace the entry they name or
-///   are added; those of a passing test are ignored (D-1973).
+///   are added; those of a passing test are ignored (D-1973). The header
+///   names the target of a case whose run recorded a world choice, so a
+///   replacement of an entry without a target word gets the word
+///   (D-1835, D-2047).
 /// - With `prune` the stale entries are removed.
 pub(crate) fn judge_entries(
     file: &FailureFile,
@@ -813,7 +827,7 @@ pub(crate) fn judge_entries(
                 module: test.module.clone(),
                 name: test.name.clone(),
                 number: recorded.property,
-                target: None,
+                target: recorded.target.map(EntryTarget::from),
             };
             let entry = Entry::new(header, recorded.token.clone(), recorded.draws.clone());
             let replaced = recorded.replaces.and_then(|index| {

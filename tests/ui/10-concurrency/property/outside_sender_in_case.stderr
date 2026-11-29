@@ -1,0 +1,8 @@
+panicked at tests/ui/10-concurrency/property/outside_sender_in_case.cheby:18:12:
+property failed after 1 case, shrunk in 5 runs
+  draw at tests/ui/10-concurrency/property/outside_sender_in_case.cheby:18:12: 0
+panicked at tests/ui/10-concurrency/property/outside_sender_in_case.cheby:12:11:
+a Sender from outside the case was used inside it
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwAA
+backtrace:
+  in ui_test::send_twice at tests/ui/10-concurrency/property/outside_sender_in_case.cheby:12:11

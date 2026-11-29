@@ -1,0 +1,35 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @decisions: D-1962, D-2040
+//! The fibers that a case spawns write into the case's capture, as its body
+//! does: a passing property shows nothing that they wrote, and a failing one
+//! shows only what they wrote in the run that its report shows, on both
+//! streams (§13.6.1).
+
+import std::fiber
+import std::gen
+import std::io
+import std::property
+
+test "a passing property prints nothing of its spawned fibers" {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let assert Ok(_) = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { io::println("spawned {n}") })
+    let _ = fiber::spawn_detached(fn() { io::println("detached {n}") })
+    Nil
+  })
+  assert n <= 9
+}
+
+test "a failing property prints its spawned fibers' output of the reported run" {
+  use n <- property::for_all(gen::int_between(0, 100))
+  let assert Ok(_) = fiber::scope(fn(s) {
+    let child = fiber::spawn(s, fn() {
+      io::println("out {n}")
+      io::eprintln("err {n}")
+    })
+    fiber::join(child)
+  })
+  assert n < 50
+}

@@ -1,0 +1,8 @@
+panicked at tests/ui/10-concurrency/property/print_switch_release_in_case.cheby:16:3:
+property failed after 20 cases, shrunk in 4 runs
+  switch at tests/ui/10-concurrency/property/print_switch_release_in_case.cheby:22:9 in io::write_stdout: fiber 1 acts
+panicked at tests/ui/10-concurrency/property/print_switch_release_in_case.cheby:27:12:
+assertion failed: seen == Ok(Some(Err(Nil)))
+  left: Ok(None)
+ right: Ok(Some(Err(Nil)))
+seed: 0  replay: AQECp96pkoaM_QPr07v3ssORBQIAAQ

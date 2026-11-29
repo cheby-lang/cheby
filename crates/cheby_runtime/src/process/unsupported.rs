@@ -22,7 +22,7 @@ pub(crate) unsafe fn start(_: *mut ExecCtx, _: &StartArgs) -> Word {
 /// # Safety
 ///
 /// None: it reads nothing.
-pub(crate) unsafe fn wait(_: *mut ExecCtx, _: Word) -> Word {
+pub(crate) unsafe fn wait(_: *mut ExecCtx, _: Word, _: i64) -> Word {
     needs_scheduler("process::wait")
 }
 
@@ -76,7 +76,7 @@ pub(crate) unsafe fn read_bytes(_: *mut ExecCtx, _: Word, _: i64) -> Word {
 /// # Safety
 ///
 /// None: it reads nothing.
-pub(crate) unsafe fn read_all(_: *mut ExecCtx, _: Word) -> Word {
+pub(crate) unsafe fn read_all(_: *mut ExecCtx, _: Word, _: i64) -> Word {
     needs_scheduler("process::read_all")
 }
 
@@ -85,7 +85,7 @@ pub(crate) unsafe fn read_all(_: *mut ExecCtx, _: Word) -> Word {
 /// # Safety
 ///
 /// None: it reads nothing.
-pub(crate) unsafe fn write(_: *mut ExecCtx, _: Word, _: Word, operation: &str) -> Word {
+pub(crate) unsafe fn write(_: *mut ExecCtx, _: Word, _: Word, operation: &str, _: i64) -> Word {
     needs_scheduler(operation)
 }
 
@@ -103,6 +103,15 @@ pub(crate) unsafe fn close(_: *mut ExecCtx, _: Word) -> Word {
 /// # Safety
 ///
 /// None: it reads nothing.
-pub(crate) unsafe fn finish(_: *mut ExecCtx, _: Word) {
+pub(crate) unsafe fn finish(_: *mut ExecCtx, _: Word, _: i64) {
     needs_scheduler("process::finish")
 }
+
+/// `sys_name_scope`'s body here: nothing, since no child starts, so no
+/// scope of `process::run` or `process::output` has fibers to name
+/// (D-2085).
+///
+/// # Safety
+///
+/// None: it reads nothing.
+pub(crate) unsafe fn name_scope(_: *mut ExecCtx, _: i64) {}

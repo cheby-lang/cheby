@@ -1,24 +1,39 @@
 // @mode: run-pass
-// @decisions: D-1805, D-1810, D-1812, D-1969, D-2027
-//! The panic with which `assume(False)` skips a case is located at the place
-//! of the call, so a scope in the body that catches it sees the line of the
-//! body (§4.8).
+// @decisions: D-1805, D-1810, D-1812, D-1969, D-1989, D-2027, D-2061
+//! The panics with which `assume(False)` and a rejected draw skip a case are
+//! located at the place of the call, so a scope in the body that catches one
+//! sees the line of the body, and the case is skipped all the same (§4.8).
+//! Each case writes what it caught to a file made outside the property, since
+//! a channel from outside may not be used inside a case.
 
-import std::channel
 import std::fiber
+import std::file
+import std::filepath
+import std::gen
 import std::io
 import std::property
 
-fn main() {
-  let (shown_tx, shown) = channel::new::<String>(16)
+/// Runs a property of one case whose body catches the skip that `body`
+/// raises and writes it to the file at `path`, then prints how the property
+/// gave up and the skip that its last case caught.
+fn caught_skip(path: String, body: fn() -> Nil) {
   let outcome = fiber::scope(fn(_) {
     use <- property::with_cases(1)
     use <- property::check()
-    let assert Err(skip) = fiber::scope(fn(_) { property::assume(False) })
-    let _ = channel::send(shown_tx, fiber::show(skip))
+    let assert Err(skip) = fiber::scope(fn(_) { body() })
+    let assert Ok(_) = io::write_file(path, fiber::show(skip))
   })
   let assert Err(gave_up) = outcome
   io::println(fiber::message(gave_up))
-  let assert Some(Ok(text)) = channel::receive_now(shown)
+  let assert Ok(text) = io::read_file(path)
   io::println(text)
+}
+
+fn main() {
+  let nothing = gen::filter(gen::int(), fn(_) { False })
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    caught_skip(filepath::join(dir, "assumed"), fn() { property::assume(False) })
+    caught_skip(filepath::join(dir, "rejected"), fn() { let _ = property::draw(nothing) })
+    Ok(Nil)
+  })
 }

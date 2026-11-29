@@ -32,7 +32,7 @@ use super::tests::{
 use crate::abi::{PanicKind, Word, unwind_flag};
 use crate::alloc::Domain;
 use crate::ctx::{self, ExecCtx, reason};
-use crate::entry::{Callbacks, EntryConfig, EntryOutcome, run_entry};
+use crate::entry::{Callbacks, EntryConfig, EntryMode, EntryOutcome, run_entry, run_task};
 use crate::generic::tests::captures;
 use crate::panic::cheby_rt_panic;
 use crate::property::Uncontrolled;
@@ -561,38 +561,81 @@ fn timeout_a_limit_past_the_clock_arms_nothing() {
     });
 }
 
-/// D-1969: in a case of a property, `fiber::timeout`'s open with a limit
-/// above zero, and one beyond the cap that arms nothing (D-891), panic
-/// before anything is open; an untimed open and a limit of zero do not,
-/// and the limit of zero is still a deadline of now in the runtime.
+/// D-2036, D-2071: on the thread backend, which has no controlled cases
+/// until M6, `fiber::timeout`'s open in a case with a limit above zero,
+/// and one beyond the cap that arms nothing (D-891), fail the case with
+/// wave 1's panic before anything is open; an untimed open does not.
+#[test]
+fn timeout_a_timed_scope_open_in_a_case_on_the_thread_backend_panics() {
+    let domain = Domain::new();
+    let config = EntryConfig {
+        domain: Arc::clone(&domain),
+        ..EntryConfig::new(EntryMode::Test)
+    };
+    let task = || {
+        let me = crate::entry::current_fiber().unwrap();
+        let raised = in_a_case(me, || {
+            open_timed(me, Duration::from_secs(1));
+            let second = raised_message(me);
+            // SAFETY: the running fiber's context.
+            unsafe { cheby_rt_scope_open(ctx_of(me), true, i64::MAX, 999_999_999) };
+            let raised = [second, raised_message(me)];
+            let untimed = open(me);
+            assert_eq!(raised_message(me), None, "an untimed open");
+            assert!(close(me, untimed));
+            raised
+        });
+        let timer = Some(Uncontrolled::Timer.message().to_owned());
+        assert_eq!(raised, [timer.clone(), timer]);
+        1
+    };
+    // SAFETY: the task releases every word it makes.
+    let outcome = unsafe { run_task(&config, task) };
+    assert_eq!(outcome.unwrap(), EntryOutcome::Returned(1));
+    assert_eq!(domain.live_objects(), 0);
+}
+
+/// D-1836, D-671, D-652: in a case on a runtime a `fiber::timeout` arms
+/// on the case's heap: a limit of one second around a receive that never
+/// comes ends as an expired limit as soon as nothing else can act, with
+/// the case's clock one second on and no real second spent; a limit of
+/// zero is a deadline of the case's clock now, and fires at once too; an
+/// untimed open arms nothing. No timer is left on the runtime's heap.
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn timeout_a_timed_scope_open_in_a_case_panics() {
+fn timeout_in_a_case_waits_on_the_cases_clock() {
     for threads in THREADS {
         run_root(threads, |me| {
             let timers = pending_timers(me);
-            let (raised, zero) = in_a_case(me, || {
-                open_timed(me, Duration::from_secs(1));
-                let second = raised_message(me);
-                // SAFETY: the running fiber's context.
-                unsafe { cheby_rt_scope_open(ctx_of(me), true, i64::MAX, 999_999_999) };
-                let raised = [second, raised_message(me)];
-                assert_eq!(pending_timers(me), timers, "nothing was armed");
-                let untimed = open(me);
-                assert_eq!(raised_message(me), None, "an untimed open");
-                assert!(close(me, untimed));
+            let seen = in_a_case(me, || {
+                let case = crate::property::case_ref(me).unwrap();
                 let (tx, rx) = channel(me, 0);
-                let scope = open_timed(me, Duration::ZERO);
-                assert_eq!(raised_message(me), None, "a limit of zero");
+                let started = Instant::now();
+                let scope = open_timed(me, Duration::from_secs(1));
+                assert_eq!(pending_timers(me), timers, "the timer is the case's");
+                assert_eq!(case.timers_pending(), 1);
                 assert!(receive_raises(me, rx));
-                let succeeded = close_body(me, scope);
+                let second = verdict(me, close_body(me, scope));
+                let real = started.elapsed();
+                let after_second = case.clock();
+                let scope = open_timed(me, Duration::ZERO);
+                assert!(receive_raises(me, rx));
+                let zero = verdict(me, close_body(me, scope));
+                let after_zero = case.clock();
+                let untimed = open(me);
+                assert_eq!(case.timers_pending(), 0, "an untimed open arms nothing");
+                assert!(close(me, untimed));
                 drop_word(tx);
                 drop_word(rx);
-                (raised, verdict(me, succeeded))
+                (second, real, after_second, zero, after_zero)
             });
-            let timer = Some(Uncontrolled::Timer.message().to_owned());
-            assert_eq!(raised, [timer.clone(), timer]);
+            let (second, real, after_second, zero, after_zero) = seen;
+            assert_eq!(second, timed_out());
+            assert!(real < testing::hang(), "a second of the case took {real:?}");
+            assert_eq!(after_second, 1_000_000_000);
             assert_eq!(zero, timed_out());
+            assert_eq!(after_zero, after_second, "a deadline of now");
+            assert_eq!(pending_timers(me), timers);
             7
         });
     }

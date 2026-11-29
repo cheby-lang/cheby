@@ -148,6 +148,25 @@ test \"fails\" {
 }
 ";
 
+/// `FAILS` with a fiber spawned and joined in each case, so that the case
+/// records a world choice at the join (D-2047).
+const FAILS_IN_A_FIBER: &str = "//! A property that fails, with a fiber in each case.
+
+import std::fiber
+import std::gen
+import std::property
+
+test \"fails\" {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let assert Ok(doubled) = fiber::scope(fn(owner) {
+    let child = fiber::spawn(owner, fn() { n * 2 })
+    fiber::join(child)
+  })
+  assert doubled == n * 2
+  assert n < 5
+}
+";
+
 /// `FAILS` with a property that passes.
 const PASSES: &str = "//! A property that passes.
 
@@ -535,10 +554,11 @@ test \"util\" {
     );
 }
 
-/// A `js` entry is left alone on native, also by `--prune-failures`, while
-/// an entry that holds a world choice, which wave 1 cannot follow, is stale
-/// under the `native` word and under no target word, and so is a `native`
-/// entry whose token does not decode (D-1829, D-1963, D-1992).
+/// A `js` entry is left alone on native, also by `--prune-failures`. A
+/// token whose target byte names no target but that holds a world choice
+/// does not decode, so its entry is stale under the `native` word and under
+/// no target word, and so is a `native` entry whose token does not decode
+/// (D-1829, D-1963, D-2047, D-2062).
 #[test]
 #[cfg_attr(
     windows,
@@ -576,6 +596,88 @@ fn a_js_entry_is_left_alone() {
         .concat()
     );
     assert_eq!(package.failures().unwrap(), format!("{COMMENT}{kept}"));
+}
+
+/// An entry whose token holds world choices of `native` is followed on
+/// native, under the `native` word and under no target word: it passes and
+/// gains its `draw:` lines, with no note. One whose token names `js` is
+/// stale under either word (D-1835, D-2047, D-2062). The worlds are all
+/// zeros, which a strict run follows also when no decision reads them.
+/// That an entry without a word whose token names `js` is stale, judged
+/// like a `native` one (D-1992), is not settled by a decision yet.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
+)]
+fn a_native_entry_with_a_schedule_is_followed() {
+    let (package, token) = failed_once();
+    let (version, target, drawn, world) = parts(&token);
+    assert_eq!((target, world), (0, Vec::new()), "no world choice yet");
+    let native = joined(version, 1, &drawn, &[0, 0]);
+    let js = joined(version, 2, &drawn, &[0, 0]);
+    package.main(PASSES);
+    let (bare, native_word) = ("[app \"fails\" 1]", "[app \"fails\" 1 native]");
+    package.set_failures(
+        &[
+            entry(bare, &native, &[]),
+            entry(native_word, &native, &[]),
+            entry(bare, &js, &[]),
+            entry(native_word, &js, &[]),
+        ]
+        .concat(),
+    );
+    let out = package.test(&[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let notes = [stale(bare, &js), stale(native_word, &js)];
+    assert_eq!(out.stderr.lines().count(), 2, "{}", out.stderr);
+    for note in notes {
+        assert!(out.stderr.contains(&note), "{note} in {}", out.stderr);
+    }
+    let file = package.failures().unwrap();
+    for kept in [
+        entry(bare, &native, &["5"]),
+        entry(native_word, &native, &["5"]),
+        entry(bare, &js, &[]),
+        entry(native_word, &js, &[]),
+    ] {
+        assert!(file.contains(&kept), "{kept} in {file}");
+    }
+}
+
+/// An entry without a target word whose token holds world choices of
+/// `native` and fails is shrunk, reported and replaced by an entry with the
+/// `native` word, whose token keeps the target byte and drops the world's
+/// trailing zeros (D-1973, D-2047, D-2062). The property spawns and joins
+/// a fiber, so each case records a world choice at the join, which the
+/// shrinker lowers to 0.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
+)]
+fn a_failing_entry_with_a_world_gets_the_native_word() {
+    let package = Package::new(FAILS_IN_A_FIBER);
+    let out = package.test(&[]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    let token = token_of(&out.stdout);
+    assert_eq!(parts(&token).1, 1, "the first failure's token names native");
+    let (version, _, drawn, _) = parts(&token);
+    let mut larger = drawn.clone();
+    *larger.last_mut().unwrap() = 8;
+    let given = joined(version, 1, &larger, &[0, 0]);
+    package.set_failures(&entry("[app \"fails\" 1]", &given, &[]));
+    let out = package.test(&[]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    let reported = token_of(&out.stdout);
+    assert_eq!(reported, joined(version, 1, &drawn, &[]));
+    assert_eq!(
+        package.failures().unwrap(),
+        format!(
+            "{COMMENT}{}",
+            entry("[app \"fails\" 1 native]", &reported, &["5"])
+        )
+    );
 }
 
 /// With `--no-failure-file` a file that does not parse is not read, and a

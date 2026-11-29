@@ -374,7 +374,7 @@ pub(crate) struct ListenerState {
 }
 
 impl HandlePayload for ListenerState {
-    fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {
+    fn finalize(self, _: &mut dyn FnMut(Word)) {
         // Dropping the socket deregisters and closes it (D-982).
     }
 }
@@ -392,7 +392,7 @@ pub(crate) struct ConnectionState {
 }
 
 impl HandlePayload for ConnectionState {
-    fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {
+    fn finalize(self, _: &mut dyn FnMut(Word)) {
         // Dropping the socket deregisters and closes it (D-982).
     }
 }
@@ -902,9 +902,10 @@ unsafe fn scheduled<'a>(ctx: *mut ExecCtx, operation: &str) -> (&'a ExecCtx, &'a
     }
 }
 
-/// The interim panic of a kernel that opens a socket in a case of a
-/// property (D-1969), checked first, before the scheduler rule and before
-/// any socket is made: `net::listen`, `net::connect` and the TLS connect.
+/// The socket panic of a kernel that opens a socket in a case of a
+/// property until wave 4 (D-1969, D-2030): the case's ending (D-2049),
+/// checked first, before the scheduler rule and before any socket is made:
+/// `net::listen`, `net::connect` and the TLS connect.
 ///
 /// # Safety
 ///
@@ -926,24 +927,44 @@ unsafe fn str_arg<'a>(text: Word) -> &'a str {
         .unwrap_or_else(|| fatal(format_args!("{text:#x} is not a String")))
 }
 
-/// The payload of a borrowed `Listener`.
+/// The payload of a borrowed `Listener`, checked inside a case (D-1840,
+/// D-2055): a `Listener` from outside the case raises the handle panic,
+/// before anything else the kernel does, the socket ending of D-2030
+/// included. Unchecked for a null `ctx`, a Rust caller with no fiber.
 ///
 /// # Safety
 ///
-/// `listener` is a live `Listener` handle, borrowed for `'a`.
-unsafe fn listener_of<'a>(listener: Word) -> &'a ListenerState {
+/// `listener` is a live `Listener` handle, borrowed for `'a`; `ctx` is
+/// null or the running fiber, reached through an `@std_context` wrapper,
+/// inside the kernel's guard.
+unsafe fn listener_of<'a>(ctx: *mut ExecCtx, listener: Word) -> &'a ListenerState {
     // SAFETY: forwarded from the caller.
-    unsafe { handles::payload::<ListenerState>(listener, HandleKind::Listener) }
+    match unsafe { ctx.as_ref() } {
+        // SAFETY: forwarded from the caller.
+        Some(me) => unsafe {
+            handles::payload_in::<ListenerState>(me, listener, HandleKind::Listener)
+        },
+        // SAFETY: forwarded from the caller.
+        None => unsafe { handles::payload::<ListenerState>(listener, HandleKind::Listener) },
+    }
 }
 
-/// The payload of a borrowed `Connection`.
+/// The payload of a borrowed `Connection`, checked as [`listener_of`]
+/// checks.
 ///
 /// # Safety
 ///
-/// `connection` is a live `Connection` handle, borrowed for `'a`.
-unsafe fn connection_of<'a>(connection: Word) -> &'a ConnectionState {
+/// As for [`listener_of`], with `connection` a live `Connection`.
+unsafe fn connection_of<'a>(ctx: *mut ExecCtx, connection: Word) -> &'a ConnectionState {
     // SAFETY: forwarded from the caller.
-    unsafe { handles::payload::<ConnectionState>(connection, HandleKind::Connection) }
+    match unsafe { ctx.as_ref() } {
+        // SAFETY: forwarded from the caller.
+        Some(me) => unsafe {
+            handles::payload_in::<ConnectionState>(me, connection, HandleKind::Connection)
+        },
+        // SAFETY: forwarded from the caller.
+        None => unsafe { handles::payload::<ConnectionState>(connection, HandleKind::Connection) },
+    }
 }
 
 /// The outcome of a kernel's work as its `Result` word: a cancellation
@@ -983,7 +1004,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_listen(
         let result = listen_on(me, runtime, host, port);
         outcome(ctx, result, |state| {
             // SAFETY: the running fiber's context.
-            unsafe { handles::new_handle(ctx, HandleKind::Listener, Box::new(state)) }
+            unsafe { handles::new_handle(ctx, HandleKind::Listener, state) }
         })
     })
 }
@@ -997,7 +1018,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_listen(
 pub(crate) unsafe extern "C" fn cheby_net_sys_local_port(ctx: *mut ExecCtx, listener: Word) -> i64 {
     guarded(guard_ctx(ctx), || {
         // SAFETY: forwarded from the caller.
-        i64::from(unsafe { listener_of(listener) }.port)
+        i64::from(unsafe { listener_of(ctx, listener) }.port)
     })
 }
 
@@ -1019,11 +1040,11 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_accept(ctx: *mut ExecCtx, listener
         // SAFETY: forwarded from the caller.
         let (me, runtime) = unsafe { scheduled(ctx, "net::accept") };
         // SAFETY: forwarded from the caller.
-        let listener = unsafe { listener_of(listener) };
+        let listener = unsafe { listener_of(ctx, listener) };
         let result = accept_on(me, runtime, listener);
         outcome(ctx, result, |state| {
             // SAFETY: the running fiber's context.
-            unsafe { handles::new_handle(ctx, HandleKind::Connection, Box::new(state)) }
+            unsafe { handles::new_handle(ctx, HandleKind::Connection, state) }
         })
     })
 }
@@ -1050,7 +1071,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect(
         let result = connect_to(me, runtime, host, port);
         outcome(ctx, result, |state| {
             // SAFETY: the running fiber's context.
-            unsafe { handles::new_handle(ctx, HandleKind::Connection, Box::new(state)) }
+            unsafe { handles::new_handle(ctx, HandleKind::Connection, state) }
         })
     })
 }
@@ -1071,7 +1092,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_read_bytes(
         // SAFETY: forwarded from the caller.
         let (me, _) = unsafe { scheduled(ctx, "net::read_bytes") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(connection) };
+        let connection = unsafe { connection_of(ctx, connection) };
         let result = read_on(me, connection, limit);
         outcome(ctx, result, |data| match data {
             Some(data) => values::some(values::bytes(&data)),
@@ -1096,7 +1117,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_write_bytes(
         // SAFETY: forwarded from the caller.
         let (me, _) = unsafe { scheduled(ctx, "net::write_bytes") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(connection) };
+        let connection = unsafe { connection_of(ctx, connection) };
         // SAFETY: forwarded from the caller: the caller keeps `data` live
         // and unchanged for the whole call, waits included.
         let data = unsafe { values::bytes_of(data) };
@@ -1120,7 +1141,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_shutdown_write(
         // SAFETY: forwarded from the caller.
         let (me, _) = unsafe { scheduled(ctx, "net::shutdown_write") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(connection) };
+        let connection = unsafe { connection_of(ctx, connection) };
         let result = shutdown_on(me, connection);
         outcome(ctx, result, |()| values::nil())
     })
@@ -1138,7 +1159,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_close(ctx: *mut ExecCtx, connectio
         // SAFETY: forwarded from the caller.
         let _ = unsafe { scheduled(ctx, "net::close") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(connection) };
+        let connection = unsafe { connection_of(ctx, connection) };
         outcome(ctx, Ok(connection.socket.close()), |()| values::nil())
     })
 }
@@ -1158,7 +1179,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_close_listener(
         // SAFETY: forwarded from the caller.
         let _ = unsafe { scheduled(ctx, "net::close_listener") };
         // SAFETY: forwarded from the caller.
-        let listener = unsafe { listener_of(listener) };
+        let listener = unsafe { listener_of(ctx, listener) };
         outcome(ctx, Ok(listener.socket.close()), |()| values::nil())
     })
 }
@@ -1200,7 +1221,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect_tls(
             };
             outcome(ctx, result, |state| {
                 // SAFETY: the running fiber's context.
-                unsafe { handles::new_handle(ctx, HandleKind::Connection, Box::new(state)) }
+                unsafe { handles::new_handle(ctx, HandleKind::Connection, state) }
             })
         }
     })

@@ -1,0 +1,9 @@
+panicked at tests/ui/10-concurrency/property/outside_receiver_tail_in_case.cheby:17:12:
+property failed after 1 case, shrunk in 5 runs
+  draw at tests/ui/10-concurrency/property/outside_receiver_tail_in_case.cheby:17:12: 0
+panicked at tests/ui/10-concurrency/property/outside_receiver_tail_in_case.cheby:12:3:
+a Receiver from outside the case was used inside it
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwAA
+backtrace:
+  in ui_test::poll at tests/ui/10-concurrency/property/outside_receiver_tail_in_case.cheby:12:3
+  in ui_test::main::{fn#0} at tests/ui/10-concurrency/property/outside_receiver_tail_in_case.cheby:18:11

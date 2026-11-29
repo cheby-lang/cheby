@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @decisions: D-1834, D-2029, D-2067
+//! Inside a case the pick of `selector::select` among its ready arms is a choice
+//! of the world, in place of the fiber's generator. The property finds the case
+//! that takes the second ready arm, and the report names it by the line
+//! `select at <place>: arm 4 of 4`: the arm's place among all the selector's
+//! arms in the order they were added, counted from 1, the arm that is not ready
+//! and the timer arm included (§10.12).
+
+import std::channel
+import std::duration
+import std::property
+import std::selector
+
+fn main() {
+  use <- property::check()
+  let (idle_tx, idle_rx) = channel::new::<String>(1)
+  let (a_tx, a_rx) = channel::new::<String>(1)
+  let (b_tx, b_rx) = channel::new::<String>(1)
+  let assert Ok(_) = channel::send(a_tx, "a")
+  let assert Ok(_) = channel::send(b_tx, "b")
+  let arms = selector::new()
+    |> selector::receive(_, idle_rx, fn(_) { "idle" })
+    |> selector::receive(_, a_rx, fn(_) { "a" })
+    |> selector::after(_, duration::hours(1), fn() { "late" })
+    |> selector::receive(_, b_rx, fn(_) { "b" })
+  let taken = selector::select(arms)
+  let _ = channel::send(idle_tx, "idle")
+  assert taken == "a"
+}

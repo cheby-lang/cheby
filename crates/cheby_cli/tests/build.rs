@@ -3,8 +3,9 @@
 //! D-306, D-1025), user types among them, which the module records carry
 //! and the executable's start registers (D-919, D-920), and constants,
 //! which the program object carries as images and the start installs
-//! (D-979); the runtime archive's tool errors (D-929, D-930); and
-//! determinism (D-934).
+//! (D-979); the runtime archive's tool errors (D-929, D-930);
+//! determinism (D-934); and the code of controlled cases, which only an
+//! executable that uses `std::property` links (D-2092).
 //!
 //! Every test links against the runtime archive next to `cheby`
 //! (`target/<profile>/libcheby_rt_exe.a`): `cargo build -p cheby_rt_exe`
@@ -29,9 +30,14 @@ use cheby_test_support::process::{self, RunOutput};
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The examples' directory, `docs/examples`.
+fn examples() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples")
+}
+
 /// 001, as `docs/examples` has it.
 fn example_001() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/001_hello_world")
+    examples().join("001_hello_world")
 }
 
 /// A package `name` in `dir` with `src/main.cheby` holding `main`.
@@ -1509,4 +1515,256 @@ fn dyn_values_of_two_objects_are_equal_in_an_executable() {
         exe_out.stderr
     );
     assert_same(&out, &exe_out, &ran);
+}
+
+/// The runtime's text symbols of an executable whose mangled names
+/// `marked` accepts, leaving out an alias of other code: a symbol at an
+/// address that an unmarked symbol has too, which the merge of identical
+/// functions makes (such as a vector's growth for a type of the case code
+/// that grows as another type's does).
+fn runtime_functions_marked(exe: &Path, marked: impl Fn(&str) -> bool) -> Vec<String> {
+    use object::read::{Object as _, ObjectSymbol as _};
+    let bytes = std::fs::read(exe).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    let text: Vec<(u64, &str)> = file
+        .symbols()
+        .filter(|s| s.kind() == object::SymbolKind::Text)
+        .filter_map(|s| Some((s.address(), s.name().ok()?)))
+        .collect();
+    let unmarked: std::collections::BTreeSet<u64> = text
+        .iter()
+        .filter(|(_, name)| !marked(name))
+        .map(|&(address, _)| address)
+        .collect();
+    let mut out: Vec<String> = text
+        .iter()
+        .filter(|&&(address, name)| {
+            name.contains("13cheby_runtime") && marked(name) && !unmarked.contains(&address)
+        })
+        .map(|&(_, name)| name.to_owned())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether the mangled `name` names code of controlled cases: an item of
+/// the runtime's `sched::case` or `timer::case_time` module, or one
+/// generic over such an item. Both manglings spell those paths out as
+/// `5sched4case` and `9case_time` where they write them in full, but a v0
+/// name writes a path prefix it has written before as a back-reference
+/// (`B<offset>_`), so `sched::case` after another `sched` item reads
+/// `NtB<offset>_4case`: that form counts when the reference resolves to a
+/// path whose last name is `sched`.
+fn names_case_code(name: &str) -> bool {
+    if name.contains("5sched4case") || name.contains("9case_time") {
+        return true;
+    }
+    // A v0 name starts with `_R`, and with `__R` on Mach-O; its offsets
+    // count from the byte after the `R`.
+    let Some(body) = name.strip_prefix("_R").or_else(|| name.strip_prefix("__R")) else {
+        return false;
+    };
+    let body = body.as_bytes();
+    (0..body.len()).any(|at| {
+        body.get(at) == Some(&b'B')
+            && base62(body, at + 1).is_some_and(|(target, after)| {
+                body.get(after..after + 5) == Some(&b"4case"[..])
+                    && last_name(body, target, 0) == Some(&b"sched"[..])
+            })
+    })
+}
+
+/// A v0 base-62 number at `at` (`_` is 0, `<digits>_` is the digits'
+/// value plus one): the number and the offset after its `_`.
+fn base62(body: &[u8], at: usize) -> Option<(usize, usize)> {
+    let mut value: usize = 0;
+    let mut digits = 0;
+    let mut at = at;
+    loop {
+        let byte = *body.get(at)?;
+        at += 1;
+        let digit = match byte {
+            b'_' => {
+                return Some((if digits == 0 { 0 } else { value + 1 }, at));
+            }
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'z' => byte - b'a' + 10,
+            b'A'..=b'Z' => byte - b'A' + 36,
+            _ => return None,
+        };
+        value = value.checked_mul(62)?.checked_add(usize::from(digit))?;
+        digits += 1;
+    }
+}
+
+/// The last name of the v0 path at `at`, for the three forms a module
+/// path takes: a crate root (`C`), a nested path (`N`) and a
+/// back-reference (`B`); `None` for any other form, or past a depth that
+/// no real name reaches.
+fn last_name(body: &[u8], at: usize, depth: usize) -> Option<&[u8]> {
+    path_end(body, at, depth).map(|(name, _)| name)
+}
+
+/// [`last_name`] and the offset after the path.
+fn path_end(body: &[u8], at: usize, depth: usize) -> Option<(&[u8], usize)> {
+    if depth > 64 {
+        return None;
+    }
+    match *body.get(at)? {
+        b'C' => identifier(body, at + 1),
+        b'N' => {
+            let (_, after) = path_end(body, at + 2, depth + 1)?;
+            identifier(body, after)
+        }
+        b'B' => {
+            let (target, after) = base62(body, at + 1)?;
+            let (name, _) = path_end(body, target, depth + 1)?;
+            Some((name, after))
+        }
+        _ => None,
+    }
+}
+
+/// A v0 identifier at `at`, with its optional disambiguator
+/// (`s<base-62>`): its bytes and the offset after it.
+fn identifier(body: &[u8], at: usize) -> Option<(&[u8], usize)> {
+    let mut at = at;
+    if body.get(at) == Some(&b's') {
+        at = base62(body, at + 1)?.1;
+    }
+    if body.get(at) == Some(&b'u') {
+        at += 1;
+    }
+    let digits = body
+        .get(at..)?
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    let length: usize = std::str::from_utf8(body.get(at..at + digits)?)
+        .ok()?
+        .parse()
+        .ok()?;
+    at += digits;
+    if body.get(at) == Some(&b'_') {
+        at += 1;
+    }
+    Some((body.get(at..at + length)?, at + length))
+}
+
+/// The back-reference form that the plain marks miss, taken from a dev
+/// archive: a `Vec::from_iter` over a closure of `CaseInner::dissolve`,
+/// which names `sched::fiber` first.
+#[test]
+fn case_code_names_include_back_references() {
+    const V0: &str = "__RNvXNtNtCs6eGy9mWPo3p_5alloc3vec14spec_from_iterINtB4_3VecNtNtNtCseqIbKXk6vQi_\
+        13cheby_runtime5sched5fiber8FiberRefEINtB2_12SpecFromIterBU_INtNtNtNtCsjSAAZcmtVt9_4core4iter\
+        8adapters3map3MapINtNtB2h_6filter6FilterINtNtNtB2l_5slice4iter7IterMutNtNtBY_4case6MemberENC\
+        NvMs1_B3T_NtB3T_9CaseInner8dissolve0ENCB4d_s_0EE9from_iterB10_";
+    assert!(!V0.contains("5sched4case"));
+    assert!(names_case_code(V0));
+    // The same name with the reference pointing at `sched::fiber`.
+    assert!(!names_case_code(
+        &V0.replace("NtNtBY_4case", "NtNtBW_4case")
+    ));
+    assert!(names_case_code(
+        "_RNvNtNtCseqIbKXk6vQi_13cheby_runtime5sched4case7closing"
+    ));
+    assert!(names_case_code(
+        "_ZN13cheby_runtime5sched5timer9case_time8CaseTime4fire17h0123456789abcdefE"
+    ));
+    assert!(!names_case_code(
+        "_RNvMNtNtCseqIbKXk6vQi_13cheby_runtime5sched5fiberNtB2_8FiberRef4case"
+    ));
+}
+
+/// Builds the package at `root` and asserts that its executable holds no
+/// code of controlled cases, and holds the scheduler's workers, so the
+/// symbol table was read.
+fn assert_no_case_code(root: &Path, tmp: &Path, name: &str) {
+    let (_, exe) = built(root, tmp, name);
+    let scheduler = runtime_functions_marked(&exe, |symbol| symbol.contains("5sched6worker"));
+    assert!(
+        !scheduler.is_empty(),
+        "{name}: no function of the scheduler's workers"
+    );
+    let case = runtime_functions_marked(&exe, names_case_code);
+    assert!(case.is_empty(), "{name}: {case:#?}");
+}
+
+/// D-2092: an executable that does not use `std::property` links none of
+/// the code of controlled cases. 001's executable holds no function of
+/// the runtime's `sched::case` module, none of the case's time
+/// (`timer::case_time`) and no drop of a case object, which the rest of
+/// the runtime reaches only through the table that `sys_case_begin`
+/// installs; its scheduler is there, so the symbol table was read.
+#[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn build_links_no_case_code_without_property() {
+    let tmp = FreshDir::create("cheby-build-no-case").unwrap();
+    let root = tmp.path().join("hello_world");
+    copy_dir(&example_001(), &root);
+    assert_no_case_code(&root, tmp.path(), "hello_world");
+}
+
+/// A program that reaches the kernels a case changes: fibers, scopes,
+/// channels, selectors with a timer arm, sleeps, timeouts and clocks,
+/// children and `process::exit`, files, sockets and logs.
+const KERNELS_MAIN: &str = "//! Reaches the kernels of fibers, channels, selectors, time, children,\n//! files, sockets and logs, with no property.\n\nimport std::bytes\nimport std::channel\nimport std::duration\nimport std::fiber\nimport std::file\nimport std::io\nimport std::log\nimport std::net\nimport std::process\nimport std::result\nimport std::selector\nimport std::time\n\n/// Spawns, yields, joins and cancels in a scope, over a channel.\nfn fibers() -> Result<Int, fiber::Panic> {\n  let (tx, rx) = channel::new(1)\n  fiber::scope(fn(owner) {\n    let sender = fiber::spawn(owner, fn() { channel::send(tx, 1) })\n    fiber::yield_now()\n    let _ = fiber::join(sender)\n    let got = channel::receive(rx)\n    fiber::cancel(owner)\n    case got {\n      Ok(n) => n\n      Err(_) => 0\n    }\n  })\n}\n\n/// Waits on a channel and a timer arm, times a sleep out and reads the\n/// clock.\nfn timers() -> Bool {\n  let (_, rx): (channel::Sender<Int>, channel::Receiver<Int>) = channel::new(0)\n  let picked = selector::new()\n    |> selector::receive(_, rx, fn(_) { False })\n    |> selector::after(_, duration::milliseconds(1), fn() { True })\n    |> selector::select\n  let slept = fiber::timeout(duration::milliseconds(1), fn() { time::sleep(duration::hours(1)) })\n  let _ = time::now()\n  case slept {\n    Ok(_) => False\n    Err(_) => picked\n  }\n}\n\n/// Writes, reads and removes a file.\nfn files() -> Result<Nil, io::Error> {\n  file::with_temp_dir(fn(dir) {\n    let path = \"{dir}/note.txt\"\n    use _ <- result::try(file::with_create(path, fn(handle) { file::write_line(handle, \"hi\") }))\n    use line <- result::try(file::with_open(path, file::read_line))\n    io::println(\"{line:?}\")\n    file::remove_file(path)\n  })\n}\n\n/// Connects to a listener of its own and writes to it.\nfn sockets() -> Result<Nil, io::Error> {\n  use listener <- result::try(net::listen(\"127.0.0.1\", 0))\n  let port = net::local_port(listener)\n  use connection <- result::try(net::connect(\"127.0.0.1\", port))\n  use _ <- result::try(net::write_bytes(connection, bytes::from_string(\"hi\")))\n  use _ <- result::try(net::close(connection))\n  net::close_listener(listener)\n}\n\nfn main() {\n  log::info(\"start\")\n  let counted = fibers()\n  let timed = timers()\n  io::println(\"{counted:?} {timed}\")\n  let ran = process::run(process::command(\"true\", []))\n  let wrote = files()\n  let talked = sockets()\n  case (ran, wrote, talked) {\n    (Ok(_), Ok(_), Ok(_)) => Nil\n    _ => process::exit(1)\n  }\n}\n";
+
+/// D-2092 for every module whose kernels decide or keep time inside a
+/// case: a program that reaches them, and the examples of fibers,
+/// supervisors, contexts, logs and children, none of which uses
+/// `std::property`, link no code of controlled cases either.
+#[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn build_links_no_case_code_from_any_kernel() {
+    let tmp = FreshDir::create("cheby-build-no-case-kernels").unwrap();
+    let mut roots = vec![(
+        package(tmp.path(), "kernels", KERNELS_MAIN),
+        String::from("kernels"),
+    )];
+    for example in [
+        "013_dining_philosophers",
+        "019_supervisor",
+        "031_web_scraper",
+        "033_request_context",
+        "034_logging",
+        "036_process",
+    ] {
+        let root = tmp.path().join(example);
+        copy_dir(&examples().join(example), &root);
+        roots.push((root, example.to_owned()));
+    }
+    std::thread::scope(|threads| {
+        for (root, name) in &roots {
+            threads.spawn(|| assert_no_case_code(root, tmp.path(), name));
+        }
+    });
+}
+
+/// A property whose cases spawn a fiber that sleeps, run from `main`.
+const PROPERTY_MAIN: &str = "//! A property whose cases spawn a fiber that sleeps, run from `main`.\n\nimport std::duration\nimport std::fiber\nimport std::gen\nimport std::io\nimport std::property\nimport std::time\n\n/// Every case spawns a fiber that sleeps `n` hours, and joins it.\nfn sleeps() {\n  use n <- property::for_all(gen::int_between(0, 9))\n  let joined = fiber::scope(fn(owner) {\n    let sleeper = fiber::spawn(owner, fn() {\n      time::sleep(duration::hours(n))\n      n\n    })\n    fiber::join(sleeper)\n  })\n  assert joined == Ok(n)\n}\n\nfn main() {\n  sleeps()\n  io::println(\"every case joined its sleeper\")\n}\n";
+
+/// D-2092's other side: an executable that uses `std::property` with
+/// fibers and timers reaches the case code through the table, links it,
+/// and runs as `cheby run` does.
+#[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn build_links_case_code_with_property() {
+    let tmp = FreshDir::create("cheby-build-case").unwrap();
+    let root = package(tmp.path(), "sleepers", PROPERTY_MAIN);
+    let (build, exe) = built(&root, tmp.path(), "sleepers");
+    let case = runtime_functions_marked(&exe, names_case_code);
+    assert!(!case.is_empty(), "no code of controlled cases");
+    let ran = process::run(Command::new(&exe), None, TIMEOUT).unwrap();
+    assert_eq!(
+        ran.stdout, "every case joined its sleeper\n",
+        "{}",
+        ran.stderr
+    );
+    assert_eq!(ran.status, Some(0));
+    let cache = fresh_cache();
+    let run = cheby(&root, &["run"], &cache, &[]);
+    assert_same(&build, &ran, &run);
 }

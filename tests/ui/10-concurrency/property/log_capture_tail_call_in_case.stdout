@@ -1,0 +1,12 @@
+test ui_test "a switch inside a tail-called capture" ... FAILED
+
+---- ui_test "a switch inside a tail-called capture" ----
+property failed after 6 cases, shrunk in 10 runs
+  switch at tests/ui/10-concurrency/property/log_capture_tail_call_in_case.cheby:20:3 in log::capture: fiber 1 acts
+panicked at tests/ui/10-concurrency/property/log_capture_tail_call_in_case.cheby:32:12:
+assertion failed: seen == Ok(Some(Err(Nil)))
+  left: Ok(None)
+ right: Ok(Some(Err(Nil)))
+seed: 1  replay: AQEC-eyo5YSYmAmA4MnklPqQBgIAAQ
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

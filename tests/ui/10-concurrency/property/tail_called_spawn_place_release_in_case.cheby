@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @flags: --release
+// @decisions: D-2099, D-2029, D-2087
+//! Under the release profile, `fiber::spawn` may be inlined into the function that tail-calls it,
+//! and the calls copied from its body take that call as their location: `(spawned at …)` names the
+//! spawn in `start` (§10.12). The body sees the message of fiber 3 only when fiber 3 acts before
+//! the body's `receive_now`.
+
+import std::channel
+import std::fiber
+import std::property
+
+fn start(owner: fiber::Scope, tx: channel::Sender<Int>) -> fiber::Fiber<Nil> {
+  fiber::spawn(owner, fn() { let _ = channel::send_now(tx, 1) })
+}
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      let second = fiber::spawn(owner, fn() { start(owner, tx) })
+      let _ = fiber::join(second)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(None)
+  })
+}

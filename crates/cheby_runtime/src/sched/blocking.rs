@@ -117,6 +117,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
+use super::case_hooks::InTurnWait;
 use super::deadlock::{self, PoolPending};
 use super::{
     AfterSwitch, CodeToken, FiberRef, Shared, WaitHeader, WaitState, begin_park, cancel_park,
@@ -221,6 +222,10 @@ fn wait_for_job<R: Send + 'static>(
     job: impl FnOnce() -> R + Send + 'static,
     hooks: &Hooks,
 ) -> R {
+    // D-1841, D-2065: a member of a controlled case keeps its turn while it
+    // waits on the job or runs it inline; it marks itself, since the pool
+    // clears the blocking flag before its wake.
+    let _turn = InTurnWait::begin(me);
     match me.sched.runtime() {
         Some(runtime) if enter(runtime) => on_pool(pool, me, runtime, job, hooks),
         // A stop gave up on the pool (D-815): the
@@ -565,6 +570,9 @@ pub(crate) fn run_blocking_claiming_in<R: Send + 'static>(
     hooks: &Hooks,
 ) -> Result<R, Cancelled> {
     cancel::check(me)?;
+    // D-1841, D-2065: as in `wait_for_job`, the wait stays inside the
+    // member's turn.
+    let _turn = InTurnWait::begin(me);
     match me.sched.runtime() {
         Some(runtime) if enter(runtime) => on_pool_detached(pool, me, runtime, job, hooks),
         // Inline (D-692, D-815), as `run_blocking_in`: the job runs on this

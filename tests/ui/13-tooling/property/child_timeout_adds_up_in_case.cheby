@@ -1,0 +1,37 @@
+// @mode: run-pass
+// @decisions: D-2069, D-2031
+//! The real time that a timer of a case waits beside a child adds up over the case's idles. A
+//! `fiber::timeout` of 200 ms around reading a child that writes a line every 50 ms for two
+//! seconds fires while the child still writes, although no single idle lasts 200 ms, and the
+//! case's clock then reads 200 ms more, the timer's deadline (§10.12).
+
+import std::duration
+import std::fiber
+import std::io
+import std::process
+import std::property
+import std::time
+
+/// The number of lines left in `reader`, after `n`.
+fn read_all(reader: process::Reader, n: Int) -> Int {
+  case process::read_line(reader) {
+    Ok(Some(_)) => read_all(reader, n + 1)
+    _ => n
+  }
+}
+
+fn main() {
+  use <- property::with_cases(1)
+  use <- property::check()
+  let lines = "i=0; while [ $i -lt 40 ]; do echo $i; sleep 0.05; i=$((i+1)); done"
+  let spec = process::command("sh", ["-c", lines])
+  let before = time::monotonic()
+  let assert Ok(outcome) = process::with_child(spec, fn(child) {
+    Ok(fiber::timeout(duration::milliseconds(200), fn() { read_all(process::stdout(child), 0) }))
+  })
+  let moved = duration::show(time::elapsed(before))
+  case outcome {
+    Ok(n) => io::println("read all {n} lines")
+    Err(_) => io::println("the timeout fired first; the clock moved by {moved}")
+  }
+}

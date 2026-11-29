@@ -1412,8 +1412,8 @@ pub enum RuntimeFn {
     EffectCheck,
     /// `(timed: Bool, seconds: Int, nanoseconds: Int) -> Scope`: opens a
     /// scope (D-693). Result owned. May raise only out of memory and, in a
-    /// case of a property, the interim panic of a timed open (D-1969), both
-    /// before anything is open.
+    /// case of a property on the thread backend, the uncontrolled panic of
+    /// a timed open (D-1969, D-2036), both before anything is open.
     ScopeOpen,
     /// `(scope: Value owned, unwound: Bool) -> Bool`: waits for the
     /// scope's fibers, closes it and decides (D-693, D-666). Consumes the

@@ -1,0 +1,12 @@
+test ui_test "a switch at a captured log call" ... FAILED
+
+---- ui_test "a switch at a captured log call" ----
+property failed after 1 case, shrunk in 4 runs
+  switch at tests/ui/10-concurrency/property/log_capture_switch_in_case.cheby:30:29 in log::info: fiber 1 acts
+panicked at tests/ui/10-concurrency/property/log_capture_switch_in_case.cheby:35:12:
+assertion failed: seen == Ok(Some(Err(Nil)))
+  left: Ok(None)
+ right: Ok(Some(Err(Nil)))
+seed: 0  replay: AQEC5ryQ7tbQkQf97fy6zrCKBQIAAQ
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

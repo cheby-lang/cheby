@@ -71,7 +71,7 @@ use parking_lot::Mutex;
 
 use super::deadlock::{self, IoPending};
 use super::fiber::{AfterSwitch, Unlock, begin_park, cancel_park, park};
-use super::{Shared, WaitHeader, WaitState, wake};
+use super::{Shared, WaitHeader, WaitState, case_hooks, wake};
 use crate::ctx::ExecCtx;
 use crate::fiber_ops::cancel::{self, Cancelled};
 
@@ -563,6 +563,16 @@ impl IoHandle {
         dir: Direction,
         op: &mut dyn FnMut() -> io::Result<T>,
     ) -> Result<io::Result<T>, Cancelled> {
+        // In a case, the wait's switch site: the operation of the kernel's
+        // decision and the user's call, which the line of a pick that passes
+        // the turn on from it, or of the decision after a firing that wakes
+        // it, names (D-2029, D-2079). Taken with no lock held, cleared when
+        // the wait returns.
+        let _site = if me.sched.case() != 0 {
+            case_hooks::SwitchSite::begin(me)
+        } else {
+            None
+        };
         loop {
             // A fiber targeted by a cancellation tries nothing more, also
             // after a dispatcher's wake that won the header first: a
@@ -594,8 +604,9 @@ impl IoHandle {
                 cancel_park(me);
                 return Ok(Err(busy()));
             }
-            // Arm: the waiter, and its domain's count.
-            let pending = counts.map(|counts| counts.io_armed());
+            // Arm: the waiter, and its domain's count; in a controlled case
+            // also its case's count of waits on the system (D-2044, D-1971).
+            let pending = counts.map(|counts| counts.io_armed(case_hooks::of(me)));
             *state.slot(dir) = Some(Waiter {
                 header: Arc::clone(&header),
                 pending: pending.clone(),

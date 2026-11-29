@@ -1,0 +1,30 @@
+// @mode: run-pass
+// @decisions: D-2082, D-2031
+//! The real time that a timer of a case waits counts only from the timer's arming. A case first
+//! waits two seconds for a child with no timer armed, and then a `fiber::timeout` of 1500 ms around
+//! a child that ends at once returns the child's status: the two seconds of idle time before it was
+//! armed are no part of its wait. The case's clock has not moved (§10.12). The child `true` has
+//! 1500 ms of real time to start and end, a margin wide enough for a loaded machine, and the idle
+//! before the arming is longer than the timeout, so a wait that counted it would fire.
+
+import std::duration
+import std::fiber
+import std::io
+import std::process
+import std::property
+import std::time
+
+fn main() {
+  use <- property::with_cases(1)
+  use <- property::check()
+  let before = time::monotonic()
+  let assert Ok(_) = process::run(process::command("sleep", ["2"]))
+  let outcome = fiber::timeout(duration::milliseconds(1500), fn() {
+    process::run(process::command("true", []))
+  })
+  let moved = duration::show(time::elapsed(before))
+  case outcome {
+    Ok(Ok(process::Exited(0))) => io::println("the child ended first; the clock moved by {moved}")
+    _ => io::println("the timeout fired")
+  }
+}

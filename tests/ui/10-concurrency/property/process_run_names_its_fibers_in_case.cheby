@@ -1,0 +1,32 @@
+// @mode: run-fail
+// @decisions: D-2029, D-2080, D-2085
+//! The fibers that `process::run` starts for a child's streams are members of the case: their spawn
+//! place is the user's call of `process::run`, and every decision inside the call, theirs and the
+//! calling fiber's, is named `process::run` at that call (§10.12). The case fails when the spawned
+//! fiber sends between the body's two reads, which a switch inside `process::run` allows. The token
+//! is that of a failing case with such a switch: a shrink of that case would keep a simpler world
+//! without it (D-2048).
+//! A change to the decision points can move the token off that case: then find the case again
+//! and replace the token.
+
+import std::channel
+import std::fiber
+import std::process
+import std::property
+
+fn main() {
+  use <- property::with_replay("AQEC7JDp5tzZkw7J-efxtdafBwYAAAAAAAI")
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let reads = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() { let _ = channel::send_now(tx, 2) })
+      let early = channel::receive_now(rx)
+      let ran = process::run(process::command("true", []))
+      let late = channel::receive_now(rx)
+      assert ran == Ok(process::Exited(0))
+      (early, late)
+    }
+    assert reads != Ok((None, Some(Ok(2))))
+  })
+}

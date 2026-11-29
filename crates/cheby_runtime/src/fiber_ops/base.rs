@@ -232,7 +232,7 @@ impl HandlePayload for FiberHandle {
     /// The last copy of the handle is gone: nobody can join the fiber any
     /// more, so its result is released now if it has one, or as soon as
     /// the fiber returns (D-670, D-707).
-    fn finalize(self: Box<Self>, release: &mut dyn FnMut(Word)) {
+    fn finalize(self, release: &mut dyn FnMut(Word)) {
         let value = {
             let mut state = self.0.state.lock();
             state.handle_gone = true;

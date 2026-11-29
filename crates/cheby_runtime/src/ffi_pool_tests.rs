@@ -1824,7 +1824,7 @@ struct ThreadProbe {
 }
 
 impl HandlePayload for ThreadProbe {
-    fn finalize(self: Box<Self>, _release: &mut dyn FnMut(Word)) {
+    fn finalize(self, _release: &mut dyn FnMut(Word)) {
         let probe = &self.probe;
         let on_pool = thread::current().name() == Some(THREAD_NAME);
         probe.drop_on_pool.store(on_pool, Ordering::SeqCst);
@@ -1846,9 +1846,9 @@ impl HandlePayload for ThreadProbe {
 /// A new handle of `kind`, owned by the running fiber `me`, whose finalizer
 /// reports to `probe`.
 fn std_handle(me: &ExecCtx, probe: &Arc<Probe>, kind: HandleKind) -> Word {
-    let payload = Box::new(ThreadProbe {
+    let payload = ThreadProbe {
         probe: Arc::clone(probe),
-    });
+    };
     // SAFETY: the running fiber's control block.
     unsafe { new_handle(ctx_ptr(me), kind, payload) }
 }

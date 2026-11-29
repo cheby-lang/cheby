@@ -563,7 +563,7 @@ fn println(text: &str) {
     let word = string_word(text);
     // SAFETY: a live `String`, borrowed.
     unsafe {
-        cheby_io_println(word);
+        cheby_io_println(ptr::null_mut(), word);
         rc::drop(word);
     }
 }

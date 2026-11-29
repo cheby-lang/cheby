@@ -7,28 +7,34 @@
 //! the others are Rust-level fibers on a `Runtime`, as
 //! `fiber_ops::detached_tests`, whose harness they use.
 //!
-//! The interim panics of D-1969 are tested here for the spawn kernels and
-//! the select, beside their own tests for the sleep (`time_tests`), the
-//! timed scope (`fiber_ops::timeout_tests`) and the sockets
+//! The uncontrolled endings of D-1969, D-2030 and D-2036 are tested here
+//! for their texts and their marks, and for the select on the thread
+//! backend, beside their own tests for the thread backend's spawns
+//! (`fiber_ops::case_tests`), sleep (`time_tests`) and timed scope
+//! (`fiber_ops::timeout_tests`), and for the sockets on every host
 //! (`net_tests`), which use [`in_a_case`] and [`raised_message`].
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use parking_lot::Mutex;
 
 use super::{
-    CASE_SCOPE_OPENER, Mode, Recorded, Session, SessionEntry, SessionInit, SessionResults,
-    TAIL_CALLED, Uncontrolled, Verdict, begin, case_backtrace, case_open, cut_at_case_scope,
-    draw_begin, draw_end, drawing, end, end_case, fail_report, hash_seed, holds_run,
-    keep_backtrace, label, last_backtrace, last_draws, last_labels, last_record, last_spans,
-    last_values, note, read, session_entries, session_of, session_record, session_verdict,
-    set_stream, skip, start, status, stream, uncontrolled, verdict_code, world,
+    CASE_SCOPE_OPENER, Mode, Recorded, RecordedTarget, Session, SessionEntry, SessionInit,
+    SessionResults, TAIL_CALLED, Uncontrolled, Verdict, begin, case_backtrace, case_open,
+    cut_at_case_scope, cut_outer_runner_frames, draw_begin, draw_end, drawing, end, end_case,
+    fail_report, hash_seed, holds_run, keep_backtrace, label, last_backtrace, last_draws,
+    last_labels, last_record, last_spans, last_values, last_world, note, read, session_entries,
+    session_of, session_record, session_verdict, set_stream, skip, start, status, stream,
+    uncontrolled, verdict_code,
 };
+use super::{CaseFlags, begin_case, case_id, case_ref, case_seen, derives_stream, enter_case};
+use super::{end_case_as, last_ending};
 use crate::abi::{PanicKind, Word};
 use crate::alloc::Domain;
 use crate::ctx::ExecCtx;
 use crate::entry::{EntryConfig, EntryMode, EntryOutcome, current_seed, run_task};
 use crate::fiber_ops::cancel::cheby_fiber_sys_cancel;
-use crate::fiber_ops::detached::cheby_fiber_sys_spawn_detached;
 use crate::fiber_ops::detached_tests::{
     close_scope, config, detach, new_channel, open_scope, release, runtime, send_on, spawn_into,
     until_cancelled, yield_until,
@@ -38,13 +44,13 @@ use crate::fiber_ops::select::{
     cheby_selector_sys_add_after, cheby_selector_sys_add_receive, cheby_selector_sys_new,
     cheby_selector_sys_select_now, cheby_selector_sys_wait,
 };
-use crate::fiber_ops::spawn::{cheby_fiber_sys_spawn, cheby_fiber_sys_spawn_with_stack};
 use crate::fiber_ops::testing::cancel_running_fiber_at_next_entry;
-use crate::generic::tests::closure;
 use crate::panic::{PanicReport, UNKNOWN_LOCATION};
+use crate::sched::case::Ending;
+use crate::sched::case::{CaseMode, CaseRef, FinishSeen, Phase, Seen, World};
 use crate::sched::{DetachedGroup, Runtime, testing};
 use crate::unwind::record::{UnwindRecord, start_panic, take_unwound};
-use crate::{capture, values};
+use crate::{capture, context, values};
 
 const THREADS: [usize; 3] = [1, 2, 4];
 
@@ -151,8 +157,8 @@ fn strict_reads_overrun_above_the_bound_and_report_unread_choices() {
 }
 
 /// D-1963, D-1986: a generated case reads nothing from a prefix; its
-/// choices come from the sink alone, and the world sequence stays empty
-/// in wave 1 (D-1804).
+/// choices come from the sink alone, and its world is empty (D-1804,
+/// D-2038).
 #[test]
 fn generated_cases_record_what_the_sink_appends() {
     on_entry(|me| {
@@ -164,7 +170,11 @@ fn generated_cases_record_what_the_sink_appends() {
         for choice in [7, 0, 3] {
             assert!(note(me, choice));
         }
-        assert_eq!(world(me), Vec::<i64>::new());
+        let world = World {
+            stream: 41,
+            ..World::default()
+        };
+        assert_eq!(case_seen(me).unwrap().world, world);
         assert_eq!(end_case(me), 0);
         assert_eq!(last_record(me), [7, 0, 3]);
         end(me);
@@ -392,7 +402,7 @@ fn without_a_session_the_session_kernels_do_nothing() {
         generated(me);
         end_case(me);
         session_verdict(me, 0, verdict_code::FAILED);
-        session_record(me, 1, "AAA".to_owned(), -1);
+        session_record(me, 1, "AAA".to_owned(), -1, 0);
         assert!(session_of(me).is_none());
         end(me);
     });
@@ -400,7 +410,9 @@ fn without_a_session_the_session_kernels_do_nothing() {
 
 /// D-1830: a test's session gives the kernels its seed, cases, name and
 /// entries, and takes back verdicts, recorded entries and the properties
-/// started, which the host takes after the teardown.
+/// started, which the host takes after the teardown. A recorded entry
+/// names the target its token's byte names: none, `native` or `js`
+/// (D-2047, D-2062).
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_sessions_results_are_taken_after_the_teardown() {
@@ -451,8 +463,9 @@ fn a_sessions_results_are_taken_after_the_teardown() {
         session_verdict(me, 3, verdict_code::UNFOLLOWABLE);
         session_verdict(me, 2, verdict_code::FAILED);
         session_verdict(me, 2, verdict_code::NOT_DETERMINISTIC);
-        session_record(me, 1, "DDD".to_owned(), 3);
-        session_record(me, 2, "EEE".to_owned(), -1);
+        session_record(me, 1, "DDD".to_owned(), 3, 0);
+        session_record(me, 2, "EEE".to_owned(), -1, 1);
+        session_record(me, 2, "FFF".to_owned(), -1, 2);
         end(me);
         1
     });
@@ -474,12 +487,21 @@ fn a_sessions_results_are_taken_after_the_teardown() {
                     token: "DDD".to_owned(),
                     draws: vec!["1".to_owned()],
                     replaces: Some(3),
+                    target: None,
                 },
                 Recorded {
                     property: 2,
                     token: "EEE".to_owned(),
                     draws: vec!["1".to_owned()],
                     replaces: None,
+                    target: Some(RecordedTarget::Native),
+                },
+                Recorded {
+                    property: 2,
+                    token: "FFF".to_owned(),
+                    draws: vec!["1".to_owned()],
+                    replaces: None,
+                    target: Some(RecordedTarget::Js),
                 },
             ],
         }
@@ -881,7 +903,7 @@ fn each_repl_entry_counts_its_properties_from_one() {
 }
 
 // ---------------------------------------------------------------------
-// The interim panics (D-1969)
+// The uncontrolled endings (D-1969, D-2030, D-2036)
 // ---------------------------------------------------------------------
 
 /// The fiber's context pointer, as kernels take it.
@@ -916,9 +938,11 @@ pub(crate) fn raised_message(me: &ExecCtx) -> Option<String> {
     }
 }
 
-/// D-1969: the three messages, word for word.
+/// D-1969, D-2030, D-2071: the three messages, word for word: the socket's
+/// names the simulated network, and the thread backend's two keep wave 1's
+/// texts.
 #[test]
-fn the_interim_panics_name_what_the_case_did() {
+fn the_uncontrolled_panics_name_what_the_case_did() {
     assert_eq!(
         Uncontrolled::Fiber.message(),
         "a case spawned a fiber, and controlled cases are not built yet"
@@ -929,7 +953,11 @@ fn the_interim_panics_name_what_the_case_did() {
     );
     assert_eq!(
         Uncontrolled::Socket.message(),
-        "a case opened a socket, and controlled cases are not built yet"
+        "a case opened a socket, and the simulated network is not built yet"
+    );
+    assert_eq!(
+        Ending::Uncontrolled(Uncontrolled::Socket).text(),
+        "panicked at <unknown location>:\na case opened a socket, and the simulated network is not built yet"
     );
 }
 
@@ -958,18 +986,19 @@ fn only_an_open_case_panics() {
     });
 }
 
-/// D-1997: an interim panic marks the open case before it is raised, so
-/// `sys_case_end` reports it even when a scope of the body caught the
-/// panic. The first mark stays; a skip is reported beside it; the next
-/// case begins unmarked. The mark drops the backtrace kept before it, and
-/// the first one kept after it, the marked panic's, stays.
+/// D-1997, D-2049, D-2053: an uncontrolled panic ends the open case before it is
+/// raised, so `sys_case_end` reports the ending even when a scope of the
+/// body caught the panic. The first ending stays; a skip is reported beside
+/// it; the next case begins with none. The ending drops the backtrace kept
+/// before it, and the first one kept after it, the ending's panic's, stays.
 #[test]
-fn an_interim_panic_marks_its_case() {
+fn an_uncontrolled_panic_ends_its_case() {
     on_entry(|me| {
         let raise = |what| {
             crate::unwind::guard::guarded(Some(ctx_of(me)), || uncontrolled(me, what));
             raised_message(me)
         };
+        let shown = |what: Uncontrolled| Ending::Uncontrolled(what).text();
         assert!(start(me) > 0);
         generated(me);
         keep_backtrace(me, Box::from("backtrace:\n  earlier\n"));
@@ -985,95 +1014,34 @@ fn an_interim_panic_marks_its_case() {
         assert_eq!(
             raise(Uncontrolled::Timer).as_deref(),
             Some(Uncontrolled::Timer.message()),
-            "a marked case still panics"
+            "a case with an ending still panics"
         );
         keep_backtrace(me, Box::from("backtrace:\n  later\n"));
         let kept = marked.unwrap_or_else(|| String::from("backtrace:\n  marked\n"));
-        assert_eq!(case_backtrace(me), Some(kept));
-        assert_eq!(end_case(me), status::SPAWNED, "the first mark stays");
+        assert_eq!(case_backtrace(me), Some(kept.clone()));
+        assert_eq!(end_case(me), status::ENDED, "the first ending stays");
+        assert_eq!(last_ending(me), shown(Uncontrolled::Fiber));
+        assert_eq!(last_backtrace(me), Some(kept));
         generated(me);
         skip(me);
         assert_eq!(
             raise(Uncontrolled::Socket).as_deref(),
             Some(Uncontrolled::Socket.message())
         );
-        assert_eq!(end_case(me), status::SKIPPED | status::OPENED);
+        assert_eq!(end_case(me), status::SKIPPED | status::ENDED);
+        assert_eq!(last_ending(me), shown(Uncontrolled::Socket));
         generated(me);
         assert_eq!(
             raise(Uncontrolled::Timer).as_deref(),
             Some(Uncontrolled::Timer.message())
         );
-        assert_eq!(end_case(me), status::ARMED);
+        assert_eq!(end_case(me), status::ENDED);
+        assert_eq!(last_ending(me), shown(Uncontrolled::Timer));
         generated(me);
-        assert_eq!(end_case(me), 0, "a mark does not outlive its case");
+        assert_eq!(end_case(me), 0, "an ending does not outlive its case");
+        assert_eq!(last_ending(me), "");
         end(me);
     });
-}
-
-/// D-1969: `fiber::spawn`, `fiber::spawn_with_stack` and
-/// `fiber::spawn_detached` in a case panic before they reserve anything:
-/// the scope gets no member and no handle is made. Between cases and
-/// outside a property they spawn as before.
-#[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn a_case_that_spawns_a_fiber_panics() {
-    for threads in [1, 4] {
-        let runtime = runtime(threads);
-        let domain = Domain::new();
-        let group = DetachedGroup::new();
-        let outcome = root_in(&runtime, &domain, &group, |me| {
-            let members = me.conc.group().unwrap().live();
-            let scope = open_scope(me);
-            // Never called: each spawn below panics first.
-            let function = closure(&[values::int_word(0)]);
-            let raised = in_a_case(me, || {
-                // The case's body scope, as the runner's `fiber::scope`.
-                let body = open_scope(me);
-                // SAFETY: the running fiber's context, a live scope and a
-                // live closure, borrowed.
-                unsafe { cheby_fiber_sys_spawn(ctx_of(me), body, function) };
-                let spawned = raised_message(me);
-                // SAFETY: as above.
-                unsafe { cheby_fiber_sys_spawn_with_stack(ctx_of(me), body, 1 << 20, function) };
-                let with_stack = raised_message(me);
-                // SAFETY: the running fiber's context and a live closure.
-                unsafe { cheby_fiber_sys_spawn_detached(ctx_of(me), function) };
-                let detached = raised_message(me);
-                assert!(!close_scope(me, body), "the body scope keeps the panic");
-                // SAFETY: the running fiber's context, right after a failed
-                // close.
-                release(unsafe { cheby_fiber_take_failure(ctx_of(me)) });
-                [spawned, with_stack, detached]
-            });
-            release(function);
-            let fiber = Some(Uncontrolled::Fiber.message().to_owned());
-            assert_eq!(raised, [fiber.clone(), fiber.clone(), fiber]);
-            assert_eq!(
-                me.conc.group().unwrap().live(),
-                members,
-                "no detached fiber joined the group"
-            );
-            // Between the cases of a run, and with no run, a spawn works.
-            assert!(start(me) > 0);
-            let between = spawn_into(me, scope, |_| values::nil());
-            end(me);
-            let outside = spawn_into(me, scope, |_| values::nil());
-            let ran = Arc::new(AtomicBool::new(false));
-            let seen = Arc::clone(&ran);
-            detach(me, move |_| {
-                seen.store(true, Ordering::SeqCst);
-                values::nil()
-            });
-            yield_until(me, || ran.load(Ordering::SeqCst));
-            assert!(close_scope(me, scope));
-            release(between);
-            release(outside);
-            1
-        });
-        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
-        runtime.shutdown();
-        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
-    }
 }
 
 /// A selector of one timer arm of `seconds` and `nanoseconds` and, when
@@ -1100,28 +1068,35 @@ fn selector_of(me: &ExecCtx, seconds: i64, nanoseconds: i64, rx: Option<Word>) -
     }
 }
 
-/// D-1969: a `select` in a case with a timer arm that is pending (one
-/// second) or never ends panics, even when its receive arm is ready, and
-/// takes nothing; `select_now` with a pending timer arm and a `select`
-/// whose only timer arm has elapsed do not panic. Outside the case the
-/// same selects work as before.
+/// D-2036, D-2071: on the thread backend, which has no controlled cases
+/// until M6, a `select` in a case with a timer arm that is pending (one
+/// second) or never ends fails the case with wave 1's panic, even when its
+/// receive arm is ready, and takes nothing; `select_now` with a pending
+/// timer arm and a `select` whose only timer arm has elapsed do not panic.
+/// Outside the case the same selects work as before. On a runtime a select
+/// in a case arms its timer on the case's heap (`select_tests`).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn a_select_with_a_pending_timer_arm_panics_in_a_case() {
-    let runtime = runtime(2);
+fn a_select_with_a_pending_timer_arm_panics_in_a_case_on_the_thread_backend() {
     let domain = Domain::new();
-    let group = DetachedGroup::new();
-    let outcome = root_in(&runtime, &domain, &group, |me| {
-        let (tx, rx) = new_channel(me, 1);
-        assert_eq!(
-            send_on(me, tx, values::int_word(5)),
-            Some(Ok(values::nil()))
-        );
-        let pending = selector_of(me, 1, 0, Some(rx));
-        let endless = selector_of(me, i64::MAX, 999_999_999, None);
-        let elapsed = selector_of(me, 0, 0, None);
-        let alone = selector_of(me, 1, 0, None);
-        let (raised, now, zero) = in_a_case(me, || {
+    let config = EntryConfig {
+        domain: Arc::clone(&domain),
+        ..EntryConfig::new(EntryMode::Test)
+    };
+    on_entry_with(&config, |me| {
+        let (raised, now, zero, made) = in_a_case(me, || {
+            // The channel and the selectors are made in the case, since one
+            // made outside it may not be used inside (D-2055); outside the
+            // case nothing is checked.
+            let (tx, rx) = new_channel(me, 1);
+            assert_eq!(
+                send_on(me, tx, values::int_word(5)),
+                Some(Ok(values::nil()))
+            );
+            let pending = selector_of(me, 1, 0, Some(rx));
+            let endless = selector_of(me, i64::MAX, 999_999_999, None);
+            let elapsed = selector_of(me, 0, 0, None);
+            let alone = selector_of(me, 1, 0, None);
+            let made = [pending, endless, elapsed, alone, tx, rx];
             // SAFETY: the running fiber's context and live selectors,
             // borrowed.
             unsafe {
@@ -1133,9 +1108,10 @@ fn a_select_with_a_pending_timer_arm_panics_in_a_case() {
                 assert_eq!(raised_message(me), None, "select_now");
                 let zero = cheby_selector_sys_wait(ctx_of(me), elapsed);
                 assert_eq!(raised_message(me), None, "an elapsed arm");
-                (raised, now, zero)
+                (raised, now, zero, made)
             }
         });
+        let [pending, endless, elapsed, alone, tx, rx] = made;
         let timer = Some(Uncontrolled::Timer.message().to_owned());
         assert_eq!(raised, [timer.clone(), timer]);
         assert_eq!(now, values::none(), "a pending timer arm is not ready");
@@ -1156,10 +1132,7 @@ fn a_select_with_a_pending_timer_arm_panics_in_a_case() {
         for word in [pending, endless, elapsed, alone, tx, rx] {
             release(word);
         }
-        1
     });
-    assert_eq!(outcome, EntryOutcome::Returned(1));
-    runtime.shutdown();
     assert_eq!(domain.live_objects(), 0);
 }
 
@@ -1285,7 +1258,7 @@ fn the_kept_backtrace_is_cut_at_the_case_scope() {
         cut(&format!("{body}{runner}{outer}"), "").as_deref(),
         Some("backtrace:\n  in demo::small at a.cheby:2:10\n")
     );
-    // No opener: the no-frames line of an interim panic (D-2007), and a
+    // No opener: the no-frames line of an uncontrolled panic (D-2007), and a
     // walk capped inside the body, are kept as they are, the walk's count
     // of the frames it did not print included.
     assert_eq!(
@@ -1350,6 +1323,39 @@ fn a_cut_without_frames_says_why() {
     );
 }
 
+/// D-2053, D-2009's second part: a backtrace of a panic raised on a
+/// detached member loses only the outer frames of `std::property`,
+/// `std::random` and `std::fiber`, up to the first frame of other code,
+/// each with its fold line; the walk's last line stays. A walk that ends in
+/// a cap, one with nothing but those frames, and the no-frames line are
+/// kept whole.
+#[test]
+fn a_detached_members_backtrace_loses_only_the_runners_outer_frames() {
+    let outside = "  <called from outside Cheby code>\n";
+    let own = "  in demo::small at a.cheby:2:10\n  in demo::main::{fn#1} at a.cheby:9:5\n";
+    let runner = "  in std::fiber::spawn_detached::{fn#0}\n  in std::fiber::run\n  \
+                  in std::fiber::run\n  in std::fiber::run\n  (repeated 2 more times)\n";
+    let cut = |text: &str| String::from(cut_outer_runner_frames(&format!("backtrace:\n{text}")));
+    assert_eq!(
+        cut(&format!("{own}{runner}{outside}")),
+        format!("backtrace:\n{own}{outside}")
+    );
+    assert_eq!(cut(&format!("{own}{runner}")), format!("backtrace:\n{own}"));
+    // Frames of those modules that the fiber's own code called stay, and
+    // so does everything when the fiber's closure is outermost.
+    let called = "  in std::fiber::raise\n  in demo::main::{fn#1} at a.cheby:9:5\n";
+    for text in [format!("{own}{outside}"), format!("{called}{outside}")] {
+        assert_eq!(cut(&text), format!("backtrace:\n{text}"));
+    }
+    for text in [
+        format!("{own}{runner}  (12 more frames)\n  (more frames not walked)\n"),
+        format!("{runner}{outside}"),
+        "  <no frames: the panic was raised in runtime code>\n".to_owned(),
+    ] {
+        assert_eq!(cut(&text), format!("backtrace:\n{text}"), "{text}");
+    }
+}
+
 /// D-1999, D-2009: a case keeps its panic's backtrace cut, and a text
 /// without the opener's frame unchanged.
 #[test]
@@ -1389,8 +1395,1915 @@ fn the_case_scope_opener_opens_the_case_scope() {
     let body = source.get(start..).unwrap();
     let body = body.get(..body.find("\n}\n").unwrap()).unwrap();
     assert!(body.contains("sys_case_hash_seed("), "{body}");
+    let scope = body.find("fiber::scope(fn(_) {").expect(body);
+    let inside = body.get(scope..).unwrap();
+    let enter = inside.find("sys_case_enter()").expect(body);
+    let generator = inside.find("random::with_generator(").expect(body);
     assert!(
-        body.contains("fiber::scope(fn(_) { random::with_generator("),
-        "{body}"
+        enter < generator,
+        "the scope is marked first (D-2039): {body}"
     );
+}
+
+// ---------------------------------------------------------------------
+// The case object, the case word and the members (D-2038, D-2040)
+
+/// Runs `body` on a fiber that `me` spawns as `sched::create_fiber`
+/// makes every fiber, ends it as a base frame does
+/// (`property::release`), and yields until it has ended; returns what
+/// `body` returned.
+fn on_a_spawned_fiber<T: Send + 'static>(
+    me: &ExecCtx,
+    body: impl FnOnce(&ExecCtx) -> T + Send + 'static,
+) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    testing::spawn(me, false, move |fiber| {
+        let value = body(fiber);
+        super::release(fiber);
+        tx.send(value).unwrap();
+    });
+    loop {
+        match rx.try_recv() {
+            Ok(value) => return value,
+            Err(_) => testing::yield_turn(me),
+        }
+    }
+}
+
+/// The numbers of the members of the fiber's case, in order; none
+/// without a case.
+fn member_numbers(me: &ExecCtx) -> Vec<u32> {
+    case_seen(me).map_or_default(|seen| seen.members.iter().map(|&(number, _)| number).collect())
+}
+
+/// Whether a stream is current after `context::enter` of the empty
+/// context on `me`: a derived one inside a case (D-1961), none outside.
+fn enter_of_empty_derives(me: &ExecCtx) -> bool {
+    // SAFETY: the running fiber's context.
+    let empty = unsafe { context::cheby_context_sys_empty(ctx_of(me)) };
+    // SAFETY: a live context, borrowed.
+    let outer = unsafe { context::enter(me, empty) };
+    let derived = context::stream_parts(me).0.0;
+    // SAFETY: what `enter` returned, after the body.
+    unsafe { context::leave(me, outer) };
+    release(empty);
+    derived
+}
+
+/// D-2038: the body's fiber gets the case's id as its case word when the
+/// case begins, as member 1 and the acting one, and loses it when the case
+/// ends, by `end_case` or by the run's end; a run between its cases has
+/// none. Every case has a new id, and the world and the timer-race flag of
+/// `sys_case_begin` are the case's.
+#[test]
+fn a_case_word_lives_from_the_begin_to_the_end_of_its_case() {
+    on_entry(|me| {
+        assert_eq!(me.sched.case(), 0);
+        assert!(start(me) > 0);
+        assert_eq!(me.sched.case(), 0, "a run between its cases");
+        assert!(!derives_stream(me));
+        generated(me);
+        let first = me.sched.case();
+        assert_ne!(first, 0);
+        assert_eq!(case_id(me), first);
+        assert_eq!(
+            case_seen(me),
+            Some(Seen {
+                members: vec![(1, Phase::Acting)],
+                acting: Some(1),
+                mode: CaseMode::Controlled,
+                world: World::default(),
+                entered: false,
+                closed: false,
+            })
+        );
+        assert!(derives_stream(me));
+        let case = case_ref(me).unwrap();
+        end_case(me);
+        assert_eq!(me.sched.case(), 0);
+        assert_eq!(case_seen(me), None);
+        assert!(has_closed(&case), "{:?}", case.seen());
+        assert!(!derives_stream(me));
+        let flags = CaseFlags {
+            render: false,
+            keep_output: true,
+            races: true,
+        };
+        begin_case(me, Mode::Lenient, vec![0, 0], vec![2, 0, 1], 0, flags);
+        let second = me.sched.case();
+        assert!(second > first, "ids are never reused");
+        assert_eq!(
+            case_seen(me).unwrap().world,
+            World {
+                mode: Mode::Lenient,
+                prefix: vec![2, 0, 1],
+                stream: 0,
+                render: false,
+                races: true,
+            }
+        );
+        let case = case_ref(me).unwrap();
+        end(me);
+        assert_eq!(me.sched.case(), 0, "the run's end closes its open case");
+        assert_eq!(case_seen(me), None);
+        assert!(has_closed(&case), "{:?}", case.seen());
+    });
+}
+
+/// D-2047: the last case keeps the world choices it recorded, for the
+/// token and the shrinker (`sys_run_world`): one per decision with two
+/// candidates or more, zeros included; a case with no such decision records
+/// none. A strict replay that leaves non-zero world choices unread cannot be
+/// followed, and one that leaves only zeros can. The next case clears them.
+#[test]
+fn the_last_case_keeps_its_world_choices() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        assert_eq!(last_world(me), Vec::<i64>::new(), "no case ended yet");
+        begin_case(
+            me,
+            Mode::Strict,
+            vec![4],
+            vec![0, 3, 0],
+            0,
+            CaseFlags::default(),
+        );
+        assert!(note(me, read(me, 9)));
+        let case = case_ref(me).unwrap();
+        assert_eq!(case.decide_now(1), 0, "one candidate reads nothing");
+        assert_eq!([4, 4, 4].map(|n| case.decide_now(n)), [0, 3, 0]);
+        assert_eq!(end_case(me), 0);
+        assert_eq!(last_world(me), [0, 3, 0]);
+        assert_eq!(last_record(me), [4]);
+        let strict = |world: Vec<i64>| {
+            begin_case(me, Mode::Strict, Vec::new(), world, 0, CaseFlags::default());
+            let read = case_ref(me).unwrap().decide_now(2);
+            (read, end_case(me))
+        };
+        assert_eq!(strict(vec![1, 2]), (1, status::UNREAD));
+        assert_eq!(strict(vec![1, 0, 0]), (1, 0), "only zeros are left");
+        assert_eq!(last_world(me), [1]);
+        generated(me);
+        assert_eq!(last_world(me), Vec::<i64>::new(), "the next case clears it");
+        assert_eq!(end_case(me), 0);
+        assert_eq!(last_world(me), Vec::<i64>::new());
+        end(me);
+    });
+}
+
+/// D-2047: a world choice past the end of the prefix reads 0 in every mode
+/// and is recorded; one above its bound is read as the bound, and a strict
+/// replay marks it as an overrun.
+#[test]
+fn world_choices_clamp_overrun_and_read_zero_past_the_end() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        let replay = |mode, world: Vec<i64>, decisions: &[usize]| {
+            begin_case(me, mode, Vec::new(), world, 0, CaseFlags::default());
+            let case = case_ref(me).unwrap();
+            let read: Vec<usize> = decisions.iter().map(|&n| case.decide_now(n)).collect();
+            (read, end_case(me), last_world(me))
+        };
+        assert_eq!(
+            replay(Mode::Lenient, vec![5, 1], &[3, 2, 2]),
+            (vec![2, 1, 0], 0, vec![2, 1, 0]),
+            "lenient: clamped, then 0 past the end"
+        );
+        assert_eq!(
+            replay(Mode::Strict, vec![5], &[3]),
+            (vec![2], status::OVERRUN, vec![2]),
+            "strict: above the bound is an overrun"
+        );
+        assert_eq!(
+            replay(Mode::Strict, vec![1], &[2, 2, 2]),
+            (vec![1, 0, 0], 0, vec![1, 0, 0]),
+            "strict: 0 past the end"
+        );
+        end(me);
+    });
+}
+
+/// D-2037: every decision counts, one with a single candidate too, and
+/// records nothing; a pick with no candidate is no decision. The decision
+/// after the 100,000th ends the case with the limit, which no other
+/// ending replaces, and the case then counts nothing more (D-2050).
+#[test]
+fn the_limit_ends_a_case_at_its_decision_100001() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        generated(me);
+        let case = case_ref(me).unwrap();
+        assert_eq!(case.decide_now(0), 0);
+        assert_eq!(case.walked(), (Vec::new(), 0), "no candidate, no decision");
+        for _ in 0..crate::sched::case::MAX_DECISIONS {
+            assert_eq!(case.decide_now(1), 0);
+        }
+        assert_eq!(case.walked(), (Vec::new(), 100_000));
+        assert_eq!(case.ending(), None, "100,000 decisions are allowed");
+        assert_eq!(case.decide_now(1), 0);
+        assert_eq!(case.ending(), Some(Ending::Limit));
+        assert_eq!(case.seen().mode, CaseMode::Draining);
+        assert!(!case.end_now(Ending::Deadlock(String::from("later"))));
+        assert_eq!(case.decide_now(3), 0, "a draining case takes the first");
+        assert_eq!(case.walked(), (Vec::new(), 100_001), "and counts nothing");
+        assert_eq!(end_case(me), status::ENDED);
+        assert_eq!(last_ending(me), "case did not finish in 100000 decisions");
+        assert_eq!(last_backtrace(me), None, "the limit keeps no backtrace");
+        end(me);
+    });
+}
+
+/// D-2046: a generated case's walk follows its stream: two cases of one
+/// stream make the same choices, and the first option is taken about three
+/// times in four; the walk takes nothing from the drawn stream.
+#[test]
+fn the_walk_of_a_generated_case_follows_its_stream() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        let walk = |stream: u64| {
+            begin_case(
+                me,
+                Mode::Generate,
+                Vec::new(),
+                Vec::new(),
+                stream,
+                CaseFlags::default(),
+            );
+            let case = case_ref(me).unwrap();
+            let choices: Vec<usize> = (0..400).map(|_| case.decide_now(3)).collect();
+            assert_eq!(end_case(me), 0);
+            assert_eq!(
+                last_world(me),
+                choices
+                    .iter()
+                    .map(|&c| i64::try_from(c).unwrap())
+                    .collect::<Vec<_>>()
+            );
+            choices
+        };
+        let first = walk(0x1234_5678);
+        assert_eq!(walk(0x1234_5678), first, "one stream, one walk");
+        assert_ne!(walk(0x8765_4321), first, "another stream walks otherwise");
+        let stays = first.iter().filter(|&&choice| choice == 0).count();
+        assert!((250..=380).contains(&stays), "{stays} of 400 stayed");
+        assert!(first.iter().all(|&choice| choice < 3));
+        end(me);
+    });
+}
+
+/// D-2049, D-2050, D-2053: the first ending wins and freezes the world: the
+/// case then takes the first candidate, records and counts nothing, and its
+/// report keeps no backtrace for a deadlock.
+#[test]
+fn the_first_ending_wins_and_the_case_drains() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        begin_case(
+            me,
+            Mode::Strict,
+            Vec::new(),
+            vec![2],
+            0,
+            CaseFlags::default(),
+        );
+        let case = case_ref(me).unwrap();
+        assert_eq!(case.decide_now(3), 2);
+        keep_backtrace(me, Box::from("backtrace:\n  body\n"));
+        let blocked =
+            String::from("all fibers are blocked\n  blocked in channel::receive at a:1:1");
+        assert!(case.end_now(Ending::Deadlock(blocked.clone())));
+        assert!(!case.end_now(Ending::Limit), "the first ending wins");
+        assert!(!case.end_now(Ending::Uncontrolled(Uncontrolled::Socket)));
+        assert_eq!(case.decide_now(3), 0);
+        assert_eq!(case.walked(), (vec![2], 1));
+        keep_backtrace(me, Box::from("backtrace:\n  after\n"));
+        assert_eq!(end_case(me), status::ENDED);
+        assert_eq!(last_ending(me), blocked);
+        assert_eq!(last_backtrace(me), None);
+        end(me);
+    });
+}
+/// Whether `case` has closed: it is marked closed, no fiber is left in its
+/// list (the body's fiber left at the close) and its scope is dropped.
+fn has_closed(case: &CaseRef) -> bool {
+    let seen = case.seen();
+    seen.closed && seen.members.is_empty() && !seen.entered && case.scope().is_none()
+}
+
+/// D-1962, D-2045: the flags of `sys_case_begin` are bits 1, 2 and 4, and
+/// any other bit is refused.
+#[test]
+fn the_flags_of_a_case_are_three_bits() {
+    assert_eq!(CaseFlags::from_bits(0), Some(CaseFlags::default()));
+    assert_eq!(
+        CaseFlags::from_bits(5),
+        Some(CaseFlags {
+            render: true,
+            keep_output: false,
+            races: true,
+        })
+    );
+    assert_eq!(
+        CaseFlags::from_bits(2),
+        Some(CaseFlags {
+            render: false,
+            keep_output: true,
+            races: false,
+        })
+    );
+    assert_eq!(CaseFlags::from_bits(8), None);
+    assert_eq!(CaseFlags::from_bits(-1), None);
+}
+
+/// D-2039: `sys_case_enter`, first in the body of the runner's scope,
+/// records that scope, the fiber's innermost, as the case's, and not a
+/// scope around it; the case's close drops it. The word is set before the
+/// scope opens.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn the_case_scope_is_the_scope_that_enters_the_case() {
+    let runtime = runtime(1);
+    let domain = Domain::new();
+    let group = DetachedGroup::new();
+    let outcome = root_in(&runtime, &domain, &group, |me| {
+        let outer = open_scope(me);
+        let around = me.conc.innermost_scope().unwrap();
+        assert!(start(me) > 0);
+        generated(me);
+        assert_ne!(me.sched.case(), 0, "the word is set before the scope opens");
+        let case = case_ref(me).unwrap();
+        let body = open_scope(me);
+        let innermost = me.conc.innermost_scope().unwrap();
+        enter_case(me);
+        let recorded = case.scope().unwrap();
+        assert!(Arc::ptr_eq(&recorded, &innermost), "the body's scope");
+        assert!(!Arc::ptr_eq(&recorded, &around), "not the scope around it");
+        drop((recorded, innermost, around));
+        assert!(close_scope(me, body));
+        assert!(case.seen().entered, "the scope stays until the case closes");
+        end_case(me);
+        assert!(has_closed(&case), "{:?}", case.seen());
+        end(me);
+        assert!(close_scope(me, outer));
+        1
+    });
+    assert_eq!(outcome, EntryOutcome::Returned(1));
+    runtime.shutdown();
+    assert_eq!(domain.live_objects(), 0);
+}
+
+/// D-2038, D-2051: every way out of a case clears the body's case word and
+/// closes the case (the body's fiber leaves its list and its scope goes):
+/// `end_case`, the run's end with the case open, a scope's close that a
+/// cancellation passed through when the scope is older than the run, the
+/// same close when the case opened inside the scope, and the base frame of
+/// a fiber that leaves its case open.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn every_end_of_a_case_clears_its_word_and_closes_it() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            let mut ends: Vec<(&str, u64, CaseRef)> = Vec::new();
+            assert!(start(me) > 0);
+            generated(me);
+            let case = case_ref(me).unwrap();
+            end_case(me);
+            ends.push(("end_case", me.sched.case(), case));
+            generated(me);
+            let case = case_ref(me).unwrap();
+            end(me);
+            ends.push(("the run's end", me.sched.case(), case));
+            let older = open_scope(me);
+            assert!(start(me) > 0);
+            generated(me);
+            enter_case(me);
+            let case = case_ref(me).unwrap();
+            cancel_running_fiber_at_next_entry(me);
+            assert!(testing::entry_check(me), "the cancellation is delivered");
+            assert!(!close_scope(me, older));
+            assert!(!holds_run(me), "the run that started inside goes");
+            ends.push(("a close past an older scope", me.sched.case(), case));
+            assert!(start(me) > 0);
+            let inside = open_scope(me);
+            generated(me);
+            enter_case(me);
+            let case = case_ref(me).unwrap();
+            cancel_running_fiber_at_next_entry(me);
+            assert!(testing::entry_check(me), "the cancellation is delivered");
+            assert!(!close_scope(me, inside));
+            assert!(holds_run(me), "the run stays");
+            ends.push(("a close past a case opened inside", me.sched.case(), case));
+            end(me);
+            let (word, case) = on_a_spawned_fiber(me, |fiber| {
+                assert!(start(fiber) > 0);
+                generated(fiber);
+                let case = case_ref(fiber).unwrap();
+                super::release(fiber);
+                (fiber.sched.case(), case)
+            });
+            ends.push(("the base frame", word, case));
+            for (end, word, case) in ends {
+                assert_eq!(word, 0, "the word after {end}");
+                assert!(has_closed(&case), "the case after {end}: {:?}", case.seen());
+            }
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2040, D-1813, D-1961: a fiber spawned inside a case is a member: it
+/// has the case's word, reaches the run, so it labels the case and draws
+/// into it, derives a stream at `context::enter` of a context without
+/// one, and a property it starts is refused and not counted. Its end lets
+/// only its own reference go: the run and the case stay open on the
+/// body's fiber, and it leaves the case's list.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_fiber_spawned_in_a_case_is_a_member_of_it() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            assert_eq!(start(me), 1);
+            begin(me, Mode::Generate, Vec::new(), 0, true, true);
+            context::push_stream(me, true, 11);
+            let id = me.sched.case();
+            let seen = on_a_spawned_fiber(me, |member| {
+                let word = member.sched.case();
+                let numbers = member_numbers(member);
+                let open = case_open(member);
+                label(member, "member".to_owned());
+                let draw = draw_begin(member);
+                let noted = note(member, 5);
+                draw_end(
+                    member,
+                    "  draw at a.cheby:3:1: 5".to_owned(),
+                    "5".to_owned(),
+                );
+                let derived = enter_of_empty_derives(member);
+                let refused = start(member);
+                (word, numbers, open, draw, noted, derived, refused)
+            });
+            assert_eq!(seen, (id, vec![1, 2], true, 1, true, true, 0));
+            assert!(holds_run(me), "a member's end does not close the run");
+            assert!(group_running(me));
+            assert_eq!(me.sched.case(), id);
+            assert_eq!(
+                case_seen(me).unwrap().members,
+                [(1, Phase::Acting)],
+                "the member left the case"
+            );
+            context::pop_stream(me);
+            assert_eq!(end_case(me), 0);
+            assert_eq!(last_labels(me), ["member"]);
+            assert_eq!(last_record(me), [5]);
+            assert_eq!(last_draws(me), "  draw at a.cheby:3:1: 5\n");
+            end(me);
+            assert_eq!(start(me), 2, "the member's start was not counted");
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2038, D-2040: a fiber that a member spawns is a member too, numbered
+/// after it; a fiber spawned outside every case, before the property or
+/// between its cases, has case word 0, holds no run and derives no stream.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_child_of_a_member_is_a_member_and_a_fiber_outside_a_case_is_none() {
+    /// What a fiber outside every case sees: its word, whether it holds a
+    /// run or a case, and whether it derives a stream.
+    fn outside(fiber: &ExecCtx) -> (u64, bool, bool, bool) {
+        let derived = enter_of_empty_derives(fiber);
+        (
+            fiber.sched.case(),
+            holds_run(fiber),
+            case_seen(fiber).is_some(),
+            derived,
+        )
+    }
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            context::push_stream(me, true, 3);
+            let before = on_a_spawned_fiber(me, outside);
+            assert_eq!(before, (0, false, false, false), "before the property");
+            assert!(start(me) > 0);
+            generated(me);
+            let id = me.sched.case();
+            let (child, grandchild) = on_a_spawned_fiber(me, |member| {
+                let grandchild = on_a_spawned_fiber(member, |fiber| {
+                    label(fiber, "grandchild".to_owned());
+                    let numbers = member_numbers(fiber);
+                    (fiber.sched.case(), numbers, case_open(fiber))
+                });
+                (member.sched.case(), grandchild)
+            });
+            assert_eq!(child, id);
+            assert_eq!(grandchild, (id, vec![1, 2, 3], true));
+            assert_eq!(case_seen(me).unwrap().members, [(1, Phase::Acting)]);
+            end_case(me);
+            assert_eq!(last_labels(me), ["grandchild"]);
+            let between = on_a_spawned_fiber(me, outside);
+            assert_eq!(between, (0, false, false, false), "between the cases");
+            end(me);
+            context::pop_stream(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2040, D-2051: a member that outlives its case, because the finish's
+/// fallback dissolved the case around it, sees no open case also once the
+/// body's fiber has begun the next one: its property kernels raise the
+/// cancellation, and it draws nothing into the next case.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_member_sees_only_its_own_case() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            assert!(start(me) > 0);
+            generated(me);
+            let mailbox = Arc::new(testing::Mailbox::default());
+            let wakes = Arc::clone(&mailbox);
+            let (tx, rx) = std::sync::mpsc::channel();
+            testing::spawn(me, false, move |member| {
+                // A wait that no cancellation breaks: the finish's fallback
+                // leaves the member behind.
+                wakes.receive(member);
+                let ctx = Some(ctx_of(member));
+                crate::unwind::guard::guarded(ctx, || case_open(member));
+                let asked = matches!(take_unwound(member), Some(UnwindRecord::Cancel));
+                crate::unwind::guard::guarded(ctx, || draw_begin(member));
+                let drew = matches!(take_unwound(member), Some(UnwindRecord::Cancel));
+                super::release(member);
+                tx.send((asked, drew)).unwrap();
+            });
+            end_case(me);
+            generated(me);
+            mailbox.send(1, false);
+            let seen = loop {
+                match rx.try_recv() {
+                    Ok(seen) => break seen,
+                    Err(_) => testing::yield_turn(me),
+                }
+            };
+            assert_eq!(seen, (true, true), "the member's kernels raised");
+            assert!(!drawing(me), "the member started no draw");
+            assert_eq!(end_case(me), 0);
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2040, D-1966, D-1986: a member that opens a scope in its case and
+/// closes it after an unwinding (a panic inside a draw) ends only its own
+/// draw: the member, the body's fiber and the case keep the run, and the
+/// case stays open.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_members_scope_close_ends_its_draw_and_leaves_the_case_open() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            assert_eq!(start(me), 1);
+            generated(me);
+            let id = me.sched.case();
+            let seen = on_a_spawned_fiber(me, |member| {
+                let scope = open_scope(member);
+                let began = draw_begin(member);
+                panic_with(member, "in a generator", None);
+                let returned = close_scope(member, scope);
+                (
+                    began,
+                    returned,
+                    drawing(member),
+                    holds_run(member),
+                    case_open(member),
+                )
+            });
+            assert_eq!(seen, (0, false, false, true, true));
+            assert!(holds_run(me), "the body keeps the run");
+            assert!(group_running(me));
+            assert_eq!(me.sched.case(), id);
+            assert!(case_open(me), "the case stays open");
+            assert_eq!(draw_begin(me), 0, "the next draw starts");
+            draw_end(me, String::new(), String::new());
+            assert_eq!(end_case(me), 0);
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2040, D-2051: a member whose case has ended, left behind by the
+/// finish's fallback, changes nothing of the body's next case: a scope it
+/// opened in its case and closes during a draw of the next case leaves
+/// that draw running, and a fiber it spawns then joins no case, holds no
+/// run and derives no stream, since the finish cleared its case word.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_member_of_an_ended_case_changes_nothing_of_the_next_case() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            assert!(start(me) > 0);
+            generated(me);
+            let opened = Arc::new(AtomicBool::new(false));
+            let mailbox = Arc::new(testing::Mailbox::default());
+            let (was_opened, wakes) = (Arc::clone(&opened), Arc::clone(&mailbox));
+            let (tx, rx) = std::sync::mpsc::channel();
+            testing::spawn(me, false, move |member| {
+                let scope = open_scope(member);
+                was_opened.store(true, Ordering::SeqCst);
+                // A wait that no cancellation breaks: the finish's fallback
+                // leaves the member behind.
+                wakes.receive(member);
+                let returned = close_scope(member, scope);
+                let child = on_a_spawned_fiber(member, |fiber| {
+                    let derived = enter_of_empty_derives(fiber);
+                    (
+                        fiber.sched.case(),
+                        holds_run(fiber),
+                        case_seen(fiber).is_some(),
+                        derived,
+                    )
+                });
+                super::release(member);
+                tx.send((returned, child)).unwrap();
+            });
+            yield_until(me, || opened.load(Ordering::SeqCst));
+            let first = case_ref(me).unwrap();
+            end_case(me);
+            generated(me);
+            assert_eq!(draw_begin(me), 0);
+            mailbox.send(1, false);
+            let seen = loop {
+                match rx.try_recv() {
+                    Ok(seen) => break seen,
+                    Err(_) => testing::yield_turn(me),
+                }
+            };
+            assert_eq!(seen, (true, (0, false, false, false)));
+            assert!(drawing(me), "the next case's draw still runs");
+            draw_end(me, String::new(), String::new());
+            assert!(first.seen().closed);
+            assert_eq!(
+                first.seen().members,
+                [],
+                "the spawned fiber did not join the ended case"
+            );
+            assert_eq!(end_case(me), 0);
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2070, D-2102, D-2049, D-2050: an ending that comes while the body's fiber
+/// unwinds from a panic waits for where that panic ends. When it ends the
+/// body at the case's scope, the ending is dropped, and so is every later
+/// one. When a scope of the body catches it, the ending is the case's
+/// ending, and it cancels the case's scope, so the body does not go on past
+/// the catch. An ending that came before the panic stays.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn the_bodys_own_panic_drops_only_the_endings_after_it() {
+    let runtime = runtime(1);
+    let domain = Domain::new();
+    let group = DetachedGroup::new();
+    let outcome = root_in(&runtime, &domain, &group, |me| {
+        assert!(start(me) > 0);
+        // The body's panic ends it at the case's scope.
+        generated(me);
+        let case = case_ref(me).unwrap();
+        let scope = open_scope(me);
+        enter_case(me);
+        panic_with(me, "the body's", None);
+        assert!(
+            !case.end_now(Ending::Limit),
+            "kept aside while the body unwinds"
+        );
+        assert!(!close_scope(me, scope));
+        assert!(
+            !case.end_now(Ending::Limit),
+            "the body's panic is the ending"
+        );
+        assert_eq!(end_case(me), 0, "no ending");
+        assert_eq!(last_ending(me), "");
+        // A scope of the body catches the panic.
+        generated(me);
+        let case = case_ref(me).unwrap();
+        let scope = open_scope(me);
+        enter_case(me);
+        let inner = open_scope(me);
+        panic_with(me, "caught", None);
+        assert!(
+            !case.end_now(Ending::Limit),
+            "kept aside while the body unwinds"
+        );
+        assert_eq!(case.ending(), None);
+        assert!(!close_scope(me, inner));
+        assert_eq!(
+            case.ending(),
+            Some(Ending::Limit),
+            "the catch leaves the ending"
+        );
+        assert!(
+            case.scope().unwrap().failing(),
+            "the ending cancelled the case's scope"
+        );
+        assert!(
+            crate::fiber_ops::detached_tests::unwinding(me),
+            "the cancellation passed through the catch"
+        );
+        assert!(!close_scope(me, scope));
+        assert_eq!(end_case(me), status::ENDED);
+        assert_eq!(last_ending(me), Ending::Limit.text());
+        // An ending before the body's panic stays.
+        generated(me);
+        let case = case_ref(me).unwrap();
+        let scope = open_scope(me);
+        enter_case(me);
+        assert!(case.end_now(Ending::Limit));
+        panic_with(me, "later", None);
+        assert!(!close_scope(me, scope));
+        assert_eq!(end_case(me), status::ENDED);
+        assert_eq!(last_ending(me), Ending::Limit.text());
+        end(me);
+        1
+    });
+    assert_eq!(outcome, EntryOutcome::Returned(1));
+    runtime.shutdown();
+    assert_eq!(domain.live_objects(), 0);
+}
+
+/// D-2053: while a case has no ending, the backtrace it keeps is that of a
+/// panic of the body's fiber only: a member's panic keeps none.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_members_panic_is_not_kept_as_the_cases_backtrace() {
+    let runtime = runtime(1);
+    let domain = Domain::new();
+    let group = DetachedGroup::new();
+    let outcome = root_in(&runtime, &domain, &group, |me| {
+        assert!(start(me) > 0);
+        generated(me);
+        on_a_spawned_fiber(me, |member| {
+            keep_backtrace(member, Box::from("backtrace:\n  member\n"));
+        });
+        assert_eq!(case_backtrace(me), None, "a member's panic is not kept");
+        keep_backtrace(me, Box::from("backtrace:\n  body\n"));
+        assert_eq!(case_backtrace(me).as_deref(), Some("backtrace:\n  body\n"));
+        end_case(me);
+        end(me);
+        1
+    });
+    assert_eq!(outcome, EntryOutcome::Returned(1));
+    runtime.shutdown();
+    assert_eq!(domain.live_objects(), 0);
+}
+
+/// D-2054, D-1966: a member that ends while its draw is open, as when its
+/// generator panics or it is cancelled inside the draw, ends that draw with
+/// it, so the body's next draw begins.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_member_that_ends_inside_its_draw_ends_the_draw() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            assert!(start(me) > 0);
+            generated(me);
+            assert_eq!(on_a_spawned_fiber(me, draw_begin), 0);
+            assert!(!drawing(me), "the member's draw ended with it");
+            assert_eq!(draw_begin(me), 0, "the body's next draw begins");
+            draw_end(me, String::new(), String::new());
+            end_case(me);
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+// ---------------------------------------------------------------------
+// The finish of a case (D-2051), its group (D-2040) and its detached
+// fibers (D-2028)
+
+/// The message and location of the panic that [`panic_on`] raises.
+const DETACHED_FAILURE: (&str, &str) = ("a detached failure", "d.cheby:3:4");
+
+/// Raises an `Explicit` panic on `me` as generated code does, with
+/// [`DETACHED_FAILURE`]'s message and location; returns 0 with the flag
+/// set.
+fn panic_on(me: &ExecCtx) -> Word {
+    let (text, place) = DETACHED_FAILURE;
+    let message = values::string(text);
+    let location = values::string(place);
+    // SAFETY: the running fiber's context and live strings, borrowed.
+    unsafe {
+        crate::panic::cheby_rt_panic(ctx_of(me), PanicKind::Explicit.code(), message, location);
+    }
+    release(message);
+    release(location);
+    0
+}
+
+/// Waits for a cancellation with entry checks, passing the turn of its
+/// case between them (D-2041), as a member of a case must, since a plain
+/// requeue keeps the turn; returns 0 with the flag set.
+fn until_cancelled_in_a_case(me: &ExecCtx) -> Word {
+    while !testing::entry_check(me) {
+        testing::yield_turn(me);
+    }
+    0
+}
+
+/// Spawns, from the body of `me`'s open case, a detached fiber that waits
+/// for its cancellation ([`until_cancelled_in_a_case`]) and then sets the
+/// flag returned, and lets it start: a detached fiber that has not started
+/// when the finish cancels its base never calls its function (D-800).
+fn detach_until_cancelled(me: &ExecCtx) -> Arc<AtomicBool> {
+    let started = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    let (starts, flag) = (Arc::clone(&started), Arc::clone(&done));
+    detach(me, move |member| {
+        starts.store(true, Ordering::SeqCst);
+        let word = until_cancelled_in_a_case(member);
+        flag.store(true, Ordering::SeqCst);
+        word
+    });
+    yield_until(me, || started.load(Ordering::SeqCst));
+    done
+}
+
+/// D-2051, D-2040, D-1839, D-1964, D-669: a detached fiber that a case
+/// spawns joins the case's group, never the test's, and the case's finish
+/// cancels it through its base and waits for it: when `sys_case_end`
+/// returns, it has ended and the case's group is empty and unregistered.
+/// The case's group shares the test's property home, so the property is
+/// counted on the test's group, and the finish is no teardown, so drop
+/// functions run in it. At 1, 2 and 4 workers.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_fiber_of_a_case_ends_with_it() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let registered = runtime.registered_groups();
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let test = Arc::clone(&group);
+        let torn = Arc::new(AtomicBool::new(true));
+        let tearing = Arc::clone(&torn);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            generated(me);
+            let case_group = me.conc.group().unwrap();
+            assert!(!Arc::ptr_eq(&case_group, &test), "the case has a group");
+            assert!(Arc::ptr_eq(
+                case_group.property_home(),
+                test.property_home()
+            ));
+            let started = Arc::new(AtomicBool::new(false));
+            let done = Arc::new(AtomicBool::new(false));
+            let (starts, flag) = (Arc::clone(&started), Arc::clone(&done));
+            detach(me, move |member| {
+                starts.store(true, Ordering::SeqCst);
+                let word = until_cancelled_in_a_case(member);
+                let group = member.conc.group().unwrap();
+                tearing.store(group.tearing_down(), Ordering::SeqCst);
+                flag.store(true, Ordering::SeqCst);
+                word
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            assert_eq!(case_group.live(), 1);
+            assert_eq!(test.live(), 0, "the test's group holds no fiber of a case");
+            end_case(me);
+            assert!(done.load(Ordering::SeqCst), "the finish waited for it");
+            assert_eq!(case_group.live(), 0);
+            let back = me.conc.group().unwrap();
+            assert!(Arc::ptr_eq(&back, &test), "the group is the test's again");
+            end(me);
+            assert_eq!(start(me), 2, "the property was counted on the test's group");
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        assert!(!torn.load(Ordering::SeqCst), "the finish is no teardown");
+        assert_eq!(
+            runtime.registered_groups(),
+            registered.saturating_add(1),
+            "only the test's group stays registered, at {threads} workers"
+        );
+        assert_eq!(runtime.timers_armed(), 0, "the fallback timer is gone");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2028, D-2049, D-2053, D-669: a detached fiber's panic ends its case at
+/// once: the case's ending is the panic as `fiber::show` gives it, and the
+/// panic is not printed, even for a case that writes to the test's
+/// capture. At 1, 2 and 4 workers.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_ends_its_case_and_is_not_printed() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let seen: Arc<Mutex<Option<(i64, String)>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            begin(me, Mode::Generate, Vec::new(), 0, false, true);
+            let case = case_ref(me).unwrap();
+            detach(me, panic_on);
+            yield_until(me, || case.ending().is_some());
+            let status = end_case(me);
+            *kept.lock() = Some((status, last_ending(me)));
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        let (text, place) = DETACHED_FAILURE;
+        assert_eq!(
+            seen.lock().take(),
+            Some((status::ENDED, format!("panicked at {place}:\n{text}")))
+        );
+        let printed = capture.take().into_iter().any(|chunk| match chunk {
+            capture::Chunk::Write(_, bytes) => String::from_utf8_lossy(&bytes).contains("panicked"),
+            capture::Chunk::Flush => false,
+        });
+        assert!(!printed, "a detached panic of a case was printed");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2051, D-786, D-833: a member that blocks in a system call while the
+/// case drains, as a `@blocking` call reached before an entry check does,
+/// cannot be stopped: the finish's fallback dissolves the case and goes
+/// on, and the fiber is counted on the test's group, whose teardown adds it
+/// to `skipped`, so the host skips the test's leak check.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_member_blocked_in_a_system_call_is_skipped_by_the_finish() {
+    let runtime = runtime(2);
+    let domain = Domain::new();
+    let group = DetachedGroup::new();
+    let gate = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
+    let (gate_of_member, finished_by_member) = (Arc::clone(&gate), Arc::clone(&finished));
+    let outcome = root_in(&runtime, &domain, &group, move |me| {
+        assert!(start(me) > 0);
+        generated(me);
+        let case = case_ref(me).unwrap();
+        let started = Arc::new(AtomicBool::new(false));
+        let ending = Arc::new(AtomicBool::new(false));
+        let (starts, ends) = (Arc::clone(&started), Arc::clone(&ending));
+        detach(me, move |member| {
+            starts.store(true, Ordering::SeqCst);
+            yield_until(member, || ends.load(Ordering::SeqCst));
+            // Blocked inline in a system call, with D-786's mark.
+            member.sched.set_blocking(true);
+            while !gate_of_member.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            member.sched.set_blocking(false);
+            finished_by_member.store(true, Ordering::SeqCst);
+            values::nil()
+        });
+        yield_until(me, || started.load(Ordering::SeqCst));
+        ending.store(true, Ordering::SeqCst);
+        end_case(me);
+        assert_eq!(case.seen().mode, CaseMode::Dissolved);
+        end(me);
+        1
+    });
+    assert_eq!(outcome, EntryOutcome::Returned(1));
+    assert!(
+        !finished.load(Ordering::SeqCst),
+        "the member is still blocked"
+    );
+    let report = runtime.teardown(&group);
+    assert_eq!(report.skipped, 1, "the fiber the finish left is skipped");
+    gate.store(true, Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    while !finished.load(Ordering::SeqCst) {
+        assert!(started.elapsed() < testing::hang(), "the member hung");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    runtime.shutdown();
+    assert_eq!(domain.live_objects(), 0);
+}
+
+/// The four ends of a run (D-2051): `sys_case_end`, the property's end
+/// with its case open (`close_run`), a scope's close that an unwinding
+/// passes through after the property started in it (`restore_cold`), and
+/// the base frame of a fiber that ends with its run open
+/// (`release_cold`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunEnd {
+    CaseEnd,
+    PropertyEnd,
+    ScopeClose,
+    BaseFrame,
+}
+
+/// A case, the flag of its detached fiber and the case's group, read once
+/// the run has ended.
+type Ended = (CaseRef, Arc<AtomicBool>, Arc<DetachedGroup>);
+
+/// Opens a case on `me` with a detached fiber that waits for its
+/// cancellation and ends the run as `end_kind` says; for
+/// [`RunEnd::BaseFrame`] the caller's base frame ends it.
+fn end_a_run(me: &ExecCtx, end_kind: RunEnd) -> Ended {
+    let scope = (end_kind == RunEnd::ScopeClose).then(|| open_scope(me));
+    assert!(start(me) > 0);
+    generated(me);
+    let case = case_ref(me).unwrap();
+    let case_group = me.conc.group().unwrap();
+    let done = detach_until_cancelled(me);
+    match (end_kind, scope) {
+        (RunEnd::CaseEnd, _) => {
+            end_case(me);
+            end(me);
+        }
+        (RunEnd::PropertyEnd, _) => end(me),
+        (RunEnd::ScopeClose, Some(scope)) => {
+            panic_with(me, "the body unwinds", None);
+            assert!(!close_scope(me, scope), "the scope keeps the panic");
+            // SAFETY: the running fiber's context, right after a failed close.
+            release(unsafe { cheby_fiber_take_failure(ctx_of(me)) });
+        }
+        (RunEnd::ScopeClose, None) | (RunEnd::BaseFrame, _) => {}
+    }
+    (case, done, case_group)
+}
+
+/// D-2051, D-2052, D-2040: each of the four ends of a run reaches the
+/// finish: the case's detached fiber is cancelled and waited for, the case
+/// closes and releases its open-case token, so the monitor surveys the
+/// domain again, its group is empty and unregistered, and no fallback
+/// timer is left.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn every_end_of_a_run_finishes_its_case() {
+    let ends = [
+        RunEnd::CaseEnd,
+        RunEnd::PropertyEnd,
+        RunEnd::ScopeClose,
+        RunEnd::BaseFrame,
+    ];
+    for end_kind in ends {
+        let runtime = runtime(2);
+        let registered = runtime.registered_groups();
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let seen: Arc<Mutex<Option<Ended>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            if end_kind != RunEnd::BaseFrame {
+                *kept.lock() = Some(end_a_run(me, end_kind));
+                return 1;
+            }
+            // A fiber of the test whose base frame ends its run.
+            let scope = open_scope(me);
+            let fiber = spawn_into(me, scope, move |child| {
+                *kept.lock() = Some(end_a_run(child, RunEnd::BaseFrame));
+                values::nil()
+            });
+            assert!(close_scope(me, scope));
+            release(fiber);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{end_kind:?}");
+        let (case, done, case_group) = seen.lock().take().unwrap();
+        assert!(done.load(Ordering::SeqCst), "{end_kind:?}: the fiber ended");
+        assert!(!case.holds_token(), "{end_kind:?}: the token is released");
+        assert!(case.seen().closed, "{end_kind:?}");
+        assert_eq!(case_group.live(), 0, "{end_kind:?}");
+        drop((case, case_group));
+        assert_eq!(
+            runtime.registered_groups(),
+            registered.saturating_add(1),
+            "{end_kind:?}: the case's group is unregistered"
+        );
+        assert_eq!(runtime.timers_armed(), 0, "{end_kind:?}");
+        assert!(!group.property_home().running(), "{end_kind:?}");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{end_kind:?}");
+    }
+}
+
+/// D-2051: a property kernel on a detached member of a case that has
+/// ended, `assume`'s and `label`'s question and a label itself, raises
+/// the cancellation that the finish began, instead of a broken invariant.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_property_kernel_on_a_member_after_the_end_raises_the_cancellation() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let raised: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let seen = Arc::clone(&raised);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            generated(me);
+            let started = Arc::new(AtomicBool::new(false));
+            let ended = Arc::new(AtomicBool::new(false));
+            let (starts, after) = (Arc::clone(&started), Arc::clone(&ended));
+            detach(me, move |member| {
+                starts.store(true, Ordering::SeqCst);
+                yield_until(member, || after.load(Ordering::SeqCst));
+                let ctx = Some(ctx_of(member));
+                let open = crate::unwind::guard::guarded(ctx, || case_open(member));
+                let first = matches!(take_unwound(member), Some(UnwindRecord::Cancel));
+                crate::unwind::guard::guarded(ctx, || label(member, "late".to_owned()));
+                let second = matches!(take_unwound(member), Some(UnwindRecord::Cancel));
+                seen.lock().extend([!open && first, second]);
+                values::nil()
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            ended.store(true, Ordering::SeqCst);
+            end_case(me);
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        assert_eq!(*raised.lock(), [true, true], "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// D-2051, review finding 13: the last member's leave races the body's
+/// park in the finish and its fallback timer, at eight workers, with and
+/// without the migration stress mode. The members are alive when the body
+/// reaches the finish, waiting for the cancellation that the finish's
+/// step 2 sends, so the body parks while the last of them leaves on
+/// another worker. Every finish returns once the case's group is empty,
+/// the parks are counted and each was woken once, by the last leave or by
+/// the fallback, no finish dissolved its case, and every case's group is
+/// unregistered.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn the_finish_wakes_on_the_last_leave_at_eight_workers() {
+    const CASES: usize = 100;
+    for stress in [false, true] {
+        let runtime = testing::tuned(8, stress, true);
+        let registered = runtime.registered_groups();
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let seen: Arc<Mutex<Vec<FinishSeen>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            for round in 0..CASES {
+                generated(me);
+                let case = case_ref(me).unwrap();
+                let case_group = me.conc.group().unwrap();
+                let members = (round % 3).saturating_add(1);
+                let started = Arc::new(AtomicUsize::new(0));
+                for _ in 0..members {
+                    let starts = Arc::clone(&started);
+                    detach(me, move |member| {
+                        starts.fetch_add(1, Ordering::SeqCst);
+                        until_cancelled_in_a_case(member)
+                    });
+                }
+                yield_until(me, || started.load(Ordering::SeqCst) == members);
+                end_case(me);
+                assert_eq!(case_group.live(), 0, "round {round}");
+                kept.lock().push(case.finish_seen());
+            }
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "stress {stress}");
+        let seen = std::mem::take(&mut *seen.lock());
+        assert_eq!(seen.len(), CASES, "stress {stress}");
+        let parks: u32 = seen.iter().map(|finish| finish.parks).sum();
+        let by_leave: u32 = seen.iter().map(|finish| finish.by_leave).sum();
+        let by_fallback: u32 = seen.iter().map(|finish| finish.by_fallback).sum();
+        assert!(parks > 0, "no finish parked, stress {stress}");
+        assert!(by_leave > 0, "no last leave woke a finish, stress {stress}");
+        assert_eq!(
+            by_leave.saturating_add(by_fallback),
+            parks,
+            "a park was woken twice or not at all, stress {stress}"
+        );
+        assert!(
+            seen.iter().all(|finish| !finish.dissolved),
+            "a finish dissolved its case, stress {stress}: {seen:?}"
+        );
+        assert_eq!(
+            runtime.registered_groups(),
+            registered.saturating_add(1),
+            "stress {stress}"
+        );
+        assert_eq!(runtime.timers_armed(), 0, "stress {stress}");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "stress {stress}");
+    }
+}
+
+/// What [`an_outside_cancellation_ends_a_detached_member_that_keeps_the_turn`]
+/// reads of its case: whether the member ended, the ending and the mode.
+type Drained = (bool, Option<Ending>, CaseMode);
+
+/// D-2058, D-2050: a cancellation from outside a case reaches the case's
+/// detached fibers. A detached member that keeps the turn once the case
+/// drains, passing decisions and never parking, as one that polls a
+/// channel with `channel::receive_now` does, is cancelled by the first of
+/// its decisions that finds the case's scope being cancelled, so the
+/// body's fiber acts again and its run ends. The case records no ending.
+/// Before the cancellation the member passes its turn, so the case reaches
+/// no limit. At 2 and 8 workers, the second with and without the
+/// migration stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn an_outside_cancellation_ends_a_detached_member_that_keeps_the_turn() {
+    for (threads, stress) in [(2, false), (8, false), (8, true)] {
+        let runtime = testing::tuned(threads, stress, true);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let seen: Arc<Mutex<Option<Drained>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            let outer = open_scope(me);
+            let outer_state = me.conc.innermost_scope().unwrap();
+            let started = Arc::new(AtomicBool::new(false));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let (starts, told) = (Arc::clone(&started), Arc::clone(&cancelled));
+            let child = spawn_into(me, outer, move |fiber| {
+                assert!(start(fiber) > 0);
+                generated(fiber);
+                let scope = open_scope(fiber);
+                enter_case(fiber);
+                let case = case_ref(fiber).unwrap();
+                let done = Arc::new(AtomicBool::new(false));
+                let finished = Arc::clone(&done);
+                detach(fiber, move |member| {
+                    starts.store(true, Ordering::SeqCst);
+                    while !told.load(Ordering::SeqCst) {
+                        testing::yield_turn(member);
+                    }
+                    while !testing::entry_check(member) {
+                        crate::sched::case_hooks::decide_here(member, "test::poll");
+                    }
+                    finished.store(true, Ordering::SeqCst);
+                    0
+                });
+                while !testing::entry_check(fiber) {
+                    testing::yield_turn(fiber);
+                }
+                yield_until(fiber, || done.load(Ordering::SeqCst));
+                *kept.lock() = Some((done.load(Ordering::SeqCst), case.ending(), case.seen().mode));
+                close_scope(fiber, scope);
+                0
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            crate::fiber_ops::cancel::cancel(&outer_state);
+            drop(outer_state);
+            cancelled.store(true, Ordering::SeqCst);
+            // The body returns: its own cancellation is no failure (D-671).
+            assert!(close_scope(me, outer));
+            release(child);
+            1
+        });
+        let label = format!("{threads} workers, stress {stress}");
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert_eq!(
+            seen.lock().take(),
+            Some((true, None, CaseMode::Draining)),
+            "{label}"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// D-2058, D-2050, GT's review finding 1: a cancellation from outside a
+/// case stops a detached member that loops with no decision point, never
+/// passing its turn: the walk that marks the case's scope also cancels the
+/// bases of the case's detached fibers, so the member's next entry check
+/// sees the cancellation, it ends, and the body's fiber acts again. Before
+/// the cancellation the member passes its turn, so the case reaches no
+/// limit. The case records no ending. At 2 and 8 workers, the second with
+/// and without the migration stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn an_outside_cancellation_ends_a_detached_member_that_spins_with_no_decision() {
+    for (threads, stress) in [(2, false), (8, false), (8, true)] {
+        let runtime = testing::tuned(threads, stress, true);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let seen: Arc<Mutex<Option<Drained>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            let outer = open_scope(me);
+            let outer_state = me.conc.innermost_scope().unwrap();
+            let started = Arc::new(AtomicBool::new(false));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let (starts, told) = (Arc::clone(&started), Arc::clone(&cancelled));
+            let child = spawn_into(me, outer, move |fiber| {
+                assert!(start(fiber) > 0);
+                generated(fiber);
+                let scope = open_scope(fiber);
+                enter_case(fiber);
+                let case = case_ref(fiber).unwrap();
+                let done = Arc::new(AtomicBool::new(false));
+                let finished = Arc::clone(&done);
+                detach(fiber, move |member| {
+                    starts.store(true, Ordering::SeqCst);
+                    while !told.load(Ordering::SeqCst) {
+                        testing::yield_turn(member);
+                    }
+                    // No decision point and no yield: only the cancellation
+                    // of its base ends the loop.
+                    while !testing::entry_check(member) {
+                        std::hint::spin_loop();
+                    }
+                    finished.store(true, Ordering::SeqCst);
+                    0
+                });
+                while !testing::entry_check(fiber) {
+                    testing::yield_turn(fiber);
+                }
+                yield_until(fiber, || done.load(Ordering::SeqCst));
+                *kept.lock() = Some((done.load(Ordering::SeqCst), case.ending(), case.seen().mode));
+                close_scope(fiber, scope);
+                0
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            crate::fiber_ops::cancel::cancel(&outer_state);
+            drop(outer_state);
+            cancelled.store(true, Ordering::SeqCst);
+            assert!(close_scope(me, outer));
+            release(child);
+            1
+        });
+        let label = format!("{threads} workers, stress {stress}");
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert_eq!(
+            seen.lock().take(),
+            Some((true, None, CaseMode::Draining)),
+            "{label}"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// What [`a_detached_panic_while_a_case_drains_for_an_outside_cancellation_is_printed`]
+/// reads of its case: its ending and its mode.
+type Unrecorded = (Option<Ending>, CaseMode);
+
+/// Whether `capture` holds a write that contains `text`.
+fn printed(capture: &capture::Capture, text: &str) -> bool {
+    capture.take().into_iter().any(|chunk| match chunk {
+        capture::Chunk::Write(_, bytes) => String::from_utf8_lossy(&bytes).contains(text),
+        capture::Chunk::Flush => false,
+    })
+}
+
+/// D-2078, D-2058, D-669: a detached fiber that panics while its case
+/// drains for a cancellation from outside, with no ending recorded, has its
+/// panic printed as D-669 prints it outside a case, to the case's capture,
+/// the test's for a run that keeps its output; the case keeps no ending and
+/// the property ends cancelled. At 2 and 8 workers, the second with and
+/// without the migration stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_while_a_case_drains_for_an_outside_cancellation_is_printed() {
+    for (threads, stress) in [(2, false), (8, false), (8, true)] {
+        let runtime = testing::tuned(threads, stress, true);
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let seen: Arc<Mutex<Option<Unrecorded>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            let outer = open_scope(me);
+            let outer_state = me.conc.innermost_scope().unwrap();
+            let started = Arc::new(AtomicBool::new(false));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let (starts, told) = (Arc::clone(&started), Arc::clone(&cancelled));
+            let child = spawn_into(me, outer, move |fiber| {
+                assert!(start(fiber) > 0);
+                generated(fiber);
+                let scope = open_scope(fiber);
+                enter_case(fiber);
+                let case = case_ref(fiber).unwrap();
+                detach(fiber, move |member| {
+                    starts.store(true, Ordering::SeqCst);
+                    while !told.load(Ordering::SeqCst) {
+                        testing::yield_turn(member);
+                    }
+                    panic_on(member)
+                });
+                while !testing::entry_check(fiber) {
+                    testing::yield_turn(fiber);
+                }
+                yield_until(fiber, || case.seen().members.len() == 1);
+                *kept.lock() = Some((case.ending(), case.seen().mode));
+                close_scope(fiber, scope);
+                0
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            crate::fiber_ops::cancel::cancel(&outer_state);
+            drop(outer_state);
+            cancelled.store(true, Ordering::SeqCst);
+            assert!(close_scope(me, outer));
+            release(child);
+            1
+        });
+        let label = format!("{threads} workers, stress {stress}");
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert_eq!(
+            seen.lock().take(),
+            Some((None, CaseMode::Draining)),
+            "{label}"
+        );
+        let (text, place) = DETACHED_FAILURE;
+        assert!(
+            printed(&capture, &format!("panicked at {place}:\n{text}")),
+            "{label}: the detached panic was not printed"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// D-2078, D-2058, D-2051: the body's fiber sees a cancellation from
+/// outside its case and closes the case with no decision on the way, while
+/// a detached member that has not seen it is held. The finish gives that
+/// member the turn, and it panics: the finish read the scope's state before
+/// it let the scope go, so the case drains for a cancellation from outside
+/// with no ending, and the panic is printed as D-669 prints it outside a
+/// case. At 2 and 8 workers, the second with and without the migration
+/// stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_during_the_finish_after_an_outside_cancellation_is_printed() {
+    for (threads, stress) in [(2, false), (8, false), (8, true)] {
+        let runtime = testing::tuned(threads, stress, true);
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let seen: Arc<Mutex<Option<Option<Ending>>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            let outer = open_scope(me);
+            let outer_state = me.conc.innermost_scope().unwrap();
+            let spinning = Arc::new(AtomicBool::new(false));
+            let spins = Arc::clone(&spinning);
+            let child = spawn_into(me, outer, move |fiber| {
+                assert!(start(fiber) > 0);
+                generated(fiber);
+                let scope = open_scope(fiber);
+                enter_case(fiber);
+                let case = case_ref(fiber).unwrap();
+                let started = Arc::new(AtomicBool::new(false));
+                let go = Arc::new(AtomicBool::new(false));
+                let (starts, told) = (Arc::clone(&started), Arc::clone(&go));
+                detach(fiber, move |member| {
+                    starts.store(true, Ordering::SeqCst);
+                    while !told.load(Ordering::SeqCst) {
+                        testing::yield_turn(member);
+                    }
+                    panic_on(member)
+                });
+                yield_until(fiber, || started.load(Ordering::SeqCst));
+                // The body keeps the turn, with no decision, until the
+                // cancellation reaches it: the member stays held.
+                spins.store(true, Ordering::SeqCst);
+                while !testing::entry_check(fiber) {
+                    std::hint::spin_loop();
+                }
+                go.store(true, Ordering::SeqCst);
+                close_scope(fiber, scope);
+                *kept.lock() = Some(case.ending());
+                0
+            });
+            yield_until(me, || spinning.load(Ordering::SeqCst));
+            crate::fiber_ops::cancel::cancel(&outer_state);
+            drop(outer_state);
+            assert!(close_scope(me, outer));
+            release(child);
+            1
+        });
+        let label = format!("{threads} workers, stress {stress}");
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert_eq!(seen.lock().take(), Some(None), "{label}");
+        let (text, place) = DETACHED_FAILURE;
+        assert!(
+            printed(&capture, &format!("panicked at {place}:\n{text}")),
+            "{label}: the detached panic was not printed"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// D-2084, D-2051, D-1962: a detached member that is held when the body of
+/// a generated case returns, and that panics once the finish gives it the
+/// turn, has its panic printed as D-669 prints it, to the test's capture,
+/// which `cheby test` keeps, and not to the case's own, which a generated
+/// case drops: the case writes into a capture of its own here, since the
+/// run keeps no output. The panic is no ending: the case passed, and its
+/// endings were judged before the finish. At 1, 2, 4 and 8 workers, the
+/// last with and without the migration stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_in_the_finish_of_a_passing_case_reaches_the_tests_capture() {
+    let counts = THREADS.into_iter().map(|threads| (threads, false));
+    for (threads, stress) in counts.chain([(8, false), (8, true)]) {
+        let runtime = testing::tuned(threads, stress, true);
+        let label = format!("{threads} workers, stress {stress}");
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let seen: Arc<Mutex<Option<(i64, String)>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            begin(me, Mode::Generate, Vec::new(), 0, false, false);
+            let started = Arc::new(AtomicBool::new(false));
+            let go = Arc::new(AtomicBool::new(false));
+            let (starts, told) = (Arc::clone(&started), Arc::clone(&go));
+            detach(me, move |member| {
+                starts.store(true, Ordering::SeqCst);
+                while !told.load(Ordering::SeqCst) {
+                    testing::yield_turn(member);
+                }
+                panic_on(member)
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            // The body keeps the turn from here, with no decision, so the
+            // member stays held until the finish gives it the turn.
+            go.store(true, Ordering::SeqCst);
+            let status = end_case(me);
+            *kept.lock() = Some((status, last_ending(me)));
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert_eq!(seen.lock().take(), Some((0, String::new())), "{label}");
+        let (text, place) = DETACHED_FAILURE;
+        assert!(
+            printed(&capture, &format!("panicked at {place}:\n{text}")),
+            "{label}: the detached panic did not reach the test's capture"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// D-2084, D-2070, D-2049: a detached fiber that panics during the finish
+/// of a case whose body panicked has its panic dropped: the body's panic is
+/// the case's ending, so nothing reaches the test's capture. The member is
+/// held, ready to panic, while the body panics and its scope closes, and
+/// the finish gives it the turn. At 1, 2, 4 and 8 workers, the last with
+/// and without the migration stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_in_the_finish_after_the_bodys_panic_is_dropped() {
+    let counts = THREADS.into_iter().map(|threads| (threads, false));
+    for (threads, stress) in counts.chain([(8, false), (8, true)]) {
+        let runtime = testing::tuned(threads, stress, true);
+        let label = format!("{threads} workers, stress {stress}");
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let panicked = Arc::new(AtomicBool::new(false));
+        let raised = Arc::clone(&panicked);
+        let seen: Arc<Mutex<Option<(i64, String)>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            begin(me, Mode::Generate, Vec::new(), 0, false, false);
+            let scope = open_scope(me);
+            enter_case(me);
+            let started = Arc::new(AtomicBool::new(false));
+            let go = Arc::new(AtomicBool::new(false));
+            let (starts, told) = (Arc::clone(&started), Arc::clone(&go));
+            detach(me, move |member| {
+                starts.store(true, Ordering::SeqCst);
+                while !told.load(Ordering::SeqCst) {
+                    testing::yield_turn(member);
+                }
+                raised.store(true, Ordering::SeqCst);
+                panic_on(member)
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            // The body keeps the turn from here, with no decision, so the
+            // member stays held until the finish gives it the turn.
+            go.store(true, Ordering::SeqCst);
+            panic_with(me, "the body's", None);
+            assert!(!close_scope(me, scope));
+            let status = end_case(me);
+            *kept.lock() = Some((status, last_ending(me)));
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert!(
+            panicked.load(Ordering::SeqCst),
+            "{label}: the member did not panic"
+        );
+        assert_eq!(seen.lock().take(), Some((0, String::new())), "{label}");
+        assert!(
+            !printed(&capture, "panicked"),
+            "{label}: the detached panic reached the test's capture"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// D-2090, D-2084: a detached fiber that panics during the finish of a case
+/// whose body returned `Err` has its panic dropped: the report shows why the
+/// case failed, and the print would come again with every shrink run. The
+/// member is held, ready to panic, while the body returns, and the finish
+/// gives it the turn. At 1, 2, 4 and 8 workers, the last with and without
+/// the migration stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_in_the_finish_after_an_err_is_dropped() {
+    let counts = THREADS.into_iter().map(|threads| (threads, false));
+    for (threads, stress) in counts.chain([(8, false), (8, true)]) {
+        let runtime = testing::tuned(threads, stress, true);
+        let label = format!("{threads} workers, stress {stress}");
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let panicked = Arc::new(AtomicBool::new(false));
+        let raised = Arc::clone(&panicked);
+        let seen: Arc<Mutex<Option<(i64, String)>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            begin(me, Mode::Generate, Vec::new(), 0, false, false);
+            let started = Arc::new(AtomicBool::new(false));
+            let go = Arc::new(AtomicBool::new(false));
+            let (starts, told) = (Arc::clone(&started), Arc::clone(&go));
+            detach(me, move |member| {
+                starts.store(true, Ordering::SeqCst);
+                while !told.load(Ordering::SeqCst) {
+                    testing::yield_turn(member);
+                }
+                raised.store(true, Ordering::SeqCst);
+                panic_on(member)
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            // The body keeps the turn from here, with no decision, so the
+            // member stays held until the finish gives it the turn. The
+            // body returned `Err`, as `sys_case_end(True)` says.
+            go.store(true, Ordering::SeqCst);
+            let status = end_case_as(me, true);
+            *kept.lock() = Some((status, last_ending(me)));
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert!(
+            panicked.load(Ordering::SeqCst),
+            "{label}: the member did not panic"
+        );
+        assert_eq!(seen.lock().take(), Some((0, String::new())), "{label}");
+        assert!(
+            !printed(&capture, "panicked"),
+            "{label}: the detached panic reached the test's capture"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// D-2090, D-2084, D-1812: a detached fiber that panics during the finish
+/// of a skipped case has its panic printed to the test's capture, also when
+/// the skip panicked through the body, as `assume(False)` does: a skipped
+/// case shows no failure. The member is held, ready to panic, while the
+/// body marks the case skipped and panics, and the finish gives it the
+/// turn. At 1, 2, 4 and 8 workers, the last with and without the migration
+/// stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_in_the_finish_of_a_skipped_case_reaches_the_tests_capture() {
+    let counts = THREADS.into_iter().map(|threads| (threads, false));
+    for (threads, stress) in counts.chain([(8, false), (8, true)]) {
+        let runtime = testing::tuned(threads, stress, true);
+        let label = format!("{threads} workers, stress {stress}");
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let seen: Arc<Mutex<Option<(i64, String)>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            begin(me, Mode::Generate, Vec::new(), 0, false, false);
+            let scope = open_scope(me);
+            enter_case(me);
+            let started = Arc::new(AtomicBool::new(false));
+            let go = Arc::new(AtomicBool::new(false));
+            let (starts, told) = (Arc::clone(&started), Arc::clone(&go));
+            detach(me, move |member| {
+                starts.store(true, Ordering::SeqCst);
+                while !told.load(Ordering::SeqCst) {
+                    testing::yield_turn(member);
+                }
+                panic_on(member)
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            // The body keeps the turn from here, with no decision, so the
+            // member stays held until the finish gives it the turn.
+            go.store(true, Ordering::SeqCst);
+            skip(me);
+            panic_with(me, "`property::assume` skipped the case", None);
+            assert!(!close_scope(me, scope));
+            let status = end_case_as(me, true);
+            *kept.lock() = Some((status, last_ending(me)));
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        assert_eq!(
+            seen.lock().take(),
+            Some((status::SKIPPED, String::new())),
+            "{label}"
+        );
+        let (text, place) = DETACHED_FAILURE;
+        assert!(
+            printed(&capture, &format!("panicked at {place}:\n{text}")),
+            "{label}: the detached panic did not reach the test's capture"
+        );
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// D-2078, D-2049, D-2028: a detached fiber that panics after an earlier
+/// ending of its case, another detached fiber's panic, has its panic
+/// dropped: the case's ending stays the first panic, and neither is
+/// printed. At 1, 2, 4 and 8 workers, the last with and without the
+/// migration stress mode.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_panic_after_an_ending_is_dropped() {
+    let counts = THREADS.into_iter().map(|threads| (threads, false));
+    for (threads, stress) in counts.chain([(8, false), (8, true)]) {
+        let runtime = testing::tuned(threads, stress, true);
+        let label = format!("{threads} workers, stress {stress}");
+        let domain = Domain::new();
+        let capture = capture::Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let seen: Arc<Mutex<Option<(i64, String)>>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            begin(me, Mode::Generate, Vec::new(), 0, false, true);
+            let case = case_ref(me).unwrap();
+            let watched = case.clone();
+            detach(me, move |member| {
+                yield_until(member, || watched.ending().is_some());
+                second_panic_on(member)
+            });
+            detach(me, panic_on);
+            yield_until(me, || case.seen().members.len() == 1);
+            let status = end_case(me);
+            *kept.lock() = Some((status, last_ending(me)));
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "{label}");
+        let (text, place) = DETACHED_FAILURE;
+        assert_eq!(
+            seen.lock().take(),
+            Some((status::ENDED, format!("panicked at {place}:\n{text}"))),
+            "{label}"
+        );
+        assert!(!printed(&capture, "panicked"), "{label}");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "{label}");
+    }
+}
+
+/// Raises an `Explicit` panic on `me` as generated code does, with a
+/// message and place of its own, unlike [`panic_on`]'s; returns 0 with the
+/// flag set.
+fn second_panic_on(me: &ExecCtx) -> Word {
+    let message = values::string("a later detached failure");
+    let location = values::string("e.cheby:5:6");
+    // SAFETY: the running fiber's context and live strings, borrowed.
+    unsafe {
+        crate::panic::cheby_rt_panic(ctx_of(me), PanicKind::Explicit.code(), message, location);
+    }
+    release(message);
+    release(location);
+    0
+}
+
+/// The drops of the external type `CaseHeld`, counted by its drop function.
+static CASE_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+/// The drop function of the test's external type `CaseHeld`.
+unsafe extern "C" fn count_case_drop(_: *mut std::ffi::c_void) {
+    CASE_DROPS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The key of `CaseHeld`, registered once.
+fn case_held_key() -> u64 {
+    static KEY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *KEY.get_or_init(|| {
+        let key = crate::layout::type_key("property_tests", "CaseHeld");
+        crate::layout::register_external_with_drop("CaseHeld", key, Some(count_case_drop)).unwrap();
+        key
+    })
+}
+
+/// D-1839, D-2051, D-949: a detached member of a case holds a value of an
+/// external type with a drop function. The finish cancels the member,
+/// which releases the value, and the drop function runs once: the finish
+/// is no teardown. While a host tears the test's group down, the case's
+/// group reads the test's mark, and the drop function does not run.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_cases_detached_fiber_runs_drop_functions_unless_its_test_is_torn_down() {
+    let key = case_held_key();
+    for torn in [false, true] {
+        let runtime = runtime(2);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let test = Arc::clone(&group);
+        let before = CASE_DROPS.load(Ordering::SeqCst);
+        let outcome = root_in(&runtime, &domain, &group, move |me| {
+            assert!(start(me) > 0);
+            generated(me);
+            let started = Arc::new(AtomicBool::new(false));
+            let starts = Arc::clone(&started);
+            detach(me, move |member| {
+                // SAFETY: the running fiber's context and the key of a
+                // registered external type, whose handle is never read.
+                let held = unsafe { crate::ffi::cheby_rt_ffi_external(ctx_of(member), 1, key) };
+                starts.store(true, Ordering::SeqCst);
+                let word = until_cancelled_in_a_case(member);
+                release(held);
+                word
+            });
+            yield_until(me, || started.load(Ordering::SeqCst));
+            test.set_tearing_down(torn);
+            end_case(me);
+            test.set_tearing_down(false);
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "torn {torn}");
+        let ran = CASE_DROPS.load(Ordering::SeqCst).saturating_sub(before);
+        assert_eq!(ran, usize::from(!torn), "torn {torn}");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "torn {torn}");
+    }
 }

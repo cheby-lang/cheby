@@ -54,8 +54,10 @@
 #   `-j 1`, `CHEBY_HARNESS_SCALE=10` and
 #   `CHEBY_RT_TEST_EMULATED=1` (D-725, D-748): the runtime's unit tests with
 #   and without `CHEBY_RT_STRESS_MIGRATE=1`, `cheby_jit`'s tests, the
-#   deadlock UI tests at 4 and 2 threads under migration stress, the 2- and
-#   4-thread conformance trials under migration stress, the `@aot` trials,
+#   deadlock UI tests at 4 and 2 threads under migration stress, the UI
+#   tests of properties, whose cases take turns (`ui-property`, D-2041), the
+#   same way, the 2- and 4-thread conformance trials under migration
+#   stress, the `@aot` trials,
 #   which build each example with the sanitized `cheby` and archive and run
 #   the executable (D-1337), and the REPL transcripts,
 #   `detached_reload.repl` included, under both sanitizers (D-831). The
@@ -78,9 +80,9 @@
 #   `second_deadlock_stack=1` for TSan.
 #   The `loom` models are skipped (`--skip models::`), since loom switches
 #   stacks on its own (D-863).
-#   LeakSanitizer is on for the `jit`, `ui-deadlock`, `conformance`, `aot`
-#   and `examples-poison-off` steps. D-539 makes a constant's objects
-#   static, outside the runtime's leak check, and only the constant's slot
+#   LeakSanitizer is on for the `jit`, `ui-deadlock`, `ui-property`,
+#   `conformance`, `aot` and `examples-poison-off` steps. D-539 makes a
+#   constant's objects static, outside the runtime's leak check, and only the constant's slot
 #   `cb$const$…` holds them: an executable's is in its own data, which
 #   LeakSanitizer scans (D-1337), and the JIT's in its data memory, which
 #   it does not, so the runtime marks every object that becomes static
@@ -108,13 +110,16 @@
 #   A job cut off at its limit ends `cancelled`, where `failure()` is false,
 #   so the logs upload on `failure() || cancelled()`.
 # - `other seeds`: D-1807's exploration (D-1983). With the `cheby` it
-#   builds, it runs the tests of example 035 in a copy of its directory
+#   builds, it runs the tests of example 035, and then, also when they
+#   failed, those of example 037, whose properties explore schedules and
+#   virtual time (D-2035). Each runs in a copy of the example's directory
 #   with `--seed random`, which prints the seed it drew, and
 #   `--no-failure-file`, so no run writes `cheby.failures` (D-1828). Then,
-#   also when the example failed, it draws a seed in the shell, prints it,
+#   also when an example failed, it draws a seed in the shell, prints it,
 #   and runs `cargo xtask test-std --seed` with it, so std's own properties
-#   see other cases than CI's seed 0. Both seeds go to the step summary. A failing property's report ends with its seed and token, so a
-#   finding is replayed with `cheby test --seed N` or `cargo xtask
+#   see other cases than CI's seed 0. The three seeds go to the step
+#   summary. A failing property's report ends with its seed and token, so
+#   a finding is replayed with `cheby test --seed N` or `cargo xtask
 #   test-std --seed N` and the test's name as the filter.
 # - The `rc_differential` fuzz jobs, the `other seeds` job and both
 #   sanitizer jobs build `cheby_cli`, whose mimalloc libmimalloc-sys
@@ -279,6 +284,7 @@ jobs:
           key: seeds
       - uses: ./.github/actions/c-compiler
       - name: Build cheby
+        id: build
         run: cargo build -p cheby_cli --locked
       - name: Example 035's tests with a random seed
         run: |
@@ -290,6 +296,18 @@ jobs:
             | tee "$RUNNER_TEMP/example_035.log" || status=$?
           seed=$(sed -n 's/^note: seed \([0-9]*\)$/\1/p' "$RUNNER_TEMP/example_035.log")
           echo "Example 035: \`cheby test --seed ${seed:-?}\`" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Example 037's tests with a random seed
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          cp -R docs/examples/037_job_queue_properties "$RUNNER_TEMP/example_037"
+          cd "$RUNNER_TEMP/example_037"
+          set -o pipefail
+          status=0
+          "$GITHUB_WORKSPACE/target/debug/cheby" test --seed random --no-failure-file 2>&1 \
+            | tee "$RUNNER_TEMP/example_037.log" || status=$?
+          seed=$(sed -n 's/^note: seed \([0-9]*\)$/\1/p' "$RUNNER_TEMP/example_037.log")
+          echo "Example 037: \`cheby test --seed ${seed:-?}\`" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Std's tests with a drawn seed
         if: ${{ !cancelled() }}

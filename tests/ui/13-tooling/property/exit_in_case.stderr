@@ -1,0 +1,5 @@
+panicked at tests/ui/13-tooling/property/exit_in_case.cheby:21:12:
+property failed after 1 case, shrunk in 17 runs
+  draw at tests/ui/13-tooling/property/exit_in_case.cheby:21:12: 8
+process::exit called with status 3
+seed: 0  replay: AQAD47qRq9_v_Qe17qbJ4abqAQgA

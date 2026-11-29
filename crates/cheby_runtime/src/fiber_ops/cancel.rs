@@ -46,6 +46,7 @@ use parking_lot::Mutex;
 use super::scope::ScopeState;
 use crate::abi::Word;
 use crate::ctx::{self, ExecCtx, reason};
+use crate::handles::HandleKind;
 use crate::sched::{FiberRef, WaitHeader, wake};
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
@@ -150,7 +151,9 @@ pub(super) fn reach(fiber: &ExecCtx, target: &Arc<ScopeState>) -> bool {
 /// over the scope tree (D-700's headroom). A detached fiber belongs to no
 /// scope of its spawner, only to its own parentless base scope, so only a
 /// teardown's walk of that base reaches it (D-669,
-/// D-798). Entered with no runtime lock held.
+/// D-798), or, for a case's own scope, the walk that the case starts on
+/// their bases once this walk has marked that scope (D-2058,
+/// `ScopeState::case_scope_cancelled`). Entered with no runtime lock held.
 pub(crate) fn cancel(target: &Arc<ScopeState>) {
     walk(target, vec![Arc::clone(target)], Vec::new());
 }
@@ -163,6 +166,8 @@ fn walk(target: &Arc<ScopeState>, mut scopes: Vec<Arc<ScopeState>>, mut won: Vec
     while let Some(scope) = scopes.pop() {
         scope.cancel_step(target, &mut won, &mut scopes);
         wake_won(&mut won);
+        // D-2058: a case's own scope reaches the case's detached fibers too.
+        scope.case_scope_cancelled();
     }
 }
 
@@ -228,7 +233,9 @@ pub(super) fn targeted_within(fiber: &ExecCtx, depth: u32) -> bool {
 /// them, such as the scope's body, gets `Nil`. Without a runtime a scope
 /// has no members, so the walk reaches nobody and the kernel returns
 /// (D-692). The result is `Nil`, which is `CType::Void`: the kernel
-/// returns nothing, as `sys_spawn_detached` does. D-1238.
+/// returns nothing, as `sys_spawn_detached` does. D-1238. Inside a case
+/// of a property it checks `owner` and decides first
+/// ([`super::decision_point`], D-2041, D-2043, D-2063).
 ///
 /// # Safety
 ///
@@ -239,6 +246,10 @@ pub(crate) unsafe extern "C" fn cheby_fiber_sys_cancel(ctx: *mut ExecCtx, owner:
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { super::running(ctx) };
+        // SAFETY: `ctx` is `me`'s and `owner` a live `Scope`, borrowed.
+        unsafe {
+            super::decision_point(ctx, me, Some((owner, HandleKind::Scope)), "fiber::cancel");
+        };
         // SAFETY: a live `Scope` handle, borrowed for the call.
         let scope = unsafe { super::scope::state_of(owner) };
         let reached = cancel_spawned(&scope);

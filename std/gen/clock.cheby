@@ -2,15 +2,22 @@
 //! `time::instant::Instant` and `time::Timestamp` (D-2016). The module is
 //! Cheby over `std::gen`, `std::duration` and `std::time`, and its functions
 //! run in constants (D-1977). Inside a case of a property, `time::now` reads
-//! the case's clock, which no generator changes.
+//! the case's clock, which no generator changes. The module's tests also hold
+//! the page test of `std::property` that sleeps inside a case and the
+//! properties of `std::time` and `std::selector` (D-1848, D-2034).
 
 // The module has functions named after `std::duration` and
 // `std::time::instant`, so it imports those modules under other names
-// (§7.5.1, D-062).
+// (§7.5.1, D-062). Its tests need `std::property`, `std::selector`,
+// `std::channel` and `std::fiber` (D-2034).
+import std::channel
 import std::duration as durations
+import std::fiber
 import std::gen
 import std::int
 import std::list
+import std::property
+import std::selector
 import std::time
 import std::time::instant as instants
 
@@ -117,4 +124,84 @@ test "timestamp gives points from the year 0 to the year 9999" {
   assert time::show(first) == "0000-01-01T00:00:00Z"
   let last_second = time::from_unix(durations::seconds(last_timestamp_second))
   assert time::show(last_second) == "9999-12-31T23:59:59Z"
+}
+
+// Tests of `std::property`, `std::selector` and `std::time` that need this
+// module (D-630, D-1848, D-2034).
+
+test "a sleep inside a case costs no time and moves the clock" {
+  use <- property::with_cases(3)
+  use <- property::check()
+  let start = time::monotonic()
+  time::sleep(durations::hours(1))
+  assert time::elapsed(start) == durations::hours(1)
+}
+
+test "time sleep moves the clock of a case by exactly its span" {
+  let spans = gen::list(gen::int_between(0, 1_000_000_000_000))
+  use nanoseconds <- property::for_all(spans)
+  let start = time::monotonic()
+  list::each(nanoseconds, fn(n) { time::sleep(durations::nanoseconds(n)) })
+  let total = list::fold(nanoseconds, 0, fn(sum, n) { sum + n })
+  assert time::elapsed(start) == durations::nanoseconds(total)
+}
+
+test "time sleeps on several fibers of a case end at the latest" {
+  let spans = gen::list(gen::int_between(0, 1_000_000))
+  use milliseconds <- property::for_all(spans)
+  let start = time::monotonic()
+  let assert Ok(woken) = fiber::scope(fn(s) {
+    let fibers = list::map(milliseconds, fn(n) {
+      fiber::spawn(s, fn() {
+        time::sleep(durations::milliseconds(n))
+        time::elapsed(start)
+      })
+    })
+    list::map(fibers, fiber::join)
+  })
+  assert woken == list::map(milliseconds, durations::milliseconds)
+  let latest = list::fold(milliseconds, 0, int::max)
+  assert time::elapsed(start) == durations::milliseconds(latest)
+}
+
+test "selector select takes a ready arm" {
+  use ready <- property::for_all(gen::non_empty_list(gen::bool()))
+  property::assume(list::contains(ready, True))
+  let numbers = list::range(0, list::length(ready))
+  let (senders, receivers) = list::unzip(list::map(ready, fn(_) { channel::new::<Int>(1) }))
+  list::each(list::zip(numbers, list::zip(ready, senders)), fn((number, (is_ready, tx))) {
+    case is_ready {
+      True => {
+        let assert Ok(Nil) = channel::send_now(tx, number)
+        Nil
+      }
+      False => Nil
+    }
+  })
+  let arms = list::fold(list::zip(numbers, receivers), selector::new(), fn(arms, (number, rx)) {
+    selector::receive(arms, rx, fn(got) { (number, got) })
+  })
+  let (chosen, got) = selector::select(arms)
+  assert got == Ok(chosen)
+  assert list::get(ready, chosen) == Some(True)
+  // The senders lived until here, so no arm saw its channel closed. The select
+  // released the selector and with it the only receivers.
+  assert list::all(senders, fn(tx) { channel::send_now(tx, 0) == Err(channel::Closed(0)) })
+}
+
+test "selector a timer arm fires at its virtual deadline" {
+  use milliseconds <- property::for_all(gen::non_empty_list(gen::int_between(0, 1_000_000)))
+  let (tx, rx) = channel::new::<Int>(1)
+  let numbered = list::zip(list::range(0, list::length(milliseconds)), milliseconds)
+  let waiting = selector::receive(selector::new(), rx, fn(_) { -1 })
+  let arms = list::fold(numbered, waiting, fn(arms, (number, n)) {
+    selector::after(arms, durations::milliseconds(n), fn() { number })
+  })
+  let start = time::monotonic()
+  let chosen = selector::select(arms)
+  let earliest = list::fold(milliseconds, 1_000_000, int::min)
+  assert list::get(milliseconds, chosen) == Some(earliest)
+  assert time::elapsed(start) == durations::milliseconds(earliest)
+  // The sender lived until here, so the receive arm was never ready.
+  assert channel::send_now(tx, 0) == Err(channel::Closed(0))
 }

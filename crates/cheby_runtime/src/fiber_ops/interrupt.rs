@@ -10,9 +10,16 @@
 //! before the cancellation reached it gives `Ok` (D-671's rule). The close
 //! disarms the scope on every path out (`scope.rs`, step 2). The signal
 //! path is `sched/signal.rs`. D-1298.
+//!
+//! Inside a case of a property (D-2056, D-1841) the kernel checks its
+//! `Scope`, which must have been made in the running case (D-2055,
+//! D-2063), and arms nothing, so no signal reaches a scope that a case
+//! opened. It is no decision point (D-2043). The check reads only the case
+//! word, so it runs on the thread backend too (D-2072).
 
 use crate::abi::Word;
 use crate::ctx::ExecCtx;
+use crate::handles::{self, HandleKind};
 use crate::unwind::guard::guarded;
 
 /// `fiber::sys_arm_interrupt`, package-visible through
@@ -31,6 +38,13 @@ pub(crate) unsafe extern "C" fn cheby_fiber_sys_arm_interrupt(ctx: *mut ExecCtx,
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { super::running(ctx) };
+        let case = me.sched.case();
+        if case != 0 {
+            // SAFETY: a live `Scope` handle, borrowed for the call; the
+            // kernel is reached through an `@std_context` wrapper.
+            unsafe { handles::check_in(me, case, owner, HandleKind::Scope) };
+            return;
+        }
         // SAFETY: a live `Scope` handle, borrowed for the call.
         let scope = unsafe { super::scope::state_of(owner) };
         scope.arm_interrupt(me);

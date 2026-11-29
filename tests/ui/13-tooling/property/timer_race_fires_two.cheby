@@ -1,0 +1,46 @@
+// @mode: run-fail
+// @decisions: D-2045, D-2068, D-1836
+//! Inside `property::with_timer_races`, one early firing fires every timer that
+//! shares the earliest deadline. A fiber in a `fiber::timeout` of a second and a
+//! fiber in a `time::sleep` of a second both send before a fiber that sends at
+//! once only when both their timers fire early. The shrunk report writes one
+//! line for each timer of that one firing, in the order they were armed, each
+//! naming the operation that armed it, and both with the one place of the
+//! decision (§10.12).
+
+import std::channel
+import std::duration
+import std::fiber
+import std::list
+import std::property
+import std::time
+
+/// Sends `word` on `tx` once a timeout of a second has cut off a receive
+/// that no send ever ends.
+fn timed_out(tx: channel::Sender<String>, word: String) {
+  let (keep, never) = channel::new::<Int>(1)
+  let _ = fiber::timeout(duration::seconds(1), fn() { channel::receive(never) })
+  let _ = channel::send(keep, 0)
+  let _ = channel::send(tx, word)
+}
+
+/// Sends `word` on `tx` after a sleep of a second.
+fn slept(tx: channel::Sender<String>, word: String) {
+  time::sleep(duration::seconds(1))
+  let _ = channel::send(tx, word)
+}
+
+fn main() {
+  use <- property::with_timer_races()
+  use <- property::check()
+  let (tx, rx) = channel::new::<String>(3)
+  let assert Ok(firsts) = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { timed_out(tx, "timeout") })
+    let _ = fiber::spawn(s, fn() { slept(tx, "sleep") })
+    let _ = fiber::spawn(s, fn() { channel::send(tx, "work") })
+    let assert Ok(first) = channel::receive(rx)
+    let assert Ok(second) = channel::receive(rx)
+    [first, second]
+  })
+  assert list::contains(firsts, "work")
+}

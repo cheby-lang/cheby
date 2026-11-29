@@ -1,7 +1,7 @@
 // @mode: run-fail
-// @decisions: D-1847, D-1969
-//! Until controlled cases are built, a case that opens a socket panics, and the
-//! property shrinks and reports the case as any failing one (§10.12).
+// @decisions: D-1847, D-2030, D-2049
+//! Until the simulated network is built, a case that opens a socket ends with
+//! the socket panic, and the property shrinks and reports the case (§10.12).
 
 import std::gen
 import std::net

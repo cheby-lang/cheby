@@ -125,6 +125,9 @@ pub(super) struct Spec {
     /// The key of the runtime that starts the child, for the open-children
     /// registry (D-1917, `process::owner_of`).
     pub(super) owner: u64,
+    /// The case of the starting fiber, 0 outside every case: the case's
+    /// finish ends the child (D-1971, D-2051, `registry::end_case`).
+    pub(super) case: u64,
 }
 
 impl Spec {
@@ -243,7 +246,7 @@ pub(super) fn spawn(spec: &Spec) -> Result<Spawned, ProcError> {
     )
     .map_err(|error| ProcError::of_start(&error))?;
     let process = Process::new(pid);
-    if !registry::opened(pid, spec.owner) {
+    if !registry::opened(pid, spec.owner, spec.case) {
         // D-1917: the run ended while this start was on the blocking pool:
         // the child is killed at once and left to the reaper.
         process.abandon();

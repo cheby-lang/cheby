@@ -170,7 +170,9 @@ pub(crate) fn group_of(me: &ExecCtx) -> Arc<DetachedGroup> {
     me.conc.group().unwrap()
 }
 
-/// Yields until `ready` holds, or panics after [`testing::hang`].
+/// Yields until `ready` holds, or panics after [`testing::hang`]. In a
+/// controlled case the yield passes the turn to another member the case
+/// holds (`testing::yield_turn`, D-2041), since a plain requeue keeps it.
 pub(crate) fn yield_until(me: &ExecCtx, ready: impl Fn() -> bool) {
     let started = Instant::now();
     while !ready() {
@@ -178,7 +180,7 @@ pub(crate) fn yield_until(me: &ExecCtx, ready: impl Fn() -> bool) {
             started.elapsed() < testing::hang(),
             "a fiber waited too long"
         );
-        park(me, AfterSwitch::Requeue);
+        testing::yield_turn(me);
     }
 }
 
@@ -475,6 +477,52 @@ fn detached_spawn_without_a_runtime_needs_the_scheduler() {
     );
 }
 
+/// D-2036, D-1969, D-2071: on the thread backend, whose isolated entries
+/// have no runtime, a case's `spawn_detached` fails the case with wave 1's
+/// uncontrolled panic, word for word, before anything is reserved, instead of
+/// ending the program; outside a case it still needs the scheduler.
+#[test]
+fn detached_spawn_in_a_case_without_a_runtime_panics() {
+    let domain = Domain::new();
+    let raised = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&raised);
+    // SAFETY: the task handles no Cheby word it does not own.
+    let outcome = unsafe {
+        crate::entry::run_task(&config(&domain), move || {
+            let me = crate::entry::current_fiber().unwrap();
+            assert!(crate::property::start(me) > 0);
+            crate::property::begin(
+                me,
+                crate::property::Mode::Generate,
+                Vec::new(),
+                0,
+                false,
+                true,
+            );
+            detach(me, |_| values::nil());
+            let record = crate::unwind::record::take_unwound(me);
+            *seen.lock() = match record {
+                Some(crate::unwind::record::UnwindRecord::Panic(report)) => {
+                    Some((report.kind, report.message))
+                }
+                Some(crate::unwind::record::UnwindRecord::Cancel) | None => None,
+            };
+            crate::property::end_case(me);
+            crate::property::end(me);
+            1
+        })
+    };
+    assert_eq!(outcome.unwrap(), EntryOutcome::Returned(1));
+    assert_eq!(
+        raised.lock().take(),
+        Some((
+            PanicKind::Explicit,
+            "a case spawned a fiber, and controlled cases are not built yet".to_owned()
+        ))
+    );
+    assert_eq!(domain.live_objects(), 0, "objects leaked");
+}
+
 /// D-669, D-701: a detached fiber's panic is printed as its report where
 /// its unwinding ends, after standard output is flushed (text the program
 /// printed before comes first), as one write; it cancels nothing: a
@@ -504,7 +552,7 @@ fn detached_panic_is_reported_after_flushing_and_cancels_nothing() {
             });
             let before = values::string("before the panic|");
             // SAFETY: a live string, borrowed.
-            unsafe { crate::io::cheby_io_print(before) };
+            unsafe { crate::io::cheby_io_print(std::ptr::null_mut(), before) };
             drop_word(before);
             detach(me, |me| {
                 let message = values::string("a detached failure");

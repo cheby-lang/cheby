@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @decisions: D-861, D-1059, D-2049
+//! A wait in tail position inside a case keeps its caller's frame, so the deadlock line of the
+//! case's report names that call (§10.12).
+
+import std::channel
+import std::property
+
+fn wait_for(rx: channel::Receiver<Int>) -> Result<Int, Nil> {
+  channel::receive(rx)
+}
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let _ = wait_for(rx)
+    let _ = channel::send(tx, 1)
+  })
+}

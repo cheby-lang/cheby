@@ -18,27 +18,54 @@
 //! **The case.** Rust data only, never a Cheby value (I-A, D-1594), so a
 //! cancellation that skips the end of a case leaves nothing to release
 //! (D-1986). It holds its mode ([`Mode`], D-1963), the replay prefix that
-//! [`begin`] copies in and [`read`] reads by index, the drawn record and
+//! [`begin_case`] copies in and [`read`] reads by index, the drawn record and
 //! its spans, which the sink ([`note`]) appends, so the record's length is
 //! the cursor, the fresh-stream state, the draw lines, the labels, the
-//! skip and overrun marks, the outer hash seed (D-1815), the case's own
-//! capture (D-1962) and the backtrace of its last panic (D-1979). The world
-//! sequence of D-1804 is there, always empty until wave 2. [`end_case`]
-//! moves what the accessors read into the run's last case.
+//! skip and overrun marks, the outer hash seed (D-1815) and the backtrace
+//! of its last panic (D-1979), and the case's object in the scheduler
+//! (`sched::case`, D-2038), which holds its id, its fibers, its world, its
+//! ending and its group, whose capture is the case's (D-1962, D-2040).
+//! [`end_case_told`] moves what the accessors read into the run's last
+//! case, with the world choices the case
+//! recorded, which `sys_run_world` gives the token and the shrinker
+//! (D-2047), its world lines (`sys_run_world_lines`, D-2029) and the text
+//! of its ending (`sys_run_ending`, D-2049).
 //!
-//! **Hooks.** A fiber that holds no run pays one load at each hook:
-//! `capture::current` ([`case_capture`]), a scope's open and close
+//! **The case word and the members** (D-2038, D-2040). The body's fiber
+//! gets the case's id as its case word when the case begins ([`begin_case`]
+//! calls `case::opened`), and loses it when the case ends, on every way out
+//! (`case::closing`, from [`end_case_told`] and [`close_run`]). A fiber that a
+//! fiber of the case spawns copies the word and becomes a member
+//! ([`join_case`]): its slot holds the run and the case's object, with the
+//! member flag, so `draw`, `assume` and `label` work on it, and every
+//! lookup of a member sees only its own case. A member's end, through
+//! [`release`] or [`restore_at_close`], drops only its reference to the
+//! run; only the body's fiber ends the run and its cases, whose finish
+//! (`case::closing`, D-2051) waits for the members. A property kernel on a
+//! member whose case has ended raises the cancellation that the finish
+//! began (D-2051). A property started
+//! on a member is refused, as on any fiber that holds a run (D-1813).
+//! Whether code runs in a case is the case word's test, never
+//! [`PropertySlot`]'s, which the runner's fiber also passes between cases.
+//!
+//! **Hooks.** A fiber that holds no run pays one load at each hook: a
+//! scope's open and close
 //! ([`scope_word`], [`restore_at_close`]), `context::enter`
 //! ([`derives_stream`]), `record::start_panic` when the panic carries a
 //! backtrace ([`keeps_backtrace`], before it copies the backtrace) and the
 //! base frames ([`release`]).
 //!
-//! **Interim panics** (D-1969, D-1970, D-1847). Until wave 2 controls a
-//! case's world, a case that spawns a fiber, arms a timer or opens a socket
-//! panics ([`uncontrolled`], [`Uncontrolled`]): the spawn kernels, the
-//! sleep, a timed scope's open, a select with a pending timer arm, and
-//! `net`'s listen and connects call it before they reserve, allocate, lock
-//! or arm anything, at one load when the fiber holds no run.
+//! **Uncontrolled endings** (D-1969, D-1847, D-2030, D-2036, D-2071). What a
+//! case cannot do in a controlled world on its host ends the case with a
+//! panic ([`uncontrolled`], [`Uncontrolled`]): opening a socket, on every
+//! host until wave 4 brings the simulated network (D-2030), and spawning a
+//! fiber or arming a timer, on the thread backend only, until M6 (D-2036).
+//! `net`'s listen and connects, and on the thread backend the spawn
+//! kernels, the sleep, a timed scope's open and a select with a pending
+//! timer arm, call it before they reserve, allocate, lock or arm anything,
+//! at one load when the fiber holds no run. The panic is the case's ending
+//! (D-2049), so a scope of the body that catches it does not save the case
+//! (D-1997).
 //!
 //! # Locks
 //!
@@ -54,19 +81,21 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use parking_lot::Mutex;
 
 use crate::abi::{PanicKind, Word};
-use crate::capture::Capture;
 use crate::ctx::ExecCtx;
 use crate::fiber_ops::running;
 use crate::panic::{PanicReport, fatal};
+use crate::sched::FiberRef;
+use crate::sched::case::{self, CaseRef, CaseSched, EndBacktrace, World};
+use crate::sched::case_hooks;
 use crate::unwind::guard::guarded;
-use crate::unwind::raise::{raise_panic, raise_prepared_from_runtime};
+use crate::unwind::raise::{raise_cancel, raise_panic, raise_prepared_from_runtime};
 use crate::{list, string, values};
 
 /// The most choices a case may make (D-1805): the sink refuses the next
 /// one, and the case is skipped as too large.
 pub(crate) const MAX_CHOICES: usize = 10_000;
 
-/// The bits [`end_case`] returns.
+/// The bits [`end_case_told`] returns.
 pub(crate) mod status {
     /// The case is skipped: `assume(False)`, a rejected draw or a
     /// too-large one (D-1805, D-1812).
@@ -76,15 +105,14 @@ pub(crate) mod status {
     pub(crate) const OVERRUN: i64 = 2;
     /// The case passed [`super::MAX_CHOICES`] (D-1805).
     pub(crate) const TOO_LARGE: i64 = 4;
-    /// A strict replay left choices of its prefix unread (D-1963).
+    /// A strict replay left choices of its prefix unread (D-1963), or
+    /// non-zero world choices (D-2047).
     pub(crate) const UNREAD: i64 = 8;
-    /// The case spawned a fiber, and so raised the interim panic of
-    /// [`super::Uncontrolled::Fiber`] (D-1969, D-1997).
-    pub(crate) const SPAWNED: i64 = 16;
-    /// The case armed a timer ([`super::Uncontrolled::Timer`]).
-    pub(crate) const ARMED: i64 = 32;
-    /// The case opened a socket ([`super::Uncontrolled::Socket`]).
-    pub(crate) const OPENED: i64 = 64;
+    // 16, 32 and 64 marked wave 1's interim panics (D-1997); they are
+    // retired and never reused.
+    /// The case ended by one of D-2049's endings, whose text
+    /// `sys_run_ending` gives: it takes the place of the body's own end.
+    pub(crate) const ENDED: i64 = 128;
 }
 
 /// How a case reads its choices (D-1963).
@@ -177,6 +205,29 @@ pub struct Recorded {
     pub draws: Vec<String>,
     /// The index of the entry it replaces, or `None` for a new one.
     pub replaces: Option<usize>,
+    /// The target its token names, which the entry's header names too:
+    /// `None` when its run recorded no world choice (D-1835, D-2047,
+    /// D-2062).
+    pub target: Option<RecordedTarget>,
+}
+
+/// The target of a recorded case whose run recorded a world choice
+/// (D-1835, D-2047).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedTarget {
+    Native,
+    Js,
+}
+
+/// The target bytes of a token that `std::property` passes to
+/// `sys_session_record` (D-2062).
+pub(crate) mod target_code {
+    /// The run recorded no world choice.
+    pub(crate) const NONE: i64 = 0;
+    /// The native target.
+    pub(crate) const NATIVE: i64 = 1;
+    /// The JavaScript target.
+    pub(crate) const JS: i64 = 2;
 }
 
 /// What a test's session gives back after the test (D-1830).
@@ -353,8 +404,8 @@ impl PropertyHome {
 static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
 
 /// One running property (D-1986): made by `sys_property_start`, held by
-/// the fiber that started it. An `Arc` with a lock inside, so wave 2 can
-/// share it with the fibers of a case.
+/// the fiber that started it. An `Arc` with a lock inside, shared with
+/// the fibers of its case (D-2040).
 #[derive(Debug)]
 pub(crate) struct PropertyRun {
     /// Its serial number, which the slot mirrors.
@@ -389,12 +440,9 @@ struct Case {
     spans: Vec<(u32, u32)>,
     /// The starts of the spans open now, innermost last.
     open: Vec<u32>,
-    /// The world sequence (D-1804): always empty in wave 1.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wave 2 records the world (D-1804)")
-    )]
-    world: Vec<i64>,
+    /// The case's object in the scheduler (D-2038): its id, its fibers and
+    /// its world.
+    sched: CaseRef,
     /// The fresh-stream state of a generated case.
     stream: u64,
     /// Whether the draws render their lines.
@@ -411,15 +459,13 @@ struct Case {
     marks: Marks,
     /// The fiber's hash seed before the case set its own (D-1815).
     outer_seed: Option<u64>,
-    /// The case's own capture, when the test's group captures and the run
-    /// does not keep its output (D-1962).
-    capture: Option<Arc<Capture>>,
-    /// The backtrace of the case's latest panic (D-1979), or, once the
-    /// case is marked for an interim panic, that panic's (D-1997).
+    /// The backtrace of the case's latest panic on the body's fiber
+    /// (D-1979, D-2053), or, once the case has an ending, that of the
+    /// ending's panic if it has one (D-1997).
     backtrace: Option<Box<str>>,
 }
 
-/// The marks of a case that [`end_case`] turns into [`status`] bits.
+/// The marks of a case that [`end_case_told`] turns into [`status`] bits.
 #[derive(Debug, Default, Clone, Copy)]
 struct Marks {
     /// The skip mark (D-1812).
@@ -428,16 +474,20 @@ struct Marks {
     overrun: bool,
     /// The sink refused a choice past [`MAX_CHOICES`] (D-1805).
     too_large: bool,
-    /// The first interim panic the case raised (D-1969), which ends the
-    /// case even when a scope of its body caught it (D-1997).
-    uncontrolled: Option<Uncontrolled>,
 }
 
-/// What [`end_case`] keeps of a case for the accessors.
+/// What [`end_case_told`] keeps of a case for the accessors.
 #[derive(Debug, Default)]
 struct Ended {
     /// The drawn record, as consumed.
     record: Vec<i64>,
+    /// Its world choices, as recorded (D-2047).
+    world: Vec<i64>,
+    /// Its world lines, each ending in a newline, for a rendered case
+    /// (D-2029).
+    world_lines: String,
+    /// The text of its ending (D-2049), if it had one.
+    ending: Option<String>,
     /// Its spans.
     spans: Vec<(u32, u32)>,
     /// Its labels, sorted.
@@ -455,11 +505,13 @@ struct Ended {
 /// home of an isolated entry, which has no group (D-1964).
 #[derive(Debug, Default)]
 pub(crate) struct PropertySlot {
-    /// The serial of the run the fiber holds, or 0: written by the owning
-    /// fiber only, under the lock.
+    /// The serial of the run the fiber holds, or 0: written under the lock,
+    /// by the owning fiber, or by its spawner before it is queued
+    /// ([`join_case`]).
     serial: AtomicU64,
-    /// The run and the entry's own home. A leaf lock, taken by the owning
-    /// fiber only.
+    /// The run, the case and the entry's own home. A leaf lock, taken by
+    /// the owning fiber, and by its spawner before it is queued
+    /// ([`join_case`]).
     inner: Mutex<SlotInner>,
 }
 
@@ -470,6 +522,13 @@ struct SlotInner {
     run: Option<Arc<PropertyRun>>,
     /// The home of an isolated entry: its counter and session.
     home: Option<Arc<PropertyHome>>,
+    /// The case the fiber belongs to (D-2038): the open case of the body's
+    /// fiber, the case of a member. A member keeps it after its end, until
+    /// its control block goes.
+    case: Option<CaseRef>,
+    /// Whether the fiber is a member of its case that a fiber of the case
+    /// spawned, rather than the body's fiber (D-2040).
+    member: bool,
 }
 
 impl PropertySlot {
@@ -485,7 +544,8 @@ impl PropertySlot {
         self.serial.load(Ordering::Relaxed) != 0
     }
 
-    /// The run the fiber holds.
+    /// The run the fiber holds, for the tests.
+    #[cfg(test)]
     fn run(&self) -> Option<Arc<PropertyRun>> {
         if !self.holds() {
             return None;
@@ -493,11 +553,37 @@ impl PropertySlot {
         self.inner.lock().run.clone()
     }
 
-    /// Takes the run the fiber holds.
+    /// The run the fiber holds and, for a member of a case, the id of its
+    /// case, which is the only case it may see (D-2040).
+    fn held(&self) -> Option<(Arc<PropertyRun>, Option<u64>)> {
+        if !self.holds() {
+            return None;
+        }
+        let inner = self.inner.lock();
+        let run = inner.run.clone()?;
+        let member_of = inner
+            .member
+            .then(|| inner.case.as_ref().map_or(0, |case| case.id()));
+        Some((run, member_of))
+    }
+
+    /// Takes the run the fiber holds, and its case.
     fn take(&self) -> Option<Arc<PropertyRun>> {
         let mut inner = self.inner.lock();
         self.serial.store(0, Ordering::Relaxed);
+        inner.case = None;
+        inner.member = false;
         inner.run.take()
+    }
+}
+
+impl RunState {
+    /// The open case as a fiber sees it: the body's fiber sees the open
+    /// case, a member of case `member_of` only that case (D-2040).
+    fn open(&mut self, member_of: Option<u64>) -> Option<&mut Case> {
+        self.case
+            .as_mut()
+            .filter(|case| member_of.is_none_or(|id| case.sched.id() == id))
     }
 }
 
@@ -522,25 +608,49 @@ pub(crate) fn session_of(me: &ExecCtx) -> Option<Arc<Session>> {
     inner.home.as_ref().and_then(|home| home.session().cloned())
 }
 
-/// The run of a kernel that needs one; a missing run is a broken invariant
-/// of std (D-1986).
-fn needed_run(me: &ExecCtx, kernel: &str) -> Arc<PropertyRun> {
-    me.conc
-        .property
-        .run()
-        .unwrap_or_else(|| fatal(format_args!("`{kernel}` ran outside a property")))
+/// The run of a kernel that only the runner calls, on the fiber that
+/// started the property; a missing run, or a member of a case, is a broken
+/// invariant of std.
+fn runner_run(me: &ExecCtx, kernel: &str) -> Arc<PropertyRun> {
+    let Some((run, member_of)) = me.conc.property.held() else {
+        fatal(format_args!("`{kernel}` ran outside a property"))
+    };
+    if member_of.is_some() {
+        fatal(format_args!(
+            "`{kernel}` ran on a fiber that a case spawned"
+        ));
+    }
+    run
 }
 
 /// Runs `f` on the open case of a kernel that needs one, under the run's
-/// lock; a missing run or case is a broken invariant of std.
+/// lock: on the body's fiber or a member of the case (D-2040). A missing
+/// run or case is a broken invariant of std; a member whose case has ended
+/// raises the cancellation ([`ended_member`], D-2051).
 fn with_case<R>(me: &ExecCtx, kernel: &str, f: impl FnOnce(&mut Case) -> R) -> R {
-    let run = needed_run(me, kernel);
+    let Some((run, member_of)) = me.conc.property.held() else {
+        fatal(format_args!("`{kernel}` ran outside a property"))
+    };
     let mut state = run.state.lock();
-    let Some(case) = state.case.as_mut() else {
+    let Some(case) = state.open(member_of) else {
         drop(state);
+        if member_of.is_some() {
+            ended_member(me);
+        }
         fatal(format_args!("`{kernel}` ran outside a case"))
     };
     f(case)
+}
+
+/// A property kernel (`draw`, `assume`, `label` and the kernels they
+/// call) on a member of a case that has ended (D-2051): the member raises
+/// the cancellation that the case's finish began when it cancelled the
+/// bases of the case's detached fibers, instead of a broken invariant.
+/// Called with no lock held.
+#[cold]
+#[inline(never)]
+fn ended_member(me: &ExecCtx) -> ! {
+    raise_cancel(Some(std::ptr::from_ref(me).cast_mut()))
 }
 
 /// `sys_property_start`: starts a property on the running fiber and
@@ -570,19 +680,20 @@ pub(crate) fn start(me: &ExecCtx) -> i64 {
 /// `sys_property_end`: ends a property that passed. A case still open is
 /// ended as a scope's close ends it ([`restore_at_close`]).
 pub(crate) fn end(me: &ExecCtx) {
-    let run = needed_run(me, "property::sys_property_end");
+    let run = runner_run(me, "property::sys_property_end");
     close_run(me, &run);
 }
 
 /// The method `sys_fail` calls (D-1979): ends the run as [`end`] does,
 /// after it takes the last case's backtrace when `attach`, and returns
-/// that backtrace. A case still open is ended first, as [`end_case`]
-/// ends it. Nothing of the run is left on the fiber afterwards.
+/// that backtrace. A case still open is ended first, from outside its body
+/// ([`end_case_from_outside`]). Nothing of the run is left on the fiber
+/// afterwards.
 fn fail(me: &ExecCtx, attach: bool) -> Option<Box<str>> {
-    let run = needed_run(me, "property::sys_fail");
+    let run = runner_run(me, "property::sys_fail");
     let open = run.state.lock().case.is_some();
     if open {
-        end_case(me);
+        end_case_from_outside(me);
     }
     let backtrace = {
         let mut state = run.state.lock();
@@ -611,22 +722,106 @@ pub(crate) fn fail_report(
 }
 
 /// Removes `run` from the fiber and clears its home's running flag. A case
-/// still open puts the fiber's hash seed back and drops its capture.
+/// still open puts the fiber's hash seed back and closes, which finishes it
+/// (`case::closing`, D-2051).
 fn close_run(me: &ExecCtx, run: &PropertyRun) {
     let case = run.state.lock().case.take();
-    if let Some(case) = case
-        && let Some(seed) = case.outer_seed
-    {
-        me.replace_seed(seed);
+    if let Some(case) = case {
+        if let Some(seed) = case.outer_seed {
+            me.replace_seed(seed);
+        }
+        case_hooks::closing(me, &case.sched);
     }
     me.conc.property.take();
     run.home.finish();
 }
 
+/// The flags of `sys_case_begin` (D-1962, D-2045).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CaseFlags {
+    /// Bit 1: the draws render their lines.
+    pub(crate) render: bool,
+    /// Bit 2: the case writes to the test's capture rather than to one of
+    /// its own.
+    pub(crate) keep_output: bool,
+    /// Bit 4: timers race (`with_timer_races`, D-2045).
+    pub(crate) races: bool,
+}
+
+impl CaseFlags {
+    /// The flags of `bits`, or `None` when a bit is set that is none of
+    /// them.
+    pub(crate) const fn from_bits(bits: i64) -> Option<Self> {
+        if bits & !7 != 0 {
+            return None;
+        }
+        Some(Self {
+            render: bits & 1 != 0,
+            keep_output: bits & 2 != 0,
+            races: bits & 4 != 0,
+        })
+    }
+}
+
 /// `sys_case_begin`: opens a case on the fiber's run, in `mode`, with
-/// `prefix` copied in and the fresh-stream state `stream`. With
-/// `keep_output` false and a group that captures, the case writes into a
-/// capture of its own (D-1962). Clears the last case.
+/// `prefix` copied in, the world `world` to replay and the fresh-stream
+/// state `stream`. With `flags.keep_output` false and a group that
+/// captures, the case writes into a capture of its own, its group's
+/// (`case::opened`, D-1962, D-2040). Clears
+/// the last case. The case's object is made (D-2038): the fiber is its
+/// member 1, and gets the case word (`case::opened`) before the case's
+/// scope opens.
+pub(crate) fn begin_case(
+    me: &ExecCtx,
+    mode: Mode,
+    prefix: Vec<i64>,
+    world: Vec<i64>,
+    stream: u64,
+    flags: CaseFlags,
+) {
+    let run = runner_run(me, "property::sys_case_begin");
+    let sched = CaseSched::begin(
+        FiberRef::from_ctx(me),
+        World {
+            mode,
+            prefix: world,
+            stream,
+            render: flags.render,
+            races: flags.races,
+        },
+    );
+    {
+        let mut state = run.state.lock();
+        if state.case.is_some() {
+            drop(state);
+            fatal(format_args!("`property::sys_case_begin` ran inside a case"));
+        }
+        state.last = None;
+        state.drawing = false;
+        state.case = Some(Case {
+            mode,
+            prefix,
+            record: Vec::new(),
+            spans: Vec::new(),
+            open: Vec::new(),
+            sched: sched.clone(),
+            stream,
+            render: flags.render,
+            lines: Vec::new(),
+            values: Vec::new(),
+            labels: BTreeSet::new(),
+            marks: Marks::default(),
+            outer_seed: None,
+            backtrace: None,
+        });
+    }
+    me.conc.property.inner.lock().case = Some(sched.clone());
+    case::opened(me, &sched, flags.keep_output);
+}
+
+/// [`begin_case`] with no world and no timer races, as wave 1's tests
+/// open a case.
+#[cfg(test)]
 pub(crate) fn begin(
     me: &ExecCtx,
     mode: Mode,
@@ -635,37 +830,63 @@ pub(crate) fn begin(
     render: bool,
     keep_output: bool,
 ) {
-    let run = needed_run(me, "property::sys_case_begin");
-    let captures = !keep_output
-        && me
-            .conc
-            .group()
-            .is_some_and(|group| group.capture().is_some());
-    let capture = captures.then(Capture::new);
-    let mut state = run.state.lock();
-    if state.case.is_some() {
-        drop(state);
-        fatal(format_args!("`property::sys_case_begin` ran inside a case"));
-    }
-    state.last = None;
-    state.drawing = false;
-    state.case = Some(Case {
-        mode,
-        prefix,
-        record: Vec::new(),
-        spans: Vec::new(),
-        open: Vec::new(),
-        world: Vec::new(),
-        stream,
+    let flags = CaseFlags {
         render,
-        lines: Vec::new(),
-        values: Vec::new(),
-        labels: BTreeSet::new(),
-        marks: Marks::default(),
-        outer_seed: None,
-        capture,
-        backtrace: None,
-    });
+        keep_output,
+        races: false,
+    };
+    begin_case(me, mode, prefix, Vec::new(), stream, flags);
+}
+
+/// `sys_case_enter`: records the innermost scope of the fiber, the
+/// runner's `fiber::scope` whose body calls it first, as the case's scope
+/// (D-2039). A fiber with no open scope is a broken invariant of std, as
+/// a second call in one case is.
+pub(crate) fn enter_case(me: &ExecCtx) {
+    const KERNEL: &str = "property::sys_case_enter";
+    drop(runner_run(me, KERNEL));
+    let Some(case) = me.conc.property.inner.lock().case.clone() else {
+        fatal(format_args!("`{KERNEL}` ran outside a case"))
+    };
+    let Some(scope) = me.conc.innermost_scope() else {
+        fatal(format_args!("`{KERNEL}` ran outside a scope"))
+    };
+    case.enter(scope);
+}
+
+/// Makes `child`, which `spawner` just made inside a case and has not
+/// queued yet, a member of the spawner's case (D-2038, D-2040): it copies
+/// the case word, joins the case's members, and holds the run and the
+/// case's object with the member flag. A case that has closed takes no
+/// member: the child of a member of an ended case is in no case. `sched::create_fiber` calls it
+/// when the spawner's case word is set. The spawner's slot lock, the
+/// case's lock and the child's slot lock are taken one after another,
+/// never two at once.
+#[cold]
+#[inline(never)]
+pub(crate) fn join_case(spawner: &ExecCtx, child: &ExecCtx) {
+    let (run, case) = {
+        let inner = spawner.conc.property.inner.lock();
+        (inner.run.clone(), inner.case.clone())
+    };
+    let Some(case) = case else {
+        return;
+    };
+    // `join` sets the child's case word, and clears it again under the
+    // case's lock if the case closed meanwhile (D-2051); it locates the
+    // spawn for the world lines of a rendered case (D-2029).
+    if case_hooks::join(spawner, &case, FiberRef::from_ctx(child)).is_none() {
+        // A member of an ended case spawned it: it is in no case.
+        return;
+    }
+    let slot = &child.conc.property;
+    let mut inner = slot.inner.lock();
+    if let Some(run) = run {
+        slot.serial.store(run.serial, Ordering::Relaxed);
+        inner.run = Some(run);
+    }
+    inner.case = Some(case);
+    inner.member = true;
 }
 
 /// `sys_case_note`, the sink (D-1986): a choice `n >= 0` is appended,
@@ -739,20 +960,25 @@ pub(crate) fn read(me: &ExecCtx, bound: i64) -> i64 {
 /// caller panics, D-1966); otherwise marks a draw running and returns bit
 /// 0 for a case that renders its draws and bit 1 for a replayed one.
 pub(crate) fn draw_begin(me: &ExecCtx) -> i64 {
-    let Some(run) = me.conc.property.run() else {
+    let Some((run, member_of)) = me.conc.property.held() else {
         return -1;
     };
     let mut state = run.state.lock();
-    let Some((render, replays)) = state
-        .case
-        .as_ref()
-        .map(|case| (case.render, case.mode.replays()))
-    else {
+    let drawing = state.drawing;
+    let Some(case) = state.open(member_of) else {
+        drop(state);
+        if member_of.is_some() {
+            ended_member(me);
+        }
         return -1;
     };
-    if state.drawing {
+    if drawing {
         return -2;
     }
+    let (render, replays) = (case.render, case.mode.replays());
+    // D-2054: the case knows whose draw is open, so a decision inside it
+    // has that fiber as its only candidate.
+    case.sched.set_drawer(Some(FiberRef::from_ctx(me)));
     state.drawing = true;
     i64::from(render) | (i64::from(replays) << 1)
 }
@@ -761,19 +987,24 @@ pub(crate) fn draw_begin(me: &ExecCtx) -> i64 {
 /// appended to the case's draw lines, and `value`, the debug text of the
 /// drawn value that the line shows, to its values (D-1974).
 pub(crate) fn draw_end(me: &ExecCtx, line: String, value: String) {
-    let run = needed_run(me, "property::sys_case_draw_end");
-    let mut state = run.state.lock();
-    state.drawing = false;
-    let Some(case) = state.case.as_mut() else {
-        drop(state);
-        fatal(format_args!(
-            "`property::sys_case_draw_end` ran outside a case"
-        ))
+    const KERNEL: &str = "property::sys_case_draw_end";
+    let Some((run, member_of)) = me.conc.property.held() else {
+        fatal(format_args!("`{KERNEL}` ran outside a property"))
     };
+    let mut state = run.state.lock();
+    let Some(case) = state.open(member_of) else {
+        drop(state);
+        if member_of.is_some() {
+            ended_member(me);
+        }
+        fatal(format_args!("`{KERNEL}` ran outside a case"))
+    };
+    case.sched.set_drawer(None);
     if !line.is_empty() {
         case.lines.push(line);
         case.values.push(value);
     }
+    state.drawing = false;
 }
 
 /// `sys_case_stream`: the fresh-stream state of the case.
@@ -802,50 +1033,106 @@ pub(crate) fn label(me: &ExecCtx, text: String) {
     });
 }
 
-/// `sys_case_open`: whether the running fiber has an open case.
+/// `sys_case_open`: whether the running fiber has an open case: for a
+/// member, whether its own case is open (D-2040). A member whose case has
+/// ended raises the cancellation instead (D-2051).
 pub(crate) fn case_open(me: &ExecCtx) -> bool {
-    me.conc
-        .property
-        .run()
-        .is_some_and(|run| run.state.lock().case.is_some())
+    let Some((run, member_of)) = me.conc.property.held() else {
+        return false;
+    };
+    let open = run.state.lock().open(member_of).is_some();
+    if !open && member_of.is_some() {
+        ended_member(me);
+    }
+    open
 }
 
 /// `sys_case_hash_seed`: makes `seed` the fiber's hash seed for the case
-/// (D-1815), keeping the outer one, which [`end_case`] puts back.
+/// (D-1815), keeping the outer one, which [`end_case_told`] puts back. Only
+/// the runner calls it, on the body's fiber: on a member it is a broken
+/// invariant of std.
 pub(crate) fn hash_seed(me: &ExecCtx, seed: u64) {
-    with_case(me, "property::sys_case_hash_seed", |case| {
-        let outer = me.replace_seed(seed);
-        case.outer_seed.get_or_insert(outer);
-    });
+    const KERNEL: &str = "property::sys_case_hash_seed";
+    let run = runner_run(me, KERNEL);
+    let mut state = run.state.lock();
+    let Some(case) = state.open(None) else {
+        drop(state);
+        fatal(format_args!("`{KERNEL}` ran outside a case"))
+    };
+    let outer = me.replace_seed(seed);
+    case.outer_seed.get_or_insert(outer);
+}
+
+/// [`end_case_told`] for a body that returned a value, as the Rust tests
+/// end their cases.
+#[cfg(test)]
+pub(crate) fn end_case(me: &ExecCtx) -> i64 {
+    end_case_told(me, Some(false))
+}
+
+/// [`end_case_told`] for a body that `failed` when it returned `Err`,
+/// failed or panicked, as `sys_case_end` says: a detached panic in the
+/// finish is then dropped, unless the case was skipped, and printed
+/// otherwise (D-2090, D-2084, `case::BodyEnd`).
+pub(crate) fn end_case_as(me: &ExecCtx, failed: bool) -> i64 {
+    end_case_told(me, Some(failed))
+}
+
+/// [`end_case_told`] for a case ended from outside its body, which tells
+/// nothing of how the body ended: `sys_fail` finds the case open, or an
+/// unwinding passes it ([`restore_at_close`]). The case's finish reads
+/// [`case::BodyEnd::Unknown`], also when the case is marked skipped.
+fn end_case_from_outside(me: &ExecCtx) -> i64 {
+    end_case_told(me, None)
 }
 
 /// `sys_case_end`: ends the open case. Puts the fiber's hash seed back,
-/// drops the case's capture, and keeps the record, spans, labels, lines
-/// and backtrace for the accessors. Returns the [`status`] bits: skipped
+/// finishes the case (`case::closing`, D-2051), which drops the case's
+/// capture, and keeps the record, spans, labels, lines and backtrace for
+/// the accessors. Returns the [`status`] bits: skipped
 /// (a too-large case is skipped too, D-1805), overrun, too large, for a
-/// strict case choices of the prefix left unread, and the bit of the
-/// first interim panic the case raised (D-1997).
-pub(crate) fn end_case(me: &ExecCtx) -> i64 {
-    let run = needed_run(me, "property::sys_case_end");
-    let (case, bits) = {
+/// strict case choices of the prefix left unread, drawn or non-zero world
+/// choices (D-2047), and [`status::ENDED`] when the case had one of
+/// D-2049's endings, whose text the last case keeps. The case closes
+/// (`case::closing`) once it is out of the run, with no lock held, and the
+/// fiber's slot lets it go. `told` is how the body ended: `Some(failed)`
+/// from `sys_case_end` ([`end_case_as`]), `None` from outside the body
+/// ([`end_case_from_outside`]).
+fn end_case_told(me: &ExecCtx, told: Option<bool>) -> i64 {
+    let run = runner_run(me, "property::sys_case_end");
+    let (case, bits, end) = {
         let mut state = run.state.lock();
         let Some(case) = state.case.take() else {
             drop(state);
             fatal(format_args!("`property::sys_case_end` ran outside a case"))
         };
         state.drawing = false;
+        // The case's world, under its lock, which comes after the run's.
+        let world = case.sched.world_end();
         let unread = case.mode == Mode::Strict && case.record.len() < case.prefix.len();
         let marks = case.marks;
+        // D-2090: a skipped case shows no failure, so its detached panic in
+        // the finish is printed, also when `assume` panicked. The skip comes
+        // first here, before an overrun or choices left unread, which the
+        // runner's judgment puts before a skip: a replay that could not
+        // follow its record is judged by how its body ended, so one skipped
+        // by a caught `assume` prints as a skipped case does.
+        let end = match told {
+            None => case::BodyEnd::Unknown,
+            Some(_) if marks.skipped || marks.too_large => case::BodyEnd::Skipped,
+            Some(true) => case::BodyEnd::Failed,
+            Some(false) => case::BodyEnd::Returned,
+        };
         let bits = [
             (marks.skipped || marks.too_large, status::SKIPPED),
-            (marks.overrun, status::OVERRUN),
+            (marks.overrun || world.overrun, status::OVERRUN),
             (marks.too_large, status::TOO_LARGE),
-            (unread, status::UNREAD),
+            (unread || world.unread, status::UNREAD),
+            (world.ending.is_some(), status::ENDED),
         ]
         .into_iter()
         .filter(|&(on, _)| on)
-        .fold(0, |bits, (_, bit)| bits | bit)
-            | marks.uncontrolled.map_or(0, Uncontrolled::status_bit);
+        .fold(0, |bits, (_, bit)| bits | bit);
         let Case {
             record,
             spans,
@@ -854,32 +1141,45 @@ pub(crate) fn end_case(me: &ExecCtx) -> i64 {
             values,
             backtrace,
             outer_seed,
-            capture,
+            sched,
             ..
         } = case;
+        // D-2053: an ending keeps the backtrace of its own panic only, and
+        // one without a panic keeps none.
+        let backtrace = match world.backtrace {
+            EndBacktrace::Kept => backtrace,
+            EndBacktrace::Ending(own) => own,
+        };
         state.last = Some(Ended {
             record,
+            world: world.record,
+            world_lines: world.lines,
+            ending: world.ending,
             spans,
             labels,
             lines,
             values,
             backtrace,
         });
-        ((outer_seed, capture), bits)
+        ((outer_seed, sched), bits, end)
     };
-    let (outer_seed, capture) = case;
+    let (outer_seed, sched) = case;
     if let Some(seed) = outer_seed {
         me.replace_seed(seed);
     }
-    // The case's output goes with it (D-1962), after the run's lock.
-    drop(capture);
+    sched.body_ended(end);
+    // The finish (D-2051), with no lock held; the case's output goes with
+    // its group there (D-1962).
+    case_hooks::closing(me, &sched);
+    me.conc.property.inner.lock().case = None;
     bits
 }
 
 /// Reads the last case of the fiber's run with `f`; nothing when no case
-/// has ended since the last began.
+/// has ended since the last began. Only the runner reads it: on a member
+/// it is a broken invariant of std.
 fn with_last<R: Default>(me: &ExecCtx, kernel: &str, f: impl FnOnce(&mut Ended) -> R) -> R {
-    let run = needed_run(me, kernel);
+    let run = runner_run(me, kernel);
     let mut state = run.state.lock();
     state.last.as_mut().map_or_default(f)
 }
@@ -913,6 +1213,28 @@ pub(crate) fn last_values(me: &ExecCtx, kernel: &str) -> Vec<String> {
 /// `sys_run_record`: the drawn record of the last case, as consumed.
 pub(crate) fn last_record(me: &ExecCtx) -> Vec<i64> {
     with_last(me, "property::sys_run_record", |last| last.record.clone())
+}
+
+/// `sys_run_world`: the world choices of the last case, as recorded
+/// (D-2047).
+pub(crate) fn last_world(me: &ExecCtx) -> Vec<i64> {
+    with_last(me, "property::sys_run_world", |last| last.world.clone())
+}
+
+/// `sys_run_world_lines`: the world lines of the case that ended last, each
+/// ending in a newline, empty unless it rendered (D-2029).
+pub(crate) fn last_world_lines(me: &ExecCtx) -> String {
+    with_last(me, "property::sys_run_world_lines", |last| {
+        last.world_lines.clone()
+    })
+}
+
+/// `sys_run_ending`: the text of the ending of the case that ended last
+/// (D-2049), empty when it had none.
+pub(crate) fn last_ending(me: &ExecCtx) -> String {
+    with_last(me, "property::sys_run_ending", |last| {
+        last.ending.clone().unwrap_or_default()
+    })
 }
 
 /// `sys_run_spans`: the spans of the last case, as (start, end) indices
@@ -973,11 +1295,19 @@ pub(crate) fn session_verdict(me: &ExecCtx, index: i64, code: i64) {
 }
 
 /// `sys_session_record`: a failing case of property `number` with
-/// `token` and the debug text of the values the last case, the reported
-/// run, drew: a new entry when `replaces` is -1, else the one that
-/// replaces entry `replaces` (D-1973). Nothing without a session.
-pub(crate) fn session_record(me: &ExecCtx, number: i64, token: String, replaces: i64) {
+/// `token`, whose target byte is `target` ([`target_code`]), and the
+/// debug text of the values the last case, the reported run, drew: a new
+/// entry when `replaces` is -1, else the one that replaces entry
+/// `replaces` (D-1973, D-2047). Nothing without a session, though a
+/// target code that is none of the three is fatal also then.
+pub(crate) fn session_record(me: &ExecCtx, number: i64, token: String, replaces: i64, target: i64) {
     const KERNEL: &str = "property::sys_session_record";
+    let target = match target {
+        target_code::NONE => None,
+        target_code::NATIVE => Some(RecordedTarget::Native),
+        target_code::JS => Some(RecordedTarget::Js),
+        _ => fatal(format_args!("`{KERNEL}` got the target {target}")),
+    };
     let Some(session) = session_of(me) else {
         return;
     };
@@ -994,32 +1324,12 @@ pub(crate) fn session_record(me: &ExecCtx, number: i64, token: String, replaces:
         token,
         draws,
         replaces,
+        target,
     });
 }
 
 // ---------------------------------------------------------------------
 // Hooks
-
-/// The capture of the fiber's open case, for `capture::current` once it
-/// found that the group captures (D-1962): `None` at one load when the
-/// fiber holds no run.
-#[inline]
-pub(crate) fn case_capture(me: &ExecCtx) -> Option<Arc<Capture>> {
-    if !me.conc.property.holds() {
-        return None;
-    }
-    case_capture_cold(me)
-}
-
-/// [`case_capture`] when the fiber holds a run. The run's lock is released
-/// before the caller takes the capture's.
-#[cold]
-#[inline(never)]
-fn case_capture_cold(me: &ExecCtx) -> Option<Arc<Capture>> {
-    let run = me.conc.property.run()?;
-    let state = run.state.lock();
-    state.case.as_ref().and_then(|case| case.capture.clone())
-}
 
 /// Whether a panic that starts on the fiber may keep its backtrace
 /// (D-1979): the fiber holds a run, at one load. `record::start_panic`
@@ -1035,22 +1345,31 @@ pub(crate) fn keeps_backtrace(me: &ExecCtx) -> bool {
 /// for a report that has one (with `CHEBY_BACKTRACE=1`) and only when
 /// [`keeps_backtrace`] said yes, after the record's lock is released.
 ///
-/// A case marked for an interim panic keeps that panic's backtrace
-/// (D-1997): the mark drops what the case kept before, and the first
-/// backtrace after it, that of the panic the mark raises, stays.
+/// Until the case has an ending, only a panic of the body's fiber is kept
+/// (D-2053). After an uncontrolled panic (D-1997), [`mark`] drops what the
+/// case kept before, so the first backtrace after the ending, that of the
+/// panic the mark raises, is kept. A detached fiber's panic that ends the
+/// case (D-2028) carries its own backtrace in its ending, which the report
+/// shows in place of the kept one (D-2053, D-2077). After any other ending
+/// nothing more is kept.
 ///
 /// The case keeps the backtrace cut at its scope ([`cut_at_case_scope`],
 /// D-1999, D-2009), so the report shows the body's frames only.
 #[cold]
 #[inline(never)]
 pub(crate) fn keep_backtrace(me: &ExecCtx, backtrace: Box<str>) {
-    let Some(run) = me.conc.property.run() else {
+    let Some((run, member_of)) = me.conc.property.held() else {
         return;
     };
     let mut state = run.state.lock();
-    if let Some(case) = state.case.as_mut()
-        && (case.marks.uncontrolled.is_none() || case.backtrace.is_none())
-    {
+    let Some(case) = state.open(member_of) else {
+        return;
+    };
+    let keeps = match case.sched.ending_keeps_backtrace() {
+        None => member_of.is_none(),
+        Some(keeps) => keeps && case.backtrace.is_none(),
+    };
+    if keeps {
         let cut = cut_at_case_scope(&backtrace).map_or(backtrace, Box::from);
         case.backtrace = Some(cut);
     }
@@ -1155,6 +1474,59 @@ pub(crate) fn cut_at_case_scope(backtrace: &str) -> Option<String> {
     Some(cut)
 }
 
+/// `backtrace`, the text of [`crate::backtrace`] for a panic raised on a
+/// detached member of a case, cut for the case's report (D-2053, D-2009's
+/// second part): its walk has no frame of the case's scope, so only the
+/// outer frames of `std::property`, `std::random` and `std::fiber` go, up
+/// to the first frame of other code, each with its `(repeated …)` line.
+/// The walk's last line, `<called from outside Cheby code>`, stays, as
+/// D-669's print of a detached panic shows it. A walk that ends in a cap,
+/// or with no frame of other code, is kept whole.
+pub(crate) fn cut_outer_runner_frames(backtrace: &str) -> Box<str> {
+    let lines: Vec<&str> = backtrace.lines().collect();
+    let (frames_end, end_line) = match lines.last() {
+        Some(&last) if last == crate::backtrace::OUTSIDE => {
+            (lines.len().saturating_sub(1), Some(last))
+        }
+        Some(&last) if frame_function(last).is_some() || last.starts_with("  (repeated ") => {
+            (lines.len(), None)
+        }
+        Some(_) | None => return Box::from(backtrace),
+    };
+    let mut keep = frames_end;
+    // `keep` stays above 0: line 0 is the heading, which is no frame.
+    while let Some(&line) = keep.checked_sub(1).and_then(|at| lines.get(at)) {
+        let function = match frame_function(line) {
+            Some(function) => Some(function),
+            // A fold line repeats the frame line directly above it.
+            None if line.starts_with("  (repeated ") => keep
+                .checked_sub(2)
+                .and_then(|at| lines.get(at))
+                .and_then(|above| frame_function(above)),
+            None => None,
+        };
+        match function {
+            Some(function) if runs_the_case(function) => keep = keep.saturating_sub(1),
+            Some(_) | None => break,
+        }
+    }
+    // Nothing to cut, or nothing but the runner's frames.
+    if keep == frames_end || keep <= 1 {
+        return Box::from(backtrace);
+    }
+    let mut cut = String::with_capacity(backtrace.len());
+    for line in lines
+        .get(..keep)
+        .unwrap_or_default()
+        .iter()
+        .chain(&end_line)
+    {
+        cut.push_str(line);
+        cut.push('\n');
+    }
+    cut.into_boxed_str()
+}
+
 /// The word a scope's open records (`context::ScopeSaved`, D-1986): 0 when
 /// the fiber holds no run, at one load; otherwise the run's serial shifted
 /// left by two, with bit 1 set while a case is open and bit 0 while a draw
@@ -1172,10 +1544,14 @@ pub(crate) fn scope_word(me: &ExecCtx) -> u64 {
 #[cold]
 #[inline(never)]
 fn scope_word_cold(me: &ExecCtx, serial: u64) -> u64 {
-    let (case, drawing) = me.conc.property.run().map_or((false, false), |run| {
-        let state = run.state.lock();
-        (state.case.is_some(), state.drawing)
-    });
+    let (case, drawing) = me
+        .conc
+        .property
+        .held()
+        .map_or((false, false), |(run, member_of)| {
+            let mut state = run.state.lock();
+            (state.open(member_of).is_some(), state.drawing)
+        });
     (serial << 2) | (u64::from(case) << 1) | u64::from(drawing)
 }
 
@@ -1187,8 +1563,12 @@ fn scope_word_cold(me: &ExecCtx, serial: u64) -> u64 {
 /// - The fiber holds the run it held at the open: a draw that started
 ///   inside the body and did not end (its generator panicked) is over.
 ///   When the body unwound and a case opened inside it is still open, the
-///   unwinding passed through that case, which ends as [`end_case`] ends
-///   it (its hash seed back, its capture dropped).
+///   unwinding passed through that case, which ends from outside its body
+///   ([`end_case_from_outside`]: its hash seed back, its case finished).
+///   When the body unwound
+///   and the scope opened inside the open case, the close is the end of
+///   the body's panic or the catch of it, which decides an ending that
+///   came meanwhile (D-2070, [`unwound_close_in_case`]).
 /// - It holds a run that started after the open: a cancellation or an
 ///   unwinding passed through the property, so its open case ends as
 ///   above, the run goes and the group's running flag is cleared. A body
@@ -1214,9 +1594,13 @@ pub(crate) fn restore_at_close(me: &ExecCtx, saved: u64, returned: bool) {
 #[cold]
 #[inline(never)]
 fn restore_cold(me: &ExecCtx, saved: u64, serial: u64, returned: bool) {
-    let Some(run) = me.conc.property.run() else {
+    let Some((run, member_of)) = me.conc.property.held() else {
         return;
     };
+    if let Some(id) = member_of {
+        restore_member(me, &run, id, saved, serial);
+        return;
+    }
     if saved >> 2 != serial {
         if cfg!(debug_assertions) && returned {
             fatal(format_args!(
@@ -1226,22 +1610,121 @@ fn restore_cold(me: &ExecCtx, saved: u64, serial: u64, returned: bool) {
         close_run(me, &run);
         return;
     }
-    let passed_a_case = {
+    let (passed_a_case, unwound_in_case) = {
         let mut state = run.state.lock();
         if saved & 1 == 0 {
-            state.drawing = false;
+            end_own_draw(me, &mut state, None);
         }
-        !returned && saved & 2 == 0 && state.case.is_some()
+        let open = state.case.as_ref().map(|case| case.sched.clone());
+        let opened_inside = saved & 2 != 0;
+        (
+            !returned && !opened_inside && open.is_some(),
+            open.filter(|_| !returned && opened_inside),
+        )
     };
     if passed_a_case {
-        end_case(me);
+        end_case_from_outside(me);
+    }
+    if let Some(sched) = unwound_in_case {
+        unwound_close_in_case(me, &run, &sched);
+    }
+}
+
+/// An unwinding body's close of a scope it opened inside its case
+/// (D-2070, D-2102): when the close catches the body's panic, an ending that
+/// came while it unwound becomes the case's ending
+/// ([`CaseSched::body_unwound_close`]). The backtrace the case kept, the
+/// caught panic's, is dropped, as [`mark`] drops it, and the case's scope
+/// is cancelled once the locks are released (D-2050).
+#[cold]
+#[inline(never)]
+fn unwound_close_in_case(me: &ExecCtx, run: &PropertyRun, sched: &CaseRef) {
+    if !sched.body_unwound_close(me) {
+        return;
+    }
+    {
+        let mut state = run.state.lock();
+        if let Some(case) = state.open(None)
+            && CaseRef::ptr_eq(&case.sched, sched)
+        {
+            case.backtrace = None;
+        }
+    }
+    sched.cancel_after_ending();
+}
+
+/// [`restore_at_close`] on a member of case `member_of` (D-2040), which
+/// never ends the run or the case: the case is the body's, opened outside
+/// every scope of the member. While the member's own case is open, a draw
+/// that started inside the scope and did not end is over, as on the body's
+/// fiber; once it has ended, the run's draw flag is the next case's, and
+/// the close leaves it. A scope opened before the member held the run,
+/// which a member cannot have, only lets its reference go.
+///
+/// The draw flag is the run's, shared by every fiber of the case; the case
+/// knows whose draw is open (D-2054), so a close ends only the closing
+/// fiber's own draw.
+fn restore_member(me: &ExecCtx, run: &PropertyRun, member_of: u64, saved: u64, serial: u64) {
+    if saved >> 2 != serial {
+        member_ends(me);
+        return;
+    }
+    if saved & 1 == 0 {
+        let mut state = run.state.lock();
+        if state.open(Some(member_of)).is_some() {
+            end_own_draw(me, &mut state, Some(member_of));
+        }
+    }
+}
+
+/// Ends the draw that `me` opened, at the close of a scope that the draw
+/// started inside (D-1986, D-2054): a draw that another fiber of the case
+/// opened stays open. Outside a case no draw runs.
+fn end_own_draw(me: &ExecCtx, state: &mut RunState, member_of: Option<u64>) {
+    let Some(case) = state.open(member_of) else {
+        state.drawing = false;
+        return;
+    };
+    let fiber = FiberRef::from_ctx(me);
+    if !case.sched.draws(fiber) {
+        return;
+    }
+    case.sched.set_drawer(None);
+    state.drawing = false;
+}
+
+/// A member of a case lets its reference to the run go (D-2040): the
+/// run, its case and the body's fiber are untouched. The member leaves
+/// the case's list (`case::member_released`); its slot keeps the case's
+/// object and the member flag until its control block goes, and its case
+/// word stays.
+fn member_ends(me: &ExecCtx) {
+    let slot = &me.conc.property;
+    let (run, case) = {
+        let mut inner = slot.inner.lock();
+        slot.serial.store(0, Ordering::Relaxed);
+        (inner.run.take(), inner.case.clone())
+    };
+    // D-2054: a draw the member left open, because a generator panicked on
+    // it or it was cancelled inside the draw, ends with it, while its own
+    // case is open; once that case has ended the flag is the next case's.
+    if let (Some(run), Some(case)) = (&run, &case) {
+        let mut state = run.state.lock();
+        if state.open(Some(case.id())).is_some() {
+            end_own_draw(me, &mut state, Some(case.id()));
+        }
+    }
+    drop(run);
+    if let Some(case) = case {
+        case_hooks::member_released(me, &case);
     }
 }
 
 /// Ends a run left on a fiber whose base frame ends (D-1985, D-1986): a
 /// fiber cancelled by its owner inside a property,
 /// a root that unwound past one. Called beside `context::release`, while
-/// the fiber is current. One load when the fiber holds no run.
+/// the fiber is current. On a member of a case, only its reference to the
+/// run goes (D-2040). One load when the fiber holds no run.
 #[inline]
 pub(crate) fn release(me: &ExecCtx) {
     if me.conc.property.holds() {
@@ -1253,61 +1736,55 @@ pub(crate) fn release(me: &ExecCtx) {
 #[cold]
 #[inline(never)]
 fn release_cold(me: &ExecCtx) {
-    if let Some(run) = me.conc.property.run() {
-        close_run(me, &run);
+    match me.conc.property.held() {
+        Some((_, Some(_))) => member_ends(me),
+        Some((run, None)) => close_run(me, &run),
+        None => {}
     }
 }
 
 /// Whether `context::enter` of a context with no stream must push a stream
-/// derived from the fiber's (D-1814, D-1961): the fiber has an open case.
-/// One load when it holds no run.
+/// derived from the fiber's (D-1814, D-1961): the fiber runs in a case,
+/// the body's fiber or a member (D-2038). One load of its case word.
 #[inline]
 pub(crate) fn derives_stream(me: &ExecCtx) -> bool {
-    me.conc.property.holds() && case_open(me)
+    me.sched.case() != 0
 }
 
-/// What a case did that wave 1 does not control (D-1969): each is an
-/// interim panic of the case, until wave 2's controlled cases (D-1847).
+/// What a case did that its host does not control (D-1969, D-2030, D-2036):
+/// each is a panic of the case and its ending (D-2049), the kind of the
+/// `Uncontrolled` ending. `Socket` holds on every host until wave 4
+/// (D-1847, D-2030); `Fiber` and `Timer` hold on the thread backend only,
+/// until M6, since native controls spawns and timers (D-2036, D-2071).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Uncontrolled {
-    /// `fiber::spawn`, `fiber::spawn_with_stack` and
-    /// `fiber::spawn_detached`, and so `process::run` and
-    /// `process::output`, which spawn fibers.
+    /// On the thread backend: `fiber::spawn`, `fiber::spawn_with_stack`
+    /// and `fiber::spawn_detached`.
     Fiber,
-    /// `time::sleep` and `time::sleep_until` of a span above zero,
-    /// `fiber::timeout` and a `select` with a timer arm, also when the span
-    /// never ends and nothing is armed (D-1058).
+    /// On the thread backend: `time::sleep` and `time::sleep_until` of a
+    /// span above zero, `fiber::timeout` and a `select` with a timer arm,
+    /// also when the span never ends and nothing is armed (D-1058).
     Timer,
-    /// `net::listen`, `net::connect` and the TLS connect.
+    /// On every host: `net::listen`, `net::connect` and the TLS connect.
     Socket,
 }
 
 impl Uncontrolled {
-    /// The [`status`] bit of `sys_case_end` for a case marked with it
-    /// (D-1997).
-    pub(crate) const fn status_bit(self) -> i64 {
-        match self {
-            Self::Fiber => status::SPAWNED,
-            Self::Timer => status::ARMED,
-            Self::Socket => status::OPENED,
-        }
-    }
-
-    /// The message of the panic (D-1969).
+    /// The message of the panic (D-1969, D-2030, D-2071).
     pub(crate) const fn message(self) -> &'static str {
         match self {
             Self::Fiber => "a case spawned a fiber, and controlled cases are not built yet",
             Self::Timer => "a case armed a timer, and controlled cases are not built yet",
-            Self::Socket => "a case opened a socket, and controlled cases are not built yet",
+            Self::Socket => "a case opened a socket, and the simulated network is not built yet",
         }
     }
 }
 
 /// Panics with `what`'s message when the running fiber has an open case
 /// (D-1969): an ordinary `Explicit` panic of unknown location (D-732), so
-/// the case fails, is shrunk and is reported. The case is marked first, so
-/// it fails with this panic even when a scope of its body catches it; a
-/// case marked already keeps its first mark (D-1997). A kernel calls it
+/// the case fails, is shrunk and is reported. The panic is the case's
+/// ending first (D-2049), so the case fails with it even when a scope of
+/// its body catches it; a case with an ending keeps its first (D-1997). A kernel calls it
 /// inside its guard before it has reserved, allocated, locked or armed
 /// anything, so the raise leaves nothing to undo. One load when the fiber
 /// holds no run; a run between its cases does not panic.
@@ -1342,21 +1819,32 @@ fn uncontrolled_cold(me: &ExecCtx, what: Uncontrolled) {
     }
 }
 
-/// Marks the open case of the fiber's run with `what` (D-1997), unless it
-/// is marked already, and drops the backtrace it kept, so the one it keeps
-/// next is that of `what`'s panic ([`keep_backtrace`]). Whether a case is
-/// open.
+/// Ends the open case of the fiber's run with `what`'s panic (D-1997,
+/// D-2049), unless it has an ending already or its body unwinds from a
+/// panic of its own (D-2070), and drops the backtrace it kept, so the one
+/// it keeps next is that of `what`'s panic ([`keep_backtrace`]). The
+/// case then drains: its scope is cancelled once the run's lock is
+/// released (D-2050), so a scope of the body that catches the panic does
+/// not save the case. Whether a case is open.
 fn mark(me: &ExecCtx, what: Uncontrolled) -> bool {
-    me.conc.property.run().is_some_and(|run| {
+    let Some((run, member_of)) = me.conc.property.held() else {
+        return false;
+    };
+    let ended = {
         let mut state = run.state.lock();
-        state.case.as_mut().is_some_and(|case| {
-            if case.marks.uncontrolled.is_none() {
-                case.marks.uncontrolled = Some(what);
-                case.backtrace = None;
-            }
-            true
-        })
-    })
+        let Some(case) = state.open(member_of) else {
+            return false;
+        };
+        let ended = case.sched.end_uncontrolled(what);
+        if ended {
+            case.backtrace = None;
+        }
+        ended.then(|| case.sched.clone())
+    };
+    if let Some(sched) = ended {
+        sched.cancel_after_ending();
+    }
+    true
 }
 
 // ---------------------------------------------------------------------
@@ -1385,7 +1873,7 @@ type Entry = (
     clippy::too_many_lines,
     reason = "one entry per kernel of the table of D-1986"
 )]
-fn all() -> [Entry; 25] {
+fn all() -> [Entry; 29] {
     [
         (
             "cheby_property_sys_property_start",
@@ -1420,7 +1908,13 @@ fn all() -> [Entry; 25] {
         (
             "cheby_property_sys_case_begin",
             cheby_property_sys_case_begin as *const u8,
-            &["i64", "Word", "u64", "bool", "bool"],
+            &["i64", "Word", "Word", "u64", "i64"],
+            "()",
+        ),
+        (
+            "cheby_property_sys_case_enter",
+            cheby_property_sys_case_enter as *const u8,
+            &[],
             "()",
         ),
         (
@@ -1480,7 +1974,7 @@ fn all() -> [Entry; 25] {
         (
             "cheby_property_sys_case_end",
             cheby_property_sys_case_end as *const u8,
-            &[],
+            &["bool"],
             "i64",
         ),
         (
@@ -1514,6 +2008,24 @@ fn all() -> [Entry; 25] {
             "Word",
         ),
         (
+            "cheby_property_sys_run_world",
+            cheby_property_sys_run_world as *const u8,
+            &[],
+            "Word",
+        ),
+        (
+            "cheby_property_sys_run_world_lines",
+            cheby_property_sys_run_world_lines as *const u8,
+            &[],
+            "Word",
+        ),
+        (
+            "cheby_property_sys_run_ending",
+            cheby_property_sys_run_ending as *const u8,
+            &[],
+            "Word",
+        ),
+        (
             "cheby_property_sys_run_spans",
             cheby_property_sys_run_spans as *const u8,
             &[],
@@ -1534,7 +2046,7 @@ fn all() -> [Entry; 25] {
         (
             "cheby_property_sys_session_record",
             cheby_property_sys_session_record as *const u8,
-            &["i64", "Word", "i64"],
+            &["i64", "Word", "i64", "i64"],
             "()",
         ),
     ]
@@ -1559,13 +2071,14 @@ pub(crate) fn signatures() -> Vec<(&'static str, &'static [&'static str], &'stat
 /// The kernels that take the running fiber's context (`@std_context`,
 /// D-692): all of them.
 #[cfg(test)]
-pub(crate) const CONTEXT_KERNELS: [&str; 25] = [
+pub(crate) const CONTEXT_KERNELS: [&str; 29] = [
     "cheby_property_sys_property_start",
     "cheby_property_sys_property_end",
     "cheby_property_sys_session_seed",
     "cheby_property_sys_session_cases",
     "cheby_property_sys_session_name",
     "cheby_property_sys_case_begin",
+    "cheby_property_sys_case_enter",
     "cheby_property_sys_case_note",
     "cheby_property_sys_case_draw_begin",
     "cheby_property_sys_case_stream",
@@ -1581,6 +2094,9 @@ pub(crate) const CONTEXT_KERNELS: [&str; 25] = [
     "cheby_property_sys_fail",
     "cheby_property_sys_case_read",
     "cheby_property_sys_run_record",
+    "cheby_property_sys_run_world",
+    "cheby_property_sys_run_world_lines",
+    "cheby_property_sys_run_ending",
     "cheby_property_sys_run_spans",
     "cheby_property_sys_session_entries",
     "cheby_property_sys_session_verdict",
@@ -1679,25 +2195,39 @@ pub(crate) unsafe extern "C" fn cheby_property_sys_session_name(ctx: *mut ExecCt
     })
 }
 
-/// `property::sys_case_begin`, private: opens a case of the calling
-/// fiber's property in mode `mode` (0 generate, 1 lenient, 2 strict),
-/// with `prefix` copied in and the fresh-stream state `stream`; `render`
-/// says whether its draws render their lines, and `keep_output` whether
-/// it writes to the test's capture rather than to one of its own (D-1962,
-/// D-1963, D-1986).
+/// The `Int`s of a borrowed `List<Int>`.
 ///
 /// # Safety
 ///
-/// `ctx` is the running fiber's context and `prefix` a live `List<Int>`,
-/// borrowed.
+/// `list` is a live `List<Int>`, borrowed.
+unsafe fn int_list(list: Word) -> Vec<i64> {
+    // SAFETY: forwarded from the caller.
+    unsafe { list::iter(list) }
+        // SAFETY: each element is an `Int`.
+        .map(|choice| unsafe { values::word_to_i64(choice) })
+        .collect()
+}
+
+/// `property::sys_case_begin`, private: opens a case of the calling
+/// fiber's property in mode `mode` (0 generate, 1 lenient, 2 strict),
+/// with the drawn record `prefix` and the world choices `world` copied
+/// in and the fresh-stream state `stream`. `flags` has bit 1 when its
+/// draws render their lines, 2 when it writes to the test's capture rather
+/// than to one of its own, and 4 when timers race (D-1962, D-1963, D-1986,
+/// D-2038, D-2045).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context, and `prefix` and `world` are
+/// live `List<Int>`s, borrowed.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_property_sys_case_begin(
     ctx: *mut ExecCtx,
     mode: i64,
     prefix: Word,
+    world: Word,
     stream: u64,
-    render: bool,
-    keep_output: bool,
+    flags: i64,
 ) {
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
@@ -1707,12 +2237,30 @@ pub(crate) unsafe extern "C" fn cheby_property_sys_case_begin(
                 "`property::sys_case_begin` got the mode {mode}"
             ))
         });
-        // SAFETY: `prefix` is a live list of `Int`s, borrowed.
-        let prefix: Vec<i64> = unsafe { list::iter(prefix) }
-            // SAFETY: each element is an `Int`.
-            .map(|choice| unsafe { values::word_to_i64(choice) })
-            .collect();
-        begin(me, mode, prefix, stream, render, keep_output);
+        let flags = CaseFlags::from_bits(flags).unwrap_or_else(|| {
+            fatal(format_args!(
+                "`property::sys_case_begin` got the flags {flags}"
+            ))
+        });
+        // SAFETY: live lists of `Int`s, borrowed.
+        let (prefix, world) = unsafe { (int_list(prefix), int_list(world)) };
+        begin_case(me, mode, prefix, world, stream, flags);
+    });
+}
+
+/// `property::sys_case_enter`, private: the first call in the body of
+/// the runner's `fiber::scope` around a case's body, which it records as
+/// the case's scope (D-2039).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_property_sys_case_enter(ctx: *mut ExecCtx) {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        enter_case(me);
     });
 }
 
@@ -1867,18 +2415,22 @@ pub(crate) unsafe extern "C" fn cheby_property_sys_case_hash_seed(ctx: *mut Exec
     });
 }
 
-/// `property::sys_case_end`, private: ends the open case and returns its
-/// [`status`] bits (D-1986).
+/// `property::sys_case_end`, private: ends the open case, whose body
+/// `failed` when it returned `Err`, failed or panicked (D-2090), and
+/// returns its [`status`] bits (D-1986).
 ///
 /// # Safety
 ///
 /// `ctx` is the running fiber's context.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_property_sys_case_end(ctx: *mut ExecCtx) -> i64 {
+pub(crate) unsafe extern "C" fn cheby_property_sys_case_end(
+    ctx: *mut ExecCtx,
+    failed: bool,
+) -> i64 {
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { running(ctx) };
-        end_case(me)
+        end_case_as(me, failed)
     })
 }
 
@@ -1984,6 +2536,56 @@ pub(crate) unsafe extern "C" fn cheby_property_sys_run_record(ctx: *mut ExecCtx)
     })
 }
 
+/// `property::sys_run_world`, private: the world choices of the case
+/// that ended last, as recorded, owned (D-2047).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_property_sys_run_world(ctx: *mut ExecCtx) -> Word {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        let world = last_world(me);
+        list::from_iter(world.into_iter().map(values::int_word))
+    })
+}
+
+/// `property::sys_run_world_lines`, private: the world lines of the case
+/// that ended last, each ending in a newline, empty unless it rendered,
+/// owned (D-2029).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_property_sys_run_world_lines(ctx: *mut ExecCtx) -> Word {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        let lines = last_world_lines(me);
+        values::string(&lines)
+    })
+}
+
+/// `property::sys_run_ending`, private: the text of the ending of the
+/// case that ended last (D-2049), for a case whose `sys_case_end` set
+/// [`status::ENDED`]; empty otherwise, owned.
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_property_sys_run_ending(ctx: *mut ExecCtx) -> Word {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        let ending = last_ending(me);
+        values::string(&ending)
+    })
+}
+
 /// `property::sys_run_spans`, private: the spans of the case that ended
 /// last, as `(start, end)` indices into its record, owned (D-1987).
 ///
@@ -2055,9 +2657,10 @@ pub(crate) unsafe extern "C" fn cheby_property_sys_session_verdict(
 }
 
 /// `property::sys_session_record`, private: records the failing case of
-/// property `number` with `token` and the draw text of the case that
-/// ended last, as a new entry when `replaces` is -1, else as the one that
-/// replaces entry `replaces` (D-1973).
+/// property `number` with `token`, whose target byte is `target` (0 none,
+/// 1 native, 2 js), and the draw text of the case that ended last, as a
+/// new entry when `replaces` is -1, else as the one that replaces entry
+/// `replaces` (D-1973, D-2047, D-2062).
 ///
 /// # Safety
 ///
@@ -2069,13 +2672,14 @@ pub(crate) unsafe extern "C" fn cheby_property_sys_session_record(
     number: i64,
     token: Word,
     replaces: i64,
+    target: i64,
 ) {
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { running(ctx) };
         // SAFETY: as above.
         let token = unsafe { text_argument(token, "property::sys_session_record") };
-        session_record(me, number, token, replaces);
+        session_record(me, number, token, replaces, target);
     });
 }
 
@@ -2094,10 +2698,31 @@ pub(crate) fn drawing(me: &ExecCtx) -> bool {
         .is_some_and(|run| run.state.lock().drawing)
 }
 
-/// The world sequence of the open case, for the tests.
+/// What the tests read of the fiber's case (D-2038): `None` when its slot
+/// holds none.
 #[cfg(test)]
-pub(crate) fn world(me: &ExecCtx) -> Vec<i64> {
-    with_case(me, "world", |case| case.world.clone())
+pub(crate) fn case_seen(me: &ExecCtx) -> Option<case::Seen> {
+    let case = me.conc.property.inner.lock().case.clone();
+    case.map(|case| case.seen())
+}
+
+/// The object of the fiber's case as its slot holds it, for the tests
+/// that read it after the case ends.
+#[cfg(test)]
+pub(crate) fn case_ref(me: &ExecCtx) -> Option<CaseRef> {
+    me.conc.property.inner.lock().case.clone()
+}
+
+/// The id of the fiber's case as its slot holds it, 0 for none.
+#[cfg(test)]
+pub(crate) fn case_id(me: &ExecCtx) -> u64 {
+    me.conc
+        .property
+        .inner
+        .lock()
+        .case
+        .as_ref()
+        .map_or(0, |case| case.id())
 }
 
 /// The backtrace the open case keeps, for the tests.

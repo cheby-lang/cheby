@@ -10,9 +10,13 @@
 //!
 //! `sys_spawn(owner, f)`, in order:
 //!
-//! 0. in a case of a property, panics with `a case spawned a fiber, and
-//!    controlled cases are not built yet` (D-1969), before anything is
-//!    allocated or reserved;
+//! 0. inside a case of a property, checks that `owner` was made in the
+//!    case and decides, before the child exists (D-2041, D-2043, D-2055,
+//!    [`super::decision_point`]); on the thread backend, which has no
+//!    controlled cases until M6, it panics instead with `a case spawned a
+//!    fiber, and controlled cases are not built yet` (D-2036, D-2071);
+//!    both before anything is allocated or reserved. On native the child
+//!    becomes a member of the case in `sched::create_fiber` (D-2040);
 //! 1. allocates the `Fiber` handle and its join cell, and marks the
 //!    spawner's context bindings and `f` shared, outside every lock
 //!    (D-705, D-1571), so that running out of memory raises before a member
@@ -127,13 +131,15 @@ unsafe fn spawn(
     owner: Word,
     function: Word,
     stack_size: Option<usize>,
-    operation: &str,
+    operation: &'static str,
 ) -> Word {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
-    // A case of a property spawns no fiber until wave 2 (D-1969), checked
-    // before anything is made.
-    property::uncontrolled(me, Uncontrolled::Fiber);
+    let case = me.sched.case();
+    if case != 0 {
+        // SAFETY: forwarded from the caller.
+        unsafe { enter_in_case(ctx, me, case, owner, operation) };
+    }
     // SAFETY: a live `Scope` handle, borrowed.
     let scope = unsafe { state_of(owner) };
     // 1. The handle and its join cell.
@@ -144,7 +150,7 @@ unsafe fn spawn(
         Owned::new(handles::new_handle(
             ctx,
             HandleKind::Fiber,
-            Box::new(FiberHandle(Arc::clone(&cell))),
+            FiberHandle(Arc::clone(&cell)),
         ))
     };
     // The context the fiber inherits (I-E), then the function. If a walk
@@ -220,6 +226,28 @@ unsafe fn spawn(
             }
         }
     }
+}
+
+/// Step 0 of a spawn by `me` in the case `case` (module documentation):
+/// the check of `owner` (D-2055), the thread backend's panic (D-2036),
+/// then the decision and the check for a cancellation (D-2041).
+///
+/// # Safety
+///
+/// As for [`cheby_fiber_sys_spawn`]; `me` is `ctx`'s control block.
+#[cold]
+#[inline(never)]
+unsafe fn enter_in_case(
+    ctx: *mut ExecCtx,
+    me: &ExecCtx,
+    case: u64,
+    owner: Word,
+    operation: &'static str,
+) {
+    // SAFETY: a live `Scope` handle, borrowed (the caller's contract).
+    unsafe { handles::check_in(me, case, owner, HandleKind::Scope) };
+    property::uncontrolled_if(me, Uncontrolled::Fiber, || me.sched.runtime().is_none());
+    super::decide(ctx, me, operation);
 }
 
 /// The stack of a fiber spawned without a size: the runtime's default

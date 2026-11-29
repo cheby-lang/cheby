@@ -1,0 +1,6 @@
+panicked at tests/ui/10-concurrency/property/timers_wake_two_in_case.cheby:17:3:
+property failed after 31 cases, shrunk in 8 runs
+  switch after the timers at tests/ui/10-concurrency/property/timers_wake_two_in_case.cheby:22:9: fiber 2 acts (spawned at tests/ui/10-concurrency/property/timers_wake_two_in_case.cheby:21:20)
+panicked at tests/ui/10-concurrency/property/timers_wake_two_in_case.cheby:37:12:
+assertion failed: closed
+seed: 0  replay: AQEC_p2q-duAigLc7qiYwbzRBwUAAAAAAQ

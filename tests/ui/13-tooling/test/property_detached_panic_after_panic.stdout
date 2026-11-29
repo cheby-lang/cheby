@@ -1,0 +1,10 @@
+test ui_test "a detached panic after the body's own panic is dropped" ... FAILED
+
+---- ui_test "a detached panic after the body's own panic is dropped" ----
+property failed on its replay token
+  switch at tests/ui/13-tooling/test/property_detached_panic_after_panic.cheby:24:7 in io::eprintln: fiber 1 acts
+panicked at tests/ui/13-tooling/test/property_detached_panic_after_panic.cheby:28:5:
+the body's own panic
+seed: 1  replay: AQECwNuRlYqGogGUmbKzko8hAgAB
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

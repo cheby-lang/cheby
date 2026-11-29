@@ -56,7 +56,25 @@
 //!   flush, and writes to `stderr()` at once (`io::write_std_stream`).
 //! - **Without a scheduler** (D-714, D-983): the jobs run inline, so
 //!   `std::file` works on Windows until M6.
+//! - **Inside a case of a property** (D-1841, D-2041, D-2043, D-2055,
+//!   D-2057): every kernel but `sys_std_stream` is a decision point. At
+//!   its entry it checks the `File` it reads, which must have been made in
+//!   the running case or be a standard stream, decides, checks for a
+//!   cancellation, and then runs inside its fiber's turn: the case waits
+//!   for it, and no other fiber of the case acts meanwhile. A wait for a
+//!   handle's turn (`sched/turn.rs`) is an ordinary wait, and passes the
+//!   case's turn on (D-2065); behind a holder outside the case, which only
+//!   a standard stream's handle allows, it is a wait on the system, whose
+//!   real time adds up for the case's timers (D-2069). The check runs on
+//!   the thread backend too (D-2072). `with_temp_dir` makes its directory under
+//!   the case's temporary parent, `cheby-case-<16 hex digits>` under the
+//!   run's root, made when the case first needs it and removed by the
+//!   case's finish ([`remove_case_temp`]), for good: a fiber that a
+//!   dissolved case left behind makes its directory under the run's root
+//!   after that, as outside a case. Outside a case each test is one load
+//!   of the fiber's case word.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -69,7 +87,7 @@ use crate::abi::Word;
 use crate::capture::Stream;
 use crate::ctx::ExecCtx;
 use crate::fiber_ops::cancel::{self, Cancelled};
-use crate::fiber_ops::running;
+use crate::fiber_ops::{decision_point, running};
 use crate::handles::{self, HandleKind, HandlePayload};
 use crate::io::{
     LineReader, err_pair, os_message, read_stdin_bytes, read_stdin_line, stream_failure,
@@ -431,7 +449,7 @@ impl Disk {
 }
 
 impl HandlePayload for FileState {
-    fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {
+    fn finalize(self, _: &mut dyn FnMut(Word)) {
         // Dropping the state drops the handle's reference to its `Disk`:
         // the descriptor closes with the last one, ignoring any error
         // (D-982); a refill still running holds its own. A stream's handle
@@ -890,6 +908,123 @@ pub(crate) fn temp_parent() -> PathBuf {
     TEMP_ROOT.lock().clone().unwrap_or_else(std::env::temp_dir)
 }
 
+/// The temporary parents of the cases (D-1841, D-2057), and which cases
+/// have finished. Only `TEMP_ROOT`'s lock is taken under it. A
+/// blocking-pool job holds it while it creates a scratch directory in a
+/// case's parent, so that no directory is made in a parent once its case's
+/// finish has begun to remove it.
+static CASE_TEMPS: Mutex<CaseTemps> = Mutex::new(CaseTemps::new());
+
+/// What [`CASE_TEMPS`] guards.
+#[derive(Debug)]
+struct CaseTemps {
+    /// The parents of the open cases, by case id: each made the first time
+    /// its case makes a scratch directory, and removed by its finish
+    /// ([`remove_case_temp`]). Most cases never make one.
+    parents: BTreeMap<u64, PathBuf>,
+    /// The ids of the cases whose finish has run [`remove_case_temp`], as
+    /// ranges `start..=end` keyed by `start`. Ids count up and are never
+    /// reused (D-2038), so the ranges merge, and there are about as many as
+    /// cases open at once, not one per case.
+    finished: BTreeMap<u64, u64>,
+}
+
+impl CaseTemps {
+    const fn new() -> Self {
+        Self {
+            parents: BTreeMap::new(),
+            finished: BTreeMap::new(),
+        }
+    }
+
+    /// Whether the finish of case `case` has run [`remove_case_temp`].
+    fn is_finished(&self, case: u64) -> bool {
+        self.finished
+            .range(..=case)
+            .next_back()
+            .is_some_and(|(_, &end)| case <= end)
+    }
+
+    /// Records that the finish of case `case` has run, merging it with the
+    /// ranges next to it.
+    fn finish(&mut self, case: u64) {
+        let mut start = case;
+        if let Some((&first, &end)) = self.finished.range(..=case).next_back() {
+            if case <= end {
+                return;
+            }
+            if end.checked_add(1) == Some(case) {
+                start = first;
+            }
+        }
+        let end = case
+            .checked_add(1)
+            .and_then(|next| self.finished.remove(&next))
+            .unwrap_or(case);
+        self.finished.insert(start, end);
+    }
+}
+
+/// A new scratch directory for case `case` (D-2057): under the case's
+/// temporary parent, the one it made already or a new
+/// `cheby-case-<16 hex digits>` with mode 0700 under the run's root
+/// ([`temp_parent`]). A fiber that a dissolved case left behind (D-2051)
+/// can get here after its case's finish: its directory is then made under
+/// the run's root, as outside a case, and no parent is made again, so the
+/// finish's removal stays final on every host, with no run root too.
+/// Made under [`CASE_TEMPS`]'s lock. A blocking-pool job.
+fn case_scratch_dir(case: u64) -> Result<PathBuf, FileError> {
+    let mut temps = CASE_TEMPS.lock();
+    if temps.is_finished(case) {
+        drop(temps);
+        return scratch_dir_in(&temp_parent());
+    }
+    let parent = if let Some(parent) = temps.parents.get(&case) {
+        parent.clone()
+    } else {
+        let root = temp_parent();
+        let parent = new_scratch_dir(&root, "cheby-case-")
+            .map_err(|error| FileError::of_path(&error, &root.to_string_lossy(), Op::Other))?;
+        temps.parents.insert(case, parent.clone());
+        parent
+    };
+    // Still under the lock: the finish's removal waits for this directory,
+    // and then removes it with the parent.
+    let created = scratch_dir_in(&parent);
+    drop(temps);
+    created
+}
+
+/// A new scratch directory `cheby-<16 hex digits>` under `parent`.
+fn scratch_dir_in(parent: &Path) -> Result<PathBuf, FileError> {
+    new_scratch_dir(parent, "cheby-")
+        .map_err(|error| FileError::of_path(&error, &parent.to_string_lossy(), Op::Other))
+}
+
+/// The temporary parent of case `case`, if it made one (for tests).
+#[cfg(test)]
+pub(crate) fn case_temp(case: u64) -> Option<PathBuf> {
+    CASE_TEMPS.lock().parents.get(&case).cloned()
+}
+
+/// Step 7 of a case's finish (D-2051, D-2057): removes the temporary
+/// parent that case `case` made under the run's root, with everything in
+/// it, on `me`, the body's fiber, ignoring errors, and records that the
+/// case has finished, so that no parent is made for it again
+/// ([`case_scratch_dir`]). Inline: the finish may run while a
+/// cancellation unwinds the fiber, when no pool job would run (D-816), and
+/// most cases made no parent, so this is one lookup.
+pub(crate) fn remove_case_temp(_me: &ExecCtx, case: u64) {
+    let parent = {
+        let mut temps = CASE_TEMPS.lock();
+        temps.finish(case);
+        temps.parents.remove(&case)
+    };
+    if let Some(parent) = parent {
+        let _ = fs::remove_dir_all(parent);
+    }
+}
+
 /// How often a random name is tried before the creation gives up.
 const NAME_TRIES: u32 = 64;
 
@@ -945,13 +1080,17 @@ fn new_dir(path: &Path, private: bool) -> io::Result<()> {
 }
 
 /// `with_temp_dir`'s creation (D-1066): a new, empty directory under the
-/// run's root or the host's temporary directory; its path in the host's
+/// run's root or the host's temporary directory, or, inside a case, under
+/// the case's temporary parent (D-1841, D-2057); its path in the host's
 /// form.
 pub(crate) fn create_temp_dir_on(me: &ExecCtx) -> Work<String> {
-    run_blocking(me, || {
-        let parent = temp_parent();
-        let created = new_scratch_dir(&parent, "cheby-")
-            .map_err(|error| FileError::of_path(&error, &parent.to_string_lossy(), Op::Other))?;
+    let case = me.sched.case();
+    run_blocking(me, move || {
+        let created = if case == 0 {
+            scratch_dir_in(&temp_parent())?
+        } else {
+            case_scratch_dir(case)?
+        };
         created.into_os_string().into_string().map_err(|_| {
             // A path the program cannot hold (D-311): removed again.
             FileError::fixed(KIND_INVALID_DATA)
@@ -1045,6 +1184,31 @@ unsafe fn file_of<'a>(file: Word) -> &'a FileState {
     unsafe { handles::payload::<FileState>(file, HandleKind::File) }
 }
 
+/// The entry of a kernel inside a case (D-2041, D-2043, D-2055): the check
+/// of `file`, the `File` the kernel reads, when it reads one, then the
+/// decision of the operation `op` and a cancellation check. One load of the
+/// fiber's case word outside a case. Called first inside the kernel's guard,
+/// before any payload is read.
+///
+/// # Safety
+///
+/// `ctx` is `me`, the running fiber's control block, reached through an
+/// `@std_context` wrapper; `file` is a live `File`, borrowed.
+unsafe fn decide(ctx: *mut ExecCtx, me: &ExecCtx, file: Option<Word>, op: &'static str) {
+    // SAFETY: forwarded from the caller.
+    unsafe { decision_point(ctx, me, file.map(|file| (file, HandleKind::File)), op) };
+}
+
+/// The operation of `sys_open`'s `mode`, for a world line (D-2029).
+fn open_op(mode: i64) -> &'static str {
+    match mode {
+        0 => "file::open",
+        1 => "file::create",
+        2 => "file::append",
+        _ => "file::create_new",
+    }
+}
+
 /// The outcome of a kernel's work as its `Result` word: a cancellation
 /// raises (D-670), a failure is the `Err` pair, and `ok` builds the value.
 fn outcome<T>(ctx: *mut ExecCtx, result: Work<T>, ok: impl FnOnce(T) -> Word) -> Word {
@@ -1062,7 +1226,7 @@ fn outcome<T>(ctx: *mut ExecCtx, result: Work<T>, ok: impl FnOnce(T) -> Word) ->
 /// `ctx` is null or the running fiber's context.
 unsafe fn new_file(ctx: *mut ExecCtx, state: FileState) -> Word {
     // SAFETY: forwarded from the caller.
-    unsafe { handles::new_handle(ctx, HandleKind::File, Box::new(state)) }
+    unsafe { handles::new_handle(ctx, HandleKind::File, state) }
 }
 
 /// `Some(text)` for a line that is UTF-8, else the invalid-data pair; the
@@ -1078,16 +1242,23 @@ fn line_word(ctx: *mut ExecCtx, result: Work<Taken>) -> Word {
 }
 
 /// The body of a directory function's kernel over one path, which the
-/// kernel runs in `guarded` (D-697): `work` with the running fiber and the
-/// path, `Ok(Nil)` on success.
+/// kernel runs in `guarded` (D-697): the decision of `op` in a case, then
+/// `work` with the running fiber and the path, `Ok(Nil)` on success.
 ///
 /// # Safety
 ///
 /// `ctx` is the running fiber's context; `path` is a live `String`,
 /// borrowed.
-unsafe fn path_kernel(ctx: *mut ExecCtx, path: Word, work: fn(&ExecCtx, &str) -> Work<()>) -> Word {
+unsafe fn path_kernel(
+    ctx: *mut ExecCtx,
+    path: Word,
+    op: &'static str,
+    work: fn(&ExecCtx, &str) -> Work<()>,
+) -> Word {
     // SAFETY: forwarded from the caller.
     let me = unsafe { fiber(ctx) };
+    // SAFETY: forwarded from the caller; no handle is read.
+    unsafe { decide(ctx, me, None, op) };
     // SAFETY: forwarded from the caller.
     let path = unsafe { str_arg(path) };
     outcome(ctx, work(me, path), |()| values::nil())
@@ -1105,6 +1276,8 @@ pub unsafe extern "C" fn cheby_file_sys_open(ctx: *mut ExecCtx, path: Word, mode
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
+        // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, None, open_op(mode)) };
         // SAFETY: forwarded from the caller.
         let path = unsafe { str_arg(path) };
         outcome(ctx, open_on(me, path, mode), |state| {
@@ -1126,6 +1299,8 @@ pub unsafe extern "C" fn cheby_file_sys_close(ctx: *mut ExecCtx, file: Word) -> 
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
         // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, Some(file), "file::close") };
+        // SAFETY: forwarded from the caller.
         let state = unsafe { file_of(file) };
         outcome(ctx, close_on(me, state), |()| values::nil())
     })
@@ -1143,6 +1318,8 @@ pub unsafe extern "C" fn cheby_file_sys_read_line(ctx: *mut ExecCtx, file: Word)
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
+        // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, Some(file), "file::read_line") };
         // SAFETY: forwarded from the caller.
         let state = unsafe { file_of(file) };
         line_word(ctx, read_line_on(me, state))
@@ -1166,6 +1343,8 @@ pub unsafe extern "C" fn cheby_file_sys_read_bytes(
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
         // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, Some(file), "file::read_bytes") };
+        // SAFETY: forwarded from the caller.
         let state = unsafe { file_of(file) };
         outcome(ctx, read_bytes_on(me, state, limit), |data| match data {
             Some(data) => values::some(values::bytes(&data)),
@@ -1185,6 +1364,8 @@ pub unsafe extern "C" fn cheby_file_sys_write(ctx: *mut ExecCtx, file: Word, tex
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
+        // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, Some(file), "file::write") };
         // SAFETY: forwarded from the caller.
         let state = unsafe { file_of(file) };
         // SAFETY: forwarded from the caller.
@@ -1209,6 +1390,8 @@ pub unsafe extern "C" fn cheby_file_sys_write_bytes(
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
         // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, Some(file), "file::write_bytes") };
+        // SAFETY: forwarded from the caller.
         let state = unsafe { file_of(file) };
         // SAFETY: forwarded from the caller.
         let data = unsafe { values::bytes_of(data) }.to_vec();
@@ -1228,6 +1411,8 @@ pub unsafe extern "C" fn cheby_file_sys_list_dir(ctx: *mut ExecCtx, path: Word) 
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
         // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, None, "file::list_dir") };
+        // SAFETY: forwarded from the caller.
         let path = unsafe { str_arg(path) };
         outcome(ctx, list_dir_on(me, path), |names| {
             list::from_iter(names.iter().map(|name| values::string(name)))
@@ -1246,7 +1431,7 @@ pub unsafe extern "C" fn cheby_file_sys_create_dir(ctx: *mut ExecCtx, path: Word
     // SAFETY: forwarded from the caller.
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe {
-        path_kernel(ctx, path, create_dir_on)
+        path_kernel(ctx, path, "file::create_dir", create_dir_on)
     })
 }
 
@@ -1261,7 +1446,7 @@ pub unsafe extern "C" fn cheby_file_sys_create_dir_all(ctx: *mut ExecCtx, path: 
     // SAFETY: forwarded from the caller.
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe {
-        path_kernel(ctx, path, create_dir_all_on)
+        path_kernel(ctx, path, "file::create_dir_all", create_dir_all_on)
     })
 }
 
@@ -1276,7 +1461,7 @@ pub unsafe extern "C" fn cheby_file_sys_remove_file(ctx: *mut ExecCtx, path: Wor
     // SAFETY: forwarded from the caller.
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe {
-        path_kernel(ctx, path, remove_file_on)
+        path_kernel(ctx, path, "file::remove_file", remove_file_on)
     })
 }
 
@@ -1291,7 +1476,7 @@ pub unsafe extern "C" fn cheby_file_sys_remove_dir(ctx: *mut ExecCtx, path: Word
     // SAFETY: forwarded from the caller.
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe {
-        path_kernel(ctx, path, remove_dir_on)
+        path_kernel(ctx, path, "file::remove_dir", remove_dir_on)
     })
 }
 
@@ -1306,7 +1491,7 @@ pub unsafe extern "C" fn cheby_file_sys_remove_dir_all(ctx: *mut ExecCtx, path: 
     // SAFETY: forwarded from the caller.
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe {
-        path_kernel(ctx, path, remove_dir_all_on)
+        path_kernel(ctx, path, "file::remove_dir_all", remove_dir_all_on)
     })
 }
 
@@ -1326,6 +1511,8 @@ pub unsafe extern "C" fn cheby_file_sys_rename(
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
         // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, None, "file::rename") };
+        // SAFETY: forwarded from the caller.
         let (old_path, new_path) = unsafe { (str_arg(old_path), str_arg(new_path)) };
         outcome(ctx, rename_on(me, old_path, new_path), |()| values::nil())
     })
@@ -1344,6 +1531,8 @@ pub unsafe extern "C" fn cheby_file_sys_info(ctx: *mut ExecCtx, path: Word) -> W
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
+        // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, None, "file::info") };
         // SAFETY: forwarded from the caller.
         let path = unsafe { str_arg(path) };
         outcome(ctx, info_on(me, path), |found| {
@@ -1366,6 +1555,8 @@ pub unsafe extern "C" fn cheby_file_sys_create_temp_dir(ctx: *mut ExecCtx) -> Wo
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { fiber(ctx) };
+        // SAFETY: forwarded from the caller.
+        unsafe { decide(ctx, me, None, "file::with_temp_dir") };
         outcome(ctx, create_temp_dir_on(me), |path| values::string(&path))
     })
 }
@@ -1384,8 +1575,17 @@ pub extern "C" fn cheby_file_sys_std_stream(which: i64) -> Word {
                 "`file::sys_std_stream` got the stream {other}"
             )),
         };
-        // SAFETY: a null context charges the running fiber's domain.
-        unsafe { new_file(std::ptr::null_mut(), FileState::std(stream)) }
+        // SAFETY: a null context charges the running fiber's domain. A
+        // standard stream crosses a case's boundary in both directions
+        // (D-2055).
+        unsafe {
+            handles::new_handle_stamped(
+                std::ptr::null_mut(),
+                HandleKind::File,
+                FileState::std(stream),
+                handles::STAMP_ANY,
+            )
+        }
     })
 }
 

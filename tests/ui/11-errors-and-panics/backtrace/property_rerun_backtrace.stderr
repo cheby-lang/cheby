@@ -1,7 +1,7 @@
-panicked at tests/ui/11-errors-and-panics/backtrace/property_rerun_backtrace.cheby:18:10:
+panicked at tests/ui/11-errors-and-panics/backtrace/property_rerun_backtrace.cheby:31:5:
 property is not deterministic
-panicked at tests/ui/11-errors-and-panics/backtrace/property_rerun_backtrace.cheby:12:3:
+panicked at tests/ui/11-errors-and-panics/backtrace/property_rerun_backtrace.cheby:24:3:
 the rerun fails without drawing
 seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
 backtrace:
-  in ui_test::rerun_fails at tests/ui/11-errors-and-panics/backtrace/property_rerun_backtrace.cheby:12:3
+  in ui_test::rerun_fails at tests/ui/11-errors-and-panics/backtrace/property_rerun_backtrace.cheby:24:3

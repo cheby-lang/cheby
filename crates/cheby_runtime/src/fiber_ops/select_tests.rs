@@ -19,9 +19,10 @@
 //! cancelled" uses `fiber::timeout`, which this file stands in for with the
 //! cancellation walk (`select_without_arms_waits_until_it_is_cancelled`).
 
+use std::io::Write as _;
 use std::ptr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use super::cancel::{self, hooks};
@@ -31,13 +32,14 @@ use super::cancel_tests::{
     state_of, step_shape,
 };
 use super::channel::{Chan, ReceiverEnd};
+use super::detached_tests::{root_outcome, spawn_into};
 use super::select::{
     CLOSED_WAKES_CANCELLED, cheby_selector_sys_add_after, cheby_selector_sys_add_receive,
     cheby_selector_sys_new, cheby_selector_sys_wait, cheby_selector_take_selected,
 };
 use super::tests::{
-    cell_of, channel, close, config, ctx_of, drop_word, dup, failure_of, int, open, result, string,
-    yield_now,
+    cell_of, channel, close, config, ctx_of, drop_word, dup, failure_of, int, open, result, send,
+    string, yield_now,
 };
 use crate::abi::Word;
 use crate::alloc::Domain;
@@ -47,7 +49,10 @@ use crate::generic::tests::closure;
 use crate::handles::{self, HandleKind};
 use crate::object::load_rc;
 use crate::object::word_to_ptr;
+use crate::property::{self, CaseFlags, Mode};
+use crate::sched::io::IoHandle;
 use crate::sched::testing;
+use crate::time_tests::{in_case_scope, io_pair, read_io};
 use crate::values;
 
 // ---------------------------------------------------------------------------
@@ -1267,4 +1272,142 @@ unsafe extern "C" fn isolated_select(ctx: *mut ExecCtx) -> u64 {
     let waiting = on_after(me, buffered, 10, arm(4));
     let _ = select_step(me, waiting);
     0
+}
+
+// ---------------------------------------------------------------------------
+// Inside a case of a property (D-1836, D-2045).
+
+/// D-2045, D-791, D-2067, D-1836: a select in a case with two timer arms
+/// of one span and no arm ready takes the case's choice among them when it
+/// arms its timer: the empty world arms the first arm added, a world of
+/// `[1]` the second, whose choice the rendered case's line names as arm 2
+/// of 2. The timer is the case's, so with nothing else to act it fires at
+/// once and the case's clock reads the span; a ready receive arm beside a
+/// pending timer arm is taken, and nothing is left on the runtime's heap.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn select_in_a_case_chooses_among_equal_timer_arms_by_its_world() {
+    for (world, chosen, lines) in [
+        (Vec::new(), 1, ""),
+        (vec![1], 2, "  select at <unknown location>: arm 2 of 2\n"),
+    ] {
+        let runtime = testing::runtime(2);
+        let domain = Domain::new();
+        let (sender, received) = mpsc::channel();
+        let outcome = root_outcome(&runtime, &domain, move |me| {
+            let before = runtime_timers(me);
+            assert!(property::start(me) > 0);
+            let flags = CaseFlags {
+                render: true,
+                keep_output: true,
+                races: false,
+            };
+            property::begin_case(me, Mode::Lenient, Vec::new(), world, 0, flags);
+            let case = property::case_ref(me).unwrap();
+            let timers = on_after(me, on_after(me, empty(me), 1000, arm(1)), 1000, arm(2));
+            let step = select_step(me, timers).map(|(apply, taken)| (int(apply), taken));
+            drop_word(timers);
+            let clock = case.clock();
+            let (tx, rx) = channel(me, 1);
+            assert!(send(me, tx, values::int_word(5)).is_ok());
+            let ready = on_after(me, on_receive(me, empty(me), rx, arm(3)), 1000, arm(4));
+            let taken = select_step(me, ready)
+                .map(|(apply, taken)| (int(apply), taken.and_then(Result::ok).map(int)));
+            for word in [ready, tx, rx] {
+                drop_word(word);
+            }
+            property::end_case(me);
+            let seen = (
+                step,
+                clock,
+                taken,
+                property::last_world_lines(me),
+                runtime_timers(me).saturating_sub(before),
+            );
+            property::end(me);
+            drop(case);
+            sender.send(seen).unwrap();
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1));
+        let (step, clock, taken, shown, left) = received.recv().unwrap();
+        assert_eq!(step, Ok((chosen, None)), "world {chosen}");
+        assert_eq!(clock, 1_000_000_000, "the case's clock read the span");
+        assert_eq!(taken, Ok((3, Some(5))), "the ready arm is taken");
+        assert_eq!(shown, lines);
+        assert_eq!(left, 0, "no timer on the runtime's heap");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0);
+    }
+}
+
+/// D-2031, D-2069 (review): a select's timer arm in a case is a timer of
+/// the case like any other. Beside a member that waits on a socket, a
+/// select whose one arm is a timer of 50 ms takes that arm only after at
+/// least 50 ms of real time, with the case's clock at 50 ms; with nothing
+/// waiting on the system it would take it at once.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn select_a_timer_arm_in_a_case_waits_in_real_time_beside_a_wait_on_the_system() {
+    const SPAN_MS: i64 = 50;
+    let (stream, mut host_end) = io_pair();
+    let done = Arc::new(AtomicBool::new(false));
+    let host = {
+        let done = Arc::clone(&done);
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            while !done.load(Ordering::SeqCst) {
+                assert!(started.elapsed() < testing::hang(), "the select hung");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            host_end.write_all(b"!").unwrap();
+            host_end
+        })
+    };
+    let runtime = testing::runtime(2);
+    let domain = Domain::new();
+    let (sender, received) = mpsc::channel();
+    let outcome = root_outcome(&runtime, &domain, move |me| {
+        let (seen, (status, _)) = in_case_scope(me, move |me, scope, case| {
+            let reader = spawn_into(me, scope, move |member| {
+                let mut stream = stream;
+                let shared = Arc::clone(member.sched.runtime().unwrap());
+                let handle = IoHandle::register(&shared, &mut stream).unwrap();
+                drop(read_io(member, &handle, &mut stream));
+                handle.deregister(&mut stream);
+                0
+            });
+            let timer = on_after(me, empty(me), SPAN_MS, arm(1));
+            let started = Instant::now();
+            let step = select_step(me, timer).map(|(apply, taken)| (int(apply), taken));
+            let real = started.elapsed();
+            let clock = case.clock();
+            done.store(true, Ordering::SeqCst);
+            for word in [timer, reader] {
+                drop_word(word);
+            }
+            (step, real, clock)
+        });
+        sender.send((seen, status)).unwrap();
+        1
+    });
+    assert_eq!(outcome, EntryOutcome::Returned(1));
+    drop(host.join().unwrap());
+    let ((step, real, clock), status) = received.recv().unwrap();
+    assert_eq!(step, Ok((1, None)), "the timer arm");
+    assert!(
+        real >= Duration::from_millis(50),
+        "the timer arm was taken after {real:?}"
+    );
+    assert_eq!(clock, 50_000_000, "the case's clock");
+    assert_eq!(status & property::status::ENDED, 0);
+    runtime.shutdown();
+    assert_eq!(domain.live_objects(), 0);
+}
+
+/// The running fiber's runtime's live timers.
+fn runtime_timers(me: &ExecCtx) -> usize {
+    me.sched
+        .runtime()
+        .map_or(0, |runtime| runtime.timers_pending())
 }

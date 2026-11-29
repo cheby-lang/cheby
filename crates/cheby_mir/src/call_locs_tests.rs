@@ -1,8 +1,10 @@
-//! Call locations (D-856) and tail-called waits (D-861): lowering records
-//! the location of every call in user code and none in std, the dumps do
-//! not show them, the validator checks them, and a tail call from user
-//! code to `channel::send`, `channel::receive` or `fiber::join` becomes a
-//! call and a return.
+//! Call locations (D-856) and tail calls that keep their caller's frame
+//! (D-861, D-2076, D-2081): lowering records the location of every call in
+//! user code and none in std, the dumps do not show them, the validator
+//! checks them, and a tail call from user code to a wait such as
+//! `channel::send`, `channel::receive` or `fiber::join`, to a function
+//! that checks a handle such as `channel::receive_now` or `fiber::cancel`,
+//! or to a print becomes a call and a return.
 
 use cheby_diag::{FileId, Span, TextRange};
 use cheby_iface::{DefId, DefIndex, IndexVec, ModuleId};
@@ -163,7 +165,14 @@ fn body(text: &str) -> String {
 #[test]
 fn tail_called_waits_keep_their_frame_outside_std() {
     let lowered = lower_source(&[("", PROGRAM)]);
-    for key in ["app::wait", "app::piped", "app::give", "app::finish"] {
+    // The waits (D-861) and a print (D-2081).
+    for key in [
+        "app::wait",
+        "app::piped",
+        "app::give",
+        "app::finish",
+        "app::show",
+    ] {
         let text = body(&lowered.function("app", key));
         assert!(!text.contains("tail_call"), "{key}:\n{text}");
         assert!(text.contains("return _"), "{key}:\n{text}");
@@ -185,14 +194,67 @@ fn tail_called_waits_keep_their_frame_outside_std() {
         "{closures:#?}"
     );
     // Other tail calls stay tail calls (D-015).
-    let show = body(&lowered.function("app", "app::show"));
-    assert!(show.contains("tail_call std::io::println"), "{show}");
     let main = body(&lowered.function("app", "app::main"));
     assert!(main.contains("tail_call app::show"), "{main}");
     // In std, `fiber::join` still tail-calls `sys_join` (D-861 is about
     // calls from outside std).
     let join = body(&lowered.function("std::fiber", "std::fiber::join"));
     assert!(join.contains("tail_call std::fiber::sys_join"), "{join}");
+}
+
+/// D-2076: a tail call from user code to a std function that checks a
+/// handle and calls no function value keeps its caller's frame, so the
+/// handle panic of a case names the call.
+#[test]
+fn tail_called_handle_checks_keep_their_frame_outside_std() {
+    let source = "import std::channel
+import std::fiber
+import std::selector
+
+fn poll(rx: channel::Receiver<Int>) -> Option<Result<Int, Nil>> {
+  channel::receive_now(rx)
+}
+
+fn stop(owner: fiber::Scope) {
+  fiber::cancel(owner)
+}
+
+fn start(owner: fiber::Scope) -> fiber::Fiber<Int> {
+  fiber::spawn(owner, fn() { 1 })
+}
+
+fn arm(base: selector::Selector<Int>, rx: channel::Receiver<Int>) -> selector::Selector<Int> {
+  selector::receive(base, rx, fn(_) { 0 })
+}
+
+fn main() {
+  let (_tx, rx) = channel::new::<Int>(1)
+  let _ = poll(rx)
+  let _ = arm(selector::new(), rx)
+  let _ = {
+    use owner <- fiber::scope()
+    let _ = fiber::join(start(owner))
+    stop(owner)
+  }
+  Nil
+}
+";
+    let lowered = lower_source(&[("", source)]);
+    // A handle check (D-2076), and a spawn and an arm builder, which hand
+    // their function on and call it on no fiber of theirs (D-1059).
+    for (key, callee) in [
+        ("app::poll", "std::channel::receive_now"),
+        ("app::stop", "std::fiber::cancel"),
+        ("app::start", "std::fiber::spawn"),
+        ("app::arm", "std::selector::receive"),
+    ] {
+        let text = body(&lowered.function("app", key));
+        assert!(!text.contains("tail_call"), "{key}:\n{text}");
+        assert!(text.contains(&format!("call {callee}(")), "{key}:\n{text}");
+        assert!(text.contains("return _"), "{key}:\n{text}");
+        let f = function(lowered.unit("app"), key);
+        assert_eq!(f.call_locs.len(), 1, "{key}: {:?}", locations(f));
+    }
 }
 
 #[test]

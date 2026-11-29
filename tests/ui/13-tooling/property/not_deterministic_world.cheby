@@ -1,0 +1,63 @@
+// @mode: run-fail
+// @decisions: D-2029, D-1998, D-1806
+//! A report of `property is not deterministic` shows the world lines of the
+//! rerun after its draws: the `draw at` line, then the `switch at` line. Here
+//! the token's world makes two spawned fibers lose an update, which fails the
+//! first run only: a file made outside the property
+//! marks that run, and the rerun, which follows the same world, passes and
+//! removes the file's directory, which `file::with_temp_dir` keeps when its body
+//! panics (§13.6.1).
+
+import std::channel
+import std::fiber
+import std::file
+import std::filepath
+import std::gen
+import std::io
+import std::property
+import std::result
+
+/// Whether no run has reached the file at `path` before, which it then writes,
+/// so only the first run of the token's case sees `True`.
+fn first_run(path: String) -> Bool {
+  let first = result::is_error(io::read_file(path))
+  let assert Ok(_) = io::write_file(path, "ran")
+  first
+}
+
+/// Reads the count and then writes it back plus one.
+fn add(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) {
+  let assert Ok(seen) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen)
+  let assert Ok(_) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen + 1)
+}
+
+/// The count that two fibers each add 1 to.
+fn racy_count() -> Int {
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  let assert Ok(_) = fiber::scope(fn(s) {
+    let first = fiber::spawn(s, fn() { add(tx, rx) })
+    let second = fiber::spawn(s, fn() { add(tx, rx) })
+    fiber::join(first)
+    fiber::join(second)
+  })
+  let assert Ok(count) = channel::receive(rx)
+  count
+}
+
+fn main() {
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "ran")
+    use <- property::with_replay("AQED7JDp5tzZkw7J-efxtdafBwAFAAAAAAE")
+    property::check(fn() {
+      let _ = property::draw(gen::int_between(3, 9))
+      let first = first_run(path)
+      let count = racy_count()
+      assert count == 2 || !first
+      let assert Ok(_) = file::remove_dir_all(dir)
+    })
+    Ok(Nil)
+  })
+}

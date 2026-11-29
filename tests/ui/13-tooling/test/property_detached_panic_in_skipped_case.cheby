@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 2
+// @decisions: D-2090, D-2084, D-2051, D-2033, D-1812
+//! Every case is skipped by `assume` once its body has woken a detached fiber that panics. The
+//! detached fiber can act only once the body has sent, so it panics in the case's finish, where no
+//! ending records it, unless the finish cancels it first. The panic is printed to the test's
+//! output, since a skipped case shows no failure, although `assume` skips by a panic of the body
+//! (§10.12). The property gives up. The body yields before it sends, and a fiber that yields goes
+//! last, so the detached fiber is parked in `receive` in most cases and their finish prints the
+//! panic. How many cases print it is the seed's; at every seed tried, most of the 10 do.
+
+import std::channel
+import std::fiber
+import std::property
+
+test "a detached panic in the finish of a skipped case is printed" {
+  use <- property::with_cases(1)
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Nil>(1)
+    fiber::spawn_detached(fn() {
+      let _ = channel::receive(rx)
+      panic as "boom from the detached fiber"
+    })
+    fiber::yield_now()
+    let _ = channel::send(tx, Nil)
+    property::assume(False)
+  })
+}
