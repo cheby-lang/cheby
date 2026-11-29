@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -179,18 +185,18 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "cheby_bench_baselines"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "cheby_bench_gen"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_driver",
 ]
 
 [[package]]
 name = "cheby_cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_doc",
@@ -214,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_codegen_clif"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -230,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_consteval"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -242,14 +248,14 @@ dependencies = [
 
 [[package]]
 name = "cheby_diag"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "unicode-width",
 ]
 
 [[package]]
 name = "cheby_doc"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_driver",
@@ -257,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_driver"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_bench_gen",
  "cheby_codegen_clif",
@@ -283,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_fmt"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_syntax",
@@ -292,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_iface"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_package",
@@ -302,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_jit"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_codegen_clif",
  "cheby_diag",
@@ -320,14 +326,14 @@ dependencies = [
 
 [[package]]
 name = "cheby_js"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_mir",
 ]
 
 [[package]]
 name = "cheby_link"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_codegen_clif",
  "cheby_diag",
@@ -345,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_lsp"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_driver",
  "cheby_fmt",
@@ -360,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_mir"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -374,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_package"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_syntax",
@@ -383,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_pkg"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_package",
@@ -393,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_repl"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_driver",
@@ -403,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_resolve"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -414,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_rt_exe"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_runtime",
  "libmimalloc-sys",
@@ -423,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_runtime"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "astro-float",
  "crossbeam-deque",
@@ -447,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_syntax"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_bench_gen",
  "cheby_diag",
@@ -457,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_test_support"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_syntax",
@@ -467,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "cheby_types"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_iface",
@@ -814,10 +820,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+
+[[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide",
+]
 
 [[package]]
 name = "fluent-uri"
@@ -1098,6 +1124,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1219ed1b7f229ee7104d281dd01d6802fe28bb6e95d292942c4daacdeb798c0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+ "simd-adler32",
 ]
 
 [[package]]
@@ -1609,6 +1645,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "simd-adler32"
+version = "0.3.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+[[package]]
 name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1679,6 +1721,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]
@@ -2003,7 +2055,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cheby_bench_gen",
  "cheby_diag",
@@ -2012,8 +2064,10 @@ dependencies = [
  "cheby_syntax",
  "cheby_test_support",
  "clap",
+ "flate2",
  "roxmltree",
  "serde_json",
+ "tar",
 ]
 
 [[package]]

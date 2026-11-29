@@ -30,6 +30,12 @@
 //! - `cheby completions <shell>` prints the script that turns completion
 //!   of `cheby` on in a shell, and the script runs `cheby` for the
 //!   candidates of each Tab (D-1958, [`complete`]).
+//! - `cheby self update` replaces a released `cheby` with another release
+//!   (D-2122, [`mod@self_update`]).
+//! - `cheby --version` prints the version that the build script stamped:
+//!   with the commit and its date in a release, `(dev)` otherwise
+//!   (D-2117). With the feature `bundled-runtime`, the runtime archive is
+//!   embedded and registered as the command starts (D-2115).
 //!
 //! Diagnostics go to stderr in the layout of D-418. Errors that are not
 //! about the program, such as a missing `cheby.toml`, are `error:` lines
@@ -53,6 +59,7 @@ mod color;
 mod complete;
 mod guide;
 mod new;
+mod self_update;
 mod single;
 
 use std::io::{IsTerminal as _, Write as _};
@@ -83,7 +90,7 @@ static GLOBAL: global::Mimalloc = global::Mimalloc;
 use libmimalloc_sys as _;
 
 #[derive(Debug, Parser)]
-#[command(name = "cheby", version, about = "The Cheby toolchain")]
+#[command(name = "cheby", version = env!("CHEBY_VERSION"), about = "The Cheby toolchain")]
 struct Cli {
     /// When to color diagnostics, errors and help
     #[arg(
@@ -292,11 +299,34 @@ enum Command {
         #[arg(value_enum)]
         shell: complete::Shell,
     },
+    /// Manage this `cheby` itself (D-2122)
+    #[command(name = "self")]
+    Itself {
+        #[command(subcommand)]
+        command: SelfCommand,
+    },
     // The language server's child process (D-1349, D-1410): back-end facts
     // as one JSON document on stdout. Hidden, and not a stable interface:
     // the server runs it from its own path (`cheby_lsp::child`).
     #[command(name = "__backend", hide = true)]
     Backend(BackendArgs),
+}
+
+/// The subcommands of `cheby self` (D-2122).
+#[derive(Debug, Subcommand)]
+enum SelfCommand {
+    /// Replace this `cheby` with the newest release of its channel, or the one a flag names
+    Update {
+        /// The newest stable release
+        #[arg(long, conflicts_with_all = ["nightly", "version"])]
+        stable: bool,
+        /// The newest nightly
+        #[arg(long, conflicts_with = "version")]
+        nightly: bool,
+        /// That stable release, such as `0.1.0`
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
+    },
 }
 
 /// The arguments of the hidden `__backend` command, as the language server
@@ -356,6 +386,10 @@ impl From<Target> for cheby_driver::Target {
 /// sources. Only address space is reserved up front (D-601).
 const COMMAND_STACK_SIZE: usize = 256 << 20;
 
+/// The runtime archive embedded with the feature `bundled-runtime`
+/// (D-2115), from the build script.
+const RUNTIME_ARCHIVE: Option<&[u8]> = include!(concat!(env!("OUT_DIR"), "/runtime_archive.rs"));
+
 fn main() -> ExitCode {
     let command = std::thread::Builder::new()
         .name("cheby".to_owned())
@@ -380,6 +414,9 @@ fn run_command() -> ExitCode {
     // A shell's request for candidates is answered before anything else,
     // and ends the run (D-1958).
     complete::answer(Cli::command);
+    if let Some(archive) = RUNTIME_ARCHIVE {
+        cheby_driver::embed_runtime_archive(archive);
+    }
     let env = |name: &str| std::env::var_os(name);
     // clap prints help and usage errors while it parses, so its color is
     // set from a scan of the raw arguments first.
@@ -545,6 +582,14 @@ fn run_command() -> ExitCode {
         Command::Fetch => dependencies(out, &cheby_pkg::commands::fetch),
         Command::Explain { code } => explain(out, &code),
         Command::Completions { shell } => completions(out, shell),
+        Command::Itself {
+            command:
+                SelfCommand::Update {
+                    stable,
+                    nightly,
+                    version,
+                },
+        } => self_update(out, stable, nightly, version),
         Command::Backend(args) => cheby_lsp::child::main(args.into()),
     }
 }
@@ -999,6 +1044,37 @@ fn guide() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// `cheby self update` (D-2122): replaces this `cheby` with a release.
+fn self_update(out: Out, stable: bool, nightly: bool, version: Option<String>) -> ExitCode {
+    let channel = if nightly {
+        Some(self_update::Channel::Nightly)
+    } else if stable {
+        Some(self_update::Channel::Stable)
+    } else {
+        None
+    };
+    let request = self_update::Request { channel, version };
+    let releases = std::env::var(self_update::RELEASES_VAR)
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| self_update::DEFAULT_RELEASES.to_owned());
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return out.error(&format!("cannot find the running `cheby`: {e}")),
+    };
+    match self_update::update(&self_update::Current::running(), &request, &exe, &releases) {
+        Ok(self_update::Outcome::UpToDate(line)) => {
+            out.note(&format!("{line} is up to date\n"));
+            ExitCode::SUCCESS
+        }
+        Ok(self_update::Outcome::Updated { from, to }) => {
+            out.note(&format!("updated {from} to {to}\n"));
+            ExitCode::SUCCESS
+        }
+        Err(message) => out.error(&message),
     }
 }
 

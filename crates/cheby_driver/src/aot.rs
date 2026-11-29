@@ -180,11 +180,7 @@ pub fn build_cached_with(
     let archive = if cfg!(windows) {
         None
     } else {
-        let override_path = std::env::var_os(cheby_link::archive::ARCHIVE_VAR);
-        let exe = std::env::current_exe()
-            .map_err(|e| Error::new(format!("cannot find the running `cheby`: {e}")))?;
-        let archive = cheby_link::archive::find_archive(override_path.as_deref(), &exe)
-            .map_err(link_error)?;
+        let archive = runtime_archive(cache)?;
         cheby_link::archive::check_runtime_id(&archive).map_err(link_error)?;
         Some(archive)
     };
@@ -212,6 +208,35 @@ pub fn build_cached_with(
         output,
         executable: built.executable,
     })
+}
+
+/// The runtime archive a build links (D-2116): the one `CHEBY_RT_ARCHIVE`
+/// names, else the one embedded in `cheby` (D-2115), written into the
+/// cache, else the one beside the running `cheby` (D-929).
+fn runtime_archive(cache: &Cache) -> Result<PathBuf, Error> {
+    let override_path = std::env::var_os(cheby_link::archive::ARCHIVE_VAR);
+    if let Some(path) =
+        cheby_link::archive::named_archive(override_path.as_deref()).map_err(link_error)?
+    {
+        return Ok(path);
+    }
+    if let Some(bytes) = cheby_link::archive::embedded() {
+        return cache
+            .store
+            .runtime_archive(
+                cheby_runtime::abi::RUNTIME_ID_HEX,
+                cheby_link::archive::ARCHIVE_FILE,
+                bytes,
+            )
+            .map_err(|e| {
+                Error::new(format!(
+                    "cannot write the runtime archive into the cache: {e}"
+                ))
+            });
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| Error::new(format!("cannot find the running `cheby`: {e}")))?;
+    cheby_link::archive::find_archive(None, &exe).map_err(link_error)
 }
 
 /// The name of the package at `root` if it is a library (D-1851). A manifest

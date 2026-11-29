@@ -250,6 +250,8 @@ jobs:
       # The image's shellcheck checks the `run:` scripts too.
       - name: Workflows
         run: actionlint
+      - name: install.sh (D-2121)
+        run: shellcheck --shell=sh dist/install.sh
       - name: Advisories, licences and sources (deny.toml)
         run: cargo deny --locked check
 

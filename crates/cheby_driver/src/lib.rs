@@ -559,6 +559,13 @@ pub struct CheckOptions {
 /// address space is reserved up front.
 const WORKER_STACK_SIZE: usize = 256 << 20;
 
+/// Registers the runtime archive embedded in `cheby` (D-2115), which
+/// `cheby build` writes into the cache and links when `CHEBY_RT_ARCHIVE`
+/// names none (D-2116).
+pub fn embed_runtime_archive(bytes: &'static [u8]) {
+    cheby_link::archive::set_embedded(bytes);
+}
+
 /// Builds the worker pool that the build graph and code generation run on
 /// (rayon's global pool, D-263), with `jobs` threads, or the available
 /// parallelism when `None` (`-j`/`--jobs`, D-551). Called once per

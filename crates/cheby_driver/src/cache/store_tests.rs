@@ -424,3 +424,42 @@ fn cache_store_too_many_bytes_in_flight_write_on_the_caller() {
     drain(&pool);
     assert_eq!(store.writes(), 2);
 }
+
+/// The embedded runtime archive is written once under its runtime ID, and
+/// again when the file is missing or has another length (D-2116).
+#[test]
+fn cache_store_runtime_archive_is_written_under_its_id() {
+    let dir = TestDir::new("runtime-archive");
+    let store = Store::open(dir.path(), BUILD).unwrap();
+    let bytes = b"!<arch>\nthe archive".as_slice();
+    let path = store
+        .runtime_archive("0123abcd", "libcheby_rt_exe.a", bytes)
+        .unwrap();
+    assert_eq!(
+        path,
+        dir.path().join("v1/runtime/0123abcd/libcheby_rt_exe.a")
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    // Same length: left alone, even with other bytes.
+    fs::write(&path, b"!<arch>\nXXX archive").unwrap();
+    store
+        .runtime_archive("0123abcd", "libcheby_rt_exe.a", bytes)
+        .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"!<arch>\nXXX archive");
+    // Truncated or missing: written again.
+    fs::write(&path, b"!<arch>").unwrap();
+    store
+        .runtime_archive("0123abcd", "libcheby_rt_exe.a", bytes)
+        .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::remove_file(&path).unwrap();
+    store
+        .runtime_archive("0123abcd", "libcheby_rt_exe.a", bytes)
+        .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    // Another runtime ID gets a file of its own.
+    let other = store
+        .runtime_archive("ffff0000", "libcheby_rt_exe.a", bytes)
+        .unwrap();
+    assert_ne!(other, path);
+}

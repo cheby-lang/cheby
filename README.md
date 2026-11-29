@@ -8,6 +8,28 @@ Cheby is a statically typed, expression-oriented programming language with immut
 
 > **Status:** pre-1.0. The language specification is a draft. The reference implementation has finished milestones M1, the single-fiber core, M2, the runtime, and M3, AOT output and the build cache: `cheby check`, `run`, `test` and `repl` work through a Cranelift JIT, with fibers on an M:N scheduler, channels, selectors, scopes, deadlock detection and Perceus reference counting, `cheby build --target native` writes executables, and a global cache keeps compiled modules between commands. The JavaScript backend comes in M4. Breaking changes are allowed until 1.0.
 
+## Install
+
+On macOS on Apple silicon, or on Linux on x86-64 or aarch64 with glibc 2.28 or newer:
+
+```sh
+curl -fsSL https://github.com/cheby-lang/cheby/releases/latest/download/install.sh | sh
+```
+
+Releases start with v0.1.0. The script puts `cheby` into `~/.cheby/bin` and adds that directory to `PATH` in your shell's startup file. Pass options after `sh -s --`: `--nightly` installs the newest nightly, `--version 0.1.0` that release, and `--no-modify-path` leaves the startup file alone. Later, `cheby self update` replaces the binary with the newest release of its channel.
+
+`cheby build` links executables with the `cc` on `PATH`. On macOS, install Xcode's command line tools with `xcode-select --install`. On Linux, install `gcc` or `clang`.
+
+Every archive on the [releases page](https://github.com/cheby-lang/cheby/releases) is listed in the release's `SHA256SUMS` and has a build-provenance attestation, which `gh attestation verify cheby-aarch64-apple-darwin.tar.gz --repo cheby-lang/cheby` checks. macOS quarantines a `cheby` downloaded with a browser; `xattr -d com.apple.quarantine cheby` clears that.
+
+To build from source with Rust:
+
+```sh
+cargo install --git https://github.com/cheby-lang/cheby --locked --features bundled-runtime cheby_cli
+```
+
+To uninstall, delete `~/.cheby` and the line that `install.sh` added to your shell's startup file.
+
 ## A taste
 
 ```cheby
@@ -73,6 +95,7 @@ The [overview](docs/spec/01-overview.md) lists what Cheby has, what it deliberat
 | [`std/`](std/)                                    | The standard library's Cheby sources                    |
 | [`tests/`](tests/)                                | Conformance, UI, REPL and language server harnesses     |
 | [`xtask/`](xtask/)                                | Developer commands, run as `cargo xtask`                |
+| [`dist/`](dist/)                                  | `install.sh` and the notices' configuration of releases |
 
 ## Shell completion
 
@@ -101,10 +124,10 @@ Completion was tried in zsh, fish and bash 3.2 and 5.2. In elvish only the scrip
 
 ### Install
 
-Build `cheby` and put it on your `PATH`:
+Install `cheby` as [above](#install), or build it from a checkout:
 
 ```sh
-cargo install --path crates/cheby_cli --locked
+cargo install --path crates/cheby_cli --locked --features bundled-runtime
 ```
 
 Any `cheby` on `PATH` works, or point the editor at a binary by its path.

@@ -1,0 +1,22 @@
+THIRD-PARTY LICENSES
+
+The `cheby` binary contains code from the crates listed below, under the
+licences that follow. The toolchain itself is under LICENSE-MIT and
+LICENSE-APACHE.
+
+{{#each overview}}
+- {{{name}}} ({{count}})
+{{/each}}
+
+{{#each licenses}}
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

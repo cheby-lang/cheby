@@ -164,6 +164,7 @@ pub(crate) enum Check {
     Typos,
     Taplo,
     Actionlint,
+    Shellcheck,
     Deny,
 }
 
@@ -350,6 +351,7 @@ impl Plan {
                 | Check::Typos
                 | Check::Taplo
                 | Check::Actionlint
+                | Check::Shellcheck
                 | Check::Deny => {}
             }
             steps.push(step);
@@ -364,6 +366,7 @@ impl Check {
             Self::Typos => "typos",
             Self::Taplo => "taplo",
             Self::Actionlint => "actionlint",
+            Self::Shellcheck => "shellcheck",
             Self::RustFmt
             | Self::Clippy
             | Self::Tests
@@ -410,6 +413,7 @@ impl Check {
             ],
             Self::Typos | Self::Actionlint => &[],
             Self::Taplo => &["fmt", "--check"],
+            Self::Shellcheck => &["--shell=sh", "dist/install.sh"],
             Self::Deny => &["deny", "--locked", "check"],
         }
     }
@@ -520,6 +524,13 @@ impl Rules<'_> {
             plan.ask(Check::Coverage, path);
         } else if path.starts_with(".github/") {
             plan.ask(Check::Actionlint, path);
+        } else if path == "dist/install.sh" {
+            // The installer, and its tests in `xtask` (D-2121).
+            plan.ask(Check::Shellcheck, path);
+            plan.package(path, "xtask");
+        } else if path.starts_with("dist/") {
+            // `cargo-about`'s configuration, which only `cargo xtask dist`
+            // reads (D-2118).
         } else if WHOLE.contains(&path) {
             Self::everything(path, plan);
         } else if path == "deny.toml" {
