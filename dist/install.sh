@@ -143,7 +143,9 @@ new=
 for candidate in "$tmp"/unpacked/cheby-*/bin/cheby; do
   new=$candidate
 done
-[ -n "$new" ] && [ -f "$new" ] || fail "the release's archive holds no bin/cheby"
+if [ -z "$new" ] || [ ! -f "$new" ]; then
+  fail "the release's archive holds no bin/cheby"
+fi
 "$new" --version >/dev/null 2>&1 || fail "the downloaded cheby does not run on this system"
 
 # Into place with a rename, so a running cheby keeps its old file.
