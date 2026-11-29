@@ -1,0 +1,16 @@
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_skipped_case.cheby:24:7:
+boom from the detached fiber

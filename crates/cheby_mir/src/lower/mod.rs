@@ -154,8 +154,8 @@ pub(crate) struct Pending {
     /// ([`Function::call_locs`], D-856; [`Pending::for_module`]).
     call_locs: bool,
     /// Whether the unit is outside package `std`, so its tail calls of the
-    /// waits of [`crate::waits::FRAME_KEEPING_WAITS`] keep their frames
-    /// (D-861; [`Pending::for_module`]).
+    /// functions of [`crate::waits::FRAME_KEEPING`] keep their frames
+    /// (D-861, D-2076, D-2081; [`Pending::for_module`]).
     outside_std: bool,
     /// The unit's source file when its functions record positions (D-938,
     /// [`Pending::for_module`]); only spans in it get one, since a line
@@ -182,8 +182,8 @@ impl Pending {
     }
 
     /// Whether the unit is outside package `std`, so its tail calls of the
-    /// waits of [`crate::waits::FRAME_KEEPING_WAITS`] are compiled as a
-    /// call and a return (D-861).
+    /// functions of [`crate::waits::FRAME_KEEPING`] are compiled as a
+    /// call and a return (D-861, D-2076, D-2081).
     pub(crate) const fn outside_std(&self) -> bool {
         self.outside_std
     }
@@ -569,10 +569,27 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
     match (&f.native_external, &f.body) {
         // With a body too, the body is for the other targets (D-207, D-510).
         (Some(ext), _) => {
-            if ext.context {
-                // A `@std_context` kernel may start a fiber, whose base
-                // frame calls its function through `cb$tramp$0` (D-692,
-                // D-526), so the unit that binds one defines it (D-561).
+            if ext.context
+                && sig.params.iter().any(|p| {
+                    matches!(
+                        cx.defs.globals.types.kind(p.ty),
+                        cheby_iface::TyKind::Fn { .. }
+                    )
+                })
+            {
+                // A `@std_context` kernel that takes a function value may
+                // start a fiber with it, whose base frame calls it through
+                // `cb$tramp$0` (D-692, D-526), so the unit that binds one
+                // defines it (D-561), and only such a unit (D-2088). Five
+                // kernels match: the spawns of `std::fiber`, and
+                // `sys_add_receive` and `sys_add_after` of `std::selector`,
+                // which only store their function, so that unit's copy is
+                // never called. The other context
+                // kernels, such as the prints, take no function value. The
+                // runtime takes its trampolines from the entries unit, which
+                // defines every arity (D-526, D-1111), so the spawns' unit
+                // copy is not called either; dropping the request for them
+                // too is left for a later change.
                 pending.need_trampoline(0);
             }
             external::lower_wrapper(f, ext, sig, cx)
@@ -819,6 +836,10 @@ fn give_entry_position(f: &mut Function, pos: Pos) {
 /// tag type it mentions.
 fn collect_defs(f: &Function, m: &mut Mentions) {
     key_defs(f.key, &mut m.defs);
+    // A copied closure is named after the function it came from.
+    if let Some((owner, _)) = f.copied_from {
+        m.defs.insert(owner);
+    }
     let callee = |c: &Callee, m: &mut Mentions| match c {
         // Lowering writes only `Direct`; the inference adds `Borrowing`.
         Callee::Direct(d) | Callee::Borrowing(d, _) => {

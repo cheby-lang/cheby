@@ -1,0 +1,2 @@
+{"type":"test","module":"ui_test","name":"a failing property","outcome":"failed","stdout":"saw 50\n  100% all\n","failure":"property failed after 3 cases, shrunk in 20 runs\n  draw at tests/ui/13-tooling/test/property_json.cheby:15:12: 50\npanicked at tests/ui/13-tooling/test/property_json.cheby:18:10:\nassertion failed: n < 50\n  left: 50\n right: 50\nseed: 0  replay: AQADqY7U7v_nzwes5_z0uNvfAzIA\n"}
+{"type":"summary","passed":0,"failed":1,"filtered_out":0}

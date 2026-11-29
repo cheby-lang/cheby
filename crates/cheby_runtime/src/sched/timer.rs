@@ -1,9 +1,10 @@
 //! Timers (D-682, D-652, architecture §2.3): one heap per runtime.
 //!
-//! - **Spans** cross from std as `(seconds, nanoseconds)` ([`deadline_after`],
-//!   D-652): a span of zero or less is [`Deadline::Elapsed`], and a span
-//!   longer than [`MAX_SPAN_NANOS`] is [`Deadline::Never`], which arms
-//!   nothing (D-891).
+//! - **Spans** cross from std as `(seconds, nanoseconds)` ([`span_nanos`],
+//!   D-652): a span of zero or less is [`Span::Elapsed`], and a span longer
+//!   than [`MAX_SPAN_NANOS`] is [`Span::Never`], which arms nothing
+//!   (D-891). [`deadline_after`] adds a span to `Instant::now()` for this
+//!   heap; a case of a property adds it to its own clock (below).
 //! - **Entries** are reference counted ([`TimerHandle`]): an entry outlives
 //!   the frame that armed it (a `select` woken by a channel returns while
 //!   its timer is still in the heap; D-708's frozen fibers leave timers
@@ -37,6 +38,13 @@
 //! - **Stop** (C7): [`Shared::clear_timers`] drops every entry unfired once
 //!   every thread is joined, and a stopping runtime arms nothing: its
 //!   handles never fire.
+//! - **Keys.** The heap ([`TimerHeap`]) is generic over its key: an
+//!   `Instant` here, and `i128` nanoseconds since a case's origin in the
+//!   heap of a case of a property ([`case_time::CaseTime`], D-1836), whose
+//!   entries are the same [`TimerEntry`]s, so a [`TimerHandle`] cancels
+//!   either kind at the same call sites. A case's timers never enter this
+//!   heap; [`Shared::arm_timer_internal`] is the one arm of this heap that
+//!   the runtime makes for a case's own needs.
 //!
 //! Per-worker heaps wait for measurements (D-731).
 
@@ -53,14 +61,18 @@ use super::Shared;
 use super::deadlock::{self, DomainCounts};
 use crate::tls;
 
-/// What a timer does when it fires: runs on a worker loop, the poll holder
-/// or the monitor, with no runtime lock held; never runs Cheby code and
-/// never blocks.
+pub(super) mod case_time;
+
+/// What a timer does when it fires, with no runtime lock held; never runs
+/// Cheby code and never blocks. A target of the runtime's heap runs on a
+/// worker loop, the poll holder or the monitor; one of a case's heap runs
+/// where the case completes a firing ([`case_time::Firing::fire`]).
 ///
 /// The target is dropped where its timer ends: after it fired, in the
 /// winning [`TimerHandle::cancel`] (on the canceller's thread, under any
-/// lock the canceller holds), or by [`Shared::clear_timers`]. So its `Drop`
-/// takes no runtime lock either.
+/// lock the canceller holds), by [`Shared::clear_timers`] or
+/// [`case_time::CaseTime::clear`], or with a [`case_time::Firing`]
+/// dropped unfired. So its `Drop` takes no runtime lock either.
 pub(crate) trait TimerTarget: Send + Sync {
     /// Fires the timer: wakes a fiber, cancels a scope.
     fn fire(&self);
@@ -93,22 +105,49 @@ const NANOS_PER_SECOND: i128 = 1_000_000_000;
 /// is not: on Windows even `i64::MAX` seconds from now fits.
 const MAX_SPAN_NANOS: i128 = 0x7fff_ffff_ffff_ffff;
 
-/// [`deadline_after`] from `now`. Std passes both parts with the same sign
-/// (it truncates toward zero, D-652); a mixed pair is read as the sum of
-/// its parts, and a sum of zero or less is elapsed too.
-fn deadline_from(now: Instant, seconds: i64, nanoseconds: i64) -> Deadline {
+/// A span from std's `(seconds, nanoseconds)` before it meets a clock
+/// (D-652, D-891): the runtime's heap adds it to `Instant::now()`
+/// ([`deadline_after`]), a case's heap to the case's clock
+/// ([`case_time::CaseTime::arm_after`], D-1836).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Span {
+    /// Zero or less: the deadline has passed (D-652).
+    Elapsed,
+    /// Longer than [`MAX_SPAN_NANOS`]: the deadline never comes, and
+    /// nothing is armed for it (D-891).
+    Never,
+    /// A span that ends, in nanoseconds: from 1 to [`MAX_SPAN_NANOS`].
+    Nanos(i128),
+}
+
+/// The span `(seconds, nanoseconds)`. Std passes both parts with the same
+/// sign (it truncates toward zero, D-652); a mixed pair is read as the sum
+/// of its parts, and a sum of zero or less is elapsed too. A sum longer
+/// than [`MAX_SPAN_NANOS`] is [`Span::Never`] (D-891).
+pub(crate) fn span_nanos(seconds: i64, nanoseconds: i64) -> Span {
     if seconds < 0 || (seconds == 0 && nanoseconds <= 0) {
-        return Deadline::Elapsed;
+        return Span::Elapsed;
     }
     let total = i128::from(seconds)
         .saturating_mul(NANOS_PER_SECOND)
         .saturating_add(i128::from(nanoseconds));
     if total <= 0 {
-        return Deadline::Elapsed;
+        Span::Elapsed
+    } else if total > MAX_SPAN_NANOS {
+        Span::Never
+    } else {
+        Span::Nanos(total)
     }
-    if total > MAX_SPAN_NANOS {
-        return Deadline::Never;
-    }
+}
+
+/// [`deadline_after`] from `now`: [`span_nanos`] added to `now`, and
+/// [`Deadline::Never`] past `Instant`'s range too.
+fn deadline_from(now: Instant, seconds: i64, nanoseconds: i64) -> Deadline {
+    let total = match span_nanos(seconds, nanoseconds) {
+        Span::Elapsed => return Deadline::Elapsed,
+        Span::Never => return Deadline::Never,
+        Span::Nanos(total) => total,
+    };
     let (Some(whole), Some(part)) = (
         total.checked_div(NANOS_PER_SECOND),
         total.checked_rem(NANOS_PER_SECOND),
@@ -140,7 +179,8 @@ struct TimerEntry {
     state: AtomicU8,
     /// The target, taken by whoever moves the state out of `ARMED`.
     target: Mutex<Option<Arc<dyn TimerTarget>>>,
-    /// The runtime's count of armed entries.
+    /// The count of armed entries of the heap the entry is in: the
+    /// runtime's ([`Timers`]) or a case's ([`case_time::CaseTime`]).
     live: Arc<AtomicUsize>,
     /// The pending counts of the arming fiber's domain (D-857,
     /// `sched/deadlock.rs`), set when the entry is armed by a fiber of the
@@ -151,6 +191,21 @@ struct TimerEntry {
 }
 
 impl TimerEntry {
+    /// A new armed entry of the heap whose live count is `live`; the
+    /// caller raises the count when it pushes the entry.
+    fn armed(
+        target: Arc<dyn TimerTarget>,
+        live: &Arc<AtomicUsize>,
+        domain: Option<Arc<DomainCounts>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            state: AtomicU8::new(state::ARMED),
+            target: Mutex::new(Some(target)),
+            live: Arc::clone(live),
+            domain,
+        })
+    }
+
     /// Moves an armed entry to `to`. The one winner decrements the live
     /// count and gets the target; everyone else gets `None`. The winner
     /// also lowers the domain's count ([`TimerEntry::done`]): at once for a
@@ -190,6 +245,18 @@ impl fmt::Debug for TimerHandle {
 }
 
 impl TimerHandle {
+    /// A handle that never fires, of the heap whose live count is `live`:
+    /// its entry is born cancelled, for a heap that arms nothing (a
+    /// stopping runtime, a cleared case).
+    fn never(live: &Arc<AtomicUsize>) -> Self {
+        Self(Arc::new(TimerEntry {
+            state: AtomicU8::new(state::CANCELLED),
+            target: Mutex::new(None),
+            live: Arc::clone(live),
+            domain: None,
+        }))
+    }
+
     /// Armed -> Cancelled; false if it already fired or was cancelled. The
     /// winning call drops the entry's reference to its target here.
     pub(crate) fn cancel(&self) -> bool {
@@ -207,75 +274,104 @@ impl TimerHandle {
     }
 }
 
-/// A heap slot: the entry with its deadline and arming number.
-struct Slot {
-    deadline: Instant,
+/// A heap slot: the entry with its deadline, its arming number and what
+/// the heap keeps beside it (`()` in the runtime's heap, the arming site
+/// in a case's, [`case_time::TimerSite`]).
+struct Slot<K, S> {
+    deadline: K,
     seq: u64,
     entry: Arc<TimerEntry>,
+    site: S,
 }
 
-impl Slot {
+impl<K: Ord + Copy, S> Slot<K, S> {
     /// The heap is a max-heap: the earliest `(deadline, seq)` is greatest.
-    fn key(&self) -> (Instant, u64) {
+    fn key(&self) -> (K, u64) {
         (self.deadline, self.seq)
     }
 }
 
-impl PartialEq for Slot {
+impl<K: Ord + Copy, S> PartialEq for Slot<K, S> {
     fn eq(&self, other: &Self) -> bool {
         self.key() == other.key()
     }
 }
 
-impl Eq for Slot {}
+impl<K: Ord + Copy, S> Eq for Slot<K, S> {}
 
-impl PartialOrd for Slot {
+impl<K: Ord + Copy, S> PartialOrd for Slot<K, S> {
     fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for Slot {
+impl<K: Ord + Copy, S> Ord for Slot<K, S> {
     fn cmp(&self, other: &Self) -> CmpOrdering {
         other.key().cmp(&self.key())
     }
 }
 
-/// The heap itself, pure logic under the runtime's heap lock (the
-/// `miri_timer_*` tests run it alone).
-#[derive(Default)]
-struct TimerHeap {
-    slots: BinaryHeap<Slot>,
+/// The heap itself, pure logic under its owner's lock (the `miri_timer_*`
+/// tests run it alone). The key `K` is an `Instant` in the runtime's heap
+/// and `i128` nanoseconds since the case's origin in a case's (D-1836);
+/// `S` is kept beside each entry and handed back when the entry pops.
+struct TimerHeap<K, S = ()> {
+    slots: BinaryHeap<Slot<K, S>>,
     /// The next arming number.
     next_seq: u64,
 }
 
-impl TimerHeap {
+impl<K, S> Default for TimerHeap<K, S> {
+    fn default() -> Self {
+        Self {
+            slots: BinaryHeap::new(),
+            next_seq: 0,
+        }
+    }
+}
+
+impl<K: Ord + Copy, S> TimerHeap<K, S> {
     /// Adds an armed entry.
-    fn push(&mut self, deadline: Instant, entry: Arc<TimerEntry>) {
+    fn push(&mut self, deadline: K, entry: Arc<TimerEntry>, site: S) {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
         self.slots.push(Slot {
             deadline,
             seq,
             entry,
+            site,
         });
     }
 
     /// The deadline at the top, armed or dead.
-    fn earliest(&self) -> Option<Instant> {
+    fn earliest(&self) -> Option<K> {
         self.slots.peek().map(|slot| slot.deadline)
     }
 
-    /// Pops every slot due at `now` in `(deadline, seq)` order, appending
-    /// the armed ones to `due` and dropping the dead ones (whose targets
-    /// their winners already took).
-    fn pop_due(&mut self, now: Instant, due: &mut Vec<Arc<TimerEntry>>) {
+    /// The deadline at the top, armed or dead, with what was kept beside
+    /// its entry.
+    fn earliest_with_site(&self) -> Option<(K, &S)> {
+        self.slots.peek().map(|slot| (slot.deadline, &slot.site))
+    }
+
+    /// Drops the dead slots at the top, so that [`TimerHeap::earliest`] is
+    /// the earliest deadline of an armed entry, as a case's clock needs:
+    /// it moves only to the deadline of a timer that fires (D-1836).
+    fn drop_dead_top(&mut self) {
+        while self.slots.peek().is_some_and(|slot| !slot.entry.is_armed()) {
+            self.slots.pop();
+        }
+    }
+
+    /// Pops every slot due at `now` in `(deadline, seq)` order, handing
+    /// the armed ones to `due` with what was kept beside them, and dropping
+    /// the dead ones (whose targets their winners already took).
+    fn pop_due(&mut self, now: K, mut due: impl FnMut(Arc<TimerEntry>, S)) {
         while self.slots.peek().is_some_and(|slot| slot.deadline <= now) {
             if let Some(slot) = self.slots.pop()
                 && slot.entry.is_armed()
             {
-                due.push(slot.entry);
+                due(slot.entry, slot.site);
             }
         }
     }
@@ -307,7 +403,7 @@ pub(super) const NO_TIMER: u64 = u64::MAX;
 /// A runtime's timers.
 pub(super) struct Timers {
     /// The heap; its lock is a leaf (module documentation).
-    heap: Mutex<TimerHeap>,
+    heap: Mutex<TimerHeap<Instant>>,
     /// Armed entries: neither cancelled nor fired.
     live: Arc<AtomicUsize>,
     /// The deadline at the top of the heap in nanoseconds since `epoch`,
@@ -364,19 +460,9 @@ impl Timers {
     }
 
     /// Stores the heap's earliest deadline; called under its lock.
-    fn publish(&self, heap: &TimerHeap) {
+    fn publish(&self, heap: &TimerHeap<Instant>) {
         let earliest = heap.earliest().map_or(NO_TIMER, |at| self.nanos(at));
         self.earliest.store(earliest, Ordering::SeqCst);
-    }
-
-    /// A handle that never fires: the timer is born cancelled.
-    fn never(&self) -> TimerHandle {
-        TimerHandle(Arc::new(TimerEntry {
-            state: AtomicU8::new(state::CANCELLED),
-            target: Mutex::new(None),
-            live: Arc::clone(&self.live),
-            domain: None,
-        }))
     }
 
     /// Arms a timer at `at` unless `stopping` says the runtime stops (read
@@ -391,25 +477,20 @@ impl Timers {
         domain: Option<Arc<DomainCounts>>,
         stopping: impl FnOnce() -> bool,
     ) -> (TimerHandle, Option<u64>) {
-        let entry = Arc::new(TimerEntry {
-            state: AtomicU8::new(state::ARMED),
-            target: Mutex::new(Some(target)),
-            live: Arc::clone(&self.live),
-            domain,
-        });
+        let entry = TimerEntry::armed(target, &self.live, domain);
         let mut heap = self.heap.lock();
         if stopping() {
             drop(heap);
             // Never armed: the target goes now, with no lock held, and no
             // domain counted it.
             drop(entry);
-            return (self.never(), None);
+            return (TimerHandle::never(&self.live), None);
         }
         if let Some(domain) = &entry.domain {
             domain.timer_armed();
         }
         self.live.fetch_add(1, Ordering::SeqCst);
-        heap.push(at, Arc::clone(&entry));
+        heap.push(at, Arc::clone(&entry), ());
         heap.rebuild_if_mostly_dead(self.live.load(Ordering::SeqCst));
         self.publish(&heap);
         drop(heap);
@@ -433,7 +514,7 @@ impl Timers {
         let mut due = Vec::new();
         {
             let mut heap = self.heap.lock();
-            heap.pop_due(now, &mut due);
+            heap.pop_due(now, |entry, ()| due.push(entry));
             heap.rebuild_if_mostly_dead(self.live.load(Ordering::SeqCst));
             self.publish(&heap);
         }
@@ -484,7 +565,43 @@ impl Shared {
     /// fiber's domain until its firing has returned or a cancel wins
     /// (D-857, `sched/deadlock.rs`); one armed off every fiber counts in no
     /// domain.
+    ///
+    /// A fiber of a controlled case never arms here: its timers go on the
+    /// case's heap (`case_hooks::timed`, D-1836), and the runtime's own waits
+    /// around a case use [`Shared::arm_timer_internal`] (G3), which a debug
+    /// build checks.
     pub(crate) fn arm_timer(&self, at: Instant, target: Arc<dyn TimerTarget>) -> TimerHandle {
+        debug_assert!(
+            !Self::arming_in_case(),
+            "a fiber of a case armed a timer on the runtime's heap (G3)"
+        );
+        self.arm_on_heap(at, target)
+    }
+
+    /// Whether the fiber that runs on this thread has its case word set.
+    fn arming_in_case() -> bool {
+        // SAFETY: the current fiber's control block lives while it runs on
+        // this thread, and the reference ends with this function.
+        unsafe { tls::current_fiber().as_ref() }.is_some_and(|me| me.sched.case() != 0)
+    }
+
+    /// Arms a timer on this runtime's heap exactly as [`Shared::arm_timer`]
+    /// does, for the runtime's own waits around a case of a property: the
+    /// fallback of a finish that cannot end (D-2051), the real timer of a
+    /// case that waits on the system (D-2031) and the wait for a case's
+    /// children at its end. A fiber of a case arms its own timers on
+    /// the case's heap ([`case_time::CaseTime`], D-1836), never here; this
+    /// arm is the one exception, for the runtime's waits, not the fiber's.
+    pub(crate) fn arm_timer_internal(
+        &self,
+        at: Instant,
+        target: Arc<dyn TimerTarget>,
+    ) -> TimerHandle {
+        self.arm_on_heap(at, target)
+    }
+
+    /// [`Shared::arm_timer`] and [`Shared::arm_timer_internal`].
+    fn arm_on_heap(&self, at: Instant, target: Arc<dyn TimerTarget>) -> TimerHandle {
         let domain = self.arming_domain();
         let (handle, armed) = self.timers.arm(at, target, domain, || self.stopping());
         if let Some(nanos) = armed {
@@ -548,7 +665,9 @@ impl Shared {
 #[cfg(test)]
 mod tests {
 
+    use super::case_time::{CaseTime, Fired, TimerSite};
     use super::*;
+    use crate::sched::WaitOp;
 
     /// A target that counts its firings.
     #[derive(Default)]
@@ -874,10 +993,10 @@ mod tests {
         let entries: Vec<_> = (0..6).map(|_| armed_entry(&live)).collect();
         let deadlines = [3, 1, 2, 1, 5, 2];
         for (entry, ms) in entries.iter().zip(deadlines) {
-            heap.push(base + Duration::from_millis(ms), Arc::clone(entry));
+            heap.push(base + Duration::from_millis(ms), Arc::clone(entry), ());
         }
         let mut due = Vec::new();
-        heap.pop_due(base + Duration::from_millis(2), &mut due);
+        heap.pop_due(base + Duration::from_millis(2), |entry, ()| due.push(entry));
         let popped: Vec<usize> = due
             .iter()
             .map(|entry| entries.iter().position(|e| Arc::ptr_eq(e, entry)).unwrap())
@@ -894,7 +1013,7 @@ mod tests {
         let base = Instant::now();
         let entries: Vec<_> = (0..4).map(|_| armed_entry(&live)).collect();
         for entry in &entries {
-            heap.push(base, Arc::clone(entry));
+            heap.push(base, Arc::clone(entry), ());
         }
         assert!(entries[0].settle(state::CANCELLED).is_some());
         assert!(entries[0].settle(state::FIRED).is_none());
@@ -905,7 +1024,7 @@ mod tests {
         assert!(heap.rebuild_if_mostly_dead(1));
         assert_eq!(heap.len(), 1);
         let mut due = Vec::new();
-        heap.pop_due(base, &mut due);
+        heap.pop_due(base, |entry, ()| due.push(entry));
         assert_eq!(due.len(), 1);
         assert!(Arc::ptr_eq(&due[0], &entries[3]));
         assert_eq!(heap.earliest(), None);
@@ -918,15 +1037,493 @@ mod tests {
         let at = Instant::now();
         let entries: Vec<_> = (0..5).map(|_| armed_entry(&live)).collect();
         for entry in &entries {
-            heap.push(at, Arc::clone(entry));
+            heap.push(at, Arc::clone(entry), ());
         }
         for entry in &entries[..3] {
             assert!(entry.settle(state::CANCELLED).is_some());
         }
         assert!(heap.rebuild_if_mostly_dead(2));
         let mut due = Vec::new();
-        heap.pop_due(at, &mut due);
+        heap.pop_due(at, |entry, ()| due.push(entry));
         assert!(Arc::ptr_eq(&due[0], &entries[3]));
         assert!(Arc::ptr_eq(&due[1], &entries[4]));
+    }
+
+    // The spans and the heap with virtual keys, and the clock and heap of
+    // one case (`case_time`): no clock, and no threads but in the tests
+    // whose names do not start with `miri_`, so Miri runs the rest.
+
+    /// The site of a virtual timer armed by `op`.
+    fn site(op: WaitOp) -> TimerSite {
+        TimerSite { op }
+    }
+
+    /// A case's timer at `nanos` from its clock that fires `target`.
+    fn arm_case(
+        time: &CaseTime,
+        nanos: i128,
+        target: Arc<dyn TimerTarget>,
+        op: WaitOp,
+    ) -> TimerHandle {
+        time.arm_after(Span::Nanos(nanos), target, site(op))
+            .unwrap()
+    }
+
+    /// D-652, D-891: one reading of std's pair for both clocks.
+    #[test]
+    fn miri_timer_spans_are_read_once_for_both_clocks() {
+        for (seconds, nanoseconds) in [(0, 0), (0, -1), (-1, 0), (i64::MIN, 0), (1, -2_000_000_000)]
+        {
+            assert_eq!(
+                span_nanos(seconds, nanoseconds),
+                Span::Elapsed,
+                "({seconds}, {nanoseconds})"
+            );
+        }
+        assert_eq!(span_nanos(0, 1), Span::Nanos(1));
+        assert_eq!(span_nanos(1, -500_000_000), Span::Nanos(500_000_000));
+        assert_eq!(span_nanos(0, 1_500_000_000), Span::Nanos(1_500_000_000));
+        assert_eq!(
+            span_nanos(9_223_372_036, 854_775_807),
+            Span::Nanos(MAX_SPAN_NANOS)
+        );
+        assert_eq!(span_nanos(9_223_372_036, 854_775_808), Span::Never);
+        assert_eq!(span_nanos(i64::MAX, i64::MAX), Span::Never);
+    }
+
+    /// D-682, D-1836: `i128` keys past `u64`'s range pop in
+    /// `(deadline, seq)` order with what was kept beside them, and a dead
+    /// top is dropped.
+    #[test]
+    fn miri_timer_heap_virtual_keys_order_and_ties() {
+        let live = Arc::new(AtomicUsize::new(0));
+        let mut heap: TimerHeap<i128, u32> = TimerHeap::default();
+        let twice = MAX_SPAN_NANOS.saturating_mul(2);
+        let past = twice.saturating_add(1);
+        let keys = [twice, 5, MAX_SPAN_NANOS, 5, past, 5];
+        for (tag, key) in (0_u32..).zip(keys) {
+            heap.push(key, armed_entry(&live), tag);
+        }
+        let mut popped = Vec::new();
+        heap.pop_due(twice, |entry, tag| {
+            assert!(entry.is_armed());
+            popped.push(tag);
+        });
+        assert_eq!(popped, vec![1, 3, 5, 2, 0]);
+        assert_eq!(heap.earliest(), Some(past));
+        assert_eq!(heap.len(), 1);
+        // A cancelled entry at the top hides the armed one until dropped.
+        let dead = armed_entry(&live);
+        heap.push(1, Arc::clone(&dead), 9);
+        assert!(dead.settle(state::CANCELLED).is_some());
+        assert_eq!(heap.earliest(), Some(1));
+        heap.drop_dead_top();
+        assert_eq!(heap.earliest(), Some(past));
+        heap.drop_dead_top();
+        assert_eq!(heap.len(), 1);
+    }
+
+    /// D-1836: a case's clock starts at its origin, `(0, 0)` on the
+    /// monotonic reading and 2000-01-01T00:00:00Z on the wall, with nothing
+    /// armed.
+    #[test]
+    fn miri_timer_case_time_starts_at_the_origin() {
+        let time = CaseTime::default();
+        assert_eq!(time.now(), 0);
+        assert_eq!(time.monotonic(), (0, 0));
+        assert_eq!(time.wall(), (946_684_800, 0));
+        assert_eq!(time.pending(), 0);
+        assert_eq!(time.earliest(), None);
+        assert!(time.take_earliest().is_none());
+        assert_eq!(time.fire_earliest(), None);
+        assert_eq!(time.now(), 0);
+    }
+
+    /// D-652, D-891, D-1058: a span of zero or less, or past the cap, arms
+    /// nothing, and the target goes at once.
+    #[test]
+    fn miri_timer_case_time_arms_nothing_for_spans_that_end_now_or_never() {
+        let time = CaseTime::default();
+        let probe = Arc::new(Probe::default());
+        for span in [span_nanos(0, 0), span_nanos(i64::MAX, 0)] {
+            let target: Arc<dyn TimerTarget> = Arc::<Probe>::clone(&probe);
+            assert!(time.arm_after(span, target, site(WaitOp::Sleep)).is_none());
+        }
+        assert_eq!(Arc::strong_count(&probe), 1);
+        assert_eq!(time.pending(), 0);
+        assert_eq!(time.fire_earliest(), None);
+    }
+
+    /// D-891, D-1836: two spans of 2⁶³ − 1 ns fired in turn put the clock
+    /// at twice that, with no overflow, and the readings follow it.
+    #[test]
+    fn miri_timer_case_time_sums_spans_past_the_cap() {
+        let time = CaseTime::default();
+        let longest = span_nanos(9_223_372_036, 854_775_807);
+        let twice = MAX_SPAN_NANOS.saturating_mul(2);
+        for (fired_at, op) in [(MAX_SPAN_NANOS, WaitOp::Sleep), (twice, WaitOp::Timeout)] {
+            let handle = time.arm_after(longest, Arc::new(Probe::default()), site(op));
+            assert_eq!(time.earliest(), Some(fired_at));
+            assert_eq!(
+                time.fire_earliest(),
+                Some(Fired {
+                    at: fired_at,
+                    sites: vec![site(op)],
+                })
+            );
+            assert!(handle.is_some_and(|handle| handle.fired()));
+            assert_eq!(time.now(), fired_at);
+        }
+        assert_eq!(time.monotonic(), (18_446_744_073, 709_551_614));
+        assert_eq!(
+            time.wall(),
+            (18_446_744_073_i64.saturating_add(946_684_800), 709_551_614)
+        );
+        assert_eq!(time.pending(), 0);
+    }
+
+    /// D-682, D-1836, D-2045: one firing fires every timer at the earliest
+    /// deadline, in the order they were armed, and moves the clock to it
+    /// and no further.
+    #[test]
+    fn miri_timer_case_time_fires_equal_deadlines_in_arming_order() {
+        let time = CaseTime::default();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let arms = [
+            (9, 7, WaitOp::Sleep),
+            (1, 5, WaitOp::Timeout),
+            (2, 5, WaitOp::Select),
+            (3, 5, WaitOp::Sleep),
+            (4, 1, WaitOp::Select),
+        ];
+        for (tag, nanos, op) in arms {
+            arm_case(&time, nanos, tagged(tag, &order), op);
+        }
+        assert_eq!(time.pending(), 5);
+        let first = time.fire_earliest().unwrap();
+        assert_eq!(first.at, 1);
+        assert_eq!(first.sites, vec![site(WaitOp::Select)]);
+        assert_eq!(time.monotonic(), (0, 1));
+        let second = time.fire_earliest().unwrap();
+        assert_eq!(second.at, 5);
+        let ops = [WaitOp::Timeout, WaitOp::Select, WaitOp::Sleep];
+        assert_eq!(second.sites, ops.map(site).to_vec());
+        assert_eq!(*order.lock(), vec![4, 1, 2, 3]);
+        assert_eq!(time.now(), 5);
+        assert_eq!(time.pending(), 1);
+        // A timer armed now counts from the clock's new reading.
+        arm_case(&time, 1, tagged(5, &order), WaitOp::Sleep);
+        assert_eq!(time.earliest(), Some(6));
+        assert_eq!(time.fire_earliest().map(|fired| fired.at), Some(6));
+        assert_eq!(time.fire_earliest().map(|fired| fired.at), Some(7));
+        assert_eq!(*order.lock(), vec![4, 1, 2, 3, 5, 9]);
+        assert_eq!(time.fire_earliest(), None);
+        assert_eq!(time.now(), 7);
+    }
+
+    /// D-1836: a cancelled timer is skipped, and the clock moves only to
+    /// the deadline of a timer that fires.
+    #[test]
+    fn miri_timer_case_time_skips_cancelled_entries() {
+        let time = CaseTime::default();
+        let probe = Arc::new(Probe::default());
+        let arm = |nanos, op| {
+            let target: Arc<dyn TimerTarget> = Arc::<Probe>::clone(&probe);
+            arm_case(&time, nanos, target, op)
+        };
+        let early = arm(1, WaitOp::Sleep);
+        let tied = arm(3, WaitOp::Select);
+        let kept = arm(3, WaitOp::Timeout);
+        let late = arm(4, WaitOp::Sleep);
+        assert!(early.cancel());
+        assert!(tied.cancel());
+        assert!(!early.cancel());
+        assert_eq!(time.pending(), 2);
+        assert_eq!(time.earliest(), Some(3));
+        assert_eq!(
+            time.fire_earliest(),
+            Some(Fired {
+                at: 3,
+                sites: vec![site(WaitOp::Timeout)],
+            })
+        );
+        assert!(kept.fired());
+        assert!(!kept.cancel());
+        // Every timer cancelled: nothing fires and the clock stays.
+        assert!(late.cancel());
+        assert_eq!(time.pending(), 0);
+        assert_eq!(time.fire_earliest(), None);
+        assert_eq!(time.now(), 3);
+        assert_eq!(probe.fired.load(Ordering::SeqCst), 1);
+        assert_eq!(Arc::strong_count(&probe), 1);
+    }
+
+    /// D-2051: a clear drops every armed entry unfired and releases its
+    /// target; nothing fires after it, and nothing arms.
+    #[test]
+    fn miri_timer_case_time_fires_nothing_after_clear() {
+        let time = CaseTime::default();
+        let probe = Arc::new(Probe::default());
+        let handles: Vec<_> = (1..=3)
+            .map(|nanos| {
+                let target: Arc<dyn TimerTarget> = Arc::<Probe>::clone(&probe);
+                arm_case(&time, nanos, target, WaitOp::Timeout)
+            })
+            .collect();
+        assert_eq!(Arc::strong_count(&probe), 4);
+        time.clear();
+        assert_eq!(time.pending(), 0);
+        assert_eq!(time.earliest(), None);
+        assert_eq!(time.fire_earliest(), None);
+        assert_eq!(Arc::strong_count(&probe), 1);
+        assert!(
+            handles
+                .iter()
+                .all(|handle| !handle.fired() && !handle.cancel())
+        );
+        let target: Arc<dyn TimerTarget> = Arc::<Probe>::clone(&probe);
+        let after = arm_case(&time, 1, target, WaitOp::Sleep);
+        assert_eq!(Arc::strong_count(&probe), 1);
+        assert_eq!(time.pending(), 0);
+        assert_eq!(time.fire_earliest(), None);
+        assert!(!after.fired());
+        assert!(!after.cancel());
+        assert_eq!(probe.fired.load(Ordering::SeqCst), 0);
+        assert_eq!(time.now(), 0);
+    }
+
+    /// D-652, D-1836: a timer armed at the case's clock now, a timed scope's
+    /// limit that has passed, fires at the next firing with the clock where
+    /// it was, before any later deadline; after a clear it never fires.
+    #[test]
+    fn miri_timer_case_time_arms_at_its_clock_now() {
+        let time = CaseTime::default();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let _later = arm_case(&time, 5, tagged(2, &order), WaitOp::Sleep);
+        assert!(time.fire_earliest().is_some());
+        assert_eq!(time.now(), 5);
+        let now = time.arm_now(tagged(1, &order), site(WaitOp::Timeout));
+        assert_eq!(time.pending(), 1);
+        assert_eq!(time.earliest(), Some(5));
+        assert_eq!(
+            time.fire_earliest(),
+            Some(Fired {
+                at: 5,
+                sites: vec![site(WaitOp::Timeout)],
+            })
+        );
+        assert!(now.fired());
+        assert_eq!(time.now(), 5, "the clock stays where it was");
+        assert_eq!(*order.lock(), [2, 1]);
+        time.clear();
+        let after = time.arm_now(tagged(3, &order), site(WaitOp::Timeout));
+        assert_eq!((time.pending(), time.fire_earliest()), (0, None));
+        assert!(!after.fired());
+    }
+
+    /// The targets of a case's timers fire after its lock is released, and
+    /// read the clock already moved: a target that reads the clock and arms
+    /// again would deadlock under the lock, so the target checks the lock
+    /// first and fails instead.
+    #[test]
+    fn miri_timer_case_time_targets_fire_after_its_lock_is_released() {
+        struct Rearm {
+            time: Arc<CaseTime>,
+            seen: Mutex<Vec<i128>>,
+            probe: Arc<Probe>,
+        }
+        impl TimerTarget for Rearm {
+            fn fire(&self) {
+                assert!(!self.time.is_locked());
+                self.seen.lock().push(self.time.now());
+                let target: Arc<dyn TimerTarget> = Arc::<Probe>::clone(&self.probe);
+                let again = self
+                    .time
+                    .arm_after(Span::Nanos(2), target, site(WaitOp::Sleep));
+                assert!(again.is_some());
+            }
+        }
+        let time = Arc::new(CaseTime::default());
+        let probe = Arc::new(Probe::default());
+        let rearm = Arc::new(Rearm {
+            time: Arc::clone(&time),
+            seen: Mutex::new(Vec::new()),
+            probe: Arc::clone(&probe),
+        });
+        let target: Arc<dyn TimerTarget> = Arc::<Rearm>::clone(&rearm);
+        arm_case(&time, 3, target, WaitOp::Sleep);
+        assert_eq!(time.fire_earliest().map(|fired| fired.at), Some(3));
+        assert_eq!(*rearm.seen.lock(), vec![3]);
+        assert_eq!(time.earliest(), Some(5));
+        assert_eq!(time.fire_earliest().map(|fired| fired.at), Some(5));
+        assert_eq!(probe.fired.load(Ordering::SeqCst), 1);
+        assert_eq!(time.pending(), 0);
+    }
+
+    /// A target of a case that records the case's pending count when it
+    /// fires.
+    struct SeesPending {
+        time: Arc<CaseTime>,
+        seen: Arc<Mutex<Vec<usize>>>,
+    }
+
+    impl TimerTarget for SeesPending {
+        fn fire(&self) {
+            self.seen.lock().push(self.time.pending());
+        }
+    }
+
+    /// Arms `count` timers at `nanos` on `time` whose targets record the
+    /// pending count into the list returned.
+    fn arm_seeing_pending(
+        time: &Arc<CaseTime>,
+        nanos: i128,
+        count: usize,
+    ) -> Arc<Mutex<Vec<usize>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for _ in 0..count {
+            let target = Arc::new(SeesPending {
+                time: Arc::clone(time),
+                seen: Arc::clone(&seen),
+            });
+            arm_case(time, nanos, target, WaitOp::Sleep);
+        }
+        seen
+    }
+
+    /// D-857, D-1836, D-2045: the first phase settles the timers and moves
+    /// the clock; they stay pending, though no longer armed, until each
+    /// target's `fire` has returned, so a firing never looks like a
+    /// deadlock. A clear between the phases leaves them to fire, and a
+    /// firing dropped unfired stops counting.
+    #[test]
+    fn miri_timer_case_time_counts_a_firing_as_pending_until_it_returns() {
+        let time = Arc::new(CaseTime::default());
+        let seen = arm_seeing_pending(&time, 2, 2);
+        let late = {
+            let target: Arc<dyn TimerTarget> = Arc::new(Probe::default());
+            arm_case(&time, 9, target, WaitOp::Timeout)
+        };
+        let firing = time.take_earliest().unwrap();
+        assert_eq!(time.now(), 2);
+        assert_eq!(time.earliest(), Some(9));
+        assert_eq!(time.pending(), 3);
+        // A clear between the phases drops the armed timer, not the firing.
+        time.clear();
+        assert!(!late.fired() && !late.cancel());
+        assert_eq!(time.pending(), 2);
+        assert_eq!(time.earliest(), None);
+        let fired = firing.fire();
+        assert_eq!(fired.at, 2);
+        assert_eq!(fired.sites.len(), 2);
+        assert_eq!(*seen.lock(), vec![2, 1]);
+        assert_eq!(time.pending(), 0);
+        // A firing dropped unfired drops its targets and stops counting.
+        let time = Arc::new(CaseTime::default());
+        let seen = arm_seeing_pending(&time, 1, 2);
+        let firing = time.take_earliest().unwrap();
+        assert_eq!(time.pending(), 2);
+        drop(firing);
+        assert_eq!(time.pending(), 0);
+        assert!(seen.lock().is_empty());
+        assert_eq!(time.now(), 1);
+    }
+
+    /// D-857, D-2045: while a firing's first target runs on another thread,
+    /// both timers of that deadline are still pending and none is armed,
+    /// and the time lock is free; the count falls only as each target
+    /// returns.
+    #[test]
+    fn timer_case_time_counts_a_firing_on_another_thread_until_its_last_target_returns() {
+        /// Tells the test it runs, then waits for its leave.
+        struct Gate {
+            running: std::sync::mpsc::Sender<()>,
+            leave: Mutex<std::sync::mpsc::Receiver<()>>,
+        }
+        impl TimerTarget for Gate {
+            fn fire(&self) {
+                self.running.send(()).unwrap();
+                let bound = crate::sched::testing::scaled(Duration::from_secs(5));
+                self.leave.lock().recv_timeout(bound).unwrap();
+            }
+        }
+        let bound = crate::sched::testing::scaled(Duration::from_secs(5));
+        for _ in 0..20 {
+            let time = Arc::new(CaseTime::default());
+            let (running, ran) = std::sync::mpsc::channel();
+            let (leave, left) = std::sync::mpsc::channel();
+            let gate = Arc::new(Gate {
+                running,
+                leave: Mutex::new(left),
+            });
+            arm_case(&time, 4, gate, WaitOp::Sleep);
+            let seen = arm_seeing_pending(&time, 4, 1);
+            let firing = {
+                let time = Arc::clone(&time);
+                std::thread::spawn(move || time.fire_earliest())
+            };
+            ran.recv_timeout(bound).unwrap();
+            assert!(!time.is_locked());
+            assert_eq!(time.pending(), 2);
+            assert_eq!(time.earliest(), None);
+            assert_eq!(time.now(), 4);
+            leave.send(()).unwrap();
+            let fired = firing.join().unwrap().unwrap();
+            assert_eq!(fired.at, 4);
+            assert_eq!(*seen.lock(), vec![1]);
+            assert_eq!(time.pending(), 0);
+        }
+    }
+
+    /// D-1836: cancels racing a firing on another thread leave every timer
+    /// either fired or cancelled, once, and the clock at the deadline of a
+    /// timer that fired, or at its origin when none did.
+    #[test]
+    fn timer_case_time_cancels_race_firing_from_threads() {
+        let deadlines = [1_i128, 2, 2, 3];
+        for _ in 0..200 {
+            let time = Arc::new(CaseTime::default());
+            let probe = Arc::new(Probe::default());
+            let handles: Vec<_> = deadlines
+                .iter()
+                .map(|&nanos| {
+                    let target: Arc<dyn TimerTarget> = Arc::<Probe>::clone(&probe);
+                    arm_case(&time, nanos, target, WaitOp::Sleep)
+                })
+                .collect();
+            let firing = {
+                let time = Arc::clone(&time);
+                std::thread::spawn(move || {
+                    let mut fired = Vec::new();
+                    while let Some(firing) = time.fire_earliest() {
+                        fired.push(firing);
+                    }
+                    fired
+                })
+            };
+            let cancelled: Vec<bool> = handles.iter().map(TimerHandle::cancel).collect();
+            let firings = firing.join().unwrap();
+            let cancels = cancelled.iter().filter(|&&won| won).count();
+            let timers_fired: usize = firings.iter().map(|firing| firing.sites.len()).sum();
+            assert_eq!(cancels.saturating_add(timers_fired), deadlines.len());
+            assert_eq!(probe.fired.load(Ordering::SeqCst), timers_fired);
+            assert!(
+                handles
+                    .iter()
+                    .zip(&cancelled)
+                    .all(|(handle, &won)| handle.fired() != won)
+            );
+            let last_fired = deadlines
+                .iter()
+                .zip(&handles)
+                .filter(|(_, handle)| handle.fired())
+                .map(|(&nanos, _)| nanos)
+                .max()
+                .unwrap_or(0);
+            assert_eq!(time.now(), last_fired);
+            assert_eq!(firings.last().map_or(0, |firing| firing.at), last_fired);
+            assert_eq!(time.pending(), 0);
+            assert_eq!(Arc::strong_count(&probe), 1);
+        }
     }
 }

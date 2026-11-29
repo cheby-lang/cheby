@@ -1,0 +1,53 @@
+//! Draws a shop's stock and a day of its events with `std::gen`, runs the
+//! day, and then checks a property of every day with `std::property`.
+//!
+//! The draws follow from a fixed seed, and the property's cases from
+//! seed 0, which `cheby run` gives every property, so the output is the
+//! same on every run. Under `cheby test` the `test` blocks of
+//! `stock.cheby` and `event.cheby` run more properties.
+
+import std::gen
+import std::io
+import std::list
+import std::property
+
+import inventory_properties::event
+import inventory_properties::stock
+
+/// The seed of the drawn stock and day.
+const seed: Int = 1
+
+fn main() {
+  let assert [start] = gen::sample(stock::generator(), seed, 1)
+  let events = gen::sample(event::generator(), seed, 6)
+  let start_text = stock::show(start)
+  io::println("start: {start_text}")
+  list::each(events, fn(e) {
+    let text = event::describe(e)
+    io::println("  {text}")
+  })
+  let day = event::run(start, events)
+  let end_text = stock::show(day.stock)
+  io::println("end: {end_text}")
+  list::each(day.refused, fn(shortage) {
+    io::println("refused: {shortage.wanted} {shortage.item}, {shortage.held} held")
+  })
+  io::println("checking that no day leaves an empty level behind")
+  check_days()
+  io::println("held for 100 days")
+}
+
+/// A property: whatever the events, every level kept is above 0, since an
+/// item that runs out leaves the stock. The labels show how many orders
+/// the drawn days refuse.
+fn check_days() {
+  let days = gen::pair(stock::generator(), gen::list(event::generator()))
+  use (start, events) <- property::for_all(days)
+  let day = event::run(start, events)
+  property::label(case list::length(day.refused) {
+    0 => "no order refused"
+    1 => "one order refused"
+    _ => "several orders refused"
+  })
+  assert list::all(stock::levels(day.stock), fn((_, count)) { count > 0 })
+}

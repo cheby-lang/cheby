@@ -71,6 +71,7 @@ fn function(
         sites: Vec::new(),
         call_locs,
         call_loc_strings: IndexVec::from_raw(call_loc_strings).unwrap(),
+        copied_from: None,
     }
 }
 

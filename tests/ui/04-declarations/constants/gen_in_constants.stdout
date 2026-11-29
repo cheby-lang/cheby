@@ -1,0 +1,5 @@
+20 rolls, all from 1 to 6: True
+the same at run time: True
+heaps, timestamps, requests, sorted maps, JSON values and outputs: [5, 5, 5, 5, 5, 5]
+timestamps and requests the same at run time: True, True
+JSON values and outputs the same at run time: True, True

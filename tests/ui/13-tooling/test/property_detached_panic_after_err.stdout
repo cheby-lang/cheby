@@ -1,0 +1,9 @@
+test ui_test "a detached panic in the finish after an Err is dropped" ... FAILED
+
+---- ui_test "a detached panic in the finish after an Err is dropped" ----
+property failed on its replay token
+  switch at tests/ui/13-tooling/test/property_detached_panic_after_err.cheby:24:7 in io::eprintln: fiber 1 acts
+Err("the body failed")
+seed: 1  replay: AQECwNuRlYqGogGUmbKzko8hAgAB
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

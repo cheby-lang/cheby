@@ -574,11 +574,15 @@ pub enum PanicKind {
     /// Constant evaluation reached an external function or effect it may
     /// not use (D-537, D-532). Internal: reported as E0077.
     ForbiddenEffect = 10,
+    /// A property failed (D-1825, D-1986): `std::property` raises it with
+    /// the report as its message. The runtime's only kind: generated code
+    /// never raises it, so `cheby_mir::PanicKind` has no such kind.
+    Property = 11,
 }
 
 impl PanicKind {
     /// Every kind, in numbering order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Explicit,
         Self::Todo,
         Self::Overflow,
@@ -590,6 +594,7 @@ impl PanicKind {
         Self::ShiftOutOfRange,
         Self::ConstCycle,
         Self::ForbiddenEffect,
+        Self::Property,
     ];
 
     /// The number passed at the ABI.
@@ -617,6 +622,7 @@ impl PanicKind {
             8 => Some(Self::ShiftOutOfRange),
             9 => Some(Self::ConstCycle),
             10 => Some(Self::ForbiddenEffect),
+            11 => Some(Self::Property),
             _ => None,
         }
     }
@@ -636,6 +642,7 @@ impl PanicKind {
             Self::ShiftOutOfRange => "shift amount out of range",
             Self::ConstCycle => "constant depends on itself",
             Self::ForbiddenEffect => "constant evaluation reached an effect",
+            Self::Property => "property failed",
         }
     }
 }
@@ -949,13 +956,14 @@ pub mod sym {
         "cheby_rt_std_heap_from_list",
         "cheby_rt_std_heap_to_list",
     ];
-    /// `void cheby_io_print(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_print(void *ctx, uint64_t text)`, `text` borrowed;
+    /// `@std_context` (D-2042).
     pub const IO_PRINT: &str = "cheby_io_print";
-    /// `void cheby_io_println(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_println(void *ctx, uint64_t text)`, `text` borrowed.
     pub const IO_PRINTLN: &str = "cheby_io_println";
-    /// `void cheby_io_eprint(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_eprint(void *ctx, uint64_t text)`, `text` borrowed.
     pub const IO_EPRINT: &str = "cheby_io_eprint";
-    /// `void cheby_io_eprintln(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_eprintln(void *ctx, uint64_t text)`, `text` borrowed.
     pub const IO_EPRINTLN: &str = "cheby_io_eprintln";
 
     /// The prefix of the builtin nominal descriptors `cheby_rt_desc_<name>`
@@ -1224,7 +1232,9 @@ mod tests {
             assert_eq!(usize::try_from(kind.code()).ok(), Some(index));
             assert_eq!(PanicKind::from_code(kind.code()), Some(kind));
         }
-        assert_eq!(PanicKind::from_code(11), None);
+        assert_eq!(PanicKind::from_code(11), Some(PanicKind::Property));
+        assert_eq!(PanicKind::from_code(12), None);
+        assert_eq!(PanicKind::Property.default_message(), "property failed");
         assert_eq!(
             PanicKind::ConstCycle.default_message(),
             "constant depends on itself"

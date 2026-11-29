@@ -44,6 +44,9 @@
 //! walked)`; a frame record outside the fiber's stack ends the walk as
 //! code outside Cheby code does.
 //!
+//! D-2026: a count of one takes the singular, `(1 more frame)` and
+//! `(repeated 1 more time)`.
+//!
 //! # Capture (D-1042)
 //!
 //! A raise captures the backtrace right before it records the panic in the
@@ -358,12 +361,13 @@ impl Printer {
     }
 
     /// Ends the current run: more than [`FOLD`] equal lines print the
-    /// `(repeated <n> more times)` line when all of the [`FOLD`] printed.
+    /// `(repeated <n> more times)` line, `time` for one (D-2026), when all
+    /// of the [`FOLD`] printed.
     fn close_run(&mut self) {
         let extra = self.run.saturating_sub(FOLD);
         if extra > 0 && self.run_printed == FOLD {
             // Writing to a `String` never fails.
-            let _ = writeln!(self.out, "  (repeated {extra} more times)");
+            let _ = writeln!(self.out, "  (repeated {extra} more time{})", plural(extra));
         }
         self.run = 0;
         self.run_printed = 0;
@@ -375,7 +379,12 @@ impl Printer {
         self.close_run();
         if self.hidden > 0 {
             // Writing to a `String` never fails.
-            let _ = writeln!(self.out, "  ({} more frames)", self.hidden);
+            let _ = writeln!(
+                self.out,
+                "  ({} more frame{})",
+                self.hidden,
+                plural(self.hidden)
+            );
         }
         match end {
             End::Entry => {}
@@ -390,6 +399,12 @@ impl Printer {
         }
         self.out
     }
+}
+
+/// The ending of a noun counted `count` times: none for one, `s` otherwise,
+/// zero included (D-2026).
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 /// The frame record at `fp` on the stack `[lo, hi)`: its return address,

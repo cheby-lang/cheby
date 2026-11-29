@@ -1,0 +1,8 @@
+panicked at tests/ui/10-concurrency/property/spawn_in_case.cheby:24:10:
+property failed after 1 case, shrunk in 18 runs
+  switch at tests/ui/10-concurrency/property/spawn_in_case.cheby:18:22 in channel::send: fiber 3 acts (spawned at tests/ui/10-concurrency/property/spawn_in_case.cheby:29:18)
+panicked at tests/ui/10-concurrency/property/spawn_in_case.cheby:34:10:
+assertion failed: count == 2
+  left: 1
+ right: 2
+seed: 0  replay: AQEC7JDp5tzZkw7J-efxtdafBwUAAAAAAQ

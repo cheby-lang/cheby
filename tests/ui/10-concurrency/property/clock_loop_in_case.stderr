@@ -1,0 +1,4 @@
+panicked at tests/ui/10-concurrency/property/clock_loop_in_case.cheby:21:3:
+property failed after 1 case, shrunk in 0 runs
+case did not finish in 100000 decisions
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA

@@ -1,0 +1,14 @@
+test ui_test "a passing property prints nothing of its spawned fibers" ... ok
+out 50
+test ui_test "a failing property prints its spawned fibers' output of the reported run" ... FAILED
+
+---- ui_test "a failing property prints its spawned fibers' output of the reported run" ----
+property failed after 2 cases, shrunk in 20 runs
+  draw at tests/ui/13-tooling/test/property_spawned_output_dropped.cheby:26:12: 50
+panicked at tests/ui/13-tooling/test/property_spawned_output_dropped.cheby:34:10:
+assertion failed: n < 50
+  left: 50
+ right: 50
+seed: 0  replay: AQED7Zq7xqPsmQvlptHG4LP-AjIA
+
+test result: FAILED. 1 passed; 1 failed; 0 filtered out

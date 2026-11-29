@@ -23,6 +23,19 @@
 //! inline, marked (D-692). The flush before a read stays on the fiber, and
 //! a pool thread never flushes, terminates or makes a Cheby value.
 //!
+//! Inside a case of a property (D-2042, D-2043): the four prints,
+//! `sys_write_stdout` and `sys_write_stderr` are `@std_context` kernels,
+//! and each is a decision point of the case (`case_hooks::decide_here`), one
+//! load of the fiber's case word outside a case. Waiting for the case's
+//! turn is no cancellation point (D-2042), so these six check for none
+//! after their decision and the prints stay in D-767's table of kernels
+//! that never raise. `sys_read_line` and the file functions decide, then
+//! check for a cancellation, as every kernel that may raise does (D-2041),
+//! and then run inside their fiber's turn (D-1841). The flush of standard
+//! output inside `sys_write_stdout` and `sys_read_line` is no decision
+//! point of its own. A null `ctx`, a Rust caller with no fiber, decides
+//! nothing.
+//!
 //! Every write to a standard stream goes through one funnel,
 //! `write_stream`, which offers it to the running fiber's capture first
 //! (`capture::route`, D-723) and otherwise writes the whole text under the
@@ -97,8 +110,10 @@ use crate::abi::{self, Word, sym};
 use crate::capture::{self, Stream};
 use crate::ctx::ExecCtx;
 use crate::fiber_ops::cancel::{self, Cancelled};
+use crate::fiber_ops::decision_point;
 use crate::panic::fatal;
 use crate::sched::blocking::{run_blocking, run_blocking_claiming};
+use crate::sched::case_hooks;
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
 use crate::{string, values};
@@ -122,48 +137,87 @@ pub(crate) fn kernels(out: &mut Vec<(&'static str, *const u8)>) {
 /// The std modules whose every kernel is registered here.
 pub(crate) const COMPLETE: &[&str] = &["io"];
 
-/// `io::print(text)`: writes `text` to standard output.
+/// `io::print(text)`: writes `text` to standard output; a decision point
+/// in a case (D-2043).
 ///
 /// # Safety
 ///
-/// `text` points to a live `String` object, borrowed for the call.
+/// `ctx` is the running fiber's context, or null for a Rust caller with no
+/// fiber; `text` points to a live `String` object, borrowed for the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_io_print(text: Word) {
+pub unsafe extern "C" fn cheby_io_print(ctx: *mut ExecCtx, text: Word) {
     // SAFETY: forwarded from the caller.
-    unsafe { write_kernel(Stream::Stdout, text, false) };
+    unsafe { write_kernel(ctx, "io::print", Stream::Stdout, text, false) };
 }
 
-/// `io::println(text)`: writes `text` and `\n` to standard output.
+/// `io::println(text)`: writes `text` and `\n` to standard output; a
+/// decision point in a case (D-2043).
 ///
 /// # Safety
 ///
-/// `text` points to a live `String` object, borrowed for the call.
+/// As for [`cheby_io_print`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_io_println(text: Word) {
+pub unsafe extern "C" fn cheby_io_println(ctx: *mut ExecCtx, text: Word) {
     // SAFETY: forwarded from the caller.
-    unsafe { write_kernel(Stream::Stdout, text, true) };
+    unsafe { write_kernel(ctx, "io::println", Stream::Stdout, text, true) };
 }
 
-/// `io::eprint(text)`: writes `text` to standard error.
+/// `io::eprint(text)`: writes `text` to standard error; a decision point
+/// in a case (D-2043).
 ///
 /// # Safety
 ///
-/// `text` points to a live `String` object, borrowed for the call.
+/// As for [`cheby_io_print`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_io_eprint(text: Word) {
+pub unsafe extern "C" fn cheby_io_eprint(ctx: *mut ExecCtx, text: Word) {
     // SAFETY: forwarded from the caller.
-    unsafe { write_kernel(Stream::Stderr, text, false) };
+    unsafe { write_kernel(ctx, "io::eprint", Stream::Stderr, text, false) };
 }
 
-/// `io::eprintln(text)`: writes `text` and `\n` to standard error.
+/// `io::eprintln(text)`: writes `text` and `\n` to standard error; a
+/// decision point in a case (D-2043).
 ///
 /// # Safety
 ///
-/// `text` points to a live `String` object, borrowed for the call.
+/// As for [`cheby_io_print`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_io_eprintln(text: Word) {
+pub unsafe extern "C" fn cheby_io_eprintln(ctx: *mut ExecCtx, text: Word) {
     // SAFETY: forwarded from the caller.
-    unsafe { write_kernel(Stream::Stderr, text, true) };
+    unsafe { write_kernel(ctx, "io::eprintln", Stream::Stderr, text, true) };
+}
+
+/// The decision of a write to a standard stream inside a case (D-2043):
+/// one load of the fiber's case word outside a case, nothing for a null
+/// `ctx`. No cancellation is checked after it: waiting for the case's turn
+/// is no cancellation point (D-2042), so a write never raises one.
+///
+/// # Safety
+///
+/// `ctx` is null or the running fiber's context.
+#[inline]
+unsafe fn stream_decision(ctx: *mut ExecCtx, op: &'static str) {
+    // SAFETY: forwarded from the caller.
+    if let Some(me) = unsafe { ctx.as_ref() } {
+        case_hooks::decide_here(me, op);
+    }
+}
+
+/// The decision of a kernel that may raise, `io::read_line` and the file
+/// functions (D-2041, D-2043): the decision, then a cancellation check, so
+/// the operation then runs inside the fiber's turn (D-1841). One load of
+/// the case word outside a case, nothing for a null `ctx`.
+///
+/// # Safety
+///
+/// `ctx` is null or the running fiber's context, reached through an
+/// `@std_context` wrapper, inside the kernel's guard.
+#[inline]
+unsafe fn raising_decision(ctx: *mut ExecCtx, op: &'static str) {
+    // SAFETY: forwarded from the caller.
+    if let Some(me) = unsafe { ctx.as_ref() } {
+        // SAFETY: forwarded from the caller; no handle is read.
+        unsafe { decision_point(ctx, me, None, op) };
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -342,14 +396,18 @@ unsafe fn str_arg<'a>(text: Word) -> &'a str {
 
 /// `io::write_stdout`'s kernel: writes `text` through standard output's
 /// buffer, then flushes it, so the result covers everything written so
-/// far (D-365). A failure is returned, never fatal (D-306).
+/// far (D-365). A failure is returned, never fatal (D-306). A decision
+/// point in a case (D-2043).
 ///
 /// # Safety
 ///
-/// `text` is a live `String`, borrowed.
+/// `ctx` is the running fiber's context, or null for a Rust caller with no
+/// fiber; `text` is a live `String`, borrowed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_io_sys_write_stdout(text: Word) -> Word {
-    guarded(None, || {
+pub unsafe extern "C" fn cheby_io_sys_write_stdout(ctx: *mut ExecCtx, text: Word) -> Word {
+    guarded(guard_ctx(ctx), || {
+        // SAFETY: forwarded from the caller.
+        unsafe { stream_decision(ctx, "io::write_stdout") };
         // SAFETY: forwarded from the caller.
         let bytes = unsafe { str_arg(text) }.as_bytes();
         // D-574's state is stored under the stdout lock (D-684), which is
@@ -362,14 +420,24 @@ pub unsafe extern "C" fn cheby_io_sys_write_stdout(text: Word) -> Word {
 }
 
 /// `io::write_stderr`'s kernel: writes `text` to standard error, which is
-/// not buffered (D-346). A failure is returned (D-306).
+/// not buffered (D-346). A failure is returned (D-306). A decision point
+/// in a case (D-2043), named `io::write_stderr` in a world line, or the log
+/// function of code `caller` that writes its line (D-2083,
+/// `crate::log::named`).
 ///
 /// # Safety
 ///
-/// `text` is a live `String`, borrowed.
+/// `ctx` is the running fiber's context, or null for a Rust caller with no
+/// fiber; `text` is a live `String`, borrowed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_io_sys_write_stderr(text: Word) -> Word {
-    guarded(None, || {
+pub unsafe extern "C" fn cheby_io_sys_write_stderr(
+    ctx: *mut ExecCtx,
+    text: Word,
+    caller: i64,
+) -> Word {
+    guarded(guard_ctx(ctx), || {
+        // SAFETY: forwarded from the caller.
+        unsafe { stream_decision(ctx, crate::log::named(caller, "io::write_stderr")) };
         // SAFETY: forwarded from the caller.
         let bytes = unsafe { str_arg(text) }.as_bytes();
         let written = write_stream(Stream::Stderr, &[bytes]);
@@ -395,6 +463,8 @@ pub unsafe extern "C" fn cheby_io_sys_write_stderr(text: Word) -> Word {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_io_sys_read_line(ctx: *mut ExecCtx) -> Word {
     guarded(guard_ctx(ctx), || {
+        // SAFETY: forwarded from the caller.
+        unsafe { raising_decision(ctx, "io::read_line") };
         flush_before_read();
         // SAFETY: forwarded from the caller.
         let line = match unsafe { ctx.as_ref() } {
@@ -425,6 +495,8 @@ pub unsafe extern "C" fn cheby_io_sys_read_line(ctx: *mut ExecCtx) -> Word {
 pub unsafe extern "C" fn cheby_io_sys_read_file(ctx: *mut ExecCtx, path: Word) -> Word {
     guarded(guard_ctx(ctx), || {
         // SAFETY: forwarded from the caller.
+        unsafe { raising_decision(ctx, "io::read_file") };
+        // SAFETY: forwarded from the caller.
         let path = unsafe { str_arg(path) }.to_owned();
         if let Some(invalid) = invalid_path(&path) {
             return invalid;
@@ -447,6 +519,8 @@ pub unsafe extern "C" fn cheby_io_sys_read_file(ctx: *mut ExecCtx, path: Word) -
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_io_sys_read_file_bytes(ctx: *mut ExecCtx, path: Word) -> Word {
     guarded(guard_ctx(ctx), || {
+        // SAFETY: forwarded from the caller.
+        unsafe { raising_decision(ctx, "io::read_file_bytes") };
         // SAFETY: forwarded from the caller.
         let path = unsafe { str_arg(path) }.to_owned();
         if let Some(invalid) = invalid_path(&path) {
@@ -476,6 +550,8 @@ pub unsafe extern "C" fn cheby_io_sys_write_file(
 ) -> Word {
     guarded(guard_ctx(ctx), || {
         // SAFETY: forwarded from the caller.
+        unsafe { raising_decision(ctx, "io::write_file") };
+        // SAFETY: forwarded from the caller.
         let (path, text) = unsafe { (str_arg(path).to_owned(), str_arg(text).to_owned()) };
         if let Some(invalid) = invalid_path(&path) {
             return invalid;
@@ -503,6 +579,8 @@ pub unsafe extern "C" fn cheby_io_sys_write_file_bytes(
 ) -> Word {
     guarded(guard_ctx(ctx), || {
         // SAFETY: forwarded from the caller.
+        unsafe { raising_decision(ctx, "io::write_file_bytes") };
+        // SAFETY: forwarded from the caller.
         let path = unsafe { str_arg(path) }.to_owned();
         if let Some(invalid) = invalid_path(&path) {
             return invalid;
@@ -529,9 +607,17 @@ fn write_file(path: &str, data: &[u8]) -> Result<(), Failure> {
 }
 
 /// The `std::io` kernels that take the running fiber's context
-/// (`@std_context`, D-692): those that run on the blocking pool.
+/// (`@std_context`, D-692): those that run on the blocking pool, and the
+/// six that write to a standard stream, which decide in a case (D-2042,
+/// D-2043).
 #[cfg(test)]
-pub(crate) const CONTEXT_KERNELS: [&str; 5] = [
+pub(crate) const CONTEXT_KERNELS: [&str; 11] = [
+    sym::IO_PRINT,
+    sym::IO_PRINTLN,
+    sym::IO_EPRINT,
+    sym::IO_EPRINTLN,
+    "cheby_io_sys_write_stdout",
+    "cheby_io_sys_write_stderr",
     "cheby_io_sys_read_line",
     "cheby_io_sys_read_file",
     "cheby_io_sys_read_file_bytes",
@@ -564,7 +650,7 @@ fn all() -> [Entry; 7] {
         (
             "cheby_io_sys_write_stderr",
             cheby_io_sys_write_stderr as *const u8,
-            &[W],
+            &[W, "i64"],
             W,
         ),
         (
@@ -616,12 +702,22 @@ pub(crate) fn signatures() -> Vec<(&'static str, &'static [&'static str], &'stat
 }
 
 /// Writes a string object to a stream, then `\n` if `newline` (on every
-/// platform), ending the program on failure. Never raises (D-767).
+/// platform), ending the program on failure, after the decision of `op`
+/// in a case (D-2043). Never raises (D-767, D-2042).
 ///
 /// # Safety
 ///
-/// `text` points to a live `String` object.
-unsafe fn write_kernel(stream: Stream, text: Word, newline: bool) {
+/// `ctx` is null or the running fiber's context; `text` points to a live
+/// `String` object.
+unsafe fn write_kernel(
+    ctx: *mut ExecCtx,
+    op: &'static str,
+    stream: Stream,
+    text: Word,
+    newline: bool,
+) {
+    // SAFETY: forwarded from the caller.
+    unsafe { stream_decision(ctx, op) };
     // SAFETY: forwarded from the caller.
     let Some(bytes) = (unsafe { string::bytes(text) }) else {
         fatal(format_args!(
@@ -1868,10 +1964,14 @@ mod tests {
     fn write_stderr_reports_success() {
         let before = live();
         // SAFETY: a live string argument.
-        let result = with_strings(&[""], |w| unsafe { cheby_io_sys_write_stderr(w[0]) });
+        let result = with_strings(&[""], |w| unsafe {
+            cheby_io_sys_write_stderr(NO_FIBER, w[0], 0)
+        });
         assert_eq!(outcome(result, is_nil), Ok(true));
         // SAFETY: as above.
-        let result = with_strings(&[""], |w| unsafe { cheby_io_sys_write_stdout(w[0]) });
+        let result = with_strings(&[""], |w| unsafe {
+            cheby_io_sys_write_stdout(NO_FIBER, w[0])
+        });
         assert_eq!(outcome(result, is_nil), Ok(true));
         assert_eq!(live(), before);
     }
@@ -1886,11 +1986,11 @@ mod tests {
             return;
         }
         let before = live();
-        let print = |kernel: unsafe extern "C" fn(Word), text: &str| {
+        let print = |kernel: unsafe extern "C" fn(*mut ExecCtx, Word), text: &str| {
             let word = values::string(text);
-            // SAFETY: a live string, borrowed by the kernel.
+            // SAFETY: no fiber, and a live string, borrowed by the kernel.
             unsafe {
-                kernel(word);
+                kernel(NO_FIBER, word);
                 rc::drop(word);
             }
         };
@@ -1946,5 +2046,83 @@ mod tests {
         assert!(output.status.success(), "{stdout}{stderr}");
         assert!(stdout.contains("<<out:line>>\n"), "{stdout}");
         assert!(stderr.contains("<<err:line>>\n"), "{stderr}");
+    }
+
+    /// The text a capture holds, standard output's writes in order.
+    fn captured_text(capture: &capture::Capture) -> String {
+        capture
+            .take()
+            .into_iter()
+            .filter_map(|chunk| match chunk {
+                capture::Chunk::Write(Stream::Stdout, bytes) => {
+                    Some(String::from_utf8(bytes).unwrap())
+                }
+                capture::Chunk::Write(Stream::Stderr, _) | capture::Chunk::Flush => None,
+            })
+            .collect()
+    }
+
+    /// What two members of a case print, three lines each through
+    /// `io::println`'s kernel, under the world `world`, in a runtime of
+    /// `threads` workers with the migration stress mode `stress`.
+    fn two_members_print(threads: usize, stress: bool, world: Vec<i64>) -> String {
+        use crate::fiber_ops::detached_tests::{close_scope, open_scope, release, spawn_into};
+        let runtime = crate::sched::testing::tuned(threads, stress, true);
+        let domain = crate::alloc::Domain::new();
+        let capture = capture::Capture::new();
+        let group = crate::sched::DetachedGroup::with_capture(std::sync::Arc::clone(&capture));
+        crate::process_tests::root_in(&runtime, &domain, &group, move |me| {
+            let end = crate::process_tests::one_case(me, world, crate::process_tests::KEPT, |me| {
+                let scope = open_scope(me);
+                for name in ["a", "b"] {
+                    release(spawn_into(me, scope, move |member| {
+                        let ctx = std::ptr::from_ref(member).cast_mut();
+                        for n in 0..3 {
+                            let text = values::string(&format!("{name}{n}"));
+                            // SAFETY: the running fiber's context and a
+                            // live `String`, borrowed.
+                            unsafe { cheby_io_println(ctx, text) };
+                            release(text);
+                        }
+                        values::nil()
+                    }));
+                }
+                assert!(close_scope(me, scope), "a member failed");
+            });
+            assert_eq!(end.status, 0, "{end:?}");
+            0
+        });
+        runtime.shutdown();
+        captured_text(&capture)
+    }
+
+    /// D-2043, D-2042, D-1962: every print is a decision point of its
+    /// case, so the lines of two members interleave as the case's world
+    /// says, the same way at one worker and at eight, with the migration
+    /// stress mode off and on, and in every round; another world gives
+    /// another order of the same lines.
+    #[test]
+    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+    fn prints_of_two_members_interleave_as_their_world_says() {
+        let switching = vec![1; 16];
+        let first = two_members_print(1, false, Vec::new());
+        let other = two_members_print(1, false, switching.clone());
+        for threads in [1, 8] {
+            for stress in [false, true] {
+                for _ in 0..3 {
+                    assert_eq!(two_members_print(threads, stress, Vec::new()), first);
+                    assert_eq!(two_members_print(threads, stress, switching.clone()), other);
+                }
+            }
+        }
+        assert_ne!(first, other, "the world chose nothing");
+        let lines = |text: &str| {
+            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            lines.sort();
+            lines
+        };
+        let all = ["a0", "a1", "a2", "b0", "b1", "b2"].map(str::to_owned);
+        assert_eq!(lines(&first), all);
+        assert_eq!(lines(&other), all);
     }
 }

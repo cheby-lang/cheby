@@ -475,6 +475,18 @@ pub exposed type Output {
   stderr: bytes::Bytes,
 }
 
+/// The codes of the functions that the kernels of children name in a world line of a case of a
+/// property (D-2029, D-2080): `run`, `output` and `with_child` pass theirs to the kernels they call
+/// for the start, the input, the output and the end of the child, and every other call passes
+/// `own_name`, the kernel's own function.
+const own_name: Int = 0
+
+const in_run: Int = 1
+
+const in_output: Int = 2
+
+const in_with_child: Int = 3
+
 /// A command's streams once a runner's defaults and rules are applied: `errors` is `None` when
 /// standard error goes where standard output goes, and `feed` holds what `with_input` gave.
 type Plan {
@@ -490,8 +502,8 @@ type Plan {
 /// cancellation kills the child, and the runtime reaps it (D-1078, D-1909, D-1911).
 pub fn run(spec: Command) -> Result<Status, io::Error> {
   use plan <- result::try(plan_of_run(spec))
-  use child <- result::try(start(spec, plan))
-  use ran <- result::try(communicate(child, plan))
+  use child <- result::try(start(spec, plan, in_run))
+  use ran <- result::try(communicate(child, plan, in_run))
   Ok(ran.status)
 }
 
@@ -533,8 +545,8 @@ fn plan_of_run(spec: Command) -> Result<Plan, io::Error> {
 /// D-1924).
 pub fn output(spec: Command) -> Result<Output, io::Error> {
   use plan <- result::try(plan_of_output(spec))
-  use child <- result::try(start(spec, plan))
-  communicate(child, plan)
+  use child <- result::try(start(spec, plan, in_output))
+  communicate(child, plan, in_output)
 }
 
 test "output captures standard output and standard error" {
@@ -579,9 +591,9 @@ pub fn with_child<T>(
   body: fn(Child) -> Result<T, io::Error>,
 ) -> Result<T, io::Error> {
   use plan <- result::try(plan_of_child(spec))
-  use child <- result::try(start(spec, plan))
+  use child <- result::try(start(spec, plan, in_with_child))
   let outcome = body(child)
-  sys_finish(child)
+  sys_finish(child, in_with_child)
   outcome
 }
 
@@ -682,10 +694,11 @@ fn env_pair(edit: EnvEdit) -> (String, Option<String>) {
   }
 }
 
-/// Starts `spec` with the streams of `plan`. The kernel checks the description, flushes standard
-/// output and starts the child on the blocking pool (D-1908, D-1916). A cancellation that arrives
-/// after the start releases the `Child`, which kills it (D-1919).
-fn start(spec: Command, plan: Plan) -> Result<Child, io::Error> {
+/// Starts `spec` with the streams of `plan`, for the function of code `caller`. The kernel checks
+/// the description, flushes standard output and starts the child on the blocking pool (D-1908,
+/// D-1916). A cancellation that arrives after the start releases the `Child`, which kills it
+/// (D-1919).
+fn start(spec: Command, plan: Plan, caller: Int) -> Result<Child, io::Error> {
   let (in_code, in_file) = place(plan.input)
   let (out_code, out_file) = place(plan.out)
   let (err_code, err_file) = case plan.errors {
@@ -706,6 +719,7 @@ fn start(spec: Command, plan: Plan) -> Result<Child, io::Error> {
       out_file,
       err_code,
       err_file,
+      caller,
     ),
   )
 }
@@ -713,17 +727,21 @@ fn start(spec: Command, plan: Plan) -> Result<Child, io::Error> {
 /// Feeds the bytes of `with_input`, reads the piped standard output and error to their ends, each
 /// in a fiber of its own so that no pipe fills, waits for the child, and then finishes it
 /// (D-1911). A failure of one part kills the child, so that the others reach their ends. A panic
-/// of a fiber is raised again, so none is lost.
-fn communicate(child: Child, plan: Plan) -> Result<Output, io::Error> {
+/// of a fiber is raised again, so none is lost. `caller` is the code of `run` or `output`, which
+/// names every decision of the scope's fibers in a world line of a case, at the user's call, and
+/// is their spawn place (D-2085).
+fn communicate(child: Child, plan: Plan, caller: Int) -> Result<Output, io::Error> {
   let outcome = fiber::scope(fn(owner) {
-    let feeder = fiber::spawn(owner, fn() { feed(child, plan.feed) })
-    let out_reader = fiber::spawn(owner, fn() { drain(child, 1, Some(plan.out)) })
-    let err_reader = fiber::spawn(owner, fn() { drain(child, 2, plan.errors) })
-    let waited = case wait(child) {
-      Ok(status) => Ok(status)
-      Err(reason) => {
+    sys_name_scope(caller)
+    let feeder = fiber::spawn(owner, fn() { feed(child, plan.feed, caller) })
+    let out_reader = fiber::spawn(owner, fn() { drain(child, 1, Some(plan.out), caller) })
+    let err_reader = fiber::spawn(owner, fn() { drain(child, 2, plan.errors, caller) })
+    let waited = case sys_wait(child, caller) {
+      Ok((0, code)) => Ok(Exited(code))
+      Ok((_, number)) => Ok(Signaled(number))
+      Err(failure) => {
         let _ = sys_signal(child, 2)
-        Err(reason)
+        io::lift(Err(failure))
       }
     }
     let fed = fiber::join(feeder)
@@ -739,19 +757,19 @@ fn communicate(child: Child, plan: Plan) -> Result<Output, io::Error> {
     Ok(ran) => ran
     Err(failure) => fiber::raise(failure)
   }
-  sys_finish(child)
+  sys_finish(child, caller)
   ended
 }
 
 /// Writes `data` to the child's standard input and closes it. A child that stops reading, so that
 /// the write meets a broken pipe, is not an error (D-1911, D-1915); any other failure kills the
 /// child.
-fn feed(child: Child, data: Option<bytes::Bytes>) -> Result<Nil, io::Error> {
+fn feed(child: Child, data: Option<bytes::Bytes>, caller: Int) -> Result<Nil, io::Error> {
   case data {
     None => Ok(Nil)
     Some(given) => {
       let writer = sys_stdin(child)
-      let written = case sys_write_bytes(writer, given) {
+      let written = case sys_write_bytes(writer, given, caller) {
         Ok(Nil) => sys_close(writer)
         Err(failure) => Err(failure)
       }
@@ -769,9 +787,14 @@ fn feed(child: Child, data: Option<bytes::Bytes>) -> Result<Nil, io::Error> {
 
 /// Reads the child's standard output (1) or standard error (2) to its end when `stream` is
 /// `piped()`, and gives no bytes otherwise. A failure kills the child.
-fn drain(child: Child, which: Int, stream: Option<Stream>) -> Result<bytes::Bytes, io::Error> {
+fn drain(
+  child: Child,
+  which: Int,
+  stream: Option<Stream>,
+  caller: Int,
+) -> Result<bytes::Bytes, io::Error> {
   case stream {
-    Some(Piped) => case sys_read_all(sys_output(child, which)) {
+    Some(Piped) => case sys_read_all(sys_output(child, which), caller) {
       Ok(data) => Ok(data)
       Err(failure) => {
         let _ = sys_signal(child, 2)
@@ -803,7 +826,7 @@ test "is_success holds for an exit with status 0 only" {
 /// `wait` returns the same status at once. It never closes the child's standard input, and a
 /// cancelled `wait` takes nothing: the child runs on (D-1913, D-1916).
 pub fn wait(child: Child) -> Result<Status, io::Error> {
-  case sys_wait(child) {
+  case sys_wait(child, own_name) {
     Ok((0, code)) => Ok(Exited(code))
     Ok((_, number)) => Ok(Signaled(number))
     Err(failure) => io::lift(Err(failure))
@@ -970,7 +993,7 @@ test "read_line reads a child's output line by line" {
 /// writes. A write to a child that closed its standard input or ended is a broken pipe, and a
 /// cancelled write may have written a prefix (D-1000, D-1001, D-1914, D-1915).
 pub fn write_bytes(writer: Writer, data: bytes::Bytes) -> Result<Nil, io::Error> {
-  io::lift(sys_write_bytes(writer, data))
+  io::lift(sys_write_bytes(writer, data, own_name))
 }
 
 test "writing to a child that has ended is a broken pipe" {
@@ -1036,7 +1059,8 @@ test "closing standard input twice is closed" {
 // Kernels of children (D-1907 to D-1919): each reports a failure as a kind code and the operating
 // system's message, which `io::lift` turns into an `io::Error` (D-981, D-1915). Stream codes: 0
 // inherited, 1 discarded, 2 piped, 3 a file (the `*_file` argument is `Some`), 4 the same as
-// standard output (standard error only).
+// standard output (standard error only). A `caller` is the code of the function that a world line
+// names for the kernel's decision (`own_name`, `in_run`, `in_output` or `in_with_child`, D-2080).
 
 /// Starts a child after checking its description and flushing standard output.
 @std_context
@@ -1055,6 +1079,7 @@ priv fn sys_start(
   out_file: Option<file::File>,
   err_code: Int,
   err_file: Option<file::File>,
+  caller: Int,
 ) -> Result<Child, (Int, String)>
 
 /// Waits for a child to exit: `(0, code)` when it exited, `(1, signal)` when a signal ended it.
@@ -1062,7 +1087,7 @@ priv fn sys_start(
 @external(native, "cheby_process_sys_wait")
 @external(js, "./process.mjs", "sys_wait")
 @async
-priv fn sys_wait(child: Child) -> Result<(Int, Int), (Int, String)>
+priv fn sys_wait(child: Child, caller: Int) -> Result<(Int, Int), (Int, String)>
 
 /// Sends SIGINT (0), SIGTERM (1) or SIGKILL (2) to a child that was not reaped.
 @std_context
@@ -1101,14 +1126,18 @@ priv fn sys_read_line(reader: Reader) -> Result<Option<String>, (Int, String)>
 @external(native, "cheby_process_sys_read_all")
 @external(js, "./process.mjs", "sys_read_all")
 @async
-priv fn sys_read_all(reader: Reader) -> Result<bytes::Bytes, (Int, String)>
+priv fn sys_read_all(reader: Reader, caller: Int) -> Result<bytes::Bytes, (Int, String)>
 
 /// Writes all of `data`, waiting while the pipe is full.
 @std_context
 @external(native, "cheby_process_sys_write_bytes")
 @external(js, "./process.mjs", "sys_write_bytes")
 @async
-priv fn sys_write_bytes(writer: Writer, data: bytes::Bytes) -> Result<Nil, (Int, String)>
+priv fn sys_write_bytes(
+  writer: Writer,
+  data: bytes::Bytes,
+  caller: Int,
+) -> Result<Nil, (Int, String)>
 
 /// Writes the UTF-8 of `text`, waiting while the pipe is full.
 @std_context
@@ -1129,7 +1158,15 @@ priv fn sys_close(writer: Writer) -> Result<Nil, (Int, String)>
 @external(native, "cheby_process_sys_finish")
 @external(js, "./process.mjs", "sys_finish")
 @async
-priv fn sys_finish(child: Child) -> Nil
+priv fn sys_finish(child: Child, caller: Int) -> Nil
+
+/// Names every decision of the fibers of the calling fiber's innermost open scope, in a case of a
+/// property, by the function of code `caller`, `in_run` or `in_output`, at the user's call of it
+/// (D-2085). It never waits and is no decision point.
+@std_context
+@external(native, "cheby_process_sys_name_scope")
+@external(js, "./process.mjs", "sys_name_scope")
+priv fn sys_name_scope(caller: Int) -> Nil
 
 // Tests of `std::io` that need this module.
 

@@ -17,6 +17,10 @@
 //! (D-1567). When the body of `with_generator` unwinds, the scope that
 //! catches the failure puts the outer stream back (D-1573).
 //!
+//! The module imports neither `std::fiber` nor `std::channel`, so
+//! `std::gen` can build on it. Its tests that spawn fibers therefore live in
+//! `std::context` (D-630, D-1823).
+//!
 //! The kernels are the private `host_bits`, which returns 64 bits from the
 //! host's random source, and the private `@std_context` kernels of the
 //! stream, which read and set its state and put the outer stream aside and
@@ -26,8 +30,6 @@
 //! Each kernel also declares its JS binding, written with the JS back end
 //! (D-661, D-986).
 
-import std::channel
-import std::fiber
 import std::float
 import std::int
 import std::list
@@ -213,31 +215,6 @@ test "with_generator gives the same draws for the same generator" {
   assert inside == again
 }
 
-test "a spawn leaves the parent's stream alone" {
-  let alone = with_generator(from_seed(42), fn() { fraction() })
-  let after_spawn = with_generator(from_seed(42), fn() {
-    let _ = {
-      use owner <- fiber::scope()
-      fiber::spawn(owner, fn() { fraction() })
-    }
-    fraction()
-  })
-  assert alone == after_spawn
-}
-
-test "spawned fibers draw reproducibly and apart" {
-  fn draws() {
-    use <- with_generator(from_seed(42))
-    use owner <- fiber::scope()
-    let first = fiber::spawn(owner, fn() { fraction() })
-    let second = fiber::spawn(owner, fn() { fraction() })
-    (fiber::join(first), fiber::join(second))
-  }
-  let assert Ok((a, b)) = draws()
-  assert draws() == Ok((a, b))
-  assert a != b
-}
-
 test "from_host under a stream is the output of one step" {
   let seed = from_seed(2026)
   let (drawn, after) = with_generator(seed, fn() { (from_host(), fraction()) })
@@ -245,30 +222,6 @@ test "from_host under a stream is the output of one step" {
   assert drawn == Generator { state: output }
   let (next, _) = next_fraction(advanced)
   assert after == next
-}
-
-test "spawned fibers start from the derived streams" {
-  let seed = from_seed(42)
-  let children = with_generator(seed, fn() {
-    use owner <- fiber::scope()
-    let first = fiber::spawn(owner, fn() { from_host() })
-    let second = fiber::spawn(owner, fn() { from_host() })
-    (fiber::join(first), fiber::join(second))
-  })
-  let (first, _) = step(derived(seed, 1))
-  let (second, _) = step(derived(seed, 2))
-  assert children == Ok((Generator { state: first }, Generator { state: second }))
-}
-
-test "a detached fiber starts from the derived stream" {
-  let seed = from_seed(7)
-  let (tx, rx) = channel::new::<Generator>(1)
-  let received = with_generator(seed, fn() {
-    fiber::spawn_detached(fn() { channel::send(tx, from_host()) })
-    channel::receive(rx)
-  })
-  let (output, _) = step(derived(seed, 1))
-  assert received == Ok(Generator { state: output })
 }
 
 // Seeded generators
@@ -364,7 +317,8 @@ fn step(generator: Generator) -> (U64, Generator) {
 /// since its last draw: the state `s + n × 0xD1B54A32D192ED03` modulo
 /// 2⁶⁴, put through `mix`. `split` takes the first (D-1096). A seeded
 /// stream's spawns and captures take theirs in the runtime, which computes
-/// the same state bit for bit, as the tests of the streams check (D-1048).
+/// the same state bit for bit, as the tests of the streams in `std::context`
+/// check (D-1048, D-1823).
 fn derived(generator: Generator, n: U64) -> Generator {
   let offset = u64::wrapping_mul(n, stream_increment)
   Generator { state: mix(u64::wrapping_add(generator.state, offset)) }

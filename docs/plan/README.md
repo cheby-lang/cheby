@@ -24,7 +24,7 @@ The plan is a living document. When a milestone starts, its file is refined into
 1. A reference implementation of the whole spec, shipping as one `cheby` binary with every tool of [§13.1](../spec/13-tooling.md#131-the-cheby-command) (D-031).
 2. The build order of D-099: the single-fiber core first, because the REPL gives the fastest feedback on the language design itself.
 3. Compile speed from the first milestone: the locality rule (D-246) shapes the compiler's structure, and the budgets of D-247 and D-267 are measured in CI from M1.
-4. The 35 examples in [`../examples/`](../examples/) become the end-to-end conformance suite, and every milestone is defined by which of them run.
+4. The 37 examples in [`../examples/`](../examples/) become the end-to-end conformance suite, and every milestone is defined by which of them run.
 5. Spec gaps found while implementing go back into the decision log, never into ad-hoc compiler behavior.
 
 ## Milestones
@@ -490,6 +490,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1788    | A matched `bytes::get` is a bounds test and a load in generated code                                |
 | D-1789    | String `==` tests the lengths first; the JSON escape scans read eight bytes at a time               |
 | D-1790    | The global allocator calls `mi_malloc` for word-aligned requests, through `libmimalloc-sys`         |
+| D-1824    | Module generators pass a 1.05 gate on compile-time readings in wave 1 of 4.10                       |
+| D-1846    | `std::gen` and `std::property` join tier 4, native first; tests on JS are OQ-P15                    |
+| D-1847    | Property testing is built in four waves, M4's workstream 4.10, after one design change              |
+| D-1848    | Std's tests adopt properties wave by wave; those of core modules live in `std::property`            |
 | D-1851    | The manifest's `kind`: `program`, the default, or `library`                                         |
 | D-1852    | `cheby build` in a library compiles every module and links nothing                                  |
 | D-1854    | Only a library can be a dependency                                                                  |
@@ -526,6 +530,33 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1958    | `cheby completions <shell>`: a script that asks `cheby`, on `clap_complete`'s unstable engine       |
 | D-1959    | Completion of diagnostic codes, module paths, `.cheby` files, test names and `cheby doc` paths      |
 | D-1960    | Bash's completion script and answers are `cheby`'s own, for `::` paths and names with spaces        |
+| D-1961    | Wave 1 of 4.10 gives each case its stream and hash seed, as choices 0 and 1 that shrinking keeps    |
+| D-1962    | Wave 1 gives each case a capture of its own; no capture marks                                       |
+| D-1970    | Wave 1 leaves outside handles, endless waits, the clock, `exit` and `with_child` uncontrolled       |
+| D-1971    | Wave 2's controlled cases may start children of `std::process`; a wait on one is never a deadlock   |
+| D-1979    | Wave 1 keeps the reported run's backtrace for `cheby test`'s failure block, a runtime change        |
+| D-1982    | The guide gains a section on property tests when wave 1 ships `std::property`                       |
+| D-1983    | Nightly steps explore example 035 and std with other seeds; `cargo xtask test-std --seed`           |
+| D-1984    | D-1824's baseline is the commit before the first module imports `std::gen`; two more programs       |
+| D-1986    | One kernel contract for `std::property`: the case is Rust data on the fiber, `std::gen` has none    |
+| D-1988    | Wave 1 pins the imports of `std::gen` and `std::property`; later-wave page tests stay pending       |
+| D-1993    | Example 035 is `035_inventory_properties`                                                           |
+| D-2013    | Std's generators move into `std::gen` after D-1824's gate stopped; see D-2016                       |
+| D-2014    | Std's properties of every module live in `std::property`; see D-2017                                |
+| D-2015    | No std module but `std::property` imports `std::gen`, none imports `std::property`; see D-2018      |
+| D-2016    | Std's generators move into five area modules under `std::gen`, which keeps D-1823's imports         |
+| D-2017    | Properties of the moved types live in their area module, which imports `std::property` for them     |
+| D-2018    | Only `std::property` and the area modules import `std::gen`; area imports pinned one by one         |
+| D-2022    | Each reading of D-1824's gate reads std's first use in 31 rounds; a STOP waits for the user         |
+| D-2023    | `std::gen::web` holds properties of `std::http` and imports `std::property` for them                |
+| D-2034    | `std::gen::clock` holds the time and selector properties and imports `std::property`                |
+| D-2035    | Example 037 `job_queue_properties` is an M3 example of controlled cases, with a nightly step        |
+| D-2036    | On the thread backend a case keeps wave 1's spawn and timer panics until M6                         |
+| D-2060    | Wave 2 of 4.10 reads D-1577's gate against 966b606b and 046610a3, stopping at 1.05 on either        |
+| D-2064    | Wave 2 reads D-1984 against 966b606b and F1d, stopping at 1.05 on either                            |
+| D-2092    | The code of controlled cases is reached through a table, so only users of `std::property` link it   |
+| D-2099    | Std functions that keep a frame may be inlined again, at the user's call; D-861's waits still not   |
+| D-2100    | Wave 2 accepts `lib_property`'s warm row at 1.062 against F1d; it still stops at 1.05 on wave 1     |
 
 ## Open questions
 
@@ -547,3 +578,4 @@ Each open question is answered through a decision-log entry before the task that
 | OQ-P12 | Whether the release-to-debug ratio of D-267 holds                                                                                      | M6        | open                       |
 | OQ-P13 | The factor by which a Cheby collection may be slower than a Rust kernel before it moves (D-274, D-336)                                 | M2 exit   | D-854, D-855               |
 | OQ-P14 | File IO, standard input and `std::env` on JS hosts, including hosts without a process such as browsers (OQ-io-3, OQ-env-1)             | M4 start  | open                       |
+| OQ-P15 | How tests run on JS: a JS form of `cheby test`, its flags and the failure file there (D-1846)                                          | M4, 4.3   | open                       |

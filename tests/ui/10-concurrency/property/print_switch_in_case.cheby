@@ -1,0 +1,27 @@
+// @mode: run-fail
+// @decisions: D-2029, D-2043, D-2066, D-2081
+//! A switch at a print that ends a spawned fiber's function is located at that print: a tail call
+//! to `io::print` keeps its caller's frame, so the world line names the call and not
+//! `<unknown location>` (§10.12). The body sees its channel still open only when it acts before
+//! the spawned fiber, which holds the one `Sender`, has printed and finished.
+
+import std::channel
+import std::fiber
+import std::io
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() {
+        let _ = channel::send_now(tx, 1)
+        io::print("")
+      })
+      let _ = channel::receive(rx)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(Some(Err(Nil)))
+  })
+}

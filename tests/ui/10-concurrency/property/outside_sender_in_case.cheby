@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @decisions: D-1840, D-2032, D-2055
+//! A `Sender` made outside a case panics where the case sends on it, with the bare type's name, at
+//! the call in the program and with a backtrace that starts there; the property shrinks and
+//! reports the case (§10.12).
+
+import std::channel
+import std::gen
+import std::property
+
+fn send_twice(tx: channel::Sender<Int>, n: Int) {
+  let _ = channel::send(tx, n)
+  let _ = channel::send(tx, n)
+}
+
+fn main() {
+  let (tx, _rx) = channel::new::<Int>(10)
+  use n <- property::for_all(gen::int_between(0, 9))
+  send_twice(tx, n)
+}

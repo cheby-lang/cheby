@@ -534,3 +534,7 @@ test "a sorted multimap shows one pair per value" {
   assert "{tags}" == "sorted_multimap::from_list([(a, 1), (a, 2), (b, 3)])"
 }
 ```
+
+## Generating values
+
+The generator of `SortedMultimap` values for property tests is `collections::sorted_multimap_of`, in [`std::gen::collections`](gen/collections.md#sorted_multimap_of) (D-2016).

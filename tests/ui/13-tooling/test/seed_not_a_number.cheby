@@ -1,0 +1,12 @@
+// @mode: run-fail
+// @exit: 2
+// @command: test
+// @flags: --seed rand
+// @decisions: D-1980, D-2002
+//! A seed is `random` or a whole number from 0 to 2^53-1, and the usage
+//! error of any other value says so, with status 2, before anything is
+//! compiled.
+
+test "one" {
+  assert 1 == 1
+}

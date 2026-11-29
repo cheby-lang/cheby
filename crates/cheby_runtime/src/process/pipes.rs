@@ -348,7 +348,7 @@ impl WriterState {
 pub(crate) struct ReaderHandle(pub(super) Arc<ReaderState>);
 
 impl HandlePayload for ReaderHandle {
-    fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {
+    fn finalize(self, _: &mut dyn FnMut(Word)) {
         // The last reference to the state closes the pipe's descriptor
         // (D-1919).
     }
@@ -359,7 +359,7 @@ impl HandlePayload for ReaderHandle {
 pub(crate) struct WriterHandle(pub(super) Arc<WriterState>);
 
 impl HandlePayload for WriterHandle {
-    fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {
+    fn finalize(self, _: &mut dyn FnMut(Word)) {
         // As for a `Reader`.
     }
 }

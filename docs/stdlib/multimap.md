@@ -419,3 +419,7 @@ test "filter keeps whole keys" {
   assert repeated == multimap::from_list([("b", 2), ("b", 3)])
 }
 ```
+
+## Generating values
+
+The generator of `Multimap` values for property tests is `collections::multimap_of`, in [`std::gen::collections`](gen/collections.md#multimap_of) (D-2016).

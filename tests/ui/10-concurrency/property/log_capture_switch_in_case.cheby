@@ -1,0 +1,37 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 0
+// @decisions: D-2029, D-2043, D-2083, D-2091
+//! Under `log::capture`, a log call hands its record to the capture with a send, and a switch
+//! there is named by the log function, `log::info`, at the call, never `channel::send` (§10.12).
+//! With a clock provided in context the clock's reading is no decision, so the send is the call's
+//! one decision point. The body sees its channel still open only when it acts before the spawned
+//! fiber, which holds the one `Sender`, has logged and finished. The seed is one whose failing
+//! case switches at that send.
+
+import std::channel
+import std::context
+import std::duration
+import std::fiber
+import std::log
+import std::property
+import std::time
+
+test "a switch at a captured log call" {
+  property::check(fn() {
+    let launch = time::from_unix(duration::seconds(1_700_000_000))
+    use <- context::provide(time::clock, time::fixed_clock(launch))
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() {
+        let _ = channel::send_now(tx, 1)
+        log::capture(fn() { log::info("logged") })
+      })
+      let _ = channel::receive(rx)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(Some(Err(Nil)))
+  })
+}

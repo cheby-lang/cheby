@@ -1,0 +1,26 @@
+// @mode: run-pass
+// @decisions: D-1836, D-891
+//! A case that opens a `fiber::timeout` passes: the timer goes on the
+//! case's heap, also when the limit is beyond the runtime's cap and the
+//! timer would never fire, and a body that returns first gives `Ok`
+//! (§10.12).
+
+import std::duration
+import std::fiber
+import std::gen
+import std::int
+import std::io
+import std::property
+
+fn times_out() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let limit = duration::seconds(int::max_safe)
+  let assert Ok(m) = fiber::timeout(limit, fn() { n })
+  let assert Ok(k) = fiber::timeout(duration::seconds(1), fn() { m + 1 })
+  assert k == n + 1
+}
+
+fn main() {
+  times_out()
+  io::println("every timeout returned its value")
+}

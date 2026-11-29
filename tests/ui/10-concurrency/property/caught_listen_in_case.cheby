@@ -1,0 +1,31 @@
+// @mode: run-pass
+// @decisions: D-1997, D-2030, D-2049, D-2050, D-2061
+//! A case that opens a socket fails with the socket panic even when a scope of
+//! its body catches it: the panic is the case's ending, and the case's fibers
+//! are cancelled, so the body does not go on after the scope that caught it.
+//! The program prints whether the body wrote to a file made outside the
+//! property after the catch, then the report (`std::property`, Status).
+
+import std::fiber
+import std::file
+import std::filepath
+import std::io
+import std::net
+import std::property
+
+fn main() {
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "caught")
+    let assert Err(failure) = fiber::scope(fn(_) {
+      use <- property::check()
+      let _ = fiber::scope(fn(_) { net::listen("127.0.0.1", 0) })
+      let assert Ok(_) = io::write_file(path, "the body went on")
+    })
+    case io::read_file(path) {
+      Ok(text) => io::println(text)
+      Err(_) => io::println("the body stopped at the caught panic")
+    }
+    io::println(fiber::show(failure))
+    Ok(Nil)
+  })
+}

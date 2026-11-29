@@ -1,0 +1,36 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 1
+// @decisions: D-2102
+//! The body's own panic comes inside a scope of the body, which catches it. While the body's fiber
+//! unwinds to that scope, the scope waits for its member, and the detached fiber gets the turn and
+//! panics. The scope then catches the body's panic, so the detached fiber's panic stands as the
+//! case's ending, and the report shows it, not the caught panic (D-2102, §10.12). The catch is
+//! where D-2070 stops applying; this test shows only that caught half. The ending cancels the
+//! case's scope, so the body does not go on past the catch, and its last print does not show
+//! (D-2050). The order of the two prints shows that the detached fiber panicked after the body's
+//! panic. The token is the world of zeros.
+
+import std::channel
+import std::fiber
+import std::io
+import std::property
+
+test "a caught panic of the body lets a later detached panic stand" {
+  use <- property::with_replay("AQECwNuRlYqGogGUmbKzko8hAA")
+  property::check(fn() {
+    fiber::spawn_detached(fn() {
+      io::eprintln("detached: the panic is next")
+      panic as "boom from the detached fiber"
+    })
+    let (tx, rx) = channel::new::<Int>(0)
+    let _ = fiber::scope(fn(owner) {
+      let _ = fiber::spawn(owner, fn() { channel::receive(rx) })
+      let _ = tx
+      io::eprintln("body: the panic is next")
+      panic as "the body's own panic"
+    })
+    io::eprintln("body: after the catch")
+  })
+}

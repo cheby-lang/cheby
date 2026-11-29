@@ -1,0 +1,23 @@
+// @mode: run-fail
+// @decisions: D-2028, D-2053, D-2077
+//! With `CHEBY_BACKTRACE=1`, a case that a detached fiber's panic ends keeps
+//! that panic's backtrace: the frames of the detached fiber, ending with the
+//! line `<called from outside Cheby code>`, as the same panic prints outside a
+//! case. Only the body's backtrace is cut at the case's scope (§11.6).
+
+import std::channel
+import std::fiber
+import std::gen
+import std::property
+
+fn check_small(n: Int, tx: channel::Sender<Int>) {
+  assert n < 4
+  let _ = channel::send(tx, n)
+}
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let (tx, rx) = channel::new::<Int>(1)
+  fiber::spawn_detached(fn() { check_small(n, tx) })
+  let _ = channel::receive(rx)
+}

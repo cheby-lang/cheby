@@ -1,0 +1,36 @@
+// @mode: run-fail
+// @decisions: D-1832, D-1802, D-1817, D-2029
+//! `property::draw` and `property::label` work on every fiber of a case: a
+//! spawned fiber's draw is a draw of the case, which the report shows at its
+//! place, and its label counts the case. The first property passes and writes
+//! its table of labels; the second fails on a value that a spawned fiber drew
+//! (§10.12, §13.6.1).
+
+import std::fiber
+import std::gen
+import std::io
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let assert Ok(_) = fiber::scope(fn(s) {
+      let child = fiber::spawn(s, fn() {
+        let n = property::draw(gen::int_between(0, 9))
+        property::label(case n < 5 {
+          True => "small"
+          False => "large"
+        })
+      })
+      fiber::join(child)
+    })
+    Nil
+  })
+  io::println("the first property passed")
+  property::check(fn() {
+    let assert Ok(n) = fiber::scope(fn(s) {
+      let child = fiber::spawn(s, fn() { property::draw(gen::int_between(0, 9)) })
+      fiber::join(child)
+    })
+    assert n < 5
+  })
+}

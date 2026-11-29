@@ -12,9 +12,15 @@
 //! given (D-1570). Timers never read a clock in context (D-1047), so
 //! `sleep` and `sleep_until` wait on the runtime's monotonic clock.
 //!
+//! Inside a case of a property the system clock is the case's clock, and
+//! timers wait on the case's heap: the clock starts at
+//! 2000-01-01T00:00:00Z and moves only when a timer of the case fires
+//! (D-1836, D-2059).
+//!
 //! Every public function is written in Cheby (D-985). The system clock is
-//! read by the kernels `sys_now` and `sys_monotonic`, which return a
-//! reading as whole seconds and the nanoseconds after them. `now` and
+//! read by the `@std_context` kernels `sys_now` and `sys_monotonic`, which
+//! see the calling fiber's case (D-1836) and return a reading as whole
+//! seconds and the nanoseconds after them. `now` and
 //! `monotonic` call the `@std_context` kernels `sys_now_unless_provided`
 //! and `sys_monotonic_unless_provided` instead, which give the same
 //! reading unless the fiber's context binds `clock`, and then a reading
@@ -60,15 +66,20 @@ pub type Clock {
 
 /// The wall clock now: the whole seconds since the Unix epoch and the
 /// nanoseconds after them, from 0 to `999_999_999`, so a point before
-/// 1970 has negative seconds (D-1021).
+/// 1970 has negative seconds (D-1021). Inside a case of a property it is
+/// the case's clock, and its reading a decision point (D-1836, D-2043),
+/// which a world line names for the function of code `caller` (D-2083).
+@std_context
 @external(native, "cheby_time_sys_now")
 @external(js, "./time.mjs", "sys_now")
-fn sys_now() -> (Int, Int)
+fn sys_now(caller: Int) -> (Int, Int)
 
 /// The monotonic clock now: the whole seconds since the process's origin
 /// and the nanoseconds after them. The origin is taken when the runtime
 /// first needs it, and the clock is the one the runtime's timers use
-/// (D-1021).
+/// (D-1021). Inside a case of a property it is the case's clock, and its
+/// reading a decision point (D-1836, D-2043).
+@std_context
 @external(native, "cheby_time_sys_monotonic")
 @external(js, "./time.mjs", "sys_monotonic")
 fn sys_monotonic() -> (Int, Int)
@@ -77,11 +88,12 @@ fn sys_monotonic() -> (Int, Int)
 /// context binds the key whose identity is `identity`. Then it reads no
 /// clock and returns a pair whose nanoseconds are negative, which no
 /// reading's are, so that `now` reads the provided clock in Cheby: a
-/// kernel never calls a clock's functions (D-1597).
+/// kernel never calls a clock's functions (D-1597). A world line names its
+/// decision for the function of code `caller` (D-2083).
 @std_context
 @external(native, "cheby_time_sys_now_unless_provided")
 @external(js, "./time.mjs", "sys_now_unless_provided")
-fn sys_now_unless_provided(identity: (U64, String, String)) -> (Int, Int)
+fn sys_now_unless_provided(identity: (U64, String, String), caller: Int) -> (Int, Int)
 
 /// The monotonic clock now, as `sys_monotonic` reads it, unless the
 /// calling fiber's context binds the key whose identity is `identity`, as
@@ -118,9 +130,22 @@ fn reading(parts: (Int, Int)) -> duration::Duration {
 /// clock can jump when someone sets it, so the difference of two readings
 /// is not a duration: measure that with `monotonic`.
 pub fn now() -> Timestamp {
-  let (seconds, nanoseconds) = sys_now_unless_provided(clock_identity)
+  now_for(own_name)
+}
+
+/// The code of the function that a world line of a case of a property names
+/// for a reading of the wall clock: `own_name` for `now` and `now_on`, and
+/// the code of a log function for the reading that `std::log` makes for its
+/// record (D-2029, D-2083).
+const own_name: Int = 0
+
+/// `now`, whose reading a world line names for the function of code
+/// `caller`. `std::log` calls it with the code of the log function that the
+/// program called (D-2083).
+fn now_for(caller: Int) -> Timestamp {
+  let (seconds, nanoseconds) = sys_now_unless_provided(clock_identity, caller)
   guard nanoseconds >= 0 else {
-    now_on(context::get(clock))
+    wall_of(context::get(clock), caller)
   }
   Timestamp { since_epoch: duration::Duration { seconds: seconds, nanoseconds: nanoseconds } }
 }
@@ -806,8 +831,14 @@ test "a custom clock calls its functions" {
 /// returns for a custom clock (D-1570). Only the system clock reaches a
 /// kernel. The parameter is not named `clock`, which is the key (D-062).
 pub fn now_on(source: Clock) -> Timestamp {
+  wall_of(source, own_name)
+}
+
+/// `now_on(source)`, whose reading of the system clock a world line names
+/// for the function of code `caller` (D-2083).
+fn wall_of(source: Clock, caller: Int) -> Timestamp {
   case source {
-    System => Timestamp { since_epoch: reading(sys_now()) }
+    System => Timestamp { since_epoch: reading(sys_now(caller)) }
     Fixed(at) => at
     Custom(read_now, _) => read_now()
   }

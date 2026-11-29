@@ -1,0 +1,37 @@
+// @mode: run-pass
+// @decisions: D-2065, D-1971, D-2044
+//! Two fibers of a case read lines from one child's standard output. The first waits on the
+//! system for the child's line and holds the pipe while it waits; the second waits for the pipe,
+//! an ordinary wait, so the case's turn passes on and the case neither stalls nor deadlocks. The
+//! child's lines wake the first, and the second then reads the next line (§10.12).
+
+import std::channel
+import std::fiber
+import std::io
+import std::list
+import std::process
+import std::property
+import std::string
+
+fn main() {
+  use <- property::with_cases(3)
+  use <- property::check()
+  let spec = process::command("sh", ["-c", "sleep 0.2; echo one; echo two"])
+  let assert Ok(lines) = process::with_child(spec, fn(child) {
+    let (tx, rx) = channel::new::<String>(2)
+    let read = fn() {
+      let assert Ok(Some(line)) = process::read_line(process::stdout(child))
+      channel::send(tx, line)
+    }
+    let assert Ok(lines) = fiber::scope(fn(owner) {
+      let _ = fiber::spawn(owner, read)
+      let _ = fiber::spawn(owner, read)
+      let assert Ok(a) = channel::receive(rx)
+      let assert Ok(b) = channel::receive(rx)
+      list::sort([a, b])
+    })
+    Ok(lines)
+  })
+  let text = string::join(lines, " and ")
+  io::println("the two fibers read {text}")
+}

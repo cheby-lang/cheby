@@ -1,0 +1,7 @@
+panicked at tests/ui/13-tooling/property/deadlock_of_two_fibers_in_case.cheby:13:3:
+property failed after 1 case, shrunk in 0 runs
+all fibers are blocked
+  blocked in channel::receive at tests/ui/13-tooling/property/deadlock_of_two_fibers_in_case.cheby:17:15
+  blocked in channel::receive at tests/ui/13-tooling/property/deadlock_of_two_fibers_in_case.cheby:22:17
+  blocked in fiber::join at tests/ui/13-tooling/property/deadlock_of_two_fibers_in_case.cheby:25:7
+seed: 0  replay: AQEC7JDp5tzZkw7J-efxtdafBwA

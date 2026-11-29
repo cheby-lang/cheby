@@ -52,7 +52,7 @@ const STATUS_SUCCESS: u64 = 0;
 const STATUS_ERR: u64 = 1;
 
 /// The kernel that writes a `String` and a newline to standard error
-/// (`io::eprintln`).
+/// (`io::eprintln`), a `@std_context` kernel: `ctx`, then the text.
 const EPRINTLN: &str = "cheby_io_eprintln";
 
 /// The largest arity of a closure the runtime calls back through a
@@ -363,13 +363,16 @@ fn report_result(
         b.terminate(Terminator::Return(Operand::Local(text)))?;
         return Ok(());
     }
+    // `io::eprintln` is a `@std_context` kernel (D-2042): the thunk passes
+    // its own context first. `main` never runs inside a case, so the
+    // kernel decides nothing here.
     b.push(Stmt::Eval(Rvalue::CallForeign {
         symbol: EPRINTLN.into(),
         sig: ForeignSig {
-            params: vec![CType::Ptr],
+            params: vec![CType::Ptr, CType::Ptr],
             ret: CType::Void,
         },
-        args: vec![Operand::Local(text)],
+        args: vec![Operand::Const(Const::Ctx), Operand::Local(text)],
         blocking: false,
     }))?;
     b.terminate(Terminator::Return(status(STATUS_ERR)))?;

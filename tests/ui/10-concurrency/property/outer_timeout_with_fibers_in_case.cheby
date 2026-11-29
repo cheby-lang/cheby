@@ -1,0 +1,42 @@
+// @mode: run-pass
+// @decisions: D-2058, D-1985, D-2050, D-1971
+//! A `fiber::timeout` around a property cancels a case whose two spawned
+//! fibers have passed decision points and wait on children that outlive the
+//! limit: a wait on a child is a wait on the system, so the case is not
+//! deadlocked, and the timeout's timer is a real one, outside the case. The
+//! cancellation reaches the case's fibers through the scope tree, the case
+//! drains and finishes, which kills its children, and the property ends as
+//! cancelled, with no report. The next property starts as usual (§10.12).
+
+import std::duration
+import std::fiber
+import std::gen
+import std::io
+import std::process
+import std::property
+
+/// Runs a child that sleeps for ten seconds.
+fn sleeper() -> Result<process::Status, io::Error> {
+  process::run(process::command("sleep", ["10"]))
+}
+
+fn main() {
+  let outcome = fiber::timeout(duration::milliseconds(200), fn() {
+    property::check(fn() {
+      let _ = fiber::scope(fn(s) {
+        let first = fiber::spawn(s, sleeper)
+        let second = fiber::spawn(s, sleeper)
+        fiber::yield_now()
+        (fiber::join(first), fiber::join(second))
+      })
+      Nil
+    })
+  })
+  let assert Err(fiber::TimedOut) = outcome
+  io::println("the outer timeout cancelled the property")
+  property::check(fn() {
+    let n = property::draw(gen::int_between(0, 9))
+    assert n <= 9
+  })
+  io::println("the next property ran")
+}

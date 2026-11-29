@@ -7,7 +7,9 @@
 //!   Rust frames between it and the entry point's guard with Rust's own
 //!   unwinder, carrying the zero-sized [`ChebyUnwind`] marker and running
 //!   every `Drop` (I-4). The guard sets the flag and returns its sentinel
-//!   ([`super::guard`]).
+//!   ([`super::guard`]). [`raise_panic_from_wait`] and [`raise_from_wait`]
+//!   raise the same way, with a backtrace that starts at the fiber's
+//!   published wait frame (D-1040).
 //! - Generated code's own raises (`cheby_rt_panic`, a stack overflow found
 //!   by the slow paths) have no Rust frame to unwind:
 //!   [`raise_from_runtime_at`] records the panic, sets the flag and returns
@@ -71,6 +73,14 @@ pub(crate) fn raise_panic_from_wait(
         PanicReport::new(kind, message, UNKNOWN_LOCATION),
         Some(backtrace::wait_start_of),
     )
+}
+
+/// [`raise_panic_from_wait`] with a report of its own, located by the
+/// caller: the handle panic of D-2032 (`handles::outside_handle`), located
+/// at the user's call found from the same wait frame its backtrace starts
+/// at (D-1040).
+pub(crate) fn raise_from_wait(ctx: Option<*mut ExecCtx>, report: PanicReport) -> ! {
+    raise_at(ctx, report, Some(backtrace::wait_start_of))
 }
 
 /// [`raise_panic`] with a report of its own, for helpers that know the
@@ -175,6 +185,32 @@ pub(crate) unsafe fn raise_from_runtime_at(ctx: *mut ExecCtx, report: PanicRepor
         ))
     };
     let report = with_backtrace(fiber, report, start);
+    if !fiber.unwind_edges() {
+        edgeless(Some(&report));
+    }
+    record::start_panic(fiber, report);
+    super::guard::set_flag(fiber);
+}
+
+/// [`raise_from_runtime_at`] of a report whose backtrace the caller chose
+/// (D-1979, D-1990): records `report` as it is, capturing none, sets the
+/// flag and returns. `property::sys_fail` raises a failing property's
+/// report so, with the backtrace of the run it reports or none
+/// (`crate::property::fail_report`).
+///
+/// # Safety
+///
+/// As for [`raise_from_runtime_at`]: `ctx` is null (outside any entry,
+/// which ends the process) or the running fiber's control block, and the
+/// caller is the outermost Rust frame below generated code.
+pub(crate) unsafe fn raise_prepared_from_runtime(ctx: *mut ExecCtx, report: PanicReport) {
+    // SAFETY: forwarded from the caller.
+    let Some(fiber) = (unsafe { ctx.as_ref() }) else {
+        fatal(format_args!(
+            "a `{:?}` panic happened outside of any entry",
+            report.kind
+        ))
+    };
     if !fiber.unwind_edges() {
         edgeless(Some(&report));
     }

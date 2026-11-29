@@ -1,0 +1,8 @@
+  57% even
+  43% odd
+property 2:
+  51% no
+  49% yes
+test ui_test "two labelled properties" ... ok
+
+test result: ok. 1 passed; 0 failed; 0 filtered out

@@ -27,6 +27,14 @@
 //!   0 after `shutdown` and 1 before it (D-1377). A hidden `--stdio` flag
 //!   is accepted and ignored, since clients add it.
 //!
+//! - `cheby test` takes the flags of property tests (D-1831): `--seed N`
+//!   or `--seed random`, which draws a seed from the host and prints
+//!   `note: seed N` before the first test (D-1807, D-1980), `--cases N`
+//!   (D-1809), `--no-failure-file` and `--prune-failures` (D-1828,
+//!   D-1829). A value out of range, and the last two together, are usage
+//!   errors with status 2, and `--prune-failures` on a file is a tool
+//!   error (D-1976).
+//!
 //! - `cheby completions <shell>` prints the script that turns completion
 //!   of `cheby` on in a shell, and the script runs `cheby` for the
 //!   candidates of each Tab (D-1958, [`complete`]).
@@ -118,6 +126,58 @@ enum Format {
     Text,
     /// One JSON object per line, for tools
     Json,
+}
+
+/// The largest whole number that JS holds exactly, 2⁵³−1, `int::max_safe`:
+/// the bound of `cheby test --seed` and `--cases` (D-037, D-1980).
+const MAX_SAFE: i64 = 9_007_199_254_740_991;
+
+/// The value of `cheby test --seed` (D-1807).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seed {
+    /// `--seed random`: one from the host, printed before the first test.
+    Random,
+    /// `--seed N`, from 0 to [`MAX_SAFE`].
+    Fixed(i64),
+}
+
+/// Reads `--seed`: `random`, or a whole number from 0 to [`MAX_SAFE`],
+/// read as an `i64` reads it, a sign and leading zeros included (D-2011).
+/// Any other value is a usage error whose message, after clap's
+/// `invalid value '…' for '--seed <N|random>': `, says what is accepted
+/// (D-1980, D-2002).
+fn parse_seed(text: &str) -> Result<Seed, String> {
+    if text == "random" {
+        return Ok(Seed::Random);
+    }
+    text.parse::<i64>()
+        .ok()
+        .filter(|seed| (0..=MAX_SAFE).contains(seed))
+        .map(Seed::Fixed)
+        .ok_or_else(|| format!("expected `random` or a whole number from 0 to {MAX_SAFE}"))
+}
+
+/// Reads `--cases`: a whole number from 1 to [`MAX_SAFE`]. Any other
+/// value, one too large for an `i64` or not a number at all included, is a
+/// usage error with the range's message, `<value> is not in
+/// 1..=9007199254740991`, after clap's `invalid value '…' for
+/// '--cases <N>': ` (D-1980, D-2002).
+fn parse_cases(text: &str) -> Result<i64, String> {
+    text.parse::<i64>()
+        .ok()
+        .filter(|cases| (1..=MAX_SAFE).contains(cases))
+        .ok_or_else(|| format!("{text} is not in 1..={MAX_SAFE}"))
+}
+
+/// A seed for `--seed random` from the host's randomness, drawn as
+/// `generic::process_seed` draws the hash seed and cut to [`MAX_SAFE`]
+/// (D-1807, D-1980).
+fn random_seed() -> i64 {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(0x7365_6564_2d63_6865);
+    let bits = hasher.finish() & MAX_SAFE.unsigned_abs();
+    i64::try_from(bits).unwrap_or_default()
 }
 
 #[derive(Debug, Subcommand)]
@@ -227,6 +287,31 @@ enum Command {
         /// (D-1946)
         #[arg(long)]
         report_failures_only: bool,
+        /// The seed of the properties' cases, a whole number from 0 to 2^53-1, 0 by default;
+        /// `random` takes one from the host and prints it (D-1807, D-1980)
+        #[arg(
+            long,
+            value_name = "N|random",
+            value_parser = parse_seed,
+            allow_negative_numbers = true,
+            add = clap_complete::ArgValueCandidates::new(complete::seeds)
+        )]
+        seed: Option<Seed>,
+        /// The number of cases of a property that sets none, from 1 to 2^53-1, 100 by default
+        /// (D-1809)
+        #[arg(
+            long,
+            value_name = "N",
+            value_parser = parse_cases,
+            allow_negative_numbers = true
+        )]
+        cases: Option<i64>,
+        /// Neither read nor write `cheby.failures` (D-1828)
+        #[arg(long)]
+        no_failure_file: bool,
+        /// Remove the stale entries of `cheby.failures` after the tests run (D-1829)
+        #[arg(long, conflicts_with = "no_failure_file")]
+        prune_failures: bool,
     },
     /// Format source files (§13.7, D-1031)
     Fmt {
@@ -487,6 +572,10 @@ fn run_command() -> ExitCode {
             reuse_report,
             release,
             report_failures_only,
+            seed,
+            cases,
+            no_failure_file,
+            prune_failures,
         } => {
             // A file stands where the filter does, and the filter after it
             // (D-1949).
@@ -500,6 +589,13 @@ fn run_command() -> ExitCode {
                     );
                 }
             };
+            // `--seed random` is resolved here, so the driver sees a
+            // number, and the note tells the user which one (D-1807).
+            let (seed, noted) = match seed {
+                None => (0, false),
+                Some(Seed::Fixed(seed)) => (seed, false),
+                Some(Seed::Random) => (random_seed(), true),
+            };
             test(
                 out,
                 file.as_deref(),
@@ -509,11 +605,16 @@ fn run_command() -> ExitCode {
                     deny_warnings,
                     reuse_report,
                     profile: profile(release),
+                    seed,
+                    cases,
+                    no_failure_file,
+                    prune_failures,
                 },
                 cheby_driver::ReportStyle {
                     json: cli.format == Format::Json,
                     failures_only: report_failures_only,
                 },
+                noted,
             )
         }
         Command::Fmt { check, paths } => fmt(out, check, &paths),
@@ -883,18 +984,25 @@ fn run(out: Out, file: Option<&str>, options: cheby_driver::RunOptions) -> ExitC
 /// Exits with 0 when every selected test passes, 1 otherwise. The build
 /// reads and writes the cache's front records (D-955); the cache is
 /// trimmed at most once a day (D-961) and closed when the build ends,
-/// before any test runs.
+/// before any test runs. With `seed_note`, for `--seed random`, the
+/// note `note: seed N` follows the warnings and the reuse report (D-1980).
 fn test(
     out: Out,
     file: Option<&str>,
     options: &cheby_driver::TestOptions,
     report: cheby_driver::ReportStyle,
+    seed_note: bool,
 ) -> ExitCode {
     let _phases = cheby_driver::phases::command("test");
     let work = match work(out, file, "test") {
         Ok(work) => work,
         Err(code) => return code,
     };
+    // A file has no `cheby.toml` for a failure file to sit next to, so
+    // there is nothing to prune (D-1976).
+    if options.prune_failures && matches!(work, single::Work::File(_)) {
+        return out.error("a single file has no `cheby.failures`");
+    }
     let cache = match open_cache(out) {
         Ok(cache) => cache,
         Err(code) => return code,
@@ -923,6 +1031,12 @@ fn test(
     if finished != ExitCode::SUCCESS {
         return finished;
     }
+    // `--seed random` (D-1980): after the warnings and the reuse report,
+    // before the first test, also when no test is selected. A compile error
+    // returned above, so no note follows one.
+    if seed_note {
+        out.note(&format!("note: seed {}\n", options.seed));
+    }
     // The tests' captured output is replayed through the process's own
     // stdout and stderr, as the tests would have written it, each test's
     // before its line (D-723, ADR-0062). A failed write of the report or of
@@ -931,8 +1045,18 @@ fn test(
     // that cannot start or run a test.
     program.set_report(report);
     match program.run(&mut std::io::stdout(), &mut std::io::stderr()) {
-        Ok(report) if report.success() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
+        Ok(report) => {
+            // D-1829, D-1975: the failure file's notes come after the
+            // summary, and leave the exit status as it is.
+            for note in &report.notes {
+                out.note(note);
+            }
+            if report.success() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
         Err(e) => out.error(e.message()),
     }
 }
@@ -1380,7 +1504,7 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
 mod tests {
     use clap::{CommandFactory, Parser as _};
 
-    use super::{Cli, Command, Target};
+    use super::{Cli, Command, MAX_SAFE, Seed, Target};
 
     #[test]
     fn cli_is_well_formed() {
@@ -1656,6 +1780,156 @@ mod tests {
         }
         assert_eq!(super::profile(true), cheby_driver::Profile::Release);
         assert_eq!(super::profile(false), cheby_driver::Profile::Debug);
+    }
+
+    /// The flags of property tests on `cheby test` (D-1831): `--seed` takes
+    /// `random` or 0 to 2⁵³−1 and `--cases` 1 to 2⁵³−1 (D-1980), and
+    /// `--prune-failures` with `--no-failure-file` is a usage error
+    /// (D-1976). None is global (D-937).
+    #[test]
+    fn parses_the_property_flags() {
+        let test = |args: &[&str]| -> Result<Command, clap::error::ErrorKind> {
+            Cli::try_parse_from(["cheby", "test"].iter().chain(args).copied())
+                .map(|cli| cli.command)
+                .map_err(|e| e.kind())
+        };
+        let Ok(Command::Test {
+            seed,
+            cases,
+            no_failure_file,
+            prune_failures,
+            ..
+        }) = test(&[])
+        else {
+            panic!("not test");
+        };
+        assert_eq!((seed, cases), (None, None));
+        assert!(!no_failure_file && !prune_failures);
+        for (word, expected) in [
+            ("random", Seed::Random),
+            ("0", Seed::Fixed(0)),
+            ("42", Seed::Fixed(42)),
+            ("9007199254740991", Seed::Fixed(MAX_SAFE)),
+            // A sign or leading zeros are accepted, as `i64` reads them
+            // (D-2011).
+            ("+7", Seed::Fixed(7)),
+            ("007", Seed::Fixed(7)),
+            ("-0", Seed::Fixed(0)),
+        ] {
+            assert!(
+                matches!(test(&["--seed", word]), Ok(Command::Test { seed: Some(seed), .. }) if seed == expected),
+                "--seed {word}"
+            );
+        }
+        for word in ["9007199254740992", "-1", "Random", "", "1.5", "x"] {
+            assert_eq!(
+                test(&[&format!("--seed={word}")]).err(),
+                Some(clap::error::ErrorKind::ValueValidation),
+                "--seed {word}"
+            );
+        }
+        for (word, expected) in [
+            ("1", 1),
+            ("250", 250),
+            ("9007199254740991", MAX_SAFE),
+            ("+7", 7),
+            ("007", 7),
+        ] {
+            assert!(
+                matches!(test(&["--cases", word]), Ok(Command::Test { cases: Some(cases), .. }) if cases == expected),
+                "--cases {word}"
+            );
+        }
+        for word in ["0", "-0", "-3", "9007199254740992", "many"] {
+            assert_eq!(
+                test(&[&format!("--cases={word}")]).err(),
+                Some(clap::error::ErrorKind::ValueValidation),
+                "--cases {word}"
+            );
+        }
+        // The range's message shows the value as written (D-2002, D-2011).
+        assert_eq!(
+            super::parse_cases("-0"),
+            Err(format!("-0 is not in 1..={MAX_SAFE}"))
+        );
+        assert!(matches!(
+            test(&["--no-failure-file", "adds"]),
+            Ok(Command::Test {
+                no_failure_file: true,
+                prune_failures: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            test(&["--prune-failures"]),
+            Ok(Command::Test {
+                no_failure_file: false,
+                prune_failures: true,
+                ..
+            })
+        ));
+        assert_eq!(
+            test(&["--prune-failures", "--no-failure-file"]).err(),
+            Some(clap::error::ErrorKind::ArgumentConflict)
+        );
+        for flag in [
+            "--seed=1",
+            "--cases=1",
+            "--no-failure-file",
+            "--prune-failures",
+        ] {
+            assert!(
+                Cli::try_parse_from(["cheby", "run", flag]).is_err(),
+                "{flag} is not global"
+            );
+        }
+        assert!((0..=MAX_SAFE).contains(&super::random_seed()));
+    }
+
+    /// Every refused value of the property flags is a usage error with
+    /// status 2 (D-1980). A negative number after a space is the flag's
+    /// value, refused with the flag's range, as after `=`, and a bad seed's
+    /// message says what `--seed` accepts (D-2002).
+    #[test]
+    fn refused_property_flags_are_usage_errors() {
+        let seed_message = "expected `random` or a whole number from 0 to 9007199254740991";
+        for (args, ends) in [
+            (&["--cases", "0"][..], "0 is not in 1..=9007199254740991"),
+            (&["--cases", "-3"], "-3 is not in 1..=9007199254740991"),
+            (&["--cases=-3"], "-3 is not in 1..=9007199254740991"),
+            (
+                &["--cases", "99999999999999999999"],
+                "99999999999999999999 is not in 1..=9007199254740991",
+            ),
+            (
+                &["--cases", "-99999999999999999999"],
+                "-99999999999999999999 is not in 1..=9007199254740991",
+            ),
+            (&["--cases", "many"], "many is not in 1..=9007199254740991"),
+            (&["--cases", "-1.5"], "-1.5 is not in 1..=9007199254740991"),
+            (&["--seed", "99999999999999999999"], seed_message),
+            (&["--seed", "-1"], seed_message),
+            (&["--seed", "-3"], seed_message),
+            (&["--seed", "rand"], seed_message),
+            (&["--seed", "9007199254740992"], seed_message),
+            (&["--seed="], seed_message),
+        ] {
+            let usage = Cli::try_parse_from(["cheby", "test"].iter().chain(args).copied())
+                .expect_err("a usage error");
+            assert_eq!(
+                usage.kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{args:?}"
+            );
+            assert_eq!(usage.exit_code(), 2, "{args:?}");
+            let message = usage.to_string();
+            let first = message.lines().next().unwrap_or_default();
+            assert!(first.ends_with(ends), "{args:?}: {message}");
+        }
+        let conflict =
+            Cli::try_parse_from(["cheby", "test", "--prune-failures", "--no-failure-file"])
+                .expect_err("a usage error");
+        assert_eq!(conflict.exit_code(), 2);
     }
 
     /// `cheby new <name>` takes exactly one name (D-1032).

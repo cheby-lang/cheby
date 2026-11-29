@@ -1,0 +1,13 @@
+// @mode: run-fail
+// @decisions: D-1847, D-2030, D-2049
+//! Until the simulated network is built, a case that opens a socket ends with
+//! the socket panic, and the property shrinks and reports the case (§10.12).
+
+import std::gen
+import std::net
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let _ = net::listen("127.0.0.1", n)
+}

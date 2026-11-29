@@ -28,6 +28,7 @@ const SCOPE_RUN: u32 = 0;
 const CONTEXT_KERNEL: u32 = 1;
 const PLAIN_KERNEL: u32 = 2;
 const NULLARY_CONTEXT: u32 = 3;
+const SPAWN_CONTEXT: u32 = 4;
 
 /// The context kernel of the fixture and of the JIT test that runs a copy
 /// of its wrapper (`cheby_jit`'s `tests::std_context`).
@@ -125,12 +126,25 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site: None,
         kernel: None,
     };
+    let spawn_sig = FnSig {
+        generics: Generics::empty(),
+        params: Box::new([param(
+            "f",
+            globals.types.func(Box::<[Ty]>::default(), Ty::INT),
+        )]),
+        ret: Ty::NIL,
+        clamped: Box::new([]),
+        initializer: None,
+        call_site: None,
+        kernel: None,
+    };
     let mut items = IndexVec::new();
     for (n, name, sig) in [
         (SCOPE_RUN, "scope_run", scope_run_sig),
         (CONTEXT_KERNEL, "context", kernel_sig.clone()),
         (PLAIN_KERNEL, "plain", kernel_sig),
         (NULLARY_CONTEXT, "nullary", nullary_sig),
+        (SPAWN_CONTEXT, "spawn", spawn_sig),
     ] {
         items
             .push(IfaceItem {
@@ -164,6 +178,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         external(CONTEXT_KERNEL, CONTEXT_SYMBOL, true),
         external(PLAIN_KERNEL, "cheby_fiber_test_plain", false),
         external(NULLARY_CONTEXT, "cheby_fiber_test_nullary", true),
+        external(SPAWN_CONTEXT, "cheby_fiber_test_spawn", true),
     ];
     Fixture {
         globals,
@@ -483,13 +498,16 @@ fn foreign_sig_of(unit: &MirModule, n: u32) -> ForeignSig {
     sigs[0].clone()
 }
 
-/// A unit that lowers a `@std_context` wrapper defines `cb$tramp$0`, so
-/// a fiber the kernel starts can call its function (D-526, D-561); a unit
-/// of plain kernels and intrinsics does not.
+/// A unit that lowers the wrapper of a `@std_context` kernel that takes
+/// a function value defines `cb$tramp$0`, so a fiber the kernel starts
+/// can call its function (D-526, D-561); a unit of other context kernels,
+/// plain kernels and intrinsics does not (D-2088).
 #[test]
 fn intrinsic_context_wrapper_brings_trampoline_zero() {
     let f = fixture(PackageId::STD, None);
-    let unit = f.lower(&[CONTEXT_KERNEL, NULLARY_CONTEXT]).unwrap();
+    let unit = f
+        .lower(&[CONTEXT_KERNEL, NULLARY_CONTEXT, SPAWN_CONTEXT])
+        .unwrap();
     let trampolines: Vec<FnKey> = unit
         .functions
         .iter()
@@ -502,7 +520,9 @@ fn intrinsic_context_wrapper_brings_trampoline_zero() {
         unit.functions.last().map(|f| f.key),
         Some(FnKey::Trampoline(0))
     );
-    let plain = f.lower(&[PLAIN_KERNEL, SCOPE_RUN]).unwrap();
+    let plain = f
+        .lower(&[PLAIN_KERNEL, SCOPE_RUN, CONTEXT_KERNEL, NULLARY_CONTEXT])
+        .unwrap();
     assert!(
         !plain
             .functions

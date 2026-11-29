@@ -1,0 +1,43 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 3
+// @decisions: D-2079, D-2029, D-2074, D-1971
+//! Two fibers wait on children inside timeouts of one deadline. The firing wakes both out of their
+//! waits on the system, and the line of the decision after it names the wait of the fiber chosen,
+//! at the user's call of `process::wait`, since a wait on the system publishes a switch site as a
+//! wait for a handle's lock does; so do the lines of picks that pass the turn on from such a wait
+//! (§10.12). The token is that of the failing case of seed 3 that makes that decision: a shrink of
+//! that case would keep a simpler world without it (D-2048).
+//! A change to the decision points can move the token off that case: then find the case again
+//! and replace the token.
+
+import std::channel
+import std::duration
+import std::fiber
+import std::process
+import std::property
+
+fn waits(owner: fiber::Scope, tx: channel::Sender<Int>, number: Int) {
+  let _ = fiber::spawn(owner, fn() {
+    let _ = process::with_child(process::command("sleep", ["5"]), fn(child) {
+      let _ = fiber::timeout(duration::milliseconds(50), fn() { process::wait(child) })
+      let _ = channel::send_now(tx, number)
+      Ok(Nil)
+    })
+  })
+}
+
+test "the fiber woken first after the timers" {
+  use <- property::with_replay("AQECrPCIh--g_QST6YuR_JuAAQoAAgEAAQEAAQEB")
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(2)
+    let first = {
+      use owner <- fiber::scope()
+      waits(owner, tx, 2)
+      waits(owner, tx, 3)
+      channel::receive(rx)
+    }
+    assert first != Ok(Ok(2))
+  })
+}

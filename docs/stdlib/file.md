@@ -894,6 +894,16 @@ test "a new file was modified after 2020 began" {
 }
 ```
 
+## Inside a case of a property
+
+Inside a case of a property test ([`std::property`](property.md), D-1840, D-1841):
+
+- An operation of this module runs inside its fiber's turn: the case waits for it, and no other fiber of the case acts meanwhile. The files are real, and their times are the host's, not the case's clock.
+- [`with_temp_dir`](#with_temp_dir) makes its directory under a parent of the case's own, which is removed when the case ends, however it ends. So a property that fails, skips or shrinks leaves no directories behind. The parent is a directory `cheby-case-<hex>` under the run's temporary root, made when the case first needs it (D-2057).
+- Every operation of this module is a decision point of the case (D-2043). A tail call to one that calls no function value, such as [`open`](#open), [`write`](#write) or [`list_dir`](#list_dir), unlike the `with_` functions, keeps its caller's frame, so a line of the case's world and the panic below name the call (D-2076, D-2081).
+- A `File` opened outside the case panics when it is used inside, with `a File from outside the case was used inside it`, located at the call, because a fiber outside the case may hold its turn. A case opens the files it uses. Whether such a `File` may be allowed is open (D-2032, D-2059).
+- A case may leave files behind that the next case finds. A property whose result depends on that fails as not deterministic (D-1806).
+
 ## Not in tier 3
 
 Each of these can be added later without breaking a program (D-996):

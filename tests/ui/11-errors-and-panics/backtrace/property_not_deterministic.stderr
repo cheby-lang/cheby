@@ -1,0 +1,6 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/property_not_deterministic.cheby:29:5:
+property is not deterministic
+  draw at tests/ui/11-errors-and-panics/backtrace/property_not_deterministic.cheby:31:15: 5
+panicked at tests/ui/11-errors-and-panics/backtrace/property_not_deterministic.cheby:33:17:
+the first run fails
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA

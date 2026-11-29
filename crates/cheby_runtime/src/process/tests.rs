@@ -22,8 +22,9 @@ use super::error::ProcError;
 use super::registry;
 use super::spawn::{self, Slot, Spec};
 use super::{
-    cheby_process_sys_finish, cheby_process_sys_output, cheby_process_sys_start,
-    cheby_process_sys_stdin, cheby_process_sys_wait,
+    cheby_process_sys_close, cheby_process_sys_finish, cheby_process_sys_output,
+    cheby_process_sys_read_line, cheby_process_sys_start, cheby_process_sys_stdin,
+    cheby_process_sys_wait,
 };
 use crate::abi::Word;
 use crate::alloc::Domain;
@@ -38,6 +39,8 @@ use crate::fiber_ops::scope::{ScopeHandle, ScopeState};
 use crate::file::{ChildStream, FileState};
 use crate::handles::{self, HandleKind};
 use crate::io::KIND_BROKEN_PIPE;
+use crate::process_tests::{KEPT, one_case};
+use crate::property::tests::raised_message;
 use crate::sched::Shared;
 use crate::sched::testing;
 use crate::unwind::guard::guarded;
@@ -79,6 +82,7 @@ fn sh(script: &str, slots: [Slot; 3]) -> Spec {
         capture: false,
         temp_parent: std::env::temp_dir(),
         owner: 0,
+        case: 0,
     }
 }
 
@@ -697,7 +701,7 @@ fn process_kernels_start_wait_and_finish() {
             // SAFETY: the running fiber's context and live words, borrowed.
             let started = unsafe {
                 cheby_process_sys_start(
-                    ctx, program, args, dir, false, env, 1, none, 1, none, 1, none,
+                    ctx, program, args, dir, false, env, 1, none, 1, none, 1, none, 0,
                 )
             };
             for word in [program, args, dir, env, none] {
@@ -723,7 +727,7 @@ fn process_kernels_start_wait_and_finish() {
             ("<Writer>".to_owned(), "<Reader>".to_owned())
         );
         // SAFETY: as above.
-        let status = unsafe { cheby_process_sys_wait(ctx, child) };
+        let status = unsafe { cheby_process_sys_wait(ctx, child, 0) };
         // SAFETY: a live tuple, borrowed.
         let pair = unsafe { values::read_tuple(ok(status)) };
         // SAFETY: tagged integers.
@@ -733,7 +737,7 @@ fn process_kernels_start_wait_and_finish() {
             .collect();
         assert_eq!(pair, [0, 7]);
         // SAFETY: as above.
-        unsafe { cheby_process_sys_finish(ctx, child) };
+        unsafe { cheby_process_sys_finish(ctx, child, 0) };
         for word in [status, stdin, stdout, started] {
             // SAFETY: the references this test owns.
             unsafe { rc::drop(word) };
@@ -1050,4 +1054,469 @@ fn process_the_reaper_reaps_past_a_child_that_runs() {
     // not reaped yet.
     unsafe { libc::kill(long, libc::SIGKILL) };
     wait_until(|| reaped(long));
+}
+
+/// The id of a case that no case of these tests has: cases count up from 1
+/// (D-2038).
+const SOME_CASE: u64 = u64::MAX - 1;
+
+/// D-1971, D-2051: a case's finish kills the open children that its fibers
+/// started, and no other, and waits for them to leave the registry: a
+/// fiber that waits on the case's child reaps it at once, so the wait ends
+/// because the child left, before its bound; the other child runs on. When
+/// nobody reaps a killed child of the case, the wait gives up after 1 s and
+/// leaves the child to its handle, which reaps it later. The cause of each
+/// end is asserted, not only its time, since `scaled` stretches the time
+/// bounds of the test but not the finish's 1 s.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_end_case_kills_only_its_cases_children() {
+    run_root(2, |me| {
+        let mut spec = sh("sleep 30", slots(&[]));
+        spec.case = SOME_CASE;
+        let ours = start(me, &spec, None);
+        let theirs = start(me, &sh("sleep 30", slots(&[])), None);
+        let seen: Arc<Mutex<Option<Status>>> = Arc::default();
+        let scope = open_scope(me);
+        let (child, into) = (Arc::clone(&ours), Arc::clone(&seen));
+        release(spawn_into(me, scope, move |member| {
+            *into.lock() = Some(waited(member, &child));
+            values::nil()
+        }));
+        // The waiter waits on the child's exit before the finish kills it.
+        yield_until(me, || ours.exit_armed());
+        assert_eq!(
+            registry::end_case(me, SOME_CASE),
+            registry::CaseChildren::Left,
+            "the wait ran out instead of seeing the child leave"
+        );
+        assert!(close_scope(me, scope));
+        assert_eq!(*seen.lock(), Some(Status::Signaled(libc::SIGKILL)));
+        assert!(!registry::is_open(ours.process().pid()));
+        let pid = theirs.process().pid();
+        assert!(registry::is_open(pid), "the other child was killed");
+        // SAFETY: `kill` with signal 0 only checks for the process.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+        theirs.process().signal(libc::SIGKILL).unwrap();
+        let _ = waited(me, &theirs);
+        // Nobody reaps this one: the finish's wait ends after 1 s.
+        let lonely = start(me, &spec, None);
+        let began = Instant::now();
+        assert_eq!(
+            registry::end_case(me, SOME_CASE),
+            registry::CaseChildren::OutOfTime
+        );
+        let took = began.elapsed();
+        assert!(took >= Duration::from_secs(1), "{took:?}");
+        assert!(took < testing::hang(), "{took:?}");
+        assert!(registry::is_open(lonely.process().pid()));
+        assert_eq!(waited(me, &lonely), Status::Signaled(libc::SIGKILL));
+        assert_eq!(
+            registry::end_case(me, SOME_CASE),
+            registry::CaseChildren::None,
+            "a case with no open child"
+        );
+        0
+    });
+}
+
+/// D-1971, D-2051, D-2040: the finish of a real case kills the child that
+/// the case's body started through the kernel, whose handles outlive the
+/// case, and leaves alone a child started outside it. This pins the wiring
+/// from `read_spec` (the starting fiber's case word) through the registry
+/// to step 5 of the finish, and the finish's park in `end_case` on the
+/// body's fiber, whose case word is still set. Nobody reaps the killed
+/// child meanwhile, so the finish waits out its 1 s bound and returns.
+/// At one worker and at four.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_a_cases_finish_kills_the_children_its_fibers_started() {
+    for threads in THREADS {
+        run_root(threads, |me| {
+            let outside = kernel_child(me, "sleep 30");
+            let mut inside = None;
+            let mut ended = None;
+            let end = one_case(me, Vec::new(), KEPT, |me| {
+                inside = Some(kernel_child(me, "sleep 30"));
+                ended = Some(Instant::now());
+            });
+            let took = ended.expect("the body ran").elapsed();
+            assert_eq!(end.status, 0, "{end:?}");
+            assert!(
+                took < Duration::from_secs(1) + testing::scaled(Duration::from_secs(1)),
+                "the finish outlived its bound: {took:?}"
+            );
+            let (started, child, stdin, stdout) = inside.expect("started");
+            // SAFETY: `child` is a live `Child`, kept until below.
+            let state = unsafe { handles::payload::<ChildState>(child, HandleKind::Child) };
+            assert_eq!(waited(me, state), Status::Signaled(libc::SIGKILL));
+            assert!(!registry::is_open(state.process().pid()));
+            // `child` is borrowed from `started`.
+            for word in [stdin, stdout, started] {
+                release(word);
+            }
+            let (started, child, stdin, stdout) = outside;
+            // SAFETY: as above.
+            let state = unsafe { handles::payload::<ChildState>(child, HandleKind::Child) };
+            let pid = state.process().pid();
+            assert!(registry::is_open(pid), "the child from outside was killed");
+            // SAFETY: `kill` with signal 0 only checks for the process.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+            state.process().signal(libc::SIGKILL).unwrap();
+            assert_eq!(waited(me, state), Status::Signaled(libc::SIGKILL));
+            for word in [stdin, stdout, started] {
+                release(word);
+            }
+            0
+        });
+    }
+}
+
+/// D-2065, D-1971, D-2044: inside a case two members read one child's
+/// pipe. The first holds the pipe's turn while it waits on the poller, a
+/// wait on the system; the second waits for that turn, an ordinary wait,
+/// so the case's turn passes on and nothing stalls: the child's line
+/// wakes the first, and the second then reads the end. No deadlock is
+/// judged while the body waits for both. At one worker and at four.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_two_members_on_one_pipe_do_not_stall_their_case() {
+    for threads in THREADS {
+        run_root(threads, |me| {
+            let got: Arc<Mutex<Vec<Option<Vec<u8>>>>> = Arc::default();
+            let end = one_case(me, Vec::new(), KEPT, |me| {
+                let child = start(me, &sh("sleep 0.2; echo x", slots(&[1])), None);
+                let scope = open_scope(me);
+                for _ in 0..2 {
+                    let (child, got) = (Arc::clone(&child), Arc::clone(&got));
+                    release(spawn_into(me, scope, move |member| {
+                        let line = child.stdout.read_line(member).unwrap().unwrap();
+                        got.lock().push(line);
+                        values::nil()
+                    }));
+                }
+                assert!(close_scope(me, scope), "a member failed");
+                child.finish(me).unwrap();
+            });
+            assert_eq!(end.status, 0, "{end:?}");
+            assert_eq!(end.ending, "");
+            let mut got = got.lock().clone();
+            got.sort();
+            assert_eq!(got, [None, Some(b"x".to_vec())]);
+            0
+        });
+    }
+}
+
+/// D-2031, D-2044, D-1971, D-1838: a member that waits on a child waits on
+/// the system, so a case whose other fibers wait for it is not deadlocked.
+/// One member waits for its child, which reads its standard input and
+/// exits only at its end, another sleeps 50 ms on the case's clock and
+/// then closes that input, and the body waits at the end of their scope.
+/// The case only idles: the sleeper's timer fires once its span has also
+/// passed in real time, while the child still runs, and only the close
+/// after it lets the child exit and the waiter finish, so the order needs
+/// no race against the clock. No ending is recorded. At one worker and at
+/// four.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_a_member_waiting_on_a_child_keeps_its_case_from_a_deadlock() {
+    const SPAN: Duration = Duration::from_millis(50);
+    for threads in THREADS {
+        run_root(threads, move |me| {
+            let status: Arc<Mutex<Option<Status>>> = Arc::default();
+            let slept: Arc<Mutex<Option<(Duration, bool)>>> = Arc::default();
+            let end = one_case(me, Vec::new(), KEPT, |me| {
+                let child = start(me, &sh("read _; exit 3", slots(&[0])), None);
+                let scope = open_scope(me);
+                let (waiter, seen) = (Arc::clone(&child), Arc::clone(&status));
+                release(spawn_into(me, scope, move |member| {
+                    *seen.lock() = Some(waited(member, &waiter));
+                    values::nil()
+                }));
+                let (sleeper, woke) = (Arc::clone(&child), Arc::clone(&slept));
+                release(spawn_into(me, scope, move |member| {
+                    let started = Instant::now();
+                    let nanoseconds = i64::try_from(SPAN.as_nanos()).unwrap();
+                    // SAFETY: the running fiber's context.
+                    unsafe { crate::time::cheby_time_sys_sleep(ctx_of(member), 0, nanoseconds) };
+                    assert!(!detached_tests::unwinding(member), "the sleep raised");
+                    *woke.lock() = Some((started.elapsed(), sleeper.process().status().is_none()));
+                    sleeper.stdin.close().unwrap();
+                    values::nil()
+                }));
+                assert!(close_scope(me, scope), "a member failed");
+                drop(child);
+            });
+            assert_eq!(end.status, 0, "at {threads} workers: {end:?}");
+            assert_eq!(end.ending, "", "at {threads} workers");
+            assert_eq!(status.lock().take(), Some(Status::Exited(3)));
+            let (real, running) = slept.lock().take().expect("the sleeper woke");
+            assert!(real >= SPAN, "woke after {real:?} at {threads} workers");
+            assert!(
+                running,
+                "the sleeper woke only after the child's exit, at {threads} workers"
+            );
+            0
+        });
+    }
+}
+
+/// The handles of a child started by the kernels outside a case: the
+/// `Child`, its standard input's `Writer` and its standard output's
+/// `Reader`, all owned.
+fn kernel_child(me: &ExecCtx, script: &str) -> (Word, Word, Word, Word) {
+    let ctx = ctx_of(me);
+    let program = values::string("sh");
+    let args = list::from_iter([values::string("-c"), values::string(script)]);
+    let (dir, env, none) = (values::none(), list::from_iter([]), values::none());
+    // SAFETY: the running fiber's context and live words, borrowed.
+    let started = unsafe {
+        cheby_process_sys_start(
+            ctx, program, args, dir, false, env, 2, none, 2, none, 1, none, 0,
+        )
+    };
+    for word in [program, args, dir, env, none] {
+        release(word);
+    }
+    let child = ok(started);
+    // SAFETY: as above, and a live `Child`.
+    let (stdin, stdout) = unsafe {
+        (
+            cheby_process_sys_stdin(ctx, child),
+            cheby_process_sys_output(ctx, child, 1),
+        )
+    };
+    (started, child, stdin, stdout)
+}
+
+/// D-1971, D-2055, D-2032: inside a case, a `Child`, `Reader` or
+/// `Writer` made outside it panics where a kernel reads it, with the
+/// bare type name, and so does a `File` given as a stream of a start;
+/// a child started in the case works, and its start, wait and `finish`
+/// are one decision each (D-2043), its `close` none.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_handles_from_outside_a_case_panic_inside_it() {
+    run_root(2, |me| {
+        let ctx = ctx_of(me);
+        let (started, child, stdin, stdout) = kernel_child(me, "cat");
+        let path = scratch("outside-file").join("in.txt");
+        std::fs::write(&path, "in").unwrap();
+        let file = values::some(opened_word(me, &path));
+        let end = one_case(me, Vec::new(), KEPT, |me| {
+            let attempts: [Attempt<'_>; 4] = [
+                (
+                    "Child",
+                    // SAFETY: the running fiber's context and a live `Child`.
+                    Box::new(|| release(unsafe { cheby_process_sys_wait(ctx, child, 0) })),
+                ),
+                (
+                    "Reader",
+                    // SAFETY: as above, a live `Reader`.
+                    Box::new(|| release(unsafe { cheby_process_sys_read_line(ctx, stdout) })),
+                ),
+                (
+                    "Writer",
+                    // SAFETY: as above, a live `Writer`.
+                    Box::new(|| release(unsafe { cheby_process_sys_close(ctx, stdin) })),
+                ),
+                (
+                    "File",
+                    Box::new(|| {
+                        let program = values::string("true");
+                        let args = list::from_iter([]);
+                        let (dir, env, none) =
+                            (values::none(), list::from_iter([]), values::none());
+                        // SAFETY: as above, with `file` a live `Some(File)`.
+                        let started = unsafe {
+                            cheby_process_sys_start(
+                                ctx, program, args, dir, false, env, 3, file, 1, none, 1, none, 0,
+                            )
+                        };
+                        for word in [program, args, dir, env, none] {
+                            release(word);
+                        }
+                        release(started);
+                    }),
+                ),
+            ];
+            for (kind, attempt) in attempts {
+                let scope = open_scope(me);
+                attempt();
+                let message = raised_message(me);
+                let _ = close_scope(me, scope);
+                assert_eq!(
+                    message,
+                    Some(format!("a {kind} from outside the case was used inside it"))
+                );
+            }
+            let decisions = || property_decisions(me);
+            let before = decisions();
+            let (inner_started, inner, inner_stdin, inner_stdout) = kernel_child(me, "exit 4");
+            assert_eq!(decisions() - before, 1, "the start");
+            // SAFETY: as above, a live `Writer` made in the case.
+            release(unsafe { cheby_process_sys_close(ctx, inner_stdin) });
+            assert_eq!(decisions() - before, 1, "a close decides nothing");
+            // SAFETY: as above, a live `Child` made in the case.
+            let status = unsafe { cheby_process_sys_wait(ctx, inner, 0) };
+            assert_eq!(decisions() - before, 2, "the wait");
+            // SAFETY: as above.
+            unsafe { cheby_process_sys_finish(ctx, inner, 0) };
+            assert_eq!(decisions() - before, 3, "the finish");
+            for word in [status, inner_stdin, inner_stdout, inner_started] {
+                release(word);
+            }
+        });
+        assert_eq!(end.status, 0, "{end:?}");
+        // SAFETY: as above, outside the case.
+        unsafe { cheby_process_sys_finish(ctx, child, 0) };
+        for word in [file, stdin, stdout, started] {
+            release(word);
+        }
+        0
+    });
+}
+
+/// One operation on a handle from outside a case: the handle's type name
+/// and the call.
+type Attempt<'a> = (&'static str, Box<dyn Fn() + 'a>);
+
+/// The count of decisions of `me`'s case so far.
+fn property_decisions(me: &ExecCtx) -> u64 {
+    crate::property::case_ref(me).expect("in a case").walked().1
+}
+
+/// A new `File` handle on `path`, opened for reading on `me`, owned.
+fn opened_word(me: &ExecCtx, path: &Path) -> Word {
+    // SAFETY: the running fiber's context.
+    unsafe { handles::new_handle(ctx_of(me), HandleKind::File, opened(me, path)) }
+}
+
+/// The world lines of a rendered case on `me` whose wait for a child
+/// passes `caller` to `sys_wait`, the code of the function that called it
+/// (D-2080): the world's one choice, at the wait's decision, switches to a
+/// member held meanwhile, so the case writes D-2029's line for it.
+fn wait_line(me: &ExecCtx, caller: i64) -> String {
+    const RENDERED: crate::property::CaseFlags = crate::property::CaseFlags {
+        render: true,
+        keep_output: true,
+        races: false,
+    };
+    assert!(crate::property::start(me) > 0, "the property did not start");
+    crate::property::begin_case(
+        me,
+        crate::property::Mode::Lenient,
+        Vec::new(),
+        vec![1],
+        0,
+        RENDERED,
+    );
+    let scope = open_scope(me);
+    crate::property::enter_case(me);
+    let (started, child, stdin, stdout) = kernel_child(me, "exit 0");
+    let inner = open_scope(me);
+    release(spawn_into(me, inner, |_| values::nil()));
+    // SAFETY: the running fiber's context and a live `Child`, borrowed.
+    let status = unsafe { cheby_process_sys_wait(ctx_of(me), child, caller) };
+    release(status);
+    assert!(close_scope(me, inner), "the member failed");
+    for word in [stdin, stdout, started] {
+        release(word);
+    }
+    assert!(close_scope(me, scope), "the case's scope failed");
+    crate::property::end_case(me);
+    let lines = crate::property::last_world_lines(me);
+    crate::property::end(me);
+    lines
+}
+
+/// D-2080, D-2029: a world line names the function that called a kernel
+/// of children, as `std/process.cheby` passes its code: `process::run`,
+/// `process::output` and `process::with_child` for codes 1 to 3, never an
+/// internal step, and the kernel's own function, here `process::wait`,
+/// for 0. At one worker and at four.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_world_lines_name_the_function_that_called_the_kernel() {
+    for threads in THREADS {
+        run_root(threads, |me| {
+            for (caller, named) in [
+                (0, "process::wait"),
+                (1, "process::run"),
+                (2, "process::output"),
+                (3, "process::with_child"),
+            ] {
+                let lines = wait_line(me, caller);
+                let expected = format!("  switch at <unknown location> in {named}: fiber 2 acts");
+                assert!(
+                    lines.starts_with(&expected) && lines.lines().count() == 1,
+                    "caller {caller}: {lines:?}"
+                );
+            }
+            0
+        });
+    }
+}
+
+/// D-2080: the codes that `std/process.cheby` passes to its kernels for
+/// the function that called them are the codes that `work::named` reads:
+/// `own_name` names the kernel's own function, and `in_run`, `in_output`
+/// and `in_with_child` name `process::run`, `process::output` and
+/// `process::with_child`. The source is read at run time, as the other
+/// cross-checks of std read it.
+#[test]
+#[cfg_attr(miri, ignore = "reads a file")]
+fn std_process_passes_the_codes_that_name_its_functions() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/process.cheby");
+    let source = std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("cannot read {path} ({error})"));
+    for (name, operation) in [
+        ("own_name", "process::own"),
+        ("in_run", "process::run"),
+        ("in_output", "process::output"),
+        ("in_with_child", "process::with_child"),
+    ] {
+        let head = format!("const {name}: Int = ");
+        let code = source
+            .lines()
+            .find_map(|line| line.strip_prefix(head.as_str()))
+            .unwrap_or_else(|| panic!("{path} has no `{head}`"));
+        let code: i64 = code
+            .trim()
+            .parse()
+            .unwrap_or_else(|error| panic!("{path}: `{name}` is {code:?} ({error})"));
+        assert_eq!(
+            super::work::named(code, "process::own"),
+            operation,
+            "{name} = {code}"
+        );
+    }
+    // `run` and `output` pass their own code to the start of the child and
+    // to `communicate`, which names the scope of the streams' fibers by it
+    // (D-2080, D-2085).
+    for (function, code) in [("run", "in_run"), ("output", "in_output")] {
+        let head = format!("pub fn {function}(");
+        let (_, rest) = source
+            .split_once(head.as_str())
+            .unwrap_or_else(|| panic!("{path} has no `{head}`"));
+        let (body, _) = rest
+            .split_once("\n}")
+            .unwrap_or_else(|| panic!("`{head}` has no end"));
+        for call in [
+            format!("start(spec, plan, {code})"),
+            format!("communicate(child, plan, {code})"),
+        ] {
+            assert!(
+                body.contains(&call),
+                "`{head}` does not call `{call}`:\n{body}"
+            );
+        }
+    }
 }

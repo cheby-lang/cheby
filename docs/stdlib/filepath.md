@@ -465,3 +465,7 @@ test "absolute keeps an absolute path and joins a relative one" {
   assert filepath::absolute("../x", "C:\\Users\\me") == "C:/Users/x"
 }
 ```
+
+## Generating values
+
+The generator of paths, as text, for property tests is `text::filepath`, in [`std::gen::text`](gen/text.md#filepath) (D-2016).

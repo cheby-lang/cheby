@@ -614,3 +614,47 @@ fn std_cache_release_clones_the_same_with_and_without_the_record() {
     assert_eq!(ran.status, Some(0), "{}", ran.stderr);
     assert_eq!(ran.stdout, "200\n4950.0\n");
 }
+
+/// A property that draws twice through `property::draw` inside
+/// `property::check`, and fails: the report names the place of each draw.
+const DRAWS: &str = "//! A property whose report names the places of its draws.
+
+import std::gen
+import std::property
+
+test \"draws\" {
+  let digits = gen::int_between(0, 9)
+  use <- property::check()
+  let a = property::draw(digits)
+  let b = property::draw(digits)
+  assert a + b < 12
+}
+";
+
+/// D-1631, D-1826: the report of a failing property names the place of
+/// each `draw` on std's first use and on a warm run, which reads
+/// `@std_call_site` from std's records, so both runs print the same report.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545, D-935)"
+)]
+fn std_cache_property_draws_name_their_places_on_every_run() {
+    let s = Scratch::new("draws");
+    let app = s.package("app", DRAWS);
+    let cache = s.path().join("cache");
+    let args = ["test", "--no-failure-file"];
+    let cold = cheby(&app, &args, &cache, &s.path().join("cold.log"));
+    assert_eq!(cold.out.status, Some(1), "{}", cold.out.stderr);
+    assert!(!cold.lines("parse.std").is_empty(), "{:?}", cold.log);
+    for place in ["src/main.cheby:9:11", "src/main.cheby:10:11"] {
+        assert!(
+            cold.out.stdout.contains(&format!("  draw at {place}: ")),
+            "{place}: {}",
+            cold.out.stdout
+        );
+    }
+    let warm = cheby(&app, &args, &cache, &s.path().join("warm.log"));
+    assert!(warm.lines("parse.std").is_empty(), "{:?}", warm.log);
+    assert_eq!(warm.out, cold.out);
+}

@@ -1,0 +1,23 @@
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+2000-01-01T00:00:00Z INFO tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9: logged
+panicked at tests/ui/10-concurrency/property/log_switch_in_case.cheby:15:3:
+property failed after 4 cases, shrunk in 10 runs
+  switch at tests/ui/10-concurrency/property/log_switch_in_case.cheby:21:9 in log::info: fiber 1 acts
+panicked at tests/ui/10-concurrency/property/log_switch_in_case.cheby:26:12:
+assertion failed: seen == Ok(Some(Err(Nil)))
+  left: Ok(None)
+ right: Ok(Some(Err(Nil)))
+seed: 0  replay: AQECxpye24XjrQ26iJno0LCADAIAAQ

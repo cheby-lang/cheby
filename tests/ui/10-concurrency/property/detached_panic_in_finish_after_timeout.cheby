@@ -1,0 +1,38 @@
+// @mode: run-pass
+// @decisions: D-2078, D-2058, D-669
+//! A timeout around a property cancels a case whose body spins while a detached fiber is held
+//! right before a panic. The body unwinds from the cancellation with no decision on the way, and
+//! the finish gives the detached fiber the turn: the case drains for a cancellation from outside
+//! with no ending, so the panic is printed as outside a case, and the timeout returns (§10.12).
+
+import std::duration
+import std::fiber
+import std::io
+import std::property
+
+fn spin(n: Int) -> Int {
+  spin(n + 1)
+}
+
+fn main() {
+  let outcome = fiber::timeout(duration::milliseconds(300), fn() {
+    property::check(fn() {
+      fiber::spawn_detached(fn() {
+        io::eprintln("detached: started")
+        io::eprintln("detached: 1")
+        io::eprintln("detached: 2")
+        io::eprintln("detached: 3")
+        io::eprintln("detached: last print, the panic is next")
+        panic as "boom from the detached fiber"
+      })
+      fiber::yield_now()
+      io::eprintln("body: spins")
+      let _ = spin(0)
+    })
+  })
+  case outcome {
+    Ok(_) => io::println("ok")
+    Err(fiber::TimedOut) => io::println("timed out")
+    Err(fiber::Panicked(_)) => io::println("panicked")
+  }
+}

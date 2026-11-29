@@ -1,0 +1,11 @@
+property failed on its replay token
+  timer of time::sleep fired early at tests/ui/13-tooling/property/timer_race_after_idle_firing.cheby:37:11
+panicked at tests/ui/13-tooling/property/timer_race_after_idle_firing.cheby:48:14:
+assertion failed: closed
+seed: 0  replay: AQEC_p2q-duAigLc7qiYwbzRBwoAAAAAAAAAAAAB
+property failed on its replay token
+  switch after the timers at tests/ui/13-tooling/property/timer_race_after_idle_firing.cheby:32:11: fiber 2 acts (spawned at tests/ui/13-tooling/property/timer_race_after_idle_firing.cheby:31:22)
+panicked at tests/ui/13-tooling/property/timer_race_after_idle_firing.cheby:48:14:
+assertion failed: closed
+seed: 0  replay: AQEC_p2q-duAigLc7qiYwbzRBwsAAAAAAAAAAAAAAQ
+property could not replay its token

@@ -24,19 +24,30 @@
 //!   or of `finish`'s wait, and by a `finish` whose SIGKILL the system
 //!   refused (D-1912, D-1916, D-1928). A finalizer never blocks, so it only
 //!   sends the process id (D-703).
+//! - **Cases** (D-1971, D-2051): a child that a fiber of a case of a
+//!   property starts carries the case's id in its entry. The case's finish
+//!   kills its children that are still open and waits for them to leave
+//!   the registry, reaped by their `Child` handle or handed to the reaper,
+//!   at most 1 s in all ([`end_case`]); those left go on as any other open
+//!   child: their handle or the reaper takes them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
+use crate::ctx::ExecCtx;
+use crate::sched::{AfterSwitch, TimerTarget, WaitHeader, WaitState, begin_park, park, wake};
+
 /// What the registry's lock guards.
 struct Registry {
-    /// The open children, each with its runtime's key.
-    open: BTreeMap<libc::pid_t, u64>,
+    /// The open children, each with its runtime's key and the id of the
+    /// case that started it, 0 for none.
+    open: BTreeMap<libc::pid_t, (u64, u64)>,
     /// The keys of the runtimes whose run ended.
     ended: BTreeSet<u64>,
     /// How many starts each runtime has in the system call that creates a
@@ -97,16 +108,17 @@ pub(super) fn begin_start(owner: u64) -> Option<Starting> {
 /// never hangs on it.
 const KILL_LOCK_WAIT: Duration = Duration::from_millis(100);
 
-/// Records a child that the runtime of key `owner` just started; false,
-/// recording nothing, when that runtime's run ended meanwhile, and the
-/// caller then kills the child and hands it over.
+/// Records a child that the runtime of key `owner` just started, from a
+/// fiber of case `case` (0 for none); false, recording nothing, when that
+/// runtime's run ended meanwhile, and the caller then kills the child and
+/// hands it over.
 #[must_use = "a child of an ended run is killed by its starter"]
-pub(super) fn opened(pid: libc::pid_t, owner: u64) -> bool {
+pub(super) fn opened(pid: libc::pid_t, owner: u64, case: u64) -> bool {
     let mut registry = REGISTRY.lock();
     if registry.ended.contains(&owner) {
         return false;
     }
-    registry.open.insert(pid, owner);
+    registry.open.insert(pid, (owner, case));
     true
 }
 
@@ -146,7 +158,7 @@ fn kill_where(owner: Option<u64>) {
         );
     }
     // A `BTreeMap`: the order is the process ids'.
-    for (&pid, &of) in &registry.open {
+    for (&pid, &(of, _)) in &registry.open {
         if owner.is_none_or(|owner| owner == of) {
             // SAFETY: `kill` has no memory effects; `pid` is a child that
             // was not reaped (it leaves the registry before), so it names
@@ -164,6 +176,115 @@ pub(crate) fn kill_all() {
 /// Ends the run of the runtime of key `owner` and kills its open children.
 pub(crate) fn kill_owned(owner: u64) {
     kill_where(Some(owner));
+}
+
+/// How long a case's finish waits for its children, in all (D-2051).
+const CASE_CHILDREN_WAIT: Duration = Duration::from_secs(1);
+
+/// How often the finish looks again whether its children have left: the
+/// finish's own poll (`sched/case.rs`, D-786).
+const CASE_CHILDREN_POLL: Duration = Duration::from_millis(5);
+
+/// The open children of case `case`, in the order of their process ids.
+fn open_of_case(case: u64) -> Vec<libc::pid_t> {
+    REGISTRY
+        .lock()
+        .open
+        .iter()
+        .filter(|&(_, &(_, of))| of == case)
+        .map(|(&pid, _)| pid)
+        .collect()
+}
+
+/// Step 5 of a case's finish (D-2051, D-1971): sends SIGKILL to every open
+/// child that the fibers of case `case` started, then waits until each
+/// has left the registry, reaped by its `Child` handle or handed to the
+/// reaper, at most [`CASE_CHILDREN_WAIT`] in all; those left are their
+/// handles' or the reaper's, as any open child is. Runs on `me`, the
+/// body's fiber, whose case word is still set: it parks between looks on a
+/// timer of the runtime's own heap (`Shared::arm_timer_internal`, G3), in
+/// a park that a pending cancellation cannot break, as the finish's other
+/// waits do. Nothing for a case that started no child, the usual one. The
+/// kills are sent while the registry's lock is held, so a child reaped
+/// meanwhile is never signalled (module documentation). Says how the wait
+/// ended; the finish needs nothing of it, its tests do.
+pub(crate) fn end_case(me: &ExecCtx, case: u64) -> CaseChildren {
+    if !kill_of_case(case) {
+        return CaseChildren::None;
+    }
+    let Some(shared) = me.sched.runtime() else {
+        return CaseChildren::OutOfTime;
+    };
+    let until = Instant::now().checked_add(CASE_CHILDREN_WAIT);
+    loop {
+        if open_of_case(case).is_empty() {
+            return CaseChildren::Left;
+        }
+        if until.is_none_or(|until| Instant::now() >= until) {
+            return CaseChildren::OutOfTime;
+        }
+        begin_park(me);
+        let header = Arc::new(WaitHeader::new(me));
+        let at = Instant::now()
+            .checked_add(CASE_CHILDREN_POLL)
+            .unwrap_or_else(Instant::now);
+        let timer = shared.arm_timer_internal(
+            at,
+            Arc::new(Poll {
+                header: Arc::clone(&header),
+            }),
+        );
+        park(me, AfterSwitch::Park(None));
+        let _: bool = timer.cancel();
+    }
+}
+
+/// How [`end_case`]'s wait ended (D-2051).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CaseChildren {
+    /// The case had no open child: nothing was killed or waited for.
+    None,
+    /// Every killed child left the registry within the bound.
+    Left,
+    /// The bound ran out with some still open (or the fiber has no
+    /// runtime to park on); those are their handles' or the reaper's.
+    OutOfTime,
+}
+
+/// Sends SIGKILL to every open child of case `case`, under the registry's
+/// lock, as [`kill_where`] does; whether there was any.
+fn kill_of_case(case: u64) -> bool {
+    let registry = REGISTRY.lock();
+    let mut any = false;
+    // A `BTreeMap`: the order is the process ids'.
+    for (&pid, &(_, of)) in &registry.open {
+        if of == case {
+            any = true;
+            // SAFETY: `kill` has no memory effects; `pid` is a child that
+            // was not reaped (it leaves the registry before, under this
+            // lock), so it names that child, running or a zombie.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+    any
+}
+
+/// The timer of [`end_case`]'s wait: wakes the finish's fiber for its next
+/// look.
+#[derive(Debug)]
+struct Poll {
+    header: Arc<WaitHeader>,
+}
+
+impl TimerTarget for Poll {
+    fn fire(&self) {
+        if self.header.try_settle_arm(WaitState::Claimed, 0) {
+            // SAFETY: the timer won the header, which only this timer
+            // settles, and the fiber parked on it after `begin_park`, so it
+            // is parking or parked and nothing else wakes it.
+            unsafe { wake(self.header.fiber(), false) };
+        }
+    }
 }
 
 /// The reaper's channel, once its thread started; `None` when the thread

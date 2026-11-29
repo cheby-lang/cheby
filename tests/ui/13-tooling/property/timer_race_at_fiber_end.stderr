@@ -1,0 +1,6 @@
+panicked at tests/ui/13-tooling/property/timer_race_at_fiber_end.cheby:31:10:
+property failed after 1 case, shrunk in 9 runs
+  timer of fiber::timeout fired early at the end of fiber 2 (spawned at tests/ui/13-tooling/property/timer_race_at_fiber_end.cheby:35:15)
+panicked at tests/ui/13-tooling/property/timer_race_at_fiber_end.cheby:44:10:
+assertion failed: !(timed_out && sent(rx) == [2])
+seed: 0  replay: AQEC7JDp5tzZkw7J-efxtdafBwYAAAAAAAE

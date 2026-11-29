@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @decisions: D-1979, D-1990, D-1999, D-2009
+//! With `CHEBY_BACKTRACE=1`, a failing property under `cheby run` prints its
+//! report, then the backtrace of the panic that ended the reported run, and no
+//! backtrace of the property's own panic (§11.6). The backtrace holds the body's frames only, none
+//! of those that run the case.
+
+import std::gen
+import std::property
+
+fn small(n: Int) {
+  assert n < 5
+}
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  small(n)
+}

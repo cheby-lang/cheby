@@ -1,0 +1,1 @@
+every case read its own clock, and the clock outside is the system's: True

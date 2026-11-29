@@ -37,7 +37,7 @@
 //! end does nothing, since the walk skips an ended scope.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
 
 use parking_lot::Mutex;
@@ -49,9 +49,10 @@ use crate::context::ScopeSaved;
 use crate::ctx::ExecCtx;
 use crate::handles::{self, HandleKind, HandlePayload};
 use crate::panic::{PanicReport, fatal};
+use crate::property::{self, Uncontrolled};
 use crate::sched::{
-    AfterSwitch, Deadline, FiberRef, TimerHandle, TimerTarget, Unlock, WaitOp, deadline_after,
-    park, wake,
+    AfterSwitch, Deadline, FiberRef, TimerHandle, TimerTarget, Unlock, WaitOp, case_hooks,
+    deadline_after, park, wake,
 };
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
@@ -107,11 +108,47 @@ pub(crate) struct ScopeState {
     /// targets (`cancel::cancel_deadlocked_root`), ended by the root's
     /// base frame ([`close_root_base`]).
     root: bool,
+    /// The case word of the fiber that made the scope (D-2038): the case
+    /// that opened it, or 0 outside every case; for a base scope, that of
+    /// its owner, which a member of a case inherits from its spawner. It is
+    /// the stamp of the scope's handle. Its close is a decision point only
+    /// in that case, and only when the scope is not the case's own, the
+    /// one whose parent the case did not make (D-2039, D-2063,
+    /// [`ScopeState::decides_in`]).
+    case: u64,
+    /// The case whose own scope this is (D-2039), set once by
+    /// `sys_case_enter` (`CaseSched::enter`) and held weakly: the walk of
+    /// a cancellation that marks this scope then cancels the bases of the
+    /// case's detached fibers, which no scope reaches (D-669), so that a
+    /// cancellation from outside stops a detached member that loops with no
+    /// decision point (D-2058, [`ScopeState::case_scope_cancelled`]).
+    case_object: OnceLock<case_hooks::WeakCase>,
+    /// The function of std that a world line of a case names for every
+    /// decision of the fibers this scope is responsible for, and the place
+    /// of the user's call of it (D-2085): set once, in a rendered case only,
+    /// by `process::sys_name_scope` on the scope that `process::run` and
+    /// `process::output` open for the fibers of a child's streams. Boxed, so
+    /// a scope that no such call names pays two words, the cell's state and
+    /// an empty pointer.
+    named: OnceLock<Box<ScopeName>>,
     /// The fiber's context when the scope opened (D-1573), recorded by
     /// [`cheby_rt_scope_open`] and put back by [`cheby_rt_scope_close`] on
     /// every way out; only the fiber that opened the scope touches it. A
     /// base scope records nothing.
     saved: ScopeSaved,
+}
+
+/// What a world line of a case gives every decision of a fiber whose
+/// responsible scope a function of std named (D-2085,
+/// [`ScopeState::set_name`]): the operation, the public function the user
+/// called, such as `process::run`, and the place of that call.
+#[derive(Debug, Clone)]
+pub(crate) struct ScopeName {
+    /// The operation of every decision.
+    pub(crate) op: &'static str,
+    /// The place of every decision, and the spawn place of every fiber
+    /// spawned into the scope.
+    pub(crate) place: String,
 }
 
 /// What `ScopeState::nested_slot` and `ScopeState::interrupt` hold when
@@ -302,6 +339,9 @@ impl ScopeState {
             of_timeout: false,
             base: false,
             root: false,
+            case: 0,
+            case_object: OnceLock::new(),
+            named: OnceLock::new(),
             saved: ScopeSaved::default(),
         }
     }
@@ -313,10 +353,30 @@ impl ScopeState {
     /// the fiber and everything it started with `cancel::cancel(&base)`
     /// (D-708, D-710).
     pub(crate) fn new_base(owner: FiberRef) -> Self {
+        // SAFETY: `owner` is made and not yet queued (a detached fiber), or
+        // running (a root): live while its base scope is made. Its case
+        // word is the one `sched::create_fiber` copied from the spawner.
+        let case = unsafe { owner.ctx() }.sched.case();
         Self {
             base: true,
+            case,
             ..Self::new(None, owner)
         }
+    }
+
+    /// Whether the close of this scope by a fiber of the case `case` (not
+    /// 0) is a decision point (D-2043, D-2063): the case made the scope,
+    /// and the scope is not the case's own (D-2039), the outermost of the
+    /// case's scopes, whose parent was made outside the case (by the
+    /// runner, before the case began). A scope made outside the case, which
+    /// the body's fiber closes while a cancellation from outside unwinds it
+    /// (D-2058), is none, and a base scope of a member is the case's.
+    fn decides_in(&self, case: u64) -> bool {
+        self.case == case
+            && self
+                .parent
+                .as_ref()
+                .is_some_and(|parent| parent.case == case)
     }
 
     /// Ends a detached fiber's base scope, under its lock: its base frame
@@ -459,6 +519,44 @@ impl ScopeState {
                 .flatten()
                 .filter_map(Weak::upgrade),
         );
+    }
+
+    /// Records `case` as the case whose own scope this is (D-2039):
+    /// `CaseRef::enter`, once per case. A second record is a broken
+    /// invariant of std, which `CaseRef::enter` reports first.
+    pub(crate) fn set_case_object(&self, case: case_hooks::WeakCase) {
+        let _: Result<(), _> = self.case_object.set(case);
+    }
+
+    /// Names the decisions of the fibers this scope is responsible for by
+    /// `name` (D-2085); a second name is ignored.
+    pub(crate) fn set_name(&self, name: ScopeName) {
+        let _: Result<(), _> = self.named.set(Box::new(name));
+    }
+
+    /// The name of the decisions of the fibers this scope is responsible
+    /// for, if a function of std named it (D-2085).
+    pub(crate) fn name(&self) -> Option<&ScopeName> {
+        self.named.get().map(|name| &**name)
+    }
+
+    /// The step of a cancellation's walk after [`ScopeState::cancel_step`]
+    /// marked this scope, with its lock released (D-2058, D-2050): when
+    /// this is a case's own scope, the bases of the case's detached fibers
+    /// are cancelled as well, once per case (`CaseSched::cancel_detached`),
+    /// since no scope of the case reaches them (D-669). So a cancellation
+    /// from outside the case stops a detached member at its next entry
+    /// check, also one that loops with no decision point. Their bases are
+    /// cancelled by walks of their own, at most one case deep, since a
+    /// property never starts inside a case (D-1813).
+    pub(crate) fn case_scope_cancelled(&self) {
+        let case = self
+            .case_object
+            .get()
+            .and_then(case_hooks::WeakCase::upgrade);
+        if let Some(case) = case {
+            case.cancel_detached();
+        }
     }
 
     /// The first step of `fiber::cancel`'s walk (D-1060,
@@ -726,7 +824,7 @@ pub(crate) struct ScopeHandle(pub(crate) Arc<ScopeState>);
 
 impl HandlePayload for ScopeHandle {
     /// Releases the handle's share of the scope state (architecture §7.1).
-    fn finalize(self: Box<Self>, _release: &mut dyn FnMut(Word)) {}
+    fn finalize(self, _release: &mut dyn FnMut(Word)) {}
 }
 
 /// The scope state of the borrowed `Scope` handle `word`.
@@ -797,8 +895,12 @@ pub(crate) fn close_root_base(ctx: &ExecCtx) {
 /// scope, else the scope the fiber was spawned into; it is linked into the
 /// parent's nested scopes, records the fiber's context for the close to
 /// put back (D-1573) and is pushed on the fiber's open scopes. It may
-/// raise only out of memory, when the handle cannot be allocated, which
-/// happens before anything is open.
+/// raise only out of memory, when the handle cannot be allocated, and,
+/// in a case on the thread backend, the panic of a timed open whose span
+/// is above zero (D-2036); both happen before anything is open. Inside a
+/// case on a runtime the timer goes on the case's heap, on the case's
+/// clock (D-1836), and a limit that has passed is a deadline of the
+/// case's clock now.
 ///
 /// `timed` gives the scope a deadline `seconds` and `nanoseconds` from
 /// now (D-652's reading, `sched::deadline_after`), which only
@@ -827,9 +929,17 @@ pub(crate) unsafe extern "C" fn cheby_rt_scope_open(
         // SAFETY: forwarded from the caller.
         let me = unsafe { running(ctx) };
         let deadline = if timed {
-            match deadline_after(seconds, nanoseconds) {
-                Deadline::At(at) => Some(at),
-                Deadline::Elapsed => Some(Instant::now()),
+            let after = deadline_after(seconds, nanoseconds);
+            // `fiber::timeout` arms a timer, also for a limit beyond the cap
+            // that arms none (D-891): a case on the thread backend does
+            // neither until M6 (D-2036), checked before anything is open. A
+            // span of zero or less counts as arming none there.
+            if after != Deadline::Elapsed {
+                property::uncontrolled_if(me, Uncontrolled::Timer, || me.sched.runtime().is_none());
+            }
+            match after {
+                Deadline::At(at) => Some(Some(at)),
+                Deadline::Elapsed => Some(None),
                 Deadline::Never => None,
             }
         } else {
@@ -842,21 +952,26 @@ pub(crate) unsafe extern "C" fn cheby_rt_scope_open(
         let parent = me.conc.responsible_scope();
         let state = Arc::new(ScopeState {
             of_timeout: timed,
+            case: me.sched.case(),
             ..ScopeState::new(parent, FiberRef::from_ctx(me))
         });
         // SAFETY: `ctx` is the running fiber's. If the allocation raises,
-        // nothing is open yet and the payload box is dropped.
-        let handle = unsafe {
-            handles::new_handle(
-                ctx,
-                HandleKind::Scope,
-                Box::new(ScopeHandle(Arc::clone(&state))),
-            )
-        };
+        // nothing is open yet and the payload is dropped.
+        let handle =
+            unsafe { handles::new_handle(ctx, HandleKind::Scope, ScopeHandle(Arc::clone(&state))) };
         ScopeState::link(&state);
         if let (Some(at), Some(runtime)) = (deadline, runtime) {
             let target = Arc::new(ScopeTimer(Arc::downgrade(&state)));
-            *state.timer.lock() = Some(runtime.arm_timer(at, target));
+            // Inside a case on its heap (D-1836); `None` stands for a limit
+            // that has passed, a deadline of now.
+            let armed = match (case_hooks::timed(me), at) {
+                (Some(case), Some(_)) => {
+                    case.arm_after(seconds, nanoseconds, target, WaitOp::Timeout)
+                }
+                (Some(case), None) => Some(case.arm_now(target, WaitOp::Timeout)),
+                (None, at) => Some(runtime.arm_timer(at.unwrap_or_else(Instant::now), target)),
+            };
+            *state.timer.lock() = armed;
         }
         // The fiber's context, recorded once nothing can raise any more
         // (D-1573): the close puts it back.
@@ -900,6 +1015,13 @@ pub(crate) unsafe extern "C" fn cheby_rt_scope_open(
 ///      `take_failure` and the result is false, so that `scope_run`
 ///      returns the static `Err(Nil)`. Nothing is printed (D-701).
 ///
+/// Inside a case of a property, the close of a scope that the case made,
+/// other than the case's own, first decides (D-2043, D-2063), and checks
+/// no handle: during a cancellation from outside (D-2058) the body's fiber
+/// closes scopes made outside the case while its case word is still set,
+/// and neither a check nor a decision belongs there. A cancellation that
+/// the decision brings is passed through by step 3, as every other.
+///
 /// A body that unwound for this scope's own cancellation without a first
 /// cause is an expired limit: only a timed scope's timer cancels a scope
 /// without recording a cause (D-790; the test hook
@@ -931,6 +1053,16 @@ pub(crate) unsafe extern "C" fn cheby_rt_scope_close(
         let me = unsafe { running(ctx) };
         // SAFETY: a live `Scope` handle, kept by `handle`.
         let state = unsafe { state_of(handle.word()) };
+        // 0. A decision point inside a case (D-2043, D-2063).
+        let case = me.sched.case();
+        if case != 0 && state.decides_in(case) {
+            let op = if state.of_timeout {
+                "fiber::timeout"
+            } else {
+                "fiber::scope"
+            };
+            case_hooks::decide_here(me, op);
+        }
         // 1. Wait for the members.
         let own_cause = loop {
             let mut inner = state.inner.lock();

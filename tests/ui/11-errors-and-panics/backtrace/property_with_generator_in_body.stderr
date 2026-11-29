@@ -1,0 +1,11 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/property_with_generator_in_body.cheby:11:3:
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/11-errors-and-panics/backtrace/property_with_generator_in_body.cheby:13:50:
+assertion failed: random::int_between(0, 1) > 5
+  left: 1
+ right: 5
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA
+backtrace:
+  in ui_test::main::{fn#1} at tests/ui/11-errors-and-panics/backtrace/property_with_generator_in_body.cheby:13:50
+  in std::random::with_generator
+  in ui_test::main::{fn#0} at tests/ui/11-errors-and-panics/backtrace/property_with_generator_in_body.cheby:13:5

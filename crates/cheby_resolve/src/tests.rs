@@ -25,21 +25,25 @@ const STD_IO: &str = r#"//! Standard input, standard output, standard error, and
 //! writing whole files.
 
 /// Writes `text` to standard output, with no line ending.
+@std_context
 @external(native, "cheby_io_print")
 @external(js, "./io.mjs", "print")
 pub fn print(text: String)
 
 /// Writes `text` and a line ending to standard output.
+@std_context
 @external(native, "cheby_io_println")
 @external(js, "./io.mjs", "println")
 pub fn println(text: String)
 
 /// Writes `text` to standard error, with no line ending.
+@std_context
 @external(native, "cheby_io_eprint")
 @external(js, "./io.mjs", "eprint")
 pub fn eprint(text: String)
 
 /// Writes `text` and a line ending to standard error.
+@std_context
 @external(native, "cheby_io_eprintln")
 @external(js, "./io.mjs", "eprintln")
 pub fn eprintln(text: String)

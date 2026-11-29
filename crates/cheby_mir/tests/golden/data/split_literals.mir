@@ -160,7 +160,8 @@ bb0:
   _1: int = call_foreign "cheby_list_length"(borrow _0) -> i64
   drop _0
   _3: value = call app::text(const str#1, _1) ; unwind bb1
-  tail_call std::io::println(_3)
+  _4: value = call std::io::println(_3) ; unwind bb1
+  return _4
 bb1:
   resume
 }

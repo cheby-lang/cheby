@@ -1,0 +1,2 @@
+panicked at tests/ui/13-tooling/property/draw_outside_case.cheby:11:11:
+`property::draw` called outside a case

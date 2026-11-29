@@ -433,13 +433,19 @@ pub(crate) struct ScopeSaved {
     bindings: AtomicU64,
     /// The depth of the fiber's stream frames at the open.
     depth: AtomicUsize,
+    /// The fiber's property run at the open, and whether a case was open
+    /// and a draw ran then (`crate::property::scope_word`, D-1986): 0 when
+    /// it held none.
+    property: AtomicU64,
 }
 
 impl ScopeSaved {
     /// Records the fiber's bindings, with one reference added: when the
     /// body unwinds, the frame that held the outer map may release it in
     /// its cleanup, and this copy is then the only one. Also records the
-    /// depth of the stream frames, a load and a store. Never raises.
+    /// depth of the stream frames, a load and a store, and the fiber's
+    /// property run, a load and a store when it holds none (D-1986).
+    /// Never raises.
     pub(crate) fn save(&self, me: &ExecCtx) {
         let word = bindings_of(me);
         // SAFETY: the fiber's map, 0 or live.
@@ -447,6 +453,8 @@ impl ScopeSaved {
         self.bindings.store(word, Ordering::Relaxed);
         self.depth
             .store(me.context.depth.load(Ordering::Relaxed), Ordering::Relaxed);
+        self.property
+            .store(crate::property::scope_word(me), Ordering::Relaxed);
     }
 
     /// Puts the bindings recorded at the open back on the fiber and
@@ -458,8 +466,10 @@ impl ScopeSaved {
     /// depth, which holds the stream current when the first of them
     /// started, becomes the current stream again, in the state it had
     /// reached, and the frames above it go (D-1573). With no frame above
-    /// the recorded depth, this half is a load, a load and a test. Never
-    /// raises.
+    /// the recorded depth, this half is a load, a load and a test. Last,
+    /// the property run is put back as the open saw it
+    /// (`crate::property::restore_at_close`, D-1986): a load and a test
+    /// when the fiber holds none. Never raises.
     pub(crate) fn restore(&self, me: &ExecCtx, returned: bool) {
         // Only the opening fiber touches the field: a load and a store.
         let saved = self.bindings.load(Ordering::Relaxed);
@@ -476,6 +486,7 @@ impl ScopeSaved {
         if me.context.depth.load(Ordering::Relaxed) > depth {
             cut_streams_at_close(me, depth, returned);
         }
+        crate::property::restore_at_close(me, self.property.load(Ordering::Relaxed), returned);
     }
 }
 
@@ -608,6 +619,10 @@ pub(crate) fn capture(me: &ExecCtx) -> Word {
 /// Runs the fiber under `captured` (D-1566, D-1567): its stream is put
 /// aside ([`push_stream`]) and the captured one set, or none, and the
 /// captured map replaces the fiber's bindings, with one reference added.
+/// Inside a case of a property, a context captured with no stream gets
+/// one derived from the fiber's, as a capture derives one
+/// ([`push_derived_stream`], D-1814, D-1961), so a host draw inside it is
+/// replayed with the case.
 /// The outer bindings are returned, owned, as [`bind`] returns them, for
 /// [`leave`]. Never raises.
 ///
@@ -617,11 +632,32 @@ pub(crate) fn capture(me: &ExecCtx) -> Word {
 pub(crate) unsafe fn enter(me: &ExecCtx, captured: Word) -> Word {
     // SAFETY: forwarded from the caller.
     let (map, stream) = unsafe { handles::context_parts(captured) };
-    push_stream(me, stream.is_some(), stream.unwrap_or(0));
+    match stream {
+        None if crate::property::derives_stream(me) => push_derived_stream(me),
+        None | Some(_) => push_stream(me, stream.is_some(), stream.unwrap_or(0)),
+    }
     // SAFETY: the context's map, 0 or live while the caller holds it.
     unsafe { rc::dup(map) };
     let old = swap_bindings(me, map);
     if old == 0 { bindings::empty() } else { old }
+}
+
+/// The stream half of [`enter`] inside a case (D-1814, D-1961) for a
+/// context captured with no stream: under the fiber's seeded stream, the
+/// entry takes the next spawn number `n`, as [`capture`] does, and the
+/// stream `derive(state, n)` is pushed; with no stream set, none is.
+#[cold]
+#[inline(never)]
+fn push_derived_stream(me: &ExecCtx) {
+    let fields = &me.context;
+    let stream = fields.stream();
+    if !stream.on {
+        push_stream(me, false, 0);
+        return;
+    }
+    let n = stream.spawns.wrapping_add(1);
+    fields.stream_spawns.store(n, Ordering::Relaxed);
+    push_stream(me, true, derive(stream.state, n));
 }
 
 /// Undoes [`enter`] after the body returned: `outer`, which it returned,

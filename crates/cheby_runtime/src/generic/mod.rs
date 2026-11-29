@@ -32,7 +32,7 @@ mod raw;
 use std::hash::{BuildHasher, Hasher as _};
 use std::sync::OnceLock;
 
-pub use debug::{Printer, SortItem, debug, debug_object, debug_string};
+pub use debug::{Printer, SortItem, debug, debug_object, debug_string, string_debug_text};
 pub use equal::{Cx, equal};
 pub(crate) use hash::mark;
 pub use hash::{Hasher, hash, hash_with_seed};

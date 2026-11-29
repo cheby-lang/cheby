@@ -1,0 +1,61 @@
+// @mode: run-pass
+// @decisions: D-1977, D-2013, D-2016
+//! The functions of `std::gen` and of its area modules are Cheby, and the
+//! generators of other modules' types reach only kernels that run in
+//! constants, so a constant may hold what `gen::sample` returns, computed at
+//! compile time (§4.5, D-2016). Which values a seed gives is not promised, so
+//! the test prints only lengths, a bounds check and comparisons with the same
+//! samples at run time (D-1808).
+
+import std::gen
+import std::gen::clock
+import std::gen::collections
+import std::gen::system
+import std::gen::text
+import std::gen::web
+import std::heap
+import std::http
+import std::io
+import std::json
+import std::list
+import std::process
+import std::sorted_map
+import std::time
+
+const rolls: List<Int> = gen::sample(gen::int_between(1, 6), 7, 20)
+
+const heaps: List<heap::Heap<Int>> = gen::sample(collections::heap_of(gen::int()), 7, 5)
+
+const stamps: List<time::Timestamp> = gen::sample(clock::timestamp(), 7, 5)
+
+const requests: List<http::Request> = gen::sample(web::http_request(), 7, 5)
+
+const values: List<json::Value> = gen::sample(text::json_value(), 7, 5)
+
+const outputs: List<process::Output> = gen::sample(system::process_output(), 7, 5)
+
+const tables: List<sorted_map::SortedMap<Int, String>> =
+  gen::sample(collections::sorted_map_of(gen::int(), gen::string()), 7, 5)
+
+fn main() {
+  let count = list::length(rolls)
+  let in_range = list::all(rolls, fn(n) { n >= 1 && n <= 6 })
+  let same = rolls == gen::sample(gen::int_between(1, 6), 7, 20)
+  io::println("{count} rolls, all from 1 to 6: {in_range}")
+  io::println("the same at run time: {same}")
+  let lengths = [
+    list::length(heaps),
+    list::length(stamps),
+    list::length(requests),
+    list::length(tables),
+    list::length(values),
+    list::length(outputs),
+  ]
+  io::println("heaps, timestamps, requests, sorted maps, JSON values and outputs: {lengths:?}")
+  let same_stamps = stamps == gen::sample(clock::timestamp(), 7, 5)
+  let same_requests = requests == gen::sample(web::http_request(), 7, 5)
+  io::println("timestamps and requests the same at run time: {same_stamps}, {same_requests}")
+  let same_values = values == gen::sample(text::json_value(), 7, 5)
+  let same_outputs = outputs == gen::sample(system::process_output(), 7, 5)
+  io::println("JSON values and outputs the same at run time: {same_values}, {same_outputs}")
+}

@@ -1,0 +1,33 @@
+// @mode: run-fail
+// @decisions: D-1806, D-1825, D-1963, D-1989
+//! A case that reads state another case left behind, here a counter in a file
+//! made outside the property, fails once and passes when it runs again from
+//! the same record. The property then fails with the first line
+//! `property is not deterministic`, followed by the case (§13.6.1).
+
+import std::file
+import std::filepath
+import std::int
+import std::io
+import std::property
+import std::result
+
+/// The counter in the file at `path`, which it bumps.
+fn bump(path: String) -> Int {
+  let assert Ok(text) = io::read_file(path)
+  let assert Ok(n) = int::parse(text)
+  let assert Ok(_) = io::write_file(path, int::show(n + 1))
+  n
+}
+
+fn main() {
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "count")
+    use _ <- result::try(io::write_file(path, "0"))
+    property::check(fn() {
+      let n = bump(path)
+      assert n != 3
+    })
+    Ok(Nil)
+  })
+}

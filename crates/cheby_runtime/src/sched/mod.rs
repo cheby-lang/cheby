@@ -39,6 +39,8 @@
 //!   termination (D-709) starts one.
 
 pub(crate) mod blocking;
+pub(crate) mod case;
+pub(crate) mod case_hooks;
 mod deadlock;
 mod fiber;
 mod idle;
@@ -838,14 +840,30 @@ impl Shared {
         }
     }
 
-    /// Makes a runnable fiber run: on its worker while it is pinned
-    /// (D-687), on the next idle worker or from the global queue in the
-    /// migration stress mode while another worker is live (D-1320, D-1323),
-    /// otherwise where `place` says. An idle worker runs no fiber and has an
-    /// empty targeted queue. `from` is the worker the calling thread is, if
-    /// it is one of this runtime's: its runnext slot and deque are used only
-    /// from that thread.
+    /// Makes a runnable fiber run, the one funnel every wake, spawn and
+    /// requeue goes through: a fiber of a controlled case first asks its
+    /// case, which may hold it in no queue until its turn (D-2041, D-2044,
+    /// `sched/case.rs`), behind one relaxed load of its case word and an
+    /// outlined cold path; every other fiber goes to
+    /// [`Shared::place_runnable`].
     fn schedule(&self, fiber: FiberRef, from: Option<usize>, place: Where) {
+        // SAFETY: a runnable fiber is not retired.
+        let sched = &unsafe { fiber.ctx() }.sched;
+        if sched.case() != 0 && case_hooks::held_by_case(fiber) {
+            return;
+        }
+        self.place_runnable(fiber, from, place);
+    }
+
+    /// Places a runnable fiber: on its worker while it is pinned (D-687),
+    /// on the next idle worker or from the global queue in the migration
+    /// stress mode while another worker is live (D-1320, D-1323), otherwise
+    /// where `place` says. An idle worker runs no fiber and has an empty
+    /// targeted queue. `from` is the worker the calling thread is, if it is
+    /// one of this runtime's: its runnext slot and deque are used only from
+    /// that thread. A controlled case places the member it chooses here
+    /// (D-2041).
+    fn place_runnable(&self, fiber: FiberRef, from: Option<usize>, place: Where) {
         // SAFETY: a runnable fiber is not retired.
         let sched = &unsafe { fiber.ctx() }.sched;
         if sched.pinned() {
@@ -1005,10 +1023,11 @@ pub(crate) fn spawn_fiber(
 /// hash seed, accounting domain (D-691), trampolines (D-526), whether
 /// its code has unwind edges (D-770) and its context's bindings (D-1044,
 /// D-1571), which the spawn kernels marked shared, with a stream derived
-/// from the spawner's seeded stream if it has one (D-1048); it has no
-/// host to report to. On an error, `start` is dropped without running,
-/// and nothing was taken from the spawner: not even a spawn number
-/// (D-1585).
+/// from the spawner's seeded stream if it has one (D-1048), and, inside a
+/// case, the spawner's case word and its place as a member of the case
+/// (D-2038, D-2040); it has no host to report to. On an error, `start`
+/// is dropped without running, and nothing was taken from the spawner:
+/// not even a spawn number (D-1585).
 ///
 /// # Errors
 ///
@@ -1058,6 +1077,10 @@ pub(crate) fn create_fiber(
     // The spawner's context, as its group, and the spawn's number under a
     // seeded stream, now that the fiber exists (D-1585).
     crate::context::inherit(spawner, new);
+    // A fiber spawned inside a case is a member of it (D-2038, D-2040).
+    if spawner.sched.case() != 0 {
+        crate::property::join_case(spawner, new);
+    }
     Ok(fiber)
 }
 
@@ -1351,6 +1374,11 @@ impl Runtime {
         // The detector finds the group's fibers through the domains of the
         // roots that ran in it.
         group.add_domain(&config.domain);
+        // The REPL numbers each entry's properties from 1 (D-1996); its
+        // entries run one at a time in the session's group.
+        if matches!(config.mode, EntryMode::Repl) {
+            group.restart_property_numbers();
+        }
         let seed = match &config.mode {
             EntryMode::ConstEval(limits) => limits.seed,
             EntryMode::Run | EntryMode::Test | EntryMode::Repl => generic::process_seed(),
@@ -1380,6 +1408,9 @@ impl Runtime {
             // ... and ends, under its lock, before the root reports,
             // unregisters and retires (critique C5, RISK-3).
             crate::fiber_ops::scope::close_root_base(me);
+            // A property the root unwound past ends (D-1986), so its
+            // group's next one starts.
+            crate::property::release(me);
             // What a `provide` that unwound to here left (I-A, D-1573):
             // released before the host counts the domain's objects.
             crate::context::release(me);
@@ -1574,6 +1605,10 @@ impl Drop for Runtime {
 mod blocking_models;
 #[cfg(test)]
 mod blocking_tests;
+#[cfg(test)]
+mod case_models;
+#[cfg(test)]
+mod case_tests;
 #[cfg(test)]
 mod deadlock_models;
 #[cfg(test)]

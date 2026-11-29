@@ -23,6 +23,9 @@ use crate::fiber_ops::detached_tests::{
 };
 use crate::fiber_ops::scope::{ScopeHandle, ScopeState};
 use crate::generic::{self, Reached};
+use crate::process_tests::{KEPT, one_case};
+use crate::property::tests::raised_message;
+use crate::property::{self, status};
 use crate::rc;
 
 /// The thread counts of every test that starts a runtime.
@@ -1070,7 +1073,7 @@ fn std_stream_child() {
                     let written = result_of(cheby_file_sys_write(ctx, output, text));
                     assert!(written.is_ok());
                 } else {
-                    crate::io::cheby_io_print(text);
+                    crate::io::cheby_io_print(ctx, text);
                 }
                 rc::drop(text);
             }
@@ -1078,7 +1081,7 @@ fn std_stream_child() {
         let empty = values::string("");
         // SAFETY: a live string, borrowed, then the owned words.
         unsafe {
-            crate::io::cheby_io_println(empty);
+            crate::io::cheby_io_println(ctx, empty);
             for word in [empty, input, output] {
                 rc::drop(word);
             }
@@ -1127,4 +1130,221 @@ fn std_stream_stdin_mixes_with_io_read_line() {
         stdout.contains("<one><two><three><four><five\nsix>\n"),
         "{stdout}"
     );
+}
+
+/// What one case of [`file_a_cases_temp_dirs_live_under_its_parent_which_its_finish_removes`]
+/// made: its two directories, their parent, the case's status bits and the
+/// decisions the two kernels took.
+type Made = (PathBuf, PathBuf, PathBuf, i64, u64);
+
+/// The case object of `me`'s case: its count of decisions so far.
+fn decisions(me: &ExecCtx) -> u64 {
+    property::case_ref(me).expect("in a case").walked().1
+}
+
+/// `with_temp_dir`'s kernel on `me`: the new directory's path.
+fn temp_dir_in(me: &ExecCtx) -> PathBuf {
+    // SAFETY: the running fiber's context.
+    let path = result_of(unsafe { cheby_file_sys_create_temp_dir(ctx_of(me)) }).unwrap();
+    // SAFETY: a live `String`, owned.
+    let text = unsafe { values::str_of(path) }.to_owned();
+    release(path);
+    PathBuf::from(text)
+}
+
+/// D-1841, D-2057, D-2051: inside a case, `with_temp_dir` makes its
+/// directories under the case's temporary parent, one
+/// `cheby-case-<16 hex digits>` under the run's root, made with the first
+/// of them; each kernel is one decision of the case (D-2043). The case's
+/// finish removes the parent with everything in it, also for a case that
+/// skips, and a case that makes no directory makes no parent. Outside a
+/// case the directory is made under the root, as before.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn file_a_cases_temp_dirs_live_under_its_parent_which_its_finish_removes() {
+    let root = TestRoot::create().unwrap();
+    let run_root_path = root.path().unwrap();
+    let seen: Arc<Mutex<Vec<Made>>> = Arc::default();
+    let outside: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+    {
+        let (seen, outside) = (Arc::clone(&seen), Arc::clone(&outside));
+        run_root(2, move |me| {
+            for skips in [false, true] {
+                let mut made = None;
+                let end = one_case(me, Vec::new(), KEPT, |me| {
+                    let case = me.sched.case();
+                    assert!(case_temp(case).is_none(), "a parent before any directory");
+                    let before = decisions(me);
+                    let first = temp_dir_in(me);
+                    let second = temp_dir_in(me);
+                    let made_decisions = decisions(me).saturating_sub(before);
+                    let parent = case_temp(case).expect("the case's parent");
+                    fs::write(first.join("left.txt"), "left").unwrap();
+                    if skips {
+                        property::skip(me);
+                    }
+                    made = Some((first, second, parent, made_decisions));
+                });
+                let (first, second, parent, made_decisions) = made.unwrap();
+                seen.lock()
+                    .push((first, second, parent, end.status, made_decisions));
+            }
+            let none = one_case(me, Vec::new(), KEPT, |_| {});
+            assert_eq!(none.status, 0);
+            *outside.lock() = Some(temp_dir_in(me));
+            0
+        });
+    }
+    let seen = seen.lock().clone();
+    assert_eq!(seen.len(), 2);
+    for (index, (first, second, parent, status_bits, made)) in seen.iter().enumerate() {
+        let skips = index == 1;
+        assert_eq!(made, &2, "one decision per kernel");
+        assert_eq!(first.parent(), Some(parent.as_path()));
+        assert_eq!(second.parent(), Some(parent.as_path()));
+        assert_ne!(first, second);
+        assert_eq!(parent.parent(), Some(run_root_path.as_path()));
+        let name = parent.file_name().unwrap().to_str().unwrap();
+        let hex = name.strip_prefix("cheby-case-").unwrap();
+        assert!(
+            hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{name}"
+        );
+        assert!(!parent.exists(), "the finish left {}", parent.display());
+        assert_eq!(status_bits & status::SKIPPED != 0, skips, "{status_bits}");
+    }
+    let outside = outside.lock().clone().unwrap();
+    assert_eq!(outside.parent(), Some(run_root_path.as_path()));
+    let left: Vec<_> = fs::read_dir(&run_root_path)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("cheby-case-"))
+        .collect();
+    assert!(left.is_empty(), "parents left: {left:?}");
+    drop(root);
+}
+
+/// D-2057, D-2051: the finish's removal of a case's temporary parent is
+/// final. A scratch directory asked for afterwards, as by a fiber that a
+/// dissolved case left behind in a `with_temp_dir`, is made under the
+/// run's root, as outside a case, and no parent is made again. The record
+/// of finished cases merges their ids into ranges, so it stays small.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn file_a_finished_cases_parent_is_never_made_again() {
+    const CASE: u64 = u64::MAX - 3;
+    let mut temps = CaseTemps::new();
+    let ranges = |temps: &CaseTemps| -> Vec<(u64, u64)> {
+        temps
+            .finished
+            .iter()
+            .map(|(&start, &end)| (start, end))
+            .collect()
+    };
+    for case in [5, 7, 9, 6] {
+        temps.finish(case);
+    }
+    assert_eq!(ranges(&temps), [(5, 7), (9, 9)]);
+    temps.finish(8);
+    temps.finish(6);
+    assert_eq!(ranges(&temps), [(5, 9)]);
+    for (case, finished) in [(4, false), (5, true), (7, true), (9, true), (10, false)] {
+        assert_eq!(temps.is_finished(case), finished, "case {case}");
+    }
+    temps.finish(u64::MAX);
+    assert!(temps.is_finished(u64::MAX));
+    assert!(!temps.is_finished(u64::MAX - 1));
+
+    let root = TestRoot::create().unwrap();
+    let run_root_path = root.path().unwrap();
+    run_root(1, move |me| {
+        let first = case_scratch_dir(CASE).unwrap();
+        let parent = case_temp(CASE).expect("the case's parent");
+        assert_eq!(first.parent(), Some(parent.as_path()));
+        assert_eq!(parent.parent(), Some(run_root_path.as_path()));
+        remove_case_temp(me, CASE);
+        assert!(!parent.exists(), "the finish left {}", parent.display());
+        let late = case_scratch_dir(CASE).unwrap();
+        assert_eq!(late.parent(), Some(run_root_path.as_path()));
+        assert!(case_temp(CASE).is_none(), "a parent made again");
+        fs::remove_dir(late).unwrap();
+        0
+    });
+    drop(root);
+}
+
+/// D-1840, D-2055, D-2072: inside a case, a `File` made outside it panics
+/// where a kernel reads it, `a File from outside the case was used inside
+/// it`, before anything is written; a `File` made in the case and a
+/// standard stream's handle, which crosses in both directions, work. Each
+/// file kernel is one decision of the case, and nothing is checked or
+/// decided outside a case. On a runtime and on the thread backend.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn file_a_file_from_outside_a_case_panics_inside_it_and_a_stream_crosses() {
+    let dir = scratch("outside-case");
+    let check = move |me: &ExecCtx| {
+        let ctx = ctx_of(me);
+        let open = |name: &str| {
+            let path = values::string(&at(&dir, name));
+            // SAFETY: the running fiber's context and a live `String`.
+            let file = result_of(unsafe { cheby_file_sys_open(ctx, path, 1) }).unwrap();
+            release(path);
+            file
+        };
+        let write = |file: Word| {
+            let text = values::string("x");
+            // SAFETY: the running fiber's context, a live `File` and text.
+            let written = unsafe { cheby_file_sys_write(ctx, file, text) };
+            release(text);
+            written
+        };
+        let outer = open("outer.txt");
+        let stream = cheby_file_sys_std_stream(2);
+        let end = one_case(me, Vec::new(), KEPT, |me| {
+            let scope = open_scope(me);
+            let _ = write(outer);
+            let message = raised_message(me);
+            let _ = close_scope(me, scope);
+            assert_eq!(
+                message.as_deref(),
+                Some("a File from outside the case was used inside it")
+            );
+            let inner = open("inner.txt");
+            let before = decisions(me);
+            assert!(result_of(write(inner)).is_ok());
+            let empty = values::string("");
+            // SAFETY: as above, the standard error's handle.
+            let streamed = unsafe { cheby_file_sys_write(ctx, stream, empty) };
+            release(empty);
+            assert!(result_of(streamed).is_ok());
+            if me.sched.runtime().is_some() {
+                assert_eq!(decisions(me).saturating_sub(before), 2);
+            }
+            release(inner);
+        });
+        assert_eq!(end.status, 0, "{end:?}");
+        assert!(result_of(write(outer)).is_ok(), "outside the case");
+        release(outer);
+        release(stream);
+    };
+    let fibers = check.clone();
+    run_root(2, move |me| {
+        fibers(me);
+        0
+    });
+    let domain = Domain::new();
+    let config = crate::entry::EntryConfig {
+        domain: Arc::clone(&domain),
+        ..crate::entry::EntryConfig::new(crate::entry::EntryMode::Test)
+    };
+    // SAFETY: the task releases every word it makes.
+    let outcome = unsafe {
+        crate::entry::run_task(&config, move || {
+            check(crate::entry::current_fiber().unwrap());
+            1
+        })
+    };
+    assert_eq!(outcome.unwrap(), EntryOutcome::Returned(1));
+    assert_eq!(domain.live_objects(), 0, "the thread backend's domain");
 }

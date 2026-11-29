@@ -72,6 +72,7 @@ fn function(key: FnKey, abi: Abi, locals: usize, stmts: Vec<Stmt>, result: u32) 
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     }
 }
 

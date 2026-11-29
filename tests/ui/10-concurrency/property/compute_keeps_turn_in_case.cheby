@@ -1,0 +1,35 @@
+// @mode: run-pass
+// @decisions: D-2041, D-1837
+//! A fiber of a case that computes keeps the case's turn: the yield checks of its long loop give
+//! its worker to other fibers, but no other fiber of the case acts. So a spawned fiber that sends
+//! at once has not sent when the body, after computing, receives with `channel::receive_now`.
+//! The token replays the world of zeros, in which the body keeps acting at every decision (§10.2,
+//! §10.12).
+
+import std::channel
+import std::fiber
+import std::io
+import std::property
+
+/// `total` plus `k % 7` for every `k` from `n` down to 1.
+fn count(n: Int, total: Int) -> Int {
+  case n {
+    0 => total
+    _ => count(n - 1, total + n % 7)
+  }
+}
+
+fn main() {
+  use <- property::with_replay("AQEC_p2q-duAigLc7qiYwbzRBwA")
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let got = {
+    use owner <- fiber::scope()
+    let _ = fiber::spawn(owner, fn() { channel::send_now(tx, 1) })
+    let total = count(200_000_000, 0)
+    io::println("the body computed {total}")
+    channel::receive_now(rx)
+  }
+  let assert Ok(None) = got
+  io::println("the spawned fiber had not sent")
+}

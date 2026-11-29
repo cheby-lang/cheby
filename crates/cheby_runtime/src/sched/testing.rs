@@ -195,6 +195,20 @@ pub(crate) fn spawn(spawner: &ExecCtx, next: bool, body: impl FnOnce(&ExecCtx) +
     .unwrap();
 }
 
+/// Yields as a decision of a controlled case does (D-2041, D-2033): the
+/// acting member of a case hands its turn to the next member the case
+/// holds after it in spawn order, wrapping round, and runs again when the
+/// turn comes back; any other fiber,
+/// or a member with no other member held, requeues as a plain yield, which
+/// keeps the turn. Tests that spin until another fiber of their case has
+/// done something yield with this, since a plain requeue would keep the
+/// turn for ever.
+pub(crate) fn yield_turn(me: &ExecCtx) {
+    if !super::case::pass_turn(me) {
+        park(me, AfterSwitch::Requeue);
+    }
+}
+
 /// A one-word mailbox: what a channel of capacity 1 does with a single
 /// receiver, built on `park` and `wake` as the channel kernels will be.
 #[derive(Default)]

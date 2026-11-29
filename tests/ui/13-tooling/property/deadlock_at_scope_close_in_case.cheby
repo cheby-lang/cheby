@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049, D-858
+//! The body's fiber waits at the end of a `fiber::scope` for a fiber that waits to receive on a
+//! channel whose `Sender` only the body holds, so neither can go on. The case ends as a
+//! deadlock whose lines name the end of the scope, `fiber::scope`, and the receive (§10.12).
+
+import std::channel
+import std::fiber
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(0)
+    let _ = fiber::scope(fn(owner) {
+      let _ = fiber::spawn(owner, fn() { channel::receive(rx) })
+      Nil
+    })
+    let _ = channel::send(tx, 1)
+  })
+}

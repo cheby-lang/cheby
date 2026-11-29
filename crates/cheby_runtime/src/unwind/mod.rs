@@ -1099,7 +1099,8 @@ mod tests {
     const READS_STATIC: &str = "reads its arguments and returns a static object (D-902)";
     const ARITHMETIC: &str = "arithmetic on unboxed numbers";
     const FLOAT_MATH: &str = "float arithmetic whose Rust temporaries never raise";
-    const PRINTS: &str = "a failed write exits (D-306) and nothing is allocated";
+    const PRINTS: &str = "a failed write exits (D-306), nothing is allocated, and a wait for its \
+                          case's turn is no cancellation point (D-2042)";
     const FIBER_BASE: &str = "a fiber's base: runs catch points that return (D-699)";
     const SWITCH: &str = "the context switch, in assembly";
     const FIRST_FRAME: &str = "the first frame of a fiber, in assembly";
@@ -1756,10 +1757,11 @@ mod tests {
 
     /// D-767: every kernel of the MIR's never-raise table, whose foreign
     /// calls get no unwind edge, is a registered kernel that is on
-    /// `NEVER_UNWINDS` by its exported symbol, and none can suspend (a
-    /// fiber or channel kernel, a scope helper): after cancellation
-    /// (D-688) a kernel that parks can raise. The list is sorted, as the
-    /// MIR searches it.
+    /// `NEVER_UNWINDS` by its exported symbol, and none is a fiber or
+    /// channel kernel or a scope helper: after cancellation (D-688) a
+    /// kernel that parks on such a wait can raise. A listed kernel may wait
+    /// for its case's turn, never raises (D-2042): the prints. The list is
+    /// sorted, as the MIR searches it.
     #[test]
     fn never_raise_table_matches() {
         let table = never_raise_kernels();

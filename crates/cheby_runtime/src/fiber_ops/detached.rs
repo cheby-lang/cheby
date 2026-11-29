@@ -21,6 +21,13 @@
 //!
 //! `sys_spawn_detached(f)`, in order:
 //!
+//! 0. in a case of a property: on the thread backend, which has no runtime,
+//!    panics with `a case spawned a fiber, and controlled cases are not
+//!    built yet` (D-2036, D-1969); on a runtime, decides (D-2041, D-2043),
+//!    before the fiber exists, and then checks for a cancellation, which the
+//!    decision may have brought (`sched::case_hooks::decide_here`); all before
+//!    anything is shared or reserved. The fiber joins the case's group, the
+//!    spawner's (D-2040), and becomes a member of the case;
 //! 1. marks the spawner's context bindings and `f` shared (D-705, D-1571),
 //!    outside every lock;
 //! 2. without a runtime, ends the program (D-692);
@@ -47,8 +54,16 @@
 //! 2. drops the result at once: there is no join cell (D-669);
 //! 3. after an unwinding, takes its record: a panic is printed as its
 //!    report after standard output is flushed, the two lines in one write
-//!    (D-669, D-701), as an entry's catch point does; a cancellation (a
-//!    teardown) prints nothing;
+//!    (D-669, D-701), as an entry's catch point does, except in a case of a
+//!    property (`sched::case_hooks::detached_panicked`): there it ends the case
+//!    instead and is not printed (D-2028), or is dropped after an ending or
+//!    a panic of the body (D-2049, D-2070), or in the finish after a body
+//!    that returned `Err` or failed (D-2090), or, when no ending records
+//!    it, in the drain after a cancellation from outside or in the finish
+//!    of a case whose body returned a value or that was skipped, goes to the
+//!    capture of the test's group (D-2078, D-2084, D-2090), and is printed
+//!    here only when that group has no capture; a cancellation (a teardown,
+//!    a case's finish) prints nothing;
 //! 4. drops its target, its spawn scope and its context's bindings
 //!    (D-1573), and ends the base scope under its lock, so a later
 //!    teardown's walk skips it;
@@ -68,10 +83,11 @@ use crate::context;
 use crate::ctx::ExecCtx;
 use crate::io;
 use crate::panic::fatal;
+use crate::property::{self, Uncontrolled};
 use crate::rc;
-use crate::sched::{self, DetachedGroup, SpawnError, StartFn};
+use crate::sched::{self, DetachedGroup, SpawnError, StartFn, case_hooks};
 use crate::unwind::guard::guarded;
-use crate::unwind::raise::raise_panic;
+use crate::unwind::raise::{raise_cancel, raise_panic};
 use crate::unwind::record::{UnwindRecord, take_unwound};
 
 /// `fiber::sys_spawn_detached`, private, which `fiber::spawn_detached`
@@ -108,6 +124,16 @@ struct Start {
 unsafe fn spawn_detached(ctx: *mut ExecCtx, function: Word) {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
+    // 0. In a case: the thread backend's panic of wave 1 (D-2036), else the
+    // decision, before the fiber exists and before anything is marked or
+    // reserved, and the cancellation it may have brought (D-2041).
+    if me.sched.runtime().is_none() {
+        property::uncontrolled(me, Uncontrolled::Fiber);
+    }
+    case_hooks::decide_here(me, "fiber::spawn_detached");
+    if me.sched.case() != 0 && cancel::check(me).is_err() {
+        raise_cancel(Some(ctx));
+    }
     // 1. Mark the context the fiber inherits (I-E) and the function
     // shared: every object they reach with a positive count is confined to
     // this fiber (I-1); if a walk raises, what it marked stays shared
@@ -222,8 +248,12 @@ unsafe fn detached_main(ctx: *mut ExecCtx, start: Start) {
         record
     };
     drop(function);
-    // 3. Report a panic; a cancellation ends the fiber quietly.
-    if let Some(UnwindRecord::Panic(report)) = &record {
+    // 3. Report a panic, unless the fiber's case takes it: as its ending
+    // (D-2028), dropped (D-2049) or printed to the test's capture (D-2084);
+    // a cancellation ends the fiber quietly.
+    if let Some(UnwindRecord::Panic(report)) = &record
+        && !case_hooks::detached_panicked(me, report)
+    {
         if io::flush_stdout().is_err() {
             sched::terminate(crate::abi::status::ERR);
         }
@@ -234,8 +264,10 @@ unsafe fn detached_main(ctx: *mut ExecCtx, start: Start) {
     // comes later skips it and never reaches this fiber once it retires.
     cancel::clear_at_end(me);
     me.conc.set_spawn_scope(None);
-    // The bindings are released while the fiber is current and still in
-    // its group (I-A, D-710).
+    // A property it was cancelled in ends (D-1986), and the bindings are
+    // released, while the fiber is current and still in its group (I-A,
+    // D-710).
+    property::release(me);
     context::release(me);
     base.end_base();
     drop(base);

@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @decisions: D-2032, D-2055, D-2076
+//! A `Receiver` made outside a case panics where the case polls it, and the poll is a tail call: a
+//! tail call to `channel::receive_now` keeps its caller's frame, so the panic and its backtrace
+//! start at that call and not at the call of the function that makes it (§10.12).
+
+import std::channel
+import std::gen
+import std::property
+
+fn poll(rx: channel::Receiver<Int>) -> Option<Result<Int, Nil>> {
+  channel::receive_now(rx)
+}
+
+fn main() {
+  let (_tx, rx) = channel::new::<Int>(10)
+  use n <- property::for_all(gen::int_between(0, 9))
+  let _ = poll(rx)
+  assert n >= 0
+}

@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 1
+// @decisions: D-2090, D-2084, D-2051, D-1962
+//! A case's body returns `Err` while a detached fiber is held right before a panic. The finish
+//! gives the detached fiber the turn, and its panic, which no ending records, is dropped: the
+//! report already shows why the case failed (§10.12). The rerun of the failing case keeps its
+//! output, so the detached fiber's print before the panic is shown and the panic is not. The token
+//! is that of the case of seed 1 that holds the detached fiber at its print when the body returns:
+//! a shrink of that case would keep a simpler world in which the detached fiber panics first, which
+//! ends the case (D-2028, D-2048).
+//! A change to the decision points can move the token off that case: then find the case again
+//! and replace the token.
+
+import std::fiber
+import std::io
+import std::property
+
+test "a detached panic in the finish after an Err is dropped" {
+  use <- property::with_replay("AQECwNuRlYqGogGUmbKzko8hAgAB")
+  property::try_check(fn() {
+    fiber::spawn_detached(fn() {
+      io::eprintln("detached: last print, the panic is next")
+      panic as "boom from the detached fiber"
+    })
+    fiber::yield_now()
+    Err("the body failed")
+  })
+}

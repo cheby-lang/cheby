@@ -463,28 +463,32 @@ fn put(kept: List<Field>, next: Field) -> List<Field> {
 /// Hands `entry` to `sink`: a built-in logger writes one line to standard
 /// error and ignores a failure, a custom logger's function runs under the
 /// silent logger, and the logger of `capture` sends it on (D-1624, D-1625,
-/// D-1626).
-fn deliver(sink: Logger, entry: Record) {
+/// D-1626). A world line of a case of a property names the write or the send
+/// for the log function of code `caller` (D-2083, D-2091).
+fn deliver(sink: Logger, entry: Record, caller: Int) {
   case sink.form {
-    TextLines(_) => write_line(text_line(entry))
-    JsonLines(_) => write_line(json_line(entry))
+    TextLines(_) => write_line(text_line(entry), caller)
+    JsonLines(_) => write_line(json_line(entry), caller)
     Custom(_, handle) => context::provide(logger, silent_logger(), fn() { handle(entry) })
     Silent => Nil
     Collecting(sender) => {
-      let _ = channel::send(sender, Some(entry))
+      let _ = channel::sys_send_for(sender, Some(entry), caller)
     }
   }
 }
 
 /// One write of `text` and a line ending to standard error. A failure is
 /// ignored, so a pipe whose reader has gone does not end the program
-/// (D-1624).
-fn write_line(text: String) {
-  let _ = io::write_stderr(text + "\n")
+/// (D-1624). A world line of a case of a property names the write for the
+/// log function of code `caller` (D-2083).
+fn write_line(text: String, caller: Int) {
+  let _ = io::write_stderr_for(text + "\n", caller)
 }
 
 /// The record of a call that its logger takes, read in the caller's
-/// context: the clock's time, then the merged fields (D-1619, D-1620).
+/// context: the clock's time, then the merged fields (D-1619, D-1620). A
+/// world line of a case of a property names the clock's reading for the log
+/// function of code `caller` (D-2083).
 fn record_of(
   level: Level,
   message: String,
@@ -492,8 +496,9 @@ fn record_of(
   path: String,
   line: Int,
   column: Int,
+  caller: Int,
 ) -> Record {
-  let at = time::now()
+  let at = time::now_for(caller)
   Record {
     timestamp: at,
     level,
@@ -505,31 +510,84 @@ fn record_of(
 
 /// A log call whose message and fields are ready. It reads the logger
 /// first, and does nothing else when the logger drops `level` (D-1620).
-fn write_at(level: Level, message: String, own: List<Field>, path: String, line: Int, column: Int) {
+/// `caller` is the code of the log function that the program called.
+fn write_at(
+  level: Level,
+  message: String,
+  own: List<Field>,
+  path: String,
+  line: Int,
+  column: Int,
+  caller: Int,
+) {
   let sink = context::get(logger)
   guard takes(sink, level) else {
     Nil
   }
-  deliver(sink, record_of(level, message, own, path, line, column))
+  deliver(sink, record_of(level, message, own, path, line, column, caller), caller)
 }
 
 /// A log call whose message and fields `build` returns. It reads the
 /// logger first, and calls `build` once, on the calling fiber, only when
 /// the logger takes `level`, before it reads the clock (D-1617, D-1620).
+/// `caller` is the code of the log function that the program called.
 fn write_lazy_at(
   level: Level,
   build: fn() -> (String, List<Field>),
   path: String,
   line: Int,
   column: Int,
+  caller: Int,
 ) {
   let sink = context::get(logger)
   guard takes(sink, level) else {
     Nil
   }
   let (message, own) = build()
-  deliver(sink, record_of(level, message, own, path, line, column))
+  deliver(sink, record_of(level, message, own, path, line, column, caller), caller)
 }
+
+/// The codes of the log functions, which a world line of a case of a
+/// property names for the decisions of a log call, the reading of the clock
+/// and the write of the line: `log::info` and not `time::now` or
+/// `io::write_stderr` (D-2029, D-2083). Each function's `_at` passes its
+/// own; `crates/cheby_runtime/src/log.rs` maps them to the names.
+const in_info: Int = 1
+
+const in_info_with: Int = 2
+
+const in_info_lazy: Int = 3
+
+const in_info_with_lazy: Int = 4
+
+const in_debug: Int = 5
+
+const in_debug_with: Int = 6
+
+const in_debug_lazy: Int = 7
+
+const in_debug_with_lazy: Int = 8
+
+const in_warn: Int = 9
+
+const in_warn_with: Int = 10
+
+const in_warn_lazy: Int = 11
+
+const in_warn_with_lazy: Int = 12
+
+const in_error: Int = 13
+
+const in_error_with: Int = 14
+
+const in_error_lazy: Int = 15
+
+const in_error_with_lazy: Int = 16
+
+/// The code of `capture`, whose own decisions, the end mark it sends and its
+/// reads of the records, a world line names `log::capture`, never
+/// `channel::send` or `channel::receive` (D-2093).
+const in_capture: Int = 17
 
 /// Logs `message` at level `Info`, with the scoped fields. Through
 /// `@std_call_site`, the compiler calls `info_at` in its place with the
@@ -543,7 +601,7 @@ pub fn info(message: String) {
 
 /// What a call of `info` at `path`:`line`:`column` does (D-1628).
 fn info_at(message: String, path: String, line: Int, column: Int) {
-  write_at(Info, message, [], path, line, column)
+  write_at(Info, message, [], path, line, column, in_info)
 }
 
 test "a call logs its message at its level" {
@@ -594,7 +652,7 @@ pub fn info_with(message: String, fields: List<Field>) {
 
 /// What a call of `info_with` at `path`:`line`:`column` does (D-1628).
 fn info_with_at(message: String, fields: List<Field>, path: String, line: Int, column: Int) {
-  write_at(Info, message, fields, path, line, column)
+  write_at(Info, message, fields, path, line, column, in_info_with)
 }
 
 test "a call passes its fields" {
@@ -624,7 +682,7 @@ pub fn info_lazy(build: fn() -> String) {
 
 /// What a call of `info_lazy` at `path`:`line`:`column` does (D-1628).
 fn info_lazy_at(build: fn() -> String, path: String, line: Int, column: Int) {
-  write_lazy_at(Info, fn() { (build(), []) }, path, line, column)
+  write_lazy_at(Info, fn() { (build(), []) }, path, line, column, in_info_lazy)
 }
 
 test "a lazy call builds only what a logger takes" {
@@ -674,7 +732,7 @@ pub fn info_with_lazy(build: fn() -> (String, List<Field>)) {
 /// What a call of `info_with_lazy` at `path`:`line`:`column` does
 /// (D-1628).
 fn info_with_lazy_at(build: fn() -> (String, List<Field>), path: String, line: Int, column: Int) {
-  write_lazy_at(Info, build, path, line, column)
+  write_lazy_at(Info, build, path, line, column, in_info_with_lazy)
 }
 
 test "a lazy call may build its fields too" {
@@ -693,7 +751,7 @@ pub fn debug(message: String) {
 
 /// What a call of `debug` at `path`:`line`:`column` does (D-1628).
 fn debug_at(message: String, path: String, line: Int, column: Int) {
-  write_at(Debug, message, [], path, line, column)
+  write_at(Debug, message, [], path, line, column, in_debug)
 }
 
 /// Logs `message` at level `Debug` with fields, as `info_with` does at
@@ -706,7 +764,7 @@ pub fn debug_with(message: String, fields: List<Field>) {
 
 /// What a call of `debug_with` at `path`:`line`:`column` does (D-1628).
 fn debug_with_at(message: String, fields: List<Field>, path: String, line: Int, column: Int) {
-  write_at(Debug, message, fields, path, line, column)
+  write_at(Debug, message, fields, path, line, column, in_debug_with)
 }
 
 /// Logs the message that `build` returns at level `Debug`, as `info_lazy`
@@ -719,7 +777,7 @@ pub fn debug_lazy(build: fn() -> String) {
 
 /// What a call of `debug_lazy` at `path`:`line`:`column` does (D-1628).
 fn debug_lazy_at(build: fn() -> String, path: String, line: Int, column: Int) {
-  write_lazy_at(Debug, fn() { (build(), []) }, path, line, column)
+  write_lazy_at(Debug, fn() { (build(), []) }, path, line, column, in_debug_lazy)
 }
 
 /// Logs the message and the fields that `build` returns at level `Debug`,
@@ -733,7 +791,7 @@ pub fn debug_with_lazy(build: fn() -> (String, List<Field>)) {
 /// What a call of `debug_with_lazy` at `path`:`line`:`column` does
 /// (D-1628).
 fn debug_with_lazy_at(build: fn() -> (String, List<Field>), path: String, line: Int, column: Int) {
-  write_lazy_at(Debug, build, path, line, column)
+  write_lazy_at(Debug, build, path, line, column, in_debug_with_lazy)
 }
 
 /// Logs `message` at level `Warn`, as `info` does at `Info` (D-1617).
@@ -745,7 +803,7 @@ pub fn warn(message: String) {
 
 /// What a call of `warn` at `path`:`line`:`column` does (D-1628).
 fn warn_at(message: String, path: String, line: Int, column: Int) {
-  write_at(Warn, message, [], path, line, column)
+  write_at(Warn, message, [], path, line, column, in_warn)
 }
 
 /// Logs `message` at level `Warn` with fields, as `info_with` does at
@@ -758,7 +816,7 @@ pub fn warn_with(message: String, fields: List<Field>) {
 
 /// What a call of `warn_with` at `path`:`line`:`column` does (D-1628).
 fn warn_with_at(message: String, fields: List<Field>, path: String, line: Int, column: Int) {
-  write_at(Warn, message, fields, path, line, column)
+  write_at(Warn, message, fields, path, line, column, in_warn_with)
 }
 
 /// Logs the message that `build` returns at level `Warn`, as `info_lazy`
@@ -771,7 +829,7 @@ pub fn warn_lazy(build: fn() -> String) {
 
 /// What a call of `warn_lazy` at `path`:`line`:`column` does (D-1628).
 fn warn_lazy_at(build: fn() -> String, path: String, line: Int, column: Int) {
-  write_lazy_at(Warn, fn() { (build(), []) }, path, line, column)
+  write_lazy_at(Warn, fn() { (build(), []) }, path, line, column, in_warn_lazy)
 }
 
 /// Logs the message and the fields that `build` returns at level `Warn`,
@@ -785,7 +843,7 @@ pub fn warn_with_lazy(build: fn() -> (String, List<Field>)) {
 /// What a call of `warn_with_lazy` at `path`:`line`:`column` does
 /// (D-1628).
 fn warn_with_lazy_at(build: fn() -> (String, List<Field>), path: String, line: Int, column: Int) {
-  write_lazy_at(Warn, build, path, line, column)
+  write_lazy_at(Warn, build, path, line, column, in_warn_with_lazy)
 }
 
 /// Logs `message` at level `Error`, as `info` does at `Info` (D-1617).
@@ -797,7 +855,7 @@ pub fn error(message: String) {
 
 /// What a call of `error` at `path`:`line`:`column` does (D-1628).
 fn error_at(message: String, path: String, line: Int, column: Int) {
-  write_at(Error, message, [], path, line, column)
+  write_at(Error, message, [], path, line, column, in_error)
 }
 
 /// Logs `message` at level `Error` with fields, as `info_with` does at
@@ -810,7 +868,7 @@ pub fn error_with(message: String, fields: List<Field>) {
 
 /// What a call of `error_with` at `path`:`line`:`column` does (D-1628).
 fn error_with_at(message: String, fields: List<Field>, path: String, line: Int, column: Int) {
-  write_at(Error, message, fields, path, line, column)
+  write_at(Error, message, fields, path, line, column, in_error_with)
 }
 
 /// Logs the message that `build` returns at level `Error`, as `info_lazy`
@@ -823,7 +881,7 @@ pub fn error_lazy(build: fn() -> String) {
 
 /// What a call of `error_lazy` at `path`:`line`:`column` does (D-1628).
 fn error_lazy_at(build: fn() -> String, path: String, line: Int, column: Int) {
-  write_lazy_at(Error, fn() { (build(), []) }, path, line, column)
+  write_lazy_at(Error, fn() { (build(), []) }, path, line, column, in_error_lazy)
 }
 
 /// Logs the message and the fields that `build` returns at level `Error`,
@@ -837,7 +895,7 @@ pub fn error_with_lazy(build: fn() -> (String, List<Field>)) {
 /// What a call of `error_with_lazy` at `path`:`line`:`column` does
 /// (D-1628).
 fn error_with_lazy_at(build: fn() -> (String, List<Field>), path: String, line: Int, column: Int) {
-  write_lazy_at(Error, build, path, line, column)
+  write_lazy_at(Error, build, path, line, column, in_error_with_lazy)
 }
 
 test "each level has its functions" {
@@ -1344,20 +1402,23 @@ test "json_line writes every number and escape as std::json does" {
 /// whose buffer is not allocated up front, so a send never waits. After
 /// `body` returns, `capture` sends `None` as an end mark and receives up to
 /// it, so it never waits either, and what a fiber that outlived `body`
-/// logs later goes nowhere (D-1626).
+/// logs later goes nowhere (D-1626). Inside a case of a property, a world
+/// line names the end mark and the reads `log::capture`, and a tail call to
+/// `capture` keeps its caller's frame, so the line names that call (D-2093).
 ///
 /// - **Cost:** O(n) in the number of records. Informative.
 pub fn capture<R>(body: fn() -> R) -> (R, List<Record>) {
   let (sender, receiver) = channel::new::<Option<Record>>(ints::max_safe)
   let result = context::provide(logger, Logger { form: Collecting(sender) }, body)
-  let _ = channel::send(sender, None)
+  let _ = channel::sys_send_for(sender, None, in_capture)
   (result, received(receiver, []))
 }
 
 /// The records on `receiver` before the end mark, in order, after `kept`,
-/// which holds the ones received so far, latest first (D-1626).
+/// which holds the ones received so far, latest first (D-1626). A world line
+/// names each read `log::capture` (D-2093).
 fn received(receiver: channel::Receiver<Option<Record>>, kept: List<Record>) -> List<Record> {
-  case channel::receive(receiver) {
+  case channel::sys_receive_for(receiver, in_capture) {
     Ok(Some(entry)) => received(receiver, [entry, ..kept])
     Ok(None) => list::reverse(kept)
     Err(Nil) => list::reverse(kept)

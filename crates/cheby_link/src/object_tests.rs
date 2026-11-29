@@ -136,6 +136,7 @@ fn function(
         call_locs,
         call_loc_strings: IndexVec::from_raw(call_loc_strings.iter().map(|&s| s.into()).collect())
             .unwrap(),
+        copied_from: None,
     }
 }
 

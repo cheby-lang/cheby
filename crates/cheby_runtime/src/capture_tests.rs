@@ -123,11 +123,12 @@ fn chunk(stream: Stream, text: &str) -> (Stream, String) {
     (stream, text.to_owned())
 }
 
-/// Calls the print kernel `kernel` with `text`.
-fn print(kernel: unsafe extern "C" fn(Word), text: &str) {
+/// Calls the print kernel `kernel` with `text`, with no context, so it
+/// decides nothing in a case (D-2043).
+fn print(kernel: unsafe extern "C" fn(*mut ExecCtx, Word), text: &str) {
     let word = values::string(text);
-    // SAFETY: a live `String`, borrowed for the call.
-    unsafe { kernel(word) };
+    // SAFETY: no context, and a live `String`, borrowed for the call.
+    unsafe { kernel(std::ptr::null_mut(), word) };
     release(word);
 }
 
@@ -684,4 +685,208 @@ fn root_handle_exit_status_after_a_detached_fibers_termination() {
         assert!(unstarted(&later), "the later root ran");
         runtime.halt();
     }
+}
+
+/// D-1962, D-1816: a case that drops its output writes and flushes into a
+/// capture of its own, which the case's end drops, so nothing of it reaches
+/// the test's capture; a case that keeps its output (the reported run)
+/// writes to the test's capture in order, between the writes around it.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn capture_a_case_drops_or_keeps_its_output() {
+    use crate::property::{self, Mode};
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let capture = Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let handle = start(&runtime, &config(&domain), &group, |me| {
+            print(cheby_io_print, "before|");
+            assert_eq!(property::start(me), 1);
+            property::begin(me, Mode::Generate, Vec::new(), 0, false, false);
+            print(cheby_io_print, "dropped|");
+            print(cheby_io_eprint, "dropped too|");
+            let flushed = super::flush();
+            property::end_case(me);
+            print(cheby_io_print, "between|");
+            property::begin(me, Mode::Strict, Vec::new(), 0, false, true);
+            print(cheby_io_print, "kept|");
+            let kept_flush = super::flush();
+            print(cheby_io_eprint, "kept too|");
+            property::end_case(me);
+            property::end(me);
+            print(cheby_io_print, "after|");
+            values::bool_word(flushed && kept_flush)
+        });
+        assert_eq!(returned(handle.wait()), values::bool_word(true));
+        assert_eq!(
+            capture.take(),
+            [
+                Chunk::Write(Stream::Stdout, b"before|".to_vec()),
+                Chunk::Write(Stream::Stdout, b"between|".to_vec()),
+                Chunk::Write(Stream::Stdout, b"kept|".to_vec()),
+                Chunk::Flush,
+                Chunk::Write(Stream::Stderr, b"kept too|".to_vec()),
+                Chunk::Write(Stream::Stdout, b"after|".to_vec()),
+            ],
+            "at {threads} workers"
+        );
+        finish(runtime, &domain);
+    }
+}
+
+/// D-1962, D-2040: a detached fiber of a case writes where the case
+/// writes, through the case's group it joins: to the case's own capture,
+/// which goes with the case, for a run that drops its output, and to the
+/// test's for one that keeps it.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn capture_a_cases_detached_fiber_writes_where_the_case_writes() {
+    use crate::property::{self, Mode};
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let capture = Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let handle = start(&runtime, &config(&domain), &group, |me| {
+            assert_eq!(property::start(me), 1);
+            for (keep, text) in [(false, "dropped|"), (true, "kept|")] {
+                property::begin(me, Mode::Generate, Vec::new(), 0, false, keep);
+                let written = Arc::new(AtomicBool::new(false));
+                let seen = Arc::clone(&written);
+                detach(me, move |_| {
+                    print(cheby_io_print, text);
+                    seen.store(true, Ordering::SeqCst);
+                    values::nil()
+                });
+                yield_until(me, || written.load(Ordering::SeqCst));
+                property::end_case(me);
+            }
+            property::end(me);
+            print(cheby_io_print, "after|");
+            values::nil()
+        });
+        returned(handle.wait());
+        assert_eq!(
+            texts(capture.take()),
+            [
+                chunk(Stream::Stdout, "kept|"),
+                chunk(Stream::Stdout, "after|")
+            ],
+            "at {threads} workers"
+        );
+        finish(runtime, &domain);
+    }
+}
+
+/// D-1962: while a case of one fiber drops its output, another fiber of
+/// the same test, outside the case, keeps writing to the test's capture.
+/// The other fiber is spawned before the property starts; it writes once
+/// the case is open.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn capture_a_fiber_outside_the_case_keeps_its_output() {
+    use crate::property::{self, Mode};
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let capture = Capture::new();
+        let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+        let handle = start(&runtime, &config(&domain), &group, |me| {
+            let scope = open_scope(me);
+            let open = Arc::new(AtomicBool::new(false));
+            let written = Arc::new(AtomicBool::new(false));
+            let (opened, seen) = (Arc::clone(&open), Arc::clone(&written));
+            let child = spawn_into(me, scope, move |child| {
+                yield_until(child, || opened.load(Ordering::SeqCst));
+                print(cheby_io_print, "other fiber|");
+                seen.store(true, Ordering::SeqCst);
+                values::nil()
+            });
+            assert_eq!(property::start(me), 1);
+            property::begin(me, Mode::Generate, Vec::new(), 0, false, false);
+            print(cheby_io_print, "case|");
+            open.store(true, Ordering::SeqCst);
+            yield_until(me, || written.load(Ordering::SeqCst));
+            print(cheby_io_print, "case again|");
+            property::end_case(me);
+            property::end(me);
+            assert!(close_scope(me, scope));
+            release(child);
+            values::nil()
+        });
+        returned(handle.wait());
+        assert_eq!(
+            texts(capture.take()),
+            [chunk(Stream::Stdout, "other fiber|")],
+            "at {threads} workers"
+        );
+        finish(runtime, &domain);
+    }
+}
+
+/// D-1962, D-1922: the file of a child's inherited output that a dropped
+/// case keeps for the host goes with the case's capture; the same file
+/// kept outside a case joins the test's chunks.
+#[test]
+#[cfg(unix)]
+fn capture_a_dropped_case_drops_its_childrens_files() {
+    use crate::property::{self, Mode};
+    let dir = std::env::temp_dir().join(format!("cheby-capture-case-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("child.out");
+    std::fs::write(&path, b"child output").unwrap();
+    let runtime = runtime(1);
+    let domain = Domain::new();
+    let capture = Capture::new();
+    let group = DetachedGroup::for_test(Some(Arc::clone(&capture)), None);
+    let opened = Arc::new(std::fs::File::open(&path).unwrap());
+    let file = Arc::clone(&opened);
+    let handle = start(&runtime, &config(&domain), &group, move |me| {
+        assert_eq!(property::start(me), 1);
+        property::begin(me, Mode::Generate, Vec::new(), 0, false, false);
+        super::current()
+            .unwrap()
+            .keep_output(Stream::Stdout, Arc::clone(&opened));
+        property::end_case(me);
+        // D-1922, finding 18: the case's capture went with the case's
+        // group, and with it its share of the file, which the system then
+        // deletes (an unlinked capture file, `process/spawn.rs`).
+        assert_eq!(Arc::strong_count(&opened), 2, "the case kept the file");
+        property::end(me);
+        super::current()
+            .unwrap()
+            .keep_output(Stream::Stderr, opened);
+        values::nil()
+    });
+    returned(handle.wait());
+    drop(file);
+    assert_eq!(
+        texts(capture.take()),
+        [chunk(Stream::Stderr, "child output")]
+    );
+    finish(runtime, &domain);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// D-1962, D-1816: a group without a capture (`cheby run`, the REPL, std's
+/// own tests) makes no case capture: a case's writes go to the real
+/// stream, as every other write of the group does.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn capture_an_uncaptured_group_makes_no_case_capture() {
+    use crate::property::{self, Mode};
+    let runtime = runtime(2);
+    let domain = Domain::new();
+    let group = DetachedGroup::new();
+    let handle = start(&runtime, &config(&domain), &group, |me| {
+        assert_eq!(property::start(me), 1);
+        property::begin(me, Mode::Generate, Vec::new(), 0, false, false);
+        let captured = super::captured();
+        property::end_case(me);
+        property::end(me);
+        values::bool_word(captured)
+    });
+    assert_eq!(returned(handle.wait()), values::bool_word(false));
+    finish(runtime, &domain);
 }

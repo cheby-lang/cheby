@@ -1,0 +1,98 @@
+//! A job of the queue: it takes some time, and then squares its input. A job
+//! with a negative input panics. `attempt` runs a job within a time limit
+//! and says what became of it, and `expected` works the same out without
+//! running anything.
+
+import std::duration
+import std::fiber
+import std::gen
+import std::property
+import std::time
+
+/// A piece of work: how long it takes, and the number it squares.
+pub type Job {
+  cost: duration::Duration,
+  input: Int,
+}
+
+/// What became of a job.
+pub type Outcome {
+  Done(Int),
+  TimedOut,
+  Failed(String),
+}
+
+/// Waits for the job's cost, then returns the square of its input. Panics
+/// when the input is negative.
+pub fn perform(job: Job) -> Int {
+  time::sleep(job.cost)
+  let input = job.input
+  guard input >= 0 else {
+    panic as "a negative input: {input}"
+  }
+  input * input
+}
+
+/// Runs `job` on the calling fiber, and stops it once `limit` has passed.
+/// A job that panics is `Failed` with the panic's message, and the
+/// fiber goes on.
+pub fn attempt(job: Job, limit: duration::Duration) -> Outcome {
+  case fiber::timeout(limit, fn() { perform(job) }) {
+    Ok(square) => Done(square)
+    Err(fiber::TimedOut) => TimedOut
+    Err(fiber::Panicked(failure)) => Failed(fiber::message(failure))
+  }
+}
+
+/// What `attempt` gives for `job` and `limit`, worked out without running
+/// the job. A cost equal to the limit is left out: the job's timer and the
+/// limit's would then be due at the same time.
+pub fn expected(job: Job, limit: duration::Duration) -> Outcome {
+  let input = job.input
+  case {
+    job.cost > limit => TimedOut
+    input < 0 => Failed("a negative input: {input}")
+    _ => Done(input * input)
+  }
+}
+
+/// How long `attempt` takes for `job` and `limit`: the job's cost, or the
+/// limit when the job takes longer.
+pub fn time_taken(job: Job, limit: duration::Duration) -> duration::Duration {
+  duration::min(job.cost, limit)
+}
+
+/// Gives a job that takes 0 to 5 whole seconds and squares a number from
+/// -2 to 9, so that a few jobs fail. Shrinking moves toward a job that
+/// takes no time and squares 0.
+pub fn generator() -> gen::Generator<Job> {
+  use seconds <- gen::then(gen::int_between(0, 5))
+  use input <- gen::map(gen::int_between(-2, 9))
+  Job { cost: duration::seconds(seconds), input: input }
+}
+
+/// Gives a time limit of 0.5 s to 4.5 s, always half a second off a whole
+/// second, so that no job of `generator` takes exactly the limit.
+pub fn limit_generator() -> gen::Generator<duration::Duration> {
+  use seconds <- gen::map(gen::int_between(0, 4))
+  duration::milliseconds(seconds * 1000 + 500)
+}
+
+test "a job squares its input" {
+  let job = Job { cost: duration::zero, input: 7 }
+  assert attempt(job, duration::seconds(1)) == Done(49)
+}
+
+test "a job with a negative input fails, and says why" {
+  let job = Job { cost: duration::zero, input: -3 }
+  assert attempt(job, duration::seconds(1)) == Failed("a negative input: -3")
+}
+
+test "an attempt takes the job's cost on the case's clock, or the limit" {
+  let cases = gen::pair(generator(), limit_generator())
+  use (job, limit) <- property::for_all(cases)
+  let start = time::monotonic()
+  let outcome = attempt(job, limit)
+  assert time::elapsed(start) == time_taken(job, limit)
+  assert outcome == expected(job, limit)
+}

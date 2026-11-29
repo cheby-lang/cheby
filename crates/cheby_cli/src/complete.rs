@@ -118,6 +118,15 @@ pub(crate) fn codes() -> Vec<CompletionCandidate> {
         .collect()
 }
 
+/// The words `cheby test --seed` takes besides a number: only `random`;
+/// `--cases` gets none (D-1980).
+pub(crate) fn seeds() -> Vec<CompletionCandidate> {
+    vec![candidate(
+        "random",
+        Some("a seed from the host, printed before the tests"),
+    )]
+}
+
 /// The module paths of the package, for `cheby build` and
 /// `cheby test --module`.
 pub(crate) fn modules() -> Vec<CompletionCandidate> {

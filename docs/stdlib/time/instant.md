@@ -95,3 +95,7 @@ test "between measures from the first reading to the second" {
   assert instant::between(second, first) == -instant::between(first, second)
 }
 ```
+
+## Generating values
+
+The generator of `Instant` values for property tests is `clock::instant`, in [`std::gen::clock`](../gen/clock.md#instant) (D-2016).

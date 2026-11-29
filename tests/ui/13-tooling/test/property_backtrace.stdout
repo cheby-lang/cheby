@@ -1,0 +1,14 @@
+test ui_test "a failing property with its backtrace" ... FAILED
+
+---- ui_test "a failing property with its backtrace" ----
+property failed after 1 case, shrunk in 20 runs
+  draw at tests/ui/13-tooling/test/property_backtrace.cheby:17:12: 50
+panicked at tests/ui/13-tooling/test/property_backtrace.cheby:13:10:
+assertion failed: n < 50
+  left: 50
+ right: 50
+seed: 0  replay: AQADyJPQrMXAzQqr1LqA3em1DDIA
+backtrace:
+  in ui_test::check_small at tests/ui/13-tooling/test/property_backtrace.cheby:13:10
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @decisions: D-1039, D-1235, D-2026
+//! With `CHEBY_BACKTRACE=1`, a backtrace of 101 frame lines prints the first
+//! 100 and the line `(1 more frame)`, whose count of one takes the singular.
+//! The two functions call each other, so no two lines in a row are equal and
+//! nothing folds (§11.6).
+
+fn ping(n: Int) -> Int {
+  case {
+    n == 0 => panic as "the bottom"
+    _ => 1 + pong(n)
+  }
+}
+
+fn pong(n: Int) -> Int {
+  1 + ping(n - 1)
+}
+
+fn main() {
+  let _ = pong(50)
+}

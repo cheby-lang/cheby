@@ -113,21 +113,25 @@ fn debug_error(error: Error) -> String {
 // Standard output and standard error
 
 /// Writes `text` to standard output, with no line ending.
+@std_context
 @external(native, "cheby_io_print")
 @external(js, "./io.mjs", "print")
 pub fn print(text: String)
 
 /// Writes `text` and a line ending to standard output.
+@std_context
 @external(native, "cheby_io_println")
 @external(js, "./io.mjs", "println")
 pub fn println(text: String)
 
 /// Writes `text` to standard error, with no line ending.
+@std_context
 @external(native, "cheby_io_eprint")
 @external(js, "./io.mjs", "eprint")
 pub fn eprint(text: String)
 
 /// Writes `text` and a line ending to standard error.
+@std_context
 @external(native, "cheby_io_eprintln")
 @external(js, "./io.mjs", "eprintln")
 pub fn eprintln(text: String)
@@ -141,7 +145,16 @@ pub fn write_stdout(text: String) -> Result<Nil, Error> {
 /// Writes `text` to standard error, with no line ending, and reports a
 /// failure instead of ending the program (D-306).
 pub fn write_stderr(text: String) -> Result<Nil, Error> {
-  lift(sys_write_stderr(text))
+  // 0 is the kernel's own name, `io::write_stderr`, in a world line of a
+  // case of a property (D-2029, D-2083).
+  lift(sys_write_stderr(text, 0))
+}
+
+/// `write_stderr`, whose write a world line names for the function of code
+/// `caller`: 0 for `write_stderr`'s own, or the code of the log function
+/// that the program called, with which `std::log` calls it (D-2083).
+fn write_stderr_for(text: String, caller: Int) -> Result<Nil, Error> {
+  lift(sys_write_stderr(text, caller))
 }
 
 // Standard input
@@ -497,14 +510,17 @@ test "other builds an error with its own text" {
 // system's message (see `from_os`).
 
 /// Writes to standard output through its buffer, then flushes it.
+@std_context
 @external(native, "cheby_io_sys_write_stdout")
 @external(js, "./io.mjs", "sys_write_stdout")
 fn sys_write_stdout(text: String) -> Result<Nil, (Int, String)>
 
-/// Writes to standard error.
+/// Writes to standard error. A world line names the write's decision for
+/// the function of code `caller` (D-2083).
+@std_context
 @external(native, "cheby_io_sys_write_stderr")
 @external(js, "./io.mjs", "sys_write_stderr")
-fn sys_write_stderr(text: String) -> Result<Nil, (Int, String)>
+fn sys_write_stderr(text: String, caller: Int) -> Result<Nil, (Int, String)>
 
 /// Flushes standard output, then reads one line from standard input.
 @std_context

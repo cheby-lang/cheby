@@ -1,0 +1,9 @@
+test ui_test "a caught panic of the body lets a later detached panic stand" ... FAILED
+
+---- ui_test "a caught panic of the body lets a later detached panic stand" ----
+property failed on its replay token
+panicked at tests/ui/10-concurrency/property/caught_body_panic_keeps_later_ending.cheby:25:7:
+boom from the detached fiber
+seed: 1  replay: AQECwNuRlYqGogGUmbKzko8hAA
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

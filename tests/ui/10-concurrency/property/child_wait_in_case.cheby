@@ -1,0 +1,29 @@
+// @mode: run-pass
+// @decisions: D-1971, D-2044, D-1916
+//! A fiber of a case that waits on a child waits on the system: while one fiber waits for its
+//! child to exit and the other waits to receive what the first sends then, the case is not
+//! deadlocked, and the property passes (§10.12).
+
+import std::channel
+import std::fiber
+import std::io
+import std::process
+import std::property
+
+fn main() {
+  use <- property::with_cases(3)
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(0)
+  let outcome = {
+    use owner <- fiber::scope()
+    let _ = fiber::spawn(owner, fn() {
+      let spec = process::command("sh", ["-c", "sleep 0.2; exit 3"])
+      let assert Ok(process::Exited(code)) = process::run(spec)
+      let _ = channel::send(tx, code)
+      Nil
+    })
+    channel::receive(rx)
+  }
+  let assert Ok(Ok(3)) = outcome
+  io::println("the case received its child's status")
+}

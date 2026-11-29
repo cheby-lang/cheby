@@ -1,0 +1,17 @@
+without the wrapper the property passes
+property failed after 1 case, shrunk in 11 runs
+  timer of fiber::timeout fired early at tests/ui/13-tooling/property/timer_race.cheby:29:49
+panicked at tests/ui/13-tooling/property/timer_race.cheby:39:54:
+assertion failed: received()
+seed: 0  replay: AQEC47qRq9_v_Qe17qbJ4abqAQIAAQ
+property failed on its replay token
+  timer of fiber::timeout fired early at tests/ui/13-tooling/property/timer_race.cheby:29:49
+panicked at tests/ui/13-tooling/property/timer_race.cheby:39:54:
+assertion failed: received()
+seed: 0  replay: AQEC47qRq9_v_Qe17qbJ4abqAQIAAQ
+property could not replay its token
+property failed after 2 cases, shrunk in 10 runs
+  timer of selector::select fired early at tests/ui/13-tooling/property/timer_race.cheby:51:17
+panicked at tests/ui/13-tooling/property/timer_race.cheby:59:54:
+assertion failed: selected()
+seed: 0  replay: AQECkNT5rr3ha8Px7NSFy_kHAgAB

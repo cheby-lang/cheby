@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @decisions: D-1979, D-1999, D-2009
+//! With `CHEBY_BACKTRACE=1`, a panic in a function given to a generator, raised while `for_all`
+//! draws, keeps that function's frames and those of `std::gen` that called it, and none of the
+//! frames of `std::property`, `std::random` and `std::fiber` that run the case (§11.6).
+
+import std::gen
+import std::property
+
+fn halve(n: Int) -> Int {
+  assert n < 5
+  n / 2
+}
+
+fn main() {
+  let halves = gen::map(gen::int_between(0, 9), halve)
+  use n <- property::for_all(halves)
+  assert n >= 0
+}

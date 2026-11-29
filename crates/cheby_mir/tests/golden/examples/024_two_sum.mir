@@ -93,7 +93,8 @@ bb0:
   _4: int = unbox int _3
   drop _3
   _5: value = call two_sum::describe(_2, _4) ; unwind bb1
-  tail_call std::io::println(_5)
+  _6: value = call std::io::println(_5) ; unwind bb1
+  return _6
 bb1:
   resume
 bb2:

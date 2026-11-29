@@ -639,3 +639,7 @@ test "a sorted map shows its entries in key order" {
   assert "{scores}" == "sorted_map::from_list([(a, 1), (b, 2)])"
 }
 ```
+
+## Generating values
+
+The generator of `SortedMap` values for property tests is `collections::sorted_map_of`, in [`std::gen::collections`](gen/collections.md#sorted_map_of) (D-2016).

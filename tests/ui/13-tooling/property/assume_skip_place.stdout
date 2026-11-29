@@ -1,0 +1,6 @@
+property gave up: 10 cases skipped, 0 ran
+panicked at tests/ui/13-tooling/property/assume_skip_place.cheby:35:56:
+`property::assume` skipped the case
+property gave up: 10 cases skipped, 0 ran
+panicked at tests/ui/13-tooling/property/assume_skip_place.cheby:36:65:
+a draw of `property::draw` was rejected, so the case is skipped

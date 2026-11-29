@@ -94,7 +94,7 @@ use parking_lot::Mutex;
 
 use super::fiber::{self, AfterSwitch, FiberRef, state};
 use super::park::Parker;
-use super::{MAX_THREADS, Shared, Where};
+use super::{MAX_THREADS, Shared, Where, case_hooks};
 use crate::ctx::ExecCtx;
 use crate::fiber::sanitizer;
 use crate::fiber::stack::{SlotCache, StackError, StackSlot};
@@ -999,6 +999,21 @@ impl Worker<'_> {
                 ctx.sched.state().store(state::RUNNABLE, Ordering::SeqCst);
                 self.shared.schedule(fiber, Some(self.index), Where::Global);
             }
+            AfterSwitch::HandOver(to) => {
+                // D-2041: the case holds the fiber, runnable and in no
+                // queue, and places the member it chose, now that the
+                // fiber is off its stack. `RUNNABLE` first: once the case
+                // holds it, another worker's pick may place it.
+                ctx.sched.state().store(state::RUNNABLE, Ordering::SeqCst);
+                if !case_hooks::handed_over(self.shared, fiber, to, self.index) {
+                    // Nothing was handed over, and the case does not hold
+                    // the fiber: a plain yield, as `Requeue` does, so a
+                    // pinned fiber goes back to this worker's targeted
+                    // queue behind its other work.
+                    self.pinned_yielded = ctx.sched.pinned();
+                    self.shared.schedule(fiber, Some(self.index), Where::Global);
+                }
+            }
             AfterSwitch::Park(unlock) => {
                 // SAFETY: the fiber locked it on this thread and handed it
                 // over; this is its only release.
@@ -1023,17 +1038,34 @@ impl Worker<'_> {
 
     /// Ends a park once the fiber's locks are released: `PARKING` becomes
     /// `PARKED`, or a fiber a lockless waker found `PARKING` is queued.
+    /// A member of a controlled case passes the turn in three phases
+    /// (D-2041, `sched/case.rs`): marked waiting before the exchange, the
+    /// exchange, then the next member picked through the case object
+    /// alone, since the fiber may already run elsewhere; on
+    /// `PARKING_WOKEN` the requeue goes through the case, which makes the
+    /// fiber act again.
     fn parked(&self, fiber: FiberRef) {
         // SAFETY: the fiber has just switched away and is parking; it is
         // not retired.
         let ctx = unsafe { fiber.ctx() };
+        let turn = if ctx.sched.case() == 0 {
+            None
+        } else {
+            case_hooks::parking(fiber)
+        };
         match ctx.sched.state().compare_exchange(
             state::PARKING,
             state::PARKED,
             Ordering::SeqCst,
             Ordering::SeqCst,
         ) {
-            Ok(_) => {}
+            Ok(_) => {
+                // Nothing of the fiber is read from here on: a waker may
+                // queue it, and another worker run and retire it.
+                if let Some(turn) = turn {
+                    case_hooks::parked(self.shared, turn, self.index);
+                }
+            }
             Err(state::PARKING_WOKEN) => {
                 ctx.sched.state().store(state::RUNNABLE, Ordering::SeqCst);
                 self.shared.schedule(fiber, Some(self.index), Where::Local);
@@ -1050,6 +1082,11 @@ impl Worker<'_> {
         // SAFETY: the fiber switched away for good; this worker is its
         // last user.
         let ctx = unsafe { fiber.ctx() };
+        // D-2041: a member of a case leaves its list under the case's lock
+        // before its control block goes, and passes the turn on.
+        if ctx.sched.case() != 0 {
+            case_hooks::retiring(self.shared, fiber, self.index);
+        }
         ctx.sched.state().store(state::DONE, Ordering::SeqCst);
         // SAFETY: as above.
         let slot = unsafe { ctx.sched.take_slot() };

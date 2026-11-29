@@ -1,0 +1,94 @@
+//! Generators of the data of `std::process` and `std::log`, for property
+//! tests: a child's `Status` and `Output`, and log levels (D-2016). The module
+//! is Cheby over `std::gen`, `std::process` and `std::log`, and its functions
+//! run in constants (D-1977).
+
+import std::bytes
+import std::gen
+import std::list
+import std::log
+import std::process
+import std::string
+
+/// Gives a `log::Level`: each of the four levels, equally likely. Shrinking
+/// moves toward `Debug`. The other types of `std::log` have no generator.
+pub fn log_level() -> gen::Generator<log::Level> {
+  gen::element(log::Debug, [log::Info, log::Warn, log::Error])
+}
+
+test "log_level gives levels that show and parse back" {
+  let levels = gen::sample(log_level(), 0, 20)
+  assert list::all(levels, fn(level) { log::parse(log::show(level)) == Ok(level) })
+}
+
+test "log_level gives each of the four levels" {
+  let levels = gen::sample(log_level(), 1, 100)
+  assert list::all([log::Debug, log::Info, log::Warn, log::Error], fn(level) {
+    list::contains(levels, level)
+  })
+}
+
+/// Gives a `process::Status`: `Exited(code)` with a code from 0 to 255, favoring
+/// 0, and now and then `Signaled(number)` with a signal number from 1 to 31.
+/// Shrinking moves toward `Exited(0)`. `Interrupt` is an error type and gets no
+/// generator (D-1821). `Command` and `Stream` have none, because they describe
+/// real programs, and `to_file` holds a file (D-1972).
+pub fn process_status() -> gen::Generator<process::Status> {
+  let exited = gen::map(gen::int_between(0, 255), fn(code) { process::Exited(code) })
+  let signaled = gen::map(gen::int_between(1, 31), fn(number) { process::Signaled(number) })
+  gen::frequency((9, exited), [(1, signaled)])
+}
+
+/// Gives a `process::Output`: a status from `process_status`, and short `Bytes` for
+/// `stdout` and `stderr`, mostly ASCII text. Shrinking moves toward `Exited(0)`
+/// with both streams empty.
+pub fn process_output() -> gen::Generator<process::Output> {
+  let stream = gen::map(gen::string(), bytes::from_string)
+  gen::map(gen::triple(process_status(), stream, stream), fn((ended, out, err)) {
+    process::Output { status: ended, stdout: out, stderr: err }
+  })
+}
+
+test "process_status gives exit codes from 0 to 255 and signal numbers from 1" {
+  let statuses = gen::sample(process_status(), 0, 50)
+  assert list::all(statuses, fn(status) {
+    case status {
+      process::Exited(code) => code >= 0 && code <= 255
+      process::Signaled(number) => number >= 1
+    }
+  })
+}
+
+test "process_status gives both variants, signals up to 31" {
+  let statuses = gen::sample(process_status(), 10, 300)
+  assert list::contains(statuses, process::Exited(0))
+  assert list::any(statuses, fn(status) {
+    case status {
+      process::Exited(_) => False
+      process::Signaled(_) => True
+    }
+  })
+  assert list::all(statuses, fn(status) {
+    case status {
+      process::Exited(_) => True
+      process::Signaled(number) => number <= 31
+    }
+  })
+}
+
+test "process_output gives outputs" {
+  assert list::length(gen::sample(process_output(), 0, 20)) == 20
+}
+
+test "process_output gives short streams of text" {
+  let outputs = gen::sample(process_output(), 14, 200)
+  assert list::all(outputs, fn(captured) {
+    bytes::length(captured.stdout) <= 400 && bytes::length(captured.stderr) <= 400
+  })
+  assert list::all(outputs, fn(captured) {
+    string::from_bytes(captured.stdout) != Err(Nil)
+      && string::from_bytes(captured.stderr) != Err(Nil)
+  })
+  assert list::any(outputs, fn(captured) { !bytes::is_empty(captured.stdout) })
+  assert list::any(outputs, fn(captured) { bytes::is_empty(captured.stdout) })
+}

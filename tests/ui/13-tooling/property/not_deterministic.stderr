@@ -1,0 +1,7 @@
+panicked at tests/ui/13-tooling/property/not_deterministic.cheby:27:5:
+property is not deterministic
+panicked at tests/ui/13-tooling/property/not_deterministic.cheby:29:14:
+assertion failed: n != 3
+  left: 3
+ right: 3
+seed: 0  replay: AQACxpye24XjrQ26iJno0LCADAA

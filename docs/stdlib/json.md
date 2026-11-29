@@ -396,3 +396,7 @@ test "a json error shows as a message" {
 ```
 
 The wording reads as one line after a file name, as example 011 prints it (D-400).
+
+## Generating values
+
+The generator of `Value`s for property tests is `text::json_value`, in [`std::gen::text`](gen/text.md#json_value) (D-2016).

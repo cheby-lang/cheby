@@ -15,7 +15,7 @@ bb2:
   drop _0
   _4: value = call app::show(borrow _3) ; unwind bb4
   drop _3
-  call_foreign "cheby_io_eprintln"(borrow _4) -> void
+  call_foreign "cheby_io_eprintln"(borrow const ctx, borrow _4) -> void
   drop _4
   return const i64 1
 bb3:

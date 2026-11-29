@@ -3,7 +3,8 @@
 //! after standard output is flushed, with a status outside 0 to 255 read
 //! as 255; under `cheby test` only the test that called it fails, with
 //! `process::exit called with status N`, and the run continues; in the
-//! REPL the session ends with the status.
+//! REPL the session ends with the status. Inside a case of a property the
+//! exit ends only the case, which fails and shrinks as any other (D-2056).
 //!
 //! Every `cheby` gets a fresh `CHEBY_CACHE` of its own (D-1128). The
 //! executable test links against the runtime archive next to `cheby`, so
@@ -182,4 +183,57 @@ fn process_exit_ends_the_repl_session() {
     // The text the entry printed, not its echo, which splits it.
     assert!(out.stdout.contains("bye!"), "{}", out.stdout);
     assert!(!out.stdout.contains("after"), "{}", out.stdout);
+}
+
+/// D-2056, D-1023, D-2049: under `cheby test`, `process::exit` inside a
+/// case of a property fails the case, not the run: the test's block
+/// starts `property failed after` and ends its report with
+/// `process::exit called with status 3`, the failure file gets the test's
+/// entry, and the other tests run.
+#[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn process_exit_in_a_property_fails_only_its_case() {
+    let tmp = FreshDir::create("process-exit-property").unwrap();
+    let root = package(
+        tmp.path(),
+        "exits_in_a_case",
+        "//! A property whose cases exit.\n\nimport std::gen\nimport std::process\nimport std::property\n\nfn main() {\n  Nil\n}\n\ntest \"exits in a case\" {\n  use n <- property::for_all(gen::int_between(0, 100))\n  case n > 7 {\n    True => process::exit(3)\n    False => Nil\n  }\n}\n\ntest \"passes\" {\n  assert 1 + 1 == 2\n}\n",
+    );
+    let out = cheby(&root, &["test"], None);
+    assert_eq!(out.status, Some(1), "{}\n{}", out.stdout, out.stderr);
+    for expected in [
+        "test exits_in_a_case \"exits in a case\" ... FAILED",
+        "test exits_in_a_case \"passes\" ... ok",
+        "---- exits_in_a_case \"exits in a case\" ----\nproperty failed after ",
+        "process::exit called with status 3\n",
+        "1 passed; 1 failed",
+    ] {
+        assert!(out.stdout.contains(expected), "{expected}\n{}", out.stdout);
+    }
+    let entries = std::fs::read_to_string(root.join("cheby.failures")).unwrap();
+    assert!(entries.contains("exits in a case"), "{entries}");
+}
+
+/// D-1971, D-1918, D-1962: the inherited output of a child that a case
+/// starts joins the case's capture, so under `cheby test` a failing
+/// property shows it once, from the run its report shows, though every
+/// run of the case, the shrinker's included, started a child.
+#[test]
+#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+fn process_the_output_of_a_child_in_a_case_shows_once() {
+    let tmp = FreshDir::create("process-child-in-case").unwrap();
+    let root = package(
+        tmp.path(),
+        "child_in_a_case",
+        "//! A property whose cases start a child.\n\nimport std::gen\nimport std::process\nimport std::property\n\nfn main() {\n  Nil\n}\n\ntest \"starts a child\" {\n  use n <- property::for_all(gen::int_between(0, 9))\n  let assert Ok(_) = process::run(process::command(\"sh\", [\"-c\", \"echo child of case {n}\"]))\n  assert n < 5\n}\n",
+    );
+    let out = cheby(&root, &["test"], None);
+    assert_eq!(out.status, Some(1), "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout.matches("child of case").count(),
+        1,
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("child of case 5\n"), "{}", out.stdout);
 }

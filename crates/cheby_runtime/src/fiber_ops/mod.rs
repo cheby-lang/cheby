@@ -16,8 +16,12 @@
 //! - [`yielding`]: the kernel `sys_yield_now` of `fiber::yield_now`
 //!   (D-1102).
 //! - [`channel`]: Go's `hchan` (D-704): the kernels `new`, `send` and
-//!   `receive`, the kernels `sys_send_now` and `sys_receive_now`, which
-//!   never wait (D-1099), and the handles' finalizers (D-672).
+//!   `receive`, the kernel `sys_send_for`, the send of `std::log` that a
+//!   world line names for the log function (D-2091), the kernel
+//!   `sys_receive_for`, the receive of `log::capture` that a world line
+//!   names `log::capture` (D-2093), the kernels
+//!   `sys_send_now` and `sys_receive_now`, which never wait (D-1099), and
+//!   the handles' finalizers (D-672).
 //!
 //! Every kernel here is `@std_context` (D-692): it gets the running fiber's
 //! control block first, runs its whole body in U3's `guarded` and raises
@@ -103,6 +107,20 @@
 //! unwind, every scope passes the cancellation through (D-667), and the
 //! root's catch point takes the report ([`cancel::take_deadlock_report`]).
 //!
+//! **Inside a case of a property** (D-2041, D-2043, D-2055, D-2063,
+//! D-2072): every kernel here that reads a handle's payload checks first
+//! that the handle was made in the running case ([`handles::check_in`]),
+//! and the decision points among them then decide and check for a
+//! cancellation ([`decision_point`]): `send`, `receive`, `send_now`,
+//! `receive_now`, `select`, `select_now`, `spawn`, `spawn_with_stack`,
+//! `join`, `cancel`, `yield_now` and the close of a scope that the case
+//! made, other than the case's own, which checks no handle
+//! ([`scope::cheby_rt_scope_close`]). `channel::new`, `selector::new`,
+//! `receive`, `after` and `take_selected` decide nothing; `receive` and
+//! `after` check the selector's base. Outside every case all of it is one
+//! load of the fiber's case word. The thread backend checks handles too,
+//! and its decisions change nothing (D-2036, D-2072).
+//!
 //! **Wait sites** (D-856, D-858): the five waiting kernels (`send`,
 //! `receive`, `join`, `select` and a scope's close), and `std::time`'s
 //! `sys_sleep` (`crate::time`, D-1058), record the operation
@@ -143,9 +161,11 @@ use parking_lot::Mutex;
 
 use crate::abi::Word;
 use crate::ctx::ExecCtx;
+use crate::handles::{self, HandleKind};
 use crate::panic::fatal;
 use crate::rc;
-use crate::sched::DetachedGroup;
+use crate::sched::{DetachedGroup, case_hooks};
+use crate::unwind::raise::raise_cancel;
 
 use self::scope::ScopeState;
 
@@ -188,6 +208,10 @@ pub(crate) struct FiberConc {
     /// inherits its domain (D-691). Set before the fiber is first queued;
     /// `None` for an isolated entry.
     group: Mutex<Option<Arc<DetachedGroup>>>,
+    /// The property the fiber runs, and an isolated entry's own counter
+    /// and session (D-1964, D-1986, `crate::property`). Its lock is a
+    /// leaf, next to the group's.
+    pub(crate) property: crate::property::PropertySlot,
 }
 
 /// Why a scope failed (architecture §5.3), as `take_failure` reports it.
@@ -302,7 +326,7 @@ type Entry = (
     clippy::too_many_lines,
     reason = "one entry per kernel, read as a table"
 )]
-fn all() -> [Entry; 20] {
+fn all() -> [Entry; 22] {
     [
         (
             "cheby_selector_sys_new",
@@ -353,9 +377,21 @@ fn all() -> [Entry; 20] {
             "Word",
         ),
         (
+            "cheby_channel_sys_send_for",
+            channel::cheby_channel_sys_send_for as *const u8,
+            &["Word", "Word", "i64"],
+            "Word",
+        ),
+        (
             "cheby_channel_receive",
             channel::cheby_channel_receive as *const u8,
             &["Word"],
+            "Word",
+        ),
+        (
+            "cheby_channel_sys_receive_for",
+            channel::cheby_channel_sys_receive_for as *const u8,
+            &["Word", "i64"],
             "Word",
         ),
         (
@@ -477,6 +513,68 @@ pub(crate) unsafe fn running<'a>(ctx: *mut ExecCtx) -> &'a ExecCtx {
     }
 }
 
+/// The entry of a decision point here inside a case of a property (D-2041,
+/// D-2043): the check of `handle`, when the kernel reads one (D-2055),
+/// then the decision of the operation `op` ([`decide`]). One load of the
+/// fiber's case word outside a case. A kernel calls it first inside its
+/// guard, before it reads a payload, locks, reserves, allocates or arms
+/// anything, so a raise leaves nothing to undo (`handles::payload_in`'s
+/// rule), and the payload it then reads is checked.
+///
+/// # Safety
+///
+/// `ctx` is `me`, the running fiber's control block, reached through an
+/// `@std_context` wrapper, and `handle` a live handle of its kind,
+/// borrowed.
+#[inline]
+pub(crate) unsafe fn decision_point(
+    ctx: *mut ExecCtx,
+    me: &ExecCtx,
+    handle: Option<(Word, HandleKind)>,
+    op: &'static str,
+) {
+    let case = me.sched.case();
+    if case != 0 {
+        // SAFETY: forwarded from the caller.
+        unsafe { decision_point_in(ctx, me, case, handle, op) };
+    }
+}
+
+/// [`decision_point`] in the case `case`.
+///
+/// # Safety
+///
+/// As for [`decision_point`].
+#[cold]
+#[inline(never)]
+unsafe fn decision_point_in(
+    ctx: *mut ExecCtx,
+    me: &ExecCtx,
+    case: u64,
+    handle: Option<(Word, HandleKind)>,
+    op: &'static str,
+) {
+    if let Some((word, kind)) = handle {
+        // SAFETY: forwarded from the caller.
+        unsafe { handles::check_in(me, case, word, kind) };
+    }
+    decide(ctx, me, op);
+}
+
+/// The decision of the operation `op` at a kernel's entry inside a case
+/// (`case_hooks::decide_here`, D-2041), then the check for a cancellation that
+/// every kernel here makes after it, since all of them may raise: the
+/// decision may end the case by its limit and cancel the fiber with the
+/// case's scope (D-2037), and a fiber that handed its turn over may have
+/// been cancelled while it waited for the turn back (D-2042). Nothing
+/// outside a case.
+pub(crate) fn decide(ctx: *mut ExecCtx, me: &ExecCtx, op: &'static str) {
+    case_hooks::decide_here(me, op);
+    if cancel::check(me).is_err() {
+        raise_cancel(Some(ctx));
+    }
+}
+
 /// One owned reference to a Cheby value, released when the guard is
 /// dropped, also when a raise unwinds the kernel's Rust frames (D-697,
 /// I-4).
@@ -534,6 +632,8 @@ mod cancel_models;
 mod cancel_races;
 #[cfg(test)]
 mod cancel_tests;
+#[cfg(test)]
+mod case_tests;
 #[cfg(test)]
 pub(crate) mod detached_tests;
 #[cfg(test)]

@@ -969,7 +969,7 @@ pub(super) fn failed_fiber(me: &ExecCtx) -> Word {
     let cell = Arc::new(JoinCell::default());
     assert_eq!(cell.finish(Outcome::Failed), None);
     // SAFETY: the running fiber's context.
-    unsafe { handles::new_handle(ctx_of(me), HandleKind::Fiber, Box::new(FiberHandle(cell))) }
+    unsafe { handles::new_handle(ctx_of(me), HandleKind::Fiber, FiberHandle(cell)) }
 }
 
 /// D-668: joining a fiber that failed panics with `joined fiber failed`.

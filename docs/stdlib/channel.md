@@ -337,6 +337,7 @@ pub fn receive_now<T>(receiver: Receiver<T>) -> Option<Result<T, Nil>>
 
 Returns `Some` of what [`receive`](#receive) would return when `receive` would not wait, and `None` otherwise (D-1099). So `Some(Ok(value))` takes the next value, from the buffer or from a sender waiting on a capacity-0 channel, `Some(Err(Nil))` means that the channel is closed and empty, and `None` that it is empty and some `Sender` still exists. It never waits.
 
+- **Tail calls.** `send_now` and `receive_now` call no function value, so a tail call to one keeps its caller's frame, and inside a case of a property the panic for a `Sender` or `Receiver` from outside the case and a line of the case's world name the call ([§5.15.3](../spec/05-expressions.md#5153-guaranteed-tail-calls), D-2076).
 - **Cost:** O(1). Informative.
 
 ```cheby

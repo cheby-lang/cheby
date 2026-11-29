@@ -287,3 +287,7 @@ test "a type's own compare is called, and ties pop in a fixed order" {
 ```
 
 `names` joins the names of the jobs in pop order.
+
+## Generating values
+
+The generator of `Heap` values for property tests is `collections::heap_of`, in [`std::gen::collections`](gen/collections.md#heap_of) (D-2016).

@@ -551,3 +551,7 @@ test "an ordered map shows its entries in order" {
   assert "{scores}" == "ordered_map::from_list([(b, 2), (a, 1)])"
 }
 ```
+
+## Generating values
+
+The generator of `OrderedMap` values for property tests is `collections::ordered_map_of`, in [`std::gen::collections`](gen/collections.md#ordered_map_of) (D-2016).

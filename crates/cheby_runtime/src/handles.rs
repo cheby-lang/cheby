@@ -16,18 +16,20 @@
 //! as for a value of an external type (D-233, D-590), through the kinds'
 //! `handle` flag ([`CustomKind::handle`]).
 //!
-//! (D-750) The objects of kinds 40 to 43, 45 to 47 and 49 to 51 are 24 bytes:
-//! the header, a pointer to the boxed Rust payload ([`HandlePayload`]), and
-//! a pointer to the payload's vtable. The payload is shared by every copy
-//! of the value (copies share the object), so it is `Send + Sync`. When the
-//! last reference goes, the kind's finalizer hands the payload to
-//! [`HandlePayload::finalize`], once, from the free worklist (D-703): it
-//! gives the Cheby words the payload owns to `release`, which feeds the
-//! worklist, and must never block, suspend, raise or run Cheby code, or
-//! depend on a current fiber (D-1311). The
-//! selector node (44) is the header and five uniform words, all visited as
-//! children, so freeing, freezing and shared marking see them; it has no
-//! finalizer (architecture.md §7.3: one arm and the previous node).
+//! (D-750) The objects of kinds 40 to 43, 45 to 47 and 49 to 51 are 24
+//! bytes: the header, a pointer to the boxed Rust payload
+//! ([`HandlePayload`], boxed with its stamp as [`Stamped`]), and a pointer
+//! to the payload's vtable. The payload is shared by every copy of the
+//! value (copies share the object), so it is `Send + Sync`. When the last
+//! reference goes, the kind's finalizer moves the payload out of its box,
+//! frees the box and hands the payload to [`HandlePayload::finalize`],
+//! once, from the free worklist (D-703): it gives the Cheby words the
+//! payload owns to `release`, which feeds the worklist, and must never
+//! block, suspend, raise or run Cheby code, or depend on a current fiber
+//! (D-1311). The selector node (44) is the header and five uniform words,
+//! all visited as children, so freeing, freezing and shared marking see
+//! them; it has no finalizer (architecture.md §7.3: one arm and the
+//! previous node).
 //!
 //! # Captured contexts
 //!
@@ -49,7 +51,7 @@
 //! | ---- | ----------------------- | ----------------------- | ---------------------- |
 //! | 0    | the previous node       | the previous node       | `Int` 0                |
 //! | 1    | `Int` 0                 | `Int` 1                 | `Int` 2                |
-//! | 2    | the `Receiver`          | the span's seconds      | `Int` 0                |
+//! | 2    | the `Receiver`          | the span's seconds      | the stamp, an `Int`    |
 //! | 3    | `Int` 0                 | the span's nanoseconds  | `Int` 0                |
 //! | 4    | the apply closure       | the apply closure       | `Int` 0                |
 //!
@@ -59,6 +61,22 @@
 //! boxed outside 63 bits). The kernels of `fiber_ops::select` read the
 //! words.
 //!
+//! # Stamps
+//!
+//! Every handle with a payload remembers the case of the property that
+//! made it (D-1840, D-2055): its payload is boxed as [`Stamped`], whose
+//! first word is the creating fiber's case word (D-2038), 0 outside every
+//! case, or [`STAMP_ANY`] for a standard stream's `File`, which crosses
+//! a case's boundary in both directions. The object stays 24 bytes
+//! (D-750). An empty selector node holds its stamp in word 2, as an
+//! `Int`, so a selector carries the case of its base, whatever case its
+//! arms were added in. [`payload_in`] and the `check_` functions refuse a
+//! handle from outside the running case with the panic `a <kind> from
+//! outside the case was used inside it`, located at the user's call
+//! (D-2032). Nothing is checked on a fiber outside every case, so a stamp
+//! seen there is never an error, and a release or a finalizer never
+//! checks (D-2055).
+//!
 //! The kinds are registered once per process, from the layout table's
 //! builtin initialization ([`register`]), before any object exists.
 
@@ -66,29 +84,47 @@ use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Once;
 
-use crate::abi::{self, LayoutId, Word, layout as ids};
+use crate::abi::{self, LayoutId, PanicKind, Word, layout as ids};
 use crate::alloc;
+use crate::backtrace::{self, Start};
 use crate::ctx::ExecCtx;
 use crate::layout::{self, CustomKind, LayoutInfo};
+use crate::locate::{self, Location};
 use crate::object::{self, scan_and_layout, word_to_ptr};
-use crate::panic::fatal;
+use crate::panic::{PanicReport, UNKNOWN_LOCATION, fatal};
 
 /// The Rust state behind a `Sender`, `Receiver`, `Fiber` or `Scope` handle
-/// (kinds 40 to 43), a `File`, `Listener` or `Connection` (45 to 47), or
-/// a `Child`, `Reader` or `Writer` (49 to 51), owned by
-/// the handle object and shared by every copy
-/// of the value.
-pub(crate) trait HandlePayload: Send + Sync + 'static {
-    /// Runs once, when the last reference to the handle goes away, on the
-    /// fiber that released it (D-171, D-703), or, when a package's
-    /// `@blocking` call released it, at once on the thread that acts for
-    /// the call's fiber, with no fiber current (D-1311). Gives every Cheby
-    /// word the payload owns to `release`, which frees it through the free
-    /// worklist when that was its last reference. Never blocks, suspends,
-    /// raises or runs Cheby code, and needs no current fiber; it may take a
-    /// runtime lock for O(1) work and wake fibers. A Rust panic in it ends
-    /// the process.
-    fn finalize(self: Box<Self>, release: &mut dyn FnMut(Word));
+/// (kinds 40 to 43), a `File`, `Listener` or `Connection` (45 to 47), or a
+/// `Child`, `Reader` or `Writer` (49 to 51), owned by the handle object and
+/// shared by every copy of the value.
+pub(crate) trait HandlePayload: Sized + Send + Sync + 'static {
+    /// Runs once, with the payload moved out of its box, which is freed
+    /// already (the box holds the stamp beside it, [`Stamped`]), when the
+    /// last reference to the handle goes away, on the fiber that released
+    /// it (D-171, D-703), or, when a package's `@blocking` call released
+    /// it, at once on the thread that acts for the call's fiber, with no
+    /// fiber current (D-1311). Gives every Cheby word the payload owns to
+    /// `release`, which frees it through the free worklist when that was its
+    /// last reference. Never blocks, suspends, raises or runs Cheby code,
+    /// and needs no current fiber; it may take a runtime lock for O(1) work
+    /// and wake fibers. A Rust panic in it ends the process.
+    fn finalize(self, release: &mut dyn FnMut(Word));
+}
+
+/// The stamp of a handle that crosses a case's boundary in both
+/// directions: a standard stream's `File` (D-2055). No case has this id,
+/// since ids count up from 1 (D-2038).
+pub(crate) const STAMP_ANY: u64 = u64::MAX;
+
+/// A handle's boxed payload with its stamp (module documentation): the
+/// stamp first, so [`stamp`] reads it without knowing `P`.
+#[repr(C)]
+struct Stamped<P> {
+    /// The creating fiber's case word, 0 outside every case, or
+    /// [`STAMP_ANY`].
+    stamp: u64,
+    /// The payload.
+    inner: P,
 }
 
 /// The handle kinds with a payload: 40 to 43, 45 to 47 and 49 to 51.
@@ -143,6 +179,29 @@ impl HandleKind {
             Self::Reader => ids::READER,
             Self::Writer => ids::WRITER,
         }
+    }
+
+    /// The kind's registered layout.
+    fn custom(self) -> &'static CustomKind {
+        match self {
+            Self::Sender => &SENDER_KIND,
+            Self::Receiver => &RECEIVER_KIND,
+            Self::Fiber => &FIBER_KIND,
+            Self::Scope => &SCOPE_KIND,
+            Self::File => &FILE_KIND,
+            Self::Listener => &LISTENER_KIND,
+            Self::Connection => &CONNECTION_KIND,
+            Self::Child => &CHILD_KIND,
+            Self::Reader => &READER_KIND,
+            Self::Writer => &WRITER_KIND,
+        }
+    }
+
+    /// The bare type name of the kind, as the handle panic names it
+    /// (D-2055): `Sender`, …, `Child`, `Reader` or `Writer`, never with
+    /// its module.
+    pub(crate) fn name(self) -> &'static str {
+        self.custom().name
     }
 }
 
@@ -235,6 +294,64 @@ pub(crate) unsafe fn selector_words(word: Word) -> [Word; SELECTOR_WORDS] {
     words
 }
 
+/// The word of an empty selector node that holds its stamp.
+const SELECTOR_STAMP: usize = 2;
+
+/// `selector::new`'s value: an empty selector node (tag 2), owned,
+/// stamped with the case word of `ctx` (or of the current fiber for a
+/// null `ctx`) in word 2 (D-2055).
+///
+/// # Safety
+///
+/// `ctx` is null or the running fiber's control block.
+#[must_use]
+pub(crate) unsafe fn new_empty_selector(ctx: *mut ExecCtx) -> Word {
+    // SAFETY: forwarded from the caller.
+    let stamp = unsafe { stamp_of(ctx) };
+    let Some(stamp) = i64::try_from(stamp).ok().and_then(abi::tag_int) else {
+        fatal(format_args!(
+            "a selector's stamp {stamp} is not a small `Int`"
+        ))
+    };
+    let zero = crate::values::int_word(0);
+    new_selector_node([
+        zero,
+        crate::values::int_word(SELECTOR_EMPTY),
+        stamp,
+        zero,
+        zero,
+    ])
+}
+
+/// The stamp of the selector `selector`: that of its base, the empty
+/// node every list ends with (D-2055), found by following the previous
+/// nodes. A base whose stamp word is not a small `Int`, or a list that
+/// ends without a base, as one a test built, reads as 0.
+///
+/// # Safety
+///
+/// `selector` is a live selector node made by [`new_selector_node`].
+pub(crate) unsafe fn selector_stamp(selector: Word) -> u64 {
+    let mut node = selector;
+    loop {
+        // SAFETY: forwarded from the caller for the first node; a node
+        // owns its previous one, which is live while it is.
+        let words = unsafe { selector_words(node) };
+        if abi::is_tagged_int(words[1]) && abi::untag_int(words[1]) == SELECTOR_EMPTY {
+            let stamp = words[SELECTOR_STAMP];
+            return if abi::is_tagged_int(stamp) {
+                u64::try_from(abi::untag_int(stamp)).unwrap_or(0)
+            } else {
+                0
+            };
+        }
+        if abi::is_tagged_int(words[0]) {
+            return 0;
+        }
+        node = words[0];
+    }
+}
+
 /// Allocates a captured context (kind 48) with count 1, charged to the
 /// current domain, as [`new_selector_node`] is: it holds `map`, a
 /// bindings map word (0 for the empty context), and `stream`, the state of
@@ -318,26 +435,32 @@ impl<P: HandlePayload> VtableOf<P> {
     };
 }
 
-/// [`PayloadVtable::finalize`] of the payload type `P`.
+/// [`PayloadVtable::finalize`] of the payload type `P`: moves the payload
+/// out of its box, frees the box, and finalizes the payload.
 ///
 /// # Safety
 ///
-/// `data` is the pointer [`new_handle`] took from a `Box<P>`, given here
-/// once.
+/// `data` is the pointer [`new_handle_stamped`] took from a
+/// `Box<Stamped<P>>`, given here once.
 unsafe fn finalize_payload<P: HandlePayload>(data: *mut (), release: &mut dyn FnMut(Word)) {
-    // SAFETY: forwarded from the caller: the box's own pointer, released
-    // once, so the box is rebuilt and dropped once.
-    let payload = unsafe { Box::from_raw(data.cast::<P>()) };
-    payload.finalize(release);
+    // The box is freed at the end of the block, before `finalize` runs.
+    let inner = {
+        // SAFETY: forwarded from the caller: the box's own pointer,
+        // released once, so the box is rebuilt and dropped once.
+        let stamped = unsafe { Box::from_raw(data.cast::<Stamped<P>>()) };
+        let Stamped { inner, .. } = *stamped;
+        inner
+    };
+    inner.finalize(release);
 }
 
-/// The payload pointer and the vtable of a handle object of kinds 40 to
-/// 43.
+/// The pointer to the boxed [`Stamped`] payload and the vtable of a
+/// handle object with a payload.
 ///
 /// # Safety
 ///
 /// `obj` points to a live (or dying) handle object with a payload made
-/// by [`new_handle`].
+/// by [`new_handle_stamped`].
 #[expect(
     clippy::cast_ptr_alignment,
     reason = "objects are 8-aligned and the two pointers are at offsets 8 and 16"
@@ -357,21 +480,40 @@ unsafe fn parts(obj: *const u8) -> (*mut (), &'static PayloadVtable) {
 
 /// Allocates a handle of `kind` that owns `payload`, with count 1, charged
 /// to `ctx`'s domain (or, with a null `ctx`, the current fiber's or the
-/// host's). A request that cannot be served ends as
+/// host's), stamped with that fiber's case word (D-2038, D-2055), or 0
+/// for host code. A request that cannot be served ends as
 /// [`alloc::out_of_memory`] says, and the payload is then dropped without
 /// being finalized.
 ///
 /// # Safety
 ///
 /// `ctx` is null or the running fiber's control block.
+pub(crate) unsafe fn new_handle<P: HandlePayload>(
+    ctx: *mut ExecCtx,
+    kind: HandleKind,
+    payload: P,
+) -> Word {
+    // SAFETY: forwarded from the caller.
+    let stamp = unsafe { stamp_of(ctx) };
+    // SAFETY: forwarded from the caller.
+    unsafe { new_handle_stamped(ctx, kind, payload, stamp) }
+}
+
+/// [`new_handle`] with the stamp `stamp`: [`STAMP_ANY`] for a standard
+/// stream (D-2055).
+///
+/// # Safety
+///
+/// As for [`new_handle`].
 #[expect(
     clippy::cast_ptr_alignment,
     reason = "objects are 8-aligned and the two pointers are at offsets 8 and 16"
 )]
-pub(crate) unsafe fn new_handle<P: HandlePayload>(
+pub(crate) unsafe fn new_handle_stamped<P: HandlePayload>(
     ctx: *mut ExecCtx,
     kind: HandleKind,
-    payload: Box<P>,
+    payload: P,
+    stamp: u64,
 ) -> Word {
     register();
     // SAFETY: forwarded from the caller.
@@ -380,7 +522,11 @@ pub(crate) unsafe fn new_handle<P: HandlePayload>(
     // control block, live while it runs.
     #[cfg(debug_assertions)]
     alloc::count_new_kind(unsafe { ctx.as_ref() }, kind.id());
-    let data = Box::into_raw(payload).cast::<()>();
+    let data = Box::into_raw(Box::new(Stamped {
+        stamp,
+        inner: payload,
+    }))
+    .cast::<()>();
     // SAFETY: a fresh 24-byte, 8-aligned object: the payload pointer goes
     // at offset 8, the vtable pointer at 16.
     unsafe {
@@ -401,6 +547,26 @@ pub(crate) unsafe fn new_handle<P: HandlePayload>(
 /// `word` is a live handle of `kind` made by [`new_handle`] with a payload
 /// of type `P`, and stays live for `'a`.
 pub(crate) unsafe fn payload<'a, P: HandlePayload>(word: Word, kind: HandleKind) -> &'a P {
+    // SAFETY: forwarded from the caller.
+    let (data, vtable) = unsafe { checked_parts(word, kind) };
+    if cfg!(debug_assertions) && (vtable.type_id)() != TypeId::of::<P>() {
+        fatal(format_args!(
+            "reading a `{kind:?}` handle with the wrong payload type"
+        ));
+    }
+    // SAFETY: the payload is a live `Stamped<P>` (checked above in debug
+    // builds), owned by the handle, which the caller keeps live for `'a`;
+    // it is only ever shared.
+    unsafe { &(*data.cast::<Stamped<P>>()).inner }
+}
+
+/// [`parts`] of the handle `word`. Debug builds check that it is a live
+/// handle of `kind`, and end the process otherwise.
+///
+/// # Safety
+///
+/// `word` is a live handle of `kind` made by [`new_handle_stamped`].
+unsafe fn checked_parts(word: Word, kind: HandleKind) -> (*mut (), &'static PayloadVtable) {
     let obj = word_to_ptr(word);
     if cfg!(debug_assertions) {
         if abi::is_tagged_int(word) || word == 0 {
@@ -420,16 +586,141 @@ pub(crate) unsafe fn payload<'a, P: HandlePayload>(word: Word, kind: HandleKind)
         }
     }
     // SAFETY: forwarded from the caller: a live handle with a payload.
-    let (data, vtable) = unsafe { parts(obj) };
-    if cfg!(debug_assertions) && (vtable.type_id)() != TypeId::of::<P>() {
-        fatal(format_args!(
-            "reading a `{kind:?}` handle with the wrong payload type"
-        ));
+    unsafe { parts(obj) }
+}
+
+/// The stamp of the handle `word` (module documentation). Debug builds
+/// check it as [`payload`] does.
+///
+/// # Safety
+///
+/// `word` is a live handle of `kind` made by [`new_handle_stamped`].
+pub(crate) unsafe fn stamp(word: Word, kind: HandleKind) -> u64 {
+    // SAFETY: forwarded from the caller.
+    let (data, _) = unsafe { checked_parts(word, kind) };
+    // SAFETY: the payload is a live `Stamped<_>`, `repr(C)` with the
+    // stamp as its first, 8-aligned word.
+    unsafe { data.cast::<u64>().read() }
+}
+
+/// The stamp a handle made for `ctx` gets: the case word of `ctx`, or of
+/// the current fiber for a null `ctx` (D-2038); 0 for host code.
+///
+/// # Safety
+///
+/// `ctx` is null or the running fiber's control block.
+unsafe fn stamp_of(ctx: *mut ExecCtx) -> u64 {
+    // SAFETY: forwarded from the caller: null or the running fiber's
+    // control block, live while it runs.
+    unsafe { ctx.as_ref() }
+        .or_else(crate::entry::current_fiber)
+        .map_or(0, |fiber| fiber.sched.case())
+}
+
+/// Whether a fiber in case `case` (not 0) may use a handle stamped
+/// `stamp`: one made in that case, or a standard stream (D-2055).
+#[inline]
+pub(crate) const fn admits(stamp: u64, case: u64) -> bool {
+    stamp == case || stamp == STAMP_ANY
+}
+
+/// [`payload`] for the running fiber `me`, checked (D-1840, D-2055): in a
+/// case, a handle made outside it raises `a <kind> from outside the case
+/// was used inside it` ([`check_in`]). Outside every case it is
+/// [`payload`] and one load. A kernel calls it first inside its guard,
+/// before it locks, reserves or arms anything, so the raise leaves nothing
+/// to undo.
+///
+/// Call it only from a kernel reached through an `@std_context` wrapper,
+/// first inside the kernel's guard: the wrapper publishes the wait frame
+/// just before the call, so the panic is located at the user's call
+/// (D-2032). Generated code never clears that word, and a frame left by an
+/// earlier kernel can lie above the stack position again once the stack
+/// regrows; it would then locate the panic at a wrong call. The walk is
+/// bounds-checked, so it never crashes.
+///
+/// # Safety
+///
+/// As for [`payload`]; `me` is the running fiber's control block.
+#[inline]
+pub(crate) unsafe fn payload_in<'a, P: HandlePayload>(
+    me: &ExecCtx,
+    word: Word,
+    kind: HandleKind,
+) -> &'a P {
+    let case = me.sched.case();
+    if case != 0 {
+        // SAFETY: forwarded from the caller.
+        unsafe { check_in(me, case, word, kind) };
     }
-    // SAFETY: the payload is a live `P` (checked above in debug builds),
-    // owned by the handle, which the caller keeps live for `'a`; it is
-    // only ever shared.
-    unsafe { &*data.cast::<P>() }
+    // SAFETY: forwarded from the caller.
+    unsafe { payload(word, kind) }
+}
+
+/// Raises the handle panic on `me`, which runs in case `case` (not 0),
+/// unless the handle `word` was made in that case or crosses (D-2055).
+/// For a kernel that has tested the case word already, as one that also
+/// decides does (one test for both). Its caller keeps to [`payload_in`]'s
+/// rule: an `@std_context` kernel, first inside its guard.
+///
+/// # Safety
+///
+/// `word` is a live handle of `kind` made by [`new_handle_stamped`]; `me`
+/// is the running fiber's control block.
+#[inline]
+pub(crate) unsafe fn check_in(me: &ExecCtx, case: u64, word: Word, kind: HandleKind) {
+    // SAFETY: forwarded from the caller.
+    if !admits(unsafe { stamp(word, kind) }, case) {
+        outside_handle(me, kind.name());
+    }
+}
+
+/// Raises the handle panic of a `Selector` on `me`, which runs in case
+/// `case` (not 0), unless the base of `selector` was made in that case:
+/// the base decides, whatever case the arms were added in (D-2055). The
+/// arms' `Receiver`s are checked by the caller, which keeps to
+/// [`payload_in`]'s rule: an `@std_context` kernel, first inside its guard.
+///
+/// # Safety
+///
+/// `selector` is a live selector node made by [`new_selector_node`];
+/// `me` is the running fiber's control block.
+pub(crate) unsafe fn check_selector_in(me: &ExecCtx, case: u64, selector: Word) {
+    // SAFETY: forwarded from the caller.
+    if !admits(unsafe { selector_stamp(selector) }, case) {
+        outside_handle(me, SELECTOR_KIND.name);
+    }
+}
+
+/// The handle panic (D-1850, D-2055): `a <name> from outside the case was
+/// used inside it`, an `Explicit` panic located at the call in the
+/// user's code that reached the kernel, found from the fiber's published
+/// wait frame as a deadlock line is, with its backtrace starting there
+/// (D-2032, D-1040); `<unknown location>` when no frame is published.
+/// Nothing is held when it raises.
+#[cold]
+#[inline(never)]
+fn outside_handle(me: &ExecCtx, name: &'static str) -> ! {
+    let message = format!("a {name} from outside the case was used inside it");
+    let location =
+        wait_location(me).map_or_else(|| UNKNOWN_LOCATION.to_owned(), |at| at.to_string());
+    crate::unwind::raise::raise_from_wait(
+        Some(std::ptr::from_ref(me).cast_mut()),
+        PanicReport::new(PanicKind::Explicit, Some(&message), &location),
+    )
+}
+
+/// The location of the call outside package `std` that reached the
+/// running fiber `me`'s kernel: the walk of [`locate::locate`] from its
+/// published wait frame (D-856, D-868), when that frame lies in its stack
+/// above the current position ([`backtrace::wait_start`]); `None`
+/// otherwise.
+fn wait_location(me: &ExecCtx) -> Option<Location> {
+    let (low, high) = me.stack_bounds();
+    match backtrace::wait_start(me.wait_frame(), crate::panic::stack_position(), high) {
+        Start::Wait { fp } => locate::locate(fp, low, high),
+        Start::Unknown | Start::Frame { .. } | Start::Named { .. } => None,
+    }
 }
 
 unsafe fn handle_size(_: Word) -> u64 {
@@ -567,8 +858,12 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::alloc::{Domain, with_domain};
+    use crate::entry::{EntryConfig, EntryMode, EntryOutcome, run_task};
     use crate::generic::{self, Reached};
+    use crate::locate::FRAME_ALIGN;
     use crate::rc;
+    use crate::unwind::guard::guarded;
+    use crate::unwind::record::{UnwindRecord, take_unwound};
     use crate::values::{int_word, string, tuple};
 
     /// A payload that counts its finalizations and owns some words.
@@ -579,7 +874,7 @@ pub(crate) mod tests {
     }
 
     impl HandlePayload for Counted {
-        fn finalize(self: Box<Self>, release: &mut dyn FnMut(Word)) {
+        fn finalize(self, release: &mut dyn FnMut(Word)) {
             self.finalized.fetch_add(1, Ordering::Relaxed);
             for word in &self.owned {
                 release(*word);
@@ -593,10 +888,10 @@ pub(crate) mod tests {
         finalized: &Arc<AtomicUsize>,
         owned: Vec<Word>,
     ) -> Word {
-        let payload = Box::new(Counted {
+        let payload = Counted {
             finalized: Arc::clone(finalized),
             owned,
-        });
+        };
         // SAFETY: a null context charges the host thread's domain.
         unsafe { new_handle(std::ptr::null_mut(), kind, payload) }
     }
@@ -813,6 +1108,337 @@ pub(crate) mod tests {
         assert_eq!((domain.live_objects(), domain.live_bytes()), (0, 0));
     }
 
+    /// Runs `body` on an isolated entry of its own; it releases every word
+    /// it makes and leaves the fiber's case word at 0.
+    fn on_entry(body: impl FnOnce(&ExecCtx) + Send + 'static) {
+        // SAFETY: the task follows the runtime's conventions: it releases
+        // every word it makes.
+        let outcome = unsafe {
+            run_task(&EntryConfig::new(EntryMode::Test), move || {
+                body(crate::entry::current_fiber().unwrap());
+                1
+            })
+        };
+        assert_eq!(outcome.unwrap(), EntryOutcome::Returned(1));
+    }
+
+    fn ctx_of(me: &ExecCtx) -> *mut ExecCtx {
+        std::ptr::from_ref(me).cast_mut()
+    }
+
+    /// A handle of `kind` with an empty `Counted` payload, made for `me`.
+    fn made_by(me: &ExecCtx, kind: HandleKind, finalized: &Arc<AtomicUsize>) -> Word {
+        let payload = Counted {
+            finalized: Arc::clone(finalized),
+            owned: Vec::new(),
+        };
+        // SAFETY: the running fiber's control block.
+        unsafe { new_handle(ctx_of(me), kind, payload) }
+    }
+
+    /// The report of the panic that `body` raised on `me` under a
+    /// kernel's guard, with the flag cleared; `None` when it raised nothing.
+    fn raised(me: &ExecCtx, body: impl FnOnce()) -> Option<PanicReport> {
+        guarded(Some(ctx_of(me)), body);
+        match take_unwound(me) {
+            None => None,
+            Some(UnwindRecord::Panic(report)) => Some(report),
+            Some(other) => panic!("not a panic: {other:?}"),
+        }
+    }
+
+    /// The message of the panic that a checked read of the handle `word`
+    /// of `kind` raises on `me`, which must be the `Explicit` handle
+    /// panic, at `<unknown location>` since no wait frame is published;
+    /// `None` when the read passes.
+    fn refused(me: &ExecCtx, word: Word, kind: HandleKind) -> Option<String> {
+        let mut read = None;
+        let report = raised(me, || {
+            // SAFETY: a live handle of `kind` with a `Counted` payload.
+            let payload = unsafe { payload_in::<Counted>(me, word, kind) };
+            read = Some(payload.owned.len());
+        });
+        report.map(|report| {
+            assert_eq!(report.kind, PanicKind::Explicit);
+            assert_eq!(report.location, UNKNOWN_LOCATION);
+            assert_eq!(read, None, "the payload was read before the raise");
+            report.message
+        })
+    }
+
+    /// D-750 and the stamps: a handle keeps the stamp it was made with,
+    /// beside its payload, in an object that stays 24 bytes; its finalizer
+    /// runs once and gets the payload whole.
+    #[test]
+    fn a_handle_keeps_its_stamp_beside_its_payload() {
+        assert_eq!(HANDLE_SIZE, 24);
+        let domain = Domain::new();
+        with_domain(Arc::clone(&domain), || {
+            for kind in KINDS {
+                let finalized = Arc::new(AtomicUsize::new(0));
+                let owned = string("owned by the payload");
+                let before = domain.live_bytes();
+                // Host code is in no case.
+                let host = counted(kind, &finalized, vec![int_word(4)]);
+                let given = Counted {
+                    finalized: Arc::clone(&finalized),
+                    owned: vec![owned],
+                };
+                // SAFETY: a null context charges the host thread's domain.
+                let stamped = unsafe { new_handle_stamped(std::ptr::null_mut(), kind, given, 7) };
+                let given = Counted {
+                    finalized: Arc::clone(&finalized),
+                    owned: Vec::new(),
+                };
+                // SAFETY: as above.
+                let any =
+                    unsafe { new_handle_stamped(std::ptr::null_mut(), kind, given, STAMP_ANY) };
+                // SAFETY: live handles of `kind`.
+                unsafe {
+                    assert_eq!(stamp(host, kind), 0);
+                    assert_eq!(stamp(stamped, kind), 7);
+                    assert_eq!(stamp(any, kind), STAMP_ANY);
+                    assert_eq!(payload::<Counted>(host, kind).owned, [int_word(4)]);
+                    assert_eq!(payload::<Counted>(stamped, kind).owned, [owned]);
+                }
+                // Three handles and the payload's string: the handles are
+                // 24 bytes each, the stamp is not among them.
+                assert_eq!(domain.live_objects(), 4);
+                assert_eq!(domain.live_bytes() - before, 3 * 24);
+                release([host, stamped, any]);
+                assert_eq!(finalized.load(Ordering::Relaxed), 3, "{kind:?}");
+                assert_eq!((domain.live_objects(), domain.live_bytes()), (0, 0));
+            }
+        });
+    }
+
+    /// D-2038, D-2055: a handle and an empty selector take the case word
+    /// of the fiber that makes them, also through a null context; a
+    /// selector's stamp is its base's, whatever its arms were added in.
+    #[test]
+    fn a_handle_takes_the_case_word_of_its_maker() {
+        on_entry(|me| {
+            let finalized = Arc::new(AtomicUsize::new(0));
+            let outside = made_by(me, HandleKind::Sender, &finalized);
+            // SAFETY: the running fiber's control block.
+            let base_outside = unsafe { new_empty_selector(ctx_of(me)) };
+            me.sched.set_case(5);
+            let inside = made_by(me, HandleKind::Sender, &finalized);
+            let payload = Counted {
+                finalized: Arc::clone(&finalized),
+                owned: Vec::new(),
+            };
+            // SAFETY: a null context is the current fiber.
+            let through_null =
+                unsafe { new_handle(std::ptr::null_mut(), HandleKind::Fiber, payload) };
+            // SAFETY: as above.
+            let base_inside = unsafe { new_empty_selector(std::ptr::null_mut()) };
+            let receiver = made_by(me, HandleKind::Receiver, &finalized);
+            // An arm added in the case on the outside base, as
+            // `selector::receive` adds one: the node owns the base.
+            let arm = new_selector_node([
+                base_outside,
+                int_word(SELECTOR_RECEIVE),
+                receiver,
+                int_word(0),
+                string("apply"),
+            ]);
+            me.sched.set_case(0);
+            // SAFETY: live handles and selectors.
+            unsafe {
+                assert_eq!(stamp(outside, HandleKind::Sender), 0);
+                assert_eq!(stamp(inside, HandleKind::Sender), 5);
+                assert_eq!(stamp(through_null, HandleKind::Fiber), 5);
+                assert_eq!(selector_stamp(base_inside), 5);
+                assert_eq!(selector_stamp(arm), 0, "the base decides");
+                assert_eq!(selector_words(base_inside)[SELECTOR_STAMP], int_word(5));
+            }
+            release([outside, inside, through_null, base_inside, arm]);
+            assert_eq!(finalized.load(Ordering::Relaxed), 4);
+        });
+    }
+
+    /// D-1840, D-2055, finding 16: inside a case a handle from outside it
+    /// is refused with the panic naming its type, before its payload is
+    /// read; one made in the case, or a standard stream's, passes. Outside
+    /// every case nothing is checked, a stamp of a case included.
+    #[test]
+    fn a_handle_from_outside_the_case_is_refused_inside_it() {
+        on_entry(|me| {
+            let finalized = Arc::new(AtomicUsize::new(0));
+            let outside = made_by(me, HandleKind::Sender, &finalized);
+            let dropped = made_by(me, HandleKind::Sender, &finalized);
+            let payload = Counted {
+                finalized: Arc::clone(&finalized),
+                owned: Vec::new(),
+            };
+            // SAFETY: the running fiber's control block.
+            let any =
+                unsafe { new_handle_stamped(ctx_of(me), HandleKind::File, payload, STAMP_ANY) };
+            assert_eq!(refused(me, outside, HandleKind::Sender), None, "no case");
+            me.sched.set_case(5);
+            // A release in the case never checks: the last reference to a
+            // handle from outside goes, and its finalizer runs (D-2055).
+            assert!(
+                raised(me, || release([dropped])).is_none(),
+                "a release checked"
+            );
+            assert_eq!(finalized.load(Ordering::Relaxed), 1);
+            let inside = made_by(me, HandleKind::Sender, &finalized);
+            assert_eq!(
+                refused(me, outside, HandleKind::Sender).as_deref(),
+                Some("a Sender from outside the case was used inside it")
+            );
+            assert_eq!(refused(me, inside, HandleKind::Sender), None);
+            assert_eq!(refused(me, any, HandleKind::File), None, "a stream crosses");
+            // Another case refuses this case's handle.
+            me.sched.set_case(6);
+            assert_eq!(
+                refused(me, inside, HandleKind::Sender).as_deref(),
+                Some("a Sender from outside the case was used inside it")
+            );
+            assert_eq!(refused(me, any, HandleKind::File), None);
+            // Outside every case a stamp of a case is no error.
+            me.sched.set_case(0);
+            assert_eq!(refused(me, inside, HandleKind::Sender), None);
+            assert_eq!(refused(me, outside, HandleKind::Sender), None);
+            release([outside, inside, any]);
+            assert_eq!(finalized.load(Ordering::Relaxed), 4);
+        });
+    }
+
+    /// D-2032: the handle panic reads its location from the published wait
+    /// frame only when that frame lies in the stack above the current
+    /// position and is aligned. A frame below the position, one past the
+    /// stack's top and a misaligned one give `<unknown location>` and are
+    /// never walked.
+    #[test]
+    fn a_wait_frame_outside_the_stack_gives_no_location() {
+        on_entry(|me| {
+            let finalized = Arc::new(AtomicUsize::new(0));
+            let outside = made_by(me, HandleKind::Sender, &finalized);
+            let (low, high) = me.stack_bounds();
+            let here = crate::panic::stack_position();
+            let aligned = |word: usize| word & !(FRAME_ALIGN - 1);
+            let frames = [
+                aligned(low) + FRAME_ALIGN,
+                aligned(high) + FRAME_ALIGN,
+                aligned(here) + 1,
+            ];
+            me.sched.set_case(5);
+            for frame in frames {
+                me.set_wait_frame(frame);
+                // `refused` asserts `<unknown location>`.
+                assert_eq!(
+                    refused(me, outside, HandleKind::Sender).as_deref(),
+                    Some("a Sender from outside the case was used inside it"),
+                    "{frame:#x}"
+                );
+            }
+            me.set_wait_frame(0);
+            me.sched.set_case(0);
+            release([outside]);
+            assert_eq!(finalized.load(Ordering::Relaxed), 1);
+        });
+    }
+
+    /// D-2055: the panic names the bare type of each of the ten handle
+    /// kinds with a payload, never its module.
+    #[test]
+    fn the_handle_panic_names_the_bare_type() {
+        const NAMES: [(HandleKind, &str); 10] = [
+            (HandleKind::Sender, "Sender"),
+            (HandleKind::Receiver, "Receiver"),
+            (HandleKind::Fiber, "Fiber"),
+            (HandleKind::Scope, "Scope"),
+            (HandleKind::File, "File"),
+            (HandleKind::Listener, "Listener"),
+            (HandleKind::Connection, "Connection"),
+            (HandleKind::Child, "Child"),
+            (HandleKind::Reader, "Reader"),
+            (HandleKind::Writer, "Writer"),
+        ];
+        register();
+        for (kind, name) in NAMES {
+            assert_eq!(kind.name(), name);
+            assert_eq!(
+                layout::get(kind.id()).map(|info| info.type_name.to_string()),
+                Some(name.to_owned())
+            );
+        }
+        on_entry(|me| {
+            let finalized = Arc::new(AtomicUsize::new(0));
+            for (kind, name) in NAMES {
+                let word = made_by(me, kind, &finalized);
+                me.sched.set_case(9);
+                let message = refused(me, word, kind);
+                me.sched.set_case(0);
+                assert_eq!(
+                    message,
+                    Some(format!("a {name} from outside the case was used inside it"))
+                );
+                release([word]);
+            }
+            assert_eq!(finalized.load(Ordering::Relaxed), NAMES.len());
+        });
+    }
+
+    /// D-2055: a selector whose base was made outside the case is refused
+    /// inside it, even when its arms were added inside; one whose base was
+    /// made in the case passes. Outside every case nothing is checked.
+    #[test]
+    fn a_selector_is_refused_by_its_base() {
+        on_entry(|me| {
+            // SAFETY: the running fiber's control block.
+            let outside = unsafe { new_empty_selector(ctx_of(me)) };
+            me.sched.set_case(3);
+            // SAFETY: as above.
+            let inside = unsafe { new_empty_selector(ctx_of(me)) };
+            let arm = |previous: Word| {
+                new_selector_node([
+                    previous,
+                    int_word(SELECTOR_AFTER),
+                    int_word(1),
+                    int_word(0),
+                    string("apply"),
+                ])
+            };
+            let outside = arm(outside);
+            let inside = arm(arm(inside));
+            let check = |selector: Word| {
+                raised(me, || {
+                    // SAFETY: a live selector; the running fiber.
+                    unsafe { check_selector_in(me, me.sched.case(), selector) };
+                })
+                .map(|report| {
+                    assert_eq!(report.kind, PanicKind::Explicit);
+                    assert_eq!(report.location, UNKNOWN_LOCATION);
+                    report.message
+                })
+            };
+            assert_eq!(
+                check(outside).as_deref(),
+                Some("a Selector from outside the case was used inside it")
+            );
+            assert_eq!(check(inside), None);
+            me.sched.set_case(0);
+            // SAFETY: live selectors.
+            unsafe {
+                assert_eq!(selector_stamp(outside), 0);
+                assert_eq!(selector_stamp(inside), 3);
+            }
+            release([outside, inside]);
+        });
+    }
+
+    #[test]
+    fn a_case_admits_its_own_stamp_and_the_streams() {
+        assert!(admits(4, 4));
+        assert!(admits(STAMP_ANY, 4));
+        assert!(!admits(0, 4));
+        assert!(!admits(5, 4));
+    }
+
     /// The child side of `payload_checks_its_kind_and_type`: does nothing
     /// unless `CHEBY_RT_TEST_HANDLE` names a wrong read.
     #[test]
@@ -820,7 +1446,7 @@ pub(crate) mod tests {
         #[derive(Debug)]
         struct Other;
         impl HandlePayload for Other {
-            fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {}
+            fn finalize(self, _: &mut dyn FnMut(Word)) {}
         }
         let Ok(operation) = std::env::var("CHEBY_RT_TEST_HANDLE") else {
             return;

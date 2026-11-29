@@ -1,0 +1,24 @@
+// @mode: run-pass
+// @command: test
+// @flags: --seed 9
+// @decisions: D-2084, D-2051, D-1962
+//! A case's body returns while a detached fiber is held right before a panic. The finish gives the
+//! detached fiber the turn, and its panic, which no ending records, is printed to the test's
+//! output, which `cheby test` keeps, although the generated case drops its own: its print before
+//! the panic is not shown. The body has passed, so the property passes (§10.12). The seed is one
+//! whose case holds the detached fiber at its print when the body returns.
+
+import std::fiber
+import std::io
+import std::property
+
+test "a detached panic in the finish is printed" {
+  use <- property::with_cases(1)
+  property::check(fn() {
+    fiber::spawn_detached(fn() {
+      io::eprintln("detached: last print, the panic is next")
+      panic as "boom from the detached fiber"
+    })
+    fiber::yield_now()
+  })
+}

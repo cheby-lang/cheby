@@ -154,6 +154,106 @@ test "add parses both sides" {
 }
 ```
 
+## Property tests
+
+A property test checks a rule on many drawn values. Write it in a `test` block with
+`std::property`, and draw the values from the generators of `std::gen`, which `cheby doc std::gen`
+lists. The generators of the standard library's other types are in five modules under it:
+`std::gen::collections` for the sorted, ordered and multi maps and sets and for heaps,
+`std::gen::clock` for durations, instants and timestamps, `std::gen::text` for JSON values, URLs
+and file paths, `std::gen::web` for HTTP, and `std::gen::system` for process results and log
+levels.
+
+```cheby
+//! Insertion into a sorted list, and the rules it keeps.
+
+import std::gen
+import std::gen::collections
+import std::list
+import std::property
+import std::sorted_set
+
+/// Inserts `item` into the sorted list `items`, so that it stays sorted.
+fn insert(items: List<Int>, item: Int) -> List<Int> {
+  case items {
+    [first, ..rest] when first < item => [first, ..insert(rest, item)]
+    _ => [item, ..items]
+  }
+}
+
+fn is_sorted(items: List<Int>) -> Bool {
+  case items {
+    [a, b, ..rest] => a <= b && is_sorted([b, ..rest])
+    _ => True
+  }
+}
+
+/// Sorted lists, each built through `list::sort`, the function that keeps
+/// their rule, as the `generator` of a type of your own builds its values.
+fn sorted_list() -> gen::Generator<List<Int>> {
+  gen::map(gen::list(gen::int_between(0, 99)), list::sort)
+}
+
+test "insert keeps the list sorted and adds one item" {
+  let cases = gen::pair(sorted_list(), gen::int_between(0, 99))
+  use (items, item) <- property::for_all(cases)
+  let inserted = insert(items, item)
+  assert is_sorted(inserted)
+  assert list::length(inserted) == list::length(items) + 1
+}
+
+test "a sorted set lists its items in order" {
+  let sets = collections::sorted_set_of(gen::int())
+  use set <- property::for_all(sets)
+  assert is_sorted(sorted_set::to_list(set))
+}
+
+test "a quotient and its remainder give the number back" {
+  use <- property::check()
+  let n = property::draw(gen::int_between(-1000, 1000))
+  let d = property::draw(gen::int_between(-10, 10))
+  property::assume(d != 0)
+  let negative = n < 0
+  property::label("negative: {negative}")
+  assert n / d * d + n % d == n
+}
+
+test "insert puts 1 after [0], a case that a property found" {
+  assert insert([0], 1) == [0, 1]
+}
+```
+
+- `use x <- property::for_all(generator)` runs the rest of the block once for each drawn value.
+  `use <- property::check()` lets the body draw several values with `property::draw`.
+  `property::assume` skips a case, and `property::label` counts the cases in a table that is
+  printed above the test's line.
+- Calls nest at most three deep for generators too. Bind a nested generator with `let` first:
+  `let values = gen::list(gen::option(gen::int()))`, then `use xs <- property::for_all(values)`.
+- For a type of your own, the module of the type ships its generator as `generator`, or as
+  `<type>_generator` when the module has several types. Build each value through the functions
+  that keep the type's rules, as `sorted_list` does with `list::sort`.
+- `cheby test` runs 100 cases of each property, the same ones on every run.
+  `cheby test --cases 1000` runs more. `cheby test --seed random` runs other cases and prints
+  `note: seed N`, and `cheby test --seed 42` runs the cases of seed 42 again.
+- When a case fails, the property makes it as small as it can and reports it: a `draw at` line for
+  each drawn value, the panic that ended the case, and a last line `seed: N  replay: TOKEN`. To run
+  that one case again, put `use <- property::with_replay("TOKEN")` at the start of the test's block.
+- `cheby test` keeps each failing case in `cheby.failures`, next to `cheby.toml`, and runs it
+  first the next time. Commit the file or ignore it. `cheby test --prune-failures` removes the cases
+  that no longer apply. A single file has no `cheby.failures`.
+- Once a bug is fixed, pin it with a plain test written from the values that the report printed,
+  as the last test above does. A case in `cheby.failures` that passes cannot tell a fixed bug from a
+  test that changed.
+- A case may spawn fibers, sleep and use `fiber::timeout`. Its fibers act one at a time, in an order
+  that the case records, so a failing order replays too, and the report shows its switches to other
+  fibers as `switch at` lines. The case has its own clock: `time::sleep` returns at once and moves
+  it.
+- Make channels, fibers and files inside the body. A handle made outside the case panics when the
+  case uses it. A case whose fibers all wait on each other, with no timer pending, fails at once
+  with `all fibers are blocked`.
+- A case cannot open a socket yet, and on Windows it cannot spawn a fiber or arm a timer yet. It
+  fails with a message that says so.
+
 ## Habits and their Cheby forms
 
 | Habit                       | Cheby                                         |

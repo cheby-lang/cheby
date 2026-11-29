@@ -1,0 +1,15 @@
+start: bread 4
+  delivery of 3 milk
+  delivery of 16 apple
+  order of 13 milk
+  delivery of 9 bread
+  order of 20 apple
+  order of 1 bread
+end: apple 16, bread 12, milk 3
+refused: 13 milk, 3 held
+refused: 20 apple, 16 held
+checking that no day leaves an empty level behind
+  50% no order refused
+  27% one order refused
+  23% several orders refused
+held for 100 days

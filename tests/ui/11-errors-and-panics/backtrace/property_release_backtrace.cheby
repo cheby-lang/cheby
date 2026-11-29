@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @flags: --release
+// @decisions: D-1234, D-1999, D-2009, D-2019, D-2053
+//! With `CHEBY_BACKTRACE=1` under the release profile, a panic in a function given to a generator,
+//! raised while `for_all` draws, keeps that function's frame and the frames of `std::gen` that
+//! called it, under their own names, and none of the runner's: the runner's closures that the
+//! inliner copied into other functions keep the names of `std::property`, so the cut finds them
+//! (§11.6).
+
+import std::gen
+import std::property
+
+fn halve(n: Int) -> Int {
+  assert n < 5
+  n / 2
+}
+
+fn main() {
+  let halves = gen::map(gen::int_between(0, 9), halve)
+  use n <- property::for_all(halves)
+  assert n >= 0
+}

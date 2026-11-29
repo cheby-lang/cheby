@@ -27,7 +27,9 @@
 //! (`cheby_test_support::process`). With `// @command: test`, a run test runs
 //! `cheby test` instead of `cheby run`, and its goldens hold that
 //! command's output, and `// @flags: …` adds words after the subcommand
-//! (D-543).
+//! (D-543). The harness adds `--no-failure-file` after them unless they
+//! hold it, so no test writes `cheby.failures` into its package (D-1828),
+//! and a trial that leaves one there that its test did not ship fails.
 //!
 //! With `// @command: build` (D-1026), a run test builds the copied
 //! package with `cheby --color=never build -o <tmp>/<name>` and its
@@ -170,7 +172,25 @@ fn run_test(
     timeout: Duration,
 ) -> Result<(), String> {
     let (package, files) = make_package(test)?;
+    let left = package.join("cheby.failures");
+    let shipped = std::fs::read(&left).ok();
     let result = check_package(test, bless, &package, &files, cache, timeout);
+    // No trial may write a `cheby.failures` into its package (D-1828): a
+    // trial that leaves one its test did not ship, or changes a shipped
+    // one, fails though its goldens match, so a missing
+    // `--no-failure-file` cannot hide.
+    let result = result.and_then(|()| {
+        let after = std::fs::read(&left).ok();
+        if after.is_some() && after != shipped {
+            Err(
+                "the trial wrote `cheby.failures` in its package; `cheby test` must run \
+                 with `--no-failure-file`"
+                    .to_owned(),
+            )
+        } else {
+            Ok(())
+        }
+    });
     // Best effort: a leftover package only costs disk space, and the
     // directory is this process's own (see `packages_dir`).
     let _ = std::fs::remove_dir_all(&package);
@@ -212,6 +232,18 @@ fn check_package(
         cmd.args(["--color=never", command])
             .args(&test.header.flags)
             .current_dir(package);
+        // No trial writes `cheby.failures` into its package (D-1828), so a
+        // test cannot also pass `--prune-failures`, a usage error with it.
+        // A test that names the flag itself gets it once.
+        if command == "test"
+            && !test
+                .header
+                .flags
+                .iter()
+                .any(|flag| flag == "--no-failure-file")
+        {
+            cmd.arg("--no-failure-file");
+        }
         child_env(&mut cmd, test, &env, cache);
         if !input.args.is_empty() {
             cmd.arg("--").args(&input.args);

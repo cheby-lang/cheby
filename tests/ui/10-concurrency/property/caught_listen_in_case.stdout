@@ -1,0 +1,6 @@
+the body stopped at the caught panic
+panicked at tests/ui/10-concurrency/property/caught_listen_in_case.cheby:20:14:
+property failed after 1 case, shrunk in 0 runs
+panicked at <unknown location>:
+a case opened a socket, and the simulated network is not built yet
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA

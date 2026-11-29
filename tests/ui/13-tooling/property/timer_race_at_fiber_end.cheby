@@ -1,0 +1,45 @@
+// @mode: run-fail
+// @decisions: D-2094, D-2101, D-2045, D-2066, D-1836
+//! Inside `property::with_timer_races`, the pick of the next fiber when a
+//! fiber ends offers an early firing too. Two fibers in a timed scope each send
+//! once, and the case fails when the scope times out with only the first one's
+//! value sent. The shortest failing world fires the timer at the first fiber's
+//! end, so the shrunk report names that pick as `the end of fiber 2`, with
+//! fiber 2's spawn place, since no line names it before (§10.12). A firing
+//! at the second fiber's send fails too, but its world is longer.
+
+import std::channel
+import std::duration
+import std::fiber
+import std::list
+import std::property
+
+/// The values that `rx` holds now, at most two.
+fn sent(rx: channel::Receiver<Int>) -> List<Int> {
+  let first = channel::receive_now(rx)
+  let second = channel::receive_now(rx)
+  list::filter_map([first, second], fn(got) {
+    case got {
+      Some(Ok(value)) => Some(value)
+      Some(Err(_)) | None => None
+    }
+  })
+}
+
+fn main() {
+  use <- property::with_timer_races()
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(2)
+  let outcome = fiber::timeout(duration::seconds(1), fn() {
+    fiber::scope(fn(s) {
+      let _ = fiber::spawn(s, fn() { channel::send(tx, 2) })
+      let _ = fiber::spawn(s, fn() { channel::send(tx, 3) })
+      Nil
+    })
+  })
+  let timed_out = case outcome {
+    Ok(_) => False
+    Err(_) => True
+  }
+  assert !(timed_out && sent(rx) == [2])
+}
