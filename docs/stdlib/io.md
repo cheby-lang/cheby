@@ -744,3 +744,12 @@ test "an io error shows a fixed message" {
 ```
 
 Two errors are `==` when their kinds are the same and, for a kind without a predicate, their messages are the same, and they hash accordingly (D-342, D-368).
+
+## Inside a case of a property
+
+Inside a case of a property test ([`std::property`](property.md), [§10.12](../spec/10-concurrency.md#1012-cases-of-a-property)):
+
+- Every function of this module that writes to standard output or standard error is a decision point of the case on native, and so are [`read_line`](#read_line) and the file functions (D-1833, D-2043). A write that waits for its fiber's turn is not a point where a cancellation is delivered, so the functions that cannot fail still never raise (D-2042).
+- A tail call to one of these functions keeps its caller's frame, since none calls a function value, so a line of the case's world names the call, also at a print that ends a spawned fiber's function (D-2081). `copy` calls the interfaces' functions and keeps its tail call.
+- The file functions and `read_line` run inside their fiber's turn: no other fiber of the case acts meanwhile. A property that reads standard input may fail as not deterministic (D-1841).
+- Under `cheby test` what a case writes goes to a capture of its own, shown only for the run that the report shows (D-1816, D-1962).

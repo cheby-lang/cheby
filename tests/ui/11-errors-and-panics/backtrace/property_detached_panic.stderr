@@ -1,0 +1,11 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/property_detached_panic.cheby:19:12:
+property failed after 1 case, shrunk in 13 runs
+  draw at tests/ui/11-errors-and-panics/backtrace/property_detached_panic.cheby:19:12: 4
+panicked at tests/ui/11-errors-and-panics/backtrace/property_detached_panic.cheby:14:10:
+assertion failed: n < 4
+  left: 4
+ right: 4
+seed: 0  replay: AQED7JDp5tzZkw7J-efxtdafBwQA
+backtrace:
+  in ui_test::check_small at tests/ui/11-errors-and-panics/backtrace/property_detached_panic.cheby:14:10
+  <called from outside Cheby code>

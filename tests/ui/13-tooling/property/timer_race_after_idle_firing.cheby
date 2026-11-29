@@ -1,0 +1,64 @@
+// @mode: run-pass
+// @decisions: D-2096, D-2079, D-2045
+//! Under `property::with_timer_races` the decision after an idle firing offers no race: its
+//! candidates are only the fibers that the firing woke. Fibers 2 and 3 sleep, and fiber 4 sleeps
+//! 10 s, so its timer is still armed at the decision after the firing at 2 s, where a race could
+//! otherwise be offered. A choice of 1 at the decision point of fiber 3's last sleep fires the
+//! earliest timer, the sleep of fiber 2, the reader, early, so it reads before the `Sender` is
+//! dropped. At the decision after the idle firing, which wakes fibers 2 and 3, a choice of 1 lets
+//! fiber 2 act, and a choice of 2, which would be the race, is above that decision's bound, so the
+//! token cannot be replayed (§10.12). The tokens hold the drawn choices of a case of seed 0 and a
+//! world whose only choice that is not 0 is the tenth or the eleventh.
+//! A change to the decision points can move these choices: then find them again and replace the
+//! tokens.
+
+import std::channel
+import std::duration
+import std::fiber
+import std::io
+import std::list
+import std::property
+import std::time
+
+/// The property of `timers_wake_two_in_case`, with a fourth fiber that sleeps longer: it fails
+/// when the reader reads before the fiber that holds the `Sender` drops it.
+fn checked() -> Result<Nil, fiber::Panic> {
+  fiber::scope(fn(_) {
+    property::check(fn() {
+      let (tx, rx) = channel::new::<Int>(1)
+      let seen = {
+        use owner <- fiber::scope()
+        let reader = fiber::spawn(owner, fn() {
+          time::sleep(duration::seconds(2))
+          channel::receive_now(rx)
+        })
+        fiber::spawn(owner, fn() {
+          time::sleep(duration::seconds(1))
+          time::sleep(duration::seconds(1))
+          let _ = tx
+          Nil
+        })
+        fiber::spawn(owner, fn() { time::sleep(duration::seconds(10)) })
+        fiber::join(reader)
+      }
+      let closed = case seen {
+        Ok(Some(Err(Nil))) => True
+        _ => False
+      }
+      assert closed
+    })
+  })
+}
+
+fn main() {
+  let tokens = [
+    "AQEC_p2q-duAigLc7qiYwbzRBwoAAAAAAAAAAAAB",
+    "AQEC_p2q-duAigLc7qiYwbzRBwsAAAAAAAAAAAAAAQ",
+    "AQEC_p2q-duAigLc7qiYwbzRBwsAAAAAAAAAAAAAAg",
+  ]
+  list::each(tokens, fn(token) {
+    let outcome = property::with_timer_races(fn() { property::with_replay(token, checked) })
+    let assert Err(failure) = outcome
+    io::println(fiber::message(failure))
+  })
+}

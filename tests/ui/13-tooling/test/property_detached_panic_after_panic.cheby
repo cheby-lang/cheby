@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 1
+// @decisions: D-2090, D-2049
+//! A case's body panics while a detached fiber is held right before a panic. The body's own panic
+//! is the case's ending. The detached fiber panics only later, when the finish gives it the turn,
+//! and a detached panic in the finish after a failing body is dropped: the report shows the body's
+//! panic (§10.12). The body panics with no scope of its own, so no decision point comes while it
+//! unwinds. The rerun of the failing case keeps its output, so the detached fiber's print before
+//! its panic is shown. The token is that of `property_detached_panic_after_err`, whose world holds
+//! the detached fiber at its print when the body ends.
+//! A change to the decision points can move the token off that case: then find the case again
+//! and replace the token.
+
+import std::fiber
+import std::io
+import std::property
+
+test "a detached panic after the body's own panic is dropped" {
+  use <- property::with_replay("AQECwNuRlYqGogGUmbKzko8hAgAB")
+  property::check(fn() {
+    fiber::spawn_detached(fn() {
+      io::eprintln("detached: last print, the panic is next")
+      panic as "boom from the detached fiber"
+    })
+    fiber::yield_now()
+    panic as "the body's own panic"
+  })
+}

@@ -1,0 +1,6 @@
+panicked at tests/ui/10-concurrency/property/outside_scope_spawn_tail_in_case.cheby:19:14:
+property failed after 1 case, shrunk in 5 runs
+  draw at tests/ui/10-concurrency/property/outside_scope_spawn_tail_in_case.cheby:19:14: 0
+panicked at tests/ui/10-concurrency/property/outside_scope_spawn_tail_in_case.cheby:13:3:
+a Scope from outside the case was used inside it
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwAA

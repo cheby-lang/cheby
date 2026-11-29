@@ -350,7 +350,8 @@ fn a_direct_list_set_owns_its_list_and_its_item() {
 /// The wrapper stays for everything but a direct call: a function value
 /// of a kernel's function is its wrapper's (D-453), a call of an
 /// effect-checked kernel (`io::println`, D-537) goes through its slot,
-/// and so does every call of a package's `@external` (D-940).
+/// as a call and a return in tail position (D-2081), and so does every
+/// call of a package's `@external` (D-940).
 #[test]
 fn direct_kernel_calls_leave_other_calls_alone() {
     let lowered = lower_source(&[("", DIRECT)]);
@@ -360,7 +361,8 @@ fn direct_kernel_calls_leave_other_calls_alone() {
         "{values}"
     );
     let main = lowered.function("app", "app::main");
-    assert!(main.contains("tail_call std::io::println("), "{main}");
+    assert!(main.contains("call std::io::println("), "{main}");
+    assert!(!main.contains("tail_call std::io::println("), "{main}");
     assert!(!main.contains("cheby_io_println"), "{main}");
     let wrapper = lowered.function("std::float", "std::float::from_int");
     assert!(

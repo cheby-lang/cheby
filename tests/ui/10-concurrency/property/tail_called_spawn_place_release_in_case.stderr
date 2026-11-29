@@ -1,0 +1,8 @@
+panicked at tests/ui/10-concurrency/property/tail_called_spawn_place_release_in_case.cheby:18:3:
+property failed after 4 cases, shrunk in 10 runs
+  switch at the end of fiber 2: fiber 3 acts (spawned at tests/ui/10-concurrency/property/tail_called_spawn_place_release_in_case.cheby:14:3)
+panicked at tests/ui/10-concurrency/property/tail_called_spawn_place_release_in_case.cheby:26:12:
+assertion failed: seen == Ok(None)
+  left: Ok(Some(Ok(1)))
+ right: Ok(None)
+seed: 0  replay: AQECxpye24XjrQ26iJno0LCADAIAAQ

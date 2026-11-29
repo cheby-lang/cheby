@@ -33,6 +33,7 @@ use crate::abi::unwind_flag;
 use crate::alloc::Domain;
 use crate::ctx::ExecCtx;
 use crate::entry::{EntryConfig, EntryMode, EntryOutcome, run_entry};
+use crate::process_tests::{KEPT, one_case};
 use crate::sched::signal::{self, hooks};
 use crate::sched::{end_test_root, testing};
 use crate::unwind::flag;
@@ -497,4 +498,34 @@ fn until_interrupted_a_real_signal_cancels_an_open_scope() {
     );
     assert!(hooks::RERAISED.lock().is_empty());
     assert!(wait_until(|| state() == IDLE));
+}
+
+/// D-2056, D-1841: an interrupt scope opened inside a case arms nothing,
+/// even under a runtime that gives its scopes signals: the scope is not
+/// armed, no handler is installed, and the case ends as its body did.
+#[test]
+#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
+fn until_interrupted_a_scope_in_a_case_is_never_armed() {
+    let _serial = serial();
+    for threads in THREADS {
+        hooks::reset();
+        let runtime = testing::with_signals(threads, false);
+        let seen = run_root(&runtime, |me, out| {
+            let end = one_case(me, Vec::new(), KEPT, |me| {
+                let scope = open(me);
+                arm(me, scope);
+                let armed = state_of(scope).interrupt_armed();
+                let _ = out.send(format!("{armed} {:?}", state()));
+                let _ = out.send(format!("{}", close(me, scope)));
+            });
+            let _ = out.send(format!("{}", end.status));
+            7
+        });
+        runtime.shutdown();
+        assert_eq!(
+            seen,
+            [format!("false {IDLE:?}"), "true".to_owned(), "0".to_owned()],
+            "at {threads} threads"
+        );
+    }
 }

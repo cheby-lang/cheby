@@ -1,0 +1,31 @@
+// @mode: run-pass
+// @decisions: D-2031, D-1971, D-1836
+//! While a fiber of a case waits on a child, a timer of the case fires only once its span has also
+//! passed in real time. A `fiber::timeout` of 50 ms around `process::output` of a child that
+//! sleeps for a second times out after at least 50 ms of real time, and the case's clock then
+//! reads 50 ms more than before, the timer's deadline. The case's clock is not the real one, so the
+//! real time is read outside the property (§10.12).
+
+import std::duration
+import std::fiber
+import std::io
+import std::process
+import std::property
+import std::time
+
+fn main() {
+  let started = time::monotonic()
+  property::with_cases(1, fn() {
+    property::check(fn() {
+      let before = time::monotonic()
+      let outcome = fiber::timeout(duration::milliseconds(50), fn() {
+        process::output(process::command("sleep", ["1"]))
+      })
+      let assert Err(fiber::TimedOut) = outcome
+      let moved = duration::show(time::elapsed(before))
+      io::println("the case's clock moved by {moved}")
+    })
+  })
+  let waited = duration::to_milliseconds(time::elapsed(started)) >= 50
+  io::println("at least 50 ms of real time passed: {waited}")
+}

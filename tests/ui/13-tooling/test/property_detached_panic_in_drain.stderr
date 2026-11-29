@@ -1,0 +1,2 @@
+panicked at tests/ui/13-tooling/test/property_detached_panic_in_drain.cheby:25:9:
+boom from the detached fiber

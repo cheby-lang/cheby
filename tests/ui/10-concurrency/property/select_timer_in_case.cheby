@@ -1,21 +1,34 @@
-// @mode: run-fail
-// @decisions: D-1847, D-1969
-//! Until controlled cases are built, a case whose `select` has a timer arm
-//! that has not elapsed panics as one that arms a timer, even when another
-//! arm is ready (§10.12).
+// @mode: run-pass
+// @decisions: D-1836, D-2045
+//! A case whose `select` has a timer arm passes: the timer goes on the
+//! case's heap, a ready receive arm is taken before it, and a select with
+//! only a timer arm waits on the case's clock, which moves by the arm's
+//! span (§10.12).
 
 import std::channel
 import std::duration
 import std::gen
+import std::io
 import std::property
 import std::selector
+import std::time
 
-fn main() {
+fn selects() {
   use n <- property::for_all(gen::int_between(0, 9))
   let (tx, rx) = channel::new::<Int>(1)
   let assert Ok(_) = channel::send(tx, n)
   let ready = selector::new()
     |> selector::receive(_, rx, fn(_) { 1 })
     |> selector::after(_, duration::seconds(1), fn() { 2 })
-  let _ = selector::select(ready)
+  assert selector::select(ready) == 1
+  let before = time::monotonic()
+  let timer = selector::new()
+    |> selector::after(_, duration::seconds(n + 1), fn() { 3 })
+  assert selector::select(timer) == 3
+  assert time::elapsed(before) == duration::seconds(n + 1)
+}
+
+fn main() {
+  selects()
+  io::println("every select took its arm")
 }

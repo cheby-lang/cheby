@@ -307,21 +307,13 @@ pub const PLANNED_STD_MODULES: &[&str] = &[];
 /// since (D-728), and so have those of M4's native kernels (D-1097 to
 /// D-1099, D-1102), and so have those of std's generators, which shipped
 /// in `std::gen` and its area modules in wave 1 of property testing
-/// (D-1847, D-2016). What is left waits for waves 2 to 4. An
+/// (D-1847, D-2016), and so have the page's tests of the controlled cases
+/// of wave 2 (D-2061). What is left waits for waves 3 and 4. An
 /// entry's comment names what its test needs and the package that brings
 /// it.
 pub const PENDING_SPEC_TESTS: &[(&str, &str, &str)] = &[
     // The page's tests of `std::property` that need its later waves: the
-    // controlled cases of wave 2, the machines of wave 3 and the simulated
-    // network of wave 4 (D-1847, D-1988).
-    // Wave 2: a case's clock and timers.
-    (
-        "property",
-        "a sleep inside a case costs no time and moves the clock",
-        "M4",
-    ),
-    // Wave 2: a deadlock found at once inside a case.
-    ("property", "a deadlock in a case fails the property", "M4"),
+    // machines of wave 3 and the simulated network of wave 4 (D-1847, D-1988).
     // Wave 3: machines.
     (
         "property",
@@ -882,24 +874,39 @@ mod tests {
     ];
 
     /// The area modules that may import `std::property`, for the
-    /// properties of their types (D-2017, D-2023).
-    const PROPERTY_AREAS: [&str; 3] = ["gen::collections", "gen::text", "gen::web"];
+    /// properties of their types (D-2017, D-2023, D-2034).
+    const PROPERTY_AREAS: [&str; 4] = ["gen::clock", "gen::collections", "gen::text", "gen::web"];
 
     /// Each area module imports `std::gen` and only the modules its
     /// generators and their tests need (D-2016, D-2018). `std::gen::web`'s
     /// tests check that `std::gen::text`'s URLs are URLs that
     /// `http::send` accepts, so it imports that area too. None imports
     /// `std::property` except an area module, for its tests, and of them
-    /// only those that D-2017 and D-2023 give properties:
-    /// `std::gen::collections`, `std::gen::text` and `std::gen::web`.
-    /// `std::gen::web` reached `std::property` through `std::gen::text`
-    /// already, so its own import loads no module more (D-2023).
+    /// only those that D-2017, D-2023 and D-2034 give properties:
+    /// `std::gen::clock`, `std::gen::collections`, `std::gen::text` and
+    /// `std::gen::web`. `std::gen::web` reached `std::property` through
+    /// `std::gen::text` already, so its own import loads no module more
+    /// (D-2023). `std::gen::clock` imports `std::property`,
+    /// `std::selector`, `std::channel` and `std::fiber` for the page
+    /// test that sleeps inside a case and the properties of `std::time`
+    /// and `std::selector` (D-2034).
     #[test]
     fn gen_area_imports_are_pinned() {
         let pinned: [(&str, &[&str]); 5] = [
             (
                 "gen::clock",
-                &["duration", "gen", "int", "list", "time", "time::instant"],
+                &[
+                    "channel",
+                    "duration",
+                    "fiber",
+                    "gen",
+                    "int",
+                    "list",
+                    "property",
+                    "selector",
+                    "time",
+                    "time::instant",
+                ],
             ),
             (
                 "gen::collections",
@@ -988,7 +995,7 @@ mod tests {
     /// and no module but `std::gen` and the area modules has a function
     /// that returns a `gen::Generator`. So a program that imports none of
     /// them itself loads none of them, whichever std modules it uses
-    /// (D-1177, D-2016, D-2017, D-2018).
+    /// (D-1177, D-2016, D-2017, D-2018, D-2034).
     #[test]
     fn std_modules_import_neither_gen_nor_property() {
         for module in STD_MODULES {

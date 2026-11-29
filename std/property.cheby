@@ -77,6 +77,10 @@ priv const case_count: context::Key<Option<Int>> = context::key_without_default(
 /// The token that `with_replay` sets, or `None` outside it (D-1827, D-1968).
 priv const replay_token: context::Key<Option<String>> = context::key_without_default()
 
+/// Whether `with_timer_races` is in force: `False` outside it (D-1836,
+/// D-2045).
+priv const timer_races: context::Key<Bool> = context::key(False)
+
 // Kernels
 
 /// Starts a property on the calling fiber and returns its number, from 1 on
@@ -113,13 +117,21 @@ fn sys_session_cases() -> Int
 fn sys_session_name() -> String
 
 /// Opens a case in `mode`, 0 to generate, 1 lenient and 2 strict, with the
-/// record `prefix` to replay and the fresh-stream state `stream`. `render` says
-/// whether its draws render their lines, and `keep_output` whether it writes to
-/// the test's capture rather than to one of its own (D-1962, D-1963, D-1986).
+/// record `prefix` and the world choices `world` to replay and the fresh-stream
+/// state `stream`. `flags` has bit 1 when its draws render their lines, 2 when it
+/// writes to the test's capture rather than to one of its own, and 4 when timers
+/// race. The calling fiber is the case's first fiber (D-1962, D-1963, D-1986,
+/// D-2038, D-2045).
 @std_context
 @external(native, "cheby_property_sys_case_begin")
 @external(js, "./property.mjs", "sys_case_begin")
-fn sys_case_begin(mode: Int, prefix: List<Int>, stream: U64, render: Bool, keep_output: Bool)
+fn sys_case_begin(mode: Int, prefix: List<Int>, world: List<Int>, stream: U64, flags: Int)
+
+/// Marks the scope whose body calls it first as the case's scope (D-2039).
+@std_context
+@external(native, "cheby_property_sys_case_enter")
+@external(js, "./property.mjs", "sys_case_enter")
+fn sys_case_enter()
 
 /// The sink of the case's draws: a choice from 0 is appended, and `False`
 /// refuses it once the case has made 10,000; -1 opens a span and -2 closes one
@@ -182,14 +194,17 @@ fn sys_case_open() -> Bool
 fn sys_case_hash_seed(seed: Int)
 
 /// Ends the open case and returns its bits: 1 skipped, 2 a replay that ran
-/// past its record, 4 too large, 8 a strict replay that left choices unread,
-/// and 16, 32 or 64 for the first panic of D-1969 that the case raised, for a
-/// fiber it spawned, a timer it armed or a socket it opened (D-1805, D-1963,
-/// D-1986, D-1997).
+/// past its record or read a choice above its bound, 4 too large, 8 a strict
+/// replay that left drawn choices or non-zero world choices unread, and 128 a
+/// case that ended by one of D-2049's endings, whose text `sys_run_ending`
+/// gives (D-1805, D-1963, D-1986, D-2047, D-2049). Wave 1's 16, 32 and 64 are
+/// retired. `failed` says that the body returned `Err`, failed or panicked, so
+/// a detached fiber's panic in the case's finish is dropped, unless the case
+/// was skipped (D-2090).
 @std_context
 @external(native, "cheby_property_sys_case_end")
 @external(js, "./property.mjs", "sys_case_end")
-fn sys_case_end() -> Int
+fn sys_case_end(failed: Bool) -> Int
 
 /// The labels of the case that ended last, sorted (D-1817).
 @std_context
@@ -227,6 +242,28 @@ fn sys_case_read(bound: Int) -> Int
 @external(js, "./property.mjs", "sys_run_record")
 fn sys_run_record() -> List<Int>
 
+/// The world choices of the case that ended last, as it recorded them, for its
+/// token and the shrinker (D-2047).
+@std_context
+@external(native, "cheby_property_sys_run_world")
+@external(js, "./property.mjs", "sys_run_world")
+fn sys_run_world() -> List<Int>
+
+/// The world lines of the case that ended last, each ending in a newline, for
+/// the report of a rendered case (D-2029); empty for one that did not render.
+@std_context
+@external(native, "cheby_property_sys_run_world_lines")
+@external(js, "./property.mjs", "sys_run_world_lines")
+fn sys_run_world_lines() -> String
+
+/// The text of the ending of the case that ended last, for a case whose
+/// `sys_case_end` set `ended_bit` (D-2049): a deadlock, the limit of
+/// decisions, an exit, a detached fiber's panic or the socket panic.
+@std_context
+@external(native, "cheby_property_sys_run_ending")
+@external(js, "./property.mjs", "sys_run_ending")
+fn sys_run_ending() -> String
+
 /// The spans of the case that ended last, as `(start, end)` indices into its
 /// record (D-1987).
 @std_context
@@ -251,13 +288,14 @@ fn sys_session_entries(number: Int) -> List<(Int, String)>
 @external(js, "./property.mjs", "sys_session_verdict")
 fn sys_session_verdict(index: Int, verdict: Int)
 
-/// Gives the session the failing case of property `number`, with `token` and
-/// the draws of the case that ended last: a new entry when `replaces` is -1,
-/// else the one that replaces entry `replaces` (D-1973).
+/// Gives the session the failing case of property `number`, with `token`, whose
+/// target byte is `target`, and the draws of the case that ended last: a new
+/// entry when `replaces` is -1, else the one that replaces entry `replaces`
+/// (D-1973, D-2047, D-2062).
 @std_context
 @external(native, "cheby_property_sys_session_record")
 @external(js, "./property.mjs", "sys_session_record")
-fn sys_session_record(number: Int, token: String, replaces: Int)
+fn sys_session_record(number: Int, token: String, replaces: Int, target: Int)
 
 // Running a property
 
@@ -584,6 +622,18 @@ pub fn with_replay<R>(token: String, body: fn() -> R) -> R {
   context::provide(replay_token, Some(token), body)
 }
 
+/// Runs `body`, and in the cases of the properties that start inside it a
+/// timer may fire while fibers can still act: firing the earliest timer is the
+/// last candidate at every decision point, after every fiber, also after the
+/// yielding fiber at `fiber::yield_now`, so the first option never fires a
+/// timer early (D-1836, D-2033, D-2045). One firing fires every timer at the
+/// earliest deadline, in the order they were armed. The setting is read when a
+/// property starts, and a token does not record it, so a token written under it
+/// may not replay without it (D-1810, D-2045).
+pub fn with_timer_races<R>(body: fn() -> R) -> R {
+  context::provide(timer_races, True, body)
+}
+
 test "a token that is no token fails the property" {
   let outcome = {
     use _ <- fiber::scope()
@@ -605,14 +655,15 @@ type Place {
 }
 
 /// One running property: its number, its number of cases, the run's seed,
-/// its body, where `Some` is the debug text of an `Err` of a `try_` body, and
-/// its place.
+/// its body, where `Some` is the debug text of an `Err` of a `try_` body, its
+/// place, and whether its timers race (D-2045).
 type Run {
   number: Int,
   cases: Int,
   seed: Int,
   body: fn() -> Option<String>,
   place: Place,
+  races: Bool,
 }
 
 /// What a property has seen so far: the generated cases that ran, the ones it
@@ -632,12 +683,13 @@ type Ended = Result<Option<String>, fiber::Panic>
 /// strictly, with its draws rendered and its output kept when `shown`, for a
 /// token and for the rerun of a failing case (D-1806, D-1962), or the record of
 /// an entry of `cheby.failures`, read strictly with its draws rendered, for
-/// the session, and its output dropped (D-1974).
+/// the session, and its output dropped (D-1974). A replay's drawn record comes
+/// with the world choices it replays (D-2047).
 type Mode {
   Generated(random::Generator),
-  Lenient(List<Int>),
-  Strict(List<Int>, Bool),
-  FromFile(List<Int>),
+  Lenient(List<Int>, List<Int>),
+  Strict(List<Int>, List<Int>, Bool),
+  FromFile(List<Int>, List<Int>),
 }
 
 /// Where a reported case came from, which says what the session gets (D-1973,
@@ -662,33 +714,35 @@ type Outcome {
 }
 
 /// A failing case and what the shrinker knows of it: its record as consumed,
-/// its spans, each once, largest first and then by their start, and the text of
-/// what ended it (D-1803, D-1987).
+/// its world choices as recorded, or as its token gave them under
+/// `with_replay`, its spans, each once, largest first and then by their start,
+/// and the text of what ended it (D-1803, D-1987, D-2047).
 type Found {
   record: List<Int>,
+  world: List<Int>,
   spans: List<(Int, Int)>,
   ended: String,
 }
 
-/// The shrinker's state: the simplest failing case found so far, and the runs
-/// it has spent, rejected candidates included (D-1805, D-1985).
+/// The shrinker's state: the simplest failing case found so far, the runs it
+/// has spent, rejected candidates included, and whether the case being shrunk
+/// did not finish, so that a candidate that did not finish may replace it
+/// (D-1805, D-1985, D-2048).
 type Shrinking {
   best: Found,
   runs: Int,
+  unfinished: Bool,
 }
 
-/// The bits of `sys_case_end` (D-1986, D-1997).
+/// The bits of `sys_case_end` (D-1986, D-2049). Wave 1's 16, 32 and 64 are
+/// retired.
 const skipped_bit: Int = 1
 
 const overrun_bit: Int = 2
 
 const unread_bit: Int = 8
 
-const spawned_bit: Int = 16
-
-const armed_bit: Int = 32
-
-const opened_bit: Int = 64
+const ended_bit: Int = 128
 
 /// The verdicts of `sys_session_verdict` (D-1989, D-1995).
 const passed_verdict: Int = 0
@@ -706,21 +760,53 @@ const shrink_budget: Int = 2000
 /// and runs its cases, or the one case of a `with_replay` token (D-1813,
 /// D-1964, D-1968).
 fn run_at(body: fn() -> Option<String>, path: String, line: Int, column: Int) {
-  let number = sys_property_start()
-  guard number != 0 else {
-    option::panic_at("a property was started while another was running", path, line, column)
-  }
-  let cases = option::unwrap_or(context::get(case_count), sys_session_cases())
-  let seed = sys_session_seed()
-  let run = Run { number, cases, seed, body, place: Place { path, line, column } }
+  let run = started(body, Place { path, line, column })
   case context::get(replay_token) {
     Some(token) => replay_run(run, token)
     None => {
-      run_entries(run, sys_session_entries(number))
-      let stream = base_stream(seed, sys_session_name(), number)
-      run_cases(run, stream, Tally { ran: 0, skipped: 0, labels: map::new() })
+      run_entries(run, sys_session_entries(run.number))
+      let _ = generated_cases(run)
     }
   }
+}
+
+/// Starts a property of `body` called at `place`: its number, which is refused
+/// while another property runs (D-1813, D-1964), its count of cases, the run's
+/// seed, and whether `with_timer_races` is in force, read here once (D-1810,
+/// D-2045).
+fn started(body: fn() -> Option<String>, place: Place) -> Run {
+  let number = sys_property_start()
+  guard number != 0 else {
+    let message = "a property was started while another was running"
+    option::panic_at(message, place.path, place.line, place.column)
+  }
+  let cases = option::unwrap_or(context::get(case_count), sys_session_cases())
+  let seed = sys_session_seed()
+  let races = context::get(timer_races)
+  Run { number, cases, seed, body, place, races }
+}
+
+/// The generated cases of `run`, from its stream (D-1807), and the tally they
+/// leave when the property passes.
+fn generated_cases(run: Run) -> Tally {
+  let stream = base_stream(run.seed, sys_session_name(), run.number)
+  run_cases(run, stream, Tally { ran: 0, skipped: 0, labels: map::new() })
+}
+
+/// The tally of a property of `body` that passes, run as `check` runs it
+/// without a token and without entries. The tests that count cases read it,
+/// since a body may not use a channel made outside its case (D-1840, D-2061).
+fn tally_of(body: fn() -> Nil) -> Tally {
+  let cases = fn() {
+    body()
+    None
+  }
+  generated_cases(started(cases, Place { path: "", line: 0, column: 0 }))
+}
+
+/// A loop that reaches no decision point, for the test of an outer timeout.
+fn spin(n: Int) -> Int {
+  spin(n + 1)
 }
 
 /// The stream that a property's cases split, from the run's seed, the test's
@@ -735,12 +821,13 @@ fn base_stream(seed: Int, name: String, number: Int) -> random::Generator {
 
 /// The cases of `run`, each from a split of `stream`, until `run.cases` ran,
 /// a case failed, or the property skipped ten times as many as it must run
-/// (D-1805, D-1812).
-fn run_cases(run: Run, stream: random::Generator, tally: Tally) {
+/// (D-1805, D-1812). Returns the tally when the property passes.
+fn run_cases(run: Run, stream: random::Generator, tally: Tally) -> Tally {
   case {
     tally.ran >= run.cases => {
       write_labels(run.number, tally)
       sys_property_end()
+      tally
     }
     tally.skipped >= skip_limit(run.cases) => {
       write_labels(run.number, tally)
@@ -749,14 +836,11 @@ fn run_cases(run: Run, stream: random::Generator, tally: Tally) {
     }
     _ => {
       let (mine, rest) = random::split(stream)
-      let (status, ended) = run_case(Generated(mine), run.body)
+      let (status, ended) = run_case(Generated(mine), run)
       case judged(status, ended) {
         Skipped | Unfollowed => run_cases(run, rest, Tally { ..tally, skipped: tally.skipped + 1 })
         Passed => run_cases(run, rest, counted(tally))
-        Failed(text, _) => {
-          let found = Found { record: sys_run_record(), spans: ranked_spans(), ended: text }
-          report_failure(run, counted(tally), found)
-        }
+        Failed(text, _) => report_failure(run, counted(tally), last_found(text))
       }
     }
   }
@@ -778,77 +862,124 @@ fn skip_limit(cases: Int) -> Int {
   }
 }
 
-/// One case in `mode`: its two seeds, then the body in a scope of its own
-/// (D-1961). Returns the bits of `sys_case_end` and how the body ended. The
-/// scope opens inside the case, never around its begin (D-1986). A generated
-/// case draws its seeds from its stream; a replayed one reads them, and one
-/// whose record cannot give them ends at once, overrun.
-fn run_case(mode: Mode, body: fn() -> Option<String>) -> (Int, Ended) {
+/// One case of `run` in `mode`: its two seeds, then the body in a scope of its
+/// own (D-1961), with its timers racing when the run's do (D-2045). Returns the
+/// bits of `sys_case_end` and how the body ended. The scope opens inside the
+/// case, never around its begin (D-1986). A generated case draws its seeds from
+/// its stream; a replayed one reads them, and one whose record cannot give them
+/// ends at once, overrun.
+fn run_case(mode: Mode, run: Run) -> (Int, Ended) {
   case mode {
     Generated(generator) => {
       let (stream_seed, seeded) = random::next_int_between(generator, 0, int::max_safe)
       let (hash_seed, rest) = random::next_int_between(seeded, 0, int::max_safe)
-      sys_case_begin(0, [], rest.state, False, False)
+      sys_case_begin(0, [], [], rest.state, case_flags(False, False, run.races))
       let _ = sys_case_note(stream_seed)
       let _ = sys_case_note(hash_seed)
-      run_body(stream_seed, hash_seed, body)
+      run_body(stream_seed, hash_seed, run.body)
     }
-    Lenient(record) => replay_case(1, record, False, False, body)
-    Strict(record, shown) => replay_case(2, record, shown, shown, body)
-    FromFile(record) => replay_case(2, record, True, False, body)
+    Lenient(record, world) => replay_case(1, record, world, False, False, run)
+    Strict(record, world, shown) => replay_case(2, record, world, shown, shown, run)
+    FromFile(record, world) => replay_case(2, record, world, True, False, run)
   }
 }
 
-/// A case of mode code `code` that replays `record`, with its draws rendered
-/// when `render` and its output kept when `keep_output` (D-1962, D-1963).
+/// A case of `run` of mode code `code` that replays `record` and the world
+/// choices `world`, with its draws rendered when `render` and its output kept
+/// when `keep_output` (D-1962, D-1963, D-2047).
 fn replay_case(
   code: Int,
   record: List<Int>,
+  world: List<Int>,
   render: Bool,
   keep_output: Bool,
-  body: fn() -> Option<String>,
+  run: Run,
 ) -> (Int, Ended) {
-  sys_case_begin(code, record, 0, render, keep_output)
+  sys_case_begin(code, record, world, 0, case_flags(render, keep_output, run.races))
   let stream_seed = sys_case_read(int::max_safe)
   guard stream_seed >= 0 else {
-    (sys_case_end(), Ok(None))
+    (sys_case_end(False), Ok(None))
   }
   let _ = sys_case_note(stream_seed)
   let hash_seed = sys_case_read(int::max_safe)
   guard hash_seed >= 0 else {
-    (sys_case_end(), Ok(None))
+    (sys_case_end(False), Ok(None))
   }
   let _ = sys_case_note(hash_seed)
-  run_body(stream_seed, hash_seed, body)
+  run_body(stream_seed, hash_seed, run.body)
 }
 
-/// The body of the open case under its seeds (D-1814, D-1815, D-1961).
+/// The flags of `sys_case_begin` for a case whose draws render their lines when
+/// `render`, that keeps its output when `keep_output` and whose timers race when
+/// `races` (D-1962, D-2045).
+fn case_flags(render: Bool, keep_output: Bool, races: Bool) -> Int {
+  flag(render, 1) + flag(keep_output, 2) + flag(races, 4)
+}
+
+/// `bit` when `on`, else 0.
+fn flag(on: Bool, bit: Int) -> Int {
+  case on {
+    True => bit
+    False => 0
+  }
+}
+
+/// The body of the open case under its seeds (D-1814, D-1815, D-1961), in the
+/// case's scope, which `sys_case_enter` marks first (D-2039). The case's end
+/// is told whether the body passed (D-2090).
 fn run_body(stream_seed: Int, hash_seed: Int, body: fn() -> Option<String>) -> (Int, Ended) {
   sys_case_hash_seed(hash_seed)
   let stream = random::from_seed(stream_seed)
-  let ended = fiber::scope(fn(_) { random::with_generator(stream, body) })
-  let status = sys_case_end()
+  let ended = fiber::scope(fn(_) {
+    sys_case_enter()
+    random::with_generator(stream, body)
+  })
+  let status = sys_case_end(failed(ended))
   (status, ended)
 }
 
-/// What the bits `status` and the end `ended` of a case say: the bits first, an
-/// overrun or unread choices before a skip, then the body's end, so a body whose
-/// own scope caught the panic of an overrun or of `assume` is read all the same
-/// (D-1812, D-1963).
-fn judged(status: Int, ended: Ended) -> Outcome {
-  case {
-    has(status, overrun_bit) || has(status, unread_bit) => Unfollowed
-    has(status, skipped_bit) => Skipped
-    _ => body_outcome(status, ended)
+/// Whether the body of a case returned `Err`, failed or panicked (D-2090).
+fn failed(ended: Ended) -> Bool {
+  case ended {
+    Ok(None) => False
+    Ok(Some(_)) | Err(_) => True
   }
 }
 
-/// How the body of a case ended, its bits apart: the panic of D-1969 that the
-/// case raised first, also when a scope of the body caught it, in place of the
-/// body's own end (D-1997), else the body's panic, the text of its `Err`, or a
-/// pass (D-1811).
-fn body_outcome(status: Int, ended: Ended) -> Outcome {
-  case marked_ending(status) {
+/// What the bits `status` and the end `ended` of a case say (D-1812, D-1963,
+/// D-2049): the bits first, an overrun or unread choices before a skip, then the
+/// case's ending, then the body's end, so a body whose own scope caught the
+/// panic of an overrun or of `assume` is read all the same.
+fn judged(status: Int, ended: Ended) -> Outcome {
+  judged_by(status, ending_of(status), ended)
+}
+
+/// `judged` with `ending`, the text of the case's ending when `status` has
+/// `ended_bit`.
+fn judged_by(status: Int, ending: Option<String>, ended: Ended) -> Outcome {
+  case {
+    has(status, overrun_bit) || has(status, unread_bit) => Unfollowed
+    has(status, skipped_bit) => Skipped
+    _ => body_outcome(ending, ended)
+  }
+}
+
+/// The text of the ending of the case that ended last with the bits `status`,
+/// or `None` when it had none (D-2049).
+fn ending_of(status: Int) -> Option<String> {
+  case has(status, ended_bit) {
+    True => Some(sys_run_ending())
+    False => None
+  }
+}
+
+/// How the body of a case ended, its bits apart: the case's ending of D-2049,
+/// such as a deadlock or the socket panic, also when a scope of the body caught
+/// the panic, in place of the body's own end (D-1997, D-2049), else the body's
+/// panic, the text of its `Err`, or a pass (D-1811). An ending carries the
+/// backtrace that the case kept for it, which only a panic has (D-2053).
+fn body_outcome(ending: Option<String>, ended: Ended) -> Outcome {
+  case ending {
     Some(text) => Failed(text, True)
     None => {
       case ended {
@@ -858,23 +989,6 @@ fn body_outcome(status: Int, ended: Ended) -> Outcome {
       }
     }
   }
-}
-
-/// The text that `fiber::show` gives the panic of D-1969 that the bits
-/// `status` mark, an `Explicit` panic of unknown location (D-1997, D-2007), or
-/// `None` when the case raised none.
-fn marked_ending(status: Int) -> Option<String> {
-  case {
-    has(status, spawned_bit) => Some(interim_text("spawned a fiber"))
-    has(status, armed_bit) => Some(interim_text("armed a timer"))
-    has(status, opened_bit) => Some(interim_text("opened a socket"))
-    _ => None
-  }
-}
-
-/// The shown panic of a case that `did` what wave 1 does not control (D-1969).
-fn interim_text(did: String) -> String {
-  "panicked at <unknown location>:\na case {did}, and controlled cases are not built yet"
 }
 
 /// Whether `status` has `bit`.
@@ -922,10 +1036,9 @@ test "a count of one takes the singular" {
 /// Fails `run` on the failing generated case `found`: shrinks it, runs the
 /// simplest case found once more, and reports it (D-1806, D-1825, D-1985).
 fn report_failure(run: Run, tally: Tally, found: Found) -> Never {
-  let shrunk = shrink(run.body, Shrinking { best: found, runs: 0 })
+  let shrunk = shrink(run, shrinking(found))
   let first = generated_first(tally.ran, shrunk.runs)
-  let token = encode_token(shrunk.best.record)
-  confirm(run, tally, first, shrunk.best, token, GeneratedCase)
+  confirm(run, tally, first, shrunk.best, found_token(shrunk.best), GeneratedCase)
 }
 
 /// The rerun of D-1806: the case of `found` runs strict, with its draws
@@ -943,36 +1056,44 @@ fn confirm(
   token: String,
   origin: Origin,
 ) -> Never {
-  let (status, ended) = run_case(Strict(found.record, True), run.body)
+  let (status, ended) = run_case(Strict(found.record, found.world, True), run)
   let draws = sys_run_draws()
+  let world = sys_run_world_lines()
+  let ending = ending_of(status)
   let last = "seed: {run.seed}  replay: {token}"
   write_labels(run.number, tally)
-  case judged(status, ended) {
+  case judged_by(status, ending, ended) {
     Failed(text, attach) => {
       record_case(run.number, token, origin)
-      fail(run.place, "{first}\n{draws}{text}\n{last}", attach)
+      fail(run.place, "{first}\n{draws}{world}{text}\n{last}", attach)
     }
     _ => {
       case origin {
         FileEntry(index) => sys_session_verdict(index, not_deterministic_verdict)
         GeneratedCase | ReplayToken => Nil
       }
-      let (ending, attach) = rerun_ending(status, ended, found.ended)
-      let report = "property is not deterministic\n{draws}{ending}\n{last}"
+      let (shown, attach) = rerun_ending(status, ending, ended, found.ended)
+      let report = "property is not deterministic\n{draws}{world}{shown}\n{last}"
       fail(run.place, report, attach)
     }
   }
 }
 
-/// What the report of a rerun that is not deterministic ends with (D-1998):
-/// the rerun's own ending when its body panicked or returned `Err`, with its
-/// backtrace when it panicked, else `earlier`, the ending of the earlier
-/// failing run, with no backtrace: the rerun passed, read past its record or
-/// above a bound, or was skipped.
-fn rerun_ending(status: Int, ended: Ended, earlier: String) -> (String, Bool) {
+/// What the report of a rerun that is not deterministic ends with (D-1998,
+/// D-2049): the rerun's own ending, `ending` when the case had one, or its
+/// body's panic or `Err`, with the backtrace the case kept for a panic, else
+/// `earlier`, the ending of the earlier failing run, with no backtrace: the
+/// rerun passed, read past its record or above a bound, or was skipped. The
+/// report shows the rerun's world lines before it (D-2029).
+fn rerun_ending(
+  status: Int,
+  ending: Option<String>,
+  ended: Ended,
+  earlier: String,
+) -> (String, Bool) {
   let own = case has(status, overrun_bit) || has(status, skipped_bit) {
     True => Passed
-    False => body_outcome(status, ended)
+    False => body_outcome(ending, ended)
   }
   case own {
     Failed(text, panicked) => (text, panicked)
@@ -981,14 +1102,31 @@ fn rerun_ending(status: Int, ended: Ended, earlier: String) -> (String, Bool) {
 }
 
 /// Gives the session the reported case of property `number`, whose token is
-/// `token`: a new entry for a generated case, the replacement of its entry
-/// for an entry, and nothing for a `with_replay` token (D-1973, D-1974).
+/// `token`, with the target byte of that token: a new entry for a generated
+/// case, the replacement of its entry for an entry, and nothing for a
+/// `with_replay` token (D-1973, D-1974, D-2047).
 fn record_case(number: Int, token: String, origin: Origin) {
   case origin {
-    GeneratedCase => sys_session_record(number, token, -1)
-    FileEntry(index) => sys_session_record(number, token, index)
+    GeneratedCase => sys_session_record(number, token, -1, token_target(token))
+    FileEntry(index) => sys_session_record(number, token, index, token_target(token))
     ReplayToken => Nil
   }
+}
+
+/// The target byte that `encode_token` wrote into `token`, so that the
+/// encoder is the one source of the session record's target (D-2047). A token
+/// that does not decode, which std never writes, names no target.
+fn token_target(token: String) -> Int {
+  case decode_token(token) {
+    Ok((_, _, target)) => target
+    Err(_) => no_target
+  }
+}
+
+/// The case that ended last, which failed with `ended`: its record, world and
+/// spans (D-1987, D-2047).
+fn last_found(ended: String) -> Found {
+  Found { record: sys_run_record(), world: sys_run_world(), spans: ranked_spans(), ended }
 }
 
 /// The entries of `cheby.failures` of `run`, in the file's order, before its
@@ -1006,22 +1144,21 @@ fn run_entries(run: Run, entries: List<(Int, String)>) {
 }
 
 /// The entry of `cheby.failures` at `index`, whose token is `token` (D-1829,
-/// D-1989, D-1994).
+/// D-1989, D-1994). A token that this target cannot replay cannot be followed
+/// (D-1835, D-2047).
 fn run_entry(run: Run, index: Int, token: String) {
-  let guard Ok(record) = decode_token(token) else {
+  let guard Ok((record, world)) = replayable(token) else {
     sys_session_verdict(index, unfollowable_verdict)
   }
-  let (status, ended) = run_case(FromFile(record), run.body)
+  let (status, ended) = run_case(FromFile(record, world), run)
   case entry_outcome(status, ended) {
     Passed => sys_session_verdict(index, passed_verdict)
     Failed(text, _) => {
       sys_session_verdict(index, failed_verdict)
-      let found = Found { record: sys_run_record(), spans: ranked_spans(), ended: text }
-      let shrunk = shrink(run.body, Shrinking { best: found, runs: 0 })
+      let shrunk = shrink(run, shrinking(last_found(text)))
       let first = entry_first(shrunk.runs)
       let tally = Tally { ran: 0, skipped: 0, labels: map::new() }
-      let replay = encode_token(shrunk.best.record)
-      confirm(run, tally, first, shrunk.best, replay, FileEntry(index))
+      confirm(run, tally, first, shrunk.best, found_token(shrunk.best), FileEntry(index))
     }
     Skipped | Unfollowed => sys_session_verdict(index, unfollowable_verdict)
   }
@@ -1036,7 +1173,7 @@ fn entry_outcome(status: Int, ended: Ended) -> Outcome {
     has(status, overrun_bit) => Unfollowed
     has(status, skipped_bit) => Skipped
     _ => {
-      case body_outcome(status, ended) {
+      case body_outcome(ending_of(status), ended) {
         Passed when has(status, unread_bit) => Unfollowed
         other => other
       }
@@ -1048,14 +1185,15 @@ fn entry_outcome(status: Int, ended: Ended) -> Outcome {
 /// with its output dropped, and returns when it passes and follows its record.
 /// When it fails and follows its record, it runs once more and the property
 /// fails with the report, whose `replay:` line shows the token trimmed
-/// (D-2000, D-2010). Otherwise the token cannot be replayed (D-1963, D-1994).
-/// The label table counts the one case when it followed its record (D-1991).
+/// (D-2000, D-2010). Otherwise, and when the token holds a world of another
+/// target, the token cannot be replayed (D-1963, D-1994, D-2047). The label
+/// table counts the one case when it followed its record (D-1991).
 fn replay_run(run: Run, given: String) {
   let token = string::trim(given)
-  let guard Ok(record) = decode_token(token) else {
+  let guard Ok((record, world)) = replayable(token) else {
     fail(run.place, "property could not replay its token", False)
   }
-  let (status, ended) = run_case(Strict(record, False), run.body)
+  let (status, ended) = run_case(Strict(record, world, False), run)
   let tally = Tally { ran: 0, skipped: 0, labels: map::new() }
   case judged(status, ended) {
     Passed => {
@@ -1063,7 +1201,7 @@ fn replay_run(run: Run, given: String) {
       sys_property_end()
     }
     Failed(text, _) => {
-      let found = Found { record, spans: [], ended: text }
+      let found = Found { record, world, spans: [], ended: text }
       let first = "property failed on its replay token"
       confirm(run, counted(tally), first, found, token, ReplayToken)
     }
@@ -1078,16 +1216,30 @@ fn fail(place: Place, report: String, attach: Bool) -> Never {
 
 // Shrinking
 
+/// The text of the ending of a case that took more decisions than D-2037
+/// allows, as the runtime writes it (D-1805, D-2048).
+const unfinished_text: String = "case did not finish in 100000 decisions"
+
+/// The shrinker's state for the failing case `found` before its first run
+/// (D-2048).
+fn shrinking(found: Found) -> Shrinking {
+  Shrinking { best: found, runs: 0, unfinished: found.ended == unfinished_text }
+}
+
 /// Shrinks the failing case of `state` by rounds of the four passes of
-/// D-1987, until a round finds nothing simpler or the budget is spent.
-fn shrink(body: fn() -> Option<String>, state: Shrinking) -> Shrinking {
-  let deleted = delete_spans(body, state, 0)
-  let singles = delete_choices(body, deleted, 2)
-  let zeroed = zero_spans(body, singles, 0)
-  let lowered = lower_choices(body, zeroed, 2)
-  case lowered.runs >= shrink_budget || lowered.best.record == state.best.record {
-    True => lowered
-    False => shrink(body, lowered)
+/// D-1987 on its drawn choices, then the world of zeros and the three passes
+/// of D-2048 on its world choices (D-2095), until a round finds nothing simpler
+/// or the budget is spent.
+fn shrink(run: Run, state: Shrinking) -> Shrinking {
+  let deleted = delete_spans(run, state, 0)
+  let singles = delete_choices(run, deleted, 2)
+  let zeroed = zero_spans(run, singles, 0)
+  let lowered = lower_choices(run, zeroed, 2)
+  let shrunk = shrink_world(run, lowered)
+  let same = shrunk.best.record == state.best.record && shrunk.best.world == state.best.world
+  case shrunk.runs >= shrink_budget || same {
+    True => shrunk
+    False => shrink(run, shrunk)
   }
 }
 
@@ -1107,7 +1259,7 @@ fn ranked_spans() -> List<(Int, Int)> {
 }
 
 /// The first pass: deletes the `rank`-th largest span and each after it.
-fn delete_spans(body: fn() -> Option<String>, state: Shrinking, rank: Int) -> Shrinking {
+fn delete_spans(run: Run, state: Shrinking, rank: Int) -> Shrinking {
   let guard Some((start, end)) = list::get(state.best.spans, rank) else {
     state
   }
@@ -1116,31 +1268,31 @@ fn delete_spans(body: fn() -> Option<String>, state: Shrinking, rank: Int) -> Sh
   }
   let record = state.best.record
   let candidate = list::append(list::take(record, start), list::drop(record, end))
-  let (kept, next) = attempt(body, state, candidate)
+  let (kept, next) = attempt(run, state, candidate, state.best.world)
   case kept {
-    True => delete_spans(body, next, rank)
-    False => delete_spans(body, next, rank + 1)
+    True => delete_spans(run, next, rank)
+    False => delete_spans(run, next, rank + 1)
   }
 }
 
 /// The second pass: deletes the choice at `index` and each after it. Choices
 /// 0 and 1, the case's seeds, are never edited (D-1961).
-fn delete_choices(body: fn() -> Option<String>, state: Shrinking, index: Int) -> Shrinking {
+fn delete_choices(run: Run, state: Shrinking, index: Int) -> Shrinking {
   let record = state.best.record
   guard index < list::length(record) && state.runs < shrink_budget else {
     state
   }
   let candidate = list::append(list::take(record, index), list::drop(record, index + 1))
-  let (kept, next) = attempt(body, state, candidate)
+  let (kept, next) = attempt(run, state, candidate, state.best.world)
   case kept {
-    True => delete_choices(body, next, index)
-    False => delete_choices(body, next, index + 1)
+    True => delete_choices(run, next, index)
+    False => delete_choices(run, next, index + 1)
   }
 }
 
 /// The third pass: sets the choices of the `rank`-th largest span and of each
 /// after it to 0.
-fn zero_spans(body: fn() -> Option<String>, state: Shrinking, rank: Int) -> Shrinking {
+fn zero_spans(run: Run, state: Shrinking, rank: Int) -> Shrinking {
   let guard Some((start, end)) = list::get(state.best.spans, rank) else {
     state
   }
@@ -1151,75 +1303,187 @@ fn zero_spans(body: fn() -> Option<String>, state: Shrinking, rank: Int) -> Shri
   let zeros = list::repeat(0, end - start)
   let candidate =
     list::append(list::take(record, start), list::append(zeros, list::drop(record, end)))
-  let (_, next) = attempt(body, state, candidate)
-  zero_spans(body, next, rank + 1)
+  let (_, next) = attempt(run, state, candidate, state.best.world)
+  zero_spans(run, next, rank + 1)
 }
 
 /// The fourth pass: lowers the choice at `index` and each after it toward 0.
-fn lower_choices(body: fn() -> Option<String>, state: Shrinking, index: Int) -> Shrinking {
+fn lower_choices(run: Run, state: Shrinking, index: Int) -> Shrinking {
   guard index < list::length(state.best.record) && state.runs < shrink_budget else {
     state
   }
-  let lowered = lower(body, state, index, -1)
-  lower_choices(body, lowered, index + 1)
+  let lowered = lower(run, state, index, -1)
+  lower_choices(run, lowered, index + 1)
 }
 
 /// Lowers the choice at `index` by binary search: `passing` is the largest
 /// value known not to fail there, -1 before the first try, which is 0.
-fn lower(body: fn() -> Option<String>, state: Shrinking, index: Int, passing: Int) -> Shrinking {
+fn lower(run: Run, state: Shrinking, index: Int, passing: Int) -> Shrinking {
   let guard Some(failing) = list::get(state.best.record, index) else {
     state
   }
   guard passing + 1 < failing && state.runs < shrink_budget else {
     state
   }
-  let tried = case passing < 0 {
+  let tried = halfway(passing, failing)
+  let (kept, next) =
+    attempt(run, state, list::set(state.best.record, index, tried), state.best.world)
+  case kept {
+    True => lower(run, next, index, passing)
+    False => lower(run, next, index, tried)
+  }
+}
+
+/// The value that lowering tries between `passing`, the largest value known
+/// not to fail, or -1 before the first try, and `failing`: 0 first, then
+/// halfway.
+fn halfway(passing: Int, failing: Int) -> Int {
+  case passing < 0 {
     True => 0
     False => passing + (failing - passing) / 2
   }
-  let (kept, next) = attempt(body, state, list::set(state.best.record, index, tried))
+}
+
+/// The passes of a round on the world choices, after the drawn ones (D-2048):
+/// first the world of the same length with every choice 0, tried once, then
+/// deletes each choice, sets runs of choices to 0, and lowers each choice
+/// toward 0, on the world without its trailing zeros, which a replay reads
+/// past its end (D-2047, D-2095). Each candidate replays the best drawn record.
+/// The zeroing pass skips its first size, the whole world, when its one
+/// candidate would be the world of zeros again.
+fn shrink_world(run: Run, state: Shrinking) -> Shrinking {
+  let world = best_world(state)
+  let zeros = list::repeat(0, list::length(world))
+  let (_, tried) = attempt(run, state, state.best.record, zeros)
+  let deleted = delete_world_choices(run, tried, 0)
+  let length = list::length(best_world(deleted))
+  // The zeroing pass's first size, the whole world, tries only the world of
+  // zeros, which this round tried already when the best case has not changed.
+  let unchanged = deleted.best.record == state.best.record && best_world(deleted) == world
+  let size = case unchanged {
+    True => length / 2
+    False => length
+  }
+  let zeroed = zero_world_runs(run, deleted, size)
+  lower_world_choices(run, zeroed, 0)
+}
+
+/// The world choices of the best case of `state`, without their trailing
+/// zeros (D-2047).
+fn best_world(state: Shrinking) -> List<Int> {
+  without_trailing_zeros(state.best.world)
+}
+
+/// The first world pass: deletes the world choice at `index` and each after
+/// it.
+fn delete_world_choices(run: Run, state: Shrinking, index: Int) -> Shrinking {
+  let world = best_world(state)
+  guard index < list::length(world) && state.runs < shrink_budget else {
+    state
+  }
+  let candidate = list::append(list::take(world, index), list::drop(world, index + 1))
+  let (kept, next) = attempt(run, state, state.best.record, candidate)
   case kept {
-    True => lower(body, next, index, passing)
-    False => lower(body, next, index, tried)
+    True => delete_world_choices(run, next, index)
+    False => delete_world_choices(run, next, index + 1)
   }
 }
 
-/// Runs `candidate` lenient, with its draws not rendered and its output
-/// dropped, and keeps it when its case fails, with any failure, and the record
-/// it consumed is simpler than the best one. A candidate that is not simpler
-/// than the best one is not run (D-1963, D-1987).
-fn attempt(
-  body: fn() -> Option<String>,
-  state: Shrinking,
-  candidate: List<Int>,
-) -> (Bool, Shrinking) {
-  guard state.runs < shrink_budget && simpler(candidate, state.best.record) else {
+/// The second world pass: sets each run of `size` world choices that starts at
+/// a multiple of `size` to 0, for `size` from the world's length, halving, down
+/// to 2. The third pass sets single choices to 0.
+fn zero_world_runs(run: Run, state: Shrinking, size: Int) -> Shrinking {
+  guard size >= 2 && state.runs < shrink_budget else {
+    state
+  }
+  let zeroed = zero_world_run(run, state, size, 0)
+  zero_world_runs(run, zeroed, size / 2)
+}
+
+/// Sets the run of `size` world choices from `start` to 0, and each run of
+/// `size` after it.
+fn zero_world_run(run: Run, state: Shrinking, size: Int, start: Int) -> Shrinking {
+  let world = best_world(state)
+  guard start < list::length(world) && state.runs < shrink_budget else {
+    state
+  }
+  let zeros = list::repeat(0, int::min(size, list::length(world) - start))
+  let rest = list::drop(world, start + size)
+  let candidate = list::append(list::take(world, start), list::append(zeros, rest))
+  let (_, next) = attempt(run, state, state.best.record, candidate)
+  zero_world_run(run, next, size, start + size)
+}
+
+/// The third world pass: lowers the world choice at `index` and each after it
+/// toward 0.
+fn lower_world_choices(run: Run, state: Shrinking, index: Int) -> Shrinking {
+  guard index < list::length(best_world(state)) && state.runs < shrink_budget else {
+    state
+  }
+  let lowered = lower_world(run, state, index, -1)
+  lower_world_choices(run, lowered, index + 1)
+}
+
+/// Lowers the world choice at `index` by binary search, as `lower` lowers a
+/// drawn one.
+fn lower_world(run: Run, state: Shrinking, index: Int, passing: Int) -> Shrinking {
+  let world = best_world(state)
+  let guard Some(failing) = list::get(world, index) else {
+    state
+  }
+  guard passing + 1 < failing && state.runs < shrink_budget else {
+    state
+  }
+  let tried = halfway(passing, failing)
+  let (kept, next) = attempt(run, state, state.best.record, list::set(world, index, tried))
+  case kept {
+    True => lower_world(run, next, index, passing)
+    False => lower_world(run, next, index, tried)
+  }
+}
+
+/// Runs the drawn record `record` with the world choices `world` lenient, with
+/// its draws not rendered and its output dropped, and keeps the case when it
+/// fails, with any failure, and what it consumed and recorded is simpler than
+/// the best case. A candidate that is not simpler than the best case is not
+/// run, and one that did not finish in D-2037's decisions is kept only when the
+/// case being shrunk did not finish either (D-1963, D-1987, D-2048).
+fn attempt(run: Run, state: Shrinking, record: List<Int>, world: List<Int>) -> (Bool, Shrinking) {
+  guard state.runs < shrink_budget && simpler(record, world, state.best) else {
     (False, state)
   }
-  let (status, ended) = run_case(Lenient(candidate), body)
+  let (status, ended) = run_case(Lenient(record, world), run)
   let spent = Shrinking { ..state, runs: state.runs + 1 }
   case judged(status, ended) {
-    Failed(text, _) => {
-      let record = sys_run_record()
-      case simpler(record, state.best.record) {
-        True => {
-          let best = Found { record, spans: ranked_spans(), ended: text }
-          (True, Shrinking { ..spent, best })
-        }
+    Failed(text, _) when state.unfinished || text != unfinished_text => {
+      let found = last_found(text)
+      case simpler(found.record, found.world, state.best) {
+        True => (True, Shrinking { ..spent, best: found })
         False => (False, spent)
       }
     }
-    Unfollowed | Skipped | Passed => (False, spent)
+    Failed(_, _) | Unfollowed | Skipped | Passed => (False, spent)
   }
 }
 
-/// Whether `a` is smaller than `b` in shortlex order: shorter, or as long and
-/// smaller from the front (D-1803).
-fn simpler(a: List<Int>, b: List<Int>) -> Bool {
-  case int::compare(list::length(a), list::length(b)) {
+/// Whether the drawn record `record` with the world choices `world` is simpler
+/// than the case `best`: the drawn records in shortlex order first, then the
+/// worlds without their trailing zeros, which a replay reads past its end
+/// (D-1803, D-2047, D-2048).
+fn simpler(record: List<Int>, world: List<Int>, best: Found) -> Bool {
+  case shortlex(record, best.record) {
     Less => True
     Greater => False
-    Equal => list::compare(a, b) == Less
+    Equal => shortlex(without_trailing_zeros(world), without_trailing_zeros(best.world)) == Less
+  }
+}
+
+/// The shortlex order of `a` and `b`: the shorter first, and of two as long,
+/// the smaller from the front (D-1803).
+fn shortlex(a: List<Int>, b: List<Int>) -> Order {
+  case int::compare(list::length(a), list::length(b)) {
+    Equal => list::compare(a, b)
+    other => other
   }
 }
 
@@ -1228,21 +1492,56 @@ fn simpler(a: List<Int>, b: List<Int>) -> Bool {
 /// The version byte of a token (D-1987).
 const token_version: Int = 1
 
-/// The target byte of a token whose world is empty, as every token of wave 1
-/// is: no target (D-1835, D-1987).
+/// The target byte of a token whose run recorded no world choice: no target
+/// (D-1835, D-1987, D-2062).
 const no_target: Int = 0
 
-/// The highest target byte: 1 for `native` and 2 for `js` (D-1835).
+/// The target byte of `native` (D-2062).
+const native_target: Int = 1
+
+/// The highest target byte, that of `js` (D-1835, D-2062).
 const last_target: Int = 2
 
-/// The token of the drawn record `record` (D-1827, D-1987): the version byte,
-/// the target byte, then the length and the choices of the drawn sequence and
-/// of the world sequence, empty in wave 1, as LEB128 numbers, in URL-safe
-/// base64 without padding. The encoding is not promised (D-1808).
-fn encode_token(record: List<Int>) -> String {
-  let header = leb128([token_version, no_target], list::length(record))
+/// The target byte of the target that runs this code: `native`'s here, and
+/// `js`'s from the JS function (D-207, D-2062).
+@external(js, "./property.mjs", "this_target")
+fn this_target() -> Int {
+  native_target
+}
+
+/// The target byte of a token whose run recorded the world choices `world` on
+/// the target of byte `target`: that byte when it recorded any, zero or not,
+/// else none (D-2047, D-2062).
+fn world_target(world: List<Int>, target: Int) -> Int {
+  case world {
+    [] => no_target
+    _ => target
+  }
+}
+
+/// The token of the case `found` on this target (D-1827, D-2047).
+fn found_token(found: Found) -> String {
+  encode_token(found.record, found.world, this_target())
+}
+
+/// The token of the drawn record `record` and the world choices `world`
+/// recorded on the target of byte `target` (D-1827, D-1987, D-2047): the
+/// version byte, the target byte of `world_target`, then the length and the
+/// choices of the drawn sequence and of the world sequence without its trailing
+/// zeros, as LEB128 numbers, in URL-safe base64 without padding. The encoding
+/// is not promised (D-1808).
+fn encode_token(record: List<Int>, world: List<Int>, target: Int) -> String {
+  let header = leb128([token_version, world_target(world, target)], list::length(record))
   let drawn = list::fold(record, header, leb128)
-  token_text(leb128(drawn, 0))
+  let kept = without_trailing_zeros(world)
+  let with_count = leb128(drawn, list::length(kept))
+  token_text(list::fold(kept, with_count, leb128))
+}
+
+/// `world` without its trailing zeros, which a world past its end reads
+/// (D-2047).
+fn without_trailing_zeros(world: List<Int>) -> List<Int> {
+  list::reverse(list::drop_while(list::reverse(world), fn(choice) { choice == 0 }))
 }
 
 /// The URL-safe base64 text of `octets`, without padding.
@@ -1254,9 +1553,10 @@ fn token_text(octets: List<Int>) -> String {
   }
 }
 
-/// The drawn record of `token`, or `Err` when it does not decode, or holds a
-/// choice of the world, which wave 1 cannot follow (D-1992).
-fn decode_token(token: String) -> Result<List<Int>, Nil> {
+/// The drawn choices, the world choices and the target byte of `token`, or
+/// `Err` when it does not decode. A token with no target holds no world choice
+/// (D-1987, D-2047, D-2062).
+fn decode_token(token: String) -> Result<(List<Int>, List<Int>, Int), Nil> {
   use values <- result::try(list::try_map(string::to_code_point_values(token), value_of))
   use octets <- result::try(octets_of(values, []))
   let guard [version, target, ..rest] = octets else {
@@ -1267,8 +1567,18 @@ fn decode_token(token: String) -> Result<List<Int>, Nil> {
   }
   use (drawn, after) <- result::try(sequence(rest))
   use (world, left) <- result::try(sequence(after))
-  case world == [] && left == [] {
-    True => Ok(drawn)
+  case left == [] && (world == [] || target != no_target) {
+    True => Ok((drawn, world, target))
+    False => Err(Nil)
+  }
+}
+
+/// The drawn and the world choices of `token` when this target can replay it:
+/// it decodes, and names no target or this one (D-1835, D-1994, D-2047).
+fn replayable(token: String) -> Result<(List<Int>, List<Int>), Nil> {
+  use (drawn, world, target) <- result::try(decode_token(token))
+  case target == no_target || target == this_target() {
+    True => Ok((drawn, world))
     False => Err(Nil)
   }
 }
@@ -1423,6 +1733,21 @@ fn by_share(a: (String, Int), b: (String, Int)) -> Order {
   }
 }
 
+// The world of a case
+
+test "a deadlock in a case fails the property" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let (tx, rx) = channel::new::<Int>(0)
+    let assert Ok(n) = channel::receive(rx)
+    let _ = channel::send(tx, n)
+  }
+  let assert Err(failure) = outcome
+  assert string::contains(fiber::message(failure), "all fibers are blocked")
+  assert string::contains(fiber::message(failure), "blocked in channel::receive at ")
+}
+
 // Tests of the runner that the page does not show
 
 test "a property inside a property panics" {
@@ -1436,28 +1761,6 @@ test "a property inside a property panics" {
   let message = fiber::message(failure)
   assert string::contains(message, "a property was started while another was running")
   assert string::starts_with(message, "property failed after 1 case, shrunk in 0 runs\n")
-}
-
-test "a property on another fiber of the test makes a second one panic" {
-  let (started_tx, started) = channel::new::<Nil>(1)
-  let (resume_tx, resume) = channel::new::<Nil>(1)
-  let outcome = fiber::scope(fn(owner) {
-    let waiting = fiber::spawn(owner, fn() {
-      use <- with_cases(1)
-      use <- check()
-      let _ = channel::send(started_tx, Nil)
-      let assert Ok(_) = channel::receive(resume)
-    })
-    let assert Ok(_) = channel::receive(started)
-    let second = fiber::scope(fn(_) { check(fn() { Nil }) })
-    let _ = channel::send(resume_tx, Nil)
-    fiber::join(waiting)
-    second
-  })
-  let assert Ok(Err(failure)) = outcome
-  assert fiber::message(failure) == "a property was started while another was running"
-  use <- with_cases(1)
-  check(fn() { Nil })
 }
 
 test "assume skips a case whose body caught its panic" {
@@ -1506,20 +1809,19 @@ test "label and assume outside a case panic" {
   assert fiber::message(skipped) == "`property::assume` called outside a case"
 }
 
+// A case counts as ran only once its body has returned, so the tally shows
+// that the body ran.
 test "with_cases of zero runs one case" {
-  let (tx, rx) = channel::new::<Int>(8)
-  with_cases(0, fn() { check(fn() { let _ = channel::send(tx, 1) }) })
-  assert channel::receive_now(rx) == Some(Ok(1))
-  assert channel::receive_now(rx) != Some(Ok(1))
+  let tally = with_cases(0, fn() { tally_of(fn() { Nil }) })
+  assert tally.ran == 1
+  assert tally.skipped == 0
 }
 
+// An outer timeout cancels even a body that reaches no decision point (D-2058),
+// and the next property runs (D-1985).
 test "a property that a timeout cancels lets the next one run" {
-  let (tx, rx) = channel::new::<Nil>(1)
-  let outcome = fiber::timeout(duration::milliseconds(20), fn() {
-    check(fn() { let _ = channel::receive(rx) })
-  })
+  let outcome = fiber::timeout(duration::milliseconds(20), fn() { check(fn() { let _ = spin(0) }) })
   assert outcome == Err(fiber::TimedOut)
-  let _ = channel::send(tx, Nil)
   check(fn() { Nil })
 }
 
@@ -1536,73 +1838,12 @@ test "each case has a hash seed of its own" {
   assert string::starts_with(fiber::message(backward), "property failed after ")
 }
 
-// Both skip panics are located at the call, which the `panicked at` line of
-// `fiber::show` gives (D-1989, D-2027).
-test "a scope in the body sees the skip messages, and the case is skipped" {
-  let skipped = fn(seen_tx, body) {
-    use _ <- fiber::scope()
-    use <- with_cases(1)
-    use <- check()
-    let assert Err(failure) = fiber::scope(fn(_) { body() })
-    let _ = channel::send(seen_tx, fiber::show(failure))
-  }
-  let seen = fn(receiver) {
-    let assert Some(Ok(shown)) = channel::receive_now(receiver)
-    let assert [at, message] = string::split(shown, "\n")
-    let assert [path, line, column, ""] = string::split(at, ":")
-    let assert Ok(number) = int::parse(line)
-    (path, number, column, message)
-  }
-  let (assumed_tx, assumed) = channel::new::<String>(16)
-  let assert Err(gave_up) = skipped(assumed_tx, fn() { assume(False) })
-  assert fiber::message(gave_up) == "property gave up: 10 cases skipped, 0 ran"
-  let (assumed_at, assumed_line, assumed_column, assumed_message) = seen(assumed)
-  assert assumed_message == "`property::assume` skipped the case"
-  let (rejected_tx, rejected) = channel::new::<String>(16)
-  let nothing = gen::filter(gen::int(), fn(_) { False })
-  let assert Err(also_gave_up) = skipped(rejected_tx, fn() { let _ = draw(nothing) })
-  assert fiber::message(also_gave_up) == "property gave up: 10 cases skipped, 0 ran"
-  let (rejected_at, rejected_line, rejected_column, rejected_message) = seen(rejected)
-  assert rejected_message == "a draw of `property::draw` was rejected, so the case is skipped"
-  assert string::starts_with(assumed_at, "panicked at ")
-  assert string::ends_with(assumed_at, "property.cheby")
-  assert rejected_at == assumed_at
-  assert rejected_line == assumed_line + 6
-  assert assumed_column == "56"
-  assert rejected_column == "70"
-}
-
 test "with_cases sets the count, and without it a property runs 100 cases" {
-  let (count_tx, count) = channel::new::<Int>(1)
-  let bump = fn() {
-    let seen = case channel::receive_now(count) {
-      Some(Ok(n)) => n
-      _ => 0
-    }
-    let _ = channel::send(count_tx, seen + 1)
-  }
-  with_cases(7, fn() { check(bump) })
-  assert channel::receive_now(count) == Some(Ok(7))
-  check(bump)
-  assert channel::receive_now(count) == Some(Ok(100))
-}
-
-test "the count of a failure leaves the skipped cases out" {
-  let (count_tx, count) = channel::new::<Int>(1)
-  let outcome = {
-    use _ <- fiber::scope()
-    use <- check()
-    let seen = case channel::receive_now(count) {
-      Some(Ok(n)) => n
-      _ => 0
-    }
-    let _ = channel::send(count_tx, seen + 1)
-    assume(seen >= 3)
-    assert seen < 5
-  }
-  let assert Err(failure) = outcome
-  let assert [first, ..] = string::split(fiber::message(failure), "\n")
-  assert string::starts_with(first, "property failed after 3 cases, shrunk in ")
+  let body = fn() { Nil }
+  let seven = with_cases(7, fn() { tally_of(body) })
+  assert seven.ran == 7
+  let hundred = tally_of(body)
+  assert hundred.ran == 100
 }
 
 test "an Err fails a try_for_all property" {
@@ -1653,10 +1894,14 @@ test "a caught property failure is located at the call that ran it" {
 
 test "a token round-trips" {
   let records = [[0, 1], [5, 9_007_199_254_740_991, 0, 127, 128, 300], [1, 2, 3]]
-  list::each(records, fn(record) { assert decode_token(encode_token(record)) == Ok(record) })
-  assert decode_token(token_text([1, 0, 2, 3, 4, 0])) == Ok([3, 4])
-  assert decode_token(token_text([1, 2, 2, 3, 4, 0])) == Ok([3, 4])
+  list::each(records, fn(record) {
+    assert decode_token(encode_token(record, [], native_target)) == Ok((record, [], no_target))
+  })
+  assert decode_token(token_text([1, 0, 2, 3, 4, 0])) == Ok(([3, 4], [], 0))
+  assert decode_token(token_text([1, 2, 2, 3, 4, 0])) == Ok(([3, 4], [], 2))
+  assert decode_token(token_text([1, 1, 2, 3, 4, 1, 5])) == Ok(([3, 4], [5], 1))
   assert decode_token(token_text([1, 0, 2, 3, 4, 1, 5])) == Err(Nil)
+  assert decode_token(token_text([1, 0, 2, 3, 4, 1, 0])) == Err(Nil)
   assert decode_token(token_text([2, 0, 2, 3, 4, 0])) == Err(Nil)
   assert decode_token(token_text([1, 3, 2, 3, 4, 0])) == Err(Nil)
   assert decode_token(token_text([1, 0, 2, 3, 4, 0, 0])) == Err(Nil)
@@ -1668,16 +1913,40 @@ test "a token round-trips" {
   assert decode_token("AQB") == Err(Nil)
   // D-2000: `with_replay` trims white space at both ends, not inside.
   list::each(records, fn(record) {
-    let token = encode_token(record)
+    let token = encode_token(record, [], native_target)
     let padded = string::trim(" \n{token}\t\r\n ")
-    assert decode_token(padded) == Ok(record)
+    assert decode_token(padded) == Ok((record, [], no_target))
     let wide = string::trim("\u{3000}{token}\u{a0}")
-    assert decode_token(wide) == Ok(record)
+    assert decode_token(wide) == Ok((record, [], no_target))
     assert decode_token(" {token}") == Err(Nil)
   })
-  let token = encode_token([1, 2, 3])
+  let token = encode_token([1, 2, 3], [], native_target)
   let twice = string::trim("{token} {token}")
   assert decode_token(twice) == Err(Nil)
+}
+
+// D-2047, D-2062: a token keeps the world without its trailing zeros, and the
+// target byte whenever the run recorded a world choice, zero or not.
+test "a token with a world round-trips and keeps its target" {
+  let record = [5, 9, 300]
+  let worlds = [[1], [0, 2], [3, 0, 1], [9_007_199_254_740_991, 0, 128]]
+  list::each(worlds, fn(world) {
+    assert decode_token(encode_token(record, world, native_target)) ==
+      Ok((record, world, native_target))
+    assert decode_token(encode_token(record, world, last_target)) ==
+      Ok((record, world, last_target))
+  })
+  assert decode_token(encode_token(record, [0, 2, 0, 0], native_target)) ==
+    Ok((record, [0, 2], native_target))
+  assert decode_token(encode_token(record, [0, 0], native_target)) ==
+    Ok((record, [], native_target))
+  assert decode_token(encode_token(record, [], native_target)) == Ok((record, [], no_target))
+  assert world_target([0], this_target()) == this_target()
+  assert world_target([], this_target()) == no_target
+  assert token_target(encode_token(record, [0], last_target)) == last_target
+  assert token_target(encode_token(record, [0, 4], native_target)) == native_target
+  assert token_target(encode_token(record, [], native_target)) == no_target
+  assert token_target("") == no_target
 }
 
 test "a token cut short or with a choice too many cannot be replayed" {
@@ -1688,13 +1957,33 @@ test "a token cut short or with a choice too many cannot be replayed" {
   }
   let assert Err(failure) = property()
   let assert Some((_, token)) = string::split_once(fiber::message(failure), "replay: ")
-  let assert Ok(record) = decode_token(token)
-  let short = encode_token(list::drop_last(record, 1))
-  let long = encode_token(list::push(record, 0))
+  let assert Ok((record, world, target)) = decode_token(token)
+  let short = encode_token(list::drop_last(record, 1), world, target)
+  let long = encode_token(list::push(record, 0), world, target)
   let assert Err(cut) = with_replay(short, property)
   assert fiber::message(cut) == "property could not replay its token"
   let assert Err(extra) = with_replay(long, property)
   assert fiber::message(extra) == "property could not replay its token"
+}
+
+// D-1835, D-2047: a token that holds a world of another target does not replay,
+// and one whose world of this target is all zeros replays as the token did.
+test "a token of another target cannot be replayed" {
+  let other = native_target + last_target - this_target()
+  let property = fn() {
+    use _ <- fiber::scope()
+    use n <- for_all(gen::int_between(0, 100))
+    assert n < 50
+  }
+  let assert Err(failure) = property()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Ok((record, [], _)) = decode_token(token)
+  let assert Err(elsewhere) = with_replay(encode_token(record, [0], other), property)
+  assert fiber::message(elsewhere) == "property could not replay its token"
+  let assert Err(here) = with_replay(encode_token(record, [0], this_target()), property)
+  let assert [first, ..] = string::split(fiber::message(here), "\n")
+  assert first == "property failed on its replay token"
 }
 
 test "a token whose case now skips cannot be replayed" {
@@ -1740,124 +2029,181 @@ test "the token of a failing case replays it" {
   assert string::ends_with(last, "  replay: {token}")
 }
 
-// D-1997: a case that spawns a fiber or arms a timer fails with the interim
-// panic, also when a scope of its body caught it and the body returned or
-// panicked otherwise; a skip is read before it.
-test "a scope in the body does not hide an interim panic" {
+/// The sum of the halves of `n`, each computed by a fiber of its own.
+fn sum_of_halves(n: Int) -> Int {
+  let assert Ok(sum) = fiber::scope(fn(s) {
+    let low = fiber::spawn(s, fn() { n / 2 })
+    let high = fiber::spawn(s, fn() { n - n / 2 })
+    fiber::join(low) + fiber::join(high)
+  })
+  sum
+}
+
+// D-2041, D-2043, D-2047: a case may spawn fibers and join them, which takes
+// decisions with two candidates; a property that holds passes, and the token of
+// a failing case carries the world of this target and replays the case.
+test "a property that spawns and joins passes, and its token replays" {
+  let assert Ok(Nil) = fiber::scope(fn(_) {
+    use n <- for_all(gen::int_between(0, 100))
+    assert sum_of_halves(n) == n
+  })
+  let property = fn() {
+    use _ <- fiber::scope()
+    use n <- for_all(gen::int_between(0, 100))
+    assert sum_of_halves(n) < 50
+  }
+  let assert Err(failure) = property()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  assert token_target(token) == this_target()
+  let assert Err(replayed) = with_replay(token, property)
+  let assert [first, ..rest] = string::split(fiber::message(replayed), "\n")
+  assert first == "property failed on its replay token"
+  let assert [_, ..shrunk] = string::split(message, "\n")
+  assert rest == shrunk
+}
+
+/// The count that two fibers each add 1 to, by reading it and then writing it
+/// back, in a channel of one slot that holds it: an update is lost when the
+/// other fiber reads the count between one fiber's read and its write.
+fn racy_count() -> Int {
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  let add = fn() {
+    let assert Ok(seen) = channel::receive(rx)
+    let assert Ok(_) = channel::send(tx, seen)
+    let assert Ok(_) = channel::receive(rx)
+    let assert Ok(_) = channel::send(tx, seen + 1)
+    Nil
+  }
+  let assert Ok(_) = fiber::scope(fn(s) {
+    let first = fiber::spawn(s, add)
+    let second = fiber::spawn(s, add)
+    fiber::join(first)
+    fiber::join(second)
+  })
+  let assert Ok(count) = channel::receive(rx)
+  count
+}
+
+// D-2048, D-2029: the world passes shrink a lost update to the one switch that
+// loses it, and two runs of the property shrink to the same world.
+test "a lost update shrinks to one switch" {
+  let property = fn() {
+    use _ <- fiber::scope()
+    use <- check()
+    assert racy_count() == 2
+  }
   let middle = fn(outcome) {
     let assert Err(failure) = outcome
     let lines = string::split(fiber::message(failure), "\n")
     list::slice(lines, 1, list::length(lines) - 1)
   }
-  let spawn = fn() { fiber::spawn_detached(fn() { Nil }) }
-  let arm = fn() {
-    let _ = fiber::timeout(duration::seconds(1), fn() { Nil })
-    Nil
+  let world = fn(outcome) {
+    let assert Err(failure) = outcome
+    let assert Some((_, token)) = string::split_once(fiber::message(failure), "replay: ")
+    let assert Ok((_, choices, _)) = decode_token(token)
+    choices
   }
-  let plain = fiber::scope(fn(_) { check(spawn) })
-  let shown = [
-    "panicked at <unknown location>:",
-    "a case spawned a fiber, and controlled cases are not built yet",
-  ]
-  assert middle(plain) == shown
-  // The body sends out what it caught, so the runtime's text is checked
-  // against the copy that `interim_text` makes.
-  let marked = fn(raise: fn() -> Nil, after: fn() -> Nil, text: String) {
-    let (caught_tx, caught) = channel::new::<String>(16)
-    let outcome = {
-      use _ <- fiber::scope()
-      use <- check()
-      let assert Err(inner) = fiber::scope(fn(_) { raise() })
-      let _ = channel::send(caught_tx, fiber::show(inner))
-      after()
-    }
-    assert channel::receive_now(caught) == Some(Ok(text))
-    assert middle(outcome) == string::split(text, "\n")
-  }
-  let spawned = interim_text("spawned a fiber")
-  assert string::split(spawned, "\n") == shown
-  marked(spawn, fn() { Nil }, spawned)
-  marked(spawn, fn() { panic as "the body fails otherwise" }, spawned)
-  marked(arm, fn() { Nil }, interim_text("armed a timer"))
-  let assert Err(skipped) = {
-    use _ <- fiber::scope()
-    use <- with_cases(1)
-    use <- check()
-    let _ = fiber::scope(fn(_) { spawn() })
-    assume(False)
-  }
-  assert fiber::message(skipped) == "property gave up: 10 cases skipped, 0 ran"
+  let first_run = property()
+  let second_run = property()
+  let switches = list::count(middle(first_run), fn(line) { string::starts_with(line, "  switch ") })
+  assert switches == 1
+  assert middle(first_run) == middle(second_run)
+  assert world(first_run) == world(second_run)
 }
 
-// D-1997, D-1998: the ending of a marked case and of a rerun that panicked
-// carries the panic's backtrace; an `Err`, a pass, a read past the record and
-// a skip carry none.
+/// Polls `rx` with `channel::receive_now` until a value comes: a decision point
+/// that waits for nothing, so on a world of zeros the polling fiber goes on for
+/// ever.
+fn poll(rx: channel::Receiver<Int>) -> Int {
+  case channel::receive_now(rx) {
+    Some(Ok(value)) => value
+    Some(Err(Nil)) => -1
+    None => poll(rx)
+  }
+}
+
+// D-2048: a case whose world the shrinker sets to zeros polls until it does not
+// finish, so such a candidate is not kept, and the report shows the real
+// failure.
+test "a shrink keeps the real failure of a case that polls" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- check()
+    let (tx, rx) = channel::new::<Int>(1)
+    let assert Ok(value) = fiber::scope(fn(s) {
+      let _ = fiber::spawn(s, fn() { channel::send(tx, 1) })
+      poll(rx)
+    })
+    assert value == 2
+  })
+  let message = fiber::message(failure)
+  assert string::contains(message, "\nassertion failed")
+  assert !string::contains(message, unfinished_text)
+}
+
+// D-2048: a case that did not finish shrinks too, and keeps candidates that do
+// not finish either, so its draw shrinks to the smallest value that still polls.
+test "a case that did not finish shrinks to the smallest that polls" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- check()
+    let n = draw(gen::int_between(0, 1000))
+    let (tx, rx) = channel::new::<Int>(1)
+    let got = case n > 10 {
+      True => poll(rx)
+      False => 0
+    }
+    let _ = channel::send_now(tx, got)
+  })
+  let message = fiber::message(failure)
+  assert string::contains(message, ": 11\n{unfinished_text}\n")
+}
+
+// D-2095, D-2048: a world far longer than the budget of runs, whose failure
+// needs no switch, shrinks to the world of zeros in one run, so its report has
+// no world line.
+test "a long world whose failure needs no switch shrinks to none" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- check()
+    let assert Ok(total) = fiber::scope(fn(s) {
+      let first = fiber::spawn(s, fn() { after_yields(1500, 1500) })
+      let second = fiber::spawn(s, fn() { after_yields(1500, 1500) })
+      fiber::join(first) + fiber::join(second)
+    })
+    assert total == 0
+  })
+  let message = fiber::message(failure)
+  let lines = string::split(message, "\n")
+  assert !list::any(lines, fn(line) { string::starts_with(line, "  switch ") })
+  assert string::contains(message, "shrunk in 1 run\n")
+}
+
+// D-1997, D-1998, D-2049, D-2053: an ending of D-2049 takes the place of the
+// body's end and carries the backtrace the case kept for it; a skip, a read past
+// the record and unread choices are read before it; an `Err`, a pass, a read
+// past the record and a skip carry no backtrace.
 test "a report carries a backtrace only for a panic" {
   let ended: Ended = fiber::scope(fn(_) { panic as "the rerun fails" })
   let assert Err(failure) = ended
   let text = fiber::show(failure)
-  let spawned = interim_text("spawned a fiber")
-  assert rerun_ending(0, Ok(None), "e") == ("e", False)
-  assert rerun_ending(unread_bit, Ok(None), "e") == ("e", False)
-  assert rerun_ending(unread_bit, Ok(Some("x")), "e") == ("x", False)
-  assert rerun_ending(unread_bit, ended, "e") == (text, True)
-  assert rerun_ending(overrun_bit, ended, "e") == ("e", False)
-  assert rerun_ending(skipped_bit, ended, "e") == ("e", False)
-  assert rerun_ending(spawned_bit, Ok(None), "e") == (spawned, True)
-  assert rerun_ending(spawned_bit + skipped_bit, Ok(None), "e") == ("e", False)
-  assert body_outcome(0, Ok(Some("x"))) == Failed("x", False)
-  assert body_outcome(0, ended) == Failed(text, True)
-  assert body_outcome(spawned_bit, Ok(Some("x"))) == Failed(spawned, True)
-  assert body_outcome(armed_bit, ended) == Failed(interim_text("armed a timer"), True)
-  assert body_outcome(opened_bit, Ok(None)) == Failed(interim_text("opened a socket"), True)
-  assert judged(spawned_bit + skipped_bit, ended) == Skipped
-}
-
-// D-1998: a rerun that is not deterministic shows its own ending when its body
-// panicked or returned `Err`, and the earlier run's when it passed, read past
-// its record or was skipped.
-test "a report that is not deterministic ends as its rerun did" {
-  let token = encode_token([0, 0, 3])
-  let replayed = fn(later) {
-    let (count_tx, count) = channel::new::<Int>(1)
-    use _ <- fiber::scope()
-    use <- with_replay(token)
-    use <- try_check()
-    let first = channel::receive_now(count) != Some(Ok(1))
-    let _ = channel::send(count_tx, 1)
-    case first {
-      True => {
-        let _ = draw(gen::int_between(0, 5))
-        panic as "the first run fails"
-      }
-      False => later()
-    }
-  }
-  let ending = fn(outcome) {
-    let assert Err(failure) = outcome
-    let lines = string::split(fiber::message(failure), "\n")
-    let assert [first, ..] = lines
-    assert first == "property is not deterministic"
-    list::slice(lines, 1, list::length(lines) - 1)
-  }
-  let earlier = fn(lines) { list::contains(lines, "the first run fails") }
-  assert earlier(ending(replayed(fn() { Ok(Nil) })))
-  let twice = fn() {
-    let _ = draw(gen::int_between(0, 5))
-    let _ = draw(gen::int_between(0, 5))
-    Ok(Nil)
-  }
-  assert earlier(ending(replayed(twice)))
-  let skips = fn() {
-    assume(False)
-    Ok(Nil)
-  }
-  assert earlier(ending(replayed(skips)))
-  let panicked = ending(replayed(fn() { panic as "the rerun fails without its draw" }))
-  assert list::contains(panicked, "the rerun fails without its draw")
-  assert !earlier(panicked)
-  let returned = ending(replayed(fn() { Err("the rerun returns Err") }))
-  assert returned == ["Err(\"the rerun returns Err\")"]
+  let blocked = Some("all fibers are blocked")
+  assert rerun_ending(0, None, Ok(None), "e") == ("e", False)
+  assert rerun_ending(unread_bit, None, Ok(None), "e") == ("e", False)
+  assert rerun_ending(unread_bit, None, Ok(Some("x")), "e") == ("x", False)
+  assert rerun_ending(unread_bit, None, ended, "e") == (text, True)
+  assert rerun_ending(overrun_bit, None, ended, "e") == ("e", False)
+  assert rerun_ending(skipped_bit, None, ended, "e") == ("e", False)
+  assert rerun_ending(ended_bit, blocked, Ok(None), "e") == ("all fibers are blocked", True)
+  assert rerun_ending(ended_bit + skipped_bit, blocked, Ok(None), "e") == ("e", False)
+  assert body_outcome(None, Ok(Some("x"))) == Failed("x", False)
+  assert body_outcome(None, ended) == Failed(text, True)
+  assert body_outcome(blocked, Ok(Some("x"))) == Failed("all fibers are blocked", True)
+  assert body_outcome(blocked, ended) == Failed("all fibers are blocked", True)
+  assert judged_by(ended_bit, blocked, Ok(None)) == Failed("all fibers are blocked", True)
+  assert judged_by(ended_bit + skipped_bit, blocked, ended) == Skipped
+  assert judged_by(ended_bit + unread_bit, blocked, ended) == Unfollowed
+  assert judged_by(ended_bit + overrun_bit, blocked, Ok(None)) == Unfollowed
+  assert ending_of(0) == None
 }
 
 test "a failing list::all property shrinks to a list of one" {
@@ -1962,60 +2308,13 @@ test "the choices of a generator that panics are shrunk" {
   assert string::contains(fiber::message(failure), "\n  left: 500\n")
 }
 
-test "a token whose confirming run does not fail the same way is not deterministic" {
-  let token = encode_token([0, 0, 3])
-  let replayed = fn(later) {
-    let (count_tx, count) = channel::new::<Int>(1)
-    use _ <- fiber::scope()
-    use <- with_replay(token)
-    use <- check()
-    let first = channel::receive_now(count) != Some(Ok(1))
-    let _ = channel::send(count_tx, 1)
-    case first {
-      True => {
-        let _ = draw(gen::int_between(0, 5))
-        panic as "the first run fails"
-      }
-      False => later()
-    }
-  }
-  let assert Err(passed) = replayed(fn() { Nil })
-  let assert [passed_first, ..] = string::split(fiber::message(passed), "\n")
-  assert passed_first == "property is not deterministic"
-  let assert Err(unread) = replayed(fn() { panic as "the second run fails without its draw" })
-  let assert [unread_first, ..] = string::split(fiber::message(unread), "\n")
-  assert unread_first == "property is not deterministic"
-}
-
 test "a token with a choice above its bound cannot be replayed" {
   let assert Err(failure) = fiber::scope(fn(_) {
-    use <- with_replay(encode_token([0, 0, 7]))
+    use <- with_replay(encode_token([0, 0, 7], [], native_target))
     use n <- for_all(gen::int_between(0, 5))
     assert n == n
   })
   assert fiber::message(failure) == "property could not replay its token"
-}
-
-test "a rerun that draws past its record is not deterministic" {
-  let (count_tx, count) = channel::new::<Int>(1)
-  let assert Err(failure) = fiber::scope(fn(_) {
-    use <- check()
-    let seen = case channel::receive_now(count) {
-      Some(Ok(n)) => n
-      _ => 0
-    }
-    let _ = channel::send(count_tx, seen + 1)
-    case seen % 2 == 0 {
-      True => {
-        let _ = draw(gen::int_between(0, 9))
-        Nil
-      }
-      False => Nil
-    }
-    panic as "every run fails"
-  })
-  let assert [first, ..] = string::split(fiber::message(failure), "\n")
-  assert first == "property is not deterministic"
 }
 
 test "a failing case and its token see the same map order" {
@@ -2104,6 +2403,113 @@ test "bytes read what push wrote, in both byte orders" {
   assert bytes::length(bytes::push_u64_le(data, f)) == at + 8
 }
 
+// Properties of `std::channel` that need this module (D-630, D-1848). Each runs
+// its fibers in a case, which tries a schedule of its own (D-1832, D-1834).
+
+/// Receives `count` values from `rx`, in the order received.
+fn receive_count<T>(rx: channel::Receiver<T>, count: Int) -> List<T> {
+  case count {
+    0 => []
+    _ => {
+      let assert Ok(value) = channel::receive(rx)
+      [value, ..receive_count(rx, count - 1)]
+    }
+  }
+}
+
+/// The values of `pairs` whose tag is `tag`, in order.
+fn tagged_with(pairs: List<(Int, Int)>, tag: Int) -> List<Int> {
+  list::filter_map(pairs, fn((t, value)) {
+    case t == tag {
+      True => Some(value)
+      False => None
+    }
+  })
+}
+
+test "channel one producer and one consumer keep the order under any schedule" {
+  let cases = gen::pair(gen::int_between(0, 4), gen::list(gen::int()))
+  use (capacity, xs) <- for_all(cases)
+  let (tx, rx) = channel::new::<Int>(capacity)
+  let assert Ok(received) = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { channel::send_all(tx, xs) })
+    receive_count(rx, list::length(xs))
+  })
+  assert received == xs
+}
+
+test "channel two producers keep their own orders and every value" {
+  let values = gen::list(gen::int_between(0, 9))
+  let cases = gen::triple(gen::int_between(0, 4), values, values)
+  use (capacity, xs, ys) <- for_all(cases)
+  let (tx, rx) = channel::new::<(Int, Int)>(capacity)
+  let send_tagged = fn(tag, sent) { channel::send_all(tx, list::map(sent, fn(v) { (tag, v) })) }
+  let assert Ok(received) = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { send_tagged(1, xs) })
+    let _ = fiber::spawn(s, fn() { send_tagged(2, ys) })
+    receive_count(rx, list::length(xs) + list::length(ys))
+  })
+  assert tagged_with(received, 1) == xs
+  assert tagged_with(received, 2) == ys
+  let all = list::map(received, fn((_, v)) { v })
+  assert list::sort(all) == list::sort(list::append(xs, ys))
+}
+
+test "channel send_now fails when the channel is full" {
+  let cases = gen::pair(gen::int_between(0, 5), gen::int_between(0, 10))
+  use (capacity, count) <- for_all(cases)
+  let (tx, rx) = channel::new::<Int>(capacity)
+  let sent = list::map(list::range(0, count), fn(i) { channel::send_now(tx, i) })
+  let expected = list::map(list::range(0, count), fn(i) {
+    case i < capacity {
+      True => Ok(Nil)
+      False => Err(channel::Full(i))
+    }
+  })
+  assert sent == expected
+  let kept = int::min(capacity, count)
+  assert receive_count(rx, kept) == list::range(0, kept)
+}
+
+test "channel a closed channel drains its values and then gives Err" {
+  let cases = gen::pair(gen::int_between(1, 5), gen::list(gen::int()))
+  use (extra, xs) <- for_all(cases)
+  let (tx, rx) = channel::new::<Int>(list::length(xs) + extra)
+  let assert Ok(Nil) = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { channel::send_all(tx, xs) })
+    Nil
+  })
+  assert channel::to_list(rx) == xs
+  assert channel::receive(rx) == Err(Nil)
+}
+
+// Properties of `std::context` that need this module (D-630, D-1848).
+
+/// The key of the property of `std::context` below, with 0 as its default.
+const seen_key: context::Key<Int> = context::key(0)
+
+// D-1044: every spawn gives the new fiber the context of the spawning fiber at
+// the spawn, and the fiber keeps it after `provide` returns, whatever the order
+// in which the fibers then run.
+test "context a spawned fiber sees a provided value under any schedule" {
+  let cases = gen::pair(gen::int(), gen::list(gen::int_between(0, 3)))
+  use (value, yields) <- for_all(cases)
+  let assert Ok(seen) = fiber::scope(fn(s) {
+    let fibers = context::provide(seen_key, value, fn() {
+      list::map(yields, fn(count) {
+        fiber::spawn(s, fn() {
+          let before = context::get(seen_key)
+          after_yields(count, Nil)
+          (before, context::get(seen_key))
+        })
+      })
+    })
+    list::map(fibers, fiber::join)
+  })
+  assert list::all(seen, fn(read) { read == (value, value) })
+  assert context::get(seen_key) == 0
+}
+
 // Properties of `std::duration` that need this module (D-630, D-1848).
 
 test "duration arithmetic is Int arithmetic on nanoseconds" {
@@ -2156,6 +2562,88 @@ test "f32 arithmetic is Float arithmetic rounded once" {
   assert f32::sub(a, b) == f32::from_float(x - y)
   assert f32::mul(a, b) == f32::from_float(x * y)
   assert f32::div(a, b) == f32::from_float(x / y)
+}
+
+// Properties of `std::fiber` that need this module (D-630, D-1848).
+
+/// Yields `count` times, and then gives `value`: a fiber that passes
+/// `count` more decision points of its case than it needs (D-2033, D-2043).
+fn after_yields<T>(count: Int, value: T) -> T {
+  case count {
+    0 => value
+    _ => {
+      fiber::yield_now()
+      after_yields(count - 1, value)
+    }
+  }
+}
+
+test "fiber a scope returns after all its fibers" {
+  use yields <- for_all(gen::list(gen::int_between(0, 3)))
+  let (tx, rx) = channel::new::<Int>(list::length(yields))
+  let assert Ok(Nil) = fiber::scope(fn(s) {
+    list::each(yields, fn(count) {
+      let _ = fiber::spawn(s, fn() { channel::send(tx, after_yields(count, count)) })
+      Nil
+    })
+  })
+  let ended = list::map(yields, fn(_) { channel::receive_now(rx) })
+  assert list::all(ended, option::is_some)
+}
+
+test "fiber join gives the fiber's value" {
+  let plans = gen::list(gen::pair(gen::int_between(0, 3), gen::int()))
+  use plan <- for_all(plans)
+  let assert Ok(joined) = fiber::scope(fn(s) {
+    let fibers = list::map(plan, fn((count, value)) {
+      fiber::spawn(s, fn() { after_yields(count, value) })
+    })
+    list::map(fibers, fiber::join)
+  })
+  assert joined == list::map(plan, fn((_, value)) { value })
+}
+
+/// The message of each fiber of `plan` that fails, for the test below: the
+/// fiber at index `n` fails with `fiber n failed` when its flag is `True`.
+fn failing_messages(plan: List<(Int, Bool)>) -> List<String> {
+  list::enumerate(plan)
+  |> list::filter(_, fn((_, (_, fails))) { fails })
+  |> list::map(_, fn((number, _)) { "fiber {number} failed" })
+}
+
+test "fiber a failing scope's Err is the panic of one of its fibers" {
+  let plans = gen::non_empty_list(gen::pair(gen::int_between(0, 3), gen::bool()))
+  use plan <- for_all(plans)
+  let failing = failing_messages(plan)
+  assume(failing != [])
+  let outcome = fiber::scope(fn(s) {
+    list::each(list::enumerate(plan), fn((number, (count, fails))) {
+      let _ = fiber::spawn(s, fn() {
+        after_yields(count, Nil)
+        case fails {
+          True => panic as "fiber {number} failed"
+          False => Nil
+        }
+      })
+      Nil
+    })
+  })
+  let assert Err(failure) = outcome
+  assert list::contains(failing, fiber::message(failure))
+}
+
+test "fiber join of a fiber that cancel reached fails the scope" {
+  use yields <- for_all(gen::int_between(0, 3))
+  let (keep, never) = channel::new::<Int>(1)
+  let outcome = fiber::scope(fn(s) {
+    let waiting = fiber::spawn(s, fn() { channel::receive(never) })
+    after_yields(yields, Nil)
+    fiber::cancel(s)
+    fiber::join(waiting)
+  })
+  let assert Err(failure) = outcome
+  assert fiber::message(failure) == "joined fiber failed"
+  assert channel::send(keep, 1) == Err(1)
 }
 
 // Properties of `std::float` that need this module (D-630, D-1848).
@@ -2612,6 +3100,39 @@ test "random shuffle and choose keep the elements" {
     Some(x) => list::contains(xs, x)
     None => xs == []
   }
+}
+
+/// Three host numbers drawn on a fiber of its own for each of `yields`, which
+/// yields that many times before each draw. The fibers run at once when
+/// `at_once` holds, and each is joined before the next is spawned otherwise.
+fn child_draws(yields: List<Int>, at_once: Bool) -> List<List<Int>> {
+  let draws = fn(count) {
+    list::map([1, 2, 3], fn(_) {
+      after_yields(count, Nil)
+      random::int_between(0, 1_000_000)
+    })
+  }
+  let assert Ok(drawn) = fiber::scope(fn(s) {
+    case at_once {
+      True => {
+        let fibers = list::map(yields, fn(count) { fiber::spawn(s, fn() { draws(count) }) })
+        list::map(fibers, fiber::join)
+      }
+      False => list::map(yields, fn(count) { fiber::join(fiber::spawn(s, fn() { draws(count) })) })
+    }
+  })
+  drawn
+}
+
+// D-1048: a child's stream follows from its parent's state and its place among
+// the spawns since the parent's last draw, so its draws are the same whether the
+// children run at once, in any schedule, or one after the other.
+test "random a fiber's draws do not depend on the schedule" {
+  let cases = gen::pair(gen::int(), gen::list(gen::int_between(0, 3)))
+  use (seed, yields) <- for_all(cases)
+  let at_once = random::with_generator(random::from_seed(seed), fn() { child_draws(yields, True) })
+  let in_turn = random::with_generator(random::from_seed(seed), fn() { child_draws(yields, False) })
+  assert at_once == in_turn
 }
 
 // Properties of `std::result` that need this module (D-630, D-1848).

@@ -1,0 +1,34 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 1
+// @decisions: D-2093, D-2029, D-2091
+//! `log::capture`'s own decisions, the end mark it sends after its body and its reads of the
+//! records, are named `log::capture` in a line of the case's world, never `channel::send` or
+//! `channel::receive`, and a tail call to `capture` keeps its caller's frame, so the line names
+//! that call (§10.12). The body sees its channel still open only when it acts before the spawned
+//! fiber, which holds the one `Sender` and logs nothing, has finished its `capture`. The seed is
+//! one whose failing case switches inside `capture`.
+
+import std::channel
+import std::fiber
+import std::log
+import std::property
+
+fn captured(tx: channel::Sender<Int>) -> (Nil, List<log::Record>) {
+  let _ = channel::send_now(tx, 1)
+  log::capture(fn() { Nil })
+}
+
+test "a switch inside a tail-called capture" {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() { captured(tx) })
+      let _ = channel::receive(rx)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(Some(Err(Nil)))
+  })
+}

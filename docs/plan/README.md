@@ -24,7 +24,7 @@ The plan is a living document. When a milestone starts, its file is refined into
 1. A reference implementation of the whole spec, shipping as one `cheby` binary with every tool of [§13.1](../spec/13-tooling.md#131-the-cheby-command) (D-031).
 2. The build order of D-099: the single-fiber core first, because the REPL gives the fastest feedback on the language design itself.
 3. Compile speed from the first milestone: the locality rule (D-246) shapes the compiler's structure, and the budgets of D-247 and D-267 are measured in CI from M1.
-4. The 36 examples in [`../examples/`](../examples/) become the end-to-end conformance suite, and every milestone is defined by which of them run.
+4. The 37 examples in [`../examples/`](../examples/) become the end-to-end conformance suite, and every milestone is defined by which of them run.
 5. Spec gaps found while implementing go back into the decision log, never into ad-hoc compiler behavior.
 
 ## Milestones
@@ -549,6 +549,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2018    | Only `std::property` and the area modules import `std::gen`; area imports pinned one by one         |
 | D-2022    | Each reading of D-1824's gate reads std's first use in 31 rounds; a STOP waits for the user         |
 | D-2023    | `std::gen::web` holds properties of `std::http` and imports `std::property` for them                |
+| D-2034    | `std::gen::clock` holds the time and selector properties and imports `std::property`                |
+| D-2035    | Example 037 `job_queue_properties` is an M3 example of controlled cases, with a nightly step        |
+| D-2036    | On the thread backend a case keeps wave 1's spawn and timer panics until M6                         |
+| D-2060    | Wave 2 of 4.10 reads D-1577's gate against 966b606b and 046610a3, stopping at 1.05 on either        |
+| D-2064    | Wave 2 reads D-1984 against 966b606b and F1d, stopping at 1.05 on either                            |
+| D-2092    | The code of controlled cases is reached through a table, so only users of `std::property` link it   |
+| D-2099    | Std functions that keep a frame may be inlined again, at the user's call; D-861's waits still not   |
+| D-2100    | Wave 2 accepts `lib_property`'s warm row at 1.062 against F1d; it still stops at 1.05 on wave 1     |
 
 ## Open questions
 

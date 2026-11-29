@@ -1,0 +1,39 @@
+// @mode: run-fail
+// @decisions: D-2079, D-2044, D-2045, D-2029
+//! When the timers of an idle case wake two fibers, the one that acts next is a world choice, the
+//! fiber that acted last first. The fiber that holds the `Sender` wakes alone after a second and
+//! sleeps again, so it parks last, and by default it ends and drops the `Sender` before the
+//! reader reads. The case fails only when the choice after the timers lets the reader act first
+//! and it reads at once, and the report names that choice by the line `switch after the timers`
+//! at the sleep it ended (§10.12).
+
+import std::channel
+import std::duration
+import std::fiber
+import std::property
+import std::time
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      let reader = fiber::spawn(owner, fn() {
+        time::sleep(duration::seconds(2))
+        channel::receive_now(rx)
+      })
+      fiber::spawn(owner, fn() {
+        time::sleep(duration::seconds(1))
+        time::sleep(duration::seconds(1))
+        let _ = tx
+        Nil
+      })
+      fiber::join(reader)
+    }
+    let closed = case seen {
+      Ok(Some(Err(Nil))) => True
+      _ => False
+    }
+    assert closed
+  })
+}

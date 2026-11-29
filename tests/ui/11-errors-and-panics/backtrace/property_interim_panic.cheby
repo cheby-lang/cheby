@@ -1,17 +1,20 @@
 // @mode: run-fail
-// @decisions: D-1969, D-1979, D-2007
-//! With `CHEBY_BACKTRACE=1`, the reported run of a case that spawned a fiber ends with the interim
-//! panic, whose backtrace has no frames of Cheby code, as for a panic raised in the runtime's own
-//! code (§11.6).
+// @decisions: D-1979, D-2007, D-2030, D-2053
+//! With `CHEBY_BACKTRACE=1`, the reported run of a case that opened a socket ends with the
+//! socket panic, whose backtrace has no frames of Cheby code, as for a panic raised in the
+//! runtime's own code (§11.6).
 
-import std::fiber
 import std::gen
+import std::net
 import std::property
 
 fn main() {
   use n <- property::for_all(gen::int_between(0, 9))
   case n > 3 {
-    True => fiber::spawn_detached(fn() { n })
+    True => {
+      let _ = net::listen("127.0.0.1", n)
+      Nil
+    }
     False => Nil
   }
 }

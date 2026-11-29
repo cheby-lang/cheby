@@ -133,6 +133,7 @@ Starts a new fiber in the scope `owner` that calls `f`, and returns the fiber at
 - The fiber's result is kept for [`join`](#join) while a `Fiber` value for it exists. When none is left, for example because the result of `spawn` was discarded, the result is released as soon as `f` returns (D-670).
 - If `owner` has failed or has been cancelled, the new fiber is cancelled before it starts: `f` is never called, and it is released at once (D-666).
 - **Panics:** with the message `spawn into a scope that has ended` when `owner` has ended (§10.3, D-666). This is a rule of scopes, not a bad argument: no fiber may outlive its scope. _Note:_ the reference implementation reports this panic at `<unknown location>`, like the panics of kernels (§11.6, D-732).
+- **Tail calls.** `spawn` calls `f` on no fiber but the new one, so a tail call to it keeps its caller's frame, as one to a wait does. Inside a case of a property the panic for a `Scope` from outside the case and the place a line of the case's world gives the new fiber, ` (spawned at <place>)`, then name the call ([§5.15.3](../spec/05-expressions.md#5153-guaranteed-tail-calls), D-1059, D-2076, D-2081). The same holds for [`spawn_with_stack`](#spawn_with_stack) and [`spawn_detached`](#spawn_detached).
 - **Cost:** O(1), plus marking the captures of `f` as shared (§9.4). Informative.
 
 ```cheby
@@ -292,7 +293,7 @@ Cancels every fiber spawned into `owner` so far, and every scope nested in them,
 - On a scope that has ended, failed or been cancelled, `cancel` does nothing.
 - A cancelled fiber unwinds as [Cancellation](#cancellation) says, and a joiner of it follows [`join`](#join)'s rule (D-668). Cancellation stays uncatchable (D-102).
 
-`cancel` is how a program stops work it no longer needs, such as the losers of a [`race`](#race) or the workers of a pool whose answer is known, without a fake panic whose `Err` would mean success. It is written in Cheby over a private kernel (D-1060).
+`cancel` is how a program stops work it no longer needs, such as the losers of a [`race`](#race) or the workers of a pool whose answer is known, without a fake panic whose `Err` would mean success. It is written in Cheby over a private kernel (D-1060). It calls no function value, so a tail call to it keeps its caller's frame, and inside a case of a property the panic for a `Scope` from outside the case names the call (D-2076).
 
 - **Cost:** O(k) in the fibers and nested scopes it reaches. Informative.
 
@@ -608,6 +609,7 @@ Suspends the calling fiber once and puts it behind the fibers that can run, then
 
 - **On JS.** It is a real suspension point, so the functions that call it are compiled as suspending (D-014). A CPU-bound loop that calls it now and then lets the other fibers run, which nothing else guarantees: `time::sleep` of zero returns at once (D-652), and a zero timer arm is ready at once (D-673), so neither is sure to suspend ([§10.2](../spec/10-concurrency.md#102-scheduling), [§10.8](../spec/10-concurrency.md#108-timeouts), D-185).
 - **On native.** The yield checks at function entries already keep a fiber from holding a thread (§10.2, D-028), so `yield_now` only makes the switch happen at once.
+- **Inside a case of a property.** `yield_now` is a decision point, and the yielding fiber is the last candidate there: the first option lets another fiber of the case act when one can, so with that option the yielding fiber goes on only when it is alone. So a loop like the one in the first test below finishes on a shrunk schedule ([`std::property`](property.md#schedules), D-2033).
 - It is written in Cheby over a private `@std_context` kernel. It waits and calls no function value, so a tail call to it keeps its caller's frame (D-1059). It is implemented on native, and its JS kernel comes with the JS scheduler.
 - **Cost:** O(1), plus the time the other fibers run. Informative.
 

@@ -1,23 +1,31 @@
 // @mode: run-pass
-// @decisions: D-1969, D-1997
-//! A case that opens a socket fails with the interim panic even when a scope
-//! of its body catches it. The program prints the panic that the body caught,
-//! then the report, which ends with the same text (`std::property`, Status).
+// @decisions: D-1997, D-2030, D-2049, D-2050, D-2061
+//! A case that opens a socket fails with the socket panic even when a scope of
+//! its body catches it: the panic is the case's ending, and the case's fibers
+//! are cancelled, so the body does not go on after the scope that caught it.
+//! The program prints whether the body wrote to a file made outside the
+//! property after the catch, then the report (`std::property`, Status).
 
-import std::channel
 import std::fiber
+import std::file
+import std::filepath
 import std::io
 import std::net
 import std::property
 
 fn main() {
-  let (caught_tx, caught) = channel::new::<String>(16)
-  let assert Err(failure) = fiber::scope(fn(_) {
-    use <- property::check()
-    let assert Err(inner) = fiber::scope(fn(_) { net::listen("127.0.0.1", 0) })
-    let _ = channel::send(caught_tx, fiber::show(inner))
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "caught")
+    let assert Err(failure) = fiber::scope(fn(_) {
+      use <- property::check()
+      let _ = fiber::scope(fn(_) { net::listen("127.0.0.1", 0) })
+      let assert Ok(_) = io::write_file(path, "the body went on")
+    })
+    case io::read_file(path) {
+      Ok(text) => io::println(text)
+      Err(_) => io::println("the body stopped at the caught panic")
+    }
+    io::println(fiber::show(failure))
+    Ok(Nil)
   })
-  let assert Some(Ok(text)) = channel::receive_now(caught)
-  io::println(text)
-  io::println(fiber::show(failure))
 }

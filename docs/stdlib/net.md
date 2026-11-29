@@ -267,7 +267,7 @@ Inside a case of a property test the functions of this module work on listeners 
 - **Reads and writes.** A [`read_bytes`](#read_bytes) may return fewer bytes than are there, though at least one, and the data of one [`write_bytes`](#write_bytes) may arrive in pieces. How many is a recorded choice of the case. A write waits while 64 KiB of its connection's data sit unread. All of this can happen on a real network too (D-999, D-1001).
 - **Faults.** Inside `property::with_network_faults` a `connect` may be refused, a connection may be reset, so that `io::is_connection_reset` holds for the error, and data may arrive after a drawn span of the case's clock.
 - **Deadlocks.** A fiber that waits in [`accept`](#accept), `connect`, `read_bytes`, `write_bytes` or [`shutdown_write`](#shutdown_write) and can never be woken is blocked, and has its line in the report of a deadlocked case, because nothing outside the case can wake it (D-1838).
-- **Handles.** A `Listener` or a `Connection` made outside the case panics when it is used inside (D-1840).
+- **Handles.** A `Listener` or a `Connection` made outside the case panics when it is used inside (D-1840). A tail call to an operation on one, such as `read_bytes` or [`close`](#close), keeps its caller's frame, since none calls a function value, so the panic names the call (D-2076).
 
 The simulation lives in this module's kernels, on each target (D-1842).
 

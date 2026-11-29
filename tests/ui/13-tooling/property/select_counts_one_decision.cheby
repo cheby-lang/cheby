@@ -1,0 +1,46 @@
+// @mode: run-pass
+// @decisions: D-2075, D-2037
+//! A select counts one decision toward the limit of 100,000, also with two ready arms, whichever
+//! it takes: each round here sends with `channel::send_now`, one decision, and selects with
+//! `selector::select_now` between a receive and a timer of zero, one more. So 45,000 rounds stay
+//! under the limit, and 55,000 rounds go past it, and the case does not finish (§10.12).
+
+import std::channel
+import std::duration
+import std::fiber
+import std::io
+import std::property
+import std::selector
+
+/// `n` rounds of a send and a select on `tx`'s channel.
+fn rounds(n: Int, tx: channel::Sender<Int>, arms: selector::Selector<Bool>) {
+  case n {
+    0 => Nil
+    _ => {
+      let _ = channel::send_now(tx, n)
+      let _ = selector::select_now(arms)
+      rounds(n - 1, tx, arms)
+    }
+  }
+}
+
+/// A property of one case that runs `n` rounds.
+fn checked(n: Int) -> Result<Nil, fiber::Panic> {
+  fiber::scope(fn(_) {
+    use <- property::with_cases(1)
+    property::check(fn() {
+      let (tx, rx) = channel::new::<Int>(1)
+      let arms = selector::new()
+        |> selector::receive(_, rx, fn(_) { True })
+        |> selector::after(_, duration::zero, fn() { False })
+      rounds(n, tx, arms)
+    })
+  })
+}
+
+fn main() {
+  let assert Ok(Nil) = checked(45_000)
+  io::println("45,000 rounds finish")
+  let assert Err(failure) = checked(55_000)
+  io::println(fiber::message(failure))
+}

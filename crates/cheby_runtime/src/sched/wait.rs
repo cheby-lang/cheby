@@ -321,6 +321,24 @@ impl<T> WaitQueue<T> {
         self.head.is_none()
     }
 
+    /// Whether a linked node still waits: one that no waker has settled and
+    /// the cancellation walk has not won, so that [`WaitQueue::pop_settled`]
+    /// would find it. It changes nothing: a `select` inside a case of a
+    /// property reads which arms are ready before it chooses among them
+    /// (`fiber_ops::select`, D-2044).
+    pub(crate) fn has_waiting(&self) -> bool {
+        let mut node = self.head;
+        while let Some(current) = node {
+            // SAFETY: a linked node is live (module documentation).
+            let waiter = unsafe { current.as_ref() };
+            if waiter.header().state() == WaitState::Waiting {
+                return true;
+            }
+            node = waiter.next.get();
+        }
+        false
+    }
+
     /// The number of linked nodes.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

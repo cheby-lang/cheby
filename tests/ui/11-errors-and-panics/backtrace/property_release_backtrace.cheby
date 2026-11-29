@@ -1,6 +1,6 @@
 // @mode: run-fail
 // @flags: --release
-// @decisions: D-1234, D-1999, D-2009, D-2019
+// @decisions: D-1234, D-1999, D-2009, D-2019, D-2053
 //! With `CHEBY_BACKTRACE=1` under the release profile, a panic in a function given to a generator,
 //! raised while `for_all` draws, keeps that function's frame and the frames of `std::gen` that
 //! called it, under their own names, and none of the runner's: the runner's closures that the

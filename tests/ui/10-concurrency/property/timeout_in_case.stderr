@@ -1,6 +1,0 @@
-panicked at tests/ui/10-concurrency/property/timeout_in_case.cheby:14:12:
-property failed after 1 case, shrunk in 5 runs
-  draw at tests/ui/10-concurrency/property/timeout_in_case.cheby:14:12: 0
-panicked at <unknown location>:
-a case armed a timer, and controlled cases are not built yet
-seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwAA

@@ -956,13 +956,14 @@ pub mod sym {
         "cheby_rt_std_heap_from_list",
         "cheby_rt_std_heap_to_list",
     ];
-    /// `void cheby_io_print(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_print(void *ctx, uint64_t text)`, `text` borrowed;
+    /// `@std_context` (D-2042).
     pub const IO_PRINT: &str = "cheby_io_print";
-    /// `void cheby_io_println(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_println(void *ctx, uint64_t text)`, `text` borrowed.
     pub const IO_PRINTLN: &str = "cheby_io_println";
-    /// `void cheby_io_eprint(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_eprint(void *ctx, uint64_t text)`, `text` borrowed.
     pub const IO_EPRINT: &str = "cheby_io_eprint";
-    /// `void cheby_io_eprintln(uint64_t text)`, `text` borrowed.
+    /// `void cheby_io_eprintln(void *ctx, uint64_t text)`, `text` borrowed.
     pub const IO_EPRINTLN: &str = "cheby_io_eprintln";
 
     /// The prefix of the builtin nominal descriptors `cheby_rt_desc_<name>`

@@ -209,6 +209,7 @@ use std::time::{Duration, Instant};
 use crossbeam_utils::CachePadded;
 use parking_lot::Mutex;
 
+use super::case_hooks::CaseRef;
 use super::fiber::{FiberRef, WaitOp, state};
 use super::{DetachedGroup, Shared};
 use crate::alloc::Domain;
@@ -250,6 +251,10 @@ pub(crate) struct DomainCounts {
     /// not registered sockets: from the arming until the wake that ends
     /// the wait has happened ([`IoPending::release`]).
     io: CachePadded<AtomicUsize>,
+    /// Open controlled cases of the domain (D-2052): one token each, from
+    /// the case's open to its close (`sched/case.rs`), so the monitor never
+    /// judges a domain whose case judges its own fibers.
+    cases: CachePadded<AtomicUsize>,
 }
 
 impl DomainCounts {
@@ -280,18 +285,41 @@ impl DomainCounts {
         self.io.load(Ordering::SeqCst)
     }
 
+    /// The open controlled cases (D-2052).
+    pub(crate) fn cases(&self) -> usize {
+        self.cases.load(Ordering::SeqCst)
+    }
+
+    /// A controlled case of the domain opened: its token (D-2052).
+    pub(super) fn case_opened(&self) {
+        self.cases.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A controlled case of the domain closed: its token is released, once.
+    pub(super) fn case_closed(&self) {
+        if self.cases.fetch_sub(1, Ordering::SeqCst) == 0 {
+            fatal(format_args!("a domain's open case count fell below 0"));
+        }
+    }
+
     /// Whether every count reads 0 (timers first, then the pool, then the
-    /// armed IO waits).
+    /// armed IO waits, then the open cases).
     fn quiet(&self) -> bool {
-        self.timers() == 0 && self.pool() == 0 && self.io() == 0
+        self.timers() == 0 && self.pool() == 0 && self.io() == 0 && self.cases() == 0
     }
 
     /// Counts one more armed IO wait and returns its token, which lowers
-    /// the count once ([`IoPending::release`]).
-    pub(super) fn io_armed(self: &Arc<Self>) -> Arc<IoPending> {
+    /// the count once ([`IoPending::release`]); a wait of a fiber of a
+    /// controlled case also counts as one of its case's waits on the
+    /// system until then (D-2044, D-1971).
+    pub(super) fn io_armed(self: &Arc<Self>, case: Option<CaseRef>) -> Arc<IoPending> {
         self.io.fetch_add(1, Ordering::SeqCst);
+        if let Some(case) = &case {
+            case.external_wait_began();
+        }
         Arc::new(IoPending {
             counts: Arc::clone(self),
+            case,
             counted: AtomicBool::new(true),
         })
     }
@@ -341,6 +369,9 @@ impl PoolPending {
 pub(crate) struct IoPending {
     /// Its domain's counts.
     counts: Arc<DomainCounts>,
+    /// The case of the waiting fiber, whose external waits it counts in
+    /// too (D-2044).
+    case: Option<CaseRef>,
     /// Whether it is still counted.
     counted: AtomicBool,
 }
@@ -354,6 +385,9 @@ impl IoPending {
         }
         if self.counts.io.fetch_sub(1, Ordering::SeqCst) == 0 {
             fatal(format_args!("a domain's armed IO wait count fell below 0"));
+        }
+        if let Some(case) = &self.case {
+            case.external_wait_ended();
         }
         true
     }
@@ -477,9 +511,29 @@ struct Backoff {
 
 /// One line of a report.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Line {
+pub(super) struct Line {
     location: Option<Location>,
     op: WaitOp,
+}
+
+/// The line of a fiber of a controlled case that waits (D-2049): its wait
+/// site and the location of its published frame, or `None` when it is not
+/// parked or records no wait site. The case judges its deadlock under its
+/// own lock, which no wake of its fibers passes, so the fiber cannot run
+/// while its stack is walked (`sched/case.rs`).
+pub(super) fn case_line(ctx: &ExecCtx) -> Option<Line> {
+    let sched = &ctx.sched;
+    if sched.state().load(Ordering::SeqCst) != state::PARKED {
+        return None;
+    }
+    let (op, frame) = sched.wait_site()?;
+    let location = if frame == 0 {
+        None
+    } else {
+        let (low, high) = ctx.stack_bounds();
+        locate::locate(frame, low, high)
+    };
+    Some(Line { location, op })
 }
 
 /// Runs the detector once (module documentation): on the monitor thread,
@@ -802,7 +856,14 @@ fn walked_live(shared: &Shared) {
 
 /// D-858's text: the header, then one line per fiber, sorted by path
 /// (bytes), line, column, then operation, `<unknown location>` lines last.
-fn render(mut lines: Vec<Line>) -> String {
+fn render(lines: Vec<Line>) -> String {
+    render_with(HEADER, lines)
+}
+
+/// D-858's text with `header` as its first line: the test-level report
+/// ([`HEADER`]) or a controlled case's deadlock ending (D-2049), whose
+/// lines name every fiber of the case in the same order.
+pub(super) fn render_with(header: &str, mut lines: Vec<Line>) -> String {
     lines.sort_by(|a, b| match (&a.location, &b.location) {
         (Some(x), Some(y)) => x
             .path
@@ -815,7 +876,7 @@ fn render(mut lines: Vec<Line>) -> String {
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => a.op.name().cmp(b.op.name()),
     });
-    let mut report = String::from(HEADER);
+    let mut report = String::from(header);
     for line in lines {
         report.push_str("  blocked in ");
         report.push_str(line.op.name());

@@ -1,0 +1,23 @@
+property failed after 5 cases, shrunk in 3 runs
+  switch at tests/ui/13-tooling/property/replay_token_target.cheby:24:9 in channel::receive_now: fiber 2 acts (spawned at tests/ui/13-tooling/property/replay_token_target.cheby:23:17)
+panicked at tests/ui/13-tooling/property/replay_token_target.cheby:26:14:
+assertion failed: got == Ok(None)
+  left: Ok(Some(Ok(1)))
+ right: Ok(None)
+seed: 0  replay: AQEC3JuorpaF6wTz-6bSyIrWBgEB
+property failed on its replay token
+  switch at tests/ui/13-tooling/property/replay_token_target.cheby:24:9 in channel::receive_now: fiber 2 acts (spawned at tests/ui/13-tooling/property/replay_token_target.cheby:23:17)
+panicked at tests/ui/13-tooling/property/replay_token_target.cheby:26:14:
+assertion failed: got == Ok(None)
+  left: Ok(Some(Ok(1)))
+ right: Ok(None)
+seed: 0  replay: AQEC3JuorpaF6wTz-6bSyIrWBgEB
+AQIC3JuorpaF6wTz-6bSyIrWBgEB: property could not replay its token
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/13-tooling/property/replay_token_target.cheby:36:14:
+assertion failed: False
+seed: 0  replay: AQECvIXPptn6qw6T-vjK0auyCwA
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/13-tooling/property/replay_token_target.cheby:43:54:
+assertion failed: False
+seed: 0  replay: AQACpZDK_K-uOe-Sxv26w_oNAA

@@ -121,6 +121,16 @@ impl Capture {
         self.chunks.lock().push(Chunk::Write(stream, bytes));
     }
 
+    /// Appends what D-669's print of a detached fiber's panic writes, a
+    /// flush of standard output and then `text` on standard error, for a
+    /// fiber whose own writes go to another capture: the panic of a
+    /// detached fiber of a case that no ending records goes to the test's
+    /// capture, which `cheby test` keeps, and not to the case's (D-2084).
+    pub(crate) fn append_panic_report(&self, text: &str) {
+        self.append_flush();
+        self.append(Stream::Stderr, &[text.as_bytes()]);
+    }
+
     /// Appends a flush of standard output, unless the last chunk is one:
     /// a second flush in a row writes nothing.
     fn append_flush(&self) {
@@ -151,17 +161,17 @@ pub(crate) fn file_contents(file: &std::fs::File) -> Vec<u8> {
 
 /// The capture of the running fiber's group: `None` on a host thread, on an
 /// isolated entry (which has no group) and on a fiber whose group has no
-/// capture. Inside a case of a property that drops its output, the case's
-/// own capture instead (D-1962, `crate::property`), which the case's end
-/// drops whole; a group without a capture makes no case capture, so an
-/// uncaptured host pays only the group's test. `std::process` keeps it for
-/// a child whose inherited output it captures (D-1918, `process.rs`), so a
+/// capture. Inside a case of a property the fiber's group is the case's
+/// (`DetachedGroup::for_case`, D-2040), whose capture is the test's for a
+/// run that keeps its output and the case's own for one that drops it,
+/// which goes with the case's group (D-1962); a test's group without a
+/// capture makes a case's group without one. `std::process` keeps it for a
+/// child whose inherited output it captures (D-1918, `process.rs`), so a
 /// child started in such a case writes into the case's.
 pub(crate) fn current() -> Option<Arc<Capture>> {
     let me = crate::entry::current_fiber()?;
     let group: Arc<DetachedGroup> = me.conc.group()?;
-    let capture = group.capture()?;
-    Some(crate::property::case_capture(me).unwrap_or_else(|| Arc::clone(capture)))
+    group.capture().map(Arc::clone)
 }
 
 /// Offers one write of the running fiber to its group's capture:

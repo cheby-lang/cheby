@@ -244,8 +244,15 @@ test "insert puts 1 after [0], a case that a property found" {
 - Once a bug is fixed, pin it with a plain test written from the values that the report printed,
   as the last test above does. A case in `cheby.failures` that passes cannot tell a fixed bug from a
   test that changed.
-- A case cannot spawn a fiber, sleep, use `fiber::timeout` or open a socket yet. It fails with a
-  message that says that controlled cases are not built yet.
+- A case may spawn fibers, sleep and use `fiber::timeout`. Its fibers act one at a time, in an order
+  that the case records, so a failing order replays too, and the report shows its switches to other
+  fibers as `switch at` lines. The case has its own clock: `time::sleep` returns at once and moves
+  it.
+- Make channels, fibers and files inside the body. A handle made outside the case panics when the
+  case uses it. A case whose fibers all wait on each other, with no timer pending, fails at once
+  with `all fibers are blocked`.
+- A case cannot open a socket yet, and on Windows it cannot spawn a fiber or arm a timer yet. It
+  fails with a message that says so.
 
 ## Habits and their Cheby forms
 

@@ -395,7 +395,7 @@ impl Drop for ChildState {
 }
 
 impl HandlePayload for ChildState {
-    fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {
+    fn finalize(self, _: &mut dyn FnMut(Word)) {
         // Dropping the state kills a child not yet reaped, hands it to the
         // reaper, and closes its descriptors (D-1919).
     }

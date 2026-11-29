@@ -1,0 +1,82 @@
+//! Runs a queue of six jobs on two worker fibers, each job stopped after
+//! 2.5 s, and prints what became of each job and when it finished. Then it
+//! checks with `std::property` that every queue finishes its jobs when
+//! `queue::plan` says.
+//!
+//! The queue runs inside a case of a property, where the clock is the
+//! case's own, which moves only when every fiber waits for a timer. So the
+//! jobs' seconds cost no real time, and the times printed are the same on
+//! every run (D-2098). That case is a property of its own, so the label
+//! table of the property after it starts with `property 2:`. The cases
+//! follow from seed 0, which `cheby run` gives every property, so the
+//! output is the same on every run too. Under `cheby test` the `test`
+//! blocks of `job.cheby` and `queue.cheby` run more properties, over the
+//! orders in which the fibers can take turns.
+
+import std::duration
+import std::io
+import std::list
+import std::property
+
+import job_queue_properties::job
+import job_queue_properties::queue
+
+/// The time a job may take before it is stopped.
+const limit: duration::Duration = duration::milliseconds(2500)
+
+/// The jobs of the queue that `main` shows.
+const jobs: List<job::Job> = [
+  job::Job { cost: duration::seconds(1), input: 3 },
+  job::Job { cost: duration::seconds(4), input: 5 },
+  job::Job { cost: duration::seconds(2), input: -1 },
+  job::Job { cost: duration::seconds(1), input: 8 },
+  job::Job { cost: duration::seconds(3), input: 2 },
+  job::Job { cost: duration::zero, input: 6 },
+]
+
+fn main() {
+  let shown = duration::show(limit)
+  io::println("six jobs on two workers, each stopped after {shown}:")
+  show_queue()
+  io::println("checking that every queue finishes its jobs when the plan says")
+  check_queues()
+  io::println("held for 100 queues")
+}
+
+/// Runs `jobs` in one case of a property, so that they run on the case's
+/// clock, and prints what became of each.
+fn show_queue() {
+  use <- property::with_cases(1)
+  use <- property::check()
+  let assert Ok(finished) = queue::run(jobs, 2, limit)
+  list::each(list::enumerate(finished), fn((index, f)) {
+    let number = index + 1
+    let what = describe(f.outcome)
+    let at = duration::show(f.at)
+    io::println("  job {number} ended at {at}: {what}")
+  })
+}
+
+/// The outcome as text, such as `gave 9` or `timed out`.
+fn describe(outcome: job::Outcome) -> String {
+  case outcome {
+    job::Done(square) => "gave {square}"
+    job::TimedOut => "timed out"
+    job::Failed(message) => "failed, {message}"
+  }
+}
+
+/// A property: whatever the jobs, the number of workers and the limit, each
+/// job finishes when `queue::plan` says. The labels show how many jobs of
+/// the drawn queues time out.
+fn check_queues() {
+  use (some_jobs, workers, some_limit) <- property::for_all(queue::generator())
+  let assert Ok(finished) = queue::run(some_jobs, workers, some_limit)
+  let late = list::count(finished, fn(f) { f.outcome == job::TimedOut })
+  property::label(case late {
+    0 => "no job timed out"
+    1 => "one job timed out"
+    _ => "several jobs timed out"
+  })
+  assert list::map(finished, fn(f) { f.at }) == queue::plan(some_jobs, workers, some_limit)
+}

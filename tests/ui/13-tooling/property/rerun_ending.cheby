@@ -1,0 +1,89 @@
+// @mode: run-pass
+// @decisions: D-1968, D-1989, D-1998, D-2061
+//! A token whose first run fails and whose confirming run does not fail the
+//! same way is not deterministic. The report ends as the rerun did when the
+//! rerun panicked or returned `Err`, and as the first run did when the rerun
+//! passed, read past its record or was skipped (§13.6.1). A file made outside
+//! the property marks the first run, and each report is printed whole.
+
+import std::fiber
+import std::file
+import std::filepath
+import std::gen
+import std::io
+import std::property
+import std::result
+
+/// The token of a case that draws one value from `gen::int_between(0, 9)`.
+const token: String = "AQAD7JDp5tzZkw7J-efxtdafBwUA"
+
+/// Whether no run has reached the file at `path` before, which it then writes,
+/// so only the first run of the token's case sees `True`.
+fn first_run(path: String) -> Bool {
+  let first = result::is_error(io::read_file(path))
+  let assert Ok(_) = io::write_file(path, "ran")
+  first
+}
+
+/// Prints the report of the property that `outcome` holds.
+fn print_report(outcome: Result<Nil, fiber::Panic>) {
+  let assert Err(failure) = outcome
+  io::println(fiber::message(failure))
+}
+
+/// The token's case under `check`, marked by the file at `path`: its first
+/// run draws and fails, and the confirming run does what `later` does.
+fn checked(path: String, later: fn() -> Nil) {
+  let outcome = fiber::scope(fn(_) {
+    use <- property::with_replay(token)
+    use <- property::check()
+    case first_run(path) {
+      True => {
+        let _ = property::draw(gen::int_between(0, 9))
+        panic as "the first run fails"
+      }
+      False => later()
+    }
+  })
+  print_report(outcome)
+}
+
+/// The token's case under `try_check`, as `checked` runs it.
+fn tried(path: String, later: fn() -> Result<Nil, String>) {
+  let outcome = fiber::scope(fn(_) {
+    use <- property::with_replay(token)
+    use <- property::try_check()
+    case first_run(path) {
+      True => {
+        let _ = property::draw(gen::int_between(0, 9))
+        panic as "the first run fails"
+      }
+      False => later()
+    }
+  })
+  print_report(outcome)
+}
+
+fn main() {
+  let twice = fn() {
+    let _ = property::draw(gen::int_between(0, 9))
+    let _ = property::draw(gen::int_between(0, 9))
+    Ok(Nil)
+  }
+  let skips = fn() {
+    property::assume(False)
+    Ok(Nil)
+  }
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    checked(filepath::join(dir, "passes"), fn() { Nil })
+    checked(filepath::join(dir, "panics"), fn() { panic as "the rerun fails without its draw" })
+    tried(filepath::join(dir, "returns_ok"), fn() { Ok(Nil) })
+    tried(filepath::join(dir, "tried_panics"), fn() {
+      panic as "the tried rerun fails without its draw"
+    })
+    tried(filepath::join(dir, "draws_twice"), twice)
+    tried(filepath::join(dir, "skips"), skips)
+    tried(filepath::join(dir, "returns_err"), fn() { Err("the rerun returns Err") })
+    Ok(Nil)
+  })
+}

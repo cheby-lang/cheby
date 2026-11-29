@@ -1,0 +1,34 @@
+// @mode: run-pass
+// @decisions: D-2038, D-2040, D-1817
+//! A fiber that a fiber of a case spawns belongs to the case: a channel that it makes is the
+//! case's, and the body sends on it without the panic of a handle from outside. The label table
+//! that the runner prints after the cases, while it still holds the property's run, is no part of
+//! any case (§10.12, §13.6.1).
+
+import std::channel
+import std::fiber
+import std::gen
+import std::property
+
+fn main() {
+  use <- property::with_cases(20)
+  use n <- property::for_all(gen::int_between(0, 1))
+  let (tx, rx) = channel::new::<channel::Sender<Int>>(1)
+  let got = {
+    use owner <- fiber::scope()
+    let _ = fiber::spawn(owner, fn() {
+      let (inner_tx, inner_rx) = channel::new::<Int>(1)
+      let _ = channel::send(tx, inner_tx)
+      channel::receive(inner_rx)
+    })
+    let assert Ok(inner_tx) = channel::receive(rx)
+    let _ = channel::send(inner_tx, n)
+    Nil
+  }
+  let assert Ok(Nil) = got
+  let name = case n {
+    0 => "zero"
+    _ => "one"
+  }
+  property::label(name)
+}

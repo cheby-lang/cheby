@@ -1,16 +1,35 @@
 // @mode: run-fail
-// @decisions: D-1847, D-1969
-//! Until controlled cases are built, a case that spawns a fiber panics, and
-//! the property shrinks and reports the case as any failing one (§10.12).
+// @decisions: D-1832, D-1833, D-1834, D-2029, D-2048
+//! A case whose two spawned fibers each add 1 to a count, by reading it from a
+//! channel of one slot and writing it back, loses an update when the other
+//! fiber reads between one fiber's read and its write. The fibers of the case
+//! take turns at its decision points, so the property finds that schedule,
+//! shrinks it to the one switch that loses the update, and the report names
+//! the switch by its place, its operation and the fiber that acts, with the
+//! place where that fiber was spawned (§10.12).
 
+import std::channel
 import std::fiber
-import std::gen
 import std::property
 
+/// Reads the count and then writes it back plus one.
+fn add(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) {
+  let assert Ok(seen) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen)
+  let assert Ok(_) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen + 1)
+}
+
 fn main() {
-  use n <- property::for_all(gen::int_between(0, 9))
-  case n > 3 {
-    True => fiber::spawn_detached(fn() { n })
-    False => Nil
-  }
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  let assert Ok(_) = fiber::scope(fn(s) {
+    let first = fiber::spawn(s, fn() { add(tx, rx) })
+    let second = fiber::spawn(s, fn() { add(tx, rx) })
+    fiber::join(first)
+    fiber::join(second)
+  })
+  let assert Ok(count) = channel::receive(rx)
+  assert count == 2
 }

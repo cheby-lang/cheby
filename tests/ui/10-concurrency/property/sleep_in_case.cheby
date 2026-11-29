@@ -1,15 +1,26 @@
-// @mode: run-fail
-// @decisions: D-1847, D-1969
-//! Until controlled cases are built, a case whose sleep arms a timer panics,
-//! and a sleep of zero, which arms none, does not. The property shrinks the
-//! case to the shortest sleep that fails (§10.12).
+// @mode: run-pass
+// @decisions: D-1836, D-2043
+//! A case that sleeps passes: inside a case a sleep waits on the case's
+//! clock, which moves only when the case's timer fires, by exactly the
+//! sleep's span, so a sleep of hours takes no real time. A sleep of zero
+//! arms nothing (§10.12).
 
 import std::duration
 import std::gen
+import std::io
 import std::property
 import std::time
 
-fn main() {
+fn sleeps() {
   use n <- property::for_all(gen::int_between(0, 9))
-  time::sleep(duration::milliseconds(n))
+  let before = time::monotonic()
+  time::sleep(duration::hours(n))
+  assert time::elapsed(before) == duration::hours(n)
+}
+
+fn main() {
+  let started = time::monotonic()
+  sleeps()
+  let quick = time::elapsed(started) < duration::minutes(1)
+  io::println("every case slept its hours, in less than a minute: {quick}")
 }

@@ -11,8 +11,8 @@ use cheby_runtime::generic::string_debug_text;
 
 use crate::failures::{
     COMMENT_LINE, Changes, Entry, EntryKind, EntryTarget, FILE_NAME, FailureFile, Header,
-    Judgement, ParseError, ReadError, Recorded, RunOutcome, SessionResults, TestRun, Verdict,
-    WriteError, judge_entries, merge, parse, read, render, write, write_with,
+    Judgement, ParseError, ReadError, Recorded, RecordedTarget, RunOutcome, SessionResults,
+    TestRun, Verdict, WriteError, judge_entries, merge, parse, read, render, write, write_with,
 };
 
 /// A fresh directory under the system's temporary directory, removed on
@@ -831,6 +831,7 @@ fn recorded(property: i64, token: &str, draws: &[&str], replaces: Option<usize>)
         token: token.to_owned(),
         draws: lines(draws),
         replaces,
+        target: None,
     }
 }
 
@@ -890,8 +891,9 @@ fn judge_failures_a_skipped_entry_is_unfollowable_so_stale() {
 
 #[test]
 fn judge_failures_a_native_entry_that_cannot_be_followed_is_stale() {
-    // D-1992: wave 1 follows a `native` entry strictly; its world choices
-    // are left unread, so it is `Unfollowable` and stale.
+    // D-1992, D-2047: a `native` entry is followed strictly; one that std
+    // cannot follow, such as one whose token names `js`, is `Unfollowable`
+    // and stale.
     let mut native = entry("m", "t", 1, "W", &["1"]);
     native.header.target = Some(EntryTarget::Native);
     let file = file_of(vec![native]);
@@ -966,6 +968,53 @@ fn judge_failures_a_failing_entry_is_never_stale_and_is_replaced() {
     );
     assert_eq!(judgement.changes.additions, Vec::new());
     assert_eq!(judgement.changes.removals, Vec::new());
+}
+
+#[test]
+fn judge_failures_a_recorded_case_with_a_world_names_its_target() {
+    // D-1835, D-2047: a case whose run recorded a world choice names its
+    // target in the header, as a new entry and as the replacement of an
+    // entry without a word, which then gets the word.
+    let file = file_of(vec![entry("m", "t", 1, "OLD", &[])]);
+    let with = |target, replaces| Recorded {
+        target: Some(target),
+        ..recorded(1, "NEW", &["[9]"], replaces)
+    };
+    let tests = [run(
+        RunOutcome::Failed,
+        results(
+            1,
+            vec![(0, Verdict::Failed, lines(&["[9]"]))],
+            vec![
+                with(RecordedTarget::Native, Some(0)),
+                with(RecordedTarget::Native, None),
+                with(RecordedTarget::Js, None),
+                recorded(1, "BARE", &[], None),
+            ],
+        ),
+    )];
+    let judgement = judge_entries(&file, &[EntryKind::Selected(0)], &tests, false);
+    let mut native = entry("m", "t", 1, "NEW", &["[9]"]);
+    native.header.target = Some(EntryTarget::Native);
+    let mut js = native.clone();
+    js.header.target = Some(EntryTarget::Js);
+    assert_eq!(
+        judgement.changes.replacements,
+        vec![(file.entries[0].key(), native.clone())]
+    );
+    assert_eq!(
+        judgement.changes.additions,
+        vec![native, js, entry("m", "t", 1, "BARE", &[])]
+    );
+    let merged = merge(file, &judgement.changes);
+    assert_eq!(
+        render(&merged),
+        format!(
+            "{COMMENT_LINE}\n\n[m \"t\" 1]\nreplay: BARE\n\n[m \"t\" 1 js]\nreplay: NEW\n\
+             draw: [9]\n\n[m \"t\" 1 native]\nreplay: NEW\ndraw: [9]\n"
+        ),
+        "the replacement and the new native entry merge"
+    );
 }
 
 #[test]

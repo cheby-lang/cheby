@@ -1,0 +1,45 @@
+// @mode: run-pass
+// @decisions: D-1806, D-1963, D-1989, D-2061
+//! A case whose confirming run draws past its record is not deterministic. A
+//! counter in a file made outside the property makes every other run draw,
+//! and every run fails, so the run that confirms a case that did not draw
+//! asks for a choice that its record does not hold (§13.6.1). The whole report
+//! is printed, so its token and its ending show that the record held no draw.
+
+import std::fiber
+import std::file
+import std::filepath
+import std::gen
+import std::int
+import std::io
+import std::property
+import std::result
+
+/// The counter in the file at `path`, which it bumps.
+fn bump(path: String) -> Int {
+  let assert Ok(text) = io::read_file(path)
+  let assert Ok(n) = int::parse(text)
+  let assert Ok(_) = io::write_file(path, int::show(n + 1))
+  n
+}
+
+fn main() {
+  let assert Ok(outcome) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "count")
+    use _ <- result::try(io::write_file(path, "0"))
+    let failed = fiber::scope(fn(_) {
+      use <- property::check()
+      case bump(path) % 2 == 0 {
+        True => {
+          let _ = property::draw(gen::int_between(0, 9))
+          Nil
+        }
+        False => Nil
+      }
+      panic as "every run fails"
+    })
+    Ok(failed)
+  })
+  let assert Err(failure) = outcome
+  io::println(fiber::message(failure))
+}

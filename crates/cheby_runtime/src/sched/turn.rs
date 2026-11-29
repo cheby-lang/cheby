@@ -16,7 +16,7 @@
 //! §`accept`).
 //!
 //! A turn is a FIFO queue of waiters' headers ([`WaitHeader`], on the heap,
-//! never on a fiber's stack: D-708) under the turn's leaf lock. The holder's
+//! never on a fiber's stack: D-708) under the turn's lock. The holder's
 //! release hands the turn to the first queued waiter whose header it
 //! settles `Waiting -> Claimed`, and wakes that fiber after releasing the
 //! lock; a header the cancellation walk won first is skipped, as a channel
@@ -36,6 +36,18 @@
 //! the seam: a survey reads it as busy, so it never appears in a deadlock
 //! report. Its turn's holder runs or waits on the seam, where its armed
 //! wait counts (D-984).
+//!
+//! In a controlled case a wait for a turn is an ordinary wait (D-2065,
+//! refines D-1841 and D-2044): the fiber's park passes the case's turn on,
+//! since its holder may be another member that waits on the seam. It
+//! publishes a switch site (`sched::case_hooks::SwitchSite`, D-2074), the
+//! operation of the kernel and the place of the user's call, which the
+//! world line of that pass names and no deadlock reads; it is published
+//! under the turn's lock, which the case's lock comes after. The one
+//! exception is a holder outside the waiter's case, which only a standard
+//! stream's handle allows (D-2055): the turn records its holder's case
+//! word, and a member that waits behind a holder of another case counts as
+//! a wait on the system (`sched::case_hooks::ExternalWait`).
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -43,6 +55,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use super::case_hooks::{ExternalWait, SwitchSite};
 use super::fiber::{AfterSwitch, Unlock, begin_park, cancel_park, park};
 use super::{WaitHeader, WaitState, wake};
 use crate::ctx::ExecCtx;
@@ -68,16 +81,22 @@ impl From<Cancelled> for TurnError {
 struct TurnState {
     /// Some fiber holds the turn.
     held: bool,
+    /// The case word of the fiber that holds the turn (D-2038), 0 for one
+    /// outside every case (D-2065).
+    holder: u64,
     /// Set once by [`Turn::close`].
     closed: bool,
-    /// The waiting fibers' headers, first come first.
-    queue: VecDeque<Arc<WaitHeader>>,
+    /// The waiting fibers' headers, first come first, each with its
+    /// fiber's case word.
+    queue: VecDeque<(Arc<WaitHeader>, u64)>,
 }
 
 /// One direction's FIFO lock over fibers (module documentation).
 #[derive(Default)]
 pub(crate) struct Turn {
-    /// A leaf lock: never held while a fiber is woken or runs Cheby code.
+    /// Never held while a fiber is woken or runs Cheby code. The one lock
+    /// taken under it is a case's, by `SwitchSite::begin` (D-2074); no code
+    /// that holds a case's lock takes it.
     state: Mutex<TurnState>,
 }
 
@@ -122,8 +141,10 @@ impl Turn {
         if state.closed {
             return Err(TurnError::Closed);
         }
+        let case = me.sched.case();
         if !state.held {
             state.held = true;
+            state.holder = case;
             return Ok(TurnGuard(self));
         }
         if me.sched.runtime().is_none() {
@@ -133,8 +154,22 @@ impl Turn {
             crate::fiber_ops::needs_scheduler("a socket operation");
         }
         let header = Arc::new(WaitHeader::new(me));
+        // D-2065: behind a holder outside its case, a member waits on the
+        // system; until it runs again.
+        let external = if case != 0 && state.holder != case {
+            ExternalWait::begin(me)
+        } else {
+            None
+        };
+        // D-2074: the switch site of the wait, for the world line of a pick
+        // that passes the case's turn on from it.
+        let site = if case != 0 {
+            SwitchSite::begin(me)
+        } else {
+            None
+        };
         begin_park(me);
-        state.queue.push_back(Arc::clone(&header));
+        state.queue.push_back((Arc::clone(&header), case));
         // SAFETY: `header` is held by this frame until after `unpublish`
         // below.
         if unsafe { cancel::publish(me, &header) }.is_err() {
@@ -143,10 +178,14 @@ impl Turn {
             Self::unqueue(&mut state, &header);
             drop(state);
             cancel_park(me);
+            drop(site);
+            drop(external);
             return Err(TurnError::Cancelled);
         }
         park(me, AfterSwitch::Park(Some(Unlock::new(state))));
         cancel::unpublish(me);
+        drop(site);
+        drop(external);
         match header.state() {
             // The release handed the turn over.
             WaitState::Claimed => Ok(TurnGuard(self)),
@@ -163,7 +202,9 @@ impl Turn {
 
     /// Takes `header` out of the queue if it is still there.
     fn unqueue(state: &mut TurnState, header: &Arc<WaitHeader>) {
-        state.queue.retain(|queued| !Arc::ptr_eq(queued, header));
+        state
+            .queue
+            .retain(|(queued, _)| !Arc::ptr_eq(queued, header));
     }
 
     /// Hands the turn to the first queued fiber whose header this settles,
@@ -175,9 +216,11 @@ impl Turn {
                 match state.queue.pop_front() {
                     None => {
                         state.held = false;
+                        state.holder = 0;
                         break None;
                     }
-                    Some(header) if header.try_settle_arm(WaitState::Claimed, 0) => {
+                    Some((header, case)) if header.try_settle_arm(WaitState::Claimed, 0) => {
+                        state.holder = case;
                         break Some(header);
                     }
                     // The walk won it: that fiber is cancelled, not served.
@@ -203,6 +246,7 @@ impl Turn {
             state
                 .queue
                 .drain(..)
+                .map(|(header, _)| header)
                 .filter(|header| header.try_settle_arm(WaitState::Closed, 0))
                 .collect()
         };

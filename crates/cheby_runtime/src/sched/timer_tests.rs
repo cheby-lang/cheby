@@ -11,8 +11,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use super::deadlock::counts_of;
 use super::testing::{Mailbox, entry_check, root, runtime, scaled, spawn, start_root};
-use super::{Runtime, TimerTarget};
+use super::timer::case_time::{CaseTime, TimerSite};
+use super::timer::span_nanos;
+use super::{Runtime, Shared, TimerHandle, TimerTarget, WaitOp};
 use crate::entry::{EntryOutcome, MIN_STACK_SIZE};
 
 /// A target that posts the instant it fired to a mailbox, waking the fiber
@@ -42,11 +45,21 @@ impl TimerTarget for Count {
 /// Parks the running fiber on a timer `after` from now and returns how
 /// late it fired and how late the fiber ran, from the deadline.
 pub(super) fn sleep(me: &crate::ctx::ExecCtx, after: Duration) -> (Duration, Duration) {
+    sleep_on(me, after, Shared::arm_timer)
+}
+
+/// [`sleep`] on a timer that `arm` arms on the runtime's heap.
+fn sleep_on(
+    me: &crate::ctx::ExecCtx,
+    after: Duration,
+    arm: impl FnOnce(&Shared, Instant, Arc<dyn TimerTarget>) -> TimerHandle,
+) -> (Duration, Duration) {
     let shared = Arc::clone(me.sched.runtime().unwrap());
     let mailbox = Arc::new(Mailbox::default());
     let epoch = Instant::now();
     let deadline = epoch.checked_add(after).unwrap();
-    let _handle = shared.arm_timer(
+    let _handle = arm(
+        &shared,
         deadline,
         Arc::new(PostOnFire {
             mailbox: Arc::clone(&mailbox),
@@ -79,6 +92,63 @@ fn timer_wakes_a_parked_fiber() {
         println!("timer_wakes_a_parked_fiber: {threads} workers, ran {late} us after the deadline");
         assert_eq!(runtime.shared.timers_pending(), 0);
     }
+}
+
+/// The runtime's own arm for a case's waits (D-2031, D-2051) wakes a parked
+/// fiber as `Shared::arm_timer` does, never before its deadline (D-671),
+/// and counts in the arming fiber's domain while it is armed (D-857). The
+/// fiber may run before the firing thread lowers that count, so the count
+/// is read only around a timer that does not fire.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn timer_internal_arm_wakes_a_parked_fiber_like_arm_timer() {
+    let runtime = runtime(2);
+    root(&runtime, |me| {
+        let counts = counts_of(me).unwrap();
+        let (fired, ran) = sleep_on(me, Duration::from_millis(20), Shared::arm_timer_internal);
+        assert!(ran >= fired);
+        let shared = Arc::clone(me.sched.runtime().unwrap());
+        let far = Instant::now()
+            .checked_add(Duration::from_secs(3600))
+            .unwrap();
+        let handle = shared.arm_timer_internal(far, Arc::new(Count::default()));
+        assert_eq!(counts.timers(), 1);
+        assert_eq!(shared.timers_pending(), 1);
+        assert!(handle.cancel());
+        assert_eq!(counts.timers(), 0);
+        0
+    });
+    assert_eq!(runtime.shared.timers_pending(), 0);
+}
+
+/// D-1836: a virtual timer armed by a fiber stays in its case's heap: the
+/// runtime's heap and the fiber's domain count none of it (D-857), and the
+/// case's firing wakes nothing on the runtime.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn timer_a_case_time_reaches_neither_the_runtime_heap_nor_a_domain() {
+    let runtime = runtime(1);
+    root(&runtime, |me| {
+        let counts = counts_of(me).unwrap();
+        let shared = Arc::clone(me.sched.runtime().unwrap());
+        let time = CaseTime::default();
+        let target = Arc::new(Count::default());
+        let site = TimerSite { op: WaitOp::Sleep };
+        let erased: Arc<dyn TimerTarget> = Arc::<Count>::clone(&target);
+        let handle = time.arm_after(span_nanos(3600, 0), erased, site).unwrap();
+        assert_eq!(time.pending(), 1);
+        assert_eq!(shared.timers_pending(), 0);
+        assert_eq!(counts.timers(), 0);
+        assert_eq!(shared.fire_due(Instant::now()), 0);
+        let fired = time.fire_earliest().unwrap();
+        assert_eq!(fired.sites, vec![site]);
+        assert_eq!(time.wall(), (946_684_800_i64.saturating_add(3600), 0));
+        assert!(handle.fired());
+        assert_eq!(target.0.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.timers(), 0);
+        0
+    });
+    assert_eq!(runtime.shared.timers_pending(), 0);
 }
 
 /// D-789: every worker runs a fiber that spins through

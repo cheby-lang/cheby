@@ -507,7 +507,8 @@ mod tests {
     /// `std/` (plan §6), after the context pointer for a `@std_context`
     /// kernel, and carries `@std_context` exactly when its native function
     /// takes that pointer (D-692): io's five suspending kernels, which run
-    /// on the blocking pool (D-683), and no other. The numeric modules
+    /// on the blocking pool (D-683), and its six writes to a standard
+    /// stream, which decide in a case (D-2042), and no other. The numeric modules
     /// check theirs in `num`'s tests.
     #[test]
     fn text_bytes_io_and_env_kernels_match_their_declarations() {
@@ -544,7 +545,7 @@ mod tests {
             registered_context, declared_context,
             "the kernels that take the context pointer and the `@std_context` declarations differ"
         );
-        assert_eq!(registered_context.len(), 5);
+        assert_eq!(registered_context.len(), 11);
         let mut registered = BTreeMap::new();
         for (name, params, result) in [
             text::signatures(),
@@ -692,15 +693,16 @@ mod tests {
             registered_context, declared_context,
             "the kernels that take the context pointer and the `@std_context` declarations differ"
         );
-        // channel and fiber 14 (`fiber::cancel`'s `sys_cancel`, D-1060,
+        // channel and fiber 16 (`fiber::cancel`'s `sys_cancel`, D-1060,
         // `fiber::interruptible`'s `sys_arm_interrupt`, D-1073, `fiber::raise`'s
         // `sys_raise`, D-1097, `fiber::yield_now`'s `sys_yield_now`, D-1102,
-        // and `channel`'s `sys_send_now` and `sys_receive_now`, D-1099),
+        // `channel`'s `sys_send_now` and `sys_receive_now`, D-1099, and
+        // `sys_send_for`, D-2091, and `sys_receive_for`, D-2093),
         // selector 6 (`sys_select_now`, D-1099),
         // random 6 (`host_bits` and the seeded stream's five, D-1574),
         // runtime 3.
-        assert_eq!(registered.len(), 14 + 6 + 6 + 3);
-        assert_eq!(registered_context.len(), 14 + 6 + 5 + 2);
+        assert_eq!(registered.len(), 16 + 6 + 6 + 3);
+        assert_eq!(registered_context.len(), 16 + 6 + 5 + 2);
     }
 
     /// Every kernel of `std::net` has the C signature of its `@external`
@@ -893,9 +895,10 @@ mod tests {
     /// declarations in `std/property.cheby`, after the context pointer, and
     /// every one is `@std_context` (D-692, D-1986): the run's start and end,
     /// the session's seed, case count and name, the open case's eleven
-    /// and the last case's two accessors, `sys_fail`, the replay's read
-    /// and the last case's record and spans, and the session's entries,
-    /// verdicts and recorded cases.
+    /// and the last case's two accessors, the mark of the case's scope
+    /// (D-2039), `sys_fail`, the replay's read and the last case's record,
+    /// world (D-2047), world lines (D-2029), ending (D-2049) and spans, and
+    /// the session's entries, verdicts and recorded cases.
     #[test]
     fn property_kernels_match_their_declarations() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
@@ -925,7 +928,7 @@ mod tests {
             registered_context, declared_context,
             "the kernels that take the context pointer and the `@std_context` declarations differ"
         );
-        assert_eq!(registered.len(), 25);
+        assert_eq!(registered.len(), 29);
     }
 
     /// `std::heap`'s kernels have the C signatures of their `@external`

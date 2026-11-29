@@ -1,0 +1,25 @@
+// @mode: run-pass
+// @decisions: D-2039, D-2051, D-1839
+//! The case's own scope never waits for a fiber of the case. A detached fiber that waits for ever
+//! to receive is still blocked when the body returns, and the case passes: the close of the case's
+//! scope does not wait for it and judges no deadlock, and the case's finish cancels it (§10.12).
+
+import std::channel
+import std::fiber
+import std::io
+import std::property
+
+fn main() {
+  property::with_cases(3, fn() {
+    property::check(fn() {
+      fiber::spawn_detached(fn() {
+        let (tx, rx) = channel::new::<Int>(0)
+        let _ = channel::receive(rx)
+        let _ = tx
+        Nil
+      })
+      fiber::yield_now()
+    })
+  })
+  io::println("the property passed")
+}

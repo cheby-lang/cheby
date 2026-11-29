@@ -1,0 +1,18 @@
+test ui_test "the fiber woken first after the timers" ... FAILED
+
+---- ui_test "the fiber woken first after the timers" ----
+property failed on its replay token
+  switch at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:39:7 in channel::receive: fiber 3 acts (spawned at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:22:11)
+  switch at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:23:13 in process::with_child: fiber 1 acts
+  switch at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:23:13 in process::with_child: fiber 3 acts
+  switch at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:24:65 in process::wait: fiber 2 acts (spawned at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:22:11)
+  switch after the timers at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:24:65: fiber 2 acts
+  switch at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:24:15 in fiber::timeout: fiber 3 acts
+  switch at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:24:15 in fiber::timeout: fiber 2 acts
+panicked at tests/ui/10-concurrency/property/timers_wake_child_waits_in_case.cheby:41:12:
+assertion failed: first != Ok(Ok(2))
+  left: Ok(Ok(2))
+ right: Ok(Ok(2))
+seed: 3  replay: AQECrPCIh--g_QST6YuR_JuAAQoAAgEAAQEAAQEB
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

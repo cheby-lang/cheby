@@ -1,0 +1,32 @@
+// @mode: run-pass
+// @command: test
+// @flags: --seed 7
+// @decisions: D-2084, D-2078, D-2058, D-1962
+//! A timeout around a property cancels a case whose body spins while a detached fiber is held
+//! right before a panic. The case drains with no ending, and the detached fiber's panic is printed
+//! to the test's output, which `cheby test` keeps, although the generated case drops its own: its
+//! print before the panic is not shown (§10.12). The seed is one whose case holds the detached
+//! fiber at its print when the timeout comes.
+
+import std::duration
+import std::fiber
+import std::io
+import std::property
+
+fn spin(n: Int) -> Int {
+  spin(n + 1)
+}
+
+test "a detached panic while the case drains is printed" {
+  let outcome = fiber::timeout(duration::milliseconds(300), fn() {
+    property::check(fn() {
+      fiber::spawn_detached(fn() {
+        io::eprintln("detached: last print, the panic is next")
+        panic as "boom from the detached fiber"
+      })
+      fiber::yield_now()
+      let _ = spin(0)
+    })
+  })
+  assert outcome == Err(fiber::TimedOut)
+}

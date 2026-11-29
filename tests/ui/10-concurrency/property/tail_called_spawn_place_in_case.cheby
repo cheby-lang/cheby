@@ -1,0 +1,27 @@
+// @mode: run-fail
+// @decisions: D-1059, D-2029, D-2043, D-2081, D-2087
+//! A fiber spawned by a spawn in tail position is named in a world line by that spawn's place: a
+//! tail call to `fiber::spawn` keeps its caller's frame, so `(spawned at …)` names the spawn in
+//! `start` and not `<unknown location>` or the call of `start` (§10.12). The body sees the
+//! message of fiber 3 only when fiber 3 acts before the body's `receive_now`.
+
+import std::channel
+import std::fiber
+import std::property
+
+fn start(owner: fiber::Scope, tx: channel::Sender<Int>) -> fiber::Fiber<Nil> {
+  fiber::spawn(owner, fn() { let _ = channel::send_now(tx, 1) })
+}
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      let second = fiber::spawn(owner, fn() { start(owner, tx) })
+      let _ = fiber::join(second)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(None)
+  })
+}

@@ -30,8 +30,8 @@
 //!   per test (D-1553). `--shard <k>/<n>` runs the groups of shard k of
 //!   [`MIRI_SHARDS`], as one job of `miri.yml`'s matrix does (D-1663).
 //!
-//! The harness steps (`ui-deadlock`, `conformance`, `aot`, `repl`) and the
-//! poison-off pass leave `CHEBY_MILESTONE`, `CHEBY_PENDING` and
+//! The harness steps (`ui-deadlock`, `ui-property`, `conformance`, `aot`,
+//! `repl`) and the poison-off pass leave `CHEBY_MILESTONE`, `CHEBY_PENDING` and
 //! `CHEBY_PENDING_ALLOW` as the caller set them: the local evidence runs
 //! with `CHEBY_MILESTONE=M4 CHEBY_PENDING=require`, so a failing M3 trial
 //! fails the step, and the workflow needs neither once `tests/milestone`
@@ -48,8 +48,8 @@
 //! `allocator_may_return_null=1` and
 //! `suppressions=.github/tsan-suppressions.txt`, which lists reports from
 //! dependencies only, each with its reason (D-863). On Linux, the leak
-//! checker is on for the `jit`, `ui-deadlock`, `conformance`, `aot` and
-//! `examples-poison-off` steps. A constant's objects are static (D-539),
+//! checker is on for the `jit`, `ui-deadlock`, `ui-property`, `conformance`,
+//! `aot` and `examples-poison-off` steps. A constant's objects are static (D-539),
 //! held only by the constant's slot `cb$const$…`, which an executable keeps
 //! in its own data, which the checker scans (D-1337), and the JIT in its
 //! data memory, which it does not; so the runtime tells the checker about
@@ -472,6 +472,18 @@ pub(crate) fn steps() -> Vec<Step> {
         "-E",
         "test(~10-concurrency/deadlock/)",
     ];
+    // The UI tests of properties, whose cases take turns on the M:N
+    // scheduler (D-2041), at two thread counts under migration stress.
+    let ui_property_args = vec![
+        "-p",
+        "cheby_cli",
+        "--test",
+        "ui",
+        "-j",
+        "1",
+        "-E",
+        "test(~13-tooling/property/) | test(~10-concurrency/property/)",
+    ];
     vec![
         Step {
             name: "runtime",
@@ -516,6 +528,22 @@ pub(crate) fn steps() -> Vec<Step> {
                 Action::Test {
                     env: vec![("CHEBY_THREADS", "2"), ("CHEBY_RT_STRESS_MIGRATE", "1")],
                     args: ui_deadlock_args,
+                },
+            ],
+        },
+        Step {
+            name: "ui-property",
+            address: true,
+            thread: true,
+            leaks: Leaks::On,
+            actions: vec![
+                Action::Test {
+                    env: vec![("CHEBY_THREADS", "4"), ("CHEBY_RT_STRESS_MIGRATE", "1")],
+                    args: ui_property_args.clone(),
+                },
+                Action::Test {
+                    env: vec![("CHEBY_THREADS", "2"), ("CHEBY_RT_STRESS_MIGRATE", "1")],
+                    args: ui_property_args,
                 },
             ],
         },
@@ -1592,6 +1620,7 @@ mod tests {
                 "runtime-stress",
                 "jit",
                 "ui-deadlock",
+                "ui-property",
                 "conformance",
                 "aot",
                 "examples-poison-off",
@@ -1605,6 +1634,7 @@ mod tests {
                 "runtime-stress",
                 "jit",
                 "ui-deadlock",
+                "ui-property",
                 "conformance",
                 "aot",
                 "repl"
@@ -1632,12 +1662,22 @@ mod tests {
                  --test ui -j 1 -E 'test(~10-concurrency/deadlock/)'"
             ]
         );
+        // D-2041: the property UI tests, whose cases take turns.
+        assert_eq!(
+            thread[4].commands,
+            [
+                "CHEBY_THREADS=4 CHEBY_RT_STRESS_MIGRATE=1 cargo nextest run -p cheby_cli \
+                 --test ui -j 1 -E 'test(~13-tooling/property/) | test(~10-concurrency/property/)'",
+                "CHEBY_THREADS=2 CHEBY_RT_STRESS_MIGRATE=1 cargo nextest run -p cheby_cli \
+                 --test ui -j 1 -E 'test(~13-tooling/property/) | test(~10-concurrency/property/)'"
+            ]
+        );
         assert!(
-            thread[4].commands[0]
+            thread[5].commands[0]
                 .ends_with("--test conformance -j 1 -E 'test(~@threads=) & not test(~@threads=1)'")
         );
         assert_eq!(
-            thread[5].commands,
+            thread[6].commands,
             [
                 "cargo build -p cheby_rt_exe",
                 "CHEBY_THREADS=4 CHEBY_RT_STRESS_MIGRATE=1 cargo nextest run -p cheby_cli \
@@ -1645,7 +1685,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            thread[6].commands,
+            thread[7].commands,
             ["cargo nextest run -p cheby_cli --test repl -j 1"]
         );
     }
@@ -1662,6 +1702,7 @@ mod tests {
             [
                 "jit",
                 "ui-deadlock",
+                "ui-property",
                 "conformance",
                 "aot",
                 "examples-poison-off"

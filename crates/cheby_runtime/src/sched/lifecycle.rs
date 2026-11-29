@@ -69,7 +69,7 @@
 //! released, and a termination reads the list after the roots' lock.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
 
@@ -124,8 +124,20 @@ pub struct DetachedGroup {
     tearing_down: AtomicBool,
     /// Where the group's properties are counted, with the running flag
     /// and the test's session record (D-1830, D-1964): every group has
-    /// one.
+    /// one, and a case's group shares its test's ([`DetachedGroup::for_case`],
+    /// D-2040).
     property: Arc<PropertyHome>,
+    /// The fibers that the finish of a case of this group's properties left
+    /// behind, blocked in a system call or in a wait that its cancellation
+    /// did not break (D-2051, D-786): [`Runtime::teardown`] adds them to
+    /// its report's `skipped`, so the host skips the test's leak check
+    /// (D-833).
+    case_skipped: AtomicUsize,
+    /// For a case's group, the test's group (D-2040): a teardown of the
+    /// test's group is one of the case's group too, so the values the
+    /// case's fibers release meanwhile call no user drop function either
+    /// (D-949, [`DetachedGroup::tearing_down`]).
+    test: Option<Arc<DetachedGroup>>,
 }
 
 /// The tracked pool jobs of a group ([`DetachedGroup::track_job`]): weak
@@ -226,9 +238,30 @@ impl DetachedGroup {
         Self::make(capture, session)
     }
 
+    /// The group of one case of a property (D-2040, D-1962, D-1964): the
+    /// case's fibers write to `capture`, which is the test's own capture
+    /// for a run that keeps its output, a fresh one for a run that drops
+    /// it, and none when the test's group has none; and its properties are
+    /// counted on `test`'s home, so the numbers, the running flag and the
+    /// session are the test's. It is never torn down by a host: the case's
+    /// finish ends its members (`sched::case`), and its drop functions run
+    /// (D-1839).
+    pub(crate) fn for_case(test: &Arc<Self>, capture: Option<Arc<Capture>>) -> Arc<Self> {
+        Arc::new(Self {
+            test: Some(Arc::clone(test)),
+            ..Self::with_home(capture, Arc::clone(&test.property))
+        })
+    }
+
     /// An empty group with `capture` and `session`.
     fn make(capture: Option<Arc<Capture>>, session: Option<Arc<Session>>) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::with_home(capture, PropertyHome::new(session)))
+    }
+
+    /// An empty group with `capture` whose properties are counted on
+    /// `property`.
+    fn with_home(capture: Option<Arc<Capture>>, property: Arc<PropertyHome>) -> Self {
+        Self {
             inner: Mutex::new(GroupInner::default()),
             emptied: Condvar::new(),
             capture,
@@ -237,14 +270,25 @@ impl DetachedGroup {
             stuck: AtomicBool::new(false),
             jobs: Mutex::new(TrackedJobs::default()),
             tearing_down: AtomicBool::new(false),
-            property: PropertyHome::new(session),
-        })
+            property,
+            case_skipped: AtomicUsize::new(0),
+            test: None,
+        }
+    }
+
+    /// Counts `fibers` that a case's finish left behind (D-2051, D-786),
+    /// for the test's teardown.
+    pub(crate) fn add_case_skipped(&self, fibers: usize) {
+        self.case_skipped.fetch_add(fibers, Ordering::SeqCst);
     }
 
     /// Whether a teardown is tearing the group's fibers down (D-710): a
-    /// user drop function is then not called (D-949).
+    /// user drop function is then not called (D-949). A case's group is
+    /// torn down with its test's; a case's own finish sets no mark, so its
+    /// drop functions run (D-1839).
     pub(crate) fn tearing_down(&self) -> bool {
         self.tearing_down.load(Ordering::SeqCst)
+            || self.test.as_ref().is_some_and(|test| test.tearing_down())
     }
 
     /// Sets the teardown mark by hand, for the tests of drop functions.
@@ -436,6 +480,18 @@ impl DetachedGroup {
         };
         // The slot's share of the base scope goes outside the lock.
         drop(released);
+    }
+
+    /// Marks the group closing, so a detached spawn into it starts
+    /// cancelled (D-800), and cancels each member through its base scope,
+    /// with no lock held: a case's ending and its finish (D-2050, D-2051),
+    /// which, unlike [`Runtime::teardown`], set no teardown mark, so drop
+    /// functions run (D-1839).
+    pub(crate) fn close_and_cancel(&self) {
+        let (bases, _) = self.close();
+        for base in &bases {
+            cancel::cancel(base);
+        }
     }
 
     /// Marks the group closing and returns the base scopes of its members.
@@ -937,6 +993,12 @@ impl Runtime {
             group.emptied.wait_for(&mut inner, TEARDOWN_POLL);
         }
         report.waited = inner.left.saturating_sub(left_before);
+        drop(inner);
+        // D-2051, D-786: what the finish of the group's cases left behind
+        // counts as skipped too, so the host skips the leak check (D-833).
+        report.skipped = report
+            .skipped
+            .saturating_add(group.case_skipped.swap(0, Ordering::SeqCst));
         group.tearing_down.store(false, Ordering::SeqCst);
         report
     }
@@ -953,7 +1015,32 @@ impl Runtime {
     }
 }
 
+#[cfg(test)]
+impl Runtime {
+    /// The length of the runtime's list of registered groups, the dead
+    /// entries that a registration has not dropped yet included, for the
+    /// tests that the finish of a case unregisters its group (D-2040).
+    pub(crate) fn registered_groups(&self) -> usize {
+        self.shared.groups.lock().len()
+    }
+
+    /// Live timers on the runtime's heap, for the tests that the finish of
+    /// a case leaves no fallback timer behind (D-2051).
+    pub(crate) fn timers_armed(&self) -> usize {
+        self.shared.timers_pending()
+    }
+}
+
 impl Shared {
+    /// Forgets `group`, a case's group whose finish has ended (D-2040), so
+    /// the list of live groups that the monitor, a termination and the
+    /// shutdown read does not grow with the cases.
+    pub(super) fn unregister_group(&self, group: &Arc<DetachedGroup>) {
+        self.groups.lock().retain(|known| {
+            known.strong_count() > 0 && !std::ptr::eq(known.as_ptr(), Arc::as_ptr(group))
+        });
+    }
+
     /// Remembers the host waiting for root `root`'s outcome, unless a halt
     /// has started: then returns false, and the root must not run. Under
     /// the roots' lock, which a termination takes after it set the halt

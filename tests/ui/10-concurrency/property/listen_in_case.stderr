@@ -2,5 +2,5 @@ panicked at tests/ui/10-concurrency/property/listen_in_case.cheby:11:12:
 property failed after 1 case, shrunk in 5 runs
   draw at tests/ui/10-concurrency/property/listen_in_case.cheby:11:12: 0
 panicked at <unknown location>:
-a case opened a socket, and controlled cases are not built yet
+a case opened a socket, and the simulated network is not built yet
 seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwAA

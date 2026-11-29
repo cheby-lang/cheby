@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @flags: --release
+// @decisions: D-2099, D-2032, D-2076
+//! Under the release profile, `channel::receive_now` is inlined into the helper that tail-calls it,
+//! and the calls copied from its body take that call as their location: a `Receiver` made outside
+//! a case panics at the helper's call, as it does when the frame is kept (§10.12).
+
+import std::channel
+import std::gen
+import std::property
+
+fn poll(rx: channel::Receiver<Int>) -> Option<Result<Int, Nil>> {
+  channel::receive_now(rx)
+}
+
+fn main() {
+  let (_tx, rx) = channel::new::<Int>(10)
+  use n <- property::for_all(gen::int_between(0, 9))
+  let _ = poll(rx)
+  assert n >= 0
+}

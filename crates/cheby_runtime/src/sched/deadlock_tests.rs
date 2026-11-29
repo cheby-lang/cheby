@@ -283,7 +283,7 @@ unsafe extern "C" fn main_prints_then_deadlocks(ctx: *mut ExecCtx) -> u64 {
     let me = unsafe { &*ctx };
     let text = values::string("partial output");
     // SAFETY: a live `String`, borrowed.
-    unsafe { crate::io::cheby_io_print(text) };
+    unsafe { crate::io::cheby_io_print(ctx, text) };
     release(text);
     receive_forever(me)
 }

@@ -7,7 +7,9 @@
 //!   Rust frames between it and the entry point's guard with Rust's own
 //!   unwinder, carrying the zero-sized [`ChebyUnwind`] marker and running
 //!   every `Drop` (I-4). The guard sets the flag and returns its sentinel
-//!   ([`super::guard`]).
+//!   ([`super::guard`]). [`raise_panic_from_wait`] and [`raise_from_wait`]
+//!   raise the same way, with a backtrace that starts at the fiber's
+//!   published wait frame (D-1040).
 //! - Generated code's own raises (`cheby_rt_panic`, a stack overflow found
 //!   by the slow paths) have no Rust frame to unwind:
 //!   [`raise_from_runtime_at`] records the panic, sets the flag and returns
@@ -71,6 +73,14 @@ pub(crate) fn raise_panic_from_wait(
         PanicReport::new(kind, message, UNKNOWN_LOCATION),
         Some(backtrace::wait_start_of),
     )
+}
+
+/// [`raise_panic_from_wait`] with a report of its own, located by the
+/// caller: the handle panic of D-2032 (`handles::outside_handle`), located
+/// at the user's call found from the same wait frame its backtrace starts
+/// at (D-1040).
+pub(crate) fn raise_from_wait(ctx: Option<*mut ExecCtx>, report: PanicReport) -> ! {
+    raise_at(ctx, report, Some(backtrace::wait_start_of))
 }
 
 /// [`raise_panic`] with a report of its own, for helpers that know the

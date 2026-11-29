@@ -194,9 +194,11 @@ impl BodyCx<'_, '_> {
         if tail && self.b.abi() == Abi::Cheby {
             // Every Cheby function returns a uniform word, so the callee's
             // result is ours unchanged (D-453, D-015).
-            if self.keeps_wait_frame(def)? {
-                // A tail-called wait keeps its caller's frame, which gives
-                // a deadlock report its location (D-861, D-856).
+            if self.keeps_caller_frame(def)? {
+                // A tail-called wait, handle check or decision point keeps
+                // its caller's frame, which gives a deadlock line, the
+                // handle panic and a world line their location (D-861,
+                // D-856, D-2076, D-2081, D-2083).
                 let result = self.define(Repr::Value, Rvalue::Call { callee, args: ops })?;
                 self.terminate(Terminator::Return(Operand::Local(result)))?;
             } else {
@@ -209,9 +211,10 @@ impl BodyCx<'_, '_> {
     }
 
     /// Whether a tail call of `def` from this body is compiled as a call
-    /// and a return (D-861): the body is outside package `std` and `def`
-    /// is one of std's [`crate::waits::FRAME_KEEPING_WAITS`].
-    fn keeps_wait_frame(&self, def: cheby_iface::DefId) -> Result<bool, Ice> {
+    /// and a return (D-861, D-2076, D-2081, D-2083): the body is outside
+    /// package `std` and `def` is one of std's [`crate::waits::FRAME_KEEPING`]
+    /// or [`crate::waits::FRAME_KEEPING_EXCEPTIONS`].
+    fn keeps_caller_frame(&self, def: cheby_iface::DefId) -> Result<bool, Ice> {
         if !self.pending.outside_std()
             || def.module == cheby_iface::ModuleId::BUILTIN
             || self.cx.defs.modules.try_get(def.module)?.package != cheby_iface::PackageId::STD

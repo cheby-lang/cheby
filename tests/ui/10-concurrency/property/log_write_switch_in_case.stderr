@@ -1,0 +1,33 @@
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+2023-11-14T22:13:20Z INFO tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9: logged
+panicked at tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:17:3:
+property failed after 20 cases, shrunk in 4 runs
+  switch at tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:25:9 in log::info: fiber 1 acts
+panicked at tests/ui/10-concurrency/property/log_write_switch_in_case.cheby:30:12:
+assertion failed: seen == Ok(Some(Err(Nil)))
+  left: Ok(None)
+ right: Ok(Some(Err(Nil)))
+seed: 0  replay: AQECp96pkoaM_QPr07v3ssORBQIAAQ

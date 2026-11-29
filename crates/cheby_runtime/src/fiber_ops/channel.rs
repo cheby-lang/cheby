@@ -198,6 +198,14 @@ impl ChanInner {
         (!self.senders).then_some(Ready::Closed)
     }
 
+    /// Whether [`ChanInner::take_ready`] would find something, changing
+    /// nothing: a buffered value, a waiting sender, or a closed and empty
+    /// channel. A `select` inside a case of a property reads its ready arms
+    /// with it before it chooses one (`fiber_ops::select`, D-2044).
+    pub(super) fn is_ready(&self) -> bool {
+        !self.buf.is_empty() || self.sendq.has_waiting() || !self.senders
+    }
+
     /// Links a receiving node at the end of the receivers' queue: a
     /// `receive`'s own node, or one arm's node of a `select`.
     ///
@@ -278,7 +286,7 @@ impl HandlePayload for SenderEnd {
     /// The last `Sender` is gone (D-054): the channel is closed for its
     /// receivers, and every waiting receiver wakes to `Err(Nil)`; one that
     /// is being cancelled is skipped and unwinds.
-    fn finalize(self: Box<Self>, _release: &mut dyn FnMut(Word)) {
+    fn finalize(self, _release: &mut dyn FnMut(Word)) {
         let mut woken = Vec::new();
         {
             let mut inner = self.0.inner.lock();
@@ -301,7 +309,7 @@ impl HandlePayload for ReceiverEnd {
     /// unwinds), and the buffered values are released now, on this thread,
     /// which a `@blocking` call's release may leave with no fiber current
     /// (D-1311).
-    fn finalize(self: Box<Self>, release: &mut dyn FnMut(Word)) {
+    fn finalize(self, release: &mut dyn FnMut(Word)) {
         let mut woken = Vec::new();
         let buffered = {
             let mut inner = self.0.inner.lock();
@@ -360,12 +368,12 @@ pub(crate) unsafe extern "C" fn cheby_channel_new(ctx: *mut ExecCtx, capacity: i
             let sender = Owned::new(handles::new_handle(
                 ctx,
                 HandleKind::Sender,
-                Box::new(SenderEnd(Arc::clone(&chan))),
+                SenderEnd(Arc::clone(&chan)),
             ));
             let receiver = Owned::new(handles::new_handle(
                 ctx,
                 HandleKind::Receiver,
-                Box::new(ReceiverEnd(chan)),
+                ReceiverEnd(chan),
             ));
             (sender, receiver)
         };
@@ -376,7 +384,9 @@ pub(crate) unsafe extern "C" fn cheby_channel_new(ctx: *mut ExecCtx, capacity: i
     })
 }
 
-/// `channel::send`: puts `value` into the channel (D-054, D-672). Returns
+/// `channel::send`: puts `value` into the channel (D-054, D-672). Inside a
+/// case of a property it checks `sender` and decides first
+/// ([`super::decision_point`], D-2041, D-2043, D-2055). Returns
 /// `Ok(Nil)` once it is enqueued or handed to a waiting receiver; while the
 /// buffer is full, or for capacity 0 while nobody takes it, the fiber
 /// waits. `Err(value)` when every `Receiver` is gone, before the call or
@@ -397,17 +407,47 @@ pub(crate) unsafe extern "C" fn cheby_channel_send(
     value: Word,
 ) -> Word {
     // SAFETY: forwarded from the caller.
-    guarded(Some(ctx), || unsafe { send(ctx, sender, value) })
+    guarded(Some(ctx), || unsafe {
+        send(ctx, sender, value, "channel::send")
+    })
 }
 
-/// The body of [`cheby_channel_send`].
+/// `channel::sys_send_for`, package-visible: [`cheby_channel_send`], whose
+/// decision a world line of a case of a property names for the function of
+/// code `caller` ([`crate::log::named`]), never `channel::send`: codes 1 to
+/// 16 name a log function, with which `std::log` sends a record to the
+/// logger of `log::capture`, so the line reads `log::info` (D-2091,
+/// D-2083), and 17 names `log::capture`, which sends its end mark through it
+/// (D-2093). Every other code names `channel::send`.
 ///
 /// # Safety
 ///
 /// As for [`cheby_channel_send`].
-unsafe fn send(ctx: *mut ExecCtx, sender: Word, value: Word) -> Word {
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_channel_sys_send_for(
+    ctx: *mut ExecCtx,
+    sender: Word,
+    value: Word,
+    caller: i64,
+) -> Word {
+    guarded(Some(ctx), || {
+        let name = crate::log::named(caller, "channel::send");
+        // SAFETY: forwarded from the caller.
+        unsafe { send(ctx, sender, value, name) }
+    })
+}
+
+/// The body of [`cheby_channel_send`] and [`cheby_channel_sys_send_for`],
+/// whose decision a world line names `name`.
+///
+/// # Safety
+///
+/// As for [`cheby_channel_send`].
+unsafe fn send(ctx: *mut ExecCtx, sender: Word, value: Word, name: &'static str) -> Word {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
+    // SAFETY: `ctx` is `me`'s and `sender` a live `Sender`, borrowed.
+    unsafe { super::decision_point(ctx, me, Some((sender, HandleKind::Sender)), name) };
     // SAFETY: a live `Sender` handle, borrowed by the caller for the whole
     // call (D-187). D-826: the paths that do not park use
     // the channel through this borrow, with no `Arc` clone (C1); the path
@@ -522,10 +562,12 @@ fn give_back(value: Word) -> Word {
 }
 
 /// `channel::receive`: takes the next value from the channel and returns
-/// it in `Ok` (D-054, D-672). While the channel is empty and its `Sender`
-/// is alive, the fiber waits. `Err(Nil)` once the channel is empty and its
-/// `Sender` is gone. A fiber that is being cancelled unwinds instead of
-/// waiting, or when the cancellation reaches it while it waits, and takes
+/// it in `Ok` (D-054, D-672). Inside a case of a property it checks
+/// `receiver` and decides first ([`super::decision_point`]). While the
+/// channel is empty and its `Sender` is alive, the fiber waits.
+/// `Err(Nil)` once the channel is empty and its `Sender` is gone. A fiber
+/// that is being cancelled unwinds instead of waiting, or when the
+/// cancellation reaches it while it waits, and takes
 /// nothing (D-670); so does one woken by the senders' end while a scope on
 /// its chain has failed or is being cancelled (`cancel::check_chain`).
 ///
@@ -536,17 +578,49 @@ fn give_back(value: Word) -> Word {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_channel_receive(ctx: *mut ExecCtx, receiver: Word) -> Word {
     // SAFETY: forwarded from the caller.
-    guarded(Some(ctx), || unsafe { receive(ctx, receiver) })
+    guarded(Some(ctx), || unsafe {
+        receive(ctx, receiver, "channel::receive")
+    })
 }
 
-/// The body of [`cheby_channel_receive`].
+/// `channel::sys_receive_for`, package-visible: [`cheby_channel_receive`],
+/// whose decision a world line of a case of a property names for the
+/// function of code `caller` ([`crate::log::named`]), never
+/// `channel::receive`: 17 names `log::capture`, which reads its records back
+/// through it (D-2093), and codes 1 to 16 name a log function, as for
+/// [`cheby_channel_sys_send_for`] (D-2091). Every other code names
+/// `channel::receive`.
 ///
 /// # Safety
 ///
 /// As for [`cheby_channel_receive`].
-unsafe fn receive(ctx: *mut ExecCtx, receiver: Word) -> Word {
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_channel_sys_receive_for(
+    ctx: *mut ExecCtx,
+    receiver: Word,
+    caller: i64,
+) -> Word {
+    guarded(Some(ctx), || {
+        let name = crate::log::named(caller, "channel::receive");
+        // SAFETY: forwarded from the caller.
+        unsafe { receive(ctx, receiver, name) }
+    })
+}
+
+/// The body of [`cheby_channel_receive`] and
+/// [`cheby_channel_sys_receive_for`], whose decision a world line names
+/// `name`.
+///
+/// # Safety
+///
+/// As for [`cheby_channel_receive`].
+unsafe fn receive(ctx: *mut ExecCtx, receiver: Word, name: &'static str) -> Word {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
+    // SAFETY: `ctx` is `me`'s and `receiver` a live `Receiver`, borrowed.
+    unsafe {
+        super::decision_point(ctx, me, Some((receiver, HandleKind::Receiver)), name);
+    };
     // SAFETY: a live `Receiver` handle, borrowed by the caller for the
     // whole call (D-187); borrowed without a clone, and cloned only on the
     // path that parks, as in `send` (D-826).
@@ -645,7 +719,9 @@ pub(crate) const CLOSED: i64 = 2;
 /// `value` to the first waiting receiver or selector whose node it wins, as
 /// `send` does (D-206), or enqueues it in a buffer with room, and [`FULL`]
 /// otherwise. On capacity 0 it succeeds only by winning a waiter, and it
-/// never waits for a selector's choice. `value` is borrowed: the channel
+/// never waits for a selector's choice. Inside a case of a property it
+/// checks `sender` and decides first ([`super::decision_point`]), and so
+/// may raise a cancellation (D-2041). `value` is borrowed: the channel
 /// takes a reference of its own when it is sent, and `send_now` gives the
 /// caller's back in `Full` or `Closed` otherwise. It is marked shared before
 /// the lock, as `send` marks it (D-705), whether it is then sent or not. It
@@ -662,7 +738,7 @@ pub(crate) unsafe extern "C" fn cheby_channel_sys_send_now(
     value: Word,
 ) -> i64 {
     // SAFETY: forwarded from the caller.
-    guarded(Some(ctx), || unsafe { send_now(sender, value) })
+    guarded(Some(ctx), || unsafe { send_now(ctx, sender, value) })
 }
 
 /// The body of [`cheby_channel_sys_send_now`].
@@ -670,7 +746,18 @@ pub(crate) unsafe extern "C" fn cheby_channel_sys_send_now(
 /// # Safety
 ///
 /// As for [`cheby_channel_sys_send_now`].
-unsafe fn send_now(sender: Word, value: Word) -> i64 {
+unsafe fn send_now(ctx: *mut ExecCtx, sender: Word, value: Word) -> i64 {
+    // SAFETY: forwarded from the caller.
+    let me = unsafe { running(ctx) };
+    // SAFETY: `ctx` is `me`'s and `sender` a live `Sender`, borrowed.
+    unsafe {
+        super::decision_point(
+            ctx,
+            me,
+            Some((sender, HandleKind::Sender)),
+            "channel::send_now",
+        );
+    };
     // SAFETY: a live `Sender` handle, borrowed by the caller for the whole
     // call (D-187); nothing here parks, so the borrow is enough (D-826).
     let end = unsafe { handles::payload::<SenderEnd>(sender, HandleKind::Sender) };
@@ -714,7 +801,8 @@ unsafe fn send_now(sender: Word, value: Word) -> i64 {
 /// the buffer or from a sender waiting on a capacity-0 channel, which it
 /// wakes, and `Some(Err(Nil))` for a closed and empty channel; `None` when
 /// the channel is empty and its `Sender` is alive. It never parks, so it
-/// needs no scheduler (D-692).
+/// needs no scheduler (D-692). Inside a case of a property it checks
+/// `receiver` and decides first ([`super::decision_point`]).
 ///
 /// # Safety
 ///
@@ -726,6 +814,17 @@ pub(crate) unsafe extern "C" fn cheby_channel_sys_receive_now(
     receiver: Word,
 ) -> Word {
     guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        // SAFETY: `ctx` is `me`'s and `receiver` a live `Receiver`.
+        unsafe {
+            super::decision_point(
+                ctx,
+                me,
+                Some((receiver, HandleKind::Receiver)),
+                "channel::receive_now",
+            );
+        };
         // SAFETY: a live `Receiver` handle, borrowed by the caller for the
         // whole call (D-187); nothing here parks.
         let end = unsafe { handles::payload::<ReceiverEnd>(receiver, HandleKind::Receiver) };

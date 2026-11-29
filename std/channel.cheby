@@ -73,6 +73,24 @@ test "send gives the value back once every Receiver is gone" {
   assert send(tx, "lost") == Err("lost")
 }
 
+/// `send`, whose decision a world line of a case of a property names for the
+/// function of code `caller`: a log function for codes 1 to 16, with which
+/// `std::log` sends a record to the logger of `log::capture` (D-2091,
+/// D-2083), `log::capture` for 17, with which it sends its end mark (D-2093),
+/// and `send`'s own for every other code.
+@std_context
+@external(native, "cheby_channel_sys_send_for")
+@external(js, "./channel.mjs", "sys_send_for")
+fn sys_send_for<T>(sender: Sender<T>, value: T, caller: Int) -> Result<Nil, T>
+
+test "sys_send_for sends as send does" {
+  let (tx, rx) = new::<String>(1)
+  assert sys_send_for(tx, "named", 1) == Ok(Nil)
+  assert receive(rx) == Ok("named")
+  let (gone, _) = new::<String>(1)
+  assert sys_send_for(gone, "lost", 0) == Err("lost")
+}
+
 /// Takes the next value from the channel and returns it in `Ok` (§10.5.2,
 /// D-054, D-179). While the channel is empty and some `Sender` still
 /// exists, the calling fiber waits. Values buffered before the last
@@ -82,6 +100,23 @@ test "send gives the value back once every Receiver is gone" {
 @external(native, "cheby_channel_receive")
 @external(js, "./channel.mjs", "receive")
 pub fn receive<T>(receiver: Receiver<T>) -> Result<T, Nil>
+
+/// `receive`, whose decision a world line of a case of a property names for
+/// the function of code `caller`: `log::capture` for 17, with which it reads
+/// its records back (D-2093), a log function for codes 1 to 16, as for
+/// `sys_send_for` (D-2091), and `receive`'s own for every other code.
+@std_context
+@external(native, "cheby_channel_sys_receive_for")
+@external(js, "./channel.mjs", "sys_receive_for")
+fn sys_receive_for<T>(receiver: Receiver<T>, caller: Int) -> Result<T, Nil>
+
+test "sys_receive_for receives as receive does" {
+  let (tx, rx) = new::<String>(1)
+  let assert Ok(Nil) = send(tx, "named")
+  assert sys_receive_for(rx, 17) == Ok("named")
+  // `tx` is not used again, so the channel is closed now.
+  assert sys_receive_for(rx, 0) == Err(Nil)
+}
 
 test "receive drains the buffer before it reports the closing" {
   let (tx, rx) = new::<String>(2)

@@ -1,0 +1,26 @@
+// @mode: run-fail
+// @decisions: D-1841, D-2056, D-2049, D-1022
+//! `process::exit` inside a case ends the case, not the program: the case fails with
+//! `process::exit called with status n`, where n is the status a host would get, so `exit(300)`
+//! reads 255, and the property shrinks the case as any failing one (§10.12). The first property's
+//! report is printed, and the second one's fails `main`.
+
+import std::fiber
+import std::gen
+import std::io
+import std::process
+import std::property
+
+fn main() {
+  let outcome = fiber::scope(fn(_) {
+    use <- property::check()
+    process::exit(300)
+  })
+  let assert Err(failure) = outcome
+  io::println(fiber::message(failure))
+  use n <- property::for_all(gen::int_between(0, 100))
+  case n > 7 {
+    True => process::exit(3)
+    False => Nil
+  }
+}

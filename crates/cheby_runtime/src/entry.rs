@@ -1356,8 +1356,9 @@ mod tests {
         unsafe { rc::drop(word) };
         // Through the print kernel, without visible output.
         let empty = StaticImage::new("");
-        // SAFETY: a live static string, borrowed for the call.
-        unsafe { io::cheby_io_print(empty.word()) };
+        // SAFETY: no context, so no decision (D-2043), and a live static
+        // string, borrowed for the call.
+        unsafe { io::cheby_io_print(std::ptr::null_mut(), empty.word()) };
         0
     }
 
@@ -1792,8 +1793,9 @@ mod tests {
         /// stays in the buffer until a flush.
         fn print(text: &str) {
             let word = crate::values::string(text);
-            // SAFETY: a live string, borrowed for the call.
-            unsafe { io::cheby_io_print(word) };
+            // SAFETY: no context, so no decision (D-2043), and a live
+            // string, borrowed for the call.
+            unsafe { io::cheby_io_print(std::ptr::null_mut(), word) };
             // SAFETY: the only reference.
             unsafe { rc::drop(word) };
         }

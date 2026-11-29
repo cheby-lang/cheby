@@ -51,11 +51,35 @@
 //! 6. Moves the chosen receive arm's `Result` into the fiber and returns
 //!    the arm's apply closure, dup'd.
 //!
+//! # Inside a case of a property (D-2044, D-2055, D-2067)
+//!
+//! `sys_wait` and `sys_select_now` first check the selector's base and
+//! the `Receiver` of every receive arm ([`check_arms`]), then decide and
+//! check for a cancellation (`fiber_ops::decision_point`, D-2041). Step 2
+//! takes the arms in the order they were added, with no random order, and
+//! step 3 reads which of them are ready under the locks, changing nothing
+//! (`ChanInner::is_ready`). With two ready arms or more, the locks are
+//! released, since a decision reads scope locks, and the choice among the
+//! ready arms is one of the case's decisions (`case_hooks::decide_arm`, which
+//! names the arm among all arms, from 1); the locks are taken again and
+//! the chosen arm is taken first. Only a fiber outside the case could
+//! change the channels meanwhile; if the chosen arm is no longer ready,
+//! the first ready arm in the order added is taken, else the select waits.
+//! `receive` and `after` check the selector's base too, and decide
+//! nothing (D-2043).
+//!
 //! Timer arms are ordered by their spans, all measured from one `select`'s
 //! start, so arms of equal spans have equal deadlines. Several timer arms
 //! with the same, shortest span arm one timer for the first of them in the
 //! random order, which is a uniform choice among them
-//! (D-791).
+//! (D-791). Inside a case, a `select` that finds no arm ready and has two
+//! or more timer arms of the shortest span takes the case's choice among
+//! them, in the order added, when it arms its timer (D-2045): as for ready
+//! arms, the locks are released for `case_hooks::decide_arm` and taken again,
+//! and the chosen arm is put first, so it is the one armed. `select_now`
+//! arms no timer and takes no such choice. Inside a case on a runtime the
+//! timer is armed on the case's heap, its span on the case's clock
+//! (`case_hooks::timed`, D-1836), so it fires when no fiber of the case can act.
 //!
 //! **Locks** (`fiber_ops` module documentation): the channel locks in
 //! address order, each once, then the fiber lock (to publish) and the
@@ -86,7 +110,7 @@ use crate::property::{self, Uncontrolled};
 use crate::rc;
 use crate::sched::{
     AfterSwitch, Deadline, TimerHandle, TimerTarget, Unlocks, WaitHeader, WaitNode, WaitOp,
-    WaitState, begin_park, cancel_park, deadline_after, park, wake,
+    WaitState, begin_park, cancel_park, case_hooks, deadline_after, park, wake,
 };
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
@@ -184,7 +208,8 @@ unsafe fn dup(word: Word) -> Word {
     word
 }
 
-/// `selector::new`'s kernel: an empty selector, owned (D-673, D-695).
+/// `selector::new`'s kernel: an empty selector, owned (D-673, D-695),
+/// stamped with the running fiber's case (D-2055).
 ///
 /// # Safety
 ///
@@ -192,8 +217,8 @@ unsafe fn dup(word: Word) -> Word {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_selector_sys_new(ctx: *mut ExecCtx) -> Word {
     guarded(Some(ctx), || {
-        let zero = values::int_word(0);
-        handles::new_selector_node([zero, values::int_word(SELECTOR_EMPTY), zero, zero, zero])
+        // SAFETY: forwarded from the caller.
+        unsafe { handles::new_empty_selector(ctx) }
     })
 }
 
@@ -213,6 +238,8 @@ pub(crate) unsafe extern "C" fn cheby_selector_sys_add_receive(
     apply: Word,
 ) -> Word {
     guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller: a live selector, borrowed.
+        unsafe { check_base(ctx, selector) };
         // SAFETY: forwarded from the caller: live values, borrowed; the
         // guards own the new references until the node takes them.
         let owned = unsafe {
@@ -255,6 +282,8 @@ pub(crate) unsafe extern "C" fn cheby_selector_sys_add_after(
     apply: Word,
 ) -> Word {
     guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller: a live selector, borrowed.
+        unsafe { check_base(ctx, selector) };
         // SAFETY: forwarded from the caller: live values, borrowed; the
         // guards own the new references until the node takes them. An
         // integer outside 63 bits is boxed, which may raise: the guards
@@ -280,6 +309,160 @@ pub(crate) unsafe extern "C" fn cheby_selector_sys_add_after(
         }
         node
     })
+}
+
+/// Inside a case, the check of the base of `selector` that
+/// `selector::receive` and `selector::after` make (D-2055): a selector
+/// whose `new` ran outside the case is refused. One load outside a case.
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context and `selector` a live selector,
+/// borrowed.
+unsafe fn check_base(ctx: *mut ExecCtx, selector: Word) {
+    // SAFETY: forwarded from the caller.
+    let me = unsafe { running(ctx) };
+    let case = me.sched.case();
+    if case != 0 {
+        // SAFETY: forwarded from the caller.
+        unsafe { handles::check_selector_in(me, case, selector) };
+    }
+}
+
+/// The entry of `select` and `select_now` inside a case (D-2041,
+/// D-2055): the checks of [`check_arms`], then the decision of `op` and
+/// the check for a cancellation (`fiber_ops::decide`). Whether `me` is in
+/// a case: one load outside one.
+///
+/// # Safety
+///
+/// `ctx` is `me`, the running fiber's context, and `selector` a live
+/// selector, borrowed.
+#[inline]
+unsafe fn enter(ctx: *mut ExecCtx, me: &ExecCtx, selector: Word, op: &'static str) -> bool {
+    let case = me.sched.case();
+    if case == 0 {
+        return false;
+    }
+    // SAFETY: forwarded from the caller.
+    unsafe { check_arms(me, case, selector) };
+    super::decide(ctx, me, op);
+    true
+}
+
+/// The handle checks of a select in the case `case` (D-2055): the
+/// selector's base, which decides whatever case its arms were added in,
+/// then the `Receiver` of each receive arm, the newest first.
+///
+/// # Safety
+///
+/// `me` is the running fiber's control block, reached through an
+/// `@std_context` wrapper, and `selector` a live selector, borrowed.
+#[cold]
+#[inline(never)]
+unsafe fn check_arms(me: &ExecCtx, case: u64, selector: Word) {
+    // SAFETY: forwarded from the caller.
+    unsafe { handles::check_selector_in(me, case, selector) };
+    let mut node = selector;
+    loop {
+        // SAFETY: a node of the live selector: the caller's, or one an
+        // earlier node holds.
+        let [previous, tag, payload, _, _] = unsafe { handles::selector_words(node) };
+        // SAFETY: the tag is an `Int` word (`handles::new_selector_node`).
+        match unsafe { values::word_to_i64(tag) } {
+            SELECTOR_EMPTY => return,
+            // SAFETY: a receive arm's live `Receiver`, held by the node.
+            SELECTOR_RECEIVE => unsafe {
+                handles::check_in(me, case, payload, HandleKind::Receiver);
+            },
+            _ => {}
+        }
+        node = previous;
+    }
+}
+
+/// The indices of `len` arms as [`gather`] lists them, newest first, in
+/// the order they were added: the order of a select inside a case, which
+/// draws no random order (D-2044).
+fn added_order(len: usize) -> Vec<usize> {
+    (0..len).rev().collect()
+}
+
+/// Steps 2 and 3 of a select up to its scan: the order of `arms`, uniformly
+/// random, or in a case the order added, and the locks of `chans` (their
+/// address order); in a case, with the choice among ready arms made, or,
+/// for a select that `waits`, among its earliest timer arms
+/// ([`choose_in_case`]).
+fn ordered_and_locked<'c>(
+    ctx: *mut ExecCtx,
+    me: &ExecCtx,
+    in_case: bool,
+    waits: bool,
+    arms: &[Arm],
+    chans: &'c [Arc<Chan>],
+) -> (Vec<MutexGuard<'c, ChanInner>>, Vec<usize>) {
+    if !in_case {
+        let order = random_order(me, arms.len());
+        return (lock_all(chans), order);
+    }
+    let order = added_order(arms.len());
+    let guards = lock_all(chans);
+    choose_in_case(ctx, me, waits, arms, chans, order, guards)
+}
+
+/// Step 3 of a select inside a case (module documentation): with `guards`
+/// the locks of `chans`, reads which arms of `order`, the order added,
+/// are ready. The choice is among those when two or more are ready
+/// (D-2044), and, for a select that `waits` and finds none ready, among
+/// its timer arms of the shortest span when two or more share it, which
+/// is taken when the select arms its timer (D-2045, D-791). With such a
+/// choice it releases the locks, takes the case's choice
+/// (`case_hooks::decide_arm`, D-2067), which records it but counts no
+/// decision and passes no turn (D-2075), and checks for a cancellation,
+/// then takes the locks again and returns the order with the chosen arm
+/// first: [`take_ready_arm`] takes a chosen
+/// ready arm first, and [`earliest_timer`] arms a chosen timer arm, the
+/// first of its span in that order. Otherwise it returns the locks and the
+/// order as they were.
+fn choose_in_case<'c>(
+    ctx: *mut ExecCtx,
+    me: &ExecCtx,
+    waits: bool,
+    arms: &[Arm],
+    chans: &'c [Arc<Chan>],
+    order: Vec<usize>,
+    mut guards: Vec<MutexGuard<'c, ChanInner>>,
+) -> (Vec<MutexGuard<'c, ChanInner>>, Vec<usize>) {
+    let ready: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&index| match &arm_of(arms, index).kind {
+            Kind::Receive { lock, .. } => held(&mut guards, *lock).is_ready(),
+            Kind::After(deadline, _) => matches!(deadline, Deadline::Elapsed),
+        })
+        .collect();
+    let among = if ready.is_empty() && waits {
+        earliest_timers(arms, &order)
+    } else {
+        ready
+    };
+    if among.len() < 2 {
+        return (guards, order);
+    }
+    drop(guards);
+    let last = arms.len().saturating_sub(1);
+    let added: Vec<usize> = among
+        .iter()
+        .map(|&index| last.saturating_sub(index))
+        .collect();
+    let choice = case_hooks::decide_arm(me, &added, arms.len());
+    if cancel::check(me).is_err() {
+        raise_cancel(Some(ctx));
+    }
+    let mut first = Vec::with_capacity(order.len().saturating_add(1));
+    first.extend(among.get(choice).copied());
+    first.extend(order);
+    (lock_all(chans), first)
 }
 
 /// What an arm waits for, as `sys_wait` gathers it.
@@ -459,23 +642,27 @@ pub(crate) unsafe extern "C" fn cheby_selector_sys_wait(ctx: *mut ExecCtx, selec
 unsafe fn wait(ctx: *mut ExecCtx, selector: Word) -> Word {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
+    // Inside a case: the checks and the decision (D-2041, D-2055).
+    // SAFETY: forwarded from the caller.
+    let in_case = unsafe { enter(ctx, me, selector, "selector::select") };
     // Step 1: the arms, each timer's clock started now.
     // SAFETY: a live selector, borrowed for the whole call.
     let mut arms = unsafe { gather(selector) };
     // A timer arm above zero arms a timer, also one that never ends and
-    // arms none (D-1058): a case of a property does neither until wave 2,
-    // even when another arm is ready (D-1969). Checked before the order is
-    // drawn and any lock is taken. The arms are scanned only when the
-    // fiber holds a run.
+    // arms none (D-1058): a case on the thread backend does neither until
+    // M6, even when another arm is ready (D-2036). Checked before the order
+    // is drawn and any lock is taken. The arms are scanned only when the
+    // fiber holds a run on that backend.
     property::uncontrolled_if(me, Uncontrolled::Timer, || {
-        arms.iter()
-            .any(|arm| matches!(arm.kind, Kind::After(Deadline::At(_) | Deadline::Never, _)))
+        me.sched.runtime().is_none()
+            && arms
+                .iter()
+                .any(|arm| matches!(arm.kind, Kind::After(Deadline::At(_) | Deadline::Never, _)))
     });
-    // Step 2: a uniformly random order.
-    let order = random_order(me, arms.len());
-    // Step 3: lock the channels in address order and scan.
+    // Steps 2 and 3: the order, then the channels locked in address order,
+    // and the scan.
     let chans = channels_in_lock_order(&mut arms);
-    let mut guards = lock_all(&chans);
+    let (mut guards, order) = ordered_and_locked(ctx, me, in_case, true, &arms, &chans);
     guards = match take_ready_arm(me, &arms, &order, guards) {
         // SAFETY: the closure is held by the borrowed selector.
         Ok(apply) => return unsafe { dup(apply) },
@@ -524,12 +711,18 @@ unsafe fn wait(ctx: *mut ExecCtx, selector: Word) -> Word {
         me.sched.clear_wait();
         raise_cancel(Some(ctx));
     }
-    let timer = earliest_timer(&arms, &order).map(|(at, arm)| {
+    // Inside a case the timer goes on the case's heap, its span on the
+    // case's clock (D-1836).
+    let heap_case = case_hooks::timed(me);
+    let timer = earliest_timer(&arms, &order).and_then(|(at, span, arm)| {
         let target = Arc::new(SelectTimer {
             header: Arc::clone(&header),
             arm,
         });
-        shared.arm_timer(at, target)
+        match &heap_case {
+            Some(case) => case.arm_nanos(span, target, WaitOp::Select),
+            None => Some(shared.arm_timer(at, target)),
+        }
     });
     let mut unlocks = Unlocks::new();
     for guard in guards {
@@ -599,7 +792,9 @@ unsafe fn wait(ctx: *mut ExecCtx, selector: Word) -> Word {
 /// timer arm is ready only when its span is zero or less, since its clock
 /// starts in this call (D-652). The selector is borrowed (D-187); Cheby
 /// releases it before it calls the closure, as in `select` (D-205, D-670).
-/// It never parks, so it needs no scheduler (D-692).
+/// It never parks, so it needs no scheduler (D-692). Inside a case of a
+/// property it checks and decides as `select` does, and its choice among
+/// ready arms is the case's (module documentation).
 ///
 /// # Safety
 ///
@@ -613,11 +808,12 @@ pub(crate) unsafe extern "C" fn cheby_selector_sys_select_now(
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { running(ctx) };
+        // SAFETY: forwarded from the caller.
+        let in_case = unsafe { enter(ctx, me, selector, "selector::select_now") };
         // SAFETY: a live selector, borrowed for the whole call.
         let mut arms = unsafe { gather(selector) };
-        let order = random_order(me, arms.len());
         let chans = channels_in_lock_order(&mut arms);
-        let guards = lock_all(&chans);
+        let (guards, order) = ordered_and_locked(ctx, me, in_case, false, &arms, &chans);
         match take_ready_arm(me, &arms, &order, guards) {
             Ok(apply) => {
                 // SAFETY: the closure is held by the borrowed selector; the
@@ -694,10 +890,13 @@ fn take_ready_arm<'c>(
 }
 
 /// The earliest deadline among `arms`' timer arms and the index of its
-/// arm: the shortest span, and among equal spans the first in the random
-/// `order`, a uniform choice among them (D-791). `None`
-/// when no timer arm has a deadline to wait for.
-fn earliest_timer(arms: &[Arm], order: &[usize]) -> Option<(Instant, usize)> {
+/// arm: the shortest span, and among equal spans the first in `order`.
+/// That is the random order outside a case, a uniform choice among them
+/// (D-791), and inside a case the order added with the case's choice put
+/// first ([`choose_in_case`], D-2045). `None` when no timer arm has a
+/// deadline to wait for. The span comes with it, for a case's heap
+/// (D-1836).
+fn earliest_timer(arms: &[Arm], order: &[usize]) -> Option<(Instant, i128, usize)> {
     let mut earliest: Option<(Instant, i128, usize)> = None;
     for &index in order {
         if let Kind::After(Deadline::At(at), span) = arm_of(arms, index).kind
@@ -706,7 +905,29 @@ fn earliest_timer(arms: &[Arm], order: &[usize]) -> Option<(Instant, usize)> {
             earliest = Some((at, span, index));
         }
     }
-    earliest.map(|(at, _, index)| (at, index))
+    earliest
+}
+
+/// The indices of `arms`' timer arms that have a deadline to wait for and
+/// the shortest span among them, in `order`: the arms among which a
+/// select inside a case chooses the one it arms (D-2045). Arms of equal
+/// spans have equal deadlines (D-791).
+fn earliest_timers(arms: &[Arm], order: &[usize]) -> Vec<usize> {
+    let shortest = order
+        .iter()
+        .filter_map(|&index| match arm_of(arms, index).kind {
+            Kind::After(Deadline::At(_), span) => Some(span),
+            Kind::After(..) | Kind::Receive { .. } => None,
+        })
+        .min();
+    order
+        .iter()
+        .copied()
+        .filter(|&index| match arm_of(arms, index).kind {
+            Kind::After(Deadline::At(_), span) => Some(span) == shortest,
+            Kind::After(..) | Kind::Receive { .. } => false,
+        })
+        .collect()
 }
 
 /// `Ok(value)` as an owned guard, consuming the reference to `value`, also

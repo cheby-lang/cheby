@@ -1,51 +1,65 @@
 // @mode: run-pass
-// @decisions: D-1969, D-1997, D-2007
-//! Inside a case, `process::run` starts its child before it spawns the fibers that feed and drain
-//! it, so every run of the case's body, the shrinker's and the rerun's included, starts a child,
-//! panics with the interim panic and kills the child again (§10.12). A start counts here only
-//! when the panic came, which needs a started child: a child that could not start is an `Err`. A
-//! child left running would print its line before `main`'s last one.
+// @decisions: D-1971, D-2007, D-2043
+//! Inside a case a child of `std::process` starts and talks as it does outside one, and every run
+//! of the case's body, the shrinker's and the rerun's included, starts a child that the end of
+//! `with_child` kills: its finish when the body returns, and the release of the `Child` when the
+//! body panics (§10.12). The counts are files: the body counts its runs, each child its start, and
+//! a child left running would write a third file after a second.
 
-import std::channel
 import std::duration
 import std::fiber
+import std::file
+import std::filepath
 import std::gen
 import std::io
+import std::list
 import std::process
 import std::property
 import std::string
 import std::time
 
-fn count(started: channel::Receiver<Nil>, seen: Int) -> Int {
-  case channel::receive_now(started) {
-    Some(Ok(Nil)) => count(started, seen + 1)
-    Some(Err(Nil)) | None => seen
+/// Appends a line to the file at `path`.
+fn mark(path: String) {
+  let assert Ok(handle) = file::append(path)
+  let assert Ok(_) = file::write_line(handle, "x")
+  let assert Ok(_) = file::close(handle)
+}
+
+/// The number of lines of the file at `path`, 0 when there is none.
+fn lines(path: String) -> Int {
+  case io::read_file(path) {
+    Ok(text) => list::length(string::split(text, "\n")) - 1
+    Err(_) => 0
   }
 }
 
 fn main() {
-  let (ran_tx, ran) = channel::new::<Nil>(1000)
-  let (started_tx, started) = channel::new::<Nil>(1000)
-  let outcome = fiber::scope(fn(_) {
-    use n <- property::for_all(gen::int_between(0, 9))
-    let _ = channel::send_now(ran_tx, Nil)
-    let spec = process::command("sh", ["-c", "sleep 1; echo a child of case {n} was not killed"])
-    let caught = fiber::scope(fn(_) { process::run(spec) })
-    case caught {
-      Err(interim) => {
-        let assert "a case spawned a fiber, and controlled cases are not built yet" =
-          fiber::message(interim)
-        let _ = channel::send_now(started_tx, Nil)
-        Nil
-      }
-      Ok(_) => Nil
-    }
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let runs = filepath::join(dir, "runs")
+    let starts = filepath::join(dir, "starts")
+    let survivors = filepath::join(dir, "survivors")
+    let outcome = fiber::scope(fn(_) {
+      use n <- property::for_all(gen::int_between(0, 9))
+      mark(runs)
+      let script = "echo x >> '{starts}'; echo up; sleep 1; echo {n} >> '{survivors}'"
+      let spec = process::command("sh", ["-c", script])
+      let assert Ok(_) = process::with_child(spec, fn(child) {
+        let assert Ok(Some("up")) = process::read_line(process::stdout(child))
+        assert n < 5
+        Ok(Nil)
+      })
+      Nil
+    })
+    let assert Err(failure) = outcome
+    let assert [first, ..] = string::split(fiber::message(failure), "\n")
+    io::println(first)
+    time::sleep(duration::seconds(2))
+    let ran = lines(runs)
+    let started = lines(starts)
+    let left = lines(survivors)
+    io::println(
+      "the body ran {ran} times and started {started} children, and {left} outlived its case",
+    )
+    Ok(Nil)
   })
-  let assert Err(failure) = outcome
-  let assert [first, ..] = string::split(fiber::message(failure), "\n")
-  io::println(first)
-  time::sleep(duration::seconds(2))
-  let runs = count(ran, 0)
-  let starts = count(started, 0)
-  io::println("the body ran {runs} times and started {starts} children, and none was left running")
 }

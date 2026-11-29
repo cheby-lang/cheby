@@ -1,0 +1,6 @@
+test ui_test "a detached panic in the finish of a skipped case is printed" ... FAILED
+
+---- ui_test "a detached panic in the finish of a skipped case is printed" ----
+property gave up: 10 cases skipped, 0 ran
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out
