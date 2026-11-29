@@ -18,12 +18,22 @@
 //! `src/build_id.rs`'s tests include this file through `#[path]`, so the
 //! hashing is tested as the build runs it. The script reads nothing under
 //! `target/` or `.m*-work/`.
+//!
+//! It also writes the version that `cheby --version` prints (D-2117),
+//! from `CHEBY_DIST_CHANNEL`, `CHEBY_DIST_COMMIT` and `CHEBY_DIST_DATE`,
+//! which `cargo xtask dist` sets, and with the feature `bundled-runtime`
+//! writes `$OUT_DIR/runtime_archive.rs`, the runtime archive embedded in
+//! `cheby` (D-2115): the file `CHEBY_BUNDLE_RT_ARCHIVE` names, or one a
+//! nested `cargo build -p cheby_rt_exe` builds. None of this enters the
+//! build ID.
 
 use std::env;
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use siphasher::sip128::{Hasher128 as _, SipHasher13};
 
@@ -160,5 +170,210 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let id = compute(&workspace, &settings)?;
     fs::write(out_dir.join("build_id.rs"), array_literal(&id))?;
+    version_stamp()?;
+    runtime_archive(&workspace, &out_dir, &settings)?;
     Ok(())
+}
+
+/// The variables of `cargo xtask dist` that stamp a release (D-2117).
+const STAMP_VARS: [&str; 3] = ["CHEBY_DIST_CHANNEL", "CHEBY_DIST_COMMIT", "CHEBY_DIST_DATE"];
+
+/// Passes the version text and the release's channel and target to the
+/// compiler as `CHEBY_VERSION`, `CHEBY_RELEASE_CHANNEL` (empty for a
+/// build from source) and `CHEBY_RELEASE_TARGET` (D-2117, D-2122).
+fn version_stamp() -> Result<(), Box<dyn Error>> {
+    for var in STAMP_VARS {
+        println!("cargo::rerun-if-env-changed={var}");
+    }
+    let [channel, commit, date] =
+        STAMP_VARS.map(|var| env::var(var).ok().filter(|value| !value.is_empty()));
+    let version = env::var("CARGO_PKG_VERSION")?;
+    let (text, channel) = version_text(&version, channel, commit, date)?;
+    println!("cargo::rustc-env=CHEBY_VERSION={text}");
+    println!("cargo::rustc-env=CHEBY_RELEASE_CHANNEL={channel}");
+    println!(
+        "cargo::rustc-env=CHEBY_RELEASE_TARGET={}",
+        env::var("TARGET")?
+    );
+    Ok(())
+}
+
+/// What `cheby --version` prints after `cheby `, and the channel, for the
+/// workspace version and the stamp (D-2117): `0.1.0 (1a2b3c4d 2026-11-30)`,
+/// `0.1.0-nightly.20261130 (1a2b3c4d 2026-11-30)` or `0.1.0 (dev)`.
+///
+/// # Errors
+///
+/// When only some of the stamp's variables are set, or one is malformed.
+pub(crate) fn version_text(
+    version: &str,
+    channel: Option<String>,
+    commit: Option<String>,
+    date: Option<String>,
+) -> Result<(String, String), String> {
+    let (channel, commit, date) = match (channel, commit, date) {
+        (None, None, None) => return Ok((format!("{version} (dev)"), String::new())),
+        (Some(channel), Some(commit), Some(date)) => (channel, commit, date),
+        _ => {
+            return Err(format!(
+                "{} are set together or not at all (D-2117)",
+                STAMP_VARS.join(", ")
+            ));
+        }
+    };
+    let short = commit
+        .get(..8)
+        .filter(|_| commit.len() >= 8 && commit.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| format!("CHEBY_DIST_COMMIT is not a commit hash: `{commit}`"))?;
+    let digits: String = date.chars().filter(|c| *c != '-').collect();
+    let well_formed = date.len() == 10
+        && digits.len() == 8
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && date.as_bytes().get(4) == Some(&b'-')
+        && date.as_bytes().get(7) == Some(&b'-');
+    if !well_formed {
+        return Err(format!(
+            "CHEBY_DIST_DATE is not a date as YYYY-MM-DD: `{date}`"
+        ));
+    }
+    let full = match channel.as_str() {
+        "stable" => version.to_owned(),
+        "nightly" => format!("{version}-nightly.{digits}"),
+        _ => {
+            return Err(format!(
+                "CHEBY_DIST_CHANNEL is `stable` or `nightly`, not `{channel}`"
+            ));
+        }
+    };
+    Ok((format!("{full} ({short} {date})"), channel))
+}
+
+/// Writes `$OUT_DIR/runtime_archive.rs`: `None` without the feature
+/// `bundled-runtime`, and otherwise `Some(include_bytes!(…))` of the
+/// runtime archive, which must define this build's runtime ID symbol
+/// (D-930, D-2115).
+fn runtime_archive(
+    workspace: &Path,
+    out_dir: &Path,
+    settings: &Settings,
+) -> Result<(), Box<dyn Error>> {
+    println!("cargo::rerun-if-env-changed=CHEBY_BUNDLE_RT_ARCHIVE");
+    let code = if env::var_os("CARGO_FEATURE_BUNDLED_RUNTIME").is_some() {
+        let archive = match env::var_os("CHEBY_BUNDLE_RT_ARCHIVE").filter(|v| !v.is_empty()) {
+            Some(path) => {
+                let path = PathBuf::from(path);
+                if !path.is_absolute() {
+                    return Err(format!(
+                        "CHEBY_BUNDLE_RT_ARCHIVE must be an absolute path, but it is `{}`",
+                        path.display()
+                    )
+                    .into());
+                }
+                println!("cargo::rerun-if-changed={}", path.display());
+                path
+            }
+            None => nested_runtime_build(workspace, out_dir, settings)?,
+        };
+        let bytes = fs::read(&archive).map_err(|e| {
+            format!(
+                "cannot read the runtime archive `{}`: {e}",
+                archive.display()
+            )
+        })?;
+        let symbol = format!("cheby_rt_id${}", settings.runtime_id);
+        if !bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol.as_bytes())
+        {
+            return Err(format!(
+                "the runtime archive `{}` does not define `{symbol}`, so it was built from \
+                 other runtime sources or settings than this `cheby` (D-930)",
+                archive.display()
+            )
+            .into());
+        }
+        let copy = out_dir.join("libcheby_rt_exe.a");
+        fs::write(&copy, &bytes)?;
+        let copy = copy
+            .to_str()
+            .ok_or("OUT_DIR is not valid UTF-8, so include_bytes! cannot name the archive")?;
+        format!("Some(include_bytes!({copy:?}))")
+    } else {
+        "None".to_owned()
+    };
+    fs::write(out_dir.join("runtime_archive.rs"), code)?;
+    Ok(())
+}
+
+/// Builds `cheby_rt_exe` for this build's target and profile, with its
+/// Rust flags, in a target directory of its own under `OUT_DIR`, and
+/// returns the archive's path (D-2115). This is the path of
+/// `cargo install --features bundled-runtime`; `cargo xtask dist` names an
+/// archive it built first instead.
+fn nested_runtime_build(
+    workspace: &Path,
+    out_dir: &Path,
+    settings: &Settings,
+) -> Result<PathBuf, Box<dyn Error>> {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let target_dir = out_dir.join("runtime-target");
+    let release = settings.profile == "release";
+    let mut command = Command::new(cargo);
+    command
+        .current_dir(workspace)
+        .args(["build", "--locked", "--package", "cheby_rt_exe", "--target"])
+        .arg(&settings.target)
+        .arg("--target-dir")
+        .arg(&target_dir)
+        // Cargo parses this script's standard output.
+        .stdout(Stdio::null());
+    if release {
+        command.arg("--release");
+    }
+    // What cargo set for this script must not reach the nested build's
+    // scripts: `cheby_runtime`'s hashes every `CARGO_FEATURE_*` it sees into
+    // the runtime ID (D-930). `CARGO_ENCODED_RUSTFLAGS` stays, so the archive
+    // gets the same Rust flags as this build, and so do `RUSTC` and the
+    // jobserver.
+    for (key, _) in env::vars_os() {
+        let Some(key) = key.to_str() else {
+            continue;
+        };
+        let set_for_scripts = [
+            "CARGO_FEATURE_",
+            "CARGO_CFG_",
+            "CARGO_PKG_",
+            "CARGO_MANIFEST_",
+            "DEP_",
+        ]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+            || [
+                "OUT_DIR",
+                "TARGET",
+                "HOST",
+                "NUM_JOBS",
+                "OPT_LEVEL",
+                "DEBUG",
+                "PROFILE",
+                "CARGO_PRIMARY_PACKAGE",
+                "CARGO_CRATE_NAME",
+                "CARGO_TARGET_DIR",
+                "CHEBY_BUNDLE_RT_ARCHIVE",
+            ]
+            .contains(&key);
+        if set_for_scripts {
+            command.env_remove(key);
+        }
+    }
+    let status = command
+        .status()
+        .map_err(|e| format!("cannot run cargo to build the runtime archive: {e}"))?;
+    if !status.success() {
+        return Err(format!("`cargo build -p cheby_rt_exe` failed ({status})").into());
+    }
+    Ok(target_dir
+        .join(&settings.target)
+        .join(if release { "release" } else { "debug" })
+        .join("libcheby_rt_exe.a"))
 }

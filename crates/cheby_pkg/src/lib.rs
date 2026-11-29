@@ -24,6 +24,16 @@ use std::fmt;
 pub use lock::{LOCK_FILE, LockedPackage, Lockfile};
 pub use store::Store;
 
+/// The lowercase hex SHA-256 of `bytes`, for `cheby self update`'s check of
+/// a release against its `SHA256SUMS` (D-2122).
+///
+/// # Errors
+///
+/// On Windows, where `ring` is not built until M6 (D-1011).
+pub fn sha256_hex(bytes: &[u8]) -> Result<String, PkgError> {
+    hash::sha256(&[bytes])
+}
+
 /// `text` as a TOML string. It holds no control character: URLs and the names
 /// of tags have none.
 fn toml_string(text: &str) -> String {

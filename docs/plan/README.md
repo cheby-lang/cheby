@@ -537,6 +537,15 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2111    | `BigInt` kernels: own 64-bit limbs, Karatsuba from 32 limbs, Knuth division                         |
 | D-2112    | The help for an unknown `BigInt` names `bigint::BigInt`                                             |
 | D-2113    | Example 037 computes big factorials, Fibonacci numbers and powers                                   |
+| D-2114    | Releases: per-platform archives on GitHub Releases for three platforms, unversioned names           |
+| D-2115    | The runtime archive is embedded in `cheby` behind the feature `bundled-runtime`                     |
+| D-2116    | The embedded archive is written to `v1/runtime/<id>/`; `CHEBY_RT_ARCHIVE` comes first               |
+| D-2117    | Version `0.1.0`, nightlies `-nightly.YYYYMMDD`, `--version` shows the commit and its date           |
+| D-2118    | `cargo xtask dist`: profile `dist`, debug info stripped, paths remapped, notices                    |
+| D-2119    | Linux releases built in `manylinux_2_28` (glibc 2.28); macOS signed ad hoc                          |
+| D-2120    | `release.yml`: gated tags make draft releases, a daily nightly, smoke tests on old systems          |
+| D-2121    | `install.sh` installs into `~/.cheby/bin` and adds it to the shell's `PATH`                         |
+| D-2122    | `cheby self update` fetches a release with `curl` and `tar`, only in released toolchains            |
 
 ## Open questions
 

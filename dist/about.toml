@@ -1,0 +1,19 @@
+# The licences `cargo about` accepts for THIRD-PARTY-LICENSES in a release
+# archive (D-2118): deny.toml's list, which `cargo deny` checks in CI.
+accepted = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+# The binary is built for one target at a time; `cargo xtask dist` passes it.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# The workspace's own crates are under LICENSE-MIT and LICENSE-APACHE.
+private = { ignore = true }

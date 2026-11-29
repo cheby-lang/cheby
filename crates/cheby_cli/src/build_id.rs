@@ -207,3 +207,54 @@ mod tests {
         assert_ne!(super::build_id().0, [0; 16]);
     }
 }
+
+/// The version text of `cheby --version` (D-2117), from the build
+/// script's function.
+#[cfg(test)]
+mod version_tests {
+    use super::script::version_text;
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the stamp's variables are optional"
+    )]
+    fn some(text: &str) -> Option<String> {
+        Some(text.to_owned())
+    }
+
+    #[test]
+    fn a_build_from_source_says_dev() {
+        assert_eq!(
+            version_text("0.1.0", None, None, None),
+            Ok(("0.1.0 (dev)".to_owned(), String::new()))
+        );
+    }
+
+    #[test]
+    fn a_release_shows_its_commit_and_date() {
+        let commit = some("1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b");
+        assert_eq!(
+            version_text("0.1.0", some("stable"), commit.clone(), some("2026-11-30")),
+            Ok((
+                "0.1.0 (1a2b3c4d 2026-11-30)".to_owned(),
+                "stable".to_owned()
+            ))
+        );
+        assert_eq!(
+            version_text("0.1.0", some("nightly"), commit, some("2026-11-30")),
+            Ok((
+                "0.1.0-nightly.20261130 (1a2b3c4d 2026-11-30)".to_owned(),
+                "nightly".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_partial_or_malformed_stamp_fails_the_build() {
+        let commit = some("1a2b3c4d");
+        assert!(version_text("0.1.0", some("stable"), None, None).is_err());
+        assert!(version_text("0.1.0", some("beta"), commit.clone(), some("2026-11-30")).is_err());
+        assert!(version_text("0.1.0", some("stable"), some("xyz"), some("2026-11-30")).is_err());
+        assert!(version_text("0.1.0", some("stable"), commit, some("30.11.2026")).is_err());
+    }
+}

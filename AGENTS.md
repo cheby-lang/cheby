@@ -23,6 +23,7 @@ Implementation:
 - `std/`: the standard library's Cheby sources, with their `test` blocks next to the code (D-479).
 - `tests/`: the conformance, UI, REPL and language server harnesses and their inputs, `tests/support` (shared harness code), `tests/milestone` and `tests/tree-sitter-cheby.rev`.
 - `xtask/`: developer commands, run as `cargo xtask <command>`.
+- `dist/`: `install.sh` and `cargo-about`'s configuration for the release archives that `cargo xtask dist` builds and `.github/workflows/release.yml` publishes (D-2114, D-2118, D-2120).
 - `bench/gen`: the synthetic project generator for compile-speed budgets (D-291).
 - `fuzz/`: `cargo fuzz` targets. They need a nightly toolchain and are outside the workspace.
 
@@ -128,6 +129,7 @@ RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --document-private-it
 typos                             # spelling (_typos.toml)
 taplo fmt --check                 # TOML formatting (.taplo.toml)
 actionlint                        # the workflows, and their scripts through shellcheck
+shellcheck --shell=sh dist/install.sh   # the installer (D-2121)
 cargo deny --locked check         # advisories, licences and sources (deny.toml)
 ```
 

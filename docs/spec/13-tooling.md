@@ -19,6 +19,7 @@ Cheby ships as one `cheby` binary that contains the compiler, runtime, REPL, tes
 | `cheby explain <code>`                     | explain a diagnostic code ([§13.8](#138-diagnostics-and-warnings)) | D-420               |
 | `cheby guide`                              | print the guide for coding agents                                  | D-1952              |
 | `cheby completions <shell>`                | print the script that turns completion on in a shell               | D-1958, D-1959      |
+| `cheby self update`                        | replace the toolchain with a newer release                         | D-2122              |
 
 `cheby build --target native` produces an executable. Object files from Cranelift are linked with the system linker in early versions (`cc` or `link.exe`), and with a linker bundled in the `cheby` binary before 1.0 (D-088). `cheby build --target js` produces a directory of ES modules (D-074).
 
@@ -55,6 +56,10 @@ Completion offers the commands, their flags and the values a flag lists. It also
 - for `cheby doc`, the modules and the items its lookup finds ([§13.10](#1310-documentation)).
 
 A completion reports no error. When the package cannot be read, it offers nothing. In bash, a path with `::` and a name with spaces complete as in the other shells (D-1960).
+
+`cheby self update [--stable | --nightly] [--version <version>]` replaces the running `cheby` with a released toolchain: the newest release of its own channel, stable or nightly, the newest release of the channel that `--stable` or `--nightly` names, or the stable release `<version>`. When that release is the one running, it says so and changes nothing. A failed download, a release that does not match its checksum and a binary that cannot be replaced are tool errors, and each leaves the running toolchain in place. Only a released toolchain updates itself: in a toolchain built from source, the command is a tool error (D-2122).
+
+_Note:_ the reference implementation downloads releases from the repository's GitHub Releases with the `curl` found on `PATH`, unpacks them with the `tar` found on `PATH`, and checks them against the release's `SHA256SUMS` (D-2114, D-2122).
 
 Every command takes a global `--color=auto|always|never` flag, which says whether diagnostics and other errors are colored ([§13.8](#138-diagnostics-and-warnings)) (D-467).
 
@@ -643,7 +648,7 @@ The toolchain must be deterministic: the same inputs, compiler version and flags
 
 Executables are artifacts too. For an executable, the C compiler, the linker and the name of the output file are inputs as well, so the same inputs, toolchain, C compiler and linker produce a bit-identical executable (D-934). What the build cache stores, its interface artifacts, compiled code, constant results and compiled C sources, are artifacts as well, so building a package from two different absolute paths into two empty caches stores the same bytes. The cache's indexes, which name paths only to find entries faster, are not artifacts and never reach output (D-962, D-972). A build that reads its artifacts from the cache gives the same exit status, outputs and constant values as one that compiles them (D-268, D-972).
 
-_Note:_ until M6, the reference toolchain's executables hold the absolute paths of the Rust toolchain's and the cargo registry's sources, from the runtime's panic locations. Linux executables also hold the runtime's own debug information, with the absolute paths of the directory the toolchain was built in and of the places where Rust, its libraries and the C library were built. These paths are part of the toolchain, an input, and no path of the package, of the build cache or of a temporary directory reaches an executable (D-1162, D-1174).
+_Note:_ until M6, the reference toolchain's executables hold the absolute paths of the Rust toolchain's and the cargo registry's sources, from the runtime's panic locations. Linux executables also hold the runtime's own debug information, with the absolute paths of the directory the toolchain was built in and of the places where Rust, its libraries and the C library were built. These paths are part of the toolchain, an input, and no path of the package, of the build cache or of a temporary directory reaches an executable (D-1162, D-1174). A released toolchain maps them to fixed names, such as `/cheby`, `/cargo` and `/rustc/<hash>`, and strips the runtime's debug information, so its executables hold no path of the machine that built it (D-2118).
 
 ### 13.12.7 Process model
 

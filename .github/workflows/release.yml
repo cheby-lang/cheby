@@ -1,0 +1,276 @@
+# Releases (D-2114, D-2120).
+#
+# A pushed tag `v<version>` makes a stable release, created as a draft
+# that a maintainer publishes by hand: the tag must be `v` and the
+# workspace version, and ci.yml must have passed on its commit. The daily
+# schedule and a manual dispatch on `main` make a nightly from `main`'s
+# head, skipped when the tag `nightly` already names that commit or ci.yml
+# has not passed on it; it replaces the assets of the prerelease
+# `nightly` and moves its tag.
+#
+# - `build`: `cargo xtask dist` on each platform (D-2118). Linux builds run
+#   in `manylinux_2_28`, so the release needs glibc 2.28 (D-2119).
+# - `smoke`: each archive installed by dist/install.sh from the run's own
+#   files on a system with no Rust, Rocky Linux 8, Debian 11 and macOS,
+#   where `cheby new`, `run`, `test` and `build` must work, the executable
+#   must run, and it must hold no absolute path of a build machine.
+# - `publish`: `SHA256SUMS`, `version.txt`, `install.sh`, the attestations
+#   of the archives, and the release.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Channel, tag and gates
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          sha=$(git rev-parse HEAD)
+          skip=false
+          if [ "$EVENT" = push ]; then
+            channel=stable
+            tag=$REF_NAME
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::the tag $tag is not v$version, the workspace version (D-2120)"
+              exit 1
+            fi
+          else
+            channel=nightly
+            tag=nightly
+            if [ "$REF" != refs/heads/main ]; then
+              echo "::error::a nightly is built from main, not from $REF (D-2120)"
+              exit 1
+            fi
+            current=$(git ls-remote origin refs/tags/nightly | cut -f1)
+            if [ "$current" = "$sha" ]; then
+              echo "::notice::the nightly already names $sha"
+              skip=true
+            fi
+          fi
+          passed=$(gh run list --workflow ci.yml --commit "$sha" --status success --json databaseId --jq length)
+          if [ "$passed" = 0 ]; then
+            if [ "$channel" = stable ]; then
+              echo "::error::ci.yml has not passed on $sha (D-2120)"
+              exit 1
+            fi
+            echo "::notice::ci.yml has not passed on $sha, so there is no nightly"
+            skip=true
+          fi
+          {
+            echo "channel=$channel"
+            echo "tag=$tag"
+            echo "sha=$sha"
+            echo "skip=$skip"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            container: ""
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - name: Git in the container
+        if: matrix.container != ''
+        run: dnf install -y git-core
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Trust the checkout
+        if: matrix.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: Release archive
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+        run: cargo xtask dist --channel "$CHANNEL"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.target }}
+          path: |
+            target/dist/cheby-${{ matrix.target }}.tar.gz
+            target/dist/version.txt
+          if-no-files-found: error
+
+  smoke:
+    name: smoke (${{ matrix.system }})
+    needs: [plan, build]
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            system: rockylinux-8
+            runner: ubuntu-24.04
+            container: rockylinux:8
+            setup: dnf install -y gcc which findutils
+          - target: aarch64-unknown-linux-gnu
+            system: debian-11
+            runner: ubuntu-24.04-arm
+            container: debian:11
+            setup: apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev curl ca-certificates
+          - target: aarch64-apple-darwin
+            system: macos-15
+            runner: macos-15
+            container: ""
+            setup: ""
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - name: Tools
+        if: matrix.setup != ''
+        env:
+          SETUP: ${{ matrix.setup }}
+        run: eval "$SETUP"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: dist/install.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist-${{ matrix.target }}
+          path: releases/latest/download
+      - name: Install with install.sh
+        run: |
+          set -euo pipefail
+          cd releases/latest/download
+          if command -v sha256sum >/dev/null; then
+            sha256sum cheby-*.tar.gz > SHA256SUMS
+          else
+            shasum -a 256 cheby-*.tar.gz > SHA256SUMS
+          fi
+          cd "$GITHUB_WORKSPACE"
+          CHEBY_RELEASES_URL="file://$PWD/releases" sh dist/install.sh --no-modify-path
+          echo "$HOME/.cheby/bin" >> "$GITHUB_PATH"
+      - name: New, run, test, build
+        run: |
+          set -euo pipefail
+          cheby --version
+          [ "$(cheby --version)" = "$(cat releases/latest/download/version.txt)" ]
+          cd "$RUNNER_TEMP"
+          cheby new smoke
+          cd smoke
+          cheby run
+          cheby test
+          cheby build
+          ./build/native/smoke
+      - name: No path of a build machine in the executable
+        run: |
+          set -euo pipefail
+          found=$(LC_ALL=C grep -a -o -E '(/home/|/Users/|/__w/|/github/)[[:print:]]*' "$RUNNER_TEMP/smoke/build/native/smoke" | sort -u || true)
+          if [ -n "$found" ]; then
+            echo "::error::the executable holds paths of a build machine (D-2118)"
+            printf '%s\n' "$found"
+            exit 1
+          fi
+
+  publish:
+    needs: [plan, build, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: dist-*
+          path: downloaded
+      - name: Assets
+        run: |
+          set -euo pipefail
+          mkdir assets
+          cp downloaded/dist-*/cheby-*.tar.gz assets/
+          sort -u downloaded/dist-*/version.txt > assets/version.txt
+          if [ "$(wc -l < assets/version.txt)" -ne 1 ]; then
+            echo "::error::the platforms' cheby print different versions"
+            cat assets/version.txt
+            exit 1
+          fi
+          cp dist/install.sh assets/
+          cd assets
+          sha256sum cheby-*.tar.gz install.sh version.txt > SHA256SUMS
+          cat SHA256SUMS version.txt
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: assets/cheby-*.tar.gz
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          line=$(cat assets/version.txt)
+          install="curl -fsSL https://github.com/cheby-lang/cheby/releases/latest/download/install.sh | sh"
+          if [ "$CHANNEL" = stable ]; then
+            notes=$(printf '%s\n\nInstall with:\n\n    %s\n\nor update an installed toolchain with:\n\n    cheby self update\n' "$line" "$install")
+            gh release create "$TAG" assets/* --draft --verify-tag --title "Cheby ${TAG#v}" --notes "$notes"
+            echo "::notice::the release $TAG is a draft: publish it by hand (D-2120)"
+          else
+            notes=$(printf '%s, built from %s.\n\nInstall with:\n\n    %s -s -- --nightly\n' "$line" "$SHA" "$install")
+            if gh release view nightly > /dev/null 2>&1; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$SHA" -F force=true
+              gh release upload nightly assets/* --clobber
+              gh release edit nightly --notes "$notes"
+            else
+              gh release create nightly assets/* --prerelease --target "$SHA" --title "Nightly" --notes "$notes"
+            fi
+          fi

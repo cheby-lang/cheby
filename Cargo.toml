@@ -5,7 +5,7 @@ members = ["crates/*", "bench/baselines", "bench/gen", "tests/support", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -51,6 +51,8 @@ cranelift-object = "0.135"
 crossbeam-channel = "0.5"
 crossbeam-deque = "0.8"
 crossbeam-utils = "0.8"
+# `cargo xtask dist` compresses the release archive (D-2118).
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 getrandom = "0.3"
 # DWARF line tables in replayed objects (D-938); the version Cranelift
 # already locks (D-1036).
@@ -82,6 +84,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 siphasher = "1"
 socket2 = "0.6"
+# `cargo xtask dist` writes the release archive (D-2118).
+tar = { version = "0.4", default-features = false }
 toml = { version = "1.1", features = ["preserve_order"] }
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
@@ -241,6 +245,14 @@ opt-level = 2
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# The profile of `cargo xtask dist` (D-2118): release with debug info
+# stripped and symbols kept, so a panic in `cheby` still names its
+# functions. Cargo strips no static library, so `xtask` strips the runtime
+# archive itself.
+[profile.dist]
+inherits = "release"
+strip = "debuginfo"
 
 # Rust 1.100's std follows Unicode 18.0.0, and unicode-segmentation's latest
 # release, 1.13.3, still follows 17.0.0. Its master moved to 18.0.0 in

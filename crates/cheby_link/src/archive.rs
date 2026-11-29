@@ -4,6 +4,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use object::read::archive::ArchiveFile;
 use object::{Object as _, ObjectSymbol as _};
@@ -18,6 +19,43 @@ pub const ARCHIVE_FILE: &str = "libcheby_rt_exe.a";
 /// The hidden variable that names the archive instead (D-929).
 pub const ARCHIVE_VAR: &str = "CHEBY_RT_ARCHIVE";
 
+/// The archive embedded in `cheby` (D-2115), which `cheby_cli` registers
+/// as it starts.
+static EMBEDDED: OnceLock<&'static [u8]> = OnceLock::new();
+
+/// Registers the runtime archive embedded in the running `cheby`
+/// (D-2115). A second call changes nothing.
+pub fn set_embedded(bytes: &'static [u8]) {
+    let _ = EMBEDDED.set(bytes);
+}
+
+/// The archive embedded in the running `cheby`, if any (D-2115).
+pub fn embedded() -> Option<&'static [u8]> {
+    EMBEDDED.get().copied()
+}
+
+/// The archive that `override_path`, the value of `CHEBY_RT_ARCHIVE`,
+/// names, when it is set and not empty (D-929).
+///
+/// # Errors
+///
+/// [`LinkError::RelativeArchiveVar`] for a relative path, and
+/// [`LinkError::MissingArchive`] when the file does not exist.
+pub fn named_archive(override_path: Option<&OsStr>) -> Result<Option<PathBuf>, LinkError> {
+    let Some(path) = override_path.filter(|path| !path.is_empty()) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err(LinkError::RelativeArchiveVar(path));
+    }
+    if path.is_file() {
+        Ok(Some(path))
+    } else {
+        Err(LinkError::MissingArchive(path))
+    }
+}
+
 /// The runtime archive: the absolute path `override_path` names (the
 /// value of `CHEBY_RT_ARCHIVE`, D-929), or [`ARCHIVE_FILE`] in the
 /// directory of `exe`, the running `cheby`.
@@ -27,18 +65,12 @@ pub const ARCHIVE_VAR: &str = "CHEBY_RT_ARCHIVE";
 /// [`LinkError::RelativeArchiveVar`] for a relative `override_path`, and
 /// [`LinkError::MissingArchive`] when the file does not exist.
 pub fn find_archive(override_path: Option<&OsStr>, exe: &Path) -> Result<PathBuf, LinkError> {
-    let path = match override_path.filter(|path| !path.is_empty()) {
-        Some(path) => {
-            let path = PathBuf::from(path);
-            if !path.is_absolute() {
-                return Err(LinkError::RelativeArchiveVar(path));
-            }
-            path
-        }
-        None => exe
-            .parent()
-            .map_or_else(|| PathBuf::from(ARCHIVE_FILE), |dir| dir.join(ARCHIVE_FILE)),
-    };
+    if let Some(path) = named_archive(override_path)? {
+        return Ok(path);
+    }
+    let path = exe
+        .parent()
+        .map_or_else(|| PathBuf::from(ARCHIVE_FILE), |dir| dir.join(ARCHIVE_FILE));
     if path.is_file() {
         Ok(path)
     } else {

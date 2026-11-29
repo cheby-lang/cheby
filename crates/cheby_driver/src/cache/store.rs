@@ -62,6 +62,9 @@ pub(crate) const RECORD_DIR: &str = "rec";
 pub(crate) const HINT_DIR: &str = "hint";
 /// Files being written.
 pub(crate) const TMP_DIR: &str = "tmp";
+/// Where the runtime archive embedded in `cheby` is written, one
+/// directory per runtime ID (D-2116). Trimming never enters it (D-1119).
+pub(crate) const RUNTIME_DIR: &str = "runtime";
 
 /// A read touches an entry older than this (D-961).
 const TOUCH_AFTER: Duration = Duration::from_hours(1);
@@ -215,6 +218,31 @@ impl Store {
     /// The `v1/` directory.
     pub(crate) fn layout_dir(&self) -> &Path {
         &self.v1
+    }
+
+    /// The runtime archive embedded in `cheby` as a file:
+    /// `v1/runtime/<runtime_id>/<file>`, written through `tmp/` and a rename
+    /// the first time a build needs it and whenever the file is missing or
+    /// has another length (D-2116).
+    ///
+    /// # Errors
+    ///
+    /// When the directory or the file cannot be written.
+    pub(crate) fn runtime_archive(
+        &self,
+        runtime_id: &str,
+        file: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf, StoreError> {
+        let dir = self.v1.join(RUNTIME_DIR).join(runtime_id);
+        let path = dir.join(file);
+        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() == length) {
+            return Ok(path);
+        }
+        fs::create_dir_all(&dir).map_err(|error| StoreError::io(&dir, error))?;
+        self.shared.write_atomically(&path, bytes)?;
+        Ok(path)
     }
 
     /// Waits until every write this store queued is in place or was

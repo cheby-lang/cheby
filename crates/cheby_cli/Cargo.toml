@@ -11,6 +11,11 @@ publish = false
 name = "cheby"
 path = "src/main.rs"
 
+# Embeds the runtime archive in `cheby` (D-2115): `cargo xtask dist` and
+# `cargo install --features bundled-runtime` turn it on.
+[features]
+bundled-runtime = []
+
 [dependencies]
 clap.workspace = true
 clap_complete.workspace = true
