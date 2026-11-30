@@ -244,6 +244,10 @@ pub const STD_MODULES: &[StdModule] = &[
         path: "url",
         source: include_str!("../../../std/url.cheby"),
     },
+    StdModule {
+        path: "uuid",
+        source: include_str!("../../../std/uuid.cheby"),
+    },
 ];
 
 /// Modules written before the checker can check them (D-486):
