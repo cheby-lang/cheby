@@ -11,9 +11,10 @@
 # - `build`: `cargo xtask dist` on each platform (D-2118). Linux builds run
 #   in `manylinux_2_28`, so the release needs glibc 2.28 (D-2119).
 # - `smoke`: each archive installed by dist/install.sh from the run's own
-#   files on a system with no Rust, Rocky Linux 8, Debian 11 and macOS,
-#   where `cheby new`, `run`, `test` and `build` must work, the executable
-#   must run, and it must hold no absolute path of a build machine.
+#   files on a system with no Rust, Rocky Linux 8 on both architectures,
+#   with glibc 2.28, and macOS (D-2123), where `cheby new`, `run`, `test`
+#   and `build` must work, the executable must run, and it must hold no
+#   absolute path of a build machine. One system's failure cancels no other.
 # - `publish`: `SHA256SUMS`, `version.txt`, `install.sh`, the attestations
 #   of the archives, and the release.
 
@@ -149,18 +150,20 @@ jobs:
     name: smoke (${{ matrix.system }})
     needs: [plan, build]
     strategy:
+      # Each system reports its own result (D-2123).
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            system: rockylinux-8
+            system: rockylinux-8-x86_64
             runner: ubuntu-24.04
             container: rockylinux:8
             setup: dnf install -y gcc which findutils
           - target: aarch64-unknown-linux-gnu
-            system: debian-11
+            system: rockylinux-8-aarch64
             runner: ubuntu-24.04-arm
-            container: debian:11
-            setup: apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev curl ca-certificates
+            container: rockylinux:8
+            setup: dnf install -y gcc which findutils
           - target: aarch64-apple-darwin
             system: macos-15
             runner: macos-15

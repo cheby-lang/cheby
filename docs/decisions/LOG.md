@@ -3495,3 +3495,13 @@ Open:
 - The documentation of D-029's leaks, which M6's §6.5 also names.
 
 Spec: §13.1, §13.12.6. No new diagnostic code. Tree-sitter: no grammar change.
+
+## 2026-11-30: Smoke systems of the release workflow
+
+Goal: a release's smoke test that keeps working after Debian 11's end of life.
+
+- **D-2123 The release's smoke test runs on Rocky Linux 8 on both architectures, and one system's failure cancels no other**: The `smoke` job of `release.yml` installs the Linux archives on Rocky Linux 8 for x86-64 and for aarch64, and the macOS archive on a macOS runner. Debian 11 is no longer used. The job's matrix has `fail-fast: false`, so every system reports its own result. Why: the first nightly's run failed before `install.sh` ran: Debian 11 reached its end of life, its security packages moved to `archive.debian.org`, and `apt-get install gcc libc6-dev curl` in `debian:11` got 404s for them. The user chose Rocky Linux 8, supported until 2029, which tests D-2119's glibc 2.28 on both architectures, over Debian 12, whose glibc 2.36 is not the oldest supported one, and over Debian 11 from the archive, frozen mirrors that no one patches. That run also cancelled Rocky Linux 8's leg when Debian's failed, which hid its result. Refines D-2120.
+
+Open:
+
+- None.
