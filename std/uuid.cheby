@@ -1,0 +1,431 @@
+//! UUIDs as RFC 9562 defines them: random ones of version 4, time-ordered
+//! ones of version 7, their text, their bytes and their JSON (D-2124).
+//!
+//! The random bits come from `std::random`'s host functions, and version 7
+//! reads `time::now`, so a seeded stream and a fixed clock in context make
+//! the identifiers the same on every run (D-2125, D-2126). The module has no
+//! kernels of its own: everything except `v4` and `v7` runs in constants,
+//! and it runs on JS unchanged (D-2124).
+
+import std::bytes
+import std::context
+import std::duration
+import std::hex
+import std::int
+import std::json
+import std::json::decode
+import std::list
+import std::random
+import std::result
+import std::string
+import std::time
+import std::u64
+
+/// A UUID: 128 bits, held as two `U64` halves, the first eight bytes in
+/// `high` (D-2124). Equality, hashing and debug printing go through
+/// `equal`, `hash` and `debug` (D-342), and the debug text is the text of
+/// `show` (D-2128). It satisfies `Show`, `Compare` and `json::ToJson`.
+@std_hooks(equal, hash, debug)
+pub type Uuid {
+  high: U64,
+  low: U64,
+}
+
+/// Whether two UUIDs have the same 128 bits (D-2128).
+fn equal(a: Uuid, b: Uuid) -> Bool {
+  a.high == b.high && a.low == b.low
+}
+
+/// What two equal UUIDs share, which the runtime hashes (D-2128).
+fn hash(id: Uuid) -> (U64, U64) {
+  (id.high, id.low)
+}
+
+/// The debug text of a UUID, the text of `show` (D-2128).
+fn debug(id: Uuid) -> String {
+  show(id)
+}
+
+/// The variant bits of RFC 9562, `10` at the top of `low`.
+priv const variant_bits: U64 = 0x8000_0000_0000_0000
+
+/// The bits of `low` below the variant.
+priv const below_variant: U64 = 0x3FFF_FFFF_FFFF_FFFF
+
+/// The bits of `high` outside the version field.
+priv const outside_version: U64 = 0xFFFF_FFFF_FFFF_0FFF
+
+/// The largest number of milliseconds that version 7's 48 bits hold.
+priv const last_millisecond: Int = 281_474_976_710_655
+
+/// The first span from the Unix epoch that version 7 cannot write.
+priv const past_last: duration::Duration = duration::milliseconds(281_474_976_710_656)
+
+/// A UUID of RFC 9562's examples, for the tests.
+priv const example_v7: Uuid = Uuid { high: 0x017F_22E2_79B0_7CC3, low: 0x98C4_DC0C_0C07_398F }
+
+// Constants
+
+/// The Nil UUID, all 128 bits zero (D-2129).
+pub const nil: Uuid = Uuid { high: 0, low: 0 }
+
+/// The Max UUID, all 128 bits one (D-2129).
+pub const max_value: Uuid = Uuid { high: u64::max_value, low: u64::max_value }
+
+test "nil and max_value are the ends of the order" {
+  assert show(nil) == "00000000-0000-0000-0000-000000000000"
+  assert show(max_value) == "ffffffff-ffff-ffff-ffff-ffffffffffff"
+  assert nil < example_v7
+  assert example_v7 < max_value
+}
+
+// Making UUIDs
+
+/// 32 bits from `std::random`'s host functions, so from the seeded stream
+/// in context when there is one (D-2125).
+priv fn draw_32() -> U64 {
+  u64::wrapping_from_int(random::int_between(0, 0xFFFF_FFFF))
+}
+
+/// 64 bits from two draws of `draw_32`, the first one high (D-2125).
+priv fn draw_64() -> U64 {
+  let high = draw_32()
+  let low = draw_32()
+  (high << 32) | low
+}
+
+/// Returns a new random UUID of version 4 (D-2125). Its 122 random bits are
+/// four draws of `random::int_between(0, 0xFFFF_FFFF)`, in order from the
+/// first byte, with the version and variant bits written over them. Under
+/// a seeded stream in context the result is the same on every run.
+pub fn v4() -> Uuid {
+  let high = draw_64()
+  let low = draw_64()
+  Uuid { high: (high & outside_version) | 0x4000, low: (low & below_variant) | variant_bits }
+}
+
+test "v4 writes its version and variant" {
+  let id = v4()
+  assert version(id) == 4
+  let variant_digit = string::slice(show(id), 19, 20)
+  assert list::contains(["8", "9", "a", "b"], variant_digit)
+  assert timestamp(id) == None
+  assert v4() != v4()
+}
+
+test "v4 draws from the seeded stream in context" {
+  let first = random::with_generator(random::from_seed(42), v4)
+  let again = random::with_generator(random::from_seed(42), v4)
+  assert first == again
+  assert show(first) == "2feb6e95-b266-4103-930f-9f520e4ae394"
+}
+
+test "each with of one captured context repeats its UUIDs" {
+  use <- random::with_generator(random::from_seed(7))
+  let captured = context::capture()
+  let first = context::with(captured, v4)
+  let second = context::with(captured, v4)
+  assert first == second
+}
+
+/// The milliseconds of `since_epoch`, clamped to version 7's 48 bits, and
+/// the 12-bit fraction of the millisecond after them: a span before the
+/// epoch gives `(0, 0)`, and one past the last millisecond gives the last
+/// one with the largest fraction (D-2126).
+priv fn clock_fields(since_epoch: duration::Duration) -> (Int, Int) {
+  case {
+    since_epoch < duration::zero => (0, 0)
+    since_epoch >= past_last => (last_millisecond, 4095)
+    _ => {
+      let milliseconds = duration::to_milliseconds(since_epoch)
+      let rest = duration::sub(since_epoch, duration::milliseconds(milliseconds))
+      (milliseconds, duration::to_nanoseconds(rest) * 4096 / 1_000_000)
+    }
+  }
+}
+
+/// Returns a new UUID of version 7, whose first 48 bits are the
+/// milliseconds since the Unix epoch of `time::now`, so UUIDs made later
+/// sort later (D-2126). The 12 bits after the version are the fraction of
+/// the millisecond, RFC 9562's method 3, and the last 62 bits are two
+/// draws as in `v4`. A clock before the epoch counts as the epoch, and one
+/// past the 48 bits counts as their last millisecond.
+pub fn v7() -> Uuid {
+  let (milliseconds, fraction) = clock_fields(time::to_unix(time::now()))
+  let low = draw_64()
+  let stamp = u64::wrapping_from_int(milliseconds) << 16
+  let high = stamp | 0x7000 | u64::wrapping_from_int(fraction)
+  Uuid { high: high, low: (low & below_variant) | variant_bits }
+}
+
+test "v7 writes the clock in context" {
+  let at = time::from_unix(duration::seconds(1_645_557_742))
+  use <- context::provide(time::clock, time::fixed_clock(at))
+  let id = v7()
+  assert version(id) == 7
+  assert timestamp(id) == Some(at)
+  assert string::starts_with(show(id), "017f22e2-79b0-7000-")
+}
+
+test "v7 under a seeded stream and a fixed clock is the same on every run" {
+  let since_epoch =
+    duration::add(duration::seconds(1_645_557_742), duration::nanoseconds(123_456_789))
+  use <- context::provide(time::clock, time::fixed_clock(time::from_unix(since_epoch)))
+  let id = random::with_generator(random::from_seed(42), v7)
+  assert show(id) == "017f22e2-7a2b-774f-afeb-6e95b266f103"
+}
+
+test "v7 orders by the millisecond, then by its fraction" {
+  fn at(nanoseconds) {
+    let point = time::from_unix(duration::nanoseconds(nanoseconds))
+    use <- context::provide(time::clock, time::fixed_clock(point))
+    v7()
+  }
+  assert at(1_000_000_000) < at(1_000_250_000)
+  assert at(1_000_250_000) < at(1_001_000_000)
+  assert string::slice(show(at(1_000_500_000)), 14, 18) == "7800"
+}
+
+test "v7 clamps a clock outside its 48 bits" {
+  fn at(seconds) {
+    let point = time::from_unix(duration::seconds(seconds))
+    use <- context::provide(time::clock, time::fixed_clock(point))
+    v7()
+  }
+  assert timestamp(at(-5)) == Some(time::from_unix(duration::zero))
+  assert string::slice(show(at(-5)), 0, 18) == "00000000-0000-7000"
+  assert string::slice(show(at(300_000_000_000)), 0, 18) == "ffffffff-ffff-7fff"
+}
+
+// Text
+
+/// Returns the UUID as 32 lowercase hex digits in groups of 8, 4, 4, 4 and
+/// 12, joined by `-`, the form of RFC 9562 (D-2127). It makes `Uuid`
+/// satisfy `Show` (§8.8).
+pub fn show(id: Uuid) -> String {
+  let digits = hex::encode(to_bytes(id))
+  [
+    string::slice(digits, 0, 8),
+    string::slice(digits, 8, 12),
+    string::slice(digits, 12, 16),
+    string::slice(digits, 16, 20),
+    string::slice(digits, 20, 32),
+  ]
+  |> string::join(_, "-")
+}
+
+test "show writes lowercase groups" {
+  assert show(example_v7) == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+  assert "{example_v7}" == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+}
+
+/// The UUID of 32 hex digits in either case, with nothing between them
+/// (D-2127).
+priv fn from_digits(digits: bytes::Bytes) -> Result<Uuid, Nil> {
+  use data <- result::try(hex::decode(string::from_bytes_lossy(digits)))
+  from_bytes(data)
+}
+
+/// The UUID of the 36 bytes of the hyphenated form, from `start` in
+/// `data` (D-2127).
+priv fn hyphenated(data: bytes::Bytes, start: Int) -> Result<Uuid, Nil> {
+  let hyphen = Some(0x2D)
+  let at = fn(offset) { bytes::get(data, start + offset) == hyphen }
+  case at(8) && at(13) && at(18) && at(23) {
+    True => {
+      [
+        bytes::slice(data, start, start + 8),
+        bytes::slice(data, start + 9, start + 13),
+        bytes::slice(data, start + 14, start + 18),
+        bytes::slice(data, start + 19, start + 23),
+        bytes::slice(data, start + 24, start + 36),
+      ]
+      |> bytes::concat
+      |> from_digits
+    }
+    False => Err(Nil)
+  }
+}
+
+/// The ASCII byte `code` in lowercase, and any other byte unchanged.
+priv fn ascii_lower(code: U8) -> U8 {
+  case code >= 0x41 && code <= 0x5A {
+    True => code + 32
+    False => code
+  }
+}
+
+/// Whether `data` starts with `urn:uuid:`, its ASCII letters in either
+/// case (D-2127).
+priv fn has_urn_prefix(data: bytes::Bytes) -> Bool {
+  let prefix = bytes::slice(data, 0, 9)
+  list::map(bytes::to_list(prefix), ascii_lower) == [117, 114, 110, 58, 117, 117, 105, 100, 58]
+}
+
+/// Reads a UUID written in one of four forms, with hex digits in either
+/// case: the 36 characters of `show`, the 32 digits without hyphens, the
+/// 36 characters inside `{` and `}`, and the 36 characters after the
+/// prefix `urn:uuid:`, in either case (D-2127). It reads any version.
+pub fn parse(text: String) -> Result<Uuid, Nil> {
+  let data = bytes::from_string(text)
+  let length = bytes::length(data)
+  let first = bytes::get(data, 0)
+  let last = bytes::get(data, length - 1)
+  case length {
+    32 => from_digits(data)
+    36 => hyphenated(data, 0)
+    38 => case first == Some(0x7B) && last == Some(0x7D) {
+      True => hyphenated(data, 1)
+      False => Err(Nil)
+    }
+    45 => case has_urn_prefix(data) {
+      True => hyphenated(data, 9)
+      False => Err(Nil)
+    }
+    _ => Err(Nil)
+  }
+}
+
+test "parse reads four forms in either case" {
+  let id = example_v7
+  assert parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f") == Ok(id)
+  assert parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F") == Ok(id)
+  assert parse("017f22e279b07cc398c4dc0c0c07398f") == Ok(id)
+  assert parse("\{017f22e2-79b0-7cc3-98c4-dc0c0c07398f}") == Ok(id)
+  assert parse("urn:uuid:017f22e2-79b0-7cc3-98c4-dc0c0c07398f") == Ok(id)
+  assert parse("URN:UUID:017f22e2-79b0-7cc3-98c4-dc0c0c07398f") == Ok(id)
+  assert parse(show(id)) == Ok(id)
+}
+
+test "parse rejects every other text" {
+  assert parse("") == Err(Nil)
+  assert parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398") == Err(Nil)
+  assert parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f0") == Err(Nil)
+  assert parse("017f22e279b0-7cc3-98c4-dc0c0c07398f-") == Err(Nil)
+  assert parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398g") == Err(Nil)
+  assert parse(" 017f22e2-79b0-7cc3-98c4-dc0c0c07398f") == Err(Nil)
+  assert parse("\{017f22e279b07cc398c4dc0c0c07398f}") == Err(Nil)
+  assert parse("(017f22e2-79b0-7cc3-98c4-dc0c0c07398f)") == Err(Nil)
+  assert parse("uuid:017f22e2-79b0-7cc3-98c4-dc0c0c07398f") == Err(Nil)
+  assert parse("urn:uuid:\{017f22e2-79b0-7cc3-98c4-dc0c0c07398f}") == Err(Nil)
+  assert parse("0x7f22e2-79b0-7cc3-98c4-dc0c0c07398f00") == Err(Nil)
+  assert parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398é") == Err(Nil)
+}
+
+// Bytes
+
+/// Returns the 16 bytes of the UUID, in the order of its text (D-2129).
+pub fn to_bytes(id: Uuid) -> bytes::Bytes {
+  bytes::new()
+  |> bytes::push_u64_be(_, id.high)
+  |> bytes::push_u64_be(_, id.low)
+}
+
+/// Reads a UUID from exactly 16 bytes, in the order of its text, whatever
+/// its version and variant (D-2129).
+pub fn from_bytes(data: bytes::Bytes) -> Result<Uuid, Nil> {
+  case bytes::length(data), bytes::read_u64_be(data, 0), bytes::read_u64_be(data, 8) {
+    16, Some(high), Some(low) => Ok(Uuid { high: high, low: low })
+    _, _, _ => Err(Nil)
+  }
+}
+
+test "bytes are in the order of the text" {
+  let data = to_bytes(example_v7)
+  assert bytes::length(data) == 16
+  assert hex::encode(data) == "017f22e279b07cc398c4dc0c0c07398f"
+  assert from_bytes(data) == Ok(example_v7)
+  assert from_bytes(bytes::slice(data, 0, 15)) == Err(Nil)
+  assert from_bytes(bytes::push(data, 0)) == Err(Nil)
+  assert from_bytes(bytes::from_list([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])) == Ok(nil)
+}
+
+// Fields
+
+/// Returns the version field, the four bits that start the third group of
+/// the text, from 0 to 15, whatever the variant (D-2129).
+pub fn version(id: Uuid) -> Int {
+  int::wrapping_from_u64((id.high >> 12) & 0xF)
+}
+
+test "version reads the version field" {
+  assert version(example_v7) == 7
+  assert version(nil) == 0
+  assert version(max_value) == 15
+  let random_example = parse("919108f7-52d1-4320-9bac-f847db4148a8")
+  assert result::map(random_example, version) == Ok(4)
+}
+
+/// Returns the time that a UUID of version 7 holds, to the millisecond, and
+/// `None` for any other version or a variant other than RFC 9562's
+/// (D-2129).
+pub fn timestamp(id: Uuid) -> Option<time::Timestamp> {
+  case version(id) == 7 && id.low >> 62 == 2 {
+    True => {
+      let milliseconds = int::wrapping_from_u64(id.high >> 16)
+      Some(time::from_unix(duration::milliseconds(milliseconds)))
+    }
+    False => None
+  }
+}
+
+test "timestamp reads the milliseconds of version 7" {
+  let written = time::parse("2022-02-22T19:22:22Z")
+  assert timestamp(example_v7) == result::to_option(written)
+  assert timestamp(nil) == None
+  assert timestamp(max_value) == None
+}
+
+// Order
+
+/// Orders UUIDs by their 128 bits as an unsigned number, which is the
+/// order of their bytes and of their text in lowercase, so UUIDs of
+/// version 7 sort by time (D-2128). It makes `Uuid` satisfy `Compare`
+/// (§8.7).
+pub fn compare(a: Uuid, b: Uuid) -> Order {
+  case u64::compare(a.high, b.high) {
+    Equal => u64::compare(a.low, b.low)
+    order => order
+  }
+}
+
+test "compare follows the bytes" {
+  let small = Uuid { high: 1, low: u64::max_value }
+  let large = Uuid { high: 2, low: 0 }
+  assert compare(small, large) == Less
+  assert compare(large, small) == Greater
+  assert compare(small, small) == Equal
+  assert list::sort([max_value, example_v7, nil]) == [nil, example_v7, max_value]
+}
+
+test "a UUID debug-prints as its text" {
+  assert "{example_v7:?}" == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+  let found = Some(nil)
+  assert "{found:?}" == "Some(00000000-0000-0000-0000-000000000000)"
+}
+
+// JSON
+
+/// Returns the UUID as a JSON string of its `show` text. It makes `Uuid`
+/// satisfy `json::ToJson` (D-2129).
+pub fn to_json(id: Uuid) -> json::Value {
+  json::String(show(id))
+}
+
+/// A decoder of a JSON string that `parse` reads. Any other value fails
+/// with `expected` set to `"Uuid"`, and `nil` as its placeholder (D-2129).
+pub fn decoder() -> decode::Decoder<Uuid> {
+  use text <- decode::then(decode::string())
+  case parse(text) {
+    Ok(id) => decode::success(id)
+    Err(Nil) => decode::failure(nil, "Uuid")
+  }
+}
+
+test "a UUID is a JSON string" {
+  let text = json::to_string(to_json(example_v7))
+  assert text == "\"017f22e2-79b0-7cc3-98c4-dc0c0c07398f\""
+  assert json::parse(text, decoder()) == Ok(example_v7)
+  let problem = decode::Error { expected: "Uuid", found: "String", path: [] }
+  assert json::parse("\"not a uuid\"", decoder()) == Err(json::Decode([problem]))
+}
