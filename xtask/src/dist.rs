@@ -290,14 +290,18 @@ fn path_maps(root: &Path, context: &Context) -> Vec<(String, String)> {
             "/cargo".to_owned(),
         ),
         (
-            context
-                .sysroot
-                .join("lib/rustlib/src/rust")
-                .display()
-                .to_string(),
+            rust_sources(&context.sysroot).display().to_string(),
             format!("/rustc/{}", context.rustc_commit),
         ),
     ]
+}
+
+/// The toolchain's sources of Rust under `sysroot`, joined one name at a
+/// time so the separators are the platform's.
+fn rust_sources(sysroot: &Path) -> PathBuf {
+    ["lib", "rustlib", "src", "rust"]
+        .iter()
+        .fold(sysroot.to_path_buf(), |path, name| path.join(name))
 }
 
 fn cargo_build(
@@ -557,7 +561,9 @@ mod tests {
                 ("/work/cheby".to_owned(), "/cheby".to_owned()),
                 ("/home/me/.cargo".to_owned(), "/cargo".to_owned()),
                 (
-                    "/home/me/.rustup/toolchains/1.100/lib/rustlib/src/rust".to_owned(),
+                    super::rust_sources(Path::new("/home/me/.rustup/toolchains/1.100"))
+                        .display()
+                        .to_string(),
                     "/rustc/abc".to_owned()
                 ),
             ]
