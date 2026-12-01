@@ -139,10 +139,18 @@ mod engine {
     }
 
     impl State {
+        #[expect(
+            clippy::unused_self,
+            reason = "the same method as `ring`'s state, which Windows lacks until M6"
+        )]
         pub(super) fn update(&mut self, _: &[u8]) {
             unsupported()
         }
 
+        #[expect(
+            clippy::unused_self,
+            reason = "the same method as `ring`'s state, which Windows lacks until M6"
+        )]
         pub(super) fn finish(self) -> Vec<u8> {
             unsupported()
         }
