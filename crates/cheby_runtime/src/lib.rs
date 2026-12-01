@@ -50,6 +50,7 @@ mod context;
 mod context_tests;
 pub mod ctx;
 pub mod desc;
+mod digest;
 pub mod entry;
 mod env;
 pub mod ffi;

@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @decisions: D-2133, D-139
+//! No constant may hold a `digest::Hasher`, not even inside another type: it holds the host's
+//! state of a hash in progress (§4.5).
+
+import std::digest
+
+pub const hasher: Option<digest::Hasher> = None
+
+pub const hashers: List<digest::Hasher> = []
+
+pub const algorithm: digest::Algorithm = digest::Sha256

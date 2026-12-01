@@ -1,0 +1,32 @@
+// @mode: run-pass
+// @decisions: D-2136, D-2137
+//! Constants may hash: `std::digest`'s kernels run at compile time, a `Hasher` may be used while
+//! a constant is computed, and `uuid::v5` hashes with them (§4.5).
+
+import std::bytes
+import std::digest
+import std::hex
+import std::io
+import std::uuid
+
+const data: bytes::Bytes = bytes::from_string("hello, world")
+
+const whole: bytes::Bytes = digest::hash(digest::Sha256, data)
+
+const pieces: bytes::Bytes = digest::new(digest::Sha256)
+  |> digest::update(_, bytes::slice(data, 0, 5))
+  |> digest::update(_, bytes::slice(data, 5, 12))
+  |> digest::finish
+
+const checksum: U32 = digest::crc32(data)
+
+const id: uuid::Uuid = uuid::v5(uuid::dns, "python.org")
+
+fn main() {
+  assert whole == pieces
+  assert whole == digest::hash(digest::Sha256, data)
+  let text = hex::encode(whole)
+  io::println(text)
+  io::println("{checksum}")
+  io::println("{id}")
+}

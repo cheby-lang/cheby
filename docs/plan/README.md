@@ -548,6 +548,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2122    | `cheby self update` fetches a release with `curl` and `tar`, only in released toolchains            |
 | D-2123    | The release's smoke test runs on Rocky Linux 8 on both architectures, without fail-fast             |
 | D-2124    | `std::uuid` is a tier-4 module in Cheby with no kernels, and ships on native before M4              |
+| D-2130    | `std::digest` is a tier-4 module over kernels that use `ring`, and ships on native before M4        |
 
 ## Open questions
 

@@ -1,18 +1,18 @@
 # `std::uuid`
 
-UUIDs as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562) defines them: random ones of version 4, time-ordered ones of version 7, their text, their 16 bytes and their JSON (D-2124). In the form `cheby doc` prints:
+UUIDs as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562) defines them: random ones of version 4, name-based ones of version 5, time-ordered ones of version 7, their text, their 16 bytes and their JSON (D-2124, D-2137). In the form `cheby doc` prints:
 
 ```cheby
 pub type Uuid
 ```
 
 - **`Uuid`.** 128 bits. It is opaque: a record written in Cheby that holds the bits in two `U64` halves, so it is exact on JS too (D-2124, ADR-0030). It satisfies `Show` through [`show`](#show), `Compare` through [`compare`](#compare) and `json::ToJson` through [`to_json`](#to_json), so `"{id}"`, `a < b` and `json::list(ids)` work.
-- **Versions.** [`v4`](#v4) makes random UUIDs, and [`v7`](#v7) makes UUIDs whose first 48 bits are the time in milliseconds, so they sort by when they were made, which suits database keys and logs. Version 5, from a name, waits for a module with SHA-1 (D-2124). [`parse`](#parse), [`from_bytes`](#from_bytes) and the other readers take UUIDs of any version.
+- **Versions.** [`v4`](#v4) makes random UUIDs, [`v5`](#v5) makes the same UUID for the same name in a namespace, and [`v7`](#v7) makes UUIDs whose first 48 bits are the time in milliseconds, so they sort by when they were made, which suits database keys and logs (D-2124, D-2137). [`parse`](#parse), [`from_bytes`](#from_bytes) and the other readers take UUIDs of any version.
 - **Random bits.** Both versions draw their random bits from [`std::random`](random.md)'s host functions, and [`v7`](#v7) reads [`time::now`](time.md#now). So under [`random::with_generator`](random.md#with_generator) and [`time::fixed_clock`](time.md#fixed_clock) in context, a test gets the same UUIDs on every run and every target (D-2125, D-2126).
 - **Not for secrets.** [`std::random`](random.md) makes no promise of cryptographic strength, and RFC 9562 §8 says that a UUID must not be used as a security capability, such as a session token or a password reset link.
 - **Repeats under a seeded stream.** Each [`context::with`](context.md#with) of one captured context starts its stream from the same generator ([`random::with_generator`](random.md#with_generator), item 3), so under a seeded stream, jobs run under one captured context, such as those of a worker pool, make the same UUIDs. Without a seeded stream every draw takes fresh bits from the host, and this never happens (D-2125).
 - **Equality, hashing and printing.** Two UUIDs are `==` when their 128 bits are, and they hash alike. Debug printing writes the text of [`show`](#show), as in `Some(017f22e2-79b0-7cc3-98c4-dc0c0c07398f)`, through the standard-library-only attribute of D-342 (§3.13, D-2128).
-- **Written in Cheby.** The module has no kernels of its own. Everything except [`v4`](#v4) and [`v7`](#v7) runs in constants, and reaching those two while computing a constant is E0077, because they read a kernel and the context (D-537, D-2124). It runs on JS unchanged.
+- **Written in Cheby.** The module has no kernels of its own. [`v5`](#v5) hashes with [`std::digest`](digest.md), whose kernels run in constants, so it works on Windows only from M6 (D-2130, D-2136, D-2137). Everything except [`v4`](#v4) and [`v7`](#v7) runs in constants, and reaching those two while computing a constant is E0077, because they read a kernel and the context (D-537, D-2124). It runs on JS unchanged.
 - **The name `uuid`.** A module that imports `std::uuid` cannot use `uuid` as the name of a local or a parameter, since a binding must not have the name of an imported module (D-062, D-1053). `id` is the name the examples use.
 - **Tier.** The module is in tier 4, and ships on native before M4, as `std::secret` does (D-1901, D-2124).
 
@@ -45,6 +45,17 @@ test "nil and max_value are the ends of the order" {
   assert id < uuid::max_value
 }
 ```
+
+### `dns`, `url`, `oid`, `x500`
+
+```cheby
+pub const dns: Uuid = Uuid { high: 0x6BA7_B810_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
+pub const url: Uuid = Uuid { high: 0x6BA7_B811_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
+pub const oid: Uuid = Uuid { high: 0x6BA7_B812_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
+pub const x500: Uuid = Uuid { high: 0x6BA7_B814_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
+```
+
+The four namespaces of RFC 9562 for [`v5`](#v5): fully qualified domain names, URLs, ISO object identifiers and X.500 distinguished names, `6ba7b810-9dad-11d1-80b4-00c04fd430c8`, `6ba7b811-…`, `6ba7b812-…` and `6ba7b814-…` (D-2137). Any other UUID works as a namespace too.
 
 ## Making UUIDs
 
@@ -79,6 +90,23 @@ test "each with of one captured context repeats its UUIDs" {
   let first = context::with(captured, uuid::v4)
   let second = context::with(captured, uuid::v4)
   assert first == second
+}
+```
+
+### `v5`
+
+```cheby
+pub fn v5(namespace: Uuid, name: String) -> Uuid
+```
+
+Returns the UUID of version 5 for `name` in `namespace`: the first 16 bytes of the SHA-1 hash of the namespace's 16 bytes followed by the UTF-8 bytes of `name`, with the version `5` and RFC 9562's variant written over them (D-2137). The same namespace and name give the same UUID in every program and every language that follows RFC 9562, so it names a thing without a table of names. SHA-1's collisions do not matter here, but a UUID of version 5 hides nothing: anyone who guesses the name can check it. It runs in constants.
+
+```cheby
+test "v5 gives the UUIDs of other implementations" {
+  assert uuid::show(uuid::v5(uuid::dns, "python.org")) == "886313e1-3b8a-5372-9b90-0c9aee199e5d"
+  assert uuid::show(uuid::v5(uuid::dns, "www.example.com")) ==
+    "2ed6657d-e927-568b-95e1-2665a8aea6a2"
+  assert uuid::version(uuid::v5(uuid::url, "https://cheby-lang.org")) == 5
 }
 ```
 
@@ -306,7 +334,7 @@ test "a UUID is a JSON string" {
 
 Each of these can be added later without breaking a program:
 
-- version 5 and version 3, from a namespace and a name, which need SHA-1 and MD5 (D-2124);
+- version 3, from a namespace and a name, which needs MD5 (D-2131);
 - versions 1, 6 and 8, and the variant field as a value of its own;
 - a seeded `next_v4(generator)` that returns the next generator, for pure code and constants (D-2125);
 - a counter that keeps UUIDs of version 7 made in one millisecond in order under a fixed clock (D-2126).

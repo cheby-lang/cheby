@@ -333,13 +333,13 @@ pub struct ExternalDesc {
     pub drop: Option<Box<str>>,
 }
 
-/// Std's handle types (D-647, D-982, D-1583, D-1919): external types of
-/// their modules whose values are runtime kinds 40 to 51, which the runtime
+/// Std's handle types (D-647, D-982, D-1583, D-1919, D-2133): external types of
+/// their modules whose values are runtime kinds 40 to 52, which the runtime
 /// registers itself (D-703), so no module record lists them. `std::context`'s
 /// private `Bindings` is listed with them, although its values are no
 /// handle objects: they are the runtime's map roots (layout 32) or its
 /// static empty map, whose kinds the runtime registers too (D-1584).
-const STD_HANDLE_TYPES: [(&str, &str); 13] = [
+const STD_HANDLE_TYPES: [(&str, &str); 14] = [
     ("std::channel", "Sender"),
     ("std::channel", "Receiver"),
     ("std::fiber", "Fiber"),
@@ -353,11 +353,12 @@ const STD_HANDLE_TYPES: [(&str, &str); 13] = [
     ("std::process", "Child"),
     ("std::process", "Reader"),
     ("std::process", "Writer"),
+    ("std::digest", "Hasher"),
 ];
 
 /// The external types `module`'s interface declares (§12.5.3), in
-/// `DefIndex` order, without std's handle types (runtime kinds 40 to 51,
-/// D-647, D-703, D-982, D-1583, D-1919, and `std::context`'s `Bindings`, D-1584), each
+/// `DefIndex` order, without std's handle types (runtime kinds 40 to 52,
+/// D-647, D-703, D-982, D-1583, D-1919, D-2133, and `std::context`'s `Bindings`, D-1584), each
 /// with its name and type key (D-559): the `externals` table of the
 /// module's record (D-919, D-920).
 ///

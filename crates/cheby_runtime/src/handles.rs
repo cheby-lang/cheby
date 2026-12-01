@@ -7,16 +7,17 @@
 //! `Context` is 48 (D-1566, D-1583). `std::process`'s `Child`, `Reader`
 //! and `Writer` are 49 to 51 (D-1919), handles with a payload whose
 //! finalizers kill a child still running and close its pipes
-//! (`process.rs`).
+//! (`process.rs`). `std::digest`'s `Hasher` is 52 (D-2133), whose payload
+//! holds a hash's state and owns no Cheby word (`digest.rs`).
 //!
 //! They are handles: `==` and hashing stop on them with the catchable
 //! panic of a function value, and their debug text is `<Sender>`,
 //! `<Receiver>`, `<Fiber>`, `<Scope>`, `<Selector>`, `<Context>`, `<Child>`,
-//! `<Reader>` or `<Writer>`, exactly
+//! `<Reader>`, `<Writer>` or `<Hasher>`, exactly
 //! as for a value of an external type (D-233, D-590), through the kinds'
 //! `handle` flag ([`CustomKind::handle`]).
 //!
-//! (D-750) The objects of kinds 40 to 43, 45 to 47 and 49 to 51 are 24 bytes:
+//! (D-750) The objects of kinds 40 to 43, 45 to 47 and 49 to 52 are 24 bytes:
 //! the header, a pointer to the boxed Rust payload ([`HandlePayload`]), and
 //! a pointer to the payload's vtable. The payload is shared by every copy
 //! of the value (copies share the object), so it is `Send + Sync`. When the
@@ -91,7 +92,7 @@ pub(crate) trait HandlePayload: Send + Sync + 'static {
     fn finalize(self: Box<Self>, release: &mut dyn FnMut(Word));
 }
 
-/// The handle kinds with a payload: 40 to 43, 45 to 47 and 49 to 51.
+/// The handle kinds with a payload: 40 to 43, 45 to 47 and 49 to 52.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HandleKind {
     /// A channel's sending handle, `std::channel.Sender` (40).
@@ -126,6 +127,8 @@ pub(crate) enum HandleKind {
         expect(dead_code, reason = "children start on Unix only until M6 (D-1919)")
     )]
     Writer,
+    /// A hash in progress, `std::digest.Hasher` (52, D-2133).
+    Hasher,
 }
 
 impl HandleKind {
@@ -142,6 +145,7 @@ impl HandleKind {
             Self::Child => ids::CHILD,
             Self::Reader => ids::READER,
             Self::Writer => ids::WRITER,
+            Self::Hasher => ids::HASHER,
         }
     }
 }
@@ -507,6 +511,7 @@ static CONNECTION_KIND: CustomKind = handle_kind("Connection");
 static CHILD_KIND: CustomKind = handle_kind("Child");
 static READER_KIND: CustomKind = handle_kind("Reader");
 static WRITER_KIND: CustomKind = handle_kind("Writer");
+static HASHER_KIND: CustomKind = handle_kind("Hasher");
 
 /// The selector node kind.
 static SELECTOR_KIND: CustomKind = CustomKind {
@@ -534,7 +539,7 @@ static CONTEXT_KIND: CustomKind = CustomKind {
     shape: layout::KindShape::Opaque,
 };
 
-/// Registers the twelve kinds once per process. The layout table's builtin
+/// Registers the thirteen kinds once per process. The layout table's builtin
 /// initialization calls it, so they are known before any object exists.
 pub(crate) fn register() {
     static ONCE: Once = Once::new();
@@ -552,6 +557,7 @@ pub(crate) fn register() {
             (ids::CHILD, &CHILD_KIND),
             (ids::READER, &READER_KIND),
             (ids::WRITER, &WRITER_KIND),
+            (ids::HASHER, &HASHER_KIND),
         ] {
             if let Err(error) = layout::register_builtin(id, LayoutInfo::custom(kind)) {
                 fatal(format_args!("cannot register handle layout {id}: {error}"));
@@ -645,7 +651,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_kinds_are_registered_at_40_to_51() {
+    fn the_kinds_are_registered_at_40_to_52() {
         // Any builtin lookup registers them.
         assert!(layout::get(ids::STRING).is_some());
         for (id, name) in [
@@ -661,6 +667,7 @@ pub(crate) mod tests {
             (ids::CHILD, "Child"),
             (ids::READER, "Reader"),
             (ids::WRITER, "Writer"),
+            (ids::HASHER, "Hasher"),
         ] {
             let info = layout::get(id).unwrap();
             assert_eq!(&*info.type_name, name);
@@ -915,10 +922,12 @@ pub(crate) mod tests {
             for kind in [HandleKind::Child, HandleKind::Reader, HandleKind::Writer] {
                 words.push(counted(kind, &finalized, Vec::new()));
             }
+            // `std::digest`'s `Hasher`, after `Writer` (D-2133).
+            words.push(counted(HandleKind::Hasher, &finalized, Vec::new()));
             let expected = if cfg!(debug_assertions) {
-                [1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1]
+                [1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1]
             } else {
-                [0; 12]
+                [0; 13]
             };
             assert_eq!(domain.live_kinds(), expected);
             let line = alloc::leaked_kinds_line(domain.live_kinds(), domain.live_objects());
@@ -928,7 +937,7 @@ pub(crate) mod tests {
                     Some(
                         "note: leaked 1 <Sender>, 2 <Receiver>, 1 <Fiber>, 1 <Scope>, \
                          1 <Selector>, 1 <File>, 1 <Listener>, 1 <Connection>, 2 <Context>, \
-                         1 <Child>, 1 <Reader>, 1 <Writer>"
+                         1 <Child>, 1 <Reader>, 1 <Writer>, 1 <Hasher>"
                     )
                 );
             } else {
@@ -937,7 +946,7 @@ pub(crate) mod tests {
             release(words);
             let other = string("other");
             if cfg!(debug_assertions) {
-                assert_eq!(domain.live_kinds(), [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                assert_eq!(domain.live_kinds(), [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
                 assert_eq!(
                     alloc::leaked_kinds_line(domain.live_kinds(), domain.live_objects()).as_deref(),
                     Some("note: leaked 1 <Receiver>, and 1 object of other kinds")
@@ -945,7 +954,7 @@ pub(crate) mod tests {
             }
             release([receiver, other]);
         });
-        assert_eq!(domain.live_kinds(), [0; 12]);
+        assert_eq!(domain.live_kinds(), [0; 13]);
         assert_eq!(domain.live_objects(), 0);
         assert_eq!(alloc::leaked_kinds_line(domain.live_kinds(), 0), None);
     }

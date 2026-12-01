@@ -1,0 +1,18 @@
+error[E0068]: the constant `hasher` has a type that contains the external type `digest::Hasher`
+ --> tests/ui/04-declarations/constants/digest_hasher.cheby:8:19
+  |
+8 | pub const hasher: Option<digest::Hasher> = None
+  |                   ^^^^^^^^^^^^^^^^^^^^^^ this type contains `digest::Hasher`
+  |
+  = note: a constant's value is computed at compile time and embedded in the program, which cannot hold values of external types
+  = help: create the value at run time, in a function
+
+error[E0068]: the constant `hashers` has a type that contains the external type `digest::Hasher`
+  --> tests/ui/04-declarations/constants/digest_hasher.cheby:10:20
+   |
+10 | pub const hashers: List<digest::Hasher> = []
+   |                    ^^^^^^^^^^^^^^^^^^^^ this type contains `digest::Hasher`
+   |
+   = note: a constant's value is computed at compile time and embedded in the program, which cannot hold values of external types
+   = help: create the value at run time, in a function
+

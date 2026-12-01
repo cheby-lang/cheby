@@ -111,8 +111,8 @@ pub struct Domain {
     /// in flight may then have leaked what it held, so `run_main` skips
     /// the debug leak check.
     system_refused: AtomicBool,
-    /// The live objects of each runtime kind, Sender to Writer
-    /// (layouts 40 to 51), for D-711's line; debug builds only, so release builds
+    /// The live objects of each runtime kind, Sender to Hasher
+    /// (layouts 40 to 52), for D-711's line; debug builds only, so release builds
     /// pay nothing (D-784). Not sharded: only handle constructors and the
     /// free worklist's custom-kind branch touch it.
     #[cfg(debug_assertions)]
@@ -124,13 +124,14 @@ pub struct Domain {
 
 /// The number of runtime kinds whose live objects debug builds count per
 /// domain (D-711): `Sender`, `Receiver`, `Fiber`, `Scope`, `Selector`,
-/// `File`, `Listener`, `Connection`, `Context`, `Child`, `Reader` and
-/// `Writer`, the layouts 40 to 51, in that order. D-1208: tier 3's handles
+/// `File`, `Listener`, `Connection`, `Context`, `Child`, `Reader`,
+/// `Writer` and `Hasher`, the layouts 40 to 52, in that order. D-1208: tier 3's handles
 /// (D-982) are counted after `Selector`, in kind order, as D-711 asks for
 /// every runtime kind (the user's answer to wave 6's question Q6 (3)),
 /// D-1583 counts `std::context`'s `Context` after `Connection`, and
-/// `std::process`'s handles follow it (D-1919).
-pub const RUNTIME_KINDS: usize = 12;
+/// `std::process`'s handles follow it (D-1919), and `std::digest`'s
+/// `Hasher` follows them (D-2133).
+pub const RUNTIME_KINDS: usize = 13;
 
 /// The debug text of each runtime kind, in kind order (D-233, D-784).
 const RUNTIME_KIND_NAMES: [&str; RUNTIME_KINDS] = [
@@ -146,6 +147,7 @@ const RUNTIME_KIND_NAMES: [&str; RUNTIME_KINDS] = [
     "<Child>",
     "<Reader>",
     "<Writer>",
+    "<Hasher>",
 ];
 
 /// The index of the runtime kind of layout `id` among the counted kinds,
@@ -273,9 +275,9 @@ impl Domain {
             .fold(0, i64::wrapping_add)
     }
 
-    /// Live objects of the runtime kinds 40 to 51 (Sender, Receiver,
+    /// Live objects of the runtime kinds 40 to 52 (Sender, Receiver,
     /// Fiber, Scope, Selector, File, Listener, Connection, Context, Child,
-    /// Reader, Writer),
+    /// Reader, Writer, Hasher),
     /// counted in debug builds only; zeros in release builds (D-711,
     /// D-1583). They are among
     /// [`Domain::live_objects`].
@@ -287,9 +289,9 @@ impl Domain {
             .map(|count| count.load(Ordering::Relaxed))
     }
 
-    /// Live objects of the runtime kinds 40 to 51 (Sender, Receiver,
+    /// Live objects of the runtime kinds 40 to 52 (Sender, Receiver,
     /// Fiber, Scope, Selector, File, Listener, Connection, Context, Child,
-    /// Reader, Writer),
+    /// Reader, Writer, Hasher),
     /// counted in debug builds only; zeros in release builds (D-711,
     /// D-1583).
     #[cfg(not(debug_assertions))]
@@ -1741,7 +1743,7 @@ fn tally_kind(delta: &mut [i64; RUNTIME_KINDS], id: abi::LayoutId, by: i64) {
     }
 }
 
-/// Counts a new object of the runtime kind of layout `id` (40 to 51) in
+/// Counts a new object of the runtime kind of layout `id` (40 to 52) in
 /// the domain it was charged to: `ctx`'s, or the running fiber's, or
 /// without a fiber the host's, as [`alloc_for`] chooses (debug builds
 /// only, D-711). The handle constructors call it right after allocating.
@@ -2424,25 +2426,25 @@ pub(crate) mod tests {
     fn the_leaked_kinds_line_follows_d784() {
         let line = |kinds, live| leaked_kinds_line(kinds, live);
         if !cfg!(debug_assertions) {
-            assert_eq!(line([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 3), None);
+            assert_eq!(line([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 3), None);
             return;
         }
         assert_eq!(
-            line([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2).as_deref(),
+            line([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2).as_deref(),
             Some("note: leaked 1 <Receiver>, and 1 object of other kinds")
         );
         assert_eq!(
-            line([1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0], 17).as_deref(),
+            line([1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 17).as_deref(),
             Some("note: leaked 1 <Sender>, 2 <Fiber>, and 14 objects of other kinds")
         );
         assert_eq!(
-            line([0, 0, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0], 4).as_deref(),
+            line([0, 0, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0], 4).as_deref(),
             Some("note: leaked 3 <Scope>, 1 <Selector>")
         );
         // D-1208: tier 3's handles after `Selector`, in
         // kind order (D-982).
         assert_eq!(
-            line([0, 1, 0, 0, 0, 2, 1, 3, 0, 0, 0, 0], 9).as_deref(),
+            line([0, 1, 0, 0, 0, 2, 1, 3, 0, 0, 0, 0, 0], 9).as_deref(),
             Some(
                 "note: leaked 1 <Receiver>, 2 <File>, 1 <Listener>, 3 <Connection>, \
                  and 2 objects of other kinds"
@@ -2450,19 +2452,24 @@ pub(crate) mod tests {
         );
         // D-1583: `Context` after `Connection`, the ninth kind.
         assert_eq!(
-            line([0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0], 4).as_deref(),
+            line([0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0], 4).as_deref(),
             Some("note: leaked 1 <Connection>, 2 <Context>, and 1 object of other kinds")
         );
         // D-1919: `std::process`'s handles after `Context`.
         assert_eq!(
-            line([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 1], 4).as_deref(),
+            line([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 1, 0], 4).as_deref(),
             Some("note: leaked 1 <Child>, 2 <Reader>, 1 <Writer>")
+        );
+        // D-2133: `std::digest`'s `Hasher` after `Writer`.
+        assert_eq!(
+            line([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2], 3).as_deref(),
+            Some("note: leaked 1 <Writer>, 2 <Hasher>")
         );
         assert_eq!(line([0; RUNTIME_KINDS], 5), None);
         // A test's delta may be negative for a kind it freed.
-        assert_eq!(line([-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2), None);
+        assert_eq!(line([-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2), None);
         assert_eq!(
-            line([-1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1).as_deref(),
+            line([-1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1).as_deref(),
             Some("note: leaked 1 <Receiver>")
         );
     }
@@ -2694,7 +2701,7 @@ pub(crate) mod tests {
     };
 
     /// The id the test node registers at (unused by every runtime module:
-    /// 40 to 51 are the handle kinds, 45 `File`'s (D-982); `generic`'s
+    /// 40 to 52 are the handle kinds, 45 `File`'s (D-982); `generic`'s
     /// tests use 60 and 61, `layout`'s 62).
     pub(crate) const TEST_NODE_ID: abi::LayoutId = 59;
 
