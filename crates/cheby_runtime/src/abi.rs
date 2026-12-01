@@ -242,9 +242,11 @@ pub mod layout {
     pub const READER: LayoutId = 50;
     /// The writing end of a child's pipe (D-1919).
     pub const WRITER: LayoutId = 51;
+    /// `std::digest`'s `Hasher` (D-2133).
+    pub const HASHER: LayoutId = 52;
     /// The first id of the runtime-defined kinds registered with
     /// `layout::register_builtin` (list and map nodes, the handle kinds 40
-    /// to 51, the others to 63 reserved).
+    /// to 52, the others to 63 reserved).
     pub const CUSTOM_FIRST: LayoutId = LIST_FIRST;
     /// The last id reserved for builtin collection nodes (F3, F4).
     pub const BUILTIN_RESERVED_END: LayoutId = 63;
@@ -1320,6 +1322,8 @@ mod tests {
             (layout::CHILD, layout::READER, layout::WRITER),
             (49, 50, 51)
         );
+        // D-2133: `std::digest`'s `Hasher`.
+        assert_eq!(layout::HASHER, 52);
         // Intrinsics get generated bodies and are never registered (D-693).
         for intrinsic in sym::INTRINSICS {
             assert!(intrinsic.starts_with("cheby_rt_"));

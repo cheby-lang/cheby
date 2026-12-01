@@ -1,0 +1,14 @@
+// @mode: run-fail
+// @decisions: D-2133, D-233
+//! `==` on a `digest::Hasher` warns at compile time and panics at run time when it reaches the
+//! handle: a hasher holds the host's state, which has no structural equality (§3.13).
+
+import std::digest
+import std::io
+
+fn main() {
+  let hasher = digest::new(digest::Sha256)
+  io::println("{hasher:?}")
+  let same = hasher == hasher
+  io::println("never printed: {same}")
+}

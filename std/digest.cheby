@@ -1,0 +1,255 @@
+//! Hashes, message authentication codes and checksums of `Bytes`: SHA-1 and
+//! the SHA-2 family, HMAC over each of them, a constant-time comparison,
+//! and CRC32 (D-2130).
+//!
+//! The work is done by private kernels over `ring` on native, and over the
+//! host's `crypto` on JS, whose `./digest.mjs` comes with M4 (D-2130).
+//! The kernels are effect-free and give the same bytes on every target, so
+//! constants may run them (D-2136).
+
+import std::bytes
+import std::hex as hexes
+
+/// The algorithms of `hash`, `hmac`, `new` and `new_hmac` (D-2131). SHA-1's
+/// collisions are practical, so it is for formats that name it, such as
+/// UUIDs of version 5 and git's object names, and not for new designs.
+pub exposed type Algorithm {
+  Sha1,
+  Sha256,
+  Sha384,
+  Sha512,
+}
+
+/// A hash or an HMAC in progress, from `new` or `new_hmac` (D-2133). A
+/// value: `update` and `finish` leave the hasher they are given usable. It
+/// holds the host's state, so it is a handle: `==` and hashing panic on
+/// it, its debug text is `<Hasher>`, and no constant may hold one (D-233).
+pub type Hasher
+
+// Kernels
+
+/// The code of an algorithm that the kernels take.
+priv fn code(algorithm: Algorithm) -> Int {
+  case algorithm {
+    Sha1 => 1
+    Sha256 => 256
+    Sha384 => 384
+    Sha512 => 512
+  }
+}
+
+/// The hash of `data` with the algorithm of `code`.
+@external(native, "cheby_digest_sys_hash")
+@external(js, "./digest.mjs", "sys_hash")
+@async
+priv fn sys_hash(code: Int, data: bytes::Bytes) -> bytes::Bytes
+
+/// The HMAC of `data` under `key` with the algorithm of `code`.
+@external(native, "cheby_digest_sys_hmac")
+@external(js, "./digest.mjs", "sys_hmac")
+@async
+priv fn sys_hmac(code: Int, key: bytes::Bytes, data: bytes::Bytes) -> bytes::Bytes
+
+/// A hasher of the algorithm of `code` that has read nothing.
+@external(native, "cheby_digest_sys_new")
+@external(js, "./digest.mjs", "sys_new")
+priv fn sys_new(code: Int) -> Hasher
+
+/// An HMAC hasher under `key` of the algorithm of `code`.
+@external(native, "cheby_digest_sys_new_hmac")
+@external(js, "./digest.mjs", "sys_new_hmac")
+priv fn sys_new_hmac(code: Int, key: bytes::Bytes) -> Hasher
+
+/// `hasher` after reading `data`: the same handle when it is unique
+/// (D-525), and a copy otherwise.
+@external(native, "cheby_digest_sys_update")
+@external(js, "./digest.mjs", "sys_update")
+priv fn sys_update(hasher: Hasher, data: bytes::Bytes) -> Hasher
+
+/// The hash or HMAC of what `hasher` has read.
+@external(native, "cheby_digest_sys_finish")
+@external(js, "./digest.mjs", "sys_finish")
+@async
+priv fn sys_finish(hasher: Hasher) -> bytes::Bytes
+
+/// Whether `a` and `b` hold the same bytes, in a time that does not
+/// depend on their contents.
+@external(native, "cheby_digest_sys_equal")
+@external(js, "./digest.mjs", "sys_equal")
+priv fn sys_equal(a: bytes::Bytes, b: bytes::Bytes) -> Bool
+
+/// CRC32 continued from `crc` over `data`.
+@external(native, "cheby_digest_sys_crc32_update")
+@external(js, "./digest.mjs", "sys_crc32_update")
+priv fn sys_crc32_update(crc: U32, data: bytes::Bytes) -> U32
+
+// Hashes
+
+/// Returns the hash of `data` with `algorithm`, `output_length(algorithm)`
+/// bytes long (D-2132).
+pub fn hash(algorithm: Algorithm, data: bytes::Bytes) -> bytes::Bytes {
+  sys_hash(code(algorithm), data)
+}
+
+test "hash gives the standard digests" {
+  let abc = bytes::from_string("abc")
+  assert hex(hash(Sha1, abc)) == "a9993e364706816aba3e25717850c26c9cd0d89d"
+  assert hex(hash(Sha256, abc)) ==
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  let sha384 =
+    "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+  assert hex(hash(Sha384, abc)) == sha384
+  let sha512 =
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+  assert hex(hash(Sha512, abc)) == sha512
+  let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  assert hex(hash(Sha256, bytes::new())) == empty
+}
+
+/// Returns the number of bytes of `algorithm`'s hash: 20 for SHA-1, and 32,
+/// 48 and 64 for SHA-256, SHA-384 and SHA-512 (D-2132).
+pub fn output_length(algorithm: Algorithm) -> Int {
+  case algorithm {
+    Sha1 => 20
+    Sha256 => 32
+    Sha384 => 48
+    Sha512 => 64
+  }
+}
+
+test "output_length is the length of a hash" {
+  let data = bytes::from_string("Cheby")
+  fn agrees(algorithm) {
+    bytes::length(hash(algorithm, data)) == output_length(algorithm)
+  }
+  assert agrees(Sha1) && agrees(Sha256) && agrees(Sha384) && agrees(Sha512)
+}
+
+/// Returns the HMAC of `data` under `key` with `algorithm`, as RFC 2104
+/// defines it, `output_length(algorithm)` bytes long. A key of any length
+/// works: one longer than the algorithm's block is hashed first (D-2132).
+pub fn hmac(algorithm: Algorithm, key: bytes::Bytes, data: bytes::Bytes) -> bytes::Bytes {
+  sys_hmac(code(algorithm), key, data)
+}
+
+test "hmac gives the codes of RFC 4231 and RFC 2202" {
+  let key = bytes::from_string("Jefe")
+  let data = bytes::from_string("what do ya want for nothing?")
+  let sha256 = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+  assert hex(hmac(Sha256, key, data)) == sha256
+  assert hex(hmac(Sha1, key, data)) == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+}
+
+// Hashing in pieces
+
+/// Returns a hasher of `algorithm` that has read nothing (D-2133).
+pub fn new(algorithm: Algorithm) -> Hasher {
+  sys_new(code(algorithm))
+}
+
+/// Returns an HMAC hasher of `algorithm` under `key` that has read nothing
+/// (D-2133).
+pub fn new_hmac(algorithm: Algorithm, key: bytes::Bytes) -> Hasher {
+  sys_new_hmac(code(algorithm), key)
+}
+
+/// Returns a hasher that has read what `hasher` has read and then `data`.
+/// `hasher` itself is unchanged, so a hasher can go on in two ways after a
+/// common start. When nothing else holds `hasher`, the state is updated in
+/// place (D-2133).
+pub fn update(hasher: Hasher, data: bytes::Bytes) -> Hasher {
+  sys_update(hasher, data)
+}
+
+/// Returns the hash or HMAC of everything `hasher` has read. `hasher` is
+/// unchanged, so it may read more and finish again (D-2133).
+pub fn finish(hasher: Hasher) -> bytes::Bytes {
+  sys_finish(hasher)
+}
+
+test "hashing in pieces gives the hash of the whole" {
+  let whole = hash(Sha256, bytes::from_string("hello, world"))
+  let pieces = new(Sha256)
+    |> update(_, bytes::from_string("hello"))
+    |> update(_, bytes::from_string(", "))
+    |> update(_, bytes::from_string("world"))
+  assert finish(pieces) == whole
+  let key = bytes::from_string("key")
+  let mac = new_hmac(Sha512, key)
+    |> update(_, bytes::from_string("hello, "))
+    |> update(_, bytes::from_string("world"))
+  assert finish(mac) == hmac(Sha512, key, bytes::from_string("hello, world"))
+}
+
+test "a hasher is a value" {
+  let start = update(new(Sha1), bytes::from_string("a"))
+  let left = update(start, bytes::from_string("b"))
+  let right = update(start, bytes::from_string("c"))
+  assert finish(start) == hash(Sha1, bytes::from_string("a"))
+  assert finish(left) == hash(Sha1, bytes::from_string("ab"))
+  assert finish(right) == hash(Sha1, bytes::from_string("ac"))
+  assert finish(left) == finish(left)
+  let more = update(left, bytes::from_string("d"))
+  assert finish(more) == hash(Sha1, bytes::from_string("abd"))
+}
+
+test "a hasher prints as <Hasher>" {
+  let hasher = new(Sha256)
+  assert "{hasher:?}" == "<Hasher>"
+}
+
+// Comparing
+
+/// Returns whether `a` and `b` hold the same bytes. For two inputs of one
+/// length it takes the same time whatever they hold, so checking a code
+/// that comes from outside, such as an HMAC, tells nothing about how much
+/// of it was right. Inputs of different lengths are `False` at once, since
+/// a code's length is no secret (D-2134).
+pub fn equal(a: bytes::Bytes, b: bytes::Bytes) -> Bool {
+  sys_equal(a, b)
+}
+
+test "equal compares the bytes" {
+  let key = bytes::from_string("key")
+  let mac = hmac(Sha256, key, bytes::from_string("message"))
+  assert equal(mac, hmac(Sha256, key, bytes::from_string("message")))
+  assert !equal(mac, hmac(Sha256, key, bytes::from_string("massage")))
+  assert !equal(mac, bytes::slice(mac, 0, 31))
+  assert equal(bytes::new(), bytes::new())
+}
+
+// Checksums
+
+/// Returns the CRC32 of `data`, the IEEE polynomial of zip, gzip and PNG
+/// (D-2135). It finds accidental changes, not deliberate ones.
+pub fn crc32(data: bytes::Bytes) -> U32 {
+  sys_crc32_update(0, data)
+}
+
+/// Returns the CRC32 of the bytes that gave `crc` followed by `data`, so
+/// `crc32_update(crc32(a), b) == crc32(bytes::append(a, b))` (D-2135).
+pub fn crc32_update(crc: U32, data: bytes::Bytes) -> U32 {
+  sys_crc32_update(crc, data)
+}
+
+test "crc32 gives the check value and continues" {
+  assert crc32(bytes::from_string("123456789")) == 0xCBF4_3926
+  assert crc32(bytes::new()) == 0
+  let first = bytes::from_string("1234")
+  let rest = bytes::from_string("56789")
+  assert crc32_update(crc32(first), rest) == 0xCBF4_3926
+}
+
+// Constants
+
+/// A hash computed while the module's constants are evaluated (D-2136).
+priv const abc_sha256: bytes::Bytes = hash(Sha256, bytes::from_string("abc"))
+
+test "hashes run in constants" {
+  assert abc_sha256 == hash(Sha256, bytes::from_string("abc"))
+}
+
+/// The lowercase hex text of `data`, for the tests.
+priv fn hex(data: bytes::Bytes) -> String {
+  hexes::encode(data)
+}

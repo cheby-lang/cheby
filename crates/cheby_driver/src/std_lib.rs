@@ -43,6 +43,10 @@ pub const STD_MODULES: &[StdModule] = &[
         source: include_str!("../../../std/context.cheby"),
     },
     StdModule {
+        path: "digest",
+        source: include_str!("../../../std/digest.cheby"),
+    },
+    StdModule {
         path: "duration",
         source: include_str!("../../../std/duration.cheby"),
     },

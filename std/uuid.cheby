@@ -1,20 +1,24 @@
-//! UUIDs as RFC 9562 defines them: random ones of version 4, time-ordered
-//! ones of version 7, their text, their bytes and their JSON (D-2124).
+//! UUIDs as RFC 9562 defines them: random ones of version 4, name-based
+//! ones of version 5, time-ordered ones of version 7, their text, their
+//! bytes and their JSON (D-2124, D-2137).
 //!
 //! The random bits come from `std::random`'s host functions, and version 7
 //! reads `time::now`, so a seeded stream and a fixed clock in context make
-//! the identifiers the same on every run (D-2125, D-2126). The module has no
-//! kernels of its own: everything except `v4` and `v7` runs in constants,
-//! and it runs on JS unchanged (D-2124).
+//! the identifiers the same on every run (D-2125, D-2126). Version 5 hashes
+//! with `std::digest`'s SHA-1 (D-2137). The module has no kernels of its
+//! own: everything except `v4` and `v7` runs in constants, and it runs on
+//! JS unchanged (D-2124).
 
 import std::bytes
 import std::context
+import std::digest
 import std::duration
 import std::hex
 import std::int
 import std::json
 import std::json::decode
 import std::list
+import std::option
 import std::random
 import std::result
 import std::string
@@ -71,6 +75,22 @@ pub const nil: Uuid = Uuid { high: 0, low: 0 }
 
 /// The Max UUID, all 128 bits one (D-2129).
 pub const max_value: Uuid = Uuid { high: u64::max_value, low: u64::max_value }
+
+/// The namespace of fully qualified domain names, RFC 9562's
+/// `NameSpace_DNS`, `6ba7b810-9dad-11d1-80b4-00c04fd430c8` (D-2137).
+pub const dns: Uuid = Uuid { high: 0x6BA7_B810_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
+
+/// The namespace of URLs, RFC 9562's `NameSpace_URL`,
+/// `6ba7b811-9dad-11d1-80b4-00c04fd430c8` (D-2137).
+pub const url: Uuid = Uuid { high: 0x6BA7_B811_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
+
+/// The namespace of ISO object identifiers, RFC 9562's `NameSpace_OID`,
+/// `6ba7b812-9dad-11d1-80b4-00c04fd430c8` (D-2137).
+pub const oid: Uuid = Uuid { high: 0x6BA7_B812_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
+
+/// The namespace of X.500 distinguished names, RFC 9562's
+/// `NameSpace_X500`, `6ba7b814-9dad-11d1-80b4-00c04fd430c8` (D-2137).
+pub const x500: Uuid = Uuid { high: 0x6BA7_B814_9DAD_11D1, low: 0x80B4_00C0_4FD4_30C8 }
 
 test "nil and max_value are the ends of the order" {
   assert show(nil) == "00000000-0000-0000-0000-000000000000"
@@ -195,6 +215,37 @@ test "v7 clamps a clock outside its 48 bits" {
   assert timestamp(at(-5)) == Some(time::from_unix(duration::zero))
   assert string::slice(show(at(-5)), 0, 18) == "00000000-0000-7000"
   assert string::slice(show(at(300_000_000_000)), 0, 18) == "ffffffff-ffff-7fff"
+}
+
+/// Returns the UUID of version 5 for `name` in `namespace`: the first 16
+/// bytes of the SHA-1 hash of the namespace's 16 bytes followed by the
+/// UTF-8 bytes of `name`, with the version `5` and RFC 9562's variant
+/// written over them (D-2137). The same namespace and name give the same
+/// UUID everywhere, and it runs in constants.
+pub fn v5(namespace: Uuid, name: String) -> Uuid {
+  let input = bytes::append(to_bytes(namespace), bytes::from_string(name))
+  let sum = digest::hash(digest::Sha1, input)
+  let high = bytes::read_u64_be(sum, 0)
+    |> option::unwrap_or(_, 0)
+  let low = bytes::read_u64_be(sum, 8)
+    |> option::unwrap_or(_, 0)
+  Uuid { high: (high & outside_version) | 0x5000, low: (low & below_variant) | variant_bits }
+}
+
+test "v5 gives the UUIDs of other implementations" {
+  assert show(v5(dns, "python.org")) == "886313e1-3b8a-5372-9b90-0c9aee199e5d"
+  assert show(v5(dns, "www.example.com")) == "2ed6657d-e927-568b-95e1-2665a8aea6a2"
+  assert version(v5(url, "https://cheby-lang.org")) == 5
+  assert v5(oid, "1.3.6.1") != v5(x500, "1.3.6.1")
+  assert show(url) == "6ba7b811-9dad-11d1-80b4-00c04fd430c8"
+}
+
+/// A UUID of version 5 computed while the module's constants are
+/// evaluated (D-2137).
+priv const python_org: Uuid = v5(dns, "python.org")
+
+test "v5 runs in constants" {
+  assert python_org == v5(dns, "python.org")
 }
 
 // Text
