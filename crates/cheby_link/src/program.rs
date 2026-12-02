@@ -283,9 +283,12 @@ fn define_stub(module: &mut ObjectModule, name: &str, unresolved: DataId) -> Res
         b.seal_block(block);
         let word = module.declare_data_in_func(unresolved, b.func);
         let word = b.ins().symbol_value(pointer, word);
-        let callee = b
-            .ins()
-            .load(pointer, MemFlagsData::trusted().with_readonly(), word, 0);
+        let callee = b.ins().load(
+            pointer,
+            MemFlagsData::trusted().with_readonly(true),
+            word,
+            0,
+        );
         let signature = b.import_signature(signature);
         let call = b.ins().call_indirect(signature, callee, &[]);
         let result = b
@@ -537,9 +540,12 @@ fn define_main(
         let id_word = b.ins().symbol_value(pointer, runtime_id);
         b.ins().load(pointer, MemFlagsData::new(), id_word, 0);
         let rt_word = b.ins().symbol_value(pointer, rt_main);
-        let callee = b
-            .ins()
-            .load(pointer, MemFlagsData::trusted().with_readonly(), rt_word, 0);
+        let callee = b.ins().load(
+            pointer,
+            MemFlagsData::trusted().with_readonly(true),
+            rt_word,
+            0,
+        );
         let image = b.ins().symbol_value(pointer, image);
         let rt_signature = b.import_signature(rt_signature);
         let call = b

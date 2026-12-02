@@ -591,9 +591,12 @@ impl<'a> Unlock<'a> {
     /// Called once, on the thread that locked it: the worker that ran the
     /// fiber, right after the fiber switched to it.
     unsafe fn unlock(self) {
+        // parking_lot's guard state is a stateless marker, so a new one
+        // stands for the acquisition whose guard `new` forgot.
+        let state = <parking_lot::RawMutex as parking_lot::lock_api::RawMutex>::Guard::default();
         // SAFETY: the mutex is locked (its guard was forgotten in `new`),
         // and this is its only release.
-        unsafe { self.0.unlock() };
+        unsafe { self.0.unlock(state) };
     }
 }
 

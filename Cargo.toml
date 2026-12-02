@@ -43,17 +43,17 @@ clap = { version = "4.6", features = ["derive"] }
 # Shell completion that asks `cheby` for its candidates (D-1958). The engine
 # is behind an unstable feature: read its changelog before a bump.
 clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
-cranelift-codegen = "0.135"
-cranelift-frontend = "0.135"
-cranelift-jit = "0.135"
-cranelift-module = "0.135"
-cranelift-object = "0.135"
+cranelift-codegen = "0.138"
+cranelift-frontend = "0.138"
+cranelift-jit = "0.138"
+cranelift-module = "0.138"
+cranelift-object = "0.138"
 crossbeam-channel = "0.5"
 crossbeam-deque = "0.8"
 crossbeam-utils = "0.8"
 # `cargo xtask dist` compresses the release archive (D-2118).
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
-getrandom = "0.3"
+getrandom = "0.4"
 # DWARF line tables in replayed objects (D-938); the version Cranelift
 # already locks (D-1036).
 gimli = { version = "0.33", default-features = false, features = ["std", "write"] }
@@ -67,9 +67,9 @@ lsp-server = "0.10"
 lsp-types = "0.97"
 memchr = "2.8.3"
 mio = { version = "1", features = ["os-poll"] }
-object = { version = "0.39", default-features = false, features = ["read", "std"] }
-parking_lot = "0.12"
-proptest = "1.11"
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
+parking_lot = "0.13"
+proptest = "1.12"
 rayon = "1.12"
 # HTTPS for `std::http`'s client (D-1011, D-1036): only on targets other
 # than Windows until M6.
@@ -77,8 +77,8 @@ ring = "0.17.14"
 # `cargo xtask junit-report` reads nextest's JUnit XML (D-1559).
 roxmltree = "0.21"
 rustc-hash = "2.1"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-rustyline = { version = "18.0", default-features = false }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+rustyline = { version = "19.0", default-features = false }
 ryu = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -86,14 +86,14 @@ siphasher = "1"
 socket2 = "0.6"
 # `cargo xtask dist` writes the release archive (D-2118).
 tar = { version = "0.4", default-features = false }
-toml = { version = "1.1", features = ["preserve_order"] }
+toml = { version = "1.2", features = ["preserve_order"] }
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
 # The instruction-cache maintenance cranelift-jit itself uses; the version
-# follows cranelift (0.135 is Wasmtime 48).
-wasmtime-internal-jit-icache-coherence = "48"
-webpki-roots = "1.0.10"
-windows-sys = "0.61"
+# follows cranelift (0.138 is Wasmtime 51).
+wasmtime-internal-jit-icache-coherence = "51"
+webpki-roots = "1.0.12"
+windows-sys = "0.101"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

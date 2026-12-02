@@ -681,7 +681,7 @@ fn program_stubs_are_global_and_hidden() {
             assert_eq!(symbol.scope(), SymbolScope::Linkage, "{format:?}: {stub}");
             match symbol.flags() {
                 ::object::SymbolFlags::Elf { st_other, .. } => {
-                    assert_eq!(st_other & 0x3, elf::STV_HIDDEN, "{format:?}: {stub}");
+                    assert_eq!(st_other.0 & 0x3, elf::STV_HIDDEN.0, "{format:?}: {stub}");
                 }
                 ::object::SymbolFlags::MachO { .. } => {}
                 other => panic!("{format:?}: {other:?}"),
@@ -848,9 +848,14 @@ fn with_version_one(format: Format, bytes: &[u8]) -> Vec<u8> {
 /// These pins were taken where those raw pins still held, and are the
 /// same under another runtime ID whose digits move the string tables.
 /// Cranelift's x86-64 backend is built only on x86-64 hosts, so no pin
-/// was taken there.
-const PINNED_ELF_AARCH64: (usize, u64) = (2128, 5_914_861_851_712_781_503);
-const PINNED_MACHO_AARCH64: (usize, u64) = (1312, 10_231_809_143_618_702_932);
+/// was taken there. D-2140 took them again for `object` 0.40, whose
+/// reader prints ELF's `st_info`, Mach-O's flags and `n_type` in a new
+/// form and reads Mach-O's `__DATA,__const` as `Data`; the objects'
+/// sections, symbols and relocations are as before. The wave 10 pins were
+/// (2128, 5914861851712781503) for ELF and (1312, 10231809143618702932)
+/// for Mach-O.
+const PINNED_ELF_AARCH64: (usize, u64) = (2128, 1_088_120_547_848_960_367);
+const PINNED_MACHO_AARCH64: (usize, u64) = (1312, 6_537_654_564_051_892_521);
 
 /// Stubs that are not sorted and distinct, or that name a generated
 /// symbol, `main` or a runtime internal, are refused without panicking.
@@ -926,8 +931,8 @@ fn program_stubs_link_and_reach_unresolved() {
     let exports: Vec<String> = file
         .exports()
         .unwrap()
-        .iter()
-        .map(|e| String::from_utf8_lossy(e.name()).into_owned())
+        .filter_map(|e| e.unwrap().into_name().into_name())
+        .map(|name| String::from_utf8_lossy(&name).into_owned())
         .collect();
     let dynamic: Vec<String> = file
         .dynamic_symbols()

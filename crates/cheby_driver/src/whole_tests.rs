@@ -667,8 +667,8 @@ fn unreached_build_links_and_hides_the_stub() {
     let exported: Vec<String> = file
         .exports()
         .unwrap()
-        .iter()
-        .map(|e| plain(&String::from_utf8_lossy(e.name())))
+        .filter_map(|e| e.unwrap().into_name().into_name())
+        .map(|name| plain(&String::from_utf8_lossy(&name)))
         .chain(
             file.dynamic_symbols()
                 .filter(::object::ObjectSymbol::is_definition)
