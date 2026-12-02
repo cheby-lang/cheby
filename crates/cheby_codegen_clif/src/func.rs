@@ -1281,7 +1281,7 @@ impl Translator<'_, '_> {
         let at = self.data_address(word);
         self.b
             .ins()
-            .load(WORD, MemFlagsData::trusted().with_readonly(), at, 0)
+            .load(WORD, MemFlagsData::trusted().with_readonly(true), at, 0)
     }
 
     /// The address of the generated data object `data`: colocated, so

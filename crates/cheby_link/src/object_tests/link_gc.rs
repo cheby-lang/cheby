@@ -124,10 +124,10 @@ fn link_gc_entries_are_tied_to_their_functions() {
         match format {
             Format::MachO => {
                 assert_eq!(entries.len(), 1);
-                let SectionFlags::MachO { flags } = entries[0].flags() else {
+                let SectionFlags::MachO { flags, .. } = entries[0].flags() else {
                     panic!("Mach-O flags");
                 };
-                assert_ne!(flags & ::object::macho::S_ATTR_LIVE_SUPPORT, 0);
+                assert_ne!(flags.0 & ::object::macho::S_ATTR_LIVE_SUPPORT.0, 0);
                 assert_eq!(
                     entries[0].size(),
                     40 * u64::try_from(split.chunks.len()).unwrap()
@@ -160,10 +160,10 @@ fn link_gc_entries_are_tied_to_their_functions() {
                     ::object::read::elf::ElfFile64::<::object::Endianness>::parse(&*bytes).unwrap();
                 let endian = elf.endian();
                 for section in &entries {
-                    let SectionFlags::Elf { sh_flags } = section.flags() else {
+                    let SectionFlags::Elf { sh_flags, .. } = section.flags() else {
                         panic!("ELF flags");
                     };
-                    assert_ne!(sh_flags & u64::from(::object::elf::SHF_LINK_ORDER), 0);
+                    assert_ne!(sh_flags.0 & ::object::elf::SHF_LINK_ORDER.0, 0);
                     let (_, reloc) = section.relocations().min_by_key(|(o, _)| *o).unwrap();
                     let RelocationTarget::Symbol(symbol) = reloc.target() else {
                         panic!("a relocation without a symbol");

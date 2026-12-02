@@ -416,6 +416,7 @@ pub(crate) fn add_chunks(
         );
         object.section_mut(entries).flags = SectionFlags::MachO {
             flags: object::macho::S_REGULAR | object::macho::S_ATTR_LIVE_SUPPORT,
+            reserved2: 0,
         };
         let sites = object.add_section(b"__DATA".to_vec(), b"cb_sites".to_vec(), SectionKind::Data);
         let tag = split.tag.to_le_bytes();
@@ -452,9 +453,10 @@ pub(crate) fn add_chunks(
                 .ok_or_else(|| malformed("an entry's function is not in the object"))?;
             let entries = object.add_section(Vec::new(), section_name.clone(), SectionKind::Data);
             object.section_mut(entries).flags = SectionFlags::Elf {
-                sh_flags: u64::from(
-                    object::elf::SHF_ALLOC | object::elf::SHF_WRITE | object::elf::SHF_LINK_ORDER,
-                ),
+                sh_type: object::elf::SHT_PROGBITS,
+                sh_flags: object::elf::SHF_ALLOC
+                    | object::elf::SHF_WRITE
+                    | object::elf::SHF_LINK_ORDER,
             };
             let at = object.append_section_data(entries, &chunk.entry, 8);
             object

@@ -3556,3 +3556,13 @@ Goal: completion offers the modules a file has not imported yet, std's, the pack
 Open:
 
 - Completion after `import` lists the package's and std's modules, not the dependencies' (`features.md` §4.1).
+
+## 2026-12-03: Dependencies at their latest releases
+
+Goal: move every dependency to its latest release, after a yanked `pin-project-lite` failed CI's `cargo deny`.
+
+- **D-2140 Cranelift 0.138 and the latest dependencies**: The workspace moves to Cranelift 0.138 with `wasmtime-internal-jit-icache-coherence` 51, the version that follows it, and to `parking_lot` 0.13, `rustyline` 19, `getrandom` 0.4 and `windows-sys` 0.101. Every other dependency moves to its latest compatible release. `object` goes to 0.40 and `gimli` stays on 0.33, the versions Cranelift 0.138 uses: `cheby_link` passes `object`'s types to `cranelift-object`, and D-1036 takes `gimli` at Cranelift's version, so `object` 0.41 and `gimli` 0.34 wait for a Cranelift that uses them. D-1103's flags stay as they are: the shared and aarch64 flags of Cranelift 0.138 and their defaults are those of 0.135.5, and x86-64's one new flag, `has_apx`, defaults to off. Why: the user asked for every crate at its latest possible version, after `pin-project-lite` 0.2.17 was yanked. Rejected: compatible updates alone, and the small major versions without Cranelift. Refines D-730, D-1036 and D-1103.
+
+Open:
+
+- `object` 0.41 and `gimli` 0.34 wait for a Cranelift release that uses them (D-2140).

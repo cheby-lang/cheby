@@ -309,7 +309,7 @@ fn check_linkage(record: &CodeRecord, bytes: &[u8], format: Format) {
                 assert_eq!(found.scope(), SymbolScope::Linkage, "{wanted}");
                 match found.flags() {
                     ::object::SymbolFlags::Elf { st_other, .. } => {
-                        assert_eq!(st_other & 3, elf::STV_HIDDEN, "{wanted}");
+                        assert_eq!(st_other.0 & 3, elf::STV_HIDDEN.0, "{wanted}");
                     }
                     ::object::SymbolFlags::MachO { .. } => {}
                     other => panic!("{other:?}"),

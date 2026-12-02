@@ -166,7 +166,7 @@ pub(crate) fn translate_shim(
     let at = b.ins().symbol_value(WORD, gv);
     let address = b
         .ins()
-        .load(WORD, MemFlagsData::trusted().with_readonly(), at, 0);
+        .load(WORD, MemFlagsData::trusted().with_readonly(true), at, 0);
     let s = b.import_signature(sig::foreign_signature(sig, c));
     let inst = b.ins().call_indirect(s, address, &vals);
     let result = b.inst_results(inst).first().copied();

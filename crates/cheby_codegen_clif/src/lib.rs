@@ -920,7 +920,7 @@ pub fn compile_function(
     let compiled = ctx
         .compiled_code()
         .ok_or_else(|| CodegenError::ice("Cranelift returned no code"))?;
-    let align = u64::from(compiled.buffer.alignment).max(FUNCTION_ALIGN);
+    let align = u64::from(compiled.buffer.min_alignment).max(FUNCTION_ALIGN);
     let frame_size = compiled
         .buffer
         .frame_layout()
@@ -946,12 +946,23 @@ pub fn compile_function(
         });
         pair_call_sites(&returns, tags)?
     };
+    // Compiling applies the function's base location, so every location
+    // should be absolute already; a relative one is relocated the same way.
+    let base = ctx.func.params.base_srcloc();
     let srclocs = compiled
         .buffer
         .get_srclocs_sorted()
         .iter()
-        .filter(|s| !s.loc.is_default())
-        .map(|s| (s.start, s.loc.bits()))
+        .map(|s| {
+            let loc = if s.loc.is_rel() {
+                s.loc.relocate(base)
+            } else {
+                s.loc.as_abs()
+            };
+            (s.start, loc)
+        })
+        .filter(|(_, loc)| !loc.is_default())
+        .map(|(start, loc)| (start, loc.bits()))
         .collect();
     Ok(CompiledFunction {
         bytes,
