@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 6,
-          "line": 14
+          "line": 16
         },
         "start": {
           "character": 2,
-          "line": 14
+          "line": 16
         }
       },
       "severity": 1,
@@ -29,11 +29,11 @@
       "range": {
         "end": {
           "character": 4,
-          "line": 20
+          "line": 22
         },
         "start": {
           "character": 2,
-          "line": 20
+          "line": 22
         }
       },
       "severity": 1,
@@ -48,11 +48,11 @@
       "range": {
         "end": {
           "character": 10,
-          "line": 33
+          "line": 35
         },
         "start": {
           "character": 9,
-          "line": 33
+          "line": 35
         }
       },
       "severity": 2,
@@ -70,11 +70,11 @@
       "range": {
         "end": {
           "character": 14,
-          "line": 33
+          "line": 35
         },
         "start": {
           "character": 12,
-          "line": 33
+          "line": 35
         }
       },
       "severity": 1,
@@ -83,7 +83,7 @@
   ]
 }
 
-== src/main.cheby:15:7 completion ops::Compare Show l order a `case`
+== src/main.cheby:17:7 completion ops::Compare Show l order a `case`
 {
   "absent": [
     "order",
@@ -105,11 +105,11 @@
         "range": {
           "end": {
             "character": 6,
-            "line": 14
+            "line": 16
           },
           "start": {
             "character": 2,
-            "line": 14
+            "line": 16
           }
         }
       }
@@ -132,11 +132,11 @@
         "range": {
           "end": {
             "character": 6,
-            "line": 14
+            "line": 16
           },
           "start": {
             "character": 2,
-            "line": 14
+            "line": 16
           }
         }
       }
@@ -151,11 +151,11 @@
         "range": {
           "end": {
             "character": 6,
-            "line": 14
+            "line": 16
           },
           "start": {
             "character": 2,
-            "line": 14
+            "line": 16
           }
         }
       }
@@ -163,7 +163,7 @@
   ]
 }
 
-== src/main.cheby:15:7 apply ops::Compare
+== src/main.cheby:17:7 apply ops::Compare
 {
   "item": {
     "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
@@ -183,24 +183,26 @@
       "range": {
         "end": {
           "character": 6,
-          "line": 14
+          "line": 16
         },
         "start": {
           "character": 2,
-          "line": 14
+          "line": 16
         }
       }
     }
   },
   "text": [
-    "// @decisions: D-173, D-1525, D-1530, D-1539",
+    "// @decisions: D-173, D-1525, D-1530, D-1539, D-2138",
     "//! Before a path's `::`, only what a path starts with is offered, as the",
     "//! file binds it and with no `::` added. In an expression and after `|>`:",
     "//! the modules, an alias among them, and the interfaces, bare as `Show`",
     "//! or through their module as `ops::Compare`. The file's functions, the",
     "//! locals, the keywords and the snippets are not. Where two segments",
     "//! follow the `::`, as in `op::Compare::compare(a, b)`, only the modules.",
-    "//! In a type: the modules only. The list is complete (type error state).",
+    "//! In a type: the modules only. A word of one character leaves the list",
+    "//! incomplete, since the modules to import come at the second (type",
+    "//! error state).",
     "",
     "import std::json",
     "import std::list as l",
@@ -234,13 +236,13 @@
   ]
 }
 
-== src/main.cheby:21:5 completion ops l ops::Compare Show
+== src/main.cheby:23:5 completion ops l ops::Compare Show
 {
   "absent": [
     "ops::Compare",
     "Show"
   ],
-  "count": 3,
+  "count": 8,
   "isIncomplete": false,
   "items": [
     {
@@ -255,11 +257,11 @@
         "range": {
           "end": {
             "character": 4,
-            "line": 20
+            "line": 22
           },
           "start": {
             "character": 2,
-            "line": 20
+            "line": 22
           }
         }
       }
@@ -276,11 +278,11 @@
         "range": {
           "end": {
             "character": 4,
-            "line": 20
+            "line": 22
           },
           "start": {
             "character": 2,
-            "line": 20
+            "line": 22
           }
         }
       }
@@ -288,7 +290,7 @@
   ]
 }
 
-== src/main.cheby:21:5 apply ops
+== src/main.cheby:23:5 apply ops
 {
   "item": {
     "kind": 9,
@@ -302,24 +304,26 @@
       "range": {
         "end": {
           "character": 4,
-          "line": 20
+          "line": 22
         },
         "start": {
           "character": 2,
-          "line": 20
+          "line": 22
         }
       }
     }
   },
   "text": [
-    "// @decisions: D-173, D-1525, D-1530, D-1539",
+    "// @decisions: D-173, D-1525, D-1530, D-1539, D-2138",
     "//! Before a path's `::`, only what a path starts with is offered, as the",
     "//! file binds it and with no `::` added. In an expression and after `|>`:",
     "//! the modules, an alias among them, and the interfaces, bare as `Show`",
     "//! or through their module as `ops::Compare`. The file's functions, the",
     "//! locals, the keywords and the snippets are not. Where two segments",
     "//! follow the `::`, as in `op::Compare::compare(a, b)`, only the modules.",
-    "//! In a type: the modules only. The list is complete (type error state).",
+    "//! In a type: the modules only. A word of one character leaves the list",
+    "//! incomplete, since the modules to import come at the second (type",
+    "//! error state).",
     "",
     "import std::json",
     "import std::list as l",
@@ -353,7 +357,7 @@
   ]
 }
 
-== src/main.cheby:27:12 completion l json ops size xs `let`
+== src/main.cheby:29:12 completion l json ops size xs `let`
 {
   "absent": [
     "size",
@@ -361,7 +365,7 @@
     "let"
   ],
   "count": 12,
-  "isIncomplete": false,
+  "isIncomplete": true,
   "items": [
     {
       "kind": 9,
@@ -375,11 +379,11 @@
         "range": {
           "end": {
             "character": 11,
-            "line": 26
+            "line": 28
           },
           "start": {
             "character": 10,
-            "line": 26
+            "line": 28
           }
         }
       }
@@ -396,11 +400,11 @@
         "range": {
           "end": {
             "character": 11,
-            "line": 26
+            "line": 28
           },
           "start": {
             "character": 10,
-            "line": 26
+            "line": 28
           }
         }
       }
@@ -417,11 +421,11 @@
         "range": {
           "end": {
             "character": 11,
-            "line": 26
+            "line": 28
           },
           "start": {
             "character": 10,
-            "line": 26
+            "line": 28
           }
         }
       }
@@ -429,14 +433,14 @@
   ]
 }
 
-== src/main.cheby:29:18 completion l Show ops::Compare length l::length
+== src/main.cheby:31:18 completion l Show ops::Compare length l::length
 {
   "absent": [
     "length",
     "l::length"
   ],
   "count": 12,
-  "isIncomplete": false,
+  "isIncomplete": true,
   "items": [
     {
       "kind": 9,
@@ -450,11 +454,11 @@
         "range": {
           "end": {
             "character": 17,
-            "line": 28
+            "line": 30
           },
           "start": {
             "character": 16,
-            "line": 28
+            "line": 30
           }
         }
       }
@@ -477,11 +481,11 @@
         "range": {
           "end": {
             "character": 17,
-            "line": 28
+            "line": 30
           },
           "start": {
             "character": 16,
-            "line": 28
+            "line": 30
           }
         }
       }
@@ -496,11 +500,11 @@
         "range": {
           "end": {
             "character": 17,
-            "line": 28
+            "line": 30
           },
           "start": {
             "character": 16,
-            "line": 28
+            "line": 30
           }
         }
       }
@@ -508,7 +512,7 @@
   ]
 }
 
-== src/main.cheby:34:15 completion json l ops Value Int dyn
+== src/main.cheby:36:15 completion json l ops Value Int dyn
 {
   "absent": [
     "Value",
@@ -530,11 +534,11 @@
         "range": {
           "end": {
             "character": 14,
-            "line": 33
+            "line": 35
           },
           "start": {
             "character": 12,
-            "line": 33
+            "line": 35
           }
         }
       }
@@ -551,11 +555,11 @@
         "range": {
           "end": {
             "character": 14,
-            "line": 33
+            "line": 35
           },
           "start": {
             "character": 12,
-            "line": 33
+            "line": 35
           }
         }
       }
@@ -572,11 +576,11 @@
         "range": {
           "end": {
             "character": 14,
-            "line": 33
+            "line": 35
           },
           "start": {
             "character": 12,
-            "line": 33
+            "line": 35
           }
         }
       }

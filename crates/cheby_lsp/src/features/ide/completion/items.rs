@@ -311,8 +311,11 @@ pub(crate) fn collect(cx: &CompletionCx<'_>, out: &mut Items) {
 /// follows the `::`, as in `Comp‸::compare(a, b)`, not in
 /// `sha‸::Shape::area(x)` (D-1539). In a type or a pattern, the modules.
 /// After `xs.`, nothing. Each is written as the file binds it, with no
-/// `::` added, since the user typed it. Nothing is imported, so nothing
-/// waits for a second character and the list is complete (D-1525).
+/// `::` added, since the user typed it. With `completion.autoImport`, the
+/// modules the file does not import come too, with their import, from the
+/// second character, so a shorter word leaves the list incomplete
+/// (D-2138). Otherwise nothing is imported, so nothing waits for a second
+/// character and the list is complete (D-1525).
 fn path_starts(cx: &CompletionCx<'_>, out: &mut Items) -> bool {
     let interfaces = match &cx.found.context {
         Context::Expr { .. } | Context::Pipe { .. } => !cx.next.more_segments,
@@ -328,6 +331,10 @@ fn path_starts(cx: &CompletionCx<'_>, out: &mut Items) -> bool {
         | Context::Item { .. } => return false,
     };
     modules(cx, out);
+    auto_import::modules_to_import(cx, out);
+    if cx.options.auto_import && !auto_import::may_import(cx.partial_text()) {
+        out.incomplete = true;
+    }
     if interfaces {
         scope_interfaces(cx, out);
         auto_import::imported_interfaces(cx, out);

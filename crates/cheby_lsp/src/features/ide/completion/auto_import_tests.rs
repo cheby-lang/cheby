@@ -9,10 +9,14 @@ use std::sync::{Arc, OnceLock};
 
 use cheby_driver::analysis::{Globals, StdBase, TextRange};
 
-use super::super::items::{EntryKind, rank};
-use super::super::{Completions, Options, StdAccess};
+use cheby_driver::analysis::ModuleView;
+
+use super::super::items::{Entry, EntryKind, rank};
+use super::super::{Completions, Options, StdAccess, complete};
 use super::CAP;
 use crate::features::ide::completion::dot::tests::{applied, entry, labels, parses, run};
+use crate::features::ide::hover::source;
+use crate::features::ide::hover::tests::{Temp, analyze};
 
 /// Every option on.
 const WITH: Options = Options {
@@ -33,12 +37,13 @@ fn at(main: &str, files: &[(&str, &str)]) -> (Completions, String) {
     run(main, files, WITH, StdAccess::Index(base().index()))
 }
 
-/// The items that need an import, by label and description.
+/// The items that need an import, by label and description. The modules
+/// to import (D-2138) are left out.
 fn imported(found: &Completions) -> Vec<(String, String)> {
     found
         .items
         .iter()
-        .filter(|e| e.rank == rank::NOT_IMPORTED)
+        .filter(|e| e.rank == rank::NOT_IMPORTED && e.kind != EntryKind::Module)
         .map(|e| (e.label.clone(), e.description.clone().unwrap_or_default()))
         .collect()
 }
@@ -328,11 +333,18 @@ fn before_a_written_path_no_item_writes_a_path() {
     let main = "import std::string\n\nfn main() {\n  let n = st‸ ::length\n  n\n}\n";
     let (found, _) = at(main, &[]);
     assert!(has_path_items(&found), "{:?}", labels(&found));
-    // A short partial does not mark the list incomplete there, since
-    // nothing more comes at the second character (D-1525).
+    // A short partial marks the list incomplete there, since the modules
+    // to import come at the second character (D-2138), and with
+    // `completion.autoImport` off it does not (D-1525).
     let main = "import std::string\n\nfn main() {\n  let n = s‸::length(\"a\")\n  n\n}\n";
     let (found, _) = at(main, &[]);
     assert!(!has_path_items(&found), "{:?}", labels(&found));
+    assert!(found.incomplete);
+    let off = Options {
+        auto_import: false,
+        ..WITH
+    };
+    let (found, _) = run(main, &[], off, StdAccess::Index(base().index()));
     assert!(!found.incomplete);
     // With no `::` after it, it does (D-1487).
     let main = "import std::string\n\nfn main() {\n  let n = s‸\n  n\n}\n";
@@ -351,11 +363,12 @@ fn before_a_written_path_in_a_type_no_item_writes_a_path() {
     let main = "import app::shape\n\nfn f(s: sh‸) -> Int {\n  1\n}\n";
     let (found, _) = at(main, &[SHAPE]);
     assert_eq!(entry(&found, "shape::Shape").rank, rank::IMPORTED);
-    // A short partial does not mark the list incomplete before `::`
-    // (D-1525), and does with nothing after it (D-1487).
+    // A short partial marks the list incomplete before `::`, where the
+    // modules to import come at the second character (D-2138), and with
+    // nothing after it (D-1487).
     let main = "import app::shape\n\nfn f(s: s‸::Shape) -> Int {\n  1\n}\n";
     let (found, _) = at(main, &[SHAPE]);
-    assert!(!found.incomplete);
+    assert!(found.incomplete);
     let main = "import app::shape\n\nfn f(s: s‸) -> Int {\n  1\n}\n";
     let (found, _) = at(main, &[SHAPE]);
     assert!(found.incomplete);
@@ -458,4 +471,194 @@ fn before_a_turbofish_in_a_type_items_are_offered_and_module_names_are_not() {
     let (found, _) = at(main, &[SHAPE]);
     assert_eq!(entry(&found, "shape::Shape").rank, rank::IMPORTED);
     assert!(!labels(&found).contains(&"shape"), "{:?}", labels(&found));
+}
+
+/// The module entry labelled `label`.
+fn module<'a>(found: &'a Completions, label: &str) -> &'a Entry {
+    found
+        .items
+        .iter()
+        .find(|e| e.label == label && e.kind == EntryKind::Module)
+        .unwrap_or_else(|| panic!("no module `{label}` in {:?}", labels(found)))
+}
+
+/// The text of the first additional edit of `entry`.
+fn import_line(entry: &Entry) -> Option<&str> {
+    entry.additional.first().map(|(_, t)| t.as_str())
+}
+
+#[test]
+fn a_module_the_file_does_not_import_is_offered_by_name() {
+    // D-2138: `str` offers `string::`, with its import, from std's index.
+    let main = "//! Main.\n\nfn main() {\n  let n = str‸\n}\n";
+    let (found, text) = at(main, &[]);
+    let string = module(&found, "string");
+    assert_eq!(string.rank, rank::NOT_IMPORTED);
+    assert_eq!(string.description.as_deref(), Some("std::string"));
+    assert_eq!(string.insert.text, "string::");
+    assert_eq!(string.filter_text, None);
+    assert_eq!(import_line(string), Some("import std::string\n\n"));
+    let done = applied(&text, string);
+    assert!(
+        done.starts_with("//! Main.\n\nimport std::string\n\nfn main() {\n  let n = string::\n"),
+        "{done}"
+    );
+    // A module of the package, loaded, with its own path.
+    let main = "fn main() {\n  let n = ge‸\n}\n";
+    let (found, _) = at(main, &[]);
+    let geo = module(&found, "geo");
+    assert_eq!(geo.description.as_deref(), Some("app::geo"));
+    assert_eq!(import_line(geo), Some("import app::geo\n\n"));
+    // In a type too, and after `|>`.
+    let main = "fn f(v: jso‸) -> Int {\n  1\n}\n";
+    let (found, _) = at(main, &[]);
+    assert_eq!(module(&found, "json").insert.text, "json::");
+    let main = "fn main() {\n  let n = \"a\" |> str‸\n}\n";
+    let (found, _) = at(main, &[]);
+    assert_eq!(module(&found, "string").insert.text, "string::");
+}
+
+#[test]
+fn modules_to_import_follow_the_rules_of_auto_import() {
+    // One character offers none, and the list is incomplete (D-1487).
+    let main = "fn main() {\n  let n = s‸\n}\n";
+    let (found, _) = at(main, &[]);
+    assert!(
+        found.items.iter().all(|e| e.kind != EntryKind::Module),
+        "{:?}",
+        labels(&found)
+    );
+    assert!(found.incomplete);
+    // With `completion.autoImport` off, none.
+    let off = Options {
+        auto_import: false,
+        ..WITH
+    };
+    let main = "fn main() {\n  let n = str‸\n}\n";
+    let (found, _) = run(main, &[], off, StdAccess::Index(base().index()));
+    assert!(!labels(&found).contains(&"string"), "{:?}", labels(&found));
+    // An imported module comes once, through its binding, with no edit.
+    let main = "import std::string\n\nfn main() {\n  let n = str‸\n}\n";
+    let (found, _) = at(main, &[]);
+    let strings: Vec<&Entry> = found.items.iter().filter(|e| e.label == "string").collect();
+    assert_eq!(strings.len(), 1, "{:?}", labels(&found));
+    assert_eq!(strings[0].rank, rank::IMPORTED);
+    assert_eq!(strings[0].additional, Vec::new());
+    // A taken name imports with an alias, matched by the module's name
+    // (D-1395).
+    let main = "fn main() {\n  let string = 1\n  let n = str‸\n}\n";
+    let (found, _) = at(main, &[]);
+    let aliased = module(&found, "std_string");
+    assert_eq!(aliased.filter_text.as_deref(), Some("string"));
+    assert_eq!(aliased.insert.text, "std_string::");
+    assert_eq!(
+        import_line(aliased),
+        Some("import std::string as std_string\n\n")
+    );
+}
+
+#[test]
+fn before_a_path_a_module_to_import_is_written_bare() {
+    // D-2138 with D-1530: the user typed the `::`.
+    let main = "fn main() {\n  let n = str‸::length(\"a\")\n}\n";
+    let (found, text) = at(main, &[]);
+    let string = module(&found, "string");
+    assert_eq!(string.insert.text, "string");
+    assert!(parses(&applied(&text, string)));
+    assert!(!found.incomplete);
+    // One character waits for the second.
+    let main = "fn main() {\n  let n = s‸::length(\"a\")\n}\n";
+    let (found, _) = at(main, &[]);
+    assert!(!labels(&found).contains(&"string"));
+    assert!(found.incomplete);
+    // In a pattern.
+    let main = "fn f(v: Int) -> Int {\n  case v {\n    jso‸::Null => 1\n    _ => 2\n  }\n}\n";
+    let (found, _) = at(main, &[]);
+    assert_eq!(module(&found, "json").insert.text, "json");
+    // Before a turbofish no module fits (D-1525).
+    let main = "fn main() {\n  let n = str‸::<Int>(1)\n}\n";
+    let (found, _) = at(main, &[]);
+    assert!(found.items.iter().all(|e| e.kind != EntryKind::Module));
+}
+
+/// The completions at the `‸` of `main`, the text of `src/main.cheby` in
+/// package `app`, whose manifest names the path dependency `geometry` as
+/// `geo`. `geometry` has a root module and `shape`.
+fn with_dependency(main: &str) -> (Completions, String) {
+    let offset = main.find('‸').expect("a cursor");
+    let text = main.replacen('‸', "", 1);
+    let temp = Temp::package("completion_dependency", &[("main.cheby", &text)]);
+    let files = [
+        (
+            "cheby.toml",
+            "name = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ngeo = { path = \"geometry\" }\n",
+        ),
+        (
+            "geometry/cheby.toml",
+            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n",
+        ),
+        (
+            "geometry/src/main.cheby",
+            "//! G.\n\n/// The area.\npub fn area(side: Int) -> Int {\n  side * 3\n}\n",
+        ),
+        (
+            "geometry/src/shape.cheby",
+            "//! S.\n\n/// A side.\npub fn side() -> Int {\n  1\n}\n",
+        ),
+    ];
+    for (path, body) in files {
+        let path = temp.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    let path = temp.src("main.cheby");
+    let analyzed = analyze(&temp.0, &[(path.clone(), &text)]);
+    let snapshot = &analyzed.snapshot;
+    let doc = source(snapshot, &path).expect("the document");
+    let view = snapshot.file_of(&path).and_then(|f| snapshot.module_at(f));
+    let tree = view.and_then(ModuleView::tree).expect("a tree");
+    let offset = u32::try_from(offset).unwrap();
+    let std = StdAccess::Index(base().index());
+    let found = complete(snapshot, view, tree, doc.text, offset, WITH, std);
+    (found, text)
+}
+
+#[test]
+fn a_dependency_module_is_offered_by_its_key() {
+    // D-2138, D-238: written with the key of `[dependencies]`.
+    let (found, _) = with_dependency("fn main() {\n  let n = sha‸\n}\n");
+    let shape = module(&found, "shape");
+    assert_eq!(shape.description.as_deref(), Some("geo::shape"));
+    assert_eq!(shape.insert.text, "shape::");
+    assert_eq!(import_line(shape), Some("import geo::shape\n\n"));
+    // The root module is the key alone.
+    let (found, _) = with_dependency("fn main() {\n  let n = ge‸\n}\n");
+    let geo = module(&found, "geo");
+    assert_eq!(geo.description.as_deref(), Some("geo"));
+    assert_eq!(import_line(geo), Some("import geo\n\n"));
+}
+
+#[test]
+fn a_dependency_item_is_imported_by_its_key() {
+    // D-2139: auto-import takes the items of a named dependency's modules.
+    let (found, text) = with_dependency("fn main() {\n  let n = sid‸\n}\n");
+    let side = entry(&found, "shape::side");
+    assert_eq!(side.rank, rank::NOT_IMPORTED);
+    assert_eq!(side.description.as_deref(), Some("geo::shape"));
+    assert_eq!(import_line(side), Some("import geo::shape\n\n"));
+    assert!(parses(&applied(&text, side)));
+    let (found, _) = with_dependency("fn main() {\n  let n = are‸\n}\n");
+    let area = entry(&found, "geo::area");
+    assert_eq!(area.description.as_deref(), Some("geo"));
+    assert_eq!(import_line(area), Some("import geo\n\n"));
+    // An imported dependency module shows the key too (D-1507).
+    let (found, _) = with_dependency("import geo::shape\n\nfn main() {\n  let n = sid‸\n}\n");
+    let side = entry(&found, "shape::side");
+    assert_eq!(side.rank, rank::IMPORTED);
+    assert_eq!(side.description.as_deref(), Some("geo::shape"));
+    // After `|>`, as a function of another loaded module (X §4.3).
+    let (found, _) = with_dependency("fn main() {\n  let n = 2 |> are‸\n}\n");
+    let area = entry(&found, "geo::area");
+    assert_eq!(area.description.as_deref(), Some("geo"));
+    assert_eq!(import_line(area), Some("import geo\n\n"));
 }
