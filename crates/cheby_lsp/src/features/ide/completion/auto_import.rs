@@ -12,10 +12,17 @@
 //!   rank 30, above the items of modules the file does not import. They
 //!   are not capped.
 //! - **Items to import**, when `completion.autoImport` is on: the items of
-//!   the package's modules and the std modules the run loaded, by their
-//!   interfaces, and of the std modules it did not load, by std's index
-//!   (D-1372). Modules of other packages are left out of these, as
-//!   before M5 a package imports only its own and std's.
+//!   the package's modules, of the std modules the run loaded and of the
+//!   modules of the dependencies its manifest names, by their interfaces,
+//!   and of the std modules it did not load, by std's index (D-1372,
+//!   D-2139). A dependency's module is written with the dependency's key
+//!   first, `import geo::shape` (D-238). The modules of a package that
+//!   only a dependency depends on are left out, since the package cannot
+//!   import them.
+//! - **Modules to import**, when `completion.autoImport` is on, from
+//!   [`modules_to_import`]: the same modules, the file's own and those it
+//!   imports left out, offered by name, `string::` for `str`, with the
+//!   import as an additional edit (D-2138).
 //! - **Filters**: visible from the package, current, the partial word a
 //!   subsequence of the name (ignoring ASCII case), and present on every
 //!   target of the run (§12.5).
@@ -76,11 +83,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_driver::analysis::{
-    CtorFields, DefId, DefKind, ItemSig, ModuleId, ModulePath, ModuleView, Namespace, PackageId,
-    Res, ScopeSource, StdItem, builtin,
+    CtorFields, DefId, DefKind, ItemSig, ModuleId, ModulePath, ModuleView, Namespace, Res,
+    ScopeSource, StdItem, Symbol, builtin,
 };
 
-use super::items::{Entry, rank, value_fits};
+use super::items::{Entry, EntryKind, rank, value_fits};
 use super::pipe::{insert_at, is_loaded, param_names};
 use super::{CompletionCx, Items};
 use crate::features::ide::imports::{ImportPlan, import_plan, parse_path, path_text};
@@ -173,6 +180,7 @@ pub(crate) fn complete(cx: &CompletionCx<'_>, ns: Namespace, as_value: bool, out
     if !importing {
         return;
     }
+    modules_to_import(cx, out);
     indexed(cx, want, partial, &mut found);
     let mut plans: BTreeMap<String, Option<ImportPlan>> = BTreeMap::new();
     push_capped(found, out, |name, path, item| {
@@ -337,6 +345,85 @@ pub(crate) fn imported_interfaces(cx: &CompletionCx<'_>, out: &mut Items) {
     push_imported(cx, imported, want, false, out);
 }
 
+/// Pushes the modules the file does not import, by name, when
+/// `completion.autoImport` is on and the partial word has two characters
+/// (D-2138): `str‸` offers `string::` with `import std::string` as an
+/// additional edit. The modules are those auto-import takes items from:
+/// the package's own, std's, loaded or in std's index, and the modules of
+/// the dependencies the manifest names, written with the dependency's key
+/// first (D-238, D-2139). The file's own module and those it imports are
+/// left out, since [`super::items`] offers the latter at rank 30. Each
+/// matches when the partial word is a subsequence of its last segment,
+/// the `filterText` when an alias is the label (D-1395), ranks 60, shows
+/// its whole path as `labelDetails.description`, and is written as
+/// [`CompletionCx::module_text`] writes an imported module: `string::`,
+/// or `string` where a path's `::` follows (D-1530), and not at all before
+/// a turbofish (D-1525). One that [`import_plan`] refuses is left out.
+/// They are not capped: there is one per module.
+pub(crate) fn modules_to_import(cx: &CompletionCx<'_>, out: &mut Items) {
+    let partial = cx.partial_text();
+    if !cx.options.auto_import || !may_import(partial) || cx.before_turbofish() {
+        return;
+    }
+    let Some(view) = cx.resolved_view() else {
+        return;
+    };
+    // Each module by the path the package writes, with the run's own path
+    // of a loaded one; `None` for one of std's index the run did not load.
+    let mut found: BTreeMap<String, Option<ModulePath>> = BTreeMap::new();
+    for module in cx.snapshot.all_modules() {
+        let id = module.id();
+        if id == ModuleId::BUILTIN
+            || id == view.id()
+            || cx.module_binding(id).is_some()
+            || cx.snapshot.interfaces().get(id).is_none()
+        {
+            continue;
+        }
+        let (Some(written), Some(info)) =
+            (cx.snapshot.written_path(id), cx.snapshot.table().get(id))
+        else {
+            continue;
+        };
+        found.insert(path_text(&written), Some(info.path.clone()));
+    }
+    let index = cx.std.get();
+    for module in index.iter().flat_map(|index| &index.modules) {
+        found.entry(module.path.clone()).or_insert(None);
+    }
+    for (path, real) in found {
+        let Some(target) = parse_path(&path) else {
+            continue;
+        };
+        let Some(last) = target.segments().last() else {
+            continue;
+        };
+        if !matches(partial, last) {
+            continue;
+        }
+        let std = if real.is_none() { index } else { None };
+        let Some(plan) = import_plan(cx.snapshot, view, std, &target) else {
+            continue;
+        };
+        let (Some(edit), Some(text)) = (plan.edit, cx.module_text(&plan.name)) else {
+            continue;
+        };
+        let mut entry = Entry::new(
+            plan.name.as_str(),
+            EntryKind::Module,
+            rank::NOT_IMPORTED,
+            cx.insert(text),
+        );
+        if plan.name != *last {
+            entry.filter_text = Some(last.clone());
+        }
+        entry.key = Some(Symbol::of_module(real.unwrap_or_else(|| target.clone())));
+        entry.description = Some(path);
+        entry.additional = vec![edit];
+        out.push(entry);
+    }
+}
+
 /// Whether the file imports a module, whose items a partial word of two
 /// characters would offer (D-1507).
 fn imports_a_module(cx: &CompletionCx<'_>) -> bool {
@@ -443,17 +530,17 @@ fn loaded<'s>(
             continue;
         }
         // A module the file imports is offered whatever its package
-        // (D-1507); one to import must be the package's own or std's.
+        // (D-1507); one to import must be one the package can import: its
+        // own, std's or a named dependency's (D-2139).
         let binding = cx.module_binding(id);
-        if binding.is_none()
-            && (others.is_none() || (info.package != own && info.package != PackageId::STD))
-        {
+        let written = cx.snapshot.written_path(id);
+        if binding.is_none() && (others.is_none() || written.is_none()) {
             continue;
         }
         let Some(iface) = cx.snapshot.interfaces().get(id) else {
             continue;
         };
-        let path = path_text(&info.path);
+        let path = path_text(written.as_ref().unwrap_or(&info.path));
         let mut defs: Vec<DefId> = iface
             .items
             .iter_enumerated()

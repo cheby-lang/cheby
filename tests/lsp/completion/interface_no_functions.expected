@@ -88,7 +88,7 @@
   "absent": [
     "Any"
   ],
-  "count": 63,
+  "count": 64,
   "isIncomplete": false,
   "items": [
     {
@@ -138,7 +138,7 @@
     "Every",
     "Any"
   ],
-  "count": 9,
+  "count": 14,
   "isIncomplete": false,
   "items": [
     {
@@ -184,7 +184,7 @@
 
 == src/main.cheby:21:16 completion Any Every Labeled
 {
-  "count": 29,
+  "count": 33,
   "isIncomplete": false,
   "items": [
     {

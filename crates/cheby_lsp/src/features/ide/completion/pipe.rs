@@ -79,13 +79,15 @@
 use std::collections::BTreeMap;
 
 use cheby_driver::analysis::{
-    DefId, DefKind, FnSig, Generics, ItemSig, LocalKind, ModuleId, ModuleView, Namespace,
-    PackageId, Res, ScopeSource, StdItem, TextRange, Ty, TyKind, TypeHead, Verdict, accepts,
-    accepts_binding, builtin, satisfies,
+    DefId, DefKind, FnSig, Generics, ItemSig, LocalKind, ModuleId, ModuleView, Namespace, Res,
+    ScopeSource, StdItem, TextRange, Ty, TyKind, TypeHead, Verdict, accepts, accepts_binding,
+    builtin, satisfies,
 };
 use cheby_syntax::SyntaxNode;
 
-use super::auto_import::{admits, imports_an_interface, may_import, pipe_interfaces, push_capped};
+use super::auto_import::{
+    admits, imports_an_interface, may_import, modules_to_import, pipe_interfaces, push_capped,
+};
 use super::context::PathNs;
 use super::items::{
     Entry, EntryKind, Insert, escape, interface_items, module_interfaces, path_interface,
@@ -130,7 +132,7 @@ fn qualifier(cx: &CompletionCx<'_>, view: ModuleView<'_>, module: ModuleId) -> O
             edit: None,
         });
     }
-    let path = cx.snapshot.table().get(module)?.path.clone();
+    let path = cx.snapshot.written_path(module)?;
     import_plan(cx.snapshot, view, None, &path)
 }
 
@@ -264,8 +266,8 @@ fn imported_by_name(cx: &CompletionCx<'_>, view: ModuleView<'_>) -> BTreeMap<Def
 
 /// The candidates of ranks 10 to 30 (X §4.2): the head type's module, the
 /// current module, imported modules and imported functions. With
-/// `others`, also every other loaded module of the package or of std,
-/// rank 40 (X §4.3). With `completion.autoImport` off, a function whose
+/// `others`, also every other loaded module of the package, of std or of
+/// a dependency the manifest names, rank 40 (X §4.3, D-2139). With `completion.autoImport` off, a function whose
 /// module needs an import is left out (D-1486). A function imported by
 /// name is written by that name, with no import edit, at any rank.
 pub(super) fn candidates(cx: &CompletionCx<'_>, left: Ty, others: bool) -> Vec<Candidate> {
@@ -349,14 +351,14 @@ pub(super) fn candidates(cx: &CompletionCx<'_>, left: Ty, others: bool) -> Vec<C
         }
     }
     if others {
-        let own = cx.snapshot.table().get(view.id()).map(|i| i.package);
         for module in cx.snapshot.all_modules() {
             let id = module.id();
-            let package = cx.snapshot.table().get(id).map(|i| i.package);
+            // A module the package can import: its own, std's, or a named
+            // dependency's (D-2139).
             if id == ModuleId::BUILTIN
                 || id == view.id()
                 || imported.contains(&id)
-                || (package != own && package != Some(PackageId::STD))
+                || cx.snapshot.written_path(id).is_none()
             {
                 continue;
             }
@@ -465,6 +467,8 @@ pub(crate) fn complete(
     let left = left_ty(cx, lhs);
     local_functions(cx, left, out);
     module_names(cx, out);
+    // The modules the file does not import, with their import (D-2138).
+    modules_to_import(cx, out);
     // The interfaces start a path that names their functions, as
     // `xs |> Show::show`, so they come as the modules do, whatever the
     // left side's type, those to import capped with the functions
@@ -492,11 +496,7 @@ pub(crate) fn complete(
         let Some(mut entry) = cx.def_entry(candidate.def, &candidate.path, candidate.rank) else {
             continue;
         };
-        let path = cx
-            .snapshot
-            .table()
-            .get(candidate.def.module)
-            .map_or_default(|info| path_text(&info.path));
+        let path = written_text(cx, candidate.def.module);
         if candidate.path.contains("::") {
             entry.filter_text = Some(name.to_owned());
             entry.description = Some(path.clone());
@@ -595,6 +595,20 @@ fn std_call(
     };
     entry.additional = plan.edit.clone().into_iter().collect();
     Some(entry)
+}
+
+/// The path of `module` as the package writes it in an import (D-238),
+/// else its own path.
+pub(super) fn written_text(cx: &CompletionCx<'_>, module: ModuleId) -> String {
+    cx.snapshot.written_path(module).map_or_else(
+        || {
+            cx.snapshot
+                .table()
+                .get(module)
+                .map_or_default(|info| path_text(&info.path))
+        },
+        |path| path_text(&path),
+    )
 }
 
 /// Whether the run loaded the module at `path`, so its items come from

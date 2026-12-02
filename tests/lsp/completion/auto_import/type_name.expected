@@ -47,7 +47,7 @@
 
 == src/main.cheby:4:17 completion duration::Duration
 {
-  "count": 22,
+  "count": 23,
   "isIncomplete": false,
   "items": [
     {

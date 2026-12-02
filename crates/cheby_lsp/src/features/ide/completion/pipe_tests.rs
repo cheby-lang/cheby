@@ -273,7 +273,9 @@ fn std_modules_the_run_did_not_load_rank_sixty() {
         let unloaded: Vec<_> = found
             .items
             .iter()
+            // The modules to import are D-2138's, not functions.
             .filter(|e| e.rank == rank::NOT_IMPORTED || e.rank == rank::NOT_IMPORTED + 5)
+            .filter(|e| e.kind != EntryKind::Module)
             .collect();
         seen |= !unloaded.is_empty();
         for item in unloaded {
@@ -334,9 +336,11 @@ fn before_a_written_path_only_modules_and_interfaces_are_offered_bare() {
     let string = entry(&found, "string");
     assert_eq!(string.insert.text, "string");
     assert!(parses(&applied(&text, string)));
-    // With `completion.autoImport` on, nothing to import either.
+    // With `completion.autoImport` on, no item to import either, only
+    // the modules to import, written bare (D-2138).
     let (found, _) = at(main, IMPORTING);
-    assert_eq!(labels(&found), ["list", "string", "Show"]);
+    assert_eq!(labels(&found), ["list", "string", "Show", "result", "set"]);
+    assert_eq!(entry(&found, "set").insert.text, "set");
     // The same word with no `::` after it offers both kinds.
     let bare = main.replace("st‸::length", "st‸");
     let (found, _) = at(&bare, IMPORTING);
@@ -348,11 +352,14 @@ fn before_a_written_path_only_modules_and_interfaces_are_offered_bare() {
     };
     assert!(through(false), "{:?}", labels(&found));
     assert!(through(true), "{:?}", labels(&found));
-    // A short partial gets no incomplete mark there, since nothing to
-    // import fits (D-1525, D-1530).
+    // A short partial gets an incomplete mark there, since the modules to
+    // import come at the second character (D-2138), and none with
+    // `completion.autoImport` off (D-1525, D-1530).
     let short = main.replace("st‸::length", "s‸::length");
     let (found, _) = at(&short, IMPORTING);
     assert_eq!(labels(&found), ["list", "string", "Show"]);
+    assert!(found.incomplete);
+    let (found, _) = at(&short, ON);
     assert!(!found.incomplete);
 }
 
@@ -420,7 +427,7 @@ fn a_function_written_through_its_module_is_labelled_by_the_path() {
     let qualified: Vec<_> = found
         .items
         .iter()
-        .filter(|e| !e.additional.is_empty())
+        .filter(|e| !e.additional.is_empty() && e.kind != EntryKind::Module)
         .collect();
     assert!(!qualified.is_empty(), "{:?}", labels(&found));
     for item in qualified {

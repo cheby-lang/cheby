@@ -464,6 +464,49 @@ impl Snapshot {
             .map(|(key, _)| key)
     }
 
+    /// The path the package writes in an import of module `id`: its own
+    /// path for a module of the package or of std, and for a dependency's
+    /// module the path with the key of `[dependencies]` in place of the
+    /// package's identity (D-238), `geo::shape` for `geometry#0.1::shape`.
+    /// `None` for a module of a package that the manifest does not name,
+    /// which the package cannot import, and for the builtin module.
+    #[must_use]
+    pub fn written_path(&self, id: ModuleId) -> Option<ModulePath> {
+        if id == ModuleId::BUILTIN {
+            return None;
+        }
+        let info = self.front.modules.get(id)?;
+        if info.package == PackageId::LOCAL || info.package == PackageId::STD {
+            return Some(info.path.clone());
+        }
+        let (identity, rest) = info.path.segments().split_first()?;
+        let key = self.dependency_key(identity)?;
+        Some(
+            rest.iter()
+                .fold(ModulePath::root(key), |path, s| path.child(s.as_str())),
+        )
+    }
+
+    /// The module that `path`, as the package writes it in an import,
+    /// names: a module of the package or of std by its own path, a
+    /// dependency's by the key of `[dependencies]` its path starts with
+    /// (D-238). The inverse of [`Self::written_path`].
+    #[must_use]
+    pub fn find_written(&self, path: &ModulePath) -> Option<ModuleId> {
+        if let Some(id) = self.front.modules.find(path) {
+            return self
+                .written_path(id)
+                .is_some_and(|w| w == *path)
+                .then_some(id);
+        }
+        let (key, rest) = path.segments().split_first()?;
+        let (_, identity) = self.front.names.root_keys().find(|&(k, _)| k == key)?;
+        let real = rest
+            .iter()
+            .fold(ModulePath::root(identity), |p, s| p.child(s.as_str()));
+        self.front.modules.find(&real)
+    }
+
     /// Every module of the run, by id and by path.
     #[must_use]
     pub const fn table(&self) -> &ModuleTable {

@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 12,
-          "line": 13
+          "line": 14
         },
         "start": {
           "character": 10,
-          "line": 13
+          "line": 14
         }
       },
       "severity": 1,
@@ -29,11 +29,11 @@
       "range": {
         "end": {
           "character": 11,
-          "line": 16
+          "line": 17
         },
         "start": {
           "character": 10,
-          "line": 16
+          "line": 17
         }
       },
       "severity": 1,
@@ -48,11 +48,11 @@
       "range": {
         "end": {
           "character": 7,
-          "line": 18
+          "line": 19
         },
         "start": {
           "character": 6,
-          "line": 18
+          "line": 19
         }
       },
       "severity": 2,
@@ -70,11 +70,11 @@
       "range": {
         "end": {
           "character": 12,
-          "line": 18
+          "line": 19
         },
         "start": {
           "character": 10,
-          "line": 18
+          "line": 19
         }
       },
       "severity": 1,
@@ -83,14 +83,14 @@
   ]
 }
 
-== src/main.cheby:14:13 completion string Show string::starts_with main `let`
+== src/main.cheby:15:13 completion string Show string::starts_with main `let`
 {
   "absent": [
     "string::starts_with",
     "main",
     "let"
   ],
-  "count": 2,
+  "count": 13,
   "isIncomplete": false,
   "items": [
     {
@@ -105,11 +105,11 @@
         "range": {
           "end": {
             "character": 12,
-            "line": 13
+            "line": 14
           },
           "start": {
             "character": 10,
-            "line": 13
+            "line": 14
           }
         }
       }
@@ -124,11 +124,11 @@
         "range": {
           "end": {
             "character": 12,
-            "line": 13
+            "line": 14
           },
           "start": {
             "character": 10,
-            "line": 13
+            "line": 14
           }
         }
       }
@@ -136,7 +136,7 @@
   ]
 }
 
-== src/main.cheby:14:13 apply string
+== src/main.cheby:15:13 apply string
 {
   "item": {
     "kind": 9,
@@ -150,23 +150,24 @@
       "range": {
         "end": {
           "character": 12,
-          "line": 13
+          "line": 14
         },
         "start": {
           "character": 10,
-          "line": 13
+          "line": 14
         }
       }
     }
   },
   "text": [
-    "// @decisions: D-1521, D-1525, D-1530",
+    "// @decisions: D-1521, D-1525, D-1530, D-2138",
     "//! `st::length` in a file that imports `std::string`: where `::` follows",
     "//! the word, no item written through a module path is offered, of an",
     "//! imported module or to import, so `string::starts_with` cannot write",
     "//! `string::starts_with::length`. Only what a path starts with is: the",
     "//! module's name, written bare, and the interfaces, so not the local `n`.",
-    "//! A partial of one character there does not mark the list incomplete.",
+    "//! A partial of one character there marks the list incomplete, since the",
+    "//! modules to import, `string` among them, come at the second.",
     "//! With no `::` after the word, the same item is offered (type error",
     "//! state).",
     "",
@@ -186,13 +187,13 @@
   ]
 }
 
-== src/main.cheby:17:12 completion string n
+== src/main.cheby:18:12 completion string n
 {
   "absent": [
     "n"
   ],
   "count": 2,
-  "isIncomplete": false,
+  "isIncomplete": true,
   "items": [
     {
       "kind": 9,
@@ -206,11 +207,11 @@
         "range": {
           "end": {
             "character": 11,
-            "line": 16
+            "line": 17
           },
           "start": {
             "character": 10,
-            "line": 16
+            "line": 17
           }
         }
       }
@@ -218,9 +219,9 @@
   ]
 }
 
-== src/main.cheby:19:13 completion string::starts_with
+== src/main.cheby:20:13 completion string::starts_with
 {
-  "count": 130,
+  "count": 141,
   "isIncomplete": true,
   "items": [
     {
@@ -243,11 +244,11 @@
         "range": {
           "end": {
             "character": 12,
-            "line": 18
+            "line": 19
           },
           "start": {
             "character": 10,
-            "line": 18
+            "line": 19
           }
         }
       }

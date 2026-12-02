@@ -3545,3 +3545,14 @@ Open:
 - CRC32C, SHA-3 and a password hash such as Argon2 were not asked for.
 
 Stdlib: `digest.md`, `uuid.md`, `secret.md`, `README.md`. Spec: §3.2, §3.13, §4.5, §9.5, §12.5.3. No new diagnostic code. Tree-sitter: no grammar change.
+
+## 2026-12-02: Module names in completion
+
+Goal: completion offers the modules a file has not imported yet, std's, the package's and its dependencies', by name, with the import.
+
+- **D-2138 Completion offers the modules to import by name**: With `completion.autoImport` on and a partial word of at least two characters, completion in an expression, in a type, after `|>` and before a path's `::` also offers the modules the file does not import: the package's own, std's, loaded or in std's index, and those of the dependencies the manifest names (D-2139). So `str‸` offers `string::`, which adds `import std::string`. A module matches when the partial word is a subsequence of its last segment. Its label is the name the import binds, an alias on a clash with the last segment as `filterText` (D-1395), its `labelDetails.description` is its path as an import writes it, and it ranks 60, as other names to import do. It is written `string::`, or `string` where a path's `::` follows (D-1530), and is not offered before a turbofish (D-1525). In a pattern a module comes only before `::`, as an imported one does. A shorter partial word gives none, and the list is incomplete, before `::` too, so the client asks again at the second character. Why: the user asked for it. Before, `str` offered `string::starts_with` and its siblings, never `string::`, so a path through a module not yet imported started with writing the import by hand. The user chose the package's modules besides std's and the dependencies', the `completion.autoImport` gate over offering them always, and the second character over the first, where one letter would list dozens of modules. D-1507 rejected listing every item of a module whose name matches; the module itself is one item. Extends `features.md` §4.4. Refines D-1487, D-1525, D-1530.
+- **D-2139 Auto-import takes the items of dependencies**: Auto-import, and the candidates after `|>` that need an import, take the items of the modules of the dependencies the manifest names, as they take the package's and std's. A dependency's module is written with the dependency's key first, `import geo::shape` for the module `shape` of the package the manifest names `geo` (D-238), and its `labelDetails.description` is that path, also when the file imports it. The modules of a package that only a dependency depends on are left out, since the package cannot import them. Why: the user chose it with D-2138. The language server came before dependencies (D-1856, D-1881) and left their modules out, which its code said held "before M5". Extends D-1479, D-1507.
+
+Open:
+
+- Completion after `import` lists the package's and std's modules, not the dependencies' (`features.md` §4.1).

@@ -11,7 +11,10 @@
 //!   name would clash with a local or an item (E0044, E0041, D-1395).
 //! - A module that imports the file's module, directly or not, is refused,
 //!   since the import would close a cycle (E0040). So is the module itself,
-//!   a std module std does not ship, and a module of another package. In a
+//!   a std module std does not ship, and a module of a package that the
+//!   manifest's `[dependencies]` does not name. A dependency's module is
+//!   written as the package writes it, with the dependency's key first
+//!   (D-238). In a
 //!   std checkout, std's modules are the session's own: the cycle rule
 //!   holds among them, and a std module the checkout lacks is refused
 //!   (D-1700).
@@ -47,10 +50,11 @@ pub(crate) struct ImportPlan {
 
 /// How code in `view`, a module of `snapshot`, names the module at
 /// `target`, such as `std::list`. `std` knows the std modules the run did
-/// not load. `None` when the module cannot be imported here without an
-/// error: the module itself, a module that imports it (E0040), a std
-/// module std does not ship, a module of another package, or a module
-/// with no resolution to read names from.
+/// not load. A dependency's module is named by the path the package writes,
+/// `geo::shape` (D-238). `None` when the module cannot be imported here
+/// without an error: the module itself, a module that imports it (E0040),
+/// a std module std does not ship, a module of a package the manifest does
+/// not name, or a module with no resolution to read names from.
 pub(crate) fn import_plan(
     snapshot: &Snapshot,
     view: ModuleView<'_>,
@@ -62,9 +66,11 @@ pub(crate) fn import_plan(
     if view.path() == Some(target) {
         return None;
     }
+    // The path as written, or a run's own path of a module, as a type's
+    // printed source names its modules.
     let loaded = snapshot
-        .table()
-        .find(target)
+        .find_written(target)
+        .or_else(|| snapshot.table().find(target))
         .filter(|&id| snapshot.interfaces().get(id).is_some());
     if let Some(id) = loaded
         && let Some(&name) = resolved.scope.import_names().modules.get(&id)
@@ -99,7 +105,9 @@ pub(crate) fn import_plan(
 }
 
 /// Whether `view` may import the module at `target`: a std module std
-/// ships, or a module of its own package that does not import it. In a
+/// ships, a module of its own package that does not import it, or a
+/// module of a dependency the manifest names, which never imports it
+/// (D-238). In a
 /// std checkout, std's modules are the session's own (D-1700): one that
 /// imports `view` is refused (E0040), and a module the run did not load
 /// is not in the checkout, so importing it is E0039.
@@ -121,7 +129,11 @@ fn importable(
                 return !snapshot.is_std_checkout() || !imports_module(snapshot, id, view.id());
             }
             let ours = table.get(view.id()).map(|i| i.package);
-            !is_std && ours == Some(theirs.package) && !imports_module(snapshot, id, view.id())
+            if ours == Some(theirs.package) {
+                return !is_std && !imports_module(snapshot, id, view.id());
+            }
+            // A dependency's module, found by the key the manifest gives it.
+            !is_std && snapshot.written_path(id).is_some_and(|w| w == *target)
         }
         // A std module the run did not load: one std ships, by its index.
         None => {

@@ -43,6 +43,29 @@ fn at(main: &str) -> (Completions, String) {
     run(main, &[SHAPE], WITH, StdAccess::Index(base().index()))
 }
 
+/// The labels of the modules the file imports, without the modules to
+/// import (D-2138).
+fn bound_modules(found: &Completions) -> Vec<&str> {
+    found
+        .items
+        .iter()
+        .filter(|e| e.kind == EntryKind::Module && e.rank == rank::IMPORTED)
+        .map(|e| e.label.as_str())
+        .collect()
+}
+
+/// Asserts that `found` offers `std::string` as a module to import, written
+/// bare before the path's `::` (D-2138).
+fn offers_string_to_import(found: &Completions) {
+    let string = found
+        .items
+        .iter()
+        .find(|e| e.kind == EntryKind::Module && e.description.as_deref() == Some("std::string"))
+        .expect("std::string to import");
+    assert_eq!(string.insert.text, "string");
+    assert_eq!(string.additional.len(), 1);
+}
+
 /// The labels of `found`'s items of `kind`.
 fn of_kind(found: &Completions, kind: EntryKind) -> Vec<&str> {
     found
@@ -91,21 +114,27 @@ fn before_a_path_an_expression_offers_modules_and_interfaces() {
     // function and constant, the local, the name imported by name, the
     // keywords, the snippets and the prelude's constructors are left out.
     let (found, text) = at(&body("let n = st‸::length(\"a\")"));
-    assert_eq!(of_kind(&found, EntryKind::Module), MODULES);
+    assert_eq!(bound_modules(&found), MODULES);
+    offers_string_to_import(&found);
     let mut interfaces = vec!["Show", "shape::Shape"];
     interfaces.extend(OPS);
     interfaces.sort_unstable();
     let mut offered = of_kind(&found, EntryKind::Interface);
     offered.sort_unstable();
     assert_eq!(offered, interfaces);
+    // Nothing else, the modules to import aside (D-2138).
     assert_eq!(
-        found.items.len(),
+        found
+            .items
+            .iter()
+            .filter(|e| e.rank != rank::NOT_IMPORTED)
+            .count(),
         MODULES.len() + interfaces.len(),
         "{:?}",
         labels(&found)
     );
-    // Nothing more comes at the second character, so the list is complete
-    // (D-1525).
+    // The partial word has two characters, so the list is complete
+    // (D-1525, D-2138).
     assert!(!found.incomplete);
     // The modules rank 30, a bare interface by where it comes from, one
     // through its module 30 (D-1507).
@@ -126,10 +155,17 @@ fn before_a_path_an_expression_offers_modules_and_interfaces() {
     let alias = entry(&found, "l");
     assert_eq!(alias.description.as_deref(), Some("std::list"));
     assert!(applied(&text, alias).contains("let n = l::length(\"a\")"));
-    // A short partial gives the same complete list.
+    // A short partial gives the same list but the modules to import, which
+    // come at the second character, so it is incomplete (D-2138).
     let (short, _) = at(&body("let n = s‸::length(\"a\")"));
-    assert_eq!(labels(&short), labels(&found));
-    assert!(!short.incomplete);
+    let found_not_to_import: Vec<&str> = found
+        .items
+        .iter()
+        .filter(|e| e.rank != rank::NOT_IMPORTED)
+        .map(|e| e.label.as_str())
+        .collect();
+    assert_eq!(labels(&short), found_not_to_import);
+    assert!(short.incomplete);
     // A statement's start is an expression too.
     let (statement, _) = at(&body("st‸::length(\"a\")"));
     assert_eq!(labels(&statement), labels(&found));
@@ -247,7 +283,8 @@ fn before_a_path_after_a_pipe_offers_modules_and_interfaces() {
     // D-1530 after `|>`: the stage's path starts with a module or an
     // interface, as `xs |> Show::show`. No function is offered.
     let (found, text) = at(&body("let t = xs |> st‸::length"));
-    assert_eq!(of_kind(&found, EntryKind::Module), MODULES);
+    assert_eq!(bound_modules(&found), MODULES);
+    offers_string_to_import(&found);
     assert!(labels(&found).contains(&"Show"));
     assert!(labels(&found).contains(&"shape::Shape"));
     assert_eq!(of_kind(&found, EntryKind::Function), Vec::<&str>::new());

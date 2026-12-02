@@ -1,0 +1,12 @@
+// @decisions: D-2138
+//! `str`: the module `std::string`, which the file does not import, is
+//! offered by name, written `string::`, with its import as an additional
+//! edit. Where a path's `::` follows the word it is written bare, and the
+//! file then parses.
+
+fn main() {
+  let a = str
+  //         ^ completion string
+  let n = str::length("a")
+  //         ^ apply string
+}
