@@ -5,6 +5,8 @@ extend-exclude = [
   # Test vectors of hexadecimal floats.
   "crates/cheby_runtime/src/num/math/testdata/*.wc",
   "*.lock",
+  # Third-party sources, as published (D-2143).
+  "vendor/",
 ]
 
 [default]

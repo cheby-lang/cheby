@@ -1714,8 +1714,12 @@ fn with_fiber_cache<'a, R>(
 }
 
 /// Charges `ctx`'s domain, or without a fiber the host's, for `objects`
-/// objects of `bytes` bytes freed (a negative `objects`).
+/// objects of `bytes` bytes freed (a negative `objects`), then lets the
+/// global allocator collect when that free was large (D-2145). Every free
+/// that is not on the inline path ends here, outside the block cache's
+/// borrow.
 fn charge_freed(ctx: Option<&ExecCtx>, objects: i64, bytes: u64) {
+    trim::after_free(bytes);
     let bytes = i64::try_from(bytes).unwrap_or(i64::MAX).saturating_neg();
     if let Some(ctx) = ctx {
         ctx.domain().charge_through(ctx, objects, bytes);
