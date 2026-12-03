@@ -912,3 +912,32 @@ Nothing on the path of a resume changed, and every difference is within the benc
 A worker kept busy, two looks in a row finding a fiber running, keeps what it freed however rarely it allocates: a heartbeat that works 20 ms in every 100 ms holds its 115 MB. Under `cheby run` the compiler's thread, and in every program the blocking pool's threads, keep the pages of their own heaps: no worker collects them.
 
 `cheby lsp` has no workers that trim, and stays as it is. On a generated project of 22K lines in 81 modules (`target/determinism/a/bench-wide`), a debug build idles at a macOS footprint of 87.7 MB after opening it and 105.2 MB after ten edits; with `MIMALLOC_PURGE_DELAY=0`, at 75.5 MB and 93.3 MB, so a purge alone would return about 12 MB.
+
+## 2026-12-03: the peak memory of `binary_trees` (D-2143 to D-2145)
+
+`binary_trees`' executable peaked at 57.6 MiB RSS, while the runtime's counter (`CHEBY_RT_STATS=1`) put its live data at 25.2 MB: the stretch tree's 1,048,575 nodes of 24 bytes. Koka, with the same design, peaks at 26.8 MB. The rest was mimalloc's, and a C program with mimalloc and no Cheby code reproduces it.
+
+- mimalloc's default minimum alignment of 16 rounds a 24-byte request up to a 32-byte block. Koka builds mimalloc with `MI_MAX_ALIGN_SIZE=8`; the workspace now does too, through a copy of `libmimalloc-sys` in `vendor/` (D-2143).
+- An arena is split into chunks of 32 MiB. A small page goes to a chunk of the small bin before a chunk without a bin, and the first chunk, which starts with the arena's own data, never got a bin. Once a second chunk held a small page, every later tree took fresh memory there, and the pages the stretch tree emptied in the first chunk stayed resident until the one-second purge delay. In the C program, the long-lived tree reused 68,000 of its 524,287 nodes' worth of freed memory. The copy changes the rule, so the first block taken from a chunk without a bin gives it one (D-2144).
+- A free that releases at least 4 MiB empties the block cache and calls `mi_collect(true)` at once, so the pages it emptied are purged then and not a second later (D-2145). On macOS this lowers the footprint, but not the RSS that `/usr/bin/time -l` reports: purged pages stay resident there until the system needs them.
+
+Executables built with `cheby build --release`, median of three runs on the Apple M3:
+
+| Benchmark        | RSS before | RSS after | Footprint before | Footprint after | Time before | Time after |
+| ---------------- | ---------: | --------: | ---------------: | --------------: | ----------: | ---------: |
+| `binary_trees`   |   57.6 MiB |  28.2 MiB |         56.5 MiB |        27.0 MiB |      0.89 s |     0.87 s |
+| `json_roundtrip` |  193.9 MiB | 175.4 MiB |        191.8 MiB |       172.9 MiB |      2.77 s |     2.77 s |
+| `word_freq`      |  230.9 MiB | 228.2 MiB |        227.2 MiB |       223.7 MiB |      1.93 s |     1.82 s |
+
+The other nine programs moved by at most 0.2 MiB. `lru_cache`'s wall time spread from 7.5 s to 10 s in both builds, so it was read by counters, five runs each:
+
+| Benchmark        | Instructions | Cycles |
+| ---------------- | -----------: | -----: |
+| `lru_cache`      |        +0.1% |  −0.7% |
+| `binary_trees`   |        −0.1% |  −1.6% |
+| `json_roundtrip` |          0.0 |  −0.8% |
+| `word_freq`      |        +0.1% |  +1.1% |
+
+Each change alone, `binary_trees`' RSS over repeated runs: the alignment, 49.8 MiB; the alignment and the collect, 49.8 MiB in ten runs of ten; with the block cache emptied too, 28.2 MiB in 11 runs of 20 and 49.8 MiB in the rest; the alignment and the chunk-bin patch, with or without the collect, 28.2 MiB in 19 runs of 20; all three with the block cache emptied, as built, 28.2 MiB in 330 runs of 330.
+
+The runs at 50 MB came from the block cache. A drain frees the root first, and the first 512 blocks it frees stay in the cache: the root and the top of the stretch tree, allocated last and so in its last pages, which lie in the arena's second chunk. Those pages stay live through the collect, the second chunk keeps its small bin, and when the search for a page starts at that chunk the long-lived tree takes its fresh memory. Which chunk the search starts at depends on the worker thread: with one worker the cache made every run peak at 50 MB, with two 4 runs of 50, with the default 7 runs of 100. Emptying the cache before the collect leaves the second chunk empty, it loses its bin, and the long-lived tree reuses the first chunk. `cheby run` of `binary_trees` peaks at 43 MiB, from 51 to 67 MiB; the rest is the compiler thread's heap (D-2141's Open item). A cold `cheby build` of `hello_world` retires 15.1 G instructions and peaks at about 125 MiB in both builds.

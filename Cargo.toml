@@ -2,7 +2,8 @@
 resolver = "3"
 members = ["crates/*", "bench/baselines", "bench/gen", "tests/support", "xtask"]
 # cargo-fuzz targets need a nightly toolchain and their own lockfile.
-exclude = ["fuzz"]
+# The patched copy of libmimalloc-sys (D-2143) is a dependency, not a member.
+exclude = ["fuzz", "vendor/libmimalloc-sys"]
 
 [workspace.package]
 version = "0.1.0"
@@ -262,4 +263,7 @@ strip = "debuginfo"
 # deny.toml's allow-git entry. A patch, not a git dependency, so rustyline
 # uses the same copy.
 [patch.crates-io]
+# mimalloc with an 8-byte minimum alignment and a size bin for the first chunk of an arena
+# (D-2143, D-2144, vendor/libmimalloc-sys/CHEBY.md).
+libmimalloc-sys = { path = "vendor/libmimalloc-sys" }
 unicode-segmentation = { git = "https://github.com/unicode-rs/unicode-segmentation", rev = "2368a49833e4b6dd0e933a8485dd96599e72c870" }

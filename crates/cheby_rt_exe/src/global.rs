@@ -22,7 +22,8 @@ unsafe extern "C" {
 }
 
 /// Collects the calling thread's mimalloc heap and gives free memory back
-/// to the system now, for an idle worker's trim (D-2141). With `force`,
+/// to the system now, for an idle worker's trim (D-2141) and after a large
+/// free (D-2145). With `force`,
 /// mimalloc v3 frees the thread's retired pages and every page of the
 /// thread's heap with no live block, full pages included, after taking in
 /// the blocks other threads freed into them; then it purges every arena of
