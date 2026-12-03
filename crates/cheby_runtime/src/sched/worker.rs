@@ -84,6 +84,29 @@
 //! ends and before its slot can be marked `DEAD`: at a halt, at a stop's
 //! exit, and when it retires. A slot a teardown skipped or a halt froze is
 //! never retired, so it never enters the cache (MEM-W1-1).
+//!
+//! # Trimming when idle (D-2141)
+//!
+//! The monitor counts a worker as busy when two looks in a row find it
+//! running a fiber. A worker that has not been busy for one second, and
+//! that has run a fiber since it was last asked, is asked to trim itself,
+//! at most once a second (module `monitor`). The monitor stores the
+//! worker's resume count as the request ([`WorkerShared::ask_to_trim`]) and unparks
+//! the worker without taking it out of the parked list, as a retirement
+//! does. The worker, back from its parker and still registered as parked,
+//! takes the request: if its resume count is still the request's, and it
+//! is live and the runtime does not stop, it gives its block cache back to
+//! the global allocator and calls the allocator's collect, if the binary
+//! registered one (`alloc::set_idle_collect`); a request it ran a fiber
+//! after is dropped. Then it parks again. It stays registered as parked
+//! meanwhile, so the idle protocol and the deadlock trigger (D-860) see no
+//! change, and a notifier that picks it during the trim leaves a wake its
+//! next park returns with at once. While it trims, nobody may hold the
+//! poller; the monitor fires due timers and polls the sockets meanwhile,
+//! as it does while every worker runs a fiber. Nothing on the path of a
+//! resume changes: the resume count is the one the monitor already reads.
+//! The slot cache is not trimmed: its slots' pages were given back by
+//! D-749's deep release.
 
 use std::ptr;
 use std::sync::OnceLock;
@@ -244,6 +267,10 @@ pub(crate) struct WorkerShared {
     running: AtomicPtr<ExecCtx>,
     /// How many fibers it has resumed; the monitor compares samples.
     resumes: AtomicU64,
+    /// The resume count at which the monitor asked the worker to trim
+    /// itself, or 0 (D-2141): set by the monitor, taken by the worker when
+    /// its park returns.
+    trim_request: AtomicU64,
     /// Held by the monitor while it looks at this worker and interrupts its
     /// running fiber.
     gate: Mutex<()>,
@@ -297,6 +324,7 @@ impl WorkerShared {
             saved: std::cell::UnsafeCell::new(Saved::EMPTY),
             running: AtomicPtr::new(ptr::null_mut()),
             resumes: AtomicU64::new(0),
+            trim_request: AtomicU64::new(0),
             gate: Mutex::new(()),
             looking: AtomicBool::new(false),
             life: AtomicU8::new(life::DEAD),
@@ -570,6 +598,21 @@ impl WorkerShared {
         self.resumes.load(Ordering::Relaxed)
     }
 
+    /// Asks the worker to trim itself if its resume count is still
+    /// `resumes` when it reads the request (D-2141). The monitor calls it,
+    /// then unparks the worker.
+    pub(super) fn ask_to_trim(&self, resumes: u64) {
+        self.trim_request.store(resumes, Ordering::SeqCst);
+    }
+
+    /// Takes the monitor's request to trim, or 0 if there is none.
+    fn take_trim_request(&self) -> u64 {
+        if self.trim_request.load(Ordering::Relaxed) == 0 {
+            return 0;
+        }
+        self.trim_request.swap(0, Ordering::SeqCst)
+    }
+
     /// The monitor's gate.
     pub(super) fn gate(&self) -> &Mutex<()> {
         &self.gate
@@ -625,6 +668,11 @@ pub(super) fn main(shared: &Shared, index: usize) {
     let Some(me) = shared.worker(index) else {
         return;
     };
+    // A new thread in the slot has resumed nothing, so the monitor does
+    // not ask it to trim before its first fiber (D-2141). The count and
+    // any request left are the thread's that ended here before.
+    me.resumes.store(0, Ordering::Relaxed);
+    me.trim_request.store(0, Ordering::SeqCst);
     let seed = u64::try_from(index)
         .unwrap_or(0)
         .wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -811,7 +859,8 @@ impl Worker<'_> {
     }
 
     /// Parks the worker's thread until it is notified or the runtime
-    /// stops. Returns whether it wakes up searching.
+    /// stops. Returns whether it wakes up searching. A wake from the
+    /// monitor that leaves it parked may ask it to trim itself (D-2141).
     fn park(&mut self) -> bool {
         let shared = self.shared;
         let parked = shared
@@ -841,7 +890,40 @@ impl Worker<'_> {
             if !shared.idle.is_parked(self.index) {
                 return true;
             }
+            // Still parked: the wake was for the poller, a timer it fired,
+            // the monitor's request to trim, or nothing. A request that
+            // arrives as the worker leaves the parked list stays until a
+            // later park, where its resume count has moved on.
+            let asked = self.me.take_trim_request();
+            if asked != 0 {
+                self.trim(asked);
+            }
         }
+    }
+
+    /// Trims this parked worker on the monitor's request `asked` (D-2141):
+    /// gives its block cache back to the global allocator and calls the
+    /// allocator's collect, unless it resumed a fiber since the monitor
+    /// read its count, it is no longer live, or the runtime stops. It stays
+    /// registered as parked meanwhile, so a notifier may pick it; the wake
+    /// is kept in its parker's state, and its next park returns at once.
+    #[cold]
+    #[inline(never)]
+    fn trim(&self, asked: u64) {
+        // The count is this thread's own; the life word is read exactly,
+        // as `park` does.
+        if asked != self.me.resumes() || self.me.life() != life::LIVE || self.shared.stopping() {
+            #[cfg(test)]
+            self.shared.probe.trim_dropped();
+            return;
+        }
+        #[cfg(test)]
+        let before = crate::alloc::cached_blocks();
+        crate::alloc::trim_thread();
+        #[cfg(test)]
+        self.shared
+            .probe
+            .trimmed(self.index, before, crate::alloc::cached_blocks());
     }
 
     /// Retires this worker (module documentation; D-689): hands its runnext

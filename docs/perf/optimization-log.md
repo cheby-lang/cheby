@@ -814,3 +814,101 @@ The block cache at larger fixed sizes, in cycles:
 
 The tree and the field lookup of `std::json` are most of what is left, and they need new standard-library names. List and string kernels that allocate without the fiber's context read it from thread-local storage, about 2.6% of `json_roundtrip`'s samples.
 
+## 2026-12-03: an idle worker returns its memory (D-2141)
+
+A program that built a map of 1.5 million entries, dropped it and slept kept its 115 MB for the whole sleep: mimalloc purges only inside its own calls, and the block cache keeps up to 512 freed blocks per class, each of which pins its page. Now the monitor asks idle workers to trim themselves. It counts a worker as busy when two looks in a row find it running a fiber. A worker that has not been busy for one second, and that has run a fiber since it was last asked, is asked to trim itself, at most once a second. The worker, still registered as parked, gives its block cache back and calls `mi_collect(true)`, which frees the empty pages of its heap and purges every arena of the process at once, unless it ran a fiber after the request. `cheby` and the runtime archive register the collect with `alloc::set_idle_collect`; the archive does it in its entry symbol `cheby_rt_main`, which then calls the runtime's function of that name (D-2142).
+
+One look that finds a fiber running is not enough: a worker that starts a fiber while the monitor is backed off kicks it, and the look that follows comes right after the fiber started. With one look, a heartbeat that works 1 ms every 100 ms was found running at nearly every kicked look and never trimmed (115 MB held at 1 and 8 threads); with two it trims. What was tried first, a worker that trims itself after a timed park of one second, was replaced because a heartbeat never stays parked that long.
+
+### Idle memory
+
+Physical footprint on macOS (`vmmap --summary`, at 4 s) and RSS on Linux (`/proc/<pid>/status`, at 4 s, Docker on the same machine, linux/aarch64, 8 CPUs). Executables built by a debug toolchain with `cheby build --release`; two runs each, a range where they differ. Under `cheby run --release` the reading is at 5 s, and the Linux numbers are of a second run, since the first in a fresh container also builds the cached std (317 MB before, 176 MB after). macOS's `ps` RSS mostly stays at 115 MB after the trim, since it still counts the purged pages.
+
+| Scenario                                | Threads |      macOS before |       macOS after |  Linux before | Linux after |
+| --------------------------------------- | ------: | ----------------: | ----------------: | ------------: | ----------: |
+| One fiber builds, drops and sleeps      |       8 |          115.0 MB |     3.4 to 3.5 MB |        124 MB |       12 MB |
+|                                         |       1 |          114.3 MB |     2.8 to 2.9 MB |        122 MB |       10 MB |
+| Built on one fiber, dropped by another  |       8 |          115.0 MB |     3.4 to 3.5 MB | 119 to 124 MB |       12 MB |
+|                                         |       1 |          114.4 MB |            3.0 MB |        122 MB |       10 MB |
+| Four fibers build and drop at once      |       8 |          114.0 MB |     3.8 to 3.9 MB |        124 MB | 13 to 15 MB |
+|                                         |       1 |     101 to 104 MB |            3.0 MB | 110 to 114 MB |       11 MB |
+| A heartbeat every 100 ms after the drop |       8 |          114.9 MB |     3.3 to 3.4 MB |        124 MB | 12 to 15 MB |
+|                                         |       1 |          114.4 MB |            2.9 MB |        122 MB |       10 MB |
+| The same, each beat working 1 ms        |       8 | 114.9 to 115.0 MB |     3.2 to 3.4 MB |        124 MB | 12 to 13 MB |
+|                                         |       1 |          114.4 MB |     2.9 to 3.0 MB |        122 MB | 10 to 11 MB |
+| The same, each beat working 20 ms       |       8 |          115.0 MB | 114.9 to 115.2 MB |        124 MB |      124 MB |
+|                                         |       1 | 114.3 to 114.4 MB |          114.4 MB |        122 MB |      122 MB |
+| Idle in `io::read_line`                 |       8 |          114.8 MB |     3.5 to 3.6 MB |        124 MB |       12 MB |
+|                                         |       1 |          114.3 MB |            3.1 MB |        122 MB | 10 to 11 MB |
+| The first program under `cheby run`     |       8 |          126.0 MB |   17.2 to 17.3 MB |        183 MB |       75 MB |
+|                                         |       1 |          125.0 MB |   16.2 to 16.6 MB | 183 to 187 MB |       74 MB |
+
+The plain heartbeat and the one that works 1 ms per beat are trimmed: their beats are far shorter than the 10 ms between two looks. The one that works 20 ms per beat is found running by two looks in a row at nearly every beat, so its worker counts as busy and keeps what it freed. The read of standard input waits on the blocking pool with its fiber parked, so its worker trims. What stays under `cheby run` was not broken down further; the compiler runs on a thread of its own, whose heap no worker collects.
+
+The footprint falls 1.03 to 1.05 s after the drop (one fiber, 8 and 1 threads, five runs each, sampled every 2 ms with `proc_pid_rusage`): the last look that found the worker busy came within 10 ms of the drop, the looks then back off to 100 ms, and the trim itself takes about 7 ms. The 1 ms heartbeat's fell after 1.02 to 1.03 s in five runs of six, and after 3.07 s in one, most likely because a beat ran between a request and the worker's read of it: the worker then drops the request, and the monitor asks again no sooner than a second later.
+
+What a trim leaves: in the executable of the first row, mimalloc's region (tag 100, which `vmmap` names `IOAccelerator`) goes from 113.3 MB dirty to 1.7 MB, the thread stacks hold 176 KB, and the fiber stack pool's region has no dirty page before or after. The workers' slot caches therefore hold nothing to give back (D-749's deep release already did), and the scratch buffers, freed when dropped, and the per-thread free worklist fit in the 1.7 MB. Neither is trimmed.
+
+### What a trim costs
+
+The trim's two steps after the drop, instrumented once and then removed, release toolchain, Apple M3, three to six runs:
+
+| Program                              | Worker             |  Cached blocks | Cache given back | `mi_collect(true)` |
+| ------------------------------------ | ------------------ | -------------: | ---------------: | -----------------: |
+| One fiber, 115 MB dropped, 8 threads | the one that built |          4,736 |    3.7 to 4.2 ms |      2.8 to 3.3 ms |
+| The same, 1 thread                   | worker 0           |          4,736 |    3.2 to 4.2 ms |      2.6 to 3.3 ms |
+| Four fibers, 8 threads               | each of four       | 4,172 to 4,257 |    0.2 to 2.0 ms |     0.03 to 2.0 ms |
+
+So the worker that holds the poller leaves it for about 7 ms. The monitor fires timers and polls sockets meanwhile on its 100 ms idle tick, and the worker polls again right after, so no hand-off of the poller is made for it. Several workers that trim at once share mimalloc's arena purge, which only one thread runs at a time; the parallel row still ends at 4 MB.
+
+Programs that run for 30 s, `/usr/bin/time -l`, two interleaved runs each. A heartbeat's worker is now asked about once a second and trims with little to give back; a light load trims about 1 MB:
+
+| Program (30 s, macOS)                    | Measure              |                         Before |                  After |
+| ---------------------------------------- | -------------------- | -----------------------------: | ---------------------: |
+| Heartbeat every 100 ms, nothing built    | Instructions retired |                 44.7 to 47.5 M |         50.2 to 53.0 M |
+|                                          | User, system time    |                 0.01 s, 0.01 s |         0.01 s, 0.02 s |
+|                                          | Page reclaims        |                     445 to 449 |             386 to 443 |
+| The same after a 115 MB drop             | Instructions retired |               3.494 to 3.505 G |                3.485 G |
+|                                          | User, system time    |         0.34 to 0.40 s, 0.04 s | 0.32 to 0.33 s, 0.04 s |
+|                                          | Page reclaims        |                   7.6K to 7.7K |           7.6K to 7.7K |
+| About 1 MB built and dropped every 20 ms | Instructions retired |               34.08 to 34.14 G |                34.12 G |
+|                                          | User, system time    | 6.60 to 9.66 s, 0.21 to 0.33 s | 6.82 to 6.90 s, 0.23 s |
+|                                          | Page reclaims        |                     466 to 524 |             477 to 535 |
+|                                          | Peak footprint       |                  3.9 to 4.1 MB |                 4.1 MB |
+
+The heartbeat's 30 trims cost about 3 to 8 M instructions in all, about 0.1 to 0.3 M each, mostly the collect's walk of the arenas. The other rows do not move beyond their run-to-run spread.
+
+A program that builds and drops 1.5 million entries every two seconds, ten times (`/usr/bin/time -l` on macOS, two interleaved runs each; `/usr/bin/time -v` on Linux, two runs each). Each idle period ends in a trim, and the next build faults its pages in again:
+
+| Measure                                   |     macOS before |      macOS after |   Linux before |    Linux after |
+| ----------------------------------------- | ---------------: | ---------------: | -------------: | -------------: |
+| Instructions retired                      | 30.53 to 30.54 G | 30.85 to 30.90 G |                |                |
+| User time                                 |   3.67 to 4.69 s |   3.80 to 4.59 s | 4.82 to 5.23 s | 4.16 to 4.55 s |
+| System time                               |   0.08 to 0.11 s |   0.14 to 0.16 s | 0.24 to 0.29 s | 0.51 to 0.56 s |
+| Page faults (macOS reclaims, Linux minor) |     7.9K to 8.0K |     7.9K to 8.0K |   106K to 107K |   247K to 248K |
+| Peak                                      |           115 MB |           115 MB |         125 MB |         124 MB |
+
+That is about 1.1% more instructions and 0.05 s (macOS) to 0.2 to 0.3 s (Linux) more system time over 24 s, and on Linux 2.3 times the minor faults. User time varies more between runs than it moves.
+
+The fiber group of `bench/runtime`, release `cheby`, `bench-run --runs 10 --against` the base, two rounds at the default thread count and one at one thread:
+
+| Benchmark                | Threads |    Before (min) |     After (min) | Change of the minimum |
+| ------------------------ | ------: | --------------: | --------------: | --------------------: |
+| `fiber/buffered_4x4`     |       8 | 396.4, 409.0 ms | 395.3, 404.7 ms |          −0.3%, −1.0% |
+|                          |       1 |        126.0 ms |        125.3 ms |                 −0.6% |
+| `fiber/ping_pong`        |       8 |   96.2, 95.5 ms |   95.9, 95.8 ms |          −0.4%, +0.3% |
+|                          |       1 |         95.8 ms |         96.3 ms |                 +0.6% |
+| `fiber/scope_open_close` |       8 | 572.2, 571.0 ms | 572.9, 573.5 ms |          +0.1%, +0.4% |
+|                          |       1 |        571.5 ms |        571.7 ms |                     0 |
+| `fiber/sieve`            |       8 | 112.6, 115.6 ms | 114.5, 112.2 ms |          +1.7%, −2.9% |
+|                          |       1 |        526.1 ms |        535.4 ms |                 +1.8% |
+| `fiber/spawn_join`       |       8 |   62.8, 63.1 ms |   62.8, 62.8 ms |              0, −0.3% |
+|                          |       1 |        538.2 ms |        545.3 ms |                 +1.3% |
+
+Nothing on the path of a resume changed, and every difference is within the benchmarks' own spread. `ping_pong`'s medians read 1.8 to 4.4% higher in the three rounds, with the same minima; its executable, twenty interleaved runs, gives 98 and 99 ms minima and 102 and 101 ms medians at 8 threads, and 98 and 100 ms at one, before and after.
+
+### Left open
+
+A worker kept busy, two looks in a row finding a fiber running, keeps what it freed however rarely it allocates: a heartbeat that works 20 ms in every 100 ms holds its 115 MB. Under `cheby run` the compiler's thread, and in every program the blocking pool's threads, keep the pages of their own heaps: no worker collects them.
+
+`cheby lsp` has no workers that trim, and stays as it is. On a generated project of 22K lines in 81 modules (`target/determinism/a/bench-wide`), a debug build idles at a macOS footprint of 87.7 MB after opening it and 105.2 MB after ten edits; with `MIMALLOC_PURGE_DELAY=0`, at 75.5 MB and 93.3 MB, so a purge alone would return about 12 MB.

@@ -32,6 +32,32 @@
 //! parked worker when the global queue holds fibers and nobody searches,
 //! a safety net for the idle protocol.
 //!
+//! It also asks idle workers to trim themselves (D-2141). The monitor
+//! counts a worker as busy when two looks in a row find it running a
+//! fiber. A worker that has not been busy for one second
+//! (`Tuning::idle_trim`), and that has run a fiber since it was last asked,
+//! is asked to trim itself, at most once a second, if it is live and its
+//! runtime does not stop. For each worker the monitor keeps the time of
+//! the last look that found it busy, or of the last request, and the
+//! worker's resume count when it was last asked. It asks by storing the
+//! resume count it read as the request and unparking the worker without
+//! taking it out of the parked list, as a retirement does, and then counts
+//! the second from that look again. The worker checks the count before it
+//! trims (module `worker`), so a request it ran a fiber after is dropped.
+//!
+//! One look that finds a fiber running is not enough: a worker that starts
+//! a fiber while the monitor is backed off kicks it, and the look that
+//! follows comes right after the fiber started, so it finds a short fiber
+//! running far more often than chance. A heartbeat that wakes every
+//! 100 ms and works for 1 ms would then hold its worker's trim off for
+//! good, though the worker idles 99% of the time. The look before a kicked
+//! one found the worker idle, since the monitor backs off only then, so a
+//! kicked look alone never counts. A fiber that runs across two looks, 10
+//! ms apart while a fiber runs, does: a spinner, a call blocked inline, a
+//! worker kept busy by many short fibers, or a beat of 20 ms. A worker is
+//! asked between 1.0 and 1.1 s after the last look that found it busy:
+//! the looks come every 100 ms while every worker idles.
+//!
 //! The monitor reads a worker's running fiber with the worker's `looking`
 //! flag set. A worker that clears its running fiber waits while the flag
 //! is set before that fiber can be queued, woken or retired, so the
@@ -46,6 +72,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::Shared;
 use super::deadlock::{self, Detector};
+use super::worker::{WorkerShared, life};
 use crate::ctx::{self, ExecCtx, reason};
 
 /// Whether `fiber`, which runs on a worker, is blocked inline in a system
@@ -134,6 +161,61 @@ impl MonitorWake {
 struct Sample {
     resumes: u64,
     since: Instant,
+    /// The time of the last look that found the worker busy, the second in
+    /// a row to find it running a fiber, or of the last request to trim
+    /// (D-2141).
+    idle_since: Instant,
+    /// The worker's resume count when the monitor last asked it to trim;
+    /// at first 0, the count of a worker that has resumed nothing, which
+    /// is therefore never asked.
+    trimmed_at: u64,
+}
+
+impl Sample {
+    /// The sample of a worker slot the monitor has not looked at yet, or
+    /// whose worker ended.
+    const fn new(now: Instant) -> Self {
+        Self {
+            resumes: u64::MAX,
+            since: now,
+            idle_since: now,
+            trimmed_at: 0,
+        }
+    }
+}
+
+/// Asks worker `index`, which has resumed `resumes` fibers and which has
+/// not been busy for `Shared::idle_trim` up to the look at `now`, to trim
+/// itself (D-2141),
+/// unless it is no longer live or the runtime stops; returns whether it
+/// asked. Called with no gate held. The life word and the stop flag are
+/// read last, right before the request: a retirement or a stop that comes
+/// after them finds the worker still parked, and the worker reads both
+/// again before it trims, so only a wake reaches it. A retiring worker
+/// waiting for its pinned fibers takes that wake as its loop takes any.
+#[cfg_attr(
+    not(test),
+    expect(unused_variables, reason = "only the tests' probe reads them")
+)]
+fn ask_to_trim(
+    shared: &Shared,
+    index: usize,
+    worker: &WorkerShared,
+    resumes: u64,
+    now: Instant,
+) -> bool {
+    #[cfg(test)]
+    shared.probe.before_trim_request(index);
+    if worker.life() != life::LIVE || shared.stopping() {
+        #[cfg(test)]
+        shared.probe.trim_withheld();
+        return false;
+    }
+    worker.ask_to_trim(resumes);
+    #[cfg(test)]
+    shared.probe.trim_requested(index, resumes, now);
+    worker.unpark(shared);
+    true
 }
 
 /// The monitor's poll (D-984, as D-789 for timers): with every worker
@@ -207,6 +289,8 @@ pub(super) fn main(shared: &Shared) {
         if shared.stopping() {
             break;
         }
+        #[cfg(test)]
+        shared.probe.before_pass();
         let check_now = shared.monitor.check_now.swap(false, Ordering::SeqCst);
         busy_domains.clear();
         let now = Instant::now();
@@ -225,30 +309,35 @@ pub(super) fn main(shared: &Shared) {
         // In the migration stress mode a lone fiber yields too, so that it
         // moves between workers (D-687).
         let waiting = shared.stress_migrate || shared.fibers_waiting();
-        samples.resize(
-            shared.workers.filled(),
-            Sample {
-                resumes: u64::MAX,
-                since: now,
-            },
-        );
+        samples.resize(shared.workers.filled(), Sample::new(now));
         for (index, worker) in shared.workers.indexed() {
             let Some(sample) = samples.get_mut(index) else {
                 continue;
             };
             // A slot whose worker has ended runs nothing.
-            if worker.life() == super::worker::life::DEAD {
-                sample.resumes = u64::MAX;
+            if worker.life() == life::DEAD {
+                *sample = Sample::new(now);
                 continue;
             }
             let gate = worker.gate().lock();
             worker.set_looking(true);
             let running = worker.running();
             let resumes = worker.resumes();
-            if running.is_null() {
+            // D-2141: whether this worker is to be asked to trim, once the
+            // gate is released.
+            let trim = if running.is_null() {
                 sample.resumes = u64::MAX;
+                resumes != sample.trimmed_at
+                    && now.saturating_duration_since(sample.idle_since) >= shared.idle_trim
             } else {
                 busy = true;
+                // D-2141: busy when the previous look found it running a
+                // fiber too (module documentation).
+                if sample.resumes != u64::MAX {
+                    sample.idle_since = now;
+                    #[cfg(test)]
+                    shared.probe.seen_busy(index, now);
+                }
                 // SAFETY: as below: read after `looking` was set, so the
                 // fiber is not retired before `looking` is cleared; only
                 // its immutable domain and its atomics are read, and its
@@ -260,10 +349,8 @@ pub(super) fn main(shared: &Shared) {
                     busy_domains.push(Arc::as_ptr(fiber.domain()).addr());
                 }
                 if sample.resumes != resumes {
-                    *sample = Sample {
-                        resumes,
-                        since: now,
-                    };
+                    sample.resumes = resumes;
+                    sample.since = now;
                 } else if waiting
                     && now.saturating_duration_since(sample.since) >= PREEMPT_AFTER
                     // SAFETY: the fiber was running when it was read, after
@@ -281,9 +368,14 @@ pub(super) fn main(shared: &Shared) {
                     ctx::request(fiber, reason::YIELD);
                     sample.since = now;
                 }
-            }
+                false
+            };
             worker.set_looking(false);
             drop(gate);
+            if trim && ask_to_trim(shared, index, worker, resumes, now) {
+                sample.trimmed_at = resumes;
+                sample.idle_since = now;
+            }
         }
         let queued = !shared.injector.is_empty();
         if queued && shared.rescue && shared.idle.num_searching() == 0 {

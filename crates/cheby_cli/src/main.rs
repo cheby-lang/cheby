@@ -391,6 +391,10 @@ const COMMAND_STACK_SIZE: usize = 256 << 20;
 const RUNTIME_ARCHIVE: Option<&[u8]> = include!(concat!(env!("OUT_DIR"), "/runtime_archive.rs"));
 
 fn main() -> ExitCode {
+    // Idle workers of the programs this process runs give memory back
+    // through mimalloc's collect (D-2141).
+    #[cfg(not(any(cheby_sanitize = "address", cheby_sanitize = "thread")))]
+    cheby_runtime::alloc::set_idle_collect(global::collect);
     let command = std::thread::Builder::new()
         .name("cheby".to_owned())
         .stack_size(COMMAND_STACK_SIZE)

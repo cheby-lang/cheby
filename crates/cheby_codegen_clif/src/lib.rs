@@ -577,8 +577,9 @@ pub fn define_with_stats<M: Module>(
 
 /// Whether a relocation of kind `kind` in text is PC-relative, the only
 /// kinds D-913's code model leaves there: on x86-64 `X86CallPCRel4`, for
-/// calls and for `lea` of colocated data alike (X0's caveat 3), and
-/// `X86PCRel4`; on aarch64 `Arm64Call` (`bl`) and the
+/// a `call` or `jmp`, and `X86PCRel4`, for `lea` of colocated data since
+/// Cranelift 0.138 (D-2140; before it both were `X86CallPCRel4`, X0's
+/// caveat 3); on aarch64 `Arm64Call` (`bl`) and the
 /// `adrp`+`add` pair `Aarch64AdrPrelPgHi21` and `Aarch64AddAbsLo12Nc`
 /// (a page offset, despite its name). Absolute kinds (`Abs4`, `Abs8`),
 /// GOT, PLT and TLS kinds are never PC-relative text in this model.

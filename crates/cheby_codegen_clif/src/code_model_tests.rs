@@ -337,7 +337,8 @@ fn text_kinds() -> &'static [Reloc] {
             Reloc::Arm64Call,
         ]
     } else {
-        // X0's caveat 3: `lea` of colocated data is `X86CallPCRel4` too.
+        // A `call` or `jmp` is `X86CallPCRel4`, and `lea` of colocated data
+        // is `X86PCRel4` since Cranelift 0.138 (D-2140).
         &[Reloc::X86CallPCRel4, Reloc::X86PCRel4]
     }
 }
@@ -422,8 +423,10 @@ fn code_model_text_is_pc_relative_to_generated_symbols() {
             ["Aarch64AddAbsLo12Nc", "Aarch64AdrPrelPgHi21"]
         );
     } else {
-        // Calls and `lea` of data alike (X0's caveat 3).
-        assert_eq!(kinds.into_iter().collect::<Vec<_>>(), ["X86CallPCRel4"]);
+        // Every one is a `lea` of data, which Cranelift 0.138 gives its
+        // own kind (D-2140); before it, calls and `lea` shared
+        // `X86CallPCRel4` (X0's caveat 3).
+        assert_eq!(kinds.into_iter().collect::<Vec<_>>(), ["X86PCRel4"]);
     }
 }
 
@@ -590,6 +593,7 @@ fn expected_isa_flags() -> &'static [&'static str] {
             "has_avx512vbmi=0",
             "has_avx512f=0",
             "has_avx512vnni=0",
+            "has_apx=0",
             "has_popcnt=1",
             "has_bmi1=0",
             "has_bmi2=0",

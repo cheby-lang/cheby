@@ -1,6 +1,8 @@
 //! `cheby_rt_main`, where an executable enters the runtime (D-925): the
 //! program object's C `main` returns `cheby_rt_main(argc, argv,
-//! &cb$image)`. Unix only: executables on Windows are M6's (D-935).
+//! &cb$image)`. The symbol itself is `cheby_rt_exe`'s, which registers the
+//! allocator's collect for idle workers (D-2141) and calls the function of
+//! the same name here (D-2142). Unix only: executables on Windows are M6's (D-935).
 //!
 //! It does what Cheby relies on from Rust's own startup, which a C `main`
 //! skips: closed standard descriptors are reopened on `/dev/null` (D-474)
@@ -42,7 +44,7 @@ use crate::image::{self, ProgramImage};
 /// [`ProgramImage::new`]'s contract for the life of the process. An
 /// executable calls it once, from its main thread; tests call it more
 /// often, which only registers the image's call sites again.
-#[unsafe(no_mangle)]
+#[must_use]
 #[expect(clippy::similar_names, reason = "C's names for `main`'s parameters")]
 pub unsafe extern "C" fn cheby_rt_main(
     argc: c_int,

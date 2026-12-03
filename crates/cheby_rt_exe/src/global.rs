@@ -1,7 +1,10 @@
 //! The global allocator of `cheby` and of executables: mimalloc (D-890),
 //! called through its C API. `cheby_rt_exe` declares it for the runtime
 //! archive, and `cheby_cli` includes this file by path for the `cheby`
-//! binary, so both use the same code.
+//! binary, so both use the same code. Both also register [`collect`] with
+//! the runtime, which idle workers call (D-2141): `cheby_cli` at the start
+//! of `main`, and the archive in its entry symbol `cheby_rt_main`
+//! (D-2142).
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::ffi::c_void;
@@ -10,6 +13,28 @@ use libmimalloc_sys::{
     mi_free, mi_malloc, mi_malloc_aligned, mi_realloc, mi_realloc_aligned, mi_zalloc,
     mi_zalloc_aligned,
 };
+
+unsafe extern "C" {
+    /// mimalloc's `mi_collect`, declared here: `libmimalloc-sys` has it
+    /// only behind its `extended` feature, which adds a dependency. The
+    /// symbol is in the mimalloc that crate builds and links.
+    fn mi_collect(force: bool);
+}
+
+/// Collects the calling thread's mimalloc heap and gives free memory back
+/// to the system now, for an idle worker's trim (D-2141). With `force`,
+/// mimalloc v3 frees the thread's retired pages and every page of the
+/// thread's heap with no live block, full pages included, after taking in
+/// the blocks other threads freed into them; then it purges every arena of
+/// the process at once, without waiting for the purge delay, which
+/// decommits the free ranges (`MADV_FREE_REUSABLE` on macOS,
+/// `MADV_DONTNEED` on Linux). Pages other threads own stay theirs; an
+/// abandoned page is freed by the free of its last block.
+pub(crate) fn collect() {
+    // SAFETY: `mi_collect` has no precondition; it works on the calling
+    // thread's heap and on the arenas, under mimalloc's own locks.
+    unsafe { mi_collect(true) };
+}
 
 /// The alignment of every block mimalloc returns: its block sizes are
 /// multiples of a word, and its pages start at least word-aligned.

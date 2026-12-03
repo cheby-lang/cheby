@@ -84,6 +84,7 @@ fn detecting_small(threads: usize) -> Runtime {
             stress_migrate: Some(false),
             rescue: true,
             detect_deadlocks: true,
+            ..Tuning::default()
         },
     )
     .unwrap()

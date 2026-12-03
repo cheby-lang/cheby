@@ -131,7 +131,10 @@ taplo fmt --check                 # TOML formatting (.taplo.toml)
 actionlint                        # the workflows, and their scripts through shellcheck
 shellcheck --shell=sh dist/install.sh   # the installer (D-2121)
 cargo deny --locked check         # advisories, licences and sources (deny.toml)
+cargo check --manifest-path fuzz/Cargo.toml --bins --locked   # fuzz/Cargo.lock is current
 ```
+
+- `fuzz/` is outside the workspace and has its own `Cargo.lock`, which also locks the dependencies of the workspace crates it builds. A change to `Cargo.lock` or to a dependency in any `Cargo.toml` updates it in the same change: run `cargo update --manifest-path fuzz/Cargo.toml`, then the check above. CI's `sanitize-cfg` job fails on a stale `fuzz/Cargo.lock`, and `cargo xtask affected` does not list that check.
 
 - The workspace lints are in `Cargo.toml` (D-423, D-1560). Exempt code with `#[expect(lint, reason = "…")]` on the smallest item, never `#[allow]` (D-422). Every `unsafe` block has a `// SAFETY:` comment directly above it, a loop over a hash map or set says why its order cannot reach the output, and a `match` lists its enum's variants instead of `_`, except on `SyntaxKind` and in tests.
 
