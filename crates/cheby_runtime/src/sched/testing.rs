@@ -80,6 +80,27 @@ fn tuned_with(threads: usize, stress: bool, rescue: bool, detect_deadlocks: bool
             stress_migrate: Some(stress),
             rescue,
             detect_deadlocks,
+            ..Tuning::default()
+        },
+    )
+    .unwrap()
+}
+
+/// A runtime of `threads` workers that the monitor asks to trim
+/// themselves once they have not been busy for `idle_trim` (D-2141), with the migration stress mode and deadlock detection off,
+/// and no rescue of a queued fiber by the monitor, so that a lost wake
+/// hangs.
+pub(crate) fn trimming(threads: usize, idle_trim: Duration) -> Runtime {
+    Runtime::tuned(
+        &RuntimeConfig {
+            threads: Some(threads),
+            ..RuntimeConfig::default()
+        },
+        Tuning {
+            stress_migrate: Some(false),
+            rescue: false,
+            detect_deadlocks: false,
+            idle_trim,
         },
     )
     .unwrap()
@@ -100,6 +121,7 @@ pub(crate) fn with_signals(threads: usize, detect_deadlocks: bool) -> Runtime {
             stress_migrate: Some(false),
             rescue: true,
             detect_deadlocks,
+            ..Tuning::default()
         },
     )
     .unwrap()
@@ -251,7 +273,9 @@ impl Mailbox {
 /// retired control block (which must stay 0, I-8), a switch that keeps
 /// it from firing timers, a hold on one worker right after it ended at a
 /// stop (D-821), a hold on the stop's give-up on
-/// the blocking pool (D-815), and a refusal of new worker threads (D-795).
+/// the blocking pool (D-815), a refusal of new worker threads (D-795), and
+/// a record of the requests to trim and the trims of idle workers, with a
+/// hook before each request and one after each trim (D-2141).
 #[derive(Debug, Default)]
 pub(crate) struct MonitorProbe {
     /// Milliseconds the monitor sleeps before each request.
@@ -296,6 +320,61 @@ pub(crate) struct MonitorProbe {
     /// While set, the system "refuses" every new worker thread, after this
     /// runs ([`MonitorProbe::refuse_workers`]).
     refuse_workers: parking_lot::Mutex<Option<PassHook>>,
+    /// Each trim of an idle worker (D-2141), in order: the worker's index,
+    /// and the blocks its block cache held before and after.
+    trims: parking_lot::Mutex<Vec<Trim>>,
+    /// Run by a worker at the end of each trim, before it parks again.
+    after_trim: parking_lot::Mutex<Option<PassHook>>,
+    /// Each request to trim the monitor made (D-2141), in order.
+    trim_requests: parking_lot::Mutex<Vec<TrimRequest>>,
+    /// Requests the monitor decided on and then withheld, since the worker
+    /// was no longer live or the runtime stopped.
+    pub(crate) trims_withheld: std::sync::atomic::AtomicUsize,
+    /// Requests a worker took and dropped: it had resumed a fiber since,
+    /// was no longer live, or its runtime stopped.
+    pub(crate) trims_dropped: std::sync::atomic::AtomicUsize,
+    /// Run by the monitor, with no gate held, after it decided to ask a
+    /// worker to trim and before it reads the worker's life and the stop
+    /// flag a last time; given the worker's index.
+    before_trim_request: parking_lot::Mutex<Option<WorkerHook>>,
+    /// Each look that found a worker busy, its second in a row to find it
+    /// running a fiber (D-2141): the worker's index and the look's time.
+    busy_looks: parking_lot::Mutex<Vec<(usize, std::time::Instant)>>,
+    /// Run by the monitor at the start of each pass, before it reads the
+    /// clock, with no lock held.
+    before_pass: parking_lot::Mutex<Option<PassHook>>,
+}
+
+/// One request to trim, as [`MonitorProbe::trim_requested`] records it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TrimRequest {
+    /// The worker's index.
+    pub(crate) worker: usize,
+    /// The resume count the request carries.
+    pub(crate) resumes: u64,
+    /// The time of the monitor's look that made it.
+    pub(crate) at: std::time::Instant,
+}
+
+/// A hook the monitor runs with a worker's index (a test's).
+#[derive(Clone)]
+pub(crate) struct WorkerHook(pub(crate) std::sync::Arc<dyn Fn(usize) + Send + Sync>);
+
+impl std::fmt::Debug for WorkerHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("WorkerHook").finish_non_exhaustive()
+    }
+}
+
+/// One trim of an idle worker, as [`MonitorProbe::trimmed`] records it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Trim {
+    /// The worker's index.
+    pub(crate) worker: usize,
+    /// The blocks its block cache held before the trim.
+    pub(crate) before: usize,
+    /// The blocks it held after.
+    pub(crate) after: usize,
 }
 
 /// A hook the detector runs between its two passes (a test's).
@@ -309,6 +388,97 @@ impl std::fmt::Debug for PassHook {
 }
 
 impl MonitorProbe {
+    /// Worker `worker` trimmed itself (D-2141), its block cache holding
+    /// `before` blocks and then `after`; runs the hook set by
+    /// [`MonitorProbe::set_after_trim`], if any.
+    pub(crate) fn trimmed(&self, worker: usize, before: usize, after: usize) {
+        self.trims.lock().push(Trim {
+            worker,
+            before,
+            after,
+        });
+        let hook = self.after_trim.lock().clone();
+        if let Some(hook) = hook {
+            (hook.0)();
+        }
+    }
+
+    /// The trims so far, in order.
+    pub(crate) fn trims(&self) -> Vec<Trim> {
+        self.trims.lock().clone()
+    }
+
+    /// Sets (or clears) the hook a worker runs at the end of each trim.
+    pub(crate) fn set_after_trim(&self, hook: Option<PassHook>) {
+        *self.after_trim.lock() = hook;
+    }
+
+    /// The monitor is about to ask worker `worker` to trim itself: runs the
+    /// hook of [`MonitorProbe::set_before_trim_request`], if any, with the
+    /// probe's lock released.
+    pub(crate) fn before_trim_request(&self, worker: usize) {
+        let hook = self.before_trim_request.lock().clone();
+        if let Some(hook) = hook {
+            (hook.0)(worker);
+        }
+    }
+
+    /// Sets (or clears) the hook the monitor runs before each request to
+    /// trim.
+    pub(crate) fn set_before_trim_request(&self, hook: Option<WorkerHook>) {
+        *self.before_trim_request.lock() = hook;
+    }
+
+    /// The monitor asked worker `worker` to trim itself at the resume count
+    /// `resumes`, on its look at `at`.
+    pub(crate) fn trim_requested(&self, worker: usize, resumes: u64, at: std::time::Instant) {
+        self.trim_requests.lock().push(TrimRequest {
+            worker,
+            resumes,
+            at,
+        });
+    }
+
+    /// The requests to trim so far, in order.
+    pub(crate) fn trim_requests(&self) -> Vec<TrimRequest> {
+        self.trim_requests.lock().clone()
+    }
+
+    /// The monitor's look at `at` found worker `worker` busy (D-2141).
+    pub(crate) fn seen_busy(&self, worker: usize, at: std::time::Instant) {
+        self.busy_looks.lock().push((worker, at));
+    }
+
+    /// The looks that found a worker busy so far, in order.
+    pub(crate) fn busy_looks(&self) -> Vec<(usize, std::time::Instant)> {
+        self.busy_looks.lock().clone()
+    }
+
+    /// Runs the hook of [`MonitorProbe::set_before_pass`], if any, with the
+    /// probe's lock released.
+    pub(crate) fn before_pass(&self) {
+        let hook = self.before_pass.lock().clone();
+        if let Some(hook) = hook {
+            (hook.0)();
+        }
+    }
+
+    /// Sets (or clears) the hook the monitor runs at the start of each
+    /// pass, so that a test can let it look one pass at a time.
+    pub(crate) fn set_before_pass(&self, hook: Option<PassHook>) {
+        *self.before_pass.lock() = hook;
+    }
+
+    /// The monitor withheld a request to trim.
+    pub(crate) fn trim_withheld(&self) {
+        self.trims_withheld.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A worker took a request to trim and dropped it.
+    pub(crate) fn trim_dropped(&self) {
+        self.trims_dropped.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// The detector started a survey of the domain at `domain`.
     pub(crate) fn surveyed(&self, domain: usize) {
         let mut surveys = self.surveys.lock();

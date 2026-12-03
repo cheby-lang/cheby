@@ -6,7 +6,6 @@
 //! `CHEBY_RT_TEST_EMULATED=1` (set by the linux/amd64 container runs; macOS
 //! x86-64 is dropped, D-892) keeps every check but the time bounds.
 use std::sync::Mutex as StdMutex;
-use std::time::Duration;
 
 use super::testing::{
     Mailbox, config, emulated, entry_check, hang, root, runtime, scaled, spawn, start_root, tuned,

@@ -4,12 +4,13 @@ The runtime archive of executables (D-928). Built only as a staticlib, `libcheby
 
 ## Place in the pipeline
 
-`cheby_rt_exe` depends on `cheby_runtime` and the external `libmimalloc-sys` crate, mimalloc's C API, and no crate depends on it. Its `src/lib.rs` holds the module `global` and two items, and nothing else:
+`cheby_rt_exe` depends on `cheby_runtime` and the external `libmimalloc-sys` crate, mimalloc's C API, and no crate depends on it. Its `src/lib.rs` holds the module `global` and three items, and nothing else:
 
 - `#[global_allocator] static GLOBAL: global::Mimalloc`, outside builds with `--cfg cheby_sanitize`, which keep the system allocator that the sanitizers intercept (D-721, D-875). A staticlib fixes its allocator at its own link, and `cheby_cli` already declares one for the `cheby` binary, so the executables' allocator needs this crate root of its own. `src/global.rs` defines `Mimalloc`, and `cheby_cli` includes the same file by path, so `cheby run` and executables allocate through the same code. A request aligned to at most a word, which is every runtime object, calls `mi_malloc`, `mi_zalloc` or `mi_realloc`; only a larger alignment calls the `_aligned` functions, whose fast path ends at 1 KiB and which over-allocate above it.
 - `pub use cheby_runtime;`, so every symbol the runtime exports is in the archive.
+- The entry symbol `cheby_rt_main`, which the program object's C `main` calls (D-925, D-2142). It registers `global::collect`, mimalloc's `mi_collect(true)`, with `cheby_runtime::alloc::set_idle_collect`, so that a worker that has not been busy for a second gives memory back to the system (D-2141), and calls `cheby_runtime::rt_main::cheby_rt_main`. A sanitizer build registers nothing. `cheby_cli` registers the same function at the start of `main`.
 
-Everything else an executable needs from the runtime lives in `cheby_runtime`, so the runtime ID covers it (D-930): `cheby_rt_main`, the entry the program object's C `main` calls (D-925), the image format and `image::install` (D-919, D-920), and the data symbol `cheby_rt_id$<hex>` that ties the archive to the compiler that links it.
+Everything else an executable needs from the runtime lives in `cheby_runtime`, so the runtime ID covers it (D-930): the work of `cheby_rt_main`, the image format and `image::install` (D-919, D-920), and the data symbol `cheby_rt_id$<hex>` that ties the archive to the compiler that links it.
 
 ## Building
 

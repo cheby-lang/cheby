@@ -58,7 +58,7 @@ use std::fmt;
 use std::sync::atomic::{self, AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak, mpsc};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_deque::Injector;
 use parking_lot::Mutex;
@@ -93,6 +93,11 @@ pub const THREADS_ENV: &str = "CHEBY_THREADS";
 
 /// The most worker threads a runtime has (D-658).
 pub const MAX_THREADS: usize = 1024;
+
+/// How long a worker must not have been busy, two monitor looks in a row
+/// finding it running a fiber, before the monitor asks it to trim itself
+/// (D-2141): mimalloc's own purge delay.
+const IDLE_TRIM: Duration = Duration::from_secs(1);
 
 /// The debugging switch of the migration stress mode, which moves an
 /// unpinned fiber that has run to another worker when one is idle (D-687,
@@ -268,6 +273,9 @@ pub(crate) struct Shared {
     rescue: bool,
     /// Whether the monitor detects deadlocks ([`Tuning::detect_deadlocks`]).
     detect_deadlocks: bool,
+    /// How long a worker must not have been busy before the monitor asks
+    /// it to trim itself ([`Tuning::idle_trim`], D-2141).
+    idle_trim: Duration,
     /// The monitor's sleep.
     monitor: MonitorWake,
     /// The timer heap (D-682).
@@ -1088,6 +1096,10 @@ struct Tuning {
     /// shipped host; runtime unit tests whose host wakes fibers (the test
     /// mailbox, waits with a timeout) turn it off (`testing::tuned`).
     detect_deadlocks: bool,
+    /// How long a worker must not have been busy before the monitor asks
+    /// it to trim itself (D-2141): [`IDLE_TRIM`]; the tests of the trim
+    /// shorten it (`testing::trimming`).
+    idle_trim: Duration,
 }
 
 impl Default for Tuning {
@@ -1096,6 +1108,7 @@ impl Default for Tuning {
             stress_migrate: None,
             rescue: true,
             detect_deadlocks: true,
+            idle_trim: IDLE_TRIM,
         }
     }
 }
@@ -1166,6 +1179,7 @@ impl Runtime {
             stress_migrate: tuning.stress_migrate.unwrap_or_else(stress_from_env),
             rescue: tuning.rescue,
             detect_deadlocks: tuning.detect_deadlocks,
+            idle_trim: tuning.idle_trim,
             monitor: MonitorWake::default(),
             timers: timer::Timers::new(Instant::now()),
             driver,
@@ -1533,7 +1547,7 @@ impl Runtime {
             if round < 64 {
                 std::thread::yield_now();
             } else {
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                std::thread::sleep(Duration::from_millis(1));
             }
         }
         stuck
@@ -1602,3 +1616,5 @@ mod tests;
 mod thread_count_tests;
 #[cfg(test)]
 mod timer_tests;
+#[cfg(test)]
+mod trim_tests;

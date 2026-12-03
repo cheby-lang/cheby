@@ -2262,6 +2262,8 @@ use cache::CACHE_CLASSES;
 #[cfg(test)]
 use cache::class_layout;
 pub(crate) use cache::{BlockCache, inline_record, never_serving_cache};
+pub use trim::set_idle_collect;
+pub(crate) use trim::trim_thread;
 
 /// The block cache's size class of an allocation layout, if it has one.
 fn size_class(layout: Layout) -> Option<usize> {
@@ -2292,7 +2294,7 @@ pub(crate) fn release_block_cache() {
 
 /// The number of blocks in the current thread's cache, for tests.
 #[cfg(test)]
-fn cached_blocks() -> usize {
+pub(crate) fn cached_blocks() -> usize {
     tls::with_cache(BlockCache::len).unwrap_or(0)
 }
 
@@ -2393,6 +2395,7 @@ unsafe fn check_header(word: Word, what: &str) {
 mod cache;
 pub(crate) mod scratch;
 pub(crate) mod slow;
+mod trim;
 
 #[cfg(test)]
 mod cache_tests;
@@ -2943,9 +2946,10 @@ pub(crate) mod tests {
         handle.join().unwrap();
     }
 
-    /// Runs the block-cache test and the list, string and map tests in a
-    /// child process with poisoning off, so the cache's path is tested in
-    /// every run (this crate's tests poison by default).
+    /// Runs the block-cache test, the list, string and map tests and the
+    /// test of an idle worker's trim (D-2141) in a child process with
+    /// poisoning off, so the cache's path is tested in every run (this
+    /// crate's tests poison by default).
     #[test]
     #[cfg_attr(miri, ignore = "starts a process")]
     fn the_block_cache_works_without_poisoning() {
@@ -2956,6 +2960,7 @@ pub(crate) mod tests {
             "hamt::tests::",
             "text::tests::",
             "string::tests::",
+            "sched::trim_tests::an_idle_worker_empties_its_block_cache_and_collects_once",
         ] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([filter, "--test-threads=4"])
