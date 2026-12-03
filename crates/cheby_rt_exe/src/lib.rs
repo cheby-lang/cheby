@@ -20,6 +20,12 @@ static GLOBAL: global::Mimalloc = global::Mimalloc;
 // `unused_dependencies` lint quiet in them.
 #[cfg(any(cheby_sanitize = "address", cheby_sanitize = "thread"))]
 use libmimalloc_sys as _;
+// `global.rs` is also `cheby_cli`'s, which registers `collect` on every
+// system. Here only the entry symbol does, and Windows has none until M6
+// (D-935). This names the function there, so the dead-code lint passes.
+#[cfg(not(unix))]
+#[cfg(not(any(cheby_sanitize = "address", cheby_sanitize = "thread")))]
+const _: fn() = global::collect;
 
 /// Every exported symbol of the runtime, so the archive holds them all.
 pub use cheby_runtime;
