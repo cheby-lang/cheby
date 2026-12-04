@@ -10,7 +10,7 @@ pub type Map<K, V>
 
 - **Keys.** Keys need no interface. They are compared with `==` and hashed with the built-in structural hash (§3.13).
 - **Order.** `keys`, `values`, `to_list`, `fold`, `try_fold`, `each`, `any`, `all`, `find`, `count` and the callbacks of `filter` and `map_values` visit the entries in an order that depends on a per-process random seed and changes between runs (D-093). Programs that print or compare that order sort first, for example with [`to_sorted_list`](#to_sorted_list).
-- **Kernels.** `new`, `from_list`, `size`, `is_empty`, `get`, `has_key`, `insert`, `remove`, `upsert`, `keys`, `values` and `to_list` are runtime kernels, and their costs are required (D-274, D-300). The other functions are written in Cheby over them, and their costs are informative. `insert`, `remove` and `upsert` update the map in place when it is unique (§9.3).
+- **Kernels.** `new`, `from_list`, `size`, `is_empty`, `get`, `has_key`, `insert`, `remove`, `pop`, `upsert`, `keys`, `values` and `to_list` are runtime kernels, and their costs are required (D-274, D-300). The other functions are written in Cheby over them, and their costs are informative. `insert`, `remove`, `pop` and `upsert` update the map in place when it is unique (§9.3).
 - **Equality, hashing and printing.** Two maps are `==` when they hold the same entries, in any order, and equal maps hash equally (D-093, §3.13). Debug printing writes `map::from_list([…])` with the entries sorted by the debug text of each `(key, value)` pair, so it is the same on every run (D-344).
 - **Interfaces.** `Map` satisfies neither `Show` nor `Compare`, because its order changes between runs (§8.8, D-344).
 - **Costs.** For a map of n entries, a lookup or an update takes O(log n), effectively constant.
@@ -213,6 +213,24 @@ test "remove drops a key and ignores a missing one" {
   let pair = map::from_list([("a", 1), ("b", 2)])
   assert map::remove(pair, "a") == map::from_list([("b", 2)])
   assert map::remove(pair, "z") == pair
+}
+```
+
+### `pop`
+
+```cheby
+pub fn pop<K, V>(m: Map<K, V>, key: K) -> (Option<V>, Map<K, V>)
+```
+
+Returns `Some` of the value stored under `key` and the map without `key`, or `None` and the map unchanged when `key` is not in it (D-2146). It looks the key up once, where `get` followed by `remove` looks it up twice. When the map is unique, the value moves out of it, so a value that only the map held arrives unique and can be updated in place (§9.3).
+
+- **Cost:** O(log n), effectively constant. Required (D-300).
+
+```cheby
+test "pop removes a key and returns its value" {
+  let pair = map::from_list([("a", 1), ("b", 2)])
+  assert map::pop(pair, "a") == (Some(1), map::from_list([("b", 2)]))
+  assert map::pop(pair, "z") == (None, pair)
 }
 ```
 

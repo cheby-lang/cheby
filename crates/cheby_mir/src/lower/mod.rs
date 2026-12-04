@@ -52,6 +52,7 @@ mod scalar;
 #[cfg(test)]
 mod scalar_tests;
 mod split;
+mod split_fold;
 #[cfg(test)]
 mod split_tests;
 mod upsert;

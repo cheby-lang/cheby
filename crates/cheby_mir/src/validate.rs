@@ -1056,7 +1056,9 @@ impl FnCx<'_> {
                     | RuntimeFn::PairRight
                     | RuntimeFn::LoopCheck
                     | RuntimeFn::BytesInRange
-                    | RuntimeFn::BytesByte => {}
+                    | RuntimeFn::BytesByte
+                    | RuntimeFn::SplitNext
+                    | RuntimeFn::SplitPart => {}
                 }
             }
         }

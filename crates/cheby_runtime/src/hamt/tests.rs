@@ -446,6 +446,47 @@ fn every_map_kernel_on_small_maps() {
     });
 }
 
+/// `map::pop` moves the value out of a unique map, so a value only the
+/// map held arrives unique (D-525, D-2146), and a shared map keeps its
+/// entry and its value.
+#[test]
+fn pop_moves_the_value_out_of_a_unique_map() {
+    balanced(|| {
+        let key = new_string("k");
+        let other = new_string("other");
+        // SAFETY: every kernel call gets live, borrowed arguments.
+        unsafe {
+            for shared in [false, true] {
+                let m = cheby_map_new();
+                let m = as_wrapper(m, |m| cheby_map_insert(m, other, int(1)));
+                let v = new_string("value");
+                let m = as_wrapper(m, |m| cheby_map_insert(m, key, v));
+                drop_word(v);
+                if shared {
+                    dup_word(m);
+                }
+                let pair = as_wrapper(m, |m| cheby_map_pop(m, key));
+                let parts = values::read_tuple(pair);
+                let found = values::read_option(parts[0]).unwrap();
+                assert_eq!(to_rust_string(found).unwrap(), "value");
+                assert_eq!(crate::rc::is_unique(found), !shared);
+                if shared {
+                    let mut model = BTreeMap::new();
+                    model.insert(Key::Str("other".into()), 1);
+                    check_map(parts[1], &model);
+                    check_absent(parts[1], &Key::Str("k".into()));
+                    // The old version keeps both entries.
+                    assert_eq!(size(m), 2);
+                    drop_word(m);
+                }
+                drop_word(pair);
+            }
+        }
+        drop_word(key);
+        drop_word(other);
+    });
+}
+
 #[test]
 fn every_set_kernel_on_small_sets() {
     balanced(|| {
@@ -699,6 +740,10 @@ enum Op {
     /// Insert through a shared reference: the old version must survive.
     SharedInsert(Key, i64),
     SharedRemove(Key),
+    /// `map::pop`; a set removes the key.
+    Pop(Key),
+    /// `map::pop` through a shared reference.
+    SharedPop(Key),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -708,6 +753,8 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (key_strategy(), -1_000..1_000_i64).prop_map(|(k, v)| Op::Upsert(k, v)),
         1 => (key_strategy(), -1_000..1_000_i64).prop_map(|(k, v)| Op::SharedInsert(k, v)),
         1 => key_strategy().prop_map(Op::SharedRemove),
+        2 => key_strategy().prop_map(Op::Pop),
+        1 => key_strategy().prop_map(Op::SharedPop),
     ]
 }
 
@@ -728,8 +775,8 @@ fn bump(previous: Option<Word>, v: i64) -> Word {
 /// map, owned.
 fn apply_map(m: Word, model: &mut BTreeMap<Key, i64>, op: &Op) -> Word {
     let (k, shared) = match op {
-        Op::Insert(k, _) | Op::Remove(k) | Op::Upsert(k, _) => (k, false),
-        Op::SharedInsert(k, _) | Op::SharedRemove(k) => (k, true),
+        Op::Insert(k, _) | Op::Remove(k) | Op::Upsert(k, _) | Op::Pop(k) => (k, false),
+        Op::SharedInsert(k, _) | Op::SharedRemove(k) | Op::SharedPop(k) => (k, true),
     };
     let key = key_word(k);
     let before = model.clone();
@@ -749,6 +796,27 @@ fn apply_map(m: Word, model: &mut BTreeMap<Key, i64>, op: &Op) -> Word {
             model.remove(k);
             // SAFETY: live borrowed arguments.
             as_wrapper(m, |m| unsafe { cheby_map_remove(m, key) })
+        }
+        Op::Pop(_) | Op::SharedPop(_) => {
+            let expected = model.remove(k);
+            // SAFETY: live borrowed arguments.
+            let pair = as_wrapper(m, |m| unsafe { cheby_map_pop(m, key) });
+            // SAFETY: `map::pop` returns a live pair of an `Option` and a map.
+            let (found, rest) = unsafe {
+                let parts = values::read_tuple(pair);
+                let [found, rest] = *parts.as_slice() else {
+                    panic!("map::pop: not a pair");
+                };
+                (values::read_option(found), rest)
+            };
+            assert_eq!(
+                found.map(value),
+                expected,
+                "map::pop returns the stored value"
+            );
+            dup_word(rest);
+            drop_word(pair);
+            rest
         }
         Op::Upsert(_, v) => {
             let next = model.get(k).map_or(v, |old| old + v);
@@ -774,7 +842,10 @@ fn apply_map(m: Word, model: &mut BTreeMap<Key, i64>, op: &Op) -> Word {
 }
 
 fn apply_set(s: Word, model: &mut BTreeSet<Key>, op: &Op) -> Word {
-    let shared = matches!(op, Op::SharedInsert(..) | Op::SharedRemove(_));
+    let shared = matches!(
+        op,
+        Op::SharedInsert(..) | Op::SharedRemove(_) | Op::SharedPop(_)
+    );
     let before = model.clone();
     if shared {
         dup_word(s);
@@ -788,7 +859,7 @@ fn apply_set(s: Word, model: &mut BTreeSet<Key>, op: &Op) -> Word {
             drop_word(key);
             result
         }
-        Op::Remove(k) | Op::SharedRemove(k) => {
+        Op::Remove(k) | Op::SharedRemove(k) | Op::Pop(k) | Op::SharedPop(k) => {
             model.remove(k);
             let key = key_word(k);
             // SAFETY: live borrowed arguments.
@@ -844,6 +915,7 @@ enum Step {
     Insert(usize, Key, i64),
     Remove(usize, Key),
     Upsert(usize, Key, i64),
+    Pop(usize, Key),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -855,6 +927,7 @@ fn step() -> impl Strategy<Value = Step> {
         3 => (any::<usize>(), key_strategy()).prop_map(|(i, k)| Step::Remove(i, k)),
         3 => (any::<usize>(), key_strategy(), -1_000..1_000_i64)
             .prop_map(|(i, k, v)| Step::Upsert(i, k, v)),
+        2 => (any::<usize>(), key_strategy()).prop_map(|(i, k)| Step::Pop(i, k)),
     ]
 }
 
@@ -900,6 +973,10 @@ proptest! {
                     Step::Upsert(i, k, v) => {
                         let (m, model) = &mut versions[i % n];
                         *m = apply_map(*m, model, &Op::Upsert(k.clone(), *v));
+                    }
+                    Step::Pop(i, k) => {
+                        let (m, model) = &mut versions[i % n];
+                        *m = apply_map(*m, model, &Op::Pop(k.clone()));
                     }
                     _ => {}
                 }
@@ -1483,7 +1560,7 @@ fn kernels_are_registered_with_their_std_symbols() {
     let mut out = Vec::new();
     super::kernels(&mut out);
     let names: BTreeSet<&str> = out.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names.len(), 21);
+    assert_eq!(names.len(), 22);
     for module in ["map", "set"] {
         let source = std::fs::read_to_string(format!(
             "{}/../../std/{module}.cheby",

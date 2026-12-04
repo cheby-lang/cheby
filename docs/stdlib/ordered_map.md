@@ -241,6 +241,25 @@ test "remove then insert moves a key to the end" {
 }
 ```
 
+### `pop`
+
+```cheby
+pub fn pop<K, V>(m: OrderedMap<K, V>, key: K) -> (Option<V>, OrderedMap<K, V>)
+```
+
+Returns `Some` of the value stored under `key` and the map without `key`, or `None` and the map unchanged when `key` is not in it, with one lookup (D-2146). The other keys keep their order, as for `remove`.
+
+- **Cost:** O(log n), required (D-300).
+
+```cheby
+test "pop returns the value and keeps the order of the rest" {
+  let start = ordered_map::from_list([("a", 1), ("b", 2), ("c", 3)])
+  let assert (Some(2), rest) = ordered_map::pop(start, "b")
+  assert ordered_map::keys(rest) == ["a", "c"]
+  assert ordered_map::pop(start, "z") == (None, start)
+}
+```
+
 ### `upsert`
 
 ```cheby

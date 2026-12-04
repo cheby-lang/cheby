@@ -62,6 +62,43 @@ pub(crate) fn split<'a>(text: &'a str, separator: &'a str) -> impl Iterator<Item
         .chain(parts.into_iter().flatten())
 }
 
+/// One step of `split` over `text` from the byte position `pos`, for a
+/// fold over the parts that takes them one at a time (D-2147): the byte
+/// position after the part that starts at `pos` and after the separator
+/// that ends it, or `text.len() + 1` when no separator follows, so the
+/// part is the last; `None` when no part starts at `pos`. Starting at 0
+/// and stepping until `None` gives the parts of [`split`], in order:
+/// [`split_part_end`] gives where each ends. `pos` is a character boundary
+/// that an earlier step returned, or 0.
+pub(crate) fn split_next(text: &str, separator: &str, pos: usize) -> Option<usize> {
+    let rest = text.get(pos..)?;
+    let after = match *separator.as_bytes() {
+        [] => {
+            // The code points: none after the last.
+            let first = rest.chars().next()?;
+            return Some(pos.saturating_add(first.len_utf8()));
+        }
+        [byte] => memchr::memchr(byte, rest.as_bytes()).map(|at| at.saturating_add(1)),
+        _ => rest
+            .find(separator)
+            .map(|at| at.saturating_add(separator.len())),
+    };
+    Some(after.map_or_else(
+        || text.len().saturating_add(1),
+        |after| pos.saturating_add(after),
+    ))
+}
+
+/// The byte position where the part from `pos` ends, given `next`, what
+/// [`split_next`] returned for it.
+pub(crate) const fn split_part_end(len: usize, separator: usize, next: usize) -> usize {
+    if next > len {
+        len
+    } else {
+        next.saturating_sub(separator)
+    }
+}
+
 /// The parts of a text between occurrences of one ASCII byte, which in
 /// UTF-8 text is always a whole code point.
 #[derive(Debug)]

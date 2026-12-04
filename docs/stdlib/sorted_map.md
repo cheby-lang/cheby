@@ -330,6 +330,24 @@ test "remove drops a key and ignores a missing one" {
 }
 ```
 
+### `pop`
+
+```cheby
+pub fn pop<K: Compare, V>(m: SortedMap<K, V>, key: K) -> (Option<V>, SortedMap<K, V>)
+```
+
+Returns `Some` of the value stored under the key that compares `Equal` to `key` and the map without that key, or `None` and the map unchanged when there is no such key, with one descent (D-2146).
+
+- **Cost:** O(log n), required (D-300).
+
+```cheby
+test "pop removes a key and returns its value" {
+  let pair = sorted_map::from_list([("a", 1), ("b", 2)])
+  assert sorted_map::pop(pair, "a") == (Some(1), sorted_map::from_list([("b", 2)]))
+  assert sorted_map::pop(pair, "z") == (None, pair)
+}
+```
+
 ### `upsert`
 
 ```cheby

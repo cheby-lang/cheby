@@ -914,10 +914,58 @@ pub(super) fn remove(root: Root, coll: Collection, key: Word) -> Root {
     target
 }
 
+/// `map::pop` on a borrowed root: the key borrowed, the root without
+/// `key` and the value that was stored under it, both owned (D-2146). The
+/// value is moved out of the entry once the path is this map's alone, so a
+/// value only the map held arrives unique (D-525). An absent key gives the
+/// root itself, with a reference of its own, and `None`.
+pub(super) fn pop(root: Root, key: Word) -> (Root, Option<Word>) {
+    let coll = Collection::Map;
+    // Hashed first, as in `remove`.
+    let hash = key_hash(key, root.seed());
+    let Some(top) = root.node() else {
+        return (root, None);
+    };
+    let mut path = Path::at(top, hash);
+    path.walk(coll, key);
+    let Spot::Found(at) = path.spot else {
+        dup_word(root.word());
+        return (root, None);
+    };
+    // Bitmap and collision nodes keep their slots at the same offsets.
+    let slot = at.wrapping_add(1);
+    if root.count() <= 1 {
+        // The borrowed root keeps its entry; the value gets a reference of
+        // its own.
+        let value = Bitmap(path.last()).get(slot);
+        dup_word(value);
+        return (Root::empty(coll), Some(value));
+    }
+    let target = writable_root(root, coll);
+    path.make_writable(target, coll, 0);
+    let node = Bitmap(path.last());
+    let value = node.get(slot);
+    // The path is this code's alone now: the value moves out, and the
+    // release of the entry skips the `HOLE` left in its place.
+    node.put(slot, HOLE);
+    remove_entry(target, coll, &path, at);
+    compact(target, coll, &mut path);
+    (target, Some(value))
+}
+
 /// Removes the entry at slot `at` of the last node of `path`, writable in
 /// `target`, and releases its words; the trie is left uncompacted. It
 /// allocates nothing, so `upsert`'s drop guard may call it while an
 /// unwinding runs.
+///
+/// Inlined into its three callers: called from `remove` and `pop` both,
+/// it stayed a call in `remove`, which cost `lru_cache` 0.4% of its
+/// instructions.
+#[expect(
+    clippy::inline_always,
+    reason = "measured: without it `remove` calls it once `pop` calls it too"
+)]
+#[inline(always)]
 fn remove_entry(target: Root, coll: Collection, path: &Path, at: usize) {
     let stride = coll.stride();
     let last = path.last();

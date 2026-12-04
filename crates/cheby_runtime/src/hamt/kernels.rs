@@ -338,6 +338,30 @@ pub unsafe extern "C" fn cheby_map_remove(m: u64, key: u64) -> u64 {
     })
 }
 
+/// `map::pop` (D-2146): `(Some(value), m without key)`, or `(None, m)`
+/// when `key` is absent. The value is moved out of a path that is this
+/// map's alone, and the map is updated in place at count one, as by
+/// [`cheby_map_remove`]. O(log n).
+///
+/// # Safety
+///
+/// `m` is a live map and `key` a live uniform word.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cheby_map_pop(m: u64, key: u64) -> u64 {
+    guarded(None, || {
+        // SAFETY: forwarded from the caller.
+        let (root, value) = ops::pop(unsafe { map(m) }, key);
+        // Each part is released if a later allocation fails.
+        let held = DropOnUnwind::new([root.word(), value.unwrap_or(0)]);
+        let found = values::option(value);
+        held.disarm();
+        let held = DropOnUnwind::new([root.word(), found]);
+        let pair = values::tuple(&[found, root.word()]);
+        held.disarm();
+        pair
+    })
+}
+
 /// `map::upsert`: one lookup, then `update` called once through
 /// `callback::call` (D-484, D-526) with `Some` of the stored value (moved
 /// out when the path is this map's alone) or `None`, and its result
@@ -564,7 +588,7 @@ pub unsafe extern "C" fn cheby_set_to_list(s: u64) -> u64 {
     clippy::as_conversions,
     reason = "taking the address of a function needs an `as` cast"
 )]
-pub(super) fn all() -> [(&'static str, *const u8); 21] {
+pub(super) fn all() -> [(&'static str, *const u8); 22] {
     [
         ("cheby_map_new", cheby_map_new as *const u8),
         ("cheby_map_from_list", cheby_map_from_list as *const u8),
@@ -574,6 +598,7 @@ pub(super) fn all() -> [(&'static str, *const u8); 21] {
         ("cheby_map_has_key", cheby_map_has_key as *const u8),
         ("cheby_map_insert", cheby_map_insert as *const u8),
         ("cheby_map_remove", cheby_map_remove as *const u8),
+        ("cheby_map_pop", cheby_map_pop as *const u8),
         ("cheby_map_upsert", cheby_map_upsert as *const u8),
         ("cheby_map_keys", cheby_map_keys as *const u8),
         ("cheby_map_values", cheby_map_values as *const u8),

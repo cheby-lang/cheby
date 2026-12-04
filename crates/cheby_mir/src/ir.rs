@@ -1589,11 +1589,23 @@ pub enum RuntimeFn {
     /// `Bytes`, which the lookup pass has checked is in range: a load. It
     /// cannot raise.
     BytesByte,
+    /// `(text borrowed, separator borrowed, pos: Int) -> Int`: one step of a
+    /// direct `list::fold` over a direct `string::split`
+    /// (`lower/split_fold.rs`, D-2147): the byte position after the part
+    /// that starts at `pos` and its separator, the length plus one after
+    /// the last part, or -1 when no part starts at `pos`. Reads only; it
+    /// cannot raise.
+    SplitNext,
+    /// `(text borrowed, separator borrowed, pos: Int, next: Int) -> String`:
+    /// the part from `pos` that the [`Self::SplitNext`] that returned
+    /// `next` found, a new string, or `text` itself, dup'd, when the part
+    /// is the whole text. Result owned. May raise when memory runs out.
+    SplitPart,
 }
 
 impl RuntimeFn {
     /// Every helper, in declaration order.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 47] = [
         Self::StrWithCapacity,
         Self::StrAppend,
         Self::StrEq,
@@ -1639,6 +1651,8 @@ impl RuntimeFn {
         Self::LoopCheck,
         Self::BytesInRange,
         Self::BytesByte,
+        Self::SplitNext,
+        Self::SplitPart,
     ];
 
     /// Whether the helper is a head of the pattern step right before it
@@ -1702,7 +1716,9 @@ impl RuntimeFn {
             | Self::PairRight
             | Self::LoopCheck
             | Self::BytesInRange
-            | Self::BytesByte => None,
+            | Self::BytesByte
+            | Self::SplitNext
+            | Self::SplitPart => None,
         }
     }
 
@@ -1745,6 +1761,7 @@ impl RuntimeFn {
                 | Self::PairRight
                 | Self::BytesInRange
                 | Self::BytesByte
+                | Self::SplitNext
         )
     }
 
@@ -1820,6 +1837,13 @@ impl RuntimeFn {
             ],
             Self::HeapStep => &[(U64, Borrowed), (Int, Borrowed)],
             Self::PairLeft | Self::PairRight | Self::HeapFirst => &[(U64, Borrowed)],
+            Self::SplitNext => &[(Value, Borrowed), (Value, Borrowed), (Int, Borrowed)],
+            Self::SplitPart => &[
+                (Value, Borrowed),
+                (Value, Borrowed),
+                (Int, Borrowed),
+                (Int, Borrowed),
+            ],
         }
     }
 
@@ -1854,9 +1878,10 @@ impl RuntimeFn {
             | Self::HeapPop
             | Self::HeapHeapify
             | Self::PairLeft
-            | Self::PairRight => Some(Repr::Value),
+            | Self::PairRight
+            | Self::SplitPart => Some(Repr::Value),
             Self::StrEq | Self::Equal | Self::ScopeClose | Self::BytesInRange => Some(Repr::Bool),
-            Self::ListLength => Some(Repr::Int),
+            Self::ListLength | Self::SplitNext => Some(Repr::Int),
             Self::BytesByte => Some(Repr::U8),
             Self::MapFind
             | Self::MapUpsertAddress
@@ -1919,6 +1944,8 @@ impl RuntimeFn {
             Self::LoopCheck => "loop_check",
             Self::BytesInRange => "bytes_in_range",
             Self::BytesByte => "bytes_byte",
+            Self::SplitNext => "split_next",
+            Self::SplitPart => "split_part",
         }
     }
 }

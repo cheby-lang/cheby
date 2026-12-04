@@ -231,6 +231,62 @@ pub(crate) unsafe extern "C" fn cheby_string_split(text: Word, separator: Word) 
     })
 }
 
+/// `SplitNext`: one step of a direct `list::fold` over a direct
+/// `string::split`, whose parts generated code takes one at a time and
+/// gives to the fold's function (D-2147): the byte position after the part
+/// that starts at byte `pos`, past its separator, or the length plus one
+/// for the last part, or -1 when no part starts at `pos`
+/// (`ops::split_next`). Reads only; never unwinds. O(m) in the part.
+///
+/// # Safety
+///
+/// `text` and `separator` are live `String`s, borrowed, and `pos` is 0
+/// or a result of an earlier step over the same two.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_rt_split_next(text: Word, separator: Word, pos: i64) -> i64 {
+    // SAFETY: forwarded from the caller.
+    let (text, sep) = unsafe { (arg(text), arg(separator)) };
+    usize::try_from(pos)
+        .ok()
+        .and_then(|pos| ops::split_next(text, sep, pos))
+        .map_or(-1, int)
+}
+
+/// `SplitPart`: the part of `text` from byte `pos` to where the step
+/// that gave `next` ended it (`ops::split_part_end`), a new string; the
+/// whole of `text`, shared, when the part is all of it, as
+/// [`cheby_string_split`] gives it. Raises only when memory runs out.
+///
+/// # Safety
+///
+/// `ctx` is null or the running fiber's control block, `text` and
+/// `separator` are live `String`s, borrowed, and `pos` and `next` are a
+/// position and what [`cheby_rt_split_next`] returned for it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_rt_split_part(
+    ctx: *mut crate::ctx::ExecCtx,
+    text: Word,
+    separator: Word,
+    pos: i64,
+    next: i64,
+) -> Word {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let (whole, sep) = unsafe { (arg(text), arg(separator)) };
+        let start = usize::try_from(pos).unwrap_or(0);
+        let next = usize::try_from(next).unwrap_or(0);
+        let end = ops::split_part_end(whole.len(), sep.len(), next);
+        if start == 0 && end == whole.len() {
+            // SAFETY: a live string; the caller gets a reference of its own.
+            unsafe { rc::dup(text) };
+            return text;
+        }
+        let part = whole.get(start..end).unwrap_or_default();
+        // SAFETY: `ctx` is null or the fiber running on this thread.
+        unsafe { string::new_text_for(ctx, part.as_bytes(), crate::abi::layout::STRING) }
+    })
+}
+
 /// `string::split_once` (D-315): `Some((before, after))` or `None`.
 ///
 /// # Safety

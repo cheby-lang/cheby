@@ -932,6 +932,17 @@ pub mod sym {
     /// the steps a [`HEAP_PUSH`], [`HEAP_POP`] or [`HEAP_HEAPIFY`] wrote, as
     /// [`BUFFER_STEP`] steps a state.
     pub const HEAP_STEP: &str = "cheby_rt_heap_step";
+    /// `int64_t cheby_rt_split_next(uint64_t text, uint64_t separator, int64_t pos)`:
+    /// one step of a direct `list::fold` over a direct `string::split`: the
+    /// byte position after the part at `pos` and its separator, the length
+    /// plus one after the last part, or -1 when no part starts at `pos`
+    /// (`text/kernels.rs`, D-2147).
+    pub const SPLIT_NEXT: &str = "cheby_rt_split_next";
+    /// `uint64_t cheby_rt_split_part(ExecCtx *ctx, uint64_t text, uint64_t separator,
+    /// int64_t pos, int64_t next)`: the part from `pos` that the step that
+    /// returned `next` found, a new string, or `text` itself when it is the
+    /// whole text.
+    pub const SPLIT_PART: &str = "cheby_rt_split_part";
     /// Data: the runtime's event-counting flag, one byte
     /// (`crate::stats::counting_flag`): not [`COUNTING_OFF`] while
     /// counting is on or not yet settled.
@@ -1036,7 +1047,7 @@ pub mod sym {
     /// order `symbols()` lists them first. Kernels
     /// (`cheby_<module>_<function>`) follow in `symbols()`; they come from
     /// each kernel module's registration (plan §4.3.3).
-    pub const ALL: [&str; 94] = [
+    pub const ALL: [&str; 96] = [
         ALLOC,
         DUP,
         DROP,
@@ -1105,6 +1116,8 @@ pub mod sym {
         HEAP_POP,
         HEAP_HEAPIFY,
         HEAP_STEP,
+        SPLIT_NEXT,
+        SPLIT_PART,
         STATS_COUNTING,
         DESC_SYMBOLS[0],
         DESC_SYMBOLS[1],
@@ -1295,9 +1308,9 @@ mod tests {
             assert_eq!(sym::desc_symbol(name), Some(symbol));
         }
         assert_eq!(sym::desc_symbol("dyn"), None);
-        assert_eq!(sym::ALL.get(69..92), Some(&sym::DESC_SYMBOLS[..]));
+        assert_eq!(sym::ALL.get(71..94), Some(&sym::DESC_SYMBOLS[..]));
         assert_eq!(
-            sym::ALL.get(92..),
+            sym::ALL.get(94..),
             Some(&[sym::FFI_EXTERNAL, sym::FFI_VALUE][..])
         );
         assert_eq!(

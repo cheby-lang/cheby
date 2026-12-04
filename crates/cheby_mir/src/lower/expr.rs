@@ -109,6 +109,13 @@ impl BodyCx<'_, '_> {
     ) -> Result<Option<Operand>, Ice> {
         match callee {
             ThirCallee::Fn { def, dicts, .. } => {
+                // `list::fold` over `string::split` takes the parts one
+                // at a time (`split_fold.rs`).
+                if dicts.is_empty()
+                    && let Some(split) = self.split_fold(*def, args)?
+                {
+                    return self.call_split_fold(&split, args, ty, tail);
+                }
                 // Dictionaries first (D-453); they are not expressions, so
                 // evaluation order is unchanged (§5.15.1).
                 let Some(dict_ops) = self.call_dicts(dicts, span)? else {

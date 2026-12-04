@@ -153,6 +153,29 @@ fn split(a: &str, sep: &str) -> Vec<String> {
     }))
 }
 
+/// The parts of `a` as a fold over a split takes them (D-2147): one
+/// `cheby_rt_split_next` and one `cheby_rt_split_part` per part.
+fn split_in_steps(a: &str, sep: &str) -> Vec<String> {
+    let text = new_string(a);
+    let separator = new_string(sep);
+    let mut parts = Vec::new();
+    let mut pos = 0;
+    loop {
+        // SAFETY: live strings, borrowed; `pos` is 0 or an earlier result.
+        let next = unsafe { cheby_rt_split_next(text, separator, pos) };
+        if next < 0 {
+            break;
+        }
+        // SAFETY: as above, with the step's result.
+        let part = unsafe { cheby_rt_split_part(std::ptr::null_mut(), text, separator, pos, next) };
+        parts.push(take(part));
+        pos = next;
+    }
+    release(text);
+    release(separator);
+    parts
+}
+
 fn split_once(a: &str, sep: &str) -> Option<(String, String)> {
     // SAFETY: live string arguments.
     let result = call(&[a, sep], |w| unsafe {
@@ -301,6 +324,50 @@ fn split_keeps_empty_parts() {
         assert_eq!(split("", ""), Vec::<String>::new());
         assert_eq!(split("a::b", "::"), ["a", "b"]);
         assert_eq!(split("aaa", "aa"), ["", "a"]);
+    });
+}
+
+#[test]
+fn split_in_steps_gives_the_parts_of_split() {
+    balanced(|| {
+        for (text, sep) in [
+            ("a,b,,c", ","),
+            ("a,b,", ","),
+            ("", ","),
+            ("abc", "-"),
+            ("abc", ""),
+            ("", ""),
+            ("a::b", "::"),
+            ("aaa", "aa"),
+            ("é𝄞x", ""),
+        ] {
+            assert_eq!(
+                split_in_steps(text, sep),
+                split(text, sep),
+                "{text:?} {sep:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn split_part_shares_the_text_when_it_is_the_whole() {
+    balanced(|| {
+        let text = new_string("no separator");
+        let sep = new_string(",");
+        // SAFETY: live strings, borrowed.
+        let next = unsafe { cheby_rt_split_next(text, sep, 0) };
+        assert_eq!(next, 13);
+        // SAFETY: as above.
+        assert_eq!(unsafe { cheby_rt_split_next(text, sep, next) }, -1);
+        // SAFETY: as above.
+        let part = unsafe { cheby_rt_split_part(std::ptr::null_mut(), text, sep, 0, next) };
+        assert_eq!(part, text);
+        release(part);
+        // SAFETY: still alive: the test's reference remains.
+        assert!(unsafe { rc::is_unique(text) });
+        release(text);
+        release(sep);
     });
 }
 
@@ -1032,6 +1099,7 @@ proptest! {
         balanced(|| {
             let parts = split(&text, sep);
             assert_eq!(parts, reference_split(&text, sep));
+            assert_eq!(split_in_steps(&text, sep), parts);
             let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
             assert_eq!(join(&parts, sep), text);
             assert_eq!(

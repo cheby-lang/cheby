@@ -162,6 +162,8 @@ Splits `text` at every occurrence of `separator`, from the start, and returns th
 
 - **Cost:** O(n + m), where m is the length of `separator`, required.
 
+_Note:_ on native, a direct call of [`list::fold`](list.md#fold) whose list is a direct call of `split`, as in `text |> string::split(_, "\n") |> list::fold(_, initial, f)`, builds no list: generated code takes the parts one at a time and gives each to `f` as it is made, so the fold holds one part at a time instead of all of them (D-2147). The parts, their order and the calls of `f` are the same.
+
 ```cheby
 test "split keeps empty parts" {
   assert string::split("a,b,,c", ",") == ["a", "b", "", "c"]
