@@ -941,3 +941,28 @@ The other nine programs moved by at most 0.2 MiB. `lru_cache`'s wall time spread
 Each change alone, `binary_trees`' RSS over repeated runs: the alignment, 49.8 MiB; the alignment and the collect, 49.8 MiB in ten runs of ten; with the block cache emptied too, 28.2 MiB in 11 runs of 20 and 49.8 MiB in the rest; the alignment and the chunk-bin patch, with or without the collect, 28.2 MiB in 19 runs of 20; all three with the block cache emptied, as built, 28.2 MiB in 330 runs of 330.
 
 The runs at 50 MB came from the block cache. A drain frees the root first, and the first 512 blocks it frees stay in the cache: the root and the top of the stretch tree, allocated last and so in its last pages, which lie in the arena's second chunk. Those pages stay live through the collect, the second chunk keeps its small bin, and when the search for a page starts at that chunk the long-lived tree takes its fresh memory. Which chunk the search starts at depends on the worker thread: with one worker the cache made every run peak at 50 MB, with two 4 runs of 50, with the default 7 runs of 100. Emptying the cache before the collect leaves the second chunk empty, it loses its bin, and the long-lived tree reuses the first chunk. `cheby run` of `binary_trees` peaks at 43 MiB, from 51 to 67 MiB; the rest is the compiler thread's heap (D-2141's Open item). A cold `cheby build` of `hello_world` retires 15.1 G instructions and peaks at about 125 MiB in both builds.
+
+## 2026-12-04: small std items (D-2146 to D-2148)
+
+Three open items: a map operation that removes a key and returns its value, `string::split` without its list in a fold, and the heap's comparison inlined in release. Executables built with `cheby build --release` from `d07adc32` and from the change, median of five runs each, interleaved, on the Apple M3; instructions retired from `/usr/bin/time -l`, allocations from `CHEBY_RT_STATS=1`. Every program printed the same output with both builds.
+
+| Program | Instructions before | Instructions after | Change | Allocations before | Allocations after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `word_freq` (bench input) | 19.76 G | 15.49 G | −21.6% | 21.40 M | 13.85 M |
+| `lru_cache 100000 4000000` | 19.13 G | 19.10 G | −0.2% | 18.78 M | 18.78 M |
+| heap of a user type, 10⁶ pushes and pops | 16.29 G | 16.23 G | −0.4% | 5.22 M | 5.22 M |
+| `collections/multimap` | 3.39 G | 3.39 G | 0.0% | 5.34 M | 5.34 M |
+| `collections/ordered_map` | 1.98 G | 1.98 G | 0.0% | 1.64 M | 1.64 M |
+| `collections/ordered_multimap` | 3.21 G | 3.21 G | 0.0% | 5.68 M | 5.68 M |
+| `collections/ordered_set` | 2.10 G | 2.10 G | −0.1% | 1.14 M | 1.14 M |
+| `collections/sorted_map` | 6.04 G | 6.04 G | 0.0% | 1.98 M | 1.98 M |
+| `collections/sorted_multimap` | 5.40 G | 5.40 G | 0.0% | 3.07 M | 3.07 M |
+| `collections/sorted_set` | 7.31 G | 7.31 G | 0.0% | 2.17 M | 2.17 M |
+| `rc/map_updates` | 2.96 G | 2.95 G | −0.2% | 0.33 M | 0.33 M |
+| `rc/string_building` | 8.14 G | 8.14 G | 0.0% | 16.20 M | 16.20 M |
+
+- **`word_freq`** (D-2147). `text |> string::split(_, "\n") |> list::fold(_, …)` and the same over each line's words are now a loop over a byte position, and no list of parts is made. The remaining allocations are the parts themselves and the map's updates. Wall time went from 1.62 s to 1.29 s.
+- **`map::pop`** (D-2146). `ordered_map::remove` on top of `pop` made `lru_cache` retire 2.5% more instructions and make 26.6 M allocations instead of 18.8 M, a pair and a `Some` per removal, so `remove` keeps `get` and `remove`. The three multimaps' `remove` on top of `pop` made 1.2% to 3.3% more allocations for 0.05% to 0.6% fewer instructions, and `bench-run --release` read them 1% to 7% slower in wall time, so they keep theirs too.
+- **The kernel's removal.** A first `pop` shared one walk with `remove` behind a flag, then behind a const generic; either way `lru_cache` retired 0.4% more instructions. So did a `pop` with a walk of its own that called the same `remove_entry`. The 0.4% went away when `remove` called a copy of `remove_entry` of its own, and again with `#[inline(always)]` on the shared one, so with a third caller LLVM no longer inlined it into `remove`. `pop` now has its own walk, leaves `HOLE` in the value's slot as `upsert`'s guard does, and calls `remove_entry`, which is `#[inline(always)]`.
+- **The heap** (D-2148). With `heap`'s helpers package-visible, `push`'s clone inlines `compare` into its loop. The gain is 0.4%: the runtime's steps cost more than a comparison of two fields.
+- `bench-run --group collections --runs 9 --release` read a geometric mean of +2.1% before the multimaps' `remove` was put back, with `ordered_map` at +4.1% and `ordered_set` at −3.5%, although neither's instructions changed; it times `cheby run`, compilation included. The instruction counts above are the reading.

@@ -1195,6 +1195,7 @@ mod tests {
         ("text/kernels.rs", "cheby_string_starts_with", READS),
         ("text/kernels.rs", "cheby_string_ends_with", READS),
         ("text/kernels.rs", "cheby_string_contains", READS),
+        ("text/kernels.rs", "cheby_rt_split_next", READS),
         ("bytes/kernels.rs", "cheby_bytes_length", READS),
         ("bytes/kernels.rs", "cheby_bytes_get", READS_STATIC),
         ("bytes/kernels.rs", "cheby_bytes_read_i8", READS_STATIC),

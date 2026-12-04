@@ -287,6 +287,61 @@ pub fn remove<K, V>(m: OrderedMap<K, V>, key: K) -> OrderedMap<K, V> {
   }
 }
 
+/// Returns the value stored under `key` and the map without `key`, or
+/// `None` and the map unchanged when `key` is not in it, with one lookup
+/// (D-2146). The other keys keep their order, as for `remove` (D-340).
+pub fn pop<K, V>(m: OrderedMap<K, V>, key: K) -> (Option<V>, OrderedMap<K, V>) {
+  let OrderedMap { index, oldest, newest } = m
+  case map::pop(index, key) {
+    (Some(Entry { before, after, value }), dropped) => {
+      (Some(value), unlink(dropped, oldest, newest, before, after))
+    }
+    (None, same) => (None, OrderedMap { index: same, oldest, newest })
+  }
+}
+
+/// The map of `index`, from which a key that stood between `before` and
+/// `after` was removed: those two keys are linked to each other, or become
+/// an end of the order.
+fn unlink<K, V>(
+  index: map::Map<K, Entry<K, V>>,
+  oldest: Option<K>,
+  newest: Option<K>,
+  before: Option<K>,
+  after: Option<K>,
+) -> OrderedMap<K, V> {
+  let forward = case before {
+    Some(previous) => map::upsert(index, previous, fn(found) { with_after(found, after) })
+    None => index
+  }
+  let linked = case after {
+    Some(following) => map::upsert(forward, following, fn(found) { with_before(found, before) })
+    None => forward
+  }
+  let first_key = case before {
+    Some(_) => oldest
+    None => after
+  }
+  let last_key = case after {
+    Some(_) => newest
+    None => before
+  }
+  OrderedMap { index: linked, oldest: first_key, newest: last_key }
+}
+
+test "pop returns the value and keeps the order of the rest" {
+  let start = from_list([("a", 1), ("b", 2), ("c", 3)])
+  let assert (Some(2), middle) = pop(start, "b")
+  assert to_list(middle) == [("a", 1), ("c", 3)]
+  let assert (Some(1), front) = pop(start, "a")
+  assert to_list(front) == [("b", 2), ("c", 3)]
+  let assert (Some(3), back) = pop(start, "c")
+  assert to_list(back) == [("a", 1), ("b", 2)]
+  assert to_list(insert(middle, "b", 2)) == [("a", 1), ("c", 3), ("b", 2)]
+  assert pop(start, "z") == (None, start)
+  assert pop(from_list([("a", 1)]), "a") == (Some(1), new())
+}
+
 test "remove then insert moves a key to the end" {
   let start = from_list([("a", 1), ("b", 2), ("c", 3)])
   let removed = remove(start, "a")

@@ -111,6 +111,20 @@ test "remove drops a key and ignores a missing one" {
   assert remove(pair, "z") == pair
 }
 
+/// Returns the value stored under `key` and the map without `key`, or `None` and the map
+/// unchanged when `key` is not in it (D-2146).
+@external(native, "cheby_map_pop")
+@external(js, "./map.mjs", "pop")
+pub fn pop<K, V>(m: Map<K, V>, key: K) -> (Option<V>, Map<K, V>)
+
+test "pop removes a key and returns its value" {
+  let pair = from_list([("a", 1), ("b", 2)])
+  assert pop(pair, "a") == (Some(1), from_list([("b", 2)]))
+  assert pop(pair, "z") == (None, pair)
+  assert pop(from_list([("a", 1)]), "a") == (Some(1), new())
+  assert pop(new::<String, Int>(), "a") == (None, new())
+}
+
 /// Calls `update` once with the value under `key`, if any, and stores its result there.
 @external(native, "cheby_map_upsert")
 @external(js, "./map.mjs", "upsert")

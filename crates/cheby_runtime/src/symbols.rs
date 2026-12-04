@@ -53,6 +53,7 @@ use crate::reuse::{
     cheby_rt_free_unique, cheby_rt_release_fields,
 };
 use crate::sched::blocking::cheby_rt_blocking_call;
+use crate::text::kernels::{cheby_rt_split_next, cheby_rt_split_part};
 use crate::unwind::entry_slow::{cheby_rt_stack_slow_frame_unwind, cheby_rt_stack_slow_unwind};
 use crate::{
     bigint, bytes, consteval, context, desc, env, fiber_ops, file, hamt, io, list, net, num,
@@ -74,7 +75,7 @@ fn data<T>(object: &'static T) -> *const u8 {
     clippy::too_many_lines,
     reason = "one entry per runtime symbol, in the order of `sym::ALL`"
 )]
-fn runtime_symbols() -> [(&'static str, *const u8); 69] {
+fn runtime_symbols() -> [(&'static str, *const u8); 71] {
     [
         (sym::ALLOC, cheby_rt_alloc as *const u8),
         (sym::DUP, cheby_rt_dup as *const u8),
@@ -177,6 +178,8 @@ fn runtime_symbols() -> [(&'static str, *const u8); 69] {
         (sym::HEAP_POP, cheby_rt_heap_pop as *const u8),
         (sym::HEAP_HEAPIFY, cheby_rt_heap_heapify as *const u8),
         (sym::HEAP_STEP, cheby_rt_heap_step as *const u8),
+        (sym::SPLIT_NEXT, cheby_rt_split_next as *const u8),
+        (sym::SPLIT_PART, cheby_rt_split_part as *const u8),
         (sym::STATS_COUNTING, data(crate::stats::counting_flag())),
     ]
 }

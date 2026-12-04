@@ -438,6 +438,51 @@ test "remove drops a key and ignores a missing one" {
   assert remove(pair, "z") == pair
 }
 
+/// Returns the value stored under the key that compares `Equal` to `key`
+/// and the map without that key, or `None` and a map with the same entries
+/// when there is no such key, in one descent (D-2146).
+pub fn pop<K: Compare, V>(m: SortedMap<K, V>, key: K) -> (Option<V>, SortedMap<K, V>) {
+  case m {
+    Tip => (None, Tip)
+    Bin(_, k, x, l, r) => case Compare::compare(key, k) {
+      Less => {
+        let (found, shrunk) = pop(l, key)
+        let sl = count_entries(shrunk)
+        let sr = count_entries(r)
+        case balanced(sl, sr) {
+          True => (found, Bin(sl + sr + 1, k, x, shrunk, r))
+          False => (found, rotate_left(k, x, shrunk, r))
+        }
+      }
+      Greater => {
+        let (found, shrunk) = pop(r, key)
+        let sl = count_entries(l)
+        let sr = count_entries(shrunk)
+        case balanced(sl, sr) {
+          True => (found, Bin(sl + sr + 1, k, x, l, shrunk))
+          False => (found, rotate_right(k, x, l, shrunk))
+        }
+      }
+      Equal => (Some(x), glue(l, r))
+    }
+  }
+}
+
+test "pop removes a key and returns its value" {
+  let three = from_list([("b", 2), ("a", 1), ("c", 3)])
+  assert pop(three, "b") == (Some(2), from_list([("a", 1), ("c", 3)]))
+  assert pop(three, "z") == (None, three)
+  assert pop(new::<String, Int>(), "a") == (None, new())
+  let many = from_list(list::map(list::range(0, 100), fn(n) { (n, n * 2) }))
+  let drained = list::fold(list::range(0, 100), many, fn(left, n) {
+    let assert (Some(value), rest) = pop(left, n)
+    assert value == n * 2
+    assert size(rest) == 99 - n
+    rest
+  })
+  assert is_empty(drained)
+}
+
 /// Calls `update` once, with `Some` of the value stored under `key` or
 /// `None`, and stores its result under `key`, in one descent. A key
 /// already present stays (D-341).

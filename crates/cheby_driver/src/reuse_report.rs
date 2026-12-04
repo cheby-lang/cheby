@@ -1051,7 +1051,9 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::BufferFinish
                     | RuntimeFn::HeapPush
                     | RuntimeFn::HeapPop
-                    | RuntimeFn::HeapHeapify => {
+                    | RuntimeFn::HeapHeapify
+                    // A split's part may be the text itself.
+                    | RuntimeFn::SplitPart => {
                         args.iter().any(|op| held(holds, op)) && join_into(holds, dst, Hold::Any)
                     }
                     RuntimeFn::ListGet
@@ -1114,6 +1116,7 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::ListGetF32
                     | RuntimeFn::BytesInRange
                     | RuntimeFn::BytesByte
+                    | RuntimeFn::SplitNext
                     // An address, or an element of a list held as an
                     // address, which the report does not follow: these are
                     // only in std's bodies, which it does not judge.

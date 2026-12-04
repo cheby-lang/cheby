@@ -94,9 +94,9 @@ fn a_heap_update_steps_in_a_stack_slot() {
 /// In release a function with a loop is cloned, never inlined, so the
 /// clone of `sort_with` for the caller's closure calls nothing in its
 /// loop: the comparison is inlined. A heap's update is reached through
-/// `std::heap`'s generic functions, which name `priv` helpers that make
-/// closures, so no other unit clones them, and the update calls `compare`
-/// through the uniform convention.
+/// `std::heap`'s generic functions, whose helpers are package-visible
+/// (D-2148), so the caller's unit clones the update for its `compare` too,
+/// and the clone of `sys_push` reads the ranks itself.
 #[test]
 fn release_inlines_the_comparison_into_a_clone_of_the_loop() {
     let lowered = lower_source_release(&[("", SOURCE)], false);
@@ -115,7 +115,14 @@ fn release_inlines_the_comparison_into_a_clone_of_the_loop() {
     assert!(!sort.contains("call _"), "{sort}");
     assert!(!sort.contains("call <closure"), "{sort}");
     assert!(!sort.contains("call app::"), "{sort}");
-    let push = lowered.function("std::heap", "std::heap::sys_push");
+    let push = clones
+        .iter()
+        .find(|text| text.contains("of std::heap::sys_push("))
+        .unwrap_or_else(|| panic!("no clone of sys_push:\n{}", clones.join("\n")));
     assert!(!push.contains("call_foreign"), "{push}");
-    assert_eq!(push.matches("call _").count(), 1, "{push}");
+    assert!(!push.contains("call _"), "{push}");
+    assert!(!push.contains("call app::"), "{push}");
+    assert!(push.contains("field _"), "{push}");
+    let generic = lowered.function("std::heap", "std::heap::sys_push");
+    assert_eq!(generic.matches("call _").count(), 1, "{generic}");
 }

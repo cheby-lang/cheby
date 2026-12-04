@@ -37,6 +37,7 @@ pub const IN_PLACE_KERNELS: &[(&str, &str, &str)] = &[
     ("std::list", "push", "cheby_rt_std_list_push"),
     ("std::list", "set", "cheby_list_set"),
     ("std::map", "insert", "cheby_map_insert"),
+    ("std::map", "pop", "cheby_map_pop"),
     ("std::map", "remove", "cheby_map_remove"),
     ("std::map", "upsert", "cheby_map_upsert"),
     ("std::set", "insert", "cheby_set_insert"),

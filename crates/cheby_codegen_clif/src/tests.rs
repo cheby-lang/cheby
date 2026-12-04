@@ -812,10 +812,10 @@ fn slice_runtime_functions() {
         assert_eq!(f.ctypes(), (params, ret), "{f:?}");
         assert!(f.on_demand(), "{f:?}");
     }
-    assert_eq!(RuntimeFunc::ALL.len(), 58);
+    assert_eq!(RuntimeFunc::ALL.len(), 60);
     assert_eq!(
         RuntimeFunc::ALL.iter().filter(|f| f.on_demand()).count(),
-        34,
+        36,
         "only the functions added since M2 are declared on demand"
     );
     // The lookups taken apart at once and `list::set` at a direct call.
@@ -900,6 +900,39 @@ fn step_runtime_functions() {
         RuntimeFunc::of(RuntimeFn::LoopCheck),
         (RuntimeFunc::StackSlow, true)
     );
+}
+
+/// The two steps of a fold over a split (`cheby_mir`'s
+/// `lower/split_fold.rs`, D-2147): indexes 58 and 59, declared on demand;
+/// the next position only reads and takes no context.
+#[test]
+fn split_fold_runtime_functions() {
+    use cheby_mir::RuntimeFn;
+    use runtime::RuntimeFunc;
+    for (f, index, helper, takes_ctx, params, ret) in [
+        (
+            RuntimeFunc::SplitNext,
+            58,
+            RuntimeFn::SplitNext,
+            false,
+            &[CType::U64, CType::U64, CType::I64][..],
+            CType::I64,
+        ),
+        (
+            RuntimeFunc::SplitPart,
+            59,
+            RuntimeFn::SplitPart,
+            true,
+            &[CType::Ptr, CType::U64, CType::U64, CType::I64, CType::I64][..],
+            CType::U64,
+        ),
+    ] {
+        assert_eq!(f.index(), index, "{f:?}");
+        assert_eq!(RuntimeFunc::ALL[index], f);
+        assert_eq!(f.ctypes(), (params, ret), "{f:?}");
+        assert!(f.on_demand(), "{f:?}");
+        assert_eq!(RuntimeFunc::of(helper), (f, takes_ctx), "{f:?}");
+    }
 }
 
 /// The slow paths of inline allocations and sized frees, and the cold drop

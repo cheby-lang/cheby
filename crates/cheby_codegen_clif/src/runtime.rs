@@ -158,11 +158,16 @@ pub enum RuntimeFunc {
     HeapHeapify,
     /// `uint64_t cheby_rt_heap_step(ExecCtx *ctx, uint64_t *slot, int64_t tag)`.
     HeapStep,
+    /// `int64_t cheby_rt_split_next(uint64_t text, uint64_t separator, int64_t pos)`.
+    SplitNext,
+    /// `uint64_t cheby_rt_split_part(ExecCtx *ctx, uint64_t text, uint64_t separator,
+    /// int64_t pos, int64_t next)`.
+    SplitPart,
 }
 
 impl RuntimeFunc {
     /// Every runtime function, in declaration order ([`Self::index`]).
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 60] = [
         Self::Alloc,
         Self::Dup,
         Self::Drop,
@@ -221,6 +226,8 @@ impl RuntimeFunc {
         Self::HeapPop,
         Self::HeapHeapify,
         Self::HeapStep,
+        Self::SplitNext,
+        Self::SplitPart,
     ];
 
     /// The symbol.
@@ -285,6 +292,8 @@ impl RuntimeFunc {
             Self::HeapPop => sym::HEAP_POP,
             Self::HeapHeapify => sym::HEAP_HEAPIFY,
             Self::HeapStep => sym::HEAP_STEP,
+            Self::SplitNext => sym::SPLIT_NEXT,
+            Self::SplitPart => sym::SPLIT_PART,
         }
     }
 
@@ -325,6 +334,8 @@ impl RuntimeFunc {
             Self::HeapPush => (&[Ptr, U64, U64, Bool, U64, Ptr], U64),
             Self::HeapPop | Self::HeapHeapify => (&[Ptr, U64, Bool, U64, Ptr], U64),
             Self::HeapStep => (&[Ptr, Ptr, I64], U64),
+            Self::SplitNext => (&[U64, U64, I64], I64),
+            Self::SplitPart => (&[Ptr, U64, U64, I64, I64], U64),
             Self::BoxF64 => (&[Ptr, F64], U64),
             Self::BoxF32 => (&[Ptr, F32], U64),
             Self::FmodF64 => (&[F64, F64], F64),
@@ -418,6 +429,8 @@ impl RuntimeFunc {
                 | Self::HeapPop
                 | Self::HeapHeapify
                 | Self::HeapStep
+                | Self::SplitNext
+                | Self::SplitPart
         )
     }
 
@@ -483,6 +496,8 @@ impl RuntimeFunc {
             Self::HeapPop => 55,
             Self::HeapHeapify => 56,
             Self::HeapStep => 57,
+            Self::SplitNext => 58,
+            Self::SplitPart => 59,
         }
     }
 
@@ -553,6 +568,8 @@ impl RuntimeFunc {
             RuntimeFn::HeapStep => (Self::HeapStep, true),
             // The loop's check is the entry check, whose slow path it calls.
             RuntimeFn::LoopCheck => (Self::StackSlow, true),
+            RuntimeFn::SplitNext => (Self::SplitNext, false),
+            RuntimeFn::SplitPart => (Self::SplitPart, true),
         }
     }
 }

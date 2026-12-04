@@ -550,6 +550,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2124    | `std::uuid` is a tier-4 module in Cheby with no kernels, and ships on native before M4              |
 | D-2130    | `std::digest` is a tier-4 module over kernels that use `ring`, and ships on native before M4        |
 | D-2140    | Cranelift 0.138 and the latest dependencies; `object` and `gimli` at Cranelift's versions           |
+| D-2146    | `map::pop`, with `ordered_map::pop` and `sorted_map::pop`, returns the value and the rest           |
+| D-2147    | A direct `list::fold` over a direct `string::split` takes the parts one at a time                   |
+| D-2148    | `heap`'s helpers are package-visible, so release clones them with `compare` inlined                 |
 
 ## Open questions
 
