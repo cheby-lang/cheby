@@ -8,11 +8,14 @@
 //!   the frame that armed it (a `select` woken by a channel returns while
 //!   its timer is still in the heap; D-708's frozen fibers leave timers
 //!   behind), so it never points into a fiber's stack. Its own state word
-//!   moves once, from armed to cancelled or fired, by a compare-and-swap:
-//!   only the winner acts, takes the target out of the entry and decrements
-//!   the live count. Cancellation is lazy: a cancelled entry stays in the
-//!   heap until it is popped, or until a rebuild drops it when more than
-//!   half the heap is dead. So the heap's length is never "timers pending";
+//!   moves once, from armed to cancelled or fired, by a compare-and-swap
+//!   under the entry's lock: only the winner acts, takes the target out of
+//!   the entry and decrements the live count, still under the lock. A
+//!   loser takes the lock too, so once any settle returns the live count no
+//!   longer counts the entry: a cancel that loses to a firing returns after
+//!   the firing lowered it. Cancellation is lazy: a cancelled entry stays
+//!   in the heap until it is popped, or until a rebuild drops it when more
+//!   than half the heap is dead. So the heap's length is never "timers pending";
 //!   [`Shared::timers_pending`] reads the live count.
 //! - **Per-domain counts** (D-857, `sched/deadlock.rs`): an entry armed by
 //!   a fiber also counts as pending in the fiber's domain, from its arming
@@ -33,7 +36,8 @@
 //! - **Locks**: the heap's lock is a leaf. It may be taken under a channel
 //!   lock (a `select` arms its timer under its channels' locks), and
 //!   nothing is taken while it is held. An entry's own lock, which guards
-//!   its target, is a leaf too and is never taken under the heap's lock.
+//!   its target and the move of its state word, is a leaf too and is never
+//!   taken under the heap's lock.
 //! - **Stop** (C7): [`Shared::clear_timers`] drops every entry unfired once
 //!   every thread is joined, and a stopping runtime arms nothing: its
 //!   handles never fire.
@@ -152,15 +156,21 @@ struct TimerEntry {
 
 impl TimerEntry {
     /// Moves an armed entry to `to`. The one winner decrements the live
-    /// count and gets the target; everyone else gets `None`. The winner
-    /// also lowers the domain's count ([`TimerEntry::done`]): at once for a
-    /// cancel or a clear, after the target's `fire` for a firing.
+    /// count and gets the target; everyone else gets `None`. The move and
+    /// the decrement happen under the entry's lock, which a loser takes
+    /// before it reads the state word, so a loser returns only after the
+    /// winner's decrement: once any call returns, the live count no longer
+    /// counts the entry, and [`Timers::pending`] read after a cancel that
+    /// lost to a firing is exact. The winner also lowers the domain's count
+    /// ([`TimerEntry::done`]): at once for a cancel or a clear, after the
+    /// target's `fire` for a firing.
     fn settle(&self, to: u8) -> Option<Arc<dyn TimerTarget>> {
+        let mut target = self.target.lock();
         self.state
             .compare_exchange(state::ARMED, to, Ordering::SeqCst, Ordering::SeqCst)
             .ok()?;
         self.live.fetch_sub(1, Ordering::SeqCst);
-        self.target.lock().take()
+        target.take()
     }
 
     /// The winner of [`TimerEntry::settle`] is done with the entry: its
@@ -909,6 +919,36 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert!(Arc::ptr_eq(&due[0], &entries[3]));
         assert_eq!(heap.earliest(), None);
+    }
+
+    /// A settle that loses returns only after the winner lowered the live
+    /// count, so a cancel that races a firing never finds the entry still
+    /// counted once it returns. Here the test is the winner, stopped
+    /// between its move and its decrement: it holds the entry's lock with
+    /// the state word moved, as `settle` does, and the losing cancel must
+    /// wait for it.
+    #[test]
+    fn timer_a_losing_settle_returns_after_the_live_count_fell() {
+        let live = Arc::new(AtomicUsize::new(0));
+        let entry = armed_entry(&live);
+        let winner = entry.target.lock();
+        entry.state.store(state::FIRED, Ordering::SeqCst);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let loser = {
+            let (entry, live) = (Arc::clone(&entry), Arc::clone(&live));
+            std::thread::spawn(move || {
+                let won = entry.settle(state::CANCELLED).is_some();
+                sender.send((won, live.load(Ordering::SeqCst))).unwrap();
+            })
+        };
+        assert!(
+            receiver.recv_timeout(Duration::from_millis(100)).is_err(),
+            "the loser returned before the winner's decrement"
+        );
+        live.fetch_sub(1, Ordering::SeqCst);
+        drop(winner);
+        assert_eq!(receiver.recv().unwrap(), (false, 0));
+        loser.join().unwrap();
     }
 
     #[test]
