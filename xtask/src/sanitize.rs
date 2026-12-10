@@ -316,6 +316,11 @@ pub(crate) const MIRI_GROUPS: &[MiriGroup] = &[
                 "size: a million-deep value; the stable and sanitizer builds run it",
             ),
             (
+                "alloc::trim::tests::only_a_large_free_calls_the_collect",
+                "size: two chains of 262,144 tuples, the 4 MiB of one free (D-2145), \
+                 over five hours under Miri; the stable and sanitizer builds run it",
+            ),
+            (
                 "alloc::out_of_memory_tests::",
                 "size: they ask the allocator for impossible sizes and expect its null \
                  (D-642), which Miri reports as resource exhaustion instead; the stable \
