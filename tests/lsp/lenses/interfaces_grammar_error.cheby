@@ -1,0 +1,46 @@
+// @decisions: D-064, D-166, D-2149, D-2154
+// @requests: codeLens
+//! Interface lenses (D-2154): `Point` satisfies `Show`, `Box` satisfies
+//! `ops::Compare` when its parameter does, and `Tag`, which satisfies only
+//! the empty `Marker` (D-166), gets no lens. Each lens sits on the type's
+//! name and runs `cheby.noop` (D-2149).
+//! With a grammar error in another function.
+
+import std::ops
+
+pub interface Marker {}
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn show(p: Point) -> String {
+  "({p.x}, {p.y})"
+}
+
+type Box<T> {
+  value: T,
+}
+
+fn compare<T: ops::Compare>(a: Box<T>, b: Box<T>) -> Order {
+  case {
+    a.value < b.value => Less
+    a.value > b.value => Greater
+    _ => Equal
+  }
+}
+
+type Tag {
+  name: String,
+}
+
+fn main() {
+  let p = Point { x: 1, y: 2 }
+  let tag = Tag { name: "a" }
+  assert compare(Box { value: 1 }, Box { value: 2 }) == Less && "{p}" != tag.name
+}
+
+fn broken() {
+  let = 1
+}

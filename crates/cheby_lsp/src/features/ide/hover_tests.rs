@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use cheby_driver::analysis::{
     Globals, Hash128, ModulePath, Overlay, OverlayFile, PackageKind, Session, SessionConfig,
@@ -14,10 +15,11 @@ use cheby_driver::analysis::{
 };
 
 use super::{
-    HoverText, cheby_fences, fenced, fits_header, hover, inline_code, show_initializer, source,
-    unfenced, value_block, written_initializer,
+    HoverText, StdDocs, cheby_fences, fenced, fits_header, hover, inline_code, show_initializer,
+    source, unfenced, value_block, written_initializer,
 };
 use crate::features::Analyzed;
+use crate::features::ide::checkout_tests::Checkout;
 use crate::server::ConstValues;
 
 /// A package in a fresh temporary directory, removed on drop.
@@ -1043,4 +1045,794 @@ fn inline_code_fences_backticks() {
     assert_eq!(inline_code("20"), "`20`");
     assert_eq!(inline_code("\"a`b\""), "``\"a`b\"``");
     assert_eq!(inline_code("`x`"), "`` `x` ``");
+}
+
+/// A package of shapes. `Point` satisfies `Show`, `Twice` and `ops::Add`,
+/// and misses `Shape` by `area`; `Pair<T>` satisfies `ops::Compare` when
+/// `T` does; `Rope` satisfies `Sized`. Each interface's first function is
+/// there for another type, so no other type has a near miss (D-045).
+const SATISFACTION: &str = r#"//! Shapes and what they satisfy.
+
+import std::ops
+import std::string
+
+/// What doubles.
+pub interface Twice: Show {
+  fn twice(Self) -> Self
+}
+
+/// What shows and has an area.
+pub interface Shape {
+  fn show(Self) -> String
+  fn area(Self) -> Float
+}
+
+/// What has a size and a label.
+pub interface Sized {
+  fn size(Self) -> Int
+  fn label(Self) -> String
+}
+
+/// What every type satisfies.
+pub interface Anything {}
+
+/// A point.
+pub type Point {
+  x: Int,
+  y: Int,
+}
+
+/// A pair of values.
+pub type Pair<T> {
+  left: T,
+  right: T,
+}
+
+/// A piece of text.
+pub type Rope {
+  text: String,
+}
+
+/// A point by another name.
+pub type Spot = Point
+
+/// The names of points.
+pub type Names = List<String>
+
+/// Two numbers.
+pub type Coords = (Int, Int)
+
+/// Adds two points.
+pub fn add(a: Point, b: Point) -> Point {
+  Point { x: a.x + b.x, y: a.y + b.y }
+}
+
+/// Shows a point.
+pub fn show(p: Point) -> String {
+  "({p.x}, {p.y})"
+}
+
+/// Doubles a point.
+pub fn twice(p: Point) -> Point {
+  p + p
+}
+
+/// Compares two pairs by their left values.
+pub fn compare<T: ops::Compare>(a: Pair<T>, b: Pair<T>) -> Order {
+  case a.left < b.left {
+    True => Less
+    False => Equal
+  }
+}
+
+/// The length of a rope.
+pub fn size(r: Rope) -> Int {
+  string::length(r.text)
+}
+
+/// A rope's label.
+pub fn label(r: Rope) -> String {
+  r.text
+}
+
+fn main() {
+  let p = Point { x: 1, y: 2 }
+  let shown = "{p}"
+  let pair = Pair { left: 1, right: 2 }
+  let names: Names = [shown]
+  let coords: Coords = (p.x, p.y)
+  let spot: Spot = twice(p)
+  assert names == ["(1, 2)"] && coords == (1, 2) && spot.x == 2
+  assert compare(pair, pair) == Equal && size(Rope { text: shown }) == 6
+}
+"#;
+
+/// The rendered hovers at `needles` of `file` in the package `app` of
+/// `files`, every file open.
+fn package_hovers(
+    name: &str,
+    files: &[(&str, &str)],
+    file: &str,
+    needles: &[&str],
+    markdown: bool,
+) -> Vec<Option<String>> {
+    let temp = Temp::package(name, files);
+    let open: Vec<(PathBuf, &str)> = files
+        .iter()
+        .map(|(path, text)| (temp.src(path), *text))
+        .collect();
+    let analyzed = analyze(&temp.0, &open);
+    let text = files
+        .iter()
+        .find(|(path, _)| *path == file)
+        .map(|(_, text)| *text)
+        .expect("the file");
+    let path = temp.src(file);
+    needles
+        .iter()
+        .map(|needle| at(&analyzed, &path, text, needle, None).map(|h| h.render(markdown)))
+        .collect()
+}
+
+/// The lines of satisfaction in a rendered hover: the paragraphs that
+/// start "Satisfies", "Almost", "And", "Makes" or "Satisfied".
+fn satisfaction_lines(rendered: &str) -> Vec<String> {
+    rendered
+        .split("\n\n")
+        .filter(|note| {
+            ["Satisfies ", "Almost ", "And ", "Makes ", "Satisfied "]
+                .iter()
+                .any(|start| note.starts_with(start))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// [`satisfaction_lines`] of each hover.
+fn lines_of(hovers: &[Option<String>]) -> Vec<Vec<String>> {
+    hovers
+        .iter()
+        .map(|hover| satisfaction_lines(hover.as_deref().expect("a hover")))
+        .collect()
+}
+
+/// G2-Q6 (D-2154): each row's text. A type lists what it satisfies,
+/// sorted by display name, with its conditions (D-064), then its near
+/// miss (D-2150); a function what it makes satisfy what (D-2153); an
+/// interface how many types satisfy it, every type for an empty one
+/// (D-166).
+#[test]
+fn satisfaction_rows() {
+    let needles = [
+        "pub type Po|int {",
+        "pub type Pa|ir<T>",
+        "pub type Ro|pe {",
+        "pub fn sh|ow(p",
+        "pub fn tw|ice(p",
+        "pub fn a|dd(a",
+        "pub fn com|pare<T",
+        "pub fn si|ze(r",
+        "pub interface Si|zed",
+        "pub interface Tw|ice",
+        "pub interface Sha|pe",
+        "pub interface Any|thing",
+    ];
+    let got = package_hovers(
+        "sat_rows",
+        &[("main.cheby", SATISFACTION)],
+        "main.cheby",
+        &needles,
+        true,
+    );
+    let want: [&[&str]; 12] = [
+        &[
+            "Satisfies `Show`, `Twice` and `ops::Add`.",
+            "Almost `Shape`: `app` has no function `area(Point) -> Float`.",
+        ],
+        &["Satisfies `ops::Compare` when `T: ops::Compare`."],
+        &["Satisfies `Sized`."],
+        &["Makes `Point` satisfy `Show` and `Twice`."],
+        &["Makes `Point` satisfy `Twice`."],
+        &["Makes `Point` satisfy `ops::Add`."],
+        &["Makes `Pair` satisfy `ops::Compare` when `T: ops::Compare`."],
+        &["Makes `Rope` satisfy `Sized`."],
+        &["Satisfied by 1 type of the package."],
+        &["Satisfied by 1 type of the package."],
+        &["Satisfied by no loaded type."],
+        &["Satisfied by every type."],
+    ];
+    for ((needle, want), got) in needles.iter().zip(want).zip(lines_of(&got)) {
+        assert_eq!(got, want, "at `{needle}`");
+    }
+}
+
+/// G2-Q6 (D-2154): an interface many types satisfy counts the package's
+/// and the others, std's and builtin, among those the cursor's module can
+/// name (D-2152). The others move with std, so only the form is checked.
+#[test]
+fn an_interface_counts_the_others() {
+    let got = package_hovers(
+        "sat_others",
+        &[("main.cheby", SATISFACTION)],
+        "main.cheby",
+        &["compare<T: ops::Com|pare>"],
+        true,
+    );
+    let lines = lines_of(&got);
+    let [line] = lines[0].as_slice() else {
+        panic!("one line: {lines:?}");
+    };
+    let others = line
+        .strip_prefix("Satisfied by 1 type of the package and ")
+        .and_then(|rest| rest.strip_suffix(" others."))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert!(others.parse::<u32>().is_ok_and(|n| n > 10), "{line}");
+}
+
+/// The hovers of `+` and `{x}` show the function they call with no line
+/// of satisfaction, though `add` and `show` provide (D-2154).
+#[test]
+fn an_operator_hover_has_no_satisfaction() {
+    let got = package_hovers(
+        "sat_operator",
+        &[("main.cheby", SATISFACTION)],
+        "main.cheby",
+        &["  p |+ p", "let shown = \"|{p}\""],
+        true,
+    );
+    for hover in &got {
+        let hover = hover.as_deref().expect("a hover");
+        assert_eq!(satisfaction_lines(hover), Vec::<String>::new(), "{hover}");
+    }
+    let calls = |i: usize, text: &str| got[i].as_deref().is_some_and(|h| h.contains(text));
+    assert!(calls(0, "`+` calls this function."), "{got:?}");
+    assert!(
+        calls(1, "This interpolation calls this function."),
+        "{got:?}"
+    );
+}
+
+/// An alias shows the satisfaction of the type its head names (G2 plan
+/// §3.3, P-9): `Spot` that of `Point`, near miss included; `Names`, an
+/// alias of `List<String>`, `List`'s with its condition as it stands for
+/// `List`; a tuple alias no line.
+#[test]
+fn an_alias_shows_its_head_type() {
+    let got = package_hovers(
+        "sat_alias",
+        &[("main.cheby", SATISFACTION)],
+        "main.cheby",
+        &[
+            "pub type S|pot =",
+            "pub type Na|mes =",
+            "pub type Coo|rds =",
+        ],
+        true,
+    );
+    let lines = lines_of(&got);
+    assert_eq!(
+        lines[0],
+        [
+            "Satisfies `Show`, `Twice` and `ops::Add`.",
+            "Almost `Shape`: `app` has no function `area(Point) -> Float`.",
+        ]
+    );
+    let [names] = lines[1].as_slice() else {
+        panic!("one line: {:?}", lines[1]);
+    };
+    assert!(names.starts_with("Satisfies "), "{names}");
+    assert!(names.contains("`Show` when `T: Show`"), "{names}");
+    assert_eq!(lines[2], Vec::<String>::new());
+}
+
+/// D-2154's caps: nine satisfied interfaces show eight and "1 more", six
+/// near misses five lines and "And 1 more.", each sorted by display name.
+#[test]
+fn satisfaction_is_capped() {
+    let mut text = "//! Many interfaces.\n".to_owned();
+    for n in 1..=9 {
+        writeln!(text, "\npub interface A{n} {{\n  fn a{n}(Self) -> Int\n}}").unwrap();
+    }
+    for n in 1..=6 {
+        writeln!(
+            text,
+            "\npub interface N{n} {{\n  fn b{n}(Self) -> Int\n  fn c{n}(Self) -> Int\n}}"
+        )
+        .unwrap();
+    }
+    text.push_str("\n/// A big type.\npub type Big {\n  n: Int,\n}\n");
+    let names = (1..=9)
+        .map(|n| format!("a{n}"))
+        .chain((1..=6).map(|n| format!("b{n}")));
+    for name in names {
+        writeln!(text, "\npub fn {name}(b: Big) -> Int {{\n  b.n\n}}").unwrap();
+    }
+    text.push_str("\nfn main() {\n  assert a1(Big { n: 1 }) == 1\n}\n");
+    let got = package_hovers(
+        "sat_caps",
+        &[("main.cheby", &text)],
+        "main.cheby",
+        &["pub type B|ig {"],
+        true,
+    );
+    let mut want =
+        vec!["Satisfies `A1`, `A2`, `A3`, `A4`, `A5`, `A6`, `A7`, `A8` and 1 more.".to_owned()];
+    want.extend(
+        (1..=5).map(|n| format!("Almost `N{n}`: `app` has no function `c{n}(Big) -> Int`.")),
+    );
+    want.push("And 1 more.".to_owned());
+    assert_eq!(lines_of(&got)[0], want);
+}
+
+/// A client with no Markdown gets the lines as they are, their inline
+/// backticks kept, with no fence.
+#[test]
+fn satisfaction_in_plain_text() {
+    let got = package_hovers(
+        "sat_plain",
+        &[("main.cheby", SATISFACTION)],
+        "main.cheby",
+        &["pub type Po|int {"],
+        false,
+    );
+    let plain = got[0].as_deref().expect("a hover");
+    assert!(!plain.contains("```"), "{plain}");
+    assert_eq!(
+        plain,
+        "pub type Point {\n  x: Int,\n  y: Int,\n}\n\n---\n\nDefined in `app`.\n\nSatisfies \
+         `Show`, `Twice` and `ops::Add`.\n\nAlmost `Shape`: `app` has no function `area(Point) \
+         -> Float`.\n\n---\n\nA point."
+    );
+}
+
+/// An interface the cursor's module cannot name is left out (G2-Q4,
+/// D-2152; R-12), in each of the three lists: `a`'s `priv` `Labelled`,
+/// which `Tag` satisfies, and `Badged`, which it misses by `badge`, show
+/// in `a` and not in `main`, on the type and on the function `show`.
+#[test]
+fn an_interface_the_cursor_cannot_name_is_left_out() {
+    let a = "//! Tags.
+
+/// What has a label.
+priv interface Labelled {
+  fn show(Self) -> String
+}
+
+/// What has a label and a badge.
+priv interface Badged {
+  fn show(Self) -> String
+  fn badge(Self) -> String
+}
+
+/// A tag.
+pub type Tag {
+  name: String,
+}
+
+pub fn show(t: Tag) -> String {
+  t.name
+}
+";
+    let main = "//! The app.
+
+import app::a
+
+fn name_of(t: a::Tag) -> String {
+  a::show(t)
+}
+
+fn main() {
+  assert name_of(a::Tag { name: \"x\" }) == \"x\"
+}
+";
+    let files = [("a.cheby", a), ("main.cheby", main)];
+    let got = package_hovers(
+        "sat_name",
+        &files,
+        "main.cheby",
+        &["t: a::T|ag)", "a::sh|ow(t)"],
+        true,
+    );
+    let lines = lines_of(&got);
+    assert_eq!(lines[0], ["Satisfies `Show`."]);
+    assert_eq!(lines[1], ["Makes `a::Tag` satisfy `Show`."]);
+    let got = package_hovers(
+        "sat_name_a",
+        &files,
+        "a.cheby",
+        &["pub type T|ag {", "pub fn sh|ow(t"],
+        true,
+    );
+    let lines = lines_of(&got);
+    assert_eq!(
+        lines[0],
+        [
+            "Satisfies `Labelled` and `Show`.",
+            "Almost `Badged`: `app::a` has no function `badge(Tag) -> String`.",
+        ]
+    );
+    assert_eq!(lines[1], ["Makes `Tag` satisfy `Labelled` and `Show`."]);
+}
+
+/// The other reasons of a near miss, each in a module of its own so that
+/// no type's functions count for another (G2-Q2, D-2150; D-2154): a
+/// function less visible than its type (D-164), a function of another
+/// signature, and a missing function read from another module, whose
+/// reason names the type as the cursor's module does.
+#[test]
+fn near_miss_reasons() {
+    let files = [
+        (
+            "local.cheby",
+            r#"//! A type whose function is less visible than it.
+
+/// What has a name and a tag.
+pub interface Named {
+  fn name(Self) -> String
+  fn tag(Self) -> String
+}
+
+/// A local type.
+pub type Local {
+  n: Int,
+}
+
+fn name(l: Local) -> String {
+  "local {l.n}"
+}
+
+pub fn tag(l: Local) -> String {
+  name(l)
+}
+"#,
+        ),
+        (
+            "wrong.cheby",
+            "//! A type with a comparison of another signature.
+
+/// A type with a wrong comparison.
+pub type Wrong {
+  n: Int,
+}
+
+pub fn compare(a: Wrong, b: Int) -> Order {
+  case a.n < b {
+    True => Less
+    False => Equal
+  }
+}
+",
+        ),
+        (
+            "shapes.cheby",
+            r#"//! Shapes.
+
+/// What has an area and a label.
+pub interface Shape {
+  fn area(Self) -> Float
+  fn label(Self) -> String
+}
+
+/// A circle.
+pub type Circle {
+  radius: Float,
+}
+
+pub fn label(c: Circle) -> String {
+  "circle {c.radius}"
+}
+"#,
+        ),
+        (
+            "main.cheby",
+            r#"//! The app.
+
+import app::local
+import app::shapes
+import app::wrong
+
+fn describe(l: local::Local, w: wrong::Wrong, c: shapes::Circle) -> String {
+  let tag = local::tag(l)
+  let label = shapes::label(c)
+  "{tag} {w.n} {label}"
+}
+
+fn main() {
+  let l = local::Local { n: 1 }
+  let w = wrong::Wrong { n: 2 }
+  assert describe(l, w, shapes::Circle { radius: 1.0 }) != ""
+}
+"#,
+        ),
+    ];
+    let hover_in = |name: &str, file: &str, needle: &str| {
+        let got = package_hovers(name, &files, file, &[needle], true);
+        lines_of(&got).remove(0)
+    };
+    assert_eq!(
+        hover_in("sat_reason_local", "local.cheby", "pub type Lo|cal {"),
+        ["Almost `Named`: `name` is less visible than `Local`."]
+    );
+    assert_eq!(
+        hover_in("sat_reason_wrong", "wrong.cheby", "pub type Wr|ong {"),
+        [
+            "Almost `ops::Compare`: `compare` has the signature `compare(Wrong, Int) -> Order`, \
+             not `compare(Wrong, Wrong) -> Order`."
+        ]
+    );
+    assert_eq!(
+        hover_in("sat_reason_home", "shapes.cheby", "pub type Ci|rcle {"),
+        ["Almost `Shape`: `app::shapes` has no function `area(Circle) -> Float`."]
+    );
+    assert_eq!(
+        hover_in("sat_reason_other", "main.cheby", "c: shapes::Ci|rcle)"),
+        ["Almost `shapes::Shape`: `app::shapes` has no function \
+             `area(shapes::Circle) -> Float`."]
+    );
+}
+
+/// A single-file session (D-1371): no "Defined in" line (D-1477), and the
+/// file's types are the session's own, so a near miss shows.
+#[test]
+fn satisfaction_in_a_single_file() {
+    // A directory with no `cheby.toml` above the file.
+    let temp = Temp::package("sat_single", &[]);
+    let root = temp.0.join("loose");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("probe.cheby");
+    std::fs::write(&file, SATISFACTION).unwrap();
+    let mut session = Session::new(SessionConfig {
+        root,
+        kind: PackageKind::SingleFile {
+            file: file.clone(),
+            strict: true,
+        },
+        target: None,
+        globals: Arc::new(Globals::new()),
+    });
+    let overlay = Overlay {
+        files: [(
+            file.clone(),
+            OverlayFile {
+                text: Arc::from(SATISFACTION),
+                version: 1,
+                stamp: 1,
+            },
+        )]
+        .into(),
+    };
+    let live = session.analyze_live(&overlay).expect("a run");
+    let analyzed = Analyzed::new(live.snapshot.expect("a snapshot"));
+    assert!(analyzed.snapshot.is_single_file());
+    let point = at(&analyzed, &file, SATISFACTION, "pub type Po|int {", None)
+        .expect("a hover")
+        .render(true);
+    assert!(!point.contains("Defined in"), "{point}");
+    let lines = satisfaction_lines(&point);
+    assert_eq!(lines.len(), 2, "{point}");
+    assert_eq!(lines[0], "Satisfies `Show`, `Twice` and `ops::Add`.");
+    assert!(lines[1].starts_with("Almost `Shape`: "), "{point}");
+    let show = at(&analyzed, &file, SATISFACTION, "pub fn sh|ow(p", None)
+        .expect("a hover")
+        .render(true);
+    assert_eq!(
+        satisfaction_lines(&show),
+        ["Makes `Point` satisfy `Show` and `Twice`."]
+    );
+}
+
+/// A read-only std document (R-22): the std base's snapshot, where `from`
+/// is a std view and no package's interface exists. `list::show` makes
+/// `List` satisfy `Show` when `T` does, and `Secret`, a std type, shows
+/// what it satisfies and no near miss, since it is no type of a session
+/// (D-2151).
+#[test]
+fn satisfaction_in_a_read_only_std_document() {
+    let base = StdBase::build(Arc::new(Globals::new())).expect("std checks");
+    let analyzed = Analyzed::new(Arc::clone(base.snapshot()));
+    let hover_in = |display: &str, needle: &str| {
+        let path = Path::new("/nowhere").join(display);
+        let doc = source(&analyzed.snapshot, &path).expect("the std document");
+        let text = doc.text;
+        hover(
+            &analyzed,
+            &doc,
+            offset_of(text, needle),
+            StdDocs::None,
+            None,
+        )
+        .expect("a hover")
+        .render(true)
+    };
+    let show = hover_in("std/list.cheby", "pub fn sh|ow<T: Show>(xs");
+    assert_eq!(
+        satisfaction_lines(&show),
+        ["Makes `List` satisfy `Show` when `T: Show`."]
+    );
+    let secret = hover_in("std/secret.cheby", "pub type Sec|ret<T>");
+    let lines = satisfaction_lines(&secret);
+    assert!(
+        lines
+            .first()
+            .is_some_and(|l| l.starts_with("Satisfies ") && l.contains("`Show`")),
+        "{secret}"
+    );
+    assert!(!secret.contains("Almost"), "{secret}");
+}
+
+/// A std checkout session (D-1700; R-22): std's modules are the session's
+/// own, and `list::show` hovered in a probe makes the builtin `List`
+/// satisfy `Show`. `ops::Compare` counts std's own types as the
+/// package's and the builtin ones as others (D-1703), so `Int`, `Float`,
+/// `String` and `List` are among the others; their number moves with std,
+/// so only the form and that floor are checked.
+#[test]
+fn satisfaction_in_a_std_checkout() {
+    let probe = "//! A probe.
+
+import std::list
+import std::ops
+
+pub fn shown(xs: List<Int>) -> String {
+  list::show(xs)
+}
+
+pub fn least<T: ops::Compare>(a: T, b: T) -> T {
+  case a < b {
+    True => a
+    False => b
+  }
+}
+";
+    let checkout = Checkout::new("sat_hover");
+    let analyzed = checkout.analyze(&[("std/probe_shown.cheby", probe)]);
+    let path = checkout.at("std/probe_shown.cheby");
+    let show = at(&analyzed, &path, probe, "list::sh|ow(xs)", None)
+        .expect("a hover")
+        .render(true);
+    assert_eq!(
+        satisfaction_lines(&show),
+        ["Makes `List` satisfy `Show` when `T: Show`."]
+    );
+    let compare = at(&analyzed, &path, probe, "T: ops::Com|pare>", None)
+        .expect("a hover")
+        .render(true);
+    let lines = satisfaction_lines(&compare);
+    let [line] = lines.as_slice() else {
+        panic!("one line: {compare}");
+    };
+    let (own, others) = line
+        .strip_prefix("Satisfied by ")
+        .and_then(|rest| rest.strip_suffix(" others."))
+        .and_then(|rest| rest.split_once(" types of the package and "))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert!(own.parse::<u32>().is_ok_and(|n| n > 0), "{line}");
+    assert!(others.parse::<u32>().is_ok_and(|n| n >= 4), "{line}");
+}
+
+/// No near miss for a key or call-site function (G2-Q2, D-2150; R-22):
+/// in a std checkout, where `context::Key` and `log::Level` are the
+/// session's own, an interface of `key` or `info` and one more function
+/// shows no "Almost" line.
+#[test]
+fn no_near_miss_for_a_key_or_call_site_function() {
+    let probe = "//! Interfaces that a key and a log function would provide.
+
+import std::context
+import std::log
+
+/// What `context::key` would provide.
+pub interface Keyed {
+  fn key(Self) -> Int
+  fn width(Self) -> Int
+}
+
+/// What `log::info` would provide.
+pub interface Loud {
+  fn info(Self) -> Nil
+  fn pitch(Self) -> Int
+}
+
+pub fn level(key: context::Key<Int>, level: log::Level) -> Int {
+  0
+}
+";
+    let checkout = Checkout::new("sat_hover_key");
+    let analyzed = checkout.analyze(&[("std/probe_keyed.cheby", probe)]);
+    let path = checkout.at("std/probe_keyed.cheby");
+    for needle in ["context::K|ey<Int>", "log::Lev|el)"] {
+        let shown = at(&analyzed, &path, probe, needle, None)
+            .expect("a hover")
+            .render(true);
+        assert!(!shown.contains("Almost"), "{shown}");
+    }
+}
+
+/// G2-W12-A2-1's readings 1 and 3 (D-2171): several conditions on one
+/// interface read as Cheby writes bounds, the parameters in the type's
+/// order and one parameter's interfaces sorted by display name and joined
+/// by `+`, whatever order the satisfying function writes them in; an
+/// interface that only types outside the package satisfy says so. Its
+/// count moves with std, so only the form is checked.
+#[test]
+fn several_conditions_and_only_others() {
+    let files = [
+        (
+            "boxed.cheby",
+            r#"//! Boxes.
+
+import std::ops
+
+/// A box.
+pub type Boxed<T> {
+  item: T,
+}
+
+pub fn show<T: ops::Compare + Show>(b: Boxed<T>) -> String {
+  "{b.item}"
+}
+"#,
+        ),
+        (
+            "duo.cheby",
+            r#"//! Pairs of two types.
+
+/// Two values of two types.
+pub type Duo<K, V> {
+  key: K,
+  value: V,
+}
+
+pub fn show<V: Show, K: Show>(d: Duo<K, V>) -> String {
+  "{d.key}: {d.value}"
+}
+"#,
+        ),
+        (
+            "main.cheby",
+            r#"//! The app.
+
+import app::boxed
+import app::duo
+
+/// What has a length.
+pub interface Lengthy {
+  fn length(Self) -> Int
+}
+
+fn describe(d: duo::Duo<Int, Int>, b: boxed::Boxed<Int>) -> String {
+  "{d.key}{b.item}"
+}
+
+fn main() {
+  assert describe(duo::Duo { key: 1, value: 2 }, boxed::Boxed { item: 3 }) == "13"
+}
+"#,
+        ),
+    ];
+    let got = package_hovers(
+        "sat_conditions",
+        &files,
+        "main.cheby",
+        &[
+            "d: duo::D|uo<Int",
+            "b: boxed::B|oxed<Int>",
+            "pub interface Len|gthy",
+        ],
+        true,
+    );
+    let lines = lines_of(&got);
+    assert_eq!(lines[0], ["Satisfies `Show` when `K: Show, V: Show`."]);
+    assert_eq!(
+        lines[1],
+        ["Satisfies `Show` when `T: Show + ops::Compare`."]
+    );
+    let [line] = lines[2].as_slice() else {
+        panic!("one line: {:?}", lines[2]);
+    };
+    let count = line
+        .strip_prefix("Satisfied by ")
+        .and_then(|rest| rest.strip_suffix(" types outside the package."))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert!(count.parse::<u32>().is_ok_and(|n| n > 1), "{line}");
 }

@@ -1,0 +1,179 @@
+== diagnostics
+{}
+
+== src/main.cheby:9:17 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 8
+      },
+      "start": {
+        "character": 14,
+        "line": 8
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 5
+      },
+      "start": {
+        "character": 0,
+        "line": 2
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 15,
+        "line": 3
+      },
+      "start": {
+        "character": 9,
+        "line": 3
+      }
+    },
+    "targetUri": "src/shapes.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 8
+      },
+      "start": {
+        "character": 14,
+        "line": 8
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 5
+      },
+      "start": {
+        "character": 0,
+        "line": 2
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 15,
+        "line": 3
+      },
+      "start": {
+        "character": 9,
+        "line": 3
+      }
+    },
+    "targetUri": "src/squares.cheby"
+  }
+]
+
+== src/main.cheby:11:8 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 9,
+        "line": 10
+      },
+      "start": {
+        "character": 5,
+        "line": 10
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 9
+      },
+      "start": {
+        "character": 0,
+        "line": 7
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 11,
+        "line": 7
+      },
+      "start": {
+        "character": 7,
+        "line": 7
+      }
+    },
+    "targetUri": "src/shapes.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 9,
+        "line": 10
+      },
+      "start": {
+        "character": 5,
+        "line": 10
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 9
+      },
+      "start": {
+        "character": 0,
+        "line": 7
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 11,
+        "line": 7
+      },
+      "start": {
+        "character": 7,
+        "line": 7
+      }
+    },
+    "targetUri": "src/squares.cheby"
+  }
+]
+
+== src/main.cheby:16:22 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 24,
+        "line": 15
+      },
+      "start": {
+        "character": 18,
+        "line": 15
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 12
+      },
+      "start": {
+        "character": 0,
+        "line": 7
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 8
+      },
+      "start": {
+        "character": 14,
+        "line": 8
+      }
+    },
+    "targetUri": "src/main.cheby"
+  }
+]

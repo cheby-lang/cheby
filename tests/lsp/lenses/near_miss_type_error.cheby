@@ -1,0 +1,39 @@
+// @decisions: D-2150, D-2151, D-2154
+// @requests: codeLens
+//! The near-miss lens (D-2150, D-2154): `Cube` satisfies `ops::Compare`,
+//! misses `Shape` by `perimeter`, and has a `show` less visible than
+//! itself, so after its interface lens it gets a second lens with both
+//! reasons, sorted by name.
+//! With a type error in another function.
+
+import std::int
+
+pub interface Shape {
+  fn area(Self) -> Int
+  fn perimeter(Self) -> Int
+}
+
+pub type Cube {
+  side: Int,
+}
+
+pub fn area(cube: Cube) -> Int {
+  cube.side * cube.side
+}
+
+pub fn compare(a: Cube, b: Cube) -> Order {
+  int::compare(a.side, b.side)
+}
+
+fn show(cube: Cube) -> String {
+  "cube {cube.side}"
+}
+
+fn main() {
+  let cube = Cube { side: 2 }
+  assert area(cube) == 4 && compare(cube, cube) == Equal && show(cube) != ""
+}
+
+fn answer() -> Int {
+  "forty-two"
+}

@@ -1,0 +1,28 @@
+// @decisions: D-2152, D-164
+//! Implementation in a package with a path dependency: the dependency's
+//! type satisfies the package's interface and comes after the package's
+//! own type, with a target in the dependency's file.
+
+import geo
+
+/// What has an area.
+pub interface Measured {
+//                ^ implementation
+  fn area(Self) -> Float
+  //   ^ implementation
+}
+
+/// A square.
+pub type Square {
+  side: Float,
+}
+
+pub fn area(s: Square) -> Float {
+  s.side * s.side
+}
+
+fn main() {
+  let d = geo::Disk { radius: 1.0 }
+  //             ^ implementation
+  assert geo::area(d) == area(Square { side: 1.0 })
+}

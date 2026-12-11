@@ -1,0 +1,15 @@
+//! Shapes.
+
+/// What has an area.
+pub interface Shape {
+  fn area(Self) -> Float
+}
+
+/// A disk.
+pub exposed type Disk {
+  radius: Float,
+}
+
+pub fn area(d: Disk) -> Float {
+  d.radius * d.radius * 3.0
+}

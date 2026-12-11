@@ -1,0 +1,20 @@
+// @decisions: D-1376, D-2153, D-2154
+// @settings: {"lenses": {"provides": true}}
+// @requests: codeLens
+//! With `lenses.provides` on (D-1376), `show` gets a provides lens
+//! (D-2153, D-2154), and `main`, which provides nothing, gets none. The
+//! type keeps its interface lens.
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn show(p: Point) -> String {
+  "({p.x}, {p.y})"
+}
+
+fn main() {
+  let p = Point { x: 1, y: 2 }
+  assert "{p}" == "(1, 2)"
+}

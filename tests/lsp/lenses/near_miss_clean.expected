@@ -1,0 +1,38 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "satisfies ops::Compare"
+    },
+    "range": {
+      "end": {
+        "character": 13,
+        "line": 14
+      },
+      "start": {
+        "character": 9,
+        "line": 14
+      }
+    }
+  },
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "almost Shape (missing perimeter), Show (show is less visible)"
+    },
+    "range": {
+      "end": {
+        "character": 13,
+        "line": 14
+      },
+      "start": {
+        "character": 9,
+        "line": 14
+      }
+    }
+  }
+]

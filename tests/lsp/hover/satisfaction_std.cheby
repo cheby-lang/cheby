@@ -1,0 +1,22 @@
+// @decisions: D-064, D-1386, D-2152, D-2154
+//! Hover on std's and builtin types in a package: what each satisfies,
+//! with its conditions, read from its home module (R-6).
+
+import std::list
+import std::map
+
+pub fn count(xs: List<Int>, m: map::Map<String, Int>, o: Option<Int>) -> Int {
+  //              ^ hover
+  //                                 ^ hover
+  //                                                      ^ hover
+  //                                                                      ^ hover
+  let extra = case o {
+    Some(n) => n
+    None => 0
+  }
+  map::size(m) + list::length(xs) + extra
+}
+
+fn main() {
+  assert count([1], map::from_list([("a", 1)]), Some(1)) == 3
+}

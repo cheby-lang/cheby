@@ -1,0 +1,33 @@
+// @decisions: D-1386, D-2152, D-2153, D-2154
+//! Hover on satisfaction across a path dependency: a type of the package
+//! that satisfies the dependency's interface, the function that makes it,
+//! and the interface's count.
+
+import geo
+
+/// A square.
+pub type Square {
+//        ^ hover
+  side: Float,
+}
+
+pub fn area(s: Square) -> Float {
+//      ^ hover
+  s.side * s.side
+}
+
+pub fn name(_s: Square) -> String {
+  "square"
+}
+
+/// The name of a shape.
+pub fn describe<T: geo::Shape>(shape: T) -> String {
+//                       ^ hover
+  geo::Shape::name(shape)
+}
+
+fn main() {
+  let s = Square { side: 2.0 }
+  let c = geo::Circle { radius: 1.0 }
+  assert area(s) == 4.0 && geo::name(c) == "circle" && describe(s) == "square"
+}

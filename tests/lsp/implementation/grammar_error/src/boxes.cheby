@@ -1,0 +1,14 @@
+//! A box of anything.
+
+/// A box of anything.
+pub type Box<T> {
+  value: T,
+}
+
+pub fn show<T: Show>(b: Box<T>) -> String {
+  "[{b.value}]"
+}
+
+pub fn width<T>(_b: Box<T>) -> Int {
+  1
+}

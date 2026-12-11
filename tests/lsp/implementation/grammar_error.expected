@@ -1,0 +1,1334 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0015",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0015.md"
+      },
+      "message": "unclosed `(`\nexpected `)`",
+      "range": {
+        "end": {
+          "character": 1,
+          "line": 54
+        },
+        "start": {
+          "character": 0,
+          "line": 54
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 14,
+                "line": 53
+              },
+              "start": {
+                "character": 13,
+                "line": 53
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "this `(` is never closed"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:11:18 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 10
+      },
+      "start": {
+        "character": 14,
+        "line": 10
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 5
+      },
+      "start": {
+        "character": 0,
+        "line": 2
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 12,
+        "line": 3
+      },
+      "start": {
+        "character": 9,
+        "line": 3
+      }
+    },
+    "targetUri": "src/boxes.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 10
+      },
+      "start": {
+        "character": 14,
+        "line": 10
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 7
+      },
+      "start": {
+        "character": 0,
+        "line": 4
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 5
+      },
+      "start": {
+        "character": 9,
+        "line": 5
+      }
+    },
+    "targetUri": "src/label.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 10
+      },
+      "start": {
+        "character": 14,
+        "line": 10
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 12
+      },
+      "start": {
+        "character": 0,
+        "line": 7
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 8
+      },
+      "start": {
+        "character": 9,
+        "line": 8
+      }
+    },
+    "targetUri": "src/point.cheby"
+  }
+]
+
+== src/main.cheby:14:9 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 10,
+        "line": 13
+      },
+      "start": {
+        "character": 5,
+        "line": 13
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 13
+      },
+      "start": {
+        "character": 0,
+        "line": 11
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 12,
+        "line": 11
+      },
+      "start": {
+        "character": 7,
+        "line": 11
+      }
+    },
+    "targetUri": "src/boxes.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 10,
+        "line": 13
+      },
+      "start": {
+        "character": 5,
+        "line": 13
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 15
+      },
+      "start": {
+        "character": 0,
+        "line": 13
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 12,
+        "line": 13
+      },
+      "start": {
+        "character": 7,
+        "line": 13
+      }
+    },
+    "targetUri": "src/label.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 10,
+        "line": 13
+      },
+      "start": {
+        "character": 5,
+        "line": 13
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 20
+      },
+      "start": {
+        "character": 0,
+        "line": 18
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 12,
+        "line": 18
+      },
+      "start": {
+        "character": 7,
+        "line": 18
+      }
+    },
+    "targetUri": "src/point.cheby"
+  }
+]
+
+== src/main.cheby:19:18 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 19,
+        "line": 18
+      },
+      "start": {
+        "character": 14,
+        "line": 18
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 12
+      },
+      "start": {
+        "character": 0,
+        "line": 7
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 8
+      },
+      "start": {
+        "character": 9,
+        "line": 8
+      }
+    },
+    "targetUri": "src/point.cheby"
+  }
+]
+
+== src/main.cheby:21:9 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 11,
+        "line": 20
+      },
+      "start": {
+        "character": 5,
+        "line": 20
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 24
+      },
+      "start": {
+        "character": 0,
+        "line": 22
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 13,
+        "line": 22
+      },
+      "start": {
+        "character": 7,
+        "line": 22
+      }
+    },
+    "targetUri": "src/point.cheby"
+  }
+]
+
+== src/main.cheby:26:18 implementation
+[]
+
+== src/main.cheby:29:7 implementation
+null
+
+== src/main.cheby:36:20 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 35
+      },
+      "start": {
+        "character": 17,
+        "line": 35
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 9
+      },
+      "start": {
+        "character": 0,
+        "line": 7
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 11,
+        "line": 7
+      },
+      "start": {
+        "character": 7,
+        "line": 7
+      }
+    },
+    "targetUri": "src/boxes.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 35
+      },
+      "start": {
+        "character": 17,
+        "line": 35
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 11
+      },
+      "start": {
+        "character": 0,
+        "line": 9
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 11,
+        "line": 9
+      },
+      "start": {
+        "character": 7,
+        "line": 9
+      }
+    },
+    "targetUri": "src/label.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 35
+      },
+      "start": {
+        "character": 17,
+        "line": 35
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 16
+      },
+      "start": {
+        "character": 0,
+        "line": 14
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 11,
+        "line": 14
+      },
+      "start": {
+        "character": 7,
+        "line": 14
+      }
+    },
+    "targetUri": "src/point.cheby"
+  }
+]
+
+== src/main.cheby:41:17 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 5
+      },
+      "start": {
+        "character": 0,
+        "line": 2
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 12,
+        "line": 3
+      },
+      "start": {
+        "character": 9,
+        "line": 3
+      }
+    },
+    "targetUri": "src/boxes.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 7
+      },
+      "start": {
+        "character": 0,
+        "line": 4
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 5
+      },
+      "start": {
+        "character": 9,
+        "line": 5
+      }
+    },
+    "targetUri": "src/label.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 12
+      },
+      "start": {
+        "character": 0,
+        "line": 7
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 8
+      },
+      "start": {
+        "character": 9,
+        "line": 8
+      }
+    },
+    "targetUri": "src/point.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 24
+      },
+      "start": {
+        "character": 0,
+        "line": 16
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 15,
+        "line": 21
+      },
+      "start": {
+        "character": 9,
+        "line": 21
+      }
+    },
+    "targetUri": "<std>/std/bigint.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/bool.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/f32.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/float.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/i16.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/i32.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/i64.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/i8.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/int.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/list.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/nil.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/option.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/order.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/result.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/string.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/u16.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/u32.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/u64.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 18,
+        "line": 40
+      },
+      "start": {
+        "character": 14,
+        "line": 40
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/u8.cheby"
+  }
+]
+
+== src/main.cheby:47:20 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 22,
+        "line": 46
+      },
+      "start": {
+        "character": 17,
+        "line": 46
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 22
+      },
+      "start": {
+        "character": 0,
+        "line": 17
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 19,
+        "line": 18
+      },
+      "start": {
+        "character": 14,
+        "line": 18
+      }
+    },
+    "targetUri": "src/main.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 22,
+        "line": 46
+      },
+      "start": {
+        "character": 17,
+        "line": 46
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 15
+      },
+      "start": {
+        "character": 0,
+        "line": 9
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 10
+      },
+      "start": {
+        "character": 14,
+        "line": 10
+      }
+    },
+    "targetUri": "src/main.cheby"
+  }
+]
+
+== src/point.cheby:9:12 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 8
+      },
+      "start": {
+        "character": 9,
+        "line": 8
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 22
+      },
+      "start": {
+        "character": 0,
+        "line": 17
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 19,
+        "line": 18
+      },
+      "start": {
+        "character": 14,
+        "line": 18
+      }
+    },
+    "targetUri": "src/main.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 8
+      },
+      "start": {
+        "character": 9,
+        "line": 8
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 15
+      },
+      "start": {
+        "character": 0,
+        "line": 9
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 21,
+        "line": 10
+      },
+      "start": {
+        "character": 14,
+        "line": 10
+      }
+    },
+    "targetUri": "src/main.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 14,
+        "line": 8
+      },
+      "start": {
+        "character": 9,
+        "line": 8
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 5
+      },
+      "start": {
+        "character": 0,
+        "line": 2
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 20,
+        "line": 3
+      },
+      "start": {
+        "character": 15,
+        "line": 3
+      }
+    },
+    "targetUri": "src/point.cheby"
+  }
+]

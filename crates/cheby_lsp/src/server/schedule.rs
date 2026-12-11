@@ -16,12 +16,12 @@
 //! never for a job of a save, a settings change, a sweep or a watched
 //! file, so it may be answered from the snapshot before such a job
 //! (D-1443). A client that must know a job has finished waits for
-//! `cheby/idle` (D-1415), which a later wave brings. A request whose text
-//! is not analyzed yet is parked and flushes its package's debounce. Each
-//! landing of a run then decides it: the run's texts are the request's,
-//! so it runs on that snapshot, even if the document has moved on since;
-//! one of them is newer, so it is answered `ContentModified`; or they are
-//! older, so it waits on. A run that gives no snapshot answers the
+//! `cheby/idle` (D-1415). A request whose text is not analyzed yet is
+//! parked and flushes its package's debounce. Each landing of a run then
+//! decides it: the run's texts are the request's, so it runs on that
+//! snapshot, even if the document has moved on since; one of them is
+//! newer, so it is answered `ContentModified`; or they are older, so it
+//! waits on. A run that gives no snapshot answers the
 //! requests it covered with their fallback (A §3.7), and a package with no
 //! run to come answers the rest the same way. A wait past
 //! `analysis.requestWaitMs` is `RequestFailed`.

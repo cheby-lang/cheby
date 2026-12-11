@@ -1,0 +1,10 @@
+//! Circles.
+
+/// A circle.
+pub type Circle {
+  r: Float,
+}
+
+pub fn area(c: Circle) -> Float {
+  c.r * c.r * 3.0
+}

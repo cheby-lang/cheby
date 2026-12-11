@@ -553,6 +553,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2146    | `map::pop`, with `ordered_map::pop` and `sorted_map::pop`, returns the value and the rest           |
 | D-2147    | A direct `list::fold` over a direct `string::split` takes the parts one at a time                   |
 | D-2148    | `heap`'s helpers are package-visible, so release clones them with `compare` inlined                 |
+| D-2168    | The refactor sweeps: at most 20 per `refactor_sweep`, 8 per `refactor_run`, 50 per `examples/*`     |
 
 ## Open questions
 

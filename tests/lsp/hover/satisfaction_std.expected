@@ -1,0 +1,74 @@
+== diagnostics
+{}
+
+== src/main.cheby:8:19 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\ntype List<T>\n```\n\n---\n\nDefined in `std::list`.\n\nSatisfies `Show` when `T: Show` and `ops::Compare` when `T: ops::Compare`.\n\n---\n\nFunctions for the built-in `List<T>`, a persistent RRB-tree vector\n(§3.8, D-039, ADR-0018).\n\n`List` is a builtin item whose home module is this one (D-447). The\nkernels, the functions that build, read or cut the tree, are runtime\nfunctions with required costs (D-274, D-300). Every other function is\nwritten in Cheby over the kernels and over list patterns, whose `..rest`\nshares structure with the list (D-053). Each of them is tail-recursive,\nso none grows the stack with the length of a list (D-094), and none of\nthe kernels calls back into Cheby."
+  },
+  "range": {
+    "end": {
+      "character": 21,
+      "line": 7
+    },
+    "start": {
+      "character": 17,
+      "line": 7
+    }
+  }
+}
+
+== src/main.cheby:8:38 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\ntype Map<K, V>\n```\n\n---\n\nDefined in `std::map`.\n\n---\n\nThe hashed map `Map<K, V>`, a persistent hash array mapped trie (§3.8,\nD-039).\n\n`Map` is a builtin item whose home module is this one\n(D-447, D-481), so it is not declared here. As in the spec's\nsignatures, it is written unqualified in this module\n(D-481). Keys need no interface: they are compared\nwith `==` and hashed with the built-in structural hash (§3.13).\nIteration order depends on a per-process seed (D-093), so\n`to_sorted_list` gives an order that is the same on every run. The\nkernels are the functions map.md lists (D-274); the rest is written in\nCheby over them."
+  },
+  "range": {
+    "end": {
+      "character": 39,
+      "line": 7
+    },
+    "start": {
+      "character": 36,
+      "line": 7
+    }
+  }
+}
+
+== src/main.cheby:8:59 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub exposed type Option<T> {\n  Some(T),\n  None,\n}\n```\n\n---\n\nDefined in `std::option`.\n\nSatisfies `Show` when `T: Show`.\n\n---\n\nHelpers for the built-in `Option` type (D-317): chaining, defaults,\ntests, lists of options and conversions.\n\n`Option`, `Some` and `None` are builtin items whose home module is this\none (D-447). Everything here is written in Cheby but the package-visible\nkernel `panic_at`, through which `expect` and `result::expect` panic at\nthe place of their call (D-1647)."
+  },
+  "range": {
+    "end": {
+      "character": 63,
+      "line": 7
+    },
+    "start": {
+      "character": 57,
+      "line": 7
+    }
+  }
+}
+
+== src/main.cheby:8:75 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\ntype Int\n```\n\n---\n\nDefined in `std::int`.\n\nSatisfies `Show`, `ops::Add`, `ops::Compare`, `ops::Div`, `ops::Mul`, `ops::Neg`, `ops::Rem` and `ops::Sub`.\n\n---\n\nThe built-in `Int`, a signed 64-bit integer: constants, conversions,\nparsing and text, comparison, and checked, floored and wrapping arithmetic.\n\n`Int` itself is a builtin item whose home module is this one (D-447).\nThe functions on operators exist to be passed as values and to satisfy\n`Compare`, `Show`, `Add`, `Sub`, `Mul`, `Div` and `Neg`."
+  },
+  "range": {
+    "end": {
+      "character": 76,
+      "line": 7
+    },
+    "start": {
+      "character": 73,
+      "line": 7
+    }
+  }
+}

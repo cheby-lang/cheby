@@ -1,7 +1,8 @@
 //! The main loop's state: open documents and packages (A §3.1).
 //!
-//! Everything here is plain data. A package holds its newest snapshot for
-//! the requests of later waves, and nothing that reads a handle.
+//! Everything here is plain data. A package holds its newest snapshot,
+//! which publishing and the constants' bookkeeping read, and nothing that
+//! reads a handle.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

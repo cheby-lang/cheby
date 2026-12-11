@@ -15,8 +15,8 @@ use super::Server;
 use crate::features::handlers::nav::NavEnv;
 use crate::features::handlers::workspace_symbol::StdSymbols;
 use crate::features::handlers::{
-    code_action, completion, explain, file_ops, folding, format, hierarchy, hover, inlay, links,
-    nav, rename, selection, signature, symbols, tokens, workspace_symbol,
+    code_action, completion, explain, file_ops, folding, format, hierarchy, hover, implementation,
+    inlay, lens, links, nav, rename, selection, signature, symbols, tokens, workspace_symbol,
 };
 use crate::features::ide::completion::StdAccess;
 use crate::features::ide::hover::StdDocs;
@@ -91,6 +91,8 @@ fn nav_env<'a>(cx: &RequestCx<'a>) -> NavEnv<'a> {
 /// action's `data`, and its fallback is an error, since its result must be
 /// a `CodeAction` (D-1683, D-1732, D-1733). `workspace/executeCommand` and
 /// `cheby/explain` name no document, so they are `Workspace` (D-1683).
+/// `implementation` is `Package`, as `definition` is, and `codeLens` is
+/// `Doc`, with no `codeLens/resolve` route (D-2149).
 const QUERIES: &[Route] = &[
     Route {
         method: "textDocument/documentSymbol",
@@ -233,6 +235,20 @@ const QUERIES: &[Route] = &[
         class: Class::Package(|cx, analyzed, params| {
             nav::type_definition(cx, analyzed, params, &nav_env(cx))
         }),
+        fallback: null,
+        edits: false,
+    },
+    Route {
+        method: "textDocument/implementation",
+        class: Class::Package(|cx, analyzed, params| {
+            implementation::implementation(cx, analyzed, params, &nav_env(cx))
+        }),
+        fallback: null,
+        edits: false,
+    },
+    Route {
+        method: "textDocument/codeLens",
+        class: Class::Doc(lens::code_lens),
         fallback: null,
         edits: false,
     },

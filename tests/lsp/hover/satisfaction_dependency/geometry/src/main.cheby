@@ -1,0 +1,20 @@
+//! Shapes.
+
+/// What has an area and a name.
+pub interface Shape {
+  fn area(Self) -> Float
+  fn name(Self) -> String
+}
+
+/// A circle.
+pub exposed type Circle {
+  radius: Float,
+}
+
+pub fn area(c: Circle) -> Float {
+  3.0 * c.radius * c.radius
+}
+
+pub fn name(_c: Circle) -> String {
+  "circle"
+}

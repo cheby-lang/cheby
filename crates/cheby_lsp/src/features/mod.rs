@@ -67,13 +67,20 @@ impl Analyzed {
     }
 }
 
-/// Values computed from one snapshot on first need, in `OnceLock` fields:
-/// the package index, item ranges and satisfaction join it with the waves
-/// that read them (plan §1.5).
+/// Values computed from one snapshot on first need: the occurrence index,
+/// what each type satisfies (plan §1.5, G2 plan §1.1), and the parsed
+/// trees of the files the run keeps none of. Item ranges
+/// join it with the wave that reads them.
 #[derive(Debug, Default)]
 pub(crate) struct Memo {
     /// The occurrence index (F §5).
     pub index: index::IndexMemo,
+    /// What each type satisfies and nearly satisfies, by the type's module
+    /// and the type (G2-Q4, D-2152), filled by `ide::satisfaction`.
+    pub satisfaction: ide::satisfaction::SatisfactionMemo,
+    /// The parsed trees of files the snapshot keeps no tree of, as std's
+    /// in a package run, filled by `ide::nav`'s go-to requests (G2 plan §5).
+    pub trees: ide::nav::TreeMemo,
 }
 
 /// What a handler gives back: the response's value, and the effects the

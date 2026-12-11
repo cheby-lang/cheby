@@ -1,0 +1,19 @@
+// @decisions: D-1371, D-2154
+// @package: none
+// @requests: codeLens
+//! A file outside every package, in single-file mode (D-1371), gets its
+//! interface lens as a package file does.
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn show(p: Point) -> String {
+  "({p.x}, {p.y})"
+}
+
+fn main() {
+  let p = Point { x: 1, y: 2 }
+  assert "{p}" == "(1, 2)"
+}

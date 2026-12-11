@@ -1,0 +1,16 @@
+//! A label.
+
+import std::string
+
+/// A label.
+pub type Label {
+  text: String,
+}
+
+pub fn show(l: Label) -> String {
+  l.text
+}
+
+pub fn width(l: Label) -> Int {
+  string::length(l.text)
+}

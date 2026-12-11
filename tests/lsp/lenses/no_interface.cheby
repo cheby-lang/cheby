@@ -1,0 +1,20 @@
+// @decisions: D-166, D-2150, D-2154
+// @requests: codeLens
+//! No lens: `Tag` satisfies only the empty `Marker` (D-166), and `Count`
+//! satisfies nothing and nearly satisfies nothing.
+
+pub interface Marker {}
+
+type Tag {
+  name: String,
+}
+
+type Count {
+  n: Int,
+}
+
+fn main() {
+  let tag = Tag { name: "a" }
+  let count = Count { n: 1 }
+  assert tag.name == "a" && count.n == 1
+}

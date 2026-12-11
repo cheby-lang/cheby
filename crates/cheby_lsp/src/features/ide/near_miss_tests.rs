@@ -2,8 +2,11 @@
 //! in process. Each runs only the front end, so it runs on Windows too
 //! (D-1516).
 
+use cheby_driver::analysis::{DefId, Namespace};
+
 use super::{NearMiss, near_misses};
 use crate::features::ide::fill_arms::tests::Fixture;
+use crate::features::ide::hover::tests::{Temp, analyze};
 use crate::features::ide::stubs::provide;
 
 /// The near misses of type `name` of `file`, as `interface: function` paths.
@@ -24,7 +27,7 @@ fn misses(fixture: &Fixture, file: &str, name: &str) -> Vec<String> {
                  interface,
                  function,
              }| {
-                let path = |def: cheby_driver::analysis::DefId| {
+                let path = |def: DefId| {
                     let module = &snapshot.table().get(def.module).unwrap().path;
                     let item = snapshot
                         .interfaces()
@@ -183,4 +186,75 @@ fn main() {
     // so the scan finds nothing there even past its first refusal; the
     // package's `Span` above shows that the same interface is found.
     assert_eq!(near_misses(snapshot, duration, ty), []);
+}
+
+/// A path dependency's interface is a candidate too (D-1386, the Settled
+/// table of G2's questions): a type of the package with `area` and not
+/// `name` misses the dependency's `Shape` by one function.
+#[test]
+fn near_misses_include_dependency_interface() {
+    let main = "//! Root.
+
+import geo
+
+/// A square.
+pub type Square {
+  side: Float,
+}
+
+pub fn area(s: Square) -> Float {
+  s.side * s.side
+}
+
+fn main() {
+  assert area(Square { side: 1.0 }) == 1.0
+}
+";
+    let temp = Temp::package("near_dep", &[("main.cheby", main)]);
+    let files = [
+        (
+            "cheby.toml",
+            "name = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ngeo = { path = \"geometry\" }\n",
+        ),
+        (
+            "geometry/cheby.toml",
+            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n",
+        ),
+        (
+            "geometry/src/main.cheby",
+            "//! Shapes.\n\n/// What has an area and a name.\npub interface Shape {\n  fn area(Self) -> Float\n  fn name(Self) -> String\n}\n",
+        ),
+    ];
+    for (path, text) in files {
+        let path = temp.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let analyzed = analyze(&temp.0, &[(temp.src("main.cheby"), main)]);
+    let snapshot = &analyzed.snapshot;
+    let view = snapshot
+        .file_of(&temp.src("main.cheby"))
+        .and_then(|file| snapshot.module_at(file))
+        .expect("the root module");
+    let names = &snapshot.globals().names;
+    let square = view
+        .interface()
+        .and_then(|iface| iface.lookup(Namespace::Type, names.lookup("Square")?))
+        .expect("the type");
+    let found: Vec<String> = near_misses(snapshot, view, square)
+        .into_iter()
+        .map(|miss| {
+            let module = &snapshot.table().get(miss.interface.module).unwrap().path;
+            let item = |def: DefId| {
+                let item = snapshot.interfaces().get(def.module).unwrap();
+                names.get(item.item(def.index).unwrap().name)
+            };
+            format!(
+                "{module}::{}: {}",
+                item(miss.interface),
+                item(miss.function)
+            )
+        })
+        .collect();
+    assert_eq!(found, ["geometry#0.1::Shape: name"]);
 }

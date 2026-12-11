@@ -12,7 +12,15 @@
 //! or for std in a package run from [`StdIndex`] (D-1385). In a std
 //! checkout, std's modules are the session's own, so their docs and their
 //! constants' initializers come from the checkout's text alone (D-1700).
-//! Satisfaction joins with W12.
+//!
+//! An item's own hover says how it takes part in satisfaction, read from
+//! [`satisfaction`] with D-2154's texts as D-2171 reads them, each interface named as the
+//! cursor's module writes it and left out when that module cannot name it
+//! (D-2152): a type, or the head type an alias names, lists what it
+//! satisfies and, in the session's own modules, what it nearly satisfies
+//! (D-2150, D-2151); a function what it makes satisfy what (D-2153); an
+//! interface how many types satisfy it. The hovers of `+` and `{x}`, which
+//! show the function they call, say none of it.
 //!
 //! A constant's value follows X §2.1's constant value rule as plan §1.8
 //! amends it (D-1349, D-1413, D-1490, D-1491): a package constant reads
@@ -38,21 +46,22 @@ use std::path::Path;
 use cheby_driver::analysis::{
     BodyFacts, CtorFields, DefId, DefIndex, DefKind, FileId, FileLocation, Generics, ImportNames,
     ItemSig, LocalKind, ModuleId, ModuleView, Name, ParamIdx, Snapshot, StdIndex, Targets,
-    TextRange, TextSize, Ty, builtin, cut_text, field_docs, item_docs,
+    TextRange, TextSize, Ty, builtin, cut_text, field_docs, interface_fns, item_docs,
 };
 use cheby_fmt::doc::{Doc, print};
 use cheby_syntax::ast::{AstNode, CallExpr, SourceFile, module_doc_text};
 use cheby_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 use crate::child::MAX_TEXT;
-use crate::features::Analyzed;
 use crate::features::ide::cursor::{TokenAt, pick_ident, token_at};
 use crate::features::ide::print::Printer;
+use crate::features::ide::satisfaction::{self, nameable, provided_by, reason_line, satisfiers};
 use crate::features::ide::scope;
 use crate::features::index::{
     Classified, ImplicitKind, Meaning, ModuleIndex, Occurrence, Role, Unnamed,
 };
 use crate::features::stdlib::StdService;
+use crate::features::{Analyzed, CancelToken};
 use crate::server::{ConstReading, ConstValues};
 use crate::text::lines::Bom;
 
@@ -205,6 +214,7 @@ pub(crate) fn hover(
     let view = snapshot.module_at(source.file)?;
     let tree = view.tree()?;
     let cx = Cx {
+        analyzed,
         snapshot,
         view,
         index: analyzed.index().of_file(source.file)?,
@@ -266,6 +276,7 @@ enum Shown<'s> {
 
 /// What one hover reads.
 struct Cx<'s> {
+    analyzed: &'s Analyzed,
     snapshot: &'s Snapshot,
     view: ModuleView<'s>,
     index: &'s ModuleIndex,
@@ -556,8 +567,181 @@ impl<'s> Cx<'s> {
                 format!("Deprecated: {message}")
             });
         }
+        // The hovers of `+` and `{x}` are about the call, not the
+        // function (D-2154).
+        if !matches!(role, Role::Implicit(_)) {
+            self.satisfaction(def, item.kind, &mut hover);
+        }
         hover.docs = self.item_docs(def);
         Some(hover)
+    }
+
+    /// The satisfaction lines of the item `def` of `kind` (D-2154).
+    fn satisfaction(&self, def: DefId, kind: DefKind, hover: &mut HoverText) {
+        match kind {
+            DefKind::Type => self.type_satisfaction(def, hover),
+            DefKind::Alias => {
+                if let Some(head) = satisfaction::alias_head(self.snapshot, def) {
+                    self.type_satisfaction(head, hover);
+                }
+            }
+            DefKind::Fn => hover.notes.extend(self.provides(def)),
+            DefKind::Interface => hover.notes.extend(self.satisfied_by(def)),
+            DefKind::Const | DefKind::InterfaceFn | DefKind::Ctor | DefKind::Test => {}
+        }
+    }
+
+    /// What the type `ty` satisfies, then, for a type of the session's own
+    /// modules read from one of them, what it nearly satisfies, one line
+    /// each (D-2150, D-2151, D-2154). Both sorted by display name and cut
+    /// at [`MAX_SATISFIED`] and [`MAX_NEAR`]; an interface the cursor's
+    /// module cannot name is left out (D-2152).
+    fn type_satisfaction(&self, ty: DefId, hover: &mut HoverText) {
+        let found = satisfaction::satisfaction(self.analyzed, self.view, ty);
+        let generics = self.generics(ty);
+        let mut satisfied: Vec<(String, String)> = found
+            .satisfied
+            .iter()
+            .filter(|s| nameable(self.snapshot, self.view, s.iface))
+            .map(|s| (self.def_name(s.iface), self.condition(&s.when, generics)))
+            .collect();
+        satisfied.sort();
+        let names = satisfied
+            .iter()
+            .map(|(name, when)| format!("`{name}`{when}"))
+            .collect();
+        if let Some(list) = listed(names, MAX_SATISFIED) {
+            hover.notes.push(format!("Satisfies {list}."));
+        }
+        // `near_misses`' rule: nothing from a view that is not own
+        // (D-2151). A second line behind `compute`, which keeps near
+        // misses only for own types, which such a view never sees.
+        if !self.view.is_own() {
+            return;
+        }
+        let mut near: Vec<(String, String)> = found
+            .near
+            .iter()
+            .filter(|n| nameable(self.snapshot, self.view, n.iface))
+            .filter_map(|n| {
+                let reason = reason_line(self.snapshot, self.view, ty, n)?;
+                Some((self.def_name(n.iface), reason))
+            })
+            .collect();
+        near.sort();
+        let more = near.len().saturating_sub(MAX_NEAR);
+        for (name, reason) in near.iter().take(MAX_NEAR) {
+            hover.notes.push(format!("Almost `{name}`: {reason}."));
+        }
+        if more > 0 {
+            hover.notes.push(format!("And {more} more."));
+        }
+    }
+
+    /// " when `T: Show`" for the conditions `when` on the parameters of
+    /// `generics`, a type's (D-064): each parameter once, in the type's
+    /// parameter order, its interfaces sorted by display name and joined
+    /// by ` + `, the parameters by `, ` in one code span (D-2171). Empty
+    /// with no condition.
+    fn condition(&self, when: &[(ParamIdx, DefId)], generics: Option<&Generics>) -> String {
+        let mut params: Vec<(ParamIdx, Vec<String>)> = Vec::new();
+        for &(param, iface) in when {
+            let name = self.def_name(iface);
+            match params.iter_mut().find(|(p, _)| *p == param) {
+                Some((_, ifaces)) => ifaces.push(name),
+                None => params.push((param, vec![name])),
+            }
+        }
+        if params.is_empty() {
+            return String::new();
+        }
+        params.sort_by_key(|&(param, _)| param);
+        let parts: Vec<String> = params
+            .into_iter()
+            .map(|(param, mut ifaces)| {
+                ifaces.sort();
+                let name = generics
+                    .and_then(|g| g.params.get(param))
+                    .map_or("?", |p| self.text(p.name));
+                format!("{name}: {}", ifaces.join(" + "))
+            })
+            .collect();
+        format!(" when `{}`", parts.join(", "))
+    }
+
+    /// "Makes `Point` satisfy `Show`." for the function `func`, one line
+    /// per type it makes satisfy an interface the cursor's module can name,
+    /// in `provided_by`'s order, its interfaces sorted by display name
+    /// (D-2153, D-2154).
+    fn provides(&self, func: DefId) -> Vec<String> {
+        let mut by_type: Vec<(DefId, Vec<(String, String)>)> = Vec::new();
+        for provided in provided_by(self.analyzed, self.view, func) {
+            if !nameable(self.snapshot, self.view, provided.iface) {
+                continue;
+            }
+            let generics = self.generics(provided.ty);
+            let entry = (
+                self.def_name(provided.iface),
+                self.condition(&provided.when, generics),
+            );
+            match by_type.iter_mut().find(|(ty, _)| *ty == provided.ty) {
+                Some((_, ifaces)) => ifaces.push(entry),
+                None => by_type.push((provided.ty, vec![entry])),
+            }
+        }
+        by_type
+            .into_iter()
+            .filter_map(|(ty, mut ifaces)| {
+                ifaces.sort();
+                ifaces.dedup();
+                let names = ifaces
+                    .iter()
+                    .map(|(name, when)| format!("`{name}`{when}"))
+                    .collect();
+                let list = listed(names, usize::MAX)?;
+                Some(format!("Makes `{}` satisfy {list}.", self.def_name(ty)))
+            })
+            .collect()
+    }
+
+    /// How many types satisfy the interface `iface` (D-2154): those of the
+    /// session's own modules, then the others, of dependencies, std and
+    /// the builtin module, among the types the cursor's module can name
+    /// (D-2152). An empty interface is satisfied by every type (D-166).
+    fn satisfied_by(&self, iface: DefId) -> Option<String> {
+        let interfaces = self.snapshot.interfaces();
+        let read = |def: DefId| interfaces.get(def.module).and_then(|i| i.item(def.index));
+        if interface_fns(iface, &read).ok()?.is_empty() {
+            return Some("Satisfied by every type.".to_owned());
+        }
+        // Hover has no cancel token, and a fresh one is never cancelled
+        // (G2 plan §1.1, P-14).
+        let found = satisfiers(self.analyzed, self.view, iface, &CancelToken::new()).ok()?;
+        // The builtin module is no own module, in a std checkout too
+        // (D-1703).
+        let own = found
+            .iter()
+            .filter(|s| {
+                self.snapshot
+                    .module(s.ty.module)
+                    .is_some_and(ModuleView::is_own)
+            })
+            .count();
+        let others = found.len().saturating_sub(own);
+        let types = |n: usize| if n == 1 { "type" } else { "types" };
+        Some(match (own, others) {
+            (0, 0) => "Satisfied by no loaded type.".to_owned(),
+            (0, others) => format!(
+                "Satisfied by {others} {} outside the package.",
+                types(others)
+            ),
+            (own, 0) => format!("Satisfied by {own} {} of the package.", types(own)),
+            (own, others) => format!(
+                "Satisfied by {own} {} of the package and {others} {}.",
+                types(own),
+                if others == 1 { "other" } else { "others" }
+            ),
+        })
     }
 
     /// The instantiated form of a generic function or constructor at a use
@@ -974,6 +1158,30 @@ fn may_be_local(token: SyntaxToken<'_>) -> bool {
         K::INTERPOLATION => idents().next() == Some(token),
         _ => false,
     }
+}
+
+/// At most this many satisfied interfaces in a type's hover, then "and N
+/// more" (D-2154).
+const MAX_SATISFIED: usize = 8;
+
+/// At most this many near-miss lines in a type's hover, then "And N
+/// more." (D-2154).
+const MAX_NEAR: usize = 5;
+
+/// `items` as one list, `a`, `a and b`, `a, b and c`, the first `max`
+/// of them, then "N more" for the rest (D-2154). `None` for no item.
+fn listed(items: Vec<String>, max: usize) -> Option<String> {
+    let more = items.len().saturating_sub(max);
+    let mut shown: Vec<String> = items.into_iter().take(max).collect();
+    if more > 0 {
+        shown.push(format!("{more} more"));
+    }
+    let last = shown.pop()?;
+    Some(if shown.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", shown.join(", "))
+    })
 }
 
 /// Joins a written initializer, std's or a dependency's, to the header of

@@ -1,0 +1,10 @@
+//! Squares.
+
+/// A square.
+pub type Square {
+  side: Float,
+}
+
+pub fn area(s: Square) -> Float {
+  s.side * s.side
+}

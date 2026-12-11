@@ -37,7 +37,8 @@
 //! - `navigation/<name>`: an answer followed into another file. In
 //!   `std_round_trip`, definition on `io::println` leads into std's
 //!   materialized sources, that file is opened, and hover in it answers
-//!   (R-17).
+//!   (R-17), as do `codeLens` there and `implementation` in std's
+//!   `ops.cheby` (D-2155).
 //! - `std_checkout_sweep`: every module of a copy of this repository's
 //!   `std/`, opened in turn in a std checkout session, leaves every
 //!   published list empty, warnings included (D-1700, D-1704).
@@ -2597,6 +2598,7 @@ fn std_round_trip(env: &Env, dir: &Path) -> Result<(), String> {
     }
     std_calls_and_links(&mut client, &uri, position, &target, name_at)?;
     std_rename_refused(&mut client, &target, &text)?;
+    std_lenses_and_implementation(&mut client, &target, &path)?;
     let requests = case::identifiers(&text)
         .into_iter()
         .map(|(start, _)| {
@@ -2611,6 +2613,68 @@ fn std_round_trip(env: &Env, dir: &Path) -> Result<(), String> {
         .collect();
     send_all(&mut client, requests)?;
     client.shutdown()?.expect(0)
+}
+
+/// D-2155: `codeLens` in the opened std document `target`, std's
+/// `io.cheby` at `path`, answers a list with no near-miss lens, since
+/// std is never the session's own (D-2151). `implementation` on
+/// `Compare` in std's `ops.cheby`, opened next to it, lists its
+/// satisfiers, every one in std's materialized sources.
+fn std_lenses_and_implementation(
+    client: &mut Client,
+    target: &str,
+    path: &Path,
+) -> Result<(), String> {
+    let lenses = client.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": target } }),
+    )?;
+    let Some(lenses) = lenses.as_array() else {
+        return Err(client.fail(&format!(
+            "codeLens in std's `io.cheby` gave {lenses}, not a list"
+        )));
+    };
+    let titles: Vec<&str> = lenses
+        .iter()
+        .filter_map(|lens| lens.pointer("/command/title").and_then(Value::as_str))
+        .collect();
+    if titles.len() != lenses.len() || titles.iter().any(|t| t.starts_with("almost ")) {
+        return Err(client.fail(&format!(
+            "codeLens in std's `io.cheby` gave the titles {titles:?}"
+        )));
+    }
+    let ops_path = path.with_file_name("ops.cheby");
+    let ops =
+        std::fs::read_to_string(&ops_path).map_err(|e| format!("{}: {e}", ops_path.display()))?;
+    let (dir, _) = target
+        .rsplit_once('/')
+        .ok_or_else(|| format!("{target} has no directory"))?;
+    let ops_uri = format!("{dir}/ops.cheby");
+    client.open_text(&ops_uri, &ops)?;
+    let at = ops
+        .find("interface Compare")
+        .ok_or("no interface `Compare` in std's `ops.cheby`")?
+        .saturating_add("interface ".len());
+    let position = Lines::new(&ops, Bom::Counted).position(at, client.encoding());
+    let answer = client.request(
+        "textDocument/implementation",
+        json!({ "textDocument": { "uri": ops_uri }, "position": position.to_json() }),
+    )?;
+    let listed: Vec<String> = answer
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.get("targetUri").or_else(|| t.get("uri")))
+        .filter_map(Value::as_str)
+        .map(|uri| client.display(uri))
+        .collect();
+    let all = answer.as_array().map_or(0, Vec::len);
+    if listed.is_empty() || listed.len() != all || !listed.iter().all(|s| s.starts_with("<std>/")) {
+        return Err(client.fail(&format!(
+            "implementation on `Compare` in std's `ops.cheby` gave {answer}"
+        )));
+    }
+    Ok(())
 }
 
 /// D-1673: in the opened std document `target`, whose text is `text`,
