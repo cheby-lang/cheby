@@ -1,0 +1,49 @@
+// @decisions: D-1401, D-1690, D-2159
+//! `pipe_comment_gaps` for the `standard` client, which cannot show a
+//! disabled action, so a rewrite that would drop a comment is not listed
+//! (D-1690).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let n = 3
+  // Inside an argument: kept.
+  let one = add(
+    double(
+      // inside
+      n,
+    ),
+    1,
+  )
+  // At the end of the last argument's line: kept, with a line break.
+  let two = double(
+    n, // the input
+  )
+  // After `(` before the first argument: dropped.
+  let three = double(
+    // lead
+    n,
+  )
+  // Before `|>`: dropped.
+  let four = n // head
+    |> double
+  // Between two stages turned into calls: dropped by "Rewrite as calls",
+  // outside what "Rewrite as a call" on the first stage replaces.
+  let five = n
+    |> double // stage
+    |> add(_, 1)
+  assert one + two + three + four + five == 32
+}
+//> 17:13 codeAction refactor.rewrite
+//> 17:13 action Rewrite as a pipe
+//> 25:13 action Rewrite as a pipe
+//> 29:15 codeAction refactor.rewrite
+//> 35:5 codeAction refactor.rewrite
+//> 39:5 codeAction refactor.rewrite
+//> 40:5 codeAction refactor.rewrite

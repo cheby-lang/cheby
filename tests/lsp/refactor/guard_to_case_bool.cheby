@@ -1,0 +1,16 @@
+// @decisions: D-1340, D-1401, D-2165
+//! Guard to `case` writes spec §5.18.1's form: `guard c else { b }` and the
+//! rest become `case c { False => { b } True => { rest } }` (G2-Q17, D-2165).
+
+fn early(n: Int) -> Int {
+  guard n > 0 else {
+    0
+  }
+  let m = n * 2
+  m
+}
+
+fn main() {
+  assert early(1) == 2
+}
+//> 6:4 action Rewrite as `case`

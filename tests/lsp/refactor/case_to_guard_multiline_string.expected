@@ -1,0 +1,55 @@
+== diagnostics
+{}
+
+== src/main.cheby:6:4 action Rewrite as `guard`
+{
+  "actions": [
+    "Rewrite as `guard`",
+    "Rewrite as `case` without a subject"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 175,
+        "kind": "refactor",
+        "op": {
+          "kind": "caseToGuard"
+        }
+      },
+      "range": [
+        176,
+        176
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "guard loud else {\n    \"quiet\"\n  }\n  let text = \"LOUD\n  and clear\"\n  text",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 12
+                },
+                "start": {
+                  "character": 2,
+                  "line": 5
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `guard`"
+  },
+  "showMessage": []
+}

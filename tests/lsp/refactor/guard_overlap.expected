@@ -1,0 +1,54 @@
+== diagnostics
+{}
+
+== src/main.cheby:14:4 action Rewrite as `let guard`
+{
+  "actions": [
+    "Rewrite as `let guard`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 375,
+        "kind": "refactor",
+        "op": {
+          "kind": "caseToGuard"
+        }
+      },
+      "range": [
+        376,
+        376
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "let guard A | B = x else {\n    2\n  }\n  1",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 16
+                },
+                "start": {
+                  "character": 2,
+                  "line": 13
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `let guard`"
+  },
+  "showMessage": []
+}

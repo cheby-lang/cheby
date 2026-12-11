@@ -1,0 +1,169 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "W0002",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0002.md"
+      },
+      "message": "unused binding `wrong`\nnever used",
+      "range": {
+        "end": {
+          "character": 11,
+          "line": 17
+        },
+        "start": {
+          "character": 6,
+          "line": 17
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `String`, found `Int`",
+      "range": {
+        "end": {
+          "character": 23,
+          "line": 17
+        },
+        "start": {
+          "character": 22,
+          "line": 17
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 19,
+                "line": 17
+              },
+              "start": {
+                "character": 13,
+                "line": 17
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this annotation"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:15:11 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 289,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        289,
+        289
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "3\n    |> double",
+              "range": {
+                "end": {
+                  "character": 19,
+                  "line": 14
+                },
+                "start": {
+                  "character": 10,
+                  "line": 14
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:17:5 action Rewrite as calls
+{
+  "actions": [
+    "Rewrite as calls"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 309,
+        "kind": "refactor",
+        "op": {
+          "kind": "pipelineToCalls"
+        }
+      },
+      "range": [
+        315,
+        315
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "double(n)",
+              "range": {
+                "end": {
+                  "character": 13,
+                  "line": 16
+                },
+                "start": {
+                  "character": 10,
+                  "line": 15
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as calls"
+  },
+  "showMessage": []
+}

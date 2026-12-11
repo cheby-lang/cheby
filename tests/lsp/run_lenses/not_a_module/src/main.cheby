@@ -1,0 +1,11 @@
+// @decisions: D-1949, D-2167, D-2182
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+//! `src/Bad-Name.cheby` is under the package's `src/` but its name is no
+//! module name, so the server serves it alone, and the CLI refuses to take
+//! it alone: it gets no run lens (D-1949, D-2182). The root module's `main`
+//! carries its module path (D-2182).
+
+fn main() {
+  Nil
+}

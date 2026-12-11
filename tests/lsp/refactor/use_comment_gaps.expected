@@ -1,0 +1,480 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_arrow` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 23
+        },
+        "start": {
+          "character": 3,
+          "line": 23
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `in_argument` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 29
+        },
+        "start": {
+          "character": 3,
+          "line": 29
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `end_of_line` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 37
+        },
+        "start": {
+          "character": 3,
+          "line": 37
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `between_params` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 17,
+          "line": 42
+        },
+        "start": {
+          "character": 3,
+          "line": 42
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_brace` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 51
+        },
+        "start": {
+          "character": 3,
+          "line": 51
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_last` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 13,
+          "line": 58
+        },
+        "start": {
+          "character": 3,
+          "line": 58
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_closure` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 16,
+          "line": 65
+        },
+        "start": {
+          "character": 3,
+          "line": 65
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ]
+}
+
+== src/main.cheby:19:3 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        736,
+        736
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  }
+]
+
+== src/main.cheby:25:3 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        846,
+        846
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  }
+]
+
+== src/main.cheby:31:3 action Rewrite with a callback
+{
+  "actions": [
+    "Rewrite with a callback"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 963,
+        "kind": "refactor",
+        "op": {
+          "kind": "useToCallback"
+        }
+      },
+      "range": [
+        963,
+        963
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "result::try(\n    result::map(r, fn(m) {\n      // one more\n      m + 1\n    }),\n    fn(n) { Ok(n) },\n  ",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 34
+                },
+                "start": {
+                  "character": 2,
+                  "line": 30
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:39:3 action Rewrite with a callback
+{
+  "actions": [
+    "Rewrite with a callback"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 1116,
+        "kind": "refactor",
+        "op": {
+          "kind": "useToCallback"
+        }
+      },
+      "range": [
+        1116,
+        1116
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "result::try(r, fn(n) { // the value\n    Ok(n)\n  }",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 39
+                },
+                "start": {
+                  "character": 2,
+                  "line": 38
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:44:3 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 1195,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        1195,
+        1195
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        1195,
+        1195
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  }
+]
+
+== src/main.cheby:53:3 action Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite with `use`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 1282,
+        "kind": "refactor",
+        "op": {
+          "kind": "callbackToUse"
+        }
+      },
+      "range": [
+        1282,
+        1282
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "use a, b <- two\n  // the sum\n  a + b",
+              "range": {
+                "end": {
+                  "character": 4,
+                  "line": 55
+                },
+                "start": {
+                  "character": 2,
+                  "line": 52
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 5
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:60:3 action Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite with `use`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 1357,
+        "kind": "refactor",
+        "op": {
+          "kind": "callbackToUse"
+        }
+      },
+      "range": [
+        1357,
+        1357
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "use a, b <- two\n  a + b\n  // the sum",
+              "range": {
+                "end": {
+                  "character": 4,
+                  "line": 62
+                },
+                "start": {
+                  "character": 2,
+                  "line": 59
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 7
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:67:3 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        1435,
+        1435
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        1435,
+        1435
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  }
+]

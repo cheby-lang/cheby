@@ -47,6 +47,7 @@
     "Use `bytes::length` and import `std::bytes`",
     "Use `list::length` and import `std::list`",
     "Use `string::length` and import `std::string`",
+    "Rewrite as a pipe",
     "Explain E0042"
   ],
   "answer": {

@@ -1,0 +1,17 @@
+// @decisions: D-1341, D-1401, D-2163
+//! The result pattern `(a, b)` is irrefutable, so `let guard (a, b) = p` would
+//! be W0008 (D-1341): not offered. Such a first arm also makes the `_` arm
+//! W0010, which stops the action on its own (D-2163); `guard_tests.rs` pins
+//! the irrefutable rule apart from it.
+
+fn sum(p: (Int, Int)) -> Int {
+  case p {
+    (a, b) => a + b
+    _ => 0
+  }
+}
+
+fn main() {
+  assert sum((1, 2)) == 3
+}
+//> 8:4 noAction Rewrite as `let guard`

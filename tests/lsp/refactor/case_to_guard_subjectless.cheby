@@ -1,0 +1,15 @@
+// @decisions: D-1340, D-1401, D-2163
+//! A subjectless `case { c => r _ => b }` becomes `guard c else { b }`, then
+//! `r`. It needs no `CaseFact`, since its last arm is `_` (G2-Q15, D-2163).
+
+fn size(n: Int) -> String {
+  case {
+    n < 10 => "small"
+    _ => "large"
+  }
+}
+
+fn main() {
+  assert size(1) == "small"
+}
+//> 6:4 action Rewrite as `guard`

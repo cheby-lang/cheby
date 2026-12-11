@@ -1,0 +1,18 @@
+// @decisions: D-498, D-2157, D-2159, D-2177
+//! A selection of exactly one argument picks it as the piped one (D-2157, D-2177):
+//! the listing's `data` carries its index, `arg: 1`, so a resolve with
+//! another range still pipes `b` (P-2). The title is D-2159's.
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let a = 1
+  let b = 2
+  let total = add(a, b)
+  let again = add(a, b)
+  assert total + again == 6
+}
+//> 13:22-13:23 codeAction refactor.rewrite
+//> 14:22-14:23 action Rewrite as a pipe

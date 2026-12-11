@@ -1,0 +1,22 @@
+// @decisions: D-1378, D-1397, D-2167, D-2182
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+//! With both commands in `clientCommands`, `main` gets "▶ Run" with
+//! `cheby run` and its module, and each test gets "▶ Run test" with `cheby
+//! test` and its module, both run in the package root (D-1397, D-2182).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn main() {
+  assert double(2) == 4
+}
+
+test "doubles" {
+  assert double(3) == 6
+}
+
+test "doubles zero" {
+  assert double(0) == 0
+}

@@ -45,6 +45,7 @@
 {
   "actions": [
     "Use `std_io::read_file`",
+    "Rewrite as a pipe",
     "Explain E0042"
   ],
   "answer": {

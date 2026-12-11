@@ -1,0 +1,18 @@
+// @decisions: D-1357, D-2157
+//! A file with a grammar error gets no refactor (X §1.3): its resolution
+//! and facts are those of its last good text (D-1357).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let n = double(3)
+  let broken = (n +
+}
+//> 14:11 codeAction refactor.rewrite
+//> 14:11 noAction Rewrite as a pipe

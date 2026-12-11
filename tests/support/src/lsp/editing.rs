@@ -2400,6 +2400,695 @@ pub fn same_explanation(code: &str, text: &str) -> Result<(), String> {
     }
 }
 
+// ---------------------------------------------------------------------
+// Refactors (G2 plan §1.10, D-2168)
+
+/// The code action kind of every refactor (X §6.1), sent as `only`.
+pub const REFACTOR_KIND: &str = "refactor.rewrite";
+
+/// The kinds of refactor, `RefactorOp`'s `kind` on the wire, in the
+/// order of its declaration, which the sweeps' round robin follows
+/// ([`sample_by_kind`], D-2168).
+pub const REFACTOR_OPS: [&str; 10] = [
+    "callToPipe",
+    "callsToPipeline",
+    "stageToCall",
+    "pipelineToCalls",
+    "useToCallback",
+    "callbackToUse",
+    "caseToGuard",
+    "guardToCase",
+    "caseToSubjectless",
+    "subjectlessToCase",
+];
+
+/// How many points one listing of [`refactor_offers`] sends at once.
+pub const LISTING_BATCH: usize = 256;
+
+/// The warnings a refactor must not add, which the server's own checks
+/// refuse: W0015, calls nested more than three deep (D-2161), and W0007,
+/// a name that hides a prelude one (D-1389). The sweep compares their
+/// counts in every file's published list before and after each edit
+/// ([`refactor_kept`]).
+pub const REFACTOR_WARNINGS: [&str; 2] = ["W0015", "W0007"];
+
+/// The reverses of each refactor kind (L-10), in the order the sweep
+/// tries them: the kind offered on what it wrote that takes it back, or
+/// as near as D-2165 and D-2166 allow. Call to pipe and calls to pipeline
+/// go back with pipeline to calls. Pipeline to calls and stage to call go
+/// back with calls to pipeline at the outer call they wrote, the left
+/// side of the pipe that remains for stage to call (D-2162), or, where
+/// what they wrote is one call with no call nested in it, with call to
+/// pipe at the same start. The `use`, guard and subjectless pairs each go
+/// back with the other. Empty for a kind the harness does not know.
+#[must_use]
+pub fn reverses_of(op: &str) -> &'static [&'static str] {
+    match op {
+        "callToPipe" | "callsToPipeline" => &["pipelineToCalls"],
+        "pipelineToCalls" | "stageToCall" => &["callsToPipeline", "callToPipe"],
+        "useToCallback" => &["callbackToUse"],
+        "callbackToUse" => &["useToCallback"],
+        "caseToGuard" => &["guardToCase"],
+        "guardToCase" => &["caseToGuard"],
+        "caseToSubjectless" => &["subjectlessToCase"],
+        "subjectlessToCase" => &["caseToSubjectless"],
+        _ => &[],
+    }
+}
+
+/// Fails for an offer whose kind is not in [`REFACTOR_OPS`], which is a
+/// hand copy of `RefactorOp`'s kinds that the support crate cannot tie
+/// to the server's: a kind renamed or added there must be added here, or
+/// it would sort last, have no reverse, and pass unseen.
+///
+/// # Errors
+///
+/// Returns a message naming the kinds the harness does not know.
+pub fn known_kinds(offers: &[Offer]) -> Result<(), String> {
+    let unknown: BTreeSet<&str> = offers
+        .iter()
+        .map(|o| o.op.as_str())
+        .filter(|op| !REFACTOR_OPS.contains(op))
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "refactors of kinds the harness does not know were offered: {}; add them to \
+         `editing::REFACTOR_OPS` in `RefactorOp`'s order, and their reverses to \
+         `editing::reverses_of`",
+        unknown.into_iter().collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// The id a listed refactor carries in its `data`,
+/// `{ "kind": "refactor", "op": { "kind": …, … }, "at": n }`, or `None`
+/// for any other action, a habit's rewrite of the same kind included.
+#[must_use]
+pub fn refactor_id(action: &Value) -> Option<&Value> {
+    action
+        .pointer("/data/id")
+        .filter(|id| id.get("kind").and_then(Value::as_str) == Some("refactor"))
+}
+
+/// The kind of the refactor `action`, `callToPipe` and so on.
+#[must_use]
+pub fn refactor_op(action: &Value) -> Option<&str> {
+    refactor_id(action)?.pointer("/op/kind")?.as_str()
+}
+
+/// The start of the refactor `action`'s construct, a byte offset in the
+/// text it was listed for.
+#[must_use]
+pub fn refactor_at(action: &Value) -> Option<usize> {
+    usize::try_from(refactor_id(action)?.get("at")?.as_u64()?).ok()
+}
+
+/// The byte offsets where the refactor sweeps list: the start of every
+/// name, `|>`, `(`, `use`, `case` and `guard`, the tokens G2-Q9 offers
+/// refactors on (D-2157). A cursor there touches the token.
+#[must_use]
+pub fn refactor_points(text: &str) -> Vec<usize> {
+    use cheby_syntax::SyntaxKind;
+    let lexed = cheby_syntax::lexer::lex(cheby_diag::FileId::new(0), text);
+    (0..lexed.len())
+        .filter(|&i| {
+            matches!(
+                lexed.kind(i),
+                SyntaxKind::LOWER_IDENT
+                    | SyntaxKind::UPPER_IDENT
+                    | SyntaxKind::PIPE_GT
+                    | SyntaxKind::L_PAREN
+                    | SyntaxKind::USE_KW
+                    | SyntaxKind::CASE_KW
+                    | SyntaxKind::GUARD_KW
+            )
+        })
+        .filter_map(|i| usize::try_from(lexed.range(i).start()).ok())
+        .collect()
+}
+
+/// The starts of the tokens of `text` that are neither trivia nor a line
+/// break, in order.
+fn significant_starts(text: &str) -> Vec<usize> {
+    use cheby_syntax::SyntaxKind;
+    let lexed = cheby_syntax::lexer::lex(cheby_diag::FileId::new(0), text);
+    (0..lexed.len())
+        .filter(|&i| {
+            let kind = lexed.kind(i);
+            !kind.is_trivia() && !matches!(kind, SyntaxKind::NEWLINE | SyntaxKind::EOF)
+        })
+        .filter_map(|i| usize::try_from(lexed.range(i).start()).ok())
+        .collect()
+}
+
+/// Where the construct that started at byte `at` of `before` starts in
+/// `after`, the text a refactor of it wrote: at the significant token
+/// that has as many before it as `at` had. A refactor rewrites from its
+/// construct's start on, and the formatter changes no token before it,
+/// so this holds where the edit's own range, which the formatter's one
+/// replacement trims to the bytes that differ, may not. `None` when
+/// `after` has too few tokens.
+#[must_use]
+pub fn aligned_offset(before: &str, after: &str, at: usize) -> Option<usize> {
+    let n = significant_starts(before)
+        .iter()
+        .take_while(|&&start| start < at)
+        .count();
+    significant_starts(after).get(n).copied()
+}
+
+/// The end of what an edit from `before` to `after` wrote, a byte offset
+/// in `after`: the end of the last line that differs, found by trimming
+/// the two texts' common prefix and suffix. The end of `after` when no
+/// line break follows.
+#[must_use]
+pub fn written_end(before: &str, after: &str) -> usize {
+    let (b, a) = (before.as_bytes(), after.as_bytes());
+    let prefix = b.iter().zip(a).take_while(|(x, y)| x == y).count();
+    let room = b.len().min(a.len()).saturating_sub(prefix);
+    let suffix = b
+        .iter()
+        .rev()
+        .zip(a.iter().rev())
+        .take(room)
+        .take_while(|(x, y)| x == y)
+        .count();
+    let end = a.len().saturating_sub(suffix);
+    a.get(end..)
+        .and_then(|rest| rest.iter().position(|&c| c == b'\n'))
+        .map_or(a.len(), |n| end.saturating_add(n))
+}
+
+/// Where [`sweep_refactor`] lists to find a reverse in `text`: every
+/// significant token from `start`, the written construct's start, to
+/// `end`, the end of what the edit wrote ([`written_end`]), at least the
+/// token at `start` and at most [`LISTING_BATCH`], so one listing holds
+/// them all whatever the length of the construct's head.
+#[must_use]
+pub fn reverse_points(text: &str, start: usize, end: usize) -> Vec<usize> {
+    significant_starts(text)
+        .into_iter()
+        .filter(|&at| at >= start && (at == start || at < end))
+        .take(LISTING_BATCH)
+        .collect()
+}
+
+/// The texts of the comments of `text`, plain, doc and module doc, each
+/// without the white space after it, sorted, so two texts whose comments
+/// are the same multiset compare equal wherever a rewrite moved them.
+#[must_use]
+pub fn comment_texts(text: &str) -> Vec<String> {
+    use cheby_syntax::SyntaxKind;
+    let lexed = cheby_syntax::lexer::lex(cheby_diag::FileId::new(0), text);
+    let mut comments: Vec<String> = (0..lexed.len())
+        .filter(|&i| {
+            matches!(
+                lexed.kind(i),
+                SyntaxKind::COMMENT | SyntaxKind::DOC_COMMENT | SyntaxKind::MODULE_DOC
+            )
+        })
+        .filter_map(|i| {
+            let range = lexed.range(i);
+            let start = usize::try_from(range.start()).ok()?;
+            let end = usize::try_from(range.end()).ok()?;
+            text.get(start..end).map(|c| c.trim_end().to_owned())
+        })
+        .collect();
+    comments.sort();
+    comments
+}
+
+/// D-1401's rule for a rewrite as the harness can check it: the comments
+/// of `after` are those of `before`, as a multiset.
+///
+/// # Errors
+///
+/// Returns a message naming `path` and each comment lost or gained.
+pub fn comments_kept(path: &str, before: &str, after: &str) -> Result<(), String> {
+    let (old, new) = (comment_texts(before), comment_texts(after));
+    if old == new {
+        return Ok(());
+    }
+    let mut lost: Vec<&str> = Vec::new();
+    let mut rest: Vec<&str> = new.iter().map(String::as_str).collect();
+    for comment in &old {
+        match rest.iter().position(|c| c == comment) {
+            Some(n) => {
+                rest.remove(n);
+            }
+            None => lost.push(comment),
+        }
+    }
+    Err(format!(
+        "the edit of {path} does not keep its comments (D-1401): lost {lost:?}, gained {rest:?}"
+    ))
+}
+
+/// How many diagnostics of each code of [`REFACTOR_WARNINGS`] each file
+/// of `lists`, published lists by path, holds.
+fn warning_counts(lists: &BTreeMap<String, Vec<Value>>) -> BTreeMap<(&str, &str), usize> {
+    let mut counts = BTreeMap::new();
+    for (path, list) in lists {
+        for d in list {
+            let Some(code) = d.get("code").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(known) = REFACTOR_WARNINGS.iter().find(|w| **w == code) {
+                let n = counts.entry((path.as_str(), *known)).or_insert(0_usize);
+                *n = n.saturating_add(1);
+            }
+        }
+    }
+    counts
+}
+
+/// What a refactor's applied edit must hold beyond [`check_applied`]'s
+/// rules, read from `applied`, the texts it left in `texts`, and
+/// `after`, every file's published list after it:
+///
+/// - it changed some text: an edit that leaves every file as it was, or
+///   none at all, is no refactor, and would pass every other check;
+/// - each changed file keeps its comments ([`comments_kept`], D-1401);
+/// - no file holds more of a code of [`REFACTOR_WARNINGS`] than before
+///   (D-2161, D-1389).
+///
+/// # Errors
+///
+/// Returns a message naming the rule broken.
+pub fn refactor_kept(
+    texts: &BTreeMap<String, String>,
+    applied: &Applied,
+    after: &BTreeMap<String, Vec<Value>>,
+) -> Result<(), String> {
+    let mut changed = false;
+    for (path, _, before) in &applied.changed {
+        let now = texts.get(path).map_or("", String::as_str);
+        changed |= now != before;
+        comments_kept(path, before, now)?;
+    }
+    if !changed {
+        return Err("the edit changes no text".to_owned());
+    }
+    let old = warning_counts(&applied.published_before);
+    let mut grown = Vec::new();
+    for ((path, code), n) in warning_counts(after) {
+        let was = old.get(&(path, code)).copied().unwrap_or(0);
+        if n > was {
+            grown.push(format!("{path}: {code} {was} -> {n}"));
+        }
+    }
+    if grown.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the edit adds warnings the server refuses (D-2161, D-1389): {}",
+            grown.join(", ")
+        ))
+    }
+}
+
+/// One refactor a listing offered: the URI and the point it was listed
+/// at, its kind, and the action as listed, which carries its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The document it was listed for.
+    pub uri: String,
+    /// The point of the listing that offered it first.
+    pub at: Position,
+    /// Its kind, as [`refactor_op`] reads it.
+    pub op: String,
+    /// The listed action.
+    pub action: Value,
+}
+
+impl Offer {
+    /// What tells two offers apart: the document and the id, which is
+    /// the whole record of what was offered, so two points that offer the
+    /// same refactor give one offer.
+    #[must_use]
+    pub fn key(&self) -> String {
+        let id = refactor_id(&self.action).cloned().unwrap_or(Value::Null);
+        format!("{} {id}", self.uri)
+    }
+}
+
+/// What the refactor sweeps ask of a session: a wait for `cheby/idle`, and
+/// a listing of `refactor.rewrite` actions at points. A trait, so that the
+/// order of the two is tested without a server.
+pub trait Listing {
+    /// Waits until the server has caught up with every input.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message for a broken stream or a server that does not
+    /// catch up in time.
+    fn wait(&mut self) -> Result<(), String>;
+
+    /// The `textDocument/codeAction` answers at `points`, each a URI and
+    /// a position, in order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message for an error answer or a broken stream.
+    fn list(&mut self, points: &[(String, Position)]) -> Result<Vec<Value>, String>;
+}
+
+/// [`Listing`] through a server: [`Settle::wait`], and `codeAction` with
+/// [`REFACTOR_KIND`] as its `only`, and the published diagnostics that
+/// touch the point, as the examples group sends them.
+#[derive(Debug)]
+pub struct Live<'a> {
+    /// The session.
+    pub client: &'a mut Client,
+    /// Its wait.
+    pub settle: &'a mut Settle,
+}
+
+impl Listing for Live<'_> {
+    fn wait(&mut self) -> Result<(), String> {
+        self.settle.wait(self.client)
+    }
+
+    fn list(&mut self, points: &[(String, Position)]) -> Result<Vec<Value>, String> {
+        let only = [REFACTOR_KIND.to_owned()];
+        let mut calls = Vec::with_capacity(points.len());
+        // Each file's published list, read once per listing.
+        let mut published: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+        for (uri, at) in points {
+            let diagnostics = published.entry(uri.as_str()).or_insert_with(|| {
+                self.client
+                    .published()
+                    .get(uri)
+                    .map_or_default(client::diagnostics_of)
+            });
+            let (method, params) =
+                super::case::position_params("codeAction", uri, *at, None, &only, diagnostics)?;
+            calls.push((method, params));
+        }
+        let answers = self.client.batch(calls)?;
+        let mut lists = Vec::with_capacity(answers.len());
+        for ((uri, at), answer) in points.iter().zip(answers) {
+            match answer {
+                Ok(list) => lists.push(list),
+                Err(e) => {
+                    return Err(self.client.fail(&format!(
+                        "{}:{}:{} codeAction answered {e}",
+                        self.client.display(uri),
+                        at.line.saturating_add(1),
+                        at.character.saturating_add(1)
+                    )));
+                }
+            }
+        }
+        Ok(lists)
+    }
+}
+
+/// The refactors listed at `points`, each once, in the order of the
+/// first point that offers it ([`Offer::key`]). The listing goes
+/// [`LISTING_BATCH`] points at a time, each after a wait for `cheby/idle`,
+/// as the `action` marker waits, so a refactor that waits for the report,
+/// `case` to guard (D-2163), is never missing for a lagging one and the
+/// offers are the same on every run (D-2168, P-15). Actions that are not
+/// refactors are left out.
+///
+/// # Errors
+///
+/// As [`Listing`]'s.
+pub fn refactor_offers(
+    listing: &mut impl Listing,
+    points: &[(String, Position)],
+) -> Result<Vec<Offer>, String> {
+    let mut seen = BTreeSet::new();
+    let mut offers = Vec::new();
+    for chunk in points.chunks(LISTING_BATCH) {
+        listing.wait()?;
+        let lists = listing.list(chunk)?;
+        for ((uri, at), list) in chunk.iter().zip(lists) {
+            for action in list.as_array().map_or_default(Vec::as_slice) {
+                let Some(op) = refactor_op(action) else {
+                    continue;
+                };
+                let offer = Offer {
+                    uri: uri.clone(),
+                    at: *at,
+                    op: op.to_owned(),
+                    action: action.clone(),
+                };
+                if seen.insert(offer.key()) {
+                    offers.push(offer);
+                }
+            }
+        }
+    }
+    Ok(offers)
+}
+
+/// G2-Q20's sample (D-2168) of `items`, each with its kind. First each
+/// kind's quota: one at a time, round robin over the kinds in
+/// [`REFACTOR_OPS`]'s order and then any other kind by name, starting at
+/// the kind `first` names modulo their number, a kind taking no more than
+/// `per_kind` nor more than it has, `total` in all. Then each kind's
+/// quota in [`by_stride`]'s order with the quota as its budget, so the
+/// picks spread over the whole kind, and the picks in the same round
+/// robin. So a kind the examples hold few of, `use` or guard, is reached
+/// as often as call to pipe, which they hold thousands of; a caller with
+/// fewer picks than kinds reaches the later ones by its `first`; and the
+/// sample is the same on every run.
+#[must_use]
+pub fn sample_by_kind<T: Clone>(
+    items: &[(String, T)],
+    per_kind: usize,
+    total: usize,
+    first: usize,
+) -> Vec<T> {
+    let mut by_kind: BTreeMap<(usize, &str), Vec<T>> = BTreeMap::new();
+    for (kind, item) in items {
+        let rank = REFACTOR_OPS
+            .iter()
+            .position(|known| known == kind)
+            .unwrap_or(REFACTOR_OPS.len());
+        by_kind
+            .entry((rank, kind.as_str()))
+            .or_default()
+            .push(item.clone());
+    }
+    let mut kinds: Vec<Vec<T>> = by_kind.into_values().collect();
+    if kinds.is_empty() {
+        return Vec::new();
+    }
+    let turn = first.checked_rem(kinds.len()).unwrap_or(0);
+    kinds.rotate_left(turn);
+    let mut quotas = vec![0_usize; kinds.len()];
+    let mut taken = 0_usize;
+    'quotas: for _ in 0..per_kind {
+        for (quota, kind) in quotas.iter_mut().zip(&kinds) {
+            if taken == total {
+                break 'quotas;
+            }
+            if *quota < kind.len() {
+                *quota = quota.saturating_add(1);
+                taken = taken.saturating_add(1);
+            }
+        }
+    }
+    let queues: Vec<Vec<T>> = kinds
+        .iter()
+        .zip(&quotas)
+        .map(|(items, &quota)| by_stride(items, quota).into_iter().take(quota).collect())
+        .collect();
+    let mut out = Vec::with_capacity(taken);
+    for round in 0..per_kind {
+        for queue in &queues {
+            if let Some(item) = queue.get(round) {
+                out.push(item.clone());
+            }
+        }
+    }
+    out
+}
+
+/// What [`sweep_refactor`] did with one refactor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Swept {
+    /// Applied, then its reverse, of the kind `op`, applied.
+    Reversed {
+        /// The reverse's kind.
+        op: String,
+    },
+    /// Applied; no reverse was offered on what it wrote.
+    NoReverse,
+}
+
+/// `codeAction/resolve` of the refactor `action`, whose edit then goes
+/// through [`check_applied`], every touched line held to `cheby fmt`'s
+/// form ([`FixedPoint::Strict`]), and [`refactor_kept`]: it changes some
+/// text, keeps every comment, and adds no W0015 or W0007. A refusal,
+/// `RequestFailed` with its reason, fails, as does an answer with no
+/// edit, such as a stale one (D-1731): the sweep waited for the server, so
+/// neither has a cause but a writer or a check that disagrees with the
+/// listing (G2-Q21, D-2168).
+///
+/// # Errors
+///
+/// Returns a message that starts with `what` and names the refusal or
+/// what the edit broke.
+pub fn apply_refactor(
+    client: &mut Client,
+    texts: &mut BTreeMap<String, String>,
+    settle: &mut Settle,
+    action: &Value,
+    what: &str,
+) -> Result<Applied, String> {
+    drop(client.take_where(is_show_message));
+    let resolved = match client.call("codeAction/resolve", action.clone())? {
+        Ok(resolved) => resolved,
+        Err(e) => return Err(client.fail(&format!("{what}: the resolve answered {e}"))),
+    };
+    let messages = shown_messages(&client.take_where(is_show_message));
+    let Some(edit) = resolved.get("edit").filter(|edit| !edit.is_null()) else {
+        return Err(client.fail(&format!(
+            "{what}: the resolve gave no edit; messages: {messages}"
+        )));
+    };
+    let rules = EditRules {
+        new_errors: &[],
+        fixed_point: FixedPoint::Strict,
+    };
+    let applied = check_applied(client, texts, settle, edit, &[], rules)
+        .map_err(|e| format!("{what}: {e}"))?;
+    let after = published_by_path(client);
+    refactor_kept(texts, &applied, &after).map_err(|e| client.fail(&format!("{what}: {e}")))?;
+    Ok(applied)
+}
+
+/// One step of the refactor sweep (D-2168) on `offer`, listed on the text
+/// `texts` holds now: after a wait for `cheby/idle`, the refactor is
+/// listed again at its point, which must offer it with the same id, and
+/// applied ([`apply_refactor`]). Then its reverse ([`reverses_of`]) is
+/// looked up on what it wrote, in one listing after a wait, at every
+/// significant token from the written construct's start, the token that
+/// [`aligned_offset`] finds, to the end of the last line the edit changed
+/// ([`reverse_points`]): the first kind of [`reverses_of`] offered there
+/// whose construct starts at that start is applied the same way. Last,
+/// both are undone with one [`revert`], so the next step reads the text
+/// this one did.
+///
+/// # Errors
+///
+/// Returns a message naming the refactor and what failed: a listing, an
+/// offer gone, a refusal, or the applied-edit check.
+pub fn sweep_refactor(
+    client: &mut Client,
+    texts: &mut BTreeMap<String, String>,
+    settle: &mut Settle,
+    offer: &Offer,
+) -> Result<Swept, String> {
+    let path = client
+        .paths()
+        .relative(&offer.uri)
+        .ok_or_else(|| format!("a refactor of {}, outside the package", offer.uri))?;
+    let what = format!(
+        "{path}:{}:{} {} {:?}",
+        offer.at.line.saturating_add(1),
+        offer.at.character.saturating_add(1),
+        offer.op,
+        title_of(&offer.action)
+    );
+    let again = refactor_offers(
+        &mut Live { client, settle },
+        &[(offer.uri.clone(), offer.at)],
+    )?;
+    let key = offer.key();
+    let Some(listed) = again.into_iter().find(|o| o.key() == key) else {
+        return Err(client.fail(&format!(
+            "{what}: offered in the first listing, not when listed again on the same text"
+        )));
+    };
+    let before = texts.get(&path).cloned().unwrap_or_default();
+    let forward = apply_refactor(client, texts, settle, &listed.action, &what)?;
+    let after = texts.get(&path).cloned().unwrap_or_default();
+    let start = refactor_at(&listed.action).and_then(|at| aligned_offset(&before, &after, at));
+    let reverse = match start {
+        Some(start) => {
+            let points = reverse_points(&after, start, written_end(&before, &after));
+            find_reverse(
+                client, settle, &offer.uri, &after, &offer.op, start, &points,
+            )?
+        }
+        None => None,
+    };
+    let (reversed, swept) = match reverse {
+        Some(found) => {
+            let what = format!(
+                "{what}, then its reverse {} {:?}",
+                found.op,
+                title_of(&found.action)
+            );
+            let applied = apply_refactor(client, texts, settle, &found.action, &what)?;
+            (Some(applied), Swept::Reversed { op: found.op })
+        }
+        None => (None, Swept::NoReverse),
+    };
+    revert(client, texts, settle, merged(forward, reversed))?;
+    Ok(swept)
+}
+
+/// The title of a listed action, or `""`.
+fn title_of(action: &Value) -> &str {
+    action
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// The reverse of a refactor of kind `op` on `text`, the text of `uri`
+/// now: the offers of one listing at `points` ([`reverse_points`]), and
+/// of them the first of the kinds [`reverses_of`] names, in its order,
+/// whose construct starts at byte `start`, so the reverse of a nearby
+/// construct is never taken.
+fn find_reverse(
+    client: &mut Client,
+    settle: &mut Settle,
+    uri: &str,
+    text: &str,
+    op: &str,
+    start: usize,
+    points: &[usize],
+) -> Result<Option<Offer>, String> {
+    let lines = Lines::new(text, Bom::Counted);
+    let encoding = client.encoding();
+    let points: Vec<(String, Position)> = points
+        .iter()
+        .map(|&at| (uri.to_owned(), lines.position(at, encoding)))
+        .collect();
+    let offers = refactor_offers(&mut Live { client, settle }, &points)?;
+    Ok(reverses_of(op).iter().find_map(|kind| {
+        offers
+            .iter()
+            .find(|o| o.op == *kind && refactor_at(&o.action) == Some(start))
+            .cloned()
+    }))
+}
+
+/// `first` and `then`, an edit applied after it, as one [`Applied`] that
+/// [`revert`] undoes at once: each document gets back its text from before
+/// `first`, or from before `then` where only `then` changed it.
+fn merged(first: Applied, then: Option<Applied>) -> Applied {
+    let mut out = first;
+    if let Some(then) = then {
+        for changed in then.changed {
+            if !out.changed.iter().any(|(path, _, _)| *path == changed.0) {
+                out.changed.push(changed);
+            }
+        }
+        out.opened.extend(then.opened);
+        out.moved.extend(then.moved);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3065,5 +3754,319 @@ mod tests {
         assert_eq!(by_stride(&points, 1), points);
         assert_eq!(by_stride(&points, 0), points);
         assert_eq!(by_stride::<u32>(&[], 5), Vec::<u32>::new());
+    }
+
+    /// A listing that records what the sweep asked, for
+    /// `refactor_offers_wait_before_each_listing`.
+    struct Recorded {
+        calls: Vec<String>,
+        answer: Value,
+    }
+
+    impl Listing for Recorded {
+        fn wait(&mut self) -> Result<(), String> {
+            self.calls.push("wait".to_owned());
+            Ok(())
+        }
+
+        fn list(&mut self, points: &[(String, Position)]) -> Result<Vec<Value>, String> {
+            self.calls.push(format!("list {}", points.len()));
+            Ok(points.iter().map(|_| self.answer.clone()).collect())
+        }
+    }
+
+    /// D-2168, P-15: every listing of the refactor sweep waits for
+    /// `cheby/idle` first, so `case` to guard is never missing for a
+    /// lagging report; an offer listed at many points counts once, and
+    /// actions that are not refactors are left out.
+    #[test]
+    fn refactor_offers_wait_before_each_listing() {
+        let guard = json!({ "title": "Rewrite as a guard", "data": { "id":
+            { "kind": "refactor", "op": { "kind": "caseToGuard" }, "at": 7 } } });
+        let pipe = json!({ "title": "Rewrite as a pipe", "data": { "id":
+            { "kind": "refactor", "op": { "kind": "callToPipe", "arg": 0 }, "at": 3 } } });
+        let habit = json!({ "title": "Use a field path", "data": { "id":
+            { "kind": "habit", "index": 0 } } });
+        let mut listing = Recorded {
+            calls: Vec::new(),
+            answer: json!([guard, habit, { "title": "Explain E0001" }, pipe]),
+        };
+        let points: Vec<(String, Position)> = (0..300_u32)
+            .map(|line| ("file:///a.cheby".to_owned(), at(line, 0)))
+            .collect();
+        let offers = refactor_offers(&mut listing, &points).unwrap();
+        assert_eq!(
+            listing.calls,
+            ["wait", "list 256", "wait", "list 44"],
+            "a wait before each listing"
+        );
+        let ops: Vec<&str> = offers.iter().map(|o| o.op.as_str()).collect();
+        assert_eq!(ops, ["caseToGuard", "callToPipe"]);
+        assert_eq!(offers.first().map(|o| o.at), Some(at(0, 0)));
+        assert_eq!(offers.first().and_then(|o| refactor_at(&o.action)), Some(7));
+        assert_eq!(refactor_op(&habit), None);
+        assert!(refactor_id(&habit).is_none(), "a habit is no refactor");
+        // One point is one listing, after its own wait.
+        listing.calls.clear();
+        let one = refactor_offers(&mut listing, &points[..1]).unwrap();
+        assert_eq!(listing.calls, ["wait", "list 1"]);
+        assert_eq!(one.len(), 2);
+        // The same id in two documents is two offers.
+        let two_files = [
+            ("file:///a.cheby".to_owned(), at(0, 0)),
+            ("file:///b.cheby".to_owned(), at(0, 0)),
+        ];
+        let both = refactor_offers(&mut listing, &two_files).unwrap();
+        let uris: Vec<&str> = both.iter().map(|o| o.uri.as_str()).collect();
+        assert_eq!(
+            uris,
+            [
+                "file:///a.cheby",
+                "file:///a.cheby",
+                "file:///b.cheby",
+                "file:///b.cheby"
+            ]
+        );
+        assert_eq!(known_kinds(&both), Ok(()));
+        let unknown = Offer {
+            op: "inline".to_owned(),
+            ..both.first().cloned().unwrap()
+        };
+        let message = known_kinds(&[unknown]).unwrap_err();
+        assert!(
+            message.contains("inline") && message.contains("REFACTOR_OPS"),
+            "{message}"
+        );
+    }
+
+    /// D-2168's sample: quotas round robin over the kinds in
+    /// `RefactorOp`'s order, an unknown kind last, from the kind `first`
+    /// names, within the cap per kind and the cap on the whole; then each
+    /// kind by D-1716's stride with its quota as the budget.
+    #[test]
+    fn refactor_sample_by_kind() {
+        let mut items: Vec<(String, String)> = Vec::new();
+        for n in 0..10 {
+            items.push(("callToPipe".to_owned(), format!("p{n}")));
+        }
+        for n in 0..5 {
+            items.push(("useToCallback".to_owned(), format!("u{n}")));
+        }
+        items.push(("zzz".to_owned(), "z0".to_owned()));
+        for n in 0..2 {
+            items.push(("caseToGuard".to_owned(), format!("g{n}")));
+        }
+        // Quotas 3, 3, 2, 1: stride over 10 for 3 is 0, 4, 8; over 5, 0, 2, 4.
+        assert_eq!(
+            sample_by_kind(&items, 3, 20, 0),
+            ["p0", "u0", "g0", "z0", "p4", "u2", "g1", "p8", "u4"]
+        );
+        // The cap on the whole ends the quotas: 2, 1, 1, 1, so call to
+        // pipe's two spread over its ten, 0 and 5.
+        assert_eq!(
+            sample_by_kind(&items, 3, 5, 0),
+            ["p0", "u0", "g0", "z0", "p5"]
+        );
+        // `refactor_run`'s 8: quotas 3, 2, 2, 1.
+        assert_eq!(
+            sample_by_kind(&items, 8, 8, 0),
+            ["p0", "u0", "g0", "z0", "p4", "u3", "g1", "p8"]
+        );
+        // From the second kind, modulo the four there are.
+        let from_second = ["u0", "g0", "z0", "p0", "u2", "g1", "p5", "u4"];
+        assert_eq!(sample_by_kind(&items, 8, 8, 1), from_second);
+        assert_eq!(sample_by_kind(&items, 8, 8, 5), from_second);
+        // Ten kinds of a hundred each: the cap of 20 gives every kind two,
+        // none three, and the two of a kind are 0 and 50, not 0 and 34.
+        let many: Vec<(String, (usize, usize))> = REFACTOR_OPS
+            .iter()
+            .enumerate()
+            .flat_map(|(k, op)| (0..100).map(move |n| ((*op).to_owned(), (k, n))))
+            .collect();
+        let sample = sample_by_kind(&many, 3, 20, 0);
+        assert_eq!(sample.len(), 20);
+        for k in 0..REFACTOR_OPS.len() {
+            let of_kind: Vec<usize> = sample
+                .iter()
+                .filter(|(kind, _)| *kind == k)
+                .map(|(_, n)| *n)
+                .collect();
+            assert_eq!(of_kind, [0, 50], "kind {k}");
+        }
+        // Eight picks over ten kinds: the first eight from kind 0, and the
+        // last two kinds reached from kind 8.
+        let kinds_of = |first: usize| -> Vec<usize> {
+            sample_by_kind(&many, 8, 8, first)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect()
+        };
+        assert_eq!(kinds_of(0), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(kinds_of(8), [8, 9, 0, 1, 2, 3, 4, 5]);
+        assert_eq!(sample_by_kind::<u8>(&[], 3, 20, 0), Vec::<u8>::new());
+    }
+
+    /// The reverses of L-10, and where the written construct starts after
+    /// a rewrite that the formatter's one replacement trims.
+    #[test]
+    fn refactor_reverses_and_their_point() {
+        let table: Vec<(&str, &[&str])> = REFACTOR_OPS
+            .iter()
+            .map(|op| (*op, reverses_of(op)))
+            .collect();
+        let expected: [(&str, &[&str]); 10] = [
+            ("callToPipe", &["pipelineToCalls"]),
+            ("callsToPipeline", &["pipelineToCalls"]),
+            ("stageToCall", &["callsToPipeline", "callToPipe"]),
+            ("pipelineToCalls", &["callsToPipeline", "callToPipe"]),
+            ("useToCallback", &["callbackToUse"]),
+            ("callbackToUse", &["useToCallback"]),
+            ("caseToGuard", &["guardToCase"]),
+            ("guardToCase", &["caseToGuard"]),
+            ("caseToSubjectless", &["subjectlessToCase"]),
+            ("subjectlessToCase", &["caseToSubjectless"]),
+        ];
+        assert_eq!(table, expected);
+        let no_reverse: &[&str] = &[];
+        assert_eq!(reverses_of("inline"), no_reverse);
+        // `case b {` to `case {` keeps `case ` as the common prefix, so the
+        // edit starts after it; the construct still starts at `case`.
+        let before = "fn f(b: Bool) -> Int {\n  case b {\n    True => 1\n    _ => 2\n  }\n}\n";
+        let after = "fn f(b: Bool) -> Int {\n  case {\n    b => 1\n    _ => 2\n  }\n}\n";
+        let at = before.find("case").unwrap();
+        assert_eq!(aligned_offset(before, after, at), after.find("case"));
+        // Call to pipe moves the argument first.
+        let before = "fn main() {\n  // a\n  io::println(\"hi\")\n}\n";
+        let after = "fn main() {\n  // a\n  \"hi\" |> io::println\n}\n";
+        let at = before.find("io::").unwrap();
+        assert_eq!(aligned_offset(before, after, at), after.find('"'));
+        assert_eq!(aligned_offset("a", "", 0), None);
+        let text = "fn f() { use x <- g(a) |> h\n case Some(b) { _ => guard c else { 0 } } }";
+        let points: Vec<&str> = refactor_points(text)
+            .into_iter()
+            .map(|at| text.get(at..=at).unwrap())
+            .collect();
+        assert_eq!(
+            points,
+            [
+                "f", "(", "u", "x", "g", "(", "a", "|", "h", "c", "S", "(", "b", "g", "c"
+            ]
+        );
+    }
+
+    /// The reverse is looked up in one listing from the written
+    /// construct's start to the end of the last line the edit changed,
+    /// so a pipe whose head is longer than 16 tokens is still reached.
+    #[test]
+    fn reverse_points_reach_past_a_long_head() {
+        let before =
+            "fn main() {\n  let y = list::fold(list::map(xs, fn(x) { x + 1 }), 0, add)\n  y\n}\n";
+        let after = "fn main() {\n  let y = list::map(xs, fn(x) { x + 1 })\n    |> list::fold(_, 0, add)\n  y\n}\n";
+        let at = before.find("list::fold").unwrap();
+        let start = aligned_offset(before, after, at).unwrap();
+        assert_eq!(Some(start), after.find("list::map"));
+        let end = written_end(before, after);
+        assert_eq!(
+            after.get(end..),
+            Some("\n  y\n}\n"),
+            "the end of the written line"
+        );
+        let points = reverse_points(after, start, end);
+        let pipe = after.find("|>").unwrap();
+        let n = points.iter().position(|&p| p == pipe).unwrap();
+        assert!(n >= 16, "the |> is the {n}th point");
+        assert_eq!(points.first(), Some(&start));
+        assert!(points.iter().all(|&p| p >= start && p < end));
+        // An edit that only removed text still lists at the start.
+        assert_eq!(written_end("ab\ncd\n", "ab\n"), 3);
+        assert_eq!(reverse_points("a b", 2, 0), [2]);
+        // A multi-byte character that differs keeps the end on a line end.
+        assert_eq!(written_end("x é\ny\n", "x è\ny\n"), 4);
+    }
+
+    /// What a refactor's edit must hold beyond the applied-edit check:
+    /// some text changed, every comment kept (D-1401), and no more W0015
+    /// or W0007 in any file (D-2161, D-1389).
+    #[test]
+    fn refactor_edits_keep_comments_and_warnings() {
+        let before = "fn main() {\n  // keep\n  f(x) // tail\n}\n";
+        let applied = |published_before: BTreeMap<String, Vec<Value>>| Applied {
+            changed: vec![(
+                "src/main.cheby".to_owned(),
+                "file:///p/src/main.cheby".to_owned(),
+                before.to_owned(),
+            )],
+            published_before,
+            ..Applied::default()
+        };
+        let texts = |text: &str| BTreeMap::from([("src/main.cheby".to_owned(), text.to_owned())]);
+        let none = BTreeMap::new();
+        let lost = refactor_kept(
+            &texts("fn main() {\n  // keep\n  x |> f\n}\n"),
+            &applied(none.clone()),
+            &none,
+        )
+        .unwrap_err();
+        assert!(lost.contains("lost [\"// tail\"]"), "{lost}");
+        let moved = texts("fn main() {\n  // keep\n  // tail\n  x |> f\n}\n");
+        assert_eq!(refactor_kept(&moved, &applied(none.clone()), &none), Ok(()));
+        let same = refactor_kept(&texts(before), &applied(none.clone()), &none).unwrap_err();
+        assert!(same.contains("changes no text"), "{same}");
+        let nothing = refactor_kept(&moved, &Applied::default(), &none).unwrap_err();
+        assert!(nothing.contains("changes no text"), "{nothing}");
+        let published = |codes: &[&str]| -> BTreeMap<String, Vec<Value>> {
+            BTreeMap::from([(
+                "src/main.cheby".to_owned(),
+                codes
+                    .iter()
+                    .map(|c| json!({ "code": c, "severity": 2 }))
+                    .collect(),
+            )])
+        };
+        let deeper = refactor_kept(
+            &moved,
+            &applied(published(&["W0015"])),
+            &published(&["W0015", "W0015"]),
+        )
+        .unwrap_err();
+        assert!(deeper.contains("W0015 1 -> 2"), "{deeper}");
+        let hides = refactor_kept(&moved, &applied(none), &published(&["W0007"])).unwrap_err();
+        assert!(hides.contains("W0007 0 -> 1"), "{hides}");
+        assert_eq!(
+            refactor_kept(
+                &moved,
+                &applied(published(&["W0015"])),
+                &published(&["W0015", "W0005"])
+            ),
+            Ok(())
+        );
+    }
+
+    /// One revert undoes a refactor and its reverse: a file both changed
+    /// gets the text from before the first.
+    #[test]
+    fn merged_edits_keep_the_first_text() {
+        let change =
+            |path: &str, text: &str| (path.to_owned(), format!("file:///{path}"), text.to_owned());
+        let first = Applied {
+            changed: vec![change("a", "A0"), change("b", "B0")],
+            opened: BTreeSet::from(["b".to_owned()]),
+            ..Applied::default()
+        };
+        let then = Applied {
+            changed: vec![change("a", "A1"), change("c", "C1")],
+            opened: BTreeSet::from(["c".to_owned()]),
+            ..Applied::default()
+        };
+        let both = merged(first.clone(), Some(then));
+        assert_eq!(
+            both.changed,
+            [change("a", "A0"), change("b", "B0"), change("c", "C1")]
+        );
+        assert_eq!(
+            both.opened,
+            BTreeSet::from(["b".to_owned(), "c".to_owned()])
+        );
+        assert_eq!(merged(first.clone(), None), first);
     }
 }

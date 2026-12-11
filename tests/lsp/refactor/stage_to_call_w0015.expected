@@ -1,0 +1,123 @@
+== diagnostics
+{}
+
+== src/main.cheby:32:8 action Rewrite as a call
+{
+  "actions": [
+    "Rewrite as a call"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 530,
+        "kind": "refactor",
+        "op": {
+          "kind": "stageToCall",
+          "stage": 2
+        }
+      },
+      "range": [
+        557,
+        557
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "h(g(f(a)))",
+              "range": {
+                "end": {
+                  "character": 8,
+                  "line": 31
+                },
+                "start": {
+                  "character": 12,
+                  "line": 28
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a call"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:33:8 noAction Rewrite as a call
+{
+  "actions": []
+}
+
+== src/main.cheby:33:8 noAction Rewrite as calls
+{
+  "actions": []
+}
+
+== src/main.cheby:38:8 action Rewrite as a call
+{
+  "actions": [
+    "Rewrite as a call"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 596,
+        "kind": "refactor",
+        "op": {
+          "kind": "stageToCall",
+          "stage": 1
+        }
+      },
+      "range": [
+        614,
+        614
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "g(f(a))",
+              "range": {
+                "end": {
+                  "character": 8,
+                  "line": 37
+                },
+                "start": {
+                  "character": 4,
+                  "line": 35
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a call"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:39:8 noAction Rewrite as a call
+{
+  "actions": []
+}

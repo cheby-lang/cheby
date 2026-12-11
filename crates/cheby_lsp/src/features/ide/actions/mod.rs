@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use super::Refusal;
 use super::edits::{AtCap, format_touching_with};
 use super::print::hides_prelude;
+use super::refactor::RefactorOp;
 use crate::features::stdlib::StdService;
 use crate::features::{Analyzed, CancelToken};
 
@@ -168,6 +169,18 @@ pub(crate) enum ActionId {
         at: u32,
         /// The name the help writes.
         name: String,
+    },
+    /// A refactor (`refactor`, X §6.7, G2 plan §1.5): `op` at the
+    /// construct whose node starts at `at`. For a pipe op that node is the
+    /// pipeline's outermost pipe, whose parent is not a pipe; every pipe
+    /// node of a pipeline starts at the same offset, so the chosen stage
+    /// lives in the op (L-4).
+    Refactor {
+        /// What the refactor does.
+        op: RefactorOp,
+        /// The start of the construct's node, a byte offset in the text of
+        /// the action's hash.
+        at: u32,
     },
 }
 
@@ -384,7 +397,7 @@ fn escape_breaks(view: ModuleView<'_>, help: &PlainHelp) -> bool {
 /// (D-1742). Each help parses its statement twice, and a statement of this
 /// length holds at most a few dozen such braces, so the bound keeps a
 /// publish's work at a few parses of this size per brace.
-const ESCAPE_UNIT_LIMIT: usize = 1024;
+pub(crate) const ESCAPE_UNIT_LIMIT: usize = 1024;
 
 /// Whether `code` holds `word` as a whole name.
 pub(crate) fn writes_word(code: &str, word: &str) -> bool {
@@ -556,6 +569,7 @@ mod tests {
     use serde_json::json;
 
     use super::ActionId;
+    use crate::features::ide::refactor::RefactorOp;
 
     /// An action's id goes to the wire and back unchanged, its code written
     /// as `cheby check` writes it, and an unknown code is refused.
@@ -575,6 +589,40 @@ mod tests {
         let wire = serde_json::to_value(&stub).unwrap();
         assert_eq!(serde_json::from_value::<ActionId>(wire).unwrap(), stub);
         let unknown = json!({ "kind": "fix", "code": "E9999", "index": 0 });
+        assert!(serde_json::from_value::<ActionId>(unknown).is_err());
+    }
+
+    /// A refactor's id carries its op with what the op needs, so a resolve
+    /// rebuilds what was listed (G2 plan §1.5, P-2, L-4).
+    #[test]
+    fn refactor_ids_round_trip_through_data() {
+        let stage = ActionId::Refactor {
+            op: RefactorOp::StageToCall { stage: 1 },
+            at: 12,
+        };
+        let wire = serde_json::to_value(&stage).unwrap();
+        assert_eq!(
+            wire,
+            json!({ "kind": "refactor", "op": { "kind": "stageToCall", "stage": 1 }, "at": 12 })
+        );
+        assert_eq!(serde_json::from_value::<ActionId>(wire).unwrap(), stage);
+        let ops = [
+            RefactorOp::CallToPipe { arg: 2 },
+            RefactorOp::CallsToPipeline,
+            RefactorOp::PipelineToCalls,
+            RefactorOp::UseToCallback,
+            RefactorOp::CallbackToUse,
+            RefactorOp::CaseToGuard,
+            RefactorOp::GuardToCase,
+            RefactorOp::CaseToSubjectless,
+            RefactorOp::SubjectlessToCase,
+        ];
+        for op in ops {
+            let id = ActionId::Refactor { op, at: 0 };
+            let wire = serde_json::to_value(&id).unwrap();
+            assert_eq!(serde_json::from_value::<ActionId>(wire).unwrap(), id);
+        }
+        let unknown = json!({ "kind": "refactor", "op": { "kind": "inline" }, "at": 0 });
         assert!(serde_json::from_value::<ActionId>(unknown).is_err());
     }
 }

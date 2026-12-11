@@ -1,0 +1,18 @@
+// @decisions: D-2156
+// @client: empty
+//! A refactor is listed with no edit and computed on resolve, so a client
+//! that cannot resolve an action's `edit` is offered none (D-2156). The
+//! `empty` client announces no code-action support at all, the only such
+//! client the harness has. So this golden pins only that client, whose
+//! listing is empty with D-2156's gate or without it; the unit test
+//! `no_resolve_client_gets_no_refactor` pins the gate (G2-W13-B5).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn main() {
+  let n = double(3)
+  assert n == 6
+}
+//> 15:11 codeAction refactor.rewrite

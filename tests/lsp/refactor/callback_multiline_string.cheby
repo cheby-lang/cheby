@@ -1,0 +1,19 @@
+// @decisions: D-1401, D-2157, D-2159
+//! "Rewrite with `use`" moves a string over lines byte for byte: the
+//! formatter moves the closure's lines out, never the string's own (R-1).
+
+import std::result
+
+fn label(r: Result<String, String>) -> Result<String, String> {
+  result::try(r, fn(name) {
+    let text = "name: {name}
+    indented
+end"
+    Ok(text)
+  })
+}
+
+fn main() {
+  assert label(Ok("a")) == Ok("name: a\n    indented\nend")
+}
+//> 8:3 action Rewrite with `use`

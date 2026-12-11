@@ -1,0 +1,108 @@
+== diagnostics
+{}
+
+== src/main.cheby:7:4 action Rewrite as `guard`
+{
+  "actions": [
+    "Rewrite as `guard`",
+    "Rewrite as `case` without a subject"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 298,
+        "kind": "refactor",
+        "op": {
+          "kind": "caseToGuard"
+        }
+      },
+      "range": [
+        299,
+        299
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "guard n > 0 else {\n    0\n  }\n  n",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 9
+                },
+                "start": {
+                  "character": 2,
+                  "line": 6
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `guard`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:14:4 action Rewrite as `guard`
+{
+  "actions": [
+    "Rewrite as `guard`",
+    "Rewrite as `case` without a subject"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 378,
+        "kind": "refactor",
+        "op": {
+          "kind": "caseToGuard"
+        }
+      },
+      "range": [
+        379,
+        379
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "guard n < 0 else {\n    0\n  }\n  let m = 0 - n\n  m",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 19
+                },
+                "start": {
+                  "character": 2,
+                  "line": 13
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `guard`"
+  },
+  "showMessage": []
+}

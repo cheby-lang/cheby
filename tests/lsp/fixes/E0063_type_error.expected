@@ -237,6 +237,26 @@
     "title": "Add all missing functions"
   },
   {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 325,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        333,
+        333
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
     "command": {
       "arguments": [
         "E0063"
@@ -284,6 +304,7 @@
     "Add the missing function `area`",
     "Add the missing function `scale`",
     "Add all missing functions",
+    "Rewrite as a pipe",
     "Explain E0063"
   ],
   "answer": {

@@ -1,0 +1,20 @@
+// @decisions: D-2158, D-2174
+//! No call to pipe and no calls to pipeline on a call whose callee has
+//! `@std_initializer`, such as `context::key`: its call must be a
+//! constant's whole initializer (E0080). The call inside it is piped as
+//! anywhere else (D-2158).
+
+import std::context
+
+const colour: context::Key<String> = context::key(pad(pad("grey")))
+
+fn pad(s: String) -> String {
+  " {s} "
+}
+
+fn main() {
+  assert context::get(colour) == "  grey  "
+}
+//> 9:38 noAction Rewrite as a pipe
+//> 9:38 noAction Rewrite as a pipeline
+//> 9:52 codeAction refactor.rewrite

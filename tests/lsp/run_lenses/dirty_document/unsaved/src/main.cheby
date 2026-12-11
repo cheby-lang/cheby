@@ -1,0 +1,13 @@
+//! The unsaved buffer: a second test, not on disk.
+
+fn main() {
+  Nil
+}
+
+test "saved" {
+  assert True
+}
+
+test "unsaved" {
+  assert 1 + 1 == 2
+}

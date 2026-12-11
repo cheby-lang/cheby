@@ -44,9 +44,9 @@ use std::str::Chars;
 use std::path::Path;
 
 use cheby_driver::analysis::{
-    BodyFacts, CtorFields, DefId, DefIndex, DefKind, FileId, FileLocation, Generics, ImportNames,
-    ItemSig, LocalKind, ModuleId, ModuleView, Name, ParamIdx, Snapshot, StdIndex, Targets,
-    TextRange, TextSize, Ty, builtin, cut_text, field_docs, interface_fns, item_docs,
+    BodyFacts, CtorFields, DefId, DefIndex, DefKind, FileId, FileLocation, Generics, ItemSig,
+    LocalKind, ModuleId, ModuleView, Name, ParamIdx, Snapshot, StdIndex, Targets, TextRange,
+    TextSize, Ty, builtin, cut_text, field_docs, interface_fns, item_docs,
 };
 use cheby_fmt::doc::{Doc, print};
 use cheby_syntax::ast::{AstNode, CallExpr, SourceFile, module_doc_text};
@@ -219,9 +219,6 @@ pub(crate) fn hover(
         view,
         index: analyzed.index().of_file(source.file)?,
         printer: Printer::new(snapshot, view),
-        imports: view
-            .resolved()
-            .map_or_default(|resolved| resolved.scope.import_names()),
         std,
         constants,
     };
@@ -281,7 +278,6 @@ struct Cx<'s> {
     view: ModuleView<'s>,
     index: &'s ModuleIndex,
     printer: Printer<'s>,
-    imports: ImportNames,
     std: StdDocs<'s>,
     constants: Option<&'s ConstValues>,
 }
@@ -346,47 +342,6 @@ impl<'s> Cx<'s> {
         }
     }
 
-    /// `def` as the module writes it (D-1384): by an imported name, through
-    /// the name it binds to the module, else D-463's form. This is
-    /// `cheby_iface`'s rule for a type's head, for names hover shows alone.
-    fn def_name(&self, def: DefId) -> String {
-        if let Some(&bound) = self.imports.items.get(&def) {
-            return self.text(bound).to_owned();
-        }
-        let name = self
-            .snapshot
-            .interfaces()
-            .get(def.module)
-            .and_then(|iface| iface.item(def.index))
-            .map_or("?", |item| self.text(item.name));
-        let table = self.snapshot.table();
-        let (module, segment) = if def.module == ModuleId::BUILTIN {
-            let homed = (!builtin::is_prelude(def))
-                .then(|| builtin::HOMES.iter().find(|(home, _)| *home == def))
-                .flatten();
-            let Some(&(_, segment)) = homed else {
-                return name.to_owned();
-            };
-            let home = builtin::home_path(segment);
-            if self.view.path() == Some(&home) {
-                return name.to_owned();
-            }
-            (table.find(&home), segment)
-        } else if def.module == self.view.id() {
-            return name.to_owned();
-        } else {
-            let segment = table
-                .get(def.module)
-                .and_then(|info| info.path.segments().last())
-                .map_or("?", String::as_str);
-            (Some(def.module), segment)
-        };
-        let binding = module
-            .and_then(|m| self.imports.modules.get(&m))
-            .map_or(segment, |&bound| self.text(bound));
-        format!("{binding}::{name}")
-    }
-
     /// An identifier token (F §1.8's rows by parent, through the index).
     fn name(&self, token: SyntaxToken<'s>) -> Option<HoverText> {
         match self.index.classify(token.text_range()) {
@@ -417,7 +372,7 @@ impl<'s> Cx<'s> {
             hover.notes.push(format!(
                 "Also the field `{}` of `{}`.",
                 self.text(name),
-                self.def_name(ty)
+                self.printer.def_name(ty)
             ));
         }
         Some(hover)
@@ -517,7 +472,7 @@ impl<'s> Cx<'s> {
         if let Some(conversion) = facts.dyn_at(node.id()) {
             hover.notes.push(format!(
                 "Converted to `dyn {}`.",
-                self.def_name(conversion.iface)
+                self.printer.def_name(conversion.iface)
             ));
         }
     }
@@ -603,7 +558,12 @@ impl<'s> Cx<'s> {
             .satisfied
             .iter()
             .filter(|s| nameable(self.snapshot, self.view, s.iface))
-            .map(|s| (self.def_name(s.iface), self.condition(&s.when, generics)))
+            .map(|s| {
+                (
+                    self.printer.def_name(s.iface),
+                    self.condition(&s.when, generics),
+                )
+            })
             .collect();
         satisfied.sort();
         let names = satisfied
@@ -625,7 +585,7 @@ impl<'s> Cx<'s> {
             .filter(|n| nameable(self.snapshot, self.view, n.iface))
             .filter_map(|n| {
                 let reason = reason_line(self.snapshot, self.view, ty, n)?;
-                Some((self.def_name(n.iface), reason))
+                Some((self.printer.def_name(n.iface), reason))
             })
             .collect();
         near.sort();
@@ -646,7 +606,7 @@ impl<'s> Cx<'s> {
     fn condition(&self, when: &[(ParamIdx, DefId)], generics: Option<&Generics>) -> String {
         let mut params: Vec<(ParamIdx, Vec<String>)> = Vec::new();
         for &(param, iface) in when {
-            let name = self.def_name(iface);
+            let name = self.printer.def_name(iface);
             match params.iter_mut().find(|(p, _)| *p == param) {
                 Some((_, ifaces)) => ifaces.push(name),
                 None => params.push((param, vec![name])),
@@ -681,7 +641,7 @@ impl<'s> Cx<'s> {
             }
             let generics = self.generics(provided.ty);
             let entry = (
-                self.def_name(provided.iface),
+                self.printer.def_name(provided.iface),
                 self.condition(&provided.when, generics),
             );
             match by_type.iter_mut().find(|(ty, _)| *ty == provided.ty) {
@@ -699,7 +659,10 @@ impl<'s> Cx<'s> {
                     .map(|(name, when)| format!("`{name}`{when}"))
                     .collect();
                 let list = listed(names, usize::MAX)?;
-                Some(format!("Makes `{}` satisfy {list}.", self.def_name(ty)))
+                Some(format!(
+                    "Makes `{}` satisfy {list}.",
+                    self.printer.def_name(ty)
+                ))
             })
             .collect()
     }
@@ -926,7 +889,7 @@ impl<'s> Cx<'s> {
         );
         hover
             .notes
-            .push(format!("Field of `{}`.", self.def_name(ty)));
+            .push(format!("Field of `{}`.", self.printer.def_name(ty)));
         hover.docs = self.field_docs(ty, text).map(|d| cheby_fences(&d));
         hover
     }
@@ -977,16 +940,21 @@ impl<'s> Cx<'s> {
     ) -> Option<HoverText> {
         let generic = self.generics(item)?.params.get(param)?;
         let name = self.text(generic.name);
-        let bounds: Vec<String> = generic.bounds.iter().map(|&b| self.def_name(b)).collect();
+        let bounds: Vec<String> = generic
+            .bounds
+            .iter()
+            .map(|&b| self.printer.def_name(b))
+            .collect();
         let code = if bounds.is_empty() {
             name.to_owned()
         } else {
             format!("{name}: {}", bounds.join(" + "))
         };
         let mut hover = HoverText::code(token.text_range(), code);
-        hover
-            .notes
-            .push(format!("Type parameter of `{}`.", self.def_name(item)));
+        hover.notes.push(format!(
+            "Type parameter of `{}`.",
+            self.printer.def_name(item)
+        ));
         Some(hover)
     }
 

@@ -1,0 +1,26 @@
+// @decisions: D-1340, D-1401
+//! A guard leaves its block, so a `case` that is not the last statement of
+//! its block has no guard form: not offered. It is still a `case` on a
+//! `Bool`, so the subjectless form is (D-2166).
+
+fn pick(b: Bool) -> Int {
+  let n = case b {
+    True => 1
+    False => 0
+  }
+  n + 1
+}
+
+fn twice(b: Bool) -> Int {
+  case b {
+    True => 1
+    False => 0
+  }
+  2
+}
+
+fn main() {
+  assert pick(True) + twice(True) == 4
+}
+//> 7:12 noAction Rewrite as `guard`
+//> 15:4 noAction Rewrite as `guard`

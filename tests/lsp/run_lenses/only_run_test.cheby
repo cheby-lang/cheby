@@ -1,0 +1,13 @@
+// @decisions: D-1378, D-2167
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.run"]}
+// @requests: codeLens
+//! Each lens needs its own command: with `cheby.runTest` listed and not
+//! `cheby.runMain`, the test gets its lens and `main` none (D-2167).
+
+fn main() {
+  Nil
+}
+
+test "runs" {
+  assert True
+}

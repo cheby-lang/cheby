@@ -1,0 +1,16 @@
+// @decisions: D-244, D-2157, D-2159
+//! A right side that is a call with no hole is E0028, so pipe to call is
+//! not offered: neither "Rewrite as calls" nor "Rewrite as a call".
+
+fn adder(n: Int) -> fn(Int) -> Int {
+  fn(a) { a + n }
+}
+
+fn main() {
+  let n = 3
+  let one = n
+    |> adder(1)
+  assert one == 4
+}
+//> 12:5 noAction Rewrite as calls
+//> 12:5 noAction Rewrite as a call

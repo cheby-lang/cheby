@@ -1,0 +1,16 @@
+// @decisions: D-1340, D-1341, D-1401, D-2164
+//! The list shape: `[]` has no element and `[x, ..rest]` at least one, so
+//! they are disjoint (G2-Q16, D-2164), and the arm that binds is the
+//! result: `let guard [x, ..rest] = xs else { sum }`.
+
+fn total(xs: List<Int>, sum: Int) -> Int {
+  case xs {
+    [] => sum
+    [x, ..rest] => total(rest, sum + x)
+  }
+}
+
+fn main() {
+  assert total([1, 2], 0) == 3
+}
+//> 7:4 action Rewrite as `let guard`

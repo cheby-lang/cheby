@@ -1,0 +1,59 @@
+== diagnostics
+{}
+
+== single_file.cheby codeLens
+[
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "run",
+            "<root>/single_file.cheby"
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runMain",
+      "title": "▶ Run"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 8
+      },
+      "start": {
+        "character": 3,
+        "line": 8
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "test",
+            "<root>/single_file.cheby",
+            "script \"alone\""
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runTest",
+      "title": "▶ Run test"
+    },
+    "range": {
+      "end": {
+        "character": 12,
+        "line": 12
+      },
+      "start": {
+        "character": 5,
+        "line": 12
+      }
+    }
+  }
+]

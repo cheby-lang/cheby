@@ -1,0 +1,15 @@
+// @decisions: D-1341, D-1401
+//! An arm with `when` has no guard form, since a `let guard` has no `when`
+//! (D-1341): not offered.
+
+fn positive(v: Option<Int>) -> Int {
+  case v {
+    Some(x) when x > 0 => x
+    _ => 0
+  }
+}
+
+fn main() {
+  assert positive(Some(1)) == 1
+}
+//> 6:4 noAction Rewrite as `let guard`

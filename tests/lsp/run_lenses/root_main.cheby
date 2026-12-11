@@ -1,0 +1,14 @@
+// @decisions: D-1378, D-2167, D-2182
+// @settings: {"clientCommands": ["cheby.runMain"]}
+// @requests: codeLens
+//! The root module's `main` runs with `cheby run` and its module path, the
+//! package's name (D-2167, D-2182). With only `cheby.runMain` listed, the
+//! test gets no lens.
+
+fn main() {
+  Nil
+}
+
+test "runs" {
+  assert True
+}

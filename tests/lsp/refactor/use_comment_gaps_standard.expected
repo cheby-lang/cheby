@@ -1,0 +1,233 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_arrow` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 18
+        },
+        "start": {
+          "character": 3,
+          "line": 18
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `in_argument` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 24
+        },
+        "start": {
+          "character": 3,
+          "line": 24
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `end_of_line` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 32
+        },
+        "start": {
+          "character": 3,
+          "line": 32
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `between_params` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 17,
+          "line": 37
+        },
+        "start": {
+          "character": 3,
+          "line": 37
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_brace` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 46
+        },
+        "start": {
+          "character": 3,
+          "line": 46
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_last` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 13,
+          "line": 53
+        },
+        "start": {
+          "character": 3,
+          "line": 53
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `after_closure` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 16,
+          "line": 60
+        },
+        "start": {
+          "character": 3,
+          "line": 60
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ]
+}
+
+== src/main.cheby:14:3 noAction Rewrite with a callback
+{
+  "actions": []
+}
+
+== src/main.cheby:20:3 noAction Rewrite with a callback
+{
+  "actions": []
+}
+
+== src/main.cheby:26:3 action Rewrite with a callback
+{
+  "actions": [
+    "Rewrite with a callback"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 654,
+        "kind": "refactor",
+        "op": {
+          "kind": "useToCallback"
+        }
+      },
+      "range": [
+        654,
+        654
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "result::try(\n    result::map(r, fn(m) {\n      // one more\n      m + 1\n    }),\n    fn(n) { Ok(n) },\n  ",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 29
+                },
+                "start": {
+                  "character": 2,
+                  "line": 25
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:39:3 noAction Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ]
+}
+
+== src/main.cheby:62:3 noAction Rewrite with `use`
+{
+  "actions": []
+}

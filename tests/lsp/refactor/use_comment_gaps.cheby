@@ -1,0 +1,83 @@
+// @client: full
+// @decisions: D-1401, D-1690, D-2157, D-2159
+//! Comments in the gaps of a `use` and of a callback. One inside an
+//! argument, at the end of the `use` line, after the closure's `{` or after
+//! its last statement moves with the code around it. One after a binder's
+//! comma, after `<-`, between the closure's parameters or between its `}`
+//! and the call's `)` would be lost, so the action is offered disabled to a
+//! client that shows such actions, and not at all to one that does not
+//! (D-1401, D-1690). A comment cannot stand between `use` and its first
+//! binder, since no line continues after `use`.
+
+import std::result
+
+fn two(f: fn(Int, Int) -> Int) -> Int {
+  f(1, 2)
+}
+
+fn between_binders() -> Int {
+  use a, // the first
+    b <- two
+  a + b
+}
+
+fn after_arrow(r: Result<Int, String>) -> Result<Int, String> {
+  use n <- // the call
+    result::try(r)
+  Ok(n)
+}
+
+fn in_argument(r: Result<Int, String>) -> Result<Int, String> {
+  use n <- result::try(result::map(r, fn(m) {
+    // one more
+    m + 1
+  }))
+  Ok(n)
+}
+
+fn end_of_line(r: Result<Int, String>) -> Result<Int, String> {
+  use n <- result::try(r) // the value
+  Ok(n)
+}
+
+fn between_params() -> Int {
+  two(fn(
+    a, // the first
+    b,
+  ) {
+    a + b
+  })
+}
+
+fn after_brace() -> Int {
+  two(fn(a, b) {
+    // the sum
+    a + b
+  })
+}
+
+fn after_last() -> Int {
+  two(fn(a, b) {
+    a + b
+    // the sum
+  })
+}
+
+fn after_closure() -> Int {
+  two(
+    fn(a, b) { a + b },
+    // after the callback
+  )
+}
+
+fn main() {
+  assert between_binders() == 3
+}
+//> 19:3 codeAction refactor.rewrite
+//> 25:3 codeAction refactor.rewrite
+//> 31:3 action Rewrite with a callback
+//> 39:3 action Rewrite with a callback
+//> 44:3 codeAction refactor.rewrite
+//> 53:3 action Rewrite with `use`
+//> 60:3 action Rewrite with `use`
+//> 67:3 codeAction refactor.rewrite

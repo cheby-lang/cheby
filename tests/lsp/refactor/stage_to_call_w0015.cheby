@@ -1,0 +1,48 @@
+// @decisions: D-1954, D-2159, D-2161, D-2162
+//! No rewrite writes a W0015 (D-2161, L-5). `a |> f |> g |> h |> k |> m`
+//! gets no "Rewrite as calls", and "Rewrite as a call" on `h`, the third
+//! stage, but not on `k`, the fourth. Inside `k(…)`, which adds a level,
+//! the statement holds four on `h`, so only `g` gets it.
+
+fn f(n: Int) -> Int {
+  n + 1
+}
+
+fn g(n: Int) -> Int {
+  n * 2
+}
+
+fn h(n: Int) -> Int {
+  n - 3
+}
+
+fn k(n: Int) -> Int {
+  n + 4
+}
+
+fn m(n: Int) -> Int {
+  n * 5
+}
+
+fn main() {
+  let a = 1
+  let one = a
+    |> f
+    |> g
+    |> h
+    |> k
+    |> m
+  let two = k(
+    a
+    |> f
+    |> g
+    |> h
+    |> m,
+  )
+  assert one + two == 34
+}
+//> 32:8 action Rewrite as a call
+//> 33:8 noAction Rewrite as a call
+//> 33:8 noAction Rewrite as calls
+//> 38:8 action Rewrite as a call
+//> 39:8 noAction Rewrite as a call

@@ -64,6 +64,7 @@
 {
   "actions": [
     "Discard the value with `let _ =`",
+    "Rewrite as a pipe",
     "Explain W0006"
   ],
   "answer": {

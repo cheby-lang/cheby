@@ -1,0 +1,38 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0061",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0061.md"
+      },
+      "message": "`case` does not cover every value\n`_` not covered\nhelp: add a `_` arm",
+      "range": {
+        "end": {
+          "character": 8,
+          "line": 5
+        },
+        "start": {
+          "character": 7,
+          "line": 5
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:6:4 noAction Rewrite as `let guard`
+{
+  "actions": [
+    "Add the missing arms"
+  ]
+}
+
+== src/main.cheby:6:4 noAction Rewrite as `guard`
+{
+  "actions": [
+    "Add the missing arms"
+  ]
+}

@@ -1,0 +1,55 @@
+== diagnostics
+{}
+
+== src/main.cheby:9:38 noAction Rewrite as a pipe
+{
+  "actions": []
+}
+
+== src/main.cheby:9:38 noAction Rewrite as a pipeline
+{
+  "actions": []
+}
+
+== src/main.cheby:9:52 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 342,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        343,
+        343
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 342,
+        "kind": "refactor",
+        "op": {
+          "kind": "callsToPipeline"
+        }
+      },
+      "range": [
+        343,
+        343
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipeline"
+  }
+]

@@ -1,0 +1,17 @@
+// @decisions: D-1389, D-2157, D-2159
+//! "Rewrite with a callback" over a rest that holds a type error: the error
+//! stood there before, and the rest moves as it is, so it is no new error,
+//! and the rewrite is offered and resolves (P-1).
+
+import std::result
+
+fn add(r: Result<Int, String>) -> Result<Int, String> {
+  use x <- result::try(r)
+  let y = x + "one"
+  Ok(y)
+}
+
+fn main() {
+  assert add(Ok(1)) == Ok(2)
+}
+//> 9:3 action Rewrite with a callback

@@ -82,6 +82,7 @@
 {
   "actions": [
     "Write `xs |> list::map(_, fn(x) { x + 1 })`",
+    "Rewrite as a pipe",
     "Explain E0058"
   ],
   "answer": {

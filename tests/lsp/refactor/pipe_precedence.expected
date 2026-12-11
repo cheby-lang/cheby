@@ -1,0 +1,60 @@
+== diagnostics
+{}
+
+== src/main.cheby:21:13 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 497,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        497,
+        497
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "(a < b)\n    |> less",
+              "range": {
+                "end": {
+                  "character": 23,
+                  "line": 20
+                },
+                "start": {
+                  "character": 12,
+                  "line": 20
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:22:13 noAction Rewrite as a pipe
+{
+  "actions": []
+}

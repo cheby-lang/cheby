@@ -1,0 +1,27 @@
+// @decisions: D-498, D-2157, D-2159, D-2175
+//! "Rewrite as a pipeline" (D-2159) repeats call to pipe on the first
+//! argument while each step is allowed: `h(g(f(x)))` becomes three stages,
+//! with no parentheses on the left pipes. One step is call to pipe itself,
+//! so `f(x)` lists only "Rewrite as a pipe" (D-2175).
+
+fn f(n: Int) -> Int {
+  n + 1
+}
+
+fn g(n: Int) -> Int {
+  n * 2
+}
+
+fn h(n: Int) -> Int {
+  n - 3
+}
+
+fn main() {
+  let x = 1
+  let one = h(g(f(x)))
+  let two = f(x)
+  assert one + two == 3
+}
+//> 21:13 codeAction refactor.rewrite
+//> 21:13 action Rewrite as a pipeline
+//> 22:13 noAction Rewrite as a pipeline

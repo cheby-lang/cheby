@@ -1,0 +1,26 @@
+// @decisions: D-498, D-2157, D-2159, D-2161
+//! "Rewrite as calls" on any stage turns every stage into a call:
+//! `a |> g |> f |> h` gives `h(f(g(a)))`, three levels, so no W0015.
+
+fn f(n: Int) -> Int {
+  n + 1
+}
+
+fn g(n: Int) -> Int {
+  n * 2
+}
+
+fn h(n: Int) -> Int {
+  n - 3
+}
+
+fn main() {
+  let a = 1
+  let one = a
+    |> g
+    |> f
+    |> h
+  assert one == 0
+}
+//> 21:5 codeAction refactor.rewrite
+//> 21:5 action Rewrite as calls

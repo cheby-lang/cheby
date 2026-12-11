@@ -1,0 +1,22 @@
+// @decisions: D-2159, D-2160
+//! A `case` subject cannot start with a record of an upper-case path
+//! followed by `{` (Appendix A's `subject_expr`), so call to pipe on
+//! `px(Point { x: 0 })` there writes the record in parentheses, decided by
+//! reparsing (R-16).
+
+type Point {
+  Point { x: Int },
+}
+
+fn px(p: Point) -> Int {
+  p.x
+}
+
+fn main() {
+  let n = case px(Point { x: 0 }) {
+    0 => 1
+    _ => 2
+  }
+  assert n == 1
+}
+//> 16:16 action Rewrite as a pipe

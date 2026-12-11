@@ -1,0 +1,15 @@
+// @decisions: D-2157, D-2159
+//! "Rewrite with a callback" on a `use` that ends its block: the closure's
+//! body is empty, and its value is `Nil` as the `use`'s rest was (spec
+//! §5.10, X §6.7).
+
+import std::list
+
+fn visit(xs: List<Int>) -> Nil {
+  use _ <- list::each(xs)
+}
+
+fn main() {
+  visit([1, 2])
+}
+//> 9:3 action Rewrite with a callback

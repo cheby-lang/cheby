@@ -1,0 +1,172 @@
+== diagnostics
+{}
+
+== src/main.cheby:11:3 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 424,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        424,
+        424
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 424,
+        "kind": "refactor",
+        "op": {
+          "kind": "callsToPipeline"
+        }
+      },
+      "range": [
+        424,
+        424
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipeline"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 424,
+        "kind": "refactor",
+        "op": {
+          "kind": "callbackToUse"
+        }
+      },
+      "range": [
+        424,
+        424
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  }
+]
+
+== src/main.cheby:11:3 action Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite as a pipeline",
+    "Rewrite with `use`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 424,
+        "kind": "refactor",
+        "op": {
+          "kind": "callbackToUse"
+        }
+      },
+      "range": [
+        424,
+        424
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "use x <- result::try(parse(a))\n  let y = x * 10\n  result::try(parse(b), fn(z) { Ok(y + z)",
+              "range": {
+                "end": {
+                  "character": 1,
+                  "line": 13
+                },
+                "start": {
+                  "character": 2,
+                  "line": 10
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:13:5 action Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite as a pipeline",
+    "Rewrite with `use`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 477,
+        "kind": "refactor",
+        "op": {
+          "kind": "callbackToUse"
+        }
+      },
+      "range": [
+        477,
+        477
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "use z <- result::try(parse(b))\n    Ok(y + z",
+              "range": {
+                "end": {
+                  "character": 45,
+                  "line": 12
+                },
+                "start": {
+                  "character": 4,
+                  "line": 12
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  },
+  "showMessage": []
+}

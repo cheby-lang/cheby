@@ -1,0 +1,13 @@
+// @decisions: D-2167
+// @settings: {"clientCommands": ["cheby.runTest"]}
+// @requests: codeLens
+//! A test name is decoded and not escaped again (X §0 item 4): the filter
+//! holds the quotes and the tab as `cheby test` prints the name.
+
+fn main() {
+  Nil
+}
+
+test "says \"hi\"\tthere" {
+  assert True
+}

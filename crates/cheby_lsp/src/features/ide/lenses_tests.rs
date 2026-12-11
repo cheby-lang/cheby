@@ -10,7 +10,7 @@ use cheby_driver::analysis::{Globals, ModuleView, Snapshot, StdBase};
 use serde_json::{Value, json};
 
 use super::{LensCommand, LensCx, lenses};
-use crate::features::handlers::lens::code_lens;
+use crate::features::handlers::lens::{code_lens, command};
 use crate::features::ide::checkout_tests::Checkout;
 use crate::features::ide::hover::tests::{Temp, analyze};
 use crate::features::{Analyzed, CancelToken, RequestCx};
@@ -87,6 +87,8 @@ fn shown(
         view,
         interfaces,
         provides,
+        client_commands: &[],
+        root: Some(analyzed.snapshot.root()),
     };
     lenses(&cx)
         .into_iter()
@@ -618,6 +620,8 @@ fn main() {
         view,
         interfaces: true,
         provides: true,
+        client_commands: &[],
+        root: Some(snapshot.root()),
     };
     let starts: Vec<(u32, String)> = lenses(&cx)
         .into_iter()
@@ -786,5 +790,40 @@ pub fn show(s: Square) -> String {
             "Square: satisfies Show",
             "Square: almost Sized (missing width)"
         ]
+    );
+}
+
+/// A run lens's command is the client's command with one argument, the
+/// command line and the folder it runs in, as plain paths in the
+/// platform's form (D-1378, D-2167; G2 plan §1.9). A fact lens runs
+/// `cheby.noop` with no arguments.
+#[test]
+fn run_lens_command_json() {
+    let cwd = std::env::temp_dir().join("app");
+    let argv: Vec<String> = ["cheby", "test", "--module", "app::a", "app::a \"t\""]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let run = command(
+        "▶ Run test".to_owned(),
+        LensCommand::Client {
+            command: "cheby.runTest",
+            argv: argv.clone(),
+            cwd: cwd.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&run).unwrap(),
+        json!({
+            "title": "▶ Run test",
+            "command": "cheby.runTest",
+            "arguments": [{ "command": argv, "cwd": cwd.to_str().unwrap() }],
+        })
+    );
+    let noop = command("satisfies Show".to_owned(), LensCommand::Noop).unwrap();
+    assert_eq!(
+        serde_json::to_value(&noop).unwrap(),
+        json!({ "title": "satisfies Show", "command": "cheby.noop" })
     );
 }

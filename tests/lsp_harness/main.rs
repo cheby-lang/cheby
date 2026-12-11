@@ -2,7 +2,7 @@
 //! stdio, one process per trial (D-1352, docs/plan/testing.md,
 //! `tests/lsp/README.md`). The client is `cheby_test_support::lsp`.
 //!
-//! Eleven groups of trials:
+//! Thirteen groups of trials:
 //!
 //! - `protocol/<name>`: the handshake, `shutdown` and `exit` and their exit
 //!   codes, the end of input, a frame that is not JSON-RPC (D-1430), error
@@ -26,14 +26,29 @@
 //!   help goes inside every argument list. Both are sampled within a
 //!   budget per example, and so is rename, which goes where
 //!   `prepareRename` accepted (D-1677). A `RequestFailed` of those two is a
-//!   refusal and passes. Formatting must return no edit, since every
-//!   example is a `cheby fmt` fixed point. The group tightens as the server
-//!   advertises more (D-1379).
+//!   refusal and passes. Code actions that carry `data` are resolved, at
+//!   most 200, of which at most 50 refactors (D-2168); a `RequestFailed`
+//!   resolve is a refusal and passes too, so only `refactor_sweep/*`
+//!   catches a refactor that is always refused. Formatting must return no
+//!   edit, since every example is a `cheby fmt` fixed point. The group
+//!   tightens as the server advertises more (D-1379).
 //! - `rename_sweep/<name>` and `rename_run/<name>`: the rename sweep
 //!   (D-1677). The first renames each symbol of the example once and puts
 //!   each edit through the applied-edit check; the second renames 8
 //!   symbols whose name cannot reach the output in a copy of the example,
 //!   which must pass `cheby check` and print its `expected.stdout`.
+//! - `refactor_sweep/<name>` and `refactor_run/<name>`: the refactor
+//!   sweep (D-2168). The first lists `refactor.rewrite` at every name, `|>`,
+//!   `(`, `use`, `case` and `guard`, each listing after a wait for
+//!   `cheby/idle`, takes at most 3 offers of each kind and 20 in all,
+//!   round robin over the kinds, and puts each through the applied-edit
+//!   check, then its reverse where one is offered on what it wrote, then
+//!   undoes both; any refusal fails it, a dropped comment or a new W0015
+//!   too. `refactor_sweep/030_shop_service` is pending while M4 is, so
+//!   there a failure shows only as "still failing" in the pending summary
+//!   or in a run with `CHEBY_PENDING=require`. The second applies 8, round
+//!   robin over the kinds, each in a copy of the example, which must pass
+//!   `cheby check` and print its `expected.stdout`.
 //! - `navigation/<name>`: an answer followed into another file. In
 //!   `std_round_trip`, definition on `io::println` leads into std's
 //!   materialized sources, that file is opened, and hover in it answers
@@ -109,8 +124,9 @@
 //! (`UiTest::builds_a_jit`). The server never evaluates constants there
 //! (D-1414), so a golden test whose `@steps` wait for the child is ignored
 //! too, except in a std checkout, whose session never starts it (D-1700),
-//! and so is `rename_run/*`, which runs `cheby check` and `cheby run`. The server process never runs generated code (D-1349), so every
-//! other trial runs there.
+//! and so are `rename_run/*` and `refactor_run/*`, which run `cheby
+//! check` and `cheby run`. The server process never runs generated code
+//! (D-1349), so every other trial runs there.
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "a test matches only the variants it checks"
@@ -211,35 +227,7 @@ fn main() -> ExitCode {
             "format", format, &env, current, &verdicts, bless,
         ));
     }
-    for ex in &examples {
-        trials.push(example_trial(ex.clone(), &env, current, &verdicts, bless));
-    }
-    for ex in &examples {
-        trials.push(symbols_trial(ex.clone(), &env, current, &verdicts, bless));
-    }
-    for ex in &examples {
-        trials.push(rename_sweep_trial(
-            ex.clone(),
-            &env,
-            current,
-            &verdicts,
-            bless,
-        ));
-    }
-    for ex in &examples {
-        if let Some(trial) = rename_run_trial(ex.clone(), &env, current, &verdicts, bless) {
-            trials.push(trial);
-        }
-    }
-    for ex in &examples {
-        trials.push(example_parity_trial(
-            ex.clone(),
-            &env,
-            current,
-            &verdicts,
-            bless,
-        ));
-    }
+    trials.extend(example_trials(&examples, &env, current, &verdicts, bless));
     for test in ui_tests {
         if let Some(trial) = ui_parity_trial(test, &env, current, &verdicts, bless) {
             trials.push(trial);
@@ -264,6 +252,63 @@ fn main() -> ExitCode {
     let _ = std::fs::remove_dir(scratch_root());
     verdicts.report("LSP trials");
     conclusion.exit_code()
+}
+
+/// The trials of each example, group by group: `examples/*`,
+/// `symbols/examples/*`, the rename and refactor sweeps and runs, and
+/// `parity/examples/*`.
+fn example_trials(
+    examples: &[Example],
+    env: &Arc<Env>,
+    current: Setting,
+    verdicts: &Verdicts,
+    bless: bool,
+) -> Vec<Trial> {
+    let mut trials = Vec::new();
+    for ex in examples {
+        trials.push(example_trial(ex.clone(), env, current, verdicts, bless));
+    }
+    for ex in examples {
+        trials.push(symbols_trial(ex.clone(), env, current, verdicts, bless));
+    }
+    for ex in examples {
+        trials.push(rename_sweep_trial(
+            ex.clone(),
+            env,
+            current,
+            verdicts,
+            bless,
+        ));
+    }
+    for ex in examples {
+        if let Some(trial) = rename_run_trial(ex.clone(), env, current, verdicts, bless) {
+            trials.push(trial);
+        }
+    }
+    for ex in examples {
+        trials.push(refactor_sweep_trial(
+            ex.clone(),
+            env,
+            current,
+            verdicts,
+            bless,
+        ));
+    }
+    for ex in examples {
+        if let Some(trial) = refactor_run_trial(ex.clone(), env, current, verdicts, bless) {
+            trials.push(trial);
+        }
+    }
+    for ex in examples {
+        trials.push(example_parity_trial(
+            ex.clone(),
+            env,
+            current,
+            verdicts,
+            bless,
+        ));
+    }
+    trials
 }
 
 /// Wraps `body` as a trial judged against the milestone.
@@ -1609,20 +1654,45 @@ fn sweep_example(env: &Env, dir: &Path, trial_name: &str) -> Result<(), String> 
 
 /// A `codeAction/resolve` of each of `listed`, the code actions that
 /// carry `data` with the label of their listing, at most
-/// [`RESOLVE_BUDGET`] of them by a fixed stride (G1 plan §4.7). Each must
-/// be answered with no error, `ContentModified` included, except the
-/// `RequestFailed` of a refused fix (D-1731), which is counted. It says on
-/// standard error how many actions the listings held (`all`), how many
-/// carried `data`, and how many were resolved, refused and dropped, so a
-/// run shows what the sweep exercised (T-4).
+/// [`RESOLVE_BUDGET`] of them by a fixed stride (G1 plan §4.7), of which
+/// at most [`REFACTOR_RESOLVE_BUDGET`] refactors, each a `verify` run in
+/// the server (G2-Q20, D-2168), taken from the distinct ones, by file and
+/// id, since one is listed at every point that touches its construct. Each must be answered with no error,
+/// `ContentModified` included, except the `RequestFailed` of a refused fix
+/// or refactor (D-1731), which is counted, so only `refactor_sweep/*`
+/// catches a refactor that is always refused (R-7). It says on standard
+/// error how many actions the listings held (`all`), how many carried
+/// `data`, and how many were resolved, refused and dropped, refactors
+/// apart, so a run shows what the sweep exercised (T-4).
 fn send_resolves(
     client: &mut Client,
     trial_name: &str,
     all: usize,
     listed: &[(String, Value)],
 ) -> Result<(), String> {
-    let (kept, dropped) = editing::sample(listed, RESOLVE_BUDGET);
-    let mut refused = 0_usize;
+    let (refactors, others): (Vec<_>, Vec<_>) = listed
+        .iter()
+        .partition(|(_, action)| editing::refactor_id(action).is_some());
+    // A refactor is listed at every point that touches its construct, so
+    // the budget goes to distinct ones: by file, the label's start, and id.
+    let mut seen = BTreeSet::new();
+    let distinct: Vec<&(String, Value)> = refactors
+        .iter()
+        .copied()
+        .filter(|(label, action)| {
+            let file = label.split(':').next().unwrap_or_default();
+            seen.insert(format!(
+                "{file} {}",
+                editing::refactor_id(action).unwrap_or(&Value::Null)
+            ))
+        })
+        .collect();
+    let (kept_refactors, dropped_refactors) = editing::sample(&distinct, REFACTOR_RESOLVE_BUDGET);
+    let (kept, dropped) =
+        editing::sample(&others, RESOLVE_BUDGET.saturating_sub(kept_refactors.len()));
+    let resolved_refactors = kept_refactors.len();
+    let kept: Vec<(String, Value)> = kept.into_iter().chain(kept_refactors).cloned().collect();
+    let (mut refused, mut refused_refactors) = (0_usize, 0_usize);
     for chunk in kept.chunks(BATCH) {
         let calls: Vec<(&str, Value)> = chunk
             .iter()
@@ -1634,6 +1704,9 @@ fn send_resolves(
                 Ok(_) => {}
                 Err(e) if case::resolve_refusal(e.code) => {
                     refused = refused.saturating_add(1);
+                    if editing::refactor_id(action).is_some() {
+                        refused_refactors = refused_refactors.saturating_add(1);
+                    }
                 }
                 Err(e) => {
                     let title = action
@@ -1647,9 +1720,14 @@ fn send_resolves(
     }
     eprintln!(
         "{trial_name}: code actions: {all} listed, {} with data, {} resolved, {refused} refused \
-         (D-1731), {dropped} dropped by a fixed stride",
+         (D-1731), {} dropped by a fixed stride; of these refactors: {} with data, {} \
+         distinct, {resolved_refactors} resolved (at most {REFACTOR_RESOLVE_BUDGET}), \
+         {refused_refactors} refused, {dropped_refactors} dropped",
         listed.len(),
-        kept.len()
+        kept.len(),
+        dropped.saturating_add(dropped_refactors),
+        refactors.len(),
+        distinct.len()
     );
     Ok(())
 }
@@ -1742,6 +1820,9 @@ fn send_all(
 /// example, at most, for the listed actions that carry `data` (G1 plan
 /// §1.9, §4.7).
 const RESOLVE_BUDGET: usize = 200;
+/// The refactors among them, at most, each a `verify` run in the server
+/// (G2-Q20, D-2168).
+const REFACTOR_RESOLVE_BUDGET: usize = 50;
 /// Renames the examples group sends per example, at most, each a `verify`
 /// run in the server (plan §1.9, D-1677, D-1725).
 const RENAME_BUDGET: usize = 50;
@@ -2476,6 +2557,319 @@ fn check_and_run(
         ));
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------
+// refactor_sweep/* and refactor_run/*
+
+/// Refactors `refactor_sweep/*` applies per example, at most, each with
+/// its reverse where one is offered (G2-Q20, D-2168).
+const REFACTOR_SWEEP_BUDGET: usize = 20;
+/// Refactors `refactor_sweep/*` applies of each kind, at most (D-2168).
+const REFACTOR_SWEEP_PER_KIND: usize = 3;
+/// Refactors `refactor_run/*` applies and runs per example (D-2168).
+const REFACTOR_RUN_BUDGET: usize = 8;
+
+fn refactor_sweep_trial(
+    ex: Example,
+    env: &Arc<Env>,
+    current: Setting,
+    verdicts: &Verdicts,
+    bless: bool,
+) -> Trial {
+    let name = format!("refactor_sweep/{}", ex.name);
+    let expectation = ex.check_only_expectation(current);
+    let milestone = ex.config.milestone;
+    let env = Arc::clone(env);
+    let trial_name = name.clone();
+    trial(name, milestone, expectation, verdicts, bless, move || {
+        let scratch = Scratch::new(&trial_name)?;
+        copy_dir(&ex.dir, scratch.path())?;
+        sweep_refactors(&env, scratch.path(), &trial_name)
+    })
+}
+
+/// A session of the refactor sweeps: the example copied to `dir`, with the
+/// `standard` client, which resolves edits, so refactors are offered
+/// (D-2156), and every source open: the client, and each source's path,
+/// URI and text, in order.
+type RefactorSession = (Client, Vec<(String, String, String)>);
+
+fn refactor_session(env: &Env, dir: &Path) -> Result<RefactorSession, String> {
+    let files = sources(dir)?;
+    let (mut client, _) = session(env, dir, ClientKind::Standard, None, None)?;
+    let uris = open_all(&mut client, &files)?;
+    let mut opened = Vec::with_capacity(files.len());
+    for (file, uri) in files.into_iter().zip(uris) {
+        let path = dir.join(&file);
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        opened.push((file, uri, text));
+    }
+    Ok((client, opened))
+}
+
+/// Every refactor listed at the points of `opened` that
+/// `editing::refactor_points` gives, each once, with a wait for
+/// `cheby/idle` before each listing (`editing::refactor_offers`).
+fn listed_refactors(
+    client: &mut Client,
+    settle: &mut editing::Settle,
+    opened: &[(String, String, String)],
+) -> Result<Vec<editing::Offer>, String> {
+    let encoding = client.encoding();
+    let mut points = Vec::new();
+    for (_, uri, text) in opened {
+        let lines = Lines::new(text, Bom::Counted);
+        for at in editing::refactor_points(text) {
+            points.push((uri.clone(), lines.position(at, encoding)));
+        }
+    }
+    editing::refactor_offers(&mut editing::Live { client, settle }, &points)
+}
+
+/// `offers` with each one's kind, for `editing::sample_by_kind`.
+fn by_kind(offers: &[editing::Offer]) -> Vec<(String, editing::Offer)> {
+    offers.iter().map(|o| (o.op.clone(), o.clone())).collect()
+}
+
+/// What `refactor_sweep/*` or `refactor_run/*` did with the refactors of
+/// one kind: offered, applied (run, in `refactor_run/*`), applied with
+/// their reverse, and applied as the reverse of another kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct KindCounts {
+    offered: usize,
+    applied: usize,
+    reversed: usize,
+    as_reverse: usize,
+}
+
+/// The kinds of `counts` in `editing::REFACTOR_OPS`'s order, then any
+/// other by name, each as one line of standard error: the sweep's four
+/// counts, or with `run` the run's two.
+fn kind_lines(counts: &BTreeMap<String, KindCounts>, run: bool) -> Vec<String> {
+    let rank = |op: &str| {
+        editing::REFACTOR_OPS
+            .iter()
+            .position(|known| *known == op)
+            .unwrap_or(editing::REFACTOR_OPS.len())
+    };
+    let mut kinds: Vec<(&String, &KindCounts)> = counts.iter().collect();
+    kinds.sort_by_key(|(op, _)| rank(op));
+    kinds
+        .into_iter()
+        .map(|(op, c)| {
+            if run {
+                format!("{op}: {} offered, {} run", c.offered, c.applied)
+            } else {
+                format!(
+                    "{op}: {} offered, {} applied, {} reversed, {} applied as a reverse",
+                    c.offered, c.applied, c.reversed, c.as_reverse
+                )
+            }
+        })
+        .collect()
+}
+
+/// G2-Q20's server half (D-2168): `refactor.rewrite` is listed at every
+/// name, `|>`, `(`, `use`, `case` and `guard` of the example at `dir`,
+/// after a wait for `cheby/idle` before each listing, so the offers are
+/// the same on every run. Of the refactors offered, at most
+/// [`REFACTOR_SWEEP_PER_KIND`] of each kind and [`REFACTOR_SWEEP_BUDGET`]
+/// in all are taken round robin over the kinds, each kind by D-1716's
+/// stride (`editing::sample_by_kind`). Each is applied through the
+/// applied-edit check, then its reverse where one is offered on what it
+/// wrote, then both are undone (`editing::sweep_refactor`). A refusal
+/// fails the trial, with no exception (G2-Q21), and so do an example
+/// where nothing is offered and an offer of a kind the harness does not
+/// know (`editing::known_kinds`). The counts by kind go to standard
+/// error, a reverse counted under its own kind as "applied as a reverse".
+fn sweep_refactors(env: &Env, dir: &Path, trial_name: &str) -> Result<(), String> {
+    let (mut client, opened) = refactor_session(env, dir)?;
+    let mut texts: BTreeMap<String, String> = opened
+        .iter()
+        .map(|(file, _, text)| (file.clone(), text.clone()))
+        .collect();
+    let mut settle = editing::Settle::new("", true, &client);
+    let offers = listed_refactors(&mut client, &mut settle, &opened)?;
+    if offers.is_empty() {
+        return Err(client.fail("no refactor was offered at any point of the example"));
+    }
+    editing::known_kinds(&offers).map_err(|e| client.fail(&e))?;
+    let mut counts: BTreeMap<String, KindCounts> = BTreeMap::new();
+    for offer in &offers {
+        let c = counts.entry(offer.op.clone()).or_default();
+        c.offered = c.offered.saturating_add(1);
+    }
+    let picked = editing::sample_by_kind(
+        &by_kind(&offers),
+        REFACTOR_SWEEP_PER_KIND,
+        REFACTOR_SWEEP_BUDGET,
+        0,
+    );
+    let (mut applied, mut reversed) = (0_usize, 0_usize);
+    for offer in &picked {
+        let swept = editing::sweep_refactor(&mut client, &mut texts, &mut settle, offer)?;
+        let c = counts.entry(offer.op.clone()).or_default();
+        c.applied = c.applied.saturating_add(1);
+        applied = applied.saturating_add(1);
+        match swept {
+            editing::Swept::Reversed { op } => {
+                c.reversed = c.reversed.saturating_add(1);
+                reversed = reversed.saturating_add(1);
+                let r = counts.entry(op).or_default();
+                r.as_reverse = r.as_reverse.saturating_add(1);
+            }
+            editing::Swept::NoReverse => {}
+        }
+    }
+    for line in kind_lines(&counts, false) {
+        eprintln!("{trial_name}: {line}");
+    }
+    eprintln!(
+        "{trial_name}: {applied} refactors applied and checked, {reversed} of them with their \
+         reverse, of {} offered (at most {REFACTOR_SWEEP_PER_KIND} of each kind and \
+         {REFACTOR_SWEEP_BUDGET} in all)",
+        offers.len()
+    );
+    client.shutdown()?.expect(0)
+}
+
+/// The trial of G2-Q20's process half for `ex` (D-2168), or none for an
+/// example it leaves out, as [`rename_run_trial`] leaves them out: one
+/// that is only checked (030), one that waits for real time (`timing`),
+/// and those of [`RENAME_RUN_SKIP`]. Ignored on Windows, where `cheby
+/// check` and `cheby run` build a JIT (D-545, D-641).
+fn refactor_run_trial(
+    ex: Example,
+    env: &Arc<Env>,
+    current: Setting,
+    verdicts: &Verdicts,
+    bless: bool,
+) -> Option<Trial> {
+    if ex.config.skip_run || ex.config.timing || RENAME_RUN_SKIP.contains(&ex.name.as_str()) {
+        return None;
+    }
+    let name = format!("refactor_run/{}", ex.name);
+    let milestone = ex.config.milestone;
+    let expectation = current.expectation(milestone);
+    let ignored = platform::runs_skipped() || bless;
+    let env = Arc::clone(env);
+    let trial_name = name.clone();
+    Some(trial(
+        name,
+        milestone,
+        expectation,
+        verdicts,
+        ignored,
+        move || run_refactored(&env, &ex, &trial_name),
+    ))
+}
+
+/// G2-Q20's process half (D-2168): of the refactors listed as
+/// `refactor_sweep/*` lists them, [`REFACTOR_RUN_BUDGET`] are taken round
+/// robin over the kinds, from the kind the example's number names, so the
+/// later kinds are reached over the examples, each kind by D-1716's
+/// stride, and each is resolved and applied in its own copy of the
+/// example, which must pass `cheby check` and `cheby run` with the
+/// example's `stdin`, `args` and `env`, printing its `expected.stdout`
+/// and exiting with its `expected.exit`. A refusal, an answer with no
+/// edit, an edit that changes no text or drops a comment (D-1401), an
+/// offer of a kind the harness does not know, and an example where
+/// nothing is offered fail the trial. It says on standard error how many
+/// ran, by kind.
+fn run_refactored(env: &Env, ex: &Example, trial_name: &str) -> Result<(), String> {
+    let goldens = ex.goldens()?;
+    let expected = goldens
+        .stdout
+        .clone()
+        .ok_or_else(|| format!("{}: missing expected.stdout", ex.name))?;
+    let run_args = ex.run_args(&goldens)?;
+    let scratch = Scratch::new(trial_name)?;
+    copy_dir(&ex.dir, scratch.path())?;
+    let (mut client, opened) = refactor_session(env, scratch.path())?;
+    let mut settle = editing::Settle::new("", true, &client);
+    let offers = listed_refactors(&mut client, &mut settle, &opened)?;
+    if offers.is_empty() {
+        return Err(client.fail("no refactor was offered at any point of the example"));
+    }
+    editing::known_kinds(&offers).map_err(|e| client.fail(&e))?;
+    let texts: BTreeMap<String, String> = opened
+        .into_iter()
+        .map(|(_, uri, text)| (uri, text))
+        .collect();
+    let number = ex
+        .name
+        .split('_')
+        .next()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(0);
+    let picked = editing::sample_by_kind(
+        &by_kind(&offers),
+        REFACTOR_RUN_BUDGET,
+        REFACTOR_RUN_BUDGET,
+        number,
+    );
+    let mut ran: BTreeMap<String, KindCounts> = BTreeMap::new();
+    for (n, offer) in picked.iter().enumerate() {
+        let what = format!(
+            "{}:{}:{} {} {:?}",
+            client.display(&offer.uri),
+            offer.at.line.saturating_add(1),
+            offer.at.character.saturating_add(1),
+            offer.op,
+            offer
+                .action
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        );
+        let resolved = match client.call("codeAction/resolve", offer.action.clone())? {
+            Ok(resolved) => resolved,
+            Err(e) => return Err(client.fail(&format!("{what}: the resolve answered {e}"))),
+        };
+        let Some(edit) = resolved.get("edit").filter(|edit| !edit.is_null()) else {
+            return Err(client.fail(&format!("{what}: the resolve gave no edit")));
+        };
+        let mut edited = texts.clone();
+        text::apply_workspace_edit(&mut edited, edit, client.encoding())
+            .map_err(|e| format!("{what}: {e}"))?;
+        if edited == texts {
+            return Err(client.fail(&format!("{what}: the edit changes no text")));
+        }
+        for (uri, before) in &texts {
+            let after = edited.get(uri).map_or("", String::as_str);
+            editing::comments_kept(&client.display(uri), before, after)
+                .map_err(|e| client.fail(&format!("{what}: {e}")))?;
+        }
+        let package = Scratch::new(&format!("{trial_name}/{n}"))?;
+        copy_dir(&ex.dir, package.path())?;
+        for (uri, text) in &edited {
+            let file = client
+                .paths()
+                .relative(uri)
+                .ok_or_else(|| format!("{what}: an edit of {uri}, outside the package"))?;
+            let path = package.path().join(file);
+            std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        check_and_run(env, package.path(), &goldens, &run_args, &expected)
+            .map_err(|e| format!("{what}: {e}"))?;
+        let c = ran.entry(offer.op.clone()).or_default();
+        c.applied = c.applied.saturating_add(1);
+    }
+    for offer in &offers {
+        let c = ran.entry(offer.op.clone()).or_default();
+        c.offered = c.offered.saturating_add(1);
+    }
+    for line in kind_lines(&ran, true) {
+        eprintln!("{trial_name}: {line}");
+    }
+    eprintln!(
+        "{trial_name}: {} refactors applied, checked and run, of {} offered",
+        picked.len(),
+        offers.len()
+    );
+    client.shutdown()?.expect(0)
 }
 
 // ---------------------------------------------------------------------

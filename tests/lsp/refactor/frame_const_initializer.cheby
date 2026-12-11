@@ -1,0 +1,15 @@
+// @decisions: D-2158, D-2159
+//! A refactor is offered and resolved inside a `const` initializer as
+//! anywhere else, with no gate (D-2158).
+
+const size: Int = double(3)
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn main() {
+  assert size == 6
+}
+//> 5:19 codeAction refactor.rewrite
+//> 5:19 action Rewrite as a pipe

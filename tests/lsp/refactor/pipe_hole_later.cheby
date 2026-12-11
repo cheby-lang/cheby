@@ -1,0 +1,22 @@
+// @decisions: D-498, D-2157, D-2159
+//! X §6.7's hole rows: `f(x, a)` gives `x |> f(_, a)`, nothing before the
+//! hole, and `f(a, x)` with `x` selected gives `x |> f(a, _)`, a pure
+//! argument moved before the callee and the arguments before it (D-498,
+//! D-2157).
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn seed() -> Int {
+  7
+}
+
+fn main() {
+  let n = 3
+  let one = add(seed(), n)
+  let two = add(seed(), n)
+  assert one + two == 20
+}
+//> 17:13 action Rewrite as a pipe
+//> 18:25-18:26 action Rewrite as a pipe

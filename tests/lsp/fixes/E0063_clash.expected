@@ -98,6 +98,26 @@
     "title": "Add the missing function `area`"
   },
   {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 420,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        428,
+        428
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
     "command": {
       "arguments": [
         "E0063"

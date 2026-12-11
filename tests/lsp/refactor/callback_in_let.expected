@@ -1,0 +1,9 @@
+== diagnostics
+{}
+
+== src/main.cheby:11:17 noAction Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ]
+}

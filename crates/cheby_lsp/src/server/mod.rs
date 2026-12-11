@@ -694,7 +694,10 @@ impl Server {
         let inlays_changed = settings.inlay_hints != self.settings.inlay_hints;
         let links_changed =
             settings.diagnostics.explain_links != self.settings.diagnostics.explain_links;
-        let lenses_changed = settings.lenses != self.settings.lenses;
+        // `clientCommands` decides the run lenses (D-2167), so it refreshes
+        // them as `lenses.*` does (A §12.3, R-5).
+        let lenses_changed = settings.lenses != self.settings.lenses
+            || settings.client_commands != self.settings.client_commands;
         self.settings = Arc::new(settings);
         if target_changed {
             self.mark_all_dirty();
@@ -712,10 +715,11 @@ impl Server {
             self.recompute_constant_hints(Recheck::Values);
         }
         // The client asks again for the lenses it shows (A §12.3, D-2149).
-        // D-2149 sends it on every change of `lenses.*`, served lenses or
-        // not, so `initialize` sends one when its options set a `lenses.*`
-        // key off its default, before any lens exists, as the inlay refresh
-        // above does: harmless, since a refresh never starts a run.
+        // D-2149 sends it on every change of `lenses.*`, and R-5 on every
+        // change of `clientCommands`, served lenses or not, so `initialize`
+        // sends one when its options set such a key off its default, before
+        // any lens exists, as the inlay refresh above does: harmless, since
+        // a refresh never starts a run.
         if lenses_changed && self.caps.code_lens_refresh {
             self.refresh_lenses();
         }

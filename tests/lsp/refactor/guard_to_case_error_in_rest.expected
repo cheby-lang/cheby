@@ -1,0 +1,94 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `String`, found `Int`",
+      "range": {
+        "end": {
+          "character": 24,
+          "line": 9
+        },
+        "start": {
+          "character": 23,
+          "line": 9
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 20,
+                "line": 9
+              },
+              "start": {
+                "character": 14,
+                "line": 9
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this annotation"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:7:4 action Rewrite as `case`
+{
+  "actions": [
+    "Rewrite as `case`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 235,
+        "kind": "refactor",
+        "op": {
+          "kind": "guardToCase"
+        }
+      },
+      "range": [
+        236,
+        236
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "case v {\n    Some(x) => {\n      let _wrong: String = x\n      x + 1\n    }\n    _ => {\n      0\n    }\n  }",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 10
+                },
+                "start": {
+                  "character": 2,
+                  "line": 6
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `case`"
+  },
+  "showMessage": []
+}

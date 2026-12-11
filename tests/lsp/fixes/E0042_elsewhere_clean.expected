@@ -45,6 +45,7 @@
 {
   "actions": [
     "Use `io::read_file` and import `std::io`",
+    "Rewrite as a pipe",
     "Explain E0042"
   ],
   "answer": {

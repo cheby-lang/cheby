@@ -1,0 +1,20 @@
+// @decisions: D-2157, D-2159
+//! "Rewrite with a callback" on a `use` with no binder: the closure takes
+//! no parameter (spec §5.10, X §6.7).
+
+import std::io
+
+fn logged(name: String, body: fn() -> Int) -> Int {
+  io::println("start {name}")
+  body()
+}
+
+fn work() -> Int {
+  use <- logged("work")
+  40 + 2
+}
+
+fn main() {
+  assert work() == 42
+}
+//> 13:3 action Rewrite with a callback

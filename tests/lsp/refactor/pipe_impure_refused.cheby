@@ -1,0 +1,20 @@
+// @decisions: D-498, D-2157, D-2159
+//! The order of evaluation (D-498): `add(seed(), seed())` with the second
+//! call selected would run it first, so it is not offered; `add(seed(), 1)`
+//! with `1` selected moves only a literal, so it is.
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn seed() -> Int {
+  7
+}
+
+fn main() {
+  let one = add(seed(), seed())
+  let two = add(seed(), 1)
+  assert one + two == 22
+}
+//> 15:25-15:31 noAction Rewrite as a pipe
+//> 16:25-16:26 action Rewrite as a pipe

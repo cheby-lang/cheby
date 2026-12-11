@@ -1,0 +1,12 @@
+// @decisions: D-1397, D-2167
+// @requests: codeLens
+//! Without `clientCommands`, no run lens shows: a lens the client cannot
+//! run would be dead text (D-1397).
+
+fn main() {
+  Nil
+}
+
+test "runs" {
+  assert True
+}

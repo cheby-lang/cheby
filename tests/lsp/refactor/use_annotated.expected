@@ -1,0 +1,106 @@
+== diagnostics
+{}
+
+== src/main.cheby:8:3 action Rewrite with a callback
+{
+  "actions": [
+    "Rewrite with a callback"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 239,
+        "kind": "refactor",
+        "op": {
+          "kind": "useToCallback"
+        }
+      },
+      "range": [
+        239,
+        239
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "list::map(xs, fn(x: Int) { x * 2 })",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 8
+                },
+                "start": {
+                  "character": 2,
+                  "line": 7
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:13:3 action Rewrite with a callback
+{
+  "actions": [
+    "Rewrite with a callback"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 328,
+        "kind": "refactor",
+        "op": {
+          "kind": "useToCallback"
+        }
+      },
+      "range": [
+        328,
+        328
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "list::map(pairs, fn((a, b): (Int, Int)) { a + b })",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 13
+                },
+                "start": {
+                  "character": 2,
+                  "line": 12
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  },
+  "showMessage": []
+}

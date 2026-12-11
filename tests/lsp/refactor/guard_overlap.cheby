@@ -1,0 +1,23 @@
+// @decisions: D-1340, D-1401, D-2164
+//! Overlapping arms, `A | B` and `B | C`, are not provably disjoint, so the
+//! first arm stays the result: `let guard A | B = x else { 2 }`, then `1`,
+//! which gives the same results at `A`, `B` and `C`. The swapped form would
+//! change the result at `B` (P-5, G2-Q16).
+
+type Letter {
+  A,
+  B,
+  C,
+}
+
+fn pick(x: Letter) -> Int {
+  case x {
+    A | B => 1
+    B | C => 2
+  }
+}
+
+fn main() {
+  assert pick(B) == 1
+}
+//> 14:4 action Rewrite as `let guard`

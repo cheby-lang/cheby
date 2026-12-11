@@ -1,0 +1,15 @@
+// @decisions: D-1340, D-1401, D-2165
+//! `let guard p = e else { b }` and the rest become `case e { p => { rest } _
+//! => { b } }` (spec §5.18.1, G2-Q17, D-2165).
+
+fn next(v: Option<Int>) -> Int {
+  let guard Some(x) = v else {
+    0
+  }
+  x + 1
+}
+
+fn main() {
+  assert next(None) == 0
+}
+//> 6:4 action Rewrite as `case`

@@ -46,6 +46,7 @@
 {
   "actions": [
     "Add the missing function `merge`",
+    "Rewrite as a pipe",
     "Explain E0063"
   ],
   "answer": {
@@ -113,6 +114,7 @@
 {
   "actions": [
     "Add the missing function `size`",
+    "Rewrite as a pipe",
     "Explain E0063"
   ],
   "answer": {

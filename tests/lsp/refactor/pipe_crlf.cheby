@@ -1,0 +1,18 @@
+// @decisions: D-1401, D-2159
+//! Call to pipe in a file whose lines end with `\r\n`, with a string over
+//! two lines as the piped argument (P-13): the string is a kept slice,
+//! written byte for byte, so its value does not change, and the line
+//! break the rewrite writes before `|>` follows the file.
+
+fn shout(s: String) -> String {
+  s
+}
+
+fn main() {
+  let s = shout(
+    "one
+two",
+  )
+  assert s == "one\ntwo"
+}
+//> 12:11 action Rewrite as a pipe

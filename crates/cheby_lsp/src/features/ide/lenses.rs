@@ -9,8 +9,9 @@
 //! interface the document's module can name (G2-Q2, D-2150; G2-Q3,
 //! D-2151). Both run only with `lenses.interfaces` (D-1376). The
 //! `provides` provider gives a function what it makes satisfy what, only
-//! with `lenses.provides`. Lenses have no resolve: each is whole when
-//! listed (D-2149).
+//! with `lenses.provides`. The `run_lenses` provider gives a test and
+//! `main` a lens whose command the client runs (D-1397, D-2167). Lenses
+//! have no resolve: each is whole when listed (D-2149).
 //!
 //! Every provider reads [`satisfaction`], memoized per type, and keeps
 //! only the interfaces that [`nameable`] lets the document's module name
@@ -25,12 +26,15 @@
 //! its own package, the one of the nearest `cheby.toml`, whose view has
 //! both.
 
+use std::path::{Path, PathBuf};
+
 use cheby_driver::analysis::{
-    DefId, DefKind, ItemSig, ModuleView, ParamIdx, Reason, Snapshot, TextRange, TyKind,
+    DefId, DefKind, ItemSig, ModuleView, ParamIdx, Reason, Snapshot, TextRange,
 };
 
 use crate::features::Analyzed;
 use crate::features::ide::print::Printer;
+use crate::features::ide::run_lenses;
 use crate::features::ide::satisfaction::{Near, NearKind, nameable, provided_by, satisfaction};
 
 /// How many interfaces an interface lens names before "and N more"
@@ -53,11 +57,22 @@ pub(crate) struct Lens {
 }
 
 /// What a click on a lens runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LensCommand {
     /// `cheby.noop`: a lens that only shows a fact.
     Noop,
-    // W13 step 0 adds the client-run variant of §1.9.
+    /// A command the client runs (D-1378): `cheby.runTest` or
+    /// `cheby.runMain`, with the command line `argv` to run in the folder
+    /// `cwd` (D-1397, D-2167).
+    Client {
+        /// The command's name, as `clientCommands` lists it.
+        command: &'static str,
+        /// The command line, its file arguments plain paths in the
+        /// platform's form (D-2167).
+        argv: Vec<String>,
+        /// The folder it runs in, a plain path in the platform's form.
+        cwd: PathBuf,
+    },
 }
 
 /// What a lens provider reads. Settings come as values, never as
@@ -72,7 +87,12 @@ pub(crate) struct LensCx<'a> {
     pub interfaces: bool,
     /// `lenses.provides`: the provides lens.
     pub provides: bool,
-    // W13 step 0 adds what §1.9 needs.
+    /// `clientCommands`: the commands the client runs, which decide the
+    /// run lenses (D-1378, D-2167).
+    pub client_commands: &'a [String],
+    /// The session's package root, `None` in a single-file session
+    /// (D-1949), whose run lenses run in the file's folder (D-2167).
+    pub root: Option<&'a Path>,
 }
 
 /// A provider: the lenses of one kind in a document.
@@ -83,6 +103,7 @@ pub(crate) const PROVIDERS: &[(&str, LensProvide)] = &[
     ("interfaces", interfaces),
     ("near_misses", near_misses),
     ("provides", provides),
+    ("run_lenses", run_lenses::provide),
 ];
 
 /// Every provider's lenses, sorted by range start, then by provider order.
@@ -145,7 +166,7 @@ fn near_misses(cx: &LensCx<'_>) -> Vec<Lens> {
                 .near
                 .iter()
                 .filter(|near| nameable(snapshot, cx.view, near.iface))
-                .map(|near| (names.def(near.iface), short_reason(cx, near)))
+                .map(|near| (names.printer.def_name(near.iface), short_reason(cx, near)))
                 .collect();
             if shown.is_empty() {
                 return None;
@@ -192,7 +213,11 @@ fn provides(cx: &LensCx<'_>) -> Vec<Lens> {
                 .into_iter()
                 .map(|(ty, mut ifaces)| {
                     ifaces.sort();
-                    format!("makes {} satisfy {}", names.def(ty), ifaces.join(", "))
+                    format!(
+                        "makes {} satisfy {}",
+                        names.printer.def_name(ty),
+                        ifaces.join(", ")
+                    )
                 })
                 .collect();
             Some(fact(range, title.join(", ")))
@@ -320,7 +345,8 @@ fn fn_param_name(snapshot: &Snapshot, func: DefId, param: ParamIdx) -> Option<St
     Some(snapshot.globals().names.get(param.name).to_owned())
 }
 
-/// Names as one module writes them (D-1384), for lens titles.
+/// Names as one module writes them (D-1384), for lens titles: a type or
+/// interface alone through [`Printer::def_name`], as hover writes it.
 struct Names<'s> {
     snapshot: &'s Snapshot,
     printer: Printer<'s>,
@@ -334,35 +360,10 @@ impl<'s> Names<'s> {
         }
     }
 
-    /// A type or interface, by its name alone: `Point`, `ops::Compare`.
-    fn def(&self, def: DefId) -> String {
-        let types = &self.snapshot.globals().types;
-        let is_interface = self
-            .snapshot
-            .interfaces()
-            .get(def.module)
-            .and_then(|iface| iface.item(def.index))
-            .is_some_and(|item| item.kind == DefKind::Interface);
-        if is_interface {
-            // The printer writes an interface only inside `dyn`.
-            let shown = self.printer.type_display(
-                types.intern(TyKind::Dyn {
-                    iface: def,
-                    args: Box::default(),
-                }),
-                None,
-            );
-            return shown
-                .strip_prefix("dyn ")
-                .map_or_else(|| shown.clone(), str::to_owned);
-        }
-        self.printer.type_display(types.named(def, []), None)
-    }
-
     /// The interface `iface` that the type `ty` satisfies under `when`:
     /// `Show`, or `Show when K: Compare + Show and V: Show`.
     fn conditional(&self, iface: DefId, ty: DefId, when: &[(ParamIdx, DefId)]) -> String {
-        let name = self.def(iface);
+        let name = self.printer.def_name(iface);
         if when.is_empty() {
             return name;
         }
@@ -390,7 +391,7 @@ impl<'s> Names<'s> {
         // is written, sorted by name; the parameters in their order.
         let mut by_param: Vec<(ParamIdx, Vec<String>)> = Vec::new();
         for &(param, bound) in when {
-            let shown = self.def(bound);
+            let shown = self.printer.def_name(bound);
             match by_param.iter_mut().find(|(p, _)| *p == param) {
                 Some((_, bounds)) => bounds.push(shown),
                 None => by_param.push((param, vec![shown])),

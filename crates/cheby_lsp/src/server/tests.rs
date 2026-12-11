@@ -621,6 +621,65 @@ fn lens_settings_change_refreshes_lenses() {
     client.stop();
 }
 
+/// A §12.3, R-5, D-2167: a change of `clientCommands`, which decides the
+/// run lenses, asks a client that takes it for its lenses again; the same
+/// list again does not, and a client without `refreshSupport` is never
+/// asked.
+#[test]
+fn client_commands_change_refreshes_lenses() {
+    let push = |client: &Client, settings: Value| {
+        client.notify(
+            "workspace/didChangeConfiguration",
+            json!({ "settings": { "cheby": settings } }),
+        );
+    };
+    let (mut client, _) = Client::start(
+        json!({ "capabilities": { "workspace": {
+            "codeLens": { "refreshSupport": true },
+            "inlayHint": { "refreshSupport": true },
+        } } }),
+        Vec::new(),
+    );
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 0);
+    push(&client, json!({ "clientCommands": ["cheby.runTest"] }));
+    let refresh = client.wait_request("workspace/codeLens/refresh");
+    assert!(refresh.params.is_null(), "{refresh:?}");
+    assert_eq!(
+        client.settings()["clientCommands"],
+        json!(["cheby.runTest"])
+    );
+    assert_eq!(lens_refreshes(&client), 1);
+    // The same list with an inlay key changed: no lens refresh.
+    push(
+        &client,
+        json!({ "clientCommands": ["cheby.runTest"], "inlayHints": { "enable": false } }),
+    );
+    client.wait_request("workspace/inlayHint/refresh");
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 1);
+    push(
+        &client,
+        json!({
+            "clientCommands": ["cheby.runTest", "cheby.runMain"],
+            "inlayHints": { "enable": false },
+        }),
+    );
+    client.wait_request("workspace/codeLens/refresh");
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 2);
+    client.stop();
+
+    let (mut client, _) = Client::start(json!({ "capabilities": {} }), Vec::new());
+    push(&client, json!({ "clientCommands": ["cheby.runTest"] }));
+    assert_eq!(
+        client.settings()["clientCommands"],
+        json!(["cheby.runTest"])
+    );
+    assert_eq!(lens_refreshes(&client), 0);
+    client.stop();
+}
+
 /// The `workspace/codeLens/refresh` requests among those `client` got.
 fn lens_refreshes(client: &Client) -> usize {
     client

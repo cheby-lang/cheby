@@ -27,6 +27,7 @@
 {
   "actions": [
     "Import `std::list as std_list`",
+    "Rewrite as a pipe",
     "Explain E0042"
   ],
   "answer": {

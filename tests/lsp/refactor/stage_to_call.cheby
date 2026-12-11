@@ -1,0 +1,31 @@
+// @decisions: D-498, D-2157, D-2159, D-2162
+//! "Rewrite as a call" turns the chosen stage and every stage to its left
+//! into nested calls (D-2162): on `f` of `a |> g |> f |> h` it gives
+//! `f(g(a)) |> h`, and on `g` it gives `g(a) |> f |> h`.
+
+fn f(n: Int) -> Int {
+  n + 1
+}
+
+fn g(n: Int) -> Int {
+  n * 2
+}
+
+fn h(n: Int) -> Int {
+  n - 3
+}
+
+fn main() {
+  let a = 1
+  let one = a
+    |> g
+    |> f
+    |> h
+  let two = a
+    |> g
+    |> f
+    |> h
+  assert one + two == 0
+}
+//> 22:8 action Rewrite as a call
+//> 25:5 action Rewrite as a call

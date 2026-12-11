@@ -1,0 +1,12 @@
+// @decisions: D-2157, D-2159
+//! A call with a `_` is a capture, so call to pipe is not offered on it.
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let inc = add(_, 1)
+  assert inc(2) == 3
+}
+//> 9:13 noAction Rewrite as a pipe

@@ -1,0 +1,17 @@
+// @decisions: D-1389, D-1401, D-2165
+//! A type error that stood in the rest before is in a kept slice, so it is
+//! not new: guard to `case` is offered and resolves, and the error stays
+//! (P-1).
+
+fn next(v: Option<Int>) -> Int {
+  let guard Some(x) = v else {
+    0
+  }
+  let _wrong: String = x
+  x + 1
+}
+
+fn main() {
+  assert next(None) == 0
+}
+//> 7:4 action Rewrite as `case`

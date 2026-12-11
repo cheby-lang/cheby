@@ -1,0 +1,18 @@
+// @decisions: D-1389, D-1401, D-2163
+//! A type error elsewhere in the body, outside the `case`: the `CaseFact`
+//! exists in an errored body, and no diagnostic stands over the `case`, so
+//! `case` to guard is offered and resolves, and the old error stays
+//! (plan §1.11).
+
+fn next(v: Option<Int>) -> Int {
+  let _wrong: String = 1
+  case v {
+    Some(x) => x + 1
+    _ => 0
+  }
+}
+
+fn main() {
+  assert next(None) == 0
+}
+//> 9:4 action Rewrite as `let guard`

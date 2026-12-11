@@ -1,0 +1,215 @@
+== diagnostics
+{}
+
+== src/main.cheby:12:4 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        567,
+        567
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `let guard`"
+  }
+]
+
+== src/main.cheby:20:4 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        668,
+        668
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `let guard`"
+  }
+]
+
+== src/main.cheby:28:4 action Rewrite as `let guard`
+{
+  "actions": [
+    "Rewrite as `let guard`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 779,
+        "kind": "refactor",
+        "op": {
+          "kind": "caseToGuard"
+        }
+      },
+      "range": [
+        780,
+        780
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "let guard Some(x) = v else {\n    0\n  }\n  // in the arm\n  x",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 33
+                },
+                "start": {
+                  "character": 2,
+                  "line": 27
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `let guard`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:38:4 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        901,
+        901
+      ],
+      "uri": "src/main.cheby"
+    },
+    "disabled": {
+      "reason": "this would drop a comment"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `case`"
+  }
+]
+
+== src/main.cheby:46:4 action Rewrite as `case`
+{
+  "actions": [
+    "Rewrite as `case`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 1010,
+        "kind": "refactor",
+        "op": {
+          "kind": "guardToCase"
+        }
+      },
+      "range": [
+        1011,
+        1011
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "case n > 0 {\n    False => {\n      // in the else block\n      0\n    }\n    True => {\n      n\n    }\n  }",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 49
+                },
+                "start": {
+                  "character": 2,
+                  "line": 45
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `case`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:54:4 action Rewrite as `case`
+{
+  "actions": [
+    "Rewrite as `case`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 1110,
+        "kind": "refactor",
+        "op": {
+          "kind": "guardToCase"
+        }
+      },
+      "range": [
+        1111,
+        1111
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "case n > 0 {\n    False => {\n      0\n    }\n    True => {\n      // in the rest\n      n\n    }\n  }",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 56
+                },
+                "start": {
+                  "character": 2,
+                  "line": 53
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 5
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `case`"
+  },
+  "showMessage": []
+}
