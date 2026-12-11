@@ -1,0 +1,20 @@
+// @decisions: D-597, D-1333, D-2167, D-2182
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+//! A test marked `@target(js)` exists only on `js`, which `cheby test`
+//! never runs (D-597), and a `main` marked so is no `main` for
+//! `cheby run` (D-1333, D-2182): neither gets a lens. The native test keeps its.
+
+@target(js)
+fn main() {
+  Nil
+}
+
+@target(js)
+test "only on js" {
+  assert True
+}
+
+test "on native" {
+  assert True
+}

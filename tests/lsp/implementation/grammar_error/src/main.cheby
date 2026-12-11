@@ -1,0 +1,55 @@
+// @decisions: D-2152, D-1552, D-164, D-166
+//! Implementation in a module that does not parse: the answers its tree
+//! still holds are those of the clean text.
+
+import app::boxes
+import app::hidden
+import app::label
+import app::point
+
+/// What shows and measures.
+pub interface Display {
+//               ^ implementation
+  fn show(Self) -> String
+  fn width(Self) -> Int
+  //    ^ implementation
+}
+
+/// What shows in a frame.
+pub interface Boxed: Display {
+//               ^ implementation
+  fn border(Self) -> String
+  //    ^ implementation
+}
+
+/// Nothing to provide.
+pub interface Marker {}
+//               ^ implementation
+
+fn shown<T: Display>(x: T) -> String {
+//    ^ implementation
+  Display::show(x)
+}
+
+fn framed<T: Boxed>(x: T) -> String {
+  let b = Boxed::border(x)
+  let s = Boxed::show(x)
+  //               ^ implementation
+  "{b}{s}{b}"
+}
+
+fn printed<T: Show>(x: T) -> String {
+//              ^ implementation
+  "{x}"
+}
+
+fn main() {
+  let p = point::Point { x: 1, y: 2 }
+  //               ^ implementation
+  let h = hidden::Hidden { n: 1 }
+  assert shown(p) == printed(p)
+  assert framed(p) == shown(label::Label { text: "a" })
+  assert shown(boxes::Box { value: 1 }) == hidden::show(h)
+  assert hidden::width(h) == point::doubled(p)
+  let pair = (p.x,
+}

@@ -1,0 +1,13 @@
+// @decisions: D-2157
+//! A refactor is offered only where the cursor touches the construct's own
+//! tokens, never from inside a callback's body (D-2157): inside
+//! `fn(x) { x + 1 }`, `list::map` gets no "Rewrite as a pipe".
+
+import std::list
+
+fn main() {
+  let xs = list::map([1, 2], fn(x) { x + 1 })
+  assert xs == [2, 3]
+}
+//> 9:38 codeAction refactor.rewrite
+//> 9:38 noAction Rewrite as a pipe

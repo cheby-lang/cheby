@@ -1,0 +1,11 @@
+// @decisions: D-1397, D-2167, D-2182
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+//! A submodule's lenses name its module path: `cheby test --module
+//! app::util "app::util \"name\""` and `cheby run app::util` (D-2167, D-2182).
+
+import app::util
+
+fn main() {
+  assert util::double(2) == 4
+}

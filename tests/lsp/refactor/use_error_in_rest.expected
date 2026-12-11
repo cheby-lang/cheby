@@ -1,0 +1,94 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Int`, found `String`",
+      "range": {
+        "end": {
+          "character": 19,
+          "line": 9
+        },
+        "start": {
+          "character": 14,
+          "line": 9
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 11,
+                "line": 9
+              },
+              "start": {
+                "character": 10,
+                "line": 9
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "the left operand of `+` has type `Int`"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:9:3 action Rewrite with a callback
+{
+  "actions": [
+    "Rewrite with a callback"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 321,
+        "kind": "refactor",
+        "op": {
+          "kind": "useToCallback"
+        }
+      },
+      "range": [
+        321,
+        321
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "result::try(r, fn(x) {\n    let y = x + \"one\"\n    Ok(y)\n  }",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 10
+                },
+                "start": {
+                  "character": 2,
+                  "line": 8
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  },
+  "showMessage": []
+}

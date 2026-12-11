@@ -1,0 +1,55 @@
+== diagnostics
+{}
+
+== frame_single_file.cheby:15:11 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 288,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        288,
+        288
+      ],
+      "uri": "frame_single_file.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "3\n    |> double",
+              "range": {
+                "end": {
+                  "character": 19,
+                  "line": 14
+                },
+                "start": {
+                  "character": 10,
+                  "line": 14
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "frame_single_file.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}

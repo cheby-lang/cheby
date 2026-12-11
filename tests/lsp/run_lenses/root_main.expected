@@ -1,0 +1,32 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "run",
+            "lsp_test"
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runMain",
+      "title": "▶ Run"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 7
+      },
+      "start": {
+        "character": 3,
+        "line": 7
+      }
+    }
+  }
+]

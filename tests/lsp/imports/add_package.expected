@@ -27,6 +27,7 @@
 {
   "actions": [
     "Import `shapes::geo`",
+    "Rewrite as a pipe",
     "Explain E0042"
   ],
   "answer": {

@@ -1,0 +1,56 @@
+== diagnostics
+{}
+
+== src/main.cheby:9:11 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub type Square {\n  side: Float,\n}\n```\n\n---\n\nDefined in `app`.\n\nSatisfies `geo::Shape`.\n\n---\n\nA square."
+  },
+  "range": {
+    "end": {
+      "character": 15,
+      "line": 8
+    },
+    "start": {
+      "character": 9,
+      "line": 8
+    }
+  }
+}
+
+== src/main.cheby:14:9 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub fn area(s: Square) -> Float\n```\n\n---\n\nDefined in `app`.\n\nMakes `Square` satisfy `geo::Shape`."
+  },
+  "range": {
+    "end": {
+      "character": 11,
+      "line": 13
+    },
+    "start": {
+      "character": 7,
+      "line": 13
+    }
+  }
+}
+
+== src/main.cheby:24:26 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub interface Shape {\n  fn area(Self) -> Float\n  fn name(Self) -> String\n}\n```\n\n---\n\nDefined in `geometry#0.1`.\n\nSatisfied by 1 type of the package and 1 other."
+  },
+  "range": {
+    "end": {
+      "character": 29,
+      "line": 23
+    },
+    "start": {
+      "character": 24,
+      "line": 23
+    }
+  }
+}

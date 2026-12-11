@@ -1,0 +1,57 @@
+== diagnostics
+{
+  "cheby.toml": [
+    {
+      "code": "E0037",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0037.md"
+      },
+      "message": "`src/Bad-Name.cheby` is not a valid module name\nnote: the name of a file under `src/` becomes part of a module path, so it must be a snake_case identifier that is not a keyword\nhelp: rename it to `src/bad_name.cheby`",
+      "range": {
+        "end": {
+          "character": 0,
+          "line": 0
+        },
+        "start": {
+          "character": 0,
+          "line": 0
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/Bad-Name.cheby codeLens
+[]
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "run",
+            "app"
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runMain",
+      "title": "▶ Run"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 8
+      },
+      "start": {
+        "character": 3,
+        "line": 8
+      }
+    }
+  }
+]

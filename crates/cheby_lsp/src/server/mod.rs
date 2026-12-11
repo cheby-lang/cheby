@@ -46,8 +46,8 @@ mod state;
 mod tests;
 mod watch;
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -99,6 +99,9 @@ pub(crate) mod codes {
 
 /// The manifest's file name.
 const MANIFEST: &str = "cheby.toml";
+
+/// The request whose answers `workspace/codeLens/refresh` renews (D-2149).
+const CODE_LENS: &str = "textDocument/codeLens";
 
 /// What an answer to one of the server's own requests is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +209,11 @@ pub(crate) struct Server {
     /// from, while the row is on and the client takes
     /// `workspace/inlayHint/refresh` (D-1679, `child_loop`).
     shown_constants: BTreeMap<PathBuf, ShownConstants>,
+    /// The package roots a `textDocument/codeLens` was sent off for since
+    /// the last `workspace/codeLens/refresh`, while the client takes the
+    /// refresh: a new snapshot of one of them asks the client for its
+    /// lenses again (D-2149).
+    lenses_served: BTreeSet<PathBuf>,
     /// What tests switch on through `cheby/testHold`, `cheby/testPanicRun`
     /// and `cheby/testNoDebounce`.
     #[cfg(test)]
@@ -301,6 +309,7 @@ pub(crate) fn serve(connection: Connection, options: ServerOptions) -> Result<En
         children: Children::new(),
         generations: BTreeMap::new(),
         shown_constants: BTreeMap::new(),
+        lenses_served: BTreeSet::new(),
         #[cfg(test)]
         test: TestSwitches::default(),
     };
@@ -350,7 +359,7 @@ fn folders(params: &Value) -> Vec<PathBuf> {
     params
         .get("rootPath")
         .and_then(Value::as_str)
-        .map_or_default(|path| vec![normalize(std::path::Path::new(path))])
+        .map_or_default(|path| vec![normalize(Path::new(path))])
 }
 
 impl Server {
@@ -501,6 +510,9 @@ impl Server {
                 },
             }
         } else if let Some(route) = routes::query(&method) {
+            if route.method == CODE_LENS {
+                self.note_lens(&params);
+            }
             self.dispatch_query(id, route, params);
             return;
         } else if let Some(result) = self.test_request(&method, &params) {
@@ -567,8 +579,20 @@ impl Server {
                 if let (Some(texts), Some(package)) = (&texts, self.packages.get_mut(&root)) {
                     package.job_stamps.clone_from(&texts.stamps);
                 }
+                let before = self
+                    .served
+                    .get(&root)
+                    .map(|served| Arc::clone(&served.analyzed.snapshot));
                 self.on_live(&root, result, !strict_follows);
                 self.landed(&root, snapshot, texts);
+                let installed = self.served.get(&root).is_some_and(|served| {
+                    before
+                        .as_ref()
+                        .is_none_or(|before| !Arc::ptr_eq(before, &served.analyzed.snapshot))
+                });
+                if installed {
+                    self.refresh_lenses_of(&root);
+                }
             }
             Event::Strict { root, result } => {
                 self.on_strict(&root, result);
@@ -670,6 +694,10 @@ impl Server {
         let inlays_changed = settings.inlay_hints != self.settings.inlay_hints;
         let links_changed =
             settings.diagnostics.explain_links != self.settings.diagnostics.explain_links;
+        // `clientCommands` decides the run lenses (D-2167), so it refreshes
+        // them as `lenses.*` does (A §12.3, R-5).
+        let lenses_changed = settings.lenses != self.settings.lenses
+            || settings.client_commands != self.settings.client_commands;
         self.settings = Arc::new(settings);
         if target_changed {
             self.mark_all_dirty();
@@ -686,7 +714,57 @@ impl Server {
             // are only taken in, with no second refresh (D-1679).
             self.recompute_constant_hints(Recheck::Values);
         }
+        // The client asks again for the lenses it shows (A §12.3, D-2149).
+        // D-2149 sends it on every change of `lenses.*`, and R-5 on every
+        // change of `clientCommands`, served lenses or not, so `initialize`
+        // sends one when its options set such a key off its default, before
+        // any lens exists, as the inlay refresh above does: harmless, since
+        // a refresh never starts a run.
+        if lenses_changed && self.caps.code_lens_refresh {
+            self.refresh_lenses();
+        }
         self.child_on_settings(target_changed);
+    }
+
+    /// Notes that a `textDocument/codeLens` with `params` is sent off for
+    /// its document's package, so that package's next snapshot refreshes
+    /// the client's lenses (D-2149). Nothing is noted for a client that
+    /// takes no refresh, or for a document of no package, such as a std
+    /// document, whose base never changes.
+    fn note_lens(&mut self, params: &Value) {
+        if !self.caps.code_lens_refresh {
+            return;
+        }
+        let root = params
+            .pointer("/textDocument/uri")
+            .and_then(Value::as_str)
+            .and_then(|uri| uri.parse::<Uri>().ok())
+            .and_then(|uri| uri_to_path(&uri))
+            .map(|path| normalize(&path))
+            .and_then(|path| self.docs.get(&path)?.root.clone());
+        if let Some(root) = root {
+            self.lenses_served.insert(root);
+        }
+    }
+
+    /// After a new snapshot of the package at `root`: asks the client for
+    /// its lenses again when lenses are on, the client takes the refresh,
+    /// and a lens of that package was served since the last refresh
+    /// (D-2149), as the inlay refresh follows constant values (D-1679).
+    fn refresh_lenses_of(&mut self, root: &Path) {
+        if self.settings.lenses.enable
+            && self.caps.code_lens_refresh
+            && self.lenses_served.contains(root)
+        {
+            self.refresh_lenses();
+        }
+    }
+
+    /// Sends `workspace/codeLens/refresh`. Every package's lenses are asked
+    /// for again, so none counts as served until its next request.
+    fn refresh_lenses(&mut self) {
+        self.lenses_served.clear();
+        self.request("workspace/codeLens/refresh", Value::Null, Outgoing::Ignore);
     }
 
     /// A second `initialize`: the protocol allows one, so it is refused.

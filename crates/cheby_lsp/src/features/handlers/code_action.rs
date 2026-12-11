@@ -25,9 +25,10 @@
 //! 4. A client that cannot resolve an action's `edit` gets every edit in
 //!    the listing, and no fix whose edit touches another file (D-1684) or
 //!    that a resolve checks through `verify`, E0006's rename and the `for`
-//!    rewrite (D-1753, D-1754).
+//!    rewrite (D-1753, D-1754), and no refactor (D-2156).
 //! 5. Fixes come first, by their diagnostic's start, then rewrites by
-//!    source order, then source actions, then Explain (X §8.3). A fix is
+//!    source order, a refactor at its construct's start (R-19), then
+//!    source actions, then Explain (X §8.3). A fix is
 //!    `isPreferred` when its row says so and its diagnostic has no other
 //!    fix with an edit (X §6.1).
 //! 6. Each edit within the file is formatted on the lines it touches, as
@@ -55,8 +56,12 @@
 //! rename, run through rename with its checks, whose refusals answer the
 //! same way (D-1741). The `for` rewrite's edits, within the file, run
 //! `verify` too, where only an error in the text it wrote refuses it
-//! (D-1753). Where the route finds no snapshot it answers
-//! `RequestFailed` (D-1732, `no_analysis`).
+//! (D-1753). A refactor is written and its draft checked by
+//! `refactor::resolve_checked`, then `refactor::check_refactor` runs
+//! `verify` on it, where any new error or new W0007 refuses it (D-1389), in
+//! the same answers; its edits are then formatted as a fix's, raw when the
+//! formatter cannot close (D-2159). Where the route finds no snapshot it
+//! answers `RequestFailed` (D-1732, `no_analysis`).
 
 use std::path::Path;
 
@@ -80,7 +85,7 @@ use crate::features::ide::actions::{
     registry,
 };
 use crate::features::ide::rename::{self, RenameError};
-use crate::features::ide::{habits, package_name};
+use crate::features::ide::{habits, package_name, refactor};
 use crate::features::{Analyzed, HandlerOutput, PublishedReport, RequestCx, RequestError, params};
 use crate::server::Effect;
 
@@ -397,9 +402,20 @@ fn order(a: &Action, start: impl Fn(DiagRef) -> Option<TextSize>) -> (u8, TextSi
             a.edit
                 .as_ref()
                 .and_then(|e| e.iter().map(|edit| edit.range.start()).min())
+                .or_else(|| refactor_at(a))
                 .unwrap_or(last),
         ),
         (ActionKind::SourceOrganizeImports | ActionKind::Source, _) => (2, 0),
+    }
+}
+
+/// Where a refactor with no edit sorts: the start of its construct, which
+/// its id carries (R-19).
+fn refactor_at(a: &Action) -> Option<TextSize> {
+    if let Some(ActionId::Refactor { at, .. }) = &a.data {
+        Some(*at)
+    } else {
+        None
     }
 }
 
@@ -408,7 +424,8 @@ fn order(a: &Action, start: impl Fn(DiagRef) -> Option<TextSize>) -> (u8, TextSi
 /// edits touch another file, or whose resolver refuses, is dropped. A fix
 /// that a resolve checks through `verify`, E0006's rename and the `for`
 /// rewrite, is not offered to such a client by its provider (D-1753,
-/// D-1754), so no `verify` runs here.
+/// D-1754), so no `verify` runs here. Neither is a refactor (D-2156); one
+/// that a provider lists anyway is dropped, never computed here.
 fn at_listing(
     fcx: &FixCx<'_>,
     range: TextRange,
@@ -419,6 +436,9 @@ fn at_listing(
     let mut kept = Vec::with_capacity(actions.len());
     for mut action in actions {
         fcx.cancel.check()?;
+        if matches!(action.data, Some(ActionId::Refactor { .. })) {
+            continue;
+        }
         if action.edit.is_none()
             && let Some(id) = action.data.take()
         {
@@ -596,21 +616,14 @@ fn resolve_with(
     if let ActionId::Rename { at, name } = &id {
         return renamed(cx, analyzed, &frame, action, *at, name);
     }
+    if matches!(id, ActionId::Refactor { .. }) {
+        return refactored(cx, analyzed, &frame, action, range, &id);
+    }
     let fcx = frame.fix_cx(cx, analyzed, &[]);
     let edits =
         resolvers(&id)(&fcx, range, &id).map_err(|refusal| RequestError::Failed(refusal.0))?;
     cx.cancel.check()?;
-    let renames = match &id {
-        ActionId::Fix { code, .. } => *code == codes::SHADOWED_NAME,
-        ActionId::AddImport { .. }
-        | ActionId::RemoveImport
-        | ActionId::OrganizeImports
-        | ActionId::FillArms
-        | ActionId::Stub { .. }
-        | ActionId::MakeVisible { .. }
-        | ActionId::Habit { .. }
-        | ActionId::Rename { .. } => false,
-    };
+    let renames = renames(&id);
     let edits = if within(&edits, &frame.doc.path) {
         // The `for` rewrite, the one habit resolved through `data`, must
         // check where it wrote, through `verify` (D-1753).
@@ -651,6 +664,71 @@ fn resolve_with(
             Err(RenameError::Stale { refusal, .. }) => return stale(analyzed, action, refusal.0),
         }
     };
+    if edits.is_empty() {
+        return Ok(HandlerOutput::value(to_value(&action)?));
+    }
+    let out = edit::to_workspace_edit(cx, analyzed, &edits, None)?;
+    action.edit = Some(out.edit);
+    Ok(HandlerOutput {
+        value: to_value(&action)?,
+        effects: out.effects,
+    })
+}
+
+/// Whether the edits of `id` rename, so they are not formatted: E0044's
+/// fix (D-1735, D-1741).
+fn renames(id: &ActionId) -> bool {
+    match id {
+        ActionId::Fix { code, .. } => *code == codes::SHADOWED_NAME,
+        ActionId::AddImport { .. }
+        | ActionId::RemoveImport
+        | ActionId::OrganizeImports
+        | ActionId::FillArms
+        | ActionId::Stub { .. }
+        | ActionId::MakeVisible { .. }
+        | ActionId::Habit { .. }
+        | ActionId::Rename { .. }
+        | ActionId::Refactor { .. } => false,
+    }
+}
+
+/// The resolve of a refactor (G2 plan §1.5, P-1): `refactor::resolve_checked`
+/// writes it and checks its draft, `refactor::check_refactor` runs `verify`
+/// with the ranges it wrote (D-1389), and a refusal answers as a refused fix
+/// does (D-1731): `RequestFailed`, or the action with no `edit`, a warning
+/// and a sweep for a stale file. The edits are then formatted as a fix's,
+/// raw when the formatter cannot close (D-1738, D-2159), and keep the
+/// file's line breaks (D-1444).
+fn refactored(
+    cx: &RequestCx<'_>,
+    analyzed: &Analyzed,
+    frame: &Frame<'_>,
+    mut action: CodeAction,
+    range: TextRange,
+    id: &ActionId,
+) -> Result<HandlerOutput, RequestError> {
+    let fcx = frame.fix_cx(cx, analyzed, &[]);
+    let resolved = refactor::resolve_checked(&fcx, range, id)
+        .map_err(|refusal| RequestError::Failed(refusal.0))?;
+    cx.cancel.check()?;
+    match refactor::check_refactor(analyzed, &resolved) {
+        Ok(()) => {}
+        Err(RenameError::Refused(refusal)) => return Err(RequestError::Failed(refusal.0)),
+        Err(RenameError::Cancelled) => return Err(RequestError::Cancelled),
+        Err(RenameError::Stale { refusal, .. }) => return stale(analyzed, action, refusal.0),
+    }
+    cx.cancel.check()?;
+    let package = package_name(&analyzed.snapshot);
+    let edits = formatted(
+        frame.doc.text,
+        &frame.doc.path,
+        package.as_deref(),
+        resolved.edits,
+        false,
+        cx.cancel,
+    );
+    cx.cancel.check()?;
+    let edits = line_breaks(frame.doc.text, &frame.doc.path, edits);
     if edits.is_empty() {
         return Ok(HandlerOutput::value(to_value(&action)?));
     }

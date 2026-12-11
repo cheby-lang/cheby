@@ -1,0 +1,24 @@
+// @decisions: D-2156, D-2157, D-2159
+//! "Rewrite with a callback" on a `use` whose right side is a call: the
+//! rest of the block becomes the body of a closure, passed as the call's
+//! last argument (spec §5.10, X §6.7). It is offered on the `use` line up to
+//! its `<-`, and listed with no edit, which resolve computes (D-2156).
+
+import std::int
+import std::result
+
+fn add(a: String, b: String) -> Result<Int, String> {
+  use x <- result::try(parse(a))
+  use y <- result::try(parse(b))
+  Ok(x + y)
+}
+
+fn parse(text: String) -> Result<Int, String> {
+  result::map_error(int::parse(text), fn(_) { text })
+}
+
+fn main() {
+  assert add("1", "2") == Ok(3)
+}
+//> 11:3 codeAction refactor.rewrite
+//> 11:3 action Rewrite with a callback

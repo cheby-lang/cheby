@@ -11,6 +11,9 @@
       ],
       "resolveProvider": true
     },
+    "codeLensProvider": {
+      "resolveProvider": false
+    },
     "completionProvider": {
       "resolveProvider": true,
       "triggerCharacters": [
@@ -31,11 +34,13 @@
     "documentSymbolProvider": true,
     "executeCommandProvider": {
       "commands": [
-        "cheby.explain"
+        "cheby.explain",
+        "cheby.noop"
       ]
     },
     "foldingRangeProvider": true,
     "hoverProvider": true,
+    "implementationProvider": true,
     "inlayHintProvider": {
       "resolveProvider": false
     },

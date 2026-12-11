@@ -1,0 +1,16 @@
+// @decisions: D-498, D-2157, D-2159, D-2162
+//! `x |> f(a, _)` is `f(a, x)` when `x` is pure, or `f` and every argument
+//! before the hole are (D-498). Here both hold.
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let n = 3
+  let one = n
+    |> add(1, _)
+  assert one == 4
+}
+//> 12:5 action Rewrite as calls
+//> 12:5 noAction Rewrite as a call

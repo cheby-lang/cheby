@@ -1,0 +1,59 @@
+== diagnostics
+{}
+
+== src/main.cheby:20:5 noAction Rewrite as calls
+{
+  "actions": []
+}
+
+== src/main.cheby:22:5 action Rewrite as calls
+{
+  "actions": [
+    "Rewrite as calls"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 478,
+        "kind": "refactor",
+        "op": {
+          "kind": "pipelineToCalls"
+        }
+      },
+      "range": [
+        489,
+        489
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "add(seed(), 2)",
+              "range": {
+                "end": {
+                  "character": 16,
+                  "line": 21
+                },
+                "start": {
+                  "character": 12,
+                  "line": 20
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as calls"
+  },
+  "showMessage": []
+}

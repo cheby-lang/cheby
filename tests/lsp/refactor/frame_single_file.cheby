@@ -1,0 +1,18 @@
+// @decisions: D-1667, D-1949, D-2159
+// @package: none
+//! A file outside every package, in single-file mode, gets refactors, and
+//! a resolve runs `verify` on its session (D-1667).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let n = double(3)
+  assert n == 6
+}
+//> 15:11 action Rewrite as a pipe

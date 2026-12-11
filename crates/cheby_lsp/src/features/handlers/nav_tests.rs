@@ -11,12 +11,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use cheby_driver::analysis::{Globals, Overlay, OverlayFile, PackageKind, Session, SessionConfig};
+use cheby_driver::analysis::{
+    DefId, Globals, Namespace, Overlay, OverlayFile, PackageKind, Session, SessionConfig,
+};
 use serde_json::{Value, json};
 
 use super::{
     LinkCaps, NavEnv, declaration, definition, document_highlight, references, type_definition,
 };
+use crate::features::ide::nav;
+use crate::features::ide::satisfaction::provided_by;
 use crate::features::{Analyzed, CancelToken, HandlerOutput, RequestCx, RequestError};
 use crate::server::{ClientCaps, Settings};
 use crate::text::lines::PositionEncoding;
@@ -166,6 +170,7 @@ impl Case {
                 definition: links,
                 declaration: links,
                 type_definition: links,
+                implementation: links,
             },
             std_dir: Some(std_dir()),
         };
@@ -239,6 +244,7 @@ fn link_caps_follow_each_method() {
     let params = json!({ "capabilities": { "textDocument": {
         "definition": { "linkSupport": true },
         "typeDefinition": { "linkSupport": "yes" },
+        "implementation": { "linkSupport": true },
     } } });
     let caps = LinkCaps::from_params(&params);
     assert_eq!(
@@ -247,6 +253,7 @@ fn link_caps_follow_each_method() {
             definition: true,
             declaration: false,
             type_definition: false,
+            implementation: true,
         }
     );
     assert_eq!(LinkCaps::from_params(&json!({})), LinkCaps::default());
@@ -466,5 +473,167 @@ fn locations_keep_the_bom_line_and_column_rules() {
     assert_eq!(
         case.run(definition, false, case.at("main.cheby", 3, 19)),
         ["shapes.cheby 0:7-0:10"]
+    );
+}
+
+/// The line and column, from 0, of the first `needle` in `text`.
+fn position(text: &str, needle: &str) -> (u32, u32) {
+    let (before, _) = text.split_once(needle).unwrap();
+    let line = before.matches('\n').count();
+    let col = before.rsplit('\n').next().unwrap().len();
+    (u32::try_from(line).unwrap(), u32::try_from(col).unwrap())
+}
+
+/// `declaration` reads what hover reads (G2-Q5, D-2153; P-4): on
+/// `int::compare`, which makes the builtin `Int` homed at `std::int`
+/// satisfy `ops::Compare`, it answers `compare` of `ops::Compare`, where the
+/// scan of the type items of `std::int` alone answered the definition. On
+/// `list::show`, which provides only the builtin `Show`'s `show`, the
+/// definition (D-1478); on an `@external` such as `string::compare`, the
+/// definition too (X §2.3).
+#[test]
+fn declaration_on_int_compare() {
+    let main = "//! Root.
+
+import std::int
+import std::list
+import std::string
+
+fn main() {
+  let a = int::compare(1, 2)
+  let b = string::compare(\"a\", \"b\")
+  let c = list::show([1])
+  assert a == b
+  assert c == \"[1]\"
+}
+";
+    let case = Case::new("decl_int", main);
+    let at = |needle: &str| {
+        let (line, col) = position(main, needle);
+        case.run(declaration, false, case.at("main.cheby", line, col))
+    };
+    let std_range = |module: &str, needle: &str, len: usize| {
+        let (line, col) = in_std(module, needle);
+        format!(
+            "std/{module}.cheby {line}:{col}-{line}:{}",
+            col.saturating_add(len)
+        )
+    };
+    assert_eq!(
+        at("compare(1, 2)"),
+        [std_range("ops", "compare(Self", "compare".len())]
+    );
+    assert_eq!(
+        at("show([1])"),
+        [std_range("list", "show<T: Show>(xs", "show".len())]
+    );
+    assert_eq!(
+        at("compare(\"a\""),
+        [std_range("string", "compare(a: String", "compare".len())]
+    );
+}
+
+/// Rename's notes keep their own scan (G2-Q5, D-2153; P-3):
+/// `nav::provisions` on `shapes::add` lists the `priv` interface of
+/// another module that `Point` satisfies, which `provided_by`, computed from
+/// `Point`'s module, leaves out, so `declaration` answers `ops::Add`'s `add`
+/// alone.
+#[test]
+fn provisions_keep_private_interfaces() {
+    let main = "//! Root.
+
+import app::shapes
+
+/// Summed in this module only.
+priv interface Summed {
+  fn add(Self, Self) -> Self
+}
+
+fn main() {
+  let p = shapes::Point { x: 1, y: 2 }
+  assert shapes::add(p, p).x == 2
+}
+";
+    let case = Case::new("provisions", main);
+    let snapshot = &*case.analyzed.snapshot;
+    let shapes = snapshot
+        .file_of(&case.temp.src("shapes.cheby"))
+        .and_then(|file| snapshot.module_at(file))
+        .expect("the shapes module");
+    let names = &snapshot.globals().names;
+    let add = shapes
+        .interface()
+        .and_then(|iface| iface.lookup(Namespace::Value, names.lookup("add")?))
+        .map(|index| DefId::new(shapes.id(), index))
+        .expect("add");
+    let name = |def: DefId| {
+        let iface = snapshot.interfaces().get(def.module).unwrap();
+        names.get(iface.item(def.index).unwrap().name)
+    };
+    let mut kept: Vec<&str> = nav::provisions(snapshot, shapes, add)
+        .into_iter()
+        .map(|p| name(p.interface))
+        .collect();
+    kept.sort_unstable();
+    assert_eq!(kept, ["Add", "Summed"]);
+    let shared: Vec<&str> = provided_by(&case.analyzed, shapes, add)
+        .into_iter()
+        .map(|p| name(p.iface))
+        .collect();
+    assert_eq!(shared, ["Add"]);
+    let (line, col) = in_std("ops", "add(Self");
+    assert_eq!(
+        case.run(declaration, false, case.at("shapes.cheby", 8, 8)),
+        [format!(
+            "std/ops.cheby {line}:{col}-{line}:{}",
+            col.saturating_add(3)
+        )]
+    );
+}
+
+/// `declaration` keeps only interfaces the cursor's module can name
+/// (G2-Q4, D-2152): `Rope` satisfies `shapes`'s `priv` interface
+/// `Sized` through `size`, so from `shapes` it answers `Sized`'s `size`,
+/// and from `main`, which cannot name `Sized`, the definition of `size`.
+#[test]
+fn declaration_skips_unnameable_interfaces() {
+    let shapes = "//! Ropes, with a private interface.
+
+/// Measured.
+priv interface Sized {
+  fn size(Self) -> Int
+}
+
+/// A rope.
+pub type Rope {
+  length: Int,
+}
+
+pub fn size(r: Rope) -> Int {
+  r.length
+}
+";
+    let main = "//! Root.
+
+import app::shapes
+
+fn main() {
+  assert shapes::size(shapes::Rope { length: 1 }) == 1
+}
+";
+    let case = Case::of("decl_unnameable", shapes, main);
+    let place = |needle: &str| {
+        let (line, col) = position(shapes, needle);
+        format!("shapes.cheby {line}:{col}-{line}:{}", col.saturating_add(4))
+    };
+    let (line, col) = position(main, "size(shapes");
+    assert_eq!(
+        case.run(declaration, false, case.at("main.cheby", line, col)),
+        [place("size(r: Rope")]
+    );
+    let (line, col) = position(shapes, "size(r: Rope");
+    assert_eq!(
+        case.run(declaration, false, case.at("shapes.cheby", line, col)),
+        [place("size(Self")]
     );
 }

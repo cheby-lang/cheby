@@ -120,7 +120,7 @@ Completion was tried in zsh, fish and bash 3.2 and 5.2. In elvish only the scrip
 
 ## Language server
 
-`cheby lsp` is the language server. It speaks LSP 3.17 over standard input and output. It publishes the diagnostics `cheby check` reports, as you type, and answers hover, go to definition, references, call hierarchy, workspace symbols, semantic tokens, completion, signature help, inlay hints, rename and formatting, and updates imports when you move a module file. It offers quick fixes, imports, missing `case` arms, interface stubs and rewrites of habits from other languages as code actions, and opens a diagnostic's explanation. It evaluates a package's constants in a child process, so hover and inlay hints show their values. Lenses and the memory marks come later (see [`docs/plan/m5-tooling.md`](docs/plan/m5-tooling.md)).
+`cheby lsp` is the language server. It speaks LSP 3.17 over standard input and output. It publishes the diagnostics `cheby check` reports, as you type, and answers hover, go to definition, references, call hierarchy, workspace symbols, semantic tokens, completion, signature help, inlay hints, rename and formatting, and updates imports when you move a module file. It offers quick fixes, imports, missing `case` arms, interface stubs and rewrites of habits from other languages as code actions, and opens a diagnostic's explanation. It shows what a type satisfies, and what it nearly satisfies, in hover and in lenses above the type, and go to implementation lists the types that satisfy an interface. It offers refactors that keep the meaning and the comments: between calls and pipes, `use` and callbacks, and `case` and guards. For an editor that runs commands, lenses run a test or `main`. It evaluates a package's constants in a child process, so hover and inlay hints show their values. The memory marks come later (see [`docs/plan/m5-tooling.md`](docs/plan/m5-tooling.md)).
 
 ### Install
 
@@ -180,8 +180,13 @@ Every setting sits in one `cheby` object, so `analysis.debounceMs` is written `{
 | `constants.evaluate`            | `true`  | Evaluate constants, for hover and the back-end diagnostics             |
 | `constants.childTimeoutSeconds` | `60`    | The time limit of one evaluation, 1 to 3600                            |
 | `semanticTokens.enabled`        | `true`  | Colour names by what they are, over the editor's highlighting          |
+| `diagnostics.explainLinks`      | `true`  | Link each diagnostic's code to its explanation                         |
+| `lenses.enable`                 | `true`  | Every code lens                                                        |
+| `lenses.interfaces`             | `true`  | What a type satisfies and nearly satisfies, above it                   |
+| `lenses.provides`               | `false` | What a function makes satisfy what, above it                           |
+| `clientCommands`                | `[]`    | Show run lenses for `cheby.runTest` and `cheby.runMain`                |
 
-These keys are accepted but do nothing yet: `diagnostics.explainLinks`, `lenses.*`, `ownership.*` and `clientCommands`. Their features come in later waves.
+These keys are accepted but do nothing yet: `ownership.*`. Its feature comes in a later wave.
 
 ### Tips
 

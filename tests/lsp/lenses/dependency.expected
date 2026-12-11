@@ -1,0 +1,54 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "satisfies geo::Area"
+    },
+    "range": {
+      "end": {
+        "character": 15,
+        "line": 12
+      },
+      "start": {
+        "character": 9,
+        "line": 12
+      }
+    }
+  },
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "almost geo::Shape (missing perimeter)"
+    },
+    "range": {
+      "end": {
+        "character": 15,
+        "line": 12
+      },
+      "start": {
+        "character": 9,
+        "line": 12
+      }
+    }
+  },
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "makes Square satisfy geo::Area"
+    },
+    "range": {
+      "end": {
+        "character": 11,
+        "line": 16
+      },
+      "start": {
+        "character": 7,
+        "line": 16
+      }
+    }
+  }
+]

@@ -1,0 +1,23 @@
+// @decisions: D-2157, D-2159
+//! No "Rewrite with `use`" for a call with a `_` among its arguments: it is
+//! a function value, which a `use` would call with the callback (spec
+//! §5.10). A pipe's stage is such a call, and is no statement either.
+
+import std::io
+import std::list
+
+fn summer() -> fn(List<Int>) -> Int {
+  list::fold(_, 0, fn(total, x) { total + x })
+}
+
+fn show(xs: List<Int>) -> Nil {
+  xs
+  |> list::each(_, fn(x) { io::println("{x}") })
+}
+
+fn main() {
+  show([1])
+  assert summer()([1, 2]) == 3
+}
+//> 10:3 noAction Rewrite with `use`
+//> 15:6 noAction Rewrite with `use`

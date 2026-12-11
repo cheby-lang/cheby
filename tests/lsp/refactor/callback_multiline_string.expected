@@ -1,0 +1,55 @@
+== diagnostics
+{}
+
+== src/main.cheby:8:3 action Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite with `use`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 270,
+        "kind": "refactor",
+        "op": {
+          "kind": "callbackToUse"
+        }
+      },
+      "range": [
+        270,
+        270
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "use name <- result::try(r)\n  let text = \"name: {name}\n    indented\nend\"\n  Ok(text",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 12
+                },
+                "start": {
+                  "character": 2,
+                  "line": 7
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with `use`"
+  },
+  "showMessage": []
+}

@@ -1,0 +1,14 @@
+// @decisions: D-1341, D-2165
+//! With nothing after the guard, the rest would be `Nil`: not offered
+//! (G2-Q17, D-2165).
+
+fn check(n: Int) {
+  guard n > 0 else {
+    Nil
+  }
+}
+
+fn main() {
+  check(1)
+}
+//> 6:4 noAction Rewrite as `case`

@@ -1,0 +1,13 @@
+// @decisions: D-1376, D-2167
+// @settings: {"lenses": {"enable": false}, "clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+//! `lenses.enable: false` hides the run lenses too: the answer is `null`
+//! (D-1376, D-2167).
+
+fn main() {
+  Nil
+}
+
+test "runs" {
+  assert True
+}

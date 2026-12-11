@@ -234,8 +234,9 @@ struct Gone {
 }
 
 /// What an edit that `check` reads does, which its refusal names: a
-/// rename's "Renaming would cause", a move's "Moving would cause", or a
-/// fix's "Applying the fix would cause" (D-1671, D-1724, D-1731).
+/// rename's "Renaming would cause", a move's "Moving would cause", a
+/// fix's "Applying the fix would cause" (D-1671, D-1724, D-1731), or a
+/// refactor's "Applying the rewrite would cause" (D-2159).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// A rename, and a fix that renames.
@@ -245,6 +246,8 @@ pub(crate) enum Action {
     /// A fix that edits another file, checked on `codeAction/resolve`
     /// (D-1684, D-1731).
     Fix,
+    /// A refactor, checked on `codeAction/resolve` (D-1389, D-2159).
+    Refactor,
 }
 
 impl Action {
@@ -254,6 +257,7 @@ impl Action {
             Self::Rename => "Renaming",
             Self::Move => "Moving",
             Self::Fix => "Applying the fix",
+            Self::Refactor => "Applying the rewrite",
         }
     }
 }
@@ -966,7 +970,8 @@ fn shown_path(snapshot: &Snapshot, path: &std::path::Path) -> String {
 /// D-1671's refusal for new errors: the first one's header and
 /// `path:line:col`, or its file's path for one with no span (D-1709),
 /// then how many more there are. A move's starts with "Moving" (D-1724),
-/// and a fix's with "Applying the fix" (D-1731).
+/// a fix's with "Applying the fix" (D-1731), and a refactor's with
+/// "Applying the rewrite" (D-2159).
 fn would_cause(diags: &[Introduced], action: Action) -> String {
     let verb = action.verb();
     let Some(first) = diags.first() else {

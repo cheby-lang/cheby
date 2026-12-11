@@ -1,0 +1,18 @@
+// @decisions: D-2157, D-2159
+//! No "Rewrite with `use`" for a call whose value a `let` binds: a `use`
+//! takes the rest of its block, so only a call that ends its block can
+//! become one (X §6.7).
+
+fn with_count(f: fn(Int) -> Int) -> Int {
+  f(3)
+}
+
+fn twice() -> Int {
+  let doubled = with_count(fn(n) { n * 2 })
+  doubled
+}
+
+fn main() {
+  assert twice() == 6
+}
+//> 11:17 noAction Rewrite with `use`

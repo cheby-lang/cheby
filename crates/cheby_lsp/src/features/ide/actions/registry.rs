@@ -1,11 +1,12 @@
-//! Every provider and resolver of W11 (G1 plan §1.6, §4.2), each in its
-//! package's file. Packages fill their own files and never edit this list.
+//! Every provider and resolver of W11 (G1 plan §1.6, §4.2) and W13's
+//! refactors (G2 plan §1.5), each in its package's file. Packages fill
+//! their own files and never edit this list.
 //!
 //! The frame calls the providers in this order, then sorts their actions
 //! by X §6.2's order.
 
 use super::{ActionId, Provide, Resolve, generic};
-use crate::features::ide::{explain, fill_arms, fixes, habits, imports_actions, stubs};
+use crate::features::ide::{explain, fill_arms, fixes, habits, imports_actions, refactor, stubs};
 
 /// Each provider, by the name of the file that fills it.
 pub(crate) const PROVIDERS: &[(&str, Provide)] = &[
@@ -15,6 +16,7 @@ pub(crate) const PROVIDERS: &[(&str, Provide)] = &[
     ("fill_arms", fill_arms::provide),
     ("stubs", stubs::provide),
     ("habits", habits::provide),
+    ("refactor", refactor::provide),
     ("explain", explain::provide),
     ("fixes", fixes::provide),
 ];
@@ -32,5 +34,9 @@ pub(crate) const fn resolver(id: &ActionId) -> Resolve {
         ActionId::MakeVisible { .. } => stubs::resolve_make_visible,
         ActionId::Habit { .. } => habits::resolve,
         ActionId::Rename { .. } => generic::resolve_rename,
+        // The frame resolves a refactor through `refactor::resolve_checked`
+        // and `verify` (G2 plan §1.5); this arm keeps the match exhaustive
+        // and serves tests that set `TEST_RESOLVERS`.
+        ActionId::Refactor { .. } => refactor::resolve,
     }
 }

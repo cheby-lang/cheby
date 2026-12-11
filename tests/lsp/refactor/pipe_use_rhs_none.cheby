@@ -1,0 +1,12 @@
+// @decisions: D-2157, D-2159
+//! No call to pipe on the call after a `use`'s `<-` (spec §5.10, R-7): its
+//! callback is the rest of the block, so the call is no value to pipe.
+
+import std::io
+import std::list
+
+fn main() {
+  use x <- list::each([1, 2])
+  io::println("{x}")
+}
+//> 9:12 noAction Rewrite as a pipe

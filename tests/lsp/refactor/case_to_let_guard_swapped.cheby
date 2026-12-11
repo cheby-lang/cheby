@@ -1,0 +1,16 @@
+// @decisions: D-1340, D-1341, D-1401, D-2164
+//! `None` first: `None` and `Some` are constructors of one type, so the
+//! patterns are disjoint, and the arm that binds is the result (G2-Q16,
+//! D-2164): `let guard Some(x) = v else { 0 }`, then `x + 1`.
+
+fn next(v: Option<Int>) -> Int {
+  case v {
+    None => 0
+    Some(x) => x + 1
+  }
+}
+
+fn main() {
+  assert next(None) == 0
+}
+//> 7:4 action Rewrite as `let guard`

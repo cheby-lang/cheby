@@ -1,0 +1,18 @@
+// @decisions: D-498, D-2157, D-2159, D-2162
+//! A one-stage pipe with a path right side, `x |> g`, is `g(x)` (D-498):
+//! "Rewrite as calls" is listed, and "Rewrite as a call" is not, since the
+//! stage is the last (D-2162).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn main() {
+  let n = 3
+  let one = n
+    |> double
+  assert one == 6
+}
+//> 13:5 codeAction refactor.rewrite
+//> 13:5 action Rewrite as calls
+//> 13:5 noAction Rewrite as a call

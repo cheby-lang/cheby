@@ -16,21 +16,21 @@
 
 use lsp_types::{
     CallHierarchyServerCapability, CodeActionKind, CodeActionOptions, CodeActionProviderCapability,
-    CompletionOptions, DeclarationCapability, DiagnosticTag, DocumentLinkOptions,
+    CodeLensOptions, CompletionOptions, DeclarationCapability, DiagnosticTag, DocumentLinkOptions,
     ExecuteCommandOptions, FileOperationFilter, FileOperationPattern, FileOperationPatternKind,
     FileOperationRegistrationOptions, FoldingRangeProviderCapability, HoverProviderCapability,
-    InlayHintOptions, InlayHintServerCapabilities, OneOf, PositionEncodingKind, RenameOptions,
-    SaveOptions, SelectionRangeProviderCapability, ServerCapabilities, SignatureHelpOptions,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, TypeDefinitionProviderCapability, WorkDoneProgressOptions,
-    WorkspaceFileOperationsServerCapabilities, WorkspaceFoldersServerCapabilities,
-    WorkspaceServerCapabilities,
+    ImplementationProviderCapability, InlayHintOptions, InlayHintServerCapabilities, OneOf,
+    PositionEncodingKind, RenameOptions, SaveOptions, SelectionRangeProviderCapability,
+    ServerCapabilities, SignatureHelpOptions, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TypeDefinitionProviderCapability,
+    WorkDoneProgressOptions, WorkspaceFileOperationsServerCapabilities,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
 use serde_json::Value;
 
 use crate::features::handlers::completion::CompletionCaps;
 use crate::features::handlers::edit::EditCaps;
-use crate::features::handlers::explain::EXPLAIN_COMMAND;
+use crate::features::handlers::explain::{EXPLAIN_COMMAND, NOOP_COMMAND};
 use crate::features::handlers::folding::FoldingCaps;
 use crate::features::handlers::hover::HoverCaps;
 use crate::features::handlers::nav::LinkCaps;
@@ -58,6 +58,9 @@ pub(crate) struct ClientCaps {
     /// `workspace.inlayHint.refreshSupport`: the client takes
     /// `workspace/inlayHint/refresh` (A §12.3).
     pub inlay_refresh: bool,
+    /// `workspace.codeLens.refreshSupport`: the client takes
+    /// `workspace/codeLens/refresh` (A §12.3, D-2149).
+    pub code_lens_refresh: bool,
     /// `window.workDoneProgress`: child runs show as `$/progress`
     /// (D-1415).
     pub work_done_progress: bool,
@@ -69,7 +72,8 @@ pub(crate) struct ClientCaps {
     pub folding: FoldingCaps,
     /// `textDocument.hover.contentFormat`: Markdown or plain text.
     pub hover: HoverCaps,
-    /// The `linkSupport` of definition, declaration and typeDefinition.
+    /// The `linkSupport` of definition, declaration, typeDefinition and
+    /// implementation.
     pub links: LinkCaps,
     /// `textDocument.completion.completionItem` and `clientInfo.name`.
     pub completion: CompletionCaps,
@@ -219,6 +223,7 @@ impl ClientCaps {
                 "/capabilities/textDocument/publishDiagnostics/relatedInformation",
             ),
             inlay_refresh: flag("/capabilities/workspace/inlayHint/refreshSupport"),
+            code_lens_refresh: flag("/capabilities/workspace/codeLens/refreshSupport"),
             work_done_progress: flag("/capabilities/window/workDoneProgress"),
             idle_notification: flag("/capabilities/experimental/chebyIdle"),
             symbols: SymbolCaps::from_params(params),
@@ -244,14 +249,16 @@ impl ClientCaps {
 /// with open, close and save, which is what diagnostics need, the requests
 /// of `routes` (plan §1.10), and workspace folders with their changes
 /// (A §6.5). Code actions are quick fixes, rewrites and source actions,
-/// resolved lazily (D-1683), and `cheby.explain` is the one command
-/// (D-1378, D-1693). Completion triggers on `.`, `:`, `@` and `>` and resolves
+/// resolved lazily (D-1683). The commands are `cheby.explain` and
+/// `cheby.noop`, a lens's that does nothing (D-1378, D-1693, D-2149).
+/// Code lenses have no resolve (D-2149). Completion triggers on `.`, `:`, `@` and `>` and resolves
 /// its items' docs later, signature help triggers on `(` and `,`
 /// (D-1379, X §9.2), and inlay hints are whole when sent (plan §1.10).
 /// Semantic tokens are `full` and `range` with no `delta` (D-1396).
 /// Rename has `prepareRename`, which refuses with a reason (D-1673), and
 /// `willRenameFiles` covers `.cheby` files and folders of `file` URIs, so
-/// a move edits its importers (D-1379, D-1675).
+/// a move edits its importers (D-1379, D-1675). Implementation answers
+/// as definition does (D-2149).
 pub(crate) fn server_capabilities(encoding: PositionEncoding) -> ServerCapabilities {
     ServerCapabilities {
         position_encoding: Some(encoding.kind()),
@@ -282,7 +289,7 @@ pub(crate) fn server_capabilities(encoding: PositionEncoding) -> ServerCapabilit
             resolve_provider: Some(true),
         })),
         execute_command_provider: Some(ExecuteCommandOptions {
-            commands: vec![EXPLAIN_COMMAND.to_owned()],
+            commands: vec![EXPLAIN_COMMAND.to_owned(), NOOP_COMMAND.to_owned()],
             work_done_progress_options: WorkDoneProgressOptions::default(),
         }),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
@@ -305,9 +312,13 @@ pub(crate) fn server_capabilities(encoding: PositionEncoding) -> ServerCapabilit
         definition_provider: Some(OneOf::Left(true)),
         declaration_provider: Some(DeclarationCapability::Simple(true)),
         type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
+        implementation_provider: Some(ImplementationProviderCapability::Simple(true)),
         references_provider: Some(OneOf::Left(true)),
         document_highlight_provider: Some(OneOf::Left(true)),
         call_hierarchy_provider: Some(CallHierarchyServerCapability::Simple(true)),
+        code_lens_provider: Some(CodeLensOptions {
+            resolve_provider: Some(false),
+        }),
         document_link_provider: Some(DocumentLinkOptions {
             resolve_provider: Some(false),
             work_done_progress_options: WorkDoneProgressOptions::default(),
@@ -376,6 +387,8 @@ mod tests {
             "textDocument/definition" => "definitionProvider",
             "textDocument/declaration" => "declarationProvider",
             "textDocument/typeDefinition" => "typeDefinitionProvider",
+            "textDocument/implementation" => "implementationProvider",
+            "textDocument/codeLens" => "codeLensProvider",
             "textDocument/references" => "referencesProvider",
             "textDocument/documentHighlight" => "documentHighlightProvider",
             "textDocument/prepareCallHierarchy"
@@ -444,10 +457,11 @@ mod tests {
     }
 
     /// Code actions have the four kinds W11 sends and are resolved, and
-    /// `cheby.explain` is the one command, of D-1378's five, that the
-    /// server serves (D-1683, D-1693).
+    /// `cheby.explain` and `cheby.noop` are the two commands, of D-1378's
+    /// five, that the server serves (D-1683, D-1693, D-2149). Code lenses
+    /// have no resolve (D-2149).
     #[test]
-    fn code_actions_resolve_and_explain_is_the_one_command() {
+    fn code_actions_resolve_and_explain_and_noop_are_the_commands() {
         let caps = serde_json::to_value(server_capabilities(PositionEncoding::Utf16))
             .expect("capabilities serialize");
         assert_eq!(
@@ -459,8 +473,29 @@ mod tests {
         );
         assert_eq!(
             caps["executeCommandProvider"],
-            serde_json::json!({ "commands": ["cheby.explain"] })
+            serde_json::json!({ "commands": ["cheby.explain", "cheby.noop"] })
         );
+        assert_eq!(
+            caps["codeLensProvider"],
+            serde_json::json!({ "resolveProvider": false })
+        );
+        assert_eq!(caps["implementationProvider"], serde_json::json!(true));
+    }
+
+    /// `workspace.codeLens.refreshSupport` is read, and a client without
+    /// it is never asked to refresh its lenses (D-2149).
+    #[test]
+    fn code_lens_refresh_support_is_read() {
+        let params = serde_json::json!({ "capabilities": {
+            "workspace": { "codeLens": { "refreshSupport": true } },
+        } });
+        assert!(ClientCaps::from_params(&params).code_lens_refresh);
+        let odd = serde_json::json!({ "capabilities": {
+            "workspace": { "codeLens": { "refreshSupport": "yes" } },
+        } });
+        assert!(!ClientCaps::from_params(&odd).code_lens_refresh);
+        let empty = ClientCaps::from_params(&serde_json::json!({ "capabilities": {} }));
+        assert!(!empty.code_lens_refresh);
     }
 
     /// The client's code-action, diagnostic and `showDocument` capabilities

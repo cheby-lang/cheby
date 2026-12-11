@@ -1,0 +1,22 @@
+// @decisions: D-498, D-2157, D-2159, D-2176
+//! One argument and a callee that is not a path: `make()(x)` gives
+//! `x |> (make())` when the argument is pure, since the pipe evaluates it
+//! before the callee (D-498), and nothing when it is not, whatever the callee (D-2176).
+
+fn adder(n: Int) -> fn(Int) -> Int {
+  fn(a) { a + n }
+}
+
+fn seed() -> Int {
+  7
+}
+
+fn main() {
+  let n = 3
+  let one = adder(1)(n)
+  let two = adder(1)(seed())
+  assert one + two == 12
+}
+//> 16:23 codeAction refactor.rewrite
+//> 16:23 action Rewrite as a pipe
+//> 17:28 noAction Rewrite as a pipe

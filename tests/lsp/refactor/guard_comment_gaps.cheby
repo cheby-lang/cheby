@@ -1,0 +1,69 @@
+// @decisions: D-1401, D-1690
+// @client: full
+//! A comment between the arms, or after `=>` before an arm's value, or after
+//! a `let guard`'s `=`, is in no kept slice, so the rewrite is `disabled`,
+//! which the `full` client shows with its reason (D-1401, D-1690). One
+//! inside an arm's block, inside the `else` block, or after the `else`
+//! block in the rest, is kept, so the rewrite is offered and applies. A `//`
+//! comment cannot stand before `=>` or before `else`, since neither continues
+//! a line (E0014).
+
+fn between_arms(v: Option<Int>) -> Int {
+  case v {
+    Some(x) => x
+    // between
+    _ => 0
+  }
+}
+
+fn after_arrow(v: Option<Int>) -> Int {
+  case v {
+    Some(x) => // after the arrow
+      x
+    _ => 0
+  }
+}
+
+fn in_arm_block(v: Option<Int>) -> Int {
+  case v {
+    Some(x) => {
+      // in the arm
+      x
+    }
+    _ => 0
+  }
+}
+
+fn after_equals(v: Option<Int>) -> Int {
+  let guard Some(x) = // after the equals
+    v else {
+      0
+    }
+  x
+}
+
+fn in_else_block(n: Int) -> Int {
+  guard n > 0 else {
+    // in the else block
+    0
+  }
+  n
+}
+
+fn after_else_block(n: Int) -> Int {
+  guard n > 0 else {
+    0
+  } // in the rest
+  n
+}
+
+fn main() {
+  let _a = between_arms(None) + after_arrow(None) + in_arm_block(None)
+  let _b = after_equals(None) + in_else_block(1) + after_else_block(1)
+}
+//> 12:4 codeAction refactor.rewrite
+//> 20:4 codeAction refactor.rewrite
+//> 28:4 action Rewrite as `let guard`
+//> 38:4 codeAction refactor.rewrite
+//> 46:4 action Rewrite as `case`
+//> 54:4 action Rewrite as `case`

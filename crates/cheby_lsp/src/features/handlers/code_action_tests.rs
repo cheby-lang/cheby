@@ -22,6 +22,7 @@ use crate::features::ide::actions::{
     Action, ActionCommand, ActionId, ActionKind, DiagRef, FixCx, Provide, Resolve, formatted,
     one_replacement,
 };
+use crate::features::ide::refactor::RefactorOp;
 use crate::features::stdlib::StdService;
 use crate::features::{
     Analyzed, CancelToken, FileReports, PublishedReport, RequestCx, RequestError,
@@ -578,7 +579,8 @@ fn cross_file(id: &ActionId) -> Resolve {
         | ActionId::FillArms
         | ActionId::Stub { .. }
         | ActionId::Habit { .. }
-        | ActionId::Rename { .. } => change_body,
+        | ActionId::Rename { .. }
+        | ActionId::Refactor { .. } => change_body,
     }
 }
 
@@ -955,7 +957,8 @@ fn a_client_without_resolve_gets_edits_at_listing() {
             | ActionId::FillArms
             | ActionId::Stub { .. }
             | ActionId::MakeVisible { .. }
-            | ActionId::Rename { .. } => rename_helper,
+            | ActionId::Rename { .. }
+            | ActionId::Refactor { .. } => rename_helper,
         }
     }
     #[expect(clippy::unnecessary_wraps, reason = "a resolver returns a `Result`")]
@@ -1490,6 +1493,257 @@ fn measure_listing_on_029() {
         "029_csv_report/src/main.cheby: points={} actions={actions} median={median:?}",
         times.len()
     );
+}
+
+/// R-19, G2 plan §1.5: a refactor goes out with no edit and sorts at the
+/// start of its construct, which its id carries, among the rewrites by
+/// source order, though its provider lists them in reverse.
+#[test]
+fn refactors_sort_at_their_construct() {
+    fn reversed(cx: &FixCx<'_>, _: TextRange, _: &[(usize, &PlainDiagnostic)]) -> Vec<Action> {
+        let at = |needle: &str| u32::try_from(cx.text.find(needle).unwrap()).unwrap();
+        let refactor = |title: &str, needle: &str| Action {
+            data: Some(ActionId::Refactor {
+                op: RefactorOp::CallToPipe { arg: 0 },
+                at: at(needle),
+            }),
+            ..action(title, ActionKind::RefactorRewrite)
+        };
+        vec![
+            refactor("Refactor late", "let other"),
+            Action {
+                edit: Some(edit_of(cx, "total = 1", "total = 3")),
+                ..action("Rewrite between", ActionKind::RefactorRewrite)
+            },
+            refactor("Refactor early", "let total"),
+        ]
+    }
+    let (temp, analyzed, files) = main_case("refactor_order");
+    let p = params(&temp.uri("main.cheby"), MAIN, "total", &json!([]), None);
+    let actions = listed(
+        &Env::zed(false),
+        &analyzed,
+        Some(files),
+        &p,
+        &[("r", reversed)],
+    );
+    assert_eq!(
+        titles(&actions),
+        ["Refactor early", "Rewrite between", "Refactor late"]
+    );
+    let early = &actions[0];
+    assert!(early.get("edit").is_none(), "{early}");
+    let data: ActionData = serde_json::from_value(early["data"].clone()).unwrap();
+    let at = u32::try_from(MAIN.find("let total").unwrap()).unwrap();
+    assert_eq!(
+        data.id,
+        Some(ActionId::Refactor {
+            op: RefactorOp::CallToPipe { arg: 0 },
+            at,
+        })
+    );
+}
+
+/// D-2156: a client that cannot resolve an edit is offered no refactor.
+/// The frame drops one that a provider lists for it, and computes none at
+/// listing, though the resolvers would give it an edit; a client that
+/// resolves gets it with no edit.
+#[test]
+fn no_refactor_for_a_client_without_resolve() {
+    fn offered(_: &FixCx<'_>, _: TextRange, _: &[(usize, &PlainDiagnostic)]) -> Vec<Action> {
+        vec![
+            Action {
+                data: Some(ActionId::Refactor {
+                    op: RefactorOp::CallsToPipeline,
+                    at: 0,
+                }),
+                ..action("Refactor", ActionKind::RefactorRewrite)
+            },
+            Action {
+                data: Some(ActionId::Habit { index: 0 }),
+                ..action("Habit", ActionKind::QuickFix)
+            },
+        ]
+    }
+    fn resolvers(_: &ActionId) -> Resolve {
+        here
+    }
+    #[expect(clippy::unnecessary_wraps, reason = "a resolver returns a `Result`")]
+    fn here(cx: &FixCx<'_>, _: TextRange, _: &ActionId) -> Result<Vec<PlainEdit>, Refusal> {
+        Ok(edit_of(cx, "total = 1", "total = 3"))
+    }
+    let (temp, analyzed, files) = main_case("refactor_no_resolve");
+    let p = params(&temp.uri("main.cheby"), MAIN, "total", &json!([]), None);
+    let plain = Env::with(&json!({
+        "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
+            "quickfix", "refactor", "refactor.rewrite",
+        ] } },
+        "dataSupport": true,
+    }));
+    let cx = plain.cx(Some(reports_clone(&files)));
+    let out = list(&cx, &analyzed, &p, &[("r", offered)], resolvers).unwrap();
+    let actions = out.value.as_array().unwrap();
+    assert_eq!(titles(actions), ["Habit"]);
+    assert!(
+        actions[0]["edit"]["documentChanges"].is_array(),
+        "{}",
+        actions[0]
+    );
+    let resolving = Env::zed(false);
+    let cx = resolving.cx(Some(files));
+    let out = list(&cx, &analyzed, &p, &[("r", offered)], resolvers).unwrap();
+    let actions = out.value.as_array().unwrap();
+    assert_eq!(titles(actions), ["Habit", "Refactor"]);
+    assert!(actions[1].get("edit").is_none(), "{}", actions[1]);
+    assert_eq!(
+        actions[1]["data"]["id"]["kind"], "refactor",
+        "{}",
+        actions[1]
+    );
+}
+
+/// G2 plan §1.5 (P-1): a refactor resolves through its own branch,
+/// `refactor::resolve_checked` and `verify`, never through the resolvers,
+/// which here would give any id an edit; one with no construct of its kind
+/// at `at` answers `RequestFailed`.
+#[test]
+fn a_refactor_resolves_through_its_own_branch() {
+    fn every(_: &ActionId) -> Resolve {
+        here
+    }
+    #[expect(clippy::unnecessary_wraps, reason = "a resolver returns a `Result`")]
+    fn here(cx: &FixCx<'_>, _: TextRange, _: &ActionId) -> Result<Vec<PlainEdit>, Refusal> {
+        Ok(edit_of(cx, "total = 1", "total = 3"))
+    }
+    let (temp, analyzed, _) = main_case("refactor_resolve");
+    let env = Env::zed(false);
+    let cx = env.cx(None);
+    let id = ActionId::Refactor {
+        op: RefactorOp::GuardToCase,
+        at: 0,
+    };
+    let answer = resolve_with(
+        &cx,
+        &analyzed,
+        resolve_params(&temp.uri("main.cheby"), MAIN, Some(&id)),
+        every,
+    );
+    assert!(
+        matches!(answer, Err(RequestError::Failed(_))),
+        "{:?}",
+        answer.map(|out| out.value)
+    );
+}
+
+/// The starts of the names of `text`: each ASCII letter or `_` that no
+/// letter, digit or `_` comes right before.
+fn name_starts(text: &str) -> Vec<usize> {
+    text.char_indices()
+        .filter(|&(at, c)| {
+            (c.is_ascii_alphabetic() || c == '_')
+                && text
+                    .get(..at)
+                    .and_then(|head| head.chars().next_back())
+                    .is_none_or(|before| !(before.is_ascii_alphanumeric() || before == '_'))
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// G2 plan §5's listing budget for W13 (P-12), kept runnable: a listing
+/// with every provider of the registry and no `only` at the start of
+/// every name of every source file of `015_expression_evaluator`,
+/// `029_csv_report` and `030_shop_service`, all files open, over the
+/// check's report. Each point is timed three times and the least kept. It
+/// prints `point EXAMPLE/FILE:OFFSET MICROS CANDIDATE ACTIONS` for each
+/// point, CANDIDATE 1 where `refactor::candidates` finds a construct and
+/// ACTIONS the number of actions listed, then
+/// `sum EXAMPLE points=N micros=M`. W13 step 0 recorded the run with the
+/// stubs in `.lsp-work/g2/logs/w13-step0-listing-time.log`; package A
+/// compares its run with it: the sum, and the 95th percentile over the
+/// points with a candidate against the same points there. A measurement,
+/// so it is ignored: `cargo xtask test -E 'test(/measure_listing_points/)'
+/// --run-ignored only --no-capture`.
+#[test]
+#[ignore = "a measurement (G2 plan §5), run with `--run-ignored only`"]
+fn measure_listing_points() {
+    use std::time::{Duration, Instant};
+
+    use crate::features::ide::actions::registry;
+    use crate::features::ide::refactor;
+
+    for example in [
+        "015_expression_evaluator",
+        "029_csv_report",
+        "030_shop_service",
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("docs/examples")
+            .join(example)
+            .join("src");
+        let mut sources: Vec<(String, String)> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read_to_string(&path).unwrap())
+            })
+            .collect();
+        sources.sort();
+        let files: Vec<(&str, &str)> = sources
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect();
+        let temp = Temp::package(&format!("measure_{example}"), &files);
+        let live = temp.session().analyze_live(&temp.open(&files)).unwrap();
+        let (analyzed, reports) = checked(live);
+        let env = Env::zed(false);
+        let snapshot = &analyzed.snapshot;
+        let mut sum = Duration::ZERO;
+        let mut points = 0_usize;
+        for (name, text) in &files {
+            let uri = temp.uri(name);
+            let lines = LspLines::new(text, Bom::Counted);
+            let tree = snapshot
+                .file_of(&temp.src(name))
+                .and_then(|file| snapshot.module_at(file))
+                .and_then(cheby_driver::analysis::ModuleView::tree)
+                .expect("a tree");
+            for at in name_starts(text) {
+                let range = TextRange::empty(TextSize::try_from(at).unwrap());
+                let p: CodeActionParams = serde_json::from_value(json!({
+                    "textDocument": { "uri": uri.as_str() },
+                    "range": lines.range(text, range, PositionEncoding::Utf16),
+                    "context": { "diagnostics": [] },
+                }))
+                .unwrap();
+                let mut best = Duration::MAX;
+                let mut actions = 0_usize;
+                for _ in 0..3 {
+                    let reports = Some(reports_clone(&reports));
+                    let started = Instant::now();
+                    actions = listed(&env, &analyzed, reports, &p, registry::PROVIDERS).len();
+                    best = best.min(started.elapsed());
+                }
+                let found = refactor::candidates(tree, range);
+                let candidate = found.call.is_some()
+                    || found.pipe.is_some()
+                    || found.use_stmt.is_some()
+                    || found.case.is_some()
+                    || found.guard.is_some();
+                eprintln!(
+                    "point {example}/{name}:{at} {} {} {actions}",
+                    best.as_micros(),
+                    u8::from(candidate)
+                );
+                sum = sum.saturating_add(best);
+                points = points.saturating_add(1);
+            }
+        }
+        eprintln!("sum {example} points={points} micros={}", sum.as_micros());
+    }
 }
 
 /// A fix's edit that writes LF into a CRLF file writes CRLF there, where

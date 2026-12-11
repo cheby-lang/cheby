@@ -1,0 +1,88 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "run",
+            "lsp_test"
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runMain",
+      "title": "▶ Run"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 11
+      },
+      "start": {
+        "character": 3,
+        "line": 11
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "test",
+            "--module",
+            "lsp_test",
+            "lsp_test \"doubles\""
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runTest",
+      "title": "▶ Run test"
+    },
+    "range": {
+      "end": {
+        "character": 14,
+        "line": 15
+      },
+      "start": {
+        "character": 5,
+        "line": 15
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "test",
+            "--module",
+            "lsp_test",
+            "lsp_test \"doubles zero\""
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runTest",
+      "title": "▶ Run test"
+    },
+    "range": {
+      "end": {
+        "character": 19,
+        "line": 19
+      },
+      "start": {
+        "character": 5,
+        "line": 19
+      }
+    }
+  }
+]

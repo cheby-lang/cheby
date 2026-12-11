@@ -13,7 +13,9 @@
 //! Everything here answers in run handles and byte ranges; the handlers
 //! make protocol types of them.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cheby_driver::analysis::{
     DefId, DefKind, FileId, FileLocation, ItemSig, Member, ModuleId, ModuleView, Name, Namespace,
@@ -21,14 +23,16 @@ use cheby_driver::analysis::{
     interface_fns,
 };
 use cheby_driver::std_lib;
+use cheby_syntax::ast::{AstNode, AstToken, FnDecl};
 use cheby_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::cursor::{pick_ident, token_at};
+use super::satisfaction::{nameable, provided_by};
 use super::scope;
 use crate::features::index::{
     Classified, Index, Meaning, ModuleIndex, Occurrence, Partial, Role, SymbolEntry, Unknown,
 };
-use crate::features::{CancelToken, RequestError};
+use crate::features::{Analyzed, CancelToken, RequestError};
 
 /// The most locations a type definition gives (X §2.4).
 const MAX_TYPE_TARGETS: usize = 8;
@@ -63,7 +67,8 @@ pub(crate) struct NavAnswer {
     /// The text at the cursor that names the target: an identifier, an
     /// operator, or the braces of `{x}`.
     pub origin: TextRange,
-    /// The targets, in order, never empty.
+    /// The targets, in order, never empty but for implementation on an
+    /// empty interface (D-166).
     pub targets: Vec<NavTarget>,
 }
 
@@ -208,12 +213,12 @@ fn hidden(index: Index<'_>, module: &ModuleIndex, token: SyntaxToken<'_>) -> Opt
 
 /// `textDocument/definition` at `offset` of `view` (X §2.2).
 pub(crate) fn definition(
-    index: Index<'_>,
+    analyzed: &Analyzed,
     view: ModuleView<'_>,
     offset: TextSize,
 ) -> Option<NavAnswer> {
-    let picked = pick(index, view, offset)?;
-    let places = Places { index };
+    let places = Places::of(analyzed);
+    let picked = pick(places.index, view, offset)?;
     let targets = match (picked.hidden, picked.entries.first()) {
         (Some(def), _) => places.item(def),
         (None, Some(entry)) => places.definition(entry),
@@ -223,45 +228,91 @@ pub(crate) fn definition(
 }
 
 /// `textDocument/declaration` at `offset` (X §2.3): on a function that
-/// satisfies an interface, the interface functions it provides; else the
-/// definition. A function that provides only `show` answers its
-/// definition, since the builtin `Show` has no source (D-1478).
+/// satisfies an interface, the interface functions it provides, read from
+/// [`provided_by`] as hover reads them (G2-Q5, D-2153), so the builtin
+/// types homed at the function's module count too, and only interfaces
+/// the cursor's module can name (G2-Q4, D-2152); else the definition. An
+/// `@external` answers its definition (X §2.3). A function that provides
+/// only `show` answers its definition, since the builtin `Show` has no
+/// source (D-1478).
 pub(crate) fn declaration(
-    index: Index<'_>,
+    analyzed: &Analyzed,
     view: ModuleView<'_>,
     offset: TextSize,
 ) -> Option<NavAnswer> {
-    let picked = pick(index, view, offset)?;
+    let places = Places::of(analyzed);
+    let picked = pick(places.index, view, offset)?;
     if let Some(&SymbolEntry {
         meaning: Meaning::Item(def),
         ..
     }) = picked.entries.first().copied()
     {
-        let places = Places { index };
-        let targets: Vec<NavTarget> = provided(index.snapshot(), view, def)
+        let snapshot = places.snapshot();
+        let mut provided: Vec<DefId> = provided_by(analyzed, view, def)
             .into_iter()
-            .flat_map(|f| places.item(f))
+            .filter(|p| nameable(snapshot, view, p.iface))
+            .map(|p| p.provided)
             .collect();
-        if !targets.is_empty() {
+        provided.sort_unstable();
+        provided.dedup();
+        let targets: Vec<NavTarget> = provided.into_iter().flat_map(|f| places.item(f)).collect();
+        // Targets first: `is_external` may parse a std module, which a
+        // function that provides only `show` never needs.
+        if !targets.is_empty() && !is_external(places, def) {
             return answer(picked.origin, targets);
         }
     }
     // No provided function has a place, as the builtin `Show`'s `show`
     // has none: the definition is the nearest answer (D-1478).
-    definition(index, view, offset)
+    definition(analyzed, view, offset)
+}
+
+/// Whether the function `def` carries `@external` (§12.5): from its
+/// module's resolution, or, for a module the run keeps none of, as std's
+/// in a package run, from the tree [`Places::with_tree`] reads.
+fn is_external(places: Places<'_>, def: DefId) -> bool {
+    let snapshot = places.snapshot();
+    if let Some(item) = snapshot
+        .module(def.module)
+        .and_then(ModuleView::resolved)
+        .and_then(|resolved| resolved.item(def.index))
+    {
+        return !item.attrs.externals.is_empty();
+    }
+    let Some(span) = snapshot
+        .interfaces()
+        .get(def.module)
+        .and_then(|iface| iface.item(def.index))
+        .and_then(|item| item.span)
+    else {
+        return false;
+    };
+    places
+        .with_tree(span.file, |tree| {
+            tree.root()
+                .token_at_offset(span.range.start())
+                .and_then(SyntaxToken::parent)
+                .and_then(FnDecl::cast)
+                .is_some_and(|decl| {
+                    decl.attrs()
+                        .any(|attr| attr.name().is_some_and(|name| name.text() == "external"))
+                })
+        })
+        .unwrap_or(false)
 }
 
 /// `textDocument/typeDefinition` at `offset` (X §2.4): the types the
 /// value at the cursor has, user types first, then builtin ones, then
 /// `dyn` interfaces, at most eight.
 pub(crate) fn type_definition(
-    index: Index<'_>,
+    analyzed: &Analyzed,
     view: ModuleView<'_>,
     offset: TextSize,
 ) -> Option<NavAnswer> {
-    let snapshot = index.snapshot();
+    let places = Places::of(analyzed);
+    let snapshot = places.snapshot();
     let mut heads = Heads::default();
-    let origin = if let Some(picked) = pick(index, view, offset) {
+    let origin = if let Some(picked) = pick(places.index, view, offset) {
         let entry = picked.entries.first()?;
         heads.of_entry(snapshot, view, offset, picked.origin, entry);
         picked.origin
@@ -270,7 +321,6 @@ pub(crate) fn type_definition(
         heads.walk(snapshot, ty, Some(owner), 0);
         origin
     };
-    let places = Places { index };
     let mut targets: Vec<NavTarget> = Vec::new();
     for head in heads.ordered() {
         for target in places.head(head) {
@@ -454,13 +504,79 @@ fn answer(origin: TextRange, targets: Vec<NavTarget>) -> Option<NavAnswer> {
     (!targets.is_empty()).then_some(NavAnswer { origin, targets })
 }
 
+/// The targets of item `def`, as definition gives them (X §2.2): its
+/// name and whole declaration, or a builtin item's home file at offset 0
+/// (§7.6). For implementation (X §2.5), which lists many items.
+///
+/// # Errors
+///
+/// `Cancelled`, checked first: a target in a file the snapshot keeps no
+/// tree of, as std's in a package run, may need a parse.
+pub(crate) fn item_targets(
+    analyzed: &Analyzed,
+    def: DefId,
+    cancel: &CancelToken,
+) -> Result<Vec<NavTarget>, RequestError> {
+    cancel.check()?;
+    Ok(Places::of(analyzed).item(def))
+}
+
+/// The trees of the files a snapshot keeps no tree of, such as std's in a
+/// package run, each parsed once per snapshot on first need: `None` for a
+/// file with no text. Definition, declaration, type definition and
+/// implementation share them, so a request that lists many std items
+/// parses none it parsed before (G2 plan §5).
+#[derive(Default)]
+pub(crate) struct TreeMemo(Mutex<BTreeMap<FileId, Option<Arc<SyntaxTree>>>>);
+
+impl TreeMemo {
+    /// The tree of `file` of `snapshot`, which must be the snapshot this
+    /// memo was made for: [`Places::of`] pairs them. The parse runs
+    /// outside the lock; when two requests parse one file at once, the
+    /// first tree stored is kept.
+    fn get(&self, snapshot: &Snapshot, file: FileId) -> Option<Arc<SyntaxTree>> {
+        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = lock().get(&file) {
+            return found.clone();
+        }
+        let parsed = snapshot.source(file).map(|source| {
+            let (tree, _) = cheby_syntax::parse(file, source.text_arc()).into_parts();
+            Arc::new(tree)
+        });
+        lock().entry(file).or_insert(parsed).clone()
+    }
+
+    /// How many files are memoized.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+}
+
+impl fmt::Debug for TreeMemo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let files = self.0.lock().unwrap_or_else(PoisonError::into_inner).len();
+        f.debug_struct("TreeMemo").field("files", &files).finish()
+    }
+}
+
 /// Where things are declared in one snapshot.
 #[derive(Clone, Copy)]
 struct Places<'a> {
     index: Index<'a>,
+    /// The memo of `index`'s snapshot.
+    trees: &'a TreeMemo,
 }
 
 impl<'a> Places<'a> {
+    /// The places of `analyzed`, with its memos.
+    fn of(analyzed: &'a Analyzed) -> Self {
+        Self {
+            index: analyzed.index(),
+            trees: &analyzed.memo.trees,
+        }
+    }
+
     /// The snapshot.
     const fn snapshot(self) -> &'a Snapshot {
         self.index.snapshot()
@@ -636,15 +752,14 @@ impl<'a> Places<'a> {
         .unwrap_or(name)
     }
 
-    /// `f` of the tree of `file`: the run's when it kept one, else a parse
-    /// of the run's text, as for std in a package run.
+    /// `f` of the tree of `file`: the run's when it kept one, else the
+    /// memoized parse of the run's text, as for std in a package run.
     fn with_tree<R>(self, file: FileId, f: impl FnOnce(&SyntaxTree) -> R) -> Option<R> {
         let snapshot = self.snapshot();
         if let Some(tree) = snapshot.module_at(file).and_then(ModuleView::tree) {
             return Some(f(tree));
         }
-        let text: Arc<str> = snapshot.source(file)?.text_arc();
-        let (tree, _) = cheby_syntax::parse(file, text).into_parts();
+        let tree = self.trees.get(snapshot, file)?;
         Some(f(&tree))
     }
 
@@ -676,7 +791,9 @@ impl<'a> Places<'a> {
 }
 
 /// One way a function makes a type satisfy an interface by its name
-/// (§8.2): what declaration (X §2.3) and rename's note (X §3.4) read.
+/// (§8.2): what rename's note (X §3.4) reads. Declaration reads
+/// [`provided_by`] instead, which leaves out an interface the type's
+/// module cannot see (G2-Q5, D-2153; P-3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Provision {
     /// The type that satisfies the interface.
@@ -685,18 +802,6 @@ pub(crate) struct Provision {
     pub interface: DefId,
     /// The interface function the function provides.
     pub provided: DefId,
-}
-
-/// The interface functions the function `def` provides (X §2.3), each
-/// once, in the order of [`provisions`]. `view` is the cursor's module.
-pub(crate) fn provided(snapshot: &Snapshot, view: ModuleView<'_>, def: DefId) -> Vec<DefId> {
-    let mut out: Vec<DefId> = Vec::new();
-    for provision in provisions(snapshot, view, def) {
-        if !out.contains(&provision.provided) {
-            out.push(provision.provided);
-        }
-    }
-    out
 }
 
 /// Each type of `def`'s module (D-045) and interface with a function of

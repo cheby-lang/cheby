@@ -1,0 +1,15 @@
+// @decisions: D-1371, D-1949, D-2167
+// @package: none
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+//! A file outside every package runs as `cheby run FILE` and
+//! `cheby test FILE "script \"name\""`, in the file's folder, with the file
+//! as a plain path (D-1949, D-2167).
+
+fn main() {
+  Nil
+}
+
+test "alone" {
+  assert True
+}

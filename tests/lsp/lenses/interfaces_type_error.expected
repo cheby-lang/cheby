@@ -1,0 +1,78 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Int`, found `String`",
+      "range": {
+        "end": {
+          "character": 13,
+          "line": 44
+        },
+        "start": {
+          "character": 2,
+          "line": 44
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 18,
+                "line": 43
+              },
+              "start": {
+                "character": 15,
+                "line": 43
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "satisfies Show"
+    },
+    "range": {
+      "end": {
+        "character": 10,
+        "line": 12
+      },
+      "start": {
+        "character": 5,
+        "line": 12
+      }
+    }
+  },
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "satisfies ops::Compare when T: ops::Compare"
+    },
+    "range": {
+      "end": {
+        "character": 8,
+        "line": 21
+      },
+      "start": {
+        "character": 5,
+        "line": 21
+      }
+    }
+  }
+]

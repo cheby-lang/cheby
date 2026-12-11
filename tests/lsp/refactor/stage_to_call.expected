@@ -1,0 +1,110 @@
+== diagnostics
+{}
+
+== src/main.cheby:22:8 action Rewrite as a call
+{
+  "actions": [
+    "Rewrite as a call",
+    "Rewrite as calls"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 384,
+        "kind": "refactor",
+        "op": {
+          "kind": "stageToCall",
+          "stage": 1
+        }
+      },
+      "range": [
+        402,
+        402
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "f(g(a))",
+              "range": {
+                "end": {
+                  "character": 8,
+                  "line": 21
+                },
+                "start": {
+                  "character": 12,
+                  "line": 19
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a call"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:25:5 action Rewrite as a call
+{
+  "actions": [
+    "Rewrite as a call",
+    "Rewrite as calls"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 425,
+        "kind": "refactor",
+        "op": {
+          "kind": "stageToCall",
+          "stage": 0
+        }
+      },
+      "range": [
+        431,
+        431
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "g(a)",
+              "range": {
+                "end": {
+                  "character": 8,
+                  "line": 24
+                },
+                "start": {
+                  "character": 12,
+                  "line": 23
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a call"
+  },
+  "showMessage": []
+}

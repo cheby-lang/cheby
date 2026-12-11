@@ -1,0 +1,19 @@
+// @decisions: D-166, D-2152
+//! Implementation on an empty interface is an empty list, since every type
+//! satisfies it. On a type that satisfies nothing with a place, only the
+//! builtin `Show`, nothing is found, which is `null`.
+
+/// Nothing to provide.
+pub interface Marker {}
+//               ^ implementation
+
+/// A tag.
+pub type Tag {
+//         ^ implementation
+  name: String,
+}
+
+fn main() {
+  let t = Tag { name: "a" }
+  assert t.name == "a"
+}

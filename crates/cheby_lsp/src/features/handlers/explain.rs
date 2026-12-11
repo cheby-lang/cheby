@@ -1,8 +1,12 @@
 //! `workspace/executeCommand` and `cheby/explain` (X §8.3, D-1400, D-1693).
 //!
 //! Both are `Workspace` requests: they name no document and read no
-//! snapshot (D-1683). Of the server's commands (D-1378) only
-//! [`EXPLAIN_COMMAND`] is served, so it is the only one `caps` advertises.
+//! snapshot (D-1683). Of the server's commands (D-1378) two are served,
+//! [`EXPLAIN_COMMAND`] and [`NOOP_COMMAND`], so they are the ones `caps`
+//! advertises.
+//!
+//! `cheby.noop`, the command of a lens that only shows a fact (D-1378,
+//! D-2149), is answered `null` with no effect, whatever its arguments.
 //!
 //! `cheby.explain`, the Explain action's command, takes a code. For a
 //! client with `window/showDocument` it writes the explanation that
@@ -35,23 +39,31 @@ use crate::text::uri::path_to_uri;
 /// (X §8.3, D-1378).
 pub(crate) const EXPLAIN_COMMAND: &str = "cheby.explain";
 
+/// The command of a lens that only shows a fact: it does nothing
+/// (D-1378, D-2149).
+pub(crate) const NOOP_COMMAND: &str = "cheby.noop";
+
 /// The page that explains a code, as `codeDescription.href` names it
 /// (X §8.2): the same text as `server::publish`'s, which is private to the
 /// server.
 const DIAGNOSTICS_URL: &str = "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/";
 
-/// `workspace/executeCommand`: `cheby.explain` (module doc).
+/// `workspace/executeCommand`: `cheby.explain` and `cheby.noop` (module
+/// doc).
 ///
 /// # Errors
 ///
 /// `InvalidParams` when the parameters do not have the method's shape,
-/// name another command, or name no registered code.
+/// name another command, or `cheby.explain` names no registered code.
 pub(crate) fn execute_command(
     cx: &RequestCx<'_>,
     _packages: &[&Analyzed],
     params_value: Value,
 ) -> Result<HandlerOutput, RequestError> {
     let command: ExecuteCommandParams = params(params_value)?;
+    if command.command == NOOP_COMMAND {
+        return Ok(HandlerOutput::value(Value::Null));
+    }
     if command.command != EXPLAIN_COMMAND {
         return Err(RequestError::InvalidParams(format!(
             "`workspace/executeCommand`: the server has no command `{}`",
@@ -193,8 +205,14 @@ mod tests {
 
     use cheby_driver::analysis::codes;
 
-    use super::{registered, summary_line, write_in};
-    use crate::features::RequestError;
+    use serde_json::{Value, json};
+
+    use super::{NOOP_COMMAND, execute_command, registered, summary_line, write_in};
+    use crate::features::stdlib::StdService;
+    use crate::features::{CancelToken, RequestCx, RequestError};
+    use crate::server::{ClientCaps, Settings};
+    use crate::text::lines::PositionEncoding;
+    use crate::text::uri::UriMap;
 
     /// A scratch directory, removed on drop.
     struct Dir(PathBuf);
@@ -241,6 +259,44 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(dir.0.join("build")).unwrap().collect();
         assert_eq!(left.len(), 1, "no part file is left");
         let _ = make_writable(&dir.0.join("build"));
+    }
+
+    /// `cheby.noop` answers `null` with no effect, with or without
+    /// arguments, and an unknown command is still `InvalidParams`
+    /// (D-1378, D-2149).
+    #[test]
+    fn noop_answers_null_with_no_effect() {
+        let settings = Settings::default();
+        let caps = ClientCaps {
+            show_document: true,
+            ..ClientCaps::default()
+        };
+        let cancel = CancelToken::new();
+        let std = StdService::none();
+        let uris = UriMap::new();
+        let cx = RequestCx {
+            settings: &settings,
+            caps: &caps,
+            encoding: PositionEncoding::Utf16,
+            cancel: &cancel,
+            std: &std,
+            constants: None,
+            uris: &uris,
+            reports: None,
+        };
+        for arguments in [json!([]), json!(["E0044", 3, { "a": null }])] {
+            let request = json!({ "command": NOOP_COMMAND, "arguments": arguments });
+            let output = execute_command(&cx, &[], request).unwrap();
+            assert_eq!(output.value, Value::Null);
+            assert!(output.effects.is_empty(), "{:?}", output.effects);
+        }
+        let output = execute_command(&cx, &[], json!({ "command": NOOP_COMMAND })).unwrap();
+        assert!(output.effects.is_empty(), "{:?}", output.effects);
+        let other = execute_command(&cx, &[], json!({ "command": "cheby.other" }));
+        assert!(
+            matches!(other, Err(RequestError::InvalidParams(_))),
+            "{other:?}"
+        );
     }
 
     /// A code is read as `cheby explain` reads it, and an unknown one is

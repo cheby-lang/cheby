@@ -1,0 +1,16 @@
+// @decisions: D-2159, D-2166
+//! `case { b => x _ => y }` becomes `case b { True => x False => y }`, titled
+//! with the condition (G2-Q18, D-2166).
+
+fn pick(b: Bool) -> Int {
+  let n = case {
+    b => 1
+    _ => 0
+  }
+  n
+}
+
+fn main() {
+  assert pick(True) == 1
+}
+//> 6:12 action Rewrite as `case` on `b`

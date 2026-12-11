@@ -1,0 +1,17 @@
+// @decisions: D-1340, D-1401, D-2165
+//! A multi-line string in the rest, which moves into the `True` arm, is kept
+//! byte for byte (R-1).
+
+fn banner(loud: Bool) -> String {
+  guard loud else {
+    "quiet"
+  }
+  let text = "LOUD
+  and clear"
+  text
+}
+
+fn main() {
+  assert banner(False) == "quiet"
+}
+//> 6:4 action Rewrite as `case`

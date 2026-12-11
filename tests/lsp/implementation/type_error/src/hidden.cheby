@@ -1,0 +1,14 @@
+//! A type whose functions are less visible than it.
+
+/// Seen everywhere, while its functions are seen in the package only.
+pub type Hidden {
+  n: Int,
+}
+
+fn show(h: Hidden) -> String {
+  "{h.n}"
+}
+
+fn width(h: Hidden) -> Int {
+  h.n
+}

@@ -108,7 +108,10 @@ pub(crate) fn resolve(
         | ActionId::Stub { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
-        | ActionId::Rename { .. } => Err(Refusal("this action has nothing to resolve".to_owned())),
+        | ActionId::Rename { .. }
+        | ActionId::Refactor { .. } => {
+            Err(Refusal("this action has nothing to resolve".to_owned()))
+        }
     }
 }
 

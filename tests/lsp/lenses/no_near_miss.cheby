@@ -1,0 +1,28 @@
+// @decisions: D-2150
+// @requests: codeLens
+//! `Item` satisfies `Show` and misses `Solid` by two of its three
+//! functions, which is no near miss (D-2150): it gets its interface lens
+//! only.
+
+pub interface Solid {
+  fn volume(Self) -> Int
+  fn mass(Self) -> Int
+  fn density(Self) -> Int
+}
+
+type Item {
+  size: Int,
+}
+
+fn volume(item: Item) -> Int {
+  item.size
+}
+
+fn show(item: Item) -> String {
+  "item {item.size}"
+}
+
+fn main() {
+  let item = Item { size: 2 }
+  assert volume(item) == 2 && "{item}" != ""
+}

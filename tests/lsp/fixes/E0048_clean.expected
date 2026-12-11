@@ -82,6 +82,7 @@
 {
   "actions": [
     "Add the missing arguments as `todo`",
+    "Rewrite as a pipe",
     "Explain E0048"
   ],
   "answer": {
@@ -167,6 +168,7 @@
 {
   "actions": [
     "Remove the extra arguments",
+    "Rewrite as a pipe",
     "Explain E0048"
   ],
   "answer": {

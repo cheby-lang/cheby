@@ -1,0 +1,32 @@
+// @decisions: D-2152, D-447
+//! Implementation on a package interface whose one function, `size`, a
+//! few std and builtin types have: the package's type first, then std's,
+//! then the builtin ones at the start of their home files, each group by
+//! module path, then by name.
+
+import std::heap
+import std::list
+import std::map
+import std::set
+
+/// What has a size.
+pub interface Sized {
+//               ^ implementation
+  fn size(Self) -> Int
+}
+
+/// A bag of numbers.
+pub type Bag {
+  items: List<Int>,
+}
+
+pub fn size(b: Bag) -> Int {
+  list::length(b.items)
+}
+
+fn main() {
+  let h = heap::from_list([1])
+  let m = map::from_list([(1, 2)])
+  let s = set::from_list([1])
+  assert heap::size(h) + map::size(m) == set::size(s) + size(Bag { items: [] })
+}

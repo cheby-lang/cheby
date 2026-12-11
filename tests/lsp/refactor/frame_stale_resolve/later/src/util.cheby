@@ -1,0 +1,9 @@
+//! Util.
+
+pub fn helper(n: Int) -> Int {
+  n + 1
+}
+
+pub fn twice(n: Int) -> Int {
+  helper(helper(n))
+}

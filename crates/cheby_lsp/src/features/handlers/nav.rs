@@ -1,9 +1,12 @@
 //! Navigation requests (X §2.2 to §2.7) over `ide::nav`, answered from a
 //! snapshot of the request's text (D-1367):
 //!
-//! - `textDocument/definition`, `declaration` and `typeDefinition`: class
-//!   `Package`, since a target may lie in another open document, whose
-//!   text must be the client's for the target's position to be right.
+//! - `textDocument/definition` and `typeDefinition`: class `Package`,
+//!   since a target may lie in another open document, whose text must be
+//!   the client's for the target's position to be right.
+//!   `textDocument/implementation` is `Package` too, in
+//!   `handlers::implementation` (D-2149).
+//! - `textDocument/declaration`: class `Doc` (plan §1.10).
 //! - `textDocument/references`: class `Package`, for the same reason.
 //! - `textDocument/documentHighlight`: class `Doc`, since it reads only the
 //!   request's own document.
@@ -32,6 +35,10 @@ use crate::server::Effect;
 /// Which go-to requests the client takes `LocationLink`s for, read once
 /// from `initialize`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one switch per client capability"
+)]
 pub(crate) struct LinkCaps {
     /// `textDocument.definition.linkSupport`.
     pub definition: bool,
@@ -39,6 +46,8 @@ pub(crate) struct LinkCaps {
     pub declaration: bool,
     /// `textDocument.typeDefinition.linkSupport`.
     pub type_definition: bool,
+    /// `textDocument.implementation.linkSupport`.
+    pub implementation: bool,
 }
 
 impl LinkCaps {
@@ -55,6 +64,7 @@ impl LinkCaps {
             definition: link("definition"),
             declaration: link("declaration"),
             type_definition: link("typeDefinition"),
+            implementation: link("implementation"),
         }
     }
 }
@@ -232,18 +242,15 @@ pub(crate) fn document_highlight(
     to_value(&highlights).map(HandlerOutput::value)
 }
 
-/// What a go-to request finds at a position of a module.
-type Finder = fn(Index<'_>, ModuleView<'_>, TextSize) -> Option<NavAnswer>;
-
-/// A go-to request at `pos`: `find`'s answer as links when `link`, else as
-/// locations.
+/// A go-to request at `pos`: what `find` finds at a position of a module,
+/// as links when `link`, else as locations.
 fn goto(
     cx: &RequestCx<'_>,
     analyzed: &Analyzed,
     pos: &TextDocumentPositionParams,
     env: &NavEnv<'_>,
     link: bool,
-    find: Finder,
+    find: impl FnOnce(&Analyzed, ModuleView<'_>, TextSize) -> Option<NavAnswer>,
 ) -> Result<HandlerOutput, RequestError> {
     let snapshot = &*analyzed.snapshot;
     let Some(doc) = RequestDoc::of(snapshot, pos, env.std_dir) else {
@@ -251,7 +258,7 @@ fn goto(
     };
     cx.cancel.check()?;
     let offset = doc.offset(pos.position, cx.encoding);
-    let Some(found) = find(analyzed.index(), doc.view, offset) else {
+    let Some(found) = find(analyzed, doc.view, offset) else {
         return Ok(HandlerOutput::value(Value::Null));
     };
     cx.cancel.check()?;

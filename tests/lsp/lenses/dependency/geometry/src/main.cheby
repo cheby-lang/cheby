@@ -1,0 +1,37 @@
+//! Shapes, and a function on an interface of the `base` package.
+
+import base
+
+/// Something with an area.
+pub interface Area {
+  fn area(Self) -> Int
+}
+
+/// Something with an area and a perimeter.
+pub interface Shape {
+  fn area(Self) -> Int
+  fn perimeter(Self) -> Int
+}
+
+/// A circle.
+pub type Circle {
+  r: Int,
+}
+
+/// The circle of radius 1.
+pub fn unit() -> Circle {
+  Circle { r: 1 }
+}
+
+pub fn area(c: Circle) -> Int {
+  c.r * c.r * 3
+}
+
+pub fn name(_c: Circle) -> String {
+  "circle"
+}
+
+/// The name of anything named.
+pub fn describe<T: base::Named>(named: T) -> String {
+  base::Named::name(named)
+}

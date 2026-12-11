@@ -1,0 +1,26 @@
+// @decisions: D-2157, D-2159, D-2162
+//! On the last stage, "Rewrite as a call" would write what "Rewrite as
+//! calls" writes, so only "Rewrite as calls" is listed (D-2162).
+
+fn f(n: Int) -> Int {
+  n + 1
+}
+
+fn g(n: Int) -> Int {
+  n * 2
+}
+
+fn h(n: Int) -> Int {
+  n - 3
+}
+
+fn main() {
+  let a = 1
+  let one = a
+    |> g
+    |> f
+    |> h
+  assert one == 0
+}
+//> 22:8 codeAction refactor.rewrite
+//> 22:8 noAction Rewrite as a call

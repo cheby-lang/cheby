@@ -1,0 +1,17 @@
+// @decisions: D-2157, D-2159
+//! "Rewrite with a callback" on a `use` whose right side is a path: the
+//! path is called with the closure alone (spec §5.10, X §6.7).
+
+fn with_count(f: fn(Int) -> Int) -> Int {
+  f(3)
+}
+
+fn twice() -> Int {
+  use n <- with_count
+  n * 2
+}
+
+fn main() {
+  assert twice() == 6
+}
+//> 10:3 action Rewrite with a callback

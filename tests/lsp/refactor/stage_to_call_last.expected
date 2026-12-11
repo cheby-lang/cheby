@@ -1,0 +1,32 @@
+== diagnostics
+{}
+
+== src/main.cheby:22:8 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 312,
+        "kind": "refactor",
+        "op": {
+          "kind": "pipelineToCalls"
+        }
+      },
+      "range": [
+        339,
+        339
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as calls"
+  }
+]
+
+== src/main.cheby:22:8 noAction Rewrite as a call
+{
+  "actions": [
+    "Rewrite as calls"
+  ]
+}

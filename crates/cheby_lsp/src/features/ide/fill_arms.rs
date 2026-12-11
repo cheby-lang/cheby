@@ -115,7 +115,8 @@ pub(crate) fn resolve(
         | ActionId::Stub { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
-        | ActionId::Rename { .. } => return Err(refuse()),
+        | ActionId::Rename { .. }
+        | ActionId::Refactor { .. } => return Err(refuse()),
     }
     let tree = cx.view.tree().ok_or_else(refuse)?;
     let case = target(cx, tree.root(), range).ok_or_else(refuse)?;

@@ -1,0 +1,138 @@
+== diagnostics
+{}
+
+== src/main.cheby:13:18 implementation
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 19,
+        "line": 12
+      },
+      "start": {
+        "character": 14,
+        "line": 12
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 20
+      },
+      "start": {
+        "character": 0,
+        "line": 17
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 12,
+        "line": 18
+      },
+      "start": {
+        "character": 9,
+        "line": 18
+      }
+    },
+    "targetUri": "src/main.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 19,
+        "line": 12
+      },
+      "start": {
+        "character": 14,
+        "line": 12
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 1,
+        "line": 24
+      },
+      "start": {
+        "character": 0,
+        "line": 16
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 13,
+        "line": 21
+      },
+      "start": {
+        "character": 9,
+        "line": 21
+      }
+    },
+    "targetUri": "<std>/std/heap.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 19,
+        "line": 12
+      },
+      "start": {
+        "character": 14,
+        "line": 12
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/map.cheby"
+  },
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 19,
+        "line": 12
+      },
+      "start": {
+        "character": 14,
+        "line": 12
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 0,
+        "line": 0
+      },
+      "start": {
+        "character": 0,
+        "line": 0
+      }
+    },
+    "targetUri": "<std>/std/set.cheby"
+  }
+]

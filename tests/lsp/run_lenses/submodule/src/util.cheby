@@ -1,0 +1,13 @@
+//! A submodule with tests and a `main` of its own.
+
+pub fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn main() {
+  assert double(1) == 2
+}
+
+test "doubles" {
+  assert double(3) == 6
+}

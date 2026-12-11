@@ -1,0 +1,8 @@
+// @decisions: D-1378, D-2149
+// @steps: execute cheby.noop, execute cheby.noop extra
+//! `cheby.noop`, the command of a fact lens, answers `null` with no
+//! message, whatever its arguments (D-1378, D-2149).
+
+fn main() {
+  Nil
+}

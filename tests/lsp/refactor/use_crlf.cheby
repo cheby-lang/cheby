@@ -1,0 +1,16 @@
+// @decisions: D-2157, D-2159
+//! "Rewrite with a callback" in a file whose lines end with `\r\n`: the
+//! moved lines keep theirs, and the written ones follow the file (P-13).
+
+import std::result
+
+fn next(r: Result<Int, String>) -> Result<Int, String> {
+  use x <- result::try(r)
+  let y = x + 1
+  Ok(y)
+}
+
+fn main() {
+  assert next(Ok(1)) == Ok(2)
+}
+//> 8:3 action Rewrite with a callback

@@ -1,0 +1,22 @@
+// @decisions: D-2157, D-2159
+//! "Rewrite with a callback" keeps each binder as written, its pattern and
+//! its annotation, as the closure's parameter (spec §5.10, X §6.7).
+
+import std::list
+
+fn doubled(xs: List<Int>) -> List<Int> {
+  use x: Int <- list::map(xs)
+  x * 2
+}
+
+fn sums(pairs: List<(Int, Int)>) -> List<Int> {
+  use (a, b): (Int, Int) <- list::map(pairs)
+  a + b
+}
+
+fn main() {
+  assert doubled([1]) == [2]
+  assert sums([(1, 2)]) == [3]
+}
+//> 8:3 action Rewrite with a callback
+//> 13:3 action Rewrite with a callback

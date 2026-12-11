@@ -27,6 +27,7 @@
 {
   "actions": [
     "Use `l::length`",
+    "Rewrite as a pipe",
     "Explain E0042"
   ],
   "answer": {

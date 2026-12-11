@@ -27,6 +27,7 @@
 {
   "actions": [
     "Add the missing function `area`",
+    "Rewrite as a pipe",
     "Explain E0063"
   ],
   "answer": {

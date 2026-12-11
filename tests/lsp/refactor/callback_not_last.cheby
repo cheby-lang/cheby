@@ -1,0 +1,16 @@
+// @decisions: D-2157, D-2159
+//! No "Rewrite with `use`" for a call that a statement follows: the `use`
+//! would take that statement into the callback (X §6.7).
+
+import std::io
+import std::list
+
+fn show(xs: List<Int>) -> Int {
+  list::each(xs, fn(x) { io::println("{x}") })
+  list::length(xs)
+}
+
+fn main() {
+  assert show([1, 2]) == 2
+}
+//> 9:3 noAction Rewrite with `use`

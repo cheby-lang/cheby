@@ -1,6 +1,7 @@
 //! Types and items as text for one module's reader (X §1.5, F §6): hover
-//! reads [`Printer::type_display`] and [`Printer::item_header`], and code
-//! that inserts a type reads [`Printer::type_source`].
+//! reads [`Printer::type_display`] and [`Printer::item_header`], hover and
+//! the lens titles read [`Printer::def_name`] for a type or interface named
+//! alone, and code that inserts a type reads [`Printer::type_source`].
 //!
 //! Every text names what the module imports as the module writes it
 //! (D-1384): `import a::b as c` shows `c::T`, never `b::T`. Diagnostics
@@ -12,8 +13,8 @@
 //! text for a type that names one (D-1678). Displays are unchanged.
 
 use cheby_driver::analysis::{
-    DefId, DefKind, DepView, DisplayCx, Generics, ImportNames, ItemSig, ModulePath, ModuleView,
-    Namespace, Res, SigOpts, Snapshot, Ty, TyKind, builtin, display, item_signature,
+    DefId, DefKind, DepView, DisplayCx, Generics, ImportNames, ItemSig, ModuleId, ModulePath,
+    ModuleView, Namespace, Res, SigOpts, Snapshot, Ty, TyKind, builtin, display, item_signature,
     missing_imports, structure_visible,
 };
 
@@ -85,6 +86,49 @@ impl<'s> Printer<'s> {
     /// type belongs to.
     pub(crate) fn type_display(&self, ty: Ty, generics: Option<&Generics>) -> String {
         display(ty, &self.cx(generics))
+    }
+
+    /// `def` as the module writes it (D-1384): by an imported name, through
+    /// the name it binds to the module, else D-463's form. This is
+    /// `cheby_iface`'s rule for a type's head, for names shown alone, as hover
+    /// and the lens titles show them.
+    pub(crate) fn def_name(&self, def: DefId) -> String {
+        let names = &self.snapshot.globals().names;
+        if let Some(&bound) = self.imports.items.get(&def) {
+            return names.get(bound).to_owned();
+        }
+        let name = self
+            .snapshot
+            .interfaces()
+            .get(def.module)
+            .and_then(|iface| iface.item(def.index))
+            .map_or("?", |item| names.get(item.name));
+        let table = self.snapshot.table();
+        let (module, segment) = if def.module == ModuleId::BUILTIN {
+            let homed = (!builtin::is_prelude(def))
+                .then(|| builtin::HOMES.iter().find(|(home, _)| *home == def))
+                .flatten();
+            let Some(&(_, segment)) = homed else {
+                return name.to_owned();
+            };
+            let home = builtin::home_path(segment);
+            if self.view.path() == Some(&home) {
+                return name.to_owned();
+            }
+            (table.find(&home), segment)
+        } else if def.module == self.view.id() {
+            return name.to_owned();
+        } else {
+            let segment = table
+                .get(def.module)
+                .and_then(|info| info.path.segments().last())
+                .map_or("?", String::as_str);
+            (Some(def.module), segment)
+        };
+        let binding = module
+            .and_then(|m| self.imports.modules.get(&m))
+            .map_or(segment, |&bound| names.get(bound));
+        format!("{binding}::{name}")
     }
 
     /// Whether `ty` is unknown at its head, which hover says as "unknown"

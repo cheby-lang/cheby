@@ -1,0 +1,22 @@
+// @decisions: D-1401, D-2159
+//! A type error elsewhere in the file does not stop a refactor; only a
+//! grammar error does (X §1.3). The applied edit leaves the error as it
+//! was.
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let n = double(3)
+  let m = n
+    |> double
+  let wrong: String = m
+  assert n + m == 18
+}
+//> 15:11 action Rewrite as a pipe
+//> 17:5 action Rewrite as calls

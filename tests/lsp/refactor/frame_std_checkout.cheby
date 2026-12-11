@@ -1,0 +1,17 @@
+// @package: std-checkout
+// @probes: open
+// @open: std/probe_frame_std_checkout.cheby
+// @decisions: D-1700, D-2159
+//! In a std checkout a probe module gets refactors as a package's module
+//! does, and a resolve runs `verify` on the checkout's session (D-1700).
+
+/// Twice `n`.
+pub fn double(n: Int) -> Int {
+  n * 2
+}
+
+/// Four times `n`.
+pub fn quad(n: Int) -> Int {
+  double(double(n))
+}
+//> 15:3 action Rewrite as a pipe

@@ -1,0 +1,19 @@
+// @decisions: D-2152
+//! Implementation answers with places in other modules: links, since the
+//! standard client takes them for implementation, as definition does.
+
+import app::shapes
+import app::squares
+
+/// What has an area.
+pub interface Area {
+//              ^ implementation
+  fn area(Self) -> Float
+  //   ^ implementation
+}
+
+fn main() {
+  let c = shapes::Circle { r: 1.0 }
+  //                 ^ implementation
+  assert shapes::area(c) == squares::area(squares::Square { side: 1.0 })
+}

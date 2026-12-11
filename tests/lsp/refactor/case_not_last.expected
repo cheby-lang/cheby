@@ -1,0 +1,16 @@
+== diagnostics
+{}
+
+== src/main.cheby:7:12 noAction Rewrite as `guard`
+{
+  "actions": [
+    "Rewrite as `case` without a subject"
+  ]
+}
+
+== src/main.cheby:15:4 noAction Rewrite as `guard`
+{
+  "actions": [
+    "Rewrite as `case` without a subject"
+  ]
+}

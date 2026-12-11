@@ -1,0 +1,16 @@
+// @package: std-checkout
+// @probes: open
+// @open: std/probe_std_checkout.cheby
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+// @decisions: D-1700, D-2167
+//! A std checkout shows no run lens, though the probe is one of its own
+//! modules: std's tests run through `cargo xtask test-std` (D-2167).
+
+pub fn one() -> Int {
+  1
+}
+
+test "one is one" {
+  assert one() == 1
+}

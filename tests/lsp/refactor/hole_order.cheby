@@ -1,0 +1,26 @@
+// @decisions: D-498, D-1401, D-2159, D-2176
+//! S-3: a first hole on a callee that is not a path needs the left side or
+//! the callee pure (D-1401, D-2176): `seed() |> mk(1)(_, 2)` would call
+//! `mk(1)` before `seed()`, so it gets no pipe to call; `seed() |> add(_, 2)` does.
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn seed() -> Int {
+  7
+}
+
+fn mk(n: Int) -> fn(Int, Int) -> Int {
+  fn(a, b) { a + b + n }
+}
+
+fn main() {
+  let one = seed()
+    |> mk(1)(_, 2)
+  let two = seed()
+    |> add(_, 2)
+  assert one + two == 19
+}
+//> 20:5 noAction Rewrite as calls
+//> 22:5 action Rewrite as calls

@@ -1,0 +1,27 @@
+// @decisions: D-1340, D-1401, D-2159, D-2163, D-2164
+//! `case` to guard on a `Bool`: in either arm order, the `True` arm is the
+//! result and the `False` arm the `else` block, `guard c else { b }` (G2-Q16,
+//! D-2164). A block arm's statements move as one slice.
+
+fn positive(n: Int) -> Int {
+  case n > 0 {
+    True => n
+    False => 0
+  }
+}
+
+fn negative(n: Int) -> Int {
+  case n < 0 {
+    False => 0
+    True => {
+      let m = 0 - n
+      m
+    }
+  }
+}
+
+fn main() {
+  assert positive(1) + negative(-2) == 3
+}
+//> 7:4 action Rewrite as `guard`
+//> 14:4 action Rewrite as `guard`

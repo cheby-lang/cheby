@@ -1,0 +1,17 @@
+// @decisions: D-1401, D-2159
+//! R-2's probe: a comment at the end of the last argument's line moves
+//! with the argument, and a line break follows it, so the `|>` written
+//! after it stays code.
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn main() {
+  let n = 3
+  let one = double(
+    n, // the input
+  )
+  assert one == 6
+}
+//> 12:13 action Rewrite as a pipe

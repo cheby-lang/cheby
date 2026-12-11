@@ -145,6 +145,7 @@
 {
   "actions": [
     "Add the missing function `size`",
+    "Rewrite as a pipe",
     "Explain E0063"
   ],
   "answer": {
@@ -210,6 +211,26 @@
 
 == std/probe_fix_stub.cheby:38:18 codeAction
 [
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 718,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        726,
+        726
+      ],
+      "uri": "std/probe_fix_stub.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
   {
     "command": {
       "arguments": [

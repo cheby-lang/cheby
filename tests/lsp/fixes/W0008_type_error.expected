@@ -151,6 +151,7 @@
 {
   "actions": [
     "Drop the `else`",
+    "Rewrite as `case`",
     "Explain W0008"
   ],
   "answer": {

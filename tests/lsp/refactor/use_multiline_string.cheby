@@ -1,0 +1,18 @@
+// @decisions: D-1401, D-2157, D-2159
+//! "Rewrite with a callback" moves a string over lines byte for byte: the
+//! formatter indents the moved lines, never the string's own (R-1).
+
+import std::result
+
+fn label(r: Result<String, String>) -> Result<String, String> {
+  use name <- result::try(r)
+  let text = "name: {name}
+  indented
+end"
+  Ok(text)
+}
+
+fn main() {
+  assert label(Ok("a")) == Ok("name: a\n  indented\nend")
+}
+//> 8:3 action Rewrite with a callback

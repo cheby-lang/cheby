@@ -1,0 +1,16 @@
+// @decisions: D-1401, D-1690
+//! The `standard` client, like Zed 1.27, cannot show a `disabled` action, so
+//! a rewrite that would drop a comment is left out (D-1690).
+
+fn between_arms(v: Option<Int>) -> Int {
+  case v {
+    Some(x) => x
+    // between
+    _ => 0
+  }
+}
+
+fn main() {
+  assert between_arms(None) == 0
+}
+//> 6:4 codeAction refactor.rewrite

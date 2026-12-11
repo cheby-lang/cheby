@@ -1,0 +1,15 @@
+// @decisions: D-2149, D-2167
+// @settings: {"clientCommands": ["cheby.runTest"]}
+// @requests: codeLens
+// @steps: edit unsaved
+//! A document with unsaved changes shows the lenses of its buffer: the
+//! test the edit adds gets one, though a click runs the saved file
+//! (D-2167).
+
+fn main() {
+  Nil
+}
+
+test "saved" {
+  assert True
+}

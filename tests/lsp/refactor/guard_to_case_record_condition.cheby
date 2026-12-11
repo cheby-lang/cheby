@@ -1,0 +1,20 @@
+// @decisions: D-1340, D-2165
+//! A condition that holds `Point { x: 0, y: 0 }` would end at `Point` as a
+//! subject (spec §5.9.6), so it gains parentheses, as a reparse decides
+//! (R-16).
+
+type Point {
+  Point { x: Int, y: Int },
+}
+
+fn origin(p: Point) -> Int {
+  guard p == Point { x: 0, y: 0 } else {
+    1
+  }
+  0
+}
+
+fn main() {
+  assert origin(Point { x: 0, y: 0 }) == 0
+}
+//> 11:4 action Rewrite as `case`

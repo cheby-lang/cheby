@@ -1,0 +1,21 @@
+// @decisions: D-2157, D-2159
+//! Refactors are listed in source order of their constructs (R-19): on
+//! `adder`, the pipeline's "Rewrite as calls", whose construct starts at
+//! `n`, comes before the call's two rewrites, which the provider lists
+//! first.
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn adder(n: Int) -> fn(Int) -> Int {
+  fn(a) { a + n }
+}
+
+fn main() {
+  let n = 3
+  let one = n
+    |> (adder(double(n)))
+  assert one == 9
+}
+//> 18:9 codeAction refactor.rewrite

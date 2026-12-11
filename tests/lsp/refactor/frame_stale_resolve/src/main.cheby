@@ -1,0 +1,14 @@
+// @decisions: D-1389, D-1711, D-1731, D-2159
+// @steps: close src/util.cheby, disk later
+//! A closed file that changed on disk between the listing and the resolve:
+//! the resolve answers the action with no `edit` and a warning that gives
+//! the reason, as a stale fix does (D-1731), and the package is swept
+//! (D-1711). The new text adds a function and no diagnostic, so the
+//! published lists do not depend on when the sweep's run lands.
+
+import app::util
+
+fn main() {
+  assert util::helper(1) == 2
+}
+//> 12:10 action Rewrite as a pipe

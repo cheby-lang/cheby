@@ -456,12 +456,30 @@ impl Paths {
         uri.to_owned()
     }
 
+    /// `text` as goldens show it when it is a plain path in the platform's
+    /// form, as a run lens carries its `cwd` and file (D-2167): `<root>` or
+    /// `<root>/…` at or below the session's root, `<std>/…` below the
+    /// materialized std, with `/` separators. `None` for any other text,
+    /// a path outside both included (G2 plan §1.10, R-3).
+    #[must_use]
+    pub fn mask(&self, text: &str) -> Option<String> {
+        if !absolute(text, cfg!(windows)) {
+            return None;
+        }
+        let root = self.root.to_string_lossy();
+        let canonical = self.canonical.to_string_lossy();
+        mask_on(text, &[&root, &canonical], cfg!(windows))
+    }
+
     /// `value` with every `file:` URI, as a string or as an object key,
-    /// shown by [`Paths::display`].
+    /// shown by [`Paths::display`], and every other string that is a plain
+    /// path at or below the root or below the materialized std shown by
+    /// [`Paths::mask`].
     #[must_use]
     pub fn normalize(&self, value: &Value) -> Value {
         match value {
             Value::String(s) if s.starts_with("file:") => Value::String(self.display(s)),
+            Value::String(s) => self.mask(s).map_or_else(|| value.clone(), Value::String),
             Value::Array(items) => Value::Array(items.iter().map(|v| self.normalize(v)).collect()),
             Value::Object(map) => Value::Object(
                 map.iter()
@@ -478,6 +496,74 @@ impl Paths {
             other => other.clone(),
         }
     }
+}
+
+/// Whether `text` is an absolute path on the platform `windows` names:
+/// `/…` on Unix; a drive path, `C:\x` or `C:/x`, or a UNC path, `\\host`
+/// or `//host`, the verbatim prefix included, on Windows.
+fn absolute(text: &str, windows: bool) -> bool {
+    if !windows {
+        return text.starts_with('/');
+    }
+    let bytes = text.as_bytes();
+    let drive = bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && matches!(bytes.get(2), Some(b'/' | b'\\'));
+    drive || text.starts_with(r"\\") || text.starts_with("//")
+}
+
+/// [`Paths::mask`] with the roots and the platform given, so the Windows
+/// rules run on every platform. `windows` reads a drive path, `C:\x`, and
+/// a UNC path, `\\host\share`, with `\` or `/` and without the verbatim
+/// prefix that `canonicalize` adds, and compares paths ignoring ASCII case,
+/// as Windows does. A root matches whole components only, and is tried
+/// before the materialized std, as [`Paths::display`] tries them. A text of
+/// more than one line is no path.
+fn mask_on(text: &str, roots: &[&str], windows: bool) -> Option<String> {
+    if text.contains(['\n', '\r']) {
+        return None;
+    }
+    let slashed = |path: &str| {
+        if windows {
+            uri::strip_verbatim(path).replace('\\', "/")
+        } else {
+            path.to_owned()
+        }
+    };
+    let path = slashed(text);
+    if !absolute(&path, windows) {
+        return None;
+    }
+    for root in roots {
+        let root = slashed(root);
+        let root = root.trim_end_matches('/');
+        if root.is_empty() {
+            continue;
+        }
+        let Some((head, rest)) = path.split_at_checked(root.len()) else {
+            continue;
+        };
+        let same = if windows {
+            head.eq_ignore_ascii_case(root)
+        } else {
+            head == root
+        };
+        if !same {
+            continue;
+        }
+        if rest.is_empty() || rest == "/" {
+            return Some("<root>".to_owned());
+        }
+        if let Some(below) = rest.strip_prefix('/') {
+            return Some(format!("<root>/{below}"));
+        }
+    }
+    if let Some((_, rest)) = path.split_once("/lsp/std-src/")
+        && let Some((_, below)) = rest.split_once('/')
+    {
+        return Some(format!("<std>/{below}"));
+    }
+    None
 }
 
 /// One `cheby lsp` process.
@@ -1365,6 +1451,98 @@ mod tests {
             "<tmp>/cheby-explain/E0044.md"
         );
         assert_eq!(shown(&["work", "p", "src", "main.cheby"]), "src/main.cheby");
+    }
+
+    /// A plain path, as a run lens carries its `cwd` and file (D-2167),
+    /// shows below `<root>` or `<std>` with `/` separators, and one
+    /// outside both stays as it is (G2 plan §1.10, R-3).
+    #[test]
+    fn plain_paths_are_masked() {
+        let unix = ["/work/p"];
+        let on_unix = |text: &str| mask_on(text, &unix, false);
+        assert_eq!(on_unix("/work/p").as_deref(), Some("<root>"));
+        assert_eq!(on_unix("/work/p/").as_deref(), Some("<root>"));
+        assert_eq!(
+            on_unix("/work/p/src/main.cheby").as_deref(),
+            Some("<root>/src/main.cheby")
+        );
+        assert_eq!(
+            on_unix("/cache/lsp/std-src/0123abcd/std/io.cheby").as_deref(),
+            Some("<std>/std/io.cheby")
+        );
+        // Outside the root, a root that is only a prefix of a component,
+        // and text that is no absolute path.
+        assert_eq!(on_unix("/elsewhere/main.cheby"), None);
+        assert_eq!(on_unix("/work/p2/main.cheby"), None);
+        assert_eq!(on_unix("/Work/P/main.cheby"), None);
+        assert_eq!(on_unix("src/main.cheby"), None);
+        assert_eq!(on_unix("cheby"), None);
+        assert_eq!(on_unix(r"C:\work\p\main.cheby"), None);
+        // The root before the materialized std, as `Paths::display` tries
+        // them; a text of two lines is no path.
+        assert_eq!(
+            on_unix("/work/p/x/lsp/std-src/h/std/io.cheby").as_deref(),
+            Some("<root>/x/lsp/std-src/h/std/io.cheby")
+        );
+        assert_eq!(on_unix("/work/p/a\nnot a path"), None);
+        assert_eq!(on_unix("/work/p/a\r\n"), None);
+        let windows = [r"C:\work\p"];
+        let on_windows = |text: &str| mask_on(text, &windows, true);
+        assert_eq!(
+            on_windows(r"C:\work\p\src\main.cheby").as_deref(),
+            Some("<root>/src/main.cheby")
+        );
+        assert_eq!(on_windows(r"c:\Work\P").as_deref(), Some("<root>"));
+        assert_eq!(
+            on_windows(r"\\?\C:\work\p\a.cheby").as_deref(),
+            Some("<root>/a.cheby")
+        );
+        assert_eq!(
+            on_windows(r"C:\cache\lsp\std-src\0123abcd\std\io.cheby").as_deref(),
+            Some("<std>/std/io.cheby")
+        );
+        assert_eq!(on_windows(r"D:\other\main.cheby"), None);
+        assert_eq!(on_windows(r"C:\work\p2\x.cheby"), None);
+        assert_eq!(on_windows("/work/p/main.cheby"), None);
+        assert_eq!(on_windows(r"C:work\p"), None);
+        assert_eq!(
+            on_windows("C:/work/p/src/main.cheby").as_deref(),
+            Some("<root>/src/main.cheby")
+        );
+        assert_eq!(on_windows("cheby"), None);
+        // Through `normalize` on this platform: a run lens's argument
+        // beside a URI, which keeps its own form.
+        let base = std::env::temp_dir().join("work").join("p");
+        let paths = Paths::new(&base);
+        let file = base.join("src").join("main.cheby");
+        let outside = std::env::temp_dir().join("other").join("main.cheby");
+        let lens = json!({
+            "command": ["cheby", "run", file.to_string_lossy()],
+            "cwd": base.to_string_lossy(),
+            "uri": uri::path_to_uri(&file).unwrap(),
+            "outside": outside.to_string_lossy(),
+        });
+        assert_eq!(
+            paths.normalize(&lens),
+            json!({
+                "command": ["cheby", "run", "<root>/src/main.cheby"],
+                "cwd": "<root>",
+                "uri": "src/main.cheby",
+                "outside": outside.to_string_lossy(),
+            })
+        );
+        // A path in the root's canonical form, as a server that resolved
+        // links reports it, is masked too.
+        let linked = Paths {
+            root: std::env::temp_dir().join("link"),
+            canonical: std::env::temp_dir().join("real"),
+        };
+        let real = std::env::temp_dir().join("real").join("main.cheby");
+        assert_eq!(
+            linked.mask(&real.to_string_lossy()).as_deref(),
+            Some("<root>/main.cheby")
+        );
+        assert_eq!(linked.mask("main.cheby"), None);
     }
 
     #[test]

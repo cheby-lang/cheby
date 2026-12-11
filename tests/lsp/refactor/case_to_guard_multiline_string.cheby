@@ -1,0 +1,19 @@
+// @decisions: D-1340, D-1401
+//! A multi-line string in the moved block is kept byte for byte: its inner
+//! line keeps its place (R-1).
+
+fn banner(loud: Bool) -> String {
+  case loud {
+    True => {
+      let text = "LOUD
+  and clear"
+      text
+    }
+    False => "quiet"
+  }
+}
+
+fn main() {
+  assert banner(False) == "quiet"
+}
+//> 6:4 action Rewrite as `guard`

@@ -1,0 +1,165 @@
+== diagnostics
+{}
+
+== src/main.cheby:17:13 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 346,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        346,
+        346
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  }
+]
+
+== src/main.cheby:17:13 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 346,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        346,
+        346
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "double(\n    // inside\n    n,\n  )\n    |> add(_, 1",
+              "range": {
+                "end": {
+                  "character": 2,
+                  "line": 22
+                },
+                "start": {
+                  "character": 12,
+                  "line": 16
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:25:13 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 488,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        488,
+        488
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "n // the input\n    |> double",
+              "range": {
+                "end": {
+                  "character": 3,
+                  "line": 26
+                },
+                "start": {
+                  "character": 12,
+                  "line": 24
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:29:15 codeAction refactor.rewrite
+[]
+
+== src/main.cheby:35:5 codeAction refactor.rewrite
+[]
+
+== src/main.cheby:39:5 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 834,
+        "kind": "refactor",
+        "op": {
+          "kind": "stageToCall",
+          "stage": 0
+        }
+      },
+      "range": [
+        840,
+        840
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a call"
+  }
+]
+
+== src/main.cheby:40:5 codeAction refactor.rewrite
+[]

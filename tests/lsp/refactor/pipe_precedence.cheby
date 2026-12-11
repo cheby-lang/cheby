@@ -1,0 +1,26 @@
+// @decisions: D-1749, D-2159, D-2160
+//! A piped argument that binds less tightly than `|>` gets parentheses,
+//! decided by reparsing: `less(a < b)` gives `(a < b) |> less`. A call under
+//! `+`, an operand of an operator that binds as tightly as `|>` or more,
+//! gets no call to pipe, since its pipe would need parentheses (D-2160).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn less(b: Bool) -> Int {
+  case b {
+    True => 1
+    False => 0
+  }
+}
+
+fn main() {
+  let a = 1
+  let b = 2
+  let one = less(a < b)
+  let two = double(a) + 1
+  assert one + two == 4
+}
+//> 21:13 action Rewrite as a pipe
+//> 22:13 noAction Rewrite as a pipe

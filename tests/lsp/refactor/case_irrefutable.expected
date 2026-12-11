@@ -1,0 +1,32 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "W0010",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0010.md"
+      },
+      "message": "this arm can never match\nthe arms before it match every value it matches\nhelp: remove the arm, or move it before the arms that cover it",
+      "range": {
+        "end": {
+          "character": 5,
+          "line": 9
+        },
+        "start": {
+          "character": 4,
+          "line": 9
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ]
+}
+
+== src/main.cheby:8:4 noAction Rewrite as `let guard`
+{
+  "actions": []
+}

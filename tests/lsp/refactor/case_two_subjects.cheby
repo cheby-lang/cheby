@@ -1,0 +1,15 @@
+// @decisions: D-1401
+//! A `case` on two subjects has no guard form: not offered.
+
+fn both(a: Bool, b: Bool) -> Int {
+  case a, b {
+    True, True => 1
+    _, _ => 0
+  }
+}
+
+fn main() {
+  assert both(True, True) == 1
+}
+//> 5:4 noAction Rewrite as `let guard`
+//> 5:4 noAction Rewrite as `guard`

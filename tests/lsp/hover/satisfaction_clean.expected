@@ -1,0 +1,236 @@
+== diagnostics
+{}
+
+== src/main.cheby:10:16 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub interface Twice: Show {\n  fn twice(Self) -> Self\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by 1 type of the package.\n\n---\n\nWhat doubles."
+  },
+  "range": {
+    "end": {
+      "character": 19,
+      "line": 9
+    },
+    "start": {
+      "character": 14,
+      "line": 9
+    }
+  }
+}
+
+== src/main.cheby:16:16 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub interface Shape {\n  fn show(Self) -> String\n  fn area(Self) -> Float\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by no loaded type.\n\n---\n\nWhat shows and has an area."
+  },
+  "range": {
+    "end": {
+      "character": 19,
+      "line": 15
+    },
+    "start": {
+      "character": 14,
+      "line": 15
+    }
+  }
+}
+
+== src/main.cheby:23:16 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub interface Sized {\n  fn size(Self) -> Int\n  fn label(Self) -> String\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by 1 type of the package.\n\n---\n\nWhat has a size and a label."
+  },
+  "range": {
+    "end": {
+      "character": 19,
+      "line": 22
+    },
+    "start": {
+      "character": 14,
+      "line": 22
+    }
+  }
+}
+
+== src/main.cheby:30:16 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub interface Anything\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by every type.\n\n---\n\nWhat every type satisfies."
+  },
+  "range": {
+    "end": {
+      "character": 22,
+      "line": 29
+    },
+    "start": {
+      "character": 14,
+      "line": 29
+    }
+  }
+}
+
+== src/main.cheby:34:11 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub type Point {\n  x: Int,\n  y: Int,\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfies `Show`, `Twice` and `ops::Add`.\n\nAlmost `Shape`: `lsp_test` has no function `area(Point) -> Float`.\n\n---\n\nA point."
+  },
+  "range": {
+    "end": {
+      "character": 14,
+      "line": 33
+    },
+    "start": {
+      "character": 9,
+      "line": 33
+    }
+  }
+}
+
+== src/main.cheby:41:11 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub type Pair<T> {\n  left: T,\n  right: T,\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfies `ops::Compare` when `T: ops::Compare`.\n\n---\n\nA pair of values."
+  },
+  "range": {
+    "end": {
+      "character": 13,
+      "line": 40
+    },
+    "start": {
+      "character": 9,
+      "line": 40
+    }
+  }
+}
+
+== src/main.cheby:48:11 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub type Rope {\n  text: String,\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfies `Sized`.\n\n---\n\nA piece of text."
+  },
+  "range": {
+    "end": {
+      "character": 13,
+      "line": 47
+    },
+    "start": {
+      "character": 9,
+      "line": 47
+    }
+  }
+}
+
+== src/main.cheby:54:11 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub type Spot = Point\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfies `Show`, `Twice` and `ops::Add`.\n\nAlmost `Shape`: `lsp_test` has no function `area(Point) -> Float`.\n\n---\n\nA point by another name."
+  },
+  "range": {
+    "end": {
+      "character": 13,
+      "line": 53
+    },
+    "start": {
+      "character": 9,
+      "line": 53
+    }
+  }
+}
+
+== src/main.cheby:61:11 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub type Coords = (Int, Int)\n```\n\n---\n\nDefined in `lsp_test`.\n\n---\n\nTwo numbers."
+  },
+  "range": {
+    "end": {
+      "character": 15,
+      "line": 60
+    },
+    "start": {
+      "character": 9,
+      "line": 60
+    }
+  }
+}
+
+== src/main.cheby:65:9 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub fn add(a: Point, b: Point) -> Point\n```\n\n---\n\nDefined in `lsp_test`.\n\nMakes `Point` satisfy `ops::Add`.\n\n---\n\nAdds two points."
+  },
+  "range": {
+    "end": {
+      "character": 10,
+      "line": 64
+    },
+    "start": {
+      "character": 7,
+      "line": 64
+    }
+  }
+}
+
+== src/main.cheby:71:9 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub fn show(p: Point) -> String\n```\n\n---\n\nDefined in `lsp_test`.\n\nMakes `Point` satisfy `Show` and `Twice`.\n\n---\n\nShows a point."
+  },
+  "range": {
+    "end": {
+      "character": 11,
+      "line": 70
+    },
+    "start": {
+      "character": 7,
+      "line": 70
+    }
+  }
+}
+
+== src/main.cheby:78:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub fn add(a: Point, b: Point) -> Point\n```\n\n---\n\n`+` calls this function.\n\nDefined in `lsp_test`.\n\n---\n\nAdds two points."
+  },
+  "range": {
+    "end": {
+      "character": 5,
+      "line": 77
+    },
+    "start": {
+      "character": 4,
+      "line": 77
+    }
+  }
+}
+
+== src/main.cheby:83:9 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub fn compare<T: ops::Compare>(a: Pair<T>, b: Pair<T>) -> Order\n```\n\n---\n\nDefined in `lsp_test`.\n\nMakes `Pair` satisfy `ops::Compare` when `T: ops::Compare`.\n\n---\n\nCompares two pairs by their left values."
+  },
+  "range": {
+    "end": {
+      "character": 14,
+      "line": 82
+    },
+    "start": {
+      "character": 7,
+      "line": 82
+    }
+  }
+}

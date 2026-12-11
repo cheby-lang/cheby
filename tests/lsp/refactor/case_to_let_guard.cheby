@@ -1,0 +1,15 @@
+// @decisions: D-1340, D-1341, D-1401, D-2164
+//! `Some(x)` then `_`: the first arm is the result, `let guard Some(x) = v
+//! else { 0 }`, then `x + 1`. The `_` arm binds nothing (D-1341).
+
+fn next(v: Option<Int>) -> Int {
+  case v {
+    Some(x) => x + 1
+    _ => 0
+  }
+}
+
+fn main() {
+  assert next(Some(1)) == 2
+}
+//> 6:4 action Rewrite as `let guard`

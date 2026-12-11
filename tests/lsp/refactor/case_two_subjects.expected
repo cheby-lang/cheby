@@ -1,0 +1,12 @@
+== diagnostics
+{}
+
+== src/main.cheby:5:4 noAction Rewrite as `let guard`
+{
+  "actions": []
+}
+
+== src/main.cheby:5:4 noAction Rewrite as `guard`
+{
+  "actions": []
+}

@@ -325,7 +325,7 @@ fn advertised(encoding: &str) -> Value {
             "codeActionKinds": ["quickfix", "refactor.rewrite", "source.organizeImports", "source"],
             "resolveProvider": true,
         },
-        "executeCommandProvider": { "commands": ["cheby.explain"] },
+        "executeCommandProvider": { "commands": ["cheby.explain", "cheby.noop"] },
         "foldingRangeProvider": true,
         "hoverProvider": true,
         "completionProvider": {
@@ -337,9 +337,11 @@ fn advertised(encoding: &str) -> Value {
         "definitionProvider": true,
         "declarationProvider": true,
         "typeDefinitionProvider": true,
+        "implementationProvider": true,
         "referencesProvider": true,
         "documentHighlightProvider": true,
         "callHierarchyProvider": true,
+        "codeLensProvider": { "resolveProvider": false },
         "documentLinkProvider": { "resolveProvider": false },
         "workspaceSymbolProvider": true,
         "renameProvider": { "prepareProvider": true },
@@ -572,6 +574,232 @@ fn inlay_settings_refresh_the_clients_hints() {
     let refresh = client.wait_request("workspace/inlayHint/refresh");
     assert!(refresh.params.is_null(), "{refresh:?}");
     assert_eq!(client.settings()["inlayHints"]["enable"], false);
+    client.stop();
+}
+
+/// D-2149, A §12.3: a change of `lenses.*` asks a client that takes it
+/// for its lenses again; a change of another group does not, and a client
+/// without `refreshSupport` is never asked.
+#[test]
+fn lens_settings_change_refreshes_lenses() {
+    let push = |client: &Client, settings: Value| {
+        client.notify(
+            "workspace/didChangeConfiguration",
+            json!({ "settings": { "cheby": settings } }),
+        );
+    };
+    let (mut client, _) = Client::start(
+        json!({ "capabilities": { "workspace": {
+            "codeLens": { "refreshSupport": true },
+            "inlayHint": { "refreshSupport": true },
+        } } }),
+        Vec::new(),
+    );
+    // Answered after every request the main loop sent before it.
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 0);
+    push(&client, json!({ "lenses": { "provides": true } }));
+    let refresh = client.wait_request("workspace/codeLens/refresh");
+    assert!(refresh.params.is_null(), "{refresh:?}");
+    assert_eq!(client.settings()["lenses"]["provides"], true);
+    assert_eq!(lens_refreshes(&client), 1);
+    // Only an inlay key changes: the inlay hints are refreshed, the lenses
+    // are not.
+    push(
+        &client,
+        json!({ "lenses": { "provides": true }, "inlayHints": { "enable": false } }),
+    );
+    client.wait_request("workspace/inlayHint/refresh");
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 1);
+    client.stop();
+
+    let (mut client, _) = Client::start(json!({ "capabilities": {} }), Vec::new());
+    push(&client, json!({ "lenses": { "provides": true } }));
+    assert_eq!(client.settings()["lenses"]["provides"], true);
+    assert_eq!(lens_refreshes(&client), 0);
+    client.stop();
+}
+
+/// A §12.3, R-5, D-2167: a change of `clientCommands`, which decides the
+/// run lenses, asks a client that takes it for its lenses again; the same
+/// list again does not, and a client without `refreshSupport` is never
+/// asked.
+#[test]
+fn client_commands_change_refreshes_lenses() {
+    let push = |client: &Client, settings: Value| {
+        client.notify(
+            "workspace/didChangeConfiguration",
+            json!({ "settings": { "cheby": settings } }),
+        );
+    };
+    let (mut client, _) = Client::start(
+        json!({ "capabilities": { "workspace": {
+            "codeLens": { "refreshSupport": true },
+            "inlayHint": { "refreshSupport": true },
+        } } }),
+        Vec::new(),
+    );
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 0);
+    push(&client, json!({ "clientCommands": ["cheby.runTest"] }));
+    let refresh = client.wait_request("workspace/codeLens/refresh");
+    assert!(refresh.params.is_null(), "{refresh:?}");
+    assert_eq!(
+        client.settings()["clientCommands"],
+        json!(["cheby.runTest"])
+    );
+    assert_eq!(lens_refreshes(&client), 1);
+    // The same list with an inlay key changed: no lens refresh.
+    push(
+        &client,
+        json!({ "clientCommands": ["cheby.runTest"], "inlayHints": { "enable": false } }),
+    );
+    client.wait_request("workspace/inlayHint/refresh");
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 1);
+    push(
+        &client,
+        json!({
+            "clientCommands": ["cheby.runTest", "cheby.runMain"],
+            "inlayHints": { "enable": false },
+        }),
+    );
+    client.wait_request("workspace/codeLens/refresh");
+    client.settings();
+    assert_eq!(lens_refreshes(&client), 2);
+    client.stop();
+
+    let (mut client, _) = Client::start(json!({ "capabilities": {} }), Vec::new());
+    push(&client, json!({ "clientCommands": ["cheby.runTest"] }));
+    assert_eq!(
+        client.settings()["clientCommands"],
+        json!(["cheby.runTest"])
+    );
+    assert_eq!(lens_refreshes(&client), 0);
+    client.stop();
+}
+
+/// The `workspace/codeLens/refresh` requests among those `client` got.
+fn lens_refreshes(client: &Client) -> usize {
+    client
+        .requests
+        .iter()
+        .filter(|request| request.method == "workspace/codeLens/refresh")
+        .count()
+}
+
+/// The lens refreshes a client gets in a package of `main` and `b`,
+/// counted after each of three edits of `b`: the first before any lens
+/// was asked for, the second after a lens of `main` was served, and the
+/// third with no lens asked for since the refresh the second sent.
+/// `refresh` is the client's `refreshSupport`, and `enable` the setting
+/// `lenses.enable`.
+fn lens_refreshes_after_edits(name: &str, refresh: bool, enable: bool) -> Vec<usize> {
+    let package = Temp::package(name, &[("src/main.cheby", MAIN), ("src/b.cheby", B)]);
+    let main = package.at("src/main.cheby");
+    let b = package.at("src/b.cheby");
+    let params = package.params(&json!({
+        "capabilities": { "workspace": { "codeLens": { "refreshSupport": refresh } } },
+        "initializationOptions": {
+            "analysis": { "debounceMs": 0 },
+            "lenses": { "enable": enable },
+        },
+    }));
+    let (mut client, _) = Client::start(params, Vec::new());
+    open(&client, &main, MAIN, 1);
+    open(&client, &b, B, 1);
+    client.wait_publish(&main, |p| p["version"] == 1);
+    client.wait_publish(&b, |p| p["version"] == 1);
+    // The settings of `initialize` may refresh once, before any lens.
+    client.settings();
+    let base = lens_refreshes(&client);
+    let edited = |version: i32| format!("{B}{}", "\n".repeat(usize::try_from(version).unwrap()));
+    let edit = |client: &mut Client, version: i32| {
+        change(client, &b, &edited(version), version);
+        client.wait_publish(&b, |p| p["version"] == version);
+        // Answered after every request the main loop sent for the run.
+        client.settings();
+        lens_refreshes(client).checked_sub(base).unwrap()
+    };
+    let mut counts = vec![edit(&mut client, 2)];
+    let lenses = client.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": uri(&main) } }),
+    );
+    let expected = if enable { json!([]) } else { Value::Null };
+    assert_eq!(lenses, Ok(expected));
+    counts.push(edit(&mut client, 3));
+    counts.push(edit(&mut client, 4));
+    client.stop();
+    counts
+}
+
+/// D-2149: after a new snapshot of a package whose lens was served since
+/// the last refresh, a client that takes it is asked for its lenses again,
+/// once; never before any lens was served, with `lenses.enable: false`,
+/// or for a client without `refreshSupport`.
+#[test]
+fn new_snapshot_refreshes_lenses() {
+    assert_eq!(
+        lens_refreshes_after_edits("lens_refresh", true, true),
+        [0, 1, 1]
+    );
+    assert_eq!(
+        lens_refreshes_after_edits("lens_refresh_disabled", true, false),
+        [0, 0, 0]
+    );
+    assert_eq!(
+        lens_refreshes_after_edits("lens_refresh_unsupported", false, true),
+        [0, 0, 0]
+    );
+}
+
+/// D-2149: a new snapshot refreshes the lenses only when a lens of that
+/// package was served. With a lens of the root package served, an edit in
+/// `other/`, a package of its own by its nearer `cheby.toml`, sends no
+/// refresh, and an edit in the root package then sends one.
+#[test]
+fn new_snapshot_refreshes_only_a_served_package() {
+    const OTHER_MANIFEST: &str = "name = \"other\"\nversion = \"0.1.0\"\n";
+    let package = Temp::package(
+        "lens_refresh_two",
+        &[
+            ("src/main.cheby", MAIN),
+            ("src/b.cheby", B),
+            ("other/cheby.toml", OTHER_MANIFEST),
+            ("other/src/main.cheby", MAIN),
+        ],
+    );
+    let main = package.at("src/main.cheby");
+    let b = package.at("src/b.cheby");
+    let other = package.at("other/src/main.cheby");
+    let params = package.params(&json!({
+        "capabilities": { "workspace": { "codeLens": { "refreshSupport": true } } },
+    }));
+    let (mut client, _) = Client::start(params, Vec::new());
+    open(&client, &main, MAIN, 1);
+    open(&client, &b, B, 1);
+    open(&client, &other, MAIN, 1);
+    for path in [&main, &b, &other] {
+        client.wait_publish(path, |p| p["version"] == 1);
+    }
+    client.settings();
+    let base = lens_refreshes(&client);
+    let lenses = client.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": uri(&main) } }),
+    );
+    assert_eq!(lenses, Ok(json!([])));
+    let mut edit = |path: &Path, text: &str| {
+        change(&client, path, &format!("{text}\n"), 2);
+        client.wait_publish(path, |p| p["version"] == 2);
+        // Answered after every request the main loop sent for the run.
+        client.settings();
+        lens_refreshes(&client).checked_sub(base).unwrap()
+    };
+    assert_eq!(edit(&other, MAIN), 0, "another package's snapshot");
+    assert_eq!(edit(&b, B), 1, "the served package's snapshot");
     client.stop();
 }
 

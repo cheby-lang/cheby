@@ -1,0 +1,33 @@
+// @decisions: D-1376, D-2150
+// @settings: {"lenses": {"interfaces": false}}
+// @requests: codeLens
+//! With `lenses.interfaces` off (D-1376), `Cube`, which has a near miss,
+//! gets no lens at all: neither its interface lens nor its near-miss lens.
+
+import std::int
+
+pub interface Shape {
+  fn area(Self) -> Int
+  fn perimeter(Self) -> Int
+}
+
+pub type Cube {
+  side: Int,
+}
+
+pub fn area(cube: Cube) -> Int {
+  cube.side * cube.side
+}
+
+pub fn compare(a: Cube, b: Cube) -> Order {
+  int::compare(a.side, b.side)
+}
+
+fn show(cube: Cube) -> String {
+  "cube {cube.side}"
+}
+
+fn main() {
+  let cube = Cube { side: 2 }
+  assert area(cube) == 4 && compare(cube, cube) == Equal && show(cube) != ""
+}

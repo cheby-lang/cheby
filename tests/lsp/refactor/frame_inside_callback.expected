@@ -1,0 +1,10 @@
+== diagnostics
+{}
+
+== src/main.cheby:9:38 codeAction refactor.rewrite
+[]
+
+== src/main.cheby:9:38 noAction Rewrite as a pipe
+{
+  "actions": []
+}

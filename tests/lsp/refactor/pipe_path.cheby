@@ -1,0 +1,25 @@
+// @decisions: D-498, D-1401, D-2157, D-2159
+//! Call to pipe, "Rewrite as a pipe" (D-2159), on a call with a path
+//! callee: one argument gives `x |> f`, more give a hole where the piped
+//! argument stood, which with the first argument piped moves nothing
+//! (D-498). It is listed at the callee, a parenthesis or a comma (D-2157).
+
+fn double(n: Int) -> Int {
+  n * 2
+}
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn main() {
+  let n = 3
+  let one = double(n)
+  let two = add(n, 1)
+  let three = add(n, 2)
+  assert one + two + three == 15
+}
+//> 17:13 codeAction refactor.rewrite
+//> 17:13 action Rewrite as a pipe
+//> 18:18 codeAction refactor.rewrite
+//> 19:18 action Rewrite as a pipe

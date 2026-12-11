@@ -1,0 +1,14 @@
+== diagnostics
+{}
+
+== src/main.cheby:10:3 noAction Rewrite with `use`
+{
+  "actions": []
+}
+
+== src/main.cheby:15:6 noAction Rewrite with `use`
+{
+  "actions": [
+    "Rewrite as calls"
+  ]
+}

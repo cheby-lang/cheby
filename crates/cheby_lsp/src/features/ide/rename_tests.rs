@@ -1023,6 +1023,47 @@ fn would_cause_counts_the_rest() {
     );
 }
 
+/// D-2159: a refactor's refusal says "Applying the rewrite", in D-1731's
+/// form, and counts the rest as D-1671 does.
+#[test]
+fn a_refactor_refusal_says_applying_the_rewrite() {
+    let introduced = |place: &str, message: &str| Introduced {
+        at: place.to_owned(),
+        path: PathBuf::from("src/main.cheby"),
+        diagnostic: PlainDiagnostic {
+            code: codes::SHADOWED_NAME,
+            severity: Severity::Error,
+            message: message.to_owned(),
+            range: None,
+            primary_message: String::new(),
+            related: Vec::new(),
+            notes: Vec::new(),
+            helps: Vec::new(),
+        },
+    };
+    assert_eq!(
+        would_cause(
+            &[introduced("src/main.cheby:4:7", "`x` is already bound")],
+            Action::Refactor
+        ),
+        "Applying the rewrite would cause: error[E0044]: `x` is already bound at \
+         src/main.cheby:4:7"
+    );
+    let two = [
+        introduced("src/main.cheby:4:7", "`x` is already bound"),
+        introduced("src/main.cheby:9:3", "y"),
+    ];
+    assert_eq!(
+        would_cause(&two, Action::Refactor),
+        "Applying the rewrite would cause: error[E0044]: `x` is already bound at \
+         src/main.cheby:4:7 and 1 more"
+    );
+    assert_eq!(
+        would_cause(&[], Action::Refactor),
+        "Applying the rewrite would cause an error"
+    );
+}
+
 /// D-1668, D-1698: a rename that would bind a name used unresolved is
 /// refused, for a local here.
 #[test]

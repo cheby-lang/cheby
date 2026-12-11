@@ -1,0 +1,64 @@
+== diagnostics
+{}
+
+== src/main.cheby:18:9 codeAction refactor.rewrite
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 392,
+        "kind": "refactor",
+        "op": {
+          "kind": "pipelineToCalls"
+        }
+      },
+      "range": [
+        402,
+        402
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as calls"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 402,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        402,
+        402
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 402,
+        "kind": "refactor",
+        "op": {
+          "kind": "callsToPipeline"
+        }
+      },
+      "range": [
+        402,
+        402
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipeline"
+  }
+]

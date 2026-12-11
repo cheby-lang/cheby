@@ -1,0 +1,15 @@
+// @decisions: D-1341, D-1401, D-2164
+//! Both arms bind: whichever arm became the `else` block, it could not read
+//! its value (D-1341), so `case` to guard is not offered.
+
+fn value(r: Result<Int, Int>) -> Int {
+  case r {
+    Ok(x) => x
+    Err(e) => e
+  }
+}
+
+fn main() {
+  assert value(Ok(1)) == 1
+}
+//> 6:4 noAction Rewrite as `let guard`

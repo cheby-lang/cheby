@@ -1,0 +1,108 @@
+== diagnostics
+{}
+
+== src/main.cheby:17:13 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 376,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        376,
+        376
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "seed()\n    |> add(_",
+              "range": {
+                "end": {
+                  "character": 22,
+                  "line": 16
+                },
+                "start": {
+                  "character": 12,
+                  "line": 16
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:18:25 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 403,
+        "kind": "refactor",
+        "op": {
+          "arg": 1,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        415,
+        416
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "n\n    |> add(seed(), _",
+              "range": {
+                "end": {
+                  "character": 25,
+                  "line": 17
+                },
+                "start": {
+                  "character": 12,
+                  "line": 17
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}

@@ -1,0 +1,63 @@
+== diagnostics
+{}
+
+== src/main.cheby:20:5 action Rewrite as a call
+{
+  "actions": [
+    "Rewrite as a call"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 516,
+        "kind": "refactor",
+        "op": {
+          "kind": "stageToCall",
+          "stage": 0
+        }
+      },
+      "range": [
+        527,
+        527
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "rows([1, 2])",
+              "range": {
+                "end": {
+                  "character": 11,
+                  "line": 19
+                },
+                "start": {
+                  "character": 11,
+                  "line": 18
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a call"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:21:5 codeAction refactor.rewrite
+[]
+
+== src/main.cheby:21:5 noAction Rewrite as calls
+{
+  "actions": []
+}

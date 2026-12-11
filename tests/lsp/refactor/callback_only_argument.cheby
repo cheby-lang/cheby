@@ -1,0 +1,16 @@
+// @decisions: D-2157, D-2159
+//! "Rewrite with `use`" on a call whose only argument is the closure writes
+//! `use p <- f`, which calls `f` with the callback alone (spec §5.10).
+
+fn with_count(f: fn(Int) -> Int) -> Int {
+  f(3)
+}
+
+fn twice() -> Int {
+  with_count(fn(n) { n * 2 })
+}
+
+fn main() {
+  assert twice() == 6
+}
+//> 10:3 action Rewrite with `use`

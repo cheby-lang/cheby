@@ -1,0 +1,16 @@
+// @decisions: D-1401, D-2163
+//! A `case` with missing rows, here E0061, is not known to mean what it
+//! says: `case` to guard is not offered (D-1401).
+
+fn name(n: Int) -> String {
+  case n {
+    0 => "zero"
+    1 => "one"
+  }
+}
+
+fn main() {
+  assert name(0) == "zero"
+}
+//> 6:4 noAction Rewrite as `let guard`
+//> 6:4 noAction Rewrite as `guard`

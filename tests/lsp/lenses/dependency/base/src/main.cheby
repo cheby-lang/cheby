@@ -1,0 +1,12 @@
+//! Interfaces that only a direct dependent can name.
+
+/// Something with a name.
+pub interface Named {
+  fn name(Self) -> String
+}
+
+/// Something with a name and a tag.
+pub interface Tagged {
+  fn name(Self) -> String
+  fn tag(Self) -> String
+}

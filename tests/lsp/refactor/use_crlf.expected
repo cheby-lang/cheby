@@ -1,0 +1,54 @@
+== diagnostics
+{}
+
+== src/main.cheby:8:3 action Rewrite with a callback
+{
+  "actions": [
+    "Rewrite with a callback"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 264,
+        "kind": "refactor",
+        "op": {
+          "kind": "useToCallback"
+        }
+      },
+      "range": [
+        264,
+        264
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "result::try(r, fn(x) {\r\n    let y = x + 1\r\n    Ok(y)\r\n  }",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 9
+                },
+                "start": {
+                  "character": 2,
+                  "line": 7
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite with a callback"
+  },
+  "showMessage": []
+}

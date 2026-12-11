@@ -1,0 +1,40 @@
+// @decisions: D-1341, D-2166, D-2181
+//! Rewrites that change which part is checked first are offered on the
+//! syntax, and resolve refuses one with the error it would cause (D-2181).
+//! With no expected type, `case b` to guard checks the `False` arm first,
+//! as the `else` block, where `fn(w) { w.name }` needs the type that the
+//! `True` arm fixed: E0057. A `False`-first `case b` to subjectless swaps
+//! its arms (D-2166), with the same error.
+
+type User {
+  User { name: String },
+}
+
+fn true_first(b: Bool, u: User) -> String {
+  let f = {
+    case b {
+      True => fn(w: User) { w.name }
+      False => fn(w) { w.name }
+    }
+  }
+  f(u)
+}
+
+fn false_first(b: Bool, u: User) -> String {
+  let f = {
+    case b {
+      False => fn(w: User) { w.name }
+      True => fn(w) { w.name }
+    }
+  }
+  f(u)
+}
+
+fn main() {
+  let a = true_first(True, User { name: "ann" })
+  let b = false_first(True, User { name: "bob" })
+  assert a != b
+}
+//> 15:5 codeAction refactor.rewrite
+//> 15:5 action Rewrite as `guard`
+//> 25:5 action Rewrite as `case` without a subject

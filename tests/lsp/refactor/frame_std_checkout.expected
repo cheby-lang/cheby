@@ -1,0 +1,56 @@
+== diagnostics
+{}
+
+== std/probe_frame_std_checkout.cheby:15:3 action Rewrite as a pipe
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite as a pipeline"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 375,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        375,
+        375
+      ],
+      "uri": "std/probe_frame_std_checkout.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "n)\n  |> double",
+              "range": {
+                "end": {
+                  "character": 19,
+                  "line": 14
+                },
+                "start": {
+                  "character": 9,
+                  "line": 14
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "std/probe_frame_std_checkout.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  "showMessage": []
+}

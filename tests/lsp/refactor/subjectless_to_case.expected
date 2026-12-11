@@ -1,0 +1,54 @@
+== diagnostics
+{}
+
+== src/main.cheby:6:12 action Rewrite as `case` on `b`
+{
+  "actions": [
+    "Rewrite as `case` on `b`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 187,
+        "kind": "refactor",
+        "op": {
+          "kind": "subjectlessToCase"
+        }
+      },
+      "range": [
+        188,
+        188
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "b {\n    True => 1\n    False",
+              "range": {
+                "end": {
+                  "character": 5,
+                  "line": 7
+                },
+                "start": {
+                  "character": 15,
+                  "line": 5
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `case` on `b`"
+  },
+  "showMessage": []
+}

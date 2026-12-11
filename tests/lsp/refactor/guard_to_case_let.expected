@@ -1,0 +1,54 @@
+== diagnostics
+{}
+
+== src/main.cheby:6:4 action Rewrite as `case`
+{
+  "actions": [
+    "Rewrite as `case`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 202,
+        "kind": "refactor",
+        "op": {
+          "kind": "guardToCase"
+        }
+      },
+      "range": [
+        203,
+        203
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "case v {\n    Some(x) => {\n      x + 1\n    }\n    _ => {\n      0\n    }\n  }",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 8
+                },
+                "start": {
+                  "character": 2,
+                  "line": 5
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as `case`"
+  },
+  "showMessage": []
+}

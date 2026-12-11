@@ -1,0 +1,37 @@
+//! A point that shows, measures and frames itself.
+
+/// What has a size, seen only in this module.
+priv interface Sized {
+  fn size(Self) -> Int
+}
+
+/// A point.
+pub type Point {
+//         ^ implementation
+  x: Int,
+  y: Int,
+}
+
+pub fn show(p: Point) -> String {
+  "({p.x}, {p.y})"
+}
+
+pub fn width(p: Point) -> Int {
+  p.x
+}
+
+pub fn border(p: Point) -> String {
+  "|{p.y}|"
+}
+
+pub fn size(p: Point) -> Int {
+  p.y
+}
+
+pub fn doubled(p: Point) -> Int {
+  twice(p)
+}
+
+priv fn twice<T: Sized>(x: T) -> Int {
+  Sized::size(x) * 2
+}

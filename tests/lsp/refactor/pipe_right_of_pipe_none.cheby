@@ -1,0 +1,16 @@
+// @decisions: D-2157, D-2159, D-2160
+//! A call that is a pipe's right side gets no call to pipe (X §6.7). With
+//! no hole it is E0028, so pipe to call gets nothing there either.
+
+fn adder(n: Int) -> fn(Int) -> Int {
+  fn(a) { a + n }
+}
+
+fn main() {
+  let n = 3
+  let one = n
+    |> adder(1)
+  assert one == 4
+}
+//> 12:8 noAction Rewrite as a pipe
+//> 12:8 noAction Rewrite as calls

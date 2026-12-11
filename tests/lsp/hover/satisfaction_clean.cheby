@@ -1,0 +1,110 @@
+// @decisions: D-064, D-166, D-1386, D-2150, D-2152, D-2153, D-2154
+//! Hover on satisfaction: what a type satisfies, under which
+//! condition, and what it nearly satisfies; what a function makes
+//! satisfy what; how many types satisfy an interface.
+
+import std::ops
+import std::string
+
+/// What doubles.
+pub interface Twice: Show {
+//             ^ hover
+  fn twice(Self) -> Self
+}
+
+/// What shows and has an area.
+pub interface Shape {
+//             ^ hover
+  fn show(Self) -> String
+  fn area(Self) -> Float
+}
+
+/// What has a size and a label.
+pub interface Sized {
+//             ^ hover
+  fn size(Self) -> Int
+  fn label(Self) -> String
+}
+
+/// What every type satisfies.
+pub interface Anything {}
+//             ^ hover
+
+/// A point.
+pub type Point {
+//        ^ hover
+  x: Int,
+  y: Int,
+}
+
+/// A pair of values.
+pub type Pair<T> {
+//        ^ hover
+  left: T,
+  right: T,
+}
+
+/// A piece of text.
+pub type Rope {
+//        ^ hover
+  text: String,
+}
+
+/// A point by another name.
+pub type Spot = Point
+//        ^ hover
+
+/// The names of points.
+pub type Names = List<String>
+
+/// Two numbers.
+pub type Coords = (Int, Int)
+//        ^ hover
+
+/// Adds two points.
+pub fn add(a: Point, b: Point) -> Point {
+//      ^ hover
+  Point { x: a.x + b.x, y: a.y + b.y }
+}
+
+/// Shows a point.
+pub fn show(p: Point) -> String {
+//      ^ hover
+  "({p.x}, {p.y})"
+}
+
+/// Doubles a point.
+pub fn twice(p: Point) -> Point {
+  p + p
+  // ^ hover
+}
+
+/// Compares two pairs by their left values.
+pub fn compare<T: ops::Compare>(a: Pair<T>, b: Pair<T>) -> Order {
+//      ^ hover
+  case a.left < b.left {
+    True => Less
+    False => Equal
+  }
+}
+
+/// The length of a rope.
+pub fn size(r: Rope) -> Int {
+  string::length(r.text)
+}
+
+/// A rope's label.
+pub fn label(r: Rope) -> String {
+  r.text
+}
+
+fn main() {
+  let p = Point { x: 1, y: 2 }
+  let shown = "{p}"
+  let pair = Pair { left: 1, right: 2 }
+  let names: Names = [shown]
+  let coords: Coords = (p.x, p.y)
+  let spot: Spot = twice(p)
+  assert names == ["(1, 2)"] && coords == (1, 2) && spot.x == 2
+  assert compare(pair, pair) == Equal && size(Rope { text: shown }) == 6
+}

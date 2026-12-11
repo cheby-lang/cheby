@@ -1,0 +1,9 @@
+//! A file whose name is no module name, with a `main` and a test.
+
+fn main() {
+  Nil
+}
+
+test "alone" {
+  assert True
+}

@@ -1,0 +1,75 @@
+// @decisions: D-1401, D-1690, D-2157, D-2159
+//! `use_comment_gaps` for the `standard` client, which cannot show a
+//! disabled action, so "Rewrite with a callback" and "Rewrite with `use`"
+//! are not listed where they would drop a comment, and are where the
+//! comment moves with the code around it (D-1401, D-1690).
+
+import std::result
+
+fn two(f: fn(Int, Int) -> Int) -> Int {
+  f(1, 2)
+}
+
+fn between_binders() -> Int {
+  use a, // the first
+    b <- two
+  a + b
+}
+
+fn after_arrow(r: Result<Int, String>) -> Result<Int, String> {
+  use n <- // the call
+    result::try(r)
+  Ok(n)
+}
+
+fn in_argument(r: Result<Int, String>) -> Result<Int, String> {
+  use n <- result::try(result::map(r, fn(m) {
+    // one more
+    m + 1
+  }))
+  Ok(n)
+}
+
+fn end_of_line(r: Result<Int, String>) -> Result<Int, String> {
+  use n <- result::try(r) // the value
+  Ok(n)
+}
+
+fn between_params() -> Int {
+  two(fn(
+    a, // the first
+    b,
+  ) {
+    a + b
+  })
+}
+
+fn after_brace() -> Int {
+  two(fn(a, b) {
+    // the sum
+    a + b
+  })
+}
+
+fn after_last() -> Int {
+  two(fn(a, b) {
+    a + b
+    // the sum
+  })
+}
+
+fn after_closure() -> Int {
+  two(
+    fn(a, b) { a + b },
+    // after the callback
+  )
+}
+
+fn main() {
+  assert between_binders() == 3
+}
+//> 14:3 noAction Rewrite with a callback
+//> 20:3 noAction Rewrite with a callback
+//> 26:3 action Rewrite with a callback
+//> 39:3 noAction Rewrite with `use`
+//> 62:3 noAction Rewrite with `use`

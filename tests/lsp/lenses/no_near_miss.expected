@@ -1,0 +1,22 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "satisfies Show"
+    },
+    "range": {
+      "end": {
+        "character": 9,
+        "line": 12
+      },
+      "start": {
+        "character": 5,
+        "line": 12
+      }
+    }
+  }
+]

@@ -1,0 +1,38 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "satisfies Show"
+    },
+    "range": {
+      "end": {
+        "character": 10,
+        "line": 11
+      },
+      "start": {
+        "character": 5,
+        "line": 11
+      }
+    }
+  },
+  {
+    "command": {
+      "command": "cheby.noop",
+      "title": "satisfies ops::Compare when T: ops::Compare"
+    },
+    "range": {
+      "end": {
+        "character": 8,
+        "line": 20
+      },
+      "start": {
+        "character": 5,
+        "line": 20
+      }
+    }
+  }
+]

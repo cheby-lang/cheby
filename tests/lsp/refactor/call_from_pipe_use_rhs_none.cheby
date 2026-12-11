@@ -1,0 +1,26 @@
+// @decisions: D-2162, D-2175
+//! No "Rewrite as calls" where the pipeline is a `use`'s right side: `use`
+//! calls what the pipe gives with the callback, while a call there would
+//! take the callback as its last argument (spec §5.10). "Rewrite as a
+//! call" on a stage that is not the last stays, since a pipe is left after
+//! `<-`.
+
+import std::list
+
+fn each_of(xs: List<Int>) -> fn(fn(Int) -> Nil) -> Nil {
+  fn(f) { list::each(xs, f) }
+}
+
+fn rows(xs: List<Int>) -> List<Int> {
+  xs
+}
+
+fn main() {
+  use x <- [1, 2]
+    |> rows
+    |> each_of
+  assert x > 0
+}
+//> 20:5 action Rewrite as a call
+//> 21:5 codeAction refactor.rewrite
+//> 21:5 noAction Rewrite as calls

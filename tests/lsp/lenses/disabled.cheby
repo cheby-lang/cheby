@@ -1,0 +1,17 @@
+// @decisions: D-1376
+// @settings: {"lenses": {"enable": false}}
+// @requests: codeLens
+//! With `lenses.enable` off, the answer is `null` (D-1376).
+
+type Point {
+  x: Int,
+}
+
+fn show(p: Point) -> String {
+  "{p.x}"
+}
+
+fn main() {
+  let p = Point { x: 1 }
+  assert "{p}" == "1"
+}

@@ -1,0 +1,24 @@
+// @decisions: D-498, D-2157, D-2159, D-2162
+//! `x |> (mk(c))` is `(mk(c))(x)` when `x` or the right side is pure (D-498):
+//! `n` is, and `seed()` with `(adder(1))` is neither, so that one gets
+//! nothing.
+
+fn adder(n: Int) -> fn(Int) -> Int {
+  fn(a) { a + n }
+}
+
+fn seed() -> Int {
+  7
+}
+
+fn main() {
+  let n = 3
+  let one = n
+    |> (adder(1))
+  let two = seed()
+    |> (adder(1))
+  assert one + two == 12
+}
+//> 17:5 action Rewrite as calls
+//> 17:5 noAction Rewrite as a call
+//> 19:5 noAction Rewrite as calls
