@@ -1082,7 +1082,12 @@ fn habit_words_stay_names() {
     );
     let record_subject = in_fn("  case Point { x: 0 } {\n    Point { x } => x\n  }");
     assert_eq!(helps_of(&record_subject), Vec::<String>::new());
-    assert_eq!(helps_of("type P {\n  P(x: Int)\n}\n"), Vec::<String>::new());
+    // A name before `:` gets no help for a type in lower case, only the
+    // help of named fields in parentheses (D-2188).
+    assert_eq!(
+        helps_of("type P {\n  P(x: Int)\n}\n"),
+        ["named fields go in braces; write `P { x: … }`"]
+    );
     // An argument of a call broken over lines is no assignment, nor a
     // binding with a type.
     assert_eq!(
@@ -1095,6 +1100,85 @@ fn habit_words_stay_names() {
     );
     // `try(…)` may call an imported `result::try`.
     assert_eq!(helps_of(&in_fn("  try(r, f) x")), Vec::<String>::new());
+}
+
+/// The habits that the agents' sessions met (D-2184 to D-2188): a guard
+/// with `if` and a `,` that ends an arm's line get a help whose edit fixes
+/// the error, and the others a help with no edit. One error is left of
+/// each.
+#[test]
+fn habits_of_the_agents_sessions_explain_grammar_errors() {
+    let edited = [
+        (
+            in_fn("  case n {\n    x if x > 3 => 1\n    _ => 0\n  }"),
+            "a guard is written with `when`; write `when`",
+        ),
+        (
+            in_fn("  case b {\n    True => 1,\n    False => 0\n  }"),
+            "arms are separated by line breaks, not `,`",
+        ),
+        (
+            in_fn("  case {\n    b => 1, // one\n    _ => 0\n  }"),
+            "arms are separated by line breaks, not `,`",
+        ),
+    ];
+    for (text, help) in edited {
+        assert_eq!(helps_of(&text), [help], "{text}");
+        let fixed = fixed_by_help(&text);
+        assert_eq!(codes_of(&fixed), Vec::<String>::new(), "{fixed}");
+    }
+    let one_line = "each arm of a `case` starts on its own line";
+    let continues = |op: &str| {
+        format!(
+            "a line continues after an operator, not before one; end the line above with `{op}`"
+        )
+    };
+    let plus = continues("+");
+    let star = continues("*");
+    let ge = continues(">=");
+    let eq = continues("==");
+    let named = "named fields go in braces; write `P { x: … }`";
+    let cases = [
+        // More of the line follows the `,`, so removing it is no fix.
+        (
+            in_fn("  case b { True => 1, False => 0 }"),
+            "arms are separated by line breaks, not `,`",
+        ),
+        (in_fn("  case b { True => 1 False => 0 }"), one_line),
+        (
+            in_fn("  panic \"boom\""),
+            "`panic` takes its message after `as`; write `panic as \"message\"`",
+        ),
+        (
+            in_fn("  todo \"later\""),
+            "`todo` takes its message after `as`; write `todo as \"message\"`",
+        ),
+        (in_fn("  a\n    + b"), plus.as_str()),
+        (in_fn("  a\n    * b"), star.as_str()),
+        (in_fn("  a\n    >= b"), ge.as_str()),
+        (in_fn("  a\n    == b"), eq.as_str()),
+        ("type P {\n  P(x: Int, y: Int),\n}\n".to_owned(), named),
+        (in_fn("  let p = P(x: 1, y: 2)"), named),
+        (in_fn("  case p {\n    P(x: a) => a\n  }"), named),
+        (
+            in_fn("  let p = m::P(1, y: 2)"),
+            "named fields go in braces; write `P { y: … }`",
+        ),
+    ];
+    for (text, _) in &cases {
+        assert_eq!(codes_of(text), ["E0013"], "{text}");
+    }
+    assert_text_helps(&cases);
+    // A mistake in an arm's expression, with no `=>` after it, gets no
+    // help (D-2185), and a `-` that starts a line starts an expression
+    // (D-2187).
+    assert_eq!(
+        helps_of(&in_fn("  case b {\n    True => 1 2\n    False => 0\n  }")),
+        Vec::<String>::new()
+    );
+    assert_eq!(codes_of(&in_fn("  a\n    - b")), Vec::<String>::new());
+    // A lower-case callee takes no named fields.
+    assert_eq!(helps_of(&in_fn("  let p = p(x: 1)")), Vec::<String>::new());
 }
 
 /// The lexer's habits keep E0003 and get a help (D-1930): `?` after an

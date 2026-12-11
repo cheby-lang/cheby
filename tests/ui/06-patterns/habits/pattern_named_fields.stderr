@@ -1,0 +1,8 @@
+error[E0013]: expected `,` or `)`, found `:`
+  --> tests/ui/06-patterns/habits/pattern_named_fields.cheby:13:12
+   |
+13 |     Point(x: a, y: _) => a
+   |            ^
+   |
+   = help: named fields go in braces; write `Point { x: … }`
+

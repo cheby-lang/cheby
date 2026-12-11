@@ -11,7 +11,7 @@
 //! (`desugar.rs`).
 
 use cheby_diag::{Diagnostic, Span, codes};
-use cheby_iface::{CtorFields, DefId, Ice, ItemSig, Ty};
+use cheby_iface::{CtorFields, DefId, Ice, ItemSig, PackageId, Ty};
 use cheby_resolve::Res;
 use cheby_syntax::ast::{Arg, AstNode, CallExpr, Expr, PathExpr};
 
@@ -194,7 +194,7 @@ impl BodyCx<'_> {
             return Ok(self.note_call(callee.syntax().id(), sig));
         }
         let id = self.check_expr(callee, None)?;
-        let sig = self.value_callee(id, arity, spans)?;
+        let sig = self.value_callee(id, arity, spans, stop_word_help(callee))?;
         Ok(self.note_call(callee.syntax().id(), sig))
     }
 
@@ -268,7 +268,7 @@ impl BodyCx<'_> {
                 }
                 CtorFields::Unit => {
                     let (ty, _) = self.ctor_type(def, ctor, spans.callee)?;
-                    self.not_a_function(&ty, spans);
+                    self.not_a_function(&ty, spans, None);
                     Signature::error()
                 }
                 CtorFields::Named(_) => {
@@ -305,12 +305,13 @@ impl BodyCx<'_> {
 
     /// A value of function type as a callee (§5.5). A value whose type is
     /// not known yet becomes a function of `arity` parameters (local,
-    /// monomorphic, D-123).
+    /// monomorphic, D-123). `help` is E0049's help, if it has one.
     pub(crate) fn value_callee(
         &mut self,
         id: ExprId,
         arity: usize,
         spans: CallSpans,
+        help: Option<String>,
     ) -> Result<Signature, Ice> {
         let ty = self.ty_of(id)?;
         let (params, ret) = match self.infcx.resolve(&ty)? {
@@ -326,13 +327,13 @@ impl BodyCx<'_> {
                     ret: Box::new(ret.clone()),
                 };
                 if self.infcx.unify(&ty, &shape)?.is_err() {
-                    self.not_a_function(&ty, spans);
+                    self.not_a_function(&ty, spans, help);
                     return Ok(Signature::error());
                 }
                 (params, ret)
             }
             InferTy::Known(_) | InferTy::Named { .. } | InferTy::Tuple(_) => {
-                self.not_a_function(&ty, spans);
+                self.not_a_function(&ty, spans, help);
                 return Ok(Signature::error());
             }
         };
@@ -366,7 +367,13 @@ impl BodyCx<'_> {
             // stays the error type, so its uses report nothing more
             // (D-1485). A `use` callback is the last argument (§5.10), so
             // it meets the last parameter, as the fact log pairs it.
-            self.arity_error(sig.named.as_ref(), sig.params.len(), args.len(), spans);
+            self.arity_error(
+                sig.named.as_ref(),
+                Some(&sig.target),
+                sig.params.len(),
+                args.len(),
+                spans,
+            );
             let callback = matches!(args.last(), Some(ArgSrc::Callback(_)));
             let ids = if callback && let Some((last, written)) = sig.params.split_last() {
                 let callback_at = args.len().saturating_sub(1);
@@ -601,7 +608,13 @@ impl BodyCx<'_> {
             // As in a call (D-1485): the arguments with a parameter at their
             // written position are the first of `others`, so they line up
             // with `other_params`.
-            self.arity_error(sig.named.as_ref(), sig.params.len(), written.len(), spans);
+            self.arity_error(
+                sig.named.as_ref(),
+                Some(&sig.target),
+                sig.params.len(),
+                written.len(),
+                spans,
+            );
             let ids = self.check_args_with(&others, spans, |n| other_params.get(n), true)?;
             self.note_call_args(sig.fact, ids, Some(hole), false);
             return self.error_expr(spans.call);
@@ -725,22 +738,26 @@ impl BodyCx<'_> {
 
     // ---- errors --------------------------------------------------------
 
-    /// E0049.
-    fn not_a_function(&mut self, ty: &InferTy, spans: CallSpans) {
+    /// E0049, with `help` when it has one.
+    fn not_a_function(&mut self, ty: &InferTy, spans: CallSpans, help: Option<String>) {
         let shown = self.show(ty);
-        self.report(
-            Diagnostic::new(
-                codes::NOT_A_FUNCTION,
-                format!("expected a function, found `{shown}`"),
-            )
-            .with_primary(spans.callee, format!("this has type `{shown}`")),
-        );
+        let diag = Diagnostic::new(
+            codes::NOT_A_FUNCTION,
+            format!("expected a function, found `{shown}`"),
+        )
+        .with_primary(spans.callee, format!("this has type `{shown}`"));
+        self.report(match help {
+            Some(help) => diag.with_help(help),
+            None => diag,
+        });
     }
 
-    /// E0048.
+    /// E0048, with the help of D-2189 when `target` is a std function that
+    /// its table names.
     pub(crate) fn arity_error(
         &mut self,
         callee: Option<&(String, Option<Span>)>,
+        target: Option<&Target>,
         expected: usize,
         given: usize,
         spans: CallSpans,
@@ -762,6 +779,41 @@ impl BodyCx<'_> {
         if let Some((name, Some(decl))) = callee {
             diag = diag.with_secondary(*decl, format!("`{name}` is declared here"));
         }
+        if let Some(help) = target.and_then(|target| self.std_arity_help(target, given)) {
+            diag = diag.with_help(help);
+        }
         self.report(diag);
     }
+
+    /// The help of D-2189 for a call of `target` with `given` arguments: a
+    /// function of a std module that the table names.
+    fn std_arity_help(&self, target: &Target, given: usize) -> Option<&'static str> {
+        let Target::Fn { def, .. } = target else {
+            return None;
+        };
+        let info = self.input.modules.get(def.module)?;
+        let segments = info.path.segments();
+        if info.package != PackageId::STD || segments.first().map(String::as_str) != Some("std") {
+            return None;
+        }
+        let module = segments.get(1..)?.join("::");
+        let name = self.input.name_of(self.own, *def);
+        cheby_resolve::arity_help(&module, name, given)
+    }
+}
+
+/// E0049's help for `panic("m")` or `todo("m")`: the callee is a `panic` or
+/// a `todo` with no message, written as a function (D-2186).
+fn stop_word_help(callee: Expr<'_>) -> Option<String> {
+    if let Expr::Panic(stop) = callee
+        && stop.message().is_none()
+    {
+        return Some(cheby_syntax::panic_help("panic"));
+    }
+    if let Expr::Todo(stop) = callee
+        && stop.message().is_none()
+    {
+        return Some(cheby_syntax::panic_help("todo"));
+    }
+    None
 }

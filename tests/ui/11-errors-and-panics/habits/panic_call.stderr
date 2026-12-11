@@ -1,0 +1,8 @@
+error[E0049]: expected a function, found `Never`
+ --> tests/ui/11-errors-and-panics/habits/panic_call.cheby:7:3
+  |
+7 |   panic("boom")
+  |   ^^^^^ this has type `Never`
+  |
+  = help: `panic` takes its message after `as`; write `panic as "message"`
+

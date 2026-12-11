@@ -317,13 +317,13 @@ impl BodyCx<'_> {
             ret: Box::new(ret),
         });
         let callee = self.check_expr(rhs, Some(&shape))?;
-        let sig = self.value_callee(callee, 1, spans)?;
+        let sig = self.value_callee(callee, 1, spans, None)?;
         let sig = self.note_call(rhs.syntax().id(), sig);
         if matches!(sig.target, Target::Error) {
             return self.propagated_error_expr(span);
         }
         let [param] = &*sig.params else {
-            self.arity_error(None, sig.params.len(), 1, spans);
+            self.arity_error(None, None, sig.params.len(), 1, spans);
             return self.error_expr(span);
         };
         let param = Expected::new(

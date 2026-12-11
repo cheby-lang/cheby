@@ -1,0 +1,39 @@
+error[E0048]: this function takes 2 arguments but 1 argument was supplied
+   --> tests/ui/05-expressions/calls/std_count_arity.cheby:13:21
+    |
+13  |   let a = set::count(s)
+    |                     ^^^ expected 2 arguments
+    |
+   ::: std/set.cheby:364:8
+    |
+364 | pub fn count<T>(s: Set<T>, predicate: fn(T) -> Bool) -> Int {
+    |        ----- `count` is declared here
+    |
+    = help: `set::count` counts the elements a function accepts; the number of elements is `set::size(s)`
+
+error[E0048]: this function takes 2 arguments but 1 argument was supplied
+   --> tests/ui/05-expressions/calls/std_count_arity.cheby:14:21
+    |
+14  |   let b = map::count(m)
+    |                     ^^^ expected 2 arguments
+    |
+   ::: std/map.cheby:361:8
+    |
+361 | pub fn count<K, V>(m: Map<K, V>, predicate: fn(K, V) -> Bool) -> Int {
+    |        ----- `count` is declared here
+    |
+    = help: `map::count` counts the elements a function accepts; the number of elements is `map::size(m)`
+
+error[E0048]: this function takes 2 arguments but 1 argument was supplied
+   --> tests/ui/05-expressions/calls/std_count_arity.cheby:15:22
+    |
+15  |   let c = list::count([1, 2])
+    |                      ^^^^^^^^ expected 2 arguments
+    |
+   ::: std/list.cheby:412:8
+    |
+412 | pub fn count<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Int {
+    |        ----- `count` is declared here
+    |
+    = help: `list::count` counts the elements a function accepts; the number of elements is `list::length(xs)`
+

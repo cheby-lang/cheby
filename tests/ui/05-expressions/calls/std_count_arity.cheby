@@ -1,0 +1,17 @@
+// @mode: check-fail
+// @decisions: D-2189
+//! `count` with one argument keeps E0048 and gets the help that names the
+//! module's function for the number of elements.
+
+import std::list
+import std::map
+import std::set
+
+fn main() {
+  let s = set::from_list([1, 2])
+  let m = map::from_list([(1, "a")])
+  let a = set::count(s)
+  let b = map::count(m)
+  let c = list::count([1, 2])
+  assert a + b + c == 5
+}

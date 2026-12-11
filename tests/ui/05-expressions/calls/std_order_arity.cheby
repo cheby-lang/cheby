@@ -1,0 +1,15 @@
+// @mode: check-fail
+// @decisions: D-2189
+//! `list::sort`, `list::max` and `list::min` with a function keep E0048 and
+//! get the help that names the `_with` form.
+
+import std::int
+import std::list
+
+fn main() {
+  let a = list::sort([2, 1], int::compare)
+  let b = list::max([2, 1], int::compare)
+  let c = list::min([2, 1], int::compare)
+  assert a == [1, 2]
+  assert b == c
+}

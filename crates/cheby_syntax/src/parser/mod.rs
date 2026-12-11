@@ -23,6 +23,7 @@
 mod grammar;
 mod habits;
 
+pub use habits::panic_help;
 pub(crate) use habits::{CAST_HELP, is_cast_target};
 mod input;
 mod recovery;
@@ -34,8 +35,9 @@ use cheby_diag::{Diagnostic, FileId, Span, TextRange, TextSize};
 
 use self::input::{Consumed, Input, NlMode};
 use crate::SyntaxKind::{
-    self, AT, AT_BANG, COMMENT, ELSE_KW, EOF, ERROR, ERROR_TOKEN, FN_KW, GE, GT, L_BRACE, L_BRACK,
-    L_PAREN, LOWER_IDENT, LT, NEWLINE, R_BRACE, R_BRACK, R_PAREN, SHR, WHITESPACE,
+    self, AT, AT_BANG, COMMENT, ELSE_KW, EOF, ERROR, ERROR_TOKEN, FAT_ARROW, FN_KW, GE, GT,
+    L_BRACE, L_BRACK, L_PAREN, LOWER_IDENT, LT, NEWLINE, R_BRACE, R_BRACK, R_PAREN, SHR,
+    WHITESPACE,
 };
 use crate::TokenSet;
 use crate::event::Event;
@@ -75,6 +77,11 @@ fn explain_reserved_words(lexed: &Lexed, text: &str, errors: &mut [Diagnostic]) 
     let tokens = lexed.tokens();
     for diag in errors {
         if diag.code != codes::SYNTAX_ERROR && diag.code != codes::UNEXPECTED_LINE_BREAK {
+            continue;
+        }
+        // The grammar's help names the habit, such as `when` for `if` in
+        // an arm (D-2184).
+        if !diag.helps.is_empty() {
             continue;
         }
         let Some(span) = diag.primary_span() else {
@@ -673,6 +680,25 @@ impl<'a> Parser<'a> {
             help: help.into(),
             edit: Some((self.input.current_range(), replacement.into())),
         });
+    }
+
+    /// Whether a `=>` follows the current token on its line (D-2185).
+    pub(crate) fn fat_arrow_later_on_line(&self) -> bool {
+        let from = self.input.current().raw.saturating_add(1);
+        (from..self.lexed.len())
+            .map(|raw| self.lexed.kind(raw))
+            .take_while(|&kind| !matches!(kind, NEWLINE | EOF))
+            .any(|kind| kind == FAT_ARROW)
+    }
+
+    /// Whether only whitespace and comments follow the current token on its
+    /// line, as for the edit of `;` (D-2185).
+    pub(crate) fn ends_line(&self) -> bool {
+        let from = self.input.current().raw.saturating_add(1);
+        (from..self.lexed.len())
+            .map(|raw| self.lexed.kind(raw))
+            .find(|&kind| !matches!(kind, WHITESPACE | COMMENT))
+            .is_none_or(|kind| matches!(kind, NEWLINE | EOF))
     }
 
     /// Whether the token before the current one ends where it starts, with

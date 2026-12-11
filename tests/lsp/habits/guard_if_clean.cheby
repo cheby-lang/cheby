@@ -1,0 +1,15 @@
+// @decisions: D-1388, D-1393, D-2184, D-1931
+//! The help of `x if … =>` in an arm writes `when` at the `if`, and its
+//! edit is a quick fix titled with the help's text.
+
+fn size(n: Int) -> Int {
+  case n {
+    x if x > 100 => 1
+    _ => 0
+  }
+}
+
+fn main() {
+  assert size(1) == 0
+}
+//> 7:7 action a guard is written with `when`; write `when`

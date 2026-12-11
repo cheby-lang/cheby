@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @decisions: D-2186
+//! `todo` called as a function keeps E0049 and gets the help to write its
+//! message after `as`, with the word as written.
+
+fn area(_size: Int) -> Int {
+  todo("later")
+}
+
+fn main() {
+  let _ = area(3)
+}

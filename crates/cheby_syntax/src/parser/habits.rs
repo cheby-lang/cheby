@@ -22,10 +22,10 @@ use cheby_diag::{Code, Diagnostic, Edit, Help, Span, TextRange, TextSize, codes}
 
 use crate::SyntaxKind::{
     self, AMP, AS_KW, ASSERT_KW, BANG, CARET, COLON, COLON2, COMMA, COMMENT, CONST_KW, DOT, DOT2,
-    EOF, EQ, EQ2, FAT_ARROW, FLOAT_NUMBER, FN_KW, GT, IMPORT_KW, INT_NUMBER, L_BRACE, L_BRACK,
-    L_PAREN, LOWER_IDENT, LT, MINUS, NEQ, NEWLINE, PANIC_KW, PERCENT, PIPE, PIPE2, PLUS, R_BRACE,
-    R_BRACK, R_PAREN, RAW_STRING, SLASH, STAR, STRING_END, STRING_START, THIN_ARROW, TODO_KW,
-    UPPER_IDENT, USE_KW, WHITESPACE,
+    EOF, EQ, EQ2, FAT_ARROW, FLOAT_NUMBER, FN_KW, GE, GT, IMPORT_KW, INT_NUMBER, L_BRACE, L_BRACK,
+    L_PAREN, LE, LOWER_IDENT, LT, MINUS, NEQ, NEWLINE, PANIC_KW, PERCENT, PIPE, PIPE2, PLUS,
+    R_BRACE, R_BRACK, R_PAREN, RAW_STRING, SLASH, STAR, STRING_END, STRING_START, THIN_ARROW,
+    TODO_KW, UPPER_IDENT, USE_KW, WHITESPACE,
 };
 use crate::lexer::Lexed;
 use crate::names::{to_pascal_case, to_snake_case};
@@ -35,6 +35,16 @@ pub(super) const CLOSURE_HELP: &str = "a closure is written `fn(x) { x + 1 }`";
 
 /// The help of `->` or `:` where a `case` arm needs `=>`.
 pub(super) const ARM_ARROW_HELP: &str = "a `case` arm uses `=>`; write `=>`";
+
+/// The help of `if` where an arm's guard belongs (D-2184).
+pub(super) const GUARD_IF_HELP: &str = "a guard is written with `when`; write `when`";
+
+/// The help of a `,` after a `case` arm (D-2185).
+pub(super) const ARM_COMMA_HELP: &str = "arms are separated by line breaks, not `,`";
+
+/// The help of an arm that starts on the line of the arm before it
+/// (D-2185).
+pub(super) const ARM_LINE_HELP: &str = "each arm of a `case` starts on its own line";
 
 /// The help of `:` before a function's return type.
 pub(super) const RETURN_TYPE_HELP: &str = "a return type follows `->`; write `->`";
@@ -110,6 +120,9 @@ struct Habit {
     /// Whether an error at the next token of the line follows only from
     /// this habit (D-1933).
     cascade: bool,
+    /// The parentheses inside which every later grammar error follows from
+    /// this habit (D-2188).
+    group: Option<TextRange>,
 }
 
 impl Habit {
@@ -118,6 +131,7 @@ impl Habit {
             help: help.into(),
             edit: None,
             cascade: false,
+            group: None,
         }
     }
 
@@ -126,6 +140,7 @@ impl Habit {
             help: help.into(),
             edit: Some((range, replacement.into())),
             cascade: false,
+            group: None,
         }
     }
 
@@ -249,6 +264,65 @@ impl<'a> Cx<'a> {
             && before.is_none_or(|j| !matches!(self.kind(j), COMMA | L_PAREN | L_BRACK))
     }
 
+    /// The significant token before `i`, across line breaks.
+    fn prev_any(self, i: usize) -> Option<usize> {
+        (0..i)
+            .rev()
+            .find(|&j| !matches!(self.kind(j), WHITESPACE | COMMENT | NEWLINE))
+    }
+
+    /// Whether `i` is a field name written as in a record, `x:`, right after
+    /// the `(` or a `,` of a list (D-2188).
+    fn field_at(self, i: usize) -> bool {
+        self.kind(i) == LOWER_IDENT
+            && self.next(i).is_some_and(|j| self.kind(j) == COLON)
+            && self
+                .prev_any(i)
+                .is_some_and(|j| matches!(self.kind(j), L_PAREN | COMMA))
+    }
+
+    /// The `(` that is the nearest delimiter still open at `i`, if the
+    /// nearest one is a `(`.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "a match on syntax kinds names only the kinds it handles"
+    )]
+    fn open_paren(self, i: usize) -> Option<usize> {
+        let mut depth = 0_usize;
+        for j in (0..i).rev() {
+            match self.kind(j) {
+                R_PAREN | R_BRACK | R_BRACE => depth = depth.saturating_add(1),
+                L_PAREN | L_BRACK | L_BRACE => {
+                    if depth == 0 {
+                        return (self.kind(j) == L_PAREN).then_some(j);
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The `)` that closes the `(` at `open`, if one does.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "a match on syntax kinds names only the kinds it handles"
+    )]
+    fn close_paren(self, open: usize) -> Option<usize> {
+        let mut depth = 0_usize;
+        for j in open.saturating_add(1)..self.lexed.len() {
+            match self.kind(j) {
+                L_PAREN | L_BRACK | L_BRACE => depth = depth.saturating_add(1),
+                R_PAREN if depth == 0 => return Some(j),
+                R_BRACK | R_BRACE if depth == 0 => return None,
+                R_PAREN | R_BRACK | R_BRACE => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// The kind of the nearest delimiter before `i` that is still open at
     /// `i`, if any.
     #[expect(
@@ -280,14 +354,17 @@ impl<'a> Cx<'a> {
 pub(super) fn explain_habits(lexed: &Lexed, text: &str, errors: &mut Vec<Diagnostic>) {
     let cx = Cx { lexed, text };
     let mut cascades: Vec<bool> = Vec::with_capacity(errors.len());
+    let mut groups: Vec<Option<TextRange>> = Vec::with_capacity(errors.len());
     for diag in errors.iter_mut() {
         let mut cascade = false;
+        let mut group = None;
         if diag.helps.is_empty()
             && let Some(span) = diag.primary_span()
             && let Some(i) = token_at(lexed, span.range.start())
             && let Some(habit) = habit(cx, diag.code, i)
         {
             cascade = habit.cascade;
+            group = habit.group;
             // A habit's edit rewrites one token (D-1931), so it is a sure
             // fix (D-1945).
             let fix = habit.edit.is_some();
@@ -305,8 +382,43 @@ pub(super) fn explain_habits(lexed: &Lexed, text: &str, errors: &mut Vec<Diagnos
             });
         }
         cascades.push(cascade);
+        groups.push(group);
     }
+    drop_in_groups(errors, &mut cascades, &groups);
     drop_followers(cx, errors, &cascades);
+}
+
+/// Drops each grammar error after one whose habit covers a group of
+/// parentheses (`groups`) that starts inside that group, keeping
+/// `cascades` in step with `errors` (D-2188, D-1933).
+fn drop_in_groups(
+    errors: &mut Vec<Diagnostic>,
+    cascades: &mut Vec<bool>,
+    groups: &[Option<TextRange>],
+) {
+    let mut keep = Vec::with_capacity(errors.len());
+    let mut covering: Option<TextRange> = None;
+    for (diag, group) in errors.iter().zip(groups) {
+        let start = diag.primary_span().map(|span| span.range.start());
+        let grammar = [
+            codes::SYNTAX_ERROR,
+            codes::UNEXPECTED_LINE_BREAK,
+            codes::UNCLOSED_DELIMITER,
+        ]
+        .contains(&diag.code);
+        let inside = grammar
+            && covering
+                .zip(start)
+                .is_some_and(|(range, start)| range.contains(start));
+        keep.push(!inside);
+        if !inside && let Some(range) = group {
+            covering = Some(*range);
+        }
+    }
+    let mut flags = keep.iter();
+    errors.retain(|_| flags.next().copied().unwrap_or(true));
+    let mut flags = keep.iter();
+    cascades.retain(|_| flags.next().copied().unwrap_or(true));
 }
 
 /// The token that starts at `at`, or else the first one after it.
@@ -356,18 +468,24 @@ fn habit(cx: Cx<'_>, code: Code, i: usize) -> Option<Habit> {
     if code != codes::SYNTAX_ERROR && code != codes::UNEXPECTED_LINE_BREAK {
         return None;
     }
+    let leading = || {
+        (code == codes::SYNTAX_ERROR)
+            .then(|| leading_operator(cx, i))
+            .flatten()
+    };
     let here = match cx.kind(i) {
         EQ => equals(cx, i),
-        COLON => typed_binding(cx, i),
-        PLUS | MINUS => increment(cx, i),
+        COLON => named_fields(cx, i).or_else(|| typed_binding(cx, i)),
+        PLUS | MINUS => increment(cx, i).or_else(leading),
         NEWLINE | EOF | WHITESPACE | COMMENT => cx.prev(i).and_then(|j| increment(cx, j)),
-        STAR => star(cx, i),
+        STAR => star(cx, i).or_else(leading),
         AMP => prefix_operator(
             cx,
             i,
             "Cheby has no references; write the value without `&`",
         ),
-        GT => not_equal(cx, i),
+        GT => not_equal(cx, i).or_else(leading),
+        SLASH | PERCENT | EQ2 | NEQ | LT | LE | GE => leading(),
         L_BRACK => bracket(cx, i),
         DOT2 => cx
             .prev(i)
@@ -382,12 +500,82 @@ fn habit(cx: Cx<'_>, code: Code, i: usize) -> Option<Habit> {
             .and_then(|_| cx.next(i))
             .filter(|&j| cx.kind(j) == UPPER_IDENT)
             .map(|_| Habit::text(CAST_HELP)),
-        STRING_START => f_string(cx, i),
+        STRING_START => f_string(cx, i).or_else(|| panic_string(cx, i)),
         USE_KW => use_import(cx, i),
-        LOWER_IDENT => word_here(cx, i),
+        LOWER_IDENT => named_fields(cx, i).or_else(|| word_here(cx, i)),
         _ => None,
     };
     here.or_else(|| word_before(cx, i))
+}
+
+/// `panic "m"` or `todo "m"`, with the string at `i` right after the word
+/// (D-2186).
+fn panic_string(cx: Cx<'_>, i: usize) -> Option<Habit> {
+    let word = cx
+        .prev(i)
+        .filter(|&j| matches!(cx.kind(j), PANIC_KW | TODO_KW))?;
+    Some(Habit::text(panic_help(cx.word(word))))
+}
+
+/// The help of `panic` or `todo`, the word `word`, written with its
+/// message as an argument or after a space (D-2186).
+#[must_use]
+pub fn panic_help(word: &str) -> String {
+    format!("`{word}` takes its message after `as`; write `{word} as \"message\"`")
+}
+
+/// A binary operator at `i` that starts its line, as a formatter of
+/// another language breaks a long sum before each `+` (D-2187). A `-`
+/// starts an expression, so it gets no help.
+fn leading_operator(cx: Cx<'_>, i: usize) -> Option<Habit> {
+    if cx.kind(i) == MINUS || !cx.starts_line(i) {
+        return None;
+    }
+    let op = cx.word(i);
+    Some(Habit::text(format!(
+        "a line continues after an operator, not before one; end the line above with `{op}`"
+    )))
+}
+
+/// `P(x: Int)`, `P(x: 1)` or `P(x: a)`: a field name and `:` inside the
+/// parentheses of a constructor, at the name or the `:` at `i` (D-2188).
+/// The help names the constructor and the first such field, and the other
+/// errors inside the parentheses follow from it.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a match on syntax kinds names only the kinds it handles"
+)]
+fn named_fields(cx: Cx<'_>, i: usize) -> Option<Habit> {
+    let name = match cx.kind(i) {
+        COLON => cx.prev(i).filter(|&j| cx.kind(j) == LOWER_IDENT)?,
+        LOWER_IDENT if cx.next(i).is_some_and(|j| cx.kind(j) == COLON) => i,
+        _ => return None,
+    };
+    let open = cx.open_paren(name)?;
+    let ctor = cx
+        .touching_prev(open)
+        .filter(|&j| cx.kind(j) == UPPER_IDENT)?;
+    let close = cx.close_paren(open);
+    let end = close.map_or(cx.lexed.len(), |j| j.saturating_add(1));
+    if !cx.field_at(name) {
+        return None;
+    }
+    // The first field of the group: a name after `(` or `,`, then `:`.
+    let first = (open.saturating_add(1)..end)
+        .find(|&j| cx.field_at(j) && cx.open_paren(j) == Some(open))
+        .unwrap_or(name);
+    let field = cx.word(first);
+    let last = end.saturating_sub(1).min(cx.lexed.len().saturating_sub(1));
+    let group = TextRange::new(cx.range(open).start(), cx.range(last).end());
+    Some(Habit {
+        help: format!(
+            "named fields go in braces; write `{} {{ {field}: … }}`",
+            cx.word(ctor)
+        ),
+        edit: None,
+        cascade: false,
+        group: Some(group),
+    })
 }
 
 /// `x: Int = 1` as a statement, as Python and TypeScript bind a name with

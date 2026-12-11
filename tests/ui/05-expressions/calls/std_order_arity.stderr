@@ -1,0 +1,39 @@
+error[E0048]: this function takes 1 argument but 2 arguments were supplied
+   --> tests/ui/05-expressions/calls/std_order_arity.cheby:10:21
+    |
+10  |   let a = list::sort([2, 1], int::compare)
+    |                     ^^^^^^^^^^^^^^^^^^^^^^ expected 1 argument
+    |
+   ::: std/list.cheby:804:8
+    |
+804 | pub fn sort<T: Compare>(xs: List<T>) -> List<T> {
+    |        ---- `sort` is declared here
+    |
+    = help: `list::sort` orders by the elements' own `compare`; to order by a function, call `list::sort_with`
+
+error[E0048]: this function takes 1 argument but 2 arguments were supplied
+   --> tests/ui/05-expressions/calls/std_order_arity.cheby:11:20
+    |
+11  |   let b = list::max([2, 1], int::compare)
+    |                    ^^^^^^^^^^^^^^^^^^^^^^ expected 1 argument
+    |
+   ::: std/list.cheby:707:8
+    |
+707 | pub fn max<T: Compare>(xs: List<T>) -> Option<T> {
+    |        --- `max` is declared here
+    |
+    = help: `list::max` orders by the elements' own `compare`; to order by a function, call `list::max_with`
+
+error[E0048]: this function takes 1 argument but 2 arguments were supplied
+   --> tests/ui/05-expressions/calls/std_order_arity.cheby:12:20
+    |
+12  |   let c = list::min([2, 1], int::compare)
+    |                    ^^^^^^^^^^^^^^^^^^^^^^ expected 1 argument
+    |
+   ::: std/list.cheby:719:8
+    |
+719 | pub fn min<T: Compare>(xs: List<T>) -> Option<T> {
+    |        --- `min` is declared here
+    |
+    = help: `list::min` orders by the elements' own `compare`; to order by a function, call `list::min_with`
+

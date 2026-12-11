@@ -1,0 +1,8 @@
+error[E0013]: expected a line break or `}`, found `,`
+ --> tests/ui/05-expressions/habits/arm_comma_one_line.cheby:7:24
+  |
+7 |   case flag { True => 1, False => 0 }
+  |                        ^
+  |
+  = help: arms are separated by line breaks, not `,`
+

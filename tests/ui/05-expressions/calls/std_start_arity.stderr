@@ -1,0 +1,39 @@
+error[E0048]: this function takes 2 arguments but 1 argument was supplied
+   --> tests/ui/05-expressions/calls/std_start_arity.cheby:10:20
+    |
+10  |   let a = list::sum([1, 2])
+    |                    ^^^^^^^^ expected 2 arguments
+    |
+   ::: std/list.cheby:686:8
+    |
+686 | pub fn sum<T: Add>(xs: List<T>, zero: T) -> T {
+    |        --- `sum` is declared here
+    |
+    = help: `list::sum` starts from its second argument; write `list::sum(xs, 0)`
+
+error[E0048]: this function takes 2 arguments but 1 argument was supplied
+   --> tests/ui/05-expressions/calls/std_start_arity.cheby:11:24
+    |
+11  |   let b = list::product([1, 2])
+    |                        ^^^^^^^^ expected 2 arguments
+    |
+   ::: std/list.cheby:697:8
+    |
+697 | pub fn product<T: Mul>(xs: List<T>, one: T) -> T {
+    |        ------- `product` is declared here
+    |
+    = help: `list::product` starts from its second argument; write `list::product(xs, 1)`
+
+error[E0048]: this function takes 2 arguments but 1 argument was supplied
+   --> tests/ui/05-expressions/calls/std_start_arity.cheby:12:19
+    |
+12  |   let c = set::sum(set::from_list([1, 2]))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 arguments
+    |
+   ::: std/set.cheby:377:8
+    |
+377 | pub fn sum<T: Add + Compare>(s: Set<T>, zero: T) -> T {
+    |        --- `sum` is declared here
+    |
+    = help: `set::sum` starts from its second argument; write `set::sum(s, 0)`
+

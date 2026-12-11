@@ -55,8 +55,8 @@ pub use imports::{
 pub use items::runtime_export_reserved;
 pub use scope::{ModuleScope, ScopeEntry, ScopeSource};
 pub use std_names::{
-    ItemHelp, MissingItem, StdItemName, StdItems, StdSuggestion, builtin_homes, public_names,
-    std_alias, std_suggestion,
+    ItemHelp, MissingItem, StdItemName, StdItems, StdSuggestion, arity_help, builtin_homes,
+    public_names, std_alias, std_suggestion,
 };
 
 cheby_iface::newtype_index! {

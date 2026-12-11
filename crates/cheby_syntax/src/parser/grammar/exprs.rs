@@ -513,12 +513,31 @@ fn case_arm(p: &mut Parser<'_>) {
         p.bump(WHEN_KW);
         expr(p);
         guard.complete(p, GUARD);
+    } else if p.at(LOWER_IDENT) && p.current_text() == "if" {
+        // `x if x > 3 =>`, a guard as Rust writes it (D-2184).
+        p.suggest_at_current(crate::parser::habits::GUARD_IF_HELP, "when");
     }
     arm_arrow(p, own_line);
     if p.expect(FAT_ARROW) {
         expr(p);
+        arm_comma(p);
     }
     m.complete(p, CASE_ARM);
+}
+
+/// The help of a `,` after an arm's expression, as Rust ends an arm
+/// (D-2185). Its edit removes the `,` when nothing follows it on the line,
+/// as the edit of `;` does.
+fn arm_comma(p: &mut Parser<'_>) {
+    if !p.at(COMMA) {
+        return;
+    }
+    let help = crate::parser::habits::ARM_COMMA_HELP;
+    if p.ends_line() {
+        p.suggest_at_current(help, "");
+    } else {
+        p.help_at_current(help);
+    }
 }
 
 /// `condition => expr` or `_ => expr`. A bare `_` here is a token, not a
@@ -534,6 +553,7 @@ fn cond_arm(p: &mut Parser<'_>) {
     arm_arrow(p, own_line);
     if p.expect(FAT_ARROW) {
         expr(p);
+        arm_comma(p);
     }
     m.complete(p, COND_ARM);
 }

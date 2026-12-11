@@ -1,0 +1,24 @@
+error[E0013]: expected a statement, found `+`
+ --> tests/ui/02-lexical-structure/habits/leading_operator.cheby:8:5
+  |
+8 |     + " "
+  |     ^
+  |
+  = help: a line continues after an operator, not before one; end the line above with `+`
+
+error[E0013]: expected a statement, found `+`
+ --> tests/ui/02-lexical-structure/habits/leading_operator.cheby:9:5
+  |
+9 |     + b
+  |     ^
+  |
+  = help: a line continues after an operator, not before one; end the line above with `+`
+
+error[E0013]: expected a statement, found `<=`
+  --> tests/ui/02-lexical-structure/habits/leading_operator.cheby:14:5
+   |
+14 |     <= b
+   |     ^^
+   |
+   = help: a line continues after an operator, not before one; end the line above with `<=`
+
