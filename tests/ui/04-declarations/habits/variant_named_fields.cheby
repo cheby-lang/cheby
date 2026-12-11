@@ -1,0 +1,13 @@
+// @mode: parse-fail
+// @decisions: D-2188, D-1933
+//! Named fields in the parentheses of a variant get the help to write them
+//! in braces, and the group gets one error.
+
+type Shape {
+  Point(x: Int, y: Int),
+  Empty,
+}
+
+fn main() {
+  let _ = Empty
+}

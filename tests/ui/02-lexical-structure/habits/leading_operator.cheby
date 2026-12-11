@@ -1,0 +1,20 @@
+// @mode: parse-fail
+// @decisions: D-2187
+//! A binary operator that starts a line gets the help to end the line above
+//! with it, with the operator as written.
+
+fn label(a: String, b: String) -> String {
+  a
+    + " "
+    + b
+}
+
+fn within(a: Int, b: Int) -> Bool {
+  a
+    <= b
+}
+
+fn main() {
+  assert label("a", "b") == "a b"
+  assert within(1, 2)
+}

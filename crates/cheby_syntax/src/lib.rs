@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 use cheby_diag::{Diagnostic, FileId};
 
+pub use parser::panic_help;
 pub use syntax_kind::SyntaxKind;
 pub use token_set::TokenSet;
 pub use tree::{NodeId, SyntaxElement, SyntaxNode, SyntaxToken, SyntaxTree, TokenId, TreeStats};

@@ -1,0 +1,12 @@
+// @mode: parse-fail
+// @decisions: D-2185
+//! A `,` between two arms on one line gets the help that arms are
+//! separated by line breaks, with no edit, since more of the line follows.
+
+fn bit(flag: Bool) -> Int {
+  case flag { True => 1, False => 0 }
+}
+
+fn main() {
+  assert bit(True) == 1
+}

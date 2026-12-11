@@ -1,0 +1,15 @@
+// @mode: parse-fail
+// @decisions: D-2184, D-1931
+//! A guard written with `if`, as Rust writes it, gets the help to write
+//! `when`, with an edit, in place of the help of `if`.
+
+fn size(n: Int) -> String {
+  case n {
+    x if x > 100 => "big"
+    _ => "small"
+  }
+}
+
+fn main() {
+  assert size(1) == "small"
+}

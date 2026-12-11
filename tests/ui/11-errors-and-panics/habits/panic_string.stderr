@@ -1,0 +1,16 @@
+error[E0013]: expected a line break or `}`, found string
+ --> tests/ui/11-errors-and-panics/habits/panic_string.cheby:7:9
+  |
+7 |   panic "boom"
+  |         ^
+  |
+  = help: `panic` takes its message after `as`; write `panic as "message"`
+
+error[E0013]: expected a line break or `}`, found string
+  --> tests/ui/11-errors-and-panics/habits/panic_string.cheby:11:8
+   |
+11 |   todo "later"
+   |        ^
+   |
+   = help: `todo` takes its message after `as`; write `todo as "message"`
+

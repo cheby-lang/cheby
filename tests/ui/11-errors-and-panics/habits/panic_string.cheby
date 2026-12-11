@@ -1,0 +1,12 @@
+// @mode: parse-fail
+// @decisions: D-2186
+//! `panic` and `todo` followed by a string, as a statement of another
+//! language, get the help to write the message after `as`.
+
+fn main() {
+  panic "boom"
+}
+
+fn area(_size: Int) -> Int {
+  todo "later"
+}

@@ -1,0 +1,19 @@
+// @mode: parse-fail
+// @decisions: D-2188, D-1933
+//! Named fields in the parentheses of a constructor pattern get the help to
+//! write them in braces, and the group gets one error.
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn first(p: Point) -> Int {
+  case p {
+    Point(x: a, y: _) => a
+  }
+}
+
+fn main() {
+  assert first(Point { x: 1, y: 2 }) == 1
+}

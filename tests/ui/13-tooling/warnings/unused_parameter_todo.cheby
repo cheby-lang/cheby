@@ -1,0 +1,29 @@
+// @mode: check-pass
+// @decisions: D-2190, D-068
+//! A function, local function or closure whose body is one `todo` gets no
+//! W0002 for its parameters, and W0009 still reports the `todo`. A body
+//! with more than the `todo` still reports an unused parameter.
+
+fn part1(input: String) -> Int {
+  todo
+}
+
+fn part2(input: String) -> Int {
+  todo as "part two"
+}
+
+fn part3(input: String) -> Int {
+  let helper = fn(line: String) { todo }
+  fn step(left: Int) -> Int {
+    todo as "step"
+  }
+  let _ = helper
+  let _ = step
+  1
+}
+
+fn main() {
+  let _ = part1("x")
+  let _ = part2("x")
+  let _ = part3("x")
+}

@@ -1,0 +1,14 @@
+// @mode: check-fail
+// @decisions: D-2189
+//! `sum` and `product` with one argument keep E0048 and get the help to
+//! pass the start value.
+
+import std::list
+import std::set
+
+fn main() {
+  let a = list::sum([1, 2])
+  let b = list::product([1, 2])
+  let c = set::sum(set::from_list([1, 2]))
+  assert a + b + c == 8
+}

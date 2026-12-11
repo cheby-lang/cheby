@@ -1,0 +1,8 @@
+error[E0049]: expected a function, found `Never`
+ --> tests/ui/11-errors-and-panics/habits/todo_call.cheby:7:3
+  |
+7 |   todo("later")
+  |   ^^^^ this has type `Never`
+  |
+  = help: `todo` takes its message after `as`; write `todo as "message"`
+

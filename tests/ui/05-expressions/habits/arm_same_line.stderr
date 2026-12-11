@@ -1,0 +1,8 @@
+error[E0013]: expected a line break or `}`, found type name
+ --> tests/ui/05-expressions/habits/arm_same_line.cheby:7:25
+  |
+7 |   case flag { True => 1 False => 0 }
+  |                         ^^^^^
+  |
+  = help: each arm of a `case` starts on its own line
+

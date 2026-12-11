@@ -1,0 +1,8 @@
+// @mode: check-fail
+// @decisions: D-2186
+//! `panic` called as a function keeps E0049 and gets the help to write its
+//! message after `as`.
+
+fn main() {
+  panic("boom")
+}

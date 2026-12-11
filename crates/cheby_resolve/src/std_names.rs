@@ -214,6 +214,155 @@ const ALIASES: &[(StdPath, StdPath)] = &[
     (("io", "readline"), ("io", "read_line")),
 ];
 
+/// A row of [`ARITY_HELPS`].
+struct ArityHelp {
+    /// The function called, as `(module, name)` under `std`.
+    call: StdPath,
+    /// The number of arguments supplied.
+    given: usize,
+    /// The function the help names.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests only"))]
+    names: StdPath,
+    /// The number of arguments that the help writes for `names`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests only"))]
+    takes: usize,
+    help: &'static str,
+}
+
+/// E0048's help for a call of a std function with a number of arguments
+/// it does not take, keyed by the function and that number: the function
+/// the call most likely meant (D-2189). It sits beside the table of
+/// D-1658, and a test checks that every function it names exists in std
+/// and takes the number of arguments that the help implies.
+const ARITY_HELPS: &[ArityHelp] = &[
+    count_help(
+        "list",
+        "length",
+        "`list::count` counts the elements a function accepts; the number of elements is \
+         `list::length(xs)`",
+    ),
+    count_help(
+        "map",
+        "size",
+        "`map::count` counts the elements a function accepts; the number of elements is \
+         `map::size(m)`",
+    ),
+    count_help(
+        "set",
+        "size",
+        "`set::count` counts the elements a function accepts; the number of elements is \
+         `set::size(s)`",
+    ),
+    count_help(
+        "ordered_map",
+        "size",
+        "`ordered_map::count` counts the elements a function accepts; the number of elements \
+         is `ordered_map::size(m)`",
+    ),
+    count_help(
+        "ordered_set",
+        "size",
+        "`ordered_set::count` counts the elements a function accepts; the number of elements \
+         is `ordered_set::size(s)`",
+    ),
+    count_help(
+        "sorted_map",
+        "size",
+        "`sorted_map::count` counts the elements a function accepts; the number of elements \
+         is `sorted_map::size(m)`",
+    ),
+    count_help(
+        "sorted_set",
+        "size",
+        "`sorted_set::count` counts the elements a function accepts; the number of elements \
+         is `sorted_set::size(s)`",
+    ),
+    ArityHelp {
+        call: ("list", "sort"),
+        given: 2,
+        names: ("list", "sort_with"),
+        takes: 2,
+        help: "`list::sort` orders by the elements' own `compare`; to order by a function, \
+               call `list::sort_with`",
+    },
+    ArityHelp {
+        call: ("list", "max"),
+        given: 2,
+        names: ("list", "max_with"),
+        takes: 2,
+        help: "`list::max` orders by the elements' own `compare`; to order by a function, \
+               call `list::max_with`",
+    },
+    ArityHelp {
+        call: ("list", "min"),
+        given: 2,
+        names: ("list", "min_with"),
+        takes: 2,
+        help: "`list::min` orders by the elements' own `compare`; to order by a function, \
+               call `list::min_with`",
+    },
+    start_help(
+        "list",
+        "sum",
+        "`list::sum` starts from its second argument; write `list::sum(xs, 0)`",
+    ),
+    start_help(
+        "list",
+        "product",
+        "`list::product` starts from its second argument; write `list::product(xs, 1)`",
+    ),
+    start_help(
+        "set",
+        "sum",
+        "`set::sum` starts from its second argument; write `set::sum(s, 0)`",
+    ),
+    start_help(
+        "ordered_set",
+        "sum",
+        "`ordered_set::sum` starts from its second argument; write `ordered_set::sum(s, 0)`",
+    ),
+    start_help(
+        "sorted_set",
+        "sum",
+        "`sorted_set::sum` starts from its second argument; write `sorted_set::sum(s, 0)`",
+    ),
+];
+
+/// The row of `module::count` with one argument, which names
+/// `module::size` (D-2189).
+const fn count_help(module: &'static str, size: &'static str, help: &'static str) -> ArityHelp {
+    ArityHelp {
+        call: (module, "count"),
+        given: 1,
+        names: (module, size),
+        takes: 1,
+        help,
+    }
+}
+
+/// The row of `module::name` with one argument, for a function that takes
+/// its start value second (D-2189).
+const fn start_help(module: &'static str, name: &'static str, help: &'static str) -> ArityHelp {
+    ArityHelp {
+        call: (module, name),
+        given: 1,
+        names: (module, name),
+        takes: 2,
+        help,
+    }
+}
+
+/// E0048's help for a call of the std function `module::name`, with
+/// `module` its path under `std`, given `given` arguments, by the table
+/// of D-2189.
+#[must_use]
+pub fn arity_help(module: &str, name: &str, given: usize) -> Option<&'static str> {
+    ARITY_HELPS
+        .iter()
+        .find(|row| row.call == (module, name) && row.given == given)
+        .map(|row| row.help)
+}
+
 /// The std item that another language's name `module::name` means, by the
 /// table of D-1658, as `(module, name)` under `std`: `("list", "length")`
 /// for `list::len`. The type checker reads it for the help of a method
@@ -513,6 +662,84 @@ mod tests {
                 has(to_module, to_name),
                 "{module}::{name}: `std::{to_module}` has no `{to_name}`"
             );
+        }
+    }
+
+    /// The number of parameters of each public function of `text`.
+    fn arities_of(text: &str) -> Vec<(String, usize)> {
+        let parse = cheby_syntax::parse(FileId::new(0), Arc::from(text));
+        let Some(file) = SourceFile::cast(parse.tree().root()) else {
+            return Vec::new();
+        };
+        file.items()
+            .filter_map(|item| match item {
+                Item::Fn(decl)
+                    if item.visibility().and_then(Visibility::kind)
+                        == Some(VisibilityKind::Pub) =>
+                {
+                    let name = decl.name()?.text().to_owned();
+                    Some((name, decl.params().count()))
+                }
+                Item::Fn(_)
+                | Item::Const(_)
+                | Item::Alias(_)
+                | Item::Interface(_)
+                | Item::Type(_)
+                | Item::Test(_) => None,
+            })
+            .collect()
+    }
+
+    /// Every function that E0048's table calls takes another number of
+    /// arguments than the row's, and every function it names exists in std
+    /// and takes the number of arguments that its help writes (D-2189).
+    #[test]
+    fn arity_help_functions_exist_in_std() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut sources = Vec::new();
+        std_sources(&dir, "", &mut sources);
+        let arity = |module: &str, name: &str| {
+            sources
+                .iter()
+                .filter(|(path, _)| path == module)
+                .flat_map(|(_, text)| arities_of(text))
+                .find(|(n, _)| n == name)
+                .map(|(_, params)| params)
+        };
+        for row in ARITY_HELPS {
+            let ((module, name), (to_module, to_name)) = (row.call, row.names);
+            let called = arity(module, name);
+            assert!(called.is_some(), "`std::{module}` has no function `{name}`");
+            assert_ne!(
+                called,
+                Some(row.given),
+                "{module}::{name} takes {}",
+                row.given
+            );
+            assert_eq!(
+                arity(to_module, to_name),
+                Some(row.takes),
+                "{module}::{name}: `{to_module}::{to_name}` does not take {}",
+                row.takes
+            );
+            assert!(
+                row.help.contains(&format!("`{to_module}::{to_name}")),
+                "{module}::{name}: the help does not name `{to_module}::{to_name}`"
+            );
+            // A help that writes the call, as `set::size(s)`, writes `takes`
+            // arguments; one that only names the function means that the
+            // arguments given fit it.
+            let written = row
+                .help
+                .split_once(&format!("`{to_module}::{to_name}("))
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .map(|(args, _)| args.split(',').count());
+            assert_eq!(
+                written.unwrap_or(row.given),
+                row.takes,
+                "{module}::{name}: the help implies another number of arguments"
+            );
+            assert_eq!(arity_help(module, name, row.given), Some(row.help));
         }
     }
 

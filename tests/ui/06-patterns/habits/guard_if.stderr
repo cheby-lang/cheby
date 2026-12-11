@@ -1,0 +1,8 @@
+error[E0013]: expected `=>`, found identifier
+ --> tests/ui/06-patterns/habits/guard_if.cheby:8:7
+  |
+8 |     x if x > 100 => "big"
+  |       ^^
+  |
+  = help: a guard is written with `when`; write `when`
+

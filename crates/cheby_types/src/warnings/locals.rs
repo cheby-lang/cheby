@@ -7,11 +7,14 @@
 //! local function's uses inside its own body (THIR's `SelfRef`, D-110) do
 //! not count, so a local function that only calls itself is unused
 //! (D-516). A name that starts with `_` is never reported (§2.3). Functions without a body have no locals.
+//! The parameters of a function, local function or closure whose body is
+//! one `todo` expression are not reported: nothing is written yet that
+//! could use them, and W0009 reports the `todo` (D-2190).
 
 use cheby_diag::{Diagnostic, TextRange, codes};
 use cheby_iface::{DefIndex, DefKind, Ice, PackageId};
 use cheby_resolve::{BodyRes, LocalId, LocalKind, Res};
-use cheby_syntax::SyntaxKind;
+use cheby_syntax::{SyntaxKind, SyntaxNode};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::TypesInput;
@@ -63,9 +66,11 @@ fn body_warnings(
             found.entry(local).or_default().push(range);
         }
     }
-    // The declaration of each local function, and punned field patterns.
+    // The declaration of each local function, punned field patterns, and
+    // the parameters of a function whose body is only `todo` (D-2190).
     let mut local_fns: FxHashMap<LocalId, TextRange> = FxHashMap::default();
     let mut punned: FxHashSet<LocalId> = FxHashSet::default();
+    let mut unwritten: FxHashSet<LocalId> = FxHashSet::default();
     for (&node, &local) in &body.bindings {
         let node = input
             .tree
@@ -80,10 +85,20 @@ fn body_warnings(
             }
             _ => {}
         }
+        let param = body
+            .locals
+            .get(local)
+            .is_some_and(|decl| matches!(decl.kind, LocalKind::Param | LocalKind::ClosureParam));
+        if param && owner_is_only_todo(node) {
+            unwritten.insert(local);
+        }
     }
     for (local, decl) in body.locals.iter_enumerated() {
         let name = input.globals.names.get(decl.name);
         if name.starts_with('_') {
+            continue;
+        }
+        if unwritten.contains(&local) {
             continue;
         }
         let own_body = local_fns.get(&local);
@@ -123,4 +138,26 @@ fn body_warnings(
         out.push(diag);
     }
     Ok(())
+}
+
+/// Whether the function, local function or closure whose parameter binds
+/// at `node` has a body of one `todo` expression, with or without `as`:
+/// a body not written yet, which W0009 reports (D-2190).
+fn owner_is_only_todo(node: SyntaxNode<'_>) -> bool {
+    let Some(owner) = node.ancestors().find(|n| {
+        matches!(
+            n.kind(),
+            SyntaxKind::FN_DECL | SyntaxKind::LOCAL_FN | SyntaxKind::CLOSURE
+        )
+    }) else {
+        return false;
+    };
+    let Some(block) = owner.first_child_of_kind(SyntaxKind::BLOCK) else {
+        return false;
+    };
+    let mut entries = block.children();
+    matches!(
+        (entries.next().map(SyntaxNode::kind), entries.next()),
+        (Some(SyntaxKind::TODO_EXPR), None)
+    )
 }

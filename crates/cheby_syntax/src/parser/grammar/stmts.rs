@@ -136,6 +136,11 @@ pub(super) fn line_body(
         {
             continue;
         }
+        // A second arm on the line of the arm before it (D-2185). A `=>`
+        // later on the line tells it from a mistake in the arm's expression.
+        if kind == CASE_BODY && !p.at(COMMA) && p.fat_arrow_later_on_line() {
+            p.help_at_current(crate::parser::habits::ARM_LINE_HELP);
+        }
         p.expected("a line break or `}`");
         p.skip_until(STMT_STOP, true);
         if p.position() == before {

@@ -1,0 +1,12 @@
+// @mode: parse-fail
+// @decisions: D-2185
+//! An arm that starts on the line of the arm before it gets the help that
+//! each arm starts on its own line, with no edit.
+
+fn bit(flag: Bool) -> Int {
+  case flag { True => 1 False => 0 }
+}
+
+fn main() {
+  assert bit(True) == 1
+}

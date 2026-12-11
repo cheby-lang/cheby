@@ -1,0 +1,40 @@
+warning[W0009]: `todo` left in the code
+ --> tests/ui/13-tooling/warnings/unused_parameter_todo.cheby:8:3
+  |
+8 |   todo
+  |   ^^^^ this panics when it is reached
+  |
+  = help: write the missing code in place of the `todo`
+
+warning[W0009]: `todo` left in the code
+  --> tests/ui/13-tooling/warnings/unused_parameter_todo.cheby:12:3
+   |
+12 |   todo as "part two"
+   |   ^^^^^^^^^^^^^^^^^^ this panics when it is reached
+   |
+   = help: write the missing code in place of the `todo`
+
+warning[W0002]: unused parameter `input`
+  --> tests/ui/13-tooling/warnings/unused_parameter_todo.cheby:15:10
+   |
+15 | fn part3(input: String) -> Int {
+   |          ^^^^^ never used
+   |
+   = help: if this is intentional, start the name with an underscore: `_input`
+
+warning[W0009]: `todo` left in the code
+  --> tests/ui/13-tooling/warnings/unused_parameter_todo.cheby:16:35
+   |
+16 |   let helper = fn(line: String) { todo }
+   |                                   ^^^^ this panics when it is reached
+   |
+   = help: write the missing code in place of the `todo`
+
+warning[W0009]: `todo` left in the code
+  --> tests/ui/13-tooling/warnings/unused_parameter_todo.cheby:18:5
+   |
+18 |     todo as "step"
+   |     ^^^^^^^^^^^^^^ this panics when it is reached
+   |
+   = help: write the missing code in place of the `todo`
+

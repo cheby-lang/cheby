@@ -1,0 +1,6 @@
+error[E0013]: expected a line break or `}`, found integer
+ --> tests/ui/05-expressions/habits/arm_extra_token.cheby:8:15
+  |
+8 |     True => 1 2
+  |               ^
+
