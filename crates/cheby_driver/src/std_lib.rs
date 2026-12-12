@@ -835,7 +835,8 @@ mod tests {
     }
 
     /// `std::gen` imports exactly the modules of D-1823, and through them
-    /// only `std::bool`, `std::ops` and `std::order` besides. Nothing it
+    /// only `std::bigint`, which `std::int` imports (D-2106), `std::bool`,
+    /// `std::ops` and `std::order` besides. Nothing it
     /// reaches imports `std::fiber`, `std::channel`, `std::context` or
     /// `std::duration`, nor `std::gen`, an area module or `std::property`,
     /// so a program that imports it loads no more (D-1823, D-2018). And
@@ -854,7 +855,7 @@ mod tests {
         let closure = std_closure("gen");
         let mut expected: Vec<&str> = pinned
             .iter()
-            .chain(&["bool", "ops", "order"])
+            .chain(&["bigint", "bool", "ops", "order"])
             .copied()
             .collect();
         expected.sort_unstable();
@@ -982,14 +983,16 @@ mod tests {
     /// `std::gen`, no area module of std's generators, and not itself. A
     /// new import of `std/property.cheby`, such as one for a property of
     /// `std::json`, changes this list, so it is a choice and not an accident
-    /// (D-145, D-1988, D-2017, D-2018).
+    /// (D-145, D-1988, D-2017, D-2018). `std::bigint` is in it because
+    /// `std::int` imports it (D-2106).
     #[test]
     fn property_imports_are_pinned() {
         let closure = std_closure("property");
         let pinned = [
-            "base64", "bool", "bytes", "channel", "context", "duration", "f32", "fiber", "float",
-            "gen", "hex", "i16", "i32", "i64", "i8", "int", "io", "list", "map", "nil", "ops",
-            "option", "order", "random", "result", "set", "string", "u16", "u32", "u64", "u8",
+            "base64", "bigint", "bool", "bytes", "channel", "context", "duration", "f32", "fiber",
+            "float", "gen", "hex", "i16", "i32", "i64", "i8", "int", "io", "list", "map", "nil",
+            "ops", "option", "order", "random", "result", "set", "string", "u16", "u32", "u64",
+            "u8",
         ];
         assert_eq!(closure, pinned);
         assert!(!closure.contains(&"property"), "{closure:?}");

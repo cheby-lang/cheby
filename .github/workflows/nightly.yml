@@ -111,8 +111,8 @@
 #   so the logs upload on `failure() || cancelled()`.
 # - `other seeds`: D-1807's exploration (D-1983). With the `cheby` it
 #   builds, it runs the tests of example 035, and then, also when they
-#   failed, those of example 037, whose properties explore schedules and
-#   virtual time (D-2035). Each runs in a copy of the example's directory
+#   failed, those of example 038, whose properties explore schedules and
+#   virtual time (D-2035, D-2193). Each runs in a copy of the example's directory
 #   with `--seed random`, which prints the seed it drew, and
 #   `--no-failure-file`, so no run writes `cheby.failures` (D-1828). Then,
 #   also when an example failed, it draws a seed in the shell, prints it,
@@ -297,17 +297,17 @@ jobs:
           seed=$(sed -n 's/^note: seed \([0-9]*\)$/\1/p' "$RUNNER_TEMP/example_035.log")
           echo "Example 035: \`cheby test --seed ${seed:-?}\`" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
-      - name: Example 037's tests with a random seed
+      - name: Example 038's tests with a random seed
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          cp -R docs/examples/037_job_queue_properties "$RUNNER_TEMP/example_037"
-          cd "$RUNNER_TEMP/example_037"
+          cp -R docs/examples/038_job_queue_properties "$RUNNER_TEMP/example_038"
+          cd "$RUNNER_TEMP/example_038"
           set -o pipefail
           status=0
           "$GITHUB_WORKSPACE/target/debug/cheby" test --seed random --no-failure-file 2>&1 \
-            | tee "$RUNNER_TEMP/example_037.log" || status=$?
-          seed=$(sed -n 's/^note: seed \([0-9]*\)$/\1/p' "$RUNNER_TEMP/example_037.log")
-          echo "Example 037: \`cheby test --seed ${seed:-?}\`" >> "$GITHUB_STEP_SUMMARY"
+            | tee "$RUNNER_TEMP/example_038.log" || status=$?
+          seed=$(sed -n 's/^note: seed \([0-9]*\)$/\1/p' "$RUNNER_TEMP/example_038.log")
+          echo "Example 038: \`cheby test --seed ${seed:-?}\`" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Std's tests with a drawn seed
         if: ${{ !cancelled() }}

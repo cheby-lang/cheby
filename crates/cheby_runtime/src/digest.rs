@@ -24,6 +24,7 @@ use std::ptr;
 use parking_lot::Mutex;
 
 use crate::abi::Word;
+use crate::ctx::ExecCtx;
 use crate::handles::{self, HandleKind, HandlePayload};
 use crate::unwind::guard::guarded;
 use crate::{rc, values};
@@ -165,28 +166,43 @@ struct Hasher {
 }
 
 impl HandlePayload for Hasher {
-    fn finalize(self: Box<Self>, _: &mut dyn FnMut(Word)) {}
+    fn finalize(self, _: &mut dyn FnMut(Word)) {}
 }
 
 /// A new `Hasher` handle with count one that owns `state`.
 fn new_hasher(state: engine::State) -> Word {
-    let payload = Box::new(Hasher {
+    let payload = Hasher {
         state: Mutex::new(state),
-    });
+    };
     // SAFETY: a null context charges the current fiber's or the host's
     // domain.
     unsafe { handles::new_handle(ptr::null_mut(), HandleKind::Hasher, payload) }
 }
 
-/// The payload of a borrowed `Hasher` handle.
+/// The payload of a borrowed `Hasher` handle, checked inside a case
+/// (D-1840, D-2055, D-2194): a `Hasher` from outside the case raises the
+/// handle panic before anything else the kernel does. Unchecked for a null
+/// `ctx`, a Rust caller with no fiber.
 ///
 /// # Safety
 ///
 /// `word` is a live `Hasher` handle, borrowed for as long as the result is
-/// used.
-unsafe fn hasher<'a>(word: Word) -> &'a Hasher {
+/// used; `ctx` is null or the running fiber, reached through an
+/// `@std_context` wrapper, inside the kernel's guard.
+unsafe fn hasher<'a>(ctx: *mut ExecCtx, word: Word) -> &'a Hasher {
     // SAFETY: forwarded from the caller.
-    unsafe { handles::payload(word, HandleKind::Hasher) }
+    match unsafe { ctx.as_ref() } {
+        // SAFETY: forwarded from the caller.
+        Some(me) => unsafe { handles::payload_in::<Hasher>(me, word, HandleKind::Hasher) },
+        // SAFETY: forwarded from the caller.
+        None => unsafe { handles::payload::<Hasher>(word, HandleKind::Hasher) },
+    }
+}
+
+/// The context a guard gets: `None` for a null `ctx`, when the current
+/// fiber is used.
+fn guard_ctx(ctx: *mut ExecCtx) -> Option<*mut ExecCtx> {
+    (!ctx.is_null()).then_some(ctx)
 }
 
 /// `digest::sys_hash`, private: the hash of `data` with the algorithm of
@@ -247,12 +263,17 @@ pub(crate) unsafe extern "C" fn cheby_digest_sys_new_hmac(code: i64, key: Word) 
 /// # Safety
 ///
 /// `hasher` is a live `Hasher` handle and `data` a live `Bytes`, both
-/// given for the call by the wrapper, which drops them afterwards.
+/// given for the call by the wrapper, which drops them afterwards; `ctx` is
+/// null or the running fiber, given by the `@std_context` wrapper.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_digest_sys_update(hasher_word: Word, data: Word) -> Word {
-    guarded(None, || {
+pub(crate) unsafe extern "C" fn cheby_digest_sys_update(
+    ctx: *mut ExecCtx,
+    hasher_word: Word,
+    data: Word,
+) -> Word {
+    guarded(guard_ctx(ctx), || {
         // SAFETY: forwarded from the caller.
-        let (payload, data) = unsafe { (hasher(hasher_word), values::bytes_of(data)) };
+        let (payload, data) = unsafe { (hasher(ctx, hasher_word), values::bytes_of(data)) };
         // SAFETY: a live object.
         if unsafe { rc::is_unique(hasher_word) } {
             payload.state.lock().update(data);
@@ -273,12 +294,16 @@ pub(crate) unsafe extern "C" fn cheby_digest_sys_update(hasher_word: Word, data:
 ///
 /// # Safety
 ///
-/// `hasher` is a live `Hasher` handle, borrowed for the call.
+/// `hasher` is a live `Hasher` handle, borrowed for the call; `ctx` is
+/// null or the running fiber, given by the `@std_context` wrapper.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_digest_sys_finish(hasher_word: Word) -> Word {
-    guarded(None, || {
+pub(crate) unsafe extern "C" fn cheby_digest_sys_finish(
+    ctx: *mut ExecCtx,
+    hasher_word: Word,
+) -> Word {
+    guarded(guard_ctx(ctx), || {
         // SAFETY: forwarded from the caller.
-        let state = unsafe { hasher(hasher_word) }.state.lock().clone();
+        let state = unsafe { hasher(ctx, hasher_word) }.state.lock().clone();
         values::bytes(&state.finish())
     })
 }

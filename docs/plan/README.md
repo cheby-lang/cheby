@@ -585,6 +585,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2147    | A direct `list::fold` over a direct `string::split` takes the parts one at a time                   |
 | D-2148    | `heap`'s helpers are package-visible, so release clones them with `compare` inlined                 |
 | D-2168    | The refactor sweeps: at most 20 per `refactor_sweep`, 8 per `refactor_run`, 50 per `examples/*`     |
+| D-2193    | Example `038_job_queue_properties`: main took 037 for big numbers while wave 2 was on its branch    |
 
 ## Open questions
 

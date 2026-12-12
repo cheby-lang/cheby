@@ -3976,3 +3976,16 @@ Open:
 - A line that starts with `-` after a line that could continue, as in `a` then `- b`, parses as two statements and gets no help (D-2187). Whether it gets a warning is not settled.
 
 Spec: §13.8 for D-2190, and no other change. No new diagnostic code. `docs/diagnostics/` follows for E0013, E0048, E0049 and W0002. Tree-sitter: no grammar change.
+
+## 2026-12-12: Property testing rebased onto main
+
+Goal: settle what main's changes since 9af89641 mean for waves 1 and 2 of property testing, found when the branch was rebased onto 0c6337b1.
+
+- **D-2193 Example 038 for controlled cases**: The example of D-2035 and D-2098 is `038_job_queue_properties`, not 037. What those entries say of example 037 holds for 038: it passes as an example of M3, `cargo xtask check-determinism` runs it, the nightly workflow runs its tests with `--seed random` and `--no-failure-file`, and its `main` runs in a property of one case. Why: while wave 2 was on its branch, main's D-2113 took 037 for `037_big_numbers`, and two examples cannot share a number. The user chose a new entry over rewriting D-2035 and D-2098, which are pushed, and over two examples numbered 037. Refines D-2035 and D-2098.
+- **D-2194 A `Hasher` is checked as the other handles are**: Inside a case, `digest::update` and `digest::finish` on a `Hasher` made outside the case panic with `a Hasher from outside the case was used inside it`, located at the call, as D-2055 says for the other handles. Their kernels are `@std_context` for this, and a tail call to either keeps its caller's frame (D-2076). `digest::new` and `new_hmac` make a hasher and check nothing. Why: D-2133 added `Hasher` on main after D-2055 listed the handle types, so the list missed it. The user chose one rule for every handle over leaving it unchecked, which D-2055's reason would have allowed: a `Hasher` changes in place only when nothing else holds it, so no other fiber sees its updates. Refines D-2055 and D-2133.
+
+Open:
+
+- None.
+
+Spec: §10.12. `docs/stdlib/`: `digest.md`, `property.md`. The plan: `m4-js.md` and the decision table of `docs/plan/README.md` for D-2193. No new diagnostic code. Tree-sitter: no change.

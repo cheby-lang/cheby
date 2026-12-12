@@ -62,11 +62,13 @@ priv fn sys_new_hmac(code: Int, key: bytes::Bytes) -> Hasher
 
 /// `hasher` after reading `data`: the same handle when it is unique
 /// (D-525), and a copy otherwise.
+@std_context
 @external(native, "cheby_digest_sys_update")
 @external(js, "./digest.mjs", "sys_update")
 priv fn sys_update(hasher: Hasher, data: bytes::Bytes) -> Hasher
 
 /// The hash or HMAC of what `hasher` has read.
+@std_context
 @external(native, "cheby_digest_sys_finish")
 @external(js, "./digest.mjs", "sys_finish")
 @async

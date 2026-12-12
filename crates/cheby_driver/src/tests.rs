@@ -82,9 +82,8 @@ fn examples_check_cleanly() {
         checked += 1;
     }
     // 33 since 034 checks with `std::log` shipped (D-1614, D-1635), 34 with 036, which
-    // starts children with `std::process` (D-1920), 35 with 037 `big_numbers` (D-2113), 36 with 035,
-    // which runs properties (D-1847, D-1993), and 37 with 037 `job_queue_properties`, whose
-    // properties spawn fibers (D-2035).
+    // starts children with `std::process` (D-1920), 35 with 037 (D-2113), 36 with 035, which runs
+    // properties (D-1847, D-1993), and 37 with 038, whose properties spawn fibers (D-2035, D-2193).
     assert_eq!(checked, 37);
 }
 
@@ -314,8 +313,7 @@ fn lowering_reports_no_e0038() {
         }
     }
     // 33 since 034 lowers with `std::log` shipped (D-1614, D-1635), 34 with 036 (D-1920), 35 with
-    // 037 `big_numbers` (D-2113), 36 with 035 (D-1847, D-1993) and 37 with 037
-    // `job_queue_properties` (D-2035).
+    // 037 (D-2113), 36 with 035 (D-1847, D-1993) and 37 with 038 (D-2035, D-2193).
     assert_eq!(lowered + not_yet, 37, "{}", failures.join("\n"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     let mut cases = Vec::new();

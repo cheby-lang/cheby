@@ -823,15 +823,20 @@ mod tests {
     }
 
     /// `std::digest`'s kernels have the C signatures of their `@external`
-    /// declarations in `std/digest.cheby`, and none is `@std_context`
-    /// (D-2130).
+    /// declarations in `std/digest.cheby` (D-2130), and only `sys_update`
+    /// and `sys_finish`, which check their `Hasher`, are `@std_context`
+    /// (D-2194).
     #[test]
     fn digest_kernels_match_their_declarations() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
         let source = std::fs::read_to_string(root.join("digest.cheby")).unwrap();
         let mut declared = BTreeMap::new();
         for (symbol, context, signature) in kernel_declarations(&source) {
-            assert!(!context, "{symbol} is `@std_context`");
+            let checks = matches!(
+                symbol.as_str(),
+                "cheby_digest_sys_update" | "cheby_digest_sys_finish"
+            );
+            assert_eq!(context, checks, "{symbol}: `@std_context` is {context}");
             assert!(
                 declared.insert(symbol.clone(), signature).is_none(),
                 "{symbol} is declared twice"

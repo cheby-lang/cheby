@@ -22,9 +22,10 @@
 //!   as `channel::receive_now`, `fiber::cancel`, `fiber::spawn` and
 //!   `spawn_with_stack` on a `Scope`, `selector::receive` and `after` on a
 //!   `Selector`, the operations of `std::file` on a `File`, of
-//!   `std::process` on a `Child`, `Reader` or `Writer`, and of `std::net` on
-//!   a `Listener` or `Connection`, so that the handle panic is located at
-//!   the user's call (D-2032, D-2076);
+//!   `std::process` on a `Child`, `Reader` or `Writer`, of `std::net` on a
+//!   `Listener` or `Connection`, and of `std::digest` on a `Hasher`, so that
+//!   the handle panic is located at the user's call (D-2032, D-2076,
+//!   D-2194);
 //! - the std functions that are decision points of a case but neither wait
 //!   nor check a handle (D-2043): `fiber::spawn_detached`, the prints and
 //!   debug writes of `std::io`, its other writes and reads of the standard
@@ -87,6 +88,8 @@ pub const FRAME_KEEPING: &[(&str, &str)] = &[
     ("std::channel", "send_all"),
     ("std::channel", "send_now"),
     ("std::channel", "to_list"),
+    ("std::digest", "finish"),
+    ("std::digest", "update"),
     ("std::fiber", "cancel"),
     ("std::fiber", "join"),
     ("std::fiber", "spawn"),

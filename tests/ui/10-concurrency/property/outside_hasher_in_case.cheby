@@ -1,0 +1,45 @@
+// @mode: run-pass
+// @decisions: D-2055, D-2194
+//! A `Hasher` made outside a case panics where the case uses it, with its bare type's name and at
+//! the call in the program: `update` and `finish`. One made inside the case works (§10.12).
+
+import std::bytes
+import std::digest
+import std::fiber
+import std::io
+import std::list
+import std::property
+import std::string
+
+/// Prints what a property in `outcome` ended with, but its seed and replay line.
+fn shown(outcome: Result<Nil, fiber::Panic>) {
+  case outcome {
+    Ok(_) => io::println("ok")
+    Err(failure) => {
+      let lines = string::split(fiber::message(failure), "\n")
+      let kept = list::filter(lines, fn(line) { !string::starts_with(line, "seed:") })
+      io::println(string::join(kept, "\n"))
+    }
+  }
+}
+
+fn main() {
+  let outside = digest::new(digest::Sha256)
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let _ = digest::update(outside, bytes::from_string("x"))
+    Nil
+  }))
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let _ = digest::finish(outside)
+    Nil
+  }))
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let inside = digest::new(digest::Sha256)
+      |> digest::update(_, bytes::from_string("x"))
+    let _ = digest::finish(inside)
+    Nil
+  }))
+}

@@ -90,7 +90,7 @@
     "main",
     "let"
   ],
-  "count": 13,
+  "count": 14,
   "isIncomplete": false,
   "items": [
     {
@@ -221,7 +221,7 @@
 
 == src/main.cheby:20:13 completion string::starts_with
 {
-  "count": 141,
+  "count": 142,
   "isIncomplete": true,
   "items": [
     {

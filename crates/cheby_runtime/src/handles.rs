@@ -96,8 +96,8 @@ use crate::panic::{PanicReport, UNKNOWN_LOCATION, fatal};
 
 /// The Rust state behind a `Sender`, `Receiver`, `Fiber` or `Scope` handle
 /// (kinds 40 to 43), a `File`, `Listener` or `Connection` (45 to 47), or a
-/// `Child`, `Reader` or `Writer` (49 to 51), owned by the handle object and
-/// shared by every copy of the value.
+/// `Child`, `Reader` or `Writer` (49 to 51), or a `Hasher` (52), owned by the
+/// handle object and shared by every copy of the value.
 pub(crate) trait HandlePayload: Sized + Send + Sync + 'static {
     /// Runs once, with the payload moved out of its box, which is freed
     /// already (the box holds the stamp beside it, [`Stamped`]), when the
@@ -198,11 +198,12 @@ impl HandleKind {
             Self::Child => &CHILD_KIND,
             Self::Reader => &READER_KIND,
             Self::Writer => &WRITER_KIND,
+            Self::Hasher => &HASHER_KIND,
         }
     }
 
     /// The bare type name of the kind, as the handle panic names it
-    /// (D-2055): `Sender`, …, `Child`, `Reader` or `Writer`, never with
+    /// (D-2055): `Sender`, …, `Child`, `Reader`, `Writer` or `Hasher`, never with
     /// its module.
     pub(crate) fn name(self) -> &'static str {
         self.custom().name
