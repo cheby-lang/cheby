@@ -125,7 +125,7 @@ pub(super) fn named(caller: i64, own: &'static str) -> &'static str {
 pub(crate) unsafe fn name_scope(ctx: *mut ExecCtx, caller: i64) {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
-    case_hooks::name_scope(me, named(caller, "process::run"));
+    case_hooks::name_scope(me, named(caller, "process::run"), None, false);
 }
 
 /// The entry of a deciding body in a case (D-2041, D-2043, D-2055): the

@@ -1,0 +1,8 @@
+property failed after 1 case, shrunk in 1 run
+panicked at tests/ui/13-tooling/property/machine_confirm_past_record.cheby:59:7:
+every run fails
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA
+panicked at tests/ui/13-tooling/property/machine_confirm_past_record.cheby:48:45:
+command 1 gave a result that the model does not expect
+  result: 0
+expected: 1

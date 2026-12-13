@@ -586,6 +586,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2148    | `heap`'s helpers are package-visible, so release clones them with `compare` inlined                 |
 | D-2168    | The refactor sweeps: at most 20 per `refactor_sweep`, 8 per `refactor_run`, 50 per `examples/*`     |
 | D-2193    | Example `038_job_queue_properties`: main took 037 for big numbers while wave 2 was on its branch    |
+| D-2195    | Waves 3 and 4 read D-1577 against main 0c6337b1 and D-1984 against wave 2 on that main              |
+| D-2200    | Wave 3 adds std's bounded-queue machine over a channel; a machine of `std::file` waits              |
+| D-2202    | `run_parallel` spawns `max(2, fibers)` fibers; on the thread backend it waits for M6                |
 
 ## Open questions
 

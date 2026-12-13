@@ -320,19 +320,12 @@ pub const PLANNED_STD_MODULES: &[&str] = &[];
 /// D-1099, D-1102), and so have those of std's generators, which shipped
 /// in `std::gen` and its area modules in wave 1 of property testing
 /// (D-1847, D-2016), and so have the page's tests of the controlled cases
-/// of wave 2 (D-2061). What is left waits for waves 3 and 4. An
-/// entry's comment names what its test needs and the package that brings
-/// it.
+/// of wave 2 (D-2061), and so has the machines' test of wave 3 (D-1844,
+/// D-1845). What is left waits for wave 4. An entry's comment names what
+/// its test needs and the package that brings it.
 pub const PENDING_SPEC_TESTS: &[(&str, &str, &str)] = &[
-    // The page's tests of `std::property` that need its later waves: the
-    // machines of wave 3 and the simulated network of wave 4 (D-1847, D-1988).
-    // Wave 3: machines.
-    (
-        "property",
-        "a buffered channel is a queue, for one fiber and for two",
-        "M4",
-    ),
-    // Wave 4: the simulated network.
+    // The page's test of `std::property` that needs its last wave, the
+    // simulated network of wave 4 (D-1847, D-1988).
     (
         "property",
         "a connect inside a case reaches only the listeners of the case",

@@ -209,7 +209,7 @@ use std::time::{Duration, Instant};
 use crossbeam_utils::CachePadded;
 use parking_lot::Mutex;
 
-use super::case_hooks::CaseRef;
+use super::case_hooks::{self, CaseRef};
 use super::fiber::{FiberRef, WaitOp, state};
 use super::{DetachedGroup, Shared};
 use crate::alloc::Domain;
@@ -514,26 +514,68 @@ struct Backoff {
 pub(super) struct Line {
     location: Option<Location>,
     op: WaitOp,
+    /// The function of std that names the wait instead of `op`, with
+    /// `location` the place of its call: `property::run_parallel` for the
+    /// waits of the fiber that called it, inside a case only (D-2198,
+    /// [`case_line`]). `None` on every line outside a case.
+    named: Option<&'static str>,
+}
+
+impl Line {
+    /// The operation the line names.
+    fn op_name(&self) -> &'static str {
+        self.named.unwrap_or_else(|| self.op.name())
+    }
+}
+
+/// A place as `Location`'s display writes it, `path:line:column`, read
+/// back; `None` for `<unknown location>` or any other text.
+fn parse_place(place: &str) -> Option<Location> {
+    let mut parts = place.rsplitn(3, ':');
+    let column = parts.next()?.parse().ok()?;
+    let line = parts.next()?.parse().ok()?;
+    let path = parts.next()?;
+    Some(Location {
+        path: path.into(),
+        line,
+        column,
+    })
 }
 
 /// The line of a fiber of a controlled case that waits (D-2049): its wait
 /// site and the location of its published frame, or `None` when it is not
 /// parked or records no wait site. The case judges its deadlock under its
 /// own lock, which no wake of its fibers passes, so the fiber cannot run
-/// while its stack is walked (`sched/case.rs`).
+/// while its stack is walked (`sched/case.rs`). A fiber that waits inside
+/// the scope that `property::run_parallel` opened and named, the fiber
+/// that called it, is named by that function at its call (D-2198): a name
+/// that is the opener's only (`ScopeName::opener_only`). The names of
+/// `process::run` and `process::output`, which name world lines only
+/// (D-2085), leave the line as it is.
 pub(super) fn case_line(ctx: &ExecCtx) -> Option<Line> {
     let sched = &ctx.sched;
     if sched.state().load(Ordering::SeqCst) != state::PARKED {
         return None;
     }
     let (op, frame) = sched.wait_site()?;
+    if let Some(name) = case_hooks::scope_name(ctx).filter(|name| name.opener_only) {
+        return Some(Line {
+            location: parse_place(&name.place),
+            op,
+            named: Some(name.op),
+        });
+    }
     let location = if frame == 0 {
         None
     } else {
         let (low, high) = ctx.stack_bounds();
         locate::locate(frame, low, high)
     };
-    Some(Line { location, op })
+    Some(Line {
+        location,
+        op,
+        named: None,
+    })
 }
 
 /// Runs the detector once (module documentation): on the monitor thread,
@@ -834,7 +876,11 @@ fn collect(
             walked_live(shared);
             return false;
         }
-        lines.push(Line { location, op });
+        lines.push(Line {
+            location,
+            op,
+            named: None,
+        });
         true
     });
     (complete && lines.len() == seen.len()).then_some(lines)
@@ -871,15 +917,15 @@ pub(super) fn render_with(header: &str, mut lines: Vec<Line>) -> String {
             .cmp(y.path.as_bytes())
             .then(x.line.cmp(&y.line))
             .then(x.column.cmp(&y.column))
-            .then(a.op.name().cmp(b.op.name())),
+            .then(a.op_name().cmp(b.op_name())),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a.op.name().cmp(b.op.name()),
+        (None, None) => a.op_name().cmp(b.op_name()),
     });
     let mut report = String::from(header);
     for line in lines {
         report.push_str("  blocked in ");
-        report.push_str(line.op.name());
+        report.push_str(line.op_name());
         report.push_str(" at ");
         match &line.location {
             Some(location) => report.push_str(&location.to_string()),
@@ -987,6 +1033,7 @@ pub(super) mod tests_support {
                         column,
                     }),
                     op: *op,
+                    named: None,
                 })
                 .collect(),
         )

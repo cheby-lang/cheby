@@ -275,28 +275,36 @@ fn choose(source: Source, bound: Int, favored: List<Int>) -> (Result<Int, Stop>,
 }
 
 /// How a list on a fresh tape draws its continue flags, for `span` elements
-/// of room past the fewest (D-1818). One list in fifty stops at the fewest, and
-/// one in fifty whose span is at most 100 runs to the most. The others continue
-/// with a chance that gives a mean of 4 elements past the fewest for a span up
-/// to 100, and of a twenty-fifth of a wider span. A replay reads the flags, so
-/// the plan draws nothing from it.
-fn list_plan(
-  source: Source,
-  span: Int,
-) -> (fn(random::Generator, Int) -> (Int, random::Generator), Source) {
+/// of room past the fewest (D-1818), as a plan that `flag_of` reads. One list
+/// in fifty stops at the fewest, plan 0, and one in fifty whose span is at most
+/// 100 runs to the most, plan 1. The others continue with a chance that gives a
+/// mean of 4 elements past the fewest for a span up to 100, and of a
+/// twenty-fifth of a wider span: the plan is that mean, at least 4. A replay
+/// reads the flags, so the plan draws nothing from it.
+fn list_plan(source: Source, span: Int) -> (Int, Source) {
   let mean = ints::max(4, span / 25)
-  let continuing = fn(generator, _) { flag_of_mean(generator, mean) }
   case source.tape {
     Fresh(generator) => {
       let (roll, next) = random::next_int_between(generator, 1, 50)
       let planned = Source { ..source, tape: Fresh(next) }
       case {
-        roll == 1 => (given(0), planned)
-        roll == 2 && span <= max_length => (given(1), planned)
-        _ => (continuing, planned)
+        roll == 1 => (0, planned)
+        roll == 2 && span <= max_length => (1, planned)
+        _ => (mean, planned)
       }
     }
-    Replay(_) => (continuing, source)
+    Replay(_) => (mean, source)
+  }
+}
+
+/// The fresh continue flags of a plan of `list_plan`: always 0 for plan 0,
+/// always 1 for plan 1, and otherwise flags with a mean of `plan`. A mean plan
+/// is never 0 or 1, because `list_plan`'s smallest mean is 4; a smaller mean
+/// would read as a fixed plan here.
+fn flag_of(plan: Int) -> fn(random::Generator, Int) -> (Int, random::Generator) {
+  case plan {
+    0 | 1 => given(plan)
+    _ => fn(generator, _) { flag_of_mean(generator, plan) }
   }
 }
 
@@ -1452,8 +1460,8 @@ pub fn list_between<T>(elements: Generator<T>, low: Int, high: Int) -> Generator
   let most = ints::max(ints::max(low, high), 0)
   Generator {
     run: fn(source) {
-      let (flag, planned) = list_plan(source, most - fewest)
-      drawn_elements(planned, elements, flag, fewest, most, 0, [])
+      let (plan, planned) = list_plan(source, most - fewest)
+      drawn_elements(planned, elements, flag_of(plan), fewest, most, 0, [])
     },
   }
 }
@@ -1529,6 +1537,174 @@ fn flagged<T>(
     }
     _ => (Ok(None), after_flag)
   }
+}
+
+/// The first step of a machine's commands, a draw of its own (D-1844, D-2201).
+/// It plans the number of commands as `list` plans a length, for at most
+/// `most` (D-1818), and gives the plan with a continue flag and, when the flag
+/// is 1, a command drawn from `command`. `next_step` draws each step after it
+/// with that plan. The caller stops after `most` commands, and with `most` at
+/// most 0 the step draws nothing. No span is opened here: each step is one draw,
+/// whose span holds the command's choices. `run_sequential` opens a span around
+/// the whole step, the draw and what `perform` draws, so shrinking deletes whole
+/// commands with `perform`'s draws (D-2205). It is package-visible, since no
+/// function of `std::property` may return a `Generator` (D-2018).
+fn first_step<C>(command: Generator<C>, most: Int) -> Generator<(Int, Option<C>)> {
+  Generator {
+    run: fn(source) {
+      case most <= 0 {
+        True => (Ok((0, None)), source)
+        False => {
+          let (plan, planned) = list_plan(source, most)
+          use step, after <- and_then(flagged(planned, command, flag_of(plan)))
+          (Ok((plan, step)), after)
+        }
+      }
+    },
+  }
+}
+
+/// A step of a machine's commands after the first, a draw of its own: a
+/// continue flag drawn with the `plan` that `first_step` gave and, when it is
+/// 1, a command drawn from `command` (D-1844, D-2201). A step that continues
+/// makes one choice more than the command, and one that stops makes one.
+fn next_step<C>(command: Generator<C>, plan: Int) -> Generator<Option<C>> {
+  Generator { run: fn(source) { flagged(source, command, flag_of(plan)) } }
+}
+
+/// The commands that `first_step` and `next_step` draw for at most `most`
+/// steps, each step a draw of its own from the tape that `tape_of` gives for
+/// its number from 0. A step that stops the draw ends the commands. The stop at
+/// `most` is the caller's, since `next_step` keeps no count: this copies the
+/// loop that a caller of the two helpers writes, so its tests check the helpers
+/// and not the cap of that caller's own loop. The tests use it.
+fn stepped<C>(command: Generator<C>, most: Int, tape_of: fn(Int) -> Tape) -> List<C> {
+  let keep = fn(_) { True }
+  case draw_with(first_step(command, most), tape_of(0), keep) {
+    Ok((plan, Some(first))) => more_steps(command, most, tape_of, plan, [first])
+    Ok((_, None)) | Err(_) => []
+  }
+}
+
+/// The commands of `stepped` after `drawn`.
+fn more_steps<C>(
+  command: Generator<C>,
+  most: Int,
+  tape_of: fn(Int) -> Tape,
+  plan: Int,
+  drawn: List<C>,
+) -> List<C> {
+  let taken = lists::length(drawn)
+  case taken >= most {
+    True => drawn
+    False => {
+      case draw_with(next_step(command, plan), tape_of(taken), fn(_) { True }) {
+        Ok(Some(next)) => more_steps(command, most, tape_of, plan, lists::push(drawn, next))
+        Ok(None) | Err(_) => drawn
+      }
+    }
+  }
+}
+
+test "a replay of zeros ends a machine's commands at once" {
+  let zeros = Replay(fn(_) { 0 })
+  let keep = fn(_) { True }
+  let assert Ok((plan, None)) = draw_with(first_step(int(), 100), zeros, keep)
+  assert draw_with(next_step(int(), plan), zeros, keep) == Ok(None)
+  assert stepped(int(), 100, fn(_) { zeros }) == []
+}
+
+test "a replay of ones continues and stops at the most" {
+  let ones = fn(_) { Replay(fn(_) { 1 }) }
+  assert stepped(bool(), 7, ones) == lists::repeat(True, 7)
+  assert stepped(bool(), 100, ones) == lists::repeat(True, 100)
+  assert stepped(bool(), 1, ones) == [True]
+  assert stepped(bool(), 0, ones) == []
+  // The stop at the most is `more_steps`'s, the caller's, and not the helpers'.
+  let nothing = Replay(fn(_) { -1 })
+  assert draw_with(first_step(bool(), 0), nothing, fn(_) { True }) == Ok((0, None))
+}
+
+test "a machine's commands are as many as a list's elements" {
+  let fresh = fn(seed) { fn(step) { Fresh(random::from_seed(seed * 1000 + step)) } }
+  let lengths = lists::range(0, 500)
+    |> lists::map(_, fn(seed) { lists::length(stepped(bool(), 100, fresh(seed))) })
+  assert lists::all(lengths, fn(n) { n >= 0 && n <= 100 })
+  assert lists::contains(lengths, 0) && lists::contains(lengths, 100)
+  let few = lists::range(0, 200)
+    |> lists::map(_, fn(seed) { lists::length(stepped(bool(), 3, fresh(seed))) })
+  assert lists::all(few, fn(n) { n <= 3 }) && lists::contains(few, 3)
+}
+
+test "every step of one command shape makes as many choices" {
+  let fresh = fn(seed) {
+    Source { tape: Fresh(random::from_seed(seed)), count: 0, depth: 0, sink: fn(_) { True } }
+  }
+  let command = int_between(1, 6)
+  let seeds = lists::range(0, 500)
+  let firsts = lists::map(seeds, fn(seed) { first_step(command, 100).run(fresh(seed)) })
+  assert lists::all(firsts, fn(drawn) {
+    let (got, after) = drawn
+    case got {
+      Ok((0, Some(_))) | Ok((1, None)) => False
+      Ok((_, Some(_))) => after.count == 2
+      Ok((_, None)) => after.count == 1
+      Err(_) => False
+    }
+  })
+  let plans = lists::map(firsts, fn(drawn) {
+    case drawn {
+      (Ok((plan, _)), _) => plan
+      (Err(_), _) => -1
+    }
+  })
+  assert lists::contains(plans, 0) && lists::contains(plans, 1)
+  assert lists::all(plans, fn(plan) { plan == 0 || plan == 1 || plan == 4 })
+  assert lists::all([0, 1, 4], fn(plan) {
+    lists::all(seeds, fn(seed) {
+      let (got, after) = next_step(command, plan).run(fresh(seed))
+      case got {
+        Ok(Some(_)) => plan != 0 && after.count == 2
+        Ok(None) => plan != 1 && after.count == 1
+        Err(_) => False
+      }
+    })
+  })
+}
+
+test "deleting one step leaves the other commands as they were" {
+  // Each step is a draw of its own: its record is its flag, of bound 1, then
+  // its command's choice, of bound 9. Deleting a step's span deletes both. Each
+  // step here replays its own record, so this checks the record's shape; the
+  // claim about one flat record with a cursor is `std::property`'s to test.
+  let commands_of = fn(choices: List<Int>) {
+    stepped(int_between(0, 9), 100, fn(step) {
+      let choice = lists::get_or(choices, step, -1)
+      Replay(fn(bound) {
+        case {
+          bound != 1 => choice
+          choice >= 0 => 1
+          _ => 0
+        }
+      })
+    })
+  }
+  let whole = commands_of([3, 5, 7, 2])
+  assert lists::length(whole) == 4
+  let shorter = commands_of([3, 7, 2])
+  let assert [a, b, c, d] = whole
+  assert shorter == [a, c, d]
+  assert commands_of([5, 7, 2]) == [b, c, d]
+}
+
+test "a mean plan is never a fixed plan" {
+  let replay = Source { tape: Replay(fn(_) { 0 }), count: 0, depth: 0, sink: fn(_) { True } }
+  assert lists::all([0, 1, 100], fn(span) {
+    let (plan, _) = list_plan(replay, span)
+    plan == 4
+  })
+  let (wide, _) = list_plan(replay, 1000)
+  assert wide == 40
 }
 
 /// Gives `None`, or `Some` of a value drawn from `value`. Shrinking moves toward

@@ -1,0 +1,13 @@
+panicked at tests/ui/13-tooling/property/machine_report.cheby:47:10:
+property failed after 2 cases, shrunk in 171 runs
+  command 1 at tests/ui/13-tooling/property/machine_report.cheby:49:3: Some(0)
+  command 2 at tests/ui/13-tooling/property/machine_report.cheby:49:3: Some(0)
+  command 3 at tests/ui/13-tooling/property/machine_report.cheby:49:3: Some(0)
+  command 4 at tests/ui/13-tooling/property/machine_report.cheby:49:3: None
+  command 5 at tests/ui/13-tooling/property/machine_report.cheby:49:3: None
+  command 6 at tests/ui/13-tooling/property/machine_report.cheby:49:3: None
+panicked at tests/ui/13-tooling/property/machine_report.cheby:49:3:
+command 6 gave a result that the model does not expect
+  result: None
+expected: Some(0)
+seed: 0  replay: AQAU6KiP08341AGmrcO3sPK8CQEBAAABAQAAAQEAAAEAAQABAAA

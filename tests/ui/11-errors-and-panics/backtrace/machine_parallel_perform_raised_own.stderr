@@ -1,0 +1,12 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_own.cheby:42:10:
+property failed after 1 case, shrunk in 25 runs
+  command 1 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_own.cheby:47:3, list 2: Nil
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_own.cheby:38:3:
+the system cannot run a command of a list
+seed: 0  replay: AQEG7JDp5tzZkw7J-efxtdafBwAAAQAA
+backtrace:
+  in ui_test::fails at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_own.cheby:38:3
+  in std::fiber::scope_run
+  in std::fiber::scope
+  in ui_test::main::{fn#1} at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_own.cheby:49:20
+  <called from outside Cheby code>

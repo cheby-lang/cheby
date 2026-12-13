@@ -1,0 +1,14 @@
+panicked at tests/ui/13-tooling/property/machine_parallel_tail_call.cheby:34:3:
+property failed after 1 case, shrunk in 50 runs
+  command 1 at tests/ui/13-tooling/property/machine_parallel_tail_call.cheby:37:5, list 1: Nil
+  command 2 at tests/ui/13-tooling/property/machine_parallel_tail_call.cheby:37:5, list 2: Nil
+  switch at tests/ui/13-tooling/property/machine_parallel_tail_call.cheby:27:22 in channel::send: fiber 3 acts (spawned at tests/ui/13-tooling/property/machine_parallel_tail_call.cheby:37:5)
+panicked at tests/ui/13-tooling/property/machine_parallel_tail_call.cheby:37:5:
+no order of the commands gives their results from the model
+  fiber 2 (list 1) started command 1
+  fiber 3 (list 2) started command 2
+  fiber 2: command 1 gave 1
+  fiber 3: command 2 gave 1
+seed: 0  replay: AQEH7JDp5tzZkw7J-efxtdafBwABAAEABQAAAAAB
+backtrace:
+  <no frames: tail calls replaced the body's frames>

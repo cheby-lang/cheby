@@ -7,8 +7,10 @@
 //! the report of a run that replays it, the stale notes after the summary,
 //! `--prune-failures`, `--no-failure-file`, a file that does not parse, a
 //! file that cannot be written, the comments a rewrite keeps, the hash
-//! seed of a case, `--seed random` and the strict replay of entries (D-1963,
-//! D-1989, D-1994, D-1995).
+//! seed of a case, `--seed random`, the strict replay of entries (D-1963,
+//! D-1989, D-1994, D-1995) and the commands of a machine, those of
+//! `run_parallel`'s prefix and lists included (D-2196), whose entry passes
+//! its replay once the system is fixed (D-2206).
 //!
 //! Some tests edit a token's choices. A token is a version byte, a target
 //! byte, the drawn choices and the world's choices, each sequence a count
@@ -1216,4 +1218,302 @@ test \"fails\" {{
     );
     assert_eq!(out.stderr, "");
     assert_eq!(package.failures().unwrap(), listed);
+}
+
+/// A machine whose commands `commands` draws and whose system is right, in a
+/// property that fails when its largest command is not below `bound`. The
+/// system keeps the largest command in a channel of the case, which the body
+/// reads after `run_sequential` returns, so the record of a failing case holds
+/// the step that ends the commands too.
+fn machine(commands: &str, bound: u32) -> String {
+    format!(
+        "//! A machine whose largest command fails the property.
+
+import std::channel
+import std::gen
+import std::int
+import std::property
+
+test \"machine\" {{
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send_now(tx, 0)
+  let machine = property::Machine {{
+    start: Nil,
+    command: fn(_) {{ {commands} }},
+    expect: fn(state, command) {{ (state, command) }},
+  }}
+  property::run_sequential(machine, fn(command) {{
+    let assert Some(Ok(most)) = channel::receive_now(rx)
+    let assert Ok(_) = channel::send_now(tx, int::max(most, command))
+    command
+  }})
+  let assert Some(Ok(most)) = channel::receive_now(rx)
+  assert most < {bound}
+}}
+"
+    )
+}
+
+/// The commands of [`machine`]: a number from 0 to 9.
+const DIGITS: &str = "gen::int_between(0, 9)";
+
+/// The commands of [`machine`] ten times as large.
+const TENS: &str = "gen::map(gen::int_between(0, 9), fn(n) { n * 10 })";
+
+/// A failing machine writes each of its commands as a `draw:` line with the
+/// command's debug text, and the step that ends the commands writes none.
+/// The property fails after `run_sequential` returns, so the record holds
+/// every step and a strict replay of a passing property follows it to its end.
+/// A property fixed with the same commands passes its replay and keeps the
+/// entry, with no note. One whose commands are ten times as large passes its
+/// replay with other text, so the entry is stale by text, with a note after
+/// the summary (D-1963, D-1974, D-2196).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
+)]
+fn a_machine_writes_its_commands_and_a_changed_model_is_stale() {
+    let package = Package::new(&machine(DIGITS, 5));
+    let out = package.test(&[]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    assert!(
+        out.stdout.contains("\n  command 1 at src/main.cheby:"),
+        "{}",
+        out.stdout
+    );
+    let token = token_of(&out.stdout);
+    // The two seeds, then a step with the command 5, then the step that ends
+    // the commands.
+    let (_, _, drawn, _) = parts(&token);
+    assert_eq!(drawn.len(), 5, "{token}: {drawn:?}");
+    let header = "[app \"machine\" 1]";
+    let written = format!("{COMMENT}{}", entry(header, &token, &["5"]));
+    assert_eq!(package.failures().unwrap(), written);
+
+    package.main(&machine(DIGITS, 10));
+    let (status, text) = package.merged(&[]);
+    assert_eq!(status, Some(0), "{text}");
+    let summary = "test result: ok. 1 passed; 0 failed; 0 filtered out\n";
+    assert!(text.ends_with(summary), "{text}");
+    assert_eq!(package.failures().unwrap(), written);
+
+    package.main(&machine(TENS, 100));
+    let (status, text) = package.merged(&[]);
+    assert_eq!(status, Some(0), "{text}");
+    let note = stale(header, &token);
+    assert!(text.ends_with(&format!("{summary}{note}")), "{text}");
+    assert_eq!(package.failures().unwrap(), written);
+}
+
+/// A machine of digits whose model expects -1 for 9 and every other digit
+/// back, with `perform` as the system. Its failure is the comparison of a
+/// command inside `run_sequential`, so the record of a failing case ends at
+/// the failing command.
+fn nines(perform: &str) -> String {
+    format!(
+        "//! A machine whose system may give 9 back where the model expects -1.
+
+import std::gen
+import std::property
+
+test \"machine\" {{
+  use <- property::check()
+  let machine = property::Machine {{
+    start: Nil,
+    command: fn(_) {{ gen::int_between(0, 9) }},
+    expect: fn(state, command) {{
+      case command {{
+        9 => (state, -1)
+        _ => (state, command)
+      }}
+    }},
+  }}
+  property::run_sequential(machine, fn(command) {{ {perform} }})
+}}
+"
+    )
+}
+
+/// The system of [`nines`] that gives every command back.
+const NINES_BROKEN: &str = "command";
+
+/// The system of [`nines`] fixed: -1 for 9, every other digit back.
+const NINES_FIXED: &str = "command - command / 9 * 10";
+
+/// D-2206, D-1829, D-1963: a machine that fails at a command writes an entry
+/// whose record ends at that command. Once the system is fixed, the entry's
+/// strict replay draws the next step past the end of its record, which reads
+/// a stop: the property passes and keeps the entry as a passing one, with no
+/// stale note, where before D-2206 such an entry was stale.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
+)]
+fn a_machines_entry_passes_its_replay_once_the_system_is_fixed() {
+    let package = Package::new(&nines(NINES_BROKEN));
+    let out = package.test(&[]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    let token = token_of(&out.stdout);
+    // The two seeds, then the step that drew 9; no step after it.
+    let (_, _, drawn, _) = parts(&token);
+    assert_eq!(drawn.len(), 4, "{token}: {drawn:?}");
+    let header = "[app \"machine\" 1]";
+    let written = format!("{COMMENT}{}", entry(header, &token, &["9"]));
+    assert_eq!(package.failures().unwrap(), written);
+
+    package.main(&nines(NINES_FIXED));
+    let (status, text) = package.merged(&[]);
+    assert_eq!(status, Some(0), "{text}");
+    let summary = "test result: ok. 1 passed; 0 failed; 0 filtered out\n";
+    assert!(text.ends_with(summary), "{text}");
+    assert_eq!(package.failures().unwrap(), written);
+}
+
+/// A count of additions in a channel, done on two fibers of `run_parallel`.
+/// The first seven additions are one step, and the later ones two, so two
+/// additions at once can lose one only after seven: the shrunk case keeps a
+/// prefix of commands, then commands of both lists. Each command is the count
+/// the model expects after it, so the commands of a list differ, and each
+/// list starts from the count after the prefix (D-2202).
+const PARALLEL: &str = "//! A count that can lose an addition once seven are done.
+
+import std::channel
+import std::gen
+import std::property
+
+/// Adds one to the count in the channel's one slot: in one step for the first
+/// seven, and in two steps after that, so two additions at once can lose one.
+fn added(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> Int {
+  let assert Ok(done) = channel::receive(rx)
+  case done < 7 {
+    True => {
+      let assert Ok(_) = channel::send(tx, done + 1)
+      done + 1
+    }
+    False => {
+      let assert Ok(_) = channel::send(tx, done)
+      let assert Ok(_) = channel::receive(rx)
+      let assert Ok(_) = channel::send(tx, done + 1)
+      done + 1
+    }
+  }
+}
+
+test \"parallel\" {
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  let machine = property::Machine {
+    start: 0,
+    command: fn(count) { gen::constant(count + 1) },
+    expect: fn(count, _) { (count + 1, count + 1) },
+  }
+  property::run_parallel(machine, 2, fn(_) { added(tx, rx) })
+  Nil
+}
+";
+
+/// A line `command <k> at <place>[, list <i>]: <value>` of a report.
+#[derive(Debug, PartialEq)]
+struct CommandLine {
+    number: u32,
+    list: Option<u32>,
+    value: String,
+}
+
+/// The `command` lines of a report, in order.
+fn commands_of(report: &str) -> Vec<CommandLine> {
+    report
+        .lines()
+        .filter_map(|line| line.strip_prefix("  command "))
+        .filter_map(|rest| {
+            let (head, value) = rest.rsplit_once(": ")?;
+            let (number, place) = head.split_once(" at ")?;
+            let list = place
+                .rsplit_once(", list ")
+                .map(|(_, list)| list.parse().unwrap());
+            Some(CommandLine {
+                number: number.parse().unwrap(),
+                list,
+                value: value.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// A failure of `run_parallel` writes the commands of its prefix and of its
+/// lists as `draw:` lines, in the order drawn, as its report shows them: the
+/// prefix, then list 1, then list 2, numbered from 1 upward. Each list starts
+/// from the model's state after the prefix. The next run replays the entry,
+/// fails the same way, with the same commands and token, and leaves the file
+/// as it was. Its spawns and joins are world choices, so the entry has the
+/// `native` word (D-1829, D-1973, D-1974, D-2196, D-2202).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
+)]
+fn a_parallel_failure_writes_its_prefix_and_lists_and_replays() {
+    let package = Package::new(PARALLEL);
+    let out = package.test(&[]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    let token = token_of(&out.stdout);
+    let commands = commands_of(&out.stdout);
+    // Numbered from 1 upward, in the order prefix, list 1, list 2, each part
+    // not empty.
+    let numbers: Vec<u32> = commands.iter().map(|line| line.number).collect();
+    let upward: Vec<u32> = (1..=u32::try_from(commands.len()).unwrap()).collect();
+    assert_eq!(numbers, upward, "{}", out.stdout);
+    let lists: Vec<Option<u32>> = commands.iter().map(|line| line.list).collect();
+    let prefix = lists.iter().take_while(|list| list.is_none()).count();
+    let first = lists[prefix..]
+        .iter()
+        .take_while(|list| **list == Some(1))
+        .count();
+    let second = &lists[prefix + first..];
+    assert!(
+        prefix > 0 && first > 0 && !second.is_empty(),
+        "{}",
+        out.stdout
+    );
+    assert!(second.iter().all(|list| *list == Some(2)), "{}", out.stdout);
+    // The prefix counts from 1; each list counts on from the prefix's end.
+    let values: Vec<String> = commands.iter().map(|line| line.value.clone()).collect();
+    let counting = |from: usize, len: usize| -> Vec<String> {
+        (from + 1..=from + len).map(|n| n.to_string()).collect()
+    };
+    let mut expected = counting(0, prefix);
+    expected.extend(counting(prefix, first));
+    expected.extend(counting(prefix, second.len()));
+    assert_eq!(values, expected, "{}", out.stdout);
+    let draws: Vec<&str> = values.iter().map(String::as_str).collect();
+    // The case holds world choices of `native`, so its entry has the word
+    // (D-1973, D-2047).
+    let header = "[app \"parallel\" 1 native]";
+    let written = format!("{COMMENT}{}", entry(header, &token, &draws));
+    assert_eq!(package.failures().unwrap(), written);
+
+    let again = package.test(&[]);
+    assert_eq!(again.status, Some(1), "{}", again.stderr);
+    let (_, block) = again
+        .stdout
+        .split_once("---- app \"parallel\" ----\n")
+        .unwrap();
+    assert!(
+        block.starts_with("property failed on a case of cheby.failures, shrunk in "),
+        "{}",
+        again.stdout
+    );
+    assert!(
+        block.contains("no order of the commands gives their results from the model\n"),
+        "{}",
+        again.stdout
+    );
+    assert_eq!(commands_of(&again.stdout), commands);
+    assert_eq!(token_of(&again.stdout), token);
+    assert_eq!(again.stderr, "");
+    assert_eq!(package.failures().unwrap(), written);
 }

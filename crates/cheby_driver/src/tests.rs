@@ -614,7 +614,8 @@ fn the_attribute_constructors_borrow_nothing() {
             "{module}::expect_at is not named by an attribute: {constructors:?}"
         );
     }
-    // D-1826, D-1965, D-2024: the constructors of `std::property`'s seven.
+    // D-1826, D-1965, D-2024, D-2197: the constructors of `std::property`'s
+    // call-site functions.
     for item in [
         "check_at",
         "try_check_at",
@@ -623,6 +624,8 @@ fn the_attribute_constructors_borrow_nothing() {
         "draw_at",
         "assume_at",
         "label_at",
+        "run_sequential_at",
+        "run_parallel_at",
     ] {
         assert!(
             constructors

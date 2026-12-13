@@ -1,0 +1,50 @@
+// @mode: run-fail
+// @decisions: D-1844, D-2196, D-2029, D-2048
+//! A fiber of the case serves the commands of a machine over channels, and
+//! another fiber asks it once to reset its count. The model is a counter that
+//! is never reset, so the case fails when the reset comes between two
+//! commands. The report shows the lines of the commands, then the switch that
+//! let the reset in, then the failure of command 2 (§10.12, §13.6.1).
+
+import std::channel
+import std::fiber
+import std::gen
+import std::property
+
+/// A counter: each command gives the number of commands so far, itself included.
+fn counter() -> property::Machine<Int, Nil, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) { (n + 1, n + 1) },
+  }
+}
+
+/// Serves `requests` for ever: `True` counts and replies with the count, and
+/// `False` resets the count without a reply.
+fn serve(requests: channel::Receiver<Bool>, replies: channel::Sender<Int>, count: Int) {
+  case channel::receive(requests) {
+    Ok(True) => {
+      let assert Ok(_) = channel::send(replies, count + 1)
+      serve(requests, replies, count + 1)
+    }
+    Ok(False) => serve(requests, replies, 0)
+    Err(Nil) => Nil
+  }
+}
+
+fn main() {
+  use <- property::check()
+  let (request_tx, request_rx) = channel::new::<Bool>(0)
+  let (reply_tx, reply_rx) = channel::new::<Int>(0)
+  fiber::spawn_detached(fn() { serve(request_rx, reply_tx, 0) })
+  fiber::spawn_detached(fn() {
+    let _ = channel::send(request_tx, False)
+    Nil
+  })
+  property::run_sequential(counter(), fn(_) {
+    let assert Ok(_) = channel::send(request_tx, True)
+    let assert Ok(count) = channel::receive(reply_rx)
+    count
+  })
+}

@@ -91,9 +91,9 @@ pub(crate) struct CaseHooks {
     /// [`decide_arm`].
     pub(super) decide_arm: fn(&ExecCtx, &CaseRef, &[usize], usize) -> usize,
     /// [`detached_panicked`].
-    pub(super) detached_panicked: fn(&CaseRef, &PanicReport) -> bool,
+    pub(super) detached_panicked: fn(&ExecCtx, &CaseRef, &PanicReport) -> bool,
     /// [`name_scope`].
-    pub(super) name_scope: fn(&ExecCtx, &CaseRef, &'static str),
+    pub(super) name_scope: fn(&ExecCtx, &CaseRef, &'static str, Option<String>, bool),
     /// [`join`].
     pub(super) join: fn(&ExecCtx, &CaseRef, FiberRef) -> Option<u32>,
     /// [`member_released`].
@@ -620,34 +620,43 @@ pub(crate) fn detached_panicked(me: &ExecCtx, report: &PanicReport) -> bool {
     let Some(case) = of(me) else {
         return false;
     };
-    (hooks().detached_panicked)(&case, report)
+    (hooks().detached_panicked)(me, &case, report)
 }
 
-/// `sys_name_scope` of `std::process` (D-2085, `case::name_scope`): in a
-/// rendered case, names the decisions of the fibers that the innermost
-/// open scope of `me` is responsible for. Nothing outside a case.
-#[cfg_attr(
-    not(unix),
-    expect(
-        dead_code,
-        reason = "children, which name a scope, are Unix-only until M6"
-    )
-)]
-pub(crate) fn name_scope(me: &ExecCtx, op: &'static str) {
+/// `sys_name_scope` of `std::process` (D-2085) and `sys_case_name_scope`
+/// of `std::property` (D-2198, `case::name_scope`): names the innermost
+/// open scope of `me` by `op`, at `place`, or at the place of the call
+/// whose frame the kernel's caller published when `place` is `None`.
+/// Without `opener_only` the name is that of the decisions of every fiber
+/// the scope is responsible for, set in a rendered case only; with it, the
+/// name is `me`'s alone ([`ScopeName::opener_only`]), set in every case.
+/// Nothing outside a case.
+pub(crate) fn name_scope(me: &ExecCtx, op: &'static str, place: Option<String>, opener_only: bool) {
     let Some(case) = of(me) else {
         return;
     };
-    (hooks().name_scope)(me, &case, op);
+    (hooks().name_scope)(me, &case, op, place, opener_only);
 }
 
 /// The name that a function of std gave the decisions of `ctx`, a fiber of
-/// a rendered case, through its responsible scope (D-2085,
+/// a case, through its responsible scope (D-2085,
 /// `ScopeState::set_name`): the operation and the place that every line
-/// about one of its decisions writes instead of its own. Read only for a
-/// line, so a case that renders nothing never reads it. The fiber's scope
+/// about one of its decisions writes instead of its own. A name that is the
+/// opener's only (D-2198) is given only when the named scope is `ctx`'s own
+/// innermost open scope, never when it is the scope `ctx` was spawned
+/// into. Read only for a line: a world line, which only a rendered case
+/// writes, or a deadlock's line (`deadlock::case_line`). The fiber's scope
 /// lists are leaf locks, which the case's lock may be held around.
 pub(crate) fn scope_name(ctx: &ExecCtx) -> Option<ScopeName> {
-    ctx.conc.responsible_scope()?.name().cloned()
+    match ctx.conc.innermost_scope() {
+        Some(scope) => scope.name().cloned(),
+        None => ctx
+            .conc
+            .spawn_scope()?
+            .name()
+            .filter(|name| !name.opener_only)
+            .cloned(),
+    }
 }
 
 /// Adds `child`, which `spawner`, a fiber of `case`, made and has not

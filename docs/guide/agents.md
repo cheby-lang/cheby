@@ -261,8 +261,64 @@ test "insert puts 1 after [0], a case that a property found" {
 - Make channels, fibers and files inside the body. A handle made outside the case panics when the
   case uses it. A case whose fibers all wait on each other, with no timer pending, fails at once
   with `all fibers are blocked`.
+- To test a system with state, such as a queue behind a channel, describe a model of it as a
+  `property::Machine`: the model's first state, a generator of commands for a state, and what a
+  command does to the model and gives back. `property::run_sequential(machine, perform)` draws
+  commands, runs each with `perform` and fails at the first result that the model does not expect,
+  as in the block below. The report shows each command as a `command <k> at` line.
+  `property::run_parallel(machine, 2, perform)` runs commands from two fibers and fails when no
+  order of them explains their results.
 - A case cannot open a socket yet, and on Windows it cannot spawn a fiber or arm a timer yet. It
   fails with a message that says so.
+
+```cheby
+//! A channel of three slots, checked against a model of a queue.
+
+import std::channel
+import std::gen
+import std::list
+import std::property
+
+/// What a command gives: whether a send was taken, or what a receive took.
+type Reply {
+  Sent(Bool),
+  Received(Option<Int>),
+}
+
+/// A queue of three slots. `Some(n)` sends `n`, which a full queue refuses, and
+/// `None` takes the oldest value.
+fn queue() -> property::Machine<List<Int>, Option<Int>, Reply> {
+  property::Machine {
+    start: [],
+    command: fn(_) { gen::option(gen::int_between(0, 9)) },
+    expect: fn(waiting, command) {
+      case command, waiting {
+        Some(n), _ when list::length(waiting) < 3 => (list::append(waiting, [n]), Sent(True))
+        Some(_), _ => (waiting, Sent(False))
+        None, [first, ..rest] => (rest, Received(Some(first)))
+        None, [] => ([], Received(None))
+      }
+    },
+  }
+}
+
+/// Runs `command` on the channel of `tx` and `rx`.
+fn perform(tx: channel::Sender<Int>, rx: channel::Receiver<Int>, command: Option<Int>) -> Reply {
+  case command {
+    Some(n) => Sent(channel::send_now(tx, n) == Ok(Nil))
+    None => case channel::receive_now(rx) {
+      Some(Ok(n)) => Received(Some(n))
+      _ => Received(None)
+    }
+  }
+}
+
+test "a channel of three slots is a queue of three slots" {
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(3)
+  property::run_sequential(queue(), fn(command) { perform(tx, rx, command) })
+}
+```
 
 ## Habits and their Cheby forms
 

@@ -20,13 +20,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use parking_lot::Mutex;
 
 use super::{
-    CASE_SCOPE_OPENER, Mode, Recorded, RecordedTarget, Session, SessionEntry, SessionInit,
-    SessionResults, TAIL_CALLED, Uncontrolled, Verdict, begin, case_backtrace, case_open,
-    cut_at_case_scope, cut_outer_runner_frames, draw_begin, draw_end, drawing, end, end_case,
-    fail_report, hash_seed, holds_run, keep_backtrace, label, last_backtrace, last_draws,
-    last_labels, last_record, last_spans, last_values, last_world, note, read, session_entries,
-    session_of, session_record, session_verdict, set_stream, skip, start, status, stream,
-    uncontrolled, verdict_code,
+    CASE_SCOPE_OPENER, Mode, PERFORM_TAIL_CALLED, Recorded, RecordedTarget, STEP_NOTE, Session,
+    SessionEntry, SessionInit, SessionResults, TAIL_CALLED, Uncontrolled, Verdict, begin,
+    case_backtrace, case_open, cut_at_case_scope, cut_list_frames, cut_outer_runner_frames,
+    detached_backtrace, draw_begin, draw_end, drawing, end, end_case, fail_report, hash_seed,
+    holds_run, keep_backtrace, label, last_backtrace, last_draws, last_labels, last_record,
+    last_spans, last_values, last_world, note, read, session_entries, session_of, session_record,
+    session_verdict, set_stream, skip, start, status, stream, uncontrolled, verdict_code,
 };
 use super::{CaseFlags, begin_case, case_id, case_ref, case_seen, derives_stream, enter_case};
 use super::{end_case_as, last_ending};
@@ -94,6 +94,11 @@ fn panic_with(me: &ExecCtx, message: &str, backtrace: Option<&str>) {
         .with_backtrace(backtrace.map(Box::from));
     start_panic(me, report);
     crate::unwind::guard::set_flag(me);
+}
+
+/// [`keep_backtrace`] of a panic that no list's panic matches (D-2199).
+fn keep(me: &ExecCtx, backtrace: &str) {
+    keep_backtrace(me, Box::from(backtrace), "a panic", "a.cheby:1:1");
 }
 
 /// A case with nothing to replay.
@@ -1001,7 +1006,7 @@ fn an_uncontrolled_panic_ends_its_case() {
         let shown = |what: Uncontrolled| Ending::Uncontrolled(what).text();
         assert!(start(me) > 0);
         generated(me);
-        keep_backtrace(me, Box::from("backtrace:\n  earlier\n"));
+        keep(me, "backtrace:\n  earlier\n");
         assert_eq!(
             raise(Uncontrolled::Fiber).as_deref(),
             Some(Uncontrolled::Fiber.message())
@@ -1010,13 +1015,13 @@ fn an_uncontrolled_panic_ends_its_case() {
         // without it, nothing: either way not the earlier one.
         let marked = case_backtrace(me);
         assert_ne!(marked.as_deref(), Some("backtrace:\n  earlier\n"));
-        keep_backtrace(me, Box::from("backtrace:\n  marked\n"));
+        keep(me, "backtrace:\n  marked\n");
         assert_eq!(
             raise(Uncontrolled::Timer).as_deref(),
             Some(Uncontrolled::Timer.message()),
             "a case with an ending still panics"
         );
-        keep_backtrace(me, Box::from("backtrace:\n  later\n"));
+        keep(me, "backtrace:\n  later\n");
         let kept = marked.unwrap_or_else(|| String::from("backtrace:\n  marked\n"));
         assert_eq!(case_backtrace(me), Some(kept.clone()));
         assert_eq!(end_case(me), status::ENDED, "the first ending stays");
@@ -1363,18 +1368,16 @@ fn a_case_keeps_its_backtrace_cut() {
     on_entry(|me| {
         assert!(start(me) > 0);
         generated(me);
-        keep_backtrace(
+        keep(
             me,
-            Box::from(
-                "backtrace:\n  in demo::small at a.cheby:2:10\n  in std::fiber::scope\n  \
-                 in std::property::run_body\n  in std::property::confirm\n",
-            ),
+            "backtrace:\n  in demo::small at a.cheby:2:10\n  in std::fiber::scope\n  \
+             in std::property::run_body\n  in std::property::confirm\n",
         );
         assert_eq!(
             case_backtrace(me).as_deref(),
             Some("backtrace:\n  in demo::small at a.cheby:2:10\n")
         );
-        keep_backtrace(me, Box::from("backtrace:\n  later\n"));
+        keep(me, "backtrace:\n  later\n");
         assert_eq!(case_backtrace(me).as_deref(), Some("backtrace:\n  later\n"));
         end_case(me);
         end(me);
@@ -1668,7 +1671,7 @@ fn the_first_ending_wins_and_the_case_drains() {
         );
         let case = case_ref(me).unwrap();
         assert_eq!(case.decide_now(3), 2);
-        keep_backtrace(me, Box::from("backtrace:\n  body\n"));
+        keep(me, "backtrace:\n  body\n");
         let blocked =
             String::from("all fibers are blocked\n  blocked in channel::receive at a:1:1");
         assert!(case.end_now(Ending::Deadlock(blocked.clone())));
@@ -1676,7 +1679,7 @@ fn the_first_ending_wins_and_the_case_drains() {
         assert!(!case.end_now(Ending::Uncontrolled(Uncontrolled::Socket)));
         assert_eq!(case.decide_now(3), 0);
         assert_eq!(case.walked(), (vec![2], 1));
-        keep_backtrace(me, Box::from("backtrace:\n  after\n"));
+        keep(me, "backtrace:\n  after\n");
         assert_eq!(end_case(me), status::ENDED);
         assert_eq!(last_ending(me), blocked);
         assert_eq!(last_backtrace(me), None);
@@ -2183,10 +2186,10 @@ fn a_members_panic_is_not_kept_as_the_cases_backtrace() {
         assert!(start(me) > 0);
         generated(me);
         on_a_spawned_fiber(me, |member| {
-            keep_backtrace(member, Box::from("backtrace:\n  member\n"));
+            keep(member, "backtrace:\n  member\n");
         });
         assert_eq!(case_backtrace(me), None, "a member's panic is not kept");
-        keep_backtrace(me, Box::from("backtrace:\n  body\n"));
+        keep(me, "backtrace:\n  body\n");
         assert_eq!(case_backtrace(me).as_deref(), Some("backtrace:\n  body\n"));
         end_case(me);
         end(me);
@@ -3306,4 +3309,628 @@ fn a_cases_detached_fiber_runs_drop_functions_unless_its_test_is_torn_down() {
         runtime.shutdown();
         assert_eq!(domain.live_objects(), 0, "torn {torn}");
     }
+}
+
+// ---------------------------------------------------------------------
+// The kernels of machines (D-2196, D-2198, D-2199, D-2203)
+
+/// `sys_case_tick` on `me`.
+fn tick_of(me: &ExecCtx) -> i64 {
+    // SAFETY: the running fiber's context.
+    unsafe { super::cheby_property_sys_case_tick(ctx_of(me)) }
+}
+
+/// `sys_case_fiber` on `me`.
+fn fiber_of(me: &ExecCtx) -> i64 {
+    // SAFETY: the running fiber's context.
+    unsafe { super::cheby_property_sys_case_fiber(ctx_of(me)) }
+}
+
+/// `sys_case_name_scope` on `me` with `path`, line 4, column 3.
+fn name_scope_at(me: &ExecCtx, path: &str) {
+    let path = values::string(path);
+    // SAFETY: the running fiber's context and a live `String`, borrowed.
+    unsafe { super::cheby_property_sys_case_name_scope(ctx_of(me), path, 4, 3) };
+    release(path);
+}
+
+/// D-2203, D-2196, D-2092: on an isolated entry, as on the thread backend,
+/// the count of a case starts at 1 in each case and the body's fiber is
+/// fiber 1; the name kernel, outside every scope, names nothing and raises
+/// nothing, in a case that renders nothing and in one that renders.
+#[test]
+fn the_machine_kernels_work_on_an_isolated_entry() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        generated(me);
+        assert_eq!((tick_of(me), tick_of(me), fiber_of(me)), (1, 2, 1));
+        name_scope_at(me, "a.cheby");
+        assert!(crate::sched::case_hooks::scope_name(me).is_none());
+        end_case(me);
+        begin(me, Mode::Generate, Vec::new(), 0, true, true);
+        assert_eq!(tick_of(me), 1, "a new case counts from 1");
+        name_scope_at(me, "a.cheby");
+        assert!(crate::sched::case_hooks::scope_name(me).is_none());
+        end_case(me);
+        end(me);
+    });
+}
+
+/// D-2203, D-2196: the count of a case goes up by one at each reading on
+/// any of its fibers and starts at 1 in the next case; the body's fiber is
+/// fiber 1, and a fiber it spawns gets the next number, as the world lines
+/// number it. At one, two and four workers.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn the_count_of_a_case_is_shared_and_fibers_have_their_numbers() {
+    for threads in THREADS {
+        let runtime = runtime(threads);
+        let domain = Domain::new();
+        let group = DetachedGroup::new();
+        let outcome = root_in(&runtime, &domain, &group, |me| {
+            assert!(start(me) > 0);
+            generated(me);
+            assert_eq!((tick_of(me), fiber_of(me)), (1, 1));
+            let seen = on_a_spawned_fiber(me, |member| (tick_of(member), fiber_of(member)));
+            assert_eq!(seen, (2, 2));
+            let seen = on_a_spawned_fiber(me, |member| (tick_of(member), fiber_of(member)));
+            assert_eq!(seen, (3, 3));
+            assert_eq!((tick_of(me), fiber_of(me)), (4, 1));
+            end_case(me);
+            generated(me);
+            assert_eq!(tick_of(me), 1, "the next case counts from 1");
+            end_case(me);
+            end(me);
+            1
+        });
+        assert_eq!(outcome, EntryOutcome::Returned(1), "at {threads} workers");
+        runtime.shutdown();
+        assert_eq!(domain.live_objects(), 0, "at {threads} workers");
+    }
+}
+
+/// The backtrace of a panic on a list's fiber, as its fiber's walk gives
+/// it, and as the case keeps it, without the runner's outer frames
+/// (D-2053, D-2199).
+const LIST_PANIC: (&str, &str) = (
+    "backtrace:\n  in demo::perform at a.cheby:9:5\n  in std::property::run_parallel_at::{fn#2}\n  \
+     in std::fiber::run\n",
+    "backtrace:\n  in demo::perform at a.cheby:9:5\n",
+);
+
+/// The backtrace of the raise with which the body passes a panic on, with
+/// the frames of the body under it, and as the case keeps it, without the
+/// frame of `run_parallel` (D-2208).
+const RAISE: (&str, &str) = (
+    "backtrace:\n  in std::fiber::raise\n  in std::property::run_parallel_at\n  \
+     in demo::body at a.cheby:4:3\n  in std::fiber::scope\n  in std::property::run_body\n",
+    "backtrace:\n  in std::fiber::raise\n  in demo::body at a.cheby:4:3\n",
+);
+
+/// Starts a panic on the fiber with `message` at `location` and
+/// `backtrace`, as a raise does, and sets the flag, as [`panic_with`]
+/// does.
+fn panic_at(me: &ExecCtx, message: &str, location: &str, backtrace: &str) {
+    let report = PanicReport::new(PanicKind::Explicit, Some(message), location)
+        .with_backtrace(Some(Box::from(backtrace)));
+    start_panic(me, report);
+    crate::unwind::guard::set_flag(me);
+}
+
+/// Closes `scope`, which a panic failed, and takes the message and
+/// location of its first cause, as `fiber::scope` gives them for
+/// `fiber::raise` to raise again.
+fn close_failed(me: &ExecCtx, scope: Word) -> (String, String) {
+    assert!(!close_scope(me, scope), "the scope failed");
+    let failure = me
+        .conc
+        .take_last_failure()
+        .expect("the scope recorded why it failed");
+    (failure.message, failure.location)
+}
+
+/// Spawns into `scope` a fiber that runs `body`, and yields until `body`
+/// has returned; returns the fiber's `Fiber` handle, owned.
+fn run_member(me: &ExecCtx, scope: Word, body: impl FnOnce(&ExecCtx) + Send + 'static) -> Word {
+    let done = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&done);
+    let fiber = spawn_into(me, scope, move |member| {
+        body(member);
+        seen.store(true, Ordering::SeqCst);
+        values::nil()
+    });
+    yield_until(me, || done.load(Ordering::SeqCst));
+    fiber
+}
+
+/// Runs `body` in a generated case of a new property on a root of one
+/// worker, inside a scope of the body that catches what `body` leaves
+/// unwinding; `render` says whether the case renders its draws.
+fn in_a_rendered_case(render: bool, body: impl FnOnce(&ExecCtx) + Send + 'static) {
+    let runtime = runtime(1);
+    let domain = Domain::new();
+    let group = DetachedGroup::new();
+    let outcome = root_in(&runtime, &domain, &group, move |me| {
+        assert!(start(me) > 0);
+        begin(me, Mode::Generate, Vec::new(), 0, render, true);
+        let caught = open_scope(me);
+        body(me);
+        if close_scope(me, caught) {
+            assert!(me.conc.take_last_failure().is_none());
+        } else {
+            assert!(me.conc.take_last_failure().is_some());
+        }
+        end_case(me);
+        end(me);
+        1
+    });
+    assert_eq!(outcome, EntryOutcome::Returned(1));
+    runtime.shutdown();
+    assert_eq!(domain.live_objects(), 0);
+}
+
+/// D-2199, D-2053, D-1097: a list's panic fails the scope that
+/// `run_parallel` named, `fiber::scope` gives it once the scope has
+/// closed, and `fiber::raise` raises it again on the body's fiber: that
+/// raise keeps the list's backtrace, cut as a member's, in place of its
+/// own. The scope is named, and the rule holds, in a case that renders
+/// nothing too.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_lists_backtrace_stands_in_for_the_raise_that_passes_it_on() {
+    for render in [true, false] {
+        in_a_rendered_case(render, move |me| {
+            let lists = open_scope(me);
+            name_scope_at(me, "a.cheby");
+            assert!(
+                crate::sched::case_hooks::scope_name(me).is_some_and(|name| name.opener_only),
+                "render {render}"
+            );
+            release(run_member(me, lists, |list| {
+                panic_at(list, "boom", "a.cheby:9:5", LIST_PANIC.0);
+            }));
+            let (message, location) = close_failed(me, lists);
+            assert_eq!(
+                (message.as_str(), location.as_str()),
+                ("boom", "a.cheby:9:5")
+            );
+            assert_eq!(case_backtrace(me), None, "a list's panic is not the case's");
+            panic_at(me, &message, &location, RAISE.0);
+            assert_eq!(
+                case_backtrace(me).as_deref(),
+                Some(LIST_PANIC.1),
+                "render {render}"
+            );
+        });
+    }
+}
+
+/// D-2199: only a raise of a panic with the list's message and location
+/// takes the list's backtrace; a raise of another panic, and a panic of the
+/// body that is no raise, keep their own.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn only_a_raise_of_the_lists_panic_takes_its_backtrace() {
+    in_a_rendered_case(true, |me| {
+        let lists = open_scope(me);
+        name_scope_at(me, "a.cheby");
+        release(run_member(me, lists, |list| {
+            panic_at(list, "boom", "a.cheby:9:5", LIST_PANIC.0);
+        }));
+        let _ = close_failed(me, lists);
+        let own = "backtrace:\n  in demo::body at a.cheby:4:3\n";
+        let panics = [
+            ("other", "a.cheby:9:5", RAISE.0, RAISE.1),
+            ("boom", "a.cheby:9:6", RAISE.0, RAISE.1),
+            ("boom", "a.cheby:9:5", own, own),
+            ("boom", "a.cheby:9:5", RAISE.0, LIST_PANIC.1),
+        ];
+        for (message, location, backtrace, kept) in panics {
+            let scope = open_scope(me);
+            panic_at(me, message, location, backtrace);
+            let _ = close_failed(me, scope);
+            assert_eq!(
+                case_backtrace(me).as_deref(),
+                Some(kept),
+                "{message} at {location}"
+            );
+        }
+    });
+}
+
+/// D-2199: a list's fiber that catches a panic of its own in a scope of its
+/// own and goes on, then another list's panic with the same message and
+/// location, which fails the named scope: the raise takes the later
+/// backtrace, that of the panic passed on.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_caught_panic_of_a_list_stands_in_for_nothing() {
+    in_a_rendered_case(true, |me| {
+        let lists = open_scope(me);
+        name_scope_at(me, "a.cheby");
+        let first = run_member(me, lists, |list| {
+            let own = open_scope(list);
+            panic_at(
+                list,
+                "boom",
+                "a.cheby:9:5",
+                "backtrace:\n  in demo::caught at a.cheby:8:1\n",
+            );
+            let _ = close_failed(list, own);
+        });
+        let second = run_member(me, lists, |list| {
+            panic_at(list, "boom", "a.cheby:9:5", LIST_PANIC.0);
+        });
+        release(first);
+        release(second);
+        let (message, location) = close_failed(me, lists);
+        panic_at(me, &message, &location, RAISE.0);
+        assert_eq!(case_backtrace(me).as_deref(), Some(LIST_PANIC.1));
+    });
+}
+
+/// D-2199, D-666: two lists panic, the one spawned second first; the
+/// scope's first cause is that one, so the raise that passes it on takes
+/// its backtrace, not that of the later panic of the list spawned first.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn the_raise_takes_the_backtrace_of_the_panic_it_passes_on() {
+    in_a_rendered_case(true, |me| {
+        let lists = open_scope(me);
+        name_scope_at(me, "a.cheby");
+        let gate = Arc::new(AtomicBool::new(false));
+        let open = Arc::clone(&gate);
+        let done = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&done);
+        let first = spawn_into(me, lists, move |list| {
+            yield_until(list, || open.load(Ordering::SeqCst));
+            panic_at(
+                list,
+                "later",
+                "a.cheby:5:1",
+                "backtrace:\n  in demo::later at a.cheby:5:1\n",
+            );
+            seen.store(true, Ordering::SeqCst);
+            values::nil()
+        });
+        let second = run_member(me, lists, |list| {
+            panic_at(list, "boom", "a.cheby:9:5", LIST_PANIC.0);
+        });
+        gate.store(true, Ordering::SeqCst);
+        yield_until(me, || done.load(Ordering::SeqCst));
+        release(first);
+        release(second);
+        let (message, location) = close_failed(me, lists);
+        assert_eq!(message, "boom", "the first panic by start is the scope's");
+        panic_at(me, &message, &location, RAISE.0);
+        assert_eq!(case_backtrace(me).as_deref(), Some(LIST_PANIC.1));
+    });
+}
+
+/// D-2199, D-2204 (plan review, finding 12): `run_parallel` called on a
+/// list's fiber, inside `perform`: the inner list's backtrace stands in for
+/// the raise of that fiber, the inner scope's opener, which is kept in turn
+/// as that list's, and so for the raise of the body, the outer opener.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_nested_lists_backtrace_reaches_the_outer_opener() {
+    in_a_rendered_case(true, |me| {
+        let outer = open_scope(me);
+        name_scope_at(me, "a.cheby");
+        let opener = run_member(me, outer, |list| {
+            let inner = open_scope(list);
+            name_scope_at(list, "b.cheby");
+            release(run_member(list, inner, |deep| {
+                panic_at(deep, "deep", "b.cheby:9:5", LIST_PANIC.0);
+            }));
+            let (message, location) = close_failed(list, inner);
+            panic_at(
+                list,
+                &message,
+                &location,
+                "backtrace:\n  in std::fiber::raise\n  in std::property::run_parallel_at\n  \
+                 in std::fiber::run\n",
+            );
+        });
+        release(opener);
+        let (message, location) = close_failed(me, outer);
+        assert_eq!(message, "deep");
+        assert_eq!(case_backtrace(me), None);
+        panic_at(me, &message, &location, RAISE.0);
+        assert_eq!(case_backtrace(me).as_deref(), Some(LIST_PANIC.1));
+    });
+}
+
+/// D-2053 unchanged: a member's panic in a scope that `run_parallel` did
+/// not name stands in for nothing: the body's raise of it keeps its own
+/// backtrace, in a case that renders and in one that does not.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_members_backtrace_outside_a_named_scope_stands_in_for_nothing() {
+    for render in [true, false] {
+        in_a_rendered_case(render, move |me| {
+            let scope = open_scope(me);
+            release(run_member(me, scope, |member| {
+                panic_at(member, "boom", "a.cheby:9:5", LIST_PANIC.0);
+            }));
+            let (message, location) = close_failed(me, scope);
+            panic_at(me, &message, &location, RAISE.0);
+            assert_eq!(
+                case_backtrace(me).as_deref(),
+                Some(RAISE.1),
+                "render {render}"
+            );
+        });
+    }
+}
+
+/// D-2206, D-1963: the first read of a machine's step, a draw that the note
+/// [`STEP_NOTE`] marks, reads a stop past the end of a strict replay's record,
+/// with no mark, and the sink appends it. Within the record it reads the
+/// record; a later read of the step, a read of a lenient replay, and a read
+/// after the step's draw ended are overruns past the end, as before.
+#[test]
+fn a_machines_step_reads_a_stop_past_the_end_of_a_strict_record() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        begin(me, Mode::Strict, vec![1, 4], 0, false, true);
+        assert_eq!(draw_begin(me), 2);
+        assert!(note(me, STEP_NOTE));
+        assert_eq!(read(me, 1), 1, "within the record");
+        assert!(note(me, 1));
+        assert_eq!(read(me, 9), 4);
+        assert!(note(me, 4));
+        draw_end(me, String::new(), String::new());
+        assert_eq!(draw_begin(me), 2);
+        assert!(note(me, STEP_NOTE));
+        assert_eq!(read(me, 1), 0, "a stop");
+        assert!(note(me, 0));
+        draw_end(me, String::new(), String::new());
+        assert_eq!(end_case(me), 0, "no overrun, nothing unread");
+        assert_eq!(last_record(me), [1, 4, 0]);
+        // The step's second read past the end is an overrun.
+        begin(me, Mode::Strict, vec![1], 0, false, true);
+        assert_eq!(draw_begin(me), 2);
+        assert!(note(me, STEP_NOTE));
+        assert_eq!(read(me, 1), 1);
+        assert!(note(me, 1));
+        assert_eq!(read(me, 9), -1, "a command past the end");
+        draw_end(me, String::new(), String::new());
+        assert_eq!(end_case(me), status::OVERRUN);
+        // The mark ends with its draw.
+        begin(me, Mode::Strict, Vec::new(), 0, false, true);
+        assert_eq!(draw_begin(me), 2);
+        assert!(note(me, STEP_NOTE));
+        draw_end(me, String::new(), String::new());
+        assert_eq!(draw_begin(me), 2);
+        assert_eq!(read(me, 1), -1, "a draw that is no step");
+        draw_end(me, String::new(), String::new());
+        assert_eq!(end_case(me), status::OVERRUN);
+        // A lenient replay, as the shrinker's, reads past the end as before.
+        begin(me, Mode::Lenient, Vec::new(), 0, false, true);
+        assert_eq!(draw_begin(me), 2);
+        assert!(note(me, STEP_NOTE));
+        assert_eq!(read(me, 1), -1, "lenient");
+        draw_end(me, String::new(), String::new());
+        assert_eq!(end_case(me), status::OVERRUN);
+        end(me);
+    });
+}
+
+/// D-2205: a span opens and closes outside a draw, as a machine's step opens
+/// one around its draw and `perform`, and a draw inside it, as one of
+/// `perform`, is no draw inside a generator (D-2054): its own span nests.
+#[test]
+fn a_steps_span_holds_the_draws_inside_it() {
+    on_entry(|me| {
+        assert!(start(me) > 0);
+        generated(me);
+        assert!(note(me, -1), "the step's span");
+        assert_eq!(draw_begin(me), 0);
+        assert!(note(me, -1));
+        assert!(note(me, 1));
+        assert!(note(me, 7));
+        assert!(note(me, -2));
+        draw_end(me, String::new(), String::new());
+        assert!(!drawing(me));
+        assert_eq!(draw_begin(me), 0, "perform's draw");
+        assert!(note(me, -1));
+        assert!(note(me, 3));
+        assert!(note(me, -2));
+        draw_end(me, String::new(), String::new());
+        assert!(note(me, -2), "the step's span closes");
+        assert_eq!(end_case(me), 0);
+        assert_eq!(last_spans(me), [(0, 2), (2, 3), (0, 3)]);
+        end(me);
+    });
+}
+
+/// D-2208, D-2211: the frames of a machine of `std::property` between the
+/// frames of `perform` or `expect` and those of the code that called the
+/// machine go from a kept backtrace, with their fold lines, from the body's, a
+/// detached member's and a list's, also while `run_parallel` draws its lists
+/// and searches for an order; other frames of `std::property`, such as a
+/// draw's inside `perform`, stay.
+#[test]
+fn a_machines_frames_go_from_kept_backtraces() {
+    let perform = "  in demo::fails at a.cheby:3:3\n  in demo::main::{fn#1} at a.cheby:9:9\n";
+    let machine = "  in std::property::performed\n  in std::property::commands_run::{fn#0}\n  \
+                   in std::property::acted\n  in std::property::steps_after\n  \
+                   in std::property::steps_after\n  (repeated 3 more times)\n  \
+                   in std::property::commands_run\n  in std::property::run_sequential_at\n";
+    let caller = "  in demo::main::{fn#0} at a.cheby:8:3\n";
+    let runner = "  in std::property::check_at::{fn#0}\n  in std::fiber::scope\n  \
+                  in std::property::run_body\n  in demo::main at a.cheby:7:3\n";
+    assert_eq!(
+        cut_at_case_scope(&format!("backtrace:\n{perform}{machine}{caller}{runner}")).as_deref(),
+        Some(&*format!("backtrace:\n{perform}{caller}"))
+    );
+    // `perform` called a kernel in tail position: the caller's frame stays.
+    assert_eq!(
+        cut_at_case_scope(&format!("backtrace:\n{machine}{caller}{runner}")).as_deref(),
+        Some(&*format!("backtrace:\n{caller}"))
+    );
+    // A draw inside `perform` keeps its frames, and `run_parallel`'s prefix
+    // goes as `run_sequential`'s does.
+    let drawn = "  in demo::halve at a.cheby:2:2\n  in std::gen::draw_with\n  \
+                 in std::property::drawn_by\n  in std::property::draw_at\n";
+    let prefix = "  in std::property::performed\n  in std::property::commands_run::{fn#0}\n  \
+                  in std::property::acted\n  in std::property::steps_drawn\n  \
+                  in std::property::commands_run\n  in std::property::run_parallel_at\n";
+    assert_eq!(
+        cut_at_case_scope(&format!(
+            "backtrace:\n{drawn}{perform}{prefix}{caller}{runner}"
+        ))
+        .as_deref(),
+        Some(&*format!("backtrace:\n{drawn}{perform}{caller}"))
+    );
+    // A detached member that ran `run_sequential`.
+    let outside = "  <called from outside Cheby code>\n";
+    let spawned =
+        "  in demo::main::{fn#2} at a.cheby:12:5\n  in std::fiber::spawn_detached::{fn#0}\n";
+    assert_eq!(
+        &*cut_outer_runner_frames(&format!("backtrace:\n{perform}{machine}{spawned}{outside}")),
+        format!("backtrace:\n{perform}  in demo::main::{{fn#2}} at a.cheby:12:5\n{outside}")
+    );
+    // D-2211: `expect` panics while `run_parallel` draws its lists, on the
+    // calling fiber, and while it searches for an order. The walks are those
+    // of std/property.cheby: `lists_drawn`'s own call and `linearizable`'s
+    // are tail calls, so each leaves no frame of its own.
+    let expect = "  in demo::model::{fn#1} at a.cheby:5:7\n";
+    let drawing = "  in std::property::list_drawn::{fn#0}\n  in std::property::acted\n  \
+                   in std::property::steps_after\n  in std::property::list_drawn\n  \
+                   in std::property::lists_drawn\n  in std::property::after_prefix\n";
+    assert_eq!(
+        cut_at_case_scope(&format!("backtrace:\n{expect}{drawing}{caller}{runner}")).as_deref(),
+        Some(&*format!("backtrace:\n{expect}{caller}"))
+    );
+    let search = "  in std::property::goes_next\n  in std::property::next_of\n  \
+                  in std::property::next_of\n  in std::property::next_of\n  \
+                  (repeated 1 more time)\n  in std::property::after_prefix\n";
+    assert_eq!(
+        cut_at_case_scope(&format!("backtrace:\n{expect}{search}{caller}{runner}")).as_deref(),
+        Some(&*format!("backtrace:\n{expect}{caller}"))
+    );
+    // `run_parallel` in the body's tail position: no frame is left (D-2020).
+    assert_eq!(
+        cut_at_case_scope(&format!("backtrace:\n{search}{runner}")).as_deref(),
+        Some(&*format!("backtrace:\n{TAIL_CALLED}\n"))
+    );
+    assert_eq!(
+        &*cut_outer_runner_frames(&format!("backtrace:\n{expect}{drawing}{spawned}{outside}")),
+        format!("backtrace:\n{expect}  in demo::main::{{fn#2}} at a.cheby:12:5\n{outside}")
+    );
+    // D-2211: the comparison's panic is raised in runtime code, so its
+    // backtrace has no frame to cut and stays as it is, under both machines.
+    let runtime = "backtrace:\n  <no frames: the panic was raised in runtime code>\n";
+    assert_eq!(cut_at_case_scope(runtime), None);
+    assert_eq!(&*cut_outer_runner_frames(runtime), runtime);
+    // A list's fiber: the runner's outer frames go, a machine inside its
+    // `perform` goes from between.
+    let list = "  in std::property::list_ran\n  in std::property::list_run\n  \
+                in std::property::after_prefix::{fn#1}::{fn#0}\n  in std::fiber::run\n";
+    assert_eq!(
+        &*cut_list_frames(&format!("backtrace:\n{perform}{list}{outside}")),
+        format!("backtrace:\n{perform}{outside}")
+    );
+    assert_eq!(
+        &*cut_list_frames(&format!(
+            "backtrace:\n{perform}{machine}{perform}{list}{outside}"
+        )),
+        format!("backtrace:\n{perform}{perform}{outside}")
+    );
+}
+
+/// D-2208: a list's fiber whose `perform` called a kernel that panicked in
+/// tail position has no frame left: its backtrace is the heading and the line
+/// that says tail calls replaced `perform`'s frames. D-2213: a frame of the
+/// runner that is not `std::property`'s, such as the raise in `perform`'s
+/// tail position of a panic caught from a fiber that `perform` spawned, stays
+/// innermost, with the walk's last line.
+/// A detached member keeps such a walk whole (D-2053).
+#[test]
+fn a_lists_backtrace_without_frames_says_why() {
+    let outside = "  <called from outside Cheby code>\n";
+    let list = "  in std::property::list_ran\n  in std::property::list_run\n  \
+                in std::property::after_prefix::{fn#1}::{fn#0}\n  in std::fiber::run\n";
+    let bare = format!("backtrace:\n{PERFORM_TAIL_CALLED}\n");
+    assert_eq!(
+        bare,
+        "backtrace:\n  <no frames: tail calls replaced perform's frames>\n"
+    );
+    assert_eq!(
+        &*cut_list_frames(&format!("backtrace:\n{list}{outside}")),
+        bare
+    );
+    assert_eq!(&*cut_list_frames(&format!("backtrace:\n{list}")), bare);
+    let raise = "  in std::fiber::raise\n";
+    assert_eq!(
+        &*cut_list_frames(&format!("backtrace:\n{raise}{list}{outside}")),
+        format!("backtrace:\n{raise}{outside}")
+    );
+    let whole = format!("backtrace:\n{list}{outside}");
+    assert_eq!(&*cut_outer_runner_frames(&whole), whole);
+    for kept in [
+        "backtrace:\n  <no frames: the panic was raised in runtime code>\n".to_owned(),
+        format!("backtrace:\n{list}  (12 more frames)\n  (more frames not walked)\n"),
+    ] {
+        assert_eq!(&*cut_list_frames(&kept), kept);
+    }
+}
+
+/// D-2208: every name of [`MACHINE_FUNCTIONS`] is a function of
+/// `std/property.cheby`, so a rename there fails here rather than showing a
+/// machine's frames.
+#[test]
+fn the_machines_functions_are_functions_of_std() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/property.cheby");
+    let source = std::fs::read_to_string(path).unwrap();
+    for name in super::MACHINE_FUNCTIONS {
+        assert!(
+            source
+                .lines()
+                .any(|line| line.starts_with(&format!("fn {name}<"))
+                    || line.starts_with(&format!("fn {name}("))),
+            "`{name}` is no function of std/property.cheby"
+        );
+    }
+}
+
+/// D-2210, D-2209: the backtrace of a detached fiber's panic that ends the
+/// case, as `case::detached_panicked` asks for it: a raise of a list's panic
+/// takes the list's backtrace, as the body's raise does; another panic is cut
+/// as a member's.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn a_detached_raise_of_a_lists_panic_takes_its_backtrace() {
+    in_a_rendered_case(true, |me| {
+        let lists = open_scope(me);
+        name_scope_at(me, "a.cheby");
+        release(run_member(me, lists, |list| {
+            panic_at(list, "boom", "a.cheby:9:5", LIST_PANIC.0);
+        }));
+        let _ = close_failed(me, lists);
+        assert_eq!(
+            &*detached_backtrace(me, RAISE.0, "boom", "a.cheby:9:5"),
+            LIST_PANIC.1
+        );
+        let detached = "backtrace:\n  in std::fiber::raise\n  in demo::main::{fn#1} at a.cheby:4:3\n  \
+                        in std::fiber::spawn_detached::{fn#0}\n  <called from outside Cheby code>\n";
+        assert_eq!(
+            &*detached_backtrace(me, detached, "boom", "a.cheby:9:5"),
+            LIST_PANIC.1,
+            "any raise of that panic"
+        );
+        assert_eq!(
+            &*detached_backtrace(me, detached, "other", "a.cheby:9:5"),
+            &*cut_outer_runner_frames(detached)
+        );
+        let own = "backtrace:\n  in demo::small at a.cheby:2:10\n  \
+                   in std::fiber::spawn_detached::{fn#0}\n  <called from outside Cheby code>\n";
+        assert_eq!(
+            &*detached_backtrace(me, own, "boom", "a.cheby:9:5"),
+            "backtrace:\n  in demo::small at a.cheby:2:10\n  <called from outside Cheby code>\n",
+            "no raise"
+        );
+    });
 }

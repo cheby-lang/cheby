@@ -1,0 +1,9 @@
+panicked at tests/ui/13-tooling/property/machine_perform_draws.cheby:28:10:
+property failed after 1 case, shrunk in 35 runs
+  command 1 at tests/ui/13-tooling/property/machine_perform_draws.cheby:29:3: 90
+  draw at tests/ui/13-tooling/property/machine_perform_draws.cheby:30:13: 0
+panicked at tests/ui/13-tooling/property/machine_perform_draws.cheby:29:3:
+command 1 gave a result that the model does not expect
+  result: 90
+expected: -1
+seed: 0  replay: AQAF7JDp5tzZkw7J-efxtdafBwFaAAA

@@ -1,0 +1,37 @@
+// @mode: run-fail
+// @decisions: D-1827, D-1968, D-1845, D-2196
+//! Inside `with_replay`, the token of `machine_parallel_race`'s failure runs
+//! its one case again: the same lists, the same switch, and the same failure
+//! at the call of `run_parallel`, under the replay's first line (§13.6.1).
+
+import std::channel
+import std::gen
+import std::property
+
+/// A counter: each command gives the count after it.
+fn counter() -> property::Machine<Int, Nil, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) { (n + 1, n + 1) },
+  }
+}
+
+/// Adds one to the count in the channel's one slot, but reads it, puts it
+/// back and writes the sum later, so two commands at once can lose one.
+fn bumped(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> Int {
+  let assert Ok(seen) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen)
+  let assert Ok(_) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen + 1)
+  seen + 1
+}
+
+fn main() {
+  use <- property::with_replay("AQEH7JDp5tzZkw7J-efxtdafBwABAAEABQAAAAAB")
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  property::run_parallel(counter(), 2, fn(_) { bumped(tx, rx) })
+  Nil
+}

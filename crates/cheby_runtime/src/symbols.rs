@@ -933,8 +933,10 @@ mod tests {
     /// the session's seed, case count and name, the open case's eleven
     /// and the last case's two accessors, the mark of the case's scope
     /// (D-2039), `sys_fail`, the replay's read and the last case's record,
-    /// world (D-2047), world lines (D-2029), ending (D-2049) and spans, and
-    /// the session's entries, verdicts and recorded cases.
+    /// world (D-2047), world lines (D-2029), ending (D-2049) and spans, the
+    /// session's entries, verdicts and recorded cases, and the three of
+    /// machines: the case's count, the fiber's number and the name of
+    /// `run_parallel`'s scope (D-2198, D-2203).
     #[test]
     fn property_kernels_match_their_declarations() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
@@ -964,7 +966,7 @@ mod tests {
             registered_context, declared_context,
             "the kernels that take the context pointer and the `@std_context` declarations differ"
         );
-        assert_eq!(registered.len(), 29);
+        assert_eq!(registered.len(), 32);
     }
 
     /// `std::heap`'s kernels have the C signatures of their `@external`

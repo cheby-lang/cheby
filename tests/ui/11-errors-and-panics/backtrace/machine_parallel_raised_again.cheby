@@ -1,0 +1,60 @@
+// @mode: run-fail
+// @decisions: D-2209, D-2199, D-1097
+//! With `CHEBY_BACKTRACE=1`, a body that catches the panic of `run_parallel`
+//! in a scope of its own and raises it again with `fiber::raise` keeps the
+//! backtrace of the list's fiber where the panic was first raised: a raise of
+//! a panic with the message and location of a list's panic takes that list's
+//! frames (§11.6).
+
+import std::channel
+import std::fiber
+import std::gen
+import std::property
+
+/// A machine with no state, whose commands give nothing.
+fn idle() -> property::Machine<Nil, Nil, Nil> {
+  property::Machine {
+    start: Nil,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(_, _) { (Nil, Nil) },
+  }
+}
+
+/// Panics, as a system that cannot run two commands at once.
+fn fails() -> Nil {
+  panic as "two commands at once"
+}
+
+/// Whether another command was in flight when this one started, counted in
+/// the channel's one slot.
+fn overlapped(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> Bool {
+  let assert Ok(before) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, before + 1)
+  let assert Ok(during) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, during - 1)
+  before > 0 || during > 1
+}
+
+fn main() {
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  let outcome = fiber::scope(fn(_) {
+    property::run_parallel(idle(), 2, fn(_) {
+      case overlapped(tx, rx) {
+        True => {
+          fails()
+          Nil
+        }
+        False => Nil
+      }
+    })
+  })
+  case outcome {
+    Ok(_) => Nil
+    Err(failure) => {
+      fiber::raise(failure)
+      Nil
+    }
+  }
+}

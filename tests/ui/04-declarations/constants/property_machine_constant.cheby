@@ -1,0 +1,18 @@
+// @mode: check-fail
+// @decisions: D-1844, D-139, D-1977
+//! A `property::Machine` holds the functions `command` and `expect`, so a
+//! constant cannot hold one, as it cannot hold a `gen::Generator` (§4.5).
+
+import std::gen
+import std::io
+import std::property
+
+const counter: property::Machine<Int, Nil, Int> = property::Machine {
+  start: 0,
+  command: fn(_) { gen::constant(Nil) },
+  expect: fn(n, _) { (n + 1, n + 1) },
+}
+
+fn main() {
+  io::println("{counter.start}")
+}

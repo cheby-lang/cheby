@@ -373,6 +373,18 @@ fn attribute_arguments_name_functions_of_the_module() {
             "label_at",
             "fn label_at",
         ),
+        (
+            "property",
+            "@std_call_site(run_sequential_at)",
+            "run_sequential_at",
+            "fn run_sequential_at<M, C, R>",
+        ),
+        (
+            "property",
+            "@std_call_site(run_parallel_at)",
+            "run_parallel_at",
+            "fn run_parallel_at<M, C, R>",
+        ),
     ] {
         let found = module_named(index, &std_path(module));
         let view = analyzed.snapshot.module(found.module).expect("the module");

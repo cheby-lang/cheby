@@ -1,0 +1,25 @@
+// @mode: run-fail
+// @decisions: D-2211, D-2208
+//! With `CHEBY_BACKTRACE=1`, a panic of `expect` under `run_sequential`
+//! keeps the frames of `expect` and those of the code that called
+//! `run_sequential`, and none of the frames of `std::property` between them
+//! (§11.6).
+
+import std::gen
+import std::property
+
+fn main() {
+  use <- property::check()
+  let machine = property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) {
+      case n >= 1 {
+        True => panic as "the model fails"
+        False => (n + 1, 0)
+      }
+    },
+  }
+  property::run_sequential(machine, fn(_) { 0 })
+  Nil
+}

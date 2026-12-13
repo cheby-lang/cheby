@@ -838,13 +838,24 @@ fn ended_case(
     domain: &Arc<Domain>,
     body: impl FnOnce(&ExecCtx) + Send + 'static,
 ) -> (i64, String) {
+    ended_case_with(runtime, domain, false, body)
+}
+
+/// [`ended_case`] in a case that renders its draws when `render` says so,
+/// and so its world lines and the names of D-2085 and D-2198.
+fn ended_case_with(
+    runtime: &Runtime,
+    domain: &Arc<Domain>,
+    render: bool,
+    body: impl FnOnce(&ExecCtx) + Send + 'static,
+) -> (i64, String) {
     let group = DetachedGroup::new();
     let config = detached_tests::config(domain);
     let seen: Arc<Mutex<Option<(i64, String)>>> = Arc::default();
     let kept = Arc::clone(&seen);
     let outcome = testing::start_root_in(runtime, &config, &group, move |me| {
         assert!(property::start(me) > 0);
-        property::begin(me, Mode::Generate, Vec::new(), 0, false, true);
+        property::begin(me, Mode::Generate, Vec::new(), 0, render, true);
         let scope = open_case_scope(me);
         body(me);
         close_ended_scope(me, scope);
@@ -2604,5 +2615,155 @@ fn case_no_race_at_the_decision_after_an_idle_firing() {
             "{at}: {world:?}"
         );
         runtime.shutdown();
+    }
+}
+
+/// D-2198, D-2085, D-2029, D-2204: the scope that `property::run_parallel`
+/// names names its opener's decisions only. The body opens it and names it
+/// at its call, so the body's decision there, a join in it, reads
+/// `property::run_parallel` at the call, and so does the spawn place of the
+/// member; the member's own decision keeps its own operation and place. A
+/// member that opens and names a scope of its own, a `run_parallel` inside
+/// `perform`, names its own decisions there and the spawn place of its
+/// fiber, whose decision keeps its own. At one worker and at eight, with
+/// the migration stress mode off and on.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn case_run_parallel_names_the_decisions_of_its_opener_only() {
+    for (threads, stress) in worker_counts() {
+        let runtime = testing::tuned(threads, stress, true);
+        let seen: Arc<Mutex<(String, Vec<i64>)>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        in_a_case(&runtime, move |me| {
+            property::end_case(me);
+            property::begin_case(me, Mode::Strict, Vec::new(), vec![1; 5], 0, RENDERED);
+            let scope = open_scope(me);
+            property::name_run_parallel(me, "a.cheby:4:3".to_owned());
+            let fiber = spawn_into(me, scope, move |member| {
+                let _: bool = case_hooks::decide_here(member, "test::member");
+                let inner = open_scope(member);
+                property::name_run_parallel(member, "b.cheby:7:2".to_owned());
+                let grand = spawn_into(member, inner, |grand| {
+                    let _: bool = case_hooks::decide_here(grand, "test::grand");
+                    values::nil()
+                });
+                let _: bool = case_hooks::decide_here(member, "test::inner");
+                release(grand);
+                assert!(close_scope(member, inner));
+                values::nil()
+            });
+            // The body's join, a decision with the member beside it.
+            let _: bool = case_hooks::decide_here(me, "fiber::join");
+            release(fiber);
+            assert!(close_scope(me, scope));
+            property::end_case(me);
+            *kept.lock() = (property::last_world_lines(me), property::last_world(me));
+            property::begin(me, Mode::Generate, Vec::new(), 0, false, true);
+            0
+        });
+        let (lines, world) = seen.lock().clone();
+        assert_eq!(
+            lines,
+            "  switch at a.cheby:4:3 in property::run_parallel: fiber 2 acts \
+             (spawned at a.cheby:4:3)\n  \
+             switch at <unknown location> in test::member: fiber 1 acts\n  \
+             switch at b.cheby:7:2 in property::run_parallel: fiber 3 acts \
+             (spawned at b.cheby:7:2)\n  \
+             switch at <unknown location> in test::grand: fiber 2 acts\n  \
+             switch at b.cheby:7:2 in property::run_parallel: fiber 3 acts\n",
+            "{threads} workers, stress {stress}"
+        );
+        assert_eq!(world, [1; 5], "{threads} workers, stress {stress}");
+        runtime.shutdown();
+    }
+}
+
+/// D-2198, D-2029: the second spawn of the opener of the scope that
+/// `property::run_parallel` named, with the first list's fiber ready
+/// beside it, and the scope's close, with the second one ready, are
+/// decisions named by `property::run_parallel` at the call, and so is the
+/// spawn place of both fibers. At one worker and at eight, with the migration stress mode off
+/// and on.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn case_run_parallel_names_its_opener_s_spawns_and_close() {
+    for (threads, stress) in worker_counts() {
+        let runtime = testing::tuned(threads, stress, true);
+        let seen: Arc<Mutex<(String, Vec<i64>)>> = Arc::default();
+        let kept = Arc::clone(&seen);
+        in_a_case(&runtime, move |me| {
+            property::end_case(me);
+            property::begin_case(me, Mode::Strict, Vec::new(), vec![1; 2], 0, RENDERED);
+            // The case's own scope, whose close decides nothing, then the
+            // one that `run_parallel` opens inside it.
+            let own = open_scope(me);
+            let scope = open_scope(me);
+            property::name_run_parallel(me, "a.cheby:4:3".to_owned());
+            let first = spawn_into(me, scope, |_| values::nil());
+            let second = spawn_into(me, scope, |_| values::nil());
+            release(first);
+            release(second);
+            assert!(close_scope(me, scope));
+            assert!(close_scope(me, own));
+            property::end_case(me);
+            *kept.lock() = (property::last_world_lines(me), property::last_world(me));
+            property::begin(me, Mode::Generate, Vec::new(), 0, false, true);
+            0
+        });
+        let (lines, world) = seen.lock().clone();
+        assert_eq!(
+            lines,
+            "  switch at a.cheby:4:3 in property::run_parallel: fiber 2 acts \
+             (spawned at a.cheby:4:3)\n  \
+             switch at a.cheby:4:3 in property::run_parallel: fiber 3 acts \
+             (spawned at a.cheby:4:3)\n",
+            "{threads} workers, stress {stress}"
+        );
+        assert_eq!(world, [1; 2], "{threads} workers, stress {stress}");
+        runtime.shutdown();
+    }
+}
+
+/// D-2198, D-1838, D-858: the fiber that opened the scope that
+/// `property::run_parallel` named, waiting at that scope's end, is named in
+/// the case's deadlock by `property::run_parallel` at the call, while the
+/// member spawned into the scope keeps its own line, in a case that renders
+/// and in one that does not, whose text a report that is not deterministic
+/// may show. At one worker and at eight, with the migration stress mode off
+/// and on.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn case_run_parallel_names_its_opener_in_a_deadlock() {
+    for ((threads, stress), render) in
+        worker_counts().flat_map(|counts| [(counts, true), (counts, false)])
+    {
+        let runtime = testing::tuned(threads, stress, true);
+        let domain = Domain::new();
+        let ended = ended_case_with(&runtime, &domain, render, |me| {
+            let user = open_scope(me);
+            property::name_run_parallel(me, "a.cheby:4:3".to_owned());
+            release(spawn_into(me, user, |member| {
+                assert!(!sleep_for(member, i64::MAX), "the endless sleep returned");
+                0
+            }));
+            assert!(!close_scope(me, user), "the scope's end was cut off");
+        });
+        assert_eq!(
+            ended,
+            (
+                property::status::ENDED,
+                format!(
+                    "all fibers are blocked\n  blocked in property::run_parallel at a.cheby:4:3\n{}",
+                    blocked("time::sleep")
+                )
+            ),
+            "{threads} workers, stress {stress}, render {render}"
+        );
+        runtime.shutdown();
+        assert_eq!(
+            domain.live_objects(),
+            0,
+            "{threads} workers, stress {stress}, render {render}"
+        );
     }
 }

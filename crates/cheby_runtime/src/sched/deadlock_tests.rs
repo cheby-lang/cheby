@@ -35,7 +35,7 @@ use crate::fiber_ops::detached_tests::{
     send_on, spawn_into, unwinding, yield_until,
 };
 use crate::fiber_ops::join::cheby_fiber_sys_join;
-use crate::fiber_ops::scope::ScopeState;
+use crate::fiber_ops::scope::{ScopeName, ScopeState};
 use crate::fiber_ops::select::{
     cheby_selector_sys_add_after, cheby_selector_sys_new, cheby_selector_sys_wait,
 };
@@ -1441,6 +1441,36 @@ fn deadlock_sleep_a_sleeping_member_is_listed_beside_its_scope() {
         let domain = Domain::new();
         let root = testing::start_root_with(&runtime, &config(&domain, EntryMode::Run), |me| {
             let scope = open_scope(me);
+            release(spawn_into(me, scope, |me| sleep_for(me, (i64::MAX, 0))));
+            close_scope(me, scope);
+            0
+        });
+        assert_eq!(
+            outcome_of(&root),
+            EntryOutcome::Deadlocked(report(&[line("fiber::scope"), line("time::sleep")])),
+            "at {threads} threads"
+        );
+        runtime.halt();
+    }
+}
+
+/// D-858, D-2198 (finding 15): a deadlock outside a case reads no name of
+/// a scope, so a scope named as `property::run_parallel` names its own in a
+/// case changes nothing of the report: the fiber at the scope's end is
+/// `blocked in fiber::scope`, as before.
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn deadlock_outside_a_case_reads_no_scope_name() {
+    for threads in THREADS {
+        let runtime = detecting(threads);
+        let domain = Domain::new();
+        let root = testing::start_root_with(&runtime, &config(&domain, EntryMode::Run), |me| {
+            let scope = open_scope(me);
+            me.conc.innermost_scope().unwrap().set_name(ScopeName {
+                op: "property::run_parallel",
+                place: "a.cheby:4:3".to_owned(),
+                opener_only: true,
+            });
             release(spawn_into(me, scope, |me| sleep_for(me, (i64::MAX, 0))));
             close_scope(me, scope);
             0

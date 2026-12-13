@@ -1,10 +1,12 @@
 //! Property tests (D-1800). A property runs a body many times, each time on
 //! values drawn from the generators of `std::gen`, and fails when a run fails.
-//! One run is a case (D-1802). This is wave 1 of D-1847: properties run, skip,
-//! give up, label their cases, and shrink a failing case and report it with a
-//! token that replays it. Under `cheby test` a property runs its entries of
-//! `cheby.failures` first, and gives the session its verdict on each and the
-//! case it reports, which `cheby test` writes to the file (D-1829, D-1973).
+//! One run is a case (D-1802). Three waves of D-1847 are built: properties run,
+//! skip, give up, label their cases, and shrink a failing case and report it
+//! with a token that replays it (wave 1); a case is a controlled world (wave 2,
+//! D-1832); and machines check a system against a model (wave 3, D-1844).
+//! Under `cheby test` a property runs its entries of `cheby.failures` first,
+//! and gives the session its verdict on each and the case it reports, which
+//! `cheby test` writes to the file (D-1829, D-1973).
 //!
 //! The case is Rust data on the fiber's control block, and std reaches it
 //! through private `@std_context` kernels: `sys_case_begin` opens a case, the
@@ -28,12 +30,21 @@
 //! shows, renders its draws and keeps its output (D-1806, D-1962). The shrinker
 //! and the token's encoding are Cheby code of this module (D-1987).
 //!
-//! `check`, `try_check`, `for_all`, `try_for_all`, `draw`, `assume` and
-//! `label` carry `@std_call_site`: the compiler calls their `_at` constructors
-//! in their place with the place where they are named, so a draw's line and a
-//! failing property's panic name it (D-1826, D-1965). Their misuse panics, and
-//! the skip panics of `assume` and of a rejected draw, are raised at that place
-//! through `option::panic_at` (D-1989, D-2024, D-2027).
+//! `check`, `try_check`, `for_all`, `try_for_all`, `draw`, `assume`, `label`,
+//! `run_sequential` and `run_parallel` carry `@std_call_site`: the compiler
+//! calls their `_at` constructors in their place with the place where they are
+//! named, so a draw's line, a command's line and a failing property's panic
+//! name it (D-1826, D-1965, D-2197). Their misuse panics, and the skip panics
+//! of `assume` and of a rejected draw, are raised at that place through
+//! `option::panic_at` (D-1989, D-2024, D-2027).
+//!
+//! A `Machine` draws each command as a draw of its own, through two
+//! package-visible step functions of `std::gen`, and numbers its commands for
+//! each call (D-2196, D-2201). `run_parallel` draws its lists on the calling
+//! fiber, runs them on fibers it spawns into a scope that `sys_case_name_scope`
+//! names by the call, orders their starts and returns by the case's count,
+//! `sys_case_tick`, writes their history with the numbers of `sys_case_fiber`,
+//! and searches for an order depth-first in Cheby (D-2198, D-2202, D-2203).
 //!
 //! Every function of the module reaches a kernel that reads the fiber's state,
 //! so each is E0077 in a constant (D-1977). Each kernel also declares its JS
@@ -135,7 +146,9 @@ fn sys_case_enter()
 
 /// The sink of the case's draws: a choice from 0 is appended, and `False`
 /// refuses it once the case has made 10,000; -1 opens a span and -2 closes one
-/// (D-1805, D-1986).
+/// (D-1805, D-1986), also around a machine's step (D-2205); -3 marks the open
+/// draw as a machine's step, whose first read in a strict replay whose record
+/// has been read to its end reads a stop (D-2206).
 @std_context
 @external(native, "cheby_property_sys_case_note")
 @external(js, "./property.mjs", "sys_case_note")
@@ -297,6 +310,52 @@ fn sys_session_verdict(index: Int, verdict: Int)
 @external(js, "./property.mjs", "sys_session_record")
 fn sys_session_record(number: Int, token: String, replaces: Int, target: Int)
 
+/// The open case's count, one more than at its last reading, so 1 at the first
+/// one in each case: `run_parallel` orders the starts and returns of its commands
+/// by it. Every fiber of the case reads the one count, and a reading is no
+/// decision point (D-2203).
+@std_context
+@external(native, "cheby_property_sys_case_tick")
+@external(js, "./property.mjs", "sys_case_tick")
+fn sys_case_tick() -> Int
+
+/// The calling fiber's number in the lines of the open case, 1 for the body's
+/// fiber and then 2, 3 and on in spawn order, as world lines number them
+/// (D-2029, D-2196).
+@std_context
+@external(native, "cheby_property_sys_case_fiber")
+@external(js, "./property.mjs", "sys_case_fiber")
+fn sys_case_fiber() -> Int
+
+/// In a case, names the calling fiber's innermost open scope
+/// `property::run_parallel` at `path`:`line`:`column`, the place of the user's
+/// call: that fiber's spawns, joins and the scope's close, and its line in a
+/// deadlock, while the scope is its innermost open one, and the place where the
+/// fibers it spawns into the scope were spawned. The decisions of those fibers
+/// keep their own names (D-2198).
+@std_context
+@external(native, "cheby_property_sys_case_name_scope")
+@external(js, "./property.mjs", "sys_case_name_scope")
+fn sys_case_name_scope(path: String, line: Int, column: Int)
+
+// D-2203, D-2196: the count starts at 1 in each case and its members share it;
+// the body's fiber is fiber 1 and the fiber it spawns is fiber 2. The name
+// changes nothing here: no line of the case is written.
+test "the count and the fiber numbers of a case" {
+  use <- with_cases(3)
+  use <- check()
+  assert sys_case_tick() == 1
+  assert sys_case_fiber() == 1
+  let assert Ok((tick, number)) = fiber::scope(fn(s) {
+    sys_case_name_scope("a.cheby", 1, 1)
+    let spawned = fiber::spawn(s, fn() { (sys_case_tick(), sys_case_fiber()) })
+    fiber::join(spawned)
+  })
+  assert tick == 2
+  assert number == 2
+  assert sys_case_tick() == 3
+}
+
 // Running a property
 
 /// Runs a property whose cases call `body`, written with `use` so that the rest
@@ -453,24 +512,46 @@ pub fn draw<T>(generator: gen::Generator<T>) -> T {
 }
 
 /// What a call of `draw` at `path`:`line`:`column` does (D-1826, D-1966,
-/// D-1969). A generated case's stream is split before the draw, so a draw that
-/// panics leaves no stale state; a replayed case reads its record (D-1963). The
-/// sink notes every choice as it is made, so a panic inside a function of
-/// `gen::map` loses none (D-1986).
+/// D-1969), through `drawn_by`, which the commands of a machine share.
 fn draw_at<T>(generator: gen::Generator<T>, path: String, line: Int, column: Int) -> T {
-  let flags = sys_case_draw_begin()
-  guard flags != -1 else {
-    option::panic_at("`property::draw` called outside a case", path, line, column)
+  let shown = fn(value) {
+    let text = "{value:?}"
+    ("  draw at {path}:{line}:{column}: {text}", text)
   }
-  guard flags != -2 else {
-    option::panic_at("`property::draw` called inside a generator", path, line, column)
-  }
+  drawn_by(generator, shown, "draw", "property::draw", Place { path, line, column }, False)
+}
+
+/// One draw from `generator` for the open case, made by the function `name`
+/// called at `place`, whose draws are each a `what`. A generated case's stream
+/// is split before the draw, so a draw that panics leaves no stale state; a
+/// replayed case reads its record (D-1963). The sink notes every choice as it is
+/// made, so a panic inside a function of `gen::map` loses none (D-1986). When
+/// the case renders, the case keeps the line and the value text that `shown`
+/// gives the value, and drops both when the line is empty (D-1826, D-1974). It
+/// panics at `place` as `draw_opened` does, when the draw runs past its record,
+/// and when the generator rejects the draw, which skips the case (D-1969,
+/// D-2024, D-2197). A draw that is a machine's `step` marks itself so in a
+/// replay: in a strict one whose record has been read to its end, its first
+/// read, the step's continue flag, reads a stop (D-2206).
+fn drawn_by<T>(
+  generator: gen::Generator<T>,
+  shown: fn(T) -> (String, String),
+  what: String,
+  name: String,
+  place: Place,
+  step: Bool,
+) -> T {
+  let flags = draw_opened(name, place)
+  // Every replay marks a machine's step, and a strict one reads a stop past the
+  // end of its record there, the confirming run of D-1806 included (D-2206,
+  // D-2212).
+  let _ = noted(step && has(flags, 2), step_note)
   case gen::draw_with(generator, tape(flags), sink) {
     Ok(value) => {
       case has(flags, 1) {
         True => {
-          let text = "{value:?}"
-          sys_case_draw_end("  draw at {path}:{line}:{column}: {text}", text)
+          let (line, text) = shown(value)
+          sys_case_draw_end(line, text)
         }
         False => sys_case_draw_end("", "")
       }
@@ -478,15 +559,31 @@ fn draw_at<T>(generator: gen::Generator<T>, path: String, line: Int, column: Int
     }
     Err(gen::Overrun) => {
       sys_case_draw_end("", "")
-      option::panic_at("a draw of `property::draw` ran past its record", path, line, column)
+      let message = "a {what} of `{name}` ran past its record"
+      option::panic_at(message, place.path, place.line, place.column)
     }
     Err(_) => {
       sys_case_draw_end("", "")
       sys_case_skip()
-      let message = "a draw of `property::draw` was rejected, so the case is skipped"
-      option::panic_at(message, path, line, column)
+      let message = "a {what} of `{name}` was rejected, so the case is skipped"
+      option::panic_at(message, place.path, place.line, place.column)
     }
   }
+}
+
+/// Opens a draw of the function `name` called at `place` and returns the case's
+/// draw flags. It panics at `place` outside a case, inside a generator or while
+/// another fiber's draw is open (D-1966, D-2054, D-2197).
+fn draw_opened(name: String, place: Place) -> Int {
+  let flags = sys_case_draw_begin()
+  guard flags != -1 else {
+    option::panic_at("`{name}` called outside a case", place.path, place.line, place.column)
+  }
+  guard flags != -2 else {
+    let message = "`{name}` called inside a generator"
+    option::panic_at(message, place.path, place.line, place.column)
+  }
+  flags
 }
 
 /// The tape of a draw in a case whose draw flags are `flags`: the record for a
@@ -502,12 +599,31 @@ fn tape(flags: Int) -> gen::Tape {
   }
 }
 
+/// The note of `sys_case_note` that opens a span of the case's record
+/// (D-1986).
+const span_opened: Int = -1
+
+/// The note of `sys_case_note` that closes the innermost open span (D-1986).
+const span_closed: Int = -2
+
+/// The note of `sys_case_note` that marks the open draw as a machine's step
+/// (D-2206).
+const step_note: Int = -3
+
+/// Gives `note` to the case when `on`: its answer, and `True` when not `on`.
+fn noted(on: Bool, note: Int) -> Bool {
+  case on {
+    True => sys_case_note(note)
+    False => True
+  }
+}
+
 /// The sink of a draw: each note goes to the case (D-1986).
 fn sink(note: gen::Note) -> Bool {
   case note {
     gen::Chose(choice) => sys_case_note(choice)
-    gen::Opened => sys_case_note(-1)
-    gen::Closed => sys_case_note(-2)
+    gen::Opened => sys_case_note(span_opened)
+    gen::Closed => sys_case_note(span_closed)
   }
 }
 
@@ -643,6 +759,1404 @@ test "a token that is no token fails the property" {
   }
   let assert Err(failure) = outcome
   assert string::starts_with(fiber::message(failure), "property could not replay its token")
+}
+
+// Machines
+
+/// A model of a system that has an identity, such as a service behind a
+/// channel: the model's first state `start`, the generator of the next command
+/// in a state, `command`, and what the model expects of a command in a state,
+/// `expect`, which gives the model's next state and the command's result
+/// (D-1844). `M` is the model's state, `C` a command and `R` a command's
+/// result.
+pub exposed type Machine<M, C, R> {
+  start: M,
+  command: fn(M) -> gen::Generator<C>,
+  expect: fn(M, C) -> (M, R),
+}
+
+/// The most commands that one call of `run_sequential` draws (D-2201).
+const most_commands: Int = 100
+
+/// A call of a machine's function: its name for its panics, the place of the
+/// call, and the text after `at` in the lines of its commands, which is that
+/// place (D-2196, D-2197).
+type Caller {
+  name: String,
+  place: Place,
+  at: String,
+}
+
+/// Inside a case, draws commands one after another, each from
+/// `machine.command` of the model's current state. For each command it calls
+/// `perform`, which runs the command against the real system, then
+/// `machine.expect`, and compares the two results by `==`. The first difference
+/// fails the case. The number of commands is drawn like the length of a list,
+/// at most 100, and each command is a draw of its own. Each step, the command's
+/// draw, `perform`, `expect` and the comparison, is one span of the case's
+/// record, so shrinking removes whole commands together with the draws of
+/// their `perform`, and draws the commands after them again from the model
+/// (D-1844, D-2201, D-2205). A case that draws no command runs and counts, so a
+/// machine whose commands are always rejected passes (D-2207). In a strict
+/// replay, such as of an entry of `cheby.failures` or of `with_replay`'s
+/// token, a step past the end of the record ends the commands, so a failure's
+/// replay passes once the system is fixed (D-2206). Each command has a line
+/// among the draws of the report,
+/// `  command <k> at <place>: <command>`, numbered from 1 for each call
+/// (D-2196). It panics outside a case and inside a generator, and a command
+/// that its generator rejects skips the case (D-2197). Through
+/// `@std_call_site`, the compiler calls `run_sequential_at` in its place, so
+/// its panics and its lines name the place of the call (D-1630, D-2197).
+@std_call_site(run_sequential_at)
+pub fn run_sequential<M, C, R>(machine: Machine<M, C, R>, perform: fn(C) -> R) {
+  let _ = (machine, perform)
+  panic as "the compiler did not replace this call of `property::run_sequential` (D-1630)"
+}
+
+/// What a call of `run_sequential` at `path`:`line`:`column` does (D-1844,
+/// D-2196, D-2197, D-2201).
+fn run_sequential_at<M, C, R>(
+  machine: Machine<M, C, R>,
+  perform: fn(C) -> R,
+  path: String,
+  line: Int,
+  column: Int,
+) {
+  let place = Place { path, line, column }
+  let caller = Caller { name: "property::run_sequential", place, at: "{path}:{line}:{column}" }
+  // The misuse panics come before `machine.command` runs: a draw opened and
+  // closed at once leaves no line and no choice (D-1813, D-2197).
+  let _ = draw_opened(caller.name, place)
+  sys_case_draw_end("", "")
+  case commands_run(machine, perform, caller, machine.start) {
+    Ok(_) => Nil
+    Err(text) => option::panic_at(text, path, line, column)
+  }
+}
+
+/// How a call of a machine's function draws its commands: the generator of a
+/// command in a state, the call, the most commands it draws, the number of the
+/// command before its first, what it does with each command, given the model's
+/// state, what it kept of the commands before and the command's number, which
+/// gives the model's next state and what it keeps, or the text of a failure
+/// that ends the commands (D-2196, D-2201), and whether a step's span holds
+/// what it does too, or only its draw (D-2205).
+type Steps<M, C, A> {
+  command: fn(M) -> gen::Generator<C>,
+  caller: Caller,
+  most: Int,
+  first: Int,
+  act: fn(M, A, C, Int) -> Result<(M, A), String>,
+  whole: Bool,
+}
+
+/// Draws and runs the commands of `machine` for `caller` from the model's
+/// state `state`, as `run_sequential` does: the first step plans their number,
+/// at most 100, each step is one draw (D-2201), and one span holds the step's
+/// draw and what it runs (D-2205). Returns the model's state after the last
+/// command and the number of commands, or the failure text of the first
+/// command whose result the model does not expect. The caller raises
+/// that text at the call in its own tail position, so the panic leaves no frame
+/// of this module above the body's (D-1999, D-2196).
+fn commands_run<M, C, R>(
+  machine: Machine<M, C, R>,
+  perform: fn(C) -> R,
+  caller: Caller,
+  state: M,
+) -> Result<(M, Int), String> {
+  let act = fn(before, kept, command, k) {
+    case performed(machine, perform, before, command, k) {
+      Ok(after) => Ok((after, kept))
+      Err(text) => Err(text)
+    }
+  }
+  let steps = Steps {
+    command: machine.command,
+    caller,
+    most: most_commands,
+    first: 0,
+    act,
+    whole: True,
+  }
+  case steps_drawn(steps, state, Nil) {
+    Ok((after, _, taken)) => Ok((after, taken))
+    Err(text) => Err(text)
+  }
+}
+
+/// Draws the commands of `steps` from the model's state `state`, with
+/// `kept` kept so far: the first step plans their number, at most
+/// `steps.most`, and each step is one draw, of a command drawn from the
+/// model's state after the commands before it (D-2201). When `steps.whole`, a
+/// span of the case's record holds each step, its draw and what it does
+/// (D-2205). Returns the model's state after the last command, what was kept
+/// and the number of commands, or the text of the failure that ended the
+/// commands.
+fn steps_drawn<M, C, A>(steps: Steps<M, C, A>, state: M, kept: A) -> Result<(M, A, Int), String> {
+  let k = steps.first + 1
+  let opening = gen::first_step(steps.command(state), steps.most)
+  let shown = fn((_, command)) { command_shown(command, k, steps.caller) }
+  let _ = noted(steps.whole, span_opened)
+  let caller = steps.caller
+  let (plan, step) = drawn_by(opening, shown, "command", caller.name, caller.place, True)
+  case step {
+    None => step_closed(steps, Ok((state, kept, 0)))
+    Some(command) => {
+      case acted(steps, state, kept, command, k) {
+        Ok((after, more)) => steps_after(steps, after, more, plan, 1)
+        Err(text) => Err(text)
+      }
+    }
+  }
+}
+
+/// The commands of `steps_drawn` after the first `taken`, drawn with the plan
+/// `plan` of its first step until a step stops or `steps.most` ran (D-2201).
+fn steps_after<M, C, A>(
+  steps: Steps<M, C, A>,
+  state: M,
+  kept: A,
+  plan: Int,
+  taken: Int,
+) -> Result<(M, A, Int), String> {
+  guard taken < steps.most else {
+    Ok((state, kept, taken))
+  }
+  let k = steps.first + taken + 1
+  let step = gen::next_step(steps.command(state), plan)
+  let shown = fn(command) { command_shown(command, k, steps.caller) }
+  let _ = noted(steps.whole, span_opened)
+  case drawn_by(step, shown, "command", steps.caller.name, steps.caller.place, True) {
+    None => step_closed(steps, Ok((state, kept, taken)))
+    Some(command) => {
+      case acted(steps, state, kept, command, k) {
+        Ok((after, more)) => steps_after(steps, after, more, plan, taken + 1)
+        Err(text) => Err(text)
+      }
+    }
+  }
+}
+
+/// What `steps` does with command `k`, `command`, in the model's state
+/// `state` with `kept` kept so far; then the step's span closes (D-2205).
+fn acted<M, C, A>(
+  steps: Steps<M, C, A>,
+  state: M,
+  kept: A,
+  command: C,
+  k: Int,
+) -> Result<(M, A), String> {
+  step_closed(steps, steps.act(state, kept, command, k))
+}
+
+/// `outcome`, after the span of a step of `steps` closes, when the step has one
+/// (D-2205).
+fn step_closed<M, C, A, T>(steps: Steps<M, C, A>, outcome: T) -> T {
+  let _ = noted(steps.whole, span_closed)
+  outcome
+}
+
+/// The line and the value text of a step that drew `command` as command `k`
+/// of `caller`, or two empty texts for the step that ends the commands, which
+/// the case drops (D-1974, D-2196).
+fn command_shown<C>(command: Option<C>, k: Int, caller: Caller) -> (String, String) {
+  case command {
+    Some(drawn_command) => {
+      let text = "{drawn_command:?}"
+      ("  command {k} at {caller.at}: {text}", text)
+    }
+    None => ("", "")
+  }
+}
+
+/// Runs command `k`, `command`, through `perform` and then `machine.expect` in
+/// the model's state `state`, and returns the model's next state. A result that
+/// differs by `==` from the model's gives the text that fails the case at the
+/// call (D-1844, D-2196, D-2204).
+fn performed<M, C, R>(
+  machine: Machine<M, C, R>,
+  perform: fn(C) -> R,
+  state: M,
+  command: C,
+  k: Int,
+) -> Result<M, String> {
+  let actual = perform(command)
+  let (after, expected) = machine.expect(state, command)
+  guard actual == expected else {
+    let lines = "  result: {actual:?}\nexpected: {expected:?}"
+    Err("command {k} gave a result that the model does not expect\n{lines}")
+  }
+  Ok(after)
+}
+
+/// A queue without a bound, as a machine of a channel's `send_now`, for
+/// `Some`, and `receive_now`, for `None`.
+fn unbounded_queue() -> Machine<List<Int>, Option<Int>, Option<Int>> {
+  Machine {
+    start: [],
+    command: fn(_) { gen::option(gen::int()) },
+    expect: fn(waiting, command) {
+      case command, waiting {
+        Some(n), _ => (list::append(waiting, [n]), None)
+        None, [first, ..rest] => (rest, Some(first))
+        None, [] => ([], None)
+      }
+    },
+  }
+}
+
+/// Runs `command` of `unbounded_queue` on the channel of `tx` and `rx`: a send
+/// that finds the channel full drops its value.
+fn queue_command(
+  tx: channel::Sender<Int>,
+  rx: channel::Receiver<Int>,
+  command: Option<Int>,
+) -> Option<Int> {
+  case command {
+    Some(n) => {
+      let _ = channel::send_now(tx, n)
+      None
+    }
+    None => {
+      case channel::receive_now(rx) {
+        Some(Ok(value)) => Some(value)
+        Some(Err(Nil)) | None => None
+      }
+    }
+  }
+}
+
+/// A property that `run_sequential` fails: a channel of two slots against the
+/// model of a queue without a bound. It returns how the property ended.
+fn two_slots_against_unbounded() -> Result<Nil, fiber::Panic> {
+  use _ <- fiber::scope()
+  use <- check()
+  let (tx, rx) = channel::new::<Int>(2)
+  run_sequential(unbounded_queue(), fn(command) { queue_command(tx, rx, command) })
+}
+
+/// A machine that counts its commands: each one's result is its number.
+fn counter() -> Machine<Int, Nil, Int> {
+  Machine { start: 0, command: fn(_) { gen::constant(Nil) }, expect: fn(n, _) { (n + 1, n + 1) } }
+}
+
+/// A machine whose `command` panics, for the tests whose panic must come before
+/// any command is drawn.
+fn untouchable() -> Machine<Int, Nil, Int> {
+  Machine {
+    start: 0,
+    command: fn(_) { panic as "`command` was called" },
+    expect: fn(n, _) { (n + 1, n + 1) },
+  }
+}
+
+/// The lines of a report that are draws, a machine's commands included.
+fn draw_lines(report: String) -> List<String> {
+  list::filter(string::split(report, "\n"), fn(line) {
+    string::starts_with(line, "  draw at ") || string::starts_with(line, "  command ")
+  })
+}
+
+/// The text of a draw line after its place.
+fn drawn_text(line: String) -> String {
+  let assert Some((_, text)) = string::split_once(line, ": ")
+  text
+}
+
+/// The place of a draw line, between `at` and its text.
+fn drawn_place(line: String) -> String {
+  let assert Some((_, after)) = string::split_once(line, " at ")
+  let assert Some((place, _)) = string::split_once(after, ": ")
+  place
+}
+
+// D-1813, D-2197: the panic comes before the machine's `command` is called.
+test "run_sequential outside a case panics" {
+  let assert Err(failure) = fiber::scope(fn(_) { run_sequential(untouchable(), fn(_) { 1 }) })
+  assert fiber::message(failure) == "`property::run_sequential` called outside a case"
+}
+
+test "run_sequential inside a generator panics" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let nested = gen::map(gen::int(), fn(_) { run_sequential(untouchable(), fn(_) { 1 }) })
+    let _ = draw(nested)
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  let expected = "\n`property::run_sequential` called inside a generator\nseed: "
+  assert string::contains(message, expected)
+}
+
+// D-2054, D-2197: while one fiber's draw is open, its generator waiting in a
+// function of `gen::map`, `run_sequential` on another fiber panics as it does
+// inside a generator.
+test "run_sequential while another fiber's draw is open panics" {
+  use <- with_cases(5)
+  use <- check()
+  let (ready_tx, ready_rx) = channel::new::<Nil>(1)
+  let (go_tx, go_rx) = channel::new::<Nil>(1)
+  let waiting = gen::map(gen::int(), fn(n) {
+    let assert Ok(_) = channel::send(ready_tx, Nil)
+    let assert Ok(_) = channel::receive(go_rx)
+    n
+  })
+  let assert Ok(outcome) = fiber::scope(fn(s) {
+    let drawing = fiber::spawn(s, fn() { draw(waiting) })
+    let assert Ok(_) = channel::receive(ready_rx)
+    let caught = fiber::scope(fn(_) { run_sequential(untouchable(), fn(_) { 1 }) })
+    let assert Ok(_) = channel::send(go_tx, Nil)
+    let _ = fiber::join(drawing)
+    caught
+  })
+  let assert Err(failure) = outcome
+  assert fiber::message(failure) == "`property::run_sequential` called inside a generator"
+}
+
+// D-1844, D-2196, D-2201: the shrinker deletes whole commands, so a channel of
+// two slots against a queue without a bound shrinks to three sends, the third
+// of which the full channel drops, and three receives, the last of which finds
+// nothing where the model expects the third value.
+test "a machine's failure shrinks to the commands that show it" {
+  let assert Err(failure) = two_slots_against_unbounded()
+  let message = fiber::message(failure)
+  let lines = draw_lines(message)
+  let numbered = list::enumerate(lines)
+  assert list::all(numbered, fn((i, line)) {
+    let k = i + 1
+    string::starts_with(line, "  command {k} at ")
+  })
+  let texts = list::map(lines, drawn_text)
+  let sends = list::take(texts, 3)
+  let receives = list::drop(texts, 3)
+  assert list::length(texts) == 6
+  assert list::all(sends, fn(text) { string::starts_with(text, "Some(") })
+  assert receives == ["None", "None", "None"]
+  let failure_text =
+    "\ncommand 6 gave a result that the model does not expect\n  result: None\nexpected: Some("
+  assert string::contains(message, failure_text)
+}
+
+// D-1844, D-2201: the commands before the one that fails are deleted whole,
+// and the steps after a deleted one are drawn again, so the failure shrinks to
+// that one command.
+test "a machine's failure shrinks to the one command that fails" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    run_sequential(nines(), fn(command) { command })
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  let assert [line] = draw_lines(message)
+  assert string::starts_with(line, "  command 1 at ")
+  assert drawn_text(line) == "9"
+  assert string::contains(message, "\n  result: 9\nexpected: -1\n")
+}
+
+/// A machine of digits whose model expects each digit back, and -1 for 9.
+fn nines() -> Machine<Nil, Int, Int> {
+  Machine {
+    start: Nil,
+    command: fn(_) { gen::int_between(0, 9) },
+    expect: fn(_, command) {
+      case command {
+        9 => (Nil, -1)
+        _ => (Nil, command)
+      }
+    },
+  }
+}
+
+/// A property of `nines` whose system gives each digit back, and -1 for 9 when
+/// `fixed`. It returns how the property ended.
+fn nines_checked(fixed: Bool) -> Result<Nil, fiber::Panic> {
+  use _ <- fiber::scope()
+  use <- check()
+  run_sequential(nines(), fn(command) {
+    case fixed && command == 9 {
+      True => -1
+      False => command
+    }
+  })
+}
+
+// D-2205: a step of `run_sequential` is one span, its draw and what `perform`
+// draws, so the shrinker deletes a command together with the draws of its
+// `perform`, and a failure that needs one command shrinks to one command also
+// when `perform` draws.
+test "a machine whose perform draws shrinks to the one command that fails" {
+  let large = Machine {
+    start: Nil,
+    command: fn(_) { gen::int_between(0, 99) },
+    expect: fn(_, command) {
+      case command >= 90 {
+        True => (Nil, -1)
+        False => (Nil, command)
+      }
+    },
+  }
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    run_sequential(large, fn(command) {
+      let _ = draw(gen::int_between(0, 9))
+      command
+    })
+  }
+  let assert Err(failure) = outcome
+  let lines = draw_lines(fiber::message(failure))
+  let assert [line] = list::filter(lines, fn(line) { string::starts_with(line, "  command ") })
+  assert string::starts_with(line, "  command 1 at ")
+  assert drawn_text(line) == "90"
+}
+
+// D-2206, D-1963: the record of a machine's failure ends at the failing
+// command, so a strict replay of its token draws the next step past the end,
+// which reads a stop: once the system is fixed the token replays and passes. A
+// read past the end that is not a step's stays one that cannot be followed.
+test "a machine's token replays and passes once the system is fixed" {
+  let assert Err(failure) = nines_checked(False)
+  let assert Some((_, token)) = string::split_once(fiber::message(failure), "replay: ")
+  let assert Ok(Nil) = with_replay(token, fn() { nines_checked(True) })
+  let assert Err(again) = with_replay(token, fn() { nines_checked(False) })
+  assert string::starts_with(fiber::message(again), "property failed on its replay token\n")
+  let drawn_after = fn() {
+    use _ <- fiber::scope()
+    use <- check()
+    run_sequential(nines(), fn(command) {
+      case command {
+        9 => -1
+        _ => command
+      }
+    })
+    let _ = draw(gen::int_between(0, 9))
+    Nil
+  }
+  let assert Err(stale) = with_replay(token, drawn_after)
+  assert fiber::message(stale) == "property could not replay its token"
+}
+
+/// A property of `nines` run by `run_parallel` on two fibers, whose system
+/// gives each digit back, and -1 for 9 when `fixed`. It returns how the
+/// property ended.
+fn nines_parallel(fixed: Bool) -> Result<Nil, fiber::Panic> {
+  use _ <- fiber::scope()
+  use <- check()
+  run_parallel(nines(), 2, fn(command) {
+    case fixed && command == 9 {
+      True => -1
+      False => command
+    }
+  })
+}
+
+// D-2206: the record of a failure of `run_parallel`'s prefix ends at the
+// failing command, so a strict replay of its token reads a stop at the prefix's
+// next step and draws each list past the end, which is then empty: once the
+// system is fixed the token replays and passes.
+test "a token of run_parallel's prefix replays and passes once the system is fixed" {
+  let assert Err(failure) = nines_parallel(False)
+  let message = fiber::message(failure)
+  let assert [line] = draw_lines(message)
+  assert !string::contains(line, ", list ")
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Ok(Nil) = with_replay(token, fn() { nines_parallel(True) })
+  let assert Err(again) = with_replay(token, fn() { nines_parallel(False) })
+  assert string::starts_with(fiber::message(again), "property failed on its replay token\n")
+}
+
+// D-1844, D-2201: each command is drawn from the model's state after the
+// commands before it. Here a command is the number of commands before it, which
+// `perform` counts, so a command drawn from a stale state gives a wrong result.
+test "a machine draws each command from the model's current state" {
+  let indexed = Machine {
+    start: 0,
+    command: fn(n) { gen::constant(n) },
+    expect: fn(n, command) { (n + 1, command) },
+  }
+  let body = fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let assert Ok(_) = channel::send(tx, 0)
+    let perform = fn(_) {
+      let assert Ok(count) = channel::receive(rx)
+      let assert Ok(_) = channel::send(tx, count + 1)
+      count
+    }
+    run_sequential(indexed, perform)
+    let assert Ok(count) = channel::receive(rx)
+    label(case count > 1 {
+      True => "several"
+      False => "at most one"
+    })
+  }
+  let tally = tally_of(body)
+  assert tally.ran == 100
+  assert map::get(tally.labels, "several") != None
+}
+
+// D-1827, D-2196: a machine's commands are draws of the case's record, so the
+// token of its failure replays it.
+test "the token of a machine's failure replays it" {
+  let assert Err(failure) = two_slots_against_unbounded()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Err(replayed) = with_replay(token, two_slots_against_unbounded)
+  let assert [first, ..rest] = string::split(fiber::message(replayed), "\n")
+  assert first == "property failed on its replay token"
+  let assert [_, ..shrunk] = string::split(message, "\n")
+  assert rest == shrunk
+}
+
+// D-1844, D-2201: a machine that passes performs each command it draws, in
+// order, and draws at most 100 of them; some case draws exactly 100.
+test "a passing machine performs each command it draws, at most 100" {
+  let body = fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let assert Ok(_) = channel::send(tx, 0)
+    let perform = fn(_) {
+      let assert Ok(count) = channel::receive(rx)
+      let assert Ok(_) = channel::send(tx, count + 1)
+      count + 1
+    }
+    run_sequential(counter(), perform)
+    let assert Ok(count) = channel::receive(rx)
+    assert count <= 100
+    label(case count {
+      100 => "the most"
+      _ => "fewer"
+    })
+  }
+  let tally = with_cases(500, fn() { tally_of(body) })
+  assert tally.ran == 500
+  assert map::get(tally.labels, "the most") != None
+  assert map::get(tally.labels, "fewer") != None
+}
+
+// D-2204, D-2196: a draw and another machine may run inside `perform`, and the
+// inner call numbers its own commands from 1, at its own place. What the shrink
+// ends at depends on the seed: an outer command whose inner machine drew no
+// command may stay, so only what holds for every shrink is asserted.
+test "a machine inside perform numbers its own commands" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let outer = Machine {
+      start: Nil,
+      command: fn(_) { gen::int_between(0, 3) },
+      expect: fn(_, _) { (Nil, Nil) },
+    }
+    run_sequential(outer, fn(_) {
+      let _ = draw(gen::int_between(0, 9))
+      run_sequential(counter(), fn(_) { 1 })
+    })
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  let assert [inner_second, inner_first, ..before] = list::reverse(draw_lines(message))
+  assert string::starts_with(inner_first, "  command 1 at ")
+  assert string::starts_with(inner_second, "  command 2 at ")
+  let inner = drawn_place(inner_first)
+  assert drawn_place(inner_second) == inner
+  let assert [last_draw, ..] = before
+  assert string::starts_with(last_draw, "  draw at ")
+  let outer_lines = list::filter(list::reverse(before), fn(line) {
+    string::starts_with(line, "  command ") && drawn_place(line) != inner
+  })
+  let assert [first_outer, ..] = outer_lines
+  let outer = drawn_place(first_outer)
+  assert outer != inner
+  assert list::all(list::enumerate(outer_lines), fn((i, line)) {
+    let k = i + 1
+    string::starts_with(line, "  command {k} at {outer}: ")
+  })
+  assert list::all(before, fn(line) {
+    string::starts_with(line, "  draw at ")
+      || string::starts_with(line, "  command ") && drawn_place(line) == outer
+      || string::starts_with(line, "  command 1 at {inner}: ")
+  })
+  let failure_text =
+    "\ncommand 2 gave a result that the model does not expect\n  result: 1\nexpected: 2\n"
+  assert string::contains(message, failure_text)
+}
+
+// D-1969, D-2197, D-2207: a command that its generator rejects skips the case,
+// and a case whose first step draws no command runs and counts, so a machine
+// whose commands are always rejected passes, as a property of `gen::list` whose
+// elements are always rejected does. The test checks the skip, not its text,
+// since a skipped case's body can tell nobody what it caught.
+test "a machine whose commands are rejected skips its cases" {
+  let rejecting = Machine {
+    start: Nil,
+    command: fn(_) { gen::filter(gen::int(), fn(_) { False }) },
+    expect: fn(_, _) { (Nil, Nil) },
+  }
+  let tally = tally_of(fn() { run_sequential(rejecting, fn(_) { Nil }) })
+  assert tally.ran == 100
+  assert tally.skipped > 0
+}
+
+// D-2204: `==` on results that hold a function panics, at the comparison in
+// this module.
+test "a machine's results that hold a function panic at ==" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let functions = Machine {
+      start: Nil,
+      command: fn(_) { gen::constant(Nil) },
+      expect: fn(_, _) { (Nil, fn() { 1 }) },
+    }
+    run_sequential(functions, fn(_) { fn() { 1 } })
+  }
+  let assert Err(failure) = outcome
+  let expected = "\nequality or hashing reached a function value or a handle\nseed: "
+  assert string::contains(fiber::message(failure), expected)
+}
+
+/// The most commands that the lists of one call of `run_parallel` hold
+/// together (D-1845, D-2202).
+const most_listed: Int = 8
+
+/// Inside a case, draws and runs a prefix of commands as `run_sequential`
+/// does, then draws one list of commands for each of `fibers` fibers, where a
+/// number below 2 counts as 2, all on the calling fiber before any fiber runs,
+/// each from the model's state after the prefix and advanced by its own
+/// expected states. The lists hold at most 8 commands together, and the fibers
+/// past the eighth have none. It spawns one fiber for each list, runs each list
+/// on its fiber and joins them (D-1845, D-2202). The case passes when some order
+/// of the lists' commands gives their results from the model, where the order
+/// keeps each list's own order and never puts a command before one that had
+/// returned before it started; when none does, the case fails at the call with
+/// the starts and returns of the lists' commands (D-2196, D-2203). A panic of
+/// `perform` on a list's fiber cancels the other fibers and is raised again on
+/// the calling fiber (D-2199). Its commands have the lines of
+/// `run_sequential`'s, the lists' with `, list <i>` after the place, numbered
+/// from 1 for each call, the prefix first (D-2196). Its spawns, joins and scope
+/// are named by `property::run_parallel` at the call (D-2198). It panics
+/// outside a case and inside a generator, and a command that its generator
+/// rejects skips the case (D-2197). Through `@std_call_site`, the compiler
+/// calls `run_parallel_at` in its place, so its panics and its lines name the
+/// place of the call (D-1630, D-2197).
+@std_call_site(run_parallel_at)
+pub fn run_parallel<M, C, R>(machine: Machine<M, C, R>, fibers: Int, perform: fn(C) -> R) {
+  let _ = (machine, fibers, perform)
+  panic as "the compiler did not replace this call of `property::run_parallel` (D-1630)"
+}
+
+/// What a call of `run_parallel` at `path`:`line`:`column` does (D-1845,
+/// D-2196 to D-2199, D-2202, D-2203).
+fn run_parallel_at<M, C, R>(
+  machine: Machine<M, C, R>,
+  fibers: Int,
+  perform: fn(C) -> R,
+  path: String,
+  line: Int,
+  column: Int,
+) {
+  let place = Place { path, line, column }
+  let caller = Caller { name: "property::run_parallel", place, at: "{path}:{line}:{column}" }
+  // The misuse panics come before `machine.command` runs (D-1813, D-2197).
+  let _ = draw_opened(caller.name, place)
+  sys_case_draw_end("", "")
+  // A failure of the prefix is raised here in tail position, as
+  // `run_sequential_at` raises it (D-2196).
+  case commands_run(machine, perform, caller, machine.start) {
+    Ok((after, taken)) => after_prefix(machine, fibers, perform, caller, after, taken)
+    Err(text) => option::panic_at(text, path, line, column)
+  }
+}
+
+/// What `run_parallel_at` does for `caller` after its prefix, which left the
+/// model's state `after` and numbered `taken` commands: draws the lists, runs
+/// them on their fibers and searches for an order that explains their results
+/// (D-1845, D-2196, D-2199, D-2202, D-2203).
+fn after_prefix<M, C, R>(
+  machine: Machine<M, C, R>,
+  fibers: Int,
+  perform: fn(C) -> R,
+  caller: Caller,
+  after: M,
+  taken: Int,
+) {
+  let count = int::max(2, fibers)
+  let most = int::max(1, most_listed / count)
+  let lists = list::enumerate(lists_drawn(machine, caller, after, most, count, 1, taken, []))
+  let place = caller.place
+  let outcome = fiber::scope(fn(s) {
+    sys_case_name_scope(place.path, place.line, place.column)
+    let spawned = list::map(lists, fn((i, commands)) {
+      fiber::spawn(s, fn() { list_run(perform, i + 1, commands) })
+    })
+    list::map(spawned, fiber::join)
+  })
+  case outcome {
+    Ok(finished) => {
+      case linearizable(machine, after, finished) {
+        True => Nil
+        False => option::panic_at(history(finished), place.path, place.line, place.column)
+      }
+    }
+    Err(failure) => fiber::raise(failure)
+  }
+}
+
+/// The lists of `caller`'s call from list `index` to list `count`, each drawn
+/// by `list_drawn` from the model's state `state` with at most `most`
+/// commands, numbered on from `before`, after the lists of `drawn`, which holds
+/// them in reverse. A function of this module rather than a fold of
+/// `std::list`, so that a panic of `expect` while the lists are drawn leaves no
+/// frame of `std::list` between the machine and the code that called it
+/// (D-2202, D-2211).
+fn lists_drawn<M, C, R>(
+  machine: Machine<M, C, R>,
+  caller: Caller,
+  state: M,
+  most: Int,
+  count: Int,
+  index: Int,
+  before: Int,
+  drawn: List<List<(Int, C)>>,
+) -> List<List<(Int, C)>> {
+  guard index <= count else {
+    list::reverse(drawn)
+  }
+  let (commands, last) = list_drawn(machine, caller, state, most, index, before)
+  lists_drawn(machine, caller, state, most, count, index + 1, last, [commands, ..drawn])
+}
+
+/// The commands of list `index` of `caller`'s call, drawn from the model's
+/// state `state` and advanced by their expected states, at most `most` of
+/// them and none past the eighth list, each with its number, counted on from
+/// `before`; and the number of its last command, or `before` (D-2196,
+/// D-2202).
+fn list_drawn<M, C, R>(
+  machine: Machine<M, C, R>,
+  caller: Caller,
+  state: M,
+  most: Int,
+  index: Int,
+  before: Int,
+) -> (List<(Int, C)>, Int) {
+  guard index <= most_listed else {
+    ([], before)
+  }
+  let listed = Caller { ..caller, at: "{caller.at}, list {index}" }
+  let act = fn(model, kept, command, k) {
+    let (next, _) = machine.expect(model, command)
+    Ok((next, [(k, command), ..kept]))
+  }
+  // A list's command is drawn before any spawn, so its span holds its draw
+  // only (D-2205).
+  let steps = Steps {
+    command: machine.command,
+    caller: listed,
+    most,
+    first: before,
+    act,
+    whole: False,
+  }
+  case steps_drawn(steps, state, []) {
+    Ok((_, kept, taken)) => (list::reverse(kept), before + taken)
+    // A list's step only draws and gives no failure.
+    Err(_) => ([], before)
+  }
+}
+
+/// Runs the commands of list `index` through `perform` on the calling fiber,
+/// reading the case's count just before each call of `perform` and just after
+/// it returns (D-2203).
+fn list_run<C, R>(
+  perform: fn(C) -> R,
+  index: Int,
+  commands: List<(Int, C)>,
+) -> List<Finished<C, R>> {
+  list_ran(perform, index, sys_case_fiber(), commands, [])
+}
+
+/// The commands of `list_run` from `commands` on, run on fiber `me`, after
+/// those of `done`, which holds them in reverse.
+fn list_ran<C, R>(
+  perform: fn(C) -> R,
+  index: Int,
+  me: Int,
+  commands: List<(Int, C)>,
+  done: List<Finished<C, R>>,
+) -> List<Finished<C, R>> {
+  case commands {
+    [] => list::reverse(done)
+    [(number, command), ..rest] => {
+      let begun = sys_case_tick()
+      let gave = perform(command)
+      let ended = sys_case_tick()
+      let finished = Finished {
+        number,
+        list: index,
+        fiber: me,
+        started: begun,
+        returned: ended,
+        command,
+        result: gave,
+      }
+      list_ran(perform, index, me, rest, [finished, ..done])
+    }
+  }
+}
+
+/// One finished command of a list of `run_parallel`: its number in the call,
+/// the list it belongs to, the member number of the list's fiber, the counts of
+/// the case read just before `perform` started and just after it returned,
+/// the command and its result (D-2196, D-2203).
+type Finished<C, R> {
+  number: Int,
+  list: Int,
+  fiber: Int,
+  started: Int,
+  returned: Int,
+  command: C,
+  result: R,
+}
+
+/// Tells whether some order of the commands of `lists`, run on the model from
+/// `state`, gives every command's result. An order keeps each list's own order
+/// and never puts a command before one that returned before it started. The
+/// search is depth-first, takes next the first command left of a list unless
+/// the first command left of another list returned before it started, calls
+/// `expect` and compares by `==`, and stops at the first order that fits; it
+/// keeps no memo, since a state may hold functions (D-233, D-1845, D-2203).
+/// Empty lists are dropped first, so they cost the search nothing.
+fn linearizable<M, C, R>(
+  machine: Machine<M, C, R>,
+  state: M,
+  lists: List<List<Finished<C, R>>>,
+) -> Bool {
+  let running = list::filter(lists, fn(commands) { !list::is_empty(commands) })
+  let heads = list::filter_map(running, list::first)
+  case heads {
+    [] => True
+    _ => next_of(machine, state, heads, [], running)
+  }
+}
+
+/// Tries each list of `after` in turn as the one whose first command goes next;
+/// `before` holds the lists already tried, in reverse, and `heads` the first
+/// command of every list (D-2203). A list whose last command goes next is left
+/// out of the lists that remain.
+fn next_of<M, C, R>(
+  machine: Machine<M, C, R>,
+  state: M,
+  heads: List<Finished<C, R>>,
+  before: List<List<Finished<C, R>>>,
+  after: List<List<Finished<C, R>>>,
+) -> Bool {
+  case after {
+    [] => False
+    [[head, ..tail], ..rest] => {
+      let remaining = case tail {
+        [] => rest
+        _ => [tail, ..rest]
+      }
+      let left = list::append(list::reverse(before), remaining)
+      case goes_next(machine, state, heads, head, left) {
+        True => True
+        False => next_of(machine, state, heads, [[head, ..tail], ..before], rest)
+      }
+    }
+    [[], ..rest] => next_of(machine, state, heads, [[], ..before], rest)
+  }
+}
+
+/// Whether `head` may go next, gives the result the model expects, and leaves
+/// lists `left` that some order explains. `head` may not go next when another
+/// head returned before it started, that is, when that head's return count is
+/// below `head`'s start count (D-2203).
+fn goes_next<M, C, R>(
+  machine: Machine<M, C, R>,
+  state: M,
+  heads: List<Finished<C, R>>,
+  head: Finished<C, R>,
+  left: List<List<Finished<C, R>>>,
+) -> Bool {
+  guard list::all(heads, fn(other) { other.returned >= head.started }) else {
+    False
+  }
+  let (next, expected) = machine.expect(state, head.command)
+  guard head.result == expected else {
+    False
+  }
+  linearizable(machine, next, left)
+}
+
+/// The panic text of `run_parallel` when no order fits: its first line, then
+/// one line for each start and each return of a command of `lists`, in the
+/// order of their counts (D-2196).
+fn history<C, R>(lists: List<List<Finished<C, R>>>) -> String {
+  let lines = list::flatten(lists)
+    |> list::flat_map(_, events)
+    |> list::sort_with(_, by_count)
+    |> list::map(_, fn(event) {
+      let (_, line) = event
+      line
+    })
+  string::join(["no order of the commands gives their results from the model", ..lines], "\n")
+}
+
+/// The start and the return of `done`, each with its count (D-2196).
+fn events<C, R>(done: Finished<C, R>) -> List<(Int, String)> {
+  let start_line = "  fiber {done.fiber} (list {done.list}) started command {done.number}"
+  let return_line = "  fiber {done.fiber}: command {done.number} gave {done.result:?}"
+  [(done.started, start_line), (done.returned, return_line)]
+}
+
+/// Orders two events by their counts.
+fn by_count(a: (Int, String), b: (Int, String)) -> Order {
+  let (first, _) = a
+  let (second, _) = b
+  int::compare(first, second)
+}
+
+/// A machine whose commands and results are all `Nil`, for the tests that need
+/// no model.
+fn idle() -> Machine<Nil, Nil, Nil> {
+  Machine { start: Nil, command: fn(_) { gen::constant(Nil) }, expect: fn(_, _) { (Nil, Nil) } }
+}
+
+/// Adds 1 to the count in the channel of one slot of `tx` and `rx`, and gives
+/// the count after it, as `counter` expects. When `racy` holds for the count
+/// it reads, it reads the count and then writes it back, so another fiber can
+/// read it between and an update is lost.
+fn bumped(tx: channel::Sender<Int>, rx: channel::Receiver<Int>, racy: fn(Int) -> Bool) -> Int {
+  let assert Ok(seen) = channel::receive(rx)
+  case racy(seen) {
+    True => {
+      let assert Ok(_) = channel::send(tx, seen)
+      let assert Ok(_) = channel::receive(rx)
+      let assert Ok(_) = channel::send(tx, seen + 1)
+    }
+    False => {
+      let assert Ok(_) = channel::send(tx, seen + 1)
+    }
+  }
+  seen + 1
+}
+
+/// A property that `run_parallel` fails: two fibers add to a count by reading
+/// it and writing it back. It returns how the property ended.
+fn lost_update() -> Result<Nil, fiber::Panic> {
+  use _ <- fiber::scope()
+  use <- check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  run_parallel(counter(), 2, fn(_) { bumped(tx, rx, fn(_) { True }) })
+}
+
+test "a buffered channel is a queue, for one fiber and for two" {
+  fn queue() -> Machine<List<Int>, Option<Int>, Option<Int>> {
+    Machine {
+      start: [],
+      command: fn(_) { gen::option(gen::int()) },
+      expect: fn(waiting, command) {
+        case command, waiting {
+          Some(n), _ => (list::append(waiting, [n]), None)
+          None, [first, ..rest] => (rest, Some(first))
+          None, [] => ([], None)
+        }
+      },
+    }
+  }
+  fn perform(
+    tx: channel::Sender<Int>,
+    rx: channel::Receiver<Int>,
+    command: Option<Int>,
+  ) -> Option<Int> {
+    case command {
+      Some(n) => {
+        let _ = channel::send_now(tx, n)
+        None
+      }
+      None => case channel::receive_now(rx) {
+        Some(Ok(n)) => Some(n)
+        _ => None
+      }
+    }
+  }
+  check(fn() {
+    let (tx, rx) = channel::new::<Int>(128)
+    run_sequential(queue(), fn(command) { perform(tx, rx, command) })
+  })
+  check(fn() {
+    let (tx, rx) = channel::new::<Int>(128)
+    run_parallel(queue(), 2, fn(command) { perform(tx, rx, command) })
+  })
+}
+
+// D-1813, D-2197: the panic comes before the machine's `command` is called.
+test "run_parallel outside a case panics" {
+  let assert Err(failure) = fiber::scope(fn(_) { run_parallel(untouchable(), 2, fn(_) { 1 }) })
+  assert fiber::message(failure) == "`property::run_parallel` called outside a case"
+}
+
+test "run_parallel inside a generator panics" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let nested = gen::map(gen::int(), fn(_) { run_parallel(untouchable(), 2, fn(_) { 1 }) })
+    let _ = draw(nested)
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  let expected = "\n`property::run_parallel` called inside a generator\nseed: "
+  assert string::contains(message, expected)
+}
+
+// D-1845, D-2196, D-2203: two fibers that add to a count by reading it and
+// writing it back lose an update, which no order of their commands explains.
+// The lists' commands have their lines, and the history names the fibers of
+// the lists.
+test "run_parallel finds a lost update" {
+  let assert Err(failure) = lost_update()
+  let message = fiber::message(failure)
+  let first = "\nno order of the commands gives their results from the model\n"
+  assert string::contains(message, first)
+  let lines = string::split(message, "\n")
+  let starts = list::filter(lines, fn(line) { string::contains(line, ") started command ") })
+  assert list::any(starts, fn(line) { string::starts_with(line, "  fiber 2 (list 1) started ") })
+  assert list::any(starts, fn(line) { string::starts_with(line, "  fiber 3 (list 2) started ") })
+  let listed = list::filter(draw_lines(message), fn(line) { string::contains(line, ", list ") })
+  assert list::any(listed, fn(line) { string::ends_with(line, ", list 1: Nil") })
+  assert list::any(listed, fn(line) { string::ends_with(line, ", list 2: Nil") })
+}
+
+// D-1845: a count that each command adds to in one step is linearizable.
+test "run_parallel passes a count that adds in one step" {
+  use <- check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  run_parallel(counter(), 3, fn(_) { bumped(tx, rx, fn(_) { False }) })
+}
+
+// D-1827, D-2196: the lists' commands are draws and their schedule is the
+// case's world, so the token of a lost update replays it.
+test "the token of a lost update that run_parallel finds replays it" {
+  let assert Err(failure) = lost_update()
+  let message = fiber::message(failure)
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Err(replayed) = with_replay(token, lost_update)
+  let assert [first, ..rest] = string::split(fiber::message(replayed), "\n")
+  assert first == "property failed on its replay token"
+  let assert [_, ..shrunk] = string::split(message, "\n")
+  assert rest == shrunk
+}
+
+// D-2202: `run_parallel` spawns `max(2, fibers)` fibers, those of empty lists
+// too, so the next fiber that the body spawns has the number after them, and
+// its lists run at most 8 commands together.
+test "run_parallel spawns its fibers and its lists hold at most eight commands" {
+  let next_fiber = fn(fibers) {
+    let body = fn() {
+      let (tx, rx) = channel::new::<Int>(1)
+      let assert Ok(_) = channel::send(tx, 0)
+      let perform = fn(_) {
+        case sys_case_fiber() {
+          1 => Nil
+          _ => {
+            let assert Ok(seen) = channel::receive(rx)
+            let assert Ok(_) = channel::send(tx, seen + 1)
+          }
+        }
+      }
+      run_parallel(idle(), fibers, perform)
+      let assert Ok(listed) = channel::receive(rx)
+      assert listed <= 8
+      let assert Ok(after) = fiber::scope(fn(s) {
+        fiber::join(fiber::spawn(s, fn() { sys_case_fiber() }))
+      })
+      label("fiber {after}")
+      label(case listed {
+        8 => "eight commands"
+        _ => "fewer"
+      })
+    }
+    tally_of(body).labels
+  }
+  let two = next_fiber(0)
+  assert map::get(two, "fiber 4") == Some(100)
+  assert map::get(next_fiber(1), "fiber 4") == Some(100)
+  let nine = next_fiber(9)
+  assert map::get(nine, "fiber 11") == Some(100)
+  assert map::get(nine, "eight commands") != None
+}
+
+// D-2199: a panic of `perform` on a list's fiber fails the case with that
+// panic.
+test "a panic of perform on a list's fiber fails the case" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    run_parallel(idle(), 2, fn(_) {
+      case sys_case_fiber() {
+        1 => Nil
+        _ => panic as "a command of a list failed"
+      }
+    })
+  }
+  let assert Err(failure) = outcome
+  assert string::contains(fiber::message(failure), "\na command of a list failed\nseed: ")
+}
+
+// D-2204, D-2196: a draw and another machine may run inside `perform` on a
+// list's fiber, and the inner call numbers its own commands from 1, at its own
+// place, apart from the lists' lines.
+test "a machine inside perform on a list's fiber numbers its own commands" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    run_parallel(idle(), 2, fn(_) {
+      case sys_case_fiber() {
+        1 => Nil
+        _ => {
+          let _ = draw(gen::int_between(0, 9))
+          run_sequential(counter(), fn(_) { 1 })
+        }
+      }
+    })
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  let drawn = draw_lines(message)
+  assert list::any(drawn, fn(line) { string::starts_with(line, "  draw at ") })
+  let commands = list::filter(drawn, fn(line) { string::starts_with(line, "  command ") })
+  let (listed, inner) = list::partition(commands, fn(line) { string::contains(line, ", list ") })
+  let assert [first_listed, ..] = listed
+  let assert Some((outer, _)) = string::split_once(drawn_place(first_listed), ", list ")
+  let assert [first_inner, second_inner, ..] = list::reverse(inner)
+  assert string::starts_with(first_inner, "  command 2 at ")
+  assert string::starts_with(second_inner, "  command 1 at ")
+  assert drawn_place(first_inner) == drawn_place(second_inner)
+  assert drawn_place(first_inner) != outer
+  let failure_text =
+    "\ncommand 2 gave a result that the model does not expect\n  result: 1\nexpected: 2\n"
+  assert string::contains(message, failure_text)
+}
+
+// D-2196: the lists' commands are numbered on from the prefix's. A count that
+// loses an update only from 8 on needs at least two commands before the lists,
+// which hold 8 commands at most, two of them in the race. The history names the
+// same numbers as the lists' lines.
+test "run_parallel numbers the lists' commands on from the prefix" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let (tx, rx) = channel::new::<Int>(1)
+    let assert Ok(_) = channel::send(tx, 0)
+    run_parallel(counter(), 2, fn(_) { bumped(tx, rx, fn(seen) { seen >= 8 }) })
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  let commands = list::filter(draw_lines(message), fn(line) {
+    string::starts_with(line, "  command ")
+  })
+  assert list::all(list::enumerate(commands), fn((i, line)) {
+    let k = i + 1
+    string::starts_with(line, "  command {k} at ")
+  })
+  let (listed, prefix) = list::partition(commands, fn(line) { string::contains(line, ", list ") })
+  let before = list::length(prefix)
+  assert before >= 2
+  assert list::take(commands, before) == prefix
+  let listed_numbers = list::map(listed, fn(line) {
+    let assert Some((_, rest)) = string::split_once(line, "  command ")
+    let assert Some((number, _)) = string::split_once(rest, " at ")
+    number
+  })
+  let history_numbers = list::filter_map(string::split(message, "\n"), fn(line) {
+    case string::split_once(line, ") started command ") {
+      Some((_, number)) => Some(number)
+      None => None
+    }
+  })
+  let in_history = list::sort_with(history_numbers, string::compare)
+  assert in_history == list::sort_with(listed_numbers, string::compare)
+}
+
+// D-2196, D-2197: a command of the prefix whose result the model does not
+// expect fails the case at the call of `run_parallel`, as one of
+// `run_sequential` does, before any list is drawn.
+test "a failure of run_parallel's prefix fails the case at the call" {
+  let outcome = {
+    use _ <- fiber::scope()
+    use <- check()
+    let ones = Machine {
+      start: Nil,
+      command: fn(_) { gen::constant(Nil) },
+      expect: fn(_, _) { (Nil, 1) },
+    }
+    run_parallel(ones, 2, fn(_) {
+      case sys_case_fiber() {
+        1 => 7
+        _ => 1
+      }
+    })
+  }
+  let assert Err(failure) = outcome
+  let message = fiber::message(failure)
+  let assert [line] = draw_lines(message)
+  assert string::starts_with(line, "  command 1 at ")
+  assert !string::contains(line, ", list ")
+  let place = drawn_place(line)
+  let expected = "command 1 gave a result that the model does not expect\n  result: 7\nexpected: 1"
+  assert string::contains(message, "\npanicked at {place}:\n{expected}\n")
+}
+
+// D-1845, D-2203: the tests of `run_parallel`'s search for an order, on
+// histories written out by hand.
+
+/// A machine of a count: a command adds its amount and gives the count before
+/// it, for the tests of the search.
+fn adder() -> Machine<Int, Int, Int> {
+  Machine {
+    start: 0,
+    command: fn(_) { gen::int_between(1, 3) },
+    expect: fn(count, amount) { (count + amount, count) },
+  }
+}
+
+/// A finished command of list `index`, whose fiber is `index + 1`, started and
+/// returned at the counts `ticks`.
+fn finished_at<C, R>(
+  number: Int,
+  index: Int,
+  ticks: (Int, Int),
+  command: C,
+  gave: R,
+) -> Finished<C, R> {
+  let (begun, ended) = ticks
+  Finished {
+    number,
+    list: index,
+    fiber: index + 1,
+    started: begun,
+    returned: ended,
+    command,
+    result: gave,
+  }
+}
+
+test "run_parallel's search: a sequential history passes" {
+  let one = [
+    finished_at(1, 1, (1, 2), Some(1), None),
+    finished_at(2, 1, (3, 4), Some(2), None),
+    finished_at(3, 1, (5, 6), None, Some(1)),
+    finished_at(4, 1, (7, 8), None, Some(2)),
+  ]
+  assert linearizable(unbounded_queue(), [], [one])
+  let first = [finished_at(1, 1, (1, 2), Some(5), None)]
+  let second = [finished_at(2, 2, (3, 4), None, Some(5))]
+  assert linearizable(unbounded_queue(), [], [first, [], second, []])
+  assert linearizable(unbounded_queue(), [], [])
+  assert linearizable(unbounded_queue(), [], [[], []])
+}
+
+test "run_parallel's search: a list keeps its own order" {
+  let pops = [finished_at(1, 1, (1, 2), None, Some(2)), finished_at(2, 1, (3, 4), None, Some(1))]
+  assert !linearizable(unbounded_queue(), [1, 2], [pops])
+}
+
+test "run_parallel's search: two overlapping pops that need reordering pass" {
+  let first = [finished_at(3, 1, (1, 4), None, Some(2))]
+  let second = [finished_at(4, 2, (2, 3), None, Some(1))]
+  assert linearizable(unbounded_queue(), [1, 2], [first, second])
+}
+
+test "run_parallel's search: a lost update fails, and its history lists the starts and returns" {
+  let first = [finished_at(1, 1, (1, 3), 1, 0)]
+  let second = [finished_at(2, 2, (2, 4), 1, 0)]
+  assert !linearizable(adder(), 0, [first, second])
+  let expected = [
+    "no order of the commands gives their results from the model",
+    "  fiber 2 (list 1) started command 1",
+    "  fiber 3 (list 2) started command 2",
+    "  fiber 2: command 1 gave 0",
+    "  fiber 3: command 2 gave 0",
+  ]
+  assert history([first, second]) == string::join(expected, "\n")
+}
+
+test "run_parallel's search: a correct counter passes" {
+  let first = [finished_at(1, 1, (1, 4), 2, 1), finished_at(3, 1, (5, 6), 1, 3)]
+  let second = [finished_at(2, 2, (2, 3), 1, 0)]
+  assert linearizable(adder(), 0, [first, second])
+}
+
+test "run_parallel's search: a pair that only an order against real time explains fails" {
+  let first = [finished_at(3, 1, (1, 2), None, Some(2))]
+  let second = [finished_at(4, 2, (3, 4), None, Some(1))]
+  assert !linearizable(unbounded_queue(), [1, 2], [first, second])
+  let lines = [
+    "no order of the commands gives their results from the model",
+    "  fiber 2 (list 1) started command 3",
+    "  fiber 2: command 3 gave Some(2)",
+    "  fiber 3 (list 2) started command 4",
+    "  fiber 3: command 4 gave Some(1)",
+  ]
+  assert history([first, second]) == string::join(lines, "\n")
+}
+
+test "run_parallel's search: a later list's command that returned first goes first" {
+  let first = [finished_at(4, 1, (3, 4), None, Some(1))]
+  let second = [finished_at(3, 2, (1, 2), None, Some(2))]
+  assert !linearizable(unbounded_queue(), [1, 2], [first, second])
+}
+
+test "run_parallel's search: the order against real time holds after the first command" {
+  let first = [finished_at(1, 1, (1, 2), Some(7), None), finished_at(2, 1, (3, 4), None, Some(2))]
+  let second = [finished_at(3, 2, (5, 6), None, Some(1))]
+  assert !linearizable(unbounded_queue(), [1, 2], [first, second])
+}
+
+test "run_parallel's search: a return and a start at the same count leave the two in either order" {
+  let first = [finished_at(1, 1, (1, 2), None, Some(2))]
+  let second = [finished_at(2, 2, (2, 3), None, Some(1))]
+  assert linearizable(unbounded_queue(), [1, 2], [first, second])
+}
+
+test "run_parallel's search: many empty lists change no answer" {
+  let empty = list::repeat([], 100)
+  let first = [finished_at(3, 1, (1, 4), None, Some(2))]
+  let second = [finished_at(4, 2, (2, 3), None, Some(1))]
+  let passing = list::flatten([empty, [first], empty, [second], empty])
+  assert linearizable(unbounded_queue(), [1, 2], passing)
+  let early = [finished_at(3, 1, (1, 2), None, Some(2))]
+  let late = [finished_at(4, 2, (3, 4), None, Some(1))]
+  let failing = list::flatten([empty, [early], empty, [late], empty])
+  assert !linearizable(unbounded_queue(), [1, 2], failing)
+}
+
+/// Eight one-command lists, all overlapping, whose results come from `gave` on
+/// each list's index.
+fn eight_lists(gave: fn(Int) -> Int) -> List<List<Finished<Int, Int>>> {
+  list::range(1, 9)
+  |> list::map(_, fn(index) { [finished_at(index, index, (index, index + 8), 1, gave(index))] })
+}
+
+test "run_parallel's search: eight one-command lists finish" {
+  assert linearizable(adder(), 0, eight_lists(fn(index) { 8 - index }))
+  assert !linearizable(adder(), 0, eight_lists(fn(index) { index - 1 + index / 8 }))
+}
+
+test "run_parallel's search: eight one-command lists finish when every order runs to its end" {
+  let late = Machine {
+    start: 0,
+    command: fn(_) { gen::int() },
+    expect: fn(count, _) {
+      case count {
+        7 => (count + 1, 1)
+        _ => (count + 1, 0)
+      }
+    },
+  }
+  assert !linearizable(late, 0, eight_lists(fn(_) { 0 }))
 }
 
 // The runner
@@ -2469,6 +3983,61 @@ test "channel send_now fails when the channel is full" {
   assert sent == expected
   let kept = int::min(capacity, count)
   assert receive_count(rx, kept) == list::range(0, kept)
+}
+
+/// What a command of `bounded_queue` gives: the result of `channel::send_now`
+/// for a send and of `channel::receive_now` for a receive.
+type Queued {
+  Sent(Result<Nil, channel::Refused<Int>>),
+  Received(Option<Result<Int, Nil>>),
+}
+
+/// A queue of `capacity` slots, as a machine of a channel's `send_now`, for
+/// `Some`, and `receive_now`, for `None`: a send to a full queue is refused
+/// with `channel::Full` of its value, and a receive from an empty one gives
+/// `None` (D-1848, D-2200).
+fn bounded_queue(capacity: Int) -> Machine<List<Int>, Option<Int>, Queued> {
+  Machine {
+    start: [],
+    command: fn(_) { gen::option(gen::int_between(0, 9)) },
+    expect: fn(waiting, command) {
+      let room = list::length(waiting) < capacity
+      case command, waiting {
+        Some(n), _ when room => (list::append(waiting, [n]), Sent(Ok(Nil)))
+        Some(n), _ => (waiting, Sent(Err(channel::Full(n))))
+        None, [first, ..rest] => (rest, Received(Some(Ok(first))))
+        None, [] => ([], Received(None))
+      }
+    },
+  }
+}
+
+/// Runs `command` of `bounded_queue` on the channel of `tx` and `rx`.
+fn queued_now(
+  tx: channel::Sender<Int>,
+  rx: channel::Receiver<Int>,
+  command: Option<Int>,
+) -> Queued {
+  case command {
+    Some(n) => Sent(channel::send_now(tx, n))
+    None => Received(channel::receive_now(rx))
+  }
+}
+
+// D-1848, D-2200: a channel of a drawn capacity agrees with the model of a
+// queue of that many slots, under `run_sequential` and under `run_parallel`
+// with two fibers. A capacity of 0 refuses every send, since no receiver waits.
+test "channel send_now and receive_now agree with a bounded queue" {
+  check(fn() {
+    let capacity = draw(gen::int_between(0, 4))
+    let (tx, rx) = channel::new::<Int>(capacity)
+    run_sequential(bounded_queue(capacity), fn(command) { queued_now(tx, rx, command) })
+  })
+  check(fn() {
+    let capacity = draw(gen::int_between(0, 4))
+    let (tx, rx) = channel::new::<Int>(capacity)
+    run_parallel(bounded_queue(capacity), 2, fn(command) { queued_now(tx, rx, command) })
+  })
 }
 
 test "channel a closed channel drains its values and then gives Err" {

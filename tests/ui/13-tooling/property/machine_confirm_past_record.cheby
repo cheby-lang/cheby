@@ -1,0 +1,67 @@
+// @mode: run-pass
+// @decisions: D-1806, D-1963, D-2206, D-2212
+//! The confirming run of a failing case is a strict replay (D-1963), so a step
+//! of `run_sequential` that it draws past the end of its record reads a stop
+//! (D-2206, D-2212). A counter in a file made outside the property makes every other
+//! run call `run_sequential`, whose first command always fails, and every run
+//! fails. The case shrinks to a record that holds no step, so the confirming
+//! run, which calls the machine, reads a stop at its first step and fails as
+//! the case did: the property is reported as failed, not as not deterministic.
+//! The body writes what the machine's panic said to a second file, which the
+//! first run fills.
+
+import std::fiber
+import std::file
+import std::filepath
+import std::gen
+import std::int
+import std::io
+import std::property
+import std::result
+
+/// The counter in the file at `path`, which it bumps.
+fn bump(path: String) -> Int {
+  let assert Ok(text) = io::read_file(path)
+  let assert Ok(n) = int::parse(text)
+  let assert Ok(_) = io::write_file(path, int::show(n + 1))
+  n
+}
+
+/// A machine that counts its commands.
+fn counter() -> property::Machine<Int, Nil, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) { (n + 1, n + 1) },
+  }
+}
+
+fn main() {
+  let assert Ok(outcome) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "count")
+    let caught_path = filepath::join(dir, "caught")
+    use _ <- result::try(io::write_file(path, "0"))
+    let failed = fiber::scope(fn(_) {
+      use <- property::check()
+      case bump(path) % 2 == 0 {
+        True => {
+          let caught = fiber::scope(fn(_) { property::run_sequential(counter(), fn(_) { 0 }) })
+          case caught {
+            Ok(Nil) => Nil
+            Err(overrun) => {
+              let assert Ok(_) = io::write_file(caught_path, fiber::show(overrun))
+              Nil
+            }
+          }
+        }
+        False => Nil
+      }
+      panic as "every run fails"
+    })
+    let assert Ok(caught) = io::read_file(caught_path)
+    Ok((failed, caught))
+  })
+  let assert (Err(failure), caught) = outcome
+  io::println(fiber::message(failure))
+  io::println(caught)
+}

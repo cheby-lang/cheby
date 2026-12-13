@@ -3119,3 +3119,32 @@ fn the_consts_lever_off_reads_slots_and_executables_fold() {
     assert_eq!(ran.status, Some(0), "{}", ran.stderr);
     assert_eq!(ran.stdout, FOLDED_CONSTANTS_OUT);
 }
+
+/// D-2198, D-2029 (wave 3's UI test `machine_parallel_deadlock`): when the
+/// fibers of `run_parallel`'s lists and the calling fiber all wait for ever,
+/// the case's own deadlock rule ends it, with its `all fibers are blocked`
+/// line, and not D-2051's fallback, which would leave fibers behind: the run
+/// skips no leak check.
+#[test]
+fn a_deadlock_of_run_parallel_ends_by_the_cases_own_rule() {
+    let out = cheby_env(
+        &repo_root(),
+        &[
+            "run",
+            "tests/ui/13-tooling/property/machine_parallel_deadlock.cheby",
+        ],
+        &[("CHEBY_RT_STATS", "1")],
+        None,
+    );
+    assert!(
+        out.stderr.contains("\nall fibers are blocked\n"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        stat(&out.stderr, "leak checks skipped"),
+        Some(0),
+        "{}",
+        out.stderr
+    );
+}

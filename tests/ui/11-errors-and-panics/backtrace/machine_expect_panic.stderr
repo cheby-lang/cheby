@@ -1,0 +1,10 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_expect_panic.cheby:12:10:
+property failed after 1 case, shrunk in 8 runs
+  command 1 at tests/ui/11-errors-and-panics/backtrace/machine_expect_panic.cheby:23:3: Nil
+  command 2 at tests/ui/11-errors-and-panics/backtrace/machine_expect_panic.cheby:23:3: Nil
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_expect_panic.cheby:18:17:
+the model fails
+seed: 0  replay: AQAE7JDp5tzZkw7J-efxtdafBwEBAA
+backtrace:
+  in ui_test::main::{fn#2} at tests/ui/11-errors-and-panics/backtrace/machine_expect_panic.cheby:18:17
+  in ui_test::main::{fn#0} at tests/ui/11-errors-and-panics/backtrace/machine_expect_panic.cheby:23:3

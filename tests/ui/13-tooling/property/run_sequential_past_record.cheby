@@ -1,0 +1,51 @@
+// @mode: run-pass
+// @decisions: D-1963, D-2061, D-2197, D-2206
+//! A strict replay whose record ends inside a step of `run_sequential`, after
+//! the step's continue flag and before its command, cannot be followed: only a
+//! step's first read past the end of the record reads a stop (D-2206). The
+//! token below holds the two seeds of a case and the flag of one step, so the
+//! command's draw asks for a choice that the record does not hold. The body
+//! catches the panic of that draw and writes it to a file: `a command of
+//! `property::run_sequential` ran past its record`, located at the call, which
+//! the runner reads as an overrun first, so the property could not replay its
+//! token (§13.6.1).
+
+import std::fiber
+import std::file
+import std::filepath
+import std::gen
+import std::io
+import std::property
+import std::result
+
+/// A machine whose commands are digits, each its own result.
+fn digits() -> property::Machine<Nil, Int, Int> {
+  property::Machine {
+    start: Nil,
+    command: fn(_) { gen::int_between(0, 9) },
+    expect: fn(_, command) { (Nil, command) },
+  }
+}
+
+fn main() {
+  let assert Ok(outcome) = file::with_temp_dir(fn(dir) {
+    let caught_path = filepath::join(dir, "caught")
+    let failed = fiber::scope(fn(_) {
+      use <- property::with_replay("AQAD7JDp5tzZkw7J-efxtdafBwEA")
+      use <- property::check()
+      let caught = fiber::scope(fn(_) { property::run_sequential(digits(), fn(n) { n }) })
+      case caught {
+        Ok(Nil) => Nil
+        Err(overrun) => {
+          let assert Ok(_) = io::write_file(caught_path, fiber::show(overrun))
+          Nil
+        }
+      }
+    })
+    use caught <- result::try(io::read_file(caught_path))
+    Ok((failed, caught))
+  })
+  let assert (Err(failure), caught) = outcome
+  io::println(fiber::message(failure))
+  io::println(caught)
+}

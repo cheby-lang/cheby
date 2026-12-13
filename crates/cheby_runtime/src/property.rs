@@ -463,6 +463,66 @@ struct Case {
     /// (D-1979, D-2053), or, once the case has an ending, that of the
     /// ending's panic if it has one (D-1997).
     backtrace: Option<Box<str>>,
+    /// The count that `sys_case_tick` reads, 0 until its first reading in
+    /// the case: `property::run_parallel` orders the starts and returns of
+    /// its commands by it, on every member of the case (D-2203).
+    ticks: u64,
+    /// The panics of the lists' fibers, the fibers spawned into a scope
+    /// that `property::run_parallel` named (D-2199), each with the
+    /// backtrace the case keeps for it, one entry for each message and
+    /// location, the latest panic's: a raise of a panic with that message
+    /// and location, such as the one with which `run_parallel` passes a
+    /// list's panic on after its scope has closed, takes that backtrace in
+    /// place of its own ([`keep_backtrace`], D-2209, D-2210).
+    list_panics: Vec<ListPanic>,
+    /// Set by the note [`STEP_NOTE`] inside the open draw, a step of a
+    /// machine, until the draw's next read or its end: in a strict replay
+    /// whose record has been read to its end, that read reads a stop
+    /// (D-2206).
+    step: bool,
+}
+
+/// A panic of a list's fiber that a case keeps (D-2199).
+#[derive(Debug)]
+struct ListPanic {
+    /// The panic's message.
+    message: Box<str>,
+    /// The panic's location, `path:line:column`.
+    location: Box<str>,
+    /// The backtrace kept for it, cut as a member's is
+    /// ([`cut_outer_runner_frames`]).
+    backtrace: Box<str>,
+}
+
+impl Case {
+    /// The backtrace kept for the latest panic of a list's fiber with
+    /// `message` and `location` (D-2199).
+    fn list_backtrace(&self, message: &str, location: &str) -> Option<Box<str>> {
+        self.list_panics
+            .iter()
+            .find(|kept| *kept.message == *message && *kept.location == *location)
+            .map(|kept| kept.backtrace.clone())
+    }
+
+    /// Keeps `backtrace` for a panic of a list's fiber with `message` and
+    /// `location`, in place of an earlier one with both (D-2199): a panic
+    /// that a list's fiber catches in a scope of its own and the panic of
+    /// another list that the scope then records may share them, and the
+    /// later one is the one passed on.
+    fn keep_list_panic(&mut self, message: &str, location: &str, backtrace: Box<str>) {
+        match self
+            .list_panics
+            .iter_mut()
+            .find(|kept| *kept.message == *message && *kept.location == *location)
+        {
+            Some(kept) => kept.backtrace = backtrace,
+            None => self.list_panics.push(ListPanic {
+                message: Box::from(message),
+                location: Box::from(location),
+                backtrace,
+            }),
+        }
+    }
 }
 
 /// The marks of a case that [`end_case_told`] turns into [`status`] bits.
@@ -813,6 +873,9 @@ pub(crate) fn begin_case(
             marks: Marks::default(),
             outer_seed: None,
             backtrace: None,
+            ticks: 0,
+            list_panics: Vec::new(),
+            step: false,
         });
     }
     me.conc.property.inner.lock().case = Some(sched.clone());
@@ -889,10 +952,26 @@ pub(crate) fn join_case(spawner: &ExecCtx, child: &ExecCtx) {
     inner.member = true;
 }
 
+/// The note of `sys_case_note` that marks the open draw as a step of a
+/// machine of `std::property` (D-2206): its first read, in a strict
+/// replay whose record has been read to its end, reads a stop ([`read`]).
+pub(crate) const STEP_NOTE: i64 = -3;
+
+/// The choice that a machine's step reads in place of a read past the end
+/// of a strict replay's record (D-2206): the continue flag of
+/// `gen::first_step` and `gen::next_step` at 0, which ends the commands
+/// of a call, and leaves a list of `run_parallel` empty.
+const STEP_STOP: i64 = 0;
+
 /// `sys_case_note`, the sink (D-1986): a choice `n >= 0` is appended,
 /// and refused with `false` once the record would pass [`MAX_CHOICES`],
 /// which marks the case too large; -1 opens a span and -2 closes the
-/// innermost one.
+/// innermost one, also outside a draw, as a machine's step does around
+/// its draw and `perform` (D-2205), on the case's one stack of open
+/// spans, which every fiber of the case shares (D-2212); [`STEP_NOTE`]
+/// marks the open draw as a machine's step in every replay (D-2206), and
+/// a strict one, the confirming run of D-1806 included, reads a stop
+/// there (D-2212).
 pub(crate) fn note(me: &ExecCtx, note: i64) -> bool {
     with_case(me, "property::sys_case_note", |case| match note {
         -1 => {
@@ -903,6 +982,10 @@ pub(crate) fn note(me: &ExecCtx, note: i64) -> bool {
             if let Some(start) = case.open.pop() {
                 case.spans.push((start, cursor(case)));
             }
+            true
+        }
+        STEP_NOTE => {
+            case.step = true;
             true
         }
         choice if choice >= 0 => {
@@ -927,7 +1010,9 @@ fn cursor(case: &Case) -> u32 {
 /// `sys_case_read`: the next choice of a replayed case, at the cursor, for
 /// a choice from 0 to `bound` (D-1963). A lenient case reads a value above
 /// the bound as the bound; a strict one, and a read past the prefix in
-/// either mode, is an overrun: -1, and the case is marked. Nothing else
+/// either mode, is an overrun: -1, and the case is marked. The first read
+/// of a machine's step ([`STEP_NOTE`]) past the prefix of a strict case
+/// reads [`STEP_STOP`] instead, with no mark (D-2206). Nothing else
 /// changes: the sink appends what the generator chose.
 pub(crate) fn read(me: &ExecCtx, bound: i64) -> i64 {
     with_case(me, "property::sys_case_read", |case| {
@@ -935,6 +1020,14 @@ pub(crate) fn read(me: &ExecCtx, bound: i64) -> i64 {
             fatal(format_args!(
                 "`property::sys_case_read` ran in a generated case"
             ));
+        }
+        let step = std::mem::take(&mut case.step);
+        if step
+            && case.mode == Mode::Strict
+            && bound >= STEP_STOP
+            && case.record.len() >= case.prefix.len()
+        {
+            return STEP_STOP;
         }
         let lenient = case.mode == Mode::Lenient;
         let read = case
@@ -1000,6 +1093,8 @@ pub(crate) fn draw_end(me: &ExecCtx, line: String, value: String) {
         fatal(format_args!("`{KERNEL}` ran outside a case"))
     };
     case.sched.set_drawer(None);
+    // D-2206: a step's mark lasts no longer than its draw.
+    case.step = false;
     if !line.is_empty() {
         case.lines.push(line);
         case.values.push(value);
@@ -1024,6 +1119,53 @@ pub(crate) fn skip(me: &ExecCtx) {
     with_case(me, "property::sys_case_skip", |case| {
         case.marks.skipped = true;
     });
+}
+
+/// The operation that names the decisions and the waits of the fiber that
+/// called `property::run_parallel`, inside the scope it opens for the
+/// fibers of its lists (D-2198).
+pub(crate) const RUN_PARALLEL: &str = "property::run_parallel";
+
+/// `sys_case_tick`: the case's count, one more than at its last reading,
+/// so 1 at the first one in each case; every member reads and bumps the one
+/// count (D-2203). No decision point, and no handle to check.
+pub(crate) fn tick(me: &ExecCtx) -> i64 {
+    with_case(me, "property::sys_case_tick", |case| {
+        case.ticks = case.ticks.saturating_add(1);
+        i64::try_from(case.ticks).unwrap_or(i64::MAX)
+    })
+}
+
+/// `sys_case_fiber`: the number of the running fiber in the case's lines,
+/// 1 for the body's fiber, then 2, 3, … in spawn order (D-2029, D-2196).
+/// No decision point. A fiber of the case that is no member of its object
+/// is a broken invariant of std.
+pub(crate) fn fiber_number(me: &ExecCtx) -> i64 {
+    const KERNEL: &str = "property::sys_case_fiber";
+    let fiber = FiberRef::from_ctx(me);
+    let number = with_case(me, KERNEL, |case| case.sched.member_number(fiber));
+    number.map_or_else(
+        || {
+            fatal(format_args!(
+                "`{KERNEL}` ran on a fiber that is no member of its case"
+            ))
+        },
+        i64::from,
+    )
+}
+
+/// `sys_case_name_scope`: in a case, names the innermost open scope of
+/// the running fiber, the scope that `property::run_parallel` opens for
+/// the fibers of its lists, by [`RUN_PARALLEL`] at `place`, the place of
+/// the user's call, for that fiber alone while the scope is its innermost
+/// open one: its spawns, joins and the scope's close, the spawn place of
+/// the lists' fibers, and its line in a deadlock (D-2198,
+/// `case_hooks::name_scope`). Also in a case that renders nothing, so that
+/// its deadlock lines read as a rendered rerun's do, and the lists'
+/// backtraces are kept there too ([`keep_backtrace`]). Nothing outside a
+/// case, and no decision point.
+pub(crate) fn name_run_parallel(me: &ExecCtx, place: String) {
+    case_hooks::name_scope(me, RUN_PARALLEL, Some(place), true);
 }
 
 /// `sys_case_label`: adds a label to the case (D-1817).
@@ -1341,9 +1483,10 @@ pub(crate) fn keeps_backtrace(me: &ExecCtx) -> bool {
 }
 
 /// Keeps `backtrace`, the backtrace of a panic that just started on the
-/// fiber, in its open case (D-1979): `record::start_panic` calls it only
-/// for a report that has one (with `CHEBY_BACKTRACE=1`) and only when
-/// [`keeps_backtrace`] said yes, after the record's lock is released.
+/// fiber with `message` at `location`, in its open case (D-1979):
+/// `record::start_panic` calls it only for a report that has one (with
+/// `CHEBY_BACKTRACE=1`) and only when [`keeps_backtrace`] said yes, after
+/// the record's lock is released.
 ///
 /// Until the case has an ending, only a panic of the body's fiber is kept
 /// (D-2053). After an uncontrolled panic (D-1997), [`mark`] drops what the
@@ -1355,30 +1498,145 @@ pub(crate) fn keeps_backtrace(me: &ExecCtx) -> bool {
 ///
 /// The case keeps the backtrace cut at its scope ([`cut_at_case_scope`],
 /// D-1999, D-2009), so the report shows the body's frames only.
+///
+/// Machines (D-2199, refines D-2053): until the case has an ending, a panic
+/// of a list's fiber, a fiber spawned into a scope that
+/// `property::run_parallel` opened and named, keeps its backtrace, cut as
+/// a member's is, without a machine's frames ([`cut_list_frames`],
+/// D-2208), under its message and location. A raise ([`RAISE_LINE`]) of a
+/// panic with the same message and location takes that backtrace in place
+/// of its own. That is how
+/// `run_parallel` passes a list's panic on: the list's panic fails the
+/// named scope, `fiber::scope` returns it once the scope has closed, and
+/// `fiber::raise` raises it again (D-1097). So the rule needs neither the
+/// scope nor its opener: it holds when the opener is the body's fiber, and
+/// when it is itself a list's fiber, a `run_parallel` inside `perform`,
+/// whose raise is then kept in turn for the outer opener's. A panic that is
+/// not a raise keeps its own backtrace. A case that renders nothing names
+/// its scopes too, so the rule holds in every case.
 #[cold]
 #[inline(never)]
-pub(crate) fn keep_backtrace(me: &ExecCtx, backtrace: Box<str>) {
+pub(crate) fn keep_backtrace(me: &ExecCtx, backtrace: Box<str>, message: &str, location: &str) {
     let Some((run, member_of)) = me.conc.property.held() else {
         return;
     };
+    // D-2199: whether `me` is a list's fiber. Read before the run's lock:
+    // the scope lists are leaf locks.
+    let listed = spawned_by_run_parallel(me);
     let mut state = run.state.lock();
     let Some(case) = state.open(member_of) else {
         return;
     };
-    let keeps = match case.sched.ending_keeps_backtrace() {
-        None => member_of.is_none(),
-        Some(keeps) => keeps && case.backtrace.is_none(),
-    };
-    if keeps {
-        let cut = cut_at_case_scope(&backtrace).map_or(backtrace, Box::from);
-        case.backtrace = Some(cut);
+    if let Some(keeps) = case.sched.ending_keeps_backtrace() {
+        if keeps && case.backtrace.is_none() {
+            let cut = cut_at_case_scope(&backtrace).map_or(backtrace, Box::from);
+            case.backtrace = Some(cut);
+        }
+        return;
     }
+    if member_of.is_some() && !listed {
+        // D-2053: another member's panic is not the case's.
+        return;
+    }
+    let list = if raised(&backtrace) {
+        case.list_backtrace(message, location)
+    } else {
+        None
+    };
+    let kept = match list {
+        Some(list) => list,
+        None if member_of.is_none() => cut_at_case_scope(&backtrace).map_or(backtrace, Box::from),
+        None => cut_list_frames(&backtrace),
+    };
+    if member_of.is_none() {
+        case.backtrace = Some(kept);
+    } else {
+        case.keep_list_panic(message, location, kept);
+    }
+}
+
+/// The first line under the heading of the backtrace of a panic that
+/// `fiber::raise` raised (D-1039, `fiber_ops::raise`): a line with no
+/// location, for the kernel's frame.
+const RAISE_LINE: &str = "  in std::fiber::raise";
+
+/// Whether `backtrace` is that of a raise ([`RAISE_LINE`]).
+fn raised(backtrace: &str) -> bool {
+    backtrace.lines().nth(1) == Some(RAISE_LINE)
+}
+
+/// Whether `me` was spawned into a scope that `property::run_parallel`
+/// named (D-2198), a list's fiber: a name that is its opener's only
+/// ([`case_hooks::name_scope`]).
+fn spawned_by_run_parallel(me: &ExecCtx) -> bool {
+    me.conc
+        .spawn_scope()
+        .is_some_and(|scope| scope.name().is_some_and(|name| name.opener_only))
 }
 
 /// The function of `std/property.cheby` that opens a case's scope: the
 /// frame where the kept backtrace is cut (D-1999, D-2009). A std function
 /// has no location, so its line is `  in std::property::run_body`.
 pub(crate) const CASE_SCOPE_OPENER: &str = "std::property::run_body";
+
+/// The line under the heading of the kept backtrace of a list's fiber of
+/// `run_parallel` that the cut left without a frame (D-2208): `perform`
+/// called a kernel that panicked in tail position, so the innermost frame
+/// is `std::property`'s, which no report shows (D-1999).
+pub(crate) const PERFORM_TAIL_CALLED: &str = "  <no frames: tail calls replaced perform's frames>";
+
+/// The functions of `std/property.cheby` that run a machine's steps
+/// around `perform` and `expect` (D-2208, D-2211): their frames, those of
+/// their closures included, lie between the frames of `perform` or
+/// `expect` and the frame of the code that called the machine, and no
+/// kept backtrace shows them (D-1999). They cover `expect` under
+/// `run_sequential`, while `run_parallel` draws its lists, and in its
+/// search for an order. A panic of the comparison by `==` is raised in
+/// runtime code and has no frames to cut (D-2211). A test checks that each
+/// is a function of that file.
+const MACHINE_FUNCTIONS: [&str; 15] = [
+    "run_sequential_at",
+    "run_parallel_at",
+    "after_prefix",
+    "commands_run",
+    "steps_drawn",
+    "steps_after",
+    "acted",
+    "performed",
+    "list_run",
+    "list_ran",
+    "lists_drawn",
+    "list_drawn",
+    "linearizable",
+    "next_of",
+    "goes_next",
+];
+
+/// Whether a frame's function is one of [`MACHINE_FUNCTIONS`] or a
+/// closure inside one.
+fn runs_a_machine(function: &str) -> bool {
+    function
+        .strip_prefix(RUNNER_MODULES[0])
+        .and_then(|rest| rest.split([':', ' ']).next())
+        .is_some_and(|name| MACHINE_FUNCTIONS.contains(&name))
+}
+
+/// `lines`, the lines of a backtrace, without the frames of a machine
+/// of `std::property` and the `(repeated …)` lines under them (D-2208).
+fn without_machine_frames<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let mut kept = Vec::with_capacity(lines.len());
+    let mut dropped = false;
+    for &line in lines {
+        if line.starts_with("  (repeated ") && dropped {
+            continue;
+        }
+        dropped = frame_function(line).is_some_and(runs_a_machine);
+        if !dropped {
+            kept.push(line);
+        }
+    }
+    kept
+}
 
 /// The line under the heading of a kept backtrace that the cut left
 /// without a frame (D-2020, refines D-2009): a body whose last call
@@ -1412,23 +1670,26 @@ fn runs_the_case(function: &str) -> bool {
 /// property (D-1999, D-2009): the frame of [`CASE_SCOPE_OPENER`] (its
 /// innermost one) and everything outward of it go, the walk's last lines
 /// included, and so do the frames of `std::property`, `std::random` and
-/// `std::fiber` inward of it up to the first frame of other code, each
-/// with its `(repeated …)` line. So a panic in the body keeps the body's
-/// frames and those it called, and one raised while `for_all` draws, in a
-/// function given to a generator, keeps that function's frames and those
-/// of `std::gen`. When every frame inward of the opener is the runner's,
-/// as for a body that raises a caught panic again with `fiber::raise` in
-/// tail position, the innermost one stays (`in std::fiber::raise`), so
-/// that report keeps a frame (refines D-2009), unless it is a frame of
+/// `std::fiber` inward of it up to the first frame of other code, each with
+/// its `(repeated …)` line, and so do the frames of a machine of
+/// `std::property` between the frames of `perform` or `expect` and those
+/// of the code that called it ([`MACHINE_FUNCTIONS`], D-2208, D-2211).
+/// So a panic in the body keeps the body's frames and those it called,
+/// and one raised while `for_all` draws, in a function given to a
+/// generator, keeps that function's frames and those of `std::gen`.
+/// When every frame inward of the opener is the runner's, as
+/// for a body that raises a caught panic again with `fiber::raise` in tail
+/// position, the innermost one stays (`in std::fiber::raise`), so that
+/// report keeps a frame (refines D-2009), unless it is a frame of
 /// `std::property`: a body whose last call panics in a kernel leaves the
-/// runner's closure that called it innermost (`for_all_at::{fn#0}`), and
-/// no function of `std::property` is shown (D-1999). When the cut leaves
-/// no frame, the heading is followed by [`TAIL_CALLED`], so the report
-/// says why it shows none (D-2020). `None` when no line names the
-/// opener, as for the no-frames line of a panic raised in runtime code
+/// runner's closure that called it innermost (`for_all_at::{fn#0}`), and no
+/// function of `std::property` is shown (D-1999). When the cut leaves no
+/// frame, the heading is followed by [`TAIL_CALLED`], so the report says
+/// why it shows none (D-2020). `None` when no line names the opener, as for
+/// the no-frames line of a panic raised in runtime code
 /// ([`crate::backtrace`]) or a walk capped before the case's scope, inside
-/// the body: the text is then kept as it is, with the walk's last lines
-/// and their count.
+/// the body: the text is then kept as it is, with the walk's last lines and
+/// their count.
 pub(crate) fn cut_at_case_scope(backtrace: &str) -> Option<String> {
     let lines: Vec<&str> = backtrace.lines().collect();
     let opener = lines.iter().position(|line| {
@@ -1462,7 +1723,9 @@ pub(crate) fn cut_at_case_scope(backtrace: &str) -> Option<String> {
         keep = 2;
     }
     let mut cut = String::with_capacity(backtrace.len());
-    for line in lines.get(..keep).unwrap_or_default() {
+    // D-2208: a machine's frames go from between `perform`'s and those of
+    // the code that called it.
+    for line in without_machine_frames(lines.get(..keep).unwrap_or_default()) {
         cut.push_str(line);
         cut.push('\n');
     }
@@ -1481,8 +1744,78 @@ pub(crate) fn cut_at_case_scope(backtrace: &str) -> Option<String> {
 /// to the first frame of other code, each with its `(repeated …)` line.
 /// The walk's last line, `<called from outside Cheby code>`, stays, as
 /// D-669's print of a detached panic shows it. A walk that ends in a cap,
-/// or with no frame of other code, is kept whole.
+/// or with no frame of other code, is kept whole. The frames of a machine
+/// of `std::property` go from the rest (D-2208).
 pub(crate) fn cut_outer_runner_frames(backtrace: &str) -> Box<str> {
+    outer_runner_cut(backtrace).map_or_else(|| Box::from(backtrace), String::into_boxed_str)
+}
+
+/// The backtrace of a panic on a list's fiber of `run_parallel`, cut as
+/// a member's ([`cut_outer_runner_frames`], D-2199) without a machine's
+/// frames (D-2208). A walk with nothing but the runner's frames keeps its
+/// innermost frame, with the walk's last line, when that frame is not
+/// `std::property`'s, as for a `fiber::raise` in `perform`'s tail
+/// position of a panic caught from a fiber that `perform` spawned, which
+/// the case kept no backtrace of (D-2053, D-2213), and is otherwise, as when
+/// `perform` called a kernel that panicked in tail position, the heading
+/// and [`PERFORM_TAIL_CALLED`] (D-2208).
+pub(crate) fn cut_list_frames(backtrace: &str) -> Box<str> {
+    if let Some(cut) = outer_runner_cut(backtrace) {
+        return cut.into_boxed_str();
+    }
+    let lines: Vec<&str> = backtrace.lines().collect();
+    let (Some(&heading), Some(&innermost)) = (lines.first(), lines.get(1)) else {
+        return Box::from(backtrace);
+    };
+    let only_runner = lines.iter().skip(1).all(|&line| {
+        frame_function(line).is_some_and(runs_the_case)
+            || line.starts_with("  (repeated ")
+            || line == crate::backtrace::OUTSIDE
+    });
+    if !only_runner || frame_function(innermost).is_none() {
+        return Box::from(backtrace);
+    }
+    let shown = frame_function(innermost).is_some_and(|f| !f.starts_with(RUNNER_MODULES[0]));
+    let text = if shown {
+        let end = lines
+            .last()
+            .filter(|&&line| line == crate::backtrace::OUTSIDE)
+            .map_or_else(String::new, |line| format!("{line}\n"));
+        format!("{heading}\n{innermost}\n{end}")
+    } else {
+        format!("{heading}\n{PERFORM_TAIL_CALLED}\n")
+    };
+    text.into_boxed_str()
+}
+
+/// The backtrace that a detached fiber's panic that ends its case keeps
+/// (D-2053, D-2077), cut as a member's ([`cut_outer_runner_frames`]); a
+/// raise ([`RAISE_LINE`]) of a panic with the message and location of
+/// one that a list's fiber of `run_parallel` ended with takes that
+/// list's backtrace, as the body's raise does ([`keep_backtrace`], D-2209,
+/// D-2210). Only `case::detached_panicked`, case code (D-2092), calls it,
+/// before it takes the case's lock: the run's lock comes first.
+pub(crate) fn detached_backtrace(
+    me: &ExecCtx,
+    backtrace: &str,
+    message: &str,
+    location: &str,
+) -> Box<str> {
+    let listed = raised(backtrace)
+        .then(|| me.conc.property.held())
+        .flatten()
+        .and_then(|(run, member_of)| {
+            let mut state = run.state.lock();
+            state
+                .open(member_of)
+                .and_then(|case| case.list_backtrace(message, location))
+        });
+    listed.unwrap_or_else(|| cut_outer_runner_frames(backtrace))
+}
+
+/// [`cut_outer_runner_frames`]'s cut: `None` for a walk that ends in a
+/// cap or with no frame of other code, which is kept whole.
+fn outer_runner_cut(backtrace: &str) -> Option<String> {
     let lines: Vec<&str> = backtrace.lines().collect();
     let (frames_end, end_line) = match lines.last() {
         Some(&last) if last == crate::backtrace::OUTSIDE => {
@@ -1491,7 +1824,7 @@ pub(crate) fn cut_outer_runner_frames(backtrace: &str) -> Box<str> {
         Some(&last) if frame_function(last).is_some() || last.starts_with("  (repeated ") => {
             (lines.len(), None)
         }
-        Some(_) | None => return Box::from(backtrace),
+        Some(_) | None => return None,
     };
     let mut keep = frames_end;
     // `keep` stays above 0: line 0 is the heading, which is no frame.
@@ -1510,21 +1843,18 @@ pub(crate) fn cut_outer_runner_frames(backtrace: &str) -> Box<str> {
             Some(_) | None => break,
         }
     }
-    // Nothing to cut, or nothing but the runner's frames.
-    if keep == frames_end || keep <= 1 {
-        return Box::from(backtrace);
+    // Nothing but the runner's frames.
+    if keep <= 1 {
+        return None;
     }
     let mut cut = String::with_capacity(backtrace.len());
-    for line in lines
-        .get(..keep)
-        .unwrap_or_default()
-        .iter()
-        .chain(&end_line)
-    {
+    // D-2208: a machine's frames go, also when nothing outward is cut.
+    let kept = without_machine_frames(lines.get(..keep).unwrap_or_default());
+    for line in kept.iter().chain(&end_line) {
         cut.push_str(line);
         cut.push('\n');
     }
-    cut.into_boxed_str()
+    Some(cut)
 }
 
 /// The word a scope's open records (`context::ScopeSaved`, D-1986): 0 when
@@ -1873,7 +2203,7 @@ type Entry = (
     clippy::too_many_lines,
     reason = "one entry per kernel of the table of D-1986"
 )]
-fn all() -> [Entry; 29] {
+fn all() -> [Entry; 32] {
     [
         (
             "cheby_property_sys_property_start",
@@ -2049,6 +2379,24 @@ fn all() -> [Entry; 29] {
             &["i64", "Word", "i64", "i64"],
             "()",
         ),
+        (
+            "cheby_property_sys_case_tick",
+            cheby_property_sys_case_tick as *const u8,
+            &[],
+            "i64",
+        ),
+        (
+            "cheby_property_sys_case_fiber",
+            cheby_property_sys_case_fiber as *const u8,
+            &[],
+            "i64",
+        ),
+        (
+            "cheby_property_sys_case_name_scope",
+            cheby_property_sys_case_name_scope as *const u8,
+            &["Word", "i64", "i64"],
+            "()",
+        ),
     ]
 }
 
@@ -2071,7 +2419,7 @@ pub(crate) fn signatures() -> Vec<(&'static str, &'static [&'static str], &'stat
 /// The kernels that take the running fiber's context (`@std_context`,
 /// D-692): all of them.
 #[cfg(test)]
-pub(crate) const CONTEXT_KERNELS: [&str; 29] = [
+pub(crate) const CONTEXT_KERNELS: [&str; 32] = [
     "cheby_property_sys_property_start",
     "cheby_property_sys_property_end",
     "cheby_property_sys_session_seed",
@@ -2101,6 +2449,9 @@ pub(crate) const CONTEXT_KERNELS: [&str; 29] = [
     "cheby_property_sys_session_entries",
     "cheby_property_sys_session_verdict",
     "cheby_property_sys_session_record",
+    "cheby_property_sys_case_tick",
+    "cheby_property_sys_case_fiber",
+    "cheby_property_sys_case_name_scope",
 ];
 
 /// The default number of cases without a session (D-1809, D-1813).
@@ -2363,6 +2714,62 @@ pub(crate) unsafe extern "C" fn cheby_property_sys_case_skip(ctx: *mut ExecCtx) 
         // SAFETY: forwarded from the caller.
         let me = unsafe { running(ctx) };
         skip(me);
+    });
+}
+
+/// `property::sys_case_tick`, private: the open case's count, one more
+/// than at its last reading, from 1 in each case and shared by its members
+/// (D-2203).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_property_sys_case_tick(ctx: *mut ExecCtx) -> i64 {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        tick(me)
+    })
+}
+
+/// `property::sys_case_fiber`, private: the calling fiber's number in the
+/// open case's lines, 1 for the body's fiber (D-2196).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_property_sys_case_fiber(ctx: *mut ExecCtx) -> i64 {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        fiber_number(me)
+    })
+}
+
+/// `property::sys_case_name_scope`, private: names the calling fiber's
+/// innermost open scope `property::run_parallel` at
+/// `path`:`line`:`column`, the place of the user's call, for that fiber
+/// alone, in a case (D-2198).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context and `path` a live `String`,
+/// borrowed.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_property_sys_case_name_scope(
+    ctx: *mut ExecCtx,
+    path: Word,
+    line: i64,
+    column: i64,
+) {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        // SAFETY: as above.
+        let path = unsafe { text_argument(path, "property::sys_case_name_scope") };
+        name_run_parallel(me, format!("{path}:{line}:{column}"));
     });
 }
 

@@ -1597,6 +1597,19 @@ impl CaseRef {
         Some(number)
     }
 
+    /// The number of `fiber` in the case's lines, 1 for the body's fiber
+    /// and then 2, 3, … in spawn order (D-2029), or `None` for a fiber that
+    /// is no member now: `property::sys_case_fiber` (D-2196), which only
+    /// the code of `std::property` reaches (D-2092).
+    pub(crate) fn member_number(&self, fiber: FiberRef) -> Option<u32> {
+        self.inner
+            .lock()
+            .members
+            .iter()
+            .find(|member| member.fiber == fiber)
+            .map(|member| member.number)
+    }
+
     /// Records `scope` as the case's scope (D-2039): `sys_case_enter`, the
     /// first call in the body of the runner's `fiber::scope`. A second
     /// record is a broken invariant of std. The scope keeps the case
@@ -2181,7 +2194,9 @@ fn member_released(me: &ExecCtx, case: &CaseRef) {
 /// before it prints the panic, and a fiber whose case word is set has its
 /// panic end the case at once, as `fiber::show` gives it and with its
 /// backtrace, whose outer frames of the runner's modules go (D-2053,
-/// `property::cut_outer_runner_frames`), unless the case has an ending
+/// `property::cut_outer_runner_frames`), or the backtrace of a list of
+/// `run_parallel` whose panic it raises again (D-2209, D-2210,
+/// `property::detached_backtrace`), unless the case has an ending
 /// already or drains (D-2049, D-2070). The case's scope and the bases of
 /// its detached fibers are then cancelled (D-2050). Whether the case takes
 /// the panic: it is then not printed, as D-669 prints it outside a case. A
@@ -2199,13 +2214,17 @@ fn member_released(me: &ExecCtx, case: &CaseRef) {
 /// no lock held, as a decision reads it, so a cancellation from outside
 /// that no decision has seen yet drains the case here. After an ending, the
 /// panic is dropped (D-2049).
-fn detached_panicked(case: &CaseRef, report: &PanicReport) -> bool {
+fn detached_panicked(me: &ExecCtx, case: &CaseRef, report: &PanicReport) -> bool {
     let failing = case.failing_drains();
+    // D-2210: a raise of a list's panic of `run_parallel` takes the list's
+    // backtrace, as the body's does (D-2209). The run's lock is taken and
+    // released here, before the case's.
+    let backtrace = report.backtrace().map(|backtrace| {
+        crate::property::detached_backtrace(me, backtrace, &report.message, &report.location)
+    });
     let ending = Ending::DetachedPanic {
         report: format!("panicked at {}:\n{}", report.location, report.message),
-        backtrace: report
-            .backtrace()
-            .map(crate::property::cut_outer_runner_frames),
+        backtrace,
     };
     let ended = {
         let mut inner = case.inner.lock();
@@ -2389,19 +2408,37 @@ fn decision_site(ctx: &ExecCtx, op: &'static str, frame: usize) -> (&'static str
     }
 }
 
-/// `sys_name_scope` of `std::process` (D-2085): in a rendered case, names
-/// the decisions of the fibers that the innermost open scope of `me`, the
-/// running fiber, is responsible for, itself and the fibers it spawns into
-/// that scope, by `op`, the public function that the user called, at the
-/// place of the user's call, the frame that the kernel's caller published.
-/// Nothing outside a case or in a case that renders nothing.
-fn name_scope(me: &ExecCtx, case: &CaseRef, op: &'static str) {
-    if !case.render {
+/// `sys_name_scope` of `std::process` (D-2085) and `sys_case_name_scope`
+/// of `std::property` (D-2198): names the innermost open scope of `me`,
+/// the running fiber, by `op`, the public function that the user called,
+/// at `place`, the place of the user's call: given by the kernel's caller,
+/// or, when `None`, the frame that the kernel's caller published. Without
+/// `opener_only` the name is that of every decision of the fibers the
+/// scope is responsible for, `me` and the fibers it spawns into the scope,
+/// and of their spawn places (D-2085); it shows only in world lines, so it
+/// is set only in a rendered case, which spares the walk to the place. With
+/// `opener_only` it names `me`'s decisions alone while the scope is its
+/// innermost open one, and the spawn places of the fibers it spawns into
+/// the scope ([`ScopeName::opener_only`]); it shows in deadlock lines too,
+/// so it is set in every case, and a deadlock's text does not depend on
+/// whether the case renders. Nothing outside a case.
+fn name_scope(
+    me: &ExecCtx,
+    case: &CaseRef,
+    op: &'static str,
+    place: Option<String>,
+    opener_only: bool,
+) {
+    if !case.render && !opener_only {
         return;
     }
     if let Some(scope) = me.conc.innermost_scope() {
-        let place = place_of(me, me.wait_frame());
-        scope.set_name(ScopeName { op, place });
+        let place = place.unwrap_or_else(|| place_of(me, me.wait_frame()));
+        scope.set_name(ScopeName {
+            op,
+            place,
+            opener_only,
+        });
     }
 }
 

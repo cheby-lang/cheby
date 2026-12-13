@@ -1,0 +1,47 @@
+// @mode: run-pass
+// @decisions: D-1969, D-2061, D-2197, D-2207
+//! A command that its generator rejects, through `gen::filter`, skips the case
+//! with a panic located at the call of `run_sequential`, so a scope in the body
+//! that catches it sees the line of the body. The body panics after it catches
+//! the skip, and the property does not fail, so the case is skipped all the
+//! same. A case whose machine draws no command runs and counts, so the property
+//! passes although every command is rejected (D-2207). Each case writes what it
+//! caught to a file made outside the property, since a channel from outside may
+//! not be used inside a case (§13.6.1).
+
+import std::fiber
+import std::file
+import std::filepath
+import std::gen
+import std::io
+import std::property
+
+/// A machine whose every command is rejected.
+fn rejecting() -> property::Machine<Int, Int, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::filter(gen::int(), fn(_) { False }) },
+    expect: fn(n, command) { (n, command) },
+  }
+}
+
+fn main() {
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "rejected")
+    let outcome = fiber::scope(fn(_) {
+      use <- property::check()
+      let caught = fiber::scope(fn(_) { property::run_sequential(rejecting(), fn(n) { n }) })
+      case caught {
+        Ok(Nil) => Nil
+        Err(skip) => {
+          let assert Ok(_) = io::write_file(path, fiber::show(skip))
+          panic as "a skipped case goes on"
+        }
+      }
+    })
+    let assert Ok(Nil) = outcome
+    let assert Ok(text) = io::read_file(path)
+    io::println(text)
+    Ok(Nil)
+  })
+}

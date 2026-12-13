@@ -1,0 +1,8 @@
+panicked at tests/ui/13-tooling/property/machine_parallel_panic.cheby:38:10:
+property failed after 1 case, shrunk in 55 runs
+  command 1 at tests/ui/13-tooling/property/machine_parallel_panic.cheby:41:3, list 1: Nil
+  command 2 at tests/ui/13-tooling/property/machine_parallel_panic.cheby:41:3, list 2: Nil
+  switch at tests/ui/13-tooling/property/machine_parallel_panic.cheby:31:22 in channel::send: fiber 3 acts (spawned at tests/ui/13-tooling/property/machine_parallel_panic.cheby:41:3)
+panicked at tests/ui/13-tooling/property/machine_parallel_panic.cheby:24:3:
+two commands at once
+seed: 0  replay: AQEH7JDp5tzZkw7J-efxtdafBwABAAEABQAAAAAB

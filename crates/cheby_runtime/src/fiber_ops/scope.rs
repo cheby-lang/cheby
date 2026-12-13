@@ -123,13 +123,17 @@ pub(crate) struct ScopeState {
     /// cancellation from outside stops a detached member that loops with no
     /// decision point (D-2058, [`ScopeState::case_scope_cancelled`]).
     case_object: OnceLock<case_hooks::WeakCase>,
-    /// The function of std that a world line of a case names for every
-    /// decision of the fibers this scope is responsible for, and the place
-    /// of the user's call of it (D-2085): set once, in a rendered case only,
-    /// by `process::sys_name_scope` on the scope that `process::run` and
-    /// `process::output` open for the fibers of a child's streams. Boxed, so
-    /// a scope that no such call names pays two words, the cell's state and
-    /// an empty pointer.
+    /// The function of std that a line of a case names for the decisions
+    /// of fibers of this scope, and the place of the user's call of it
+    /// (D-2085, D-2198), set once: by `process::sys_name_scope`, in a
+    /// rendered case only, on the scope that `process::run` and
+    /// `process::output` open for the fibers of a child's streams, which it
+    /// names for every decision of the fibers the scope is responsible for;
+    /// or by `property::sys_case_name_scope`, in every case, on the scope
+    /// that `property::run_parallel` opens for its lists, which it names for
+    /// the decisions of the fiber that opened it only
+    /// ([`ScopeName::opener_only`]). Boxed, so a scope that no such call
+    /// names pays two words, the cell's state and an empty pointer.
     named: OnceLock<Box<ScopeName>>,
     /// The fiber's context when the scope opened (D-1573), recorded by
     /// [`cheby_rt_scope_open`] and put back by [`cheby_rt_scope_close`] on
@@ -138,17 +142,27 @@ pub(crate) struct ScopeState {
     saved: ScopeSaved,
 }
 
-/// What a world line of a case gives every decision of a fiber whose
-/// responsible scope a function of std named (D-2085,
-/// [`ScopeState::set_name`]): the operation, the public function the user
-/// called, such as `process::run`, and the place of that call.
+/// What a line of a case gives a decision of a fiber whose scope a
+/// function of std named (D-2085, D-2198, [`ScopeState::set_name`]): the
+/// operation, the public function the user called, such as `process::run`
+/// or `property::run_parallel`, and the place of that call. It names every
+/// decision of the fibers the scope is responsible for, or, when
+/// [`ScopeName::opener_only`], only those of the fiber that opened it.
 #[derive(Debug, Clone)]
 pub(crate) struct ScopeName {
-    /// The operation of every decision.
+    /// The operation of every decision it names.
     pub(crate) op: &'static str,
-    /// The place of every decision, and the spawn place of every fiber
-    /// spawned into the scope.
+    /// The place of every decision it names, and the spawn place of every
+    /// fiber spawned into the scope.
     pub(crate) place: String,
+    /// Whether the name is the opener's only (D-2198): it names the
+    /// decisions of the fiber that opened the scope, and the spawn place of
+    /// the fibers that fiber spawns into it, only while the scope is that
+    /// fiber's innermost open one, and never the decisions of the fibers
+    /// spawned into it, as `property::run_parallel` names its own spawns,
+    /// joins and close. `false` for the name of `process::run` and
+    /// `process::output`, which the fibers of the scope take too (D-2085).
+    pub(crate) opener_only: bool,
 }
 
 /// What `ScopeState::nested_slot` and `ScopeState::interrupt` hold when
@@ -528,14 +542,17 @@ impl ScopeState {
         let _: Result<(), _> = self.case_object.set(case);
     }
 
-    /// Names the decisions of the fibers this scope is responsible for by
-    /// `name` (D-2085); a second name is ignored.
+    /// Names decisions of fibers of this scope by `name`: those of every
+    /// fiber the scope is responsible for (D-2085), or, when
+    /// [`ScopeName::opener_only`], those of the fiber that opened it while
+    /// the scope is its innermost open one (D-2198); a second name is
+    /// ignored.
     pub(crate) fn set_name(&self, name: ScopeName) {
         let _: Result<(), _> = self.named.set(Box::new(name));
     }
 
-    /// The name of the decisions of the fibers this scope is responsible
-    /// for, if a function of std named it (D-2085).
+    /// The name that a function of std gave decisions of fibers of this
+    /// scope, if it named it (D-2085, D-2198, [`ScopeState::set_name`]).
     pub(crate) fn name(&self) -> Option<&ScopeName> {
         self.named.get().map(|name| &**name)
     }
