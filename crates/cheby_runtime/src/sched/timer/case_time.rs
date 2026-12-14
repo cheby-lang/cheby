@@ -74,7 +74,17 @@ const ORIGIN_WALL_SECONDS: i64 = 946_684_800;
 /// What armed a virtual timer, for the report's world lines (D-2029): the
 /// operation, `time::sleep`, also inside `time::sleep_until`,
 /// `fiber::timeout` or `selector::select`.
+///
+/// D-2236: its alignment of 16 keeps the code of the case's
+/// `Vec<TimerSite>` apart from that of a vector every program links. The
+/// build test of D-2092 reads symbol names, and LLVM merges identical
+/// functions when it compiles the runtime: with a 1-byte site, the drop of
+/// `Vec<TimerSite>` was merged with that of a vector every program links,
+/// kept the case's name, and showed in executables that run no property
+/// (CI's macOS build). The alignment stays whatever the site holds, so that the
+/// test keeps telling case code apart from common code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(align(16))]
 pub(crate) struct TimerSite {
     /// The operation that armed the timer.
     pub(crate) op: WaitOp,
