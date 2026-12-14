@@ -356,6 +356,14 @@ fn key_text(m: &MirModule, key: FnKey) -> Result<String, Ice> {
             index,
             origin,
         } => format!("spec {}#{index} of {}", def(m, owner)?, def(m, origin)?),
+        FnKey::ModCons {
+            owner,
+            closure: None,
+        } => format!("mod_cons {}", def(m, owner)?),
+        FnKey::ModCons {
+            owner,
+            closure: Some(index),
+        } => format!("mod_cons closure {}#{index}", def(m, owner)?),
     })
 }
 
@@ -531,6 +539,14 @@ fn rvalue(m: &MirModule, value: &Rvalue) -> Result<String, Ice> {
             layout: l,
             field,
         } => format!("field {}.{field} of {}", local(*base), layout(m, *l)?),
+        Rvalue::HoleAddr {
+            base,
+            layout: l,
+            field,
+        } => format!("hole_addr {}.{field} of {}", local(*base), layout(m, *l)?),
+        Rvalue::StoreHole { hole, value } => {
+            format!("store_hole {} = {}", operand(m, hole)?, operand(m, value)?)
+        }
         Rvalue::ReadLayout { base } => format!("read_layout {}", local(*base)),
         Rvalue::LoadConst(d) => format!("load_const {}", def(m, *d)?),
         Rvalue::Box { value, from } => format!("box {from} {}", operand(m, value)?),

@@ -332,6 +332,17 @@ pub enum FnKey {
         index: u32,
         origin: DefId,
     },
+    /// The clone that continues a call modulo cons of the top-level
+    /// function `owner`, or, with `closure`, of its local function
+    /// `Closure { owner, index: closure }` (§5.15.4, D-2248). Cheby ABI
+    /// with a signature of its own ([`Function::sig`]): the value built so
+    /// far first, owned, then, when the function builds objects, the
+    /// address of the hole ([`Repr::U64`]), then the function's own
+    /// parameters, a local function's `self` first. It returns the value
+    /// built so far. Never borrowing (it is not an item, D-715). Called
+    /// only through [`Callee::Code`] from its own unit: by the function
+    /// and by its own self tail calls, which are jumps.
+    ModCons { owner: DefId, closure: Option<u32> },
 }
 
 impl FnKey {
@@ -769,6 +780,22 @@ pub enum Rvalue {
     /// unwinding in the middle of the literal needs no other cleanup.
     /// Owned result; may unwind (out of memory), like [`Rvalue::Alloc`].
     AllocPlaceholder { layout: LayoutRef },
+    /// The address of field `field` of `base` (borrowed), an object of
+    /// `layout` with a placeholder `Nil` in that value field: the hole of
+    /// a call modulo cons (§5.15.4, D-2248), as a [`Repr::U64`]. The
+    /// address stays valid while the value built so far holds `base`.
+    /// Never unwinds.
+    HoleAddr {
+        base: Local,
+        layout: LayoutRef,
+        field: u32,
+    },
+    /// Stores the owned uniform word `value` at `hole`, the address a
+    /// [`Rvalue::HoleAddr`] gave, over the placeholder there (§5.15.4,
+    /// D-2248). Only the value built so far, held by this code, holds the
+    /// object, so no other reference sees the store. Only evaluated for
+    /// effect ([`Stmt::Eval`]); never unwinds.
+    StoreHole { hole: Operand, value: Operand },
     /// Stores the owned `value` into field `field` of `obj`, a tuple of
     /// `layout` that [`Rvalue::AllocPlaceholder`] made in this function, or
     /// the first parameter of a [`FnKey::Continuation`] that continues the
@@ -1013,7 +1040,11 @@ impl Rvalue {
                 out.push((*obj, UseKind::Borrowed));
                 operand_uses(std::slice::from_ref(value), UseKind::Owned, &mut out);
             }
-            Self::Field { base, .. } | Self::ReadLayout { base } => {
+            Self::StoreHole { hole, value } => {
+                operand_uses(std::slice::from_ref(hole), UseKind::Borrowed, &mut out);
+                operand_uses(std::slice::from_ref(value), UseKind::Owned, &mut out);
+            }
+            Self::Field { base, .. } | Self::ReadLayout { base } | Self::HoleAddr { base, .. } => {
                 out.push((*base, UseKind::Borrowed));
             }
             Self::LoadConst(_) | Self::AllocPlaceholder { .. } => {}
@@ -1068,7 +1099,10 @@ impl Rvalue {
                 out
             }
             Self::InitField { obj, value, .. } => vec![Operand::Local(*obj), value.clone()],
-            Self::Field { base, .. } | Self::ReadLayout { base } => vec![Operand::Local(*base)],
+            Self::StoreHole { hole, value } => vec![hole.clone(), value.clone()],
+            Self::Field { base, .. } | Self::ReadLayout { base } | Self::HoleAddr { base, .. } => {
+                vec![Operand::Local(*base)]
+            }
             Self::LoadConst(_) | Self::AllocPlaceholder { .. } => Vec::new(),
             Self::Checked { lhs, rhs, .. }
             | Self::Compare { lhs, rhs, .. }
@@ -1099,6 +1133,8 @@ impl Rvalue {
             | Self::Alloc { .. }
             | Self::AllocPlaceholder { .. }
             | Self::InitField { .. }
+            | Self::HoleAddr { .. }
+            | Self::StoreHole { .. }
             | Self::Field { .. }
             | Self::ReadLayout { .. }
             | Self::LoadConst(_)

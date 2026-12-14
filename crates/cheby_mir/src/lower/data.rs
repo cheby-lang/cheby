@@ -214,6 +214,20 @@ impl BodyCx<'_, '_> {
             return Ok(Some(base_op));
         }
         let base = self.base_local(base_op)?;
+        self.update_with(base, fields, &values, want, span)
+            .map(Some)
+    }
+
+    /// The copy of `base` that the record update of `fields` makes, with
+    /// `values` already evaluated, one per field in written order.
+    pub(super) fn update_with(
+        &mut self,
+        base: Local,
+        fields: &[UpdateField],
+        values: &[(Operand, Ty)],
+        want: Repr,
+        span: Span,
+    ) -> Result<Operand, Ice> {
         let paths: Vec<Vec<&[(DefId, u32)]>> =
             fields.iter().map(|field| field.steps().collect()).collect();
         let entries: Vec<PathEntry<'_>> = paths
@@ -221,8 +235,85 @@ impl BodyCx<'_, '_> {
             .enumerate()
             .map(|(n, path)| (path.as_slice(), n))
             .collect();
-        self.update_object(base, &entries, &values, want, span)
-            .map(Some)
+        self.update_object(base, &entries, values, want, span)
+    }
+
+    /// The address of the field that `field`'s path names in `obj`, a copy
+    /// a record update just made with a placeholder there: the hole of a
+    /// call modulo cons (D-2248). Each step reads the copy along the path,
+    /// by tag when the constructors of a step hold the field apart, as
+    /// [`BodyCx::field`] does.
+    pub(super) fn update_hole(
+        &mut self,
+        obj: Local,
+        field: &UpdateField,
+        span: Span,
+    ) -> Result<Local, Ice> {
+        let steps: Vec<&[(DefId, u32)]> = field.steps().collect();
+        let mut cur = obj;
+        for (k, step) in steps.iter().enumerate() {
+            let last = k.saturating_add(1) == steps.len();
+            let mut reads = Vec::with_capacity(step.len());
+            for &(ctor, index) in *step {
+                let desc = ctor_layout(ctor, &self.cx.defs)?;
+                let f = field_of(&desc, index)?;
+                reads.push(Read {
+                    tag: desc.tag,
+                    layout: desc.layout,
+                    index,
+                    offset: f.offset,
+                    repr: f.repr,
+                    type_def: desc.type_def,
+                });
+            }
+            reads.sort_by_key(|r| r.tag);
+            if reads.iter().any(|r| r.repr != Repr::Value) {
+                return Err(Ice::new(format!(
+                    "the hole of a record update in an unboxed field at {span:?}"
+                )));
+            }
+            let groups = group_reads(&reads);
+            let step_value = |read: Read| {
+                if last {
+                    (
+                        Repr::U64,
+                        Rvalue::HoleAddr {
+                            base: cur,
+                            layout: read.layout,
+                            field: read.index,
+                        },
+                    )
+                } else {
+                    (
+                        Repr::Value,
+                        Rvalue::Field {
+                            base: cur,
+                            layout: read.layout,
+                            field: read.index,
+                        },
+                    )
+                }
+            };
+            let next = if let [(read, _)] = groups.as_slice() {
+                let (repr, value) = step_value(*read);
+                self.define(repr, value)?
+            } else {
+                let tagged = self.tag_switch(cur, &reads, &groups, span)?;
+                let join = self.new_block()?;
+                let repr = if last { Repr::U64 } else { Repr::Value };
+                let result = self.block_param(join, repr)?;
+                for ((read, _), block) in groups.iter().zip(tagged) {
+                    self.switch_to(block)?;
+                    let (repr, value) = step_value(*read);
+                    let local = self.define(repr, value)?;
+                    self.goto(join, vec![Operand::Local(local)])?;
+                }
+                self.switch_to(join)?;
+                result
+            };
+            cur = next;
+        }
+        Ok(cur)
     }
 
     /// A copy of the object `base` with `entries` applied: each a field
@@ -325,6 +416,19 @@ impl BodyCx<'_, '_> {
     /// continuations that take the partly filled tuple (D-780).
     fn tuple_by_field(&mut self, elems: &[ExprId], span: Span) -> Result<Option<Operand>, Ice> {
         let arity = u32::try_from(elems.len()).map_err(|_| Ice::new("tuple too large"))?;
+        self.tuple_fill(elems, arity, span)
+    }
+
+    /// A tuple of `arity` fields whose first fields are `elems`, filled as
+    /// [`BodyCx::tuple_by_field`] fills one; the fields after `elems`
+    /// keep their placeholder `Nil` (D-720), for the hole of a call modulo
+    /// cons (D-2248).
+    pub(super) fn tuple_fill(
+        &mut self,
+        elems: &[ExprId],
+        arity: u32,
+        span: Span,
+    ) -> Result<Option<Operand>, Ice> {
         let layout = LayoutRef::Tuple(arity);
         let mut chain = self.chain(span);
         let mut obj = self.define(Repr::Value, Rvalue::AllocPlaceholder { layout })?;
@@ -349,7 +453,11 @@ impl BodyCx<'_, '_> {
     /// A new object of the constructor `desc` from `fields`, in
     /// declaration order and already in their fields' representations. A
     /// constructor without fields is its static object (D-454).
-    fn alloc_ctor(&mut self, desc: &LayoutDesc, fields: Vec<Operand>) -> Result<Operand, Ice> {
+    pub(super) fn alloc_ctor(
+        &mut self,
+        desc: &LayoutDesc,
+        fields: Vec<Operand>,
+    ) -> Result<Operand, Ice> {
         let LayoutRef::Ctor(ctor) = desc.layout else {
             return Err(Ice::new("a constructor layout that is not a constructor's"));
         };
@@ -367,7 +475,7 @@ impl BodyCx<'_, '_> {
     }
 
     /// `op` as a local, which `field` and `read_tag` need for their base.
-    fn base_local(&mut self, op: Operand) -> Result<Local, Ice> {
+    pub(super) fn base_local(&mut self, op: Operand) -> Result<Local, Ice> {
         match op {
             Operand::Local(local) => Ok(local),
             op @ Operand::Const(_) => self.define(Repr::Value, Rvalue::Use(op)),
@@ -576,7 +684,7 @@ fn group_reads(reads: &[Read]) -> Vec<(Read, Vec<u32>)> {
 }
 
 /// Field `index` of `desc`.
-fn field_of(desc: &LayoutDesc, index: u32) -> Result<&crate::layout::FieldDesc, Ice> {
+pub(super) fn field_of(desc: &LayoutDesc, index: u32) -> Result<&crate::layout::FieldDesc, Ice> {
     usize::try_from(index)
         .ok()
         .and_then(|i| desc.fields.get(i))

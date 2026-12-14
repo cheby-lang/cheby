@@ -1068,6 +1068,7 @@ impl Translator<'_, '_> {
         Ok(())
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per rvalue, each a call")]
     fn rvalue(&mut self, value: &Rvalue) -> Result<Option<Value>, CodegenError> {
         Ok(Some(match value {
             Rvalue::Use(op) => self.operand(op)?,
@@ -1140,6 +1141,12 @@ impl Translator<'_, '_> {
                 layout,
                 field,
             } => self.field(*base, *layout, *field)?,
+            Rvalue::HoleAddr {
+                base,
+                layout,
+                field,
+            } => self.hole_addr(*base, *layout, *field)?,
+            Rvalue::StoreHole { hole, value } => return self.store_hole(hole, value),
             Rvalue::LoadConst(def) => self.load_const(*def)?,
             Rvalue::Box { value, from } => self.box_value(value, *from)?,
             Rvalue::Unbox { value, to } => self.unbox(value, *to)?,
@@ -1530,7 +1537,10 @@ impl Translator<'_, '_> {
                 matches!(self.func.key, FnKey::Closure { .. })
                     && self.func.params.first() == Some(closure)
             }
-            Callee::Code(key) => *key == self.func.key && matches!(key, FnKey::Specialized { .. }),
+            Callee::Code(key) => {
+                *key == self.func.key
+                    && matches!(key, FnKey::Specialized { .. } | FnKey::ModCons { .. })
+            }
         }
     }
 
@@ -1569,7 +1579,7 @@ impl Translator<'_, '_> {
                 }
             }
             Callee::Indirect(closure) => values.push(self.local(*closure)?),
-            Callee::Code(FnKey::Specialized { .. }) => {}
+            Callee::Code(FnKey::Specialized { .. } | FnKey::ModCons { .. }) => {}
             Callee::Code(_) => return Err(CodegenError::ice("a self call of code by key")),
         }
         values.extend(self.operands(args)?);

@@ -1874,6 +1874,38 @@ impl FnCx<'_> {
                 self.expect_repr(&Operand::Local(*base), Repr::Value, "field base");
                 self.field_repr(*layout, *field)
             }
+            Rvalue::HoleAddr {
+                base,
+                layout,
+                field,
+            } => {
+                // The hole of a call modulo cons is a value field of a
+                // constructor or a tuple (D-2248).
+                self.expect_repr(&Operand::Local(*base), Repr::Value, "hole_addr base");
+                match layout {
+                    LayoutRef::Ctor(_) | LayoutRef::Tuple(_) => {
+                        if self.field_repr(*layout, *field) != Some(Repr::Value) {
+                            self.err(format!(
+                                "hole_addr {field} of {layout:?}, which is not a value field"
+                            ));
+                        }
+                    }
+                    LayoutRef::Builtin(_)
+                    | LayoutRef::Closure(_)
+                    | LayoutRef::Dict { .. }
+                    | LayoutRef::Dyn
+                    | LayoutRef::Desc { .. }
+                    | LayoutRef::DescNominal => self.err(format!(
+                        "hole_addr of {layout:?}, which is no constructor or tuple (D-2248)"
+                    )),
+                }
+                Some(Repr::U64)
+            }
+            Rvalue::StoreHole { hole, value } => {
+                self.expect_repr(hole, Repr::U64, "store_hole address");
+                self.expect_repr(value, Repr::Value, "store_hole value");
+                None
+            }
             Rvalue::ReadLayout { base } => {
                 self.expect_repr(&Operand::Local(*base), Repr::Value, "read_layout base");
                 Some(Repr::U32)
@@ -1981,6 +2013,8 @@ impl FnCx<'_> {
             | Rvalue::Alloc { .. }
             | Rvalue::AllocPlaceholder { .. }
             | Rvalue::InitField { .. }
+            | Rvalue::HoleAddr { .. }
+            | Rvalue::StoreHole { .. }
             | Rvalue::Field { .. }
             | Rvalue::ReadLayout { .. }
             | Rvalue::LoadConst(_)
@@ -2033,6 +2067,8 @@ impl FnCx<'_> {
             | Rvalue::Alloc { .. }
             | Rvalue::AllocPlaceholder { .. }
             | Rvalue::InitField { .. }
+            | Rvalue::HoleAddr { .. }
+            | Rvalue::StoreHole { .. }
             | Rvalue::Field { .. }
             | Rvalue::ReadLayout { .. }
             | Rvalue::LoadConst(_)
@@ -2667,8 +2703,9 @@ fn is_void_call(value: &Rvalue) -> bool {
     match value {
         Rvalue::CallForeign { sig, .. } => sig.ret == CType::Void,
         Rvalue::CallRuntime { func, .. } => func.ret().is_none(),
-        Rvalue::InitField { .. } => true,
+        Rvalue::InitField { .. } | Rvalue::StoreHole { .. } => true,
         Rvalue::Use(_)
+        | Rvalue::HoleAddr { .. }
         | Rvalue::Call { .. }
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }

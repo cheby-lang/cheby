@@ -301,6 +301,7 @@ fn owner_of(unit: &MirModule, key: FnKey) -> Result<Option<String>, Ice> {
         | FnKey::Test(def)
         | FnKey::Closure { owner: def, .. }
         | FnKey::Continuation { owner: def, .. }
+        | FnKey::ModCons { owner: def, .. }
         | FnKey::Specialized { owner: def, .. } => Ok(Some(unit.name(def)?.item.to_string())),
         FnKey::Entry(_)
         | FnKey::Trampoline(_)

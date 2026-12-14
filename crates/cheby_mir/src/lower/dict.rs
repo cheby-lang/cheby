@@ -70,8 +70,7 @@ pub(super) use statics::{Statics, unit_module};
 pub(super) use tuple::tuple_fn;
 
 use crate::ir::{
-    Abi, BuiltinDesc, Callee as MirCallee, Const, FnKey, LayoutRef, Local, Operand, Rvalue,
-    Terminator,
+    BuiltinDesc, Callee as MirCallee, Const, FnKey, LayoutRef, Local, Operand, Rvalue, Terminator,
 };
 use crate::lower::LowerCx;
 use crate::lower::body::BodyCx;
@@ -665,7 +664,7 @@ impl BodyCx<'_, '_> {
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
         let callee = MirCallee::Indirect(f);
-        if tail && self.b.abi() == Abi::Cheby {
+        if self.tail_exit(tail) {
             self.terminate(Terminator::TailCall { callee, args })?;
             return Ok(None);
         }

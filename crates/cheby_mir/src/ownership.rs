@@ -425,6 +425,8 @@ impl<O: Observer> Sim<'_, O> {
                                 | Rvalue::Alloc { .. }
                                 | Rvalue::AllocPlaceholder { .. }
                                 | Rvalue::InitField { .. }
+                                | Rvalue::HoleAddr { .. }
+                                | Rvalue::StoreHole { .. }
                                 | Rvalue::ReadLayout { .. }
                                 | Rvalue::LoadConst(_)
                                 | Rvalue::Box { .. }
@@ -666,6 +668,8 @@ fn consumed_on_unwind(value: &Rvalue) -> Vec<(Local, UseKind)> {
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
         | Rvalue::InitField { .. }
+        | Rvalue::HoleAddr { .. }
+        | Rvalue::StoreHole { .. }
         | Rvalue::Field { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::LoadConst(_)

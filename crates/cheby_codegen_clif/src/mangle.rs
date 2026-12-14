@@ -56,6 +56,8 @@ pub enum Kind {
     Cont,
     /// A clone of a function for what a call knows (design T12).
     Spec,
+    /// The clone that continues a call modulo cons (D-2248).
+    MCons,
     /// The C-ABI shim through which the blocking pool calls an `@blocking`
     /// foreign function (D-683, D-818).
     Blk,
@@ -71,7 +73,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Fn,
         Self::Slot,
         Self::Shim,
@@ -92,6 +94,7 @@ impl Kind {
         Self::Big,
         Self::Cont,
         Self::Spec,
+        Self::MCons,
         Self::Blk,
         Self::Imp,
         Self::Mod,
@@ -122,6 +125,7 @@ impl Kind {
             Self::Big => "big",
             Self::Cont => "cont",
             Self::Spec => "spec",
+            Self::MCons => "mcons",
             Self::Blk => "blk",
             Self::Imp => "imp",
             Self::Mod => "mod",
@@ -286,6 +290,32 @@ pub fn test_specialized(module: &str, ordinal: u32, index: u32) -> String {
     format!(
         "{PREFIX}{}$test${}${ordinal}${index}",
         Kind::Spec.word(),
+        path_part(module)
+    )
+}
+
+/// `cb$mcons$<module path>$<item>`: the clone that continues the calls
+/// modulo cons of the top-level function `item` (D-2248).
+#[must_use]
+pub fn mod_cons(owner: &DefName) -> String {
+    item(Kind::MCons, owner)
+}
+
+/// `cb$mcons$<module path>$<owner>$<n>`: the clone that continues the
+/// calls modulo cons of local function `n` of `owner`, named as the local
+/// function is ([`closure`]).
+#[must_use]
+pub fn closure_mod_cons(owner: &DefName, index: u32) -> String {
+    format!("{}${index}", item(Kind::MCons, owner))
+}
+
+/// `cb$mcons$test$<module path>$<ordinal>$<n>`: the clone of local function
+/// `n` of the test with that ordinal in its module ([`test_closure`]).
+#[must_use]
+pub fn test_mod_cons(module: &str, ordinal: u32, index: u32) -> String {
+    format!(
+        "{PREFIX}{}$test${}${ordinal}${index}",
+        Kind::MCons.word(),
         path_part(module)
     )
 }

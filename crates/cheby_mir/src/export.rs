@@ -184,6 +184,7 @@ fn bundle(
             | FnKey::DynForward { .. } => {}
             FnKey::Item(_) => continue,
             FnKey::Continuation { .. }
+            | FnKey::ModCons { .. }
             | FnKey::Specialized { .. }
             | FnKey::ConstInit(_)
             | FnKey::Test(_)
@@ -893,6 +894,10 @@ fn map_key(key: FnKey, defs: &mut MapDef<'_>) -> Result<FnKey, Ice> {
             owner: defs(owner)?,
             index,
         },
+        FnKey::ModCons { owner, closure } => FnKey::ModCons {
+            owner: defs(owner)?,
+            closure,
+        },
         FnKey::Specialized {
             owner,
             index,
@@ -1002,7 +1007,12 @@ fn map_rvalue(
         }
         Rvalue::AllocPlaceholder { layout }
         | Rvalue::Field { layout, .. }
+        | Rvalue::HoleAddr { layout, .. }
         | Rvalue::DropReuse { layout, .. } => map_layout(layout, defs)?,
+        Rvalue::StoreHole { hole, value } => {
+            map_operand(hole, defs, statics)?;
+            map_operand(value, defs, statics)?;
+        }
         Rvalue::InitField { layout, value, .. } => {
             map_layout(layout, defs)?;
             map_operand(value, defs, statics)?;
@@ -1161,6 +1171,10 @@ fn for_operands_mut(value: &mut Rvalue, f: &mut dyn FnMut(&mut Operand)) {
         | Rvalue::Not(op)
         | Rvalue::ReadTag { base: op, .. }
         | Rvalue::InitField { value: op, .. } => f(op),
+        Rvalue::StoreHole { hole, value } => {
+            f(hole);
+            f(value);
+        }
         Rvalue::Call { args, .. }
         | Rvalue::CallForeign { args, .. }
         | Rvalue::CallRuntime { args, .. }
@@ -1176,6 +1190,7 @@ fn for_operands_mut(value: &mut Rvalue, f: &mut dyn FnMut(&mut Operand)) {
         }
         Rvalue::AllocPlaceholder { .. }
         | Rvalue::Field { .. }
+        | Rvalue::HoleAddr { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::LoadConst(_)
         | Rvalue::DropReuse { .. } => {}

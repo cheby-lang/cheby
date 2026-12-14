@@ -110,6 +110,8 @@ pub fn rvalue_may_unwind(value: &Rvalue) -> bool {
         Rvalue::Use(_)
         | Rvalue::DropReuse { .. }
         | Rvalue::InitField { .. }
+        | Rvalue::HoleAddr { .. }
+        | Rvalue::StoreHole { .. }
         | Rvalue::Field { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::Unbox { .. }

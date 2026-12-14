@@ -1,0 +1,28 @@
+//! Calls modulo cons: a constructor's last field and a list's last spread.
+
+import std::io
+
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+
+fn chain(n: Int) -> Chain {
+  case n {
+    0 => End
+    _ => Link(n, chain(n - 1))
+  }
+}
+
+fn doubled(xs: List<Int>) -> List<Int> {
+  case xs {
+    [] => []
+    [x, ..rest] => [x * 2, ..doubled(rest)]
+  }
+}
+
+pub fn main() {
+  let c = chain(3)
+  let d = doubled([1, 2])
+  io::println("{c:?} {d:?}")
+}

@@ -46,15 +46,59 @@ impl BodyCx<'_, '_> {
         _ty: Ty,
         span: Span,
     ) -> Result<Option<Operand>, Ice> {
-        // The elements before the first spread, prepended onto it when
-        // there are few enough.
-        let lead = match items
-            .iter()
-            .position(|item| matches!(item, ListItem::Spread(_)))
-        {
-            Some(n) if n <= PREPEND_MAX => n,
-            Some(_) | None => 0,
+        let (chain, acc, held) = match self.list_fold(items, lead(items), span)? {
+            Folded::Items { chain, acc, held } => (*chain, acc, held),
+            Folded::Diverged(value) => return Ok(value),
         };
+        // Only a literal that ends in its first spread holds elements,
+        // and that spread took them.
+        if !held.is_empty() {
+            return Err(Ice::new(
+                "list elements held past the literal's first spread",
+            ));
+        }
+        let value = acc.unwrap_or(Operand::Const(Const::EmptyList));
+        self.split_finish(chain, Some(value))
+    }
+
+    /// The items of a list literal before its last item, a spread that is
+    /// the hole of a call modulo cons (D-2248): the accumulator built from
+    /// them, if any, and the elements before the first spread held for it,
+    /// as [`BodyCx::list`] holds them. `None` when an item diverged. A
+    /// literal cut into continuations (D-780) gives its accumulator back
+    /// to the function that holds it, so the hole is lowered there.
+    pub(super) fn list_prefix(
+        &mut self,
+        items: &[ListItem],
+        span: Span,
+    ) -> Result<Option<Prefix>, Ice> {
+        let Some((_, prefix)) = items.split_last() else {
+            return Err(Ice::new("an empty list literal around a hole"));
+        };
+        match self.list_fold(prefix, lead(items), span)? {
+            Folded::Diverged(None) => Ok(None),
+            Folded::Diverged(Some(value)) => Ok(Some((Some(value), Vec::new()))),
+            Folded::Items {
+                chain,
+                acc,
+                mut held,
+            } => {
+                if !chain.is_cut() {
+                    return Ok(Some((acc, held)));
+                }
+                let value = match acc {
+                    Some(list) => list,
+                    None => self.push_all(Operand::Const(Const::EmptyList), &mut held)?,
+                };
+                let value = self.split_finish(*chain, Some(value))?;
+                Ok(Some((value, Vec::new())))
+            }
+        }
+    }
+
+    /// Lowers `items` into one accumulator, holding the first `lead`
+    /// elements for the spread after them.
+    fn list_fold(&mut self, items: &[ListItem], lead: usize, span: Span) -> Result<Folded, Ice> {
         let mut held: Vec<Operand> = Vec::with_capacity(lead);
         let mut acc: Option<Operand> = None;
         // A large literal continues in continuations (D-780, `split.rs`).
@@ -74,7 +118,7 @@ impl BodyCx<'_, '_> {
             acc = match *item {
                 ListItem::Elem(e) => {
                     let Some(elem) = self.expr_as(e, Repr::Value)? else {
-                        return self.split_finish(chain, None);
+                        return Ok(Folded::Diverged(self.split_finish(chain, None)?));
                     };
                     match acc {
                         None if k < lead => {
@@ -91,38 +135,46 @@ impl BodyCx<'_, '_> {
                 }
                 ListItem::Spread(e) => {
                     let Some(spread) = self.expr(e, false)? else {
-                        return self.split_finish(chain, None);
+                        return Ok(Folded::Diverged(self.split_finish(chain, None)?));
                     };
                     Some(match acc {
                         // An owned operand: unique when it was the last
                         // reference, so the held elements and later items
                         // extend it in place.
-                        None => {
-                            let mut list = spread;
-                            while let Some(elem) = held.pop() {
-                                list = self.list_op(RuntimeFn::ListPrepend, list, elem)?;
-                            }
-                            list
-                        }
+                        None => self.prepend_all(spread, &mut held)?,
                         Some(list) => self.list_op(RuntimeFn::ListAppend, list, spread)?,
                     })
                 }
             };
         }
-        // Only a literal that ends in its first spread holds elements,
-        // and that spread took them.
-        if !held.is_empty() {
-            return Err(Ice::new(
-                "list elements held past the literal's first spread",
-            ));
+        Ok(Folded::Items {
+            chain: Box::new(chain),
+            acc,
+            held,
+        })
+    }
+
+    /// `list` with the `held` elements prepended, the last first, which
+    /// leaves `held` empty.
+    pub(super) fn prepend_all(
+        &mut self,
+        list: Operand,
+        held: &mut Vec<Operand>,
+    ) -> Result<Operand, Ice> {
+        let mut list = list;
+        while let Some(elem) = held.pop() {
+            list = self.list_op(RuntimeFn::ListPrepend, list, elem)?;
         }
-        let value = acc.unwrap_or(Operand::Const(Const::EmptyList));
-        self.split_finish(chain, Some(value))
+        Ok(list)
     }
 
     /// `list` with the `held` elements pushed in order, which leaves
     /// `held` empty.
-    fn push_all(&mut self, list: Operand, held: &mut Vec<Operand>) -> Result<Operand, Ice> {
+    pub(super) fn push_all(
+        &mut self,
+        list: Operand,
+        held: &mut Vec<Operand>,
+    ) -> Result<Operand, Ice> {
         held.drain(..).try_fold(list, |list, elem| {
             self.list_op(RuntimeFn::ListPush, list, elem)
         })
@@ -130,7 +182,12 @@ impl BodyCx<'_, '_> {
 
     /// `func` (`list_push`, `list_prepend` or `list_append`) on the
     /// accumulator `list`.
-    fn list_op(&mut self, func: RuntimeFn, list: Operand, arg: Operand) -> Result<Operand, Ice> {
+    pub(super) fn list_op(
+        &mut self,
+        func: RuntimeFn,
+        list: Operand,
+        arg: Operand,
+    ) -> Result<Operand, Ice> {
         let local = self.define(
             Repr::Value,
             Rvalue::CallRuntime {
@@ -140,4 +197,35 @@ impl BodyCx<'_, '_> {
         )?;
         Ok(Operand::Local(local))
     }
+}
+
+/// The number of elements before `items`' first spread that a literal
+/// holds for it (D-1763): none when there are more than [`PREPEND_MAX`]
+/// or no spread.
+fn lead(items: &[ListItem]) -> usize {
+    match items
+        .iter()
+        .position(|item| matches!(item, ListItem::Spread(_)))
+    {
+        Some(n) if n <= PREPEND_MAX => n,
+        Some(_) | None => 0,
+    }
+}
+
+/// What comes before a list literal's last spread: the list its items
+/// built, if any, and the elements held for the spread.
+pub(super) type Prefix = (Option<Operand>, Vec<Operand>);
+
+/// How [`BodyCx::list_fold`] ended.
+enum Folded {
+    /// Every item was lowered: the literal's chain, accumulator and held
+    /// elements.
+    Items {
+        chain: Box<crate::lower::split::Chain>,
+        acc: Option<Operand>,
+        held: Vec<Operand>,
+    },
+    /// An item diverged; the literal's value is what
+    /// [`BodyCx::split_finish`] gave back.
+    Diverged(Option<Operand>),
 }

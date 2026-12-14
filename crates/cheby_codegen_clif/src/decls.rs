@@ -327,6 +327,7 @@ const fn owner_of(key: FnKey) -> Option<DefId> {
         | FnKey::ConstInit(def)
         | FnKey::Closure { owner: def, .. }
         | FnKey::Continuation { owner: def, .. }
+        | FnKey::ModCons { owner: def, .. }
         | FnKey::Specialized { owner: def, .. }
         | FnKey::Entry(EntryKind::Const(def)) => Some(def),
         FnKey::Test(_)
@@ -1340,6 +1341,21 @@ impl Decls {
                     None => mangle::continuation(&name, index),
                 }
             }
+            // Named as the function it continues (D-2248).
+            FnKey::ModCons {
+                owner,
+                closure: None,
+            } => mangle::mod_cons(&self.def_name(unit, owner)?),
+            FnKey::ModCons {
+                owner,
+                closure: Some(index),
+            } => {
+                let name = self.def_name(unit, owner)?;
+                match self.test_ordinals.get(&owner) {
+                    Some(&ordinal) => mangle::test_mod_cons(&name.module, ordinal, index),
+                    None => mangle::closure_mod_cons(&name, index),
+                }
+            }
             // Named as the owner's closures are (design T12).
             FnKey::Specialized { owner, index, .. } => {
                 let name = self.def_name(unit, owner)?;
@@ -1451,6 +1467,7 @@ impl Decls {
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
             | FnKey::Continuation { .. }
+            | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => Linkage::Local,
         };
         let id = module

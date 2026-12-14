@@ -151,11 +151,14 @@ fn rewrite_rvalue(value: &mut Rvalue, constants: &FxHashMap<Local, Const>) {
         Rvalue::Alloc { fields, .. } | Rvalue::AllocReuse { fields, .. } => {
             rewrite(fields, constants);
         }
-        Rvalue::InitField { value, .. } => rewrite(std::slice::from_mut(value), constants),
+        Rvalue::InitField { value, .. } | Rvalue::StoreHole { value, .. } => {
+            rewrite(std::slice::from_mut(value), constants);
+        }
         // Kept: a copy into another local, bases, raw operands.
         Rvalue::Use(_)
         | Rvalue::AllocPlaceholder { .. }
         | Rvalue::Field { .. }
+        | Rvalue::HoleAddr { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::LoadConst(_)
         | Rvalue::Box { .. }

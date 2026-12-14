@@ -803,6 +803,29 @@ fn mir_of_lets_and_tail_calls() {
     golden("lets.mir", &mir);
 }
 
+/// Calls modulo cons (§5.15.4, D-2248): `chain` builds the `Link` with
+/// `Nil` in its hole, takes the hole's address and tail-calls its clone,
+/// which stores into the hole and jumps; `doubled`'s clone takes the list
+/// built so far, pushes onto it, and appends what reaches its tail.
+#[test]
+fn mir_of_mod_cons() {
+    let (out, mir) = dump_mir(&test_package("mod_cons")).unwrap();
+    assert!(!out.has_errors(), "{}", out.render());
+    let picked = dumped(
+        &mir,
+        &[
+            "fn app::chain(",
+            "fn mod_cons app::chain(",
+            "fn app::doubled(",
+            "fn mod_cons app::doubled(",
+        ],
+    );
+    assert!(picked.contains("hole_addr"), "{picked}");
+    assert!(picked.contains("store_hole"), "{picked}");
+    golden("mod_cons.mir", &picked);
+    assert_eq!(dump_mir(&test_package("mod_cons")).unwrap().1, mir);
+}
+
 /// The C convention's name differs between hosts; goldens use `system_v`.
 fn normalize_clif(text: &str) -> String {
     text.replace("apple_aarch64", "system_v")
