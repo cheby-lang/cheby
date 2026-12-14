@@ -23,6 +23,7 @@ This chapter is informative. It summarizes the language and points to the normat
 | Types opaque by default, `exposed` to publish constructors                    | [4](04-declarations.md)                               | D-035, D-048               |
 | Exhaustive `case` with guards, multiple subjects and a subjectless form       | [5](05-expressions.md), [6](06-patterns.md)           | D-052, D-109               |
 | Guaranteed tail calls, including mutual and indirect calls                    | [5](05-expressions.md), [12](12-targets-and-ffi.md)   | D-015, D-120, D-861        |
+| Guaranteed tail calls modulo cons, for self calls that build a value          | [5](05-expressions.md), [12](12-targets-and-ffi.md)   | D-2244, D-2245             |
 | Gleam-style `use` for callbacks, errors and resources                         | [5](05-expressions.md), [11](11-errors-and-panics.md) | D-018, D-023               |
 | `guard` and `let guard` for early exit without a callback                     | [5](05-expressions.md)                                | D-1340                     |
 | Pipe operator `\|>` and function capture `f(a, _)`                            | [5](05-expressions.md)                                | D-050, D-244, D-245        |

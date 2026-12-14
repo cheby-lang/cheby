@@ -591,6 +591,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2202    | `run_parallel` spawns `max(2, fibers)` fibers; on the thread backend it waits for M6                |
 | D-2222    | The simulated network lives in `sched/case/net.rs` behind D-2092's table, with a lock of its own    |
 | D-2227    | Network tests live in `std::gen::web`; a loopback ping-pong and a size are read for information     |
+| D-2248    | A call modulo cons builds around a `Nil` hole and jumps to a destination-passing clone, `mcons`     |
+| D-2251    | On JS the clone of a call modulo cons is a loop that writes its hole; an exit item of M4            |
 
 ## Open questions
 
