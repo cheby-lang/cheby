@@ -1,5 +1,5 @@
 panicked at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:35:10:
-property failed after 5 cases, shrunk in 273 runs
+property failed after 5 cases, shrunk in 374 runs
   command 1 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 1: Nil
   command 2 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 1: Nil
   command 3 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 1: Nil

@@ -1,5 +1,5 @@
 panicked at tests/ui/13-tooling/property/machine_parallel_deadlock.cheby:33:10:
-property failed after 1 case, shrunk in 50 runs
+property failed after 1 case, shrunk in 59 runs
   command 1 at tests/ui/13-tooling/property/machine_parallel_deadlock.cheby:37:3, list 1: Nil
   command 2 at tests/ui/13-tooling/property/machine_parallel_deadlock.cheby:37:3, list 2: Nil
   switch at tests/ui/13-tooling/property/machine_parallel_deadlock.cheby:26:22 in channel::send: fiber 3 acts (spawned at tests/ui/13-tooling/property/machine_parallel_deadlock.cheby:37:3)

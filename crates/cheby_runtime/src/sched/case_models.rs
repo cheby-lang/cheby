@@ -1,7 +1,13 @@
 //! `loom` models of taking turns in a controlled case (D-2041, D-2044,
 //! D-1841; plan wave 2, step TN): exactly one member acts, whichever way a
 //! park, a hand-over, a blocking job's wake or a retirement races the
-//! fibers' wakers.
+//! fibers' wakers. Models (8) to (12) are waits of the simulated network
+//! (D-2222, D-2223): a listener's close against an accept that parks, a
+//! close against a write that waits for room, an outside cancellation
+//! against the peer's wake of a parked waiter, a read of a dissolved
+//! case's connection, which holds the read turn, against a close of its
+//! end, and a delayed piece's timer against a close of the end that reads
+//! it (D-2220).
 //!
 //! Each model is the protocol, not the runtime's code: a `loom` mutex
 //! stands for the case's lock, an atomic for a fiber's state word, and a
@@ -30,6 +36,14 @@
 //! | the deadlock and the drain      | `sched/case.rs` `pass_on`, `after_ending`, from `parked` (step WC)    |
 //! | an outside cancellation         | `fiber_ops/cancel.rs` `cancel` (marks a scope, wakes, goes inward)    |
 //! | a real timer, an outside wake   | `sched/case.rs` `RealTimer::fire`, `held_by_case` (step VT)           |
+//! | an accept that parks            | `sched/case/net.rs` `wait`, `SimListener::accept` (D-2223)            |
+//! | a listener's close              | `sched/case/net.rs` `CaseNet::close_listener`, `wake_all`             |
+//! | a write that waits for room     | `sched/case/net.rs` `SimConnection::write`, `wait`                    |
+//! | a connection's close            | `sched/case/net.rs` `Pair::close_end`, `Flow::wake_every`             |
+//! | a peer's wake of a waiter       | `sched/case/net.rs` `first_settled` (`Flow::serve_first`)             |
+//! | a waiter's cancellation         | `sched/case/net.rs` `wait` (`WaitState::Cancelled`, `unqueue`)        |
+//! | a read's look, choice and take  | `sched/case/net.rs` `SimConnection::read`, `read_now` (D-2224)        |
+//! | a delayed piece's timer         | `sched/case/net.rs` `DelayTimer::fire`, `Flow::arrive` (D-2220)       |
 //!
 //! Each model has a `#[should_panic]` twin that breaks one rule, which
 //! shows that the model can fail: model (1)'s last phase picks without
@@ -43,8 +57,16 @@
 //! judges a deadlock for a case being cancelled from outside, and model (6)'s
 //! finish reads the list and publishes its header in two critical
 //! sections, so the last leave finds no header and the finish waits for
-//! ever, and model (7)'s real timer fires whatever the turn, so it moves
-//! the case's clock while a member acts.
+//! ever, model (7)'s real timer fires whatever the turn, so it moves
+//! the case's clock while a member acts, and model (8)'s close takes the
+//! waiting accepts and marks the listener closed in two critical
+//! sections, so an accept that queues between them is never woken, model
+//! (9)'s close does the same to a write that waits for room, model (10)'s
+//! peer settles the waiter's header without looking whether a
+//! cancellation won it, so the waiter is woken twice, model (11)'s
+//! read takes what it chose and not what is there when it takes, and model
+//! (12)'s delay target carries its piece's bytes instead of looking for the
+//! piece by its number, so it lands a piece that the close dropped.
 
 use loom::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use loom::sync::{Arc, Mutex};
@@ -1147,4 +1169,648 @@ fn case_model_7_a_real_timer_fires_only_in_its_idle() {
 #[should_panic(expected = "the clock moved while a member acted")]
 fn case_model_7_twin_a_real_timer_that_ignores_the_turn_moves_the_clock() {
     real_timer_against_an_external_wake(RealCheck::Unchecked);
+}
+
+/// A wait header's states for model (8), as `sched/wait.rs`'s `WaitState`.
+mod accept_header {
+    pub(super) const WAITING: u8 = 0;
+    pub(super) const CLOSED: u8 = 2;
+}
+
+/// Model (8)'s listener (D-2223, D-2225): whether it is open, and the
+/// headers of the accepts that wait on it, under the network's lock.
+struct Listening {
+    open: bool,
+    accepts: Vec<Arc<AtomicU8>>,
+}
+
+/// How model (8)'s close settles the waiting accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseSteps {
+    /// It marks the listener closed and takes the FIFO of accepts in one
+    /// critical section (the runtime's `CaseNet::close_listener`).
+    One,
+    /// It takes the FIFO, lets the lock go, and marks the listener closed
+    /// after: the twin, which leaves an accept parked for ever.
+    Two,
+}
+
+/// Model (8), D-2223, D-2225: a fiber accepts on an empty listener while
+/// another closes it. The accept looks at the listener, queues its header
+/// and parks under the network's lock, which its worker releases after
+/// the switch; the close settles every queued header as closed and wakes
+/// its fiber after releasing the lock. The accept either finds the
+/// listener closed and does not park, or is woken exactly once, as closed.
+fn close_against_a_parked_accept(steps: CloseSteps) {
+    explore(move || {
+        let net = Arc::new(Mutex::new(Listening {
+            open: true,
+            accepts: Vec::new(),
+        }));
+        let state = Arc::new(AtomicU8::new(state::RUNNABLE));
+        let woken = Arc::new(AtomicU8::new(0));
+        let closer = {
+            let (net, state, woken) = (Arc::clone(&net), Arc::clone(&state), Arc::clone(&woken));
+            thread::spawn(move || {
+                let taken = match steps {
+                    CloseSteps::One => {
+                        let mut listening = net.lock().unwrap();
+                        listening.open = false;
+                        std::mem::take(&mut listening.accepts)
+                    }
+                    CloseSteps::Two => {
+                        let taken = std::mem::take(&mut net.lock().unwrap().accepts);
+                        net.lock().unwrap().open = false;
+                        taken
+                    }
+                };
+                for header in taken {
+                    let settled = header
+                        .compare_exchange(
+                            accept_header::WAITING,
+                            accept_header::CLOSED,
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                        )
+                        .is_ok();
+                    if settled {
+                        wake_finisher(&state, &woken);
+                    }
+                }
+            })
+        };
+        // The accept: `begin_park`, the look and the queueing under the
+        // lock, then the worker's exchange once the lock is released.
+        let header = Arc::new(AtomicU8::new(accept_header::WAITING));
+        let parked = {
+            let mut listening = net.lock().unwrap();
+            if listening.open {
+                state.store(state::PARKING, Ordering::SeqCst);
+                listening.accepts.push(Arc::clone(&header));
+                true
+            } else {
+                false
+            }
+        };
+        if parked {
+            match state.compare_exchange(
+                state::PARKING,
+                state::PARKED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {}
+                Err(state::PARKING_WOKEN) => {
+                    woken.fetch_add(1, Ordering::SeqCst);
+                }
+                Err(other) => panic!("a parking accept was in the state {other}"),
+            }
+        }
+        closer.join().unwrap();
+        if parked {
+            assert_eq!(
+                woken.load(Ordering::SeqCst),
+                1,
+                "a parked accept was never woken"
+            );
+            assert_eq!(header.load(Ordering::SeqCst), accept_header::CLOSED);
+        } else {
+            assert_eq!(
+                woken.load(Ordering::SeqCst),
+                0,
+                "an accept that did not park was woken"
+            );
+        }
+        assert!(!net.lock().unwrap().open);
+    });
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+fn case_model_8_a_close_wakes_a_parked_accept_once() {
+    close_against_a_parked_accept(CloseSteps::One);
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+#[should_panic(expected = "a parked accept was never woken")]
+fn case_model_8_twin_a_close_in_two_steps_leaves_an_accept_parked() {
+    close_against_a_parked_accept(CloseSteps::Two);
+}
+
+/// Model (9)'s direction of a connection (D-2219, D-2225): the unread
+/// bytes, whether the reading end closed, and the header of the write that
+/// waits for room, under the network's lock.
+struct Direction {
+    unread: usize,
+    closed: bool,
+    room: Vec<Arc<AtomicU8>>,
+}
+
+/// The most a direction holds unread, as `net.rs`'s `BLOCK` is.
+const FULL: usize = 2;
+
+/// How model (9)'s close settles the write that waits for room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseRoom {
+    /// It marks the end closed, drops the unread bytes and takes the waiter
+    /// in one critical section (the runtime's `Pair::close_end`).
+    One,
+    /// It takes the waiter, lets the lock go, and marks the end closed
+    /// after: the twin, which leaves the write parked for ever.
+    Two,
+}
+
+/// Model (9), D-2219, D-2223, D-2225: a write finds its direction full and
+/// waits for room, while the reading end closes. The write looks at the
+/// direction, queues its header and parks under the network's lock, which
+/// its worker releases after the switch; the close settles the header as
+/// closed and wakes the fiber after releasing the lock, and the write then
+/// looks again and fails with the reset. The write either finds the end
+/// closed and does not park, or is woken exactly once.
+fn close_against_a_write_waiting_for_room(steps: CloseRoom) {
+    explore(move || {
+        let net = Arc::new(Mutex::new(Direction {
+            unread: FULL,
+            closed: false,
+            room: Vec::new(),
+        }));
+        let state = Arc::new(AtomicU8::new(state::RUNNABLE));
+        let woken = Arc::new(AtomicU8::new(0));
+        let closer = {
+            let (net, state, woken) = (Arc::clone(&net), Arc::clone(&state), Arc::clone(&woken));
+            thread::spawn(move || {
+                let taken = match steps {
+                    CloseRoom::One => {
+                        let mut direction = net.lock().unwrap();
+                        direction.closed = true;
+                        direction.unread = 0;
+                        std::mem::take(&mut direction.room)
+                    }
+                    CloseRoom::Two => {
+                        let taken = std::mem::take(&mut net.lock().unwrap().room);
+                        let mut direction = net.lock().unwrap();
+                        direction.closed = true;
+                        direction.unread = 0;
+                        taken
+                    }
+                };
+                for header in taken {
+                    let settled = header
+                        .compare_exchange(
+                            accept_header::WAITING,
+                            accept_header::CLOSED,
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                        )
+                        .is_ok();
+                    if settled {
+                        wake_finisher(&state, &woken);
+                    }
+                }
+            })
+        };
+        // The write: the look and the queueing under the lock, then the
+        // worker's exchange once the lock is released.
+        let header = Arc::new(AtomicU8::new(accept_header::WAITING));
+        let parked = {
+            let mut direction = net.lock().unwrap();
+            if direction.closed || direction.unread < FULL {
+                false
+            } else {
+                state.store(state::PARKING, Ordering::SeqCst);
+                direction.room.push(Arc::clone(&header));
+                true
+            }
+        };
+        if parked {
+            match state.compare_exchange(
+                state::PARKING,
+                state::PARKED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {}
+                Err(state::PARKING_WOKEN) => {
+                    woken.fetch_add(1, Ordering::SeqCst);
+                }
+                Err(other) => panic!("a parking write was in the state {other}"),
+            }
+        }
+        closer.join().unwrap();
+        if parked {
+            assert_eq!(
+                woken.load(Ordering::SeqCst),
+                1,
+                "a write that waits for room was never woken"
+            );
+            assert_eq!(header.load(Ordering::SeqCst), accept_header::CLOSED);
+        } else {
+            assert_eq!(
+                woken.load(Ordering::SeqCst),
+                0,
+                "a write that did not park was woken"
+            );
+        }
+        // The write looks again: the end is closed, so it fails.
+        assert!(
+            net.lock().unwrap().closed,
+            "the write would put in data after the close"
+        );
+    });
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+fn case_model_9_a_close_wakes_a_write_waiting_for_room_once() {
+    close_against_a_write_waiting_for_room(CloseRoom::One);
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+#[should_panic(expected = "a write that waits for room was never woken")]
+fn case_model_9_twin_a_close_in_two_steps_leaves_a_write_parked() {
+    close_against_a_write_waiting_for_room(CloseRoom::Two);
+}
+
+/// A wait header's states for models (10) and (12), as `sched/wait.rs`'s
+/// `WaitState`.
+mod wait_header {
+    pub(super) const WAITING: u8 = 0;
+    pub(super) const CLAIMED: u8 = 1;
+    pub(super) const CLOSED: u8 = 2;
+    pub(super) const CANCELLED: u8 = 3;
+}
+
+/// Model (10)'s direction of a connection: the unread bytes and the
+/// headers of the reads that wait on it, under the network's lock.
+struct Waiting {
+    unread: usize,
+    readers: Vec<Arc<AtomicU8>>,
+}
+
+/// How model (10)'s peer settles the first waiter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Serve {
+    /// Only when it wins the header from `WAITING`; a waiter that a
+    /// cancellation won is skipped (the runtime's `first_settled`).
+    Checked,
+    /// Whatever the header holds: the twin, which wakes a waiter that the
+    /// cancellation woke already.
+    Blind,
+}
+
+/// The waiter's fiber after a winner settled its header: `PARKED` becomes
+/// `RUNNABLE`; a second wake finds it `RUNNABLE`.
+fn wake_waiter(state: &AtomicU8) {
+    if state
+        .compare_exchange(
+            state::PARKED,
+            state::RUNNABLE,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        panic!("a parked waiter was woken twice");
+    }
+}
+
+/// Model (10), D-1000, D-2223: a read waits in its direction's FIFO, parked,
+/// when the peer writes a byte and serves the first waiter while a
+/// cancellation from outside reaches the read. The peer and the
+/// cancellation walk each try to settle its header; exactly one wins and
+/// wakes the fiber. The read then looks at its header: served, it takes
+/// the byte; cancelled, it takes itself out of the FIFO, if the peer has
+/// not popped it, and takes nothing. Either way the FIFO is empty
+/// afterwards. The same header race ends a parked accept, connect and write
+/// (`sched/case/net.rs` `wait`).
+fn cancellation_against_a_wake(serve: Serve) {
+    explore(move || {
+        let header = Arc::new(AtomicU8::new(wait_header::WAITING));
+        let net = Arc::new(Mutex::new(Waiting {
+            unread: 0,
+            readers: vec![Arc::clone(&header)],
+        }));
+        let state = Arc::new(AtomicU8::new(state::PARKED));
+        let peer = {
+            let (net, state) = (Arc::clone(&net), Arc::clone(&state));
+            thread::spawn(move || {
+                let served = {
+                    let mut direction = net.lock().unwrap();
+                    direction.unread = direction.unread.saturating_add(1);
+                    let mut served = None;
+                    while !direction.readers.is_empty() {
+                        let waiter = direction.readers.remove(0);
+                        let won = match serve {
+                            Serve::Checked => waiter
+                                .compare_exchange(
+                                    wait_header::WAITING,
+                                    wait_header::CLAIMED,
+                                    Ordering::SeqCst,
+                                    Ordering::SeqCst,
+                                )
+                                .is_ok(),
+                            Serve::Blind => {
+                                waiter.store(wait_header::CLAIMED, Ordering::SeqCst);
+                                true
+                            }
+                        };
+                        if won {
+                            served = Some(waiter);
+                            break;
+                        }
+                    }
+                    served
+                };
+                if served.is_some() {
+                    wake_waiter(&state);
+                }
+            })
+        };
+        let canceller = {
+            let (header, state) = (Arc::clone(&header), Arc::clone(&state));
+            thread::spawn(move || {
+                let won = header
+                    .compare_exchange(
+                        wait_header::WAITING,
+                        wait_header::CANCELLED,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    )
+                    .is_ok();
+                if won {
+                    wake_waiter(&state);
+                }
+            })
+        };
+        peer.join().unwrap();
+        canceller.join().unwrap();
+        assert_eq!(
+            state.load(Ordering::SeqCst),
+            state::RUNNABLE,
+            "nobody woke the read"
+        );
+        // The read runs again and looks at its header.
+        let took = {
+            let mut direction = net.lock().unwrap();
+            match header.load(Ordering::SeqCst) {
+                wait_header::CLAIMED => {
+                    direction.unread = direction.unread.saturating_sub(1);
+                    true
+                }
+                wait_header::CANCELLED => {
+                    direction
+                        .readers
+                        .retain(|queued| !Arc::ptr_eq(queued, &header));
+                    false
+                }
+                other => panic!("the read was woken with its header {other}"),
+            }
+        };
+        let direction = net.lock().unwrap();
+        assert!(direction.readers.is_empty(), "the read stayed in its FIFO");
+        assert_eq!(
+            direction.unread,
+            usize::from(!took),
+            "a cancelled read took something"
+        );
+    });
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+fn case_model_10_a_cancellation_or_the_peer_takes_a_waiter_once() {
+    cancellation_against_a_wake(Serve::Checked);
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+#[should_panic(expected = "a parked waiter was woken twice")]
+fn case_model_10_twin_a_blind_serve_wakes_a_cancelled_waiter_again() {
+    cancellation_against_a_wake(Serve::Blind);
+}
+
+/// How model (11)'s read takes what it chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Take {
+    /// At most what is there when it takes (the runtime's
+    /// `SimConnection::read`, D-2222).
+    Clamped,
+    /// What it chose: the twin.
+    Chosen,
+}
+
+/// Model (11), D-2051, D-2222, D-2224: after the fallback dissolved a case,
+/// its fibers run in parallel with nothing but the network's lock between
+/// them. A read holds its direction's read turn, so no other read takes
+/// from the direction meanwhile, but a fiber that closes the reading end
+/// drops the unread bytes. The read sees what is there under the lock,
+/// chooses how much to take with the lock released, as the case's choice
+/// of a read's size does under the case's lock (D-2224), and takes under
+/// the lock again: at most what is there then, and when nothing is there it
+/// looks again. No read takes a byte that the close dropped, and every byte
+/// is taken once or dropped.
+fn a_read_against_a_close(take: Take) {
+    explore(move || {
+        let unread = Arc::new(Mutex::new(2_usize));
+        let dropped = Arc::new(Mutex::new(0_usize));
+        let read = move |unread: &Mutex<usize>| -> usize {
+            let seen = *unread.lock().unwrap();
+            if seen == 0 {
+                return 0;
+            }
+            // Choice 0 of the read's size: all it saw.
+            let chosen = seen;
+            let mut there = unread.lock().unwrap();
+            let took = match take {
+                Take::Clamped => chosen.min(*there),
+                Take::Chosen => chosen,
+            };
+            *there = there
+                .checked_sub(took)
+                .expect("a read took more than was there");
+            took
+        };
+        let closer = {
+            let (unread, dropped) = (Arc::clone(&unread), Arc::clone(&dropped));
+            thread::spawn(move || {
+                let mut there = unread.lock().unwrap();
+                *dropped.lock().unwrap() = std::mem::take(&mut *there);
+            })
+        };
+        let took = read(&unread);
+        closer.join().unwrap();
+        let left = *unread.lock().unwrap();
+        let gone = *dropped.lock().unwrap();
+        let total = took.saturating_add(gone).saturating_add(left);
+        assert_eq!(total, 2, "a byte was taken twice or lost");
+    });
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+fn case_model_11_a_read_of_a_dissolved_case_takes_what_a_close_left() {
+    a_read_against_a_close(Take::Clamped);
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+#[should_panic(expected = "a read took more than was there")]
+fn case_model_11_twin_a_read_that_takes_what_it_chose_takes_dropped_bytes() {
+    a_read_against_a_close(Take::Chosen);
+}
+
+/// Model (12)'s direction of a connection (D-2220): the unread bytes, the
+/// pieces in flight by number with their bytes, whether the reading end
+/// closed, and the header of the read that waits for data, under the
+/// network's lock.
+struct Flight {
+    unread: usize,
+    flying: Vec<(u64, usize)>,
+    closed: bool,
+    starved: Vec<Arc<AtomicU8>>,
+}
+
+/// How model (12)'s delay target moves its piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Land {
+    /// By its number, under the lock: a piece that a close dropped is gone
+    /// and moves nothing (the runtime's `DelayTimer::fire`, `Flow::arrive`).
+    ByNumber,
+    /// With bytes of its own that it carries: the twin, which lands a piece
+    /// that the close dropped.
+    Carried,
+}
+
+/// Model (12), D-2220, D-2222, D-2223: a write put a piece of two bytes in
+/// flight, and the read waits for data, parked, while the piece's delay
+/// target fires and the reading end closes, which drops what is in flight
+/// to it. The target looks for its piece under the network's lock, moves
+/// it into the unread bytes and serves the read; the close drops the unread
+/// bytes and the pieces in flight and wakes the read as closed. Each
+/// settles the read's header from `WAITING` and wakes it after releasing
+/// the lock, so the read is woken exactly once, and no byte is unread after
+/// the close: what the close dropped never lands.
+fn delay_against_a_close(land: Land) {
+    explore(move || {
+        let header = Arc::new(AtomicU8::new(wait_header::WAITING));
+        let net = Arc::new(Mutex::new(Flight {
+            unread: 0,
+            flying: vec![(7, 2)],
+            closed: false,
+            starved: vec![Arc::clone(&header)],
+        }));
+        let state = Arc::new(AtomicU8::new(state::PARKED));
+        let woken = Arc::new(AtomicU8::new(0));
+        let settle = |header: &AtomicU8, to: u8| {
+            header
+                .compare_exchange(wait_header::WAITING, to, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        };
+        let target = {
+            let (net, state, woken) = (Arc::clone(&net), Arc::clone(&state), Arc::clone(&woken));
+            thread::spawn(move || {
+                let served = {
+                    let mut flight = net.lock().unwrap();
+                    let landed = match land {
+                        Land::ByNumber => {
+                            let at = flight.flying.iter().position(|&(number, _)| number == 7);
+                            at.map(|at| flight.flying.remove(at).1)
+                        }
+                        Land::Carried => {
+                            flight.flying.retain(|&(number, _)| number != 7);
+                            Some(2)
+                        }
+                    };
+                    match landed {
+                        Some(bytes) => {
+                            flight.unread = flight.unread.saturating_add(bytes);
+                            let first =
+                                (!flight.starved.is_empty()).then(|| flight.starved.remove(0));
+                            first.filter(|header| settle(header, wait_header::CLAIMED))
+                        }
+                        None => None,
+                    }
+                };
+                if served.is_some() {
+                    wake_finisher(&state, &woken);
+                }
+            })
+        };
+        let closer = {
+            let (net, state, woken) = (Arc::clone(&net), Arc::clone(&state), Arc::clone(&woken));
+            thread::spawn(move || {
+                let taken = {
+                    let mut flight = net.lock().unwrap();
+                    flight.closed = true;
+                    flight.unread = 0;
+                    flight.flying.clear();
+                    std::mem::take(&mut flight.starved)
+                };
+                for header in taken {
+                    if settle(&header, wait_header::CLOSED) {
+                        wake_finisher(&state, &woken);
+                    }
+                }
+            })
+        };
+        target.join().unwrap();
+        closer.join().unwrap();
+        assert_eq!(
+            woken.load(Ordering::SeqCst),
+            1,
+            "the read was not woken once"
+        );
+        let flight = net.lock().unwrap();
+        assert!(flight.closed);
+        assert_eq!(flight.flying, Vec::new(), "a piece stayed in flight");
+        assert_eq!(
+            flight.unread, 0,
+            "a delayed piece landed after the close dropped it"
+        );
+    });
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+fn case_model_12_a_delay_and_a_close_drop_or_land_a_piece_once() {
+    delay_against_a_close(Land::ByNumber);
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
+)]
+#[should_panic(expected = "a delayed piece landed after the close dropped it")]
+fn case_model_12_twin_a_target_that_carries_its_bytes_lands_a_dropped_piece() {
+    delay_against_a_close(Land::Carried);
 }

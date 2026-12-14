@@ -1,0 +1,51 @@
+// @mode: run-pass
+// @decisions: D-1842, D-1847, D-2215, D-2218, D-2225
+//! Inside a case `std::net` works on the case's own network, in memory. A server fiber accepts a
+//! connection, reads a request of 100,000 bytes to its end, so that the client's write waits for
+//! the server's reads at 64 KiB, and sends the request back with a word added; the client reads
+//! the answer to its end. Every case passes, whichever turns the two fibers take (§10.12).
+
+import std::bytes
+import std::fiber
+import std::io
+import std::net
+import std::property
+import std::string
+
+/// Reads `connection` to the end of its stream, after `received`.
+fn read_all(connection: net::Connection, received: bytes::Bytes) -> bytes::Bytes {
+  case net::read_bytes(connection, 4_096) {
+    Ok(Some(chunk)) => read_all(connection, bytes::append(received, chunk))
+    Ok(None) => received
+    Err(_) => received
+  }
+}
+
+/// Accepts one connection on `listener` and answers its request with the request and `done`.
+fn serve(listener: net::Listener) {
+  let assert Ok(connection) = net::accept(listener)
+  let request = read_all(connection, bytes::new())
+  let answer = bytes::append(request, bytes::from_string("done"))
+  let assert Ok(Nil) = net::write_bytes(connection, answer)
+  let assert Ok(Nil) = net::close(connection)
+}
+
+fn main() {
+  let request = bytes::from_string(string::repeat("x", 100_000))
+  property::check(fn() {
+    let assert Ok(listener) = net::listen("127.0.0.1", 0)
+    let port = net::local_port(listener)
+    let assert Ok(answer) = fiber::scope(fn(owner) {
+      let server = fiber::spawn(owner, fn() { serve(listener) })
+      let assert Ok(client) = net::connect("localhost", port)
+      let assert Ok(Nil) = net::write_bytes(client, request)
+      let assert Ok(Nil) = net::shutdown_write(client)
+      let answer = read_all(client, bytes::new())
+      fiber::join(server)
+      answer
+    })
+    assert bytes::length(answer) == 100_004
+    assert bytes::take_last(answer, 4) == bytes::from_string("done")
+  })
+  io::println("every case passed")
+}

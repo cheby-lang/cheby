@@ -1,0 +1,7 @@
+panicked at tests/ui/13-tooling/property/network_faults_delay.cheby:30:10:
+property failed after 9 cases, shrunk in 13 runs
+  delay at tests/ui/13-tooling/property/network_faults_delay.cheby:19:8 in net::write_bytes: piece 1 arrives after 1s
+panicked at tests/ui/13-tooling/property/network_faults_delay.cheby:22:18:
+`let assert` pattern did not match
+  value: Err(TimedOut)
+seed: 0  replay: AQEC4YnNsaOzmwmAytXBmIm-CgQAAAAE

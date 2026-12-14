@@ -589,6 +589,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2195    | Waves 3 and 4 read D-1577 against main 0c6337b1 and D-1984 against wave 2 on that main              |
 | D-2200    | Wave 3 adds std's bounded-queue machine over a channel; a machine of `std::file` waits              |
 | D-2202    | `run_parallel` spawns `max(2, fibers)` fibers; on the thread backend it waits for M6                |
+| D-2222    | The simulated network lives in `sched/case/net.rs` behind D-2092's table, with a lock of its own    |
+| D-2227    | Network tests live in `std::gen::web`; a loopback ping-pong and a size are read for information     |
 
 ## Open questions
 

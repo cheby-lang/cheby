@@ -3,13 +3,20 @@
 //! Cheby over `std::gen`, `std::http` and `std::url`, and its functions run in
 //! constants (D-1977). Its tests also check that the URLs of `std::gen::text`
 //! are URLs that `http::send` accepts, and import `std::property` for the
-//! properties of `std::http` (D-2023).
+//! properties of `std::http` (D-2023), and `std::channel`, `std::fiber`,
+//! `std::io`, `std::map` and `std::net` for the tests and properties of the
+//! network inside a case (D-1848, D-2227).
 
 import std::bytes
+import std::channel
+import std::fiber
 import std::gen
 import std::gen::text
 import std::http
+import std::io
 import std::list
+import std::map
+import std::net
 import std::property
 import std::string
 import std::url
@@ -230,4 +237,308 @@ test "http add_header adds a header at the end and keeps the others" {
     Some((_, given)) => http::header(added, name) == Some(given)
     None => False
   }
+}
+
+// The network inside a case (D-1842, D-2227): the page's test of
+// `std::property`, which needs `std::net`.
+
+test "a connect inside a case reaches only the listeners of the case" {
+  use <- property::with_cases(1)
+  use <- property::check()
+  let assert Err(reason) = net::connect("example.com", 80)
+  assert io::is_connection_refused(reason)
+}
+
+// Properties of `std::net` and `std::http` over the network of a case
+// (D-1848, D-2227). Every case draws its read sizes, the pieces of its writes
+// and its switches (D-2216, D-2217, D-2224), so each property holds under all
+// of them.
+
+/// Reads `connection` to the end of its stream with reads of at most `limit`
+/// bytes, after `received`, and gives the bytes and the size of every read.
+priv fn read_all(
+  connection: net::Connection,
+  limit: Int,
+  received: (bytes::Bytes, List<Int>),
+) -> (bytes::Bytes, List<Int>) {
+  let (data, sizes) = received
+  case net::read_bytes(connection, limit) {
+    Ok(Some(chunk)) => {
+      let more = (bytes::append(data, chunk), list::push(sizes, bytes::length(chunk)))
+      read_all(connection, limit, more)
+    }
+    Ok(None) => received
+    Err(reason) => panic as "a read failed: " + io::show(reason)
+  }
+}
+
+/// Accepts one connection on `listener` and reads it to its end with reads of
+/// at most `limit` bytes, as `read_all` does.
+priv fn receive_all(listener: net::Listener, limit: Int) -> (bytes::Bytes, List<Int>) {
+  let assert Ok(peer) = net::accept(listener)
+  let received = read_all(peer, limit, (bytes::new(), []))
+  let assert Ok(Nil) = net::close(peer)
+  received
+}
+
+test "net bytes arrive in order and whole under any read sizes and pieces" {
+  let cases = gen::pair(gen::list(gen::bytes()), gen::int_between(1, 64))
+  use (chunks, limit) <- property::for_all(cases)
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let assert Ok((data, sizes)) = fiber::scope(fn(owner) {
+    let server = fiber::spawn(owner, fn() { receive_all(listener, limit) })
+    let assert Ok(client) = net::connect("localhost", port)
+    let written = list::map(chunks, fn(chunk) { net::write_bytes(client, chunk) })
+    assert list::all(written, fn(outcome) { outcome == Ok(Nil) })
+    let assert Ok(Nil) = net::shutdown_write(client)
+    fiber::join(server)
+  })
+  assert data == list::fold(chunks, bytes::new(), bytes::append)
+  assert list::all(sizes, fn(size) { size >= 1 && size <= limit })
+}
+
+/// Accepts one connection on `listener`, copies what it reads back to it with
+/// `io::copy`, ends its writes, and gives the number of bytes copied.
+priv fn echo(listener: net::Listener) -> Int {
+  let assert Ok(peer) = net::accept(listener)
+  let assert Ok(copied) = io::copy(peer, peer)
+  let assert Ok(Nil) = net::shutdown_write(peer)
+  copied
+}
+
+test "net io copy moves bytes through a connection" {
+  use data <- property::for_all(gen::bytes())
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let assert Ok((copied, (echoed, _))) = fiber::scope(fn(owner) {
+    let server = fiber::spawn(owner, fn() { echo(listener) })
+    let assert Ok(client) = net::connect("127.0.0.1", port)
+    let assert Ok(Nil) = net::write_bytes(client, data)
+    let assert Ok(Nil) = net::shutdown_write(client)
+    let echoed = read_all(client, 65_536, (bytes::new(), []))
+    (fiber::join(server), echoed)
+  })
+  assert copied == bytes::length(data)
+  assert echoed == data
+}
+
+test "net the writes of two writers stay whole" {
+  let sizes = gen::pair(gen::int_between(1, 2_000), gen::int_between(1, 2_000))
+  use (left, right) <- property::for_all(sizes)
+  let first = bytes::from_string(string::repeat("a", left))
+  let second = bytes::from_string(string::repeat("b", right))
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let assert Ok((data, _)) = fiber::scope(fn(owner) {
+    let server = fiber::spawn(owner, fn() { receive_all(listener, 65_536) })
+    let assert Ok(client) = net::connect("localhost", port)
+    let writers = list::map([first, second], fn(block) {
+      fiber::spawn(owner, fn() { net::write_bytes(client, block) })
+    })
+    assert list::map(writers, fiber::join) == [Ok(Nil), Ok(Nil)]
+    let assert Ok(Nil) = net::shutdown_write(client)
+    fiber::join(server)
+  })
+  assert data == bytes::append(first, second) || data == bytes::append(second, first)
+}
+
+/// The headers that `http::serve_on` receives when `http::send` sends
+/// `request` to `authority`: the `host` line, the caller's headers but
+/// `host`, `content-length` and `connection`, the default `accept` and
+/// `user-agent` that the caller does not name, the `content-length` of the
+/// body, which a `GET`, `HEAD`, `DELETE` or `OPTIONS` with an empty body
+/// leaves out, and `connection: close`, as the private `request_bytes` of
+/// `std::http` writes them (D-1009). The names of `http_request` are lower
+/// case and its values trimmed already.
+priv fn sent_headers(request: http::Request, authority: String) -> List<(String, String)> {
+  let fields = list::filter(request.headers, fn((name, _)) {
+    name != "host" && name != "content-length" && name != "connection"
+  })
+  let named = fn(name) { list::any(fields, fn((key, _)) { key == name }) }
+  let defaults = list::filter([("accept", "*/*"), ("user-agent", "cheby")], fn((name, _)) {
+    !named(name)
+  })
+  let size = bytes::length(bytes::from_string(request.body))
+  let quiet = case request.method {
+    http::Get => True
+    http::Head => True
+    http::Delete => True
+    http::Options => True
+    _ => False
+  }
+  let length = case size == 0 && quiet {
+    True => []
+    False => [("content-length", "{size}")]
+  }
+  [[("host", authority)], fields, defaults, length, [("connection", "close")]]
+  |> list::flatten
+}
+
+/// A header whose name the client writes itself or gives a default for, which
+/// `http_header` almost never draws, so that the cases reach every branch
+/// of `sent_headers`.
+priv fn client_header() -> gen::Generator<(String, String)> {
+  let names = gen::element("accept", ["user-agent", "host", "connection", "content-length"])
+  gen::pair(names, gen::string_of("abc0123456789"))
+}
+
+// The client's writer of a request is private to `std::http` (D-2023), so
+// this property reaches it through the network of a case: the request that
+// `http::send` writes arrives at `http::serve_on` with its method, path,
+// segments, query, headers and body, whatever the headers that the client
+// writes itself or gives a default for that the caller names.
+test "http a request that send writes reaches serve_on whole" {
+  let cases = gen::pair(http_request(), gen::list_between(client_header(), 0, 3))
+  use (drawn, named) <- property::for_all(cases)
+  let request = http::Request { ..drawn, headers: list::append(named, drawn.headers) }
+  let assert Ok(listener) = net::listen("localhost", 0)
+  let port = net::local_port(listener)
+  let (tx, rx) = channel::new::<http::Request>(1)
+  fiber::spawn_detached(fn() {
+    http::serve_on(listener, fn(received) {
+      let assert Ok(Nil) = channel::send(tx, received)
+      http::text(200, "")
+    })
+  })
+  let address = "http://localhost:{port}" + request.path + query_part(request)
+  let assert Ok(answer) = http::send(request.method, address, request.headers, request.body)
+  assert answer.status == 200
+  let assert Ok(received) = channel::receive(rx)
+  let headers = sent_headers(request, "localhost:{port}")
+  assert received == http::Request { ..request, headers }
+}
+
+/// What the store of `stored_answer` gives for a request: the response's status
+/// and body.
+priv type Reply {
+  status: Int,
+  body: String,
+}
+
+/// A command of the store of `stored_answer`: put a value at a key, fetch the
+/// value of a key, or remove a key.
+priv type Stored {
+  Put(String, String),
+  Fetch(String),
+  Remove(String),
+}
+
+/// The commands of the store of `stored_answer`, over three keys.
+priv fn stored_commands() -> gen::Generator<Stored> {
+  let keys = gen::element("a", ["b", "c"])
+  let puts = gen::map(gen::pair(keys, gen::string_of("xyz")), fn((key, value)) { Put(key, value) })
+  gen::one_of(puts, [gen::map(keys, Fetch), gen::map(keys, Remove)])
+}
+
+/// What a store of values by key whose model is the `Map` `stored` gives for
+/// `command`, as a request: `PUT` gives `201` for a new key and `200` with
+/// the old value for a known one, `GET` gives `200` with the value or `404`,
+/// and `DELETE` gives `200` with the old value or `404`. The reply comes
+/// with the model's next state (D-1844).
+/// The machine of the store is built in its tests, so that no item outside
+/// them names `std::property` and a program that loads this module does not
+/// load `std::property` (D-1177, D-1984).
+priv fn stored_expect(
+  stored: map::Map<String, String>,
+  command: Stored,
+) -> (map::Map<String, String>, Reply) {
+  case command {
+    Put(key, value) => {
+      let answer = case map::get(stored, key) {
+        Some(old) => Reply { status: 200, body: old }
+        None => Reply { status: 201, body: "" }
+      }
+      (map::insert(stored, key, value), answer)
+    }
+    Fetch(key) => case map::get(stored, key) {
+      Some(value) => (stored, Reply { status: 200, body: value })
+      None => (stored, Reply { status: 404, body: "" })
+    }
+    Remove(key) => case map::get(stored, key) {
+      Some(old) => (map::remove(stored, key), Reply { status: 200, body: old })
+      None => (stored, Reply { status: 404, body: "" })
+    }
+  }
+}
+
+/// The handler of the store, whose map waits in the one slot of the channel
+/// of `tx` and `rx` while no request holds it.
+priv fn stored_answer(
+  tx: channel::Sender<map::Map<String, String>>,
+  rx: channel::Receiver<map::Map<String, String>>,
+  request: http::Request,
+) -> http::Response {
+  let assert Ok(stored) = channel::receive(rx)
+  let (next, status, body) = case request.method, request.segments {
+    http::Put, [key] => case map::get(stored, key) {
+      Some(old) => (map::insert(stored, key, request.body), 200, old)
+      None => (map::insert(stored, key, request.body), 201, "")
+    }
+    http::Get, [key] => case map::get(stored, key) {
+      Some(value) => (stored, 200, value)
+      None => (stored, 404, "")
+    }
+    http::Delete, [key] => case map::get(stored, key) {
+      Some(old) => (map::remove(stored, key), 200, old)
+      None => (stored, 404, "")
+    }
+    _, _ => (stored, 400, "")
+  }
+  let assert Ok(Nil) = channel::send(tx, next)
+  http::text(status, body)
+}
+
+/// Serves the store with an empty map by `http::serve_on` on a new listener
+/// of the case, and gives the base of its URLs.
+priv fn serve_store() -> String {
+  let assert Ok(listener) = net::listen("localhost", 0)
+  let port = net::local_port(listener)
+  let (tx, rx) = channel::new::<map::Map<String, String>>(1)
+  let assert Ok(Nil) = channel::send(tx, map::new())
+  fiber::spawn_detached(fn() {
+    http::serve_on(listener, fn(request) { stored_answer(tx, rx, request) })
+  })
+  "http://localhost:{port}"
+}
+
+/// Sends `command` to the store at `base` and gives the response's status
+/// and body.
+priv fn stored_request(base: String, command: Stored) -> Reply {
+  let reply = case command {
+    Put(key, value) => http::put(base + "/" + key, [], value)
+    Fetch(key) => http::get(base + "/" + key)
+    Remove(key) => http::delete(base + "/" + key)
+  }
+  let assert Ok(response) = reply
+  Reply { status: response.status, body: response.body }
+}
+
+// D-1844: a handler served by `http::serve_on` in the case agrees with its
+// model under `run_sequential`, each command a request of `http::send`.
+test "http a key-value handler served in a case agrees with a map" {
+  let machine = property::Machine {
+    start: map::new(),
+    command: fn(_) { stored_commands() },
+    expect: stored_expect,
+  }
+  property::check(fn() {
+    let base = serve_store()
+    property::run_sequential(machine, fn(command) { stored_request(base, command) })
+  })
+}
+
+// D-1845: the same handler under `run_parallel`, whose fibers send their
+// requests through sockets at once, so the order search accepts a correct
+// server whose fibers wait on the network.
+test "http a key-value handler served in a case agrees with a map in parallel" {
+  let machine = property::Machine {
+    start: map::new(),
+    command: fn(_) { stored_commands() },
+    expect: stored_expect,
+  }
+  property::check(fn() {
+    let base = serve_store()
+    property::run_parallel(machine, 2, fn(command) { stored_request(base, command) })
+  })
 }

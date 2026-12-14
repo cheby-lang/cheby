@@ -1,0 +1,27 @@
+// @mode: run-fail
+// @flags: --release
+// @decisions: D-2099, D-2076, D-1838, D-2223
+//! Under the release profile, the inliner copies `serve` into the fiber's function, and the call of
+//! `net::accept` copied from it keeps its own location. `net::accept` itself stays a call: its body
+//! names `sys_accept`, a `priv` kernel, and a body that names a `priv` item is not exported for
+//! inlining into another module. So the deadlock line of a server that no client reaches names the
+//! accept in `serve`, as it does when the frame is kept (§10.12).
+
+import std::fiber
+import std::io
+import std::net
+import std::property
+
+fn serve(listener: net::Listener) -> Result<net::Connection, io::Error> {
+  net::accept(listener)
+}
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let served = fiber::scope(fn(owner) {
+    let server = fiber::spawn(owner, fn() { serve(listener) })
+    fiber::join(server)
+  })
+  let _ = served
+}

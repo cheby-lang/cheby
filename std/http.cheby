@@ -29,7 +29,10 @@
 //! and fails nothing else. Accepting ends with a closed listener or a
 //! failure that does not pass, and `serve_on` then cancels its connections
 //! with `fiber::cancel` (D-1060, D-1064). The server's limits live in a
-//! private record that std's tests fill with short timeouts.
+//! private record that std's tests fill with short timeouts. Besides the
+//! limits on reading a request, each response the server writes has 60
+//! seconds from when its write starts, and a write not done by then is
+//! cancelled and its connection closed (D-2238).
 //!
 //! The builders, `header`, `request_header` and `method_name` are Cheby over
 //! `std::json`, `std::list` and `std::string`, so constants can run them;
@@ -1535,15 +1538,17 @@ test "https to a server that does not speak TLS is a TLS failure" {
 /// here, where `serve_on` fills them with D-1013's values and std's tests
 /// make the timeouts short: the time a connection may wait for a request,
 /// the time a request head may take once it has begun, the time a body
-/// may take once its head is read, the largest body, the pause before
-/// accepting again after a failure that passes, and how a connection is
-/// accepted, which a test replaces to fail on purpose.
-/// D-1240.
+/// may take once its head is read, the largest body, the time a response
+/// may take to write once its write starts, the pause before accepting
+/// again after a failure that passes, and how a connection is accepted,
+/// which a test replaces to fail on purpose.
+/// D-1240, D-2238.
 type Limits {
   idle: duration::Duration,
   head_time: duration::Duration,
   body_time: duration::Duration,
   body_size: Int,
+  write_time: duration::Duration,
   retry: duration::Duration,
   accept: fn(net::Listener) -> Result<net::Connection, io::Error>,
 }
@@ -1553,13 +1558,17 @@ type Limits {
 /// body may hold up to 10 MiB; a failure to accept that passes is retried
 /// after 100 milliseconds. D-1013 gives a body no time, so one that is not
 /// complete 60 seconds, the idle limit, after its head is closed too: a
-/// client never holds a connection without bound (D-1240).
+/// client never holds a connection without bound (D-1240). A response,
+/// the handler's or a refusal's, not written 60 seconds after its write
+/// started is cancelled and its connection closed, so a client that never
+/// reads cannot hold one either (D-2238).
 fn default_limits() -> Limits {
   Limits {
     idle: duration::seconds(60),
     head_time: duration::seconds(30),
     body_time: duration::seconds(60),
     body_size: 10 * 1024 * 1024,
+    write_time: duration::seconds(60),
     retry: duration::milliseconds(100),
     accept: fn(server) { net::accept(server) },
   }
@@ -1668,17 +1677,28 @@ priv fn serve_requests(
   case next_request(connection, limits, buffer) {
     Ended => Nil
     Refused(status) => {
-      let _ = net::write_bytes(connection, response_bytes(Get, refusal(status), True))
+      let _ = write_within(connection, response_bytes(Get, refusal(status), True), limits)
       Nil
     }
     Received(incoming) => {
       let given = call_handler(incoming.request, handler)
       let data = response_bytes(incoming.request.method, given, incoming.closes)
-      case net::write_bytes(connection, data), incoming.closes {
-        Ok(Nil), False => serve_requests(connection, handler, limits, incoming.rest)
+      case write_within(connection, data, limits), incoming.closes {
+        True, False => serve_requests(connection, handler, limits, incoming.rest)
         _, _ => Nil
       }
     }
+  }
+}
+
+/// Writes `data`, a response, to `connection` within the write limit, and
+/// tells whether all of it was written. A write that passes the limit is
+/// cancelled, having sent a prefix at most (D-1000), and the caller then
+/// closes the connection with nothing further (D-2238).
+priv fn write_within(connection: net::Connection, data: bytes::Bytes, limits: Limits) -> Bool {
+  case fiber::timeout(limits.write_time, fn() { net::write_bytes(connection, data) }) {
+    Ok(Ok(Nil)) => True
+    _ => False
   }
 }
 
@@ -2480,6 +2500,46 @@ test "a body not complete within the body limit is closed" {
   assert exchange_raw(port, bytes::from_string(chunked)) == ""
 }
 
+test "a response not written within the write limit is closed" {
+  let base = default_limits()
+  // Larger than the socket buffers of both ends, so the server's write
+  // waits for a client that reads nothing.
+  let size = 32 * 1024 * 1024
+  let page = string::repeat("x", size)
+  let (called, handled) = channel::new(1)
+  let handler = fn(_) {
+    let _ = channel::send(called, Nil)
+    text(200, page)
+  }
+  let port = serve_for_tests_with(handler, Limits {
+    ..base,
+    write_time: duration::milliseconds(30),
+  })
+  let outcome = fiber::timeout(duration::seconds(10), fn() {
+    let assert Ok(connection) = net::connect("127.0.0.1", port)
+    let request = "GET / HTTP/1.1\r\nhost: here\r\n\r\n"
+    let assert Ok(Nil) = net::write_bytes(connection, bytes::from_string(request))
+    // The server's fiber writes the response right after its handler
+    // returns, with no wait in between. Counting from the handler's call,
+    // nothing is read for 300 ms, ten times the limit, so the server
+    // cancels its write and closes the connection: the client reads a
+    // response cut short, then the end of the stream. The test relies only
+    // on the server's fiber starting its write within 270 ms of the call,
+    // not on how soon the server accepts and reads the request. Read at
+    // once, the whole page drains over loopback in about 15 ms, inside
+    // the limit.
+    let assert Ok(Nil) = channel::receive(handled)
+    time::sleep(duration::milliseconds(300))
+    // The client's own `read_to_end`, unlike `read_all`, fails on a reset,
+    // so the test also checks that the stream ends with a close.
+    let read = read_to_end(connection, bytes::new())
+    let _ = net::close(connection)
+    read
+  })
+  let assert Ok(Ok(received)) = outcome
+  assert bytes::length(received) < size
+}
+
 test "a trailer section over 64 KiB gets 431" {
   let port = serve_for_tests(fn(_) { text(200, "called") })
   let head_text = "POST / HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n0\r\n"
@@ -2614,7 +2674,6 @@ priv fn read_all(connection: net::Connection, buffer: bytes::Bytes) -> bytes::By
     _ => buffer
   }
 }
-
 // Building responses
 
 /// Returns a response with `status`, the header `content-type:

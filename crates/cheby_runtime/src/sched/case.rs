@@ -29,6 +29,13 @@
 //!   temporary parent (IO).
 //! - **The time** (D-1836): the case's clock and timer heap
 //!   ([`CaseTime`]), below.
+//! - **The network** (D-1842, D-2222): the case's simulated network
+//!   ([`net::CaseNet`]), its listeners with their backlogs and waits, its
+//!   connections and the counter of its ports, in the child module `net`,
+//!   reached from `std::net`'s kernels only through the table's
+//!   `net_listen` and `net_connect` and through the trait objects they
+//!   make (`crate::net::CaseListener`, `crate::net::CaseConnection`). The
+//!   finish takes its names out after the timers.
 //! - **The group** (D-2040): the body's fiber swaps its test's group for
 //!   one of the case's when the case opens ([`opened`]), which every fiber
 //!   of the case inherits: it holds the case's detached fibers, carries
@@ -102,7 +109,11 @@
 //! The choice of a select's arm, and the choice among timer arms that share
 //! the earliest deadline, is recorded like a decision's but counts nothing
 //! of its own: the select's entry counted its one decision ([`decide_arm`],
-//! D-2075).
+//! D-2075). So are the world choices of the case's network, a read's size
+//! and a write's piece count, and under `with_network_faults` a refusal, a
+//! reset and a piece's delay: the kernel's entry counted the decision
+//! ([`CaseSched::network_choice`], [`CaseSched::fault_choice`], D-2220,
+//! D-2224).
 //!
 //! - **The intercept** ([`held_by_case`]): `Shared::schedule`, the one
 //!   funnel that makes a fiber runnable, asks the case first when the
@@ -206,6 +217,10 @@
 //!
 //! # Locks
 //!
+//! The network's lock ([`CaseSched::net`], D-2222) is taken after the
+//! case's or alone, and before the time's: run, case, network, time. No
+//! fiber is woken and no case lock is taken while it is held.
+//!
 //! The case's lock is taken after the run's (`run.state` in
 //! `crate::property`) and after a scope's, never before either: a scope's
 //! lock may be held while a member is woken, which takes the case's lock
@@ -242,6 +257,10 @@ use crate::fiber_ops::scope::{ScopeName, ScopeState};
 use crate::panic::{PanicReport, fatal};
 use crate::property::{Mode, Uncontrolled};
 use crate::unwind::guard::RecordKind;
+
+mod net;
+
+use self::net::CaseNet;
 
 /// The decisions a case may take (D-1805, D-2037): the next one ends it
 /// with [`Ending::Limit`].
@@ -316,6 +335,8 @@ static HOOKS: CaseHooks = CaseHooks {
     world_end: CaseSched::world_end,
     body_ended: CaseSched::body_ended,
     body_unwound_close: CaseSched::body_unwound_close,
+    net_listen: net::listen,
+    net_connect: net::connect,
 };
 
 /// The case object, shared by the run and every fiber of the case, behind
@@ -331,6 +352,9 @@ pub(crate) struct CaseSched {
     /// spawn places of its fibers (D-2029): only the rerun of a failing
     /// case and an entry of `cheby.failures` do.
     render: bool,
+    /// Whether the case's network draws its faults (`with_network_faults`,
+    /// D-1843, D-2220): refusals, resets and delays.
+    faults: bool,
     /// The fiber whose draw is open (D-2054), by its control block's
     /// address, or 0: `property::draw_begin` and `draw_end` write it under
     /// the run's lock, and a decision reads it without that lock, which
@@ -359,6 +383,9 @@ pub(crate) struct CaseSched {
     /// The case's clock and timer heap (D-1836): a lock of its own, taken
     /// after the case's and after a channel's.
     time: CaseTime,
+    /// The case's simulated network (D-1842, D-2222): a lock of its own,
+    /// taken after the case's or alone, and before the time's.
+    net: Mutex<CaseNet>,
     /// The runtime the case runs on, for the real timer of D-2031, which
     /// fires off every fiber ([`RealTimer`]); `None` on the thread backend.
     shared: Option<Weak<Shared>>,
@@ -638,11 +665,14 @@ pub(crate) struct World {
     /// Whether "fire the earliest timer" is a candidate of every decision
     /// (`with_timer_races`, D-2045).
     pub(crate) races: bool,
+    /// Whether the network draws its faults (`with_network_faults`,
+    /// D-1843, D-2220).
+    pub(crate) faults: bool,
 }
 
 impl Default for World {
-    /// The world of a generated case with no stream, no rendering and no
-    /// races.
+    /// The world of a generated case with no stream, no rendering, no
+    /// races and no network faults.
     fn default() -> Self {
         Self {
             mode: Mode::Generate,
@@ -650,6 +680,7 @@ impl Default for World {
             stream: 0,
             render: false,
             races: false,
+            faults: false,
         }
     }
 }
@@ -660,7 +691,8 @@ struct Walk {
     /// The next choice of the prefix to read.
     cursor: usize,
     /// The choices the case recorded, one per decision with two candidates
-    /// or more, in the order made.
+    /// or more, and one per select's arm and world choice of the network
+    /// with two or more (D-2075, D-2224), in the order made.
     record: Vec<i64>,
     /// The world lines of a rendered case (D-2029, D-2066, D-2067), one per
     /// recorded choice that was not 0, each with its newline.
@@ -697,7 +729,8 @@ pub(crate) enum Ending {
         report: String,
         backtrace: Option<Box<str>>,
     },
-    /// A panic of what the case does not control yet (D-2030, D-2036): an
+    /// A panic of what the case does not control on the thread backend,
+    /// until M6: a spawn, a timer or a socket (D-2036, D-2215). An
     /// `Explicit` panic of unknown location, raised as well.
     Uncontrolled(Uncontrolled),
 }
@@ -1098,8 +1131,9 @@ impl CaseInner {
     }
 
     /// One choice among `candidates`, recorded when there are two or more
-    /// and counted as no decision (D-2047): a decision's, and a select's
-    /// choice of an arm (D-2075). Nothing while the case drains (D-2050).
+    /// and counted as no decision (D-2047): a decision's, a select's choice
+    /// of an arm (D-2075), and a world choice of the case's network
+    /// (D-2224, [`CaseInner::network_choice`]). Nothing while the case drains (D-2050).
     /// A generated case walks; a replay reads its prefix, 0 past its end, a
     /// choice above the bound read as the bound, which a strict replay
     /// marks as an overrun.
@@ -1142,6 +1176,28 @@ impl CaseInner {
             recorded: true,
             ended: false,
         }
+    }
+
+    /// A world choice of the case's network among `candidates`, made by
+    /// `me`, the acting member (D-1843, D-2224): recorded and not counted,
+    /// as [`CaseInner::choose`] makes it, and 0, the faithful outcome, while
+    /// the case drains or for fewer than two candidates. When the case
+    /// renders and the choice is not 0, `line` writes its world line from
+    /// the choice and the operation and place of the decision point `op`
+    /// (D-2216), as [`decision_site`] gives them for a switch there.
+    fn network_choice(
+        &mut self,
+        me: &ExecCtx,
+        candidates: usize,
+        op: &'static str,
+        line: impl FnOnce(usize, &str, &str) -> String,
+    ) -> usize {
+        let decided = self.choose(candidates);
+        if decided.recorded && decided.choice != 0 && self.world.render {
+            let (op, place) = decision_site(me, op, me.wait_frame());
+            self.walk.lines.push(line(decided.choice, op, &place));
+        }
+        decided.choice
     }
 
     /// The pick after the case's timers fired at idle (D-2045, D-2079), with
@@ -1504,12 +1560,14 @@ impl CaseSched {
         CaseRef::new(Arc::new(Self {
             id: NEXT_CASE.fetch_add(1, Ordering::Relaxed),
             render: world.render,
+            faults: world.faults,
             drawer: AtomicUsize::new(0),
             scope: Mutex::new(None),
             external: AtomicUsize::new(0),
             groups: Mutex::new(None),
             detached_cancelled: AtomicBool::new(false),
             time: CaseTime::default(),
+            net: Mutex::new(CaseNet::default()),
             // SAFETY: `body` is the running fiber, which calls this.
             shared: unsafe { body.ctx() }.sched.runtime().map(Arc::downgrade),
             #[cfg(test)]
@@ -1939,6 +1997,7 @@ pub(crate) fn opened(me: &ExecCtx, case: &CaseRef, keep_output: bool) {
 ///    ([`wait_for_members`]), in a park that a pending cancellation
 ///    cannot break, with D-786's fallback counted on the test's group;
 /// 4. the case's timers are cleared, and D-2031's real timer cancelled;
+///    then its network is cleared (D-2222);
 /// 5. the case's children are ended (`process::registry::end_case`);
 /// 6. the case's capture goes with its group, below, for a run that drops
 ///    its output; a kept run's output is the test's already;
@@ -1994,6 +2053,7 @@ fn closing(me: &ExecCtx, case: &CaseRef) {
     // 4.
     case.time.clear();
     case.inner.lock().real.cancel_timer();
+    net::clear(case);
     // 5.
     #[cfg(unix)]
     crate::process::registry::end_case(me, case.id);
@@ -2816,6 +2876,62 @@ impl CaseSched {
     fn monotonic(&self) -> (i64, i64) {
         self.time.monotonic()
     }
+
+    /// A world choice of the case's network among `candidates` at the
+    /// decision point `op` of `me`, the running fiber, with its world
+    /// line ([`CaseInner::network_choice`]): the choice, 0 when the case
+    /// takes no turns any more (D-2051), drains (D-2050, D-2058), or when
+    /// `me` is not its acting member, so that only the fiber that holds the
+    /// turn records a choice. Under the case's lock; the caller holds no
+    /// lock of the network (D-2222).
+    fn network_choice(
+        &self,
+        me: &ExecCtx,
+        candidates: usize,
+        op: &'static str,
+        line: impl FnOnce(usize, &str, &str) -> String,
+    ) -> usize {
+        if candidates < 2 {
+            return 0;
+        }
+        let failing = self.failing_drains();
+        let mut inner = self.inner.lock();
+        if !inner.takes_turns() {
+            return 0;
+        }
+        if failing {
+            inner.drain_failing();
+        }
+        let acting = inner.acting;
+        let fiber = FiberRef::from_ctx(me);
+        if inner
+            .member_mut(fiber)
+            .is_none_or(|member| acting != Some(member.number))
+        {
+            return 0;
+        }
+        inner.network_choice(me, candidates, op, line)
+    }
+
+    /// A fault of the case's network among `candidates`, as
+    /// [`CaseSched::network_choice`] makes a world choice: a refusal, a reset
+    /// or a piece's delay (D-1843, D-2220). 0, no fault, and nothing
+    /// recorded when the case does not draw faults: `with_network_faults` was
+    /// not in force when its property started, so a token recorded without
+    /// it replays unchanged. Under the case's lock; the caller holds no lock
+    /// of the network (D-2222).
+    fn fault_choice(
+        &self,
+        me: &ExecCtx,
+        candidates: usize,
+        op: &'static str,
+        line: impl FnOnce(usize, &str, &str) -> String,
+    ) -> usize {
+        if !self.faults {
+            return 0;
+        }
+        self.network_choice(me, candidates, op, line)
+    }
 }
 
 /// [`case_hooks::decide_here`] and [`case_hooks::decide_yield`] in a case,
@@ -3063,5 +3179,20 @@ impl CaseSched {
     /// The case's timers that are pending (D-1836).
     pub(crate) fn timers_pending(&self) -> usize {
         self.time.pending()
+    }
+
+    /// Dissolves the case now, as the finish's fallback does (D-2051): it
+    /// holds no member any more, and the members it held are placed, from
+    /// `me`'s worker; the fibers then run in parallel, and its decisions
+    /// choose nothing.
+    pub(crate) fn dissolve_now(&self, me: &ExecCtx) {
+        let held = self.inner.lock().dissolve();
+        let Some(shared) = me.sched.runtime() else {
+            return;
+        };
+        let from = current_worker(shared);
+        for fiber in held {
+            shared.place_runnable(fiber, from, Where::Local);
+        }
     }
 }

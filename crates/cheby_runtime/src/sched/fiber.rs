@@ -102,12 +102,29 @@ pub(crate) enum WaitOp {
     /// sleep, past D-891's cap, can appear in a report: a shorter one arms
     /// a timer, which counts as pending work (D-857).
     Sleep = 7,
+    /// `net::accept` on a case's listener with an empty backlog (D-2223).
+    /// Outside a case a socket's wait records no site (D-1059).
+    Accept = 8,
+    /// `net::connect` to a case's listener whose backlog is full (D-2219,
+    /// D-2223).
+    Connect = 9,
+    /// `net::read_bytes` on a case's connection with nothing to read
+    /// (D-2223).
+    ReadBytes = 10,
+    /// `net::write_bytes` on a case's connection, at 64 KiB unread or
+    /// behind another fiber's write (D-2223).
+    WriteBytes = 11,
+    /// `net::shutdown_write` on a case's connection, behind a write in
+    /// progress (D-2223).
+    ShutdownWrite = 12,
 }
 
 impl WaitOp {
     /// D-858's name: `channel::send`, `channel::receive`, `fiber::join`,
-    /// `selector::select`, `fiber::scope`, `fiber::timeout`, or
-    /// `time::sleep` (D-1058).
+    /// `selector::select`, `fiber::scope`, `fiber::timeout`,
+    /// `time::sleep` (D-1058), or one of a case's network: `net::accept`,
+    /// `net::connect`, `net::read_bytes`, `net::write_bytes` or
+    /// `net::shutdown_write` (D-1838, D-2223).
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Send => "channel::send",
@@ -117,6 +134,11 @@ impl WaitOp {
             Self::Scope => "fiber::scope",
             Self::Timeout => "fiber::timeout",
             Self::Sleep => "time::sleep",
+            Self::Accept => "net::accept",
+            Self::Connect => "net::connect",
+            Self::ReadBytes => "net::read_bytes",
+            Self::WriteBytes => "net::write_bytes",
+            Self::ShutdownWrite => "net::shutdown_write",
         }
     }
 
@@ -130,6 +152,11 @@ impl WaitOp {
             Self::Scope => 5,
             Self::Timeout => 6,
             Self::Sleep => 7,
+            Self::Accept => 8,
+            Self::Connect => 9,
+            Self::ReadBytes => 10,
+            Self::WriteBytes => 11,
+            Self::ShutdownWrite => 12,
         }
     }
 
@@ -144,6 +171,11 @@ impl WaitOp {
             5 => Some(Self::Scope),
             6 => Some(Self::Timeout),
             7 => Some(Self::Sleep),
+            8 => Some(Self::Accept),
+            9 => Some(Self::Connect),
+            10 => Some(Self::ReadBytes),
+            11 => Some(Self::WriteBytes),
+            12 => Some(Self::ShutdownWrite),
             _ => None,
         }
     }
@@ -884,3 +916,7 @@ unsafe extern "C" fn fiber_start(arg: *mut c_void) -> ! {
     park(ctx, AfterSwitch::Exit);
     fatal(format_args!("a finished fiber was resumed"))
 }
+
+#[cfg(test)]
+#[path = "fiber_tests.rs"]
+mod tests;

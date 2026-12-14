@@ -1,9 +1,9 @@
 //! Property tests (D-1800). A property runs a body many times, each time on
 //! values drawn from the generators of `std::gen`, and fails when a run fails.
-//! One run is a case (D-1802). Three waves of D-1847 are built: properties run,
-//! skip, give up, label their cases, and shrink a failing case and report it
-//! with a token that replays it (wave 1); a case is a controlled world (wave 2,
-//! D-1832); and machines check a system against a model (wave 3, D-1844).
+//! One run is a case (D-1802). The four waves of D-1847 are built: properties
+//! run, skip, give up, label, shrink a failing case and report it with a token
+//! (wave 1); a case is a controlled world (wave 2, D-1832); machines check a
+//! system against a model (wave 3, D-1844); a case has a network (wave 4, D-1842).
 //! Under `cheby test` a property runs its entries of `cheby.failures` first,
 //! and gives the session its verdict on each and the case it reports, which
 //! `cheby test` writes to the file (D-1829, D-1973).
@@ -92,6 +92,10 @@ priv const replay_token: context::Key<Option<String>> = context::key_without_def
 /// D-2045).
 priv const timer_races: context::Key<Bool> = context::key(False)
 
+/// Whether `with_network_faults` is in force: `False` outside it (D-1843,
+/// D-2220).
+priv const network_faults: context::Key<Bool> = context::key(False)
+
 // Kernels
 
 /// Starts a property on the calling fiber and returns its number, from 1 on
@@ -130,9 +134,9 @@ fn sys_session_name() -> String
 /// Opens a case in `mode`, 0 to generate, 1 lenient and 2 strict, with the
 /// record `prefix` and the world choices `world` to replay and the fresh-stream
 /// state `stream`. `flags` has bit 1 when its draws render their lines, 2 when it
-/// writes to the test's capture rather than to one of its own, and 4 when timers
-/// race. The calling fiber is the case's first fiber (D-1962, D-1963, D-1986,
-/// D-2038, D-2045).
+/// writes to the test's capture rather than to one of its own, 4 when timers
+/// race and 8 when the network draws its faults. The calling fiber is the case's
+/// first fiber (D-1962, D-1963, D-1986, D-2038, D-2045, D-2220).
 @std_context
 @external(native, "cheby_property_sys_case_begin")
 @external(js, "./property.mjs", "sys_case_begin")
@@ -748,6 +752,22 @@ pub fn with_replay<R>(token: String, body: fn() -> R) -> R {
 /// may not replay without it (D-1810, D-2045).
 pub fn with_timer_races<R>(body: fn() -> R) -> R {
   context::provide(timer_races, True, body)
+}
+
+/// Runs `body`, and in the cases of the properties that start inside it the
+/// simulated network also draws faults: a `net::connect` that finds a listener
+/// may be refused, a `net::read_bytes` or `net::write_bytes` may fail with a
+/// reset, for which `io::is_connection_reset` holds, and each delivered piece of
+/// data may arrive late, by 1 ms up to 60 s of the case's clock, after the data
+/// written before it (D-1843, D-2220). A reset drops the data in flight and
+/// unread in both directions, and every later read or non-empty write on either
+/// end fails with it, while a `close` still succeeds (D-2220, D-2230). The
+/// first option of every fault is no fault, so shrinking removes the faults a
+/// failure does not need. The setting is read when a property starts, and a
+/// token does not record it, so a token written under it may not replay without
+/// it (D-1810, D-2045, D-2220).
+pub fn with_network_faults<R>(body: fn() -> R) -> R {
+  context::provide(network_faults, True, body)
 }
 
 test "a token that is no token fails the property" {
@@ -2170,7 +2190,8 @@ type Place {
 
 /// One running property: its number, its number of cases, the run's seed,
 /// its body, where `Some` is the debug text of an `Err` of a `try_` body, its
-/// place, and whether its timers race (D-2045).
+/// place, whether its timers race (D-2045) and whether its network draws faults
+/// (D-2220).
 type Run {
   number: Int,
   cases: Int,
@@ -2178,6 +2199,7 @@ type Run {
   body: fn() -> Option<String>,
   place: Place,
   races: Bool,
+  faults: Bool,
 }
 
 /// What a property has seen so far: the generated cases that ran, the ones it
@@ -2270,6 +2292,11 @@ const not_deterministic_verdict: Int = 3
 /// The runs a shrink may spend (D-1805).
 const shrink_budget: Int = 2000
 
+/// The tries that each of two passes of a round on the world choices makes at
+/// most: the positions that the one-choice worlds try (D-2239), and the cuts
+/// that cutting the tail tries before it stops (D-2241).
+const world_pass_tries: Int = 64
+
 /// The core of the four entry points: starts a property at `path`:`line`:`column`
 /// and runs its cases, or the one case of a `with_replay` token (D-1813,
 /// D-1964, D-1968).
@@ -2286,8 +2313,8 @@ fn run_at(body: fn() -> Option<String>, path: String, line: Int, column: Int) {
 
 /// Starts a property of `body` called at `place`: its number, which is refused
 /// while another property runs (D-1813, D-1964), its count of cases, the run's
-/// seed, and whether `with_timer_races` is in force, read here once (D-1810,
-/// D-2045).
+/// seed, and whether `with_timer_races` and `with_network_faults` are in
+/// force, read here once (D-1810, D-2045, D-2220).
 fn started(body: fn() -> Option<String>, place: Place) -> Run {
   let number = sys_property_start()
   guard number != 0 else {
@@ -2297,7 +2324,8 @@ fn started(body: fn() -> Option<String>, place: Place) -> Run {
   let cases = option::unwrap_or(context::get(case_count), sys_session_cases())
   let seed = sys_session_seed()
   let races = context::get(timer_races)
-  Run { number, cases, seed, body, place, races }
+  let faults = context::get(network_faults)
+  Run { number, cases, seed, body, place, races, faults }
 }
 
 /// The generated cases of `run`, from its stream (D-1807), and the tally they
@@ -2377,17 +2405,17 @@ fn skip_limit(cases: Int) -> Int {
 }
 
 /// One case of `run` in `mode`: its two seeds, then the body in a scope of its
-/// own (D-1961), with its timers racing when the run's do (D-2045). Returns the
-/// bits of `sys_case_end` and how the body ended. The scope opens inside the
-/// case, never around its begin (D-1986). A generated case draws its seeds from
-/// its stream; a replayed one reads them, and one whose record cannot give them
-/// ends at once, overrun.
+/// own (D-1961), with its timers racing and its network drawing faults when the
+/// run's do (D-2045, D-2220). Returns the bits of `sys_case_end` and how the
+/// body ended. The scope opens inside the case, never around its begin
+/// (D-1986). A generated case draws its seeds from its stream; a replayed one
+/// reads them, and one whose record cannot give them ends at once, overrun.
 fn run_case(mode: Mode, run: Run) -> (Int, Ended) {
   case mode {
     Generated(generator) => {
       let (stream_seed, seeded) = random::next_int_between(generator, 0, int::max_safe)
       let (hash_seed, rest) = random::next_int_between(seeded, 0, int::max_safe)
-      sys_case_begin(0, [], [], rest.state, case_flags(False, False, run.races))
+      sys_case_begin(0, [], [], rest.state, case_flags(False, False, run.races, run.faults))
       let _ = sys_case_note(stream_seed)
       let _ = sys_case_note(hash_seed)
       run_body(stream_seed, hash_seed, run.body)
@@ -2409,7 +2437,7 @@ fn replay_case(
   keep_output: Bool,
   run: Run,
 ) -> (Int, Ended) {
-  sys_case_begin(code, record, world, 0, case_flags(render, keep_output, run.races))
+  sys_case_begin(code, record, world, 0, case_flags(render, keep_output, run.races, run.faults))
   let stream_seed = sys_case_read(int::max_safe)
   guard stream_seed >= 0 else {
     (sys_case_end(False), Ok(None))
@@ -2424,10 +2452,11 @@ fn replay_case(
 }
 
 /// The flags of `sys_case_begin` for a case whose draws render their lines when
-/// `render`, that keeps its output when `keep_output` and whose timers race when
-/// `races` (D-1962, D-2045).
-fn case_flags(render: Bool, keep_output: Bool, races: Bool) -> Int {
-  flag(render, 1) + flag(keep_output, 2) + flag(races, 4)
+/// `render`, that keeps its output when `keep_output`, whose timers race when
+/// `races` and whose network draws faults when `faults` (D-1962, D-2045,
+/// D-2220).
+fn case_flags(render: Bool, keep_output: Bool, races: Bool, faults: Bool) -> Int {
+  flag(render, 1) + flag(keep_output, 2) + flag(races, 4) + flag(faults, 8)
 }
 
 /// `bit` when `on`, else 0.
@@ -2741,9 +2770,9 @@ fn shrinking(found: Found) -> Shrinking {
 }
 
 /// Shrinks the failing case of `state` by rounds of the four passes of
-/// D-1987 on its drawn choices, then the world of zeros and the three passes
-/// of D-2048 on its world choices (D-2095), until a round finds nothing simpler
-/// or the budget is spent.
+/// D-1987 on its drawn choices, then the world of zeros, the cut of the tail,
+/// the three passes of D-2048 and the one-choice worlds on its world choices
+/// (D-2095, D-2239), until a round finds nothing simpler or the budget is spent.
 fn shrink(run: Run, state: Shrinking) -> Shrinking {
   let deleted = delete_spans(run, state, 0)
   let singles = delete_choices(run, deleted, 2)
@@ -2860,16 +2889,18 @@ fn halfway(passing: Int, failing: Int) -> Int {
 
 /// The passes of a round on the world choices, after the drawn ones (D-2048):
 /// first the world of the same length with every choice 0, tried once, then
-/// deletes each choice, sets runs of choices to 0, and lowers each choice
-/// toward 0, on the world without its trailing zeros, which a replay reads
-/// past its end (D-2047, D-2095). Each candidate replays the best drawn record.
-/// The zeroing pass skips its first size, the whole world, when its one
-/// candidate would be the world of zeros again.
+/// cuts the tail, deletes each choice, sets runs of choices to 0, lowers each
+/// choice toward 0, and tries the one-choice worlds, on the world without its
+/// trailing zeros, which a replay reads past its end (D-2047, D-2095, D-2239).
+/// Each candidate replays the best drawn record. The zeroing pass skips its
+/// first size, the whole world, when its one candidate would be the world of
+/// zeros again.
 fn shrink_world(run: Run, state: Shrinking) -> Shrinking {
   let world = best_world(state)
   let zeros = list::repeat(0, list::length(world))
   let (_, tried) = attempt(run, state, state.best.record, zeros)
-  let deleted = delete_world_choices(run, tried, 0)
+  let cut = cut_world_tail(run, tried, 0, 0)
+  let deleted = delete_world_choices(run, cut, 0)
   let length = list::length(best_world(deleted))
   // The zeroing pass's first size, the whole world, tries only the world of
   // zeros, which this round tried already when the best case has not changed.
@@ -2879,7 +2910,46 @@ fn shrink_world(run: Run, state: Shrinking) -> Shrinking {
     False => length
   }
   let zeroed = zero_world_runs(run, deleted, size)
-  lower_world_choices(run, zeroed, 0)
+  let lowered = lower_world_choices(run, zeroed, 0)
+  one_choice_worlds(run, lowered, 0)
+}
+
+/// The pass before deletion: for each non-zero world choice from `index` on
+/// but the last, shortest first, the world cut after it, which sets every later
+/// choice to 0, until one is kept (D-2239) or `world_pass_tries` were tried (D-2241). A
+/// deletion moves every later choice one decision earlier, so it can lose a
+/// choice that a cut keeps.
+fn cut_world_tail(run: Run, state: Shrinking, index: Int, tries: Int) -> Shrinking {
+  let world = best_world(state)
+  guard index + 1 < list::length(world)
+    && tries < world_pass_tries
+    && state.runs < shrink_budget else {
+    state
+  }
+  let guard Some(choice) = list::get(world, index) else {
+    state
+  }
+  guard choice > 0 else {
+    cut_world_tail(run, state, index + 1, tries)
+  }
+  let (kept, next) = attempt(run, state, state.best.record, list::take(world, index + 1))
+  case kept {
+    True => next
+    False => cut_world_tail(run, next, index + 1, tries + 1)
+  }
+}
+
+/// The pass after lowering: for each position from `index` below the world's
+/// length and below `world_pass_tries`, the world of zeros up to it followed by
+/// a 1, the case in which every decision goes the default way but one (D-2239).
+fn one_choice_worlds(run: Run, state: Shrinking, index: Int) -> Shrinking {
+  let length = list::length(best_world(state))
+  guard index < length && index < world_pass_tries && state.runs < shrink_budget else {
+    state
+  }
+  let candidate = list::append(list::repeat(0, index), [1])
+  let (_, next) = attempt(run, state, state.best.record, candidate)
+  one_choice_worlds(run, next, index + 1)
 }
 
 /// The world choices of the best case of `state`, without their trailing
@@ -3331,6 +3401,20 @@ test "with_cases of zero runs one case" {
   assert tally.skipped == 0
 }
 
+// The setting is read once, when a property starts, into its run (D-1810,
+// D-2220).
+test "with_network_faults is in force only inside it" {
+  let place = Place { path: "", line: 0, column: 0 }
+  let body = fn() { None }
+  let inside = with_network_faults(fn() { started(body, place) })
+  sys_property_end()
+  let outside = started(body, place)
+  sys_property_end()
+  assert inside.faults
+  assert !outside.faults
+  assert case_flags(False, False, False, True) == 8
+}
+
 // An outer timeout cancels even a body that reaches no decision point (D-2058),
 // and the next property runs (D-1985).
 test "a property that a timeout cancels lets the next one run" {
@@ -3690,6 +3774,67 @@ test "a long world whose failure needs no switch shrinks to none" {
   let lines = string::split(message, "\n")
   assert !list::any(lines, fn(line) { string::starts_with(line, "  switch ") })
   assert string::contains(message, "shrunk in 1 run\n")
+}
+
+/// Sends `id` on `tx` `count` times, and yields after each send.
+fn send_turns(tx: channel::Sender<Int>, id: Int, count: Int) {
+  guard count > 0 else {
+    Nil
+  }
+  let _ = channel::send(tx, id)
+  fiber::yield_now()
+  send_turns(tx, id, count - 1)
+}
+
+// D-2239, D-2048: a failure that one switch causes shrinks to the world of that
+// one choice, which the one-choice worlds try; the passes of deletion, zeroing
+// and lowering alone end at a longer world.
+test "a failure that one switch causes shrinks to a world of one choice" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- check()
+    let (tx, rx) = channel::new::<Int>(9)
+    let assert Ok(_) = fiber::scope(fn(s) {
+      let first = fiber::spawn(s, fn() { send_turns(tx, 1, 3) })
+      let second = fiber::spawn(s, fn() { send_turns(tx, 2, 3) })
+      let third = fiber::spawn(s, fn() { send_turns(tx, 3, 3) })
+      fiber::join(first)
+      fiber::join(second)
+      fiber::join(third)
+    })
+    let assert Ok(_) = channel::receive(rx)
+    assert channel::receive(rx) != Ok(1)
+  })
+  let assert Some((_, token)) = string::split_once(fiber::message(failure), "replay: ")
+  let assert Ok((_, world, _)) = decode_token(token)
+  assert world == [1]
+}
+
+// D-2239, D-2048: a world far longer than the budget of runs, whose failure
+// needs one early switch, is cut to a short world; deletion alone would spend
+// the budget on the long world first.
+test "a long world whose failure needs one early switch is cut short" {
+  let assert Err(failure) = fiber::scope(fn(_) {
+    use <- check()
+    let (tx, rx) = channel::new::<Int>(2)
+    let assert Ok(_) = fiber::scope(fn(s) {
+      let first = fiber::spawn(s, fn() {
+        let _ = channel::send(tx, 1)
+        after_yields(1500, Nil)
+      })
+      let second = fiber::spawn(s, fn() {
+        let _ = channel::send(tx, 2)
+        after_yields(1500, Nil)
+      })
+      fiber::join(first)
+      fiber::join(second)
+    })
+    assert channel::receive(rx) != Ok(2)
+  })
+  let message = fiber::message(failure)
+  assert !string::contains(message, "shrunk in {shrink_budget} runs")
+  let assert Some((_, token)) = string::split_once(message, "replay: ")
+  let assert Ok((_, world, _)) = decode_token(token)
+  assert list::length(world) <= 3
 }
 
 // D-1997, D-1998, D-2049, D-2053: an ending of D-2049 takes the place of the

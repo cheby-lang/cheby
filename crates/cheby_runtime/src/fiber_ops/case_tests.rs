@@ -53,6 +53,7 @@ const KEPT: CaseFlags = CaseFlags {
     render: false,
     keep_output: true,
     races: false,
+    faults: false,
 };
 
 /// The rounds of each world that the tests of an order run at each of

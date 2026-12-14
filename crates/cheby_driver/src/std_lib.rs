@@ -321,17 +321,10 @@ pub const PLANNED_STD_MODULES: &[&str] = &[];
 /// in `std::gen` and its area modules in wave 1 of property testing
 /// (D-1847, D-2016), and so have the page's tests of the controlled cases
 /// of wave 2 (D-2061), and so has the machines' test of wave 3 (D-1844,
-/// D-1845). What is left waits for wave 4. An entry's comment names what
-/// its test needs and the package that brings it.
-pub const PENDING_SPEC_TESTS: &[(&str, &str, &str)] = &[
-    // The page's test of `std::property` that needs its last wave, the
-    // simulated network of wave 4 (D-1847, D-1988).
-    (
-        "property",
-        "a connect inside a case reaches only the listeners of the case",
-        "M4",
-    ),
-];
+/// D-1845), and so has the network's test of wave 4, in `std::gen::web`
+/// (D-2227). An entry's comment names what its test needs and the package
+/// that brings it.
+pub const PENDING_SPEC_TESTS: &[(&str, &str, &str)] = &[];
 
 include!(concat!(env!("OUT_DIR"), "/std_hashes.rs"));
 
@@ -895,7 +888,16 @@ mod tests {
     /// (D-2023). `std::gen::clock` imports `std::property`,
     /// `std::selector`, `std::channel` and `std::fiber` for the page
     /// test that sleeps inside a case and the properties of `std::time`
-    /// and `std::selector` (D-2034).
+    /// and `std::selector` (D-2034). `std::gen::web` imports `std::io`
+    /// and `std::net` for the network's tests inside a case, which
+    /// `std::http` imports already, and `std::channel`, `std::fiber` and
+    /// `std::map` for its properties of the network, which `std::property`
+    /// imports already, so the front end checks no module more for a program
+    /// that imports it (D-1848, D-1984, D-2227, D-2237); this test pins the
+    /// five imports, and `gen_web_closure_is_pinned`
+    /// checks that. What such a program loads follows what the items outside
+    /// the tests mention, not the imports (D-1177), and
+    /// `gen_areas_mention_property_only_in_tests` checks that.
     #[test]
     fn gen_area_imports_are_pinned() {
         let pinned: [(&str, &[&str]); 5] = [
@@ -945,10 +947,15 @@ mod tests {
                 "gen::web",
                 &[
                     "bytes",
+                    "channel",
+                    "fiber",
                     "gen",
                     "gen::text",
                     "http",
+                    "io",
                     "list",
+                    "map",
+                    "net",
                     "property",
                     "string",
                     "url",
@@ -970,6 +977,133 @@ mod tests {
             let closure = std_closure(path);
             assert!(!closure.contains(&path), "std::{path} reaches itself");
         }
+    }
+
+    /// The import closure of `std::gen::web` is pinned exactly, as it was
+    /// when the network's tests first came into the module: the imports of
+    /// its properties of the network add no module to it, so the front end
+    /// checks no module more for a program that imports `std::gen::web`
+    /// (D-1848, D-1984, D-2227). It says nothing of what such a program
+    /// loads, which `gen_areas_mention_property_only_in_tests` pins. A new
+    /// import of a module in this closure, such as `std::http`, changes the
+    /// list, so it is a choice and not an accident.
+    #[test]
+    fn gen_web_closure_is_pinned() {
+        let pinned = [
+            "base64",
+            "bigint",
+            "bool",
+            "bytes",
+            "channel",
+            "context",
+            "duration",
+            "f32",
+            "fiber",
+            "file",
+            "filepath",
+            "float",
+            "gen",
+            "gen::text",
+            "hex",
+            "http",
+            "i16",
+            "i32",
+            "i64",
+            "i8",
+            "int",
+            "io",
+            "json",
+            "json::decode",
+            "json::tree",
+            "list",
+            "map",
+            "net",
+            "nil",
+            "ops",
+            "option",
+            "order",
+            "property",
+            "random",
+            "result",
+            "set",
+            "string",
+            "time",
+            "time::instant",
+            "u16",
+            "u32",
+            "u64",
+            "u8",
+            "url",
+        ];
+        assert_eq!(
+            std_closure("gen::web"),
+            pinned,
+            "the modules that std::gen::web reaches through its imports"
+        );
+    }
+
+    /// The modules that the items of the area modules outside their tests
+    /// mention: a program that loads an area module loads every module that
+    /// those items mention, and so on (D-1177), whatever the module imports.
+    /// So none of them mentions `std::property`, which only their tests use,
+    /// and a program that uses std's generators without `std::property` does
+    /// not load it (D-1984, D-2017, D-2018, D-2237). What `std::gen::web`'s
+    /// items mention is pinned exactly: the helpers of its properties of the
+    /// network mention only modules that its generators load already
+    /// (D-1848, D-2227, D-2237).
+    #[test]
+    fn gen_areas_mention_property_only_in_tests() {
+        let mut sources = SourceMap::new();
+        let mut diagnostics = Vec::new();
+        let package = crate::test::std_test_package(&mut sources, &mut diagnostics).unwrap();
+        let front = crate::frontend::run(
+            package,
+            crate::frontend::Mode::StdTests,
+            &mut sources,
+            &mut diagnostics,
+        )
+        .unwrap();
+        let summaries = crate::load_set::Summaries::new(&front).unwrap();
+        let path_of = |module: cheby_iface::ModuleId| {
+            let path = front.modules.get(module).unwrap().path.to_string();
+            path.strip_prefix("std::")
+                .map_or_else(|| path.clone(), str::to_owned)
+        };
+        let mut seen = Vec::new();
+        for &module in &front.order {
+            if front.modules.get(module).unwrap().package != cheby_iface::PackageId::STD {
+                continue;
+            }
+            let path = path_of(module);
+            if !GEN_AREAS.contains(&path.as_str()) {
+                continue;
+            }
+            let mut mentioned: Vec<String> = summaries
+                .mentioned_modules(module)
+                .unwrap()
+                .into_iter()
+                .filter(|&m| m != cheby_iface::ModuleId::BUILTIN && m != module)
+                .map(path_of)
+                .collect();
+            mentioned.sort_unstable();
+            assert!(
+                !mentioned.iter().any(|m| m == "property"),
+                "an item of std::{path} outside its tests mentions std::property"
+            );
+            if path == "gen::web" {
+                let pinned = [
+                    "bytes", "channel", "fiber", "gen", "http", "int", "io", "list", "map", "net",
+                    "string", "url",
+                ];
+                assert_eq!(
+                    mentioned, pinned,
+                    "the modules that the items of std::gen::web outside its tests mention"
+                );
+            }
+            seen.push(path);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, GEN_AREAS);
     }
 
     /// The closure of `std::property` is pinned exactly: it holds

@@ -1301,6 +1301,7 @@ fn select_in_a_case_chooses_among_equal_timer_arms_by_its_world() {
                 render: true,
                 keep_output: true,
                 races: false,
+                faults: false,
             };
             property::begin_case(me, Mode::Lenient, Vec::new(), world, 0, flags);
             let case = property::case_ref(me).unwrap();

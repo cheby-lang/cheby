@@ -20,7 +20,7 @@
 
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -88,18 +88,18 @@ fn run_root(threads: usize, body: impl FnOnce(&ExecCtx) -> u64 + Send + 'static)
 }
 
 /// A listener on `127.0.0.1` and a port the system chooses.
-fn listening(me: &ExecCtx) -> Arc<ListenerState> {
+fn listening(me: &ExecCtx) -> Arc<OsListener> {
     Arc::new(listen_on(me, &rt(me), "127.0.0.1", 0).unwrap().unwrap())
 }
 
 /// The loopback address of `listener`.
-fn address_of(listener: &ListenerState) -> SocketAddr {
+fn address_of(listener: &OsListener) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], listener.port))
 }
 
 /// A connected loopback pair: the fiber's `Connection` state, accepted,
 /// and the host's blocking `std` end.
-fn pair(me: &ExecCtx) -> (Arc<ConnectionState>, TcpStream) {
+fn pair(me: &ExecCtx) -> (Arc<OsConnection>, TcpStream) {
     let listener = listening(me);
     let host = TcpStream::connect(address_of(&listener)).unwrap();
     let connection = accept_on(me, &rt(me), &listener).unwrap().unwrap();
@@ -135,7 +135,7 @@ fn got<T>(
 
 /// Spawns into `scope` a fiber that accepts on `listener`, then reads one
 /// byte of the connection it got; records the outcome in `slot`.
-fn spawn_accepter(me: &ExecCtx, scope: Word, listener: &Arc<ListenerState>, slot: &Slot) -> Word {
+fn spawn_accepter(me: &ExecCtx, scope: Word, listener: &Arc<OsListener>, slot: &Slot) -> Word {
     let (listener, slot) = (Arc::clone(listener), Arc::clone(slot));
     spawn_into(me, scope, move |me| {
         let accepted = accept_on(me, &rt(me), &listener);
@@ -157,7 +157,7 @@ fn spawn_accepter(me: &ExecCtx, scope: Word, listener: &Arc<ListenerState>, slot
 fn spawn_reader(
     me: &ExecCtx,
     scope: Word,
-    connection: &Arc<ConnectionState>,
+    connection: &Arc<OsConnection>,
     limit: i64,
     slot: &Slot,
 ) -> Word {
@@ -179,7 +179,7 @@ fn spawn_reader(
 fn spawn_writer(
     me: &ExecCtx,
     scope: Word,
-    connection: &Arc<ConnectionState>,
+    connection: &Arc<OsConnection>,
     data: Vec<u8>,
     slot: &Slot,
 ) -> Word {
@@ -1081,7 +1081,7 @@ fn net_listen_uses_the_first_address() {
         let seen = Arc::clone(&seen);
         run_root(2, move |me| {
             let runtime = rt(me);
-            let ip_of = |state: &ListenerState| {
+            let ip_of = |state: &OsListener| {
                 state
                     .socket
                     .current()
@@ -1401,16 +1401,328 @@ mod tls {
     }
 }
 
-/// D-1969: in a case of a property, `net::listen`, `net::connect` and the
-/// TLS connect panic first, before the scheduler rule, a name lookup or a
-/// socket; outside the case `listen` works as before.
+/// D-1842, D-2222, D-2225: the table's `net_listen` and `net_connect` make
+/// the case's own objects, and the kernels serve a case's `Listener` through
+/// its trait: port 0 gives 49152 and then 49153, a port outside 0 to 65535
+/// and a host that is empty or holds U+0000 are kind 13 for both, before a
+/// connect is refused, a connect that finds no listener is refused,
+/// `local_port` answers before and after a close, a second close and an
+/// accept after the close are kind 12, port 0 gives every port up to 65535
+/// once and then kind 10, the finish does not reset the counter, and
+/// nothing leaks.
 #[test]
 #[cfg_attr(
     windows,
     ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
 )]
-fn net_listen_and_connect_in_a_case_panic() {
-    run_root(2, |me| {
+fn net_kernels_serve_a_listener_of_the_case() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let runtime = detached_tests::runtime(2);
+    let domain = Domain::new();
+    let outcome = {
+        let seen = Arc::clone(&seen);
+        detached_tests::root_outcome(&runtime, &domain, move |me| {
+            let ctx = ctx_of(me);
+            let (mut lines, case) = in_a_case(me, || {
+                let case = case_hooks::of(me).unwrap();
+                let made = case.net_listen(me, "127.0.0.1", 0).unwrap();
+                // SAFETY: the running fiber's context.
+                let listener = unsafe {
+                    handles::new_handle(ctx, HandleKind::Listener, ListenerState::Case(made))
+                };
+                let kinds = [
+                    case.net_listen(me, "localhost", 0)
+                        .map(|next| i64::from(next.port())),
+                    case.net_listen(me, "127.0.0.1", 65_536).map(|_| 0),
+                    case.net_listen(me, "127.0.0.1", -1).map(|_| 0),
+                    case.net_listen(me, "", 1).map(|_| 0),
+                    case.net_listen(me, "local\0host", 1).map(|_| 0),
+                    case.net_connect(me, "127.0.0.1", 65_536)
+                        .unwrap()
+                        .map(|_| 0),
+                    case.net_connect(me, "127.0.0.1", -1).unwrap().map(|_| 0),
+                    case.net_connect(me, "", 1).unwrap().map(|_| 0),
+                    case.net_connect(me, "local\0host", 1).unwrap().map(|_| 0),
+                    case.net_connect(me, "127.0.0.1", 1).unwrap().map(|_| 0),
+                ];
+                let mut lines: Vec<String> = kinds
+                    .iter()
+                    .map(|kind| format!("{:?}", kind.as_ref().map_err(|error| error.kind)))
+                    .collect();
+                // SAFETY: the running fiber's context and a live `Listener`.
+                lines.push(unsafe { cheby_net_sys_local_port(ctx, listener) }.to_string());
+                // SAFETY: as above.
+                let closed = result_of(unsafe { cheby_net_sys_close_listener(ctx, listener) });
+                lines.push(format!("{}", closed == Ok(values::nil())));
+                // SAFETY: as above.
+                let again = result_of(unsafe { cheby_net_sys_close_listener(ctx, listener) });
+                lines.push(format!("{:?}", again.map_err(pair_of)));
+                // SAFETY: as above.
+                let accepted = result_of(unsafe { cheby_net_sys_accept(ctx, listener) });
+                lines.push(format!("{:?}", accepted.map_err(pair_of)));
+                // SAFETY: as above.
+                lines.push(unsafe { cheby_net_sys_local_port(ctx, listener) }.to_string());
+                // SAFETY: owned by the test.
+                unsafe { rc::drop(listener) };
+                // Port 0 goes on from 49154 to 65535, each port once.
+                let mut next = 49_154_u32;
+                let end = loop {
+                    match case.net_listen(me, "127.0.0.1", 0) {
+                        Ok(made) if u32::from(made.port()) == next => next += 1,
+                        other => break other.map(|made| made.port()),
+                    }
+                };
+                lines.push(format!("{next} {:?}", end.map_err(|error| error.kind)));
+                (lines, case)
+            });
+            // The finish cleared the network but not its counter.
+            let after = case.net_listen(me, "127.0.0.1", 0).map(|made| made.port());
+            lines.push(format!("{:?}", after.map_err(|error| error.kind)));
+            *seen.lock() = lines;
+            0
+        })
+    };
+    runtime.shutdown();
+    assert_eq!(outcome, EntryOutcome::Returned(0));
+    let closed = format!("{:?}", Err::<Word, _>((12_i64, String::new())));
+    assert_eq!(
+        *seen.lock(),
+        [
+            "Ok(49153)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(13)".to_owned(),
+            "Err(8)".to_owned(),
+            "49152".to_owned(),
+            "true".to_owned(),
+            closed.clone(),
+            closed,
+            "49152".to_owned(),
+            "65536 Err(10)".to_owned(),
+            "Err(10)".to_owned(),
+        ]
+    );
+    assert_eq!(domain.live_objects(), 0, "objects leaked");
+}
+
+/// A connection of a case's network for the tests of the kernels' arms: it
+/// reads back what was written to it, ends after its `shutdown_write`, and
+/// counts its drop in `dropped`.
+#[derive(Debug)]
+struct EchoConnection {
+    /// What was written and not read yet.
+    unread: Mutex<Vec<u8>>,
+    /// Whether `shutdown_write` ran.
+    shut: AtomicBool,
+    /// Whether `close` ran.
+    closed: AtomicBool,
+    /// The drops of the test's case objects.
+    dropped: Arc<AtomicUsize>,
+}
+
+impl CaseConnection for EchoConnection {
+    fn read(&self, _: &ExecCtx, limit: i64) -> Worked<Option<Vec<u8>>> {
+        let mut unread = self.unread.lock();
+        if unread.is_empty() {
+            return Ok(if self.shut.load(Ordering::Acquire) {
+                Ok(None)
+            } else {
+                Err(NetError::fixed(KIND_CLOSED))
+            });
+        }
+        let take = usize::try_from(limit).unwrap_or(0).min(unread.len());
+        Ok(Ok(Some(unread.drain(..take).collect())))
+    }
+
+    fn write(&self, _: &ExecCtx, data: &[u8]) -> Worked<()> {
+        if self.shut.load(Ordering::Acquire) {
+            return Ok(Err(NetError::fixed(KIND_CLOSED)));
+        }
+        self.unread.lock().extend_from_slice(data);
+        Ok(Ok(()))
+    }
+
+    fn shutdown_write(&self, _: &ExecCtx) -> Worked<()> {
+        self.shut.store(true, Ordering::Release);
+        Ok(Ok(()))
+    }
+
+    fn close(&self) -> Result<(), NetError> {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            Err(NetError::fixed(KIND_CLOSED))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for EchoConnection {
+    fn drop(&mut self) {
+        self.dropped.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// A listener of a case's network for the same tests: every `accept`
+/// gives a new [`EchoConnection`].
+#[derive(Debug)]
+struct EchoListener {
+    /// As for [`EchoConnection`].
+    dropped: Arc<AtomicUsize>,
+}
+
+impl CaseListener for EchoListener {
+    fn port(&self) -> u16 {
+        7
+    }
+
+    fn accept(&self, _: &ExecCtx) -> Worked<Box<dyn CaseConnection>> {
+        Ok(Ok(Box::new(EchoConnection {
+            unread: Mutex::new(Vec::new()),
+            shut: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            dropped: Arc::clone(&self.dropped),
+        })))
+    }
+
+    fn close(&self) -> Result<(), NetError> {
+        Ok(())
+    }
+}
+
+impl Drop for EchoListener {
+    fn drop(&mut self) {
+        self.dropped.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// D-2222: the kernels serve a case's `Connection` through its trait.
+/// `accept` on a case's listener wraps the connection it gives in a
+/// handle; `write_bytes`, `read_bytes`, `shutdown_write` and `close`
+/// reach the connection and turn its answers into their results, an end of
+/// the stream into `None` and a failure into its pair; the handles' drops
+/// drop the case's objects, and nothing leaks.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn net_kernels_serve_a_connection_of_the_case() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let runtime = detached_tests::runtime(2);
+    let domain = Domain::new();
+    let outcome = {
+        let seen = Arc::clone(&seen);
+        let dropped = Arc::clone(&dropped);
+        detached_tests::root_outcome(&runtime, &domain, move |me| {
+            let ctx = ctx_of(me);
+            let made = EchoListener {
+                dropped: Arc::clone(&dropped),
+            };
+            // SAFETY: the running fiber's context.
+            let listener = unsafe {
+                handles::new_handle(
+                    ctx,
+                    HandleKind::Listener,
+                    ListenerState::Case(Box::new(made)),
+                )
+            };
+            // SAFETY: the running fiber's context and a live `Listener`.
+            let connection = result_of(unsafe { cheby_net_sys_accept(ctx, listener) }).unwrap();
+            let unit = |word: Word| match result_of(word) {
+                Ok(value) => format!("{}", value == values::nil()),
+                Err(pair) => format!("{:?}", pair_of(pair)),
+            };
+            let read = |limit: i64| {
+                // SAFETY: the running fiber's context and a live `Connection`.
+                match result_of(unsafe { cheby_net_sys_read_bytes(ctx, connection, limit) }) {
+                    Ok(option) => {
+                        // SAFETY: a live `Option<Bytes>` owned by the test.
+                        let data = unsafe {
+                            values::read_option(option).map(|data| {
+                                String::from_utf8_lossy(values::bytes_of(data)).into_owned()
+                            })
+                        };
+                        // SAFETY: as above.
+                        unsafe { rc::drop(option) };
+                        format!("{data:?}")
+                    }
+                    Err(pair) => format!("{:?}", pair_of(pair)),
+                }
+            };
+            let ping = values::bytes(b"ping");
+            let mut lines = Vec::new();
+            // SAFETY: the running fiber's context, a live `Connection` and a
+            // live `Bytes`.
+            lines.push(unit(unsafe {
+                cheby_net_sys_write_bytes(ctx, connection, ping)
+            }));
+            lines.push(read(2));
+            // SAFETY: the running fiber's context and a live `Connection`.
+            lines.push(unit(unsafe {
+                cheby_net_sys_shutdown_write(ctx, connection)
+            }));
+            // SAFETY: as for the first write.
+            lines.push(unit(unsafe {
+                cheby_net_sys_write_bytes(ctx, connection, ping)
+            }));
+            lines.push(read(10));
+            lines.push(read(10));
+            // SAFETY: the running fiber's context and a live `Connection`.
+            lines.push(unit(unsafe { cheby_net_sys_close(ctx, connection) }));
+            // SAFETY: as above.
+            lines.push(unit(unsafe { cheby_net_sys_close(ctx, connection) }));
+            for word in [ping, connection, listener] {
+                // SAFETY: owned by the test.
+                unsafe { rc::drop(word) };
+            }
+            *seen.lock() = lines;
+            0
+        })
+    };
+    runtime.shutdown();
+    assert_eq!(outcome, EntryOutcome::Returned(0));
+    let closed = format!("{:?}", (12_i64, String::new()));
+    assert_eq!(
+        *seen.lock(),
+        [
+            "true".to_owned(),
+            "Some(\"pi\")".to_owned(),
+            "true".to_owned(),
+            closed.clone(),
+            "Some(\"ng\")".to_owned(),
+            "None".to_owned(),
+            "true".to_owned(),
+            closed,
+        ]
+    );
+    assert_eq!(
+        dropped.load(Ordering::Acquire),
+        2,
+        "a case object was not dropped"
+    );
+    assert_eq!(domain.live_objects(), 0, "objects leaked");
+}
+
+/// D-1969, D-2215: on the thread backend, which has no runtime and so no
+/// simulated network until M6, `net::listen`, `net::connect` and the TLS
+/// connect inside a case panic first, with the socket's text, before the
+/// scheduler rule, a name lookup or a socket. The mark and the ending are
+/// tested in `property_tests`.
+#[test]
+fn net_sockets_in_a_case_on_the_thread_backend_panic() {
+    use crate::entry::{EntryConfig, EntryMode, run_task};
+    let task = || {
+        let me = crate::entry::current_fiber().unwrap();
+        assert!(
+            me.sched.runtime().is_none(),
+            "an isolated entry has no runtime"
+        );
         let ctx = ctx_of(me);
         let host = values::string("127.0.0.1");
         let raised = in_a_case(me, || {
@@ -1426,12 +1738,144 @@ fn net_listen_and_connect_in_a_case_panic() {
         });
         let socket = Some(Uncontrolled::Socket.message().to_owned());
         assert_eq!(raised, [socket.clone(), socket.clone(), socket]);
-        // SAFETY: as above.
-        let listener = result_of(unsafe { cheby_net_sys_listen(ctx, host, 0) }).unwrap();
-        for word in [host, listener] {
-            // SAFETY: owned by the test.
-            unsafe { rc::drop(word) };
-        }
-        0
-    });
+        // SAFETY: owned by the test.
+        unsafe { rc::drop(host) };
+        1
+    };
+    // SAFETY: the task's Cheby words are its own, released before it ends.
+    let outcome = unsafe { run_task(&EntryConfig::new(EntryMode::Test), task) };
+    assert_eq!(outcome.unwrap(), EntryOutcome::Returned(1));
+}
+
+/// D-1842, D-2215, D-2218, D-2222, D-2226: on a runtime, inside a case,
+/// the kernels of `std::net` work on the case's simulated network: a
+/// listener on port 0 has 49152, a connect completes before the accept,
+/// the bytes go both ways and the end of the stream follows a
+/// `shutdown_write`, a connect with no listener is refused, and the TLS
+/// connect fails with kind 100 and sends nothing. Every kernel but
+/// `local_port` counts one decision. Outside the case `listen` takes the
+/// operating system's path as before, and nothing leaks.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn net_kernels_work_on_the_network_of_a_case() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let runtime = detached_tests::runtime(2);
+    let domain = Domain::new();
+    let outcome = {
+        let seen = Arc::clone(&seen);
+        detached_tests::root_outcome(&runtime, &domain, move |me| {
+            let ctx = ctx_of(me);
+            let host = values::string("localhost");
+            let unit = |word: Word| match result_of(word) {
+                Ok(value) => format!("{}", value == values::nil()),
+                Err(pair) => format!("{:?}", pair_of(pair)),
+            };
+            let text = |word: Word| match result_of(word) {
+                Ok(option) => {
+                    // SAFETY: a live `Option<Bytes>` owned by the test.
+                    let data = unsafe {
+                        values::read_option(option).map(|data| {
+                            String::from_utf8_lossy(values::bytes_of(data)).into_owned()
+                        })
+                    };
+                    // SAFETY: as above.
+                    unsafe { rc::drop(option) };
+                    format!("{data:?}")
+                }
+                Err(pair) => format!("{:?}", pair_of(pair)),
+            };
+            let lines = in_a_case(me, || {
+                let case = property::case_ref(me).unwrap();
+                let (_, before) = case.walked();
+                let mut lines = Vec::new();
+                // SAFETY: the running fiber's context and live values,
+                // borrowed, as for every kernel call below.
+                let listener = result_of(unsafe { cheby_net_sys_listen(ctx, host, 0) }).unwrap();
+                // SAFETY: as above.
+                let port = unsafe { cheby_net_sys_local_port(ctx, listener) };
+                lines.push(format!("port {port}"));
+                // SAFETY: as above.
+                let client = result_of(unsafe { cheby_net_sys_connect(ctx, host, port) }).unwrap();
+                // SAFETY: as above.
+                let server = result_of(unsafe { cheby_net_sys_accept(ctx, listener) }).unwrap();
+                let ping = values::bytes(b"ping");
+                // SAFETY: as above.
+                lines.push(unit(unsafe {
+                    cheby_net_sys_write_bytes(ctx, client, ping)
+                }));
+                // SAFETY: as above.
+                lines.push(text(unsafe { cheby_net_sys_read_bytes(ctx, server, 10) }));
+                // SAFETY: as above.
+                lines.push(unit(unsafe { cheby_net_sys_shutdown_write(ctx, client) }));
+                // SAFETY: as above.
+                lines.push(text(unsafe { cheby_net_sys_read_bytes(ctx, server, 10) }));
+                // SAFETY: as above.
+                lines.push(unit(unsafe {
+                    cheby_net_sys_write_bytes(ctx, server, ping)
+                }));
+                // SAFETY: as above.
+                lines.push(text(unsafe { cheby_net_sys_read_bytes(ctx, client, 2) }));
+                // SAFETY: as above.
+                lines.push(unit(unsafe { cheby_net_sys_connect(ctx, host, port + 1) }));
+                // SAFETY: as above.
+                lines.push(unit(unsafe { cheby_net_sys_connect_tls(ctx, host, port) }));
+                for connection in [client, server] {
+                    // SAFETY: as above.
+                    lines.push(unit(unsafe { cheby_net_sys_close(ctx, connection) }));
+                }
+                // SAFETY: as above.
+                lines.push(unit(unsafe { cheby_net_sys_close_listener(ctx, listener) }));
+                let (_, after) = case.walked();
+                lines.push(format!("decisions {}", after - before));
+                for word in [ping, client, server, listener] {
+                    // SAFETY: owned by the test.
+                    unsafe { rc::drop(word) };
+                }
+                lines
+            });
+            let mut lines = lines;
+            let address = values::string("127.0.0.1");
+            // SAFETY: as above, outside the case.
+            let outside = result_of(unsafe { cheby_net_sys_listen(ctx, address, 0) }).unwrap();
+            // SAFETY: as above.
+            let port = unsafe { cheby_net_sys_local_port(ctx, outside) };
+            lines.push(format!("outside {}", port != 49_152 && port > 0));
+            for word in [host, address, outside] {
+                // SAFETY: owned by the test.
+                unsafe { rc::drop(word) };
+            }
+            *seen.lock() = lines;
+            0
+        })
+    };
+    runtime.shutdown();
+    assert_eq!(outcome, EntryOutcome::Returned(0));
+    let refused = format!("{:?}", (8_i64, String::new()));
+    let tls = format!(
+        "{:?}",
+        (100_i64, String::from("nothing in a case speaks TLS"))
+    );
+    assert_eq!(
+        *seen.lock(),
+        [
+            "port 49152".to_owned(),
+            "true".to_owned(),
+            "Some(\"ping\")".to_owned(),
+            "true".to_owned(),
+            "None".to_owned(),
+            "true".to_owned(),
+            "Some(\"pi\")".to_owned(),
+            refused,
+            tls,
+            "true".to_owned(),
+            "true".to_owned(),
+            "true".to_owned(),
+            "decisions 14".to_owned(),
+            "outside true".to_owned(),
+        ]
+    );
+    assert_eq!(domain.live_objects(), 0, "objects leaked");
 }

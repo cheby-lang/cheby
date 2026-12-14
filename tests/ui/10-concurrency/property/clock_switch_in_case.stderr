@@ -1,5 +1,5 @@
 panicked at tests/ui/10-concurrency/property/clock_switch_in_case.cheby:15:3:
-property failed after 20 cases, shrunk in 4 runs
+property failed after 20 cases, shrunk in 5 runs
   switch at tests/ui/10-concurrency/property/clock_switch_in_case.cheby:21:9 in time::now: fiber 1 acts
 panicked at tests/ui/10-concurrency/property/clock_switch_in_case.cheby:26:12:
 assertion failed: seen == Ok(Some(Err(Nil)))

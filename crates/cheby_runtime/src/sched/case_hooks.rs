@@ -6,7 +6,11 @@
 //! object, its decisions and turns, its time, its endings, deadlock and
 //! finish (`sched/case.rs`, `sched/timer/case_time.rs`) only here, so the
 //! linker leaves that code out of an executable that never opens a case,
-//! one that does not use `std::property`.
+//! one that does not use `std::property`. The simulated network
+//! (`sched/case/net.rs`, D-2222) is reached through the entries
+//! `net_listen` and `net_connect`, and also through the trait objects they
+//! return ([`CaseListener`], [`CaseConnection`]), which the kernels of
+//! `std::net` call: their vtables only case code builds.
 //!
 //! - **Outside a case** every entry costs what it did: one relaxed load of
 //!   the fiber's case word (D-2038), or the test of an `Option` that holds
@@ -44,6 +48,7 @@ use super::timer::{TimerHandle, TimerTarget};
 use super::{FiberRef, Shared, WaitOp};
 use crate::ctx::ExecCtx;
 use crate::fiber_ops::scope::ScopeName;
+use crate::net::{CaseConnection, CaseListener, NetError, Worked};
 use crate::panic::{PanicReport, fatal};
 use crate::property::Uncontrolled;
 
@@ -54,6 +59,14 @@ type ArmAfter = fn(&CaseSched, i64, i64, Arc<dyn TimerTarget>, WaitOp) -> Option
 /// [`CaseHooks::arm_nanos`]: a case, a span in nanoseconds, the target and
 /// the operation that arms it.
 type ArmNanos = fn(&CaseSched, i128, Arc<dyn TimerTarget>, WaitOp) -> Option<TimerHandle>;
+
+/// [`CaseHooks::net_listen`]: the running fiber, its case, the host and
+/// the port.
+type NetListen = fn(&ExecCtx, &CaseRef, &str, i64) -> Result<Box<dyn CaseListener>, NetError>;
+
+/// [`CaseHooks::net_connect`]: the running fiber, its case, the host and
+/// the port.
+type NetConnect = fn(&ExecCtx, &CaseRef, &str, i64) -> Worked<Box<dyn CaseConnection>>;
 
 /// The functions of the case code that the rest of the runtime calls
 /// (D-2092), one table, `sched::case::HOOKS`. Each entry's documentation
@@ -126,6 +139,10 @@ pub(crate) struct CaseHooks {
     pub(super) body_ended: fn(&CaseSched, BodyEnd),
     /// [`CaseRef::body_unwound_close`].
     pub(super) body_unwound_close: fn(&CaseSched, &ExecCtx) -> bool,
+    /// [`CaseRef::net_listen`].
+    pub(super) net_listen: NetListen,
+    /// [`CaseRef::net_connect`].
+    pub(super) net_connect: NetConnect,
 }
 
 /// The table, null until the first case begins.
@@ -293,6 +310,34 @@ impl CaseRef {
     /// A member's wait on the system ended.
     pub(crate) fn external_wait_ended(&self) {
         (hooks().external_wait_ended)(self);
+    }
+
+    /// `net::listen` in the case (D-1842, D-2222): a listener of the case's
+    /// simulated network on `host` and `port`, for `me`, a fiber of the
+    /// case (`case::net::listen`).
+    ///
+    /// # Errors
+    ///
+    /// The failure of the listen, of a fixed kind (D-2225).
+    pub(crate) fn net_listen(
+        &self,
+        me: &ExecCtx,
+        host: &str,
+        port: i64,
+    ) -> Result<Box<dyn CaseListener>, NetError> {
+        (hooks().net_listen)(me, self, host, port)
+    }
+
+    /// `net::connect` in the case (D-1842, D-2222): a connection of the
+    /// case's simulated network to `host` and `port`, for `me`, a fiber of
+    /// the case (`case::net::connect`).
+    pub(crate) fn net_connect(
+        &self,
+        me: &ExecCtx,
+        host: &str,
+        port: i64,
+    ) -> Worked<Box<dyn CaseConnection>> {
+        (hooks().net_connect)(me, self, host, port)
     }
 }
 

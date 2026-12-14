@@ -4,7 +4,11 @@
 //!
 //! - **Handles** (D-982, D-703): a `Listener` is runtime kind 46 and a
 //!   `Connection` kind 47 (`abi::layout`), handle objects whose payload
-//!   ([`ListenerState`], [`ConnectionState`]) owns a [`NetSocket`]. The
+//!   ([`ListenerState`], [`ConnectionState`]) is either the operating
+//!   system's, which owns a [`NetSocket`], or a listener or connection of a
+//!   case's simulated network ([`CaseListener`], [`CaseConnection`]),
+//!   which only the code of controlled cases makes (D-2222, D-2092). Each
+//!   kernel serves the variant it finds after the handle check. The
 //!   finalizer drops the payload, which removes the socket from the poller
 //!   and closes it; no socket sets `SO_LINGER`, so the close never waits.
 //! - **Sockets on the poller** (D-983, D-984): every socket is a `mio`
@@ -47,7 +51,19 @@
 //!   from `bind`; every other failure 0 with the system's message.
 //! - **Without a scheduler** (D-983, D-714): every kernel ends the program
 //!   with a fatal runtime error that names its operation, so on Windows
-//!   `std::net` is fatal until M6.
+//!   `std::net` is fatal until M6. Inside a case of a property, `listen`,
+//!   `connect` and the TLS connect panic first, which ends the case
+//!   (`socket_uncontrolled`, D-1969, D-2215).
+//! - **Inside a case** (D-1842, D-2215, D-2222): on a runtime `listen` and
+//!   `connect` take the case's simulated network through the hooks
+//!   `net_listen` and `net_connect`, and every other kernel serves the
+//!   handle's variant, so the network lives in `sched/case/net.rs` and a
+//!   program without properties links none of it (D-2092). Every kernel
+//!   but `local_port` is a decision point of the case: the handle check,
+//!   the decision and the check for a cancellation come first, in D-2041's
+//!   order (D-2218). The TLS connect takes the decision of a connect and
+//!   fails with [`KIND_TLS`] (D-2226). Outside a case the operating
+//!   system's path runs unchanged, at one load of the case word.
 //! - **TLS** (D-1011, `net_tls.rs`): `sys_connect_tls` connects as
 //!   `sys_connect` does, then runs the handshake on the poller, the host
 //!   being the server name. D-1290: the session joins the
@@ -60,11 +76,12 @@
 //!   are not valid TLS are kind 0 with `rustls`'s text. On Windows the
 //!   kernel is fatal, as every socket kernel there is.
 //!
-//! A connection's state ([`ConnectionState`]) is a Rust struct behind the
-//! handle's payload pointer, so the read-ahead buffer that a later
+//! An operating system's connection ([`OsConnection`]) is a Rust struct
+//! behind the handle's payload pointer, so the read-ahead buffer that a later
 //! `net::read_line` needs (D-1076) joins it, served under the read turn,
 //! without changing the handle's layout or any kernel's signature.
 
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
@@ -75,13 +92,14 @@ use socket2::{Domain, Protocol, Socket, Type};
 use crate::abi::Word;
 use crate::ctx::ExecCtx;
 use crate::fiber_ops::cancel::Cancelled;
-use crate::fiber_ops::{needs_scheduler, running};
+use crate::fiber_ops::{decision_point, needs_scheduler, running};
 use crate::handles::{self, HandleKind, HandlePayload};
 use crate::io::{err_pair, os_message};
 use crate::panic::fatal;
 use crate::property::{self, Uncontrolled};
 use crate::sched::Shared;
 use crate::sched::blocking::run_blocking_detached;
+use crate::sched::case_hooks;
 use crate::sched::io::{Direction, IoHandle, is_closed_error};
 use crate::sched::turn::{Turn, TurnError};
 use crate::unwind::guard::guarded;
@@ -96,17 +114,17 @@ const KIND_OTHER: i64 = 0;
 /// `io::is_permission_denied` (tier 1's kind 2), from `bind`.
 const KIND_PERMISSION_DENIED: i64 = 2;
 /// `io::is_connection_refused` (D-981).
-const KIND_CONNECTION_REFUSED: i64 = 8;
+pub(crate) const KIND_CONNECTION_REFUSED: i64 = 8;
 /// `io::is_connection_reset` (D-981).
-const KIND_CONNECTION_RESET: i64 = 9;
+pub(crate) const KIND_CONNECTION_RESET: i64 = 9;
 /// `io::is_address_in_use` (D-981).
-const KIND_ADDRESS_IN_USE: i64 = 10;
+pub(crate) const KIND_ADDRESS_IN_USE: i64 = 10;
 /// `io::is_host_not_found` (D-981).
 const KIND_HOST_NOT_FOUND: i64 = 11;
 /// `io::is_closed` (D-981, D-1063).
-const KIND_CLOSED: i64 = 12;
+pub(crate) const KIND_CLOSED: i64 = 12;
 /// `io::is_invalid_input` (D-981).
-const KIND_INVALID_INPUT: i64 = 13;
+pub(crate) const KIND_INVALID_INPUT: i64 = 13;
 /// D-1291: a TLS connection that cannot be secured (a certificate the
 /// roots do not vouch for, a name the certificate does not cover, an
 /// alert, a peer that does not speak TLS, the end of the stream during the
@@ -145,8 +163,9 @@ pub(crate) struct NetError {
 }
 
 impl NetError {
-    /// A failure of a kind with a predicate, whose text `std::io` fixes.
-    fn fixed(kind: i64) -> Self {
+    /// A failure of a kind with a predicate, whose text `std::io` fixes:
+    /// the only kind of failure a case's network gives (D-2225).
+    pub(crate) fn fixed(kind: i64) -> Self {
         Self {
             kind,
             message: String::new(),
@@ -363,27 +382,21 @@ impl<S: mio::event::Source> NetSocket<S> {
     }
 }
 
-/// A `Listener`'s payload: the socket and the port it listens on, kept so
-/// that `local_port` answers after a close too, with the port the
+/// An operating system's listener: the socket and the port it listens on,
+/// kept so that `local_port` answers after a close too, with the port the
 /// listener had (D-1186: `local_port` cannot
 /// fail, D-998).
 #[derive(Debug)]
-pub(crate) struct ListenerState {
+pub(crate) struct OsListener {
     pub(crate) socket: NetSocket<mio::net::TcpListener>,
     pub(crate) port: u16,
 }
 
-impl HandlePayload for ListenerState {
-    fn finalize(self, _: &mut dyn FnMut(Word)) {
-        // Dropping the socket deregisters and closes it (D-982).
-    }
-}
-
-/// A `Connection`'s payload: the socket, and for a connection from
+/// An operating system's connection: the socket, and for a connection from
 /// `sys_connect_tls` its TLS session (D-1290). A later
 /// read-ahead buffer joins it (D-1076, module documentation).
 #[derive(Debug)]
-pub(crate) struct ConnectionState {
+pub(crate) struct OsConnection {
     pub(crate) socket: NetSocket<mio::net::TcpStream>,
     /// The TLS session, through which every read, write and
     /// `shutdown_write` goes; `None` for a plain connection.
@@ -391,9 +404,92 @@ pub(crate) struct ConnectionState {
     pub(crate) tls: Option<crate::net_tls::TlsClient>,
 }
 
+/// What a kernel's work gives: its value or a failure, or the cancellation
+/// that interrupted it (D-670).
+pub(crate) type Worked<T> = Result<Result<T, NetError>, Cancelled>;
+
+/// A listener of a case's simulated network (D-1842, D-2222): implemented
+/// only by the code of controlled cases (`sched/case/net.rs`), which alone
+/// builds its vtable, so an executable that never opens a case links none
+/// of it (D-2092). Its failures are [`NetError`]s of the fixed kinds
+/// (D-2225). Dropping it is the finalizer's close.
+pub(crate) trait CaseListener: fmt::Debug + Send + Sync {
+    /// The port it listens on, also after a close (D-1186).
+    fn port(&self) -> u16;
+
+    /// The next connection of its backlog, for `me`, the running fiber.
+    fn accept(&self, me: &ExecCtx) -> Worked<Box<dyn CaseConnection>>;
+
+    /// `close_listener` (D-1063): never waits.
+    ///
+    /// # Errors
+    ///
+    /// Kind 12 when it was already closed.
+    fn close(&self) -> Result<(), NetError>;
+}
+
+/// A connection of a case's simulated network (D-1842, D-2222),
+/// implemented, like [`CaseListener`], only by the code of controlled
+/// cases. Dropping it is the finalizer's close.
+pub(crate) trait CaseConnection: fmt::Debug + Send + Sync {
+    /// `read_bytes`: at least one and at most `limit` bytes, or `None` at
+    /// the end of the stream, for `me`, the running fiber.
+    fn read(&self, me: &ExecCtx, limit: i64) -> Worked<Option<Vec<u8>>>;
+
+    /// `write_bytes`: all of `data`.
+    fn write(&self, me: &ExecCtx, data: &[u8]) -> Worked<()>;
+
+    /// `shutdown_write`: the end of the stream, after every write before it.
+    fn shutdown_write(&self, me: &ExecCtx) -> Worked<()>;
+
+    /// `close` (D-1063): never waits.
+    ///
+    /// # Errors
+    ///
+    /// Kind 12 when it was already closed.
+    fn close(&self) -> Result<(), NetError>;
+}
+
+/// A `Listener`'s payload: the operating system's listener, or one of a
+/// case's network.
+#[derive(Debug)]
+pub(crate) enum ListenerState {
+    /// The operating system's.
+    Os(OsListener),
+    /// A case's (D-2222).
+    Case(Box<dyn CaseListener>),
+}
+
+impl HandlePayload for ListenerState {
+    fn finalize(self, _: &mut dyn FnMut(Word)) {
+        // Dropping the socket deregisters and closes it (D-982); a case's
+        // listener closes through its own drop (D-2225).
+    }
+}
+
+/// A `Connection`'s payload: the operating system's connection, or one of a
+/// case's network.
+#[derive(Debug)]
+#[cfg_attr(
+    not(windows),
+    expect(
+        clippy::large_enum_variant,
+        reason = "only the inline TLS session, which Windows lacks, makes `Os` large; the handle \
+                  boxes its payload already, so a second box would cost every connection outside \
+                  a case an allocation and a load"
+    )
+)]
+pub(crate) enum ConnectionState {
+    /// The operating system's.
+    Os(OsConnection),
+    /// A case's (D-2222).
+    Case(Box<dyn CaseConnection>),
+}
+
 impl HandlePayload for ConnectionState {
     fn finalize(self, _: &mut dyn FnMut(Word)) {
-        // Dropping the socket deregisters and closes it (D-982).
+        // Dropping the socket deregisters and closes it (D-982); a case's
+        // connection closes through its own drop (D-2225).
     }
 }
 
@@ -473,7 +569,7 @@ fn resolve(
 }
 
 /// A listening socket on `address` (D-1183).
-fn bind_listener(runtime: &Shared, address: SocketAddr) -> Result<ListenerState, NetError> {
+fn bind_listener(runtime: &Shared, address: SocketAddr) -> Result<OsListener, NetError> {
     let other = |error: io::Error| NetError::of(&error, Op::Other);
     let socket = Socket::new(
         Domain::for_address(address),
@@ -494,7 +590,7 @@ fn bind_listener(runtime: &Shared, address: SocketAddr) -> Result<ListenerState,
     let listener = mio::net::TcpListener::from_std(socket.into());
     let port = listener.local_addr().map_err(other)?.port();
     let socket = NetSocket::new(runtime, listener).map_err(other)?;
-    Ok(ListenerState { socket, port })
+    Ok(OsListener { socket, port })
 }
 
 /// `listen`'s work: the first address `host` gives (`net.md` §`listen`).
@@ -503,7 +599,7 @@ pub(crate) fn listen_on(
     runtime: &Shared,
     host: &str,
     port: i64,
-) -> Result<Result<ListenerState, NetError>, Cancelled> {
+) -> Result<Result<OsListener, NetError>, Cancelled> {
     Ok(match resolve(me, host, port)? {
         Ok(addresses) => match addresses.first() {
             Some(&address) => bind_listener(runtime, address),
@@ -518,8 +614,8 @@ pub(crate) fn listen_on(
 pub(crate) fn accept_on(
     me: &ExecCtx,
     runtime: &Shared,
-    listener: &ListenerState,
-) -> Result<Result<ConnectionState, NetError>, Cancelled> {
+    listener: &OsListener,
+) -> Result<Result<OsConnection, NetError>, Cancelled> {
     let accepted = listener
         .socket
         .serialized(me, Direction::Read, &mut |socket| {
@@ -531,9 +627,9 @@ pub(crate) fn accept_on(
 }
 
 /// A connection's state over `stream`, registered on the poller.
-fn connection(runtime: &Shared, stream: mio::net::TcpStream) -> Result<ConnectionState, NetError> {
+fn connection(runtime: &Shared, stream: mio::net::TcpStream) -> Result<OsConnection, NetError> {
     NetSocket::new(runtime, stream)
-        .map(|socket| ConnectionState {
+        .map(|socket| OsConnection {
             socket,
             #[cfg(not(windows))]
             tls: None,
@@ -548,7 +644,7 @@ fn connect_one(
     me: &ExecCtx,
     runtime: &Shared,
     address: SocketAddr,
-) -> Result<Result<ConnectionState, NetError>, Cancelled> {
+) -> Result<Result<OsConnection, NetError>, Cancelled> {
     // A cancelled fiber sends no connection request (D-816's rule for
     // kernels that would wait).
     crate::fiber_ops::cancel::check(me)?;
@@ -589,7 +685,7 @@ pub(crate) fn connect_to(
     runtime: &Shared,
     host: &str,
     port: i64,
-) -> Result<Result<ConnectionState, NetError>, Cancelled> {
+) -> Result<Result<OsConnection, NetError>, Cancelled> {
     let addresses = match resolve(me, host, port)? {
         Ok(addresses) => addresses,
         Err(error) => return Ok(Err(error)),
@@ -609,7 +705,7 @@ pub(crate) fn connect_to(
 /// stream, under the read turn (D-999, D-1062).
 pub(crate) fn read_on(
     me: &ExecCtx,
-    connection: &ConnectionState,
+    connection: &OsConnection,
     limit: i64,
 ) -> Result<Result<Option<Vec<u8>>, NetError>, Cancelled> {
     let size = usize::try_from(limit.max(1)).map_or(BLOCK, |limit| limit.min(BLOCK));
@@ -647,7 +743,7 @@ pub(crate) fn read_on(
 /// between two system calls leaves a prefix sent (D-1000).
 pub(crate) fn write_on(
     me: &ExecCtx,
-    connection: &ConnectionState,
+    connection: &OsConnection,
     data: &[u8],
 ) -> Result<Result<(), NetError>, Cancelled> {
     let socket = &connection.socket;
@@ -685,7 +781,7 @@ pub(crate) fn write_on(
 /// never cuts one short).
 pub(crate) fn shutdown_on(
     me: &ExecCtx,
-    connection: &ConnectionState,
+    connection: &OsConnection,
 ) -> Result<Result<(), NetError>, Cancelled> {
     let socket = &connection.socket;
     let _turn = match socket.writes.take(me) {
@@ -861,7 +957,7 @@ pub(crate) fn connect_tls_to(
     host: &str,
     port: i64,
     config: &Arc<rustls::ClientConfig>,
-) -> Result<Result<ConnectionState, NetError>, Cancelled> {
+) -> Result<Result<OsConnection, NetError>, Cancelled> {
     use crate::net_tls::{Failure, TlsClient};
     let mut state = match connect_to(me, runtime, host, port)? {
         Ok(state) => state,
@@ -903,9 +999,11 @@ unsafe fn scheduled<'a>(ctx: *mut ExecCtx, operation: &str) -> (&'a ExecCtx, &'a
 }
 
 /// The socket panic of a kernel that opens a socket in a case of a
-/// property until wave 4 (D-1969, D-2030): the case's ending (D-2049),
-/// checked first, before the scheduler rule and before any socket is made:
-/// `net::listen`, `net::connect` and the TLS connect.
+/// property on the thread backend, which has no runtime and so no
+/// simulated network until M6 (D-1969, D-2215, D-2036): the case's ending
+/// (D-1997, D-2049), checked first, before the scheduler rule and before
+/// any socket is made: `net::listen`, `net::connect` and the TLS connect.
+/// On a runtime nothing: a case's socket kernels take its network there.
 ///
 /// # Safety
 ///
@@ -913,7 +1011,33 @@ unsafe fn scheduled<'a>(ctx: *mut ExecCtx, operation: &str) -> (&'a ExecCtx, &'a
 unsafe fn socket_uncontrolled(ctx: *mut ExecCtx) {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
-    property::uncontrolled(me, Uncontrolled::Socket);
+    if me.sched.runtime().is_none() {
+        property::uncontrolled(me, Uncontrolled::Socket);
+    }
+}
+
+/// The entry of a kernel of `std::net` that reads `handle`, a live
+/// handle of `kind` (D-2218, D-2041): inside a case, the handle check,
+/// the decision of the operation `op` and the check for a cancellation,
+/// in that order, then the payload; outside a case one load and the
+/// payload.
+///
+/// # Safety
+///
+/// `ctx` is `me`, the running fiber's control block, reached through an
+/// `@std_context` wrapper, inside the kernel's guard; `handle` is a live
+/// handle of `kind` whose payload is `P`, borrowed for `'a`.
+unsafe fn entered<'a, P: HandlePayload>(
+    ctx: *mut ExecCtx,
+    me: &ExecCtx,
+    handle: Word,
+    kind: HandleKind,
+    op: &'static str,
+) -> &'a P {
+    // SAFETY: forwarded from the caller.
+    unsafe { decision_point(ctx, me, Some((handle, kind)), op) };
+    // SAFETY: forwarded from the caller; checked in a case just above.
+    unsafe { handles::payload::<P>(handle, kind) }
 }
 
 /// The text of a borrowed `String` argument.
@@ -929,8 +1053,10 @@ unsafe fn str_arg<'a>(text: Word) -> &'a str {
 
 /// The payload of a borrowed `Listener`, checked inside a case (D-1840,
 /// D-2055): a `Listener` from outside the case raises the handle panic,
-/// before anything else the kernel does, the socket ending of D-2030
-/// included. Unchecked for a null `ctx`, a Rust caller with no fiber.
+/// before anything else the kernel does. Unchecked for a null `ctx`, a
+/// Rust caller with no fiber. For `local_port`, the one kernel of
+/// `std::net` that is no decision point (D-2218); the others check
+/// through [`entered`].
 ///
 /// # Safety
 ///
@@ -949,24 +1075,6 @@ unsafe fn listener_of<'a>(ctx: *mut ExecCtx, listener: Word) -> &'a ListenerStat
     }
 }
 
-/// The payload of a borrowed `Connection`, checked as [`listener_of`]
-/// checks.
-///
-/// # Safety
-///
-/// As for [`listener_of`], with `connection` a live `Connection`.
-unsafe fn connection_of<'a>(ctx: *mut ExecCtx, connection: Word) -> &'a ConnectionState {
-    // SAFETY: forwarded from the caller.
-    match unsafe { ctx.as_ref() } {
-        // SAFETY: forwarded from the caller.
-        Some(me) => unsafe {
-            handles::payload_in::<ConnectionState>(me, connection, HandleKind::Connection)
-        },
-        // SAFETY: forwarded from the caller.
-        None => unsafe { handles::payload::<ConnectionState>(connection, HandleKind::Connection) },
-    }
-}
-
 /// The outcome of a kernel's work as its `Result` word: a cancellation
 /// raises (D-670), a failure is the `Err` pair, and `ok` builds the value.
 fn outcome<T>(
@@ -982,7 +1090,9 @@ fn outcome<T>(
 }
 
 /// `net::listen`'s kernel: a `Listener` on the first address of `host`
-/// and `port` (D-998).
+/// and `port` (D-998); inside a case on a runtime, a listener of the
+/// case's simulated network, after the decision of D-2218 (D-1842,
+/// D-2215).
 ///
 /// # Safety
 ///
@@ -999,9 +1109,14 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_listen(
         unsafe { socket_uncontrolled(ctx) };
         // SAFETY: forwarded from the caller.
         let (me, runtime) = unsafe { scheduled(ctx, "net::listen") };
+        // SAFETY: forwarded from the caller; no handle is read.
+        unsafe { decision_point(ctx, me, None, "net::listen") };
         // SAFETY: forwarded from the caller.
         let host = unsafe { str_arg(host) };
-        let result = listen_on(me, runtime, host, port);
+        let result = match case_hooks::of(me) {
+            Some(case) => Ok(case.net_listen(me, host, port).map(ListenerState::Case)),
+            None => listen_on(me, runtime, host, port).map(|made| made.map(ListenerState::Os)),
+        };
         outcome(ctx, result, |state| {
             // SAFETY: the running fiber's context.
             unsafe { handles::new_handle(ctx, HandleKind::Listener, state) }
@@ -1018,7 +1133,10 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_listen(
 pub(crate) unsafe extern "C" fn cheby_net_sys_local_port(ctx: *mut ExecCtx, listener: Word) -> i64 {
     guarded(guard_ctx(ctx), || {
         // SAFETY: forwarded from the caller.
-        i64::from(unsafe { listener_of(ctx, listener) }.port)
+        i64::from(match unsafe { listener_of(ctx, listener) } {
+            ListenerState::Os(listener) => listener.port,
+            ListenerState::Case(listener) => listener.port(),
+        })
     })
 }
 
@@ -1028,7 +1146,8 @@ fn guard_ctx(ctx: *mut ExecCtx) -> Option<*mut ExecCtx> {
     (!ctx.is_null()).then_some(ctx)
 }
 
-/// `net::accept`'s kernel: the next connection, waiting on the poller.
+/// `net::accept`'s kernel: the next connection, waiting on the poller,
+/// or in a case on the listener's backlog (D-2218, D-2225).
 ///
 /// # Safety
 ///
@@ -1040,8 +1159,16 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_accept(ctx: *mut ExecCtx, listener
         // SAFETY: forwarded from the caller.
         let (me, runtime) = unsafe { scheduled(ctx, "net::accept") };
         // SAFETY: forwarded from the caller.
-        let listener = unsafe { listener_of(ctx, listener) };
-        let result = accept_on(me, runtime, listener);
+        let listener: &ListenerState =
+            unsafe { entered(ctx, me, listener, HandleKind::Listener, "net::accept") };
+        let result = match listener {
+            ListenerState::Os(listener) => {
+                accept_on(me, runtime, listener).map(|made| made.map(ConnectionState::Os))
+            }
+            ListenerState::Case(listener) => listener
+                .accept(me)
+                .map(|made| made.map(ConnectionState::Case)),
+        };
         outcome(ctx, result, |state| {
             // SAFETY: the running fiber's context.
             unsafe { handles::new_handle(ctx, HandleKind::Connection, state) }
@@ -1049,7 +1176,9 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_accept(ctx: *mut ExecCtx, listener
     })
 }
 
-/// `net::connect`'s kernel: a connection to `host` and `port`.
+/// `net::connect`'s kernel: a connection to `host` and `port`; inside a
+/// case on a runtime, one of the case's simulated network, after the
+/// decision of D-2218 (D-1842, D-2215).
 ///
 /// # Safety
 ///
@@ -1066,9 +1195,16 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect(
         unsafe { socket_uncontrolled(ctx) };
         // SAFETY: forwarded from the caller.
         let (me, runtime) = unsafe { scheduled(ctx, "net::connect") };
+        // SAFETY: forwarded from the caller; no handle is read.
+        unsafe { decision_point(ctx, me, None, "net::connect") };
         // SAFETY: forwarded from the caller.
         let host = unsafe { str_arg(host) };
-        let result = connect_to(me, runtime, host, port);
+        let result = match case_hooks::of(me) {
+            Some(case) => case
+                .net_connect(me, host, port)
+                .map(|made| made.map(ConnectionState::Case)),
+            None => connect_to(me, runtime, host, port).map(|made| made.map(ConnectionState::Os)),
+        };
         outcome(ctx, result, |state| {
             // SAFETY: the running fiber's context.
             unsafe { handles::new_handle(ctx, HandleKind::Connection, state) }
@@ -1092,8 +1228,19 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_read_bytes(
         // SAFETY: forwarded from the caller.
         let (me, _) = unsafe { scheduled(ctx, "net::read_bytes") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(ctx, connection) };
-        let result = read_on(me, connection, limit);
+        let connection: &ConnectionState = unsafe {
+            entered(
+                ctx,
+                me,
+                connection,
+                HandleKind::Connection,
+                "net::read_bytes",
+            )
+        };
+        let result = match connection {
+            ConnectionState::Os(connection) => read_on(me, connection, limit),
+            ConnectionState::Case(connection) => connection.read(me, limit),
+        };
         outcome(ctx, result, |data| match data {
             Some(data) => values::some(values::bytes(&data)),
             None => values::none(),
@@ -1117,11 +1264,22 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_write_bytes(
         // SAFETY: forwarded from the caller.
         let (me, _) = unsafe { scheduled(ctx, "net::write_bytes") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(ctx, connection) };
+        let connection: &ConnectionState = unsafe {
+            entered(
+                ctx,
+                me,
+                connection,
+                HandleKind::Connection,
+                "net::write_bytes",
+            )
+        };
         // SAFETY: forwarded from the caller: the caller keeps `data` live
         // and unchanged for the whole call, waits included.
         let data = unsafe { values::bytes_of(data) };
-        let result = write_on(me, connection, data);
+        let result = match connection {
+            ConnectionState::Os(connection) => write_on(me, connection, data),
+            ConnectionState::Case(connection) => connection.write(me, data),
+        };
         outcome(ctx, result, |()| values::nil())
     })
 }
@@ -1141,13 +1299,25 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_shutdown_write(
         // SAFETY: forwarded from the caller.
         let (me, _) = unsafe { scheduled(ctx, "net::shutdown_write") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(ctx, connection) };
-        let result = shutdown_on(me, connection);
+        let connection: &ConnectionState = unsafe {
+            entered(
+                ctx,
+                me,
+                connection,
+                HandleKind::Connection,
+                "net::shutdown_write",
+            )
+        };
+        let result = match connection {
+            ConnectionState::Os(connection) => shutdown_on(me, connection),
+            ConnectionState::Case(connection) => connection.shutdown_write(me),
+        };
         outcome(ctx, result, |()| values::nil())
     })
 }
 
-/// `net::close`'s kernel (D-1063): never parks.
+/// `net::close`'s kernel (D-1063): the close itself never parks; in a
+/// case its decision may pass the turn first (D-2218).
 ///
 /// # Safety
 ///
@@ -1157,14 +1327,20 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_shutdown_write(
 pub(crate) unsafe extern "C" fn cheby_net_sys_close(ctx: *mut ExecCtx, connection: Word) -> Word {
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
-        let _ = unsafe { scheduled(ctx, "net::close") };
+        let (me, _) = unsafe { scheduled(ctx, "net::close") };
         // SAFETY: forwarded from the caller.
-        let connection = unsafe { connection_of(ctx, connection) };
-        outcome(ctx, Ok(connection.socket.close()), |()| values::nil())
+        let connection: &ConnectionState =
+            unsafe { entered(ctx, me, connection, HandleKind::Connection, "net::close") };
+        let closed = match connection {
+            ConnectionState::Os(connection) => connection.socket.close(),
+            ConnectionState::Case(connection) => connection.close(),
+        };
+        outcome(ctx, Ok(closed), |()| values::nil())
     })
 }
 
-/// `net::close_listener`'s kernel (D-1063): never parks.
+/// `net::close_listener`'s kernel (D-1063): the close itself never parks;
+/// in a case its decision may pass the turn first (D-2218).
 ///
 /// # Safety
 ///
@@ -1177,18 +1353,33 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_close_listener(
 ) -> Word {
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
-        let _ = unsafe { scheduled(ctx, "net::close_listener") };
+        let (me, _) = unsafe { scheduled(ctx, "net::close_listener") };
         // SAFETY: forwarded from the caller.
-        let listener = unsafe { listener_of(ctx, listener) };
-        outcome(ctx, Ok(listener.socket.close()), |()| values::nil())
+        let listener: &ListenerState = unsafe {
+            entered(
+                ctx,
+                me,
+                listener,
+                HandleKind::Listener,
+                "net::close_listener",
+            )
+        };
+        let closed = match listener {
+            ListenerState::Os(listener) => listener.socket.close(),
+            ListenerState::Case(listener) => listener.close(),
+        };
+        outcome(ctx, Ok(closed), |()| values::nil())
     })
 }
 
 /// The package-visible `sys_connect_tls`'s kernel (D-985, D-1011): a
 /// `Connection` to `host` and `port` secured by TLS, after the checks every
 /// socket kernel makes (D-1182). Kind 100 for a connection that cannot be
-/// secured (D-1291). On Windows it ends the program with a
-/// fatal runtime error, as every socket kernel there does (D-983).
+/// secured (D-1291). Inside a case on a runtime it takes the decision of a
+/// connect and then fails with kind 100, with no listener needed and
+/// nothing sent, since nothing in a case speaks TLS (D-2226). On Windows
+/// it ends the program with a fatal runtime error, as every socket kernel
+/// there does (D-983).
 ///
 /// # Safety
 ///
@@ -1214,6 +1405,12 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect_tls(
         }
         #[cfg(not(windows))]
         {
+            // SAFETY: forwarded from the caller; no handle is read.
+            unsafe { decision_point(ctx, me, None, "net::connect") };
+            if case_hooks::of(me).is_some() {
+                let refused = not_secured(String::from("nothing in a case speaks TLS"));
+                return refused.word();
+            }
             let result = match crate::net_tls::config() {
                 Ok(config) => connect_tls_to(me, runtime, host, port, config),
                 Err(crate::net_tls::Failure::Tls(text)) => Ok(Err(not_secured(text))),
@@ -1221,7 +1418,9 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect_tls(
             };
             outcome(ctx, result, |state| {
                 // SAFETY: the running fiber's context.
-                unsafe { handles::new_handle(ctx, HandleKind::Connection, state) }
+                unsafe {
+                    handles::new_handle(ctx, HandleKind::Connection, ConnectionState::Os(state))
+                }
             })
         }
     })

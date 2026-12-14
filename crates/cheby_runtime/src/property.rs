@@ -55,17 +55,17 @@
 //! backtrace ([`keeps_backtrace`], before it copies the backtrace) and the
 //! base frames ([`release`]).
 //!
-//! **Uncontrolled endings** (D-1969, D-1847, D-2030, D-2036, D-2071). What a
+//! **Uncontrolled endings** (D-1969, D-1847, D-2036, D-2071, D-2215). What a
 //! case cannot do in a controlled world on its host ends the case with a
-//! panic ([`uncontrolled`], [`Uncontrolled`]): opening a socket, on every
-//! host until wave 4 brings the simulated network (D-2030), and spawning a
-//! fiber or arming a timer, on the thread backend only, until M6 (D-2036).
-//! `net`'s listen and connects, and on the thread backend the spawn
-//! kernels, the sleep, a timed scope's open and a select with a pending
-//! timer arm, call it before they reserve, allocate, lock or arm anything,
-//! at one load when the fiber holds no run. The panic is the case's ending
-//! (D-2049), so a scope of the body that catches it does not save the case
-//! (D-1997).
+//! panic ([`uncontrolled`], [`Uncontrolled`]): opening a socket, spawning a
+//! fiber or arming a timer, on the thread backend only, until M6 (D-2036,
+//! D-2215). On a runtime a case's sockets live on its simulated network
+//! (`sched/case/net.rs`, D-2222). On the thread backend `net`'s listen and
+//! connects, the spawn kernels, the sleep, a timed scope's open and a
+//! select with a pending timer arm call it before they reserve, allocate,
+//! lock or arm anything, at one load when the fiber holds no run. The panic
+//! is the case's ending (D-2049), so a scope of the body that catches it
+//! does not save the case (D-1997).
 //!
 //! # Locks
 //!
@@ -796,8 +796,12 @@ fn close_run(me: &ExecCtx, run: &PropertyRun) {
     run.home.finish();
 }
 
-/// The flags of `sys_case_begin` (D-1962, D-2045).
+/// The flags of `sys_case_begin` (D-1962, D-2045, D-2220).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field for each bit of `sys_case_begin`'s flags"
+)]
 pub(crate) struct CaseFlags {
     /// Bit 1: the draws render their lines.
     pub(crate) render: bool,
@@ -806,19 +810,23 @@ pub(crate) struct CaseFlags {
     pub(crate) keep_output: bool,
     /// Bit 4: timers race (`with_timer_races`, D-2045).
     pub(crate) races: bool,
+    /// Bit 8: the network draws its faults (`with_network_faults`, D-1843,
+    /// D-2220).
+    pub(crate) faults: bool,
 }
 
 impl CaseFlags {
     /// The flags of `bits`, or `None` when a bit is set that is none of
     /// them.
     pub(crate) const fn from_bits(bits: i64) -> Option<Self> {
-        if bits & !7 != 0 {
+        if bits & !15 != 0 {
             return None;
         }
         Some(Self {
             render: bits & 1 != 0,
             keep_output: bits & 2 != 0,
             races: bits & 4 != 0,
+            faults: bits & 8 != 0,
         })
     }
 }
@@ -848,6 +856,7 @@ pub(crate) fn begin_case(
             stream,
             render: flags.render,
             races: flags.races,
+            faults: flags.faults,
         },
     );
     {
@@ -882,8 +891,8 @@ pub(crate) fn begin_case(
     case::opened(me, &sched, flags.keep_output);
 }
 
-/// [`begin_case`] with no world and no timer races, as wave 1's tests
-/// open a case.
+/// [`begin_case`] with no world, no timer races and no network faults, as
+/// wave 1's tests open a case.
 #[cfg(test)]
 pub(crate) fn begin(
     me: &ExecCtx,
@@ -897,6 +906,7 @@ pub(crate) fn begin(
         render,
         keep_output,
         races: false,
+        faults: false,
     };
     begin_case(me, mode, prefix, Vec::new(), stream, flags);
 }
@@ -2081,11 +2091,11 @@ pub(crate) fn derives_stream(me: &ExecCtx) -> bool {
     me.sched.case() != 0
 }
 
-/// What a case did that its host does not control (D-1969, D-2030, D-2036):
+/// What a case did that its host does not control (D-1969, D-2036, D-2215):
 /// each is a panic of the case and its ending (D-2049), the kind of the
-/// `Uncontrolled` ending. `Socket` holds on every host until wave 4
-/// (D-1847, D-2030); `Fiber` and `Timer` hold on the thread backend only,
-/// until M6, since native controls spawns and timers (D-2036, D-2071).
+/// `Uncontrolled` ending. All three hold on the thread backend only, until
+/// M6, since a runtime controls spawns and timers and gives a case its
+/// simulated network (D-2036, D-2071, D-2215).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Uncontrolled {
     /// On the thread backend: `fiber::spawn`, `fiber::spawn_with_stack`
@@ -2095,17 +2105,18 @@ pub(crate) enum Uncontrolled {
     /// span above zero, `fiber::timeout` and a `select` with a timer arm,
     /// also when the span never ends and nothing is armed (D-1058).
     Timer,
-    /// On every host: `net::listen`, `net::connect` and the TLS connect.
+    /// On the thread backend: `net::listen`, `net::connect` and the TLS
+    /// connect (D-2215).
     Socket,
 }
 
 impl Uncontrolled {
-    /// The message of the panic (D-1969, D-2030, D-2071).
+    /// The message of the panic (D-1969, D-2071, D-2215).
     pub(crate) const fn message(self) -> &'static str {
         match self {
             Self::Fiber => "a case spawned a fiber, and controlled cases are not built yet",
             Self::Timer => "a case armed a timer, and controlled cases are not built yet",
-            Self::Socket => "a case opened a socket, and the simulated network is not built yet",
+            Self::Socket => "a case opened a socket, and controlled cases are not built yet",
         }
     }
 }
@@ -2564,8 +2575,8 @@ unsafe fn int_list(list: Word) -> Vec<i64> {
 /// with the drawn record `prefix` and the world choices `world` copied
 /// in and the fresh-stream state `stream`. `flags` has bit 1 when its
 /// draws render their lines, 2 when it writes to the test's capture rather
-/// than to one of its own, and 4 when timers race (D-1962, D-1963, D-1986,
-/// D-2038, D-2045).
+/// than to one of its own, 4 when timers race and 8 when the network
+/// draws its faults (D-1962, D-1963, D-1986, D-2038, D-2045, D-2220).
 ///
 /// # Safety
 ///

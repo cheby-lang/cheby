@@ -62,7 +62,7 @@ seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
 .   assert count == 2
 . }
 panicked at <repl:9>:2:10:
-property failed after 1 case, shrunk in 18 runs
+property failed after 1 case, shrunk in 26 runs
   switch at <repl:9>:7:24 in channel::send: fiber 3 acts (spawned at <repl:9>:14:18)
 panicked at <repl:9>:19:10:
 assertion failed: count == 2

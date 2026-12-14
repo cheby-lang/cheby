@@ -26,11 +26,20 @@
 //!   `Listener` or `Connection`, and of `std::digest` on a `Hasher`, so that
 //!   the handle panic is located at the user's call (D-2032, D-2076,
 //!   D-2194);
-//! - the std functions that are decision points of a case but neither wait
-//!   nor check a handle (D-2043): `fiber::spawn_detached`, the prints and
-//!   debug writes of `std::io`, its other writes and reads of the standard
-//!   streams and of files, and the path operations of `std::file`, so that
+//! - the std functions that are decision points of a case, check no handle
+//!   and are no wait of the first kind (D-2043): `fiber::spawn_detached`,
+//!   the prints and debug writes of `std::io`, its other writes and reads
+//!   of the standard streams and of files, the path operations of
+//!   `std::file`, and `net::listen` and `net::connect` (D-2218), so that
 //!   a world line names the user's call (D-2029, D-2081).
+//!
+//! Socket waits are not of the first kind. Outside a case the operating
+//! system ends them and they never appear in a report (D-984, D-1059). Inside a
+//! case the simulated network's waits do (D-2223): a deadlock line of
+//! `net::accept`, `net::connect`, `net::read_bytes`, `net::write_bytes`
+//! or `net::shutdown_write` names the user's call because each of these is
+//! in the table as a handle check or, `connect`, as a decision point
+//! (D-2218).
 //!
 //! The clock reads of `std::time` (`now`, `monotonic`, `elapsed`,
 //! `until`, `now_on` and `monotonic_on`) and the calls of `std::log`
@@ -52,7 +61,15 @@
 //! calls the function value it is given, but never in tail position, so
 //! keeping the caller's frame adds one frame per call and cannot make a
 //! loop's stack grow; its own end mark and reads of the records are
-//! decision points that a world line names `log::capture`.
+//! decision points that a world line names `log::capture`. So do the
+//! client functions of `std::http`, `get`, `head`, `post`, `put`,
+//! `patch`, `delete`, `options` and `send` (D-2235): they take no function
+//! value, and the only ones they call on the calling fiber are std's own
+//! closures, so D-861's argument
+//! holds, and a world line or a deadlock line of the network inside one
+//! names the user's call also when it is in tail position. `http::serve`
+//! and `http::serve_on` are in neither table: their accept loop's lines and
+//! the spawn place of their connection fibers follow D-1059.
 //!
 //! The spawns of `std::fiber` and the arm builders `selector::receive` and
 //! `selector::after` take a function value, but only hand it on: a spawn
@@ -68,7 +85,15 @@
 //! `std`, each call copied from the body takes the inlined call's location
 //! (`crate::inline::CopiedLocs::AtCall`), so the report names the user's
 //! call as it does when the frame is kept. The tail call of such a
-//! function that is not inlined is still a call and a return.
+//! function that is not inlined is still a call and a return. No function
+//! of `std::net` is ever copied, though none is in [`WAITS`]: each names
+//! its kernel, which is `priv`, and a body that names a `priv` item is
+//! not exported for inlining into another module (D-953, `names_hidden`
+//! in [`crate::export`]). So D-2099's copied location never applies to a
+//! wait of the simulated network inside a function of `std::net`: a
+//! deadlock line of D-2223 names the user's call because the function
+//! keeps its caller's frame (D-2218), also when the user's own function
+//! that makes the call was copied, whose copied call keeps its location.
 //!
 //! A test reads each module's source and checks that the function exists,
 //! calls no function value on the calling fiber, and reaches an
@@ -77,8 +102,11 @@
 //! in the test's list of functions left out, each with its reason. A third
 //! lists the exceptions apart: each exists, fails the check, so that it
 //! cannot belong to the table, and is a clock read, the `_at` function
-//! of a public log function, `log::capture`, or `process::run` or
-//! `process::output`.
+//! of a public log function, `log::capture`, `process::run` or
+//! `process::output`, or a client function of `std::http`. The reverse is
+//! checked too: every public log function has its `_at` among the
+//! exceptions, and every public function of `std::http` that returns a
+//! response is one, while `serve` and `serve_on` are not.
 
 /// `(module, function)`, sorted by module and function.
 pub const FRAME_KEEPING: &[(&str, &str)] = &[
@@ -130,6 +158,8 @@ pub const FRAME_KEEPING: &[(&str, &str)] = &[
     ("std::net", "accept"),
     ("std::net", "close"),
     ("std::net", "close_listener"),
+    ("std::net", "connect"),
+    ("std::net", "listen"),
     ("std::net", "local_port"),
     ("std::net", "read_bytes"),
     ("std::net", "shutdown_write"),
@@ -159,10 +189,19 @@ pub const FRAME_KEEPING: &[(&str, &str)] = &[
 /// `_at` function that the compiler calls in its place (D-1628),
 /// `process::run` and `process::output`, which call only std's own
 /// closures (D-2089), and `log::capture`, which calls its body but never
-/// in tail position (D-2093), so that a world line at a decision point
-/// inside one names the user's call.
+/// in tail position (D-2093), and the client functions of `std::http`,
+/// which call only std's own closures (D-2235), so that a world line at a
+/// decision point inside one names the user's call.
 /// `(module, function)`, sorted by module and function.
 pub const FRAME_KEEPING_EXCEPTIONS: &[(&str, &str)] = &[
+    ("std::http", "delete"),
+    ("std::http", "get"),
+    ("std::http", "head"),
+    ("std::http", "options"),
+    ("std::http", "patch"),
+    ("std::http", "post"),
+    ("std::http", "put"),
+    ("std::http", "send"),
     ("std::log", "capture"),
     ("std::log", "debug_at"),
     ("std::log", "debug_lazy_at"),
@@ -275,16 +314,6 @@ mod tests {
             "std::fiber",
             "raise",
             "panics on the calling fiber: neither waits, decides nor checks a handle",
-        ),
-        (
-            "std::net",
-            "connect",
-            "makes a socket, which a case ends with D-2030's panic until wave 4",
-        ),
-        (
-            "std::net",
-            "listen",
-            "makes a socket, which a case ends with D-2030's panic until wave 4",
         ),
         (
             "std::process",
@@ -813,9 +842,20 @@ mod tests {
         // A spawn and an arm builder hand their function on (D-1059).
         assert!(keeps_frame("std::fiber", "spawn"));
         assert!(keeps_frame("std::selector", "receive"));
-        // Making a handle neither waits, decides nor checks one (D-2043).
+        // Making a channel or a standard stream's handle is no wait, no
+        // decision point of a case and no handle check (D-2043).
         assert!(!keeps_frame("std::channel", "new"));
         assert!(!keeps_frame("std::file", "stdin"));
+        // Making a socket is a decision point of a case (D-2218).
+        assert!(keeps_frame("std::net", "listen"));
+        assert!(keeps_frame("std::net", "connect"));
+        // The client of `std::http` keeps the frame as an exception, and
+        // the server does not (D-2235).
+        assert!(!FRAME_KEEPING.contains(&("std::http", "get")));
+        assert!(keeps_frame("std::http", "get"));
+        assert!(keeps_frame("std::http", "send"));
+        assert!(!keeps_frame("std::http", "serve"));
+        assert!(!keeps_frame("std::http", "serve_on"));
     }
 
     /// D-1770, D-2099: the waits that are never inlined are sorted, each
@@ -920,10 +960,10 @@ mod tests {
             return Ok(());
         }
         seen.push(name.to_owned());
-        let Some(at) = lines
-            .iter()
-            .position(|l| strip_visibility(l) == format!("type {name} {{"))
-        else {
+        let Some(at) = lines.iter().position(|l| {
+            let declared = strip_visibility(l);
+            declared.strip_prefix("exposed ").unwrap_or(declared) == format!("type {name} {{")
+        }) else {
             return Ok(());
         };
         let body: Vec<&String> = lines
@@ -975,6 +1015,35 @@ type Input {
         );
     }
 
+    /// The checks of an exception of `std::http` declared at line `at`
+    /// (D-2235): a public client function that takes only a `Method`, text
+    /// and a list of headers, and `Method` holds no function value.
+    fn check_http_client(lines: &[String], at: usize, function: &str) {
+        assert!(
+            matches!(
+                function,
+                "delete" | "get" | "head" | "options" | "patch" | "post" | "put" | "send"
+            ),
+            "std::http::{function}"
+        );
+        assert!(lines[at].starts_with("pub fn "), "{}", lines[at]);
+        let (head, _) = head(lines, at);
+        let (generics, params) = signature(&head);
+        assert!(!generics.contains('<'), "std::http::{function}: {head}");
+        for (_, ty) in &params {
+            assert!(
+                matches!(ty.as_str(), "Method" | "String" | "List<(String, String)>"),
+                "std::http::{function} takes a {ty}: {head}"
+            );
+        }
+        assert!(
+            lines.iter().any(|l| l == "pub exposed type Method {"),
+            "std::http declares no Method"
+        );
+        let method = holds_no_function_value(lines, "Method", &mut Vec::new());
+        assert_eq!(method, Ok(()), "std::http::{function}");
+    }
+
     /// The exceptions are listed apart (D-2083, D-2089, D-2093): sorted
     /// without duplicates and outside [`FRAME_KEEPING`], each fails
     /// [`check_calls`], so it could not be in the table, and each is a
@@ -987,8 +1056,12 @@ type Input {
     /// frame safely because the only function values they call are std's
     /// own: each takes one `Command` and no function value, and
     /// `Command`, with the types of `std::process` it holds, holds none.
+    /// So may the public client functions of `std::http` (D-2235): each
+    /// takes only a `Method`, text and a list of headers, none of which
+    /// holds a function value, so the only function values it calls are
+    /// std's own; `serve` and `serve_on` are not among them.
     #[test]
-    fn the_exceptions_are_clock_reads_log_calls_and_process_runs_that_fail_the_check() {
+    fn the_exceptions_fail_the_check_and_are_each_of_a_kind_that_keeps_the_frame() {
         assert!(
             FRAME_KEEPING_EXCEPTIONS.windows(2).all(|w| w[0] < w[1]),
             "{FRAME_KEEPING_EXCEPTIONS:?}"
@@ -1031,6 +1104,7 @@ type Input {
                     let command = holds_no_function_value(lines, "Command", &mut Vec::new());
                     assert_eq!(command, Ok(()), "{module}::{function}");
                 }
+                "std::http" => check_http_client(&std.module(module).lines, at, function),
                 "std::log" if function == "capture" => {
                     let lines = &std.module(module).lines;
                     assert!(lines[at].starts_with("pub fn "), "{}", lines[at]);
@@ -1078,7 +1152,7 @@ type Input {
                     );
                 }
                 _ => panic!(
-                    "{module}::{function} is neither a clock read, a log call nor a process run"
+                    "{module}::{function} is no clock read, log call, process run or http call"
                 ),
             }
         }
@@ -1092,6 +1166,149 @@ type Input {
                 );
             }
         }
+    }
+
+    /// Every public function of `std::http` whose head returns a response
+    /// is a client function and is among [`FRAME_KEEPING_EXCEPTIONS`], and
+    /// every other, `serve` and `serve_on` among them, keeps no frame, so a
+    /// client function added later cannot fall back to D-1059's place
+    /// (D-2235).
+    #[test]
+    fn every_http_function_that_returns_a_response_keeps_its_frame() {
+        let mut std = Std::default();
+        let http = std.module("std::http");
+        let mut clients = Vec::new();
+        for at in http.pub_fns() {
+            let function = fn_name(&http.lines[at]).unwrap();
+            let (_, end) = head(&http.lines, at);
+            let returns_response = http.lines[end].ends_with("-> Result<Response, Error> {");
+            assert_eq!(
+                returns_response,
+                FRAME_KEEPING_EXCEPTIONS.contains(&("std::http", function.as_str())),
+                "std::http::{function}: {}",
+                http.lines[end]
+            );
+            if returns_response {
+                clients.push(function);
+            }
+        }
+        assert_eq!(
+            clients.len(),
+            FRAME_KEEPING_EXCEPTIONS
+                .iter()
+                .filter(|&&(module, _)| module == "std::http")
+                .count(),
+            "{clients:?}"
+        );
+        assert!(!keeps_frame("std::http", "serve"));
+        assert!(!keeps_frame("std::http", "serve_on"));
+    }
+
+    /// D-2218: a tail call from code outside `std` to `net::listen` or
+    /// `net::connect` is lowered as a call followed by a return, so a world
+    /// line or a deadlock line of a case names the user's call.
+    #[test]
+    fn tail_calls_to_listen_and_connect_keep_their_frame_outside_std() {
+        let source = "import std::io
+import std::net
+
+fn open(port: Int) -> Result<net::Listener, io::Error> {
+  net::listen(\"127.0.0.1\", port)
+}
+
+fn dial(port: Int) -> Result<net::Connection, io::Error> {
+  net::connect(\"127.0.0.1\", port)
+}
+
+fn main() {
+  let _ = open(0)
+  let _ = dial(1)
+  Nil
+}
+";
+        let lowered = crate::test_support::lower_source(&[("", source)]);
+        for (key, callee) in [
+            ("app::open", "std::net::listen"),
+            ("app::dial", "std::net::connect"),
+        ] {
+            let dump = lowered.function("app", key);
+            // The blocks only, without the header.
+            let text = dump
+                .lines()
+                .skip_while(|l| !l.starts_with("bb"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!text.contains("tail_call"), "{key}:\n{text}");
+            assert!(text.contains(&format!("call {callee}(")), "{key}:\n{text}");
+            assert!(text.contains("return _"), "{key}:\n{text}");
+            // The call has its location, which the report prints (D-856).
+            let unit = lowered.unit("app");
+            let f = unit
+                .functions
+                .iter()
+                .find(|f| {
+                    crate::dump_function(unit, f)
+                        .unwrap()
+                        .strip_prefix("fn ")
+                        .is_some_and(|rest| rest.starts_with(&format!("{key}(")))
+                })
+                .unwrap();
+            assert_eq!(f.call_locs.len(), 1, "{key}: {:?}", f.call_locs);
+        }
+    }
+
+    /// D-2235: a tail call from code outside `std` to a client function of
+    /// `std::http` is lowered as a call followed by a return, so a world
+    /// line or a deadlock line of a case inside it names the user's call. A
+    /// tail call to `http::serve_on` stays a tail call (D-1059).
+    #[test]
+    fn tail_calls_to_the_http_client_keep_their_frame_and_serve_on_does_not() {
+        let source = "import std::http
+import std::net
+
+fn fetch(port: Int) -> Result<http::Response, http::Error> {
+  http::get(\"http://127.0.0.1:{port}/\")
+}
+
+fn sent(port: Int) -> Result<http::Response, http::Error> {
+  http::send(http::Post, \"http://127.0.0.1:{port}/\", [], \"body\")
+}
+
+fn served(listener: net::Listener) -> Result<Nil, http::Error> {
+  http::serve_on(listener, fn(_) { http::text(200, \"ok\") })
+}
+
+fn main() {
+  let _ = fetch(1)
+  let _ = sent(1)
+  case net::listen(\"127.0.0.1\", 0) {
+    Ok(listener) => {
+      let _ = served(listener)
+      Nil
+    }
+    Err(_) => Nil
+  }
+}
+";
+        let lowered = crate::test_support::lower_source(&[("", source)]);
+        let blocks = |key: &str| {
+            lowered
+                .function("app", key)
+                .lines()
+                .skip_while(|l| !l.starts_with("bb"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for (key, callee) in [
+            ("app::fetch", "std::http::get"),
+            ("app::sent", "std::http::send"),
+        ] {
+            let text = blocks(key);
+            assert!(!text.contains("tail_call"), "{key}:\n{text}");
+            assert!(text.contains(&format!("call {callee}(")), "{key}:\n{text}");
+        }
+        let text = blocks("app::served");
+        assert!(text.contains("tail_call"), "app::served:\n{text}");
     }
 
     /// The checks of a fixture module `std::test` from its line `at`.

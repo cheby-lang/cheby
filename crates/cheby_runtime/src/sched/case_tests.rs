@@ -685,6 +685,7 @@ const RENDERED: CaseFlags = CaseFlags {
     render: true,
     keep_output: true,
     races: false,
+    faults: false,
 };
 
 /// Opens the case's scope as std's runner does, a scope whose body calls
@@ -2060,6 +2061,7 @@ const RACING: CaseFlags = CaseFlags {
     render: true,
     keep_output: true,
     races: true,
+    faults: false,
 };
 
 /// What one run of [`timers_race`] reads: the fibers in the order they

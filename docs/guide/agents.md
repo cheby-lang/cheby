@@ -258,9 +258,9 @@ test "insert puts 1 after [0], a case that a property found" {
   that the case records, so a failing order replays too, and the report shows its switches to other
   fibers as `switch at` lines. The case has its own clock: `time::sleep` returns at once and moves
   it.
-- Make channels, fibers and files inside the body. A handle made outside the case panics when the
-  case uses it. A case whose fibers all wait on each other, with no timer pending, fails at once
-  with `all fibers are blocked`.
+- Make channels, fibers, files and listeners inside the body. A handle made outside the case
+  panics when the case uses it. A case whose fibers all wait on each other, with no timer pending,
+  fails at once with `all fibers are blocked`.
 - To test a system with state, such as a queue behind a channel, describe a model of it as a
   `property::Machine`: the model's first state, a generator of commands for a state, and what a
   command does to the model and gives back. `property::run_sequential(machine, perform)` draws
@@ -268,8 +268,11 @@ test "insert puts 1 after [0], a case that a property found" {
   as in the block below. The report shows each command as a `command <k> at` line.
   `property::run_parallel(machine, 2, perform)` runs commands from two fibers and fails when no
   order of them explains their results.
-- A case cannot open a socket yet, and on Windows it cannot spawn a fiber or arm a timer yet. It
-  fails with a message that says so.
+- A case may listen and connect: its sockets live in memory, so a server and its clients run in
+  one case. A read may return fewer bytes than were sent and a write may arrive in pieces, so read
+  in a loop until a message is whole. `property::with_network_faults` adds refused connects, resets
+  and delays. On Windows a case cannot spawn a fiber, arm a timer or open a socket yet, and fails
+  with a message that says so.
 
 ```cheby
 //! A channel of three slots, checked against a model of a queue.

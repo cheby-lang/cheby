@@ -1,0 +1,14 @@
+panicked at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:109:10:
+property failed after 4 cases, shrunk in 45 runs
+  command 1 at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:114:3, list 1: ("b", "a")
+  command 2 at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:114:3, list 2: ("a", "b")
+all fibers are blocked
+  blocked in net::read_bytes at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:41:32
+  blocked in net::read_bytes at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:41:32
+  blocked in channel::receive at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:53:26
+  blocked in channel::receive at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:53:26
+  blocked in net::accept at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:62:25
+  blocked in net::read_bytes at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:70:32
+  blocked in net::read_bytes at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:70:32
+  blocked in property::run_parallel at tests/ui/13-tooling/property/machine_parallel_net_in_case.cheby:114:3
+seed: 0  replay: AQEJxpye24XjrQ26iJno0LCADAABAQABAAAA

@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @decisions: D-1843, D-2216, D-2220, D-2224
+//! A greeting that assumes the connection never fails once it is made. Inside
+//! `property::with_network_faults` a read or a write may draw a reset at its entry, so the property
+//! fails; a refused connect is handled. The shrunk report shows one `reset` line, the read sizes,
+//! pieces and delays that the failure does not need shrink away (§10.12).
+
+import std::bytes
+import std::net
+import std::property
+
+/// Sends a greeting from `client` to the connection that `listener` accepts, and reads it there,
+/// assuming that neither fails.
+fn greet(listener: net::Listener, client: net::Connection) {
+  let assert Ok(server) = net::accept(listener)
+  let assert Ok(Nil) = net::write_bytes(client, bytes::from_string("hi"))
+  let assert Ok(Some(_)) = net::read_bytes(server, 1024)
+}
+
+fn main() {
+  use <- property::with_network_faults()
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  case net::connect("127.0.0.1", net::local_port(listener)) {
+    Ok(client) => greet(listener, client)
+    Err(_) => Nil
+  }
+}

@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @decisions: D-1843, D-2216, D-2220
+//! A client that assumes its connect succeeds. Inside `property::with_network_faults` a connect
+//! that finds a listener may be refused, so the property fails, and the shrunk report shows one
+//! `refused` line at the call of `net::connect` (§10.12).
+
+import std::net
+import std::property
+
+fn main() {
+  use <- property::with_network_faults()
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+  let assert Ok(server) = net::accept(listener)
+  let _ = net::close(client)
+  let _ = net::close(server)
+}

@@ -1698,6 +1698,17 @@ fn assert_no_case_code(root: &Path, tmp: &Path, name: &str) {
 /// (`timer::case_time`) and no drop of a case object, which the rest of
 /// the runtime reaches only through the table that `sys_case_begin`
 /// installs; its scheduler is there, so the symbol table was read.
+///
+/// The test reads symbol names (D-2236). LLVM merges identical functions
+/// when it compiles the runtime, so a generic instantiation that only case
+/// code uses can lend its name to a function that every program links,
+/// and a symbol alone at its address then reads as case code. When that
+/// happens, the case-only type is made to differ in layout, as
+/// `#[repr(align(16))]` on the network's `Pair` does, with a comment that
+/// says why: changing the type is cheaper than changing the test, which
+/// must keep telling linked case code apart from common code. A symbol at
+/// an address that common code's symbol shares is left out already
+/// ([`runtime_functions_marked`]).
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_links_no_case_code_without_property() {
@@ -1709,13 +1720,18 @@ fn build_links_no_case_code_without_property() {
 
 /// A program that reaches the kernels a case changes: fibers, scopes,
 /// channels, selectors with a timer arm, sleeps, timeouts and clocks,
-/// children and `process::exit`, files, sockets and logs.
-const KERNELS_MAIN: &str = "//! Reaches the kernels of fibers, channels, selectors, time, children,\n//! files, sockets and logs, with no property.\n\nimport std::bytes\nimport std::channel\nimport std::duration\nimport std::fiber\nimport std::file\nimport std::io\nimport std::log\nimport std::net\nimport std::process\nimport std::result\nimport std::selector\nimport std::time\n\n/// Spawns, yields, joins and cancels in a scope, over a channel.\nfn fibers() -> Result<Int, fiber::Panic> {\n  let (tx, rx) = channel::new(1)\n  fiber::scope(fn(owner) {\n    let sender = fiber::spawn(owner, fn() { channel::send(tx, 1) })\n    fiber::yield_now()\n    let _ = fiber::join(sender)\n    let got = channel::receive(rx)\n    fiber::cancel(owner)\n    case got {\n      Ok(n) => n\n      Err(_) => 0\n    }\n  })\n}\n\n/// Waits on a channel and a timer arm, times a sleep out and reads the\n/// clock.\nfn timers() -> Bool {\n  let (_, rx): (channel::Sender<Int>, channel::Receiver<Int>) = channel::new(0)\n  let picked = selector::new()\n    |> selector::receive(_, rx, fn(_) { False })\n    |> selector::after(_, duration::milliseconds(1), fn() { True })\n    |> selector::select\n  let slept = fiber::timeout(duration::milliseconds(1), fn() { time::sleep(duration::hours(1)) })\n  let _ = time::now()\n  case slept {\n    Ok(_) => False\n    Err(_) => picked\n  }\n}\n\n/// Writes, reads and removes a file.\nfn files() -> Result<Nil, io::Error> {\n  file::with_temp_dir(fn(dir) {\n    let path = \"{dir}/note.txt\"\n    use _ <- result::try(file::with_create(path, fn(handle) { file::write_line(handle, \"hi\") }))\n    use line <- result::try(file::with_open(path, file::read_line))\n    io::println(\"{line:?}\")\n    file::remove_file(path)\n  })\n}\n\n/// Connects to a listener of its own and writes to it.\nfn sockets() -> Result<Nil, io::Error> {\n  use listener <- result::try(net::listen(\"127.0.0.1\", 0))\n  let port = net::local_port(listener)\n  use connection <- result::try(net::connect(\"127.0.0.1\", port))\n  use _ <- result::try(net::write_bytes(connection, bytes::from_string(\"hi\")))\n  use _ <- result::try(net::close(connection))\n  net::close_listener(listener)\n}\n\nfn main() {\n  log::info(\"start\")\n  let counted = fibers()\n  let timed = timers()\n  io::println(\"{counted:?} {timed}\")\n  let ran = process::run(process::command(\"true\", []))\n  let wrote = files()\n  let talked = sockets()\n  case (ran, wrote, talked) {\n    (Ok(_), Ok(_), Ok(_)) => Nil\n    _ => process::exit(1)\n  }\n}\n";
+/// children and `process::exit`, files, sockets and logs. Its sockets reach
+/// every kernel of `std::net` but the TLS connect, `accept`, `read_bytes`
+/// and `shutdown_write` included, each of which serves a case's network
+/// too (D-2092, D-2222).
+const KERNELS_MAIN: &str = "//! Reaches the kernels of fibers, channels, selectors, time, children,\n//! files, sockets and logs, with no property.\n\nimport std::bytes\nimport std::channel\nimport std::duration\nimport std::fiber\nimport std::file\nimport std::io\nimport std::log\nimport std::net\nimport std::process\nimport std::result\nimport std::selector\nimport std::time\n\n/// Spawns, yields, joins and cancels in a scope, over a channel.\nfn fibers() -> Result<Int, fiber::Panic> {\n  let (tx, rx) = channel::new(1)\n  fiber::scope(fn(owner) {\n    let sender = fiber::spawn(owner, fn() { channel::send(tx, 1) })\n    fiber::yield_now()\n    let _ = fiber::join(sender)\n    let got = channel::receive(rx)\n    fiber::cancel(owner)\n    case got {\n      Ok(n) => n\n      Err(_) => 0\n    }\n  })\n}\n\n/// Waits on a channel and a timer arm, times a sleep out and reads the\n/// clock.\nfn timers() -> Bool {\n  let (_, rx): (channel::Sender<Int>, channel::Receiver<Int>) = channel::new(0)\n  let picked = selector::new()\n    |> selector::receive(_, rx, fn(_) { False })\n    |> selector::after(_, duration::milliseconds(1), fn() { True })\n    |> selector::select\n  let slept = fiber::timeout(duration::milliseconds(1), fn() { time::sleep(duration::hours(1)) })\n  let _ = time::now()\n  case slept {\n    Ok(_) => False\n    Err(_) => picked\n  }\n}\n\n/// Writes, reads and removes a file.\nfn files() -> Result<Nil, io::Error> {\n  file::with_temp_dir(fn(dir) {\n    let path = \"{dir}/note.txt\"\n    use _ <- result::try(file::with_create(path, fn(handle) { file::write_line(handle, \"hi\") }))\n    use line <- result::try(file::with_open(path, file::read_line))\n    io::println(\"{line:?}\")\n    file::remove_file(path)\n  })\n}\n\n/// Connects to a listener of its own, accepts the connection, writes to it,\n/// shuts its writing side and reads what it wrote.\nfn sockets() -> Result<Nil, io::Error> {\n  use listener <- result::try(net::listen(\"127.0.0.1\", 0))\n  let port = net::local_port(listener)\n  use connection <- result::try(net::connect(\"127.0.0.1\", port))\n  use accepted <- result::try(net::accept(listener))\n  use _ <- result::try(net::write_bytes(connection, bytes::from_string(\"hi\")))\n  use _ <- result::try(net::shutdown_write(connection))\n  use _ <- result::try(net::read_bytes(accepted, 2))\n  use _ <- result::try(net::close(accepted))\n  use _ <- result::try(net::close(connection))\n  net::close_listener(listener)\n}\n\nfn main() {\n  log::info(\"start\")\n  let counted = fibers()\n  let timed = timers()\n  io::println(\"{counted:?} {timed}\")\n  let ran = process::run(process::command(\"true\", []))\n  let wrote = files()\n  let talked = sockets()\n  case (ran, wrote, talked) {\n    (Ok(_), Ok(_), Ok(_)) => Nil\n    _ => process::exit(1)\n  }\n}\n";
 
 /// D-2092 for every module whose kernels decide or keep time inside a
 /// case: a program that reaches them, and the examples of fibers,
 /// supervisors, contexts, logs and children, none of which uses
-/// `std::property`, link no code of controlled cases either.
+/// `std::property`, link no code of controlled cases either. A merged
+/// instantiation that would fail it is handled by D-2236, as
+/// [`build_links_no_case_code_without_property`] says.
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_links_no_case_code_from_any_kernel() {
@@ -1767,4 +1783,24 @@ fn build_links_case_code_with_property() {
     let cache = fresh_cache();
     let run = cheby(&root, &["run"], &cache, &[]);
     assert_same(&build, &ran, &run);
+}
+
+/// A property, and a listener outside it, run from `main`.
+const PROPERTY_NET_MAIN: &str = "//! A property, and a listener outside it, run from `main`.\n\nimport std::gen\nimport std::io\nimport std::net\nimport std::property\nimport std::result\n\n/// Every case adds two numbers in either order.\nfn adds() {\n  use n <- property::for_all(gen::int_between(0, 9))\n  assert n + 1 == 1 + n\n}\n\n/// Listens on a port the system chooses and closes the listener.\nfn listens() -> Result<Nil, io::Error> {\n  use listener <- result::try(net::listen(\"127.0.0.1\", 0))\n  net::close_listener(listener)\n}\n\nfn main() {\n  adds()\n  case listens() {\n    Ok(_) => io::println(\"listened\")\n    Err(_) => io::println(\"did not listen\")\n  }\n}\n";
+
+/// D-2092 and D-2222 seen from the other side: an executable that uses
+/// `std::property` and `std::net` links the case's simulated network,
+/// `sched::case::net`, which only the table of the case code reaches, so the
+/// marks of [`names_case_code`] cover it, with the module's own name in its
+/// symbols.
+#[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn build_links_case_network_with_property() {
+    let tmp = FreshDir::create("cheby-build-case-net").unwrap();
+    let root = package(tmp.path(), "listener", PROPERTY_NET_MAIN);
+    let (_, exe) = built(&root, tmp.path(), "listener");
+    let network = runtime_functions_marked(&exe, |name| {
+        names_case_code(name) && name.contains("4case3net")
+    });
+    assert!(!network.is_empty(), "no code of a case's network");
 }

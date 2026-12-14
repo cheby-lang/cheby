@@ -7,12 +7,12 @@
 //! the others are Rust-level fibers on a `Runtime`, as
 //! `fiber_ops::detached_tests`, whose harness they use.
 //!
-//! The uncontrolled endings of D-1969, D-2030 and D-2036 are tested here
-//! for their texts and their marks, and for the select on the thread
-//! backend, beside their own tests for the thread backend's spawns
-//! (`fiber_ops::case_tests`), sleep (`time_tests`) and timed scope
-//! (`fiber_ops::timeout_tests`), and for the sockets on every host
-//! (`net_tests`), which use [`in_a_case`] and [`raised_message`].
+//! The uncontrolled endings of D-1969, D-2036 and D-2215 are tested here
+//! for their texts and their marks, and for the select and the sockets on
+//! the thread backend, beside their own tests for the thread backend's
+//! spawns (`fiber_ops::case_tests`), sleep (`time_tests`), timed scope
+//! (`fiber_ops::timeout_tests`) and sockets (`net_tests`), which use
+//! [`in_a_case`] and [`raised_message`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -908,7 +908,7 @@ fn each_repl_entry_counts_its_properties_from_one() {
 }
 
 // ---------------------------------------------------------------------
-// The uncontrolled endings (D-1969, D-2030, D-2036)
+// The uncontrolled endings (D-1969, D-2036, D-2215)
 // ---------------------------------------------------------------------
 
 /// The fiber's context pointer, as kernels take it.
@@ -943,9 +943,9 @@ pub(crate) fn raised_message(me: &ExecCtx) -> Option<String> {
     }
 }
 
-/// D-1969, D-2030, D-2071: the three messages, word for word: the socket's
-/// names the simulated network, and the thread backend's two keep wave 1's
-/// texts.
+/// D-1969, D-2071, D-2215: the three messages, word for word: the thread
+/// backend's three keep wave 1's form, the socket's included, now that it
+/// holds only there.
 #[test]
 fn the_uncontrolled_panics_name_what_the_case_did() {
     assert_eq!(
@@ -958,11 +958,11 @@ fn the_uncontrolled_panics_name_what_the_case_did() {
     );
     assert_eq!(
         Uncontrolled::Socket.message(),
-        "a case opened a socket, and the simulated network is not built yet"
+        "a case opened a socket, and controlled cases are not built yet"
     );
     assert_eq!(
         Ending::Uncontrolled(Uncontrolled::Socket).text(),
-        "panicked at <unknown location>:\na case opened a socket, and the simulated network is not built yet"
+        "panicked at <unknown location>:\na case opened a socket, and controlled cases are not built yet"
     );
 }
 
@@ -1046,6 +1046,90 @@ fn an_uncontrolled_panic_ends_its_case() {
         assert_eq!(end_case(me), 0, "an ending does not outlive its case");
         assert_eq!(last_ending(me), "");
         end(me);
+    });
+}
+
+/// D-1997, D-2007, D-2049, D-2215: on the thread backend, which has no
+/// simulated network until M6, `net::listen`, `net::connect` and the TLS
+/// connect inside a case each panic with the socket's text at an unknown
+/// location, before any socket is made, and the first marks the case: its
+/// ending is the socket's panic, though the guard caught it and the body
+/// went on, and a later one keeps it. The panic is raised in runtime code,
+/// so its backtrace is the no-frames line (D-2007), which
+/// `cut_at_case_scope` keeps; the runtime's own tests never read
+/// `CHEBY_BACKTRACE`, so no backtrace is kept here, and
+/// `a_socket_on_the_thread_backend_keeps_the_no_frames_backtrace` turns
+/// capture on to see it.
+#[test]
+fn a_socket_on_the_thread_backend_ends_its_case() {
+    use crate::net::{cheby_net_sys_connect, cheby_net_sys_connect_tls, cheby_net_sys_listen};
+    on_entry(|me| {
+        assert!(
+            me.sched.runtime().is_none(),
+            "an isolated entry has no runtime"
+        );
+        let ctx = ctx_of(me);
+        let host = values::string("127.0.0.1");
+        assert!(start(me) > 0);
+        generated(me);
+        let mut raised = Vec::new();
+        // SAFETY: the running fiber's context and a live string, borrowed.
+        unsafe { cheby_net_sys_listen(ctx, host, 0) };
+        raised.push(raised_message(me));
+        // SAFETY: as above.
+        unsafe { cheby_net_sys_connect(ctx, host, 1) };
+        raised.push(raised_message(me));
+        // SAFETY: as above.
+        unsafe { cheby_net_sys_connect_tls(ctx, host, 1) };
+        raised.push(raised_message(me));
+        let socket = Some(Uncontrolled::Socket.message().to_owned());
+        assert_eq!(raised, [socket.clone(), socket.clone(), socket]);
+        assert!(case_open(me), "the panic leaves the case to the runner");
+        assert_eq!(end_case(me), status::ENDED);
+        assert_eq!(
+            last_ending(me),
+            Ending::Uncontrolled(Uncontrolled::Socket).text()
+        );
+        assert_eq!(last_backtrace(me), None);
+        end(me);
+        release(host);
+    });
+}
+
+/// D-2007, D-2215: with the backtrace on, the socket panic of the thread
+/// backend keeps the no-frames line as its case's backtrace. The panic is
+/// raised in runtime code, before any socket is made, so no frame of Cheby
+/// code is walked, and `cut_at_case_scope` keeps the line as it is. The
+/// test turns capture on for its own process
+/// (`backtrace::turn_on_for_this_process`), since the runtime's tests never
+/// read `CHEBY_BACKTRACE` and nextest runs each test in a process of its
+/// own.
+#[test]
+fn a_socket_on_the_thread_backend_keeps_the_no_frames_backtrace() {
+    use crate::net::cheby_net_sys_connect;
+    crate::backtrace::turn_on_for_this_process();
+    on_entry(|me| {
+        assert!(
+            me.sched.runtime().is_none(),
+            "an isolated entry has no runtime"
+        );
+        let ctx = ctx_of(me);
+        let host = values::string("127.0.0.1");
+        assert!(start(me) > 0);
+        generated(me);
+        // SAFETY: the running fiber's context and a live string, borrowed.
+        unsafe { cheby_net_sys_connect(ctx, host, 1) };
+        assert_eq!(
+            raised_message(me),
+            Some(Uncontrolled::Socket.message().to_owned())
+        );
+        assert_eq!(end_case(me), status::ENDED);
+        assert_eq!(
+            last_backtrace(me),
+            Some(format!("backtrace:\n{}\n", crate::backtrace::NO_FRAMES))
+        );
+        end(me);
+        release(host);
     });
 }
 
@@ -1491,6 +1575,7 @@ fn a_case_word_lives_from_the_begin_to_the_end_of_its_case() {
             render: false,
             keep_output: true,
             races: true,
+            faults: false,
         };
         begin_case(me, Mode::Lenient, vec![0, 0], vec![2, 0, 1], 0, flags);
         let second = me.sched.case();
@@ -1503,6 +1588,7 @@ fn a_case_word_lives_from_the_begin_to_the_end_of_its_case() {
                 stream: 0,
                 render: false,
                 races: true,
+                faults: false,
             }
         );
         let case = case_ref(me).unwrap();
@@ -1693,10 +1779,11 @@ fn has_closed(case: &CaseRef) -> bool {
     seen.closed && seen.members.is_empty() && !seen.entered && case.scope().is_none()
 }
 
-/// D-1962, D-2045: the flags of `sys_case_begin` are bits 1, 2 and 4, and
-/// any other bit is refused.
+/// D-1962, D-2045, D-2220: the flags of `sys_case_begin` are bits 1, 2, 4
+/// and 8, and any other bit is refused; bit 8 is the case's world's
+/// network faults.
 #[test]
-fn the_flags_of_a_case_are_three_bits() {
+fn the_flags_of_a_case_are_four_bits() {
     assert_eq!(CaseFlags::from_bits(0), Some(CaseFlags::default()));
     assert_eq!(
         CaseFlags::from_bits(5),
@@ -1704,6 +1791,7 @@ fn the_flags_of_a_case_are_three_bits() {
             render: true,
             keep_output: false,
             races: true,
+            faults: false,
         })
     );
     assert_eq!(
@@ -1712,10 +1800,45 @@ fn the_flags_of_a_case_are_three_bits() {
             render: false,
             keep_output: true,
             races: false,
+            faults: false,
         })
     );
-    assert_eq!(CaseFlags::from_bits(8), None);
+    let faults = CaseFlags::from_bits(8);
+    assert_eq!(
+        faults,
+        Some(CaseFlags {
+            render: false,
+            keep_output: false,
+            races: false,
+            faults: true,
+        })
+    );
+    assert_eq!(
+        CaseFlags::from_bits(15).map(|flags| flags.faults),
+        Some(true)
+    );
+    assert_eq!(CaseFlags::from_bits(16), None);
     assert_eq!(CaseFlags::from_bits(-1), None);
+    on_entry(move |me| {
+        assert!(start(me) > 0);
+        begin_case(
+            me,
+            Mode::Generate,
+            Vec::new(),
+            Vec::new(),
+            0,
+            faults.unwrap(),
+        );
+        let world = case_seen(me).unwrap().world;
+        assert_eq!(
+            world,
+            World {
+                faults: true,
+                ..World::default()
+            }
+        );
+        end(me);
+    });
 }
 
 /// D-2039: `sys_case_enter`, first in the body of the runner's scope,

@@ -154,3 +154,45 @@ fn property_build_finds_a_timer_race_as_run_does() {
         run.stderr
     );
 }
+
+/// A read under a timeout of half a second, against a write whose piece
+/// `property::with_network_faults` may delay by up to 60 s of the case's
+/// clock; the same property without the wrapper passes first.
+const NETWORK_DELAY: &str = "//! A reader that gives up after half a second.\n\n\
+import std::bytes\nimport std::duration\nimport std::fiber\nimport std::io\n\
+import std::net\nimport std::property\n\n\
+/// Sends a greeting and reads it within half a second; a reset is no failure.\n\
+fn greet(listener: net::Listener, client: net::Connection) {\n  \
+let assert Ok(server) = net::accept(listener)\n  \
+case net::write_bytes(client, bytes::from_string(\"hi\")) {\n    \
+Ok(Nil) => {\n      \
+let read = fiber::timeout(duration::milliseconds(500), fn() { net::read_bytes(server, 1024) })\n      \
+let assert Ok(_) = read\n    }\n    Err(_) => Nil\n  }\n}\n\n\
+/// One greeting over a new connection; a refusal is no failure.\n\
+fn greeting() {\n  let assert Ok(listener) = net::listen(\"127.0.0.1\", 0)\n  \
+case net::connect(\"127.0.0.1\", net::local_port(listener)) {\n    \
+Ok(client) => greet(listener, client)\n    Err(_) => Nil\n  }\n}\n\n\
+fn main() {\n  property::check(greeting)\n  \
+io::println(\"without the wrapper the property passes\")\n  \
+use <- property::with_network_faults()\n  property::check(greeting)\n}\n";
+
+/// D-1025, D-2220: a delay of the simulated network that beats a timeout
+/// is found, shrunk and reported by its `delay` line, in the executable as
+/// under `cheby run`: the delay's timer is a timer of the case in both, and
+/// the same property without `with_network_faults` passes in both.
+#[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn property_build_finds_a_network_delay_as_run_does() {
+    let tmp = FreshDir::create("cheby-property-build-network").unwrap();
+    let run = same_as_run(tmp.path(), "network_delay", NETWORK_DELAY);
+    assert_eq!(run.status, Some(101), "{}", run.stderr);
+    assert_eq!(run.stdout, "without the wrapper the property passes\n");
+    assert!(
+        run.stderr.contains(
+            "\n  delay at src/main.cheby:13:8 in net::write_bytes: piece 1 arrives after 1s\n"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("\nseed: 0  replay: "), "{}", run.stderr);
+}

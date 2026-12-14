@@ -1407,6 +1407,7 @@ fn wait_line(me: &ExecCtx, caller: i64) -> String {
         render: true,
         keep_output: true,
         races: false,
+        faults: false,
     };
     assert!(crate::property::start(me) > 0, "the property did not start");
     crate::property::begin_case(

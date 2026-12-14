@@ -1,5 +1,5 @@
 panicked at tests/ui/13-tooling/property/timer_race_fires_two.cheby:35:10:
-property failed after 1 case, shrunk in 47 runs
+property failed after 1 case, shrunk in 49 runs
   timer of fiber::timeout fired early at tests/ui/13-tooling/property/timer_race_fires_two.cheby:29:3
   timer of time::sleep fired early at tests/ui/13-tooling/property/timer_race_fires_two.cheby:29:3
 panicked at tests/ui/13-tooling/property/timer_race_fires_two.cheby:45:10:

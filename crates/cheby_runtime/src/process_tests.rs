@@ -30,6 +30,7 @@ pub(crate) const KEPT: CaseFlags = CaseFlags {
     render: false,
     keep_output: true,
     races: false,
+    faults: false,
 };
 
 /// Runs `body` on `me` in one case of a new property, opened as std's

@@ -1,0 +1,45 @@
+// @mode: run-pass
+// @decisions: D-2217, D-2220, D-2230
+//! Inside `property::with_network_faults`, after a write draws a harsh reset, a non-empty write on
+//! either end fails with the reset, while an empty write on either end still returns `Ok(Nil)`,
+//! as it sends nothing, until its end is closed (§10.12). The cases that drew the reset carry a
+//! label, so the table shows that some did.
+
+import std::bytes
+import std::io
+import std::net
+import std::property
+
+/// Checks the writes on `client` and `server` after a write on `client` failed with `error`.
+fn after_reset(client: net::Connection, server: net::Connection, error: io::Error) {
+  assert io::is_connection_reset(error)
+  property::label("reset")
+  let empty = bytes::from_string("")
+  let assert Err(again) = net::write_bytes(client, bytes::from_string("x"))
+  assert io::is_connection_reset(again)
+  let assert Err(peer) = net::write_bytes(server, bytes::from_string("y"))
+  assert io::is_connection_reset(peer)
+  let assert Ok(Nil) = net::write_bytes(client, empty)
+  let assert Ok(Nil) = net::write_bytes(server, empty)
+  let assert Ok(Nil) = net::close(client)
+  let assert Err(closed) = net::write_bytes(client, empty)
+  assert io::is_closed(closed)
+}
+
+fn main() {
+  use <- property::with_network_faults()
+  property::check(fn() {
+    let assert Ok(listener) = net::listen("127.0.0.1", 0)
+    case net::connect("127.0.0.1", net::local_port(listener)) {
+      Ok(client) => {
+        let assert Ok(server) = net::accept(listener)
+        case net::write_bytes(client, bytes::from_string("hi")) {
+          Ok(Nil) => Nil
+          Err(error) => after_reset(client, server, error)
+        }
+      }
+      Err(_) => Nil
+    }
+  })
+  io::println("done")
+}

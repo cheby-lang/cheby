@@ -133,9 +133,28 @@ pub(crate) fn setting_from_env() -> Result<(), RuntimeError> {
 
 /// Whether the backtrace is on: the variable was read (a runtime started)
 /// and is `1`. One load of a static, as a raise tests it (D-1042's cost
-/// with the variable off).
+/// with the variable off). In the runtime's own tests, also when
+/// `turn_on_for_this_process` ran.
 pub(crate) fn enabled() -> bool {
+    #[cfg(test)]
+    if TURNED_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
     matches!(SETTING.get(), Some(Ok(true)))
+}
+
+/// Whether a test turned capture on for its process (a static, never a
+/// thread-local, D-686).
+#[cfg(test)]
+static TURNED_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns capture on for the rest of this process, as `CHEBY_BACKTRACE=1`
+/// does, for a test that checks what a panic keeps (D-1042). The runtime's
+/// tests never read the variable ([`env_value`]), and nextest runs each
+/// test in a process of its own, so no other test sees the change.
+#[cfg(test)]
+pub(crate) fn turn_on_for_this_process() {
+    TURNED_ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Where a backtrace's walk starts (D-1040).
