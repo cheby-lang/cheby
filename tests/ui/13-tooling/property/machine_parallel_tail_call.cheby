@@ -1,0 +1,39 @@
+// @mode: run-fail
+// @decisions: D-1845, D-2197, D-2199, D-2020, D-2196, D-1630
+//! With `CHEBY_BACKTRACE=1`, a `run_parallel` in the tail position of a
+//! `property::check` body keeps its place through its call site: its command
+//! lines and the failure it raises when no order of the commands fits name the
+//! call. The tail call replaced the body's frame, so the backtrace is its
+//! heading and the line that says tail calls replaced the body's frames
+//! (§11.6, §13.6.1).
+
+import std::channel
+import std::gen
+import std::property
+
+/// A counter: each command gives the count after it.
+fn counter() -> property::Machine<Int, Nil, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) { (n + 1, n + 1) },
+  }
+}
+
+/// Adds one to the count in the channel's one slot, but reads it, puts it
+/// back and writes the sum later, so two commands at once can lose one.
+fn bumped(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> Int {
+  let assert Ok(seen) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen)
+  let assert Ok(_) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, seen + 1)
+  seen + 1
+}
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let assert Ok(_) = channel::send(tx, 0)
+    property::run_parallel(counter(), 2, fn(_) { bumped(tx, rx) })
+  })
+}

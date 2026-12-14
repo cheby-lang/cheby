@@ -327,11 +327,15 @@ struct SweepRoot {
     checkout: bool,
 }
 
+/// The roots the sweep thread sweeps, each with its first stamps when it is
+/// new to the thread ([`Sweeper::set`]).
+type SweepList = Vec<(SweepRoot, Option<Stamps>)>;
+
 /// The sweep thread's handles.
 #[derive(Debug)]
 struct Sweeper {
     /// The roots to sweep, sent whenever they change.
-    roots: Sender<Vec<SweepRoot>>,
+    roots: Sender<SweepList>,
     /// What the thread found.
     found: Receiver<Swept>,
     /// The roots last sent.
@@ -342,7 +346,7 @@ impl Sweeper {
     /// Starts the `cheby-sweep` thread. It ends when the sweeper is
     /// dropped.
     fn spawn() -> std::io::Result<Self> {
-        let (roots_tx, roots_rx) = crossbeam_channel::unbounded::<Vec<SweepRoot>>();
+        let (roots_tx, roots_rx) = crossbeam_channel::unbounded::<SweepList>();
         let (found_tx, found_rx) = crossbeam_channel::unbounded::<Swept>();
         std::thread::Builder::new()
             .name("cheby-sweep".to_owned())
@@ -354,12 +358,25 @@ impl Sweeper {
         })
     }
 
-    /// Sweeps `roots` from now on.
+    /// Sweeps `roots` from now on. A root new to the thread gets its first
+    /// stamps here, on the main loop, before the loop reads its next
+    /// message: a change made after the reply to the open that added the
+    /// root is then always one against them. Taken on the sweep thread
+    /// instead, they could come after such a change, which they would hold
+    /// and no sweep would report, as a root manifest written right after an
+    /// open was.
     fn set(&mut self, roots: Vec<SweepRoot>) {
         if roots != self.sent {
+            let list = roots
+                .iter()
+                .map(|root| {
+                    let first = (!self.sent.contains(root)).then(|| stamps(root));
+                    (root.clone(), first)
+                })
+                .collect();
             // A thread that is gone sweeps nothing; the sweeps at open,
             // close and save still run.
-            let _ = self.roots.send(roots.clone());
+            let _ = self.roots.send(list);
             self.sent = roots;
         }
     }
@@ -369,10 +386,10 @@ impl Sweeper {
 /// modified time and the length.
 type Stamps = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
 
-/// The sweep thread's loop. A root's first stamps are taken when it is
-/// added, so a change is one against what the session's run at that open
-/// read.
-fn sweep_loop(roots: &Receiver<Vec<SweepRoot>>, found: &Sender<Swept>) {
+/// The sweep thread's loop. A root's first stamps come with it, taken when
+/// it was added ([`Sweeper::set`]), so a change is one against what the
+/// session's run at that open read.
+fn sweep_loop(roots: &Receiver<SweepList>, found: &Sender<Swept>) {
     let mut known: BTreeMap<SweepRoot, Stamps> = BTreeMap::new();
     let ticks = tick(SWEEP_EVERY);
     loop {
@@ -381,9 +398,15 @@ fn sweep_loop(roots: &Receiver<Vec<SweepRoot>>, found: &Sender<Swept>) {
                 let Ok(list) = list else {
                     return;
                 };
-                known.retain(|root, _| list.contains(root));
-                for root in list {
-                    known.entry(root).or_insert_with_key(stamps);
+                known.retain(|root, _| list.iter().any(|(listed, _)| listed == root));                for (root, first) in list {
+                    match first {
+                        Some(first) => {
+                            known.insert(root, first);
+                        }
+                        None => {
+                            known.entry(root).or_insert_with_key(stamps);
+                        }
+                    }
                 }
             }
             recv(ticks) -> _ => {
@@ -534,6 +557,29 @@ mod tests {
                 dir.join("src/new.cheby"),
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A root manifest written right after the sweeper is told of a
+    /// checkout is reported: the root's first stamps were taken by `set`,
+    /// not later by the sweep thread, which would have held the manifest
+    /// already.
+    #[test]
+    fn a_change_right_after_set_is_swept() {
+        let dir = std::env::temp_dir().join(format!("cheby_lsp_sweep_set_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("std")).unwrap();
+        let dir = normalize(&std::path::absolute(&dir).unwrap());
+        std::fs::write(dir.join("std").join("list.cheby"), "a").unwrap();
+        let mut sweeper = Sweeper::spawn().unwrap();
+        sweeper.set(vec![SweepRoot {
+            root: dir.clone(),
+            checkout: true,
+        }]);
+        std::fs::write(dir.join("cheby.toml"), "name = \"app\"\n").unwrap();
+        let swept = sweeper.found.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert_eq!(swept.root, dir);
+        assert_eq!(swept.paths, [dir.join("cheby.toml")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

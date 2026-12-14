@@ -1,0 +1,53 @@
+// @mode: run-pass
+// @decisions: D-1840, D-2032, D-2055
+//! A `Listener` and a `Connection` made outside a case panic where the case uses them, each with
+//! its bare type's name and at the call in the program: `local_port` and `accept` on the listener,
+//! `write_bytes` and `close` on the connection (§10.12).
+
+import std::bytes
+import std::fiber
+import std::io
+import std::list
+import std::net
+import std::property
+import std::string
+
+/// Prints what a property in `outcome` ended with, but its seed and replay line.
+fn shown(outcome: Result<Nil, fiber::Panic>) {
+  case outcome {
+    Ok(_) => io::println("ok")
+    Err(failure) => {
+      let lines = string::split(fiber::message(failure), "\n")
+      let kept = list::filter(lines, fn(line) { !string::starts_with(line, "seed:") })
+      io::println(string::join(kept, "\n"))
+    }
+  }
+}
+
+fn main() {
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let assert Ok(client) = net::connect("127.0.0.1", port)
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let _ = net::local_port(listener)
+    Nil
+  }))
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let _ = net::accept(listener)
+    Nil
+  }))
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let _ = net::write_bytes(client, bytes::from_string("x"))
+    Nil
+  }))
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let _ = net::close(client)
+    Nil
+  }))
+  let assert Ok(Nil) = net::close(client)
+  let assert Ok(Nil) = net::close_listener(listener)
+}

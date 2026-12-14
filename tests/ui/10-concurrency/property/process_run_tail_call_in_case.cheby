@@ -1,0 +1,32 @@
+// @mode: run-fail
+// @decisions: D-2029, D-2080, D-2089
+//! A switch inside a `process::run` that ends a spawned fiber's function is located at that call
+//! and named `process::run`: a tail call to `process::run` keeps its caller's frame, as one to a
+//! log function does, so the world line names the user's call and not `<unknown location>`
+//! (§5.15.3, §10.12). The program does not exist, so the start fails and is the only decision
+//! inside the call: no child and no stream fiber exist, and the line does not hang on which of
+//! them the system wakes first. The body sees its channel still open only when it acts at that
+//! decision, before the spawned fiber, which holds the one `Sender`, has finished. The spawn place
+//! of `run`'s stream fibers under a tail call rests on the same kept frame and on the test of
+//! `waits.rs`, not on this golden.
+
+import std::channel
+import std::fiber
+import std::process
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() {
+        let _ = channel::send_now(tx, 1)
+        process::run(process::command("/nonexistent/cheby-ui-test", []))
+      })
+      let _ = channel::receive(rx)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(Some(Err(Nil)))
+  })
+}

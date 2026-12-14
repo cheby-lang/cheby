@@ -29,7 +29,10 @@
 //! - the function itself;
 //! - the closures it names by key, transitively, which the importer
 //!   renumbers as closures of the host (no two different bodies then
-//!   share a symbol, D-918);
+//!   share a symbol, D-918); each keeps, in [`Function::copied_from`],
+//!   the owner and index it had in the unit that wrote it, so it is named
+//!   after that function, and a copy of a copy after the first (D-2019,
+//!   refines D-1234);
 //! - the functions that depend on nothing but their key, which it or its
 //!   statics name (value shims, tuple functions, `dyn` forwarders): the
 //!   importer brings in the ones the host's unit lacks, and every unit's
@@ -1026,6 +1029,9 @@ fn map_function(
     statics: &mut MapStatic<'_>,
 ) -> Result<(), Ice> {
     f.key = map_key(f.key, defs)?;
+    if let Some((owner, index)) = f.copied_from {
+        f.copied_from = Some((defs(owner)?, index));
+    }
     for b in &mut f.blocks {
         for s in &mut b.stmts {
             match s {

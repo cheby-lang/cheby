@@ -1,0 +1,29 @@
+// @mode: run-fail
+// @decisions: D-1844, D-2196
+//! A panic of `perform` fails the case like any panic of the body. The report
+//! shows the lines of the commands drawn so far, the last one the command that
+//! `perform` ran, and then `perform`'s own panic, located where it was raised
+//! (§13.6.1).
+
+import std::gen
+import std::property
+
+/// A machine whose commands count up from 0, each the model's state.
+fn count_up() -> property::Machine<Int, Int, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(n) { gen::constant(n) },
+    expect: fn(n, command) { (n + 1, command) },
+  }
+}
+
+fn main() {
+  use <- property::check()
+  property::run_sequential(count_up(), fn(command) {
+    case command < 2 {
+      True => command
+      False => panic as "the system cannot count to {command}"
+    }
+  })
+  Nil
+}

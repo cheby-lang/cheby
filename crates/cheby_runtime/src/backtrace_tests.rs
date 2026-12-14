@@ -325,6 +325,17 @@ fn backtrace_walk_folds_equal_lines() {
             rec.repeat(3)
         )
     );
+    // Four print three and `(repeated 1 more time)` (D-2026).
+    let mut chain = vec![F::Check];
+    chain.extend([F::Rec; 4]);
+    chain.push(F::Main);
+    assert_eq!(
+        text(&chain, OUTSIDE_CODE, "a.cheby:1:2", true),
+        format!(
+            "backtrace:\n  in demo::check at a.cheby:1:2\n{}  (repeated 1 more time)\n  in demo::main at src/main.cheby:19:17\n",
+            rec.repeat(FOLD)
+        )
+    );
 }
 
 /// At most 100 frame lines print, counted after folding, and the rest is
@@ -412,11 +423,11 @@ fn backtrace_walk_line_cap_cuts_a_run() {
         )
     );
     // The run's three lines are lines 98 to 100: the run folds, and only
-    // `main` is past the cap.
+    // `main` is past the cap, a count of one (D-2026).
     assert_eq!(
         walk(48, false),
         format!(
-            "{head}{}{}  (repeated 7 more times)\n  (1 more frames)\n",
+            "{head}{}{}  (repeated 7 more times)\n  (1 more frame)\n",
             pair.repeat(48),
             rec.repeat(FOLD)
         )
@@ -432,7 +443,7 @@ fn backtrace_walk_line_cap_cuts_a_run() {
     assert_eq!(
         text(&chain, OUTSIDE_CODE, "a.cheby:1:2", true),
         format!(
-            "{head}{}  (repeated 7 more times)\n{}  (1 more frames)\n",
+            "{head}{}  (repeated 7 more times)\n{}  (1 more frame)\n",
             rec.repeat(FOLD),
             pair.repeat(48)
         )

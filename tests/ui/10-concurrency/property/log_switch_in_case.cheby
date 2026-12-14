@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @decisions: D-2029, D-2043, D-2081, D-2083
+//! A switch at a log call that ends a spawned fiber's function is located at that call and named
+//! by the log function: a tail call to `log::info` keeps its caller's frame, and the decisions
+//! inside it, the clock's reading and the line's write, are named `log::info` (§5.15.3, §10.12).
+//! The body sees its channel still open only when it acts before the spawned fiber, which holds
+//! the one `Sender`, has logged and finished.
+
+import std::channel
+import std::fiber
+import std::log
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() {
+        let _ = channel::send_now(tx, 1)
+        log::info("logged")
+      })
+      let _ = channel::receive(rx)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(Some(Err(Nil)))
+  })
+}

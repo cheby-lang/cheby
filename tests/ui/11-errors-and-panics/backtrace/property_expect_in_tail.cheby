@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @decisions: D-1999, D-2009, D-2020
+//! With `CHEBY_BACKTRACE=1`, a `for_all` body whose last call, `result::expect`, panics leaves
+//! no frame of its own: the tail call replaced it, so only the runner's frames are inward of the
+//! case's scope, the innermost of `std::property`. No function of `std::property` is shown, so
+//! the backtrace is its heading and a line that says why no frame follows (§11.6, D-2020).
+
+import std::gen
+import std::property
+import std::result
+
+fn validate(n: Int) -> Result<Nil, String> {
+  case n < 5 {
+    True => Ok(Nil)
+    False => Err("too big")
+  }
+}
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  result::expect(validate(n), "valid")
+}

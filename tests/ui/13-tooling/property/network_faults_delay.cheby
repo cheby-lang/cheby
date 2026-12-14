@@ -1,0 +1,36 @@
+// @mode: run-fail
+// @decisions: D-1836, D-1843, D-2216, D-2220, D-2234
+//! A reader that gives up after half a second of the case's clock. Inside
+//! `property::with_network_faults` a delivered piece may arrive up to 60 s late, so the read under
+//! `fiber::timeout` times out, and the property fails. The case's clock moves only when its timers
+//! fire, so the half second costs no real time. The shrunk report shows one `delay` line, the
+//! shortest delay that beats the timeout; refusals and resets are handled (§10.12).
+
+import std::bytes
+import std::duration
+import std::fiber
+import std::net
+import std::property
+
+/// Sends a greeting from `client` and reads it at the connection that `listener` accepts, within
+/// half a second. A reset is no failure here.
+fn greet(listener: net::Listener, client: net::Connection) {
+  let assert Ok(server) = net::accept(listener)
+  case net::write_bytes(client, bytes::from_string("hi")) {
+    Ok(Nil) => {
+      let read = fiber::timeout(duration::milliseconds(500), fn() { net::read_bytes(server, 1024) })
+      let assert Ok(_) = read
+    }
+    Err(_) => Nil
+  }
+}
+
+fn main() {
+  use <- property::with_network_faults()
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  case net::connect("127.0.0.1", net::local_port(listener)) {
+    Ok(client) => greet(listener, client)
+    Err(_) => Nil
+  }
+}

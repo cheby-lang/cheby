@@ -408,3 +408,7 @@ test "show picks the largest whole unit" {
   assert duration::show(duration::nanoseconds(1_000_000_001)) == "1.000000001s"
 }
 ```
+
+## Generating values
+
+The generator of `Duration` values for property tests is `clock::duration`, in [`std::gen::clock`](gen/clock.md#duration) (D-2016).

@@ -1,0 +1,34 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049, D-2223
+//! A fiber writes 100,000 bytes to a connection whose peer never reads, so it puts in 64 KiB and
+//! waits for room. A `shutdown_write` of the same end waits behind it for the turn. Two reads of
+//! that end wait too: the first holds the read turn and waits for data that nobody writes, and the
+//! second waits for the read turn. The body waits to join them, so nothing in the case can go on:
+//! the case ends as a deadlock, with a line for each of the four in its operation (§10.12). The
+//! listener is closed at the end, so that it lives until then: a socket closes on its own after
+//! its last use.
+
+import std::bytes
+import std::fiber
+import std::net
+import std::property
+import std::string
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+  let data = bytes::from_string(string::repeat("x", 100_000))
+  let joined = fiber::scope(fn(owner) {
+    let writing = fiber::spawn(owner, fn() { net::write_bytes(client, data) })
+    let shutting = fiber::spawn(owner, fn() { net::shutdown_write(client) })
+    let first = fiber::spawn(owner, fn() { net::read_bytes(client, 64) })
+    let second = fiber::spawn(owner, fn() { net::read_bytes(client, 64) })
+    let _ = fiber::join(writing)
+    let _ = fiber::join(shutting)
+    let _ = fiber::join(first)
+    fiber::join(second)
+  })
+  let _ = joined
+  let _ = net::close_listener(listener)
+}

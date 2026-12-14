@@ -1,0 +1,26 @@
+// @mode: run-fail
+// @decisions: D-1826, D-1629, D-1628, D-1965
+//! Each draw line of a report names the place where `draw` or `for_all` is
+//! written: a direct call, a pipe stage on a later line than its chain's
+//! start, `for_all` written with `use`, `draw` passed as a value, and a draw
+//! in a helper, which names the helper's line for both of its calls
+//! (§13.6.1).
+
+import std::gen
+import std::property
+
+fn helper() -> Int {
+  property::draw(gen::int_between(0, 9))
+}
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let m = property::draw(gen::int_between(0, 9))
+  let k = gen::int_between(0, 9)
+    |> property::draw
+  let drawing = property::draw
+  let j = drawing(gen::int_between(0, 9))
+  let a = helper()
+  let b = helper()
+  assert n + m + k + j + a + b < 0
+}

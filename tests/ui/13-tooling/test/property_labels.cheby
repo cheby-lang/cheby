@@ -1,0 +1,25 @@
+// @mode: run-pass
+// @command: test
+// @decisions: D-1817, D-1964, D-1967, D-1991
+//! The label table of a test's first property has no heading, and that of
+//! its second starts with `property 2:`. Both stand above the test's line.
+
+import std::gen
+import std::property
+
+test "two labelled properties" {
+  {
+    use n <- property::for_all(gen::int_between(0, 9))
+    property::label(case n % 2 == 0 {
+      True => "even"
+      False => "odd"
+    })
+    assert n <= 9
+  }
+  use b <- property::for_all(gen::bool())
+  property::label(case b {
+    True => "yes"
+    False => "no"
+  })
+  assert b || !b
+}

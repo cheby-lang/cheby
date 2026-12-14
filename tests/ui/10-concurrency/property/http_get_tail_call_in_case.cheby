@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @decisions: D-2029, D-2221, D-2235, D-2242
+//! A tail call to `http::get` keeps its caller's frame, so the world's line of a decision inside it
+//! names the user's call of `http::get` in `fetch`, and not the call of `fetch` in the body
+//! (§5.15.3, §10.12). The token replays the case whose world is `[0, 0, 1]`: the request goes out in
+//! 2 pieces. The assertion fails on purpose, so that the report shows the world's line.
+//! A change to the network's choices or decision points, or to `std::http`, can move the token off
+//! that case. To build it again, remove `with_replay`, run the test, and take the token from the
+//! report's last line. Decode it as base64url, replace its final byte, the world's length, which is
+//! 0 there, with 3, append one byte per choice of the world, and encode it again. A decision point
+//! added before the client's write shifts the world's positions.
+
+import std::fiber
+import std::http
+import std::net
+import std::property
+
+fn main() {
+  use <- property::with_replay("AQEC7JDp5tzZkw7J-efxtdafBwMAAAE")
+  use <- property::check()
+  let assert Ok(listener) = net::listen("localhost", 0)
+  let port = net::local_port(listener)
+  fiber::spawn_detached(fn() { http::serve_on(listener, fn(_) { http::text(200, "hello") }) })
+  let assert Ok(got) = fetch(port)
+  assert got.status == 404
+}
+
+fn fetch(port: Int) -> Result<http::Response, http::Error> {
+  http::get("http://localhost:{port}/")
+}

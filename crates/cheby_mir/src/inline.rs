@@ -31,7 +31,20 @@
 //! - **Strings, call locations and positions.** The body's strings join the
 //!   caller's table, so a panic keeps its location text. A copied call keeps
 //!   its own call location (D-856); one without, and a callee tail call
-//!   that became a call, take the inlined call's. The call locations stay
+//!   that became a call, take the inlined call's. A body of package `std`
+//!   copied into a function outside it (user code, or a module's tests,
+//!   which are located as user code is, D-870) gives every copied call the
+//!   inlined call's location instead ([`CopiedLocs::AtCall`], D-2099): a
+//!   kernel publishes the frame of the `@external` wrapper it is called
+//!   from, which is never inlined, and the report's walk from it finds that
+//!   copied call's return address in the user's function, so a handle
+//!   panic, a deadlock line, a world line and a `(spawned at …)` place
+//!   name the user's call, as they do when the std function keeps its
+//!   frame. A body copied at the second level (`Scan::Other`) takes the
+//!   location its call was given, the user's. Today std's code units
+//!   record no call location (D-870), so a copied std call has none of its
+//!   own and [`CopiedLocs::Own`] would give the same result: the rule is a
+//!   guard for the day std records them. The call locations stay
 //!   sorted by local, as code generation searches them. With
 //!   [`CopiedPositions::Own`] the body's source positions join the caller's
 //!   table, which is right when both are in one file (D-938); with
@@ -54,7 +67,9 @@
 //! so here no body calls its caller.
 //!
 //! Backtraces lose the inlined frames. Panic messages and their locations
-//! stay exact.
+//! stay exact. A closure copied from another unit's body keeps the name
+//! of the function it was written in ([`Function::copied_from`], D-2019,
+//! refining D-1234), though its key is the host's.
 //!
 //! # The selection ([`optimize`])
 //!
@@ -64,7 +79,12 @@
 //!   blocking foreign call and passes no counted parameter of its own to a
 //!   foreign function (the shape of an `@external` wrapper, whose kernel
 //!   must see the counts the wrapper gives it, D-525), and is not one of
-//!   the waits that keep their caller's frame (D-861). A direct call of a
+//!   std's waits that keep their caller's frame (`crate::waits::WAITS`,
+//!   D-861, D-1059). The other std functions that keep it, such as
+//!   `channel::receive_now` or `io::write_stdout` (D-2076, D-2081,
+//!   D-2083), are callees like any other (D-2099); one that is itself an
+//!   `@external` wrapper, such as `io::println`, stays a call by the
+//!   wrapper rule. A direct call of a
 //!   std kernel moves its counted arguments into temporaries first, so a
 //!   function that makes one is a callee like any other: the counting and
 //!   the unwind pass, which run after inlining, give the merged function
@@ -105,7 +125,7 @@
 
 use std::sync::Arc;
 
-use cheby_iface::{DefId, Ice, Idx};
+use cheby_iface::{DefId, Ice, Idx, PackageId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::defs::Defs;
@@ -166,8 +186,37 @@ pub fn cost(f: &Function) -> usize {
         .fold(f.blocks.len(), usize::saturating_add)
 }
 
+/// Which call location the calls copied from a body take (module docs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CopiedLocs {
+    /// Their own, and the inlined call's for a call that has none: a body
+    /// copied into a host on its own side of package `std` (D-856).
+    Own,
+    /// The inlined call's, for every one: a body of `std` copied into a
+    /// host outside it, so that a report names the user's call as it does
+    /// when the frame is kept (D-2099).
+    AtCall,
+}
+
 /// Copies `callee`'s body into `host` at the direct call `site`, as the
-/// module docs say. `callee` must name the defs, statics and functions of
+/// module docs say, each copied call keeping its own location
+/// ([`CopiedLocs::Own`]); [`splice_with`] chooses.
+///
+/// # Errors
+///
+/// As [`splice_with`].
+pub fn splice(
+    host: &mut Function,
+    site: CallSite,
+    callee: &Function,
+    positions: CopiedPositions,
+) -> Result<Spliced, Ice> {
+    splice_with(host, site, callee, positions, CopiedLocs::Own)
+}
+
+/// Copies `callee`'s body into `host` at the direct call `site`, as the
+/// module docs say, the copied calls taking their locations as `locs`
+/// says. `callee` must name the defs, statics and functions of
 /// `host`'s unit. It is lowered MIR without counts or unwind edges, of
 /// the Cheby convention, and takes as many parameters as the call passes.
 ///
@@ -179,11 +228,12 @@ pub fn cost(f: &Function) -> usize {
     clippy::too_many_lines,
     reason = "the steps of the module docs' splice, in their order"
 )]
-pub fn splice(
+pub fn splice_with(
     host: &mut Function,
     site: CallSite,
     callee: &Function,
     positions: CopiedPositions,
+    locs: CopiedLocs,
 ) -> Result<Spliced, Ice> {
     check_body(callee)?;
     if host.abi != Abi::Cheby || host.precounted {
@@ -237,9 +287,16 @@ pub fn splice(
     let host_loc = dst.and_then(|d| call_loc(host, d));
     let mut cx = Copier::new(host, callee, &args, base, positions, call_pos, host_has_pos)?;
     let mut blocks = Vec::with_capacity(callee.blocks.len());
-    let mut locs: Vec<(Local, StrId)> = Vec::new();
+    let mut copied_locs: Vec<(Local, StrId)> = Vec::new();
     for b in &callee.blocks {
-        blocks.push(cx.block(host, b, dst.is_some().then_some(first), host_loc, &mut locs)?);
+        blocks.push(cx.block(
+            host,
+            b,
+            dst.is_some().then_some(first),
+            host_loc,
+            locs,
+            &mut copied_locs,
+        )?);
     }
     let materialized = std::mem::take(&mut cx.materialized_stmts);
     let entry = block_id(base)?;
@@ -313,7 +370,7 @@ pub fn splice(
         host.call_locs.retain(|&(l, _)| l != d);
         host.sites.retain(|&(l, _)| l != d);
     }
-    host.call_locs.extend(locs);
+    host.call_locs.extend(copied_locs);
     host.call_locs.sort_by_key(|&(l, _)| l);
     Ok(out)
 }
@@ -839,14 +896,16 @@ impl<'c> Copier<'c> {
 
     /// The copy of callee block `b`. With `cont` (a call in a statement),
     /// returns jump there and tail calls become calls that jump there, each
-    /// such call taking `host_loc` as its location; the call locations of
-    /// the copied calls are added to `locs`.
+    /// such call taking `host_loc` as its location; every other copied call
+    /// takes its own location or `host_loc` as `which` says, and the call
+    /// locations of the copied calls are added to `locs`.
     fn block(
         &mut self,
         host: &mut Function,
         b: &Block,
         cont: Option<usize>,
         host_loc: Option<StrId>,
+        which: CopiedLocs,
         locs: &mut Vec<(Local, StrId)>,
     ) -> Result<Block, Ice> {
         let params = b
@@ -867,7 +926,11 @@ impl<'c> Copier<'c> {
             {
                 let own = call_loc(self.callee, *dst)
                     .and_then(|loc| self.loc_strings.get(loc.index()).copied().flatten());
-                if let Some(loc) = own.or(host_loc) {
+                let loc = match which {
+                    CopiedLocs::Own => own.or(host_loc),
+                    CopiedLocs::AtCall => host_loc.or(own),
+                };
+                if let Some(loc) = loc {
                     locs.push((*new, loc));
                 }
             }
@@ -1527,9 +1590,11 @@ impl Inlining<'_, '_> {
 pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
     match f.key {
         FnKey::Item(def) => {
+            // D-1770: a wait that keeps its caller's frame (D-861, D-1059);
+            // the other functions that keep it may be inlined (D-2099).
             if unit
                 .name(def)
-                .is_ok_and(|n| crate::waits::keeps_frame(&n.module, &n.item))
+                .is_ok_and(|n| crate::waits::is_wait(&n.module, &n.item))
             {
                 return false;
             }
@@ -2028,11 +2093,17 @@ fn inline_into(
             if matches!(target, Target::Other(_)) {
                 cx.imported = true;
             }
+            let locs = match (&target, cx.across) {
+                (Target::Other(export), Some((_, defs))) if locates_at_call(unit, export, defs) => {
+                    CopiedLocs::AtCall
+                }
+                (Target::Own(_) | Target::Other(_), _) => CopiedLocs::Own,
+            };
             let f = unit
                 .functions
                 .get_mut(host)
                 .ok_or_else(|| Ice::new("inline: the host"))?;
-            let spliced = splice(f, CallSite { block: id, at }, &body, positions)?;
+            let spliced = splice_with(f, CallSite { block: id, at }, &body, positions, locs)?;
             pairs_now = None;
             if !tiny {
                 cx.unit_left = cx.unit_left.saturating_sub(grows);
@@ -2047,6 +2118,25 @@ fn inline_into(
         b = b.saturating_add(1);
     }
     Ok(())
+}
+
+/// Whether the calls copied from `export`'s body into a function of `unit`
+/// take the inlined call's location ([`CopiedLocs::AtCall`], D-2099): the
+/// export is a function of package `std` and `unit` is code outside it,
+/// or the tests of a module, std's included, whose calls are located as a
+/// user's are (D-870). Since std's code units record no call location, the
+/// choice changes a build only if std ever records them.
+pub(crate) fn locates_at_call(unit: &MirModule, export: &Exported, defs: &Defs<'_>) -> bool {
+    let in_std = |module| {
+        defs.modules
+            .try_get(module)
+            .is_ok_and(|info| info.package == PackageId::STD)
+    };
+    let host_in_std = match unit.unit {
+        UnitKind::Code(module) => in_std(module),
+        UnitKind::Tests(_) | UnitKind::Entries => false,
+    };
+    !host_in_std && in_std(export.def.module)
 }
 
 /// Whether splicing `body` at `site` of function `host` of `unit` keeps
@@ -2112,7 +2202,8 @@ pub(crate) const fn closure_owner(key: FnKey) -> Option<DefId> {
 /// block `block` of function `host` (module docs of [`crate::export`]):
 /// its statics joined to the unit's, each static of the same kind, module
 /// and name being the same object (D-523); its closures renumbered after
-/// the host owner's; the shared functions the unit lacks added. Returns
+/// the host owner's, each keeping the name it had in the bundle
+/// ([`Function::copied_from`]); the shared functions the unit lacks added. Returns
 /// the function to splice and where its positions come from: its own
 /// when its unit is in the host's file, the call's otherwise. `None`, with
 /// the unit unchanged, when a static of the bundle has another's symbol
@@ -2249,6 +2340,12 @@ pub(crate) fn import(
     let mut new_functions: Vec<Function> = Vec::new();
     for c in export.closures.iter().chain(&export.helpers) {
         let mut copy = c.clone();
+        // A closure keeps the name it had where it was written (D-2019,
+        // refining D-1234): its key becomes the host's, so it is named by the key
+        // it had in the bundle, or by the one that key had kept.
+        if let FnKey::Closure { owner, index } = c.key {
+            copy.copied_from = c.copied_from.or(Some((owner, index)));
+        }
         crate::export::rewrite_function(&mut copy, &mut rekey, &mut remap_static)?;
         copy.span = span;
         copy.sites.clear();

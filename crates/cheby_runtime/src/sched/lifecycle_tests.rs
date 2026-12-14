@@ -1055,7 +1055,7 @@ unsafe extern "C" fn main_with_a_late_writer(ctx: *mut ExecCtx) -> u64 {
         loop {
             // SAFETY: a live `String`, borrowed. A write that fails is a
             // termination, which never returns.
-            unsafe { crate::io::cheby_io_println(line) };
+            unsafe { crate::io::cheby_io_println(std::ptr::null_mut(), line) };
         }
     });
     0

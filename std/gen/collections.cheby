@@ -1,0 +1,626 @@
+//! Generators of the collections of std's other modules, for property tests:
+//! the sorted, ordered and multi maps and sets, and heaps (D-2016). Each draws a
+//! list, as `gen::list` does, and builds the collection with its module's
+//! `from_list`, so shrinking removes elements. The module is Cheby over
+//! `std::gen` and the modules of these collections, and its functions run in
+//! constants (D-1977). Its tests import `std::property` for the properties of
+//! these collections (D-2017).
+
+import std::gen
+import std::heap
+import std::list
+import std::multimap
+import std::ops::{Compare}
+import std::ordered_map
+import std::ordered_multimap
+import std::ordered_set
+import std::property
+import std::sorted_map
+import std::sorted_multimap
+import std::sorted_set
+
+/// Gives a `Heap<T>` of items drawn from `item`: it draws a list, as `gen::list` does,
+/// and builds the heap with `heap::from_list`, so every heap it gives pops its
+/// smallest item first. A generator of max-heaps is
+/// `gen::map(gen::list(item), heap::from_list_max)` (D-2012). Shrinking removes items.
+pub fn heap_of<T: Compare>(item: gen::Generator<T>) -> gen::Generator<heap::Heap<T>> {
+  gen::map(gen::list(item), heap::from_list)
+}
+
+test "heap_of builds heaps from drawn items" {
+  let drawn = gen::sample(heap_of(gen::int()), 0, 50)
+  assert list::all(drawn, fn(h) { heap::size(h) <= 100 })
+}
+
+test "heap_of applies heap::from_list to the lists that list draws" {
+  let item = gen::int()
+  let drawn = gen::sample(heap_of(item), 7, 30)
+  let drawn_lists = gen::sample(gen::list(item), 7, 30)
+  assert list::map(drawn, heap::to_list) == list::map(drawn_lists, list::sort)
+  assert list::any(drawn, fn(h) { heap::size(h) > 0 })
+}
+
+/// Gives a `Multimap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair` does,
+/// with keys from `key` and values from `value`, and builds the result with
+/// `multimap::from_list`. Shrinking removes pairs.
+pub fn multimap_of<K, V>(
+  key: gen::Generator<K>,
+  value: gen::Generator<V>,
+) -> gen::Generator<multimap::Multimap<K, V>> {
+  gen::map(gen::list(gen::pair(key, value)), multimap::from_list)
+}
+
+test "multimap_of builds multimaps from drawn pairs" {
+  let drawn = gen::sample(multimap_of(gen::constant(1), gen::bool()), 0, 50)
+  assert list::all(drawn, fn(m) { list::all(multimap::keys(m), fn(k) { k == 1 }) })
+}
+
+test "multimap_of applies multimap::from_list to the lists that list draws" {
+  let key = gen::int_between(1, 5)
+  let value = gen::bool()
+  let drawn = gen::sample(multimap_of(key, value), 7, 30)
+  let drawn_lists = gen::sample(gen::list(gen::pair(key, value)), 7, 30)
+  assert list::map(drawn, multimap::to_list) == list::map(drawn_lists, fn(xs) {
+    multimap::to_list(multimap::from_list(xs))
+  })
+  assert list::any(drawn, fn(m) { multimap::size(m) > 0 })
+}
+
+/// Gives an `OrderedMap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair`
+/// does, with keys from `key` and values from `value`, and builds the result
+/// with `ordered_map::from_list`. Shrinking removes pairs.
+pub fn ordered_map_of<K, V>(
+  key: gen::Generator<K>,
+  value: gen::Generator<V>,
+) -> gen::Generator<ordered_map::OrderedMap<K, V>> {
+  gen::map(gen::list(gen::pair(key, value)), ordered_map::from_list)
+}
+
+test "ordered_map_of builds ordered maps from drawn pairs" {
+  let drawn = gen::sample(ordered_map_of(gen::constant(1), gen::bool()), 0, 50)
+  assert list::all(drawn, fn(m) { list::all(ordered_map::keys(m), fn(k) { k == 1 }) })
+}
+
+test "ordered_map_of applies ordered_map::from_list to the lists that list draws" {
+  let key = gen::int_between(1, 5)
+  let value = gen::bool()
+  let drawn = gen::sample(ordered_map_of(key, value), 7, 30)
+  let drawn_lists = gen::sample(gen::list(gen::pair(key, value)), 7, 30)
+  assert list::map(drawn, ordered_map::to_list) == list::map(drawn_lists, fn(xs) {
+    ordered_map::to_list(ordered_map::from_list(xs))
+  })
+  assert list::any(drawn, fn(m) { ordered_map::size(m) > 0 })
+}
+
+/// Gives an `OrderedMultimap<K, V>`: it draws a list of pairs, as `gen::list` of
+/// `gen::pair` does, with keys from `key` and values from `value`, and builds the
+/// result with `ordered_multimap::from_list`. Shrinking removes pairs.
+pub fn ordered_multimap_of<K, V>(
+  key: gen::Generator<K>,
+  value: gen::Generator<V>,
+) -> gen::Generator<ordered_multimap::OrderedMultimap<K, V>> {
+  gen::map(gen::list(gen::pair(key, value)), ordered_multimap::from_list)
+}
+
+test "ordered_multimap_of builds ordered multimaps from drawn pairs" {
+  let drawn = gen::sample(ordered_multimap_of(gen::constant(1), gen::bool()), 0, 50)
+  assert list::all(drawn, fn(m) { list::all(ordered_multimap::keys(m), fn(k) { k == 1 }) })
+}
+
+test "ordered_multimap_of applies ordered_multimap::from_list to the lists that list draws" {
+  let key = gen::int_between(1, 5)
+  let value = gen::bool()
+  let drawn = gen::sample(ordered_multimap_of(key, value), 7, 30)
+  let drawn_lists = gen::sample(gen::list(gen::pair(key, value)), 7, 30)
+  assert list::map(drawn, ordered_multimap::to_list) == list::map(drawn_lists, fn(xs) {
+    ordered_multimap::to_list(ordered_multimap::from_list(xs))
+  })
+  assert list::any(drawn, fn(m) { ordered_multimap::size(m) > 0 })
+}
+
+/// Gives an `OrderedSet<T>`: it draws a list from `item`, as `gen::list` does, and builds
+/// the result with `ordered_set::from_list`. Shrinking removes items.
+pub fn ordered_set_of<T>(item: gen::Generator<T>) -> gen::Generator<ordered_set::OrderedSet<T>> {
+  gen::map(gen::list(item), ordered_set::from_list)
+}
+
+test "ordered_set_of builds ordered sets from drawn items" {
+  let drawn = gen::sample(ordered_set_of(gen::int_between(1, 3)), 0, 50)
+  assert list::all(drawn, fn(s) { ordered_set::size(s) <= 3 })
+}
+
+test "ordered_set_of applies ordered_set::from_list to the lists that list draws" {
+  let item = gen::int_between(1, 5)
+  let drawn = gen::sample(ordered_set_of(item), 7, 30)
+  let drawn_lists = gen::sample(gen::list(item), 7, 30)
+  assert list::map(drawn, ordered_set::to_list) == list::map(drawn_lists, fn(xs) {
+    ordered_set::to_list(ordered_set::from_list(xs))
+  })
+  assert list::any(drawn, fn(s) { ordered_set::size(s) > 0 })
+}
+
+/// Gives a `SortedMap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair` does,
+/// with keys from `key` and values from `value`, and builds the result with
+/// `sorted_map::from_list`. Shrinking removes pairs.
+pub fn sorted_map_of<K: Compare, V>(
+  key: gen::Generator<K>,
+  value: gen::Generator<V>,
+) -> gen::Generator<sorted_map::SortedMap<K, V>> {
+  gen::map(gen::list(gen::pair(key, value)), sorted_map::from_list)
+}
+
+test "sorted_map_of builds sorted maps from drawn pairs" {
+  let drawn = gen::sample(sorted_map_of(gen::constant(1), gen::bool()), 0, 50)
+  assert list::all(drawn, fn(m) { list::all(sorted_map::keys(m), fn(k) { k == 1 }) })
+}
+
+test "sorted_map_of applies sorted_map::from_list to the lists that list draws" {
+  let key = gen::int_between(1, 5)
+  let value = gen::bool()
+  let drawn = gen::sample(sorted_map_of(key, value), 7, 30)
+  let drawn_lists = gen::sample(gen::list(gen::pair(key, value)), 7, 30)
+  assert list::map(drawn, sorted_map::to_list) == list::map(drawn_lists, fn(xs) {
+    sorted_map::to_list(sorted_map::from_list(xs))
+  })
+  assert list::any(drawn, fn(m) { sorted_map::size(m) > 0 })
+}
+
+/// Gives a `SortedMultimap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair`
+/// does, with keys from `key` and values from `value`, and builds the result
+/// with `sorted_multimap::from_list`. Shrinking removes pairs.
+pub fn sorted_multimap_of<K: Compare, V>(
+  key: gen::Generator<K>,
+  value: gen::Generator<V>,
+) -> gen::Generator<sorted_multimap::SortedMultimap<K, V>> {
+  gen::map(gen::list(gen::pair(key, value)), sorted_multimap::from_list)
+}
+
+test "sorted_multimap_of builds sorted multimaps from drawn pairs" {
+  let drawn = gen::sample(sorted_multimap_of(gen::constant(1), gen::bool()), 0, 50)
+  assert list::all(drawn, fn(m) { list::all(sorted_multimap::keys(m), fn(k) { k == 1 }) })
+}
+
+test "sorted_multimap_of applies sorted_multimap::from_list to the lists that list draws" {
+  let key = gen::int_between(1, 5)
+  let value = gen::bool()
+  let drawn = gen::sample(sorted_multimap_of(key, value), 7, 30)
+  let drawn_lists = gen::sample(gen::list(gen::pair(key, value)), 7, 30)
+  assert list::map(drawn, sorted_multimap::to_list) == list::map(drawn_lists, fn(xs) {
+    sorted_multimap::to_list(sorted_multimap::from_list(xs))
+  })
+  assert list::any(drawn, fn(m) { sorted_multimap::size(m) > 0 })
+}
+
+/// Gives a `SortedSet<T>`: it draws a list from `item`, as `gen::list` does, and builds
+/// the result with `sorted_set::from_list`. Shrinking removes items.
+pub fn sorted_set_of<T: Compare>(
+  item: gen::Generator<T>,
+) -> gen::Generator<sorted_set::SortedSet<T>> {
+  gen::map(gen::list(item), sorted_set::from_list)
+}
+
+test "sorted_set_of builds sorted sets from drawn items" {
+  let drawn = gen::sample(sorted_set_of(gen::int_between(1, 3)), 0, 50)
+  assert list::all(drawn, fn(s) { sorted_set::size(s) <= 3 })
+}
+
+test "sorted_set_of applies sorted_set::from_list to the lists that list draws" {
+  let item = gen::int_between(1, 5)
+  let drawn = gen::sample(sorted_set_of(item), 7, 30)
+  let drawn_lists = gen::sample(gen::list(item), 7, 30)
+  assert list::map(drawn, sorted_set::to_list) == list::map(drawn_lists, fn(xs) {
+    sorted_set::to_list(sorted_set::from_list(xs))
+  })
+  assert list::any(drawn, fn(s) { sorted_set::size(s) > 0 })
+}
+
+// Properties of the collections that this module generates (D-1848, D-2017).
+// Each checks a collection against a model kept in a list.
+
+/// The steps of the model properties below, up to 40 of them: whether the
+/// step inserts, three times in four, or removes; a key from 0 to 4, so that
+/// removes often find their key and a key often gathers several values; and a
+/// value.
+priv fn model_steps() -> gen::Generator<List<(Bool, Int, Int)>> {
+  let put = gen::frequency((3, gen::constant(True)), [(1, gen::constant(False))])
+  let step = gen::triple(put, gen::int_between(0, 4), gen::int_between(-99, 99))
+  gen::list_between(step, 0, 40)
+}
+
+/// The model of a map after `step`: the pairs in the order their keys were
+/// first inserted. A key inserted again keeps its place and takes the new
+/// value, and a removed key leaves the list.
+priv fn map_model(pairs: List<(Int, Int)>, step: (Bool, Int, Int)) -> List<(Int, Int)> {
+  let (put, key, value) = step
+  let held = list::any(pairs, fn((k, _)) { k == key })
+  case (put, held) {
+    (True, True) => list::map(pairs, fn((k, v)) {
+      case k == key {
+        True => (k, value)
+        False => (k, v)
+      }
+    })
+    (True, False) => list::push(pairs, (key, value))
+    (False, _) => list::filter(pairs, fn((k, _)) { k != key })
+  }
+}
+
+/// The model of a multimap after `step`: each key with its values in
+/// insertion order, the keys in the order they were first inserted. A removed
+/// key leaves the list with all of its values.
+priv fn multimap_model(
+  entries: List<(Int, List<Int>)>,
+  step: (Bool, Int, Int),
+) -> List<(Int, List<Int>)> {
+  let (put, key, value) = step
+  let held = list::any(entries, fn((k, _)) { k == key })
+  case (put, held) {
+    (True, True) => list::map(entries, fn((k, values)) {
+      case k == key {
+        True => (k, list::push(values, value))
+        False => (k, values)
+      }
+    })
+    (True, False) => list::push(entries, (key, [value]))
+    (False, _) => list::filter(entries, fn((k, _)) { k != key })
+  }
+}
+
+/// Orders two entries of a model by their keys.
+priv fn by_key<V>(a: (Int, V), b: (Int, V)) -> Order {
+  let (x, _) = a
+  let (y, _) = b
+  case {
+    x < y => Less
+    x > y => Greater
+    _ => Equal
+  }
+}
+
+/// The value of `key` in a model, if it holds the key.
+priv fn model_get<V>(entries: List<(Int, V)>, key: Int) -> Option<V> {
+  case list::find(entries, fn((k, _)) { k == key }) {
+    Some((_, value)) => Some(value)
+    None => None
+  }
+}
+
+/// The values of `key` in a multimap's model, or `[]` if it does not hold the key.
+priv fn model_values(entries: List<(Int, List<Int>)>, key: Int) -> List<Int> {
+  case model_get(entries, key) {
+    Some(values) => values
+    None => []
+  }
+}
+
+/// The keys of a model, in its order.
+priv fn model_keys<V>(entries: List<(Int, V)>) -> List<Int> {
+  list::map(entries, fn((k, _)) { k })
+}
+
+/// A heap after a script of `model_steps`, with its model: a list kept in
+/// the heap's order, and, for each remove, the item the heap popped and the
+/// head the list dropped.
+priv type HeapRun {
+  built: heap::Heap<Int>,
+  model: List<Int>,
+  popped: List<Option<Int>>,
+  heads: List<Option<Int>>,
+}
+
+/// Runs the keys of `script` on the heap `start` and on a list that `order`
+/// keeps in the heap's order.
+priv fn heap_run(
+  start: heap::Heap<Int>,
+  order: fn(List<Int>) -> List<Int>,
+  script: List<(Bool, Int, Int)>,
+) -> HeapRun {
+  let first = HeapRun { built: start, model: [], popped: [], heads: [] }
+  list::fold(script, first, fn(run, (put, k, _)) {
+    case put {
+      True => HeapRun {
+        ..run,
+        built: heap::push(run.built, k),
+        model: order(list::push(run.model, k)),
+      }
+      False => {
+        let (after, item) = case heap::pop(run.built) {
+          Some((top, rest)) => (rest, Some(top))
+          None => (run.built, None)
+        }
+        HeapRun {
+          built: after,
+          model: list::drop(run.model, 1),
+          popped: list::push(run.popped, item),
+          heads: list::push(run.heads, list::first(run.model)),
+        }
+      }
+    }
+  })
+}
+
+/// The pairs of a multimap's model, one per value, in its order.
+priv fn model_pairs(entries: List<(Int, List<Int>)>) -> List<(Int, Int)> {
+  list::flat_map(entries, fn((k, values)) { list::map(values, fn(v) { (k, v) }) })
+}
+
+test "heap push and pop agree with a sorted list" {
+  use script <- property::for_all(model_steps())
+  let run = heap_run(heap::new_min(), list::sort, script)
+  assert heap::to_list(run.built) == run.model
+  assert heap::size(run.built) == list::length(run.model)
+  assert heap::peek(run.built) == list::first(run.model)
+  assert run.popped == run.heads
+}
+
+test "a heap from new_max pushes and pops as a list sorted the other way" {
+  use script <- property::for_all(model_steps())
+  let descending = fn(xs) { list::reverse(list::sort(xs)) }
+  let run = heap_run(heap::new_max(), descending, script)
+  assert heap::to_list(run.built) == run.model
+  assert heap::size(run.built) == list::length(run.model)
+  assert heap::peek(run.built) == list::first(run.model)
+  assert run.popped == run.heads
+}
+
+test "heap from_list pops the smallest or the largest item first" {
+  use items <- property::for_all(gen::list(gen::int_between(-50, 50)))
+  let smallest = heap::from_list(items)
+  let sorted = list::sort(items)
+  assert heap::to_list(smallest) == sorted
+  assert heap::to_list(heap::from_list_max(items)) == list::reverse(sorted)
+  assert heap::is_empty(smallest) == list::is_empty(items)
+  let popped = case heap::pop(smallest) {
+    Some((top, rest)) => Some((top, heap::to_list(rest)))
+    None => None
+  }
+  let expected = case sorted {
+    [first, ..others] => Some((first, others))
+    [] => None
+  }
+  assert popped == expected
+}
+
+test "multimap insert and remove agree with a list of keys and values" {
+  use script <- property::for_all(model_steps())
+  let built = list::fold(script, multimap::new(), fn(m, (put, k, v)) {
+    case put {
+      True => multimap::insert(m, k, v)
+      False => multimap::remove(m, k)
+    }
+  })
+  let model = list::sort_with(list::fold(script, [], multimap_model), by_key)
+  assert multimap::to_sorted_list(built) == model
+  assert multimap::size(built) == list::length(model)
+  assert multimap::count(built) == list::length(model_pairs(model))
+  assert list::all(list::range(-1, 6), fn(k) { multimap::get(built, k) == model_values(model, k) })
+}
+
+test "ordered_map insert and remove keep the order of first insertion" {
+  use script <- property::for_all(model_steps())
+  let built = list::fold(script, ordered_map::new(), fn(m, (put, k, v)) {
+    case put {
+      True => ordered_map::insert(m, k, v)
+      False => ordered_map::remove(m, k)
+    }
+  })
+  let model = list::fold(script, [], map_model)
+  assert ordered_map::to_list(built) == model
+  assert ordered_map::keys(built) == model_keys(model)
+  assert ordered_map::size(built) == list::length(model)
+  assert ordered_map::first(built) == list::first(model)
+  assert ordered_map::last(built) == list::last(model)
+  assert list::all(list::range(-1, 6), fn(k) { ordered_map::get(built, k) == model_get(model, k) })
+}
+
+test "ordered_map from_list and merge insert each pair in turn" {
+  let pairs = gen::list(gen::pair(gen::int_between(0, 9), gen::int()))
+  use (a, b) <- property::for_all(gen::pair(pairs, pairs))
+  let to_steps = fn(entries) { list::map(entries, fn((k, v)) { (True, k, v) }) }
+  let model_a = list::fold(to_steps(a), [], map_model)
+  let merged = list::fold(to_steps(b), model_a, map_model)
+  assert ordered_map::to_list(ordered_map::from_list(a)) == model_a
+  let both = ordered_map::merge(ordered_map::from_list(a), ordered_map::from_list(b))
+  assert ordered_map::to_list(both) == merged
+}
+
+test "ordered_map upsert and filter keep the order of first insertion" {
+  let keys = gen::int_between(0, 4)
+  use (script, k) <- property::for_all(gen::pair(model_steps(), keys))
+  let model = list::fold(script, [], map_model)
+  let m = ordered_map::from_list(model)
+  let bumped = case model_get(model, k) {
+    Some(n) => n + 1
+    None => 1
+  }
+  let upserted = ordered_map::upsert(m, k, fn(old) {
+    case old {
+      Some(n) => n + 1
+      None => 1
+    }
+  })
+  assert ordered_map::to_list(upserted) == map_model(model, (True, k, bumped))
+  let keep = fn(x, v) { x % 2 == 0 || v > 0 }
+  let kept = list::filter(model, fn((x, v)) { keep(x, v) })
+  assert ordered_map::to_list(ordered_map::filter(m, keep)) == kept
+}
+
+test "ordered_multimap insert and remove agree with a list of keys and values" {
+  use script <- property::for_all(model_steps())
+  let built = list::fold(script, ordered_multimap::new(), fn(m, (put, k, v)) {
+    case put {
+      True => ordered_multimap::insert(m, k, v)
+      False => ordered_multimap::remove(m, k)
+    }
+  })
+  let model = list::fold(script, [], multimap_model)
+  assert ordered_multimap::to_list(built) == model
+  assert ordered_multimap::to_pairs(built) == model_pairs(model)
+  assert ordered_multimap::keys(built) == model_keys(model)
+  assert ordered_multimap::count(built) == list::length(model_pairs(model))
+  assert ordered_multimap::first(built) == list::first(model)
+  assert ordered_multimap::last(built) == list::last(model)
+  assert list::all(list::range(-1, 6), fn(k) {
+    ordered_multimap::get(built, k) == model_values(model, k)
+  })
+}
+
+test "ordered_set insert and remove keep the order of first insertion" {
+  use script <- property::for_all(model_steps())
+  let built = list::fold(script, ordered_set::new(), fn(s, (put, k, _)) {
+    case put {
+      True => ordered_set::insert(s, k)
+      False => ordered_set::remove(s, k)
+    }
+  })
+  let model = model_keys(list::fold(script, [], map_model))
+  assert ordered_set::to_list(built) == model
+  assert ordered_set::size(built) == list::length(model)
+  assert list::all(list::range(-1, 6), fn(k) {
+    ordered_set::contains(built, k) == list::contains(model, k)
+  })
+}
+
+test "ordered_set union, intersection and difference keep the order of their sets" {
+  let items = gen::list(gen::int_between(0, 19))
+  use (xs, ys) <- property::for_all(gen::pair(items, items))
+  let a = ordered_set::from_list(xs)
+  let b = ordered_set::from_list(ys)
+  let first = list::unique(xs)
+  let second = list::unique(ys)
+  let in_second = fn(x) { list::contains(second, x) }
+  let only_second = list::filter(second, fn(y) { !list::contains(first, y) })
+  assert ordered_set::to_list(a) == first
+  assert ordered_set::to_list(ordered_set::union(a, b)) == list::append(first, only_second)
+  assert ordered_set::to_list(ordered_set::intersection(a, b)) == list::filter(first, in_second)
+  let outside = list::filter(first, fn(x) { !in_second(x) })
+  assert ordered_set::to_list(ordered_set::difference(a, b)) == outside
+  assert ordered_set::is_subset(a, b) == list::all(first, in_second)
+}
+
+test "sorted_map insert and remove agree with a sorted list of pairs" {
+  use script <- property::for_all(model_steps())
+  let built = list::fold(script, sorted_map::new(), fn(m, (put, k, v)) {
+    case put {
+      True => sorted_map::insert(m, k, v)
+      False => sorted_map::remove(m, k)
+    }
+  })
+  let model = list::sort_with(list::fold(script, [], map_model), by_key)
+  assert sorted_map::to_list(built) == model
+  assert sorted_map::keys(built) == model_keys(model)
+  assert sorted_map::size(built) == list::length(model)
+  assert sorted_map::first(built) == list::first(model)
+  assert sorted_map::last(built) == list::last(model)
+  assert list::all(list::range(-1, 6), fn(k) { sorted_map::get(built, k) == model_get(model, k) })
+}
+
+test "sorted_map range, split and at agree with its sorted pairs" {
+  let pairs = gen::list(gen::pair(gen::int_between(0, 9), gen::int()))
+  let bounds = gen::pair(gen::int_between(-1, 10), gen::int_between(-1, 10))
+  use (entries, (start, end)) <- property::for_all(gen::pair(pairs, bounds))
+  let m = sorted_map::from_list(entries)
+  let to_steps = list::map(entries, fn((k, v)) { (True, k, v) })
+  let sorted = list::sort_with(list::fold(to_steps, [], map_model), by_key)
+  assert sorted_map::to_list(m) == sorted
+  let within = list::filter(sorted, fn((k, _)) { k >= start && k < end })
+  assert sorted_map::range(m, start, end) == within
+  let (below, found, above) = sorted_map::split(m, start)
+  assert sorted_map::to_list(below) == list::filter(sorted, fn((k, _)) { k < start })
+  assert found == model_get(sorted, start)
+  assert sorted_map::to_list(above) == list::filter(sorted, fn((k, _)) { k > start })
+  assert list::all(list::range(-1, list::length(sorted) + 1), fn(i) {
+    sorted_map::at(m, i) == list::get(sorted, i)
+  })
+}
+
+test "sorted_map merge, filter and upsert agree with its sorted pairs" {
+  let pairs = gen::list(gen::pair(gen::int_between(0, 9), gen::int_between(-99, 99)))
+  use (a, b, key) <- property::for_all(gen::triple(pairs, pairs, gen::int_between(0, 9)))
+  let m = sorted_map::from_list(a)
+  let merged = sorted_map::merge(m, sorted_map::from_list(b))
+  assert merged == sorted_map::from_list(list::append(a, b))
+  let keep = fn(k, v) { k % 2 == 0 || v > 0 }
+  let kept = list::filter(sorted_map::to_list(m), fn((k, v)) { keep(k, v) })
+  assert sorted_map::to_list(sorted_map::filter(m, keep)) == kept
+  let upserted = sorted_map::upsert(m, key, fn(old) {
+    case old {
+      Some(n) => n + 1
+      None => 1
+    }
+  })
+  assert sorted_map::get(upserted, key) == Some(sorted_map::get_or(m, key, 0) + 1)
+  assert sorted_map::remove(upserted, key) == sorted_map::remove(m, key)
+}
+
+test "sorted_multimap insert and remove agree with a sorted list of keys and values" {
+  use script <- property::for_all(model_steps())
+  let built = list::fold(script, sorted_multimap::new(), fn(m, (put, k, v)) {
+    case put {
+      True => sorted_multimap::insert(m, k, v)
+      False => sorted_multimap::remove(m, k)
+    }
+  })
+  let model = list::sort_with(list::fold(script, [], multimap_model), by_key)
+  assert sorted_multimap::to_list(built) == model
+  assert sorted_multimap::to_pairs(built) == model_pairs(model)
+  assert sorted_multimap::count(built) == list::length(model_pairs(model))
+  assert sorted_multimap::range(built, 3, 7) == list::filter(model, fn((k, _)) { k >= 3 && k < 7 })
+  assert list::all(list::range(-1, list::length(model) + 1), fn(i) {
+    sorted_multimap::at(built, i) == list::get(model, i)
+  })
+  assert list::all(list::range(-1, 6), fn(k) {
+    sorted_multimap::get(built, k) == model_values(model, k)
+  })
+}
+
+test "sorted_set insert and remove agree with a sorted list" {
+  use script <- property::for_all(model_steps())
+  let built = list::fold(script, sorted_set::new(), fn(s, (put, k, _)) {
+    case put {
+      True => sorted_set::insert(s, k)
+      False => sorted_set::remove(s, k)
+    }
+  })
+  let model = list::sort(model_keys(list::fold(script, [], map_model)))
+  assert sorted_set::to_list(built) == model
+  assert sorted_set::size(built) == list::length(model)
+  assert sorted_set::first(built) == list::first(model)
+  assert sorted_set::last(built) == list::last(model)
+  assert sorted_set::from_list(list::reverse(model)) == built
+}
+
+test "sorted_set range, split and at agree with its sorted items" {
+  let bounds = gen::pair(gen::int_between(-1, 10), gen::int_between(-1, 10))
+  let lists = gen::list(gen::int_between(0, 9))
+  use (items, (start, end)) <- property::for_all(gen::pair(lists, bounds))
+  let s = sorted_set::from_list(items)
+  let sorted = list::filter(list::range(0, 10), fn(x) { list::contains(items, x) })
+  assert sorted_set::to_list(s) == sorted
+  assert sorted_set::range(s, start, end) == list::filter(sorted, fn(x) { x >= start && x < end })
+  let (below, found, above) = sorted_set::split(s, start)
+  assert sorted_set::to_list(below) == list::filter(sorted, fn(x) { x < start })
+  assert found == list::contains(sorted, start)
+  assert sorted_set::to_list(above) == list::filter(sorted, fn(x) { x > start })
+  assert list::all(list::range(-1, list::length(sorted) + 1), fn(i) {
+    sorted_set::at(s, i) == list::get(sorted, i)
+  })
+}
+
+test "sorted_set union, intersection and difference agree with lists" {
+  let items = gen::list(gen::int_between(0, 19))
+  use (xs, ys) <- property::for_all(gen::pair(items, items))
+  let a = sorted_set::from_list(xs)
+  let b = sorted_set::from_list(ys)
+  let every = list::range(0, 20)
+  let in_a = fn(x) { list::contains(xs, x) }
+  let in_b = fn(x) { list::contains(ys, x) }
+  assert sorted_set::to_list(a) == list::filter(every, in_a)
+  let either = list::filter(every, fn(x) { in_a(x) || in_b(x) })
+  assert sorted_set::to_list(sorted_set::union(a, b)) == either
+  let shared = list::filter(every, fn(x) { in_a(x) && in_b(x) })
+  assert sorted_set::to_list(sorted_set::intersection(a, b)) == shared
+  let outside = list::filter(every, fn(x) { in_a(x) && !in_b(x) })
+  assert sorted_set::to_list(sorted_set::difference(a, b)) == outside
+  assert sorted_set::is_subset(a, b) == list::all(xs, in_b)
+}

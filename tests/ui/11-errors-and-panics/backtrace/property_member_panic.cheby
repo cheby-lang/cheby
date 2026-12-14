@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @decisions: D-2053, D-2009
+//! With `CHEBY_BACKTRACE=1`, a case whose spawned fiber panics keeps the
+//! backtrace of the panic that ends the body's fiber, not the member's: here
+//! the body re-raises the member's panic that its scope caught, so the report
+//! shows the member's message and the body's frames from the call of
+//! `fiber::raise` (§11.6).
+
+import std::fiber
+import std::gen
+import std::property
+
+fn check_small(n: Int) {
+  assert n < 4
+}
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let outcome = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { check_small(n) })
+    Nil
+  })
+  let checked = case outcome {
+    Ok(Nil) => Nil
+    Err(failure) => fiber::raise(failure)
+  }
+  checked
+}

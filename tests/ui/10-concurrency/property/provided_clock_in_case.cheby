@@ -1,0 +1,32 @@
+// @mode: run-pass
+// @decisions: D-1836, D-1047, D-2043
+//! A clock provided in context wins inside a case too, around the property
+//! or inside its body, while `now_on(system_clock())` and the timers keep
+//! the case's clock (§10.12).
+
+import std::context
+import std::duration
+import std::io
+import std::property
+import std::time
+
+fn reads(launch: time::Timestamp) -> Bool {
+  let provided = time::now() == launch
+  time::sleep(duration::minutes(3))
+  let system = time::show(time::now_on(time::system_clock()))
+  provided && time::now() == launch && system == "2000-01-01T00:03:00Z"
+}
+
+fn main() {
+  let launch = time::from_unix(duration::seconds(1_700_000_000))
+  let around = {
+    use <- context::provide(time::clock, time::fixed_clock(launch))
+    property::check(fn() { assert reads(launch) })
+    True
+  }
+  property::check(fn() {
+    use <- context::provide(time::clock, time::fixed_clock(launch))
+    assert reads(launch)
+  })
+  io::println("the provided clock won around the property and in its body: {around}")
+}

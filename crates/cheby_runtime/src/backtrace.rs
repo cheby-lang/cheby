@@ -44,6 +44,9 @@
 //! walked)`; a frame record outside the fiber's stack ends the walk as
 //! code outside Cheby code does.
 //!
+//! D-2026: a count of one takes the singular, `(1 more frame)` and
+//! `(repeated 1 more time)`.
+//!
 //! # Capture (D-1042)
 //!
 //! A raise captures the backtrace right before it records the panic in the
@@ -130,9 +133,28 @@ pub(crate) fn setting_from_env() -> Result<(), RuntimeError> {
 
 /// Whether the backtrace is on: the variable was read (a runtime started)
 /// and is `1`. One load of a static, as a raise tests it (D-1042's cost
-/// with the variable off).
+/// with the variable off). In the runtime's own tests, also when
+/// `turn_on_for_this_process` ran.
 pub(crate) fn enabled() -> bool {
+    #[cfg(test)]
+    if TURNED_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
     matches!(SETTING.get(), Some(Ok(true)))
+}
+
+/// Whether a test turned capture on for its process (a static, never a
+/// thread-local, D-686).
+#[cfg(test)]
+static TURNED_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns capture on for the rest of this process, as `CHEBY_BACKTRACE=1`
+/// does, for a test that checks what a panic keeps (D-1042). The runtime's
+/// tests never read the variable ([`env_value`]), and nextest runs each
+/// test in a process of its own, so no other test sees the change.
+#[cfg(test)]
+pub(crate) fn turn_on_for_this_process() {
+    TURNED_ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Where a backtrace's walk starts (D-1040).
@@ -358,12 +380,13 @@ impl Printer {
     }
 
     /// Ends the current run: more than [`FOLD`] equal lines print the
-    /// `(repeated <n> more times)` line when all of the [`FOLD`] printed.
+    /// `(repeated <n> more times)` line, `time` for one (D-2026), when all
+    /// of the [`FOLD`] printed.
     fn close_run(&mut self) {
         let extra = self.run.saturating_sub(FOLD);
         if extra > 0 && self.run_printed == FOLD {
             // Writing to a `String` never fails.
-            let _ = writeln!(self.out, "  (repeated {extra} more times)");
+            let _ = writeln!(self.out, "  (repeated {extra} more time{})", plural(extra));
         }
         self.run = 0;
         self.run_printed = 0;
@@ -375,7 +398,12 @@ impl Printer {
         self.close_run();
         if self.hidden > 0 {
             // Writing to a `String` never fails.
-            let _ = writeln!(self.out, "  ({} more frames)", self.hidden);
+            let _ = writeln!(
+                self.out,
+                "  ({} more frame{})",
+                self.hidden,
+                plural(self.hidden)
+            );
         }
         match end {
             End::Entry => {}
@@ -390,6 +418,12 @@ impl Printer {
         }
         self.out
     }
+}
+
+/// The ending of a noun counted `count` times: none for one, `s` otherwise,
+/// zero included (D-2026).
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 /// The frame record at `fp` on the stack `[lo, hi)`: its return address,

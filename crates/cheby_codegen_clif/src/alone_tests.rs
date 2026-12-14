@@ -290,6 +290,7 @@ fn function(
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     }
 }
 

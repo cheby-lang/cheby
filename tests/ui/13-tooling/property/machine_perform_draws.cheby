@@ -1,0 +1,33 @@
+// @mode: run-fail
+// @decisions: D-2205, D-2201, D-2204
+//! A step of `run_sequential`, the command's draw, `perform`, `expect` and the
+//! comparison, is one span of the case's record, so the shrinker deletes a
+//! command together with the draws of its `perform`. A failure that needs one
+//! command shrinks to that command and the one draw of its `perform`, also when
+//! the failing case drew several commands before it (§13.6.1).
+
+import std::gen
+import std::property
+
+/// A machine of numbers whose model expects each number back, and -1 for one
+/// of 90 or more.
+fn large() -> property::Machine<Nil, Int, Int> {
+  property::Machine {
+    start: Nil,
+    command: fn(_) { gen::int_between(0, 99) },
+    expect: fn(_, command) {
+      case command >= 90 {
+        True => (Nil, -1)
+        False => (Nil, command)
+      }
+    },
+  }
+}
+
+fn main() {
+  use <- property::check()
+  property::run_sequential(large(), fn(command) {
+    let _ = property::draw(gen::int_between(0, 9))
+    command
+  })
+}

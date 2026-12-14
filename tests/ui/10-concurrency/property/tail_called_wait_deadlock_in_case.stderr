@@ -1,0 +1,5 @@
+panicked at tests/ui/10-concurrency/property/tail_called_wait_deadlock_in_case.cheby:14:3:
+property failed after 1 case, shrunk in 0 runs
+all fibers are blocked
+  blocked in channel::receive at tests/ui/10-concurrency/property/tail_called_wait_deadlock_in_case.cheby:10:3
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA

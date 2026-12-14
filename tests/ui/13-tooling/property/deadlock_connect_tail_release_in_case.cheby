@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @flags: --release
+// @decisions: D-2099, D-2218, D-2219, D-1838
+//! Under the release profile, the inliner copies `dial` into its caller, and the call of
+//! `net::connect` copied from it keeps its own location. `net::connect` itself stays a call: its
+//! body names `sys_connect`, a `priv` kernel, and a body that names a `priv` item is not exported
+//! for inlining into another module. So the 129th connect to a listener that never accepts, which
+//! waits for ever, has a deadlock line that names the connect in `dial`, as it does when the frame
+//! is kept (§10.12). The listener and the connections are used at the end, so that they live until
+//! then: a socket closes on its own after its last use.
+
+import std::io
+import std::list
+import std::net
+import std::property
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let waiting = list::map(list::range(0, 128), fn(_) { net::connect("127.0.0.1", port) })
+  let last = dial(port)
+  assert list::length(waiting) == 128
+  let _ = last
+  let _ = net::close_listener(listener)
+}
+
+fn dial(port: Int) -> Result<net::Connection, io::Error> {
+  net::connect("127.0.0.1", port)
+}

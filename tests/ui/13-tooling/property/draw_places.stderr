@@ -1,0 +1,13 @@
+panicked at tests/ui/13-tooling/property/draw_places.cheby:17:12:
+property failed after 1 case, shrunk in 29 runs
+  draw at tests/ui/13-tooling/property/draw_places.cheby:17:12: 0
+  draw at tests/ui/13-tooling/property/draw_places.cheby:18:11: 0
+  draw at tests/ui/13-tooling/property/draw_places.cheby:20:8: 0
+  draw at tests/ui/13-tooling/property/draw_places.cheby:21:17: 0
+  draw at tests/ui/13-tooling/property/draw_places.cheby:13:3: 0
+  draw at tests/ui/13-tooling/property/draw_places.cheby:13:3: 0
+panicked at tests/ui/13-tooling/property/draw_places.cheby:25:10:
+assertion failed: n + m + k + j + a + b < 0
+  left: 0
+ right: 0
+seed: 0  replay: AQAI7JDp5tzZkw7J-efxtdafBwAAAAAAAAA

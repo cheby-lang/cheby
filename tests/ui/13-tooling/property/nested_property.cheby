@@ -1,0 +1,14 @@
+// @mode: run-fail
+// @decisions: D-1813, D-1964, D-1965, D-1825, D-1989
+//! A property that starts while another runs panics at its own call, which
+//! fails the outer property's case. Under `cheby run` the outer property's
+//! report is printed at the outer call, and it ends with the inner panic
+//! (§13.6.1).
+
+import std::gen
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  property::check(fn() { assert n == n })
+}

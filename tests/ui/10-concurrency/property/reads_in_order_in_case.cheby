@@ -1,0 +1,42 @@
+// @mode: run-pass
+// @decisions: D-1001, D-2223
+//! Inside a case the reads of one connection are served one at a time, in the order they reach it,
+//! as outside a case. Two fibers wait in `net::read_bytes` for one byte each, the first one
+//! earlier, and the client then writes "A" and "B": the first reader gets "A" in every case,
+//! whichever turns the fibers take (§10.12).
+
+import std::bytes
+import std::duration
+import std::fiber
+import std::io
+import std::net
+import std::property
+import std::time
+
+/// The byte that one read from `connection` gave, or no bytes at the end or on an error.
+fn read_one(connection: net::Connection) -> bytes::Bytes {
+  case net::read_bytes(connection, 1) {
+    Ok(Some(chunk)) => chunk
+    Ok(None) => bytes::new()
+    Err(_) => bytes::new()
+  }
+}
+
+fn main() {
+  property::check(fn() {
+    let assert Ok(listener) = net::listen("127.0.0.1", 0)
+    let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+    let assert Ok(server) = net::accept(listener)
+    let assert Ok(got) = fiber::scope(fn(owner) {
+      let first = fiber::spawn(owner, fn() { read_one(server) })
+      time::sleep(duration::milliseconds(1))
+      let second = fiber::spawn(owner, fn() { read_one(server) })
+      time::sleep(duration::milliseconds(1))
+      let assert Ok(Nil) = net::write_bytes(client, bytes::from_string("A"))
+      let assert Ok(Nil) = net::write_bytes(client, bytes::from_string("B"))
+      (fiber::join(first), fiber::join(second))
+    })
+    assert got == (bytes::from_string("A"), bytes::from_string("B"))
+  })
+  io::println("every read was served in order")
+}

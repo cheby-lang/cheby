@@ -1,0 +1,5 @@
+panicked at tests/ui/13-tooling/property/deadlock_in_case.cheby:12:3:
+property failed after 1 case, shrunk in 0 runs
+all fibers are blocked
+  blocked in channel::receive at tests/ui/13-tooling/property/deadlock_in_case.cheby:14:13
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA

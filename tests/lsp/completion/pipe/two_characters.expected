@@ -35,7 +35,8 @@
     "map::frequencies(xs) | Function | pub fn frequencies<K>(xs: List<K>) -> map::Map<K, Int> | (std::map) | +1 edit",
     "duration | Module | (std::duration) | `duration::` | +1 edit",
     "function | Module | (std::function) | `function::` | +1 edit",
-    "runtime | Module | (std::runtime) | `runtime::` | +1 edit"
+    "runtime | Module | (std::runtime) | `runtime::` | +1 edit",
+    "gen::frequency(first, others) | Function | pub fn frequency<T>(first: (Int, Generator<T>), others: List<(Int, Generator<T>)>) -> Generator<T> | (std::gen) | `gen::frequency(${1:first}, _)$0` | +1 edit"
   ]
 }
 

@@ -1,0 +1,13 @@
+// @mode: run-fail
+// @decisions: D-1813, D-1849, D-1965, D-1989
+//! `property::draw` outside a case panics, and the panic is located at the
+//! place of the draw (§13.6.1).
+
+import std::gen
+import std::io
+import std::property
+
+fn main() {
+  let n = property::draw(gen::int())
+  io::println("{n}")
+}

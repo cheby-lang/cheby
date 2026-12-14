@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @decisions: D-1843, D-2041, D-2216, D-2217, D-2218, D-2224, D-2231
+//! A reader that hangs up after its first read, as if one read gave the whole message. Inside a
+//! case the data of one write may arrive in pieces, with a decision before each piece after the
+//! first, so the reader can act between two pieces; it closes, and the rest of the write is a
+//! reset. Short reads alone never fail this property: a write of one piece returns before the
+//! reader's read does, so the reader closes after it. The shrunk report shows the `pieces` line
+//! of the write and the switch at its decision (§10.12).
+
+import std::bytes
+import std::fiber
+import std::net
+import std::property
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+  let assert Ok(server) = net::accept(listener)
+  let assert Ok(sent) = fiber::scope(fn(owner) {
+    let reader = fiber::spawn(owner, fn() {
+      let _ = net::read_bytes(server, 1024)
+      net::close(server)
+    })
+    let sent = net::write_bytes(client, bytes::from_string("ping pong"))
+    let _ = fiber::join(reader)
+    sent
+  })
+  assert sent == Ok(Nil)
+}

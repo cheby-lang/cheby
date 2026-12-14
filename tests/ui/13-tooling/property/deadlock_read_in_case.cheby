@@ -1,0 +1,30 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049, D-2223
+//! Two fibers hold the two ends of one connection, and each reads before it writes. Neither read
+//! finds data, the body waits to join them, and nothing in the case can go on: the case ends as a
+//! deadlock, with a line for each reader in `net::read_bytes` (§10.12).
+
+import std::bytes
+import std::fiber
+import std::net
+import std::property
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+  let assert Ok(server) = net::accept(listener)
+  let talked = fiber::scope(fn(owner) {
+    let asking = fiber::spawn(owner, fn() {
+      let _ = net::read_bytes(client, 64)
+      net::write_bytes(client, bytes::from_string("ping"))
+    })
+    let answering = fiber::spawn(owner, fn() {
+      let _ = net::read_bytes(server, 64)
+      net::write_bytes(server, bytes::from_string("pong"))
+    })
+    let _ = fiber::join(asking)
+    fiber::join(answering)
+  })
+  let _ = talked
+}

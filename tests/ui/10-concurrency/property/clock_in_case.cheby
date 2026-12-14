@@ -1,0 +1,33 @@
+// @mode: run-pass
+// @decisions: D-1836, D-2043, D-1057
+//! Inside a case the system clock is the case's: `time::now` starts at
+//! 2000-01-01T00:00:00Z and `time::monotonic` at the origin, both move only
+//! when a timer of the case fires, `sleep_until` waits until the monotonic
+//! clock reaches its deadline, and `now_on(system_clock())` reads the same
+//! clock. Each case starts at the origin again (§10.12).
+
+import std::duration
+import std::gen
+import std::io
+import std::property
+import std::time
+import std::time::instant
+
+fn reads() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  assert time::show(time::now()) == "2000-01-01T00:00:00Z"
+  assert time::monotonic() == instant::from_origin(duration::zero)
+  time::sleep_until(instant::from_origin(duration::seconds(5)))
+  assert time::monotonic() == instant::from_origin(duration::seconds(5))
+  time::sleep(duration::hours(1))
+  assert time::show(time::now()) == "2000-01-01T01:00:05Z"
+  assert time::show(time::now_on(time::system_clock())) == "2000-01-01T01:00:05Z"
+  time::sleep_until(instant::from_origin(duration::seconds(n)))
+  assert time::show(time::now()) == "2000-01-01T01:00:05Z"
+}
+
+fn main() {
+  reads()
+  let outside = time::now() != time::from_unix(duration::seconds(946_684_800))
+  io::println("every case read its own clock, and the clock outside is the system's: {outside}")
+}

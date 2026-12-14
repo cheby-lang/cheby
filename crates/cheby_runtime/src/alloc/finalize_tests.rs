@@ -22,7 +22,7 @@ struct Link {
 }
 
 impl HandlePayload for Link {
-    fn finalize(self: Box<Self>, release: &mut dyn FnMut(Word)) {
+    fn finalize(self, release: &mut dyn FnMut(Word)) {
         self.finalized.fetch_add(1, Ordering::Relaxed);
         release(self.next);
     }
@@ -30,10 +30,10 @@ impl HandlePayload for Link {
 
 /// A handle of `kind` owning `next`.
 fn link(kind: HandleKind, next: Word, finalized: &Arc<AtomicUsize>) -> Word {
-    let payload = Box::new(Link {
+    let payload = Link {
         next,
         finalized: Arc::clone(finalized),
-    });
+    };
     // SAFETY: a null context charges the host thread's domain.
     unsafe { new_handle(std::ptr::null_mut(), kind, payload) }
 }

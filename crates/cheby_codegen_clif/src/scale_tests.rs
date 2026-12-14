@@ -60,6 +60,7 @@ fn unit(params: &[Repr], locals: Vec<Repr>, blocks: Vec<Block>, strings: Vec<Str
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     };
     MirModule {
         externals: Vec::new(),

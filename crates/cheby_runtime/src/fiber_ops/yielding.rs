@@ -9,16 +9,24 @@
 //! the fiber before the call, and one that reached it while it was queued.
 //! An entry that runs no scheduler (D-692) has no other fiber to let run,
 //! so there the kernel only delivers a cancellation.
+//!
+//! Inside a case of a property the call is a decision point whose last
+//! candidate is the yielding fiber (`case_hooks::decide_yield`, D-2033, D-2043),
+//! so choice 0 lets another fiber of the case act when there is one. A
+//! fiber that handed its turn over this way has yielded and is not
+//! requeued again; one that keeps the turn is requeued as outside a case,
+//! and keeps it (D-2041).
 
 use crate::ctx::ExecCtx;
-use crate::sched::{AfterSwitch, park};
+use crate::sched::{AfterSwitch, case_hooks, park};
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
 
 /// `fiber::sys_yield_now`, private, which `fiber::yield_now` calls
 /// (D-1102): requeues the running fiber once, delivering a pending
-/// cancellation before and after the switch. The result is `Nil`, which
-/// is `CType::Void`, as `sys_cancel`'s.
+/// cancellation before and after the switch; inside a case it first
+/// decides, with the yielding fiber last (D-2033). The result is `Nil`,
+/// which is `CType::Void`, as `sys_cancel`'s.
 ///
 /// # Safety
 ///
@@ -29,7 +37,9 @@ pub(crate) unsafe extern "C" fn cheby_fiber_sys_yield_now(ctx: *mut ExecCtx) {
         // SAFETY: forwarded from the caller.
         let me = unsafe { super::running(ctx) };
         deliver_cancel(ctx, me);
-        if me.sched.runtime().is_some() {
+        if case_hooks::decide_yield(me) {
+            deliver_cancel(ctx, me);
+        } else if me.sched.runtime().is_some() {
             park(me, AfterSwitch::Requeue);
             deliver_cancel(ctx, me);
         }

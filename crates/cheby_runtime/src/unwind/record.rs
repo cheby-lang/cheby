@@ -72,15 +72,35 @@ pub(crate) fn start_panic(ctx: &ExecCtx, report: PanicReport) {
     // taken (architecture §7.3).
     crate::fiber_ops::select::drop_selected(ctx);
     let scope = ctx.conc.responsible_scope();
-    let copy = {
+    let (copy, kept) = {
         let mut record = ctx.unwinding.record.lock();
         if record.is_some() {
             return;
         }
         let copy = scope.as_ref().map(|_| report.clone());
+        // Copied only for a fiber that holds a property run (one load),
+        // with the panic's message and location, which a raise of a list's
+        // panic matches (D-2199).
+        let kept = report
+            .backtrace()
+            .filter(|_| crate::property::keeps_backtrace(ctx))
+            .map(|backtrace| {
+                (
+                    Box::<str>::from(backtrace),
+                    report.message.clone(),
+                    report.location.clone(),
+                )
+            });
         *record = Some(UnwindRecord::Panic(report));
-        copy
+        (copy, kept)
     };
+    // D-1979: a case of a property keeps the backtrace of its latest
+    // panic, which its scope catches, for the report. Only with
+    // `CHEBY_BACKTRACE=1`, since a report has one only then. The record's
+    // lock is released first: both locks are leaves.
+    if let Some((backtrace, message, location)) = kept {
+        crate::property::keep_backtrace(ctx, backtrace, &message, &location);
+    }
     if let (Some(scope), Some(copy)) = (scope, copy) {
         scope.record_panic(&copy);
     }

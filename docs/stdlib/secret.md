@@ -125,3 +125,15 @@ test "show needs no Show of the value" {
   assert secret::show(hidden) == "<redacted>"
 }
 ```
+
+## Generating values
+
+The module ships no generator for property tests. A generator of secrets maps a generator of the values with `new`, as `decode::map` decodes one ([`std::gen`](gen.md), D-1972):
+
+```cheby
+fn password_generator() -> gen::Generator<secret::Secret<String>> {
+  gen::map(gen::ascii_string(), secret::new)
+}
+```
+
+A drawn secret prints as `<redacted>` in the report of a failing property and in the `draw:` lines of `cheby.failures`, so the report hides it, and a change of its value cannot make an entry stale (D-1829). A test that wants a readable report draws the plain value and makes the secret in its body.

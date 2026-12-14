@@ -1,0 +1,16 @@
+// @mode: run-fail
+// @decisions: D-1039, D-2026
+//! With `CHEBY_BACKTRACE=1`, four equal lines in a row print three and the
+//! line `(repeated 1 more time)`, whose count of one takes the singular
+//! (§11.6).
+
+fn down(n: Int) -> Int {
+  case {
+    n == 0 => panic as "the bottom"
+    _ => 1 + down(n - 1)
+  }
+}
+
+fn main() {
+  let _ = down(4)
+}

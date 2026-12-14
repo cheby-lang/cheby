@@ -1,0 +1,32 @@
+// @mode: run-pass
+// @decisions: D-1836, D-2045, D-671
+//! Inside a case a `fiber::timeout` around a receive that never comes ends
+//! as `Err(TimedOut)` once no fiber of the case can act, and the case's
+//! clock has moved by exactly the limit, with no real second spent
+//! (§10.12).
+
+import std::channel
+import std::duration
+import std::fiber
+import std::io
+import std::property
+import std::time
+
+fn times_out() -> Bool {
+  let (tx, rx) = channel::new::<Int>(0)
+  let before = time::monotonic()
+  let outcome = fiber::timeout(duration::seconds(1), fn() { channel::receive(rx) })
+  let _ = tx
+  let timed_out = case outcome {
+    Err(fiber::TimedOut) => True
+    _ => False
+  }
+  timed_out && time::elapsed(before) == duration::seconds(1)
+}
+
+fn main() {
+  let started = time::monotonic()
+  property::check(fn() { assert times_out() })
+  let quick = time::elapsed(started) < duration::minutes(1)
+  io::println("every case timed out after one second of its clock: {quick}")
+}

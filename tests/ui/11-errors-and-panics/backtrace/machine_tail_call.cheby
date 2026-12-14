@@ -1,0 +1,24 @@
+// @mode: run-fail
+// @decisions: D-2020, D-2196, D-2199
+//! With `CHEBY_BACKTRACE=1`, a `run_sequential` in the tail position of a
+//! `property::check` body whose machine gives a result the model does not
+//! expect panics at its call. The tail call replaced the body's frame, so the
+//! report's backtrace is its heading and the line that says tail calls
+//! replaced the body's frames, with no cut of its own for machines (§11.6,
+//! D-2020).
+
+import std::gen
+import std::property
+
+/// A machine that counts its commands.
+fn counter() -> property::Machine<Int, Nil, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) { (n + 1, n + 1) },
+  }
+}
+
+fn main() {
+  property::check(fn() { property::run_sequential(counter(), fn(_) { 0 }) })
+}

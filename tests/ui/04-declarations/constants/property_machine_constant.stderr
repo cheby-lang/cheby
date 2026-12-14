@@ -1,0 +1,10 @@
+error[E0068]: the constant `counter` has a type that contains a function
+  --> tests/ui/04-declarations/constants/property_machine_constant.cheby:10:16
+   |
+10 | const counter: property::Machine<Int, Nil, Int> = property::Machine {
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this type contains `fn(Int) -> gen::Generator<Nil>`
+   |
+   = note: `property::Machine<Int, Nil, Int>` has a field of type `fn(Int) -> gen::Generator<Nil>`
+   = note: a constant's value is computed at compile time and embedded in the program, which cannot hold functions
+   = help: declare a function instead, which can be called wherever the constant would be used
+

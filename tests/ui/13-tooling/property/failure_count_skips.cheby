@@ -1,0 +1,40 @@
+// @mode: run-pass
+// @decisions: D-1985, D-2025, D-2061
+//! The count of the first line of a failure leaves the skipped cases out. A
+//! counter in a file made outside the property skips the first three cases,
+//! passes the next two and fails the one after them, so the property failed
+//! after 3 cases (§13.6.1).
+
+import std::fiber
+import std::file
+import std::filepath
+import std::int
+import std::io
+import std::property
+import std::result
+import std::string
+
+/// The counter in the file at `path`, which it bumps.
+fn bump(path: String) -> Int {
+  let assert Ok(text) = io::read_file(path)
+  let assert Ok(n) = int::parse(text)
+  let assert Ok(_) = io::write_file(path, int::show(n + 1))
+  n
+}
+
+fn main() {
+  let assert Ok(outcome) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "count")
+    use _ <- result::try(io::write_file(path, "0"))
+    let failed = fiber::scope(fn(_) {
+      use <- property::check()
+      let seen = bump(path)
+      property::assume(seen >= 3)
+      assert seen < 5
+    })
+    Ok(failed)
+  })
+  let assert Err(failure) = outcome
+  let assert [first, ..] = string::split(fiber::message(failure), "\n")
+  io::println(first)
+}

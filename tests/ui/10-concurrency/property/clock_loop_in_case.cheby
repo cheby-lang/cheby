@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @decisions: D-1837, D-1805, D-2037, D-2049
+//! Inside a case a loop that only reads the clock never sees it move, since
+//! a timer of the case fires only when no fiber can act. Each reading is a
+//! decision, so the case ends as one that did not finish once it has taken
+//! 100,000 decisions, and the property reports it (§10.12).
+
+import std::duration
+import std::property
+import std::time
+import std::time::instant
+
+fn wait_a_second(start: instant::Instant) {
+  case time::elapsed(start) < duration::seconds(1) {
+    True => wait_a_second(start)
+    False => Nil
+  }
+}
+
+fn main() {
+  property::check(fn() { wait_a_second(time::monotonic()) })
+}

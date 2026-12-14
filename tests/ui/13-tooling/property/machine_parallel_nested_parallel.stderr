@@ -1,0 +1,18 @@
+panicked at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:35:10:
+property failed after 5 cases, shrunk in 374 runs
+  command 1 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 1: Nil
+  command 2 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 1: Nil
+  command 3 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 1: Nil
+  command 4 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 1: Nil
+  command 5 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3, list 2: Nil
+  command 1 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:43:15, list 1: Nil
+  command 2 at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:43:15, list 2: Nil
+  switch at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:29:27 in channel::receive: fiber 3 acts (spawned at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3)
+  switch at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:43:15 in property::run_parallel: fiber 2 acts (spawned at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3)
+  switch at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:28:22 in channel::send: fiber 5 acts (spawned at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:43:15)
+all fibers are blocked
+  blocked in property::run_parallel at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:41:3
+  blocked in property::run_parallel at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:43:15
+  blocked in channel::receive at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:46:21
+  blocked in channel::receive at tests/ui/13-tooling/property/machine_parallel_nested_parallel.cheby:46:21
+seed: 0  replay: AQEO3JuorpaF6wTz-6bSyIrWBgABAQEBAQAAAQABAB8AAAAAAAAAAAAAAAAAAAAAAAEAAAAAAQAAAAAAAAAB

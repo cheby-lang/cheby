@@ -1,0 +1,8 @@
+panicked at tests/ui/13-tooling/property/member_draw_and_label.cheby:29:3:
+property failed after 3 cases, shrunk in 7 runs
+  draw at tests/ui/13-tooling/property/member_draw_and_label.cheby:31:42: 5
+panicked at tests/ui/13-tooling/property/member_draw_and_label.cheby:34:12:
+assertion failed: n < 5
+  left: 5
+ right: 5
+seed: 0  replay: AQEDwoqwz_nKgQ7KgYzElre_AQUA

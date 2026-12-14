@@ -1,0 +1,17 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049
+//! A case whose fibers all wait for something that only the case could give
+//! ends as a deadlock: the report shows `all fibers are blocked` and where the
+//! fibers of the case wait, and the property shrinks and reports the case as
+//! any failing one (§10.12).
+
+import std::channel
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(1)
+    let _ = channel::receive(rx)
+    let _ = channel::send(tx, 1)
+  })
+}

@@ -1,0 +1,7 @@
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/10-concurrency/property/outside_hasher_in_case.cheby:30:13:
+a Hasher from outside the case was used inside it
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/10-concurrency/property/outside_hasher_in_case.cheby:35:13:
+a Hasher from outside the case was used inside it
+ok

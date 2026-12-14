@@ -1,0 +1,61 @@
+// @mode: run-fail
+// @decisions: D-1825, D-1834, D-2029, D-2216, D-2217, D-2224, D-2239
+//! A server answers each command with one read, so it sees a command whole only when the read
+//! returns all of it. The client reads its answers in a loop, so short reads there do no harm, and
+//! the two fibers may switch at every operation of the network. Shrinking ends at one world line, a
+//! short read at the server, which the first case drew: cutting the world's tail keeps it, where a
+//! deletion would move it onto a switch (§10.12). The server's connection is closed at the end, so
+//! that it lives until then: a socket closes on its own after its last use, and a close with unread
+//! data resets the peer.
+
+import std::bytes
+import std::fiber
+import std::net
+import std::property
+import std::string
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+  let assert Ok(server) = net::accept(listener)
+  let answers = fiber::scope(fn(owner) {
+    let serving = fiber::spawn(owner, fn() {
+      answer(server)
+      answer(server)
+    })
+    let first = ask(client)
+    let second = ask(client)
+    let _ = fiber::join(serving)
+    [first, second]
+  })
+  let _ = net::close(server)
+  assert answers == Ok(["pong", "pong"])
+}
+
+/// Reads one command with one read, and answers it: the bug.
+fn answer(connection: net::Connection) {
+  let assert Ok(Some(command)) = net::read_bytes(connection, 64)
+  let reply = case {
+    command == bytes::from_string("ping") => "pong"
+    _ => "what"
+  }
+  let assert Ok(Nil) = net::write_bytes(connection, bytes::from_string(reply))
+}
+
+/// Sends `ping` and reads the four bytes of the answer, however many reads they take.
+fn ask(connection: net::Connection) -> String {
+  let assert Ok(Nil) = net::write_bytes(connection, bytes::from_string("ping"))
+  let assert Ok(text) = string::from_bytes(read_exactly(connection, 4, bytes::new()))
+  text
+}
+
+/// Reads until `got` holds `wanted` bytes.
+fn read_exactly(connection: net::Connection, wanted: Int, got: bytes::Bytes) -> bytes::Bytes {
+  let have = bytes::length(got)
+  guard have < wanted else {
+    got
+  }
+  let assert Ok(Some(more)) = net::read_bytes(connection, wanted - have)
+  read_exactly(connection, wanted, bytes::append(got, more))
+}

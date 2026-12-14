@@ -1,5 +1,5 @@
 ---
-status: accepted; refined by D-820, D-833, D-857, D-859
+status: accepted; refined by D-820, D-833, D-857, D-859, D-1816, D-1838
 date: 2026-10-11
 log: D-723
 ---

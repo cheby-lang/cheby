@@ -1,0 +1,58 @@
+// @mode: run-fail
+// @decisions: D-2213, D-2208, D-2209, D-2020
+//! With `CHEBY_BACKTRACE=1`, a `perform` of `run_parallel` that catches the
+//! panic of a fiber it spawned in a scope of its own and raises it again with
+//! `fiber::raise` in tail position leaves the fiber of its list only the
+//! runner's frames, since a fiber that `perform` spawns keeps no backtrace for
+//! the case. The innermost of them, `in std::fiber::raise`, is not one of
+//! `std::property`, so it stays, with the walk's last line, and the raise on
+//! the body takes that backtrace (§11.6).
+
+import std::channel
+import std::fiber
+import std::gen
+import std::property
+
+/// The count in the one slot of the channel of `tx` and `rx`, which it puts
+/// back with `step` added.
+fn counted(tx: channel::Sender<Int>, rx: channel::Receiver<Int>, step: Int) -> Int {
+  let assert Ok(n) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, n + step)
+  n
+}
+
+/// A machine with no state, whose commands give nothing. The channel's slot
+/// counts the commands that `expect` saw and `perform` has not run yet.
+fn idle(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> property::Machine<Nil, Nil, Nil> {
+  property::Machine {
+    start: Nil,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(_, _) {
+      let _ = counted(tx, rx, 1)
+      (Nil, Nil)
+    },
+  }
+}
+
+/// Panics, as a system that cannot run a command of a list.
+fn fails() -> Nil {
+  panic as "the system cannot run a command of a list"
+}
+
+fn main() {
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  // A command of the prefix runs before `expect` sees it, and a command of a
+  // list after `expect` saw every list's commands.
+  property::run_parallel(idle(tx, rx), 2, fn(_) {
+    case counted(tx, rx, -1) > 0 {
+      True => case fiber::scope(fn(s) { fiber::join(fiber::spawn(s, fails)) }) {
+        Ok(Nil) => Nil
+        Err(failure) => fiber::raise(failure)
+      }
+      False => Nil
+    }
+  })
+  Nil
+}

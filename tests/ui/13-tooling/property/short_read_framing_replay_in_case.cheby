@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @decisions: D-1827, D-1968, D-1843, D-2216, D-2224
+//! Inside `with_replay`, the token of `short_read_framing_in_case`'s failure runs its one case
+//! again: the same `short read` of 4 of the 5 bytes at the server's read, and the same failure,
+//! under the replay's first line (§13.6.1).
+//! A change to the network's choices or decision points can move the token off that case: then
+//! take the token of `short_read_framing_in_case`'s golden again.
+
+import std::bytes
+import std::net
+import std::property
+
+fn main() {
+  use <- property::with_replay("AQEC_87M29fbzQXRgJyjt8-QAQIAAQ")
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+  let assert Ok(server) = net::accept(listener)
+  let assert Ok(Nil) = net::write_bytes(client, bytes::from_string("hello"))
+  let assert Ok(Some(message)) = net::read_bytes(server, 1024)
+  assert message == bytes::from_string("hello")
+}

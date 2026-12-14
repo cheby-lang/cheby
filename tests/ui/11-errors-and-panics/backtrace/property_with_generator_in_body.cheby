@@ -1,0 +1,16 @@
+// @mode: run-fail
+// @decisions: D-1999, D-2009
+//! With `CHEBY_BACKTRACE=1`, a body that calls `random::with_generator` keeps that frame of
+//! `std::random` between its own frames: the cut of the runner's frames stops at the body's frame,
+//! the first frame of other code (§11.6).
+
+import std::property
+import std::random
+
+fn main() {
+  property::check(fn() {
+    let stream = random::from_seed(1)
+    random::with_generator(stream, fn() { assert random::int_between(0, 1) > 5 })
+    Nil
+  })
+}

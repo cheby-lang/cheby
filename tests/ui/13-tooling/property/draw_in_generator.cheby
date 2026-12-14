@@ -1,0 +1,17 @@
+// @mode: run-fail
+// @decisions: D-1966, D-1965, D-1825, D-1989
+//! `property::draw` inside a function given to `gen::map` panics, which fails
+//! the case. Under `cheby run` the property's panic is located at the call of
+//! `check`, and its report ends with the panic of the inner draw, located at
+//! that draw (§13.6.1).
+
+import std::gen
+import std::io
+import std::property
+
+fn main() {
+  use <- property::check()
+  let nested = gen::map(gen::int(), fn(_) { property::draw(gen::bool()) })
+  let drawn = property::draw(nested)
+  io::println("{drawn}")
+}

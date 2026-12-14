@@ -1,0 +1,49 @@
+// @mode: run-pass
+// @decisions: D-2050, D-2058
+//! A timeout around a property stops a case whose detached fiber polls a channel and
+//! never parks: the cancellation from outside drains the case and cancels its detached
+//! fibers, so the body's fiber acts again and the timeout returns (§10.12).
+
+import std::channel
+import std::duration
+import std::fiber
+import std::gen
+import std::io
+import std::property
+
+fn work(n: Int, acc: Int) -> Int {
+  case n {
+    0 => acc
+    _ => work(n - 1, acc + n % 7)
+  }
+}
+
+fn poll(rx: channel::Receiver<Int>) -> Nil {
+  let _ = work(20_000, 0)
+  case channel::receive_now(rx) {
+    Some(_) => Nil
+    None => poll(rx)
+  }
+}
+
+fn body() -> Nil {
+  use _ <- property::for_all(gen::int_between(0, 9))
+  let (tx, rx) = channel::new::<Int>(1)
+  let (done_tx, done_rx) = channel::new::<Int>(1)
+  fiber::spawn_detached(fn() {
+    poll(rx)
+    let _ = channel::send(done_tx, 1)
+    Nil
+  })
+  let _ = channel::receive(done_rx)
+  let _ = tx
+  Nil
+}
+
+fn main() {
+  case fiber::timeout(duration::milliseconds(100), body) {
+    Ok(_) => io::println("finished")
+    Err(fiber::TimedOut) => io::println("timed out")
+    Err(fiber::Panicked(_)) => io::println("panicked")
+  }
+}

@@ -471,3 +471,7 @@ test "an ordered multimap shows one pair per value" {
   assert "{tags}" == "ordered_multimap::from_list([(b, 3), (b, 4), (a, 1)])"
 }
 ```
+
+## Generating values
+
+The generator of `OrderedMultimap` values for property tests is `collections::ordered_multimap_of`, in [`std::gen::collections`](gen/collections.md#ordered_multimap_of) (D-2016).

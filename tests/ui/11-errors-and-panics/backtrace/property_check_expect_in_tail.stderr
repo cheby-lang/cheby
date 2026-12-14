@@ -1,0 +1,7 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/property_check_expect_in_tail.cheby:16:3:
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/11-errors-and-panics/backtrace/property_check_expect_in_tail.cheby:16:26:
+valid: too big
+seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA
+backtrace:
+  <no frames: tail calls replaced the body's frames>

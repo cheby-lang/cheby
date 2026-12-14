@@ -574,7 +574,7 @@ fn result_main_prints_errors_by_show() {
     // `show` borrows the error (D-715).
     assert!(main.contains("call app::show(borrow _3)"), "{main}");
     assert!(
-        main.contains("call_foreign \"cheby_io_eprintln\"(borrow _4) -> void"),
+        main.contains("call_foreign \"cheby_io_eprintln\"(borrow const ctx, borrow _4) -> void"),
         "{main}"
     );
     assert!(main.contains("return const i64 1"), "{main}");

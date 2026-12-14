@@ -1,0 +1,58 @@
+// @mode: run-fail
+// @decisions: D-1845, D-2198, D-2204, D-2029, D-1838
+//! When two commands of `run_parallel` overlap, `perform` on the fiber of a
+//! list runs `run_parallel` again, and when two of the inner call's commands
+//! overlap, each waits to receive from a channel that nothing sends to. The
+//! inner call names its own decisions by its own call: the switch at its spawn
+//! or join reads `property::run_parallel` at the inner call, for a fiber
+//! spawned at the outer call, and the deadlock's lines name both joins, each
+//! at its own call (§10.12, §13.6.1).
+
+import std::channel
+import std::gen
+import std::property
+
+/// A machine with no state, whose commands give nothing.
+fn idle() -> property::Machine<Nil, Nil, Nil> {
+  property::Machine {
+    start: Nil,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(_, _) { (Nil, Nil) },
+  }
+}
+
+/// Whether another command was in flight when this one started, counted in
+/// the channel's one slot.
+fn overlapped(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> Bool {
+  let assert Ok(before) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, before + 1)
+  let assert Ok(during) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, during - 1)
+  before > 0 || during > 1
+}
+
+fn main() {
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  let (inner_tx, inner_rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(inner_tx, 0)
+  let (never_tx, never_rx) = channel::new::<Int>(1)
+  property::run_parallel(idle(), 2, fn(_) {
+    case overlapped(tx, rx) {
+      True => property::run_parallel(idle(), 2, fn(_) {
+        case overlapped(inner_tx, inner_rx) {
+          True => {
+            let _ = channel::receive(never_rx)
+            Nil
+          }
+          False => Nil
+        }
+      })
+      False => Nil
+    }
+  })
+  // Only keeps the sender alive past the call, so the channel stays open.
+  let _ = channel::send_now(never_tx, 1)
+  Nil
+}

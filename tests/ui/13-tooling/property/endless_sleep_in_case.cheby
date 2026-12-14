@@ -1,0 +1,13 @@
+// @mode: run-fail
+// @decisions: D-1058, D-1838, D-2049
+//! A sleep longer than 2⁶³ − 1 nanoseconds never ends and arms no timer of the case, so a case
+//! whose only fiber sleeps that long waits for nothing and ends as a deadlock, with the line
+//! `blocked in time::sleep` (§10.12).
+
+import std::duration
+import std::property
+import std::time
+
+fn main() {
+  property::check(fn() { time::sleep(duration::seconds(10_000_000_000)) })
+}

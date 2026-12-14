@@ -1,0 +1,9 @@
+panicked at tests/ui/13-tooling/property/write_in_pieces_replay_in_case.cheby:16:10:
+property failed on its replay token
+  pieces at tests/ui/13-tooling/property/write_in_pieces_replay_in_case.cheby:25:16 in net::write_bytes: 9 bytes in 2 pieces
+  switch at tests/ui/13-tooling/property/write_in_pieces_replay_in_case.cheby:25:16 in net::write_bytes: fiber 2 acts (spawned at tests/ui/13-tooling/property/write_in_pieces_replay_in_case.cheby:21:18)
+panicked at tests/ui/13-tooling/property/write_in_pieces_replay_in_case.cheby:29:10:
+assertion failed: sent == Ok(Nil)
+  left: Err(connection reset)
+ right: Ok(Nil)
+seed: 0  replay: AQEC_87M29fbzQXRgJyjt8-QAQMAAQE

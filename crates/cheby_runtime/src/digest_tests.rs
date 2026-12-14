@@ -67,20 +67,20 @@ fn update_is_in_place_only_at_count_one() {
     let start = cheby_digest_sys_new(1);
     // SAFETY: live arguments; the wrapper's drop of the owned hasher is
     // the test's drop below.
-    let same = unsafe { cheby_digest_sys_update(start, a) };
+    let same = unsafe { cheby_digest_sys_update(ptr::null_mut(), start, a) };
     assert_eq!(same, start);
     // SAFETY: the reference the wrapper would drop.
     unsafe { rc::drop(start) };
     // SAFETY: a second reference makes the hasher shared.
     unsafe { rc::dup(same) };
     // SAFETY: live arguments.
-    let other = unsafe { cheby_digest_sys_update(same, b) };
+    let other = unsafe { cheby_digest_sys_update(ptr::null_mut(), same, b) };
     assert_ne!(other, same);
     // SAFETY: live hashers, borrowed.
     let (ab, a_only) = unsafe {
         (
-            take(cheby_digest_sys_finish(other)),
-            take(cheby_digest_sys_finish(same)),
+            take(cheby_digest_sys_finish(ptr::null_mut(), other)),
+            take(cheby_digest_sys_finish(ptr::null_mut(), same)),
         )
     };
     assert_eq!(hex(&a_only), "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8");

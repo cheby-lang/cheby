@@ -1,0 +1,62 @@
+// @mode: run-pass
+// @decisions: D-2047, D-1835, D-1987
+//! A token's second byte names the target whose world it holds. A failing case whose fibers made
+//! a world choice has `native`'s byte, and its token replays the failure. The same token with
+//! `js`'s byte cannot be replayed on native: `property could not replay its token`. A case
+//! whose recorded world choices were all 0 still has `native`'s byte, although its token drops
+//! those zeros, and a case that ran no other fiber names no target (§13.6.1).
+
+import std::channel
+import std::fiber
+import std::io
+import std::property
+import std::string
+
+/// A property that fails only when the spawned fiber sends before the body's `receive_now`, a
+/// world choice.
+fn raced() -> Result<Nil, fiber::Panic> {
+  fiber::scope(fn(_) {
+    property::check(fn() {
+      let (tx, rx) = channel::new::<Int>(1)
+      let got = {
+        use owner <- fiber::scope()
+        let _ = fiber::spawn(owner, fn() { channel::send_now(tx, 1) })
+        channel::receive_now(rx)
+      }
+      assert got == Ok(None)
+    })
+  })
+}
+
+/// A property that fails in every schedule, after a fiber whose world choices are 0.
+fn always() -> Result<Nil, fiber::Panic> {
+  fiber::scope(fn(_) {
+    property::check(fn() {
+      let _ = fiber::scope(fn(owner) { fiber::spawn(owner, fn() { 1 }) })
+      assert False
+    })
+  })
+}
+
+/// A property that fails with no fiber but the body's.
+fn alone() -> Result<Nil, fiber::Panic> {
+  fiber::scope(fn(_) { property::check(fn() { assert False }) })
+}
+
+fn main() {
+  let assert Err(found) = raced()
+  let report = fiber::message(found)
+  io::println(report)
+  let assert Some((_, token)) = string::split_once(report, "replay: ")
+  let assert Err(again) = property::with_replay(token, raced)
+  io::println(fiber::message(again))
+  let rest = string::drop_start(token, 3)
+  let js = "AQI{rest}"
+  let assert Err(elsewhere) = property::with_replay(js, raced)
+  let text = fiber::message(elsewhere)
+  io::println("{js}: {text}")
+  let assert Err(zeros) = always()
+  io::println(fiber::message(zeros))
+  let assert Err(single) = alone()
+  io::println(fiber::message(single))
+}

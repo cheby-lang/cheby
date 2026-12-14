@@ -1,0 +1,25 @@
+// @mode: run-fail
+// @decisions: D-1966, D-2197
+//! `property::run_sequential` inside a function given to `gen::map` panics,
+//! which fails the case. The report ends with that panic, located at the call
+//! of `run_sequential` (§13.6.1).
+
+import std::gen
+import std::io
+import std::property
+
+/// A machine that counts its commands.
+fn counter() -> property::Machine<Int, Nil, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) { (n + 1, n + 1) },
+  }
+}
+
+fn main() {
+  use <- property::check()
+  let nested = gen::map(gen::int(), fn(_) { property::run_sequential(counter(), fn(_) { 1 }) })
+  let drawn = property::draw(nested)
+  io::println("{drawn:?}")
+}

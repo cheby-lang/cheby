@@ -82,8 +82,9 @@ fn examples_check_cleanly() {
         checked += 1;
     }
     // 33 since 034 checks with `std::log` shipped (D-1614, D-1635), 34 with 036, which
-    // starts children with `std::process` (D-1920), and 35 with 037 (D-2113).
-    assert_eq!(checked, 35);
+    // starts children with `std::process` (D-1920), 35 with 037 (D-2113), 36 with 035, which runs
+    // properties (D-1847, D-1993), and 37 with 038, whose properties spawn fibers (D-2035, D-2193).
+    assert_eq!(checked, 37);
 }
 
 /// No example needs a std module of a later tier since `std::http` ships
@@ -311,9 +312,9 @@ fn lowering_reports_no_e0038() {
             Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    // 33 since 034 lowers with `std::log` shipped (D-1614, D-1635), 34 with 036 (D-1920), and
-    // 35 with 037 (D-2113).
-    assert_eq!(lowered + not_yet, 35, "{}", failures.join("\n"));
+    // 33 since 034 lowers with `std::log` shipped (D-1614, D-1635), 34 with 036 (D-1920), 35 with
+    // 037 (D-2113), 36 with 035 (D-1847, D-1993) and 37 with 038 (D-2035, D-2193).
+    assert_eq!(lowered + not_yet, 37, "{}", failures.join("\n"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     let mut cases = Vec::new();
     collect_ui_tests(&root, &mut cases);
@@ -613,6 +614,26 @@ fn the_attribute_constructors_borrow_nothing() {
             "{module}::expect_at is not named by an attribute: {constructors:?}"
         );
     }
+    // D-1826, D-1965, D-2024, D-2197: the constructors of `std::property`'s
+    // call-site functions.
+    for item in [
+        "check_at",
+        "try_check_at",
+        "for_all_at",
+        "try_for_all_at",
+        "draw_at",
+        "assume_at",
+        "label_at",
+        "run_sequential_at",
+        "run_parallel_at",
+    ] {
+        assert!(
+            constructors
+                .iter()
+                .any(|(m, i)| m == "std::property" && i == item),
+            "std::property::{item} is not named by an attribute: {constructors:?}"
+        );
+    }
     for (module, item) in constructors {
         assert!(modules.contains(module), "{module}::{item}");
         assert!(
@@ -771,7 +792,9 @@ fn mir_of_hello_world() {
     assert_eq!(dump_mir(&example("001_hello_world")).unwrap().1, mir);
 }
 
-/// `let`, dups, drops, tail calls within and across modules.
+/// `let`, dups, drops, and tail calls: a user's tail call within its
+/// module stays a `tail_call`, while a tail call to a print of `std::io`
+/// is a call and a return, which keeps the caller's frame (D-2081).
 #[test]
 fn mir_of_lets_and_tail_calls() {
     // `unused` is unused on purpose (W0002): its value is dropped.
@@ -787,8 +810,9 @@ fn normalize_clif(text: &str) -> String {
 }
 
 /// The CLIF of 001 before Cranelift compiles it: the stack check, the slot
-/// loads, `return_call` for the tail call, the static strings. The same
-/// twice (D-264).
+/// loads, a `call_indirect` and a return for `main`'s tail call to
+/// `io::println`, which keeps the caller's frame (D-2081), the static
+/// strings. The same twice (D-264).
 #[test]
 #[cfg_attr(
     windows,

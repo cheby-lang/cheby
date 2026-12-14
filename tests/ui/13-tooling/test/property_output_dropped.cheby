@@ -1,0 +1,24 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @decisions: D-1816, D-1962
+//! Each case writes into a capture of its own. A passing property shows
+//! nothing of its cases, and a failing one shows only the output of the run
+//! that its report shows, on both streams.
+
+import std::gen
+import std::io
+import std::property
+
+test "a passing property prints nothing of its cases" {
+  use n <- property::for_all(gen::int_between(0, 9))
+  io::println("case {n}")
+  assert n <= 9
+}
+
+test "a failing property prints its reported run only" {
+  use n <- property::for_all(gen::int_between(0, 100))
+  io::println("out {n}")
+  io::eprintln("err {n}")
+  assert n < 50
+}

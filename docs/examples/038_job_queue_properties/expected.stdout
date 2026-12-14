@@ -1,0 +1,13 @@
+six jobs on two workers, each stopped after 2.5s:
+  job 1 ended at 1s: gave 9
+  job 2 ended at 2.5s: timed out
+  job 3 ended at 3s: failed, a negative input: -1
+  job 4 ended at 3.5s: gave 64
+  job 5 ended at 5.5s: timed out
+  job 6 ended at 3.5s: gave 36
+checking that every queue finishes its jobs when the plan says
+property 2:
+  41% several jobs timed out
+  38% no job timed out
+  21% one job timed out
+held for 100 queues

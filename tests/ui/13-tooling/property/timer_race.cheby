@@ -1,0 +1,77 @@
+// @mode: run-pass
+// @decisions: D-2045, D-1836, D-2029, D-2068, D-2048, D-791
+//! A receive under a timeout of a second, against a spawned fiber that sends at
+//! once, never times out in a case without `property::with_timer_races`: the
+//! timer fires only when no fiber of the case can act. Inside the wrapper,
+//! firing the earliest timer is the last candidate at every decision point, so
+//! the property finds the case in which the timeout beats the sender, shrinks
+//! it to that one early firing, and the report names it by the line `timer of
+//! fiber::timeout fired early` at the decision. Its token replays inside the
+//! same wrapper. Without the wrapper the token holds a choice above the bound
+//! of the decision it was made at, so it cannot be replayed (§10.12, §13.6.1).
+//! A select whose timer arm beats a sender in the same way is reported by the
+//! line `timer of selector::select fired early`.
+
+import std::channel
+import std::duration
+import std::fiber
+import std::io
+import std::property
+import std::selector
+import std::string
+
+/// Whether a receive under a timeout of a second takes the value that a fiber
+/// of the case sends at once into a channel with room for it.
+fn received() -> Bool {
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(outcome) = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { channel::send(tx, 1) })
+    fiber::timeout(duration::seconds(1), fn() { channel::receive(rx) })
+  })
+  case outcome {
+    Ok(Ok(1)) => True
+    _ => False
+  }
+}
+
+/// The property, caught.
+fn checked() -> Result<Nil, fiber::Panic> {
+  fiber::scope(fn(_) { property::check(fn() { assert received() }) })
+}
+
+/// Whether a select takes the value that a fiber of the case sends at once,
+/// beside an arm whose timer runs out after a second.
+fn selected() -> Bool {
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(got) = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { channel::send(tx, 1) })
+    let arms = selector::new()
+      |> selector::receive(_, rx, fn(_) { True })
+      |> selector::after(_, duration::seconds(1), fn() { False })
+    let taken = selector::select(arms)
+    taken
+  })
+  got
+}
+
+/// The property of the select, caught.
+fn select_checked() -> Result<Nil, fiber::Panic> {
+  fiber::scope(fn(_) { property::check(fn() { assert selected() }) })
+}
+
+fn main() {
+  let assert Ok(Nil) = checked()
+  io::println("without the wrapper the property passes")
+  let assert Err(failure) = property::with_timer_races(checked)
+  let report = fiber::message(failure)
+  io::println(report)
+  let assert Some((_, token)) = string::split_once(report, "replay: ")
+  let replayed = property::with_timer_races(fn() { property::with_replay(token, checked) })
+  let assert Err(again) = replayed
+  io::println(fiber::message(again))
+  let assert Err(without) = property::with_replay(token, checked)
+  io::println(fiber::message(without))
+  let assert Ok(Nil) = select_checked()
+  let assert Err(raced) = property::with_timer_races(select_checked)
+  io::println(fiber::message(raced))
+}

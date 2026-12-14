@@ -1,0 +1,27 @@
+// @mode: run-fail
+// @decisions: D-1059, D-2032, D-2055, D-2076
+//! A `Scope` made outside a case panics where the case spawns into it, and the spawn is a tail
+//! call: a tail call to `fiber::spawn` keeps its caller's frame, since the spawn hands its function
+//! to the new fiber and calls it on no fiber of its own, so the panic is located at the spawn and
+//! not at the call of the function that makes it (§10.12).
+
+import std::fiber
+import std::gen
+import std::property
+
+fn start(owner: fiber::Scope) -> fiber::Fiber<Int> {
+  fiber::spawn(owner, fn() { 1 })
+}
+
+fn main() {
+  let outcome = {
+    use owner <- fiber::scope()
+    use n <- property::for_all(gen::int_between(0, 9))
+    let _ = start(owner)
+    assert n >= 0
+  }
+  case outcome {
+    Ok(Nil) => Nil
+    Err(failure) => fiber::raise(failure)
+  }
+}

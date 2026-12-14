@@ -11,6 +11,7 @@
 //! `text` is [`Lowered::dump`] or [`Lowered::function`] (`CHEBY_BLESS=1`
 //! rewrites goldens).
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -405,6 +406,29 @@ pub(crate) fn lower_source_release(files: &[(&str, &str)], counted: bool) -> Low
         .unwrap_or_else(|errors| panic!("front-end errors: {errors}"))
 }
 
+/// What [`with_release_defs`] runs on a release build's lowered units.
+type ReleaseProbe = Box<dyn FnMut(&[MirModule], &Defs<'_>)>;
+
+thread_local! {
+    /// The probe of the next release build on this thread, taken by
+    /// [`optimize_local`].
+    static RELEASE_PROBE: RefCell<Option<ReleaseProbe>> = const { RefCell::new(None) };
+}
+
+/// Runs `probe` on the units of [`lower_source_release`]'s build, std's
+/// included, as lowered and before the release passes, with the build's
+/// interfaces: a test then names defs as that front end does, such as to
+/// carry a [`crate::export::PortableBody`] from one front end to another.
+pub(crate) fn with_release_defs(
+    files: &[(&str, &str)],
+    probe: impl FnMut(&[MirModule], &Defs<'_>) + 'static,
+) {
+    RELEASE_PROBE.with(|slot| *slot.borrow_mut() = Some(Box::new(probe)));
+    let _lowered = lower_source_release(files, false);
+    let left = RELEASE_PROBE.with(|slot| slot.borrow_mut().take());
+    assert!(left.is_none(), "the release build did not run its probe");
+}
+
 /// [`lower_package_inferred`] for package `app`; front-end errors panic.
 pub(crate) fn lower_source_inferred(files: &[(&str, &str)], with_tests: bool) -> Lowered {
     lower_package_inferred("app", files, with_tests)
@@ -776,6 +800,9 @@ fn optimize_local(
     checked: &BTreeMap<ModuleId, (thir::Module, Vec<ModuleId>)>,
     globals: &Globals,
 ) {
+    if let Some(mut probe) = RELEASE_PROBE.with(|slot| slot.borrow_mut().take()) {
+        probe(units, defs);
+    }
     let values = &literal_values(checked, globals);
     let is_std = |unit: &MirModule| {
         unit.module()

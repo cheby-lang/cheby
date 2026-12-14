@@ -1,0 +1,53 @@
+// @mode: run-pass
+// @decisions: D-1817, D-1967, D-1991, D-2001, D-2061
+//! A property whose labelled cases were all skipped writes no table and no
+//! heading. The rows of a table sort by the share they show, then by text,
+//! so `50% alpha` (100 cases) comes before `50% zeta` (101 cases) (§13.6.1).
+//! The cases count themselves in a file made outside the property, since a
+//! channel from outside may not be used inside a case.
+
+import std::file
+import std::filepath
+import std::gen
+import std::int
+import std::io
+import std::property
+import std::result
+
+/// The counter in the file at `path`, which it bumps.
+fn bump(path: String) -> Int {
+  let assert Ok(text) = io::read_file(path)
+  let assert Ok(n) = int::parse(text)
+  let assert Ok(_) = io::write_file(path, int::show(n + 1))
+  n
+}
+
+fn main() {
+  property::with_cases(20, fn() {
+    use n <- property::for_all(gen::int_between(0, 9))
+    case n < 5 {
+      True => Nil
+      False => {
+        property::label("skipped")
+        property::assume(False)
+      }
+    }
+  })
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "count")
+    use _ <- result::try(io::write_file(path, "0"))
+    use <- property::with_cases(200)
+    property::check(fn() {
+      let k = bump(path)
+      case k <= 100 {
+        True => property::label("zeta")
+        False => Nil
+      }
+      case k == 0 || k > 100 {
+        True => property::label("alpha")
+        False => Nil
+      }
+    })
+    Ok(Nil)
+  })
+}

@@ -1,0 +1,33 @@
+// @mode: run-fail
+// @decisions: D-2208, D-2009, D-1844
+//! With `CHEBY_BACKTRACE=1`, a panic inside `perform` of `run_sequential`
+//! keeps `perform`'s frames and the frame of the body that called the machine,
+//! and leaves out the frames of `std::property` between them (§11.6).
+
+import std::gen
+import std::property
+
+/// A machine whose commands count up from 0, each the model's state.
+fn count_up() -> property::Machine<Int, Int, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(n) { gen::constant(n) },
+    expect: fn(n, command) { (n + 1, command) },
+  }
+}
+
+/// Panics, as a system that cannot count to `n`.
+fn fails(n: Int) -> Int {
+  panic as "the system cannot count to {n}"
+}
+
+fn main() {
+  use <- property::check()
+  property::run_sequential(count_up(), fn(command) {
+    case command < 2 {
+      True => command
+      False => fails(command) + 1
+    }
+  })
+  Nil
+}

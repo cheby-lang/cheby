@@ -1,0 +1,8 @@
+panicked at tests/ui/10-concurrency/property/select_arm_in_case.cheby:16:10:
+property failed after 5 cases, shrunk in 3 runs
+  select at tests/ui/10-concurrency/property/select_arm_in_case.cheby:27:15: arm 4 of 4
+panicked at tests/ui/10-concurrency/property/select_arm_in_case.cheby:29:10:
+assertion failed: taken == "a"
+  left: "b"
+ right: "a"
+seed: 0  replay: AQEC3JuorpaF6wTz-6bSyIrWBgEB

@@ -1,0 +1,42 @@
+// @mode: run-pass
+// @decisions: D-1843, D-2220, D-2224
+//! A greeting that handles every fault that `property::with_network_faults` draws: a refused
+//! connect, a reset at a write or a read, a short read and a late piece. The property passes.
+
+import std::bytes
+import std::io
+import std::net
+import std::property
+
+/// Whether `got`, what a read gave, is a part of the greeting "hi" from its start.
+fn greeting_or_part(got: Option<bytes::Bytes>) -> Bool {
+  got == Some(bytes::from_string("hi")) || got == Some(bytes::from_string("h"))
+}
+
+/// Whether a greeting from `client` to the connection that `listener` accepts arrives there, or
+/// fails with a reset.
+fn greeted(listener: net::Listener, client: net::Connection) -> Bool {
+  let assert Ok(server) = net::accept(listener)
+  case net::write_bytes(client, bytes::from_string("hi")) {
+    Ok(Nil) => {
+      case net::read_bytes(server, 1024) {
+        Ok(got) => greeting_or_part(got)
+        Err(error) => io::is_connection_reset(error)
+      }
+    }
+    Err(error) => io::is_connection_reset(error)
+  }
+}
+
+fn main() {
+  use <- property::with_network_faults()
+  property::check(fn() {
+    let assert Ok(listener) = net::listen("127.0.0.1", 0)
+    let handled = case net::connect("127.0.0.1", net::local_port(listener)) {
+      Ok(client) => greeted(listener, client)
+      Err(error) => io::is_connection_refused(error)
+    }
+    assert handled
+  })
+  io::println("every fault is handled")
+}

@@ -1,7 +1,8 @@
 //! The release profile's inliner and its clean-up (design T5 to T7): the
 //! splice on hand-built MIR, at a call in a statement and at a tail call,
 //! with constant arguments, several returns, call locations and source
-//! positions; the selection on whole programs (recursion stays, a function
+//! positions, and a std body copied into user code at the user's call
+//! (D-2099); the selection on whole programs (recursion stays, a function
 //! stays under D-780's bound, a `Float` helper inlines to no box, a
 //! wrapper's shape stays a call); and the clean-up's folds. Every changed
 //! unit is checked as lowered and then counted with the full ownership
@@ -12,7 +13,9 @@ use std::fmt::Write as _;
 use crate::abi::AbiSig;
 use crate::builder::FunctionBuilder;
 use crate::golden_tests::check_golden;
-use crate::inline::{CallSite, CopiedPositions, SiteAt, cost, optimize, splice};
+use crate::inline::{
+    CallSite, CopiedLocs, CopiedPositions, SiteAt, cost, optimize, splice, splice_with,
+};
 use crate::ir::{
     Abi, BlockId, Callee, CalleeDecl, CmpOp, Const, FnKey, Function, LayoutRef, Local, MirModule,
     Operand, PanicKind, Rvalue, Stmt, Terminator,
@@ -415,6 +418,90 @@ fn call_locations_and_positions_follow_the_body() {
     assert_eq!(other.positions.table, [at(20, 1)]);
     let unit = unit_of(vec![host, callee]);
     check_and_count(unit);
+}
+
+/// D-2099, D-856: with [`CopiedLocs::AtCall`], a std body copied into
+/// user code, every copied call takes the inlined call's location, its own
+/// one too; with [`CopiedLocs::Own`] a copied call keeps its own.
+#[test]
+fn a_std_body_copied_into_user_code_takes_the_calls_location() {
+    let copy = |locs: CopiedLocs| -> Vec<String> {
+        let mut b = builder(1);
+        b.set_record_call_locs(true);
+        let a = b.add_param(Repr::Value, None, None).unwrap();
+        let own = b
+            .assign(
+                Repr::Value,
+                Rvalue::Call {
+                    callee: Callee::Direct(def(2)),
+                    args: vec![local(a)],
+                },
+            )
+            .unwrap();
+        b.record_call_loc(own, "std/channel.cheby:4:3").unwrap();
+        let bare = b
+            .assign(
+                Repr::Value,
+                Rvalue::Call {
+                    callee: Callee::Direct(def(2)),
+                    args: vec![local(own)],
+                },
+            )
+            .unwrap();
+        b.terminate(Terminator::TailCall {
+            callee: Callee::Direct(def(2)),
+            args: vec![local(bare)],
+        })
+        .unwrap();
+        let callee = b.finish().unwrap();
+        let mut b = builder(0);
+        b.set_record_call_locs(true);
+        let x = b.add_param(Repr::Value, None, None).unwrap();
+        let r = b
+            .assign(
+                Repr::Value,
+                Rvalue::Call {
+                    callee: Callee::Direct(def(1)),
+                    args: vec![local(x)],
+                },
+            )
+            .unwrap();
+        b.record_call_loc(r, "src/main.cheby:9:5").unwrap();
+        b.terminate(Terminator::Return(local(r))).unwrap();
+        let mut host = b.finish().unwrap();
+        splice_with(
+            &mut host,
+            CallSite {
+                block: BlockId::from_u32(0),
+                at: SiteAt::Stmt(0),
+            },
+            &callee,
+            CopiedPositions::AtCall,
+            locs,
+        )
+        .unwrap();
+        host.call_locs
+            .iter()
+            .map(|&(_, s)| host.call_loc_strings.get(s).unwrap().to_string())
+            .collect()
+    };
+    // The call with a location, the one without, the tail call made a call.
+    assert_eq!(
+        copy(CopiedLocs::AtCall),
+        [
+            "src/main.cheby:9:5",
+            "src/main.cheby:9:5",
+            "src/main.cheby:9:5"
+        ]
+    );
+    assert_eq!(
+        copy(CopiedLocs::Own),
+        [
+            "std/channel.cheby:4:3",
+            "src/main.cheby:9:5",
+            "src/main.cheby:9:5"
+        ]
+    );
 }
 
 /// The selection leaves a call whose callee has the shape of an

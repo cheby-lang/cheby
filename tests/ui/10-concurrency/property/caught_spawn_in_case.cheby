@@ -1,0 +1,26 @@
+// @mode: run-fail
+// @decisions: D-1839, D-2028, D-2049, D-2050
+//! A detached fiber's panic is a failure of its case and ends the case at once,
+//! so a failure that the body would reach later is not seen. Here the body
+//! yields to the detached fiber, which panics, and the body, which would then
+//! fail on its own, is cancelled instead. A scope of the body does not catch
+//! the detached panic either. The property shrinks the case and reports the
+//! detached fiber's panic only, where outside a case it would only be printed
+//! (§10.12).
+
+import std::fiber
+import std::gen
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  let _ = fiber::scope(fn(_) {
+    fiber::spawn_detached(fn() { assert n < 4 })
+    fiber::yield_now()
+    case n < 4 {
+      True => Nil
+      False => panic as "the body failed later"
+    }
+  })
+  Nil
+}

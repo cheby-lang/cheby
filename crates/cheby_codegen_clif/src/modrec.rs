@@ -69,7 +69,7 @@ use cranelift_module::{DataDescription, DataId, Linkage, Module};
 
 use cheby_iface::DefId;
 use cheby_mir::layout::ExternalDesc;
-use cheby_mir::{DefName, FnKey, LayoutDesc, LayoutRef, MirModule, Repr, UnitKind};
+use cheby_mir::{DefName, FnKey, Function, LayoutDesc, LayoutRef, MirModule, Repr, UnitKind};
 use cheby_runtime::image::{
     CallSiteEntry, ConstEntry, CtorEntry, ExternalEntry, FIELD_KINDS, FN_CHEBY_ABI, FN_LARGE_BODY,
     FieldEntry, FunctionEntry, HookEntry, ModuleRecord, NO_STRING, TypeEntry,
@@ -382,7 +382,11 @@ pub struct DisplayName {
 /// - a test: as `cheby test` prints it, `demo "adds"`; a REPL entry's body,
 ///   the `test` item of its entry's module, is `<repl:N>`;
 /// - a closure: its owner's name and `::{fn#<n>}`, `n` from 0 as in D-456's
-///   symbol (`demo::double_all::{fn#0}`, `demo "adds"::{fn#0}`);
+///   symbol (`demo::double_all::{fn#0}`, `demo "adds"::{fn#0}`); a closure
+///   the release inliner copied from another unit's body, `copied_from`
+///   ([`Function::copied_from`]), by the owner and index it had
+///   there (D-2019, refines D-1234), so `std::gen::in_span::{fn#0}` keeps its name
+///   in the user's unit;
 /// - a continuation (D-780): its owner's name;
 /// - a clone (design T12): the name of the function it was made from;
 /// - a built-in tuple function (D-560, D-583): `<builtin>`.
@@ -392,8 +396,13 @@ pub struct DisplayName {
 ///
 /// # Errors
 ///
-/// An internal error if `unit` has no name for a def the key names.
-pub(crate) fn display_name(unit: &MirModule, key: FnKey) -> Result<Option<String>, CodegenError> {
+/// An internal error if `unit` has no name for a def the key or
+/// `copied_from` names.
+pub(crate) fn display_name(
+    unit: &MirModule,
+    key: FnKey,
+    copied_from: Option<(DefId, u32)>,
+) -> Result<Option<String>, CodegenError> {
     let owner = |def| -> Result<String, CodegenError> {
         let name = unit.name(def)?;
         Ok(if matches!(unit.unit, UnitKind::Tests(_)) {
@@ -405,6 +414,11 @@ pub(crate) fn display_name(unit: &MirModule, key: FnKey) -> Result<Option<String
     Ok(match key {
         FnKey::Item(def) | FnKey::ConstInit(def) => Some(source_path(unit.name(def)?)),
         FnKey::Test(def) => Some(test_name(unit.name(def)?)),
+        // A copy is named as the function it was written in names it,
+        // which is never a test: only a module's functions travel.
+        FnKey::Closure { .. } if let Some((def, index)) = copied_from => {
+            Some(format!("{}::{{fn#{index}}}", source_path(unit.name(def)?)))
+        }
         FnKey::Closure { owner: def, index } => Some(format!("{}::{{fn#{index}}}", owner(def)?)),
         FnKey::Continuation { owner: def, .. } => Some(owner(def)?),
         // A clone is named as the function it was made from (design T12).
@@ -488,22 +502,24 @@ pub(crate) fn name_functions(
     mirs: &[MirModule],
     defined: &mut [DefinedCode],
 ) -> Result<(), CodegenError> {
-    let mut keys: rustc_hash::FxHashMap<cranelift_module::FuncId, (&MirModule, FnKey)> =
+    let mut keys: rustc_hash::FxHashMap<cranelift_module::FuncId, (&MirModule, &Function)> =
         rustc_hash::FxHashMap::default();
     for unit in mirs {
         for function in &unit.functions {
             let id = decls.func(function.key)?.id;
-            keys.entry(id).or_insert((unit, function.key));
+            keys.entry(id).or_insert((unit, function));
         }
     }
     let large_prefix = crate::mangle::large_frame_body("");
     let mut previous: Option<DisplayName> = None;
     for code in defined.iter_mut() {
         let name = match keys.get(&code.id) {
-            Some(&(unit, key)) => display_name(unit, key)?.map(|text| DisplayName {
-                text,
-                large_body: false,
-            }),
+            Some(&(unit, function)) => {
+                display_name(unit, function.key, function.copied_from)?.map(|text| DisplayName {
+                    text,
+                    large_body: false,
+                })
+            }
             None if decls.func_name(code.id).starts_with(&large_prefix) => {
                 previous.clone().map(|outer| DisplayName {
                     large_body: true,

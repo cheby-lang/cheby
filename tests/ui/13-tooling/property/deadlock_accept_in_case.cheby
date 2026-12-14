@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049, D-2223
+//! A server accepts on a listener of the case, and no client ever connects. The accept waits, the
+//! body waits to join the server, and nothing in the case can go on: the case ends as a deadlock,
+//! with a line for the server in `net::accept` (§10.12).
+
+import std::fiber
+import std::net
+import std::property
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let served = fiber::scope(fn(owner) {
+    let server = fiber::spawn(owner, fn() { net::accept(listener) })
+    fiber::join(server)
+  })
+  let _ = served
+}

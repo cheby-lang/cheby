@@ -1,0 +1,51 @@
+// @mode: run-fail
+// @decisions: D-1844, D-2196, D-2197, D-2201
+//! A channel of two slots is no queue without a bound: the third value that
+//! `send_now` offers is dropped, so a later `receive_now` finds nothing where
+//! the model expects a value. Each command is a draw with a numbered line at
+//! the call of `run_sequential`, and the failure names the command, its result
+//! and the model's. Shrinking deletes whole commands, down to three sends and
+//! three receives (§13.6.1).
+
+import std::channel
+import std::gen
+import std::list
+import std::property
+
+/// A queue without a bound: `Some` sends a value, `None` receives one.
+fn queue() -> property::Machine<List<Int>, Option<Int>, Option<Int>> {
+  property::Machine {
+    start: [],
+    command: fn(_) { gen::option(gen::int()) },
+    expect: fn(waiting, command) {
+      case command, waiting {
+        Some(n), _ => (list::append(waiting, [n]), None)
+        None, [first, ..rest] => (rest, Some(first))
+        None, [] => ([], None)
+      }
+    },
+  }
+}
+
+/// Runs a command of `queue` on a channel.
+fn act(tx: channel::Sender<Int>, rx: channel::Receiver<Int>, command: Option<Int>) -> Option<Int> {
+  case command {
+    Some(n) => {
+      let _ = channel::send_now(tx, n)
+      None
+    }
+    None => {
+      case channel::receive_now(rx) {
+        Some(Ok(value)) => Some(value)
+        Some(Err(Nil)) | None => None
+      }
+    }
+  }
+}
+
+fn main() {
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(2)
+  property::run_sequential(queue(), fn(command) { act(tx, rx, command) })
+  Nil
+}

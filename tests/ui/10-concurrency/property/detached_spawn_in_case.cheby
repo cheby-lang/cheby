@@ -1,0 +1,17 @@
+// @mode: run-pass
+// @decisions: D-1839, D-2040, D-2051
+//! A property whose cases spawn a detached fiber passes: the fiber joins the
+//! case's group, and the case's finish ends it before the next case begins
+//! (§10.12).
+
+import std::fiber
+import std::gen
+import std::property
+
+fn main() {
+  use n <- property::for_all(gen::int_between(0, 9))
+  case n > 3 {
+    True => fiber::spawn_detached(fn() { n })
+    False => Nil
+  }
+}

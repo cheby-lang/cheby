@@ -1,0 +1,27 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049, D-2050
+//! A deadlock among the fibers of a scope that the body opened still fails the case, although the
+//! body would take the scope's result, `Ok` or `Err`, as a success: the deadlock is the case's
+//! first ending and takes the place of the body's own, and the drain that follows cancels the
+//! scope (§10.12).
+
+import std::channel
+import std::fiber
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let (tx, rx) = channel::new::<Int>(0)
+    let (back_tx, back) = channel::new::<Int>(0)
+    let outcome = fiber::scope(fn(owner) {
+      let _ = fiber::spawn(owner, fn() { channel::receive(rx) })
+      channel::receive(back)
+    })
+    let _ = channel::send(tx, 1)
+    let _ = channel::send(back_tx, 1)
+    case outcome {
+      Ok(_) => Nil
+      Err(_) => Nil
+    }
+  })
+}

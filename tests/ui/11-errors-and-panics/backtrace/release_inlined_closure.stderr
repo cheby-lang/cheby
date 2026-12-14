@@ -1,0 +1,11 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/release_inlined_closure.cheby:14:10:
+assertion failed: n < 5
+  left: 7
+ right: 5
+backtrace:
+  in ui_test::check at tests/ui/11-errors-and-panics/backtrace/release_inlined_closure.cheby:14:10
+  in std::gen::map::{fn#0}
+  in std::gen::draw_with::{fn#0}
+  in std::gen::in_span::{fn#0}
+  in std::gen::sampled
+  in ui_test::main at tests/ui/11-errors-and-panics/backtrace/release_inlined_closure.cheby:20:16

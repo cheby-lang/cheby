@@ -79,6 +79,31 @@ pub const STD_MODULES: &[StdModule] = &[
         source: include_str!("../../../std/function.cheby"),
     },
     StdModule {
+        path: "gen",
+        source: include_str!("../../../std/gen.cheby"),
+    },
+    // The area modules of std's generators (D-2016).
+    StdModule {
+        path: "gen::clock",
+        source: include_str!("../../../std/gen/clock.cheby"),
+    },
+    StdModule {
+        path: "gen::collections",
+        source: include_str!("../../../std/gen/collections.cheby"),
+    },
+    StdModule {
+        path: "gen::system",
+        source: include_str!("../../../std/gen/system.cheby"),
+    },
+    StdModule {
+        path: "gen::text",
+        source: include_str!("../../../std/gen/text.cheby"),
+    },
+    StdModule {
+        path: "gen::web",
+        source: include_str!("../../../std/gen/web.cheby"),
+    },
+    StdModule {
         path: "heap",
         source: include_str!("../../../std/heap.cheby"),
     },
@@ -181,6 +206,10 @@ pub const STD_MODULES: &[StdModule] = &[
         source: include_str!("../../../std/process.cheby"),
     },
     StdModule {
+        path: "property",
+        source: include_str!("../../../std/property.cheby"),
+    },
+    StdModule {
         path: "random",
         source: include_str!("../../../std/random.cheby"),
     },
@@ -264,11 +293,14 @@ pub const STAGED_STD_MODULES: &[StdModule] = &[];
 /// Modules the standard-library spec plans that `std/` does not ship yet.
 /// Importing one is E0038, not E0039 (D-451). Sorted.
 ///
-/// Empty, which is D-989's end state: tier 3 shipped whole in M3, and
+/// D-989's end state was an empty list: tier 3 shipped whole in M3, and
 /// tier 4's `std::context` and `std::log` shipped on native before M4's
-/// JS runtime (D-1049, D-1563, D-1614). E0038 stays in the compiler for a
-/// later tier, and this crate's unit tests keep it tested on the made-up
-/// module of `PROBE_PLANNED_STD_MODULES` (D-1296, D-1633).
+/// JS runtime (D-1049, D-1563, D-1614). D-1846 planned two modules again,
+/// `std::gen` and `std::property`, whose pages were written before the
+/// first wave of property testing ships them (D-1847). Wave 1 ships both,
+/// so the list is empty again (D-1633, D-1988). This crate's unit tests also
+/// keep E0038 tested on the made-up module of `PROBE_PLANNED_STD_MODULES`
+/// (D-1296, D-1633).
 pub const PLANNED_STD_MODULES: &[&str] = &[];
 
 /// Spec tests of shipped modules that `std/` may lack while a milestone is
@@ -285,8 +317,13 @@ pub const PLANNED_STD_MODULES: &[&str] = &[];
 /// `std::duration` before cancellation, timers, selectors and detached
 /// fibers existed (D-754). Their spec tests have all moved into `std/`
 /// since (D-728), and so have those of M4's native kernels (D-1097 to
-/// D-1099, D-1102). An entry's comment names what its test needs and the
-/// package that brings it.
+/// D-1099, D-1102), and so have those of std's generators, which shipped
+/// in `std::gen` and its area modules in wave 1 of property testing
+/// (D-1847, D-2016), and so have the page's tests of the controlled cases
+/// of wave 2 (D-2061), and so has the machines' test of wave 3 (D-1844,
+/// D-1845), and so has the network's test of wave 4, in `std::gen::web`
+/// (D-2227). An entry's comment names what its test needs and the package
+/// that brings it.
 pub const PENDING_SPEC_TESTS: &[(&str, &str, &str)] = &[];
 
 include!(concat!(env!("OUT_DIR"), "/std_hashes.rs"));
@@ -696,8 +733,14 @@ mod tests {
         );
         assert!(find("log").is_some(), "std::log is not shipped");
         assert!(!is_planned("log"), "std::log is still planned");
-        let none: &[&str] = &[];
-        assert_eq!(PLANNED_STD_MODULES, none);
+        // D-1846 plans the two modules of property testing, and wave 1
+        // ships both, so no module is planned again (D-1633, D-1847,
+        // D-1988).
+        for path in ["gen", "property"] {
+            assert!(find(path).is_some(), "std::{path} is not shipped");
+            assert!(!is_planned(path), "std::{path} is still planned");
+        }
+        assert!(PLANNED_STD_MODULES.is_empty(), "{PLANNED_STD_MODULES:?}");
     }
 
     /// M2 ships tier 1's seven collections, written in Cheby (D-664,
@@ -756,6 +799,410 @@ mod tests {
             (m.path == module || std_imports(m.source).contains(&module))
                 && test_names(m.source).contains(&wanted)
         })
+    }
+
+    /// The modules that `path` reaches through its imports, itself left out
+    /// unless a cycle comes back to it, sorted.
+    fn std_closure(path: &str) -> Vec<&'static str> {
+        let mut seen: Vec<&'static str> = Vec::new();
+        let mut queue = vec![find(path).unwrap_or_else(|| panic!("std::{path} is not shipped"))];
+        while let Some(module) = queue.pop() {
+            for import in std_imports(module.source) {
+                let reached =
+                    find(import).unwrap_or_else(|| panic!("std::{import} is not shipped"));
+                if !seen.contains(&reached.path) {
+                    seen.push(reached.path);
+                    queue.push(reached);
+                }
+            }
+        }
+        seen.sort_unstable();
+        seen
+    }
+
+    /// `std::gen` imports exactly the modules of D-1823, and through them
+    /// only `std::bigint`, which `std::int` imports (D-2106), `std::bool`,
+    /// `std::ops` and `std::order` besides. Nothing it
+    /// reaches imports `std::fiber`, `std::channel`, `std::context` or
+    /// `std::duration`, nor `std::gen`, an area module or `std::property`,
+    /// so a program that imports it loads no more (D-1823, D-2018). And
+    /// `std::random` imports neither `std::fiber` nor `std::channel`
+    /// (D-1823, D-1988).
+    #[test]
+    fn gen_imports_are_pinned() {
+        let pinned = [
+            "bytes", "f32", "float", "i16", "i32", "i64", "i8", "int", "list", "map", "random",
+            "set", "string", "u16", "u32", "u64", "u8",
+        ];
+        let module = find("gen").expect("std::gen is not shipped");
+        let mut direct = std_imports(module.source);
+        direct.sort_unstable();
+        assert_eq!(direct, pinned);
+        let closure = std_closure("gen");
+        let mut expected: Vec<&str> = pinned
+            .iter()
+            .chain(&["bigint", "bool", "ops", "order"])
+            .copied()
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(closure, expected);
+        for banned in ["fiber", "channel", "context", "duration", "gen", "property"] {
+            assert!(!closure.contains(&banned), "std::gen reaches std::{banned}");
+        }
+        for path in &closure {
+            assert!(
+                !returns_generator(find(path).unwrap().source),
+                "std::gen reaches std::{path}, which ships a generator"
+            );
+        }
+        let random = std_imports(find("random").unwrap().source);
+        assert!(!random.contains(&"fiber"), "std::random imports std::fiber");
+        assert!(
+            !random.contains(&"channel"),
+            "std::random imports std::channel"
+        );
+    }
+
+    /// The area modules of std's generators (D-2016).
+    const GEN_AREAS: [&str; 5] = [
+        "gen::clock",
+        "gen::collections",
+        "gen::system",
+        "gen::text",
+        "gen::web",
+    ];
+
+    /// The area modules that may import `std::property`, for the
+    /// properties of their types (D-2017, D-2023, D-2034).
+    const PROPERTY_AREAS: [&str; 4] = ["gen::clock", "gen::collections", "gen::text", "gen::web"];
+
+    /// Each area module imports `std::gen` and only the modules its
+    /// generators and their tests need (D-2016, D-2018). `std::gen::web`'s
+    /// tests check that `std::gen::text`'s URLs are URLs that
+    /// `http::send` accepts, so it imports that area too. None imports
+    /// `std::property` except an area module, for its tests, and of them
+    /// only those that D-2017, D-2023 and D-2034 give properties:
+    /// `std::gen::clock`, `std::gen::collections`, `std::gen::text` and
+    /// `std::gen::web`. `std::gen::web` reached `std::property` through
+    /// `std::gen::text` already, so its own import loads no module more
+    /// (D-2023). `std::gen::clock` imports `std::property`,
+    /// `std::selector`, `std::channel` and `std::fiber` for the page
+    /// test that sleeps inside a case and the properties of `std::time`
+    /// and `std::selector` (D-2034). `std::gen::web` imports `std::io`
+    /// and `std::net` for the network's tests inside a case, which
+    /// `std::http` imports already, and `std::channel`, `std::fiber` and
+    /// `std::map` for its properties of the network, which `std::property`
+    /// imports already, so the front end checks no module more for a program
+    /// that imports it (D-1848, D-1984, D-2227, D-2237); this test pins the
+    /// five imports, and `gen_web_closure_is_pinned`
+    /// checks that. What such a program loads follows what the items outside
+    /// the tests mention, not the imports (D-1177), and
+    /// `gen_areas_mention_property_only_in_tests` checks that.
+    #[test]
+    fn gen_area_imports_are_pinned() {
+        let pinned: [(&str, &[&str]); 5] = [
+            (
+                "gen::clock",
+                &[
+                    "channel",
+                    "duration",
+                    "fiber",
+                    "gen",
+                    "int",
+                    "list",
+                    "property",
+                    "selector",
+                    "time",
+                    "time::instant",
+                ],
+            ),
+            (
+                "gen::collections",
+                &[
+                    "gen",
+                    "heap",
+                    "list",
+                    "multimap",
+                    "ops",
+                    "ordered_map",
+                    "ordered_multimap",
+                    "ordered_set",
+                    "property",
+                    "sorted_map",
+                    "sorted_multimap",
+                    "sorted_set",
+                ],
+            ),
+            (
+                "gen::system",
+                &["bytes", "gen", "list", "log", "process", "string"],
+            ),
+            (
+                "gen::text",
+                &[
+                    "filepath", "gen", "int", "json", "list", "property", "set", "string", "url",
+                ],
+            ),
+            (
+                "gen::web",
+                &[
+                    "bytes",
+                    "channel",
+                    "fiber",
+                    "gen",
+                    "gen::text",
+                    "http",
+                    "io",
+                    "list",
+                    "map",
+                    "net",
+                    "property",
+                    "string",
+                    "url",
+                ],
+            ),
+        ];
+        assert_eq!(pinned.map(|(path, _)| path), GEN_AREAS);
+        for (path, imports) in pinned {
+            let module = find(path).unwrap_or_else(|| panic!("std::{path} is not shipped"));
+            let mut direct = std_imports(module.source);
+            direct.sort_unstable();
+            assert_eq!(direct, imports, "std::{path}");
+            if direct.contains(&"property") {
+                assert!(
+                    PROPERTY_AREAS.contains(&path),
+                    "std::{path} imports std::property"
+                );
+            }
+            let closure = std_closure(path);
+            assert!(!closure.contains(&path), "std::{path} reaches itself");
+        }
+    }
+
+    /// The import closure of `std::gen::web` is pinned exactly, as it was
+    /// when the network's tests first came into the module: the imports of
+    /// its properties of the network add no module to it, so the front end
+    /// checks no module more for a program that imports `std::gen::web`
+    /// (D-1848, D-1984, D-2227). It says nothing of what such a program
+    /// loads, which `gen_areas_mention_property_only_in_tests` pins. A new
+    /// import of a module in this closure, such as `std::http`, changes the
+    /// list, so it is a choice and not an accident.
+    #[test]
+    fn gen_web_closure_is_pinned() {
+        let pinned = [
+            "base64",
+            "bigint",
+            "bool",
+            "bytes",
+            "channel",
+            "context",
+            "duration",
+            "f32",
+            "fiber",
+            "file",
+            "filepath",
+            "float",
+            "gen",
+            "gen::text",
+            "hex",
+            "http",
+            "i16",
+            "i32",
+            "i64",
+            "i8",
+            "int",
+            "io",
+            "json",
+            "json::decode",
+            "json::tree",
+            "list",
+            "map",
+            "net",
+            "nil",
+            "ops",
+            "option",
+            "order",
+            "property",
+            "random",
+            "result",
+            "set",
+            "string",
+            "time",
+            "time::instant",
+            "u16",
+            "u32",
+            "u64",
+            "u8",
+            "url",
+        ];
+        assert_eq!(
+            std_closure("gen::web"),
+            pinned,
+            "the modules that std::gen::web reaches through its imports"
+        );
+    }
+
+    /// The modules that the items of the area modules outside their tests
+    /// mention: a program that loads an area module loads every module that
+    /// those items mention, and so on (D-1177), whatever the module imports.
+    /// So none of them mentions `std::property`, which only their tests use,
+    /// and a program that uses std's generators without `std::property` does
+    /// not load it (D-1984, D-2017, D-2018, D-2237). What `std::gen::web`'s
+    /// items mention is pinned exactly: the helpers of its properties of the
+    /// network mention only modules that its generators load already
+    /// (D-1848, D-2227, D-2237).
+    #[test]
+    fn gen_areas_mention_property_only_in_tests() {
+        let mut sources = SourceMap::new();
+        let mut diagnostics = Vec::new();
+        let package = crate::test::std_test_package(&mut sources, &mut diagnostics).unwrap();
+        let front = crate::frontend::run(
+            package,
+            crate::frontend::Mode::StdTests,
+            &mut sources,
+            &mut diagnostics,
+        )
+        .unwrap();
+        let summaries = crate::load_set::Summaries::new(&front).unwrap();
+        let path_of = |module: cheby_iface::ModuleId| {
+            let path = front.modules.get(module).unwrap().path.to_string();
+            path.strip_prefix("std::")
+                .map_or_else(|| path.clone(), str::to_owned)
+        };
+        let mut seen = Vec::new();
+        for &module in &front.order {
+            if front.modules.get(module).unwrap().package != cheby_iface::PackageId::STD {
+                continue;
+            }
+            let path = path_of(module);
+            if !GEN_AREAS.contains(&path.as_str()) {
+                continue;
+            }
+            let mut mentioned: Vec<String> = summaries
+                .mentioned_modules(module)
+                .unwrap()
+                .into_iter()
+                .filter(|&m| m != cheby_iface::ModuleId::BUILTIN && m != module)
+                .map(path_of)
+                .collect();
+            mentioned.sort_unstable();
+            assert!(
+                !mentioned.iter().any(|m| m == "property"),
+                "an item of std::{path} outside its tests mentions std::property"
+            );
+            if path == "gen::web" {
+                let pinned = [
+                    "bytes", "channel", "fiber", "gen", "http", "int", "io", "list", "map", "net",
+                    "string", "url",
+                ];
+                assert_eq!(
+                    mentioned, pinned,
+                    "the modules that the items of std::gen::web outside its tests mention"
+                );
+            }
+            seen.push(path);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, GEN_AREAS);
+    }
+
+    /// The closure of `std::property` is pinned exactly: it holds
+    /// `std::gen`, no area module of std's generators, and not itself. A
+    /// new import of `std/property.cheby`, such as one for a property of
+    /// `std::json`, changes this list, so it is a choice and not an accident
+    /// (D-145, D-1988, D-2017, D-2018). `std::bigint` is in it because
+    /// `std::int` imports it (D-2106).
+    #[test]
+    fn property_imports_are_pinned() {
+        let closure = std_closure("property");
+        let pinned = [
+            "base64", "bigint", "bool", "bytes", "channel", "context", "duration", "f32", "fiber",
+            "float", "gen", "hex", "i16", "i32", "i64", "i8", "int", "io", "list", "map", "nil",
+            "ops", "option", "order", "random", "result", "set", "string", "u16", "u32", "u64",
+            "u8",
+        ];
+        assert_eq!(closure, pinned);
+        assert!(!closure.contains(&"property"), "{closure:?}");
+        for area in GEN_AREAS {
+            assert!(
+                !closure.contains(&area),
+                "std::property reaches std::{area}"
+            );
+        }
+    }
+
+    /// No std module imports `std::gen` except `std::property` and the area
+    /// modules, none imports an area module except another area module,
+    /// none imports `std::property` except an area module for its tests,
+    /// and no module but `std::gen` and the area modules has a function
+    /// that returns a `gen::Generator`. So a program that imports none of
+    /// them itself loads none of them, whichever std modules it uses
+    /// (D-1177, D-2016, D-2017, D-2018, D-2034).
+    #[test]
+    fn std_modules_import_neither_gen_nor_property() {
+        for module in STD_MODULES {
+            let imports = std_imports(module.source);
+            let area = GEN_AREAS.contains(&module.path);
+            if module.path != "property" && !area {
+                assert!(
+                    !imports.contains(&"gen"),
+                    "std::{} imports std::gen",
+                    module.path
+                );
+            }
+            if !area {
+                for imported in &imports {
+                    assert!(
+                        !GEN_AREAS.contains(imported),
+                        "std::{} imports std::{imported}",
+                        module.path
+                    );
+                }
+                assert!(
+                    !imports.contains(&"property"),
+                    "std::{} imports std::property",
+                    module.path
+                );
+            }
+            if module.path != "gen" && !area {
+                assert!(
+                    !returns_generator(module.source),
+                    "std::{} ships a generator",
+                    module.path
+                );
+            }
+        }
+    }
+
+    /// Whether `source` declares a function that returns a `gen::Generator`:
+    /// a line with `-> gen::Generator` that starts a function, or that ends
+    /// the parameters of one written over several lines. A field or a
+    /// parameter whose type is such a function does not count, so
+    /// `property::Machine`'s `command` field is no generator (D-2015).
+    fn returns_generator(source: &str) -> bool {
+        source.lines().any(|line| {
+            let line = line.trim_start();
+            line.contains("-> gen::Generator")
+                && ["fn ", "pub fn ", "priv fn ", ")"]
+                    .iter()
+                    .any(|start| line.starts_with(start))
+        })
+    }
+
+    #[test]
+    fn returns_generator_finds_functions_only() {
+        assert!(returns_generator(
+            "pub fn generator() -> gen::Generator<Int> {\n}\n"
+        ));
+        assert!(returns_generator(
+            "pub fn pairs<K>(\n  key: gen::Generator<K>,\n) -> gen::Generator<K> {\n}\n"
+        ));
+        assert!(!returns_generator(
+            "pub type Machine<M, C> {\n  command: fn(M) -> gen::Generator<C>,\n}\n"
+        ));
+        assert!(!returns_generator(
+            "pub fn run(\n  step: fn(Int) -> gen::Generator<Int>,\n) -> Nil {\n}\n"
+        ));
     }
 
     #[test]

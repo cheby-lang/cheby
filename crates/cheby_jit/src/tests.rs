@@ -86,6 +86,7 @@ fn function(
         sites: Vec::new(),
         call_locs: Vec::new(),
         call_loc_strings: IndexVec::new(),
+        copied_from: None,
     }
 }
 
@@ -404,14 +405,20 @@ mod load_tests;
 #[path = "record_placement_tests.rs"]
 mod record_placement_tests;
 
+/// D-449, D-1986: every MIR kind is the runtime kind with the same code and
+/// name, and the runtime has only `Property` beyond them, which generated
+/// code never raises.
 #[test]
 fn panic_kinds_match_the_runtime() {
-    let mir: Vec<u32> = PanicKind::ALL.iter().map(|k| k.code()).collect();
-    let runtime: Vec<u32> = abi::PanicKind::ALL.iter().map(|k| k.code()).collect();
-    assert_eq!(mir, runtime);
-    for (m, r) in PanicKind::ALL.iter().zip(abi::PanicKind::ALL) {
-        assert_eq!(format!("{m:?}"), format!("{r:?}"));
+    for m in PanicKind::ALL {
+        let r = abi::PanicKind::from_code(m.code());
+        assert_eq!(r.map(|r| format!("{r:?}")), Some(format!("{m:?}")), "{m:?}");
     }
+    let extra: Vec<abi::PanicKind> = abi::PanicKind::ALL
+        .into_iter()
+        .filter(|r| !PanicKind::ALL.iter().any(|m| m.code() == r.code()))
+        .collect();
+    assert_eq!(extra, [abi::PanicKind::Property]);
 }
 
 #[test]

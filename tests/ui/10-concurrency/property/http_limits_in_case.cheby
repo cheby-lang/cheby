@@ -1,0 +1,87 @@
+// @mode: run-fail
+// @decisions: D-1013, D-1240, D-1827, D-1836, D-1968, D-2029, D-2216, D-2221, D-2223, D-2238
+//! The limits of `http::serve_on` are timers of the case. A client sends half a request head and
+//! waits for an answer: no fiber can act then, so the case's clock moves on to the head limit, 30
+//! seconds after the server read the head's first bytes, and the server closes the connection
+//! without an answer. A second client sends a whole request for a page of 100,000 bytes and then
+//! sleeps for 61 seconds without reading. The server's fiber for it writes the 65,536 bytes that the
+//! connection holds unread and waits to write the rest, until the write limit, 60 seconds after the
+//! write started, cancels the write and closes the connection (D-2238). So when the client wakes
+//! and reads to the end, it gets the response cut short at 65,536 bytes and then the end of the
+//! stream, and no fiber waits to write. A third client sends a whole request for the same page, to
+//! be closed after it, and sleeps for 59 seconds without reading: it wakes before the limit and reads
+//! the whole response, so the limit is pinned between 59 and 61 seconds. The body then waits for the
+//! server, which waits to accept, for ever: the case ends as a deadlock (§10.12). Each client reads
+//! to the end of the stream and fails on a reset. The body's scope is matched, so that a failed
+//! assertion in it is raised again with its message rather than caught.
+//! The token replays the case whose world is `[0, 0, 0, 0, 1, 0, 7]`: a switch at the server's
+//! accept to the fiber of the connection, then a short read of the half head. The decisions inside
+//! `std::http` keep their `net::` lines (D-2221). The accept loop runs on the fiber of the user's
+//! closure, which calls `serve_on` outside tail position, so the accept and the spawn place of the
+//! connection fibers are located at that call; a tail call would put them at `<unknown location>`
+//! (D-1059). The connection fibers run only std's code, so their reads are at `<unknown location>`.
+//! A change to the network's choices or decision points, or to `std::http`, can move the token off
+//! that case. To build it again, remove `with_replay`, run the test, and take the token from the
+//! report's last line. Decode it as base64url, replace its final byte, the world's length, which is
+//! 0 there, with 7, append one byte per choice of the world, and encode it again. A decision point
+//! added before the server's accept shifts the world's positions.
+
+import std::bytes
+import std::duration
+import std::fiber
+import std::http
+import std::io
+import std::net
+import std::property
+import std::string
+import std::time
+import std::time::instant
+
+fn main() {
+  use <- property::with_replay("AQEC7JDp5tzZkw7J-efxtdafBwcAAAAAAQAH")
+  use <- property::check()
+  let assert Ok(listener) = net::listen("localhost", 0)
+  let port = net::local_port(listener)
+  let page = string::repeat("x", 100_000)
+  let outcome = fiber::scope(fn(owner) {
+    let server = fiber::spawn(owner, fn() {
+      let served = http::serve_on(listener, fn(_) { http::text(200, page) })
+      served
+    })
+    let assert Ok(slow) = net::connect("localhost", port)
+    let assert Ok(Nil) = net::write_bytes(slow, bytes::from_string("GET / HTTP/1.1\r\n"))
+    let assert Ok(None) = net::read_bytes(slow, 1_024)
+    assert time::monotonic() == instant::from_origin(duration::seconds(30))
+    let assert Ok(greedy) = net::connect("localhost", port)
+    let request = "GET / HTTP/1.1\r\nhost: localhost\r\n\r\n"
+    let assert Ok(Nil) = net::write_bytes(greedy, bytes::from_string(request))
+    time::sleep(duration::seconds(61))
+    let assert Ok(received) = read_all(greedy, 0)
+    assert received == 65_536
+    assert time::monotonic() == instant::from_origin(duration::seconds(91))
+    let _ = net::close(greedy)
+    let assert Ok(patient) = net::connect("localhost", port)
+    let closing = "GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"
+    let assert Ok(Nil) = net::write_bytes(patient, bytes::from_string(closing))
+    time::sleep(duration::seconds(59))
+    let assert Ok(whole) = read_all(patient, 0)
+    assert whole == 100_140
+    assert time::monotonic() == instant::from_origin(duration::seconds(150))
+    let _ = net::close(patient)
+    fiber::join(server)
+  })
+  case outcome {
+    Ok(_) => Nil
+    Err(failure) => fiber::raise(failure)
+  }
+}
+
+/// How many bytes `connection` gives, after `total`, until the end of the stream, or the error of
+/// the read that fails, such as a reset.
+fn read_all(connection: net::Connection, total: Int) -> Result<Int, io::Error> {
+  case net::read_bytes(connection, 65_536) {
+    Ok(Some(more)) => read_all(connection, total + bytes::length(more))
+    Ok(None) => Ok(total)
+    Err(error) => Err(error)
+  }
+}

@@ -1,0 +1,7 @@
+panicked at tests/ui/13-tooling/property/deadlock_read_in_case.cheby:13:10:
+property failed after 1 case, shrunk in 0 runs
+all fibers are blocked
+  blocked in net::read_bytes at tests/ui/13-tooling/property/deadlock_read_in_case.cheby:19:15
+  blocked in net::read_bytes at tests/ui/13-tooling/property/deadlock_read_in_case.cheby:23:15
+  blocked in fiber::join at tests/ui/13-tooling/property/deadlock_read_in_case.cheby:26:13
+seed: 0  replay: AQEC7JDp5tzZkw7J-efxtdafBwA

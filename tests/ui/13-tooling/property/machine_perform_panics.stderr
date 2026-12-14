@@ -1,0 +1,8 @@
+panicked at tests/ui/13-tooling/property/machine_perform_panics.cheby:21:10:
+property failed after 1 case, shrunk in 12 runs
+  command 1 at tests/ui/13-tooling/property/machine_perform_panics.cheby:22:3: 0
+  command 2 at tests/ui/13-tooling/property/machine_perform_panics.cheby:22:3: 1
+  command 3 at tests/ui/13-tooling/property/machine_perform_panics.cheby:22:3: 2
+panicked at tests/ui/13-tooling/property/machine_perform_panics.cheby:25:16:
+the system cannot count to 2
+seed: 0  replay: AQAF7JDp5tzZkw7J-efxtdafBwEBAQA

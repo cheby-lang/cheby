@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @decisions: D-1097, D-1999, D-2009, D-2020
+//! With `CHEBY_BACKTRACE=1`, a body that catches a panic in a scope of its own and raises it again
+//! with `fiber::raise` in tail position has only the runner's frames inward of the case's scope.
+//! The innermost of them stays, `in std::fiber::raise`, so the report's backtrace is never a bare
+//! heading (§11.6).
+
+import std::fiber
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let outcome = fiber::scope(fn(_) { panic as "inner" })
+    case outcome {
+      Ok(_) => Nil
+      Err(failure) => fiber::raise(failure)
+    }
+  })
+}

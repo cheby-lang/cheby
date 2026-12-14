@@ -1,6 +1,7 @@
 //! `tests/fixtures/cheby-sql`, the git dependency of example 030 (D-1889):
 //! its own tests, its form and its warnings. It needs SQLite's header and
-//! library.
+//! library. Its tests run with `--no-failure-file`, so a failing property
+//! never writes `cheby.failures` into the checkout (D-1828).
 //!
 //! Programs do not run on Windows until M6, so this file is not built there
 //! (D-545).
@@ -21,8 +22,8 @@ fn the_sql_fixture_passes_its_tests() {
     for args in [
         ["fmt", "--check"].as_slice(),
         &["check", "--deny-warnings"],
-        &["test"],
-        &["test", "--release"],
+        &["test", "--no-failure-file"],
+        &["test", "--release", "--no-failure-file"],
         &["build"],
     ] {
         let mut cmd = Command::new(CHEBY);

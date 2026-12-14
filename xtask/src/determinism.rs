@@ -352,7 +352,8 @@ fn build_project(ctx: &Ctx<'_>, project: &Project) -> Result<Outcome, String> {
             record_output(cmd, &copy, run.stdin.as_deref(), &out.join("run.out"))?;
         }
         if project.tests {
-            let cmd = cheby_command(ctx.cheby, &cache, jobs, &["test"]);
+            // No run writes `cheby.failures` into the copy (D-1828).
+            let cmd = cheby_command(ctx.cheby, &cache, jobs, &["test", "--no-failure-file"]);
             record_output(cmd, &copy, None, &out.join("test.out"))?;
         }
     }

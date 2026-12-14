@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @decisions: D-1843, D-2216, D-2224
+//! A framing bug that holds on loopback: the server takes one read for the whole message. Inside a
+//! case a read may return fewer bytes than are there, though at least one, so the property finds
+//! the bug, and the shrunk report shows one `short read` line at the server's read: 4 of the 5
+//! bytes. The write's pieces, which this bug does not need, shrink away (§10.12).
+
+import std::bytes
+import std::net
+import std::property
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+  let assert Ok(server) = net::accept(listener)
+  let assert Ok(Nil) = net::write_bytes(client, bytes::from_string("hello"))
+  let assert Ok(Some(message)) = net::read_bytes(server, 1024)
+  assert message == bytes::from_string("hello")
+}

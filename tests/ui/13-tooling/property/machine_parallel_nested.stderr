@@ -1,0 +1,12 @@
+panicked at tests/ui/13-tooling/property/machine_parallel_nested.cheby:42:10:
+property failed after 1 case, shrunk in 75 runs
+  command 1 at tests/ui/13-tooling/property/machine_parallel_nested.cheby:45:3, list 1: Nil
+  command 2 at tests/ui/13-tooling/property/machine_parallel_nested.cheby:45:3, list 2: Nil
+  command 1 at tests/ui/13-tooling/property/machine_parallel_nested.cheby:47:15: Nil
+  command 2 at tests/ui/13-tooling/property/machine_parallel_nested.cheby:47:15: Nil
+  switch at tests/ui/13-tooling/property/machine_parallel_nested.cheby:35:22 in channel::send: fiber 3 acts (spawned at tests/ui/13-tooling/property/machine_parallel_nested.cheby:45:3)
+panicked at tests/ui/13-tooling/property/machine_parallel_nested.cheby:47:15:
+command 2 gave a result that the model does not expect
+  result: 1
+expected: 2
+seed: 0  replay: AQEJ7JDp5tzZkw7J-efxtdafBwABAAEAAQEFAAAAAAE

@@ -1,0 +1,45 @@
+// @mode: run-fail
+// @decisions: D-1998, D-1999, D-2009, D-2061
+//! With `CHEBY_BACKTRACE=1`, a report that is not deterministic because its rerun panicked without
+//! following its record ends with the rerun's backtrace, cut as the reported run's is: the body's
+//! frames only (§11.6). A file made outside the property marks the first run, and the rerun, the
+//! last run, removes its directory, which `file::with_temp_dir` keeps when its body panics.
+
+import std::file
+import std::filepath
+import std::gen
+import std::io
+import std::property
+import std::result
+
+/// Whether no run has reached the file at `path` before, which it then writes,
+/// so only the first run of the token's case sees `True`.
+fn first_run(path: String) -> Bool {
+  let first = result::is_error(io::read_file(path))
+  let assert Ok(_) = io::write_file(path, "ran")
+  first
+}
+
+fn rerun_fails() {
+  panic as "the rerun fails without drawing"
+}
+
+fn main() {
+  let assert Ok(_) = file::with_temp_dir(fn(dir) {
+    let path = filepath::join(dir, "ran")
+    use <- property::with_replay("AQAD7JDp5tzZkw7J-efxtdafBwUA")
+    property::check(fn() {
+      case first_run(path) {
+        True => {
+          let _ = property::draw(gen::int_between(0, 9))
+          panic as "the first run fails"
+        }
+        False => {
+          let assert Ok(_) = file::remove_dir_all(dir)
+          rerun_fails()
+        }
+      }
+    })
+    Ok(Nil)
+  })
+}

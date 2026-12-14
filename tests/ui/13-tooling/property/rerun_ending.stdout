@@ -1,0 +1,28 @@
+property is not deterministic
+panicked at tests/ui/13-tooling/property/rerun_ending.cheby:43:9:
+the first run fails
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+property is not deterministic
+panicked at tests/ui/13-tooling/property/rerun_ending.cheby:79:51:
+the rerun fails without its draw
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+property is not deterministic
+panicked at tests/ui/13-tooling/property/rerun_ending.cheby:59:9:
+the first run fails
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+property is not deterministic
+panicked at tests/ui/13-tooling/property/rerun_ending.cheby:82:7:
+the tried rerun fails without its draw
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+property is not deterministic
+  draw at tests/ui/13-tooling/property/rerun_ending.cheby:69:13: 5
+panicked at tests/ui/13-tooling/property/rerun_ending.cheby:59:9:
+the first run fails
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+property is not deterministic
+panicked at tests/ui/13-tooling/property/rerun_ending.cheby:59:9:
+the first run fails
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
+property is not deterministic
+Err("the rerun returns Err")
+seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA

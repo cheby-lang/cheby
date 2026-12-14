@@ -1,0 +1,46 @@
+// @mode: run-fail
+// @decisions: D-2211, D-2208, D-2203
+//! With `CHEBY_BACKTRACE=1`, a panic of `expect` while `run_parallel`
+//! searches for an order of its lists' commands keeps the frames of `expect`
+//! and the frame of the body that called the machine, and leaves out the
+//! frames of `std::property` between them (§11.6).
+
+import std::channel
+import std::gen
+import std::property
+
+/// The count in the one slot of the channel of `tx` and `rx`, which it puts
+/// back with `step` added.
+fn counted(tx: channel::Sender<Int>, rx: channel::Receiver<Int>, step: Int) -> Int {
+  let assert Ok(n) = channel::receive(rx)
+  let assert Ok(_) = channel::send(tx, n + step)
+  n
+}
+
+/// A machine that counts its commands. The channel's slot counts the commands
+/// that `perform` ran, and `expect` panics when the system ran two commands
+/// or more that the model has not seen, as in the search for an order after
+/// the lists ran, never in the prefix or while the lists are drawn.
+fn behind(
+  tx: channel::Sender<Int>,
+  rx: channel::Receiver<Int>,
+) -> property::Machine<Int, Nil, Int> {
+  property::Machine {
+    start: 0,
+    command: fn(_) { gen::constant(Nil) },
+    expect: fn(n, _) {
+      case counted(tx, rx, 0) > n + 1 {
+        True => panic as "the system ran ahead of the model"
+        False => (n + 1, n + 1)
+      }
+    },
+  }
+}
+
+fn main() {
+  use <- property::check()
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(_) = channel::send(tx, 0)
+  property::run_parallel(behind(tx, rx), 2, fn(_) { counted(tx, rx, 1) + 1 })
+  Nil
+}

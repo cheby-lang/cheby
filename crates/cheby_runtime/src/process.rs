@@ -20,6 +20,21 @@
 //! kernel paragraph) and its C result is the uniform word of `Never`, which
 //! it never returns.
 //!
+//! Inside a case of a property (D-2056, D-2049) `exit` ends the case, not
+//! the program, on every host and from any fiber of the case, a detached
+//! one included: the case records the `Exit` ending with the status that
+//! a host would get (`exit(300)` reads `status 255`), flushes nothing,
+//! cancels the case's scope, and the calling fiber unwinds, on the thread
+//! backend too, where it would otherwise park for good.
+//!
+//! Children inside a case (D-1971, D-2043, D-2055, `process/work.rs`): the
+//! start, `finish`, the reads and writes of a pipe and `wait` are decision
+//! points; every kernel checks the `Child`, `Reader`, `Writer` or
+//! `File` it reads, which must have been made in the running case; a wait
+//! on a child is a wait on the system (`sched/io.rs`); and the case's
+//! finish kills the children its fibers started and waits for them, at
+//! most 1 s (`registry::end_case`, D-2051).
+//!
 //! # Children (D-1907 to D-1919)
 //!
 //! - **Handles** (D-1919, D-703): a `Child` is runtime kind 49, a `Reader`
@@ -59,6 +74,7 @@ use crate::abi::{Word, status};
 use crate::ctx::ExecCtx;
 use crate::entry::EntryMode;
 use crate::io;
+use crate::sched::case_hooks;
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
 
@@ -69,7 +85,7 @@ mod error;
 #[cfg(unix)]
 mod pipes;
 #[cfg(unix)]
-mod registry;
+pub(crate) mod registry;
 #[cfg(unix)]
 mod spawn;
 #[cfg(unix)]
@@ -158,7 +174,8 @@ pub fn take_test_exit() -> Option<i32> {
 /// `process::exit`'s kernel (D-1022): flushes standard output and ends the
 /// program with [`exit_status`]'s status, or 1 when the flush fails
 /// (D-306, D-574); under `cheby test`, ends only the calling test
-/// (D-1023). Never returns.
+/// (D-1023). Inside a case it ends the case instead, flushing nothing, and
+/// the calling fiber unwinds (D-2056). Never returns.
 ///
 /// # Safety
 ///
@@ -169,6 +186,13 @@ pub unsafe extern "C" fn cheby_process_sys_exit(ctx: *mut ExecCtx, status: i64) 
     // SAFETY: `ctx` is the running fiber's context (the caller's
     // contract), and only a shared reference is made.
     let me = unsafe { &*ctx };
+    if let Some(case) = case_hooks::of(me) {
+        // D-2056: the exit ends the case, on every host.
+        if case.end_by_exit(i64::from(status)) {
+            case.cancel_after_ending();
+        }
+        return guarded(Some(ctx), || -> Word { raise_cancel(Some(ctx)) });
+    }
     if matches!(me.entry_mode(), EntryMode::Test) && end_test(me, status) {
         return guarded(Some(ctx), || -> Word { raise_cancel(Some(ctx)) });
     }
@@ -217,7 +241,8 @@ type Entry = (
 
 /// The words of `sys_start`'s arguments, borrowed: the program, the
 /// arguments, the directory, whether the environment starts empty, its
-/// edits, and each stream's code with its `Option<file::File>`.
+/// edits, each stream's code with its `Option<file::File>`, and the code
+/// of the function that a world line names for the start (D-2080).
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
     not(unix),
@@ -230,6 +255,7 @@ pub(crate) struct StartArgs {
     pub(crate) clear_env: bool,
     pub(crate) env: Word,
     pub(crate) streams: [(i64, Word); 3],
+    pub(crate) caller: i64,
 }
 
 /// `process::with_child`'s, `run`'s and `output`'s start (D-1908,
@@ -259,6 +285,7 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_start(
     stdout_file: Word,
     stderr: i64,
     stderr_file: Word,
+    caller: i64,
 ) -> Word {
     let args = StartArgs {
         program,
@@ -271,21 +298,27 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_start(
             (stdout, stdout_file),
             (stderr, stderr_file),
         ],
+        caller,
     };
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe { work::start(ctx, &args) })
 }
 /// `process::wait`'s kernel (D-1913): `Ok((0, code))` for an exit,
-/// `Ok((1, signal))` for a signal.
+/// `Ok((1, signal))` for a signal. `caller` is the code of the function
+/// that a world line names for its decision (D-2080).
 ///
 /// # Safety
 ///
 /// `ctx` is the running fiber's context; `child` is a live `Child`,
 /// borrowed.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_process_sys_wait(ctx: *mut ExecCtx, child: Word) -> Word {
+pub(crate) unsafe extern "C" fn cheby_process_sys_wait(
+    ctx: *mut ExecCtx,
+    child: Word,
+    caller: i64,
+) -> Word {
     // SAFETY: forwarded from the caller.
-    guarded(Some(ctx), || unsafe { work::wait(ctx, child) })
+    guarded(Some(ctx), || unsafe { work::wait(ctx, child, caller) })
 }
 /// `interrupt`'s, `terminate`'s and `kill`'s kernel (D-1913): 0 SIGINT,
 /// 1 SIGTERM, 2 SIGKILL.
@@ -357,7 +390,8 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_read_line(
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe { work::read_line(ctx, reader) })
 }
-/// `process::output`'s read of a stream to its end (D-1911).
+/// `process::output`'s read of a stream to its end (D-1911), for the
+/// function of code `caller` (D-2080).
 ///
 /// # Safety
 ///
@@ -366,11 +400,13 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_read_line(
 pub(crate) unsafe extern "C" fn cheby_process_sys_read_all(
     ctx: *mut ExecCtx,
     reader: Word,
+    caller: i64,
 ) -> Word {
     // SAFETY: forwarded from the caller.
-    guarded(Some(ctx), || unsafe { work::read_all(ctx, reader) })
+    guarded(Some(ctx), || unsafe { work::read_all(ctx, reader, caller) })
 }
-/// `process::write_bytes`'s kernel (D-1914): all of `data`.
+/// `process::write_bytes`'s kernel (D-1914): all of `data`, for the
+/// function of code `caller` (D-2080).
 ///
 /// # Safety
 ///
@@ -381,10 +417,11 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_write_bytes(
     ctx: *mut ExecCtx,
     writer: Word,
     data: Word,
+    caller: i64,
 ) -> Word {
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe {
-        work::write(ctx, writer, data, "process::write_bytes")
+        work::write(ctx, writer, data, "process::write_bytes", caller)
     })
 }
 /// `process::write`'s and `write_line`'s kernel (D-1914): `text` as UTF-8.
@@ -401,7 +438,7 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_write(
 ) -> Word {
     // SAFETY: forwarded from the caller.
     guarded(Some(ctx), || unsafe {
-        work::write(ctx, writer, text, "process::write")
+        work::write(ctx, writer, text, "process::write", 0)
     })
 }
 /// `process::close`'s kernel (D-1914): closes standard input now; never
@@ -417,16 +454,38 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_close(ctx: *mut ExecCtx, write
     guarded(Some(ctx), || unsafe { work::close(ctx, writer) })
 }
 /// The end of `process::with_child`'s body (D-1912, D-1928): kills a
-/// child still running, waits for it and reaps it, then closes its pipes.
+/// child still running, waits for it and reaps it, then closes its pipes;
+/// `caller` is the code of the function that a world line names for its
+/// decision (D-2080).
 ///
 /// # Safety
 ///
 /// `ctx` is the running fiber's context; `child` is a live `Child`,
 /// borrowed.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_process_sys_finish(ctx: *mut ExecCtx, child: Word) {
+pub(crate) unsafe extern "C" fn cheby_process_sys_finish(
+    ctx: *mut ExecCtx,
+    child: Word,
+    caller: i64,
+) {
     // SAFETY: forwarded from the caller.
-    guarded(Some(ctx), || unsafe { work::finish(ctx, child) });
+    guarded(Some(ctx), || unsafe { work::finish(ctx, child, caller) });
+}
+
+/// `process::run`'s and `process::output`'s naming of their scope
+/// (D-2085): in a rendered case, every decision of the fibers that the
+/// calling fiber's innermost open scope is responsible for, the scope that
+/// `communicate` opens for a child's streams, is named in a world line by
+/// the function of code `caller`, at the user's call. Never parks, never
+/// raises; nothing outside a case.
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_process_sys_name_scope(ctx: *mut ExecCtx, caller: i64) {
+    // SAFETY: forwarded from the caller.
+    guarded(Some(ctx), || unsafe { work::name_scope(ctx, caller) });
 }
 
 /// Every `std::process` kernel; each takes the running fiber's context
@@ -435,7 +494,7 @@ pub(crate) unsafe extern "C" fn cheby_process_sys_finish(ctx: *mut ExecCtx, chil
     clippy::as_conversions,
     reason = "taking the address of a function needs an `as` cast"
 )]
-fn all() -> [Entry; 13] {
+fn all() -> [Entry; 14] {
     const W: &str = "Word";
     const I: &str = "i64";
     const B: &str = "bool";
@@ -449,13 +508,13 @@ fn all() -> [Entry; 13] {
         (
             "cheby_process_sys_start",
             cheby_process_sys_start as *const u8,
-            &[W, W, W, B, W, I, W, I, W, I, W],
+            &[W, W, W, B, W, I, W, I, W, I, W, I],
             W,
         ),
         (
             "cheby_process_sys_wait",
             cheby_process_sys_wait as *const u8,
-            &[W],
+            &[W, I],
             W,
         ),
         (
@@ -491,13 +550,13 @@ fn all() -> [Entry; 13] {
         (
             "cheby_process_sys_read_all",
             cheby_process_sys_read_all as *const u8,
-            &[W],
+            &[W, I],
             W,
         ),
         (
             "cheby_process_sys_write_bytes",
             cheby_process_sys_write_bytes as *const u8,
-            &[W, W],
+            &[W, W, I],
             W,
         ),
         (
@@ -515,7 +574,13 @@ fn all() -> [Entry; 13] {
         (
             "cheby_process_sys_finish",
             cheby_process_sys_finish as *const u8,
-            &[W],
+            &[W, I],
+            "()",
+        ),
+        (
+            "cheby_process_sys_name_scope",
+            cheby_process_sys_name_scope as *const u8,
+            &[I],
             "()",
         ),
     ]

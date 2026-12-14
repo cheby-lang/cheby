@@ -1,0 +1,115 @@
+// @mode: run-fail
+// @decisions: D-1838, D-1845, D-2198, D-2215, D-2223
+//! `run_parallel` drives a key-value server of the case through `net::connect`. A command moves
+//! one unit from one key to another: it holds the first key on one connection and then the second
+//! on another, and the server keeps a key held until its connection writes the key's new value.
+//! Two commands that take the same keys in opposite orders can each hold one and wait for the
+//! other. The deadlock's lines name the socket waits inside `perform` where `perform`'s code
+//! calls `std::net`, and the calling fiber's join by `property::run_parallel` at its call
+//! (§10.12, §13.6.1).
+
+import std::bytes
+import std::channel
+import std::fiber
+import std::gen
+import std::int
+import std::map
+import std::net
+import std::property
+import std::string
+
+/// The slot of a key on the server: it holds the key's value while no connection holds the key.
+type Slot = (channel::Sender<Int>, channel::Receiver<Int>)
+
+/// Two keys and their values: a command moves one unit from its first key to its second and
+/// gives the two values it found.
+fn moves() -> property::Machine<map::Map<String, Int>, (String, String), (Int, Int)> {
+  property::Machine {
+    start: map::from_list([("a", 0), ("b", 0)]),
+    command: fn(_) { gen::element(("a", "b"), [("b", "a")]) },
+    expect: fn(values, (from, to)) {
+      let taken = map::get_or(values, from, 0)
+      let given = map::get_or(values, to, 0)
+      let lowered = map::insert(values, from, taken - 1)
+      (map::insert(lowered, to, given + 1), (taken, given))
+    },
+  }
+}
+
+/// Reads `connection` up to the end of a line, after `received`, and gives the line.
+fn line(connection: net::Connection, received: String) -> String {
+  let assert Ok(Some(chunk)) = net::read_bytes(connection, 16)
+  let text = received + string::from_bytes_lossy(chunk)
+  case string::ends_with(text, "\n") {
+    True => string::trim(text)
+    False => line(connection, text)
+  }
+}
+
+/// Serves one connection: it names a key, gets the key's value once no other connection holds
+/// it, and writes the key's new value.
+fn hold(peer: net::Connection, slots: map::Map<String, Slot>) {
+  let assert Some((tx, rx)) = map::get(slots, line(peer, ""))
+  let assert Ok(value) = channel::receive(rx)
+  let assert Ok(Nil) = net::write_bytes(peer, bytes::from_string("{value}\n"))
+  let assert Ok(next) = int::parse(line(peer, ""))
+  let assert Ok(Nil) = channel::send(tx, next)
+  let assert Ok(Nil) = net::close(peer)
+}
+
+/// Accepts connections on `listener` for ever, each served on a fiber of its own.
+fn serve(listener: net::Listener, slots: map::Map<String, Slot>) {
+  let assert Ok(peer) = net::accept(listener)
+  fiber::spawn_detached(fn() { hold(peer, slots) })
+  serve(listener, slots)
+}
+
+/// Reads the server's answer on `connection` up to the end of its line, after `received`. It
+/// is `line` again, so that the waits of `perform` are located apart from the server's.
+fn answer(connection: net::Connection, received: String) -> String {
+  let assert Ok(Some(chunk)) = net::read_bytes(connection, 16)
+  let text = received + string::from_bytes_lossy(chunk)
+  case string::ends_with(text, "\n") {
+    True => string::trim(text)
+    False => answer(connection, text)
+  }
+}
+
+/// Holds `key` on a new connection to the server on `port`, and gives the connection and the
+/// key's value.
+fn held(port: Int, key: String) -> (net::Connection, Int) {
+  let assert Ok(connection) = net::connect("localhost", port)
+  let assert Ok(Nil) = net::write_bytes(connection, bytes::from_string(key + "\n"))
+  let assert Ok(value) = int::parse(answer(connection, ""))
+  (connection, value)
+}
+
+/// Writes `value` as the new value of the key that `connection` holds.
+fn put(connection: net::Connection, value: Int) {
+  let assert Ok(Nil) = net::write_bytes(connection, bytes::from_string("{value}\n"))
+}
+
+/// Moves one unit from `from` to `to` and gives the two values found.
+fn moved(port: Int, from: String, to: String) -> (Int, Int) {
+  let (first, taken) = held(port, from)
+  let (second, given) = held(port, to)
+  put(second, given + 1)
+  put(first, taken - 1)
+  (taken, given)
+}
+
+/// A slot that holds 0.
+fn slot() -> Slot {
+  let (tx, rx) = channel::new::<Int>(1)
+  let assert Ok(Nil) = channel::send(tx, 0)
+  (tx, rx)
+}
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("localhost", 0)
+  let port = net::local_port(listener)
+  let slots = map::from_list([("a", slot()), ("b", slot())])
+  fiber::spawn_detached(fn() { serve(listener, slots) })
+  property::run_parallel(moves(), 2, fn((from, to)) { moved(port, from, to) })
+}

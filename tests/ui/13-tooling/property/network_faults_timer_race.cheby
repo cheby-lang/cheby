@@ -1,0 +1,34 @@
+// @mode: run-fail
+// @decisions: D-2045, D-2216, D-2220, D-2234
+//! A writer that assumes no time passes while it writes. In a case the clock moves only when a timer
+//! fires, and without `property::with_timer_races` a timer fires only when no fiber can act, so a
+//! fiber that never waits sees no time pass. The timer of a delayed piece is a timer of the case:
+//! inside both wrappers it can fire early, at the next decision point, the reading of the clock,
+//! and the property fails. The shrunk report shows the `delay` line and `timer of
+//! net::write_bytes fired early` (§10.12).
+
+import std::bytes
+import std::duration
+import std::net
+import std::property
+import std::time
+
+/// Writes to `client` and checks that the case's clock did not move meanwhile; the listener is
+/// closed after, so that it accepts the connection until then.
+fn write_takes_no_time(listener: net::Listener, client: net::Connection) {
+  let start = time::monotonic()
+  let _ = net::write_bytes(client, bytes::from_string("x"))
+  assert time::elapsed(start) == duration::zero
+  let _ = net::close_listener(listener)
+}
+
+fn main() {
+  use <- property::with_network_faults()
+  use <- property::with_timer_races()
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  case net::connect("127.0.0.1", net::local_port(listener)) {
+    Ok(client) => write_takes_no_time(listener, client)
+    Err(_) => Nil
+  }
+}

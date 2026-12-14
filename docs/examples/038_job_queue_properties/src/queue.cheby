@@ -1,0 +1,185 @@
+//! A queue of jobs that a fixed number of worker fibers work through, each
+//! job within a time limit.
+//!
+//! `run` opens a scope with three kinds of fiber in it, as example 018's
+//! pool does. A feeder sends every job, tagged with its position, on one
+//! channel. The workers all receive from that channel, so each job goes to
+//! the first worker that is free. A worker runs the job with
+//! `job::attempt`, which stops it at the limit, and sends what became of it
+//! on a second channel, from which the scope's body collects, noting when
+//! each result arrives. Each channel closes when the last handle of one of
+//! its ends is dropped, so nothing stops the fibers by hand.
+//!
+//! `plan` works out without fibers when each job should finish. The
+//! properties below check `run` against it inside cases of a property,
+//! where the fibers take turns in an order that the case chooses and the
+//! clock is the case's own, which moves only when every fiber waits for a
+//! timer.
+
+import std::channel
+import std::duration
+import std::fiber
+import std::gen
+import std::int
+import std::list
+import std::property
+import std::time
+
+import job_queue_properties::job
+
+/// What became of a job, when its result arrived, counted from the start
+/// of the queue, and the worker that ran it, from 1. The result arrives when
+/// the job ends, unless timers race.
+pub type Finished {
+  outcome: job::Outcome,
+  at: duration::Duration,
+  worker: Int,
+}
+
+/// A value tagged with the position of its job, from 0.
+priv type Tagged<T> = (Int, T)
+
+/// Runs `jobs` on `workers` fibers, each job within `limit`, and returns
+/// what became of them in the order of `jobs`. A job that panics or takes
+/// too long fails alone, so `Err` means a bug in the queue. Panics unless
+/// `workers` is positive.
+pub fn run(
+  jobs: List<job::Job>,
+  workers: Int,
+  limit: duration::Duration,
+) -> Result<List<Finished>, fiber::Panic> {
+  assert workers > 0 as "a queue needs at least one worker"
+  let started = time::monotonic()
+  use scope <- fiber::scope()
+  let (jobs_tx, jobs_rx) = channel::new::<Tagged<job::Job>>(0)
+  let (results_tx, results_rx) = channel::new::<Tagged<(job::Outcome, Int)>>(0)
+  fiber::spawn(scope, fn() { feed(jobs_tx, jobs, 0) })
+  fn hire(number) {
+    case number > workers {
+      True => Nil
+      False => {
+        fiber::spawn(scope, fn() { work(jobs_rx, results_tx, limit, number) })
+        hire(number + 1)
+      }
+    }
+  }
+  hire(1)
+  // `hire` is released here, with the `jobs_rx` and `results_tx` it
+  // captured, so the result channel closes when the last worker returns.
+  // The channel has no buffer, so a result arrives when its job ends.
+  let arrived = channel::fold(results_rx, [], fn(found, (index, (outcome, number))) {
+    let finished = Finished { outcome: outcome, at: time::elapsed(started), worker: number }
+    [(index, finished), ..found]
+  })
+  in_order(arrived)
+}
+
+/// Sends each of `jobs` tagged with its position, counted from `index`.
+/// Returning drops `sender`, which closes the job channel.
+priv fn feed(sender: channel::Sender<Tagged<job::Job>>, jobs: List<job::Job>, index: Int) {
+  case jobs {
+    [] => Nil
+    [next, ..rest] => {
+      let assert Ok(Nil) = channel::send(sender, (index, next))
+      feed(sender, rest, index + 1)
+    }
+  }
+}
+
+/// Attempts jobs from `jobs` until the job channel is empty and closed,
+/// and sends what became of each on `results`, with the job's tag and the
+/// worker's `number`.
+priv fn work(
+  jobs: channel::Receiver<Tagged<job::Job>>,
+  results: channel::Sender<Tagged<(job::Outcome, Int)>>,
+  limit: duration::Duration,
+  number: Int,
+) {
+  case channel::receive(jobs) {
+    Ok((index, next)) => {
+      let outcome = job::attempt(next, limit)
+      let assert Ok(Nil) = channel::send(results, (index, (outcome, number)))
+      work(jobs, results, limit, number)
+    }
+    Err(Nil) => Nil
+  }
+}
+
+/// Puts tagged values in the order of their tags and drops the tags.
+priv fn in_order<T>(tagged: List<Tagged<T>>) -> List<T> {
+  tagged
+  |> list::sort_with(_, fn((first, _), (second, _)) { int::compare(first, second) })
+  |> list::map(_, fn((_, value)) { value })
+}
+
+/// When each of `jobs` finishes on `workers` workers within `limit`, in the
+/// order of `jobs`, worked out without fibers: each job starts when the
+/// first worker is free, and takes `job::time_taken`. Which worker that is
+/// does not matter, since every worker is free again at the same times.
+pub fn plan(
+  jobs: List<job::Job>,
+  workers: Int,
+  limit: duration::Duration,
+) -> List<duration::Duration> {
+  let free = list::repeat(duration::zero, workers)
+  let (_, finishes) = list::fold(jobs, (free, []), fn((times, done), next) {
+    let assert [start, ..others] = times
+    let finish = duration::add(start, job::time_taken(next, limit))
+    (list::sort([finish, ..others]), list::push(done, finish))
+  })
+  finishes
+}
+
+/// Gives a queue: up to 12 jobs, 1 to 4 workers and a time limit.
+fn generator() -> gen::Generator<(List<job::Job>, Int, duration::Duration)> {
+  let jobs = gen::list_between(job::generator(), 0, 12)
+  gen::triple(jobs, gen::int_between(1, 4), job::limit_generator())
+}
+
+test "two workers share three jobs" {
+  let jobs = [
+    job::Job { cost: duration::seconds(2), input: 2 },
+    job::Job { cost: duration::seconds(1), input: 3 },
+    job::Job { cost: duration::seconds(4), input: 4 },
+  ]
+  let finishes = [duration::seconds(2), duration::seconds(1), duration::seconds(4)]
+  assert plan(jobs, 2, duration::seconds(3)) == finishes
+}
+
+// The labels count which worker took the first job: the case chooses the
+// order in which the fibers take turns, so it differs from case to case.
+test "every job is finished once, in the order of the queue, whatever the schedule" {
+  use (jobs, workers, limit) <- property::for_all(generator())
+  let assert Ok(finished) = run(jobs, workers, limit)
+  let outcomes = list::map(finished, fn(f) { f.outcome })
+  assert outcomes == list::map(jobs, fn(j) { job::expected(j, limit) })
+  property::label(case finished {
+    [] => "no job"
+    [first, ..] => "the first job went to worker {first.worker}"
+  })
+}
+
+test "each job finishes when the plan says, on the case's clock" {
+  use (jobs, workers, limit) <- property::for_all(generator())
+  let start = time::monotonic()
+  let assert Ok(finished) = run(jobs, workers, limit)
+  let planned = plan(jobs, workers, limit)
+  assert list::map(finished, fn(f) { f.at }) == planned
+  assert time::elapsed(start) == list::fold(planned, duration::zero, duration::max)
+}
+
+// Under `with_timer_races` a timer may fire while fibers can still act, so
+// the clock can move on before a job's own timer is armed, and a job that
+// would finish in time can time out. A job that takes longer than the
+// limit still times out, and every other job ends as `expected` says or
+// times out.
+test "when timers race, a job can only time out sooner" {
+  use <- property::with_timer_races()
+  use (jobs, workers, limit) <- property::for_all(generator())
+  let assert Ok(finished) = run(jobs, workers, limit)
+  assert list::length(finished) == list::length(jobs)
+  let pairs = list::zip(jobs, finished)
+  assert list::all(pairs, fn((j, f)) {
+    f.outcome == job::TimedOut || f.outcome == job::expected(j, limit)
+  })
+}

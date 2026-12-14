@@ -1,0 +1,14 @@
+test ui_test "a passing property prints nothing of its cases" ... ok
+out 50
+test ui_test "a failing property prints its reported run only" ... FAILED
+
+---- ui_test "a failing property prints its reported run only" ----
+property failed after 4 cases, shrunk in 21 runs
+  draw at tests/ui/13-tooling/test/property_output_dropped.cheby:20:12: 50
+panicked at tests/ui/13-tooling/test/property_output_dropped.cheby:23:10:
+assertion failed: n < 50
+  left: 50
+ right: 50
+seed: 0  replay: AQADtvz8zrC8mg3umZeEqtmeCjIA
+
+test result: FAILED. 1 passed; 1 failed; 0 filtered out

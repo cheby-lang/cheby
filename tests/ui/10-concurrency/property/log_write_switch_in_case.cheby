@@ -1,0 +1,32 @@
+// @mode: run-fail
+// @decisions: D-2029, D-2043, D-2083
+//! Under a clock provided in context, a log call reads the clock with no decision, so its one
+//! decision point is the write of its line, and a switch there is named by the log function,
+//! `log::info`, at the call (§10.12). The body sees its channel still open only when it acts
+//! before the spawned fiber, which holds the one `Sender`, has logged and finished.
+
+import std::channel
+import std::context
+import std::duration
+import std::fiber
+import std::log
+import std::property
+import std::time
+
+fn main() {
+  property::check(fn() {
+    let launch = time::from_unix(duration::seconds(1_700_000_000))
+    use <- context::provide(time::clock, time::fixed_clock(launch))
+    let (tx, rx) = channel::new::<Int>(1)
+    let seen = {
+      use owner <- fiber::scope()
+      fiber::spawn(owner, fn() {
+        let _ = channel::send_now(tx, 1)
+        log::info("logged")
+      })
+      let _ = channel::receive(rx)
+      channel::receive_now(rx)
+    }
+    assert seen == Ok(Some(Err(Nil)))
+  })
+}

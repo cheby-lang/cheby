@@ -521,3 +521,7 @@ test "an ordered set shows its elements in order" {
   assert "{words}" == "ordered_set::from_list([b, a])"
 }
 ```
+
+## Generating values
+
+The generator of `OrderedSet` values for property tests is `collections::ordered_set_of`, in [`std::gen::collections`](gen/collections.md#ordered_set_of) (D-2016).

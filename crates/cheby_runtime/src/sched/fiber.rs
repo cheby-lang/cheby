@@ -8,6 +8,7 @@
 //!
 //! ```text
 //! RUNNABLE --worker resumes it--> RUNNING --park(Requeue)--> RUNNABLE
+//! RUNNING --park(HandOver), in a controlled case--> RUNNABLE, held by the case
 //! RUNNING --park(Park(lock) or ParkAll(locks))--> PARKING --worker, after the switch--> PARKED
 //! PARKING --a waker that takes no lock--> PARKING_WOKEN --worker--> RUNNABLE
 //! PARKED --wake--> RUNNABLE
@@ -51,6 +52,7 @@ use std::sync::{Arc, OnceLock};
 use parking_lot::lock_api::RawMutex as _;
 
 use super::Shared;
+use super::case_hooks::CaseRef;
 use super::deadlock::DomainCounts;
 use crate::ctx::{ExecCtx, FiberInit};
 use crate::fiber::sanitizer::{self, SanFiber};
@@ -100,12 +102,29 @@ pub(crate) enum WaitOp {
     /// sleep, past D-891's cap, can appear in a report: a shorter one arms
     /// a timer, which counts as pending work (D-857).
     Sleep = 7,
+    /// `net::accept` on a case's listener with an empty backlog (D-2223).
+    /// Outside a case a socket's wait records no site (D-1059).
+    Accept = 8,
+    /// `net::connect` to a case's listener whose backlog is full (D-2219,
+    /// D-2223).
+    Connect = 9,
+    /// `net::read_bytes` on a case's connection with nothing to read
+    /// (D-2223).
+    ReadBytes = 10,
+    /// `net::write_bytes` on a case's connection, at 64 KiB unread or
+    /// behind another fiber's write (D-2223).
+    WriteBytes = 11,
+    /// `net::shutdown_write` on a case's connection, behind a write in
+    /// progress (D-2223).
+    ShutdownWrite = 12,
 }
 
 impl WaitOp {
     /// D-858's name: `channel::send`, `channel::receive`, `fiber::join`,
-    /// `selector::select`, `fiber::scope`, `fiber::timeout`, or
-    /// `time::sleep` (D-1058).
+    /// `selector::select`, `fiber::scope`, `fiber::timeout`,
+    /// `time::sleep` (D-1058), or one of a case's network: `net::accept`,
+    /// `net::connect`, `net::read_bytes`, `net::write_bytes` or
+    /// `net::shutdown_write` (D-1838, D-2223).
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Send => "channel::send",
@@ -115,6 +134,11 @@ impl WaitOp {
             Self::Scope => "fiber::scope",
             Self::Timeout => "fiber::timeout",
             Self::Sleep => "time::sleep",
+            Self::Accept => "net::accept",
+            Self::Connect => "net::connect",
+            Self::ReadBytes => "net::read_bytes",
+            Self::WriteBytes => "net::write_bytes",
+            Self::ShutdownWrite => "net::shutdown_write",
         }
     }
 
@@ -128,6 +152,11 @@ impl WaitOp {
             Self::Scope => 5,
             Self::Timeout => 6,
             Self::Sleep => 7,
+            Self::Accept => 8,
+            Self::Connect => 9,
+            Self::ReadBytes => 10,
+            Self::WriteBytes => 11,
+            Self::ShutdownWrite => 12,
         }
     }
 
@@ -142,6 +171,11 @@ impl WaitOp {
             5 => Some(Self::Scope),
             6 => Some(Self::Timeout),
             7 => Some(Self::Sleep),
+            8 => Some(Self::Accept),
+            9 => Some(Self::Connect),
+            10 => Some(Self::ReadBytes),
+            11 => Some(Self::WriteBytes),
+            12 => Some(Self::ShutdownWrite),
             _ => None,
         }
     }
@@ -158,6 +192,18 @@ pub(crate) struct FiberSched {
     /// The runtime the fiber belongs to; `None` for isolated entries
     /// (constant evaluation, the REPL, the thread backend, D-690, D-714).
     runtime: Option<Arc<Shared>>,
+    /// The id of the case the fiber belongs to (D-2038), or 0 outside
+    /// every case: set for the body's fiber when its case begins, copied
+    /// into every fiber it spawns before that fiber is queued, cleared when
+    /// the case closes (`sched::case`). Every test of whether code runs in
+    /// a case is one relaxed load of it.
+    case: AtomicU64,
+    /// The object of the fiber's case (D-2038), set with the word: by the
+    /// case's open for the body's fiber, by the join for a member, before
+    /// it is queued. A leaf lock: a waker or a worker that finds the word
+    /// set clones the object under it, then takes the case's lock
+    /// (`sched::case`), never both at once.
+    case_ref: parking_lot::Mutex<Option<CaseRef>>,
     /// One of [`state`]'s values.
     state: AtomicU8,
     /// The worker that runs it, or ran it last.
@@ -234,6 +280,8 @@ impl FiberSched {
         Self {
             id: 0,
             runtime: None,
+            case: AtomicU64::new(0),
+            case_ref: parking_lot::Mutex::new(None),
             state: AtomicU8::new(state::RUNNING),
             worker: AtomicUsize::new(0),
             callback_depth: AtomicU32::new(0),
@@ -262,6 +310,8 @@ impl FiberSched {
         Self {
             id,
             runtime: Some(runtime),
+            case: AtomicU64::new(0),
+            case_ref: parking_lot::Mutex::new(None),
             state: AtomicU8::new(state::RUNNABLE),
             worker: AtomicUsize::new(worker),
             callback_depth: AtomicU32::new(0),
@@ -288,6 +338,37 @@ impl FiberSched {
     /// The runtime the fiber belongs to, or `None` for an isolated entry.
     pub(crate) fn runtime(&self) -> Option<&Arc<Shared>> {
         self.runtime.as_ref()
+    }
+
+    /// The id of the fiber's case, or 0 outside every case (D-2038): one
+    /// relaxed load. Only the fiber itself and its spawner, before the
+    /// fiber is queued, write it.
+    #[inline]
+    pub(crate) fn case(&self) -> u64 {
+        self.case.load(Ordering::Relaxed)
+    }
+
+    /// Makes `id` the fiber's case, or 0 for none (D-2038).
+    pub(crate) fn set_case(&self, id: u64) {
+        self.case.store(id, Ordering::Relaxed);
+    }
+
+    /// The object of the fiber's case, if it has one (D-2038): read only
+    /// after the word said "in a case", by the fiber, its waker or its
+    /// worker.
+    pub(super) fn case_ref(&self) -> Option<CaseRef> {
+        self.case_ref.lock().clone()
+    }
+
+    /// Makes `case` the fiber's case object and its id the fiber's word,
+    /// or clears both with `None` (D-2038). Only the fiber itself and its
+    /// spawner before it is queued write them, through `sched::case`,
+    /// never while the case's lock is held: the slot is a leaf lock.
+    pub(super) fn set_case_ref(&self, case: Option<CaseRef>) {
+        let id = case.as_ref().map_or(0, |case| case.id());
+        let old = std::mem::replace(&mut *self.case_ref.lock(), case);
+        self.case.store(id, Ordering::Relaxed);
+        drop(old);
     }
 
     /// The worker that runs the fiber, or ran it last.
@@ -524,6 +605,13 @@ pub(crate) enum AfterSwitch<'a> {
     /// a waiter in several places (a `select` over several channels), in
     /// the reverse of the order they were given.
     ParkAll(Unlocks<'a>),
+    /// A decision of a controlled case passes the turn (D-2041): the fiber
+    /// stays runnable, held by its case in no queue, and the worker places
+    /// the case's member with this number after the switch, so that member
+    /// never runs while the yielding fiber is still on its stack
+    /// (`sched::case_hooks::handed_over`). The fiber's state goes
+    /// `RUNNING -> RUNNABLE` there, as for [`AfterSwitch::Requeue`].
+    HandOver(u32),
     /// The fiber finished, returned or unwound: its slot goes back to the
     /// pool.
     Exit,
@@ -828,3 +916,7 @@ unsafe extern "C" fn fiber_start(arg: *mut c_void) -> ! {
     park(ctx, AfterSwitch::Exit);
     fatal(format_args!("a finished fiber was resumed"))
 }
+
+#[cfg(test)]
+#[path = "fiber_tests.rs"]
+mod tests;

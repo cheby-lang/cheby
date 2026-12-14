@@ -1,0 +1,39 @@
+// @mode: run-pass
+// @decisions: D-1013, D-1836, D-1842, D-2215, D-2225
+//! `std::http` works inside a case, on the case's own network, with no change to it. A server
+//! runs `http::serve_on` in a detached fiber on a listener of port 0, which takes 49152, the first
+//! port of the case's counter, in every case. The client reaches it by `localhost` and by
+//! `127.0.0.1`, and the `date` header that the server sets reads the case's clock, which starts at
+//! 2000-01-01T00:00:00Z and moves an hour on when the body sleeps an hour. The case's finish ends
+//! the server (§10.12).
+
+import std::duration
+import std::fiber
+import std::gen
+import std::http
+import std::io
+import std::net
+import std::property
+import std::time
+
+fn main() {
+  property::for_all(gen::int_between(0, 99), fn(n) {
+    let assert Ok(listener) = net::listen("localhost", 0)
+    let port = net::local_port(listener)
+    assert port == 49_152
+    fiber::spawn_detached(fn() {
+      http::serve_on(listener, fn(request) { http::text(200, "{request.path} {n}") })
+    })
+    let assert Ok(named) = http::get("http://localhost:{port}/named")
+    assert named.status == 200
+    assert named.body == "/named {n}"
+    let assert Ok(numbered) = http::get("http://127.0.0.1:{port}/numbered")
+    assert numbered.body == "/numbered {n}"
+    assert http::header(numbered, "date") == Some("Sat, 01 Jan 2000 00:00:00 GMT")
+    time::sleep(duration::hours(1))
+    let assert Ok(later) = http::get("http://localhost:{port}/later")
+    assert later.body == "/later {n}"
+    assert http::header(later, "date") == Some("Sat, 01 Jan 2000 01:00:00 GMT")
+  })
+  io::println("every request inside a case was answered")
+}

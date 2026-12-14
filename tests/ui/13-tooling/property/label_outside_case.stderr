@@ -1,0 +1,2 @@
+panicked at tests/ui/13-tooling/property/label_outside_case.cheby:9:3:
+`property::label` called outside a case

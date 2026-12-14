@@ -26,7 +26,8 @@ use crate::unwind::raise::{raise_cancel, raise_panic_from_wait};
 /// joiner that is cancelled while it waits, or before, unwinds without
 /// waiting and takes nothing (D-670). Every raise happens after the join
 /// cell's lock is released. Without a runtime, waiting ends the program
-/// (D-692).
+/// (D-692). Inside a case of a property it checks `fiber` and decides
+/// first ([`super::decision_point`], D-2041, D-2043, D-2055).
 ///
 /// # Safety
 ///
@@ -37,6 +38,8 @@ pub(crate) unsafe extern "C" fn cheby_fiber_sys_join(ctx: *mut ExecCtx, fiber: W
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
         let me = unsafe { running(ctx) };
+        // SAFETY: `ctx` is `me`'s and `fiber` a live `Fiber`, borrowed.
+        unsafe { super::decision_point(ctx, me, Some((fiber, HandleKind::Fiber)), "fiber::join") };
         // SAFETY: a live `Fiber` handle, borrowed for the call. The cell is
         // cloned so that nothing borrowed from the handle is held while
         // the joiner waits.

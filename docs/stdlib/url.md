@@ -118,6 +118,10 @@ test "decode_segment keeps a plus sign" {
 }
 ```
 
+## Generating values
+
+The generator of URLs, as text, for property tests is `text::url`, in [`std::gen::text`](gen/text.md#url) (D-2016).
+
 ## Not in tier 3
 
 Each of these can be added later without breaking a program:

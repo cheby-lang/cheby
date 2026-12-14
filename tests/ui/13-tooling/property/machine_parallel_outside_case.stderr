@@ -1,0 +1,2 @@
+panicked at tests/ui/13-tooling/property/machine_parallel_outside_case.cheby:19:3:
+`property::run_parallel` called outside a case

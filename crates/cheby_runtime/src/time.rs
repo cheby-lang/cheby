@@ -1,10 +1,20 @@
-//! The kernels of `std::time` (D-985, D-1018 to D-1021, D-1057, D-1058):
-//! `sys_now` and `sys_monotonic`, ordinary kernels that read a clock, the
-//! `@std_context` kernels `sys_now_unless_provided` and
-//! `sys_monotonic_unless_provided`, which read it unless the fiber's
-//! context provides a clock, and the `@std_context` kernel `sys_sleep`,
-//! which waits on the runtime's timer heap. `std::time::instant` has no
-//! kernel (D-1057).
+//! The kernels of `std::time` (D-985, D-1018 to D-1021, D-1057, D-1058),
+//! every one `@std_context`: `sys_now` and `sys_monotonic`, which read a
+//! clock, `sys_now_unless_provided` and `sys_monotonic_unless_provided`,
+//! which read it unless the fiber's context provides a clock, and
+//! `sys_sleep`, which waits on the runtime's timer heap. `std::time::instant`
+//! has no kernel (D-1057).
+//!
+//! - **Inside a case of a property** (D-1836, D-2043, D-2059): a reading of
+//!   the system clock and every sleep, of any span, are decision points
+//!   (`fiber_ops::decision_point`), and on a runtime the system clock is
+//!   the case's clock and a sleep arms on the case's heap (`case_hooks::timed`):
+//!   the wall reading starts at 2000-01-01T00:00:00Z and the monotonic one
+//!   at the origin, and both move only when a timer of the case fires. A
+//!   clock provided in context still wins, and is read with no decision
+//!   (D-1047). On the thread backend the clock stays the real one, and a
+//!   sleep that would arm a timer fails the case with wave 1's panic until
+//!   M6 (D-2036, D-2072).
 //!
 //! - **The clock in context** (D-1047, D-1597): `time::now` and
 //!   `time::monotonic` call `sys_now_unless_provided` and
@@ -68,11 +78,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::abi::Word;
 use crate::context;
 use crate::ctx::ExecCtx;
-use crate::fiber_ops::{cancel, needs_scheduler, running};
+use crate::fiber_ops::{cancel, decision_point, needs_scheduler, running};
 use crate::panic::fatal;
+use crate::property::{self, Uncontrolled};
 use crate::sched::{
     AfterSwitch, Deadline, TimerHandle, TimerTarget, WaitHeader, WaitOp, WaitState, begin_park,
-    cancel_park, deadline_after, park, wake,
+    cancel_park, case_hooks, deadline_after, park, wake,
 };
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
@@ -103,7 +114,7 @@ fn all() -> [Entry; 5] {
         (
             "cheby_time_sys_now",
             cheby_time_sys_now as *const u8,
-            &[],
+            &["i64"],
             "Word",
         ),
         (
@@ -115,7 +126,7 @@ fn all() -> [Entry; 5] {
         (
             "cheby_time_sys_now_unless_provided",
             cheby_time_sys_now_unless_provided as *const u8,
-            &["Word"],
+            &["Word", "i64"],
             "Word",
         ),
         (
@@ -150,9 +161,13 @@ pub(crate) fn signatures() -> Vec<(&'static str, &'static [&'static str], &'stat
 }
 
 /// The kernels that take the running fiber's context (`@std_context`,
-/// D-692): the two that look for a clock in it (D-1597) and the sleep.
+/// D-692): all five, the two that read the system clock, which is the
+/// case's clock inside a case (D-1836), the two that look for a clock in
+/// the context (D-1597) and the sleep.
 #[cfg(test)]
-pub(crate) const CONTEXT_KERNELS: [&str; 3] = [
+pub(crate) const CONTEXT_KERNELS: [&str; 5] = [
+    "cheby_time_sys_now",
+    "cheby_time_sys_monotonic",
     "cheby_time_sys_now_unless_provided",
     "cheby_time_sys_monotonic_unless_provided",
     "cheby_time_sys_sleep",
@@ -215,31 +230,82 @@ fn reading((seconds, nanoseconds): (i64, i64)) -> Word {
     values::tuple(&[values::int_word(seconds), values::int_word(nanoseconds)])
 }
 
-/// `time::now`'s kernel (`sys_now`): the wall clock now, as the whole
-/// seconds since the Unix epoch and the nanoseconds after them (D-1021).
+/// The wall clock of the running fiber `me` now (D-1021): the system's,
+/// or inside a case on a runtime the case's (D-1836), whose reading is a
+/// decision point (D-2043), named `time::now` in a world line, or the log
+/// function of code `caller` that reads the clock for its record (D-2083,
+/// `crate::log::named`). The decision may raise a cancellation.
 ///
 /// # Safety
 ///
-/// None beyond the C ABI: it takes no argument.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_time_sys_now() -> Word {
-    guarded(None, || reading(since_epoch(SystemTime::now())))
+/// `ctx` is the running fiber's context, and `me` its control block.
+unsafe fn wall_now(ctx: *mut ExecCtx, me: &ExecCtx, caller: i64) -> (i64, i64) {
+    let op = crate::log::named(caller, "time::now");
+    // SAFETY: forwarded from the caller; no handle is read.
+    unsafe { decision_point(ctx, me, None, op) };
+    match case_hooks::timed(me) {
+        Some(case) => case.wall(),
+        None => since_epoch(SystemTime::now()),
+    }
 }
 
-/// `time::monotonic`'s kernel (`sys_monotonic`): the monotonic clock now,
-/// as the whole seconds since the process's origin and the nanoseconds
-/// after them (D-1021).
+/// The monotonic clock of the running fiber `me` now (D-1021), as
+/// [`wall_now`] reads the wall clock.
 ///
 /// # Safety
 ///
-/// None beyond the C ABI: it takes no argument.
+/// As for [`wall_now`].
+unsafe fn monotonic_now(ctx: *mut ExecCtx, me: &ExecCtx) -> (i64, i64) {
+    // SAFETY: forwarded from the caller; no handle is read.
+    unsafe { decision_point(ctx, me, None, "time::monotonic") };
+    match case_hooks::timed(me) {
+        Some(case) => case.monotonic(),
+        None => since_origin(Instant::now()),
+    }
+}
+
+/// The wall clock's kernel (`sys_now`), which `now_on(system_clock())`
+/// calls: the wall clock now, as the whole seconds since the Unix epoch
+/// and the nanoseconds after them (D-1021), the case's inside a case
+/// (D-1836). It may raise a cancellation at its decision (D-2041), which a
+/// world line names for the function of code `caller` (D-2083).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_time_sys_monotonic() -> Word {
-    guarded(None, || reading(since_origin(Instant::now())))
+pub(crate) unsafe extern "C" fn cheby_time_sys_now(ctx: *mut ExecCtx, caller: i64) -> Word {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        // SAFETY: as above.
+        reading(unsafe { wall_now(ctx, me, caller) })
+    })
+}
+
+/// The monotonic clock's kernel (`sys_monotonic`), which
+/// `monotonic_on(system_clock())` and `sleep_until` call: the monotonic
+/// clock now, as the whole seconds since the process's origin and the
+/// nanoseconds after them (D-1021), the case's inside a case (D-1836). It
+/// may raise a cancellation at its decision (D-2041).
+///
+/// # Safety
+///
+/// `ctx` is the running fiber's context.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_time_sys_monotonic(ctx: *mut ExecCtx) -> Word {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller.
+        let me = unsafe { running(ctx) };
+        // SAFETY: as above.
+        reading(unsafe { monotonic_now(ctx, me) })
+    })
 }
 
 /// `read`'s reading, or [`PROVIDED`] when the context of the fiber `ctx`
-/// binds the key whose identity is `clock` (D-1597).
+/// binds the key whose identity is `clock` (D-1597). Only `read` decides
+/// inside a case: a reading of a provided clock is no decision point
+/// (D-1047, D-2043).
 ///
 /// # Safety
 ///
@@ -248,7 +314,7 @@ pub(crate) unsafe extern "C" fn cheby_time_sys_monotonic() -> Word {
 unsafe fn unless_provided(
     ctx: *mut ExecCtx,
     clock: Word,
-    read: impl FnOnce() -> (i64, i64),
+    read: impl FnOnce(&ExecCtx) -> (i64, i64),
 ) -> Word {
     // SAFETY: forwarded from the caller.
     let me = unsafe { running(ctx) };
@@ -256,7 +322,7 @@ unsafe fn unless_provided(
     if unsafe { context::binds(me, clock) } {
         reading(PROVIDED)
     } else {
-        reading(read())
+        reading(read(me))
     }
 }
 
@@ -264,7 +330,9 @@ unsafe fn unless_provided(
 /// as [`cheby_time_sys_now`] reads it, unless the fiber's context binds
 /// the key `time::clock`, whose identity is `clock`; then [`PROVIDED`]
 /// (D-1597). It may raise `out of memory` while it compares keys
-/// ([`context::binds`]), with nothing to release.
+/// ([`context::binds`]), with nothing to release, and a cancellation at
+/// its decision inside a case, which a world line names for the function
+/// of code `caller` (D-2083).
 ///
 /// # Safety
 ///
@@ -274,10 +342,11 @@ unsafe fn unless_provided(
 pub(crate) unsafe extern "C" fn cheby_time_sys_now_unless_provided(
     ctx: *mut ExecCtx,
     clock: Word,
+    caller: i64,
 ) -> Word {
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
-        unsafe { unless_provided(ctx, clock, || since_epoch(SystemTime::now())) }
+        unsafe { unless_provided(ctx, clock, |me| wall_now(ctx, me, caller)) }
     })
 }
 
@@ -297,7 +366,7 @@ pub(crate) unsafe extern "C" fn cheby_time_sys_monotonic_unless_provided(
 ) -> Word {
     guarded(Some(ctx), || {
         // SAFETY: forwarded from the caller.
-        unsafe { unless_provided(ctx, clock, || since_origin(Instant::now())) }
+        unsafe { unless_provided(ctx, clock, |me| monotonic_now(ctx, me)) }
     })
 }
 
@@ -347,13 +416,22 @@ pub(crate) unsafe extern "C" fn cheby_time_sys_sleep(
 /// As for [`cheby_time_sys_sleep`].
 unsafe fn sleep(ctx: *mut ExecCtx, seconds: i64, nanoseconds: i64) {
     let deadline = deadline_after(seconds, nanoseconds);
+    // SAFETY: forwarded from the caller.
+    let me = unsafe { running(ctx) };
+    if deadline != Deadline::Elapsed {
+        // A sleep above zero arms a timer, also an endless one that arms
+        // none (D-1058): a case on the thread backend does neither until M6
+        // (D-2036).
+        property::uncontrolled_if(me, Uncontrolled::Timer, || me.sched.runtime().is_none());
+    }
+    // Inside a case a sleep of any span is a decision point (D-2043).
+    // SAFETY: forwarded from the caller; no handle is read.
+    unsafe { decision_point(ctx, me, None, "time::sleep") };
     if deadline == Deadline::Elapsed {
         // Completes without waiting, also without a scheduler (D-652,
         // D-692).
         return;
     }
-    // SAFETY: forwarded from the caller.
-    let me = unsafe { running(ctx) };
     let Some(shared) = me.sched.runtime() else {
         needs_scheduler("time::sleep")
     };
@@ -372,15 +450,18 @@ unsafe fn sleep(ctx: *mut ExecCtx, seconds: i64, nanoseconds: i64) {
         raise_cancel(Some(ctx));
     }
     // An endless sleep arms nothing (D-891, D-1058): only the walk can
-    // wake it, and the detector finds a domain whose fibers all wait.
-    let timer = match deadline {
-        Deadline::At(at) => Some(shared.arm_timer(
-            at,
-            Arc::new(SleepTimer {
-                header: Arc::clone(&header),
-            }),
-        )),
-        Deadline::Elapsed | Deadline::Never => None,
+    // wake it, and the detector finds a domain whose fibers all wait, or
+    // the case its deadlock. Inside a case the timer goes on the case's
+    // heap, on the case's clock (D-1836).
+    let target = Arc::new(SleepTimer {
+        header: Arc::clone(&header),
+    });
+    let timer = match (case_hooks::timed(me), deadline) {
+        (Some(case), Deadline::At(_) | Deadline::Never | Deadline::Elapsed) => {
+            case.arm_after(seconds, nanoseconds, target, WaitOp::Sleep)
+        }
+        (None, Deadline::At(at)) => Some(shared.arm_timer(at, target)),
+        (None, Deadline::Elapsed | Deadline::Never) => None,
     };
     park(me, AfterSwitch::Park(None));
     me.sched.clear_wait();

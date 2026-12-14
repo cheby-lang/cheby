@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049, D-2218, D-2219, D-2223
+//! A client connects 129 times to a listener that never accepts. The first 128 connections wait
+//! in the listener's backlog, and the 129th connect waits for an accept that never comes, so the
+//! case ends as a deadlock with a line in `net::connect` (§10.12). That connect is a tail call of
+//! `dial`, which keeps its caller's frame, so the line names that call in `dial`. The listener and
+//! the connections are used at the end, so that they live until then: a socket closes on its own
+//! after its last use.
+
+import std::io
+import std::list
+import std::net
+import std::property
+
+fn main() {
+  use <- property::check()
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let waiting = list::map(list::range(0, 128), fn(_) { net::connect("127.0.0.1", port) })
+  let last = dial(port)
+  assert list::length(waiting) == 128
+  let _ = last
+  let _ = net::close_listener(listener)
+}
+
+fn dial(port: Int) -> Result<net::Connection, io::Error> {
+  net::connect("127.0.0.1", port)
+}

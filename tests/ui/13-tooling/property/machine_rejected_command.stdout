@@ -1,0 +1,2 @@
+panicked at tests/ui/13-tooling/property/machine_rejected_command.cheby:33:41:
+a command of `property::run_sequential` was rejected, so the case is skipped

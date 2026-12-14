@@ -1,0 +1,28 @@
+// @mode: run-pass
+// @decisions: D-2220, D-2234
+//! The spans that a `delay` line of `property::with_network_faults` writes are the ones
+//! `duration::show` gives for the delays the network draws: 1 ms, 10 ms, 100 ms, 1 s, 10 s and
+//! 60 s, the last as `60s`, not `1m` (§10.12). The runtime writes them from a table of its own,
+//! whose nanoseconds and spans a Rust test pins, `case_net_pure_the_delays_and_their_spans`; this
+//! test pins that `duration::show` agrees with that table.
+
+import std::duration
+import std::io
+import std::list
+
+fn main() {
+  let delays = [
+    (1_000_000, "1ms"),
+    (10_000_000, "10ms"),
+    (100_000_000, "100ms"),
+    (1_000_000_000, "1s"),
+    (10_000_000_000, "10s"),
+    (60_000_000_000, "60s"),
+  ]
+  list::each(delays, fn(delay) {
+    let (nanos, span) = delay
+    let shown = duration::show(duration::nanoseconds(nanos))
+    assert shown == span
+    io::println(shown)
+  })
+}

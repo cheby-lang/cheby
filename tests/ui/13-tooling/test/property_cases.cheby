@@ -1,0 +1,18 @@
+// @mode: run-pass
+// @command: test
+// @flags: --cases 3
+// @decisions: D-1800, D-1809, D-1817, D-1991
+//! `--cases 3` sets the number of cases of a property that sets none, so the
+//! label table counts three cases, and its shares are thirds.
+
+import std::gen
+import std::property
+
+test "three cases" {
+  use n <- property::for_all(gen::int_between(0, 9))
+  property::label(case n < 5 {
+    True => "low"
+    False => "high"
+  })
+  assert n <= 9
+}

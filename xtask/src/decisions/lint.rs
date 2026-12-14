@@ -19,14 +19,10 @@ pub(crate) const STRICT_FROM: u32 = 1940;
 /// branch may cite: the id, the branch that has the entry, and who cites it.
 /// A row whose id is an entry of the log, or that no file cites, fails the
 /// lint, so the list empties as the branches merge (D-1942).
-pub(crate) const ON_OTHER_BRANCHES: &[(u32, &str, &str)] = &[(
-    1847,
-    "property",
-    "D-1920 keeps example number 035 free for the branch's example",
-)];
+pub(crate) const ON_OTHER_BRANCHES: &[(u32, &str, &str)] = &[];
 
 /// The line of [`ON_OTHER_BRANCHES`], for a problem with one of its rows.
-const ON_OTHER_BRANCHES_LINE: u32 = line!() - 7;
+const ON_OTHER_BRANCHES_LINE: u32 = line!() - 3;
 
 /// One broken rule, at a line of a file.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]

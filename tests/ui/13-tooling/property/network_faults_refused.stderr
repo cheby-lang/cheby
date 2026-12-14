@@ -1,0 +1,7 @@
+panicked at tests/ui/13-tooling/property/network_faults_refused.cheby:12:10:
+property failed after 5 cases, shrunk in 3 runs
+  refused at tests/ui/13-tooling/property/network_faults_refused.cheby:14:27 in net::connect
+panicked at tests/ui/13-tooling/property/network_faults_refused.cheby:14:14:
+`let assert` pattern did not match
+  value: Err(connection refused)
+seed: 0  replay: AQEC3JuorpaF6wTz-6bSyIrWBgEB

@@ -1,0 +1,12 @@
+test ui_test "a number does not end in 9xx" ... FAILED
+
+---- ui_test "a number does not end in 9xx" ----
+property failed after 7 cases, shrunk in 161 runs
+  draw at tests/ui/13-tooling/test/property_seed_other.cheby:13:12: 6900
+panicked at tests/ui/13-tooling/test/property_seed_other.cheby:14:10:
+assertion failed: n % 1000 < 900
+  left: 900
+ right: 900
+seed: 8  replay: AQAD45v23vvlgweK6ZD53tzYCfQ1AA
+
+test result: FAILED. 0 passed; 1 failed; 0 filtered out

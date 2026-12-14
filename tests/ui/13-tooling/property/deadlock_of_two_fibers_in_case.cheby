@@ -1,0 +1,29 @@
+// @mode: run-fail
+// @decisions: D-1838, D-2049, D-858, D-2050
+//! Two fibers that the case spawned wait to receive from each other, one in a scope of the body
+//! and one detached, while the body joins the first. Nothing outside the case can wake any of
+//! them, so the case ends as a deadlock: the report shows `all fibers are blocked` and one line
+//! for each fiber of the case, the detached one included, in the order of their places (§10.12).
+
+import std::channel
+import std::fiber
+import std::property
+
+fn main() {
+  property::check(fn() {
+    let (to_first, first_rx) = channel::new::<Int>(0)
+    let (to_second, second_rx) = channel::new::<Int>(0)
+    fiber::spawn_detached(fn() {
+      let _ = channel::receive(second_rx)
+      channel::send(to_first, 2)
+    })
+    let joined = fiber::scope(fn(owner) {
+      let first = fiber::spawn(owner, fn() {
+        let _ = channel::receive(first_rx)
+        channel::send(to_second, 1)
+      })
+      fiber::join(first)
+    })
+    let _ = joined
+  })
+}
