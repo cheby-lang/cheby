@@ -452,15 +452,20 @@ unsafe fn sleep(ctx: *mut ExecCtx, seconds: i64, nanoseconds: i64) {
     // An endless sleep arms nothing (D-891, D-1058): only the walk can
     // wake it, and the detector finds a domain whose fibers all wait, or
     // the case its deadlock. Inside a case the timer goes on the case's
-    // heap, on the case's clock (D-1836).
-    let target = Arc::new(SleepTimer {
-        header: Arc::clone(&header),
-    });
+    // heap, on the case's clock (D-1836). The target is made only where a
+    // heap takes it: one that stayed in this frame while an endless sleep
+    // parks would be held only by a fiber a deadlock halt freezes, which
+    // the leak check reports.
+    let target = || {
+        Arc::new(SleepTimer {
+            header: Arc::clone(&header),
+        })
+    };
     let timer = match (case_hooks::timed(me), deadline) {
         (Some(case), Deadline::At(_) | Deadline::Never | Deadline::Elapsed) => {
-            case.arm_after(seconds, nanoseconds, target, WaitOp::Sleep)
+            case.arm_after(seconds, nanoseconds, target(), WaitOp::Sleep)
         }
-        (None, Deadline::At(at)) => Some(shared.arm_timer(at, target)),
+        (None, Deadline::At(at)) => Some(shared.arm_timer(at, target())),
         (None, Deadline::Elapsed | Deadline::Never) => None,
     };
     park(me, AfterSwitch::Park(None));
