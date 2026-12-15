@@ -554,7 +554,7 @@ impl BodyCx<'_, '_> {
         ret_ty: Ty,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
-        if tail && self.b.abi() == Abi::Cheby {
+        if self.tail_exit(tail) {
             let uniform = self.to_repr(result, repr, Repr::Value, ret_ty)?;
             self.terminate(Terminator::Return(uniform))?;
             return Ok(None);

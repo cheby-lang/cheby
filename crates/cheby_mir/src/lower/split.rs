@@ -100,6 +100,14 @@ pub(super) struct Chain {
     owner: Option<Owner>,
 }
 
+impl Chain {
+    /// Whether the literal has been cut, so a continuation is being
+    /// lowered.
+    pub(super) const fn is_cut(&self) -> bool {
+        self.owner.is_some()
+    }
+}
+
 impl BodyCx<'_, '_> {
     /// Starts lowering a literal at `span`.
     pub(super) fn chain(&self, span: Span) -> Chain {

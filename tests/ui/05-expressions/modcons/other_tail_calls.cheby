@@ -1,0 +1,49 @@
+// @mode: run-pass
+// @milestone: M3
+// @decisions: D-2247, D-015
+//! After a call modulo cons, a tail call of another function fills the
+//! hole with its result, and a loop of tail calls alone that it starts
+//! still runs in constant stack (§5.15.4).
+
+import std::io
+import std::list
+
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+
+fn countdown(n: Int, acc: Int) -> Chain {
+  case n {
+    0 => Link(acc, End)
+    _ => countdown(n - 1, acc + 1)
+  }
+}
+
+fn prefix(n: Int) -> Chain {
+  case n {
+    0 => countdown(10_000_000, 0)
+    _ => Link(n, prefix(n - 1))
+  }
+}
+
+fn tail_list(n: Int) -> List<Int> {
+  case n {
+    0 => list::range(100, 103)
+    _ => [n, ..tail_list(n - 1)]
+  }
+}
+
+fn values(c: Chain) -> List<Int> {
+  case c {
+    End => []
+    Link(v, rest) => [v, ..values(rest)]
+  }
+}
+
+fn main() {
+  let a = values(prefix(3))
+  let b = tail_list(3)
+  let c = list::length(tail_list(1_000_000))
+  io::println("{a:?} {b:?} {c}")
+}

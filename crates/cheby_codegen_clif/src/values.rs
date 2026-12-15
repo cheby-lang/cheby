@@ -752,6 +752,48 @@ impl Translator<'_, '_> {
             .load(repr_type(repr), MemFlagsData::trusted(), base, offset))
     }
 
+    /// The address of field `field` of `base`, a value field: the hole of
+    /// a call modulo cons (D-2248).
+    pub(crate) fn hole_addr(
+        &mut self,
+        base: Local,
+        layout: LayoutRef,
+        field: u32,
+    ) -> Result<Value, CodegenError> {
+        let offset = if let LayoutRef::Tuple(_) = layout {
+            tuple_field_offset(layout, field)?
+        } else {
+            let shape = self.shape(layout)?;
+            let (offset, repr) = *usize::try_from(field)
+                .ok()
+                .and_then(|n| shape.fields.get(n))
+                .ok_or_else(|| {
+                    CodegenError::ice(format!("`hole_addr` {field} of {layout:?} does not exist"))
+                })?;
+            if repr != Repr::Value {
+                return Err(CodegenError::ice(format!(
+                    "`hole_addr` {field} of {layout:?} is not a value field"
+                )));
+            }
+            offset
+        };
+        let base = self.local(base)?;
+        Ok(self.b.ins().iadd_imm_s(base, i64::from(offset)))
+    }
+
+    /// Stores the uniform word `value` at the hole address `hole`, over
+    /// its placeholder (D-2248). It defines no value.
+    pub(crate) fn store_hole(
+        &mut self,
+        hole: &Operand,
+        value: &Operand,
+    ) -> Result<Option<Value>, CodegenError> {
+        let hole = self.operand(hole)?;
+        let value = self.operand(value)?;
+        self.b.ins().store(MemFlagsData::trusted(), value, hole, 0);
+        Ok(None)
+    }
+
     /// The declaration-order tag of `base` (D-522): its layout id minus the
     /// id of the type's first constructor, read from that constructor's
     /// `cb$layout$` word for a user type, or the fixed 22, 24 or 19.

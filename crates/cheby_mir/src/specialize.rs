@@ -123,7 +123,8 @@ pub(crate) fn next_index(unit: &MirModule) -> u32 {
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
-            | FnKey::Continuation { .. } => None,
+            | FnKey::Continuation { .. }
+            | FnKey::ModCons { .. } => None,
         })
         .max()
         .unwrap_or(0)
@@ -217,6 +218,8 @@ fn useful_params(f: &Function, origin: DefId, nested: bool) -> Vec<bool> {
                 | Rvalue::Alloc { .. }
                 | Rvalue::AllocPlaceholder { .. }
                 | Rvalue::InitField { .. }
+                | Rvalue::HoleAddr { .. }
+                | Rvalue::StoreHole { .. }
                 | Rvalue::ReadLayout { .. }
                 | Rvalue::LoadConst(_)
                 | Rvalue::Box { .. }

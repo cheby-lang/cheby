@@ -46,6 +46,7 @@ mod intrinsic;
 #[cfg(test)]
 mod intrinsic_tests;
 mod list;
+mod modcons;
 mod panic;
 mod pat;
 mod scalar;
@@ -61,7 +62,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_diag::{FileId, SourceMap, Span};
 use cheby_iface::{DefId, DisplayCx, Generics, Ice, ModuleId, PackageId, Ty, display};
-use cheby_types::thir;
+use cheby_types::thir::{self, ExprId};
 
 pub use consts::scalar_literal;
 pub use entry::{EntryRequest, lower_entries};
@@ -131,6 +132,9 @@ pub(crate) struct Pending {
     closures: BTreeMap<DefId, u32>,
     /// The next continuation index per owner (D-780).
     continuations: BTreeMap<DefId, u32>,
+    /// The key of each closure lowered, by its owner and body, which the
+    /// clone of a function with calls modulo cons reuses (D-2248).
+    made_closures: BTreeMap<(DefId, ExprId), FnKey>,
     /// Where large literals are cut, when a test asks for another size
     /// than [`split::SPLIT_SIZE`].
     split: Option<usize>,
@@ -258,6 +262,17 @@ impl Pending {
             .checked_add(1)
             .ok_or_else(|| Ice::new("too many closures"))?;
         Ok(FnKey::Closure { owner, index })
+    }
+
+    /// The key of the closure of `owner` whose body is `body`, if it was
+    /// lowered (D-2248).
+    pub(crate) fn made_closure(&self, owner: DefId, body: ExprId) -> Option<FnKey> {
+        self.made_closures.get(&(owner, body)).copied()
+    }
+
+    /// Notes that the closure of `owner` whose body is `body` has `key`.
+    pub(crate) fn note_closure(&mut self, owner: DefId, body: ExprId, key: FnKey) {
+        self.made_closures.insert((owner, body), key);
     }
 
     /// A new continuation key of `owner`, numbered in creation order
@@ -867,6 +882,7 @@ fn collect_defs(f: &Function, m: &mut Mentions) {
                 Rvalue::Alloc { layout, .. }
                 | Rvalue::AllocPlaceholder { layout }
                 | Rvalue::InitField { layout, .. }
+                | Rvalue::HoleAddr { layout, .. }
                 | Rvalue::Field { layout, .. } => {
                     if let LayoutRef::Ctor(d) = layout {
                         m.ctors.insert(*d);
@@ -884,6 +900,7 @@ fn collect_defs(f: &Function, m: &mut Mentions) {
                 // A kind of rvalue added later mentions nothing but its
                 // operands unless listed here.
                 Rvalue::Use(_)
+                | Rvalue::StoreHole { .. }
                 | Rvalue::CallForeign { .. }
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::ReadLayout { .. }
@@ -958,6 +975,7 @@ fn key_defs(key: FnKey, out: &mut BTreeSet<DefId>) {
         | FnKey::ValueShim(d)
         | FnKey::Closure { owner: d, .. }
         | FnKey::Continuation { owner: d, .. }
+        | FnKey::ModCons { owner: d, .. }
         | FnKey::ConstInit(d)
         | FnKey::Test(d)
         | FnKey::TupleDictFn { iface_fn: d, .. }

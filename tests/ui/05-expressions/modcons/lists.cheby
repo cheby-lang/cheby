@@ -1,0 +1,75 @@
+// @mode: run-pass
+// @milestone: M3
+// @decisions: D-2244, D-2245, D-2246, D-2248
+//! A self call that is the last spread of a list literal runs in constant
+//! stack, whatever comes before the spread: elements, held as for a
+//! prepend, or other spreads (§5.15.4). A generic function qualifies with
+//! any type arguments, and a self tail call outside the literal stays a
+//! jump.
+
+import std::io
+import std::list
+
+fn doubled(xs: List<Int>) -> List<Int> {
+  case xs {
+    [] => []
+    [x, ..rest] => [x * 2, ..doubled(rest)]
+  }
+}
+
+fn twice(xs: List<Int>) -> List<Int> {
+  case xs {
+    [] => []
+    [x, ..rest] => [x, x, ..twice(rest)]
+  }
+}
+
+fn framed(xs: List<Int>, sep: List<Int>) -> List<Int> {
+  case xs {
+    [] => sep
+    [x, ..rest] => [..sep, x, ..framed(rest, sep)]
+  }
+}
+
+fn mapped<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
+  case xs {
+    [] => []
+    [x, ..rest] => [f(x), ..mapped(rest, f)]
+  }
+}
+
+fn odds(xs: List<Int>) -> List<Int> {
+  case xs {
+    [] => []
+    [x, ..rest] when x % 2 == 0 => odds(rest)
+    [x, ..rest] => [x, ..odds(rest)]
+  }
+}
+
+fn insert(items: List<Int>, item: Int) -> List<Int> {
+  case items {
+    [first, ..rest] when first < item => [first, ..insert(rest, item)]
+    _ => [item, ..items]
+  }
+}
+
+fn main() {
+  let n = 1_000_000
+  let big = list::range(0, n)
+  let a = list::length(doubled(big))
+  let b = list::length(twice(big))
+  let c = list::length(framed(big, [-1]))
+  let d = list::length(mapped(big, fn(x) { "{x}" }))
+  let e = list::length(odds(big))
+  let f = list::length(insert(big, n))
+  io::println("{a} {b} {c} {d} {e} {f}")
+  let small = [1, 2, 3]
+  let g = doubled(small)
+  let h = twice(small)
+  let i = framed(small, [0])
+  let j = mapped(small, fn(x) { x > 1 })
+  let k = odds([1, 2, 3, 4, 5])
+  let l = insert([1, 3, 5], 4)
+  io::println("{g:?} {h:?} {i:?}")
+  io::println("{j:?} {k:?} {l:?}")
+}

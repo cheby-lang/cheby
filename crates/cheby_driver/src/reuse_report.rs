@@ -427,6 +427,8 @@ fn in_place_call(
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
         | Rvalue::InitField { .. }
+        | Rvalue::HoleAddr { .. }
+        | Rvalue::StoreHole { .. }
         | Rvalue::Field { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::LoadConst(_)
@@ -546,6 +548,8 @@ fn constants(f: &Function, incoming: &BTreeMap<Local, Vec<Option<Local>>>) -> BT
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::AllocPlaceholder { .. }
                 | Rvalue::InitField { .. }
+                | Rvalue::HoleAddr { .. }
+                | Rvalue::StoreHole { .. }
                 | Rvalue::ReadLayout { .. }
                 | Rvalue::Box { .. }
                 | Rvalue::Unbox { .. }
@@ -1137,6 +1141,8 @@ impl<'f> Flow<'f> {
             Rvalue::Use(_)
             | Rvalue::AllocPlaceholder { .. }
             | Rvalue::InitField { .. }
+            | Rvalue::HoleAddr { .. }
+            | Rvalue::StoreHole { .. }
             | Rvalue::ReadLayout { .. }
             | Rvalue::LoadConst(_)
             | Rvalue::Box { .. }

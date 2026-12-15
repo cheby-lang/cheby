@@ -1,0 +1,63 @@
+// @mode: run-pass
+// @milestone: M3
+// @decisions: D-2244, D-2246, D-2248
+//! A local function's call of itself by its name, modulo cons, runs in
+//! constant stack, and its clone builds the closures of its body as the
+//! function does (§5.8, §5.15.4).
+
+import std::io
+import std::list
+
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+
+fn upto(n: Int) -> List<Int> {
+  fn step(i) {
+    case {
+      i == n => []
+      _ => [i, ..step(i + 1)]
+    }
+  }
+  step(0)
+}
+
+fn chain(n: Int) -> Chain {
+  fn build(i) {
+    case i {
+      0 => End
+      _ => Link(i, build(i - 1))
+    }
+  }
+  build(n)
+}
+
+fn shifted(xs: List<Int>, k: Int) -> List<Int> {
+  fn walk(ys) {
+    case ys {
+      [] => []
+      [y, ..rest] => {
+        let add = fn(z) { z + k }
+        [add(y), ..walk(rest)]
+      }
+    }
+  }
+  walk(xs)
+}
+
+fn length(c: Chain, acc: Int) -> Int {
+  case c {
+    End => acc
+    Link(_, rest) => length(rest, acc + 1)
+  }
+}
+
+fn main() {
+  let n = 1_000_000
+  let a = list::length(upto(n))
+  let b = length(chain(n), 0)
+  let c = list::length(shifted(list::range(0, n), 1))
+  let d = shifted([1, 2, 3], 10)
+  io::println("{a} {b} {c} {d:?}")
+}

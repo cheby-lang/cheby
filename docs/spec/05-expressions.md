@@ -627,7 +627,50 @@ Every call in tail position is a **tail call** and must not grow the stack (D-01
 
 Calls to `@external` functions are not covered by the guarantee ([§12.8](12-targets-and-ffi.md#128-tail-calls)).
 
+A call modulo cons ([§5.15.4](#5154-tail-calls-modulo-cons)) is guaranteed in the same way, and the tail calls that continue one are made as [§5.15.4](#5154-tail-calls-modulo-cons) says (D-2244, D-2247).
+
 A tail call from code outside package `std` to a public function of `std` that can wait on a channel, a fiber, a scope or a timer and calls no function value on the calling fiber must be compiled as a call followed by a return, so that the caller's frame stays on the stack and a deadlock report can give the caller's location ([§10.4](10-concurrency.md#104-detached-fibers)) (D-861, D-1059). The same holds for a public function of `std` that calls no function value on the calling fiber and whose operation checks a handle, such as `channel::receive_now`, `fiber::cancel`, `fiber::spawn`, `selector::receive`, `file::write` or `process::wait`, so that the panic for a handle from outside a case of a property names the caller's call, and for one that calls none on the calling fiber and is a decision point of a case that checks no handle and is none of the waits above, such as `fiber::spawn_detached`, `io::println`, `io::read_file`, `file::open`, `net::listen` or `net::connect`, so that a line of the case's world does ([§10.12](10-concurrency.md#1012-cases-of-a-property)) (D-2043, D-2076, D-2081, D-2218). Calling an interface function through a type parameter's dictionary counts as calling a function value. Today the rule covers waits such as `channel::send`, `channel::receive`, `fiber::join`, `time::sleep` and `time::sleep_until`, and it covers each later function of these kinds without a change to this section. Where such a function is `@external`, as `channel::send` and `channel::receive` are, the guarantee already does not cover it, and the call the user writes is the ordinary call of §12.8. For the others the rule is an exception to the guarantee. It adds at most one frame per such call, because these functions never call a function value on the calling fiber, so no loop can grow the stack through them: the spawns of `std::fiber` hand theirs to the new fiber, and `selector::receive` and `selector::after` store theirs for a later `select` (D-1059, D-2087). A waiting function that calls a function value keeps its tail call, as `selector::select` does, since it calls the chosen arm's function in tail position and loops driven by `select` rely on that. `fiber::race`, `process::until_interrupted` and `io::copy` keep theirs too (D-1059). Beside D-861's exception there is one named exception to that argument: the clock reads of `std::time` (`now`, `monotonic`, `elapsed`, `until`, `now_on` and `monotonic_on`) and the log functions of `std::log` (`info`, `debug`, `warn`, `error` and their `_with` and `_lazy` forms) must be compiled the same way, although they can call the function of a clock or a logger that the code provides on the calling fiber. Only a provided clock or logger that reads the clock or logs again in tail position, in a loop, grows the stack through them, one frame per round, which is a misuse already (D-2083). The exception also covers `process::run` and `process::output`, which call function values on the calling fiber, but only the standard library's own, so D-861's argument holds for them: one more frame per call, and no loop grows the stack (D-2089). It covers `log::capture` too, which calls the function value it is given, but never in tail position, so keeping the caller's frame adds one frame per call and cannot make a loop's stack grow (D-2093). And it covers the client functions of `std::http`, `get`, `head`, `post`, `put`, `patch`, `delete`, `options` and `send`, which call only the standard library's own closures, while `http::serve` and `http::serve_on` keep their tail call (D-2235, D-2242).
+
+### 5.15.4 Tail calls modulo cons
+
+An expression is in a **position modulo cons** when the expression around it is in tail position or in a position modulo cons, and it is the part of that expression evaluated last ([§5.15.1](#5151-evaluation-order)) among (D-2245):
+
+- the arguments of a positional constructor call,
+- the field initializers of a named-field construction,
+- the elements of a tuple,
+- the values of a record update, whatever their field paths,
+- the items of a list literal, when it is a spread and the literal's last item.
+
+Inside a position modulo cons, the rules of [§5.15.2](#5152-tail-position) apply as in tail position: the last statement of a block, the body of each arm of a `case`, the `else` block of a `guard` or `let guard`, and the call that a `|>` or a `use` desugars to are in a position modulo cons too. An element of a list, a spread that is not the literal's last item, and an operand of an operator are not.
+
+A **self call** is a call, by its path and with any type arguments, of the top-level function whose body holds it, or, by its name, of the local function whose body holds it ([§5.8](#58-local-named-functions)). A call of a function value, a call through `dyn` and a call of another function are not self calls (D-2246).
+
+A self call in a position modulo cons is a **call modulo cons** and must not grow the stack (D-2244). Like a tail call, it is found without an annotation:
+
+```cheby
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+
+fn doubled(xs: List<Int>) -> List<Int> {
+  case xs {
+    [] => []
+    [x, ..rest] => [x * 2, ..doubled(rest)]
+  }
+}
+
+fn chain(n: Int) -> Chain {
+  case n {
+    0 => End
+    _ => Link(n, chain(n - 1))
+  }
+}
+```
+
+Both run in constant stack space, whatever the length of `xs` or the size of `n`. In `Node(walk(left), value, walk(right))` only the second call is a call modulo cons, because the first is evaluated before `value`.
+
+Once a call modulo cons has been made, a call in tail position that continues it and is not a self call is made as a call whose result completes the value, so it keeps one frame while it runs (D-2247). Every loop made of tail calls alone still runs in constant stack space.
 
 ## 5.16 Pipe
 

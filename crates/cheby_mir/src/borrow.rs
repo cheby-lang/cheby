@@ -1014,6 +1014,7 @@ pub fn infer(
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
             | FnKey::Continuation { .. }
+            | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => None,
         })
         .collect();
@@ -1115,6 +1116,7 @@ pub fn infer(
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
             | FnKey::Continuation { .. }
+            | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => None,
         })
         .collect()
@@ -1391,6 +1393,8 @@ impl Scan<'_> {
             | Rvalue::Alloc { .. }
             | Rvalue::AllocPlaceholder { .. }
             | Rvalue::InitField { .. }
+            | Rvalue::HoleAddr { .. }
+            | Rvalue::StoreHole { .. }
             | Rvalue::Field { .. }
             | Rvalue::ReadLayout { .. }
             | Rvalue::LoadConst(_)

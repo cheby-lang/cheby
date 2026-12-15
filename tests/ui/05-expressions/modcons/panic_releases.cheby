@@ -1,0 +1,41 @@
+// @mode: run-pass
+// @milestone: M3
+// @decisions: D-2248
+//! A panic in the middle of a chain of calls modulo cons releases the
+//! value built so far, whose hole holds `Nil`: the scope fails, and the
+//! program ends with no object left (§5.15.4, D-458).
+
+import std::fiber
+import std::io
+
+type Chain {
+  Link(String, Chain),
+  End,
+}
+
+fn chain(n: Int) -> Chain {
+  case n {
+    0 => panic as "bottom of the chain"
+    _ => Link("item {n}", chain(n - 1))
+  }
+}
+
+fn items(n: Int) -> List<String> {
+  case n {
+    0 => panic as "bottom of the list"
+    _ => ["item {n}", ..items(n - 1)]
+  }
+}
+
+fn outcome<T>(r: Result<T, fiber::Panic>) -> String {
+  case r {
+    Ok(_) => "ok"
+    Err(_) => "panicked"
+  }
+}
+
+fn main() {
+  let a = outcome(fiber::scope(fn(_) { chain(100_000) }))
+  let b = outcome(fiber::scope(fn(_) { items(100_000) }))
+  io::println("{a} {b}")
+}

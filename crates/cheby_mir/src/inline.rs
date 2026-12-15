@@ -462,7 +462,9 @@ pub(crate) fn local_only_uses(f: &Function) -> FxHashSet<Local> {
 /// The locals `value` uses where only a local may stand.
 fn rvalue_local_only(value: &Rvalue, out: &mut FxHashSet<Local>) {
     match value {
-        Rvalue::Field { base, .. } | Rvalue::ReadLayout { base } => {
+        Rvalue::Field { base, .. }
+        | Rvalue::ReadLayout { base }
+        | Rvalue::HoleAddr { base, .. } => {
             out.insert(*base);
         }
         Rvalue::InitField { obj, .. } => {
@@ -487,6 +489,7 @@ fn rvalue_local_only(value: &Rvalue, out: &mut FxHashSet<Local>) {
         | Rvalue::CallRuntime { .. }
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
+        | Rvalue::StoreHole { .. }
         | Rvalue::LoadConst(_)
         | Rvalue::Box { .. }
         | Rvalue::Unbox { .. }
@@ -737,6 +740,19 @@ impl<'c> Copier<'c> {
                 obj: self.local(*obj)?,
                 layout: *layout,
                 field: *field,
+                value: self.operand(value)?,
+            },
+            Rvalue::HoleAddr {
+                base,
+                layout,
+                field,
+            } => Rvalue::HoleAddr {
+                base: self.local(*base)?,
+                layout: *layout,
+                field: *field,
+            },
+            Rvalue::StoreHole { hole, value } => Rvalue::StoreHole {
+                hole: self.operand(hole)?,
                 value: self.operand(value)?,
             },
             Rvalue::Field {
@@ -1585,6 +1601,12 @@ impl Inlining<'_, '_> {
     }
 }
 
+/// Whether `key` is called only by its owner, in its own unit: a
+/// continuation (D-811) or the clone of a call modulo cons (D-2248).
+const fn owner_only(key: &FnKey) -> bool {
+    matches!(key, FnKey::Continuation { .. } | FnKey::ModCons { .. })
+}
+
 /// Whether `f`, a function of `unit`, may be inlined at its direct calls,
 /// cycles aside (module docs).
 pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
@@ -1615,6 +1637,7 @@ pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
         | FnKey::Continuation { .. }
+        | FnKey::ModCons { .. }
         | FnKey::Specialized { .. } => return false,
     }
     if check_body(f).is_err() {
@@ -1625,12 +1648,14 @@ pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
             f.params.contains(&l) && f.local(l).is_ok_and(|d| d.repr == Repr::Value)
         })
     };
-    let names_continuation = |c: &Const| matches!(c, Const::Code(FnKey::Continuation { .. }));
+    // A continuation and the clone of a call modulo cons are called only
+    // from their own unit, by their owner (D-811, D-2248).
+    let names_continuation = |c: &Const| matches!(c, Const::Code(k) if owner_only(k));
     let operand_bad = |op: &Operand| match op {
         Operand::Const(c) => names_continuation(c) || *c == Const::Ctx,
         Operand::Local(_) => false,
     };
-    let callee_bad = |c: &Callee| matches!(c, Callee::Code(FnKey::Continuation { .. }));
+    let callee_bad = |c: &Callee| matches!(c, Callee::Code(k) if owner_only(k));
     for b in &f.blocks {
         for s in &b.stmts {
             let (Stmt::Assign { value, .. } | Stmt::Eval(value)) = s else {
@@ -1652,6 +1677,8 @@ pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
                 | Rvalue::Alloc { .. }
                 | Rvalue::AllocPlaceholder { .. }
                 | Rvalue::InitField { .. }
+                | Rvalue::HoleAddr { .. }
+                | Rvalue::StoreHole { .. }
                 | Rvalue::Field { .. }
                 | Rvalue::ReadLayout { .. }
                 | Rvalue::LoadConst(_)
@@ -2187,6 +2214,7 @@ pub(crate) const fn closure_owner(key: FnKey) -> Option<DefId> {
         FnKey::Item(d)
         | FnKey::Closure { owner: d, .. }
         | FnKey::Continuation { owner: d, .. }
+        | FnKey::ModCons { owner: d, .. }
         | FnKey::Specialized { owner: d, .. }
         | FnKey::ConstInit(d)
         | FnKey::Test(d) => Some(d),
@@ -2279,6 +2307,7 @@ pub(crate) fn import(
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
             | FnKey::Continuation { .. }
+            | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => None,
         })
         .max()
@@ -2310,7 +2339,8 @@ pub(crate) fn import(
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
-            | FnKey::Continuation { .. } => export.def,
+            | FnKey::Continuation { .. }
+            | FnKey::ModCons { .. } => export.def,
         };
         keys.insert(
             h.key,

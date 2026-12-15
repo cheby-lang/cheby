@@ -16,6 +16,7 @@ use crate::builder::FunctionBuilder;
 use crate::ir::{
     Abi, BlockId, Const, FnKey, Function, Local, Operand, Rvalue, Stmt, StrId, Terminator,
 };
+use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::{LowerCx, Pending};
 use crate::positions::Pos;
 use crate::repr::{Repr, repr_of};
@@ -43,8 +44,81 @@ pub(super) fn lower_body(
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
         | FnKey::Continuation { .. }
+        | FnKey::ModCons { .. }
         | FnKey::Specialized { .. } => None,
     };
+    // A top-level function with calls modulo cons gets a clone that
+    // continues them (§5.15.4, D-2248).
+    let mc = match key {
+        FnKey::Item(def) => modcons::scan(body, body.value, Target::Item(def))?.map(|sites| {
+            ModCons::new(
+                sites,
+                Target::Item(def),
+                FnKey::ModCons {
+                    owner: def,
+                    closure: None,
+                },
+            )
+        }),
+        FnKey::ValueShim(_)
+        | FnKey::Closure { .. }
+        | FnKey::ConstInit(_)
+        | FnKey::Test(_)
+        | FnKey::Entry(_)
+        | FnKey::Trampoline(_)
+        | FnKey::TupleDictFn { .. }
+        | FnKey::DynForward { .. }
+        | FnKey::Continuation { .. }
+        | FnKey::Specialized { .. }
+        | FnKey::ModCons { .. } => None,
+    };
+    let b = new_builder(key, span, cx, pending)?;
+    let mut lx = BodyCx {
+        cx,
+        body,
+        generics,
+        b,
+        locals: vec![None; body.locals.len()],
+        pending,
+        dict_params: Vec::new(),
+        site: None,
+        mc,
+    };
+    lx.run(dicts)?;
+    let function = lx.b.finish()?;
+    if let Some(mc) = lx.mc.take() {
+        let clone_key = mc.key();
+        let mut b = new_builder(clone_key, span, cx, lx.pending)?;
+        // The clone lowers the same expressions again: the report keeps
+        // the function's sites only, once each (D-852).
+        b.set_record_sites(false);
+        let mut clone = BodyCx {
+            cx,
+            body,
+            generics,
+            b,
+            locals: vec![None; body.locals.len()],
+            pending: &mut *lx.pending,
+            dict_params: Vec::new(),
+            site: None,
+            mc: Some(mc.into_clone()),
+        };
+        clone.add_clone_params()?;
+        clone.run(dicts)?;
+        let code = clone.b.finish()?;
+        lx.pending.add_function(code);
+    }
+    Ok(function)
+}
+
+/// A builder for a Cheby function with key `key` whose source is `span`,
+/// recording what the unit records.
+pub(super) fn new_builder(
+    key: FnKey,
+    span: Span,
+    cx: &LowerCx<'_>,
+    pending: &Pending,
+) -> Result<FunctionBuilder, Ice> {
     let mut b = FunctionBuilder::new(key, Abi::Cheby, Repr::Value, span)?;
     b.set_entry_loc(&cx.location(span)?)?;
     b.set_record_sites(pending.records_sites());
@@ -56,18 +130,7 @@ pub(super) fn lower_body(
             b.set_entry_position(pos)?;
         }
     }
-    let mut lx = BodyCx {
-        cx,
-        body,
-        generics,
-        b,
-        locals: vec![None; body.locals.len()],
-        pending,
-        dict_params: Vec::new(),
-        site: None,
-    };
-    lx.run(dicts)?;
-    lx.b.finish()
+    Ok(b)
 }
 
 /// The state of lowering one body.
@@ -91,6 +154,9 @@ pub(super) struct BodyCx<'a, 'cx> {
     /// ([`BodyCx::expr`]): the site [`BodyCx::define`] records for an
     /// allocation or a call when the builder records sites (D-717).
     pub(super) site: Option<Span>,
+    /// The state of lowering a function with calls modulo cons, or its
+    /// clone (D-2248); `None` for every other body.
+    pub(super) mc: Option<ModCons<'a>>,
 }
 
 impl<'a> BodyCx<'a, '_> {
@@ -122,7 +188,11 @@ impl<'a> BodyCx<'a, '_> {
         let outer = self.enter_position(self.tail_span(body)?)?;
         let ty = self.ty(body)?;
         let value = self.to_uniform(value, ty)?;
-        self.terminate(Terminator::Return(value))?;
+        // The clone of a function with calls modulo cons fills its hole
+        // and returns the value built so far (D-2248).
+        if !self.clone_return(value.clone())? {
+            self.terminate(Terminator::Return(value))?;
+        }
         self.leave_position(outer)
     }
 

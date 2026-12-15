@@ -1,0 +1,126 @@
+// @mode: run-pass
+// @milestone: M3
+// @decisions: D-2244, D-2245, D-2246, D-2248
+//! A self call as the last argument of a constructor, the field written
+//! last of a record, the last element of a tuple, or inside a `case` or a
+//! block there, builds a million objects in constant stack (§5.15.4). In
+//! `Node(walk(left), value, walk(right))` only the second call is one,
+//! and the arguments are evaluated in the order written.
+
+import std::io
+
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+
+type Tree {
+  Node { left: Tree, value: Int, right: Tree },
+  Leaf,
+}
+
+type Nest {
+  N((Int, Nest)),
+  E,
+}
+
+fn chain(n: Int) -> Chain {
+  case n {
+    0 => End
+    _ => Link(n, chain(n - 1))
+  }
+}
+
+fn pairs(n: Int) -> Chain {
+  case n {
+    0 => End
+    1 => Link(1, End)
+    _ => Link(n, Link(n - 1, pairs(n - 2)))
+  }
+}
+
+fn in_case(n: Int) -> Chain {
+  Link(n, case n {
+    0 => End
+    _ => {
+      let m = n - 1
+      in_case(m)
+    }
+  })
+}
+
+fn spine(n: Int) -> Tree {
+  case n {
+    0 => Leaf
+    _ => Node { value: n, left: Leaf, right: spine(n - 1) }
+  }
+}
+
+fn nest(n: Int) -> Nest {
+  case n {
+    0 => E
+    _ => N((n, nest(n - 1)))
+  }
+}
+
+fn noted(n: Int) -> Int {
+  io::println("value {n}")
+  n
+}
+
+fn ordered(n: Int) -> Chain {
+  case n {
+    0 => End
+    _ => Link(noted(n), ordered(n - 1))
+  }
+}
+
+fn full(depth: Int) -> Tree {
+  case depth {
+    0 => Leaf
+    _ => Node { left: full(depth - 1), value: depth, right: full(depth - 1) }
+  }
+}
+
+fn length(c: Chain, acc: Int) -> Int {
+  case c {
+    End => acc
+    Link(_, rest) => length(rest, acc + 1)
+  }
+}
+
+fn right_depth(t: Tree, acc: Int) -> Int {
+  case t {
+    Leaf => acc
+    Node { right, .. } => right_depth(right, acc + 1)
+  }
+}
+
+fn size(t: Tree) -> Int {
+  case t {
+    Leaf => 0
+    Node { left, right, .. } => size(left) + 1 + size(right)
+  }
+}
+
+fn nest_length(t: Nest, acc: Int) -> Int {
+  case t {
+    E => acc
+    N((_, rest)) => nest_length(rest, acc + 1)
+  }
+}
+
+fn main() {
+  let n = 1_000_000
+  let a = length(chain(n), 0)
+  let b = length(pairs(n), 0)
+  let c = length(in_case(n), 0)
+  let d = right_depth(spine(n), 0)
+  let e = nest_length(nest(n), 0)
+  io::println("{a} {b} {c} {d} {e}")
+  let small = ordered(3)
+  io::println("{small:?}")
+  let t = size(full(10))
+  let three = nest(2)
+  io::println("{t} {three:?}")
+}

@@ -258,7 +258,15 @@ fn rvalue_mut(
             local(obj);
             op(value);
         }
-        Rvalue::Field { base, .. } | Rvalue::ReadLayout { base } => local(base),
+        Rvalue::StoreHole { hole, value } => {
+            op(hole);
+            op(value);
+        }
+        Rvalue::Field { base, .. }
+        | Rvalue::ReadLayout { base }
+        | Rvalue::HoleAddr { base, .. } => {
+            local(base);
+        }
         Rvalue::Checked { lhs, rhs, .. }
         | Rvalue::Compare { lhs, rhs, .. }
         | Rvalue::FloatArith { lhs, rhs, .. }
@@ -462,6 +470,7 @@ const fn is_pure(value: &Rvalue) -> bool {
         | Rvalue::Box { .. }
         | Rvalue::Unbox { .. }
         | Rvalue::Field { .. }
+        | Rvalue::HoleAddr { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::LoadConst(_)
         | Rvalue::Compare { .. }
@@ -479,6 +488,7 @@ const fn is_pure(value: &Rvalue) -> bool {
         | Rvalue::CallForeign { .. }
         | Rvalue::CallRuntime { .. }
         | Rvalue::InitField { .. }
+        | Rvalue::StoreHole { .. }
         | Rvalue::Checked { .. }
         | Rvalue::DropReuse { .. }
         | Rvalue::AllocReuse { .. } => false,
@@ -613,6 +623,8 @@ fn fold_rvalue(
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
         | Rvalue::InitField { .. }
+        | Rvalue::HoleAddr { .. }
+        | Rvalue::StoreHole { .. }
         | Rvalue::Field { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::LoadConst(_)
@@ -1327,6 +1339,8 @@ pub(crate) fn shapes(f: &Function, known: &Known) -> Vec<Option<Shape>> {
                     | Rvalue::Alloc { .. }
                     | Rvalue::AllocPlaceholder { .. }
                     | Rvalue::InitField { .. }
+                    | Rvalue::HoleAddr { .. }
+                    | Rvalue::StoreHole { .. }
                     | Rvalue::ReadLayout { .. }
                     | Rvalue::LoadConst(_)
                     | Rvalue::Box { .. }
@@ -1511,6 +1525,8 @@ fn devirt(f: &mut Function, known: &Known) -> Result<bool, Ice> {
                     | Rvalue::Alloc { .. }
                     | Rvalue::AllocPlaceholder { .. }
                     | Rvalue::InitField { .. }
+                    | Rvalue::HoleAddr { .. }
+                    | Rvalue::StoreHole { .. }
                     | Rvalue::Field { .. }
                     | Rvalue::ReadLayout { .. }
                     | Rvalue::LoadConst(_)
@@ -1599,6 +1615,8 @@ fn devirt(f: &mut Function, known: &Known) -> Result<bool, Ice> {
                 | Rvalue::Alloc { .. }
                 | Rvalue::AllocPlaceholder { .. }
                 | Rvalue::InitField { .. }
+                | Rvalue::HoleAddr { .. }
+                | Rvalue::StoreHole { .. }
                 | Rvalue::ReadLayout { .. }
                 | Rvalue::LoadConst(_)
                 | Rvalue::Box { .. }

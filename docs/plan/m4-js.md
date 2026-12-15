@@ -13,6 +13,7 @@ Detail level: workstreams with outcomes. This file is refined into tasks when M4
 - MIR to ES modules, one per Cheby module, plus copied `.mjs` foreign files at the same relative paths (D-074, D-208).
 - Value representations of §12.3.3: `Int` as a number checked to ±(2⁵³−1) (D-037), `I64` and `U64` as `BigInt` (D-106), `F32` with `Math.fround`, strings as JS strings (D-038).
 - Self tail calls as loops, other tail calls through trampolines (D-015, ADR-0006).
+- Calls modulo cons as a jump into the function's clone, a loop that writes its hole (D-2244, D-2251, ADR-0090).
 - Source maps (D-074).
 - `@external(js, …)` imports and `@async` externals as suspension points (D-188).
 
@@ -170,3 +171,4 @@ Wave 4 leaves the naming of the decisions inside `std::http` by the function the
 - `std::process` passes its spec tests on native and on Node through `./process.mjs`, and in a browser each of its runners fails with `io::is_unsupported` (D-1907, D-1919).
 - `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now` and `receive_now`, and `selector::select_now` pass their spec tests on native and on Node, and the JS kernels of `float::to_fixed`, `string::words` and `bytes::index_of`, and `duration::scale`'s safe-range check, pass the std tests on Node (D-1085, D-1092, D-1094, D-1097 to D-1099, D-1101, D-1102).
 - `std::gen` and `std::property` pass their spec tests on native, and on Node as far as OQ-P15 is settled (D-1846, D-1847).
+- The UI run tests of calls modulo cons, under `tests/ui/05-expressions/modcons/`, pass on Node: each builds a value a million deep in constant stack (D-2244, D-2251).

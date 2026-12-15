@@ -119,6 +119,7 @@ pub fn fixed_sig(key: FnKey) -> Option<AbiSig> {
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
         | FnKey::Continuation { .. }
+        | FnKey::ModCons { .. }
         | FnKey::Specialized { .. } => None,
     }
 }

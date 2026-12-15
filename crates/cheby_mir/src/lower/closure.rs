@@ -49,7 +49,8 @@ use crate::abi::abi_sig;
 use crate::builder::FunctionBuilder;
 use crate::ir::{Abi, Callee, Const, FnKey, Function, LayoutRef, Operand, Rvalue, Terminator};
 use crate::lower::LowerCx;
-use crate::lower::body::BodyCx;
+use crate::lower::body::{BodyCx, new_builder};
+use crate::lower::modcons::{self, ModCons, Target};
 use crate::repr::Repr;
 
 pub(crate) use free::{free_locals, subtree};
@@ -152,12 +153,17 @@ impl BodyCx<'_, '_> {
             let ty = self.ty(arg)?;
             ops.push(self.to_uniform(op, ty)?);
         }
+        if self.mod_cons_value_call(callee, tail)? {
+            // A local function's self call modulo cons, or its self jump
+            // in the clone (D-2248).
+            return self.mod_cons_call(Some(f), ops);
+        }
         let f = match f {
             Operand::Local(l) => l,
             op @ Operand::Const(_) => self.define(Repr::Value, Rvalue::Use(op))?,
         };
         let callee = Callee::Indirect(f);
-        if tail && self.b.abi() == Abi::Cheby {
+        if self.tail_exit(tail) {
             self.terminate(Terminator::TailCall { callee, args: ops })?;
             return Ok(None);
         }
@@ -179,7 +185,6 @@ impl BodyCx<'_, '_> {
         // captured locals (D-453).
         let dicts = self.dict_params_used(body)?;
         let owner = owner_of(self.b.key())?;
-        let key = self.pending.closure_key(owner)?;
         let layout = LayoutRef::Closure(count(captures.len().saturating_add(dicts.len()))?);
         let shape = Captures {
             layout,
@@ -187,8 +192,23 @@ impl BodyCx<'_, '_> {
             locals: &captures,
             dicts: &dicts,
         };
-        let code = self.closure_function(key, &shape, params, body, span)?;
-        self.pending.add_function(code);
+        // The clone of a function with calls modulo cons builds the closures
+        // the function's lowering made, without lowering them again
+        // (D-2248).
+        let made = self
+            .mc
+            .as_ref()
+            .filter(|m| m.is_clone())
+            .and_then(|_| self.pending.made_closure(owner, body));
+        let key = if let Some(key) = made {
+            key
+        } else {
+            let key = self.pending.closure_key(owner)?;
+            let code = self.closure_function(key, &shape, params, body, span)?;
+            self.pending.add_function(code);
+            self.pending.note_closure(owner, body, key);
+            key
+        };
         let mut fields =
             Vec::with_capacity(captures.len().saturating_add(dicts.len()).saturating_add(1));
         fields.push(Operand::Const(Const::Code(key)));
@@ -217,17 +237,25 @@ impl BodyCx<'_, '_> {
         body: ExprId,
         span: Span,
     ) -> Result<Function, Ice> {
-        let mut b = FunctionBuilder::new(key, Abi::Cheby, Repr::Value, span)?;
-        b.set_entry_loc(&self.cx.location(span)?)?;
-        b.set_record_sites(self.pending.records_sites());
-        b.set_record_call_locs(self.pending.records_call_locs());
         // D-938: the closure's entry takes its own position.
-        if self.pending.records_positions() {
-            b.set_record_positions();
-            if let Some(pos) = self.pending.position(self.cx, span) {
-                b.set_entry_position(pos)?;
+        let b = new_builder(key, span, self.cx, self.pending)?;
+        // A local function with calls modulo cons gets a clone that
+        // continues them (§5.15.4, D-2248).
+        let mc = match (shape.own, key) {
+            (Some(own), FnKey::Closure { owner, index }) => {
+                modcons::scan(self.body, body, Target::Local(own))?.map(|sites| {
+                    ModCons::new(
+                        sites,
+                        Target::Local(own),
+                        FnKey::ModCons {
+                            owner,
+                            closure: Some(index),
+                        },
+                    )
+                })
             }
-        }
+            _ => None,
+        };
         let mut inner = BodyCx {
             cx: self.cx,
             body: self.body,
@@ -237,9 +265,33 @@ impl BodyCx<'_, '_> {
             pending: &mut *self.pending,
             dict_params: vec![None; self.dict_params.len()],
             site: None,
+            mc,
         };
         inner.closure_body(shape, params, body)?;
-        inner.b.finish()
+        let mc = inner.mc.take().map(ModCons::into_clone);
+        let function = inner.b.finish()?;
+        if let Some(mc) = mc {
+            let mut b = new_builder(mc.key(), span, self.cx, self.pending)?;
+            // The clone lowers the same expressions again: the report
+            // keeps the function's sites only, once each (D-852).
+            b.set_record_sites(false);
+            let mut clone = BodyCx {
+                cx: self.cx,
+                body: self.body,
+                generics: self.generics,
+                b,
+                locals: vec![None; self.body.locals.len()],
+                pending: &mut *self.pending,
+                dict_params: vec![None; self.dict_params.len()],
+                site: None,
+                mc: Some(mc),
+            };
+            clone.add_clone_params()?;
+            clone.closure_body(shape, params, body)?;
+            let code = clone.b.finish()?;
+            self.pending.add_function(code);
+        }
+        Ok(function)
     }
 
     /// The body of a closure's code: captures from `self` (locals, then
@@ -340,6 +392,7 @@ pub(super) fn owner_of(key: FnKey) -> Result<DefId, Ice> {
         | FnKey::Test(d)
         | FnKey::Closure { owner: d, .. }
         | FnKey::Continuation { owner: d, .. }
+        | FnKey::ModCons { owner: d, .. }
         | FnKey::Specialized { owner: d, .. } => Ok(d),
         other @ (FnKey::ValueShim(_)
         | FnKey::Entry(_)

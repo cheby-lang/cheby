@@ -1,0 +1,76 @@
+// @mode: run-pass
+// @milestone: M3
+// @decisions: D-2245, D-2248
+//! A self call as the value listed last in a record update runs in
+//! constant stack, also through a field path, and on a type whose
+//! variants hold the updated fields at other places (§5.15.4).
+
+import std::io
+
+type Holder {
+  Holder { label: String, inner: Inner },
+  Other { inner: Inner, label: String },
+}
+
+type Inner {
+  Inner { count: Int, next: Next },
+}
+
+type Next {
+  More(Holder),
+  Done,
+}
+
+type Cell {
+  Cell { value: Int, next: Option<Cell> },
+}
+
+fn deepen(h: Holder, n: Int) -> Holder {
+  case n {
+    0 => h
+    _ => Holder { ..h, label: "level {n}", inner.next: More(deepen(h, n - 1)) }
+  }
+}
+
+fn depth(h: Holder, acc: Int) -> Int {
+  case h {
+    Holder { inner: Inner { next: More(next), .. }, .. } => depth(next, acc + 1)
+    Other { inner: Inner { next: More(next), .. }, .. } => depth(next, acc + 1)
+    _ => acc
+  }
+}
+
+fn grow(c: Cell, n: Int) -> Cell {
+  case n {
+    0 => c
+    _ => Cell { ..c, value: n, next: Some(grow(c, n - 1)) }
+  }
+}
+
+fn cells(c: Cell, acc: Int) -> Int {
+  case c {
+    Cell { next: Some(next), .. } => cells(next, acc + 1)
+    Cell { next: None, .. } => acc
+  }
+}
+
+fn labels(h: Holder) -> List<String> {
+  case h {
+    Holder { label, inner: Inner { next: More(next), .. } } => [label, ..labels(next)]
+    Other { label, inner: Inner { next: More(next), .. } } => [label, ..labels(next)]
+    Holder { label, .. } => [label]
+    Other { label, .. } => [label]
+  }
+}
+
+fn main() {
+  let n = 1_000_000
+  let one = Holder { label: "one", inner: Inner { count: 1, next: Done } }
+  let two = Other { inner: Inner { count: 2, next: Done }, label: "two" }
+  let a = depth(deepen(one, n), 0)
+  let b = depth(deepen(two, n), 0)
+  let c = cells(grow(Cell { value: 0, next: None }, n), 0)
+  io::println("{a} {b} {c}")
+  let small = labels(deepen(two, 2))
+  io::println("{small:?}")
+}

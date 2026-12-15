@@ -1038,6 +1038,8 @@ pub fn decisions(module: &MirModule, function: &Function) -> Result<Vec<ReuseDec
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::AllocPlaceholder { .. }
                 | Rvalue::InitField { .. }
+                | Rvalue::HoleAddr { .. }
+                | Rvalue::StoreHole { .. }
                 | Rvalue::Field { .. }
                 | Rvalue::ReadLayout { .. }
                 | Rvalue::LoadConst(_)

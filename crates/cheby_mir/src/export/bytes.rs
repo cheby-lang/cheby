@@ -41,8 +41,9 @@ const MAGIC: &[u8; 4] = b"CBXB";
 /// The version of the form: 2 added the operations of the instruction
 /// kernels (`crate::kernels_instr`), 3 the exports for clones
 /// (`crate::specialize`): an export's `inline` flag, its helpers and the
-/// clone key; 4 a function's [`Function::copied_from`].
-const VERSION: u8 = 4;
+/// clone key; 4 a function's [`Function::copied_from`]; 5 the hole of a
+/// call modulo cons and its clone's key (D-2248).
+const VERSION: u8 = 5;
 
 /// The span of every function of a body in [`portable_form`]: the
 /// exporter's spans name files of its own source map, which no reader
@@ -699,6 +700,21 @@ impl Writer {
                 self.u8(17);
                 self.operand(op);
             }
+            Rvalue::HoleAddr {
+                base,
+                layout,
+                field,
+            } => {
+                self.u8(24);
+                self.local(*base);
+                self.layout(*layout);
+                self.u32(*field);
+            }
+            Rvalue::StoreHole { hole, value } => {
+                self.u8(25);
+                self.operand(hole);
+                self.operand(value);
+            }
             Rvalue::ReadTag { base, ty } => {
                 self.u8(18);
                 self.operand(base);
@@ -909,6 +925,17 @@ impl Writer {
                 self.def(owner);
                 self.u32(index);
                 self.def(origin);
+            }
+            FnKey::ModCons { owner, closure } => {
+                self.u8(11);
+                self.def(owner);
+                match closure {
+                    None => self.u8(0),
+                    Some(index) => {
+                        self.u8(1);
+                        self.u32(index);
+                    }
+                }
             }
         }
     }
@@ -1467,6 +1494,15 @@ impl<'a> Reader<'a> {
                 rhs: self.operand()?,
                 repr: self.repr()?,
             },
+            24 => Rvalue::HoleAddr {
+                base: self.local()?,
+                layout: self.layout()?,
+                field: self.u32()?,
+            },
+            25 => Rvalue::StoreHole {
+                hole: self.operand()?,
+                value: self.operand()?,
+            },
             _ => return None,
         })
     }
@@ -1564,6 +1600,14 @@ impl<'a> Reader<'a> {
                 owner: self.def()?,
                 index: self.u32()?,
                 origin: self.def()?,
+            },
+            11 => FnKey::ModCons {
+                owner: self.def()?,
+                closure: match self.u8()? {
+                    0 => None,
+                    1 => Some(self.u32()?),
+                    _ => return None,
+                },
             },
             _ => return None,
         })

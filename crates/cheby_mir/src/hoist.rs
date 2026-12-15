@@ -112,6 +112,8 @@ fn consumed_by(stmt: &Stmt) -> Vec<Local> {
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
         | Rvalue::InitField { .. }
+        | Rvalue::HoleAddr { .. }
+        | Rvalue::StoreHole { .. }
         | Rvalue::Field { .. }
         | Rvalue::ReadLayout { .. }
         | Rvalue::LoadConst(_)

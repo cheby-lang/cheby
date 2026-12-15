@@ -11,11 +11,11 @@ use cheby_iface::Ice;
 use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind};
 
 use crate::abi::abi_sig;
-use crate::ir::{Abi, Callee, Const, Operand, Rvalue, Terminator};
+use crate::ir::{Callee, Const, Operand, Rvalue, Terminator};
 use crate::lower::body::BodyCx;
 use crate::repr::Repr;
 
-impl BodyCx<'_, '_> {
+impl<'a> BodyCx<'a, '_> {
     /// Lowers `id`. In tail position (`tail`, §5.15.2) a call becomes the
     /// block's tail call and the result is `None`; `None` also means the
     /// block ended (the rest is unreachable).
@@ -28,14 +28,19 @@ impl BodyCx<'_, '_> {
         // Likewise its position is the one of the statements it emits
         // itself (D-938, D-1170).
         let outer_pos = self.enter_position(e.span)?;
-        let lowered = self.expr_kind(e, tail);
+        let lowered = if self.is_mod_cons_container(id, tail) {
+            // A container on a path to a call modulo cons (D-2248).
+            self.mod_cons_container(id, e, e.span)
+        } else {
+            self.expr_kind(e, tail)
+        };
         self.site = outer;
         self.leave_position(outer_pos)?;
         lowered
     }
 
     /// [`BodyCx::expr`] by the kind of `e`.
-    fn expr_kind(&mut self, e: &thir::Expr, tail: bool) -> Result<Option<Operand>, Ice> {
+    fn expr_kind(&mut self, e: &'a thir::Expr, tail: bool) -> Result<Option<Operand>, Ice> {
         let (ty, span) = (e.ty, e.span);
         match &e.kind {
             ExprKind::Lit(lit) => self.lit(lit, ty, span),
@@ -139,6 +144,13 @@ impl BodyCx<'_, '_> {
                     };
                     ops.push(op);
                 }
+                if self.mod_cons_item_call(*def, tail) {
+                    // A self call modulo cons, or a self jump in the clone
+                    // (D-2248).
+                    let mut args = dict_ops;
+                    args.extend(ops);
+                    return self.mod_cons_call(None, args);
+                }
                 self.call_fn(*def, dict_ops, ops, ty, tail)
             }
             ThirCallee::Ctor { ctor, ty_args } => self.ctor_call(*ctor, ty_args, args, ty, span),
@@ -198,7 +210,7 @@ impl BodyCx<'_, '_> {
         let mut ops = dicts;
         ops.extend(args);
         let callee = Callee::Direct(def);
-        if tail && self.b.abi() == Abi::Cheby {
+        if self.tail_exit(tail) {
             // Every Cheby function returns a uniform word, so the callee's
             // result is ours unchanged (D-453, D-015).
             if self.keeps_caller_frame(def)? {

@@ -1,0 +1,30 @@
+// @milestone: M3
+// @decisions: D-2249, D-2244
+> type Chain {
+.   Link(Int, Chain),
+.   End,
+. }
+> fn chain(n: Int) -> Chain {
+.   case n {
+.     0 => End
+.     _ => Link(n, chain(n - 1))
+.   }
+. }
+> fn length(c: Chain, acc: Int) -> Int {
+.   case c {
+.     End => acc
+.     Link(_, rest) => length(rest, acc + 1)
+.   }
+. }
+> length(chain(1_000_000), 0)
+1000000 : Int
+> chain(2)
+Link(2, Link(1, End)) : Chain
+> fn doubled(xs: List<Int>) -> List<Int> {
+.   case xs {
+.     [] => []
+.     [x, ..rest] => [x * 2, ..doubled(rest)]
+.   }
+. }
+> doubled([1, 2, 3])
+[2, 4, 6] : List<Int>

@@ -419,8 +419,18 @@ pub(crate) fn display_name(
         FnKey::Closure { .. } if let Some((def, index)) = copied_from => {
             Some(format!("{}::{{fn#{index}}}", source_path(unit.name(def)?)))
         }
-        FnKey::Closure { owner: def, index } => Some(format!("{}::{{fn#{index}}}", owner(def)?)),
-        FnKey::Continuation { owner: def, .. } => Some(owner(def)?),
+        // The clone of a call modulo cons is named as the function it
+        // continues (D-2248).
+        FnKey::Closure { owner: def, index }
+        | FnKey::ModCons {
+            owner: def,
+            closure: Some(index),
+        } => Some(format!("{}::{{fn#{index}}}", owner(def)?)),
+        FnKey::Continuation { owner: def, .. }
+        | FnKey::ModCons {
+            owner: def,
+            closure: None,
+        } => Some(owner(def)?),
         // A clone is named as the function it was made from (design T12).
         FnKey::Specialized { origin, .. } => Some(source_path(unit.name(origin)?)),
         FnKey::TupleDictFn { .. } => Some(BUILTIN_NAME.to_owned()),
