@@ -814,7 +814,7 @@ pub(crate) fn walkable(
 /// ([`walkable`]), and the module's code record holds its initializer and
 /// its slot. A decoded interface holds no `priv` item (D-953), so each is
 /// a constant entry of the record's summaries that the interface lacks.
-/// Like a package hit's private items ([`crate::warm_keys::add_hidden`]),
+/// Like a package hit's private items ([`crate::warm_keys::placement`]),
 /// it has no signature (`ItemSig::Error`, [`ModuleInterface::is_hidden`]):
 /// a module that names it reports E0043 and is checked again with std from
 /// source (D-1136), and E0078's range check, which reads a constant's type,
