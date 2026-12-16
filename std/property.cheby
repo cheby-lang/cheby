@@ -1259,13 +1259,16 @@ test "a machine's token replays and passes once the system is fixed" {
 }
 
 /// A property of `nines` run by `run_parallel` on two fibers, whose system
-/// gives each digit back, and -1 for 9 when `fixed`. It returns how the
-/// property ended.
+/// gives each digit back, and -1 for 9 when `fixed`. When not `fixed` it is
+/// wrong only on the body's fiber, fiber 1, where the prefix runs, and gives -1
+/// for 9 on a list's fiber: so the failure is one of the prefix under every
+/// seed, since a shrink need not move a list's failing command to the prefix
+/// (D-1808). It returns how the property ended.
 fn nines_parallel(fixed: Bool) -> Result<Nil, fiber::Panic> {
   use _ <- fiber::scope()
   use <- check()
   run_parallel(nines(), 2, fn(command) {
-    case fixed && command == 9 {
+    case command == 9 && (fixed || sys_case_fiber() != 1) {
       True => -1
       False => command
     }
@@ -2890,8 +2893,9 @@ fn halfway(passing: Int, failing: Int) -> Int {
 /// The passes of a round on the world choices, after the drawn ones (D-2048):
 /// first the world of the same length with every choice 0, tried once, then
 /// cuts the tail, deletes each choice, sets runs of choices to 0, lowers each
-/// choice toward 0, and tries the one-choice worlds, on the world without its
-/// trailing zeros, which a replay reads past its end (D-2047, D-2095, D-2239).
+/// choice toward 0, on the world without its trailing zeros, which a replay
+/// reads past its end, and tries the one-choice worlds (D-2047, D-2095, D-2239,
+/// D-2287).
 /// Each candidate replays the best drawn record. The zeroing pass skips its
 /// first size, the whole world, when its one candidate would be the world of
 /// zeros again.
@@ -2939,12 +2943,15 @@ fn cut_world_tail(run: Run, state: Shrinking, index: Int, tries: Int) -> Shrinki
   }
 }
 
-/// The pass after lowering: for each position from `index` below the world's
-/// length and below `world_pass_tries`, the world of zeros up to it followed by
-/// a 1, the case in which every decision goes the default way but one (D-2239).
+/// The pass after lowering: for each position from `index` below the number of
+/// decisions that the best case recorded and below `world_pass_tries`, the
+/// world of zeros up to it followed by a 1, the case in which every decision
+/// goes the default way but one (D-2239). A position past the last non-zero
+/// choice of the best world gives a longer world, which is the simpler one when
+/// the best world has two non-zero choices or more (D-2287).
 fn one_choice_worlds(run: Run, state: Shrinking, index: Int) -> Shrinking {
-  let length = list::length(best_world(state))
-  guard index < length && index < world_pass_tries && state.runs < shrink_budget else {
+  let decisions = list::length(state.best.world)
+  guard index < decisions && index < world_pass_tries && state.runs < shrink_budget else {
     state
   }
   let candidate = list::append(list::repeat(0, index), [1])
@@ -3052,14 +3059,42 @@ fn attempt(run: Run, state: Shrinking, record: List<Int>, world: List<Int>) -> (
 
 /// Whether the drawn record `record` with the world choices `world` is simpler
 /// than the case `best`: the drawn records in shortlex order first, then the
-/// worlds without their trailing zeros, which a replay reads past its end
-/// (D-1803, D-2047, D-2048).
+/// worlds without their trailing zeros, which a replay reads past its end, in
+/// the order of `world_order` (D-1803, D-2047, D-2048, D-2287).
 fn simpler(record: List<Int>, world: List<Int>, best: Found) -> Bool {
   case shortlex(record, best.record) {
     Less => True
     Greater => False
-    Equal => shortlex(without_trailing_zeros(world), without_trailing_zeros(best.world)) == Less
+    Equal => world_order(without_trailing_zeros(world), without_trailing_zeros(best.world)) == Less
   }
+}
+
+/// The order of the worlds `a` and `b`, each without its trailing zeros: the
+/// one with fewer non-zero choices first, since each of them is a decision that
+/// did not go the default way, and of two with as many, the smaller in shortlex
+/// order (D-2287). Shortlex alone puts a shorter world with two switches before
+/// a longer one with one.
+fn world_order(a: List<Int>, b: List<Int>) -> Order {
+  case int::compare(non_zero(a), non_zero(b)) {
+    Equal => shortlex(a, b)
+    other => other
+  }
+}
+
+/// The number of non-zero choices of `world`.
+fn non_zero(world: List<Int>) -> Int {
+  list::count(world, fn(choice) { choice != 0 })
+}
+
+// D-2287: fewer non-zero choices come first whatever the lengths, and worlds
+// with as many are in shortlex order.
+test "a world with fewer non-zero choices is the simpler one" {
+  assert world_order([0, 0, 0, 0, 1], [0, 1, 0, 2]) == Less
+  assert world_order([0, 2, 0, 1], [0, 0, 0, 0, 1]) == Greater
+  assert world_order([0, 1], [0, 0, 1]) == Less
+  assert world_order([0, 1, 0, 2], [0, 2, 0, 1]) == Less
+  assert world_order([0, 1], [0, 1]) == Equal
+  assert world_order([], [0, 0, 1]) == Less
 }
 
 /// The shortlex order of `a` and `b`: the shorter first, and of two as long,
@@ -3684,8 +3719,10 @@ fn racy_count() -> Int {
   count
 }
 
-// D-2048, D-2029: the world passes shrink a lost update to the one switch that
-// loses it, and two runs of the property shrink to the same world.
+// D-2048, D-2029, D-2287: the world passes shrink a lost update to the one
+// switch that loses it, and two runs of the property shrink to the same world,
+// whatever their first failing cases were: a world with one non-zero choice is
+// simpler than a shorter one with two.
 test "a lost update shrinks to one switch" {
   let property = fn() {
     use _ <- fiber::scope()

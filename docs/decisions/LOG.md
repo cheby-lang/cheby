@@ -4138,3 +4138,15 @@ Open:
 - Exported functions for JS code are an idea in `docs/plan/feature-ideas.md` (D-2253).
 
 Spec: §7.2, §10.2, §10.4, §10.9, §10.10, §10.11, §10.12, §11.3, §11.6, §11.8, §12.1, §12.3 with a new §12.3.4, §12.4, §12.5, §12.5.2, §12.5.3, §12.9, §13.1, §13.2, §13.6, §13.6.1, §13.12.3 and §13.12.5. The standard library: `io.md` with `is_unsupported`, `http.md` with a new section "In a browser" in place of OQ-http-1 and OQ-http-3, `file.md`, `net.md`, `process.md`, `env.md`, `time.md`, `property.md`, `context.md`, `digest.md` and `url.md`. The plan: OQ-P14 and OQ-P15 in `docs/plan/README.md` with its decision table, `m4-js.md`, `stdlib.md`, `testing.md`, `architecture.md` and `feature-ideas.md`. No new diagnostic code. Tree-sitter: no change. Nothing is implemented in this session: the native client's host normalization (D-2276) and `io::is_unsupported` are built with M4.
+
+## 2026-12-16: The order of worlds in a shrink
+
+Goal: make std's tests of a shrink hold under every seed, after the nightly of 2026-12-15 failed in `cargo xtask test-std` with a drawn seed (D-1983).
+
+- **D-2287 A world with fewer non-zero choices is simpler**: Of two cases with the same drawn sequence, the shrinker takes as simpler the one whose world has fewer non-zero choices, and of two worlds with as many, the smaller in shortlex order, each without its trailing zeros. One-choice worlds (D-2239) are tried for each position below the number of decisions that the best case recorded and below 64, so also past the last non-zero choice of its world. Why: zeros are there to give the fewest switches (D-2048, D-1834), but shortlex alone puts a shorter world with two switches before a longer one with one, and a one-choice world longer than the best world was never tried. So the lost update of two fibers in std's tests ended at `[0, 0, 0, 0, 1]`, `[0, 1, 0, 2]` or `[0, 2, 0, 1]`, by its first failing case: under 150 seeds the test that expects one switch failed 46 times, and with this decision it passed under 310. Over the 98 UI goldens that shrink, no report changed and two took more runs, 30 for 24 and 386 for 374, 0.7% more runs in all. Rejected: trying all 64 positions, which took 146 runs for those 24 whenever a failure needs two non-zero choices; relaxing the test, which leaves two switch lines where one suffices in about a third of the shrinks; and running the test under seed 0 only, which hides it from the nightly. What a shrink ends at stays unpromised (D-1808). The user chose it. Refines D-2048 and D-2239.
+
+Open:
+
+- A shrink does not move the failing command of a list of `run_parallel` to the prefix: deleting one stop makes the lenient replay read one choice more, so the record is as long and not smaller. A pass that deletes two neighbouring choices would, at the cost of runs in every shrink. The user chose to leave the shrinker as it is, and std's test of a prefix token now uses a system that is wrong only on the body's fiber (D-1808, D-2206).
+
+Spec: no change, since neither the order nor the passes are in it (D-1808). No new diagnostic code. Tree-sitter: no change.

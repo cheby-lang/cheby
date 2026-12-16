@@ -1,5 +1,5 @@
 panicked at tests/ui/13-tooling/property/write_in_pieces_in_case.cheby:16:10:
-property failed after 11 cases, shrunk in 24 runs
+property failed after 11 cases, shrunk in 30 runs
   pieces at tests/ui/13-tooling/property/write_in_pieces_in_case.cheby:25:16 in net::write_bytes: 9 bytes in 2 pieces
   switch at tests/ui/13-tooling/property/write_in_pieces_in_case.cheby:25:16 in net::write_bytes: fiber 2 acts (spawned at tests/ui/13-tooling/property/write_in_pieces_in_case.cheby:21:18)
 panicked at tests/ui/13-tooling/property/write_in_pieces_in_case.cheby:29:10:
