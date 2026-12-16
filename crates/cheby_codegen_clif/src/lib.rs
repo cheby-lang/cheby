@@ -378,8 +378,8 @@ pub struct DefinedCode {
     pub sites: Vec<CallSiteDesc>,
     /// The function's source rows (D-938): each a code offset and the line
     /// and column (D-421) of the statement whose code starts there, sorted
-    /// by offset, a row only where the line or column changes; empty with
-    /// positions off and for code without MIR positions (shims).
+    /// by offset, a row only where the line or column changes; empty for
+    /// code without MIR positions (shims).
     pub positions: Vec<SourceRow>,
     /// D-1041: its display name in the module record, `None` for code
     /// without one (N7b's `modrec::name_functions`).
@@ -845,7 +845,7 @@ pub struct CompiledFunction {
     /// The start offset of each range of code with a source location, and
     /// the location's bits, a [`cheby_mir::PosRef`] (D-938), sorted by
     /// offset, as Cranelift records them; empty when translation set none
-    /// (positions off, shims).
+    /// (shims).
     pub srclocs: Vec<(u32, u32)>,
 }
 

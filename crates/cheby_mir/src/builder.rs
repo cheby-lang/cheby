@@ -127,9 +127,8 @@ impl FunctionBuilder {
     /// Makes the builder record source positions (D-938): from now on
     /// every statement and terminator takes the current position
     /// ([`FunctionBuilder::set_position`]). Off by default; lowering turns
-    /// it on for the bodies of a unit that records positions
-    /// ([`crate::MirOptions::positions`]). Call it before the first
-    /// statement.
+    /// it on for the bodies of every unit with a source file. Call it before
+    /// the first statement.
     pub fn set_record_positions(&mut self) {
         if self.positions.is_none() {
             self.positions = Some(PosTable::default());

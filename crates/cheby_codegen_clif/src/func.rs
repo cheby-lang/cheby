@@ -985,7 +985,7 @@ impl Translator<'_, '_> {
     /// Makes `pos`, a position of the function's table (D-938), the source
     /// location of the instructions that follow ([`FunctionBuilder::set_srcloc`]),
     /// its bits as the location, so the rows need no other table. A
-    /// function without positions (positions off, generated code) never
+    /// function without positions (generated code) never
     /// gets a source location, so its CLIF is what it is without them;
     /// [`Decls::describe`] prints none anyway (D-1171).
     fn set_pos(&mut self, pos: PosRef) {

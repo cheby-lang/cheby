@@ -1869,10 +1869,55 @@ fn cache_hit_mask_edit_misses_the_callers() {
     let (cold, _) = f.run_build();
     assert_eq!(cold, code_run_lines(&HIT_MODULES, &HIT_MODULES));
     f.write("util.cheby", HIT_UTIL_MASK);
-    let (edited, _) = f.run_build();
-    assert_eq!(edited, code_run_lines(&HIT_MODULES, &["app", "app::util"]));
-    let (again, _) = f.run_build();
-    assert_eq!(again, code_run_lines(&HIT_MODULES, &[]));
+    let fresh = f.cold_run();
+    let edited = f.run_logged();
+    let missed = ["app", "app::util"];
+    assert_eq!(edited.code, code_run_lines(&HIT_MODULES, &missed));
+    // D-2369: `app` is checked after the lookups, and nothing else is.
+    assert_eq!(edited.parses, missed);
+    assert_eq!((edited.output, edited.exit), (fresh.0, Some(fresh.1)));
+    let again = f.run_logged();
+    assert_eq!(again.code, code_run_lines(&HIT_MODULES, &[]));
+    assert_eq!(again.parses, Vec::<String>::new());
+}
+
+/// D-2369: a module that a warm command cannot check on its own makes it
+/// start again with every module checked (D-1256), and it then gives what a
+/// cold build gives. No source gives such a module, so a name stands for
+/// one (`second_check.rs`).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn cache_hit_refused_second_check_starts_again() {
+    const MAIN: &str = "//! Root.\n\nimport std::io\n\nimport app::lone\nimport app::refused_by_test\n\n\
+        fn main() {\n  let ok = refused_by_test::known()\n  let n = lone::add(1, 2)\n  io::println(\"{ok} {n}\")\n}\n";
+    const REFUSED: &str = "//! Refused.\n\nimport app::util\n\n/// Known.\npub fn known() -> Bool {\n  \
+        util::check(\"x\")\n}\n";
+    if !infers_masks() {
+        return;
+    }
+    let mut f = Fixture::new(
+        "hit_refused",
+        &[
+            ("main.cheby", MAIN),
+            ("refused_by_test.cheby", REFUSED),
+            ("util.cheby", HIT_UTIL),
+            ("lone.cheby", HIT_LONE),
+        ],
+    );
+    f.run_logged();
+    f.write("util.cheby", HIT_UTIL_MASK);
+    let fresh = f.cold_run();
+    let edited = f.run_logged();
+    let all = ["app", "app::lone", "app::refused_by_test", "app::util"];
+    assert_eq!(
+        edited.code,
+        code_run_lines(&all, &["app::refused_by_test", "app::util"])
+    );
+    assert_eq!(edited.parses, all);
+    assert_eq!((edited.output, edited.exit), (fresh.0, Some(fresh.1)));
 }
 
 /// Cache-hit test 6 (D-973, D-955): `app` passes `b::Wrapper` values along
@@ -1912,10 +1957,15 @@ fn cache_hit_reader_lowering_edit_misses_the_reader() {
     assert_eq!(cold, code_run_lines(&all, &all));
     f.write("c.cheby", C1);
     f.write("b.cheby", B1);
-    let (edited, front) = f.run_build();
-    // `app`'s front record hits: its check reads nothing of `c`.
+    let edited = f.run_logged();
+    // `app`'s front record hits: its check reads nothing of `c`. It is
+    // checked after the lookups all the same (D-2369), and `lone` is not.
+    let front = edited.front;
     assert!(front.contains(&"front app hit".to_owned()), "{front:?}");
-    assert_eq!(edited, code_run_lines(&all, &["app", "app::b", "app::c"]));
+    let missed = ["app", "app::b", "app::c"];
+    assert_eq!(edited.code, code_run_lines(&all, &missed));
+    assert_eq!(edited.parses, missed);
+    assert_eq!(edited.exit, Some(0));
 }
 
 /// D-1250 (K4d, D-1256): the entry of every

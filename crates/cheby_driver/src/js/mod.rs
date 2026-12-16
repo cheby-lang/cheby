@@ -276,8 +276,9 @@ fn compile(
 }
 
 /// [`compile`]. With `warm` it checks only the modules of the package that
-/// changed, and gives `None` when that was not enough: when it needs the body
-/// of another, or fails, since a message may need one too.
+/// changed and those whose records are missing (D-2369), and gives `None`
+/// when that was not enough: when it needs the body of another, or fails,
+/// since a message may need one too.
 fn compile_once(
     origin: Origin<'_>,
     module_path: Option<&str>,
@@ -502,12 +503,27 @@ impl Build<'_> {
             all.extend(records::of_optimized(front, units, &self.mir)?);
         } else {
             let memo = Memo::new(front, self.cache, self.mir);
-            let own: Vec<Result<Record, Ice>> = modules
+            let found: Result<Vec<_>, Ice> = modules
                 .par_iter()
-                .map(|&module| {
-                    memo.record(module, "code", || {
+                .map(|&module| Ok((module, memo.find(module, "code")?)))
+                .collect();
+            let found = found?;
+            // A warm build checks the modules whose records are missing
+            // (D-2369).
+            front.check_missed(
+                found
+                    .iter()
+                    .filter(|(_, found)| found.is_err())
+                    .map(|&(module, _)| module),
+            )?;
+            let own: Vec<Result<Record, Ice>> = found
+                .into_par_iter()
+                .map(|(module, found)| match found {
+                    Ok(record) => Ok(record),
+                    Err(missing) => {
                         records::record_of(front, sources, module, &Part::Code, &self.mir)
-                    })
+                            .map(|record| missing.keep(record))
+                    }
                 })
                 .collect();
             for record in own {

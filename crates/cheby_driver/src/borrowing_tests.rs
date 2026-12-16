@@ -591,7 +591,6 @@ fn code_key_profile_changes_every_key() {
             build: BUILD,
             part,
             settings,
-            positions: true,
             identity,
             own: &[],
             callees: &[],
@@ -611,7 +610,7 @@ fn code_key_profile_changes_every_key() {
     }
 }
 
-/// D-958, the positions switch (D-1173), the identity, the own masks and
+/// D-958, the identity, the own masks and
 /// the callees' slot symbols (D-1109), and the unit part.
 #[test]
 fn code_key_settings_change_every_key() {
@@ -631,7 +630,6 @@ fn code_key_settings_change_every_key() {
         build: BUILD,
         part: UnitPart::Code,
         settings: &settings,
-        positions: true,
         identity,
         own: &own,
         callees: &callees,
@@ -684,10 +682,6 @@ fn code_key_settings_change_every_key() {
     let other_mask = vec!["cb$slot$app$util$check".to_owned()];
     let other_identity = Key::builder(KeyKind::Code, BUILD).str("t2").finish();
     for changed in [
-        CodeKeyInputs {
-            positions: false,
-            ..base.clone()
-        },
         CodeKeyInputs {
             identity: other_identity,
             ..base.clone()

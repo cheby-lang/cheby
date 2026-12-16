@@ -36,7 +36,7 @@ mod sigprint;
 mod ty;
 
 pub use artifact::{Artifact, read_artifact, write_artifact};
-pub use decode::{DecodeError, apply_spans, decode_interface};
+pub use decode::{DecodeError, Placement, apply_spans, decode_interface, decode_placed};
 pub use def::{DefKind, Namespace, Vis};
 pub use hash::{InterfaceHash, encode, encoded_order, hash_encoding, interface_hash};
 pub use ids::{

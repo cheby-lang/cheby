@@ -223,11 +223,8 @@ impl Pending {
     fn for_module(mut self, module: ModuleId, tests: bool, cx: &LowerCx<'_>) -> Result<Self, Ice> {
         let info = cx.defs.modules.try_get(module)?;
         self.outside_std = info.package != PackageId::STD;
-        // D-938: positions in the module's own file, unless
-        // `CHEBY_POSITIONS=off` (D-1173).
-        self.positions = info
-            .file
-            .filter(|_| crate::MirOptions::lowering_records_positions());
+        // D-938: positions in the module's own file.
+        self.positions = info.file;
         // D-870: when std's own tests run (`cargo xtask
         // test-std`), the calls of its test blocks and their closures are
         // located like user code's, so a deadlocking std test names the

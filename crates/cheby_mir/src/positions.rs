@@ -30,14 +30,12 @@
 //! unwind pad the position of the first site that unwinds to it.
 //! Positions are only recorded for spans in the unit's own file, since a
 //! line table names one file (D-1172).
-//!
-//! With positions off (`CHEBY_POSITIONS=off`, [`crate::MirOptions::positions`],
-//! D-1173) a unit holds none: every table and every
-//! block's list is empty and its source is `None`.
 
 use cheby_iface::Ice;
 
-use crate::ir::{Block, Function, MirModule, Stmt};
+#[cfg(test)]
+use crate::ir::MirModule;
+use crate::ir::{Block, Function, Stmt};
 
 /// A position in a source file (D-421): a line and a column counted from
 /// 1, the column in Unicode code points.
@@ -283,7 +281,8 @@ impl Block {
 }
 
 /// Drops every position of `module`: its source, each function's table
-/// and each block's list, as with positions off (D-1173).
+/// and each block's list.
+#[cfg(test)]
 pub fn clear(module: &mut MirModule) {
     module.source = None;
     for f in &mut module.functions {

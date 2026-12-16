@@ -51,16 +51,13 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// `cheby build -o <exe>` in the package `root` with the fresh cache
-/// `cache` and the extra environment `env`.
-fn build(root: &Path, exe: &Path, cache: &HarnessCache, env: &[(&str, &str)]) -> RunOutput {
+/// `cache`.
+fn build(root: &Path, exe: &Path, cache: &HarnessCache) -> RunOutput {
     let mut cmd = Command::new(CHEBY);
     cmd.args(["build", "-o", exe.to_str().unwrap()])
         .current_dir(root)
         .env("NO_COLOR", "1");
     cache.apply(&mut cmd);
-    for (key, value) in env {
-        cmd.env(key, value);
-    }
     let out = process::run(cmd, None, TIMEOUT).unwrap();
     assert_eq!(out.status, Some(0), "{}", out.stderr);
     out
@@ -167,8 +164,7 @@ impl Dwarf {
 /// D-938's done-when on Linux: rows of `src/main.cheby`; the Cheby compile
 /// units without an absolute path or `DW_AT_comp_dir`; no path of the
 /// package, its copies, the cache or a temporary directory anywhere in
-/// the DWARF; two builds from two paths under one basename identical; and
-/// `CHEBY_POSITIONS=off` gives an executable without Cheby's line table.
+/// the DWARF; and two builds from two paths under one basename identical.
 #[test]
 #[cfg(target_os = "linux")]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
@@ -188,8 +184,8 @@ fn build_dwarf_linux_line_tables() {
         tmp.path().join("x/hello_world"),
         tmp.path().join("y/z/hello_world"),
     );
-    build(&a, &exe_a, &cache_a, &[]);
-    build(&b, &exe_b, &cache_b, &[]);
+    build(&a, &exe_a, &cache_a);
+    build(&b, &exe_b, &cache_b);
     let bytes = std::fs::read(&exe_a).unwrap();
     assert!(bytes == std::fs::read(&exe_b).unwrap(), "two builds differ");
     let dwarf = Dwarf::read(&bytes);
@@ -228,16 +224,6 @@ fn build_dwarf_linux_line_tables() {
             assert!(!path.contains(bad.as_str()), "`{path}` names `{bad}`");
         }
     }
-    // With positions off, no Cheby line table.
-    let exe_off = tmp.path().join("off/hello_world");
-    let cache_off = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
-    build(&a, &exe_off, &cache_off, &[("CHEBY_POSITIONS", "off")]);
-    let off = Dwarf::read(&std::fs::read(&exe_off).unwrap());
-    assert!(
-        off.units.iter().all(|u| !u.is_cheby()),
-        "{:?}",
-        off.units.iter().map(|u| &u.name).collect::<Vec<_>>()
-    );
 }
 
 /// D-938 and D-1112 on macOS: `-Wl,-S` keeps the objects' DWARF out of
@@ -253,7 +239,7 @@ fn build_dwarf_macos_no_debug_map() {
     copy_dir(&example_001(), &root);
     let cache = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
     let exe = tmp.path().join("x/hello_world");
-    build(&root, &exe, &cache, &[]);
+    build(&root, &exe, &cache);
     let bytes = std::fs::read(&exe).unwrap();
     let file = object::File::parse(&*bytes).unwrap();
     assert!(

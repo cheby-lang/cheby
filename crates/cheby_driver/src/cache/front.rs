@@ -485,29 +485,33 @@ const fn ctype(tag: u8) -> Option<CType> {
 /// D-1178: in the order reach's walk meets them, which the front record's
 /// sorted ones are not), its `main` (the item, its name's span in its own
 /// file and its entry, encoded by `warm_keys.rs`; `Opaque` when the entry
-/// names something a decoded interface holds no name for), and its tests
-/// on native in source order (a decoded interface holds no test, D-1121:
-/// a warm command adds them to the hit's decoded interface, so a test's
-/// def names it as a cold build's does).
+/// names something a decoded interface holds no name for), its tests, its
+/// private items, and the place of each item in the module's source. An
+/// encoding holds neither private items nor tests (D-953, D-1121), so a
+/// warm command adds them to the hit's decoded interface, and numbers its
+/// items as a check of the source does (D-2370).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WarmFacts {
     /// The summaries, in the walk's form.
     pub summaries: Vec<ReferenceSummary>,
     /// The module's `main`.
     pub main: WarmMain,
-    /// The module's tests on native, in source order; `None` when one's
-    /// entry cannot be named from decoded interfaces (the module is then
-    /// checked under `cheby test`).
-    pub tests: Option<Vec<WarmTest>>,
+    /// The module's tests, of every target, in source order.
+    pub tests: Vec<WarmTest>,
     /// The module's private items, in item order (no encoding holds them,
     /// D-953): its own summaries name them, so a warm command adds them to
     /// the hit's decoded interface, without signatures.
     pub private: Vec<WarmItem>,
+    /// The index in the module's source of each item its encoding holds, in
+    /// encoded order ([`cheby_iface::encoded_order`]).
+    pub encoded: Vec<u32>,
 }
 
 /// A private item of a [`WarmFacts`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WarmItem {
+    /// Its index in the module's source.
+    pub at: u32,
     /// Its kind's byte (`warm_keys.rs`).
     pub kind: u8,
     /// Its name.
@@ -522,12 +526,29 @@ pub struct WarmItem {
 /// One test of a [`WarmFacts`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WarmTest {
+    /// Its index in the module's source.
+    pub at: u32,
     /// Its name, as written.
     pub name: String,
     /// Its name literal's span (start, length) in the module's own file.
     pub span: (u32, u32),
-    /// Its entry, as `warm_keys.rs` encodes it.
-    pub entry: Vec<u8>,
+    /// Whether its own targets contain `native`, and `js`.
+    pub targets: (bool, bool),
+    /// Its entry.
+    pub entry: WarmEntry,
+}
+
+/// The entry of a test in its module's [`WarmFacts`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WarmEntry {
+    /// No warm build runs the test: it is not on native, or it is a
+    /// dependency's (D-1894).
+    None,
+    /// The entry cannot be named from decoded interfaces: `cheby test`
+    /// checks the module.
+    Opaque,
+    /// The entry, as `warm_keys.rs` encodes it.
+    Entry(Vec<u8>),
 }
 
 /// A module's `main` in its [`WarmFacts`].
@@ -552,7 +573,7 @@ pub enum WarmMain {
 /// The first bytes of a [`WarmFacts`] payload.
 const WARM_MAGIC: &[u8; 4] = b"CBWF";
 /// The version of a [`WarmFacts`] payload.
-const WARM_VERSION: u8 = 1;
+const WARM_VERSION: u8 = 2;
 
 /// The key of the warm facts of the module whose front identity is `f2`:
 /// `KeyKind::Front` over `F2` and the tag `warm-facts`, so a stale identity
@@ -594,22 +615,27 @@ impl WarmFacts {
             }
             WarmMain::Opaque => w.u8(2),
         }
-        match &self.tests {
-            None => w.u8(0),
-            Some(tests) => {
-                w.u8(1);
-                w.len(tests.len());
-                for test in tests {
-                    w.str(&test.name);
-                    w.u32(test.span.0);
-                    w.u32(test.span.1);
-                    w.len(test.entry.len());
-                    w.raw(&test.entry);
+        w.len(self.tests.len());
+        for test in &self.tests {
+            w.u32(test.at);
+            w.str(&test.name);
+            w.u32(test.span.0);
+            w.u32(test.span.1);
+            w.u8(u8::from(test.targets.0));
+            w.u8(u8::from(test.targets.1));
+            match &test.entry {
+                WarmEntry::None => w.u8(0),
+                WarmEntry::Opaque => w.u8(1),
+                WarmEntry::Entry(entry) => {
+                    w.u8(2);
+                    w.len(entry.len());
+                    w.raw(entry);
                 }
             }
         }
         w.len(self.private.len());
         for item in &self.private {
+            w.u32(item.at);
             w.u8(item.kind);
             w.str(&item.name);
             match item.parent {
@@ -621,6 +647,10 @@ impl WarmFacts {
             }
             w.u32(item.span.0);
             w.u32(item.span.1);
+        }
+        w.len(self.encoded.len());
+        for &at in &self.encoded {
+            w.u32(at);
         }
         sealed(w.finish())
     }
@@ -665,26 +695,28 @@ impl WarmFacts {
             2 => WarmMain::Opaque,
             _ => return None,
         };
-        let tests = match r.u8()? {
-            0 => None,
-            1 => {
-                let mut tests = Vec::new();
-                for _ in 0..r.len()? {
-                    let name = r.str()?.to_owned();
-                    let span = (r.u32()?, r.u32()?);
-                    let n = r.len()?;
-                    tests.push(WarmTest {
-                        name,
-                        span,
-                        entry: r.take(n)?.to_vec(),
-                    });
-                }
-                Some(tests)
-            }
-            _ => return None,
-        };
+        let flag = |byte: u8| (byte <= 1).then_some(byte == 1);
+        let mut tests = Vec::new();
+        for _ in 0..r.len()? {
+            tests.push(WarmTest {
+                at: r.u32()?,
+                name: r.str()?.to_owned(),
+                span: (r.u32()?, r.u32()?),
+                targets: (flag(r.u8()?)?, flag(r.u8()?)?),
+                entry: match r.u8()? {
+                    0 => WarmEntry::None,
+                    1 => WarmEntry::Opaque,
+                    2 => {
+                        let n = r.len()?;
+                        WarmEntry::Entry(r.take(n)?.to_vec())
+                    }
+                    _ => return None,
+                },
+            });
+        }
         let mut private = Vec::new();
         for _ in 0..r.len()? {
+            let at = r.u32()?;
             let kind = r.u8()?;
             let name = r.str()?.to_owned();
             let parent = match r.u8()? {
@@ -694,17 +726,23 @@ impl WarmFacts {
             };
             let span = (r.u32()?, r.u32()?);
             private.push(WarmItem {
+                at,
                 kind,
                 name,
                 parent,
                 span,
             });
         }
+        let mut encoded = Vec::new();
+        for _ in 0..r.len()? {
+            encoded.push(r.u32()?);
+        }
         r.is_done().then_some(Self {
             summaries,
             main,
             tests,
             private,
+            encoded,
         })
     }
 }

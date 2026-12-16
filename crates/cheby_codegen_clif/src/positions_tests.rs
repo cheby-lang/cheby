@@ -129,7 +129,7 @@ fn release_code_keeps_call_sites_and_sorted_rows() {
     assert!(sites > 0, "the units have no located call");
 }
 
-/// The machine code is the same with positions on and off: every
+/// The machine code is the same with and without positions: every
 /// function's bytes and relocations, every symbol and data object; only
 /// the rows and the source differ.
 #[test]
@@ -158,7 +158,7 @@ fn positions_change_no_machine_code() {
 
 /// `Decls::describe` prints no source location (D-869's debug tags and
 /// D-938's locations are metadata): a function's CLIF text is the same
-/// with positions on and off (D-1171).
+/// with and without positions (D-1171).
 #[test]
 fn positions_dump_unchanged() {
     for unit in units() {

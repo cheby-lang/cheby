@@ -17,10 +17,9 @@ present:
   reading that misses its shape's budget when its phase is the largest of the edit's breakdown
   and at least 40% of the median, with the loader's three phases one phase on `deep`. M3 builds
   no fallback, so a gate that triggers is reported (D-1302).
-- RB-3's restart causes (D-1256): per row the median, how many runs started again, the first
-  attempt's time, the modules checked again and the logged run's parses. A row with no runs, or
-  of a cause whose runs did not all start again, is a tool failure upstream and is never rendered
-  as a reading.
+- RB-3's causes (D-1256, D-2369): per row the median, the modules checked after the lookups and
+  the logged run's parses. A row with no runs, or with a run that started again, is a tool
+  failure upstream and is never rendered as a reading.
 - The cold columns (D-975, D-1266): a cold `cheby check` and `cheby build` on an empty cache and
   on a cache that std's records fill, and the difference, std's first use inside them.
 - The AOT columns (D-1346): `cheby build` with one thread and the default, a warm rebuild, one body
@@ -47,7 +46,6 @@ GATES = (
     ("our own loader (D-914)", LOADER, "deep"),
     ("a stat cache (D-963)", ("hash",), None),
 )
-CAUSES = ("reader_lowering", "mask", "settings")
 
 
 class Malformed(Exception):
@@ -206,15 +204,13 @@ def render_oqp11(o, out):
 
 
 def render_restarts(r, out):
-    out.append("### RB-3's restart causes (D-1256)")
+    out.append("### RB-3's causes: what a warm run checks after its lookups (D-1256, D-2369)")
     out.append("")
     out.append(
-        "| Shape | Lines | Command | Cause | Median | Restarted | First attempt | "
-        "Modules checked again | Parses | Std parses |"
+        "| Shape | Lines | Command | Cause | Median | Modules checked | Parses | Std parses |"
     )
     out.append(
-        "| ----- | ----- | ------- | ----- | ------ | --------- | ------------- | "
-        "--------------------- | ------ | ---------- |"
+        "| ----- | ----- | ------- | ----- | ------ | --------------- | ------ | ---------- |"
     )
     failures = []
     for row in r.get("rows") or []:
@@ -226,32 +222,31 @@ def render_restarts(r, out):
         )
         if not runs:
             failures.append(f"{row.get('shape')} {row.get('lines')} {row.get('cause')}")
-            out.append(f"{head} not a reading: no runs (a tool failure) | | | | | |")
+            out.append(f"{head} not a reading: no runs (a tool failure) | | | |")
             continue
-        if row.get("cause") in CAUSES and restarted < len(runs):
+        if restarted:
             failures.append(f"{row.get('shape')} {row.get('lines')} {row.get('cause')}")
             out.append(
                 f"{head} not a reading: {restarted} of {len(runs)} runs started again "
-                "(a tool failure) | | | | | |"
+                "(a tool failure) | | | |"
             )
             continue
         out.append(
-            f"{head} {secs(row.get('median_ns'))} | {restarted} of {len(runs)} | "
-            f"{secs(row.get('first_attempt_ns')) if restarted else '-'} | "
-            f"{row.get('rechecked_modules')} of {row.get('modules', '-')} | {row.get('parses')} | "
+            f"{head} {secs(row.get('median_ns'))} | "
+            f"{row.get('checked_modules')} of {row.get('modules', '-')} | {row.get('parses')} | "
             f"{row.get('std_parses')} |"
         )
     out.append("")
     out.append(
         "`unedited` and `one_body` are the references; `reader_lowering` (a field only a reader's "
         "lowering reads), `mask` (a package-visible function's borrow mask, D-812) and `settings` "
-        "(`CHEBY_POSITIONS=off` after a run with positions on) start the command again. First "
-        "attempt: the median of `restart` in `CHEBY_PHASES`. Parses: the untimed logged run's "
-        "`parse` and `parse.std` lines (D-1135, D-1263). The fix comes after M3 (D-1303)."
+        "(`CHEBY_UNWIND_EDGES=off` after a run with edges on) leave unchanged modules without a "
+        "code record, so the run checks those after its lookups (D-2369). Parses: the untimed "
+        "logged run's `parse` and `parse.std` lines (D-1135, D-1263)."
     )
     if failures:
         out.append("")
-        out.append("Not readings (a cause's runs did not all start again): " + "; ".join(failures) + ".")
+        out.append("Not readings (no runs, or a run that started again): " + "; ".join(failures) + ".")
     out.append("")
 
 

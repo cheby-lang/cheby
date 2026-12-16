@@ -35,7 +35,8 @@ impl Fixture {
         fs::write(path, text).unwrap();
     }
 
-    /// Builds with the cache `cache`, and gives the lookups of JS records.
+    /// Builds with the cache `cache`, and gives the lookups of JS records and
+    /// the modules parsed.
     fn build(&self, options: &BuildOptions, js: JsOutput, cache: &str) -> Result<Built, String> {
         let log = self.0.join("log");
         let _ = fs::remove_file(&log);
@@ -44,16 +45,20 @@ impl Fixture {
         let outcome = build_js(&self.package(), options, js, &cache, &mut |_| {})
             .map_err(|e| e.message().to_owned())?;
         cache.finish(true).unwrap();
-        let mut lookups: Vec<String> = fs::read_to_string(&log)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| line.strip_prefix("code.js "))
-            .map(str::to_owned)
-            .collect();
-        lookups.sort();
+        let log = fs::read_to_string(&log).unwrap_or_default();
+        let lines = |prefix: &str| {
+            let mut lines: Vec<String> = log
+                .lines()
+                .filter_map(|line| line.strip_prefix(prefix))
+                .map(str::to_owned)
+                .collect();
+            lines.sort();
+            lines
+        };
         match outcome {
             BuildOutcome::Linked { .. } | BuildOutcome::Compiled(_) => Ok(Built {
-                lookups,
+                lookups: lines("code.js "),
+                parses: lines("parse "),
                 files: files(&self.package().join("build")),
             }),
             BuildOutcome::CompileFailed(output) => Err(output.render()),
@@ -69,6 +74,7 @@ impl Drop for Fixture {
 
 struct Built {
     lookups: Vec<String>,
+    parses: Vec<String>,
     /// The files in `build/`, each text by its path.
     files: BTreeMap<String, String>,
 }
@@ -151,6 +157,43 @@ fn an_edit_builds_only_the_records_that_it_changes() {
     );
     assert!(value.files["js/app/app/b.cheby.mjs"].contains("$listOf([1, 30])"));
     assert_eq!(value.files, build("cold-value").files);
+}
+
+/// D-2369: a build checks an unchanged module whose record is missing after
+/// its lookups, and no other: here the root, whose record depends on the
+/// interface of `c` though its check reads only `b`'s.
+#[test]
+#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
+fn a_missing_record_checks_only_its_module() {
+    const C: &str = "//! C.\n\npub fn one() -> Int {\n  1\n}\n";
+    let main = "//! Root.\n\nimport app::b\nimport app::d\nimport std::io\n\n\
+        fn main() {\n  let n = b::two()\n  let m = d::three()\n  io::println(\"{n} {m}\")\n}\n";
+    let files = [
+        ("src/main.cheby", main),
+        (
+            "src/b.cheby",
+            "//! B.\n\nimport app::c\n\npub fn two() -> Int {\n  c::one() + 1\n}\n",
+        ),
+        ("src/c.cheby", C),
+        ("src/d.cheby", "//! D.\n\npub fn three() -> Int {\n  3\n}\n"),
+    ];
+    let fixture = Fixture::new("second", "", &files);
+    let build = |cache: &str| {
+        let options = BuildOptions::default();
+        fixture.build(&options, JsOutput::default(), cache).unwrap()
+    };
+    build("warm");
+    fixture.write(
+        "src/c.cheby",
+        &format!("{C}\npub fn extra() -> Int {{\n  1\n}}\n"),
+    );
+    let warm = build("warm");
+    assert_eq!(
+        warm.lookups,
+        ["app miss", "app::b miss", "app::c miss", "app::d hit"]
+    );
+    assert_eq!(warm.parses, ["app", "app::b", "app::c"]);
+    assert_eq!(warm.files, build("cold").files);
 }
 
 /// D-2255 to D-2259: what each flag writes, and where.

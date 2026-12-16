@@ -16,9 +16,8 @@
 //!   of the module's functions that borrow something, by item
 //!   ([`MasksRecord`]).
 //! - A unit's code key ([`code_key`], D-1193): the build
-//!   ID, the settings of D-958 with the kind, whether positions are on
-//!   (`CHEBY_POSITIONS`, D-1173), the unit's identity, the module's own
-//!   masks by item, and each callee of the package in another module by
+//!   ID, the settings of D-958 with the kind, the unit's identity, the
+//!   module's own masks by item, and each callee of the package in another module by
 //!   its slot symbol, which carries its mask (D-1109). A tests unit's key
 //!   (`KeyKind::Tests`) names every callee of the package by its slot
 //!   symbol, its own module's included, since a test may call the
@@ -109,7 +108,7 @@ pub(crate) fn masks_key(identity: Key, kind: BuildKind, digest: Hash128, build: 
         .finish()
 }
 
-/// What a unit's code key covers (D-969, D-958, D-1109, D-1173).
+/// What a unit's code key covers (D-969, D-958, D-1109).
 #[derive(Clone, Debug)]
 pub(crate) struct CodeKeyInputs<'a> {
     /// The compiler's build ID.
@@ -118,9 +117,6 @@ pub(crate) struct CodeKeyInputs<'a> {
     pub part: UnitPart,
     /// The settings that change code, the build kind among them (D-958).
     pub settings: &'a Settings,
-    /// Whether source positions are on (`CHEBY_POSITIONS`, D-1173): code
-    /// records with and without positions differ.
-    pub positions: bool,
     /// The unit's code identity ([`code_identity`]).
     pub identity: Key,
     /// The masks of the module's own functions that borrow something, by
@@ -135,8 +131,7 @@ pub(crate) struct CodeKeyInputs<'a> {
 
 /// A unit's code key (D-969, D-958; D-1193): under
 /// `KeyKind::Code` for a code unit and `KeyKind::Tests` for a tests unit,
-/// the build ID, the identity, the settings, the positions switch, the
-/// own masks and the callees' slot symbols, in that order.
+/// the build ID, the identity, the settings, the own masks and the callees' slot symbols, in that order.
 pub(crate) fn code_key(inputs: &CodeKeyInputs<'_>) -> Key {
     let kind = match inputs.part {
         UnitPart::Code => KeyKind::Code,
@@ -146,7 +141,6 @@ pub(crate) fn code_key(inputs: &CodeKeyInputs<'_>) -> Key {
         .str("k1")
         .hash(inputs.identity.hash())
         .settings(inputs.settings)
-        .bytes(&[u8::from(inputs.positions)])
         .u64(u64::try_from(inputs.own.len()).unwrap_or(u64::MAX));
     for (item, mask) in inputs.own {
         b = b.str(item).u64(mask.0);

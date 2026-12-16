@@ -22,17 +22,18 @@
 use std::collections::BTreeSet;
 
 use cheby_iface::{
-    DefId, DefKind, DepView, Globals, Ice, IfaceItem, InterfaceSet, ModuleId, ModuleInterface,
-    ModuleTable, PackageId, ParamIdx, Ty, TyKind, Vis,
+    DefId, DefIndex, DefKind, DepView, Globals, Ice, IfaceItem, InterfaceSet, ModuleId,
+    ModuleInterface, ModuleTable, PackageId, ParamIdx, Placement, Ty, TyKind, Vis,
 };
 use cheby_mir::{Defs, MirOptions};
 use cheby_package::graph::{Graph, reachable};
+use cheby_package::{Target, Targets};
 use cheby_types::thir;
 
 use crate::borrowing::RecordSink;
 use crate::cache::Hash128;
 use crate::cache::front::{
-    ReferenceSummary, WarmFacts, WarmItem, WarmMain, WarmTest, warm_facts_key,
+    ReferenceSummary, WarmEntry, WarmFacts, WarmItem, WarmMain, WarmTest, warm_facts_key,
 };
 use crate::cache::index::IndexEntry;
 use crate::frontend::{CacheUse, Frontend};
@@ -250,8 +251,8 @@ pub(crate) fn misses_before_check(
 /// ([`misses_before_check`] gives no misses). A hit the back end must lower
 /// after all (an edit that only a reader's lowering reads, D-955; a body
 /// edit that changes a package-visible function's mask, D-812; a change of
-/// D-958's settings or of `CHEBY_POSITIONS`, D-1173) starts the command
-/// again with every module checked ([`Frontend::wanted_body`], D-1256).
+/// D-958's settings) is checked then, against the interfaces at hand
+/// ([`crate::second_check`], D-2369).
 ///
 /// # Errors
 ///
@@ -301,7 +302,10 @@ pub(crate) fn keys_before_check(
             .and_then(|bytes| WarmFacts::decode(&bytes));
         let read = match &facts {
             None => true,
-            Some(facts) => facts.main == WarmMain::Opaque || (build.tests && facts.tests.is_none()),
+            Some(facts) => {
+                facts.main == WarmMain::Opaque
+                    || (build.tests && facts.tests.iter().any(|t| t.entry == WarmEntry::Opaque))
+            }
         };
         if read {
             misses.body_reads.insert(module);
@@ -311,7 +315,7 @@ pub(crate) fn keys_before_check(
     // reach whose entries miss, and every package module they import,
     // transitively. A constant reached only through `main`'s entry
     // dictionary is not counted; if its entry misses, the build wants its
-    // module's body and the command starts again.
+    // module's body, and the command starts again with every module checked.
     let settings = crate::cache::consts::settings(build.mir);
     let roots = if build.tests {
         crate::cache::consts::ConstRoots::Tests
@@ -361,7 +365,7 @@ pub(crate) struct WarmModule {
     /// Its `main`, without a body: its def, its name's span and its entry.
     pub main: Option<thir::FnDef>,
     /// Its tests on native, in source order, each with its def (added to
-    /// its decoded interface, [`add_hidden`]), name, span and entry, and an
+    /// its decoded interface, [`placement`]), name, span and entry, and an
     /// empty body that nothing lowers: a hit's tests unit comes from its
     /// record.
     pub tests: Vec<thir::TestDef>,
@@ -372,8 +376,7 @@ pub(crate) struct WarmModule {
 /// function's parent is as private as it, D-1121).
 fn private_items(iface: &ModuleInterface, globals: &Globals) -> Vec<WarmItem> {
     let mut out: Vec<WarmItem> = Vec::new();
-    let mut at: std::collections::BTreeMap<cheby_iface::DefIndex, u32> =
-        std::collections::BTreeMap::new();
+    let mut at: std::collections::BTreeMap<DefIndex, u32> = std::collections::BTreeMap::new();
     for (index, item) in iface.items.iter_enumerated() {
         if item.vis != Vis::Priv || item.kind == DefKind::Test {
             continue;
@@ -392,6 +395,7 @@ fn private_items(iface: &ModuleInterface, globals: &Globals) -> Vec<WarmItem> {
             at.insert(index, n);
         }
         out.push(WarmItem {
+            at: index.as_u32(),
             kind: kind_tag(item.kind),
             name: globals.names.get(item.name).to_owned(),
             parent,
@@ -401,94 +405,91 @@ fn private_items(iface: &ModuleInterface, globals: &Globals) -> Vec<WarmItem> {
     out
 }
 
-/// Adds what no encoding holds of the hit whose front identity is `f2` and
-/// whose file is `file` to its decoded interface `iface`, from its warm
-/// facts, after its items: its private items (D-953), without signatures
-/// (`ItemSig::Error`, told from an item in error by
-/// [`ModuleInterface::is_hidden`]: a warm build lowers nothing against them,
-/// and a module checked against them that names one reports E0043 and is
-/// checked again on fresh interfaces, D-1136), and its tests as the
-/// resolver gives them (private, on native, `ItemSig::Test`). Returns the
-/// facts, read once ([`warm_module`] takes them); `None`, adding nothing,
-/// when they are missing or malformed (the front end then starts again).
-///
-/// # Errors
-///
-/// An [`Ice`] if the interface refuses an item.
-pub(crate) fn add_hidden(
-    store: &crate::cache::Store,
-    f2: Hash128,
-    file: cheby_diag::FileId,
-    globals: &Globals,
-    iface: &mut ModuleInterface,
-) -> Result<Option<WarmFacts>, Ice> {
-    let Some(facts) = store
+/// The warm facts of the hit whose front identity is `f2`; `None` when the
+/// store has none or they are malformed.
+pub(crate) fn read_facts(store: &crate::cache::Store, f2: Hash128) -> Option<WarmFacts> {
+    store
         .get_record(&warm_facts_key(f2, store.build_id()))
         .ok()
         .flatten()
         .and_then(|bytes| WarmFacts::decode(&bytes))
-    else {
-        return Ok(None);
+}
+
+/// Where the items of the hit with `facts`, whose file is `file`, go in its
+/// decoded interface: each where a check of its source puts it (D-2370),
+/// with what no encoding holds among them. Those are its private items
+/// (D-953), without signatures (`ItemSig::Error`, told from an item in error
+/// by [`ModuleInterface::is_hidden`]: a warm build lowers nothing against
+/// them, and a module checked against them that names one reports E0043 and
+/// is checked again on fresh interfaces, D-1136), and its tests, as the
+/// resolver gives them. `None` for malformed facts (an unknown kind, a
+/// parent that is not in the list).
+pub(crate) fn placement(
+    facts: &WarmFacts,
+    file: cheby_diag::FileId,
+    globals: &Globals,
+) -> Option<Placement> {
+    let span = |(start, len)| {
+        Some(cheby_diag::Span::new(
+            file,
+            cheby_diag::TextRange::at(start, len),
+        ))
     };
-    // Malformed facts (an unknown kind, a child before its parent) add
-    // nothing.
-    let well_formed = facts.private.iter().enumerate().all(|(n, item)| {
-        kind_of_tag(item.kind).is_some()
-            && item
-                .parent
-                .is_none_or(|p| usize::try_from(p).is_ok_and(|p| p < n))
-    });
-    if !well_formed {
-        return Ok(None);
-    }
-    let mut pushed: Vec<cheby_iface::DefIndex> = Vec::with_capacity(facts.private.len());
+    let mut left_out = Vec::with_capacity(facts.private.len().saturating_add(facts.tests.len()));
     for item in &facts.private {
-        let Some(kind) = kind_of_tag(item.kind) else {
-            return Ok(None);
-        };
         let parent = match item.parent {
             None => None,
-            Some(p) => Some(
-                *usize::try_from(p)
-                    .ok()
-                    .and_then(|p| pushed.get(p))
-                    .ok_or_else(|| Ice::new("a private item before its parent"))?,
-            ),
+            Some(p) => {
+                let parent = facts.private.get(usize::try_from(p).ok()?)?;
+                Some(DefIndex::from_u32(parent.at))
+            }
         };
-        pushed.push(iface.push_hidden(IfaceItem {
-            name: globals.names.intern(&item.name),
-            kind,
-            vis: Vis::Priv,
-            parent,
-            span: Some(cheby_diag::Span::new(
-                file,
-                cheby_diag::TextRange::at(item.span.0, item.span.1),
-            )),
-            targets: cheby_package::Targets::ALL,
-            deprecated: None,
-            sig: cheby_iface::ItemSig::Error,
-        })?);
+        left_out.push((
+            DefIndex::from_u32(item.at),
+            IfaceItem {
+                name: globals.names.intern(&item.name),
+                kind: kind_of_tag(item.kind)?,
+                vis: Vis::Priv,
+                parent,
+                span: span(item.span),
+                targets: Targets::ALL,
+                deprecated: None,
+                sig: cheby_iface::ItemSig::Error,
+            },
+        ));
     }
-    for test in facts.tests.iter().flatten() {
-        iface.push(IfaceItem {
-            name: globals.names.intern(&test.name),
-            kind: DefKind::Test,
-            vis: Vis::Priv,
-            parent: None,
-            span: Some(cheby_diag::Span::new(
-                file,
-                cheby_diag::TextRange::at(test.span.0, test.span.1),
-            )),
-            targets: cheby_package::Targets::only(cheby_package::Target::Native),
-            deprecated: None,
-            sig: cheby_iface::ItemSig::Test,
-        })?;
+    for test in &facts.tests {
+        left_out.push((
+            DefIndex::from_u32(test.at),
+            IfaceItem {
+                name: globals.names.intern(&test.name),
+                kind: DefKind::Test,
+                vis: Vis::Priv,
+                parent: None,
+                span: span(test.span),
+                targets: match test.targets {
+                    (true, true) => Targets::ALL,
+                    (true, false) => Targets::only(Target::Native),
+                    (false, true) => Targets::only(Target::Js),
+                    (false, false) => return None,
+                },
+                deprecated: None,
+                sig: cheby_iface::ItemSig::Test,
+            },
+        ));
     }
-    Ok(Some(facts))
+    Some(Placement {
+        encoded: facts
+            .encoded
+            .iter()
+            .map(|&at| DefIndex::from_u32(at))
+            .collect(),
+        left_out,
+    })
 }
 
 /// The warm module of package hit `module`, whose file is `file`, from its
-/// warm `facts` ([`add_hidden`] read them) against `naming`'s interfaces
+/// warm `facts` ([`read_facts`]) against `naming`'s interfaces
 /// (its own decoded one included); `None` when they name what the
 /// interfaces lack: the front end then starts again, checking every
 /// module.
@@ -518,22 +519,16 @@ pub(crate) fn warm_module(
             })
         }
     };
-    // The tests [`add_hidden`] put after the decoded items, in order.
-    let iface = naming.set.get(module)?;
-    let defs: Vec<DefId> = iface
-        .items
-        .iter_enumerated()
-        .filter(|(_, it)| it.kind == DefKind::Test)
-        .map(|(index, _)| DefId::new(module, index))
-        .collect();
-    let facts_tests = facts.tests.unwrap_or_default();
-    if defs.len() != facts_tests.len() {
-        return None;
-    }
-    let mut tests = Vec::with_capacity(defs.len());
-    for (def, test) in defs.into_iter().zip(facts_tests) {
+    let mut tests = Vec::with_capacity(facts.tests.len());
+    for test in facts.tests {
+        let entry = match test.entry {
+            // `cheby test` checks a module with an opaque entry, and no
+            // other command reads its tests.
+            WarmEntry::None | WarmEntry::Opaque => continue,
+            WarmEntry::Entry(entry) => entry,
+        };
         tests.push(thir::TestDef {
-            def,
+            def: DefId::new(module, DefIndex::from_u32(test.at)),
             name: test.name.into_boxed_str(),
             span: cheby_diag::Span::new(file, cheby_diag::TextRange::at(test.span.0, test.span.1)),
             body: thir::Body {
@@ -543,7 +538,7 @@ pub(crate) fn warm_module(
                 value: thir::ExprId::from_u32(0),
                 ret: Ty::NIL,
             },
-            entry: naming.decode_entry(&test.entry)?,
+            entry: naming.decode_entry(&entry)?,
         });
     }
     Some(WarmModule {
@@ -584,7 +579,7 @@ pub(crate) fn store_facts(front: &Frontend) -> Result<(), Ice> {
             Some(f) => {
                 // The entry is lowered against `main`'s signature, and a
                 // warm interface holds none for a private item
-                // ([`add_hidden`]), so such a `main` is opaque.
+                // ([`placement`]), so such a `main` is opaque.
                 let item = checked
                     .interface
                     .item(f.def.index)
@@ -601,34 +596,82 @@ pub(crate) fn store_facts(front: &Frontend) -> Result<(), Ice> {
                 }
             }
         };
-        let tests: Option<Vec<WarmTest>> = checked
-            .thir
-            .tests
-            .iter()
-            .filter(|t| crate::test::on_native(front, t))
-            .map(|t| {
-                Some(WarmTest {
-                    name: t.name.to_string(),
-                    span: (t.span.range.start(), t.span.range.len()),
-                    entry: naming.encode_entry(&t.entry)?,
-                })
-            })
+        let private = private_items(&checked.interface, &front.globals);
+        let tests = warm_tests(front, checked, &naming);
+        let encoded: Vec<u32> = cheby_iface::encoded_order(&checked.interface, &front.globals)?
+            .into_iter()
+            .map(DefIndex::as_u32)
             .collect();
+        let placed = encoded
+            .len()
+            .saturating_add(private.len())
+            .saturating_add(tests.len());
+        if placed != checked.interface.items.len() {
+            return Err(Ice::new(format!(
+                "the warm facts of {module:?} place {placed} of its {} items",
+                checked.interface.items.len()
+            )));
+        }
         let facts = WarmFacts {
             summaries,
             main,
             tests,
-            private: private_items(&checked.interface, &front.globals),
+            private,
+            encoded,
         };
         let _ = store.put_record(&key, &facts.encode());
     }
     Ok(())
 }
 
+/// The tests of `checked`, in item order. A dependency's have no body, since
+/// they are no part of its user's build (D-1894).
+fn warm_tests(
+    front: &Frontend,
+    checked: &crate::frontend::Checked,
+    naming: &Naming<'_>,
+) -> Vec<WarmTest> {
+    let bodies: std::collections::BTreeMap<DefIndex, &thir::TestDef> = checked
+        .thir
+        .tests
+        .iter()
+        .map(|test| (test.def.index, test))
+        .collect();
+    checked
+        .interface
+        .items
+        .iter_enumerated()
+        .filter(|(_, item)| item.kind == DefKind::Test)
+        .map(|(index, item)| {
+            let test = bodies.get(&index).copied();
+            WarmTest {
+                at: index.as_u32(),
+                name: front.globals.names.get(item.name).to_owned(),
+                span: test
+                    .map(|t| t.span)
+                    .or(item.span)
+                    .map_or((0, 0), |s| (s.range.start(), s.range.len())),
+                targets: (
+                    item.targets.contains(Target::Native),
+                    item.targets.contains(Target::Js),
+                ),
+                entry: test.filter(|t| crate::test::on_native(front, t)).map_or(
+                    WarmEntry::None,
+                    |t| {
+                        naming
+                            .encode_entry(&t.entry)
+                            .map_or(WarmEntry::Opaque, WarmEntry::Entry)
+                    },
+                ),
+            }
+        })
+        .collect()
+}
+
 /// The names a warm `main`'s entry is encoded and decoded with: module
 /// paths, item kinds and names (`Parent::name` for a constructor or an
-/// interface function), never a `DefId` (D-264), since a decoded interface
-/// numbers items in encoded order (D-1121).
+/// interface function), never a `DefId` (D-264), whose module part is an id
+/// of this process.
 pub(crate) struct Naming<'a> {
     /// Every module of the build.
     pub modules: &'a ModuleTable,

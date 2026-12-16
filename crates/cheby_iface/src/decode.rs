@@ -78,8 +78,9 @@ impl std::error::Error for DecodeError {}
 /// D-953: decodes section H (CHBI) of `module`, of package `package`,
 /// into an interface, re-interning names and types into `globals`,
 /// resolving module paths through `modules` and references into other
-/// modules through `deps`, and numbering items in encoded order. The
-/// interface's `hash` is the hash of `h`.
+/// modules through `deps`, and numbering items in encoded order
+/// ([`decode_placed`] numbers them as the source does). The interface's
+/// `hash` is the hash of `h`.
 ///
 /// `deps` must read every module the encoding refers to; a dependency's
 /// interface is decoded and published before its dependents'.
@@ -99,6 +100,111 @@ pub fn decode_interface(
     modules: &ModuleTable,
     globals: &Globals,
 ) -> Result<ModuleInterface, DecodeError> {
+    let items = decode_items(module, h, deps, modules, globals, None)?;
+    interface_of(
+        module,
+        package,
+        h,
+        items.into_iter().map(|(_, item)| item).collect(),
+    )
+}
+
+/// Where the items of an interface go that [`decode_placed`] numbers as the
+/// module's source does, and the items its encoding leaves out.
+#[derive(Clone, Debug, Default)]
+pub struct Placement {
+    /// The index of each item of the encoding, in encoded order
+    /// ([`crate::encoded_order`]).
+    pub encoded: Vec<DefIndex>,
+    /// The private items and the tests, which no encoding holds (D-953,
+    /// D-1121), each with its index. One whose signature is
+    /// [`crate::ItemSig::Error`] is hidden ([`ModuleInterface::is_hidden`]).
+    pub left_out: Vec<(DefIndex, IfaceItem)>,
+}
+
+/// [`decode_interface`] with the items numbered as a check of the module's
+/// source numbers them (D-2370): each where `placement` says, the items the
+/// encoding leaves out among them, and each item of the encoding with its
+/// span in `file` from `spans`, an artifact's section S in encoded order
+/// ([`apply_spans`]). A `DefId` into the interface then names the same item
+/// before and after the module is checked from source.
+///
+/// # Errors
+///
+/// As [`decode_interface`], and [`DecodeError::Malformed`] if `placement`
+/// does not give each index below the number of items once, or `spans` does
+/// not have one entry per item of the encoding.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the inputs of `decode_interface` and `apply_spans`, and the placement"
+)]
+pub fn decode_placed(
+    module: ModuleId,
+    package: PackageId,
+    h: &[u8],
+    deps: &DepView<'_>,
+    modules: &ModuleTable,
+    globals: &Globals,
+    placement: Placement,
+    (file, spans): (FileId, &[Option<(u32, u32)>]),
+) -> Result<ModuleInterface, DecodeError> {
+    let Placement { encoded, left_out } = placement;
+    let mut items = decode_items(module, h, deps, modules, globals, Some(&encoded))?;
+    if items.len() != encoded.len() || items.len() != spans.len() {
+        return Err(DecodeError::Malformed(
+            "the placement does not match the items",
+        ));
+    }
+    for ((_, item), &span) in items.iter_mut().zip(spans) {
+        item.span = span.map(|span| span_in(file, span));
+    }
+    let hidden: Vec<DefIndex> = left_out
+        .iter()
+        .filter(|(_, item)| matches!(item.sig, ItemSig::Error))
+        .map(|&(index, _)| index)
+        .collect();
+    items.extend(left_out);
+    items.sort_by_key(|&(index, _)| index);
+    let mut placed = Vec::with_capacity(items.len());
+    for (index, item) in items {
+        if index != next_index(&placed)? {
+            return Err(DecodeError::Malformed(
+                "the placement does not number the items",
+            ));
+        }
+        placed.push(item);
+    }
+    let mut iface = interface_of(module, package, h, placed)?;
+    for index in hidden {
+        iface.hide(index);
+    }
+    Ok(iface)
+}
+
+/// The interface of `module` with `items`, decoded from `h`.
+fn interface_of(
+    module: ModuleId,
+    package: PackageId,
+    h: &[u8],
+    items: Vec<IfaceItem>,
+) -> Result<ModuleInterface, DecodeError> {
+    let items = IndexVec::from_raw(items).map_err(|_| DecodeError::Malformed("too many items"))?;
+    let mut iface = ModuleInterface::new(module, package, items)
+        .map_err(|_| DecodeError::Malformed("an item's parent comes after it"))?;
+    iface.hash = Some(crate::hash_encoding(h));
+    Ok(iface)
+}
+
+/// The items of the encoding `h`, in encoded order, each with its index:
+/// its place in that order, or the one `places` gives for that place.
+fn decode_items(
+    module: ModuleId,
+    h: &[u8],
+    deps: &DepView<'_>,
+    modules: &ModuleTable,
+    globals: &Globals,
+    places: Option<&[DefIndex]>,
+) -> Result<Vec<(DefIndex, IfaceItem)>, DecodeError> {
     let raw = parse(h)?;
     let own_path = modules
         .get(module)
@@ -110,7 +216,7 @@ pub fn decode_interface(
     if raw.path.len() != own_path.len() || raw.path.iter().zip(own_path).any(|(a, b)| a != b) {
         return Err(DecodeError::Malformed("the encoding is another module's"));
     }
-    let numbering = Numbering::new(&raw.items)?;
+    let numbering = Numbering::new(&raw.items, places)?;
     let mut cx = Resolver {
         module,
         deps,
@@ -120,10 +226,11 @@ pub fn decode_interface(
         tys: Vec::new(),
     };
     cx.resolve_types(&raw.tys)?;
-    let mut items: Vec<IfaceItem> = Vec::new();
+    let mut items: Vec<(DefIndex, IfaceItem)> = Vec::new();
     for item in &raw.items {
-        let index = next_index(&items)?;
-        items.push(IfaceItem {
+        let index = place(items.len(), places)?;
+        let sig = cx.sig(&item.sig, index, None)?;
+        let decoded = IfaceItem {
             name: globals.names.intern(item.name),
             kind: item.kind,
             vis: item.vis,
@@ -131,8 +238,9 @@ pub fn decode_interface(
             span: None,
             targets: item.targets,
             deprecated: item.deprecated.map(Into::into),
-            sig: cx.sig(&item.sig, index, None)?,
-        });
+            sig,
+        };
+        items.push((index, decoded));
         let (children, kind): (&[(&str, RawSig<'_>)], DefKind) = match &item.sig {
             RawSig::Type {
                 kind: RawTypeKind::Adt(ctors),
@@ -149,8 +257,9 @@ pub fn decode_interface(
             | RawSig::Error => (&[], DefKind::Fn),
         };
         for (name, sig) in children {
-            let child = next_index(&items)?;
-            items.push(IfaceItem {
+            let child = place(items.len(), places)?;
+            let sig = cx.sig(sig, child, Some(index))?;
+            let decoded = IfaceItem {
                 name: globals.names.intern(name),
                 kind,
                 vis: item.vis,
@@ -158,15 +267,12 @@ pub fn decode_interface(
                 span: None,
                 targets: item.targets,
                 deprecated: item.deprecated.map(Into::into),
-                sig: cx.sig(sig, child, Some(index))?,
-            });
+                sig,
+            };
+            items.push((child, decoded));
         }
     }
-    let items = IndexVec::from_raw(items).map_err(|_| DecodeError::Malformed("too many items"))?;
-    let mut iface = ModuleInterface::new(module, package, items)
-        .map_err(|_| DecodeError::Malformed("an item's parent comes after it"))?;
-    iface.hash = Some(crate::hash_encoding(h));
-    Ok(iface)
+    Ok(items)
 }
 
 /// Gives the items of a decoded interface their spans from an artifact's
@@ -191,15 +297,33 @@ pub fn apply_spans(
         let index = u32::try_from(index)
             .map(DefIndex::from_u32)
             .map_err(|_| DecodeError::Malformed("too many items"))?;
-        let span = span.map(|(start, len)| {
-            let start = TextSize::from(start);
-            Span::new(file, TextRange::at(start, TextSize::from(len)))
-        });
+        let span = span.map(|span| span_in(file, span));
         iface
             .set_span(index, span)
             .map_err(|_| DecodeError::Malformed("the span section does not match the items"))?;
     }
     Ok(())
+}
+
+/// The span of an artifact's section S in `file`.
+fn span_in(file: FileId, (start, len): (u32, u32)) -> Span {
+    Span::new(
+        file,
+        TextRange::at(TextSize::from(start), TextSize::from(len)),
+    )
+}
+
+/// The index of the item at `at` in encoded order: `at`, or the one that
+/// `places` gives it.
+fn place(at: usize, places: Option<&[DefIndex]>) -> Result<DefIndex, DecodeError> {
+    match places {
+        Some(places) => places.get(at).copied().ok_or(DecodeError::Malformed(
+            "the placement does not match the items",
+        )),
+        None => u32::try_from(at)
+            .map(DefIndex::from_u32)
+            .map_err(|_| DecodeError::Malformed("too many items")),
+    }
 }
 
 fn next_index(items: &[IfaceItem]) -> Result<DefIndex, DecodeError> {
@@ -781,15 +905,17 @@ struct Numbering<'a> {
 }
 
 impl<'a> Numbering<'a> {
-    fn new(items: &[RawItem<'a>]) -> Result<Self, DecodeError> {
+    /// The numbering of `items`: their places in encoded order, or those
+    /// that `places` gives for them.
+    fn new(items: &[RawItem<'a>], places: Option<&[DefIndex]>) -> Result<Self, DecodeError> {
         let mut out = Self {
             types: FxHashMap::default(),
             values: FxHashMap::default(),
             children: FxHashMap::default(),
         };
-        let mut next: u32 = 0;
-        let bump = |next: &mut u32| -> Result<DefIndex, DecodeError> {
-            let index = DefIndex::from_u32(*next);
+        let mut next: usize = 0;
+        let bump = |next: &mut usize| -> Result<DefIndex, DecodeError> {
+            let index = place(*next, places)?;
             *next = next
                 .checked_add(1)
                 .ok_or(DecodeError::Malformed("too many items"))?;

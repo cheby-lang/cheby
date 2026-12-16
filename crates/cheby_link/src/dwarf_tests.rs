@@ -335,8 +335,7 @@ fn dwarf_two_replays_identical() {
     }
 }
 
-/// A record without positions, as with `CHEBY_POSITIONS=off`, gets no
-/// DWARF section, and its object is what replay wrote before D-938.
+/// A record without positions gets no DWARF section, and its object is what replay wrote before D-938.
 #[test]
 fn dwarf_none_without_positions() {
     let mut plain = record();
