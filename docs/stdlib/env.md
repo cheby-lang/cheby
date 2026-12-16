@@ -52,7 +52,7 @@ fn usage() -> String {
 }
 ```
 
-Under `cheby run` and `cheby test`, `program_name` returns the package's name from `cheby.toml`, so usage messages are the same on every machine. In a REPL session it returns the package's name too, or `repl` outside a package, and `args` returns an empty list (D-612). Otherwise it returns the first argument as the operating system passes it, with invalid UTF-8 replaced (D-311, D-369). What it returns on JS hosts is specified in tier 3.
+Under `cheby run` and `cheby test`, `program_name` returns the package's name from `cheby.toml`, so usage messages are the same on every machine. In a REPL session it returns the package's name too, or `repl` outside a package, and `args` returns an empty list (D-612). Otherwise it returns the first argument as the operating system passes it, with invalid UTF-8 replaced (D-311, D-369). On JS the same holds under `cheby run` and `cheby test`. A JS build that a host runs directly returns the path of its entry file as the host gives it on Node and Bun, and the package's name in a browser, where `args` is empty and no variable is set unless `run` was given them ([§12.3.4](../spec/12-targets-and-ffi.md#1234-js-hosts), D-2274).
 
 _Note:_ in the reference implementation, the command that runs entries as the program, `cheby run`, `cheby test` or the REPL, sets the arguments and the name before any of them runs, and a name left empty selects the fallback above (D-578). While `cargo xtask test-std` runs the standard library's tests, `program_name` returns `std_self_test` (D-599). The REPL calls `set_program` with no arguments when the session starts (D-612).
 
@@ -107,4 +107,4 @@ fn config_path(relative: String) -> Result<String, io::Error> {
 }
 ```
 
-On JS hosts it is `process.cwd()`, and hosts without a process follow OQ-P14.
+On Node and Bun it is `process.cwd()`. In a browser, which has no working directory, it is `Err` for which [`io::is_unsupported`](io.md#is_unsupported) holds (D-2274).

@@ -29,7 +29,7 @@ The tiers are seeded from what the examples use. The function lists are the exam
 
 ### Tier 1: before M1
 
-Drafted in [`docs/stdlib/`](../stdlib/README.md) (D-294 to D-352). The drafts marked their remaining gaps as `OQ-<module>-<n>` (D-352), settled by D-353 to D-409, except OQ-io-3 and OQ-env-1, which are deferred to tier 3 as OQ-P14.
+Drafted in [`docs/stdlib/`](../stdlib/README.md) (D-294 to D-352). The drafts marked their remaining gaps as `OQ-<module>-<n>` (D-352), settled by D-353 to D-409, except OQ-io-3 and OQ-env-1, which were deferred to tier 3 as OQ-P14 and are settled by D-2274.
 
 | Module               | Spec file                                      | Contents                                                                                                                                                                                                                                                     |
 | -------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -81,7 +81,7 @@ Drafted in [`docs/stdlib/`](../stdlib/README.md) and logged as D-981 to D-1024 i
 - No tier-3 kernel joins the kernels that constants may call. `std::time`'s pure functions and `std::http`'s builders and accessors run in constants (D-991). Tier 3 adds nothing to `std::env` (D-988).
 - Std's own tests of `std::net` and `std::http` run over loopback with ports the operating system chooses (D-990).
 
-Tier 3 also covers the JS side of every earlier module: the `.mjs` kernels, and IO through the host's asynchronous APIs with `@async` (D-188). Every tier-3 kernel declares its JS binding now, and the `.mjs` files follow in M4 (D-986). What file IO, standard input and `std::env` do on JS hosts, including those without a process such as browsers, is OQ-P14 (OQ-io-3, OQ-env-1).
+Tier 3 also covers the JS side of every earlier module: the `.mjs` kernels, and IO through the host's asynchronous APIs with `@async` (D-188). Every tier-3 kernel declares its JS binding now, and the `.mjs` files follow in M4 (D-986). What file IO, standard input and `std::env` do on JS hosts, including those without a process such as browsers, was OQ-P14 (OQ-io-3, OQ-env-1), settled by D-2273 to D-2275: files and output are synchronous on Node and Bun, standard input is `@async`, a browser fails what it lacks with `io::is_unsupported`, and Node and Bun run `std::http`'s own code over sockets.
 
 ### Tier 4: before M4
 

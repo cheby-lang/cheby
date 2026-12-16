@@ -301,7 +301,7 @@ test "write_file_bytes needs the directory to exist" {
 }
 ```
 
-What the file functions and `read_line` do on a host without a file system or standard input, such as a browser, is OQ-P14, which M4 settles together with the JS side of every module. The direction is that they fail there with a new kind of error rather than panic.
+On Node and Bun the file functions and the writes to standard output and standard error are synchronous calls of the host, so they are not suspension points there, while `read_line` suspends its fiber until a line arrives (D-2273). On a host without a file system, such as a browser, the file functions fail with an error for which [`is_unsupported`](#is_unsupported) holds. Standard input is at its end there, so `read_line` returns as it does at the end of input, and standard output and standard error go to the page's console, unless `run` was given other streams ([§12.3.4](../spec/12-targets-and-ffi.md#1234-js-hosts), D-2274).
 
 ## Streams
 
@@ -411,6 +411,7 @@ Each kind of failure that has a predicate below has a fixed text, the same on ev
 | `is_closed`              | `closed`              | all `std::file` functions on a handle, `std::net` ones on a socket but `local_port`, `std::process` ones on a child or a pipe |
 | `is_invalid_input`       | `invalid input`       | `std::file`, `std::net`, `http::serve`, `std::process` and this module's file functions                                       |
 | `is_broken_pipe`         | `broken pipe`         | `process::write_bytes`, `write` and `write_line`                                                                              |
+| `is_unsupported`         | `unsupported`         | in a browser: `std::file`, `std::net`, the runners of `std::process`, `http::serve` and `env::current_dir`                    |
 
 `std::http` returns these through `http::io_error` (D-1016). Every other failure keeps the operating system's own message, or the text given to [`other`](#other) (D-1072).
 
@@ -723,6 +724,16 @@ test "a write to a child that has ended is a broken pipe" {
 ```
 
 The test of [`process::write_bytes`](process.md#write_bytes) shows it too.
+
+### `is_unsupported`
+
+```cheby
+pub fn is_unsupported(error: Error) -> Bool
+```
+
+Tells whether `error` means that the host cannot do the operation at all. Only a JS host without files, sockets or processes causes it, which is a browser: there every function of `std::file` and `std::net`, the file functions of this module, every function of `std::process` that starts a program, `http::serve` and `env::current_dir` fail with it ([§12.3.4](../spec/12-targets-and-ffi.md#1234-js-hosts), D-2274). No function fails with it on native, on Node or on Bun. Its text is `unsupported`. It comes with M4's JS runtime, and a browser smoke test pins it (D-2286).
+
+- **Cost:** O(1). Informative.
 
 ### `show`
 

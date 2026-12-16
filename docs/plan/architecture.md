@@ -22,7 +22,7 @@ cheby/
     cheby_codegen_clif/   MIR to Cranelift IR, shared by JIT and AOT
     cheby_jit/            JIT module, indirection table, loading of code records
     cheby_link/           objects replayed from code records, program object, C compiles, linking (M3)
-    cheby_js/             JS emitter and suspension analysis (M4)
+    cheby_js/             JS emitter, suspension analysis, the bundle's joiner and minifier (M4)
     cheby_runtime/        native runtime, an rlib
     cheby_rt_exe/         runtime archive of executables: mimalloc and cheby_runtime, a staticlib (M3)
     cheby_driver/         build graph, parallel scheduling, build cache
@@ -304,7 +304,7 @@ Every allocation request that cannot be served ends in `cheby_runtime::alloc::ou
 
 Each accounting domain also counts allocations and the path each in-place operation took: list pushes and other root updates in place or copied, string appends in place, grown or copied, `String` and `Bytes` kernels in place, grown or copied, and map and set updates in place or copied. In M1 counting is always on; from M2 these event counters count only when `CHEBY_RT_STATS=1` is set or a test turns them on, while the accounting of objects and bytes is unchanged (D-768). With `CHEBY_RT_STATS=1`, read once per process, `cheby run` writes to standard error after `main` the line `runtime stats: main <time>, <n> entries <time>, peak <bytes> bytes`, then one line per counter. `CHEBY_RT_POISON=0` turns off the poisoning that the runtime's own unit tests use by default. Both are developer tools whose output is not a stable interface, and no program can observe the counters (D-635).
 
-The JS runtime in `runtime-js/` mirrors this split: JS kernels for collections and strings (D-274), a cooperative fiber scheduler, channels, selectors, timers and handle reference counting (D-100).
+The JS runtime in `runtime-js/` mirrors this split: JS kernels for collections and strings (D-274), a cooperative fiber scheduler, channels, selectors, timers and handle reference counting (D-100). Its scheduler returns to the host after a time slice and changes its state only in its driver, so the engine's stack error can become the panic `stack overflow` (D-2270, D-2277). It hashes with HalfSipHash-1-3 (D-2283), exports the helpers of `cheby:ffi` (D-2265) and `run` (D-2254), and its files are written in the module forms that the bundle's joiner takes (D-2256). It is embedded in the `cheby` binary and copied into every JS build (D-2255).
 
 The subsections below describe what M2 adds. The [M2 design](../decisions/LOG.md#2026-10-11-m2-design) session logs the decisions, and [m2-runtime.md](m2-runtime.md) the packages that build them.
 

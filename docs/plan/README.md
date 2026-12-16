@@ -593,6 +593,15 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2227    | Network tests live in `std::gen::web`; a loopback ping-pong and a size are read for information     |
 | D-2248    | A call modulo cons builds around a `Nil` hole and jumps to a destination-passing clone, `mcons`     |
 | D-2251    | On JS the clone of a call modulo cons is a loop that writes its hole; an exit item of M4            |
+| D-2252    | JS hosts are Node 24+, Bun 1.2+ and browsers; Deno leaves v1 and M4's exit criteria                 |
+| D-2256    | `--bundle` joins hand-written JS by our own joiner over limited forms; a JS parser in `cheby`       |
+| D-2262    | OQ-P15: `cheby test --target js` runs `-j N` host processes by module under the parent's report     |
+| D-2263    | All of property testing is built on JS in M4, the simulated network included                        |
+| D-2273    | OQ-P14: files and output synchronous on Node and Bun, standard input `@async`                       |
+| D-2275    | Node and Bun run std's HTTP code over `./net.mjs`; only a browser binds `fetch`                     |
+| D-2281    | A higher-order function may be emitted plain and as a generator; its cache key holds the variant    |
+| D-2282    | On JS a trampoline only for tail calls that can close a cycle, found per module                     |
+| D-2286    | Examples and UI run tests run on Node; CI on Node 24 and Bun; a browser smoke test, three engines   |
 
 ## Open questions
 
@@ -613,5 +622,5 @@ Each open question is answered through a decision-log entry before the task that
 | OQ-P11 | Whether the D-247 latency budget, from a one-function edit to `main` running, holds with the M3 cache                                  | M3 exit   | D-1315                     |
 | OQ-P12 | Whether the release-to-debug ratio of D-267 holds                                                                                      | M6        | open                       |
 | OQ-P13 | The factor by which a Cheby collection may be slower than a Rust kernel before it moves (D-274, D-336)                                 | M2 exit   | D-854, D-855               |
-| OQ-P14 | File IO, standard input and `std::env` on JS hosts, including hosts without a process such as browsers (OQ-io-3, OQ-env-1)             | M4 start  | open                       |
-| OQ-P15 | How tests run on JS: a JS form of `cheby test`, its flags and the failure file there (D-1846)                                          | M4, 4.3   | open                       |
+| OQ-P14 | File IO, standard input and `std::env` on JS hosts, including hosts without a process such as browsers (OQ-io-3, OQ-env-1)             | M4 start  | D-2273, D-2274, D-2275     |
+| OQ-P15 | How tests run on JS: a JS form of `cheby test`, its flags and the failure file there (D-1846)                                          | M4, 4.3   | D-2260, D-2262, D-2263     |
