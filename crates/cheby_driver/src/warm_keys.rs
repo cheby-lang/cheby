@@ -512,6 +512,7 @@ pub(crate) fn warm_module(
                 def: DefId::new(module, index),
                 span: cheby_diag::Span::new(file, cheby_diag::TextRange::at(span.0, span.1)),
                 native_external: None,
+                js_external: None,
                 body: None,
                 entry: Some(naming.decode_entry(&entry)?),
             })

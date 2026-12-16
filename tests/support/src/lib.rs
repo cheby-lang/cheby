@@ -5,7 +5,7 @@
 //! running commands with a timeout scaled by `CHEBY_HARNESS_SCALE`, the
 //! thread variants of the conformance trials (D-722, docs/plan/testing.md),
 //! each harness's fresh `CHEBY_CACHE` (D-959), the `@aot` trial of the
-//! conformance harness (D-1025), the HTTP fixture of the examples
+//! conformance harness (D-1025), the `@js` trials (D-2286), the HTTP fixture of the examples
 //! (D-1027), the repositories of their git dependencies (D-1889), sessions
 //! with a server (D-1892), and the language server harness's client, golden tests and
 //! diagnostics parity (D-1352, D-1348).
@@ -17,6 +17,7 @@ pub mod example;
 pub mod git_fixture;
 pub mod golden;
 pub mod http_fixture;
+pub mod js;
 pub mod lsp;
 pub mod milestone;
 pub mod platform;

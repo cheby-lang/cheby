@@ -108,6 +108,7 @@ fn consumed_by(stmt: &Stmt) -> Vec<Local> {
         }
         Rvalue::Use(_)
         | Rvalue::CallForeign { .. }
+        | Rvalue::CallJs { .. }
         | Rvalue::CallRuntime { .. }
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }

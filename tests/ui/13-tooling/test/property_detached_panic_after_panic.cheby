@@ -3,6 +3,7 @@
 // @command: test
 // @flags: --seed 1
 // @decisions: D-2090, D-2049
+// @native-only: its token replays a schedule of native (D-1835)
 //! A case's body panics while a detached fiber is held right before a panic. The body's own panic
 //! is the case's ending. The detached fiber panics only later, when the finish gives it the turn,
 //! and a detached panic in the finish after a failing body is dropped: the report shows the body's

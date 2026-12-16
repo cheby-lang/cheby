@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1048, D-1573
+// @native-only: it reads results of `Int` past 2^53, which panic on `js` (D-132)
 //! When an inner `random::with_generator` fails inside an outer stream, the
 //! scope or the timeout that catches the failure makes the outer stream
 //! current again, in the state it had reached when the inner one started:

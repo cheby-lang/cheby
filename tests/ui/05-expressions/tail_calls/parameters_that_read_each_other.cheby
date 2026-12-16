@@ -1,0 +1,27 @@
+// @mode: run-pass
+// @decisions: D-015, D-232
+//! A tail call to itself gives all its parameters their new values at once
+//! (§5.15.3). Here one value reads a parameter that gets a constant, and
+//! another reads the parameter that the first one is for.
+
+import std::io
+
+fn turn(n: Int, a: Float, b: Float, c: Float) -> Float {
+  case n {
+    0 => a * 10000.0 + b * 100.0 + c
+    _ => turn(n - 1, 1.0, a + c, b)
+  }
+}
+
+fn rotate(n: Int, a: String, b: String, c: String) -> String {
+  case n {
+    0 => a + b + c
+    _ => rotate(n - 1, b, c, a)
+  }
+}
+
+fn main() {
+  let turned = turn(5, 2.0, 3.0, 4.0)
+  let rotated = rotate(4, "x", "y", "z")
+  io::println("{turned} {rotated}")
+}

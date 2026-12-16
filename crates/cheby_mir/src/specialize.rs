@@ -156,6 +156,8 @@ fn clone_shape(shape: Option<&Shape>, known: &Known) -> Option<Shape> {
         )
         .then(|| Shape::Const(c.clone())),
         Shape::Const(c) if known_constant(c) => Some(Shape::Const(c.clone())),
+        // Where closures are nested, the clone could not read the captures.
+        Shape::Closure { .. } if known.nested_closures() => None,
         s @ Shape::Closure { .. } => Some(portable(s)),
         Shape::Const(_) => None,
     }
@@ -214,6 +216,7 @@ fn useful_params(f: &Function, origin: DefId, nested: bool) -> Vec<bool> {
                 Rvalue::Call { callee, args } => call(&mut out, callee, args),
                 Rvalue::Use(_)
                 | Rvalue::CallForeign { .. }
+                | Rvalue::CallJs { .. }
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::Alloc { .. }
                 | Rvalue::AllocPlaceholder { .. }

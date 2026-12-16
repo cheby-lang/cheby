@@ -1,0 +1,5 @@
+(Some(4), None, 3, 0)
+(Ok(2.0), Err("not a number"), True, False)
+([2, 4, 6], [])
+([0.5, 2.0], [0.5, 2.0])
+True

@@ -93,6 +93,7 @@ pub fn rvalue_may_unwind(value: &Rvalue) -> bool {
     match value {
         // `alloc_reuse` allocates when its token is 0 (D-716).
         Rvalue::Call { .. }
+        | Rvalue::CallJs { .. }
         | Rvalue::Alloc { .. }
         | Rvalue::AllocReuse { .. }
         | Rvalue::AllocPlaceholder { .. }

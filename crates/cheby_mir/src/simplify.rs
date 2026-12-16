@@ -97,6 +97,12 @@ pub struct Known {
     /// Whether calls of known values become direct calls ([`devirt`]):
     /// the release profile's `spec` lever.
     devirt: bool,
+    /// Whether the code of a closure is written inside the function that
+    /// makes it, as on `js` ([`Known::set_nested_closures`]).
+    nested_closures: bool,
+    /// Whether an `Int` holds at most 53 bits, as on `js` (D-037): an
+    /// operation whose result is wider panics there, so it is not folded.
+    safe_ints: bool,
     /// The values of the constants the build folds
     /// ([`crate::fold_consts`]): an `unbox` of such a constant's slot word
     /// is its raw value. Empty unless the release profile's `consts`
@@ -134,6 +140,29 @@ impl Known {
     /// Folds the constants of `values` ([`crate::fold_consts`]).
     pub fn set_consts(&mut self, values: &crate::fold_consts::ConstValues) {
         self.consts.clone_from(values);
+    }
+
+    /// Says that a closure's code is written inside the function that makes
+    /// it, as on `js`: no other code can read its captures, so code copied
+    /// out of it takes them from where the closure is made ([`captures`]),
+    /// and a closure is known only there.
+    pub(crate) const fn set_nested_closures(&mut self, on: bool) {
+        self.nested_closures = on;
+    }
+
+    /// Whether closures are nested ([`Known::set_nested_closures`]).
+    pub(crate) const fn nested_closures(&self) -> bool {
+        self.nested_closures
+    }
+
+    /// Says that an `Int` holds at most 53 bits, as on `js` (D-037).
+    pub(crate) const fn set_safe_ints(&mut self, on: bool) {
+        self.safe_ints = on;
+    }
+
+    /// Whether the target's `Int` holds `n`.
+    const fn holds_int(&self, n: i64) -> bool {
+        !self.safe_ints || n.unsigned_abs() < 1 << 53
     }
 
     /// Adds static objects that joined the unit.
@@ -214,7 +243,7 @@ pub fn run(f: &mut Function, tags: &Known) -> Result<bool, Ice> {
         round |= forward_empty(f);
         round |= drop_unreachable(f)?;
         round |= merge(f);
-        round |= dead(f);
+        round |= dead(f, tags);
         if !round {
             break;
         }
@@ -225,6 +254,25 @@ pub fn run(f: &mut Function, tags: &Known) -> Result<bool, Ice> {
         tidy(f);
     }
     Ok(changed)
+}
+
+/// Ends the clean-up of `f` where closures are nested
+/// ([`Known::set_nested_closures`]): it reads no capture of another closure
+/// afterwards ([`captures`]). It comes after the last [`run`], since
+/// [`scalar_ctors`] takes a closure apart only as long as nothing but such
+/// reads uses it, which inlining may bring about late.
+///
+/// # Errors
+///
+/// An [`Ice`] for malformed MIR.
+pub(crate) fn finish(f: &mut Function, tags: &Known) -> Result<(), Ice> {
+    if f.precounted || f.entry_unwind.is_some() || f.blocks.iter().any(|b| !b.unwind.is_empty()) {
+        return Ok(());
+    }
+    if captures(f, tags)? {
+        tidy(f);
+    }
+    Ok(())
 }
 
 /// Calls `op` on every operand of `value` and `local` on every local where
@@ -249,7 +297,9 @@ fn rvalue_mut(
             }
             args.iter_mut().for_each(&mut *op);
         }
-        Rvalue::CallForeign { args, .. } | Rvalue::CallRuntime { args, .. } => {
+        Rvalue::CallForeign { args, .. }
+        | Rvalue::CallJs { args, .. }
+        | Rvalue::CallRuntime { args, .. } => {
             args.iter_mut().for_each(&mut *op);
         }
         Rvalue::Alloc { fields, .. } => fields.iter_mut().for_each(&mut *op),
@@ -486,6 +536,7 @@ const fn is_pure(value: &Rvalue) -> bool {
         | Rvalue::AllocPlaceholder { .. } => true,
         Rvalue::Call { .. }
         | Rvalue::CallForeign { .. }
+        | Rvalue::CallJs { .. }
         | Rvalue::CallRuntime { .. }
         | Rvalue::InitField { .. }
         | Rvalue::StoreHole { .. }
@@ -498,7 +549,7 @@ const fn is_pure(value: &Rvalue) -> bool {
 /// Whether `value` is checked arithmetic on constants that does not
 /// overflow: [`fold_rvalue`] folds its uses, and it may go like a pure
 /// value.
-fn cannot_panic(value: &Rvalue) -> bool {
+fn cannot_panic(value: &Rvalue, tags: &Known) -> bool {
     let none = FxHashMap::default();
     matches!(
         value,
@@ -513,7 +564,7 @@ fn cannot_panic(value: &Rvalue) -> bool {
         &none,
         &FxHashMap::default(),
         &FxHashMap::default(),
-        &Known::default(),
+        tags,
     )
     .is_some()
 }
@@ -605,7 +656,9 @@ fn fold_rvalue(
                     ArithOp::Rem => a.checked_rem(b),
                     ArithOp::Shl | ArithOp::Shr => None,
                 };
-                folded.map(|v| Operand::Const(Const::Int(v)))
+                folded
+                    .filter(|&v| tags.holds_int(v))
+                    .map(|v| Operand::Const(Const::Int(v)))
             }
             _ => None,
         },
@@ -619,6 +672,7 @@ fn fold_rvalue(
         Rvalue::Use(_)
         | Rvalue::Call { .. }
         | Rvalue::CallForeign { .. }
+        | Rvalue::CallJs { .. }
         | Rvalue::CallRuntime { .. }
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
@@ -1081,9 +1135,9 @@ fn thread(f: &mut Function, tags: &Known) -> bool {
 }
 
 /// Whether every statement of `b` is pure ([`is_pure`], [`cannot_panic`]).
-fn pure_block(b: &Block) -> bool {
+fn pure_block(b: &Block, tags: &Known) -> bool {
     b.stmts.iter().all(|s| match s {
-        Stmt::Assign { value, .. } => is_pure(value) || cannot_panic(value),
+        Stmt::Assign { value, .. } => is_pure(value) || cannot_panic(value, tags),
         Stmt::Eval(_)
         | Stmt::Dup(_)
         | Stmt::Drop(_)
@@ -1186,7 +1240,7 @@ fn thread_one(f: &mut Function, tags: &Known) -> bool {
             if !args.iter().all(|a| is_plain(&plain, a)) {
                 continue;
             }
-            if !f.blocks.get(pred).is_some_and(pure_block) {
+            if !f.blocks.get(pred).is_some_and(|b| pure_block(b, tags)) {
                 continue;
             }
             if let Some(case) = tags
@@ -1335,6 +1389,7 @@ pub(crate) fn shapes(f: &Function, known: &Known) -> Vec<Option<Shape>> {
                         .and_then(|s| field_shape(s, *field, known)),
                     Rvalue::Call { .. }
                     | Rvalue::CallForeign { .. }
+                    | Rvalue::CallJs { .. }
                     | Rvalue::CallRuntime { .. }
                     | Rvalue::Alloc { .. }
                     | Rvalue::AllocPlaceholder { .. }
@@ -1427,8 +1482,15 @@ fn devirt_call(
             })
         }
         Shape::Const(Const::Static(id)) => match known.statics.get(id) {
-            Some((StaticKind::FnValue, fields)) => match fields.first() {
-                Some(Const::Code(code)) => with_self(*code),
+            Some((StaticKind::FnValue, fields)) => match fields.split_first() {
+                // A string indexes the static's own table, so no other code
+                // can have it.
+                Some((Const::Code(code), captures))
+                    if !(known.nested_closures
+                        && captures.iter().any(|c| matches!(c, Const::Str(_)))) =>
+                {
+                    with_self(*code)
+                }
                 _ => None,
             },
             _ => None,
@@ -1521,6 +1583,7 @@ fn devirt(f: &mut Function, known: &Known) -> Result<bool, Ice> {
                     Rvalue::Use(_)
                     | Rvalue::Call { .. }
                     | Rvalue::CallForeign { .. }
+                    | Rvalue::CallJs { .. }
                     | Rvalue::CallRuntime { .. }
                     | Rvalue::Alloc { .. }
                     | Rvalue::AllocPlaceholder { .. }
@@ -1611,6 +1674,7 @@ fn devirt(f: &mut Function, known: &Known) -> Result<bool, Ice> {
                 Rvalue::Use(_)
                 | Rvalue::Call { .. }
                 | Rvalue::CallForeign { .. }
+                | Rvalue::CallJs { .. }
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::Alloc { .. }
                 | Rvalue::AllocPlaceholder { .. }
@@ -1717,6 +1781,93 @@ fn devirt(f: &mut Function, known: &Known) -> Result<bool, Ice> {
         }
     }
     Ok(true)
+}
+
+/// Where closures are nested, each capture that `f` reads of a closure other
+/// than its own `self` becomes the operand that the closure was made from,
+/// or the constant of a static one: the read stands in code that the inliner
+/// copied out of the closure. [`scalar_ctors`] has taken the closure apart
+/// where it could. Where it could not, a capture may hold a handle that the
+/// closure's release releases (D-205), so the closure is used once more at
+/// the read and its release stays where it was.
+///
+/// # Errors
+///
+/// An [`Ice`] for an unknown local, or a capture of an unknown closure.
+fn captures(f: &mut Function, known: &Known) -> Result<bool, Ice> {
+    if !known.nested_closures {
+        return Ok(false);
+    }
+    let own = f.params.first().copied();
+    let mut made: FxHashMap<Local, &Rvalue> = FxHashMap::default();
+    let mut reads: Vec<(BlockId, usize, Local, usize)> = Vec::new();
+    for (id, b) in f.blocks.iter_enumerated() {
+        for (at, s) in b.stmts.iter().enumerate() {
+            let Stmt::Assign { dst, value } = s else {
+                continue;
+            };
+            if let Rvalue::Field {
+                base,
+                layout: LayoutRef::Closure(_),
+                field,
+            } = value
+                && Some(*base) != own
+            {
+                let field = usize::try_from(*field).map_err(|_| Ice::new("a capture's number"))?;
+                reads.push((id, at, *base, field));
+            }
+            if let Rvalue::Alloc { .. } | Rvalue::Use(_) = value {
+                made.insert(*dst, value);
+            }
+        }
+    }
+    let plain = plain_locals(f);
+    let mut found = Vec::with_capacity(reads.len());
+    for (block, at, base, field) in reads {
+        let mut of = base;
+        let (value, releases) = loop {
+            match made.get(&of) {
+                Some(Rvalue::Use(Operand::Local(l))) => of = *l,
+                Some(Rvalue::Use(Operand::Const(Const::Static(id)))) => {
+                    let fields = known.statics.get(id).map(|(_, fields)| fields);
+                    let value = fields.and_then(|fields| fields.get(field)).cloned();
+                    break (value.map(Operand::Const), false);
+                }
+                Some(Rvalue::Alloc { fields, .. }) => {
+                    let releases = fields.iter().any(|op| !is_plain(&plain, op));
+                    break (fields.get(field).cloned(), releases);
+                }
+                _ if Some(of) == own => break (None, false),
+                _ => return Err(Ice::new("a capture of a closure that is not known")),
+            }
+        };
+        // A copy of the function's own closure is that closure.
+        let value = match value {
+            Some(op) => Rvalue::Use(op),
+            None if Some(of) == own => continue,
+            None => return Err(Ice::new("a capture that its closure does not have")),
+        };
+        found.push((block, at, value, releases.then_some(base)));
+    }
+    drop(made);
+    let changed = !found.is_empty();
+    // Later reads first, so earlier places stay right.
+    for (block, at, value, used) in found.into_iter().rev() {
+        set_value(f, block, at, value);
+        let Some(closure) = used else {
+            continue;
+        };
+        let dst = f.locals.push(LocalDecl {
+            name: None,
+            ..f.local(closure)?.clone()
+        })?;
+        if let Some(b) = f.blocks.get_mut(block) {
+            let pos = b.pos_at(at);
+            let value = Rvalue::Use(Operand::Local(closure));
+            b.insert_stmts(at.saturating_add(1), vec![Stmt::Assign { dst, value }], pos);
+        }
+    }
+    Ok(changed)
 }
 
 /// Whether `f` makes an indirect call: what [`devirt`] may settle before
@@ -2226,7 +2377,7 @@ fn keeps_releases(trial: &Function, fields: &[Operand], reads: &CtorReads) -> Re
 
 /// Removes unused definitions of pure values and unused block parameters
 /// (module docs).
-fn dead(f: &mut Function) -> bool {
+fn dead(f: &mut Function, tags: &Known) -> bool {
     let mut counts = use_counts(f);
     let plain = plain_locals(f);
     let mut changed = false;
@@ -2264,7 +2415,7 @@ fn dead(f: &mut Function) -> bool {
                     plain.get(l.index()) != Some(&true) && (live.is_none() || !after.contains(&l))
                 });
                 let removable = count(&counts, *dst) == 0
-                    && (is_pure(value) || cannot_panic(value))
+                    && (is_pure(value) || cannot_panic(value, tags))
                     && !keeps_alive;
                 if removable {
                     if let Some(k) = keep.get_mut(i) {
@@ -2353,7 +2504,7 @@ fn tidy(f: &mut Function) {
         for s in &b.stmts {
             if let Stmt::Assign { dst, value } = s {
                 mark(&mut defined, *dst);
-                if matches!(value, Rvalue::Call { .. }) {
+                if matches!(value, Rvalue::Call { .. } | Rvalue::CallJs { .. }) {
                     mark(&mut by_call, *dst);
                 }
             }

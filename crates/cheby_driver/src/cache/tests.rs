@@ -835,6 +835,7 @@ fn cache_trim_deletes_entries_unused_for_five_days() {
             hints: 1,
             temporary: 1,
             libraries: 0,
+            programs: 0,
             kept: 1,
         }
     );

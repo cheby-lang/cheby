@@ -99,6 +99,9 @@ pub(crate) struct Frontend {
     pub(crate) dependency_limits: BTreeMap<PackageId, (std::time::Duration, u64)>,
     /// The absolute path of each module file of a dependency.
     pub(crate) dependency_files: BTreeMap<FileId, std::path::PathBuf>,
+    /// Each dependency's identity, its directory, and its name and version
+    /// as locations show it: where a JS build finds its foreign files.
+    pub(crate) dependency_roots: Vec<(String, std::path::PathBuf, String)>,
     /// The local package's `[runtime] fiber-stack` in bytes (D-660): the
     /// default stack of the fibers its runs and tests spawn.
     pub fiber_stack: u64,
@@ -280,6 +283,11 @@ pub(crate) struct Checked {
     /// (`cheby_resolve::ResolvedModule::external_drops`): what lowering's
     /// `ExternalDesc::drop` gets (`crate::native::attach_drops`).
     pub drops: Vec<(cheby_iface::DefIndex, Box<str>)>,
+    /// The JS drop function of each external type the module declares, as
+    /// (type, specifier, export), from
+    /// `cheby_resolve::ResolvedModule::external_js_drops`: what a JS
+    /// build's `ExternalDesc::js_drop` gets.
+    pub js_drops: Vec<(cheby_iface::DefIndex, Box<str>, Box<str>)>,
     /// The module's interface (also in [`Frontend::set`] for the package's
     /// modules).
     pub interface: Arc<ModuleInterface>,
@@ -381,11 +389,20 @@ impl Frontend {
         })
     }
 
-    /// The `main` of `module`, if it has one that type-checked and that
-    /// exists on `native`, the target of every build so far: an item marked
-    /// for one target exists only there (§12.6, as D-597 has it for tests),
-    /// so a module whose `main` is `js`'s has none here (D-464).
+    /// [`Self::main_on`] for `native`.
     pub(crate) fn main_of(&self, module: ModuleId) -> Option<&thir::FnDef> {
+        self.main_on(module, cheby_package::Target::Native)
+    }
+
+    /// The `main` of `module`, if it has one that type-checked and that
+    /// exists on `target`: an item marked for one target exists only there
+    /// (§12.6, as D-597 has it for tests), so a module whose `main` is
+    /// `js`'s has none in a native build (D-464, D-2261).
+    pub(crate) fn main_on(
+        &self,
+        module: ModuleId,
+        target: cheby_package::Target,
+    ) -> Option<&thir::FnDef> {
         // A warm hit's `main` comes from its warm facts (D-1250).
         let main = match self.warm.get(&module) {
             Some(warm) => warm.main.as_ref()?,
@@ -397,9 +414,7 @@ impl Frontend {
                 .find(|f| f.entry.is_some())?,
         };
         let item = self.set.get(module)?.item(main.def.index)?;
-        item.targets
-            .contains(cheby_package::Target::Native)
-            .then_some(main)
+        item.targets.contains(target).then_some(main)
     }
 
     /// Drops the results [`check_reloaded`] added for `modules`, the
@@ -951,6 +966,7 @@ pub(crate) fn check_extra_module(
         front_reads: Vec::new(),
         thir,
         drops: resolved.external_drops(),
+        js_drops: resolved.external_js_drops(),
         interface: Arc::new(iface),
         warnings: diags,
         resolved: None,
@@ -1064,6 +1080,7 @@ pub(crate) fn check_reloaded(
                 front_reads: Vec::new(),
                 thir,
                 drops: resolved.external_drops(),
+                js_drops: resolved.external_js_drops(),
                 interface: iface,
                 warnings: Vec::new(),
                 resolved: None,
@@ -1985,6 +2002,7 @@ impl BuildInputs<'_> {
             None
         };
         let drops = resolved.external_drops();
+        let js_drops = resolved.external_js_drops();
         Ok(ModuleOutput {
             syntax: late_syntax.map_or_default(<[Diagnostic]>::to_vec),
             early,
@@ -1996,6 +2014,7 @@ impl BuildInputs<'_> {
                 front_reads,
                 thir,
                 drops,
+                js_drops,
                 interface: iface,
                 warnings: Vec::new(),
                 resolved: self.retain.trees.covers(info.package).then_some(resolved),
@@ -2829,10 +2848,17 @@ pub(crate) fn run_cached(
         let _records = crate::phases::span(crate::phases::Phase::Records);
         crate::warm_keys::store_facts(&front)?;
     }
-    // D-941: the commands that run or build code compile the package's C
-    // and load its library once the package checks; `cheby check` does
-    // neither (D-532).
-    if mode != Mode::Check && front.complete && !diagnostics.iter().any(Diagnostic::is_error) {
+    // D-941: the commands that run or build native code compile the
+    // package's C and load its library once the package checks; `cheby
+    // check` does neither (D-532), and nor does a build for `js`, whose
+    // constants can call no function of the package's C (E0077).
+    if mode != Mode::Check
+        && front
+            .package_targets
+            .contains(cheby_package::Target::Native)
+        && front.complete
+        && !diagnostics.iter().any(Diagnostic::is_error)
+    {
         let cache = cache.map(|use_| use_.cache);
         let mut shown = Vec::with_capacity(dependency_native.len());
         for (root, name, table, shown_name) in dependency_native {
@@ -3058,10 +3084,12 @@ fn run_inner(
     }
     let mut dependency_limits = BTreeMap::new();
     let mut dependency_files = BTreeMap::new();
+    let mut dependency_roots = Vec::new();
     for (at, dependency) in package.dependencies.packages.into_iter().enumerate() {
         let id =
             crate::dependencies::dependency_id(at).ok_or_else(|| Ice::new("too many packages"))?;
         dependency_files.extend(dependency.files);
+        dependency_roots.push((dependency.identity, dependency.root, dependency.shown));
         dependency_limits.insert(
             id,
             (
@@ -3812,6 +3840,7 @@ fn run_inner(
         const_eval_memory_limit,
         dependency_limits,
         dependency_files,
+        dependency_roots,
         fiber_stack,
         main_stack,
         imports,

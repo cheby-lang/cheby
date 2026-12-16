@@ -1,6 +1,7 @@
 // @mode: run-pass
 // @command: test
 // @decisions: D-457, D-596
+// @native-only: the stack of a `js` program is the host's (D-2278)
 //! A test runs on a stack as large as that of `main`, so deep non-tail
 //! recursion that works under `cheby run` also works in a test. This
 //! depth needs more than the 8 MiB of other entries.

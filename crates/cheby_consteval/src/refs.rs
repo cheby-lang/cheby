@@ -17,7 +17,7 @@ use cheby_runtime::layout::FieldKind;
 /// format 1 (an in-process one included).
 #[must_use]
 pub fn image_references(bytes: &[u8]) -> Option<Vec<Box<str>>> {
-    let mut r = Reader { bytes, at: 0 };
+    let mut r = Reader::new(bytes);
     if r.take(4)? != b"CHBV" || r.byte()? != 1 {
         return None;
     }
@@ -28,7 +28,7 @@ pub fn image_references(bytes: &[u8]) -> Option<Vec<Box<str>>> {
     for _ in 0..count {
         r.object(&mut out)?;
     }
-    if r.at != bytes.len() {
+    if !r.is_done() {
         return None;
     }
     out.sort();
@@ -37,24 +37,32 @@ pub fn image_references(bytes: &[u8]) -> Option<Vec<Box<str>>> {
 }
 
 /// A cursor over an image's bytes.
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(crate) const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    pub(crate) const fn is_done(&self) -> bool {
+        self.at == self.bytes.len()
+    }
+
+    pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let end = self.at.checked_add(n)?;
         let out = self.bytes.get(self.at..end)?;
         self.at = end;
         Some(out)
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub(crate) fn byte(&mut self) -> Option<u8> {
         self.take(1)?.first().copied()
     }
 
-    fn number(&mut self) -> Option<u64> {
+    pub(crate) fn number(&mut self) -> Option<u64> {
         let mut n: u64 = 0;
         let mut shift: u32 = 0;
         loop {
@@ -72,12 +80,12 @@ impl<'a> Reader<'a> {
     }
 
     /// A count of parts that take at least a byte each.
-    fn count(&mut self) -> Option<usize> {
+    pub(crate) fn count(&mut self) -> Option<usize> {
         let n = usize::try_from(self.number()?).ok()?;
         (n <= self.bytes.len().saturating_sub(self.at)).then_some(n)
     }
 
-    fn text(&mut self) -> Option<&'a str> {
+    pub(crate) fn text(&mut self) -> Option<&'a str> {
         let n = self.count()?;
         std::str::from_utf8(self.take(n)?).ok()
     }

@@ -1,0 +1,2 @@
+panicked at tests/ui/12-targets-and-ffi/js/throw_panics/src/main.cheby:12:4:
+foreign function `fail` failed: a wrong type

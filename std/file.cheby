@@ -808,8 +808,9 @@ test "copy stops at the first error of its sink" {
 /// `path`, following symbolic links (D-996).
 pub fn info(path: String) -> Result<Info, io::Error> {
   case sys_info(path) {
-    Ok((bytes_long, kind, since_epoch)) => {
-      let stamp = time::from_unix(duration::nanoseconds(since_epoch))
+    Ok(found) => {
+      let assert [bytes_long, kind, seconds, nanoseconds] = found
+      let stamp = time::from_unix(time::reading((seconds, nanoseconds)))
       Ok(Info { size: bytes_long, kind: entry_kind(kind), modified: stamp })
     }
     Err(failure) => io::lift(Err(failure))
@@ -960,6 +961,7 @@ priv fn sys_close(file: File) -> Result<Nil, (Int, String)>
 @std_context
 @external(native, "cheby_file_sys_read_line")
 @external(js, "./file.mjs", "sys_read_line")
+@async
 priv fn sys_read_line(file: File) -> Result<Option<String>, (Int, String)>
 
 /// Takes at most `limit` bytes from the handle's buffer, refilling it if
@@ -967,6 +969,7 @@ priv fn sys_read_line(file: File) -> Result<Option<String>, (Int, String)>
 @std_context
 @external(native, "cheby_file_sys_read_bytes")
 @external(js, "./file.mjs", "sys_read_bytes")
+@async
 priv fn sys_read_bytes(file: File, limit: Int) -> Result<Option<bytes::Bytes>, (Int, String)>
 
 /// Writes text as UTF-8.
@@ -1023,12 +1026,13 @@ priv fn sys_remove_dir_all(path: String) -> Result<Nil, (Int, String)>
 @external(js, "./file.mjs", "sys_rename")
 priv fn sys_rename(old_path: String, new_path: String) -> Result<Nil, (Int, String)>
 
-/// The size, the kind (1 a file, 2 a directory, 0 neither) and the
-/// modification time in nanoseconds since the Unix epoch.
+/// The size, the kind (1 a file, 2 a directory, 0 neither), and the
+/// modification time in whole seconds since the Unix epoch and the
+/// nanoseconds after them: one number of nanoseconds is no `Int` on JS.
 @std_context
 @external(native, "cheby_file_sys_info")
 @external(js, "./file.mjs", "sys_info")
-priv fn sys_info(path: String) -> Result<(Int, Int, Int), (Int, String)>
+priv fn sys_info(path: String) -> Result<List<Int>, (Int, String)>
 
 /// Creates a new, empty directory under the temporary root and returns
 /// its path.

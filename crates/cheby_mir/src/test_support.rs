@@ -36,9 +36,10 @@ use crate::borrow::{
     unit_facts,
 };
 use crate::lower::{lower_items_late_bound, lower_items_split, lower_tests_split};
+use crate::reach::reachable_on;
 use crate::{
     Defs, EntryKind, EntryRequest, LowerCx, MirModule, MirOptions, Program, Root, Stage,
-    count_lowered_with, dump, dump_function, lower_entries, reachable, validate,
+    count_lowered_with, dump, dump_function, lower_entries, validate,
 };
 
 /// What [`lower_source`] produced.
@@ -101,6 +102,35 @@ pub(crate) enum Mode {
     /// ([`crate::inline::optimize`]) and checked as lowered again, then,
     /// when `counted`, as `Counted`; otherwise left as lowered.
     Release { counted: bool },
+    /// As a build for `js` lowers and counts ([`MirOptions::for_js`]).
+    Js { release: bool },
+}
+
+impl Mode {
+    /// Whether the units hold what nothing reaches too.
+    const fn reaches_all(self) -> bool {
+        matches!(
+            self,
+            Self::Inferred {
+                reach_all: true,
+                ..
+            }
+        )
+    }
+
+    /// The target the units are lowered for.
+    const fn target(self) -> crate::Target {
+        match self {
+            Self::Js { .. } => crate::Target::Js,
+            Self::Counted
+            | Self::Uncounted
+            | Self::Split { .. }
+            | Self::Inferred { .. }
+            | Self::CountedWith(_)
+            | Self::LateBound
+            | Self::Release { .. } => crate::Target::Native,
+        }
+    }
 }
 
 impl Lowered {
@@ -398,6 +428,13 @@ pub(crate) fn lower_std_inferred() -> Result<Lowered, String> {
     )
 }
 
+/// [`lower_source`] for `js`, with the `test` blocks ([`Mode::Js`]), as a
+/// debug build or a release build counts it.
+pub(crate) fn lower_source_js(files: &[(&str, &str)], release: bool) -> Lowered {
+    lower_package_with("app", files, true, None, Mode::Js { release })
+        .unwrap_or_else(|errors| panic!("front-end errors: {errors}"))
+}
+
 /// [`lower_source`] as a release build with the `inline` lever lowers it
 /// ([`Mode::Release`]): counted when `counted`, else as lowered and
 /// optimized.
@@ -626,6 +663,7 @@ const fn split_of(mode: Mode) -> Option<usize> {
         | Mode::Inferred { .. }
         | Mode::CountedWith(_)
         | Mode::LateBound
+        | Mode::Js { .. }
         | Mode::Release { .. } => None,
     }
 }
@@ -697,7 +735,7 @@ fn back_end(
     }
     let mut roots = vec![Root::Fn(&main)];
     roots.extend(tests.iter().map(|&(_, t)| Root::Test(t)));
-    let reach = reachable(&program, &roots).unwrap();
+    let reach = reachable_on(mode.target(), &program, &roots).unwrap();
     let mut units = Vec::new();
     let mut push = |unit: MirModule| {
         if let Err(errors) = validate(&unit, Stage::Lowered) {
@@ -709,13 +747,7 @@ fn back_end(
         }
         units.push(unit);
     };
-    let reach_all = matches!(
-        mode,
-        Mode::Inferred {
-            reach_all: true,
-            ..
-        }
-    );
+    let reach_all = mode.reaches_all();
     for &id in order {
         if !reach_all && !reach.needs_module(id) {
             continue;
@@ -730,6 +762,7 @@ fn back_end(
                 globals,
             },
             sources,
+            target: mode.target(),
         };
         let wanted = |def| reach_all || reach.contains(def);
         push(lower_code(thir, &wanted, &cx, mode));
@@ -748,6 +781,7 @@ fn back_end(
             globals,
         },
         sources,
+        target: mode.target(),
     };
     let mut requests = vec![EntryRequest {
         kind: EntryKind::Main(main.def),
@@ -758,8 +792,8 @@ fn back_end(
         info: Some(&t.entry),
     }));
     push(lower_entries(&requests, &cx).unwrap());
-    if matches!(mode, Mode::Release { .. }) {
-        optimize_local(&mut units, modules, &cx.defs, checked, globals);
+    if matches!(mode, Mode::Release { .. } | Mode::Js { release: true }) {
+        optimize_local(&mut units, modules, &cx, checked, globals);
     }
     // The facts each unit contributes, named through the whole build's
     // interfaces, and their union (D-969).
@@ -796,10 +830,11 @@ fn literal_values(
 fn optimize_local(
     units: &mut [MirModule],
     modules: &ModuleTable,
-    defs: &Defs<'_>,
+    cx: &LowerCx<'_>,
     checked: &BTreeMap<ModuleId, (thir::Module, Vec<ModuleId>)>,
     globals: &Globals,
 ) {
+    let defs = &cx.defs;
     if let Some(mut probe) = RELEASE_PROBE.with(|slot| slot.borrow_mut().take()) {
         probe(units, defs);
     }
@@ -820,7 +855,7 @@ fn optimize_local(
     let each = |refs: &mut [&mut MirModule], step: &crate::export::LayerStep<'_>| {
         refs.iter_mut().map(|unit| step(unit)).collect()
     };
-    let passes = crate::inline::Passes::ALL;
+    let passes = crate::inline::Passes::of(&crate::ReleaseOptions::ALL, cx.target);
     for unit in units.iter_mut().filter(|unit| local(unit)) {
         crate::fold_consts::fold_unit(unit, values);
     }
@@ -881,9 +916,11 @@ fn finish(
         Mode::Counted
         | Mode::Split { .. }
         | Mode::CountedWith(_)
+        | Mode::Js { .. }
         | Mode::Release { counted: true } => {
             let options = match mode {
                 Mode::CountedWith(options) => options,
+                Mode::Js { .. } => MirOptions::default().for_js(),
                 Mode::Counted
                 | Mode::Uncounted
                 | Mode::Split { .. }

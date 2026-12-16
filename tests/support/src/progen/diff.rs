@@ -159,7 +159,7 @@ impl fmt::Display for DiffError {
 
 impl std::error::Error for DiffError {}
 
-fn error(kind: DiffErrorKind, message: impl Into<String>) -> DiffError {
+pub(super) fn error(kind: DiffErrorKind, message: impl Into<String>) -> DiffError {
     DiffError {
         kind,
         message: message.into(),
@@ -175,7 +175,7 @@ const CONTROLLED: [&str; 4] = [
     "CHEBY_RT_STATS",
 ];
 
-fn command(cheby: &Path, dir: &Path, verb: &str, cache: &Path) -> Command {
+pub(super) fn command(cheby: &Path, dir: &Path, verb: &str, cache: &Path) -> Command {
     let mut cmd = Command::new(cheby);
     cmd.arg("--color=never")
         .arg(verb)
@@ -188,7 +188,7 @@ fn command(cheby: &Path, dir: &Path, verb: &str, cache: &Path) -> Command {
     cmd
 }
 
-fn run(cmd: Command, timeout: Duration, what: &str) -> Result<RunOutput, DiffError> {
+pub(super) fn run(cmd: Command, timeout: Duration, what: &str) -> Result<RunOutput, DiffError> {
     let out = process::run(cmd, None, timeout).map_err(|e| error(DiffErrorKind::Io, e))?;
     if out.timed_out {
         return Err(error(
@@ -221,7 +221,12 @@ fn first_difference(a_name: &str, a: &str, b_name: &str, b: &str) -> String {
 }
 
 /// `Err(Mismatch)` naming the first difference between two runs.
-fn compare(a_name: &str, a: &RunOutput, b_name: &str, b: &RunOutput) -> Result<(), DiffError> {
+pub(super) fn compare(
+    a_name: &str,
+    a: &RunOutput,
+    b_name: &str,
+    b: &RunOutput,
+) -> Result<(), DiffError> {
     if a.status != b.status {
         return Err(error(
             DiffErrorKind::Mismatch,

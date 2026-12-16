@@ -1,0 +1,326 @@
+# The heads of HTTP messages and what std::http's parsers say of them, on every
+# target: native's tests (crates/cheby_runtime/src/http_tests.rs) and those of
+# the JS kernels (http.test.mjs) both read this file.
+#
+# A case is two lines. The first has the bytes that came, after "response " or
+# "request ": \r, \n, \t, \\ and \xNN are escapes. The second has the result:
+# "partial", "err KIND MESSAGE", or "ok LENGTH FIRST NAME=[VALUE]...", where FIRST
+# is the status or the request line, and a tab and a backslash are escaped.
+
+response HTTP/1.1 404 Not Found\r\ncontent-type: text/plain\r\ncontent-length: 2\r\n\r\nno
+ok 71 404 content-type=[text/plain] content-length=[2]
+
+response HTTP/1.0 204\r\n\r\n
+ok 16 204
+
+response HTTP/1.1 200 \r\n\r\n
+ok 17 200
+
+response HTTP/1.1 200 OK\r\n\r
+partial
+
+response HTTP/1.1 200 OK\n\n
+ok 17 200
+
+response HTTP/1.1 200 OK\r\nA: b\n\r\n
+ok 24 200 a=[b]
+
+response HTTP/1.1 200 OK\nA: b\r\n\n
+ok 23 200 a=[b]
+
+response \r\n\n\r\nHTTP/1.1 200 OK\r\n\r\n
+ok 24 200
+
+response \rHTTP/1.1 200 OK\r\n\r\n
+err 400 invalid HTTP head: invalid new line
+
+response  HTTP/1.1 200 OK\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+response 
+partial
+
+response H
+partial
+
+response HTTP/1.
+partial
+
+response HTTP/1.1
+partial
+
+response HTTP/1.1 
+partial
+
+response HTTP/1.1 2
+partial
+
+response HTTP/1.1 20
+partial
+
+response HTTP/1.1 200
+partial
+
+response HTTP/1.1 200\r
+partial
+
+response HTX
+err 400 invalid HTTP head: invalid HTTP version
+
+response HTTP/1.2 200\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+response HTTP/2.0 200\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+response http/1.1 200\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+response HTTP/1.1  200 OK\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 20 OK\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 2000 OK\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 999 x\r\n\r\n
+ok 18 999
+
+response HTTP/1.1 000 x\r\n\r\n
+ok 18 0
+
+response HTTP/1.1 2x0 OK\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 200OK\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 200\tOK\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 200 a\tb\r\n\r\n
+ok 20 200
+
+response HTTP/1.1 200 a\x00b\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 200 a\x7fb\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 200 caf\xc3\xa9\r\n\r\n
+ok 22 200
+
+response HTTP/1.1 200 \xff\r\n\r\n
+ok 18 200
+
+response HTTP/1.1 200 a\rb\r\n\r\n
+err 400 invalid HTTP head: invalid response status
+
+response HTTP/1.1 200 OK\r\nA:b\r\n\r\n
+ok 24 200 a=[b]
+
+response HTTP/1.1 200 OK\r\nA: b \r\n\r\n
+ok 26 200 a=[b]
+
+response HTTP/1.1 200 OK\r\nA: \t b\t \r\n\r\n
+ok 29 200 a=[b]
+
+response HTTP/1.1 200 OK\r\nA:\r\n\r\n
+ok 23 200 a=[]
+
+response HTTP/1.1 200 OK\r\nA: \r\n\r\n
+ok 24 200 a=[]
+
+response HTTP/1.1 200 OK\r\nA :b\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\nA\t:b\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\n: b\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\n A: b\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\nA: b\r\n c\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\nA\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\nA b: c\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\nA: b\rc\r\n\r\n
+err 400 invalid HTTP head: invalid header value
+
+response HTTP/1.1 200 OK\r\nA: b\x00c\r\n\r\n
+err 400 invalid HTTP head: invalid header value
+
+response HTTP/1.1 200 OK\r\nA: b\x01c\r\n\r\n
+err 400 invalid HTTP head: invalid header value
+
+response HTTP/1.1 200 OK\r\nA: b\tc\r\n\r\n
+ok 27 200 a=[b\tc]
+
+response HTTP/1.1 200 OK\r\nA: b\x7fc\r\n\r\n
+err 400 invalid HTTP head: invalid header value
+
+response HTTP/1.1 200 OK\r\nA: \xc3\xa9\r\n\r\n
+ok 26 200 a=[é]
+
+response HTTP/1.1 200 OK\r\nA: \xff\r\n\r\n
+err 400 invalid HTTP head: a header value is not UTF-8
+
+response HTTP/1.1 200 OK\r\nA: \xc3\r\n\r\n
+err 400 invalid HTTP head: a header value is not UTF-8
+
+response HTTP/1.1 200 OK\r\n\xc3\xa9: b\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\n!#$%&'*+-.^_`|~0aZ: x\r\n\r\n
+ok 42 200 !#$%&'*+-.^_`|~0az=[x]
+
+response HTTP/1.1 200 OK\r\nA(: b\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+response HTTP/1.1 200 OK\r\nA: b: c\r\n\r\n
+ok 28 200 a=[b: c]
+
+response HTTP/1.1 200 OK\r\nA: b\r\nA: c\r\nB: d\r\n\r\n
+ok 37 200 a=[b] a=[c] b=[d]
+
+response HTTP/1.1 200 OK\r\nSet-Cookie: a=b; c="d"\r\n\r\n
+ok 43 200 set-cookie=[a=b; c="d"]
+
+response HTTP/1.1 200 OK\r\nA-Long-Header-Name-Of-More-Than-32-Bytes: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\x1f\r\n\r\n
+err 400 invalid HTTP head: invalid header value
+
+response HTTP/1.1 200 OK\r\nA
+partial
+
+response HTTP/1.1 200 OK\r\nA:
+partial
+
+response HTTP/1.1 200 OK\r\nA: b
+partial
+
+response HTTP/1.1 200 OK\r\nA: b\r
+partial
+
+response HTTP/1.1 200 OK\r\nA: b\r\n
+partial
+
+response HTTP/1.1 200 OK\r\nA: b\r\n\r
+partial
+
+response HTTP/1.1 200 OK\r\nA: b\r\n\rx
+err 400 invalid HTTP head: invalid new line
+
+request GET / HTTP/1.1\r\nHost: a\r\n\r\n
+ok 27 GET / HTTP/1.1 host=[a]
+
+request GET /a?b=c HTTP/1.0\nHost: a\n\nrest
+ok 29 GET /a?b=c HTTP/1.0 host=[a]
+
+request OPTIONS * HTTP/1.1\r\n\r\n
+ok 22 OPTIONS * HTTP/1.1
+
+request \r\n\nGET / HTTP/1.1\r\n\r\n
+ok 21 GET / HTTP/1.1
+
+request 
+partial
+
+request G
+partial
+
+request GET
+partial
+
+request GET 
+partial
+
+request GET /
+partial
+
+request GET / 
+partial
+
+request GET / HTTP/1.1
+partial
+
+request GET / HTTP/1.1\r
+partial
+
+request GET / HTTP/1.1\r\n
+partial
+
+request GET / HTTP/1.1\r\n\r
+partial
+
+request GET  / HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request GET /  HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+request GET / HTTP/1.1 \r\n\r\n
+err 400 invalid HTTP head: invalid new line
+
+request GET / HTTP/1.2\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+request GET / HTTP/2\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+request GET /\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request GET\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request  GET / HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request get / HTTP/1.1\r\n\r\n
+ok 18 get / HTTP/1.1
+
+request G@T / HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request G\xc3\xa9T / HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request GET /\xc3\xa9 HTTP/1.1\r\n\r\n
+ok 20 GET /é HTTP/1.1
+
+request GET /\xff HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request GET /a\tb HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request GET /a\x7fb HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid token
+
+request GET /"<>\\^`{|} HTTP/1.1\r\n\r\n
+ok 27 GET /"<>\\^`{|} HTTP/1.1
+
+request GET a b HTTP/1.1\r\n\r\n
+err 400 invalid HTTP head: invalid HTTP version
+
+request GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n
+ok 36 GET / HTTP/1.1 host=[a] host=[b]
+
+request GET / HTTP/1.1\r\n\x00\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+request GET / HTTP/1.1\r\nA : b\r\n\r\n
+err 400 invalid HTTP head: invalid header name
+
+request GET / HTTP/1.1\nA: b\n\r\n
+ok 22 GET / HTTP/1.1 a=[b]

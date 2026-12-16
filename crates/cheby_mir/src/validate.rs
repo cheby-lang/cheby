@@ -94,9 +94,9 @@ use self::dom::Dominance;
 
 use crate::abi::{AbiSig, fixed_sig, is_uniform_sig};
 use crate::ir::{
-    Abi, ArithOp, Block, BlockId, BuiltinLayout, Callee, CmpOp, Const, FnKey, Function, LayoutRef,
-    Local, MirModule, Operand, RuntimeFn, Rvalue, StaticKind, StaticObject, Stmt, TagType,
-    Terminator, UnitKind,
+    Abi, ArithOp, Block, BlockId, BuiltinLayout, Callee, CmpOp, Const, FnKey, Function, JsCallee,
+    JsParam, JsRet, LayoutRef, Local, MirModule, Operand, RuntimeFn, Rvalue, StaticKind,
+    StaticObject, Stmt, TagType, Terminator, UnitKind,
 };
 use crate::layout::LayoutDesc;
 use crate::liveness::{Liveness, stmt_def, stmt_value_uses};
@@ -1534,7 +1534,7 @@ impl FnCx<'_> {
                     matches!(
                         stmt,
                         Stmt::Assign {
-                            value: Rvalue::Call { .. },
+                            value: Rvalue::Call { .. } | Rvalue::CallJs { .. },
                             ..
                         }
                     )
@@ -1792,6 +1792,30 @@ impl FnCx<'_> {
         sig.ret.repr()
     }
 
+    /// A call of a JS function (§12.5.2): one operand per parameter, in the
+    /// parameter's representation, and a declaration to locate a failure at.
+    fn check_js(&mut self, callee: &JsCallee, args: &[Operand]) -> Option<Repr> {
+        if args.len() != callee.params.len() {
+            self.err("js call with the wrong number of arguments");
+        }
+        match callee.loc {
+            Some(loc) if self.f.strings.get(loc).is_none() => {
+                self.err("js call with an unknown location");
+            }
+            None if !callee.std => self.err("js call of a package's function with no location"),
+            Some(_) | None => {}
+        }
+        for (arg, param) in args.iter().zip(&callee.params) {
+            self.check_const(arg, false);
+            let want = match param {
+                JsParam::Plain(repr) => *repr,
+                JsParam::External | JsParam::Function(_) => Repr::Value,
+            };
+            self.expect_repr(arg, want, "js argument");
+        }
+        callee.ret.repr()
+    }
+
     /// The representation the rvalue produces, after checking its operands.
     #[expect(
         clippy::too_many_lines,
@@ -1810,6 +1834,7 @@ impl FnCx<'_> {
                 blocking,
                 ..
             } => self.check_foreign(sig, args, *blocking),
+            Rvalue::CallJs { callee, args } => self.check_js(callee, args),
             Rvalue::CallRuntime { func, args } => self.check_runtime(*func, args),
             Rvalue::Alloc { layout, fields } => {
                 self.check_alloc(*layout, fields);
@@ -2009,6 +2034,7 @@ impl FnCx<'_> {
             Rvalue::Use(_)
             | Rvalue::Call { .. }
             | Rvalue::CallForeign { .. }
+            | Rvalue::CallJs { .. }
             | Rvalue::CallRuntime { .. }
             | Rvalue::Alloc { .. }
             | Rvalue::AllocPlaceholder { .. }
@@ -2063,6 +2089,7 @@ impl FnCx<'_> {
             Rvalue::Use(_)
             | Rvalue::Call { .. }
             | Rvalue::CallForeign { .. }
+            | Rvalue::CallJs { .. }
             | Rvalue::CallRuntime { .. }
             | Rvalue::Alloc { .. }
             | Rvalue::AllocPlaceholder { .. }
@@ -2702,6 +2729,7 @@ fn reachable_with_unwinding(f: &Function) -> Vec<bool> {
 fn is_void_call(value: &Rvalue) -> bool {
     match value {
         Rvalue::CallForeign { sig, .. } => sig.ret == CType::Void,
+        Rvalue::CallJs { callee, .. } => callee.ret == JsRet::Nil,
         Rvalue::CallRuntime { func, .. } => func.ret().is_none(),
         Rvalue::InitField { .. } | Rvalue::StoreHole { .. } => true,
         Rvalue::Use(_)

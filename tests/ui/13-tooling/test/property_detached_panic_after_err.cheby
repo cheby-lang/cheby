@@ -3,6 +3,7 @@
 // @command: test
 // @flags: --seed 1
 // @decisions: D-2090, D-2084, D-2051, D-1962
+// @native-only: its token replays a schedule of native (D-1835)
 //! A case's body returns `Err` while a detached fiber is held right before a panic. The finish
 //! gives the detached fiber the turn, and its panic, which no ending records, is dropped: the
 //! report already shows why the case failed (§10.12). The rerun of the failing case keeps its

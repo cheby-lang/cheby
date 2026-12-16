@@ -17,7 +17,7 @@ pub type Generator<T>
 - **Other types.** This module holds the generators of the built-in types. Those of the data types of std's other modules are in five modules under it, such as `clock::duration()` of `std::gen::clock` and `collections::sorted_map_of(key, value)` of `std::gen::collections`: see [Types of other modules](#types-of-other-modules) (D-1821, D-2016). A package ships the generators of its own types in their modules: see [Generators for your own types](#generators-for-your-own-types) (D-1982). `std::secret` has none, and a generator of secrets is `gen::map(g, secret::new)` ([`std::secret`](secret.md), D-1972).
 - **Not promised.** Which values a seed gives, how they are distributed and what a shrink ends at may change in any release. A test must not depend on them. Native and JS draw the same values from the same choices within one toolchain version (D-232, D-1808).
 - **Written in Cheby.** The module has no kernels. It is written over `std::random`'s seeded generator and the modules of the built-in types, and it imports nothing else (D-1823, D-2016).
-- **Status.** This module is in tier 4. Wave 1 of property testing ships it whole on native, and it runs on JS unchanged with M4's JS runtime (D-1846, D-1847).
+- **Status.** This module is in tier 4. It shipped whole with wave 1 of property testing, and the same Cheby code runs on JS (D-1846, D-1847).
 
 Drawing costs time in proportion to the choices made, plus the calls of the functions given to the combinators. The costs are informative.
 

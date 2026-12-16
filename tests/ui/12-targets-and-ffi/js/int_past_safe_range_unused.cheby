@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @milestone: M4
+// @flags: --target js --release
+// @decisions: D-037
+//! A result that nothing reads stays in a release build when its computation
+//! can panic, and on `js` a product past ±(2^53 - 1) can (§12.4).
+
+import std::io
+
+fn keep(n: Int) -> Int {
+  let _product = n * 4_000_000_000
+  n
+}
+
+fn main() {
+  let kept = keep(3_000_000_000)
+  io::println("{kept}")
+}

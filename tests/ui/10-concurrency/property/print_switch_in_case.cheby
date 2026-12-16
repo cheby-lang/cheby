@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-2029, D-2043, D-2066, D-2081
+// @native-only: what it switches at is no suspension point on `js`, so no decision point (D-1833)
 //! A switch at a print that ends a spawned fiber's function is located at that print: a tail call
 //! to `io::print` keeps its caller's frame, so the world line names the call and not
 //! `<unknown location>` (§10.12). The body sees its channel still open only when it acts before

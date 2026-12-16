@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @decisions: D-073, D-708, D-710
 // @milestone: M2
+// @native-only: a fiber that computes is not preempted on `js` (D-185)
 //! `main` panics while one detached fiber waits in `channel::receive` and
 //! another spins. The program prints `main`'s panic report and nothing
 //! else, and exits with status 101: the detached fibers end with the

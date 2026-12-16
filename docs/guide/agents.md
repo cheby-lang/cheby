@@ -323,6 +323,97 @@ test "a channel of three slots is a queue of three slots" {
 }
 ```
 
+## The JavaScript target
+
+A package builds for native code and for JavaScript: Node 24 and later, Bun and browsers.
+
+```sh
+cheby run --target js                     # run `main` on Node
+cheby run --target js --host bun          # on Bun; `cheby test` takes both flags too
+cheby test --target js                    # the `test` blocks on Node
+cheby build --target js                   # the directory build/js/<package>/, started by main.mjs
+cheby build --target js --bundle          # one file, build/js/<package>.mjs
+cheby build --target js --bundle --minify --release
+```
+
+With `targets = ["js"]` in `cheby.toml`, `js` is the default and needs no flag. `cheby check` checks
+both targets of a package at once, whatever you build.
+
+Bind a JavaScript function with `@external(js, "<file or module>", "<export>")`. A file is named
+relative to the module and ends in `.mjs`:
+
+```cheby
+//! Counts the ticks of a timer of the host.
+
+import std::channel
+import std::io
+import std::list
+
+/// Calls `tick` with the numbers from 1 to `times`, one per second. On native the calls come at
+/// once.
+@external(js, "./timer.mjs", "everySecond")
+fn every_second(times: Int, tick: fn(Int) -> Nil) -> Nil {
+  list::each(list::range(1, times + 1), tick)
+}
+
+/// The body of the page at `url`. `fetchText` returns a `Promise`, for which this fiber waits.
+@target(js)
+@external(js, "./page.mjs", "fetchText")
+@async
+pub fn fetch_text(url: String) -> String
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(3)
+  every_second(3, fn(n) {
+    let _ = channel::send(tx, n)
+    Nil
+  })
+  // The calls come while `main` waits here. When `main` returns, the program ends.
+  let got = [channel::receive(rx), channel::receive(rx), channel::receive(rx)]
+  io::println("{got:?}")
+}
+```
+
+```js
+// src/timer.mjs
+export const everySecond = (times, tick) => {
+  let n = 0;
+  const timer = setInterval(() => {
+    n += 1;
+    tick(n);
+    if (n === times) clearInterval(timer);
+  }, 1000);
+};
+```
+
+```js
+// src/page.mjs
+export const fetchText = async (url) => (await fetch(url)).text();
+```
+
+- The body of an `@external(js, …)` function is its code on native. Without one, mark the function
+  and what calls it `@target(js)`, or name only `js` in the package's `targets`.
+- `Int`, `Float`, `Bool` and `String` are plain JavaScript values, `I64` and `U64` are `BigInt`, and
+  `Nil` is `undefined`. Lists, `Option` and `Result` go through helpers:
+  `import { listNew, some, none, ok, err } from "cheby:ffi"`. A build writes their types to
+  `runtime-js/ffi.d.mts`. Leave every other Cheby value alone.
+- Nothing checks what the JavaScript function returns, so its result must fit the signature. What it
+  throws, or a rejected `Promise`, becomes a panic. Return a `Result` for an expected failure.
+- `@async` is for a function that returns a `Promise`. The call looks like any other in Cheby.
+- A Cheby function that JavaScript calls runs in a fiber of its own, and the caller gets
+  `undefined`. Pass what it finds through a channel.
+- The program ends when `main` returns, also while timers and listeners are alive. A program that
+  lives on events keeps `main` waiting, for example in `channel::receive`.
+- JavaScript cannot import a Cheby function. It can import `run` from a build's `program.mjs` or
+  from a bundle, which starts `main` and gives a `Promise` of the exit status. Its types are in the
+  `.d.mts` file beside it.
+
+What differs from native: an `Int` outside `-(2^53 - 1)` to `2^53 - 1` is the panic
+`integer overflow`, so use `I64`, `U64` or `std::bigint` for larger numbers. Fibers share one
+thread, so a long computation holds up the others. The order of a `Map` or a `Set` is another one. A
+browser has no files, sockets or processes: their functions return an error for which
+`io::is_unsupported` is `True`.
+
 ## Habits and their Cheby forms
 
 | Habit                            | Cheby                                                     |

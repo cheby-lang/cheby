@@ -330,6 +330,20 @@ impl FunctionBuilder {
         Ok(true)
     }
 
+    /// Sets the type of `local`.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] for an unknown local.
+    pub fn set_type(&mut self, local: Local, ty: Ty) -> Result<(), Ice> {
+        let decl = self
+            .locals
+            .get_mut(local)
+            .ok_or_else(|| Ice::new("the type of an unknown MIR local"))?;
+        decl.ty = Some(ty);
+        Ok(())
+    }
+
     /// Appends a function parameter.
     ///
     /// # Errors

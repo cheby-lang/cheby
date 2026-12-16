@@ -106,6 +106,13 @@
 //! D-888), is never blessed, and is ignored under `CHEBY_BLESS=1` (D-853)
 //! and on Windows until M6 (D-935).
 //!
+//! JS (D-2286, `cheby_test_support::js`): every example that is run also has
+//! the trials `<name>@js` and `<name>::test@js`, which run `cheby run
+//! --target js` and `cheby test --target js` on `node`, or on the host that
+//! `CHEBY_JS_HOST` names, and expect what the base trials do. An example
+//! whose `test.toml` gives a `native-only` reason has none. They are never
+//! blessed, and they are ignored where the host is missing.
+//!
 //! The HTTP fixture (D-1027, `cheby_test_support::http_fixture`): every
 //! trial that passes the example's `args` or `env`, a run trial at every
 //! variant and the `@aot` trial's build and runs, takes them from
@@ -147,6 +154,7 @@ use std::time::Duration;
 use cheby_test_support::cache::{FreshDir, HarnessCache};
 use cheby_test_support::example::{self, Example};
 use cheby_test_support::git_fixture::Repositories;
+use cheby_test_support::js::{self, JsHost};
 use cheby_test_support::milestone::{Expectation, Setting, Verdicts};
 use cheby_test_support::threads::{self, Variant};
 use cheby_test_support::{aot, bless_enabled, golden, platform, process, repo_root, session};
@@ -179,9 +187,10 @@ fn main() -> ExitCode {
             // deleted when `main` and the last trial that holds it are
             // done, whatever the trials' results.
             Arc::new(HarnessCache::create("conformance")?),
+            JsHost::from_env()?,
         ))
     });
-    let (current, examples, verdicts, timeout, variants, cache) = match setup {
+    let (current, examples, verdicts, timeout, variants, cache, js) = match setup {
         Ok(setup) => setup,
         Err(message) => {
             eprintln!("conformance harness: {message}");
@@ -209,10 +218,29 @@ fn main() -> ExitCode {
     if let Some(reason) = platform::executable_skip_reason() {
         eprintln!("conformance harness: the `@aot` trials are ignored: {reason}");
     }
-    let trials = examples
+    if let Err(reason) = &js {
+        eprintln!("conformance harness: the `@js` trials are ignored: {reason}");
+    }
+    let mut trials: Vec<Trial> = examples
         .iter()
         .flat_map(|ex| example_trials(ex, current, &verdicts, bless, timeout, &variants, &cache))
         .collect();
+    for ex in &examples {
+        if ex.config.skip_run || ex.config.native_only.is_some() {
+            continue;
+        }
+        let run = Run {
+            variant: Variant::Unset,
+            timeout,
+            cache: Arc::clone(&cache),
+        };
+        let host = js.as_ref().ok().copied();
+        let ignored = bless || host.is_none() || platform::runs_skipped();
+        trials.extend(
+            js_trials(ex, host.unwrap_or(JsHost::Node), current, &verdicts, &run)
+                .map(|trial| trial.with_ignored_flag(ignored)),
+        );
+    }
     let list = args.list;
     let conclusion = libtest_mimic::run(&args, trials);
     verdicts.report("examples");
@@ -393,6 +421,32 @@ fn check_executable(ex: &Example, variants: &[Variant], base: &Run) -> Result<()
     )
 }
 
+/// The trials `<name>@js` and `<name>::test@js` (D-2286): the base trials on
+/// the JS host `host`.
+fn js_trials(
+    ex: &Example,
+    host: JsHost,
+    current: Setting,
+    verdicts: &Verdicts,
+    run: &Run,
+) -> [Trial; 2] {
+    let milestone = js::milestone(ex.config.milestone);
+    let expectation = current.expectation(milestone);
+    let trial = |name: String, check: fn(&Example, &[&str], &Run) -> Result<(), String>| {
+        let (ex, verdicts, run) = (ex.clone(), verdicts.clone(), run.clone());
+        Trial::test(name.clone(), move || {
+            let result = check(&ex, &host.flags(), &run);
+            verdicts.judge(&name, milestone, expectation, result)?;
+            Ok(())
+        })
+        .with_kind(expectation.kind())
+    };
+    [
+        trial(js::trial_name(&ex.name), check_run),
+        trial(js::trial_name(&format!("{}::test", ex.name)), check_tests),
+    ]
+}
+
 /// The trial that runs the example and compares its output with the
 /// goldens, or blesses them; or only checks a `skip-run` example.
 fn run_trial(ex: Example, current: Setting, verdicts: Verdicts, bless: bool, run: Run) -> Trial {
@@ -443,23 +497,28 @@ fn test_trial(ex: Example, current: Setting, verdicts: Verdicts, run: Run) -> Tr
     let expectation = test_expectation(&ex, current);
     let name = run.variant.trial_name(&format!("{}::test", ex.name));
     Trial::test(name.clone(), move || {
-        let result = with_dependencies(&ex, &run).and_then(|run| {
-            let out = cheby(&ex.dir, &["test", "--no-failure-file"], &[], None, &run)?;
-            match out.status {
-                Some(0) => Ok(()),
-                _ => Err(format!(
-                    "`cheby test` failed ({})\nstdout:\n{}\nstderr:\n{}",
-                    out.describe_status(),
-                    out.stdout,
-                    out.stderr
-                )),
-            }
-        });
+        let result = check_tests(&ex, &[], &run);
         verdicts.judge(&name, ex.config.milestone, expectation, result)?;
         Ok(())
     })
     .with_kind(expectation.kind())
     .with_ignored_flag(platform::runs_skipped())
+}
+
+/// Runs `cheby test` with `flags` in the example's directory. It must pass.
+fn check_tests(ex: &Example, flags: &[&str], run: &Run) -> Result<(), String> {
+    let run = with_dependencies(ex, run)?;
+    let args = [&["test", "--no-failure-file"], flags].concat();
+    let out = cheby(&ex.dir, &args, &[], None, &run)?;
+    match out.status {
+        Some(0) => Ok(()),
+        _ => Err(format!(
+            "`cheby test` failed ({})\nstdout:\n{}\nstderr:\n{}",
+            out.describe_status(),
+            out.stdout,
+            out.stderr
+        )),
+    }
 }
 
 /// `run` with the git dependencies of `ex` downloaded from the fixture
@@ -579,12 +638,18 @@ fn check_example(ex: &Example, run: &Run) -> Result<(), String> {
             )),
         };
     }
+    check_run(ex, &[], run)
+}
+
+/// Runs the example with the flags `flags` of `cheby run` and compares the
+/// result with its goldens.
+fn check_run(ex: &Example, flags: &[&str], run: &Run) -> Result<(), String> {
     let goldens = ex.goldens()?;
     let expected_stdout = goldens
         .stdout
         .as_deref()
         .ok_or("missing expected.stdout; record it with `cargo xtask bless`")?;
-    let out = run_example(ex, &goldens, run)?;
+    let out = run_example(ex, &goldens, flags, run)?;
     let expected_exit = goldens.exit.unwrap_or(0);
     if out.status != Some(expected_exit) {
         return Err(format!(
@@ -607,7 +672,7 @@ fn bless_example(ex: &Example, run: &Run) -> Result<(), String> {
         return check_example(ex, run);
     }
     let goldens = ex.goldens()?;
-    let out = run_example(ex, &goldens, run)?;
+    let out = run_example(ex, &goldens, &[], run)?;
     let exit = out
         .status
         .ok_or_else(|| format!("cannot bless: the example {}", out.describe_status()))?;
@@ -635,6 +700,7 @@ fn bless_example(ex: &Example, run: &Run) -> Result<(), String> {
 fn run_example(
     ex: &Example,
     goldens: &example::Goldens,
+    flags: &[&str],
     run: &Run,
 ) -> Result<process::RunOutput, String> {
     // D-1027: `{http_fixture}` expanded; every trial of this process shares
@@ -643,6 +709,7 @@ fn run_example(
     // Program arguments follow `--`, so they are never taken for a module
     // path or a flag of `cheby run`.
     let mut args = vec!["run"];
+    args.extend(flags);
     if !run_args.args.is_empty() {
         args.push("--");
         args.extend(run_args.args.iter().map(String::as_str));

@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-092, D-449
+// @native-only: it reads results of `Int` past 2^53, which panic on `js` (D-132)
 //! `<<` on `Int` panics when the result overflows, like
 //! multiplication (§5.4.6).
 

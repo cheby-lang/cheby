@@ -2,6 +2,7 @@
 // @command: test
 // @decisions: D-541, D-723, D-782
 // @milestone: M2
+// @native-only: a fiber that computes is not preempted on `js` (D-185)
 //! A test's detached fibers end with the test: when it ends they are
 //! cancelled and unwound, in every build, before its objects are counted
 //! (§10.4, §13.6). The first test leaves one fiber waiting with a list it

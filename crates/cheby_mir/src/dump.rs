@@ -78,8 +78,9 @@ use cheby_iface::Ice;
 
 use crate::borrow::BorrowMask;
 use crate::ir::{
-    Abi, BlockId, BuiltinLayout, Callee, Const, EntryKind, FnKey, Function, LayoutRef, Local,
-    MirModule, Operand, Rvalue, Stmt, TagType, Terminator, UnitKind, UseKind,
+    Abi, BlockId, BuiltinLayout, Callee, Const, EntryKind, FnKey, Function, JsCallee, JsParam,
+    JsRet, JsValue, LayoutRef, Local, MirModule, Operand, Rvalue, Stmt, TagType, Terminator,
+    UnitKind, UseKind,
 };
 use crate::layout::LayoutDesc;
 use crate::repr::Repr;
@@ -430,6 +431,35 @@ fn operands(m: &MirModule, ops: &[Operand], prefix: &str) -> Result<String, Ice>
         .join(", "))
 }
 
+/// The arguments of a JS call, each with how it crosses when it is not
+/// passed as it is.
+fn js_args(m: &MirModule, callee: &JsCallee, args: &[Operand]) -> Result<String, Ice> {
+    Ok(args
+        .iter()
+        .enumerate()
+        .map(|(n, op)| {
+            let kind = match callee.params.get(n) {
+                Some(JsParam::External) => "external ".to_owned(),
+                Some(JsParam::Function(params)) => {
+                    let params: Vec<String> = params.iter().map(js_value).collect();
+                    format!("fn({}) ", params.join(", "))
+                }
+                Some(JsParam::Plain(_)) | None => String::new(),
+            };
+            Ok(format!("borrow {kind}{}", operand(m, op)?))
+        })
+        .collect::<Result<Vec<_>, Ice>>()?
+        .join(", "))
+}
+
+/// What foreign code hands over: a representation or an external type.
+fn js_value(value: &JsValue) -> String {
+    match value {
+        JsValue::Plain(repr) => repr.to_string(),
+        JsValue::External(ty) => format!("external {}::{}", ty.module, ty.name),
+    }
+}
+
 fn callee(m: &MirModule, c: &Callee) -> Result<String, Ice> {
     Ok(match c {
         Callee::Direct(d) | Callee::Borrowing(d, _) => def(m, *d)?,
@@ -482,6 +512,17 @@ fn rvalue(m: &MirModule, value: &Rvalue) -> Result<String, Ice> {
             symbol.escape_debug(),
             operands(m, args, "borrow ")?,
             sig.ret
+        ),
+        Rvalue::CallJs { callee, args } => format!(
+            "call_js {}\"{}\" \"{}\"({}) -> {}",
+            if callee.is_async { "async " } else { "" },
+            callee.file.escape_debug(),
+            callee.name.escape_debug(),
+            js_args(m, callee, args)?,
+            match &callee.ret {
+                JsRet::Nil => "nil".to_owned(),
+                JsRet::Value(value) => js_value(value),
+            }
         ),
         Rvalue::CallRuntime { func, args } => {
             let params = func.params();

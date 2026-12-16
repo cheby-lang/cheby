@@ -1,0 +1,4 @@
+one <Handle>, closed: []
+1, closed: [one]
+Some(<Handle>), closed: [one]
+closed: [one,two]

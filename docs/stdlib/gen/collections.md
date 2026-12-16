@@ -5,7 +5,7 @@ Generators of the collections of std's other modules, for property tests (D-2016
 - **Importing it.** A test writes `import std::gen::collections`, which binds the name `collections` (D-351), beside `import std::gen`, and calls `collections::sorted_map_of(gen::int(), gen::string())`. `std::gen` alone does not bring it into scope. The name `collections` is then taken for the whole module, so a `let`, a parameter or a pattern binding named `collections` is an error, and `import std::gen::collections as …` gives the module another name (§5.2.3, D-062).
 - **Written in Cheby.** The module has no kernels. It imports `std::gen`, `std::list`, `std::ops` and the modules of the eight collections, and nothing else, so a program that imports it loads those modules and the modules they import, and no other area module's (D-1177, D-2016, D-2018). The models of the collections that D-2017 puts in its tests add an import of `std::property`, and so bring `std::property` and the modules it imports into those programs too (D-2017).
 - **Constants.** Its functions run in constants, as those of `std::gen` do, so a constant may hold what `gen::sample` returns (D-1977).
-- **Status.** Wave 1 of property testing ships it on native with `std::gen`, and it runs on JS unchanged with M4's JS runtime (D-1847, D-2016).
+- **Status.** Wave 1 of property testing ships it with `std::gen`, and the same Cheby code runs on JS (D-1847, D-2016).
 
 ## `std::heap`
 

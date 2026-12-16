@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1827, D-1968, D-1843, D-2041, D-2216, D-2217, D-2224, D-2231
+// @native-only: its token replays a schedule of native (D-1835)
 //! Inside `with_replay`, the token of `write_in_pieces_in_case`'s failure runs its one case
 //! again: the same write in 2 pieces, the same switch to the reader between them, and the same
 //! reset of the write, under the replay's first line (§13.6.1).

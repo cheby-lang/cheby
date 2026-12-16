@@ -1,0 +1,45 @@
+// @mode: run-pass
+// @decisions: D-232, D-560
+//! A `dyn` value that meets a bound gives what it holds to the function that
+//! is called, and keeps it for the next call (§8.6). So a sender in it is
+//! closed when the last use of the `dyn` value is over, and not before.
+
+import std::channel
+import std::io
+
+interface Named {
+  fn name(Self) -> String
+}
+
+type Holder { tx: channel::Sender<Int>, label: String }
+
+fn name(holder: Holder) -> String {
+  holder.label
+}
+
+fn watch(rx: channel::Receiver<Int>, place: String) {
+  let state = case channel::receive_now(rx) {
+    None => "open"
+    Some(Ok(_)) => "a value"
+    Some(Err(_)) => "closed"
+  }
+  io::println("{place}: {state}")
+}
+
+fn twice<T: Named>(x: T) -> String {
+  Named::name(x) + Named::name(x)
+}
+
+fn both<T: Show, U: Show>(pair: (T, U)) -> String {
+  "{pair} {pair}"
+}
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(1)
+  let holder: dyn Named = Holder { tx, label: "a" }
+  let first = twice(holder)
+  watch(rx, "after {first}")
+  let second = twice(holder)
+  watch(rx, "after {second}")
+  io::println(both((1, "x")))
+}

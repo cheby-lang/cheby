@@ -331,6 +331,11 @@ pub struct ExternalDesc {
     /// record's external entry points to (D-1168), filled by the driver
     /// after lowering from the resolved module; `None` without one.
     pub drop: Option<Box<str>>,
+    /// The type's JS drop function (`@external(js, "file", "name")` on the
+    /// type, D-2268): the module specifier as it is written, relative to
+    /// this module's file, and the export's name. Filled as [`Self::drop`]
+    /// is.
+    pub js_drop: Option<(Box<str>, Box<str>)>,
 }
 
 /// Std's handle types (D-647, D-982, D-1583, D-1919, D-2133): external types of
@@ -385,6 +390,7 @@ pub fn module_externals(module: ModuleId, defs: &Defs<'_>) -> Result<Vec<Externa
             type_key: type_key(&path.module, &path.item),
             name: path.item,
             drop: None,
+            js_drop: None,
         });
     }
     Ok(out)

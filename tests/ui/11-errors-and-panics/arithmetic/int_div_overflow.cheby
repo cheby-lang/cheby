@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-069, D-449
+// @native-only: it reads results of `Int` past 2^53, which panic on `js` (D-132)
 //! `MIN / -1` on `Int` overflows and panics (§3.3.1).
 
 fn main() {

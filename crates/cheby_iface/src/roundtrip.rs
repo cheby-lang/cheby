@@ -190,6 +190,7 @@ impl Compare<'_> {
                     && a.initializer == b.initializer
                     && a.call_site == b.call_site
                     && a.kernel == b.kernel
+                    && a.js_kernel == b.js_kernel
             }
             (ItemSig::Type(a), ItemSig::Type(b)) => {
                 self.generics(&a.generics, &b.generics)

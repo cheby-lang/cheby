@@ -40,6 +40,9 @@ pub(crate) mod kernels;
 mod ops;
 
 #[cfg(test)]
+mod js_tables;
+
+#[cfg(test)]
 mod tests;
 
 /// Appends every `std::string` kernel symbol and its address to `out`.

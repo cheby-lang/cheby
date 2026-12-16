@@ -1,0 +1,24 @@
+// @mode: run-pass
+// @milestone: M4
+// @flags: --target js
+// @decisions: D-191, D-2268, D-2272
+//! A function that Cheby passes to foreign code arrives as a JS function. Each
+//! call runs in a fiber of its own, and one after the program's end does
+//! nothing (§12.9).
+
+import std::channel
+import std::io
+
+@external(js, "./host.mjs", "eachOf")
+fn each_of(count: Int, f: fn(Int) -> Nil) -> Nil
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(0)
+  each_of(3, fn(n) {
+    let _ = channel::send(tx, n * n)
+    Nil
+  })
+  let got = [channel::receive(rx), channel::receive(rx), channel::receive(rx)]
+  io::println("{got:?}")
+  each_of(1_000, fn(_) { io::println("never") })
+}

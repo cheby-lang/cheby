@@ -107,6 +107,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         initializer: None,
         call_site: None,
         kernel: None,
+        js_kernel: None,
     };
     let kernel_sig = FnSig {
         generics: Generics::empty(),
@@ -116,6 +117,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         initializer: None,
         call_site: None,
         kernel: None,
+        js_kernel: None,
     };
     let nullary_sig = FnSig {
         generics: Generics::empty(),
@@ -125,6 +127,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         initializer: None,
         call_site: None,
         kernel: None,
+        js_kernel: None,
     };
     let spawn_sig = FnSig {
         generics: Generics::empty(),
@@ -137,6 +140,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         initializer: None,
         call_site: None,
         kernel: None,
+        js_kernel: None,
     };
     let mut items = IndexVec::new();
     for (n, name, sig) in [
@@ -170,6 +174,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
             context,
             blocking: false,
         }),
+        js_external: None,
         body: None,
         entry: None,
     };
@@ -206,6 +211,7 @@ impl Fixture {
                 globals: &self.globals,
             },
             sources: &self.sources,
+            target: crate::Target::Native,
         };
         let wanted: Vec<DefId> = wanted.iter().map(|&n| def(n)).collect();
         lower_items(&self.thir, &|d| wanted.contains(&d), &cx)

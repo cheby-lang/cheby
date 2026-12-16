@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @flags: --release
 // @decisions: D-2099, D-2029, D-2081
+// @native-only: what it switches at is no suspension point on `js`, so no decision point (D-1833)
 //! Under the release profile, a switch at a write that ends a spawned fiber's function is still
 //! located at that write: `io::write_stdout` has a Cheby body, which the inliner copies into the
 //! closure, and the world line names the user's call and not `<unknown location>` (§10.12). The

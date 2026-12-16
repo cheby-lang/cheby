@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @exit: 1
 // @decisions: D-455, D-532
+// @native-only: its `main` exists only on native
 //! A build that runs code reports every native symbol it cannot resolve,
 //! one E0053 each, in the order of the `@external`s that name them
 //! (§12.5.1).

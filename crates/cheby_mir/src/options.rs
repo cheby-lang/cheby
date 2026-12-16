@@ -337,6 +337,24 @@ impl MirOptions {
         self.fuse && matches!(self.rc, RcMode::Perceus)
     }
 
+    /// These options for a unit lowered for `js`: counts and unwind edges
+    /// stay, since a handle is dropped where native drops it (D-100), and
+    /// what serves the native heap goes. Borrowing is off too: a borrowed
+    /// parameter is one that holds no handle, which `js` never counts, so
+    /// a unit's code depends on no other unit of the build.
+    #[must_use]
+    pub const fn for_js(&self) -> Self {
+        Self {
+            rc: RcMode::Perceus,
+            unwind_edges: true,
+            borrow: false,
+            reuse: false,
+            fuse: false,
+            record_sites: false,
+            ..*self
+        }
+    }
+
     /// These options with every Perceus pass off (borrowing, reuse,
     /// fusion and constant propagation): counting them gives the MIR that
     /// naive counting must equal (D-808, D-718). The mode, the unwind pass

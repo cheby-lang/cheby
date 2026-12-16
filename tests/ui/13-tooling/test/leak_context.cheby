@@ -2,6 +2,7 @@
 // @exit: 1
 // @command: test
 // @decisions: D-711, D-784, D-1208, D-1583
+// @native-only: the host frees memory on `js`, so no test leaks there
 //! A captured context keeps its values alive. This test leaks on purpose:
 //! it provides a channel's receiver, captures that context and sends it
 //! into the same channel, so the channel keeps itself alive through the

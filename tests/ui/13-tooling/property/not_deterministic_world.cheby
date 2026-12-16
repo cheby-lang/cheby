@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-2029, D-1998, D-1806
+// @native-only: its token replays a schedule of native (D-1835)
 //! A report of `property is not deterministic` shows the world lines of the
 //! rerun after its draws: the `draw at` line, then the `switch at` line. Here
 //! the token's world makes two spawned fibers lose an update, which fails the

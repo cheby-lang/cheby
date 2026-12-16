@@ -1,0 +1,23 @@
+// @mode: run-pass
+// @decisions: D-015, D-232
+//! A tail call gives a parameter that holds a function a new one, which waits
+//! though the first does not (§5.15.3). Each call of the parameter in the loop
+//! waits for its result.
+
+import std::fiber
+import std::io
+
+fn count(n: Int, k: fn(Int) -> Int) -> Int {
+  case n {
+    0 => k(k(1))
+    _ => count(n - 1, fn(x) {
+      fiber::yield_now()
+      k(x + n)
+    })
+  }
+}
+
+fn main() {
+  let total = count(3, fn(x) { x })
+  io::println("{total}")
+}

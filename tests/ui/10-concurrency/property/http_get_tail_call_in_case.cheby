@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-2029, D-2221, D-2235, D-2242
+// @native-only: its token replays a schedule of native (D-1835)
 //! A tail call to `http::get` keeps its caller's frame, so the world's line of a decision inside it
 //! names the user's call of `http::get` in `fetch`, and not the call of `fetch` in the body
 //! (§5.15.3, §10.12). The token replays the case whose world is `[0, 0, 1]`: the request goes out in

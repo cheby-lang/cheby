@@ -86,20 +86,22 @@ use cheby_diag::{Diagnostic, SourceMap};
 use cheby_iface::{DefId, Ice, ModuleId, PackageId};
 use cheby_jit::{Entry, Jit, JitError};
 use cheby_mir::EntryKind;
-use cheby_package::{Manifest, ModulePath};
+use cheby_package::{Manifest, ModulePath, Target};
 use cheby_runtime::alloc::{Domain, RUNTIME_KINDS};
 use cheby_runtime::capture::{Capture, Chunk, Stream};
 use cheby_runtime::entry::{
     DEFAULT_ROOT_STACK_SIZE, DEFAULT_STACK_SIZE, EntryConfig, EntryMode, EntryOutcome,
 };
 use cheby_runtime::fiber::StackError;
-use cheby_runtime::property::{Session, SessionEntry, SessionInit};
+use cheby_runtime::property::{Session, SessionEntry, SessionInit, SessionResults};
 use cheby_runtime::{DetachedGroup, RootDone, Runtime, RuntimeConfig, RuntimeError};
 use cheby_types::thir;
 
 use crate::backend::{self, Roots, TestRoot};
+use crate::cache::index::CommandFamily;
 use crate::failures::{self, FailureFile, RunOutcome, TestRun};
 use crate::frontend::{self, Frontend};
+use crate::js::{self, Host};
 use crate::{CheckOutput, Error, Module, Package, parse_file, parse_module_path, std_lib};
 
 /// Which tests `cheby test` runs (D-541).
@@ -138,9 +140,20 @@ pub struct TestOptions {
     /// `--prune-failures`: the stale entries of `cheby.failures` are
     /// removed after the run (D-1829).
     pub prune_failures: bool,
+    /// `--target js`: the host that runs the tests (D-2260, D-2262).
+    /// `None` is the `native` target.
+    pub js: Option<Host>,
 }
 
 impl TestOptions {
+    /// The target that the tests are compiled for.
+    const fn target(&self) -> Target {
+        match self.js {
+            Some(_) => Target::Js,
+            None => Target::Native,
+        }
+    }
+
     /// The number of cases of a property that sets none: `--cases`, or 100
     /// (D-1809).
     #[must_use]
@@ -204,8 +217,7 @@ pub struct TestProgram {
     /// The package name, `env::program_name()` while the tests run
     /// (D-369, D-578).
     package: String,
-    /// The tests' code; `None` when no test is selected.
-    jit: Option<Jit>,
+    code: Code,
     tests: Vec<Selected>,
     filtered_out: usize,
     /// The package's `[runtime]` stacks (D-660).
@@ -224,6 +236,15 @@ pub struct TestProgram {
     /// The failure file, when the run reads and writes one (D-1828,
     /// D-1976).
     failures: Option<FailureState>,
+}
+
+/// The tests' code, and so what runs them.
+enum Code {
+    /// No test is selected.
+    None,
+    Native(Box<Jit>),
+    /// A program for a JS host (D-2262).
+    Js(js::test::Program),
 }
 
 /// How `cheby test` writes its results (D-1946).
@@ -518,25 +539,29 @@ fn failure_block(module: &str, name: &str, text: &str) -> String {
     format!("---- {module} \"{name}\" ----\n{text}")
 }
 
-/// Whether `test` exists on the native target: its own targets, which
-/// include its module's `@!target`, narrowed by the package's `targets`
-/// for a local test (D-190), contain `native`. A test that exists only on
-/// `js` is not part of a native build (§12.6), so it is neither run nor
-/// counted as filtered out (D-597).
+/// [`exists_on`] for `native`.
 pub(crate) fn on_native(front: &Frontend, test: &thir::TestDef) -> bool {
-    let native = cheby_package::Target::Native;
+    exists_on(front, test, Target::Native)
+}
+
+/// Whether `test` exists on `target`: its own targets, which include its
+/// module's `@!target`, narrowed by the package's `targets` for a local
+/// test (D-190), contain it. A test of the other target alone is not part
+/// of the build (§12.6), so it is neither run nor counted as filtered out
+/// (D-597).
+pub(crate) fn exists_on(front: &Frontend, test: &thir::TestDef, target: Target) -> bool {
     let local = front
         .modules
         .get(test.def.module)
         .is_some_and(|info| info.package == PackageId::LOCAL);
-    if local && !front.package_targets.contains(native) {
+    if local && !front.package_targets.contains(target) {
         return false;
     }
     front
         .set
         .get(test.def.module)
         .and_then(|iface| iface.item(test.def.index))
-        .is_none_or(|item| item.targets.contains(native))
+        .is_none_or(|item| item.targets.contains(target))
 }
 
 /// Checks the package at `root` and compiles the tests `options` selects
@@ -639,11 +664,16 @@ fn prepare_test_once(
         deny_warnings: options.deny_warnings,
         ..CheckOutput::default()
     };
+    // A build for `js` emits every module it loads, so it has no warm runs.
+    let (family, target, warm) = match options.target() {
+        Target::Native => (CommandFamily::Test, None, warm),
+        Target::Js => (CommandFamily::Js, Some(Target::Js), None),
+    };
     let front = crate::front_end_family(
         origin,
         frontend::Mode::Build,
-        crate::cache::index::CommandFamily::Test,
-        None,
+        family,
+        target,
         &mut out,
         cache,
         warm.map(|reuse| (reuse, None, options.profile)),
@@ -652,22 +682,8 @@ fn prepare_test_once(
     let Some((front, package)) = front.filter(|_| !out.has_errors()) else {
         return Ok(PreparedTests::CompileFailed(out));
     };
-    // `--module` is checked like `cheby run`'s module path (D-464,
-    // D-597).
     let scope = match &options.module {
-        Some(text) => {
-            let path = parse_module_path(text)
-                .ok_or_else(|| Error::new(format!("`{text}` is not a module path")))?;
-            let exists = local_modules(&front)
-                .iter()
-                .any(|(module_path, _)| within(module_path, &path));
-            if !exists {
-                return Err(
-                    Error::new(format!("there is no module `{path}` in this package")).into(),
-                );
-            }
-            Some(path)
-        }
+        Some(text) => Some(scope_of(&front, text)?),
         None => None,
     };
     let Selection {
@@ -675,12 +691,26 @@ fn prepare_test_once(
         mut tests,
         filtered_out,
         every,
-    } = select(&front, scope.as_ref(), options.filter.as_deref());
+    } = select(
+        &front,
+        options.target(),
+        scope.as_ref(),
+        options.filter.as_deref(),
+    );
     let failures = failures
         .map(|(root, file)| failure_state(root, file, &mut tests, &every, scope.as_ref(), options));
     let mut reuse_report = String::new();
-    let jit = if roots.is_empty() {
-        None
+    let code = if roots.is_empty() {
+        Code::None
+    } else if let Some(host) = options.js {
+        let root = origin.root();
+        match js::test_build::build(root, &front, &out, &roots, options.profile, cache)? {
+            Ok(files) => Code::Js(js::test::Program::new(host, files, cache)?),
+            Err(diagnostics) => {
+                crate::report_back_end(&mut out, diagnostics);
+                return Ok(PreparedTests::CompileFailed(out));
+            }
+        }
     } else {
         let built = match backend::build_reporting(
             &front,
@@ -698,7 +728,7 @@ fn prepare_test_once(
         match built {
             Ok(built) => {
                 reuse_report = built.reuse_report.unwrap_or_default();
-                Some(built.jit)
+                Code::Native(Box::new(built.jit))
             }
             Err(diagnostics) => {
                 crate::report_back_end(&mut out, diagnostics);
@@ -714,7 +744,7 @@ fn prepare_test_once(
     Ok(PreparedTests::Ready(Box::new(TestProgram {
         output: out,
         package,
-        jit,
+        code,
         tests,
         filtered_out,
         stacks,
@@ -727,22 +757,40 @@ fn prepare_test_once(
     })))
 }
 
+/// The module that `--module` names. It is checked like `cheby run`'s module
+/// path (D-464, D-597).
+fn scope_of(front: &Frontend, text: &str) -> Result<ModulePath, Error> {
+    let path = parse_module_path(text)
+        .ok_or_else(|| Error::new(format!("`{text}` is not a module path")))?;
+    let exists = local_modules(front)
+        .iter()
+        .any(|(module_path, _)| within(module_path, &path));
+    if exists {
+        Ok(path)
+    } else {
+        Err(Error::new(format!(
+            "there is no module `{path}` in this package"
+        )))
+    }
+}
+
 /// The tests of a package that `cheby test` selects (D-541).
 struct Selection<'f> {
     roots: Vec<TestRoot<'f>>,
     tests: Vec<Selected>,
-    /// How many tests on native the filter and `--module` left out.
+    /// How many tests on the target the filter and `--module` left out.
     filtered_out: usize,
     /// Every local test on any target, for the failure file's orphans
     /// (D-1829, D-1974).
     every: Vec<(String, String)>,
 }
 
-/// Selects the local tests on native whose module is `scope` or inside
+/// Selects the local tests on `target` whose module is `scope` or inside
 /// it and whose full name contains `filter`, in module order and then in
 /// source order (D-541, D-597).
 fn select<'f>(
     front: &'f Frontend,
+    target: Target,
     scope: Option<&ModulePath>,
     filter: Option<&str>,
 ) -> Selection<'f> {
@@ -760,7 +808,7 @@ fn select<'f>(
         let shown = path.to_string();
         for test in module_tests {
             selection.every.push((shown.clone(), test.name.to_string()));
-            if !on_native(front, test) {
+            if !exists_on(front, test, target) {
                 continue;
             }
             let in_scope = scope.is_none_or(|scope| within(&path, scope));
@@ -791,7 +839,14 @@ fn failure_state(
     scope: Option<&ModulePath>,
     options: &TestOptions,
 ) -> FailureState {
-    let kinds = entry_kinds(file, tests, every, scope, options.filter.as_deref());
+    let kinds = entry_kinds(
+        file,
+        options.target(),
+        tests,
+        every,
+        scope,
+        options.filter.as_deref(),
+    );
     give_entries(file, &kinds, tests);
     FailureState {
         root: root.to_path_buf(),
@@ -805,13 +860,14 @@ fn failure_state(
 /// D-1992, D-2047): an entry whose header's full name the filter and
 /// `--module` (`scope`) select is the entry of the selected test of that
 /// name, an orphan when no local test of that name exists on any target
-/// (`every`), and untouched when the test exists but the native target
-/// leaves it out. An entry outside the filter or `--module` and a `js`
-/// entry are untouched (D-1835). A `native` entry is judged as an entry
+/// (`every`), and untouched when the test exists but `target` leaves it
+/// out. An entry outside the filter or `--module` and one of the other
+/// target are untouched (D-1835). An entry of `target` is judged as an entry
 /// with no target: std follows the world choices of either, and finds one
-/// whose token names `js` stale.
+/// whose token names the other target stale.
 fn entry_kinds(
     file: &FailureFile,
+    target: Target,
     tests: &[Selected],
     every: &[(String, String)],
     scope: Option<&ModulePath>,
@@ -821,7 +877,11 @@ fn entry_kinds(
         .iter()
         .map(|entry| {
             let header = &entry.header;
-            if header.target == Some(failures::EntryTarget::Js) {
+            let other = match target {
+                Target::Native => failures::EntryTarget::Js,
+                Target::Js => failures::EntryTarget::Native,
+            };
+            if header.target == Some(other) {
                 return failures::EntryKind::Untouched;
             }
             let in_scope = scope.is_none_or(|scope| {
@@ -926,77 +986,74 @@ impl TestProgram {
         // what the tests left when it drops, after the runtime, on every
         // path; without it, scratch directories use the host's directory.
         let _temp_root = cheby_runtime::file::TestRoot::create().ok();
-        // `env::program_name()` is the package name, as under `cheby run`
-        // (D-369, D-578).
-        let runtime = test_runtime(&self.package, self.stacks, self.threads)?;
         let mut report = TestReport {
             filtered_out: self.filtered_out,
             ..TestReport::default()
         };
         let mut printed = false;
-        // D-1830: a session for each selected test, which the host takes
-        // back after the run, when every test's group is torn down.
-        let sessions: Vec<Arc<Session>> = self
+        let sessions: Vec<SessionInit> = self
             .tests
             .iter()
-            .map(|test| Arc::new(Session::new(test.session(self.seed, self.cases))))
+            .map(|test| test.session(self.seed, self.cases))
             .collect();
         let mut outcomes = Vec::new();
-        if let Some(jit) = &self.jit {
-            let mut runner = Runner {
-                jit,
-                runtime: runtime.as_ref(),
-                stacks: self.stacks,
-                capture: true,
-                limit: usize::MAX,
-                sessions: &sessions,
-                hooks,
-            };
-            let style = self.report;
-            let mut sink = |test: &Selected, outcome: TestOutcome, chunks: Vec<Chunk>| {
-                outcomes.push(match outcome {
-                    TestOutcome::Passed => RunOutcome::Passed,
-                    TestOutcome::Failed(_) => RunOutcome::Failed,
-                    TestOutcome::NotBuilt(_) => RunOutcome::NotRun,
-                });
-                let passed = matches!(outcome, TestOutcome::Passed);
-                if !(passed && style.failures_only) {
-                    if style.json {
-                        let line = json_line(&test.module, &test.name, &outcome, &chunks);
-                        out.write_all(line.as_bytes())?;
-                    } else {
-                        replay(chunks, out, err)?;
-                        let line = test_line(&test.module, &test.name, &outcome);
-                        out.write_all(format!("{line}\n").as_bytes())?;
-                    }
-                    printed = true;
+        let style = self.report;
+        let mut sink = |test: &Selected, outcome: TestOutcome, chunks: Vec<Chunk>| {
+            outcomes.push(match outcome {
+                TestOutcome::Passed => RunOutcome::Passed,
+                TestOutcome::Failed(_) => RunOutcome::Failed,
+                TestOutcome::NotBuilt(_) => RunOutcome::NotRun,
+            });
+            let passed = matches!(outcome, TestOutcome::Passed);
+            if !(passed && style.failures_only) {
+                if style.json {
+                    let line = json_line(&test.module, &test.name, &outcome, &chunks);
+                    out.write_all(line.as_bytes())?;
+                } else {
+                    replay(chunks, out, err)?;
+                    let line = test_line(&test.module, &test.name, &outcome);
+                    out.write_all(format!("{line}\n").as_bytes())?;
                 }
-                push_result(&mut report, &test.module, &test.name, outcome);
-                Ok(())
-            };
-            let started = Instant::now();
-            let end = runner.run(&self.tests, |test| test.def, &mut sink);
-            report.run_time = started.elapsed();
-            match end {
-                Ok(RunEnd::Done) => {}
-                Ok(RunEnd::Exited { .. } | RunEnd::WriteFailed) => {
-                    // D-783, D-834: the run stops
-                    // at once and prints nothing more; `cheby test` exits
-                    // with 1. The halt freezes the tests still running and
-                    // is completed while `jit` is still alive.
-                    complete_halt(runtime);
-                    report.terminated = true;
-                    return Ok(report);
-                }
-                Err(error) => {
-                    complete_halt(runtime);
-                    return Err(error);
+                printed = true;
+            }
+            push_result(&mut report, &test.module, &test.name, outcome);
+            Ok(())
+        };
+        let started = Instant::now();
+        let results = match &self.code {
+            Code::None => {
+                // D-658: a wrong `CHEBY_THREADS` is an error here too.
+                self.run_native(None, sessions, hooks, &mut sink)?
+            }
+            Code::Native(jit) => self.run_native(Some(jit), sessions, hooks, &mut sink)?,
+            Code::Js(program) => {
+                let modules = module_sizes(self.tests.iter().map(|test| test.module.as_str()));
+                let job = js::test::Job {
+                    package: &self.package,
+                    sessions: &sessions,
+                    modules: &modules,
+                    hosts: rayon::current_num_threads(),
+                };
+                let mut sink = |index: usize, outcome: TestOutcome, chunks: Vec<Chunk>| match self
+                    .tests
+                    .get(index)
+                {
+                    Some(test) => sink(test, outcome, chunks),
+                    None => Ok(()),
+                };
+                match program.run(&job, &mut sink)? {
+                    js::test::End::Done(results) => Some(results),
+                    js::test::End::WriteFailed => None,
                 }
             }
-        }
-        if let Some(runtime) = runtime {
-            runtime.shutdown();
-        }
+        };
+        report.run_time = started.elapsed();
+        let Some(results) = results else {
+            // D-783, D-834: the run stops at once and prints nothing more;
+            // `cheby test` exits with 1.
+            report.terminated = true;
+            return Ok(report);
+        };
         let tail = if self.report.json {
             out.write_all(report.json_summary().as_bytes())
                 .and_then(|()| out.flush())
@@ -1009,10 +1066,74 @@ impl TestProgram {
             return Ok(report);
         }
         if let Some(state) = &self.failures {
-            report.notes = settle_failures(state, &self.tests, &outcomes, &sessions);
+            report.notes = settle_failures(state, &self.tests, &outcomes, results);
         }
         Ok(report)
     }
+
+    /// Runs the tests of `jit` on a runtime of their own and gives what
+    /// their sessions recorded, or `None` when the run stopped early.
+    fn run_native(
+        &self,
+        jit: Option<&Jit>,
+        sessions: Vec<SessionInit>,
+        hooks: &mut Hooks,
+        sink: &mut Sink<'_, Selected>,
+    ) -> Result<Option<Vec<SessionResults>>, Error> {
+        // `env::program_name()` is the package name, as under `cheby run`
+        // (D-369, D-578).
+        let runtime = test_runtime(&self.package, self.stacks, self.threads)?;
+        // D-1830: a session for each selected test, which the host takes
+        // back after the run, when every test's group is torn down.
+        let sessions: Vec<Arc<Session>> = sessions
+            .into_iter()
+            .map(|session| Arc::new(Session::new(session)))
+            .collect();
+        if let Some(jit) = jit {
+            let mut runner = Runner {
+                jit,
+                runtime: runtime.as_ref(),
+                stacks: self.stacks,
+                capture: true,
+                limit: usize::MAX,
+                sessions: &sessions,
+                hooks,
+            };
+            match runner.run(&self.tests, |test| test.def, sink) {
+                Ok(RunEnd::Done) => {}
+                Ok(RunEnd::Exited { .. } | RunEnd::WriteFailed) => {
+                    // The halt freezes the tests still running and is
+                    // completed while `jit` is still alive.
+                    complete_halt(runtime);
+                    return Ok(None);
+                }
+                Err(error) => {
+                    complete_halt(runtime);
+                    return Err(error);
+                }
+            }
+        }
+        if let Some(runtime) = runtime {
+            runtime.shutdown();
+        }
+        Ok(Some(
+            sessions.iter().map(|session| session.take()).collect(),
+        ))
+    }
+}
+
+/// How many tests stand next to each other for each module.
+fn module_sizes<'a>(modules: impl Iterator<Item = &'a str>) -> Vec<usize> {
+    let mut sizes: Vec<usize> = Vec::new();
+    let mut open: Option<&str> = None;
+    for module in modules {
+        match sizes.last_mut().filter(|_| open == Some(module)) {
+            Some(size) => *size = size.saturating_add(1),
+            None => sizes.push(1),
+        }
+        open = Some(module);
+    }
+    sizes
 }
 
 /// Judges the entries of the failure file of `state` after a run that no
@@ -1024,17 +1145,17 @@ fn settle_failures(
     state: &FailureState,
     tests: &[Selected],
     outcomes: &[RunOutcome],
-    sessions: &[Arc<Session>],
+    results: Vec<SessionResults>,
 ) -> Vec<String> {
     let runs: Vec<TestRun> = tests
         .iter()
-        .zip(sessions)
+        .zip(results)
         .enumerate()
-        .map(|(index, (test, session))| TestRun {
+        .map(|(index, (test, results))| TestRun {
             module: test.module.clone(),
             name: test.name.clone(),
             outcome: outcomes.get(index).copied().unwrap_or(RunOutcome::NotRun),
-            results: Some(session.take()),
+            results: Some(results),
         })
         .collect();
     let judgement = failures::judge_entries(&state.file, &state.kinds, &runs, state.prune);
@@ -1703,14 +1824,16 @@ const STD_TEST_PACKAGE: &str = "std_self_test";
 /// An [`Error`] for internal failures that stop the whole run, such as a
 /// std file that does not parse.
 pub fn test_std(filter: Option<&str>) -> Result<TestReport, Error> {
-    test_std_in(filter, cheby_mir::Profile::Debug, 0)
+    test_std_in(filter, cheby_mir::Profile::Debug, 0, None)
 }
 
 /// [`test_std`] with std's tests built in `profile`: `cargo xtask test-std
 /// --release` runs them on std's release code, inlined across std's
 /// modules (design T8, T9), the oracle of the release inliner. Each test's
 /// properties run with `seed`, which `cargo xtask test-std --seed` sets
-/// and [`test_std`] gives as 0 (D-1983).
+/// and [`test_std`] gives as 0 (D-1983). With `js` the tests that exist on
+/// `js` run on that host, all in one program, each module's in one process
+/// (D-2262, D-2286).
 ///
 /// # Errors
 ///
@@ -1719,8 +1842,15 @@ pub fn test_std_in(
     filter: Option<&str>,
     profile: cheby_mir::Profile,
     seed: i64,
+    js: Option<Host>,
 ) -> Result<TestReport, Error> {
-    self_test(std_test_package, PackageId::STD, filter, profile, seed)
+    self_test(
+        std_test_package,
+        PackageId::STD,
+        filter,
+        (profile, js),
+        seed,
+    )
 }
 
 /// The self-test of the package that `package` builds: the tests of its
@@ -1736,7 +1866,7 @@ fn self_test(
     package: impl FnOnce(&mut SourceMap, &mut Vec<Diagnostic>) -> Result<Package, Error>,
     tested: PackageId,
     filter: Option<&str>,
-    profile: cheby_mir::Profile,
+    (profile, js): (cheby_mir::Profile, Option<Host>),
     seed: i64,
 ) -> Result<TestReport, Error> {
     let mut sources = SourceMap::new();
@@ -1772,6 +1902,8 @@ fn self_test(
             .warnings
             .extend(here.into_iter().map(|d| cheby_diag::render(d, &sources)));
     }
+    let target = js.map_or(Target::Native, |_| Target::Js);
+    let mut for_js = Vec::new();
     for (path, module) in std_modules {
         let shown = path.to_string();
         let errors = codes_in(&front, module, &diagnostics);
@@ -1784,7 +1916,12 @@ fn self_test(
             continue;
         };
         let mut selected: Vec<&thir::TestDef> = Vec::new();
-        for test in checked.thir.tests.iter().filter(|t| on_native(&front, t)) {
+        for test in checked
+            .thir
+            .tests
+            .iter()
+            .filter(|t| exists_on(&front, t, target))
+        {
             if matches_filter(&shown, &test.name, filter) {
                 selected.push(test);
             } else {
@@ -1800,11 +1937,118 @@ fn self_test(
                 .push(not_built_module(shown, &selected, codes));
             continue;
         }
+        if js.is_some() {
+            for_js.push((report.modules.len(), shown.clone(), module, selected));
+            report.modules.push(ModuleTests {
+                path: shown,
+                not_built: None,
+                tests: Vec::new(),
+            });
+            continue;
+        }
         report.modules.push(std_module_tests(
             &front, &sources, module, shown, &selected, profile, seed,
         )?);
     }
+    if let Some(host) = js {
+        let out = CheckOutput {
+            sources,
+            ..CheckOutput::default()
+        };
+        let program = std_program(&front, &out, &mut for_js, (profile, host), &mut report)?;
+        run_std_js(&program, &for_js, seed, &mut report)?;
+    }
     Ok(report)
+}
+
+/// The tests of a std module that run on JS: its place in the report, its
+/// path, its id and the tests.
+type JsModule<'a> = (usize, String, ModuleId, Vec<&'a thir::TestDef>);
+
+/// The program of the tests of `modules` for `host`. A module that does not build
+/// leaves them, with its errors in `report`.
+fn std_program(
+    front: &Frontend,
+    out: &CheckOutput,
+    modules: &mut Vec<JsModule<'_>>,
+    (profile, host): (cheby_mir::Profile, Host),
+    report: &mut TestReport,
+) -> Result<js::test::Program, Error> {
+    let build = |modules: &[JsModule<'_>]| {
+        let roots: Vec<TestRoot<'_>> = modules
+            .iter()
+            .flat_map(|&(_, _, module, ref tests)| {
+                tests.iter().map(move |&test| TestRoot { module, test })
+            })
+            .collect();
+        match js::test_build::build(Path::new("."), front, out, &roots, profile, None) {
+            Ok(Ok(files)) => Ok(files),
+            Ok(Err(diagnostics)) => Err(join_codes(&diagnostics)),
+            Err(error) => Err(error.message().to_owned()),
+        }
+    };
+    if let Ok(files) = build(modules) {
+        return js::test::Program::new(host, files, None);
+    }
+    // The module that does not build is found by building each alone.
+    modules.retain(|one| {
+        let Err(codes) = build(std::slice::from_ref(one)) else {
+            return true;
+        };
+        let (at, path, _, tests) = one;
+        if let Some(module) = report.modules.get_mut(*at) {
+            *module = not_built_module(path.clone(), tests, codes);
+        }
+        false
+    });
+    js::test::Program::new(host, build(modules).map_err(Error::new)?, None)
+}
+
+/// Runs std's tests `modules` on a JS host, with the output of each written
+/// when its turn has come, and puts their results into `report`.
+fn run_std_js(
+    program: &js::test::Program,
+    modules: &[JsModule<'_>],
+    seed: i64,
+    report: &mut TestReport,
+) -> Result<(), Error> {
+    let tests: Vec<(usize, &thir::TestDef)> = modules
+        .iter()
+        .flat_map(|(at, _, _, tests)| tests.iter().map(move |&test| (*at, test)))
+        .collect();
+    let sessions: Vec<SessionInit> = modules
+        .iter()
+        .flat_map(|(_, path, _, tests)| {
+            tests
+                .iter()
+                .map(move |test| std_session(path, &test.name, seed))
+        })
+        .collect();
+    let sizes: Vec<usize> = modules.iter().map(|(.., tests)| tests.len()).collect();
+    let job = js::test::Job {
+        package: STD_TEST_PACKAGE,
+        sessions: &sessions,
+        modules: &sizes,
+        hosts: std::thread::available_parallelism().map_or(1, usize::from),
+    };
+    let mut sink = |index: usize, outcome: TestOutcome, chunks: Vec<Chunk>| {
+        replay(chunks, &mut std::io::stdout(), &mut std::io::stderr())?;
+        if let Some(&(at, test)) = tests.get(index)
+            && let Some(module) = report.modules.get_mut(at)
+        {
+            module.tests.push(TestResult {
+                name: test.name.to_string(),
+                outcome,
+            });
+        }
+        Ok(())
+    };
+    match program.run(&job, &mut sink)? {
+        js::test::End::Done(_) => Ok(()),
+        js::test::End::WriteFailed => Err(Error::new(
+            "the std self-test could not write its output".to_owned(),
+        )),
+    }
 }
 
 /// Builds and runs one std module's selected tests, their properties with
@@ -2700,7 +2944,7 @@ mod std_session_tests {
             |sources, diagnostics| self_test_package(sources, diagnostics, SOURCE.to_owned()),
             PackageId::LOCAL,
             None,
-            cheby_mir::Profile::Debug,
+            (cheby_mir::Profile::Debug, None),
             seed,
         )
         .unwrap();
@@ -2808,6 +3052,7 @@ mod failure_file_tests {
     use std::path::{Path, PathBuf};
 
     use cheby_iface::{DefId, DefIndex, ModuleId};
+    use cheby_package::Target;
     use cheby_runtime::property::{SessionEntry, SessionInit};
 
     use super::{
@@ -2854,7 +3099,7 @@ mod failure_file_tests {
     #[test]
     fn entries_go_to_the_selected_tests_of_their_names() {
         let tests = [selected("app", "a"), selected("app::util", "b")];
-        let kinds = entry_kinds(&file(), &tests, &every(), None, None);
+        let kinds = entry_kinds(&file(), Target::Native, &tests, &every(), None, None);
         assert_eq!(
             kinds,
             [
@@ -2874,9 +3119,23 @@ mod failure_file_tests {
     #[test]
     fn a_filter_and_a_module_leave_other_entries_untouched() {
         let tests = [selected("app::util", "b")];
-        let filtered = entry_kinds(&file(), &tests, &every(), None, Some("util"));
+        let filtered = entry_kinds(
+            &file(),
+            Target::Native,
+            &tests,
+            &every(),
+            None,
+            Some("util"),
+        );
         let scope = parse_module_path("app::util").unwrap();
-        let scoped = entry_kinds(&file(), &tests, &every(), Some(&scope), None);
+        let scoped = entry_kinds(
+            &file(),
+            Target::Native,
+            &tests,
+            &every(),
+            Some(&scope),
+            None,
+        );
         for kinds in [filtered, scoped] {
             assert_eq!(
                 kinds,
@@ -2892,7 +3151,14 @@ mod failure_file_tests {
             );
         }
         let tests = [selected("app", "a")];
-        let gone = entry_kinds(&file(), &tests, &every(), None, Some("gone"));
+        let gone = entry_kinds(
+            &file(),
+            Target::Native,
+            &tests,
+            &every(),
+            None,
+            Some("gone"),
+        );
         assert_eq!(gone.get(3), Some(&EntryKind::Orphan));
         assert!(
             gone.iter()
@@ -2900,7 +3166,7 @@ mod failure_file_tests {
                 .all(|(at, kind)| at == 3 || *kind == EntryKind::Untouched)
         );
         let app = parse_module_path("app").unwrap();
-        let rooted = entry_kinds(&file(), &tests, &every(), Some(&app), None);
+        let rooted = entry_kinds(&file(), Target::Native, &tests, &every(), Some(&app), None);
         assert_eq!(
             rooted.get(6),
             Some(&EntryKind::Untouched),
@@ -2916,7 +3182,7 @@ mod failure_file_tests {
     fn each_selected_test_gets_its_session() {
         let mut tests = [selected("app", "a"), selected("app::util", "b")];
         let file = file();
-        let kinds = entry_kinds(&file, &tests, &every(), None, None);
+        let kinds = entry_kinds(&file, Target::Native, &tests, &every(), None, None);
         give_entries(&file, &kinds, &mut tests);
         let [a, b] = &tests;
         assert_eq!(

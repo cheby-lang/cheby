@@ -79,6 +79,9 @@ pub struct FnDef {
     /// `@external(native, "symbol")`, which replaces the body on native
     /// (§12.5, D-207).
     pub native_external: Option<External>,
+    /// `@external(js, "specifier", "name")`, which replaces the body on
+    /// `js`.
+    pub js_external: Option<JsExternal>,
     /// The checked body. `None` for a function with only externals.
     pub body: Option<Body>,
     /// Set for every top-level `main` (any module's `main` can be the
@@ -140,6 +143,21 @@ pub struct External {
     /// (D-042, D-683). The resolver never sets it together with `context`
     /// (D-819).
     pub blocking: bool,
+}
+
+/// A function's implementation in JavaScript (§12.5.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsExternal {
+    /// The module specifier as it is written, such as `./dom.mjs` or
+    /// `node:fs`.
+    pub module: Box<str>,
+    /// The export's name.
+    pub name: Box<str>,
+    /// The attribute.
+    pub span: Span,
+    /// The function carries `@async`: it returns a `Promise` (D-188), or,
+    /// in std, may wait.
+    pub is_async: bool,
 }
 
 /// A checked body: a function's block, a constant's initializer or a

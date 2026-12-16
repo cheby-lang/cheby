@@ -10,7 +10,7 @@ Lexical file paths: joining, taking apart and comparing paths as text (D-1432). 
 - **Names that hold `\`.** On Unix, `\` may be part of a file name, and every function here except `child` reads it as a separator. A program that walks a directory builds each path from a name of [`file::list_dir`](file.md#list_dir) with `child`, at every level, so that `a\b` stays one name (D-1436).
 - **Written in Cheby.** Every function is Cheby over `std::list` and `std::string`, with no kernels, so every function runs in constants and gives the same text on every target, JS included (D-232, D-991).
 - **The name `filepath`.** The module is named as Go's is, so that a module that imports it may still call its values `path` (D-062, D-1432).
-- **Tier.** `std::filepath` ships before M4's JS work, so it is a tier-4 module, although it needs no host (D-1054).
+- **Tier.** `std::filepath` shipped with M4, so it is a tier-4 module, although it needs no host (D-1054).
 
 ## Joining
 

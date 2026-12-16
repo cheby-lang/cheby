@@ -1,0 +1,2 @@
+panicked at tests/ui/12-targets-and-ffi/js/int_past_safe_range.cheby:11:3:
+integer overflow

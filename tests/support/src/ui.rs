@@ -26,6 +26,8 @@
 //!   [`crate::aot`]). `run` is the default.
 //! - `@flags`: command-line words added after the subcommand, split at
 //!   whitespace, such as `--module app::util` (D-543).
+//! - `@native-only`: the reason why a run test has no trial on JS, a
+//!   documented difference between the targets (D-2286, [`crate::js`]).
 //!
 //! A directory `tests/ui/<chapter>/<name>/` that holds a `cheby.toml` is
 //! one package test ([`Layout::Package`]). Its `cheby.toml` and `src/**`
@@ -146,6 +148,8 @@ pub struct Header {
     pub command: RunCommand,
     /// Words added after the subcommand (`@flags`).
     pub flags: Vec<String>,
+    /// Why a run test runs only on native (D-2286).
+    pub native_only: Option<String>,
 }
 
 impl Header {
@@ -154,8 +158,8 @@ impl Header {
     /// # Errors
     ///
     /// Returns a message for a malformed or unknown directive, a missing
-    /// `@mode`, `@exit` without `@mode: run-fail`, or `@command` without a
-    /// run mode.
+    /// `@mode`, `@exit` without `@mode: run-fail`, `@command` or
+    /// `@native-only` without a run mode, or `@native-only` without a reason.
     pub fn parse(source: &str) -> Result<Self, String> {
         let mut mode = None;
         let mut decisions = BTreeSet::new();
@@ -163,6 +167,7 @@ impl Header {
         let mut exit = None;
         let mut command = None;
         let mut flags = Vec::new();
+        let mut native_only = None;
         for line in source.lines() {
             let Some(directive) = line.strip_prefix("// @") else {
                 break;
@@ -182,6 +187,10 @@ impl Header {
                 "exit" => exit = Some(value.parse().map_err(|e| format!("@exit: {e}"))?),
                 "command" => command = Some(RunCommand::parse(value)?),
                 "flags" => flags.extend(value.split_whitespace().map(str::to_owned)),
+                "native-only" if value.is_empty() => {
+                    return Err("`@native-only` needs a reason".to_owned());
+                }
+                "native-only" => native_only = Some(value.to_owned()),
                 other => return Err(format!("unknown directive `@{other}`")),
             }
         }
@@ -194,6 +203,11 @@ impl Header {
                 "`@command` is only allowed with `@mode: run-pass` or `run-fail`".to_owned(),
             );
         }
+        if native_only.is_some() && !mode.runs() {
+            return Err(
+                "`@native-only` is only allowed with `@mode: run-pass` or `run-fail`".to_owned(),
+            );
+        }
         Ok(Self {
             mode,
             decisions,
@@ -201,6 +215,7 @@ impl Header {
             exit,
             command: command.unwrap_or_default(),
             flags,
+            native_only,
         })
     }
 }
@@ -354,6 +369,34 @@ impl UiTest {
         self.header.command == RunCommand::Build
     }
 }
+
+impl UiTest {
+    /// Whether the test runs only on JS: its flags hold `--target js`, and its
+    /// goldens are those of JS.
+    #[must_use]
+    pub fn is_js_only(&self) -> bool {
+        self.header.mode.runs()
+            && self
+                .header
+                .flags
+                .windows(2)
+                .any(|w| w == ["--target", "js"])
+    }
+
+    /// Whether the test runs on JS (D-2286): a test of `cheby run` or
+    /// `cheby test` that is not `@native-only`. The reuse report exists only
+    /// for native.
+    #[must_use]
+    pub fn runs_on_js(&self) -> bool {
+        self.header.mode.runs()
+            && !self.builds_an_executable()
+            && self.header.native_only.is_none()
+            && !self.header.flags.iter().any(|f| f == REUSE_REPORT_FLAG)
+    }
+}
+
+/// The flag whose tests always run on native under Perceus counting (D-717).
+pub const REUSE_REPORT_FLAG: &str = "--reuse-report";
 
 /// The codes that only the back end reports: an unresolved native symbol
 /// and the constant-evaluation errors, a key whose default holds a
@@ -525,6 +568,14 @@ mod tests {
         assert!(Header::parse("// @mode: check-pass\n// @exit: 1\n").is_err());
         assert!(Header::parse("// @mode: check-pass\n// @command: test\n").is_err());
         assert!(Header::parse("// @mode: run-pass\n// @command: bench\n").is_err());
+    }
+
+    #[test]
+    fn parses_native_only() {
+        let h = Header::parse("// @mode: run-pass\n// @native-only: Int has 64 bits\n").unwrap();
+        assert_eq!(h.native_only.as_deref(), Some("Int has 64 bits"));
+        assert!(Header::parse("// @mode: run-pass\n// @native-only:\n").is_err());
+        assert!(Header::parse("// @mode: check-pass\n// @native-only: x\n").is_err());
     }
 
     #[test]

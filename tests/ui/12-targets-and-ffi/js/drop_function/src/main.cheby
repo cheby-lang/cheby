@@ -1,0 +1,43 @@
+// @mode: run-pass
+// @milestone: M4
+// @flags: --target js
+// @decisions: D-100, D-101, D-233, D-2268
+//! The drop function of an external type runs when its last reference goes, at
+//! native's point, and never for `null` (§12.5.3).
+
+import std::io
+
+@external(js, "./host.mjs", "close")
+type Handle
+
+@external(js, "./host.mjs", "open")
+fn open(name: String) -> Handle
+
+@external(js, "./host.mjs", "nothing")
+fn nothing() -> Handle
+
+@external(js, "./host.mjs", "nameOf")
+fn name_of(handle: Handle) -> String
+
+/// The names of the handles closed so far.
+@external(js, "./host.mjs", "closed")
+fn closed() -> String
+
+fn use_one() -> Int {
+  let handle = open("one")
+  let (name, so_far) = (name_of(handle), closed())
+  io::println("{name} {handle:?}, closed: {so_far}")
+  1
+}
+
+fn main() {
+  let n = use_one()
+  let after = closed()
+  io::println("{n}, closed: {after}")
+  let kept = Some(open("two"))
+  let _ = nothing()
+  let before = closed()
+  io::println("{kept:?}, closed: {before}")
+  let end = closed()
+  io::println("closed: {end}")
+}

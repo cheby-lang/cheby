@@ -170,6 +170,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 initializer: None,
                 call_site: None,
                 kernel: None,
+                js_kernel: None,
             }),
         ),
         // 1: a test, left out.
@@ -275,6 +276,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     initializer: Some(g.names.intern("paint")),
                     call_site: None,
                     kernel: None,
+                    js_kernel: None,
                 }),
             )
         },
@@ -323,6 +325,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 initializer: None,
                 call_site: Some(g.names.intern("apply_at")),
                 kernel: None,
+                js_kernel: None,
             }),
         ),
         // 11: a function whose signature had an error.

@@ -21,7 +21,7 @@ pub exposed type Timeout {
 - **Written in Cheby.** Every function is written in Cheby over private runtime operations, kernels and compiler intrinsics, that only `std` can call. None of them calls a Cheby closure, so D-484 holds, and their costs are informative (D-675, D-692, D-693).
 - **Sharing.** A value becomes shared when it moves to another fiber (§9.4): the captures of a spawned function and the result of a fiber. The body of `scope` and the function of `timeout` run on the calling fiber, so nothing they capture or return is marked. A `Panic` is built on the fiber that reads it, so it never crosses fibers (D-072, D-665, D-674).
 - **Deadlock.** When no fiber is running or can run, no timer, blocking job or IO registration is pending, and the root fiber has not finished, every fiber would wait forever. Every build detects this as a deadlock: `cheby run` writes `fatal error: all fibers are blocked` and one line per blocked fiber to standard error, and exits with status 103. A deadlock is not a panic, so no scope or timeout catches it, and in `cheby run` nothing unwinds before the exit. `cheby test` judges each test's domain on its own and fails only the deadlocked test, and the REPL reports a deadlock of the entry and the session's detached fibers, cancels the entry and continues (§10.4, §13.5.4, §13.6, D-724, D-857, D-859). Each line names the operation, `channel::send`, `channel::receive`, `selector::select`, `fiber::join`, `fiber::scope`, `fiber::timeout` or `time::sleep` for a sleep that never ends, and the location of the innermost call outside `std` (D-856, D-858, D-1058). A tail call to a wait of `std` that calls no function value, such as `join`, keeps its caller's frame for this, and one to a wait that does, such as [`race`](#race), does not (D-861, D-1059).
-- **Context.** Every spawn, scoped or detached, gives the new fiber the spawning fiber's context at the moment of the spawn: the values provided through [`std::context`](context.md), and a seeded random stream derived from the spawning fiber's, which it leaves alone ([`random::with_generator`](random.md#with_generator)). The body of `scope` and the function of `timeout` run on the calling fiber, so they see its context, and a caught panic leaves the fiber with the context it had at the call: the scope's close puts it back ([§10.11](../spec/10-concurrency.md#1011-context-values), D-1044, D-1048, D-1573). A context captured with [`context::capture`](context.md#capture) carries the same to a fiber that was spawned earlier (D-1566). This is implemented on native, and the JS side follows with M4's JS runtime (D-1049, D-1563).
+- **Context.** Every spawn, scoped or detached, gives the new fiber the spawning fiber's context at the moment of the spawn: the values provided through [`std::context`](context.md), and a seeded random stream derived from the spawning fiber's, which it leaves alone ([`random::with_generator`](random.md#with_generator)). The body of `scope` and the function of `timeout` run on the calling fiber, so they see its context, and a caught panic leaves the fiber with the context it had at the call: the scope's close puts it back ([§10.11](../spec/10-concurrency.md#1011-context-values), D-1044, D-1048, D-1573). A context captured with [`context::capture`](context.md#capture) carries the same to a fiber that was spawned earlier (D-1566).
 - **On JS.** A fiber runs until its next real suspension point, so cancellation and timeouts take effect only there (D-185, D-232). A CPU-bound loop bounds its latency with [`yield_now`](#yield_now), which is one (D-1102). Everything else in this file holds on every target.
 
 ## Scopes
@@ -497,7 +497,7 @@ test "a timeout cancels the scopes inside it without their returning" {
 - **The limit.** At most `limit` calls of `f` run at a time, each on a fiber of its own. `limit` is clamped to at least 1 (D-298), and a `limit` above the length of the list runs every call at once.
 - **Sharing.** The elements, `f`'s captures and the results cross fibers, so they become shared (§9.4).
 - **Written in Cheby.** Both are written over `scope`, `spawn`, a channel, [`cancel`](#cancel) and [`raise`](#raise), with no kernel. They call function values, so tail calls to them stay tail calls (D-1059).
-- They are implemented on native. On JS they need nothing of their own beyond the kernels they are written over.
+- On JS they need nothing of their own beyond the kernels they are written over.
 
 ### `map`
 
@@ -610,7 +610,7 @@ Suspends the calling fiber once and puts it behind the fibers that can run, then
 - **On JS.** It is a real suspension point, so the functions that call it are compiled as suspending (D-014). A CPU-bound loop that calls it now and then lets the other fibers run, which nothing else guarantees: `time::sleep` of zero returns at once (D-652), and a zero timer arm is ready at once (D-673), so neither is sure to suspend ([§10.2](../spec/10-concurrency.md#102-scheduling), [§10.8](../spec/10-concurrency.md#108-timeouts), D-185).
 - **On native.** The yield checks at function entries already keep a fiber from holding a thread (§10.2, D-028), so `yield_now` only makes the switch happen at once.
 - **Inside a case of a property.** `yield_now` is a decision point, and the yielding fiber is the last candidate there: the first option lets another fiber of the case act when one can, so with that option the yielding fiber goes on only when it is alone. So a loop like the one in the first test below finishes on a shrunk schedule ([`std::property`](property.md#schedules), D-2033).
-- It is written in Cheby over a private `@std_context` kernel. It waits and calls no function value, so a tail call to it keeps its caller's frame (D-1059). It is implemented on native, and its JS kernel comes with the JS scheduler.
+- It is written in Cheby over a private `@std_context` kernel. It waits and calls no function value, so a tail call to it keeps its caller's frame (D-1059).
 - **Cost:** O(1), plus the time the other fibers run. Informative.
 
 ```cheby
@@ -713,7 +713,7 @@ Panics on the calling fiber with `failure`'s message and location (D-1097). A sc
 
 - The backtrace, when it is on, starts with the line `  in std::fiber::raise`, with no location, and goes on with the calling fiber's stack at the call of `raise`, since the original stack has unwound. The report's two lines keep the original location ([§11.6](../spec/11-errors-and-panics.md#116-panic-and-todo), D-1039, D-1665).
 - It is a panic that the caller asks for, like `panic as`, so it is the one deliberate exception to D-297's rule that std panics only where a language rule does. There is still no accessor for the location (D-648).
-- It is written in Cheby over a private kernel, implemented on native, whose JS side comes with the JS back end.
+- It is written in Cheby over a private kernel.
 - **Cost:** O(1), plus the unwinding. Informative.
 
 ```cheby

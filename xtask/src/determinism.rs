@@ -947,6 +947,7 @@ mod tests {
                 skip_run,
                 reason: skip_run.then(|| "checked only".to_owned()),
                 timing: false,
+                native_only: None,
             },
         }
     }

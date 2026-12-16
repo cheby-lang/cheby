@@ -123,6 +123,11 @@ impl RecordSink {
         }
     }
 
+    /// The interface hash of the package module at `path`.
+    pub(crate) fn interface(&self, path: &str) -> Option<Hash128> {
+        self.modules.get(path).map(|keys| keys.interface)
+    }
+
     /// Looks up the record `key` of `artifact` for `subject`, logs the
     /// lookup, and writes `payload` on a miss. On a hit, a debug toolchain
     /// checks with `same` that the stored payload says what the fresh one

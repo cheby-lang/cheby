@@ -4,5 +4,5 @@ detached: 2
 detached: 3
 body: spins
 detached: last print, the panic is next
-panicked at tests/ui/10-concurrency/property/detached_panic_in_finish_after_timeout.cheby:26:9:
+panicked at tests/ui/10-concurrency/property/detached_panic_in_finish_after_timeout.cheby:27:9:
 boom from the detached fiber

@@ -8,8 +8,8 @@
 //! ID (D-930, from `cheby_runtime`'s build script as
 //! `DEP_CHEBY_RUNTIME_RUNTIME_ID`), each after its name; the number of
 //! files; and every input file's workspace-relative path (with `/`) and
-//! bytes, sorted by path. The inputs are every file under `crates/` and
-//! `std/`, `Cargo.lock` and `rust-toolchain.toml`. No absolute path,
+//! bytes, sorted by path. The inputs are every file under `crates/`,
+//! `runtime-js/` and `std/`, `Cargo.lock` and `rust-toolchain.toml`. No absolute path,
 //! modification time or directory order enters it (D-264).
 //!
 //! D-1116: files and directories whose names start with `.`
@@ -39,7 +39,7 @@ use siphasher::sip128::{Hasher128 as _, SipHasher13};
 
 /// The directories whose every file is an input, relative to the
 /// workspace.
-const INPUT_DIRS: [&str; 2] = ["crates", "std"];
+const INPUT_DIRS: [&str; 3] = ["crates", "runtime-js", "std"];
 /// The single files that are inputs, relative to the workspace.
 const INPUT_FILES: [&str; 2] = ["Cargo.lock", "rust-toolchain.toml"];
 /// The encoding's version: a change of the encoding changes every ID.

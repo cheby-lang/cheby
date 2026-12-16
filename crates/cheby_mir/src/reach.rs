@@ -42,6 +42,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_iface::{DefId, Ice, ModuleId};
+use cheby_package::Target;
 use cheby_types::thir::{
     self, Callee, Dict, EntryInfo, ExprKind, InterpPart, OpImpl, Pat, PatKind, UpdateField,
 };
@@ -601,7 +602,32 @@ struct Walk<'a, 'h> {
 ///
 /// An [`Ice`] if a body refers to an expression it does not have.
 pub fn reachable(program: &Program<'_>, roots: &[Root<'_>]) -> Result<Reach, Ice> {
-    walk(program, roots, None)
+    reachable_on(Target::Native, program, roots)
+}
+
+/// [`reachable`] on `target`, whose `@external` replaces a function's
+/// body (D-207).
+///
+/// # Errors
+///
+/// As [`reachable`].
+pub fn reachable_on(
+    target: Target,
+    program: &Program<'_>,
+    roots: &[Root<'_>],
+) -> Result<Reach, Ice> {
+    walk(target, program, roots, None)
+}
+
+/// The body that runs when `f` is called on `target`: none when the
+/// target's `@external` replaces it (D-207, D-510).
+#[must_use]
+pub const fn body_on(f: &thir::FnDef, target: Target) -> Option<&thir::Body> {
+    let replaced = match target {
+        Target::Native => f.native_external.is_some(),
+        Target::Js => f.js_external.is_some(),
+    };
+    if replaced { None } else { f.body.as_ref() }
 }
 
 /// [`reachable`], also reaching the `@std_hooks` functions of every type
@@ -617,10 +643,11 @@ pub fn reachable_with_hooks(
     roots: &[Root<'_>],
     hooks: &HooksOf<'_>,
 ) -> Result<Reach, Ice> {
-    walk(program, roots, Some(hooks))
+    walk(Target::Native, program, roots, Some(hooks))
 }
 
 fn walk<'h>(
+    target: Target,
     program: &Program<'_>,
     roots: &[Root<'_>],
     hooks: Option<&'h HooksOf<'h>>,
@@ -665,9 +692,7 @@ fn walk<'h>(
         walk.owner = Some(def);
         match walk.index.get(&def).copied() {
             Some(ItemRef::Fn(f)) => {
-                // On native, a function with a native external runs the
-                // external and never its body (D-207).
-                if let (None, Some(body)) = (&f.native_external, &f.body) {
+                if let Some(body) = body_on(f, target) {
                     walk.body(body)?;
                 }
             }

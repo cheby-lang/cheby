@@ -66,6 +66,7 @@ test "handles print as placeholders" {
 @std_context
 @external(native, "cheby_channel_send")
 @external(js, "./channel.mjs", "send")
+@async
 pub fn send<T>(sender: Sender<T>, value: T) -> Result<Nil, T>
 
 test "send gives the value back once every Receiver is gone" {
@@ -81,6 +82,7 @@ test "send gives the value back once every Receiver is gone" {
 @std_context
 @external(native, "cheby_channel_sys_send_for")
 @external(js, "./channel.mjs", "sys_send_for")
+@async
 fn sys_send_for<T>(sender: Sender<T>, value: T, caller: Int) -> Result<Nil, T>
 
 test "sys_send_for sends as send does" {
@@ -99,6 +101,7 @@ test "sys_send_for sends as send does" {
 @std_context
 @external(native, "cheby_channel_receive")
 @external(js, "./channel.mjs", "receive")
+@async
 pub fn receive<T>(receiver: Receiver<T>) -> Result<T, Nil>
 
 /// `receive`, whose decision a world line of a case of a property names for
@@ -108,6 +111,7 @@ pub fn receive<T>(receiver: Receiver<T>) -> Result<T, Nil>
 @std_context
 @external(native, "cheby_channel_sys_receive_for")
 @external(js, "./channel.mjs", "sys_receive_for")
+@async
 fn sys_receive_for<T>(receiver: Receiver<T>, caller: Int) -> Result<T, Nil>
 
 test "sys_receive_for receives as receive does" {

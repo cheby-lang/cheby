@@ -40,8 +40,8 @@ use rustc_hash::FxHashMap;
 use crate::{
     AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, CtorFields, CtorSig, DefId, DefIndex,
     DefKind, DepView, FnSig, GenericParam, Generics, Globals, IfaceItem, IndexVec, InterfaceDef,
-    InterfaceFnSig, ItemSig, ModuleId, ModuleInterface, ModuleTable, Name, Namespace, PackageId,
-    ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
+    InterfaceFnSig, ItemSig, JsKernel, ModuleId, ModuleInterface, ModuleTable, Name, Namespace,
+    PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
 };
 
 /// Why an encoding or an artifact could not be decoded. Every case is a
@@ -302,6 +302,8 @@ enum RawSig<'a> {
         initializer: Option<&'a str>,
         call_site: Option<&'a str>,
         kernel: Option<&'a str>,
+        /// The file, the name and whether it is `@async`.
+        js_kernel: Option<(&'a str, &'a str, bool)>,
     },
     Type {
         generics: RawGenerics<'a>,
@@ -636,6 +638,11 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let js_kernel = if self.bool()? {
+            Some((self.str()?, self.str()?, self.bool()?))
+        } else {
+            None
+        };
         Ok(RawSig::Fn {
             generics,
             params,
@@ -644,6 +651,7 @@ impl<'a> Reader<'a> {
             initializer,
             call_site,
             kernel,
+            js_kernel,
         })
     }
 
@@ -992,6 +1000,7 @@ impl Resolver<'_, '_> {
                 initializer,
                 call_site,
                 kernel,
+                js_kernel,
             } => ItemSig::Fn(FnSig {
                 generics: self.generics(generics)?,
                 params: params
@@ -1008,6 +1017,13 @@ impl Resolver<'_, '_> {
                 initializer: initializer.map(|constructor| self.name(constructor)),
                 call_site: call_site.map(|constructor| self.name(constructor)),
                 kernel: kernel.map(Into::into),
+                js_kernel: js_kernel.map(|(file, name, is_async)| {
+                    Box::new(JsKernel {
+                        file: file.into(),
+                        name: name.into(),
+                        is_async,
+                    })
+                }),
             }),
             RawSig::Type {
                 generics,

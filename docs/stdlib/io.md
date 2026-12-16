@@ -731,7 +731,7 @@ The test of [`process::write_bytes`](process.md#write_bytes) shows it too.
 pub fn is_unsupported(error: Error) -> Bool
 ```
 
-Tells whether `error` means that the host cannot do the operation at all. Only a JS host without files, sockets or processes causes it, which is a browser: there every function of `std::file` and `std::net`, the file functions of this module, every function of `std::process` that starts a program, `http::serve` and `env::current_dir` fail with it ([§12.3.4](../spec/12-targets-and-ffi.md#1234-js-hosts), D-2274). No function fails with it on native, on Node or on Bun. Its text is `unsupported`. It comes with M4's JS runtime, and a browser smoke test pins it (D-2286).
+Tells whether `error` means that the host cannot do the operation at all. Only a JS host without files, sockets or processes causes it, which is a browser: there every function of `std::file` and `std::net`, the file functions of this module, every function of `std::process` that starts a program, `http::serve` and `env::current_dir` fail with it, save the functions of `std::file` on the handles of the standard streams ([§12.3.4](../spec/12-targets-and-ffi.md#1234-js-hosts), D-2274, D-2305). No function fails with it on native, on Node or on Bun. Its text is `unsupported`.
 
 - **Cost:** O(1). Informative.
 

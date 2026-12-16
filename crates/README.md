@@ -26,7 +26,7 @@ MIR                         cheby_mir        lowering, borrowing, dup/drop, reus
   ├──► Cranelift IR         cheby_codegen_clif
   │      ├──► JIT           cheby_jit        run, test, repl, constants (cheby_consteval)
   │      └──► object files  cheby_link       AOT (M3)
-  └──► JavaScript           cheby_js         (M4)
+  └──► JavaScript           cheby_js         ES modules, or one bundle (M4)
 
 running code                cheby_runtime    memory, kernels, fibers, channels, unwinding
                             cheby_rt_exe     the runtime archive linked into executables (M3)
@@ -53,7 +53,7 @@ The crates depend on each other in pipeline order (D-284, D-465). The table list
 | `cheby_jit`          | `cheby_codegen_clif`, `cheby_runtime`, `cheby_mir`, `cheby_iface`                                                                                                                                                       |
 | `cheby_consteval`    | `cheby_diag`, `cheby_iface`, `cheby_jit`, `cheby_mir`, `cheby_package`, `cheby_runtime`                                                                                                                                 |
 | `cheby_link`         | `cheby_codegen_clif`, `cheby_runtime`, and the externals `cranelift-object`, `cranelift-frontend`, `object` (D-1036) and `gimli` (D-938)                                                                                |
-| `cheby_js`           | `cheby_mir`                                                                                                                                                                                                             |
+| `cheby_js`           | `cheby_iface`, `cheby_mir`, and the external `oxc` (D-2298)                                                                                                                                                             |
 | `cheby_driver`       | `cheby_diag`, `cheby_syntax`, `cheby_package`, `cheby_pkg`, `cheby_resolve`, `cheby_iface`, `cheby_types`, `cheby_mir`, `cheby_codegen_clif`, `cheby_jit`, `cheby_runtime`, `cheby_link`, `cheby_js`, `cheby_consteval` |
 | `cheby_repl`         | `cheby_diag`, `cheby_driver`, `cheby_runtime`                                                                                                                                                                           |
 | `cheby_fmt`          | `cheby_diag`, `cheby_syntax`                                                                                                                                                                                            |
@@ -90,13 +90,13 @@ Three rules shape the graph:
 | [`cheby_repl`](cheby_repl/README.md)                 | M1        | The interactive session of `cheby repl`                                          |
 | [`cheby_cli`](cheby_cli/README.md)                   | M1        | The `cheby` binary and the conformance, UI, REPL and language server harnesses   |
 | [`cheby_link`](cheby_link/README.md)                 | M3        | Objects from code records, the program object, and the link of `cheby build`     |
-| [`cheby_js`](cheby_js/README.md)                     | M4        | JavaScript emitter and suspension analysis (skeleton)                            |
+| [`cheby_js`](cheby_js/README.md)                     | M4        | JavaScript emitter, linker with the suspension analysis, and bundler             |
 | [`cheby_fmt`](cheby_fmt/README.md)                   | M3, M5    | Formatter (`cheby fmt`); its later parts land beside M3 (D-1029)                 |
 | [`cheby_lsp`](cheby_lsp/README.md)                   | M5        | Language server: diagnostics, navigation, completion, inlays, constant values    |
 | [`cheby_doc`](cheby_doc/README.md)                   | M5        | Documentation generator (skeleton)                                               |
 | [`cheby_pkg`](cheby_pkg/README.md)                   | M5        | Dependency resolution, lockfile and fetching                                     |
 
-The milestone column names the milestone that gives the crate its first real contents. Milestones are described in [`docs/plan/README.md`](../docs/plan/README.md). M1 to M3 are done, and M4 is next. `cheby_rt_exe`, `cheby_fmt` and `cheby_link` have their first contents, and `cheby build` links executables, which needs the runtime archive next to `cheby` (`cargo build -p cheby_rt_exe`, D-929). `cheby_lsp` has its contents ahead of M5: `cheby lsp` publishes diagnostics and serves hover, navigation, completion, signature help, inlay hints, semantic tokens, formatting and the values of constants, and its remaining waves, from rename on, follow (D-1354, D-1517). The other crates of M4 and M5 are still three-line skeletons that exist so the workspace's shape is fixed from the start (D-284).
+The milestone column names the milestone that gives the crate its first real contents. Milestones are described in [`docs/plan/README.md`](../docs/plan/README.md). M1 to M3 are done, and M4 is in progress: the JavaScript target of `cheby build`, `run` and `test` works. `cheby_rt_exe`, `cheby_fmt` and `cheby_link` have their first contents, and `cheby build` links executables, which needs the runtime archive next to `cheby` (`cargo build -p cheby_rt_exe`, D-929). `cheby_lsp` has its contents ahead of M5: `cheby lsp` publishes diagnostics and serves hover, navigation, completion, signature help, inlay hints, semantic tokens, formatting and the values of constants, and its remaining waves, from rename on, follow (D-1354, D-1517). `cheby_doc`'s generator comes with M5.
 
 ## Outside `crates/`
 

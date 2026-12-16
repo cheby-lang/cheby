@@ -58,6 +58,18 @@ enum Bodies {
 }
 
 impl StdExports {
+    /// Std's exports from its units of a `js` build, where no mask is.
+    pub(crate) const fn of_js(
+        bodies: PortableBodies,
+        literals: Vec<(String, cheby_mir::Const)>,
+    ) -> Self {
+        Self {
+            named: Vec::new(),
+            bodies: Bodies::Made(bodies),
+            literals,
+        }
+    }
+
     /// The masks of std's release functions that borrow something, by
     /// module path and item, sorted.
     pub(crate) fn named(&self) -> &[(String, String, BorrowMask)] {

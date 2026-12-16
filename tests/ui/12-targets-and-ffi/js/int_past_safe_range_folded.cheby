@@ -1,0 +1,15 @@
+// @mode: run-fail
+// @milestone: M4
+// @flags: --target js --release
+// @decisions: D-037
+//! The optimizer folds no `Int` past ±(2^53 - 1) on `js`, so a release build
+//! panics where a development build does (§12.4).
+
+import std::io
+
+fn main() {
+  let side = 3_037_000_499
+  io::println("{side}")
+  let area = side * side / 1000
+  io::println("{area}")
+}

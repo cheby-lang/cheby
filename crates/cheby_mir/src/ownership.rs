@@ -421,6 +421,7 @@ impl<O: Observer> Sim<'_, O> {
                                 Rvalue::Use(_)
                                 | Rvalue::Call { .. }
                                 | Rvalue::CallForeign { .. }
+                                | Rvalue::CallJs { .. }
                                 | Rvalue::CallRuntime { .. }
                                 | Rvalue::Alloc { .. }
                                 | Rvalue::AllocPlaceholder { .. }
@@ -657,12 +658,12 @@ fn unwind_state(f: &Function, st: &Counts, stmt: &Stmt) -> Result<Counts, Ice> {
 }
 
 /// The uses of `value` that are consumed even when it unwinds: every
-/// owned argument of a Cheby call (the callee owns them on every path) and
-/// the owned arguments of a runtime helper, which releases them before it
-/// raises (D-698). Nothing else consumes before it succeeded.
+/// owned argument of a Cheby call (the callee owns them on every path), the
+/// body that a scope's JS kernel takes over, and the owned arguments of a
+/// runtime helper, which releases them before it raises (D-698). Nothing else consumes before it succeeded.
 fn consumed_on_unwind(value: &Rvalue) -> Vec<(Local, UseKind)> {
     match value {
-        Rvalue::Call { .. } | Rvalue::CallRuntime { .. } => value.uses(),
+        Rvalue::Call { .. } | Rvalue::CallJs { .. } | Rvalue::CallRuntime { .. } => value.uses(),
         Rvalue::Use(_)
         | Rvalue::CallForeign { .. }
         | Rvalue::Alloc { .. }

@@ -833,17 +833,6 @@ pub(crate) struct Info {
     pub(crate) nanoseconds: i64,
 }
 
-impl Info {
-    /// The modification time in nanoseconds since the Unix epoch, as
-    /// `file::info` builds its `time::Timestamp` from it; saturated outside
-    /// the 584 years an `Int` spans.
-    pub(crate) fn since_epoch_nanoseconds(self) -> i64 {
-        self.seconds
-            .saturating_mul(1_000_000_000)
-            .saturating_add(self.nanoseconds)
-    }
-}
-
 /// `info`'s work: the metadata of `path`, following symbolic links.
 pub(crate) fn info_on(me: &ExecCtx, path: &str) -> Work<Info> {
     on_path(me, path, |path| {
@@ -1518,9 +1507,10 @@ pub unsafe extern "C" fn cheby_file_sys_rename(
     })
 }
 
-/// `file::info`'s kernel: `(size, kind, nanoseconds since the epoch)`
-/// ([`Info`]); a flat tuple of three, since a longer or nested one draws
-/// W0001 in std's own declaration (D-243).
+/// `file::info`'s kernel: `[size, kind, seconds, nanoseconds]` ([`Info`]).
+/// A list, since a tuple of four draws W0001 in std's own declaration
+/// (D-243), and the time in two parts, since one number of nanoseconds is
+/// no `Int` on JS.
 ///
 /// # Safety
 ///
@@ -1536,11 +1526,9 @@ pub unsafe extern "C" fn cheby_file_sys_info(ctx: *mut ExecCtx, path: Word) -> W
         // SAFETY: forwarded from the caller.
         let path = unsafe { str_arg(path) };
         outcome(ctx, info_on(me, path), |found| {
-            values::tuple(&[
-                values::int_word(found.size),
-                values::int_word(found.kind),
-                values::int_word(found.since_epoch_nanoseconds()),
-            ])
+            list::from_iter(
+                [found.size, found.kind, found.seconds, found.nanoseconds].map(values::int_word),
+            )
         })
     })
 }

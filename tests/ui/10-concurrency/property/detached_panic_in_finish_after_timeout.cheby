@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2078, D-2058, D-669
+// @native-only: a fiber that computes is not preempted on `js` (D-185)
 //! A timeout around a property cancels a case whose body spins while a detached fiber is held
 //! right before a panic. The body unwinds from the cancellation with no decision on the way, and
 //! the finish gives the detached fiber the turn: the case drains for a cancellation from outside

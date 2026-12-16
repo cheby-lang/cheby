@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @flags: --release
 // @decisions: D-2029, D-2099, D-2221, D-2235
+// @native-only: its token replays a schedule of native (D-1835)
 //! Under the release profile, the inliner may copy `fetch` into its caller and `http::get` into
 //! `fetch`; a call copied from a body keeps the location of the call it came from, and a tail call
 //! to a client function of `std::http` keeps its caller's frame. So the world's line of a decision

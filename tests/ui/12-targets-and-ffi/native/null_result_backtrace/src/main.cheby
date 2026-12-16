@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @milestone: M3
 // @decisions: D-947, D-1040, D-1039
+// @native-only: its package has only the target `native`
 //! With `CHEBY_BACKTRACE=1`, the panic of a NULL result from a package's C
 //! function lists the frames that called it: the `@external` function at
 //! its declaration, then each caller at its call (§12.5.1, §11.6). The

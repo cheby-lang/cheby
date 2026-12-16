@@ -62,7 +62,7 @@ Drafted in [`docs/stdlib/`](../stdlib/README.md#tier-2) (D-645 to D-675). It fix
 
 `random::between` is not a tier-2 name: it is the function of example 010's own module `guess_number::random` (D-229). Seeding is `random::from_seed`, which threads a `Generator` through calls (D-653). If the tier-2 spec renames anything the examples use, spec chapter 10 and the examples are updated in the same change.
 
-Each tier-2 kernel and intrinsic declares its JS binding now, and the `.mjs` files follow with tier 3 in M4, as for tier 1 (D-450, D-661).
+Each tier-2 kernel and intrinsic has a JS binding, and the `.mjs` files came with M4's JS runtime, as for tier 1 (D-450, D-661).
 
 ### Tier 3: before M3 and M4
 
@@ -81,11 +81,11 @@ Drafted in [`docs/stdlib/`](../stdlib/README.md) and logged as D-981 to D-1024 i
 - No tier-3 kernel joins the kernels that constants may call. `std::time`'s pure functions and `std::http`'s builders and accessors run in constants (D-991). Tier 3 adds nothing to `std::env` (D-988).
 - Std's own tests of `std::net` and `std::http` run over loopback with ports the operating system chooses (D-990).
 
-Tier 3 also covers the JS side of every earlier module: the `.mjs` kernels, and IO through the host's asynchronous APIs with `@async` (D-188). Every tier-3 kernel declares its JS binding now, and the `.mjs` files follow in M4 (D-986). What file IO, standard input and `std::env` do on JS hosts, including those without a process such as browsers, was OQ-P14 (OQ-io-3, OQ-env-1), settled by D-2273 to D-2275: files and output are synchronous on Node and Bun, standard input is `@async`, a browser fails what it lacks with `io::is_unsupported`, and Node and Bun run `std::http`'s own code over sockets.
+Tier 3 also covers the JS side of every earlier module: the `.mjs` kernels, and IO through the host's asynchronous APIs with `@async` (D-188). The `.mjs` files came in M4 (D-986). What file IO, standard input and `std::env` do on JS hosts, including those without a process such as browsers, was OQ-P14 (OQ-io-3, OQ-env-1), settled by D-2273 to D-2275: files and output are synchronous on Node and Bun, standard input is `@async`, a browser fails what it lacks with `io::is_unsupported`, and Node and Bun run `std::http`'s own code over sockets.
 
 ### Tier 4: before M4
 
-Drafted in [`docs/stdlib/`](../stdlib/README.md) and logged as D-1044 to D-1049 in the [Scoped context values](../decisions/LOG.md#2026-10-23-scoped-context-values) session, and as D-1563 to D-1577 in the session [`std::context` before it is built](../decisions/LOG.md#2026-11-14-stdcontext-before-it-is-built). It is implemented in M4 as workstream 4.6 of [m4-js.md](m4-js.md), on native first and on JS with the JS runtime (D-1049, D-1563). The native side is implemented: `std::context`, the clocks in context and the seeded streams ship, their page tests run, and example 033 passes. The gaps found before the code are settled as D-1578 to D-1602 in the session [std::context, gaps found before the code](../decisions/LOG.md#2026-11-15-stdcontext-gaps-found-before-the-code).
+Drafted in [`docs/stdlib/`](../stdlib/README.md) and logged as D-1044 to D-1049 in the [Scoped context values](../decisions/LOG.md#2026-10-23-scoped-context-values) session, and as D-1563 to D-1577 in the session [`std::context` before it is built](../decisions/LOG.md#2026-11-14-stdcontext-before-it-is-built). It is implemented in M4 as workstream 4.6 of [m4-js.md](m4-js.md), on native first and on JS with the JS runtime (D-1049, D-1563). Both sides are implemented: `std::context`, the clocks in context and the seeded streams ship, their page tests run, and example 033 passes. The gaps found before the code are settled as D-1578 to D-1602 in the session [std::context, gaps found before the code](../decisions/LOG.md#2026-11-15-stdcontext-gaps-found-before-the-code).
 
 | Module          | Spec file                              | Contents                                                                                                                                                 |
 | --------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

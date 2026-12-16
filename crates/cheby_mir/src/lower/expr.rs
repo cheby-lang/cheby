@@ -117,6 +117,7 @@ impl<'a> BodyCx<'a, '_> {
                 // `list::fold` over `string::split` takes the parts one
                 // at a time (`split_fold.rs`).
                 if dicts.is_empty()
+                    && self.cx.target == crate::Target::Native
                     && let Some(split) = self.split_fold(*def, args)?
                 {
                     return self.call_split_fold(&split, args, ty, tail);
@@ -203,10 +204,19 @@ impl<'a> BodyCx<'a, '_> {
         // A plain std kernel is called at the call site, without its
         // wrapper (`external.rs`).
         if dicts.is_empty()
+            && self.cx.target == crate::Target::Native
             && let Some(symbol) = crate::lower::external::direct_kernel(def, &self.cx.defs)?
         {
             return self.call_kernel(def, symbol, args, ret_ty, tail);
         }
+        let args = if self.cx.target == crate::Target::Js && dicts.is_empty() {
+            match self.call_js_kernel(def, args, ret_ty, tail)? {
+                Ok(result) => return Ok(result),
+                Err(args) => args,
+            }
+        } else {
+            args
+        };
         let mut ops = dicts;
         ops.extend(args);
         let callee = Callee::Direct(def);
@@ -218,14 +228,15 @@ impl<'a> BodyCx<'a, '_> {
                 // its caller's frame, which gives a deadlock line, the
                 // handle panic and a world line their location (D-861,
                 // D-856, D-2076, D-2081, D-2083).
-                let result = self.define(Repr::Value, Rvalue::Call { callee, args: ops })?;
+                let result =
+                    self.define_result(Repr::Value, ret_ty, Rvalue::Call { callee, args: ops })?;
                 self.terminate(Terminator::Return(Operand::Local(result)))?;
             } else {
                 self.terminate(Terminator::TailCall { callee, args: ops })?;
             }
             return Ok(None);
         }
-        let result = self.define(Repr::Value, Rvalue::Call { callee, args: ops })?;
+        let result = self.define_result(Repr::Value, ret_ty, Rvalue::Call { callee, args: ops })?;
         self.from_uniform(Operand::Local(result), ret_ty).map(Some)
     }
 
@@ -233,7 +244,7 @@ impl<'a> BodyCx<'a, '_> {
     /// and a return (D-861, D-2076, D-2081, D-2083): the body is outside
     /// package `std` and `def` is one of std's [`crate::waits::FRAME_KEEPING`]
     /// or [`crate::waits::FRAME_KEEPING_EXCEPTIONS`].
-    fn keeps_caller_frame(&self, def: cheby_iface::DefId) -> Result<bool, Ice> {
+    pub(super) fn keeps_caller_frame(&self, def: cheby_iface::DefId) -> Result<bool, Ice> {
         if !self.pending.outside_std()
             || def.module == cheby_iface::ModuleId::BUILTIN
             || self.cx.defs.modules.try_get(def.module)?.package != cheby_iface::PackageId::STD

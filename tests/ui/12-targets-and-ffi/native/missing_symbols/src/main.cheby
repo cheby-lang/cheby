@@ -3,6 +3,7 @@
 // @exit: 1
 // @milestone: M3
 // @decisions: D-943, D-941, D-532
+// @native-only: its package has only the target `native`
 //! The package's C code defines `app_present`, and nothing defines the
 //! other two symbols. `main` reaches `missing`, so its symbol is E0053
 //! before anything runs; nothing reaches `unused`, whose symbol is bound

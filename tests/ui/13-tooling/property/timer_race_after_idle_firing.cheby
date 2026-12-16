@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2096, D-2079, D-2045
+// @native-only: its token replays a schedule of native (D-1835)
 //! Under `property::with_timer_races` the decision after an idle firing offers no race: its
 //! candidates are only the fibers that the firing woke. Fibers 2 and 3 sleep, and fiber 4 sleeps
 //! 10 s, so its timer is still armed at the decision after the firing at 2 s, where a race could

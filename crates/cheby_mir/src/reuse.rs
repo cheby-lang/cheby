@@ -1035,6 +1035,7 @@ pub fn decisions(module: &MirModule, function: &Function) -> Result<Vec<ReuseDec
                 Rvalue::Use(_)
                 | Rvalue::Call { .. }
                 | Rvalue::CallForeign { .. }
+                | Rvalue::CallJs { .. }
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::AllocPlaceholder { .. }
                 | Rvalue::InitField { .. }

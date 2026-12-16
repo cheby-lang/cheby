@@ -69,6 +69,24 @@ pub struct FnSig {
     /// binding changes only with the toolchain. Always `None` outside
     /// `std`: a package's externals keep their wrappers (D-940).
     pub kernel: Option<Box<str>>,
+    /// The JS kernel of the function's `@external(js, "file", "name")` when
+    /// the function is in `std`: on `js`, a caller in any module calls the
+    /// kernel at the call site instead of the wrapper, as it may call
+    /// [`FnSig::kernel`] on native. Always `None` outside `std`, whose
+    /// wrappers convert what foreign code passes and catch what it throws
+    /// (D-2267).
+    pub js_kernel: Option<Box<JsKernel>>,
+}
+
+/// A std function's `@external(js, "file", "name")` ([`FnSig::js_kernel`]).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct JsKernel {
+    /// The file as it is written, relative to the module's: `./list.mjs`.
+    pub file: Box<str>,
+    /// The export's name.
+    pub name: Box<str>,
+    /// Whether the function is `@async`: the kernel may wait.
+    pub is_async: bool,
 }
 
 /// A type definition.

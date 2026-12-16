@@ -1,0 +1,9 @@
+{
+  "name": "cheby-browser-test",
+  "private": true,
+  "type": "module",
+  "description": "Runs examples built for js in headless browsers; see run.mjs",
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

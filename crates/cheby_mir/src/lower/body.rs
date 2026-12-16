@@ -259,6 +259,28 @@ impl<'a> BodyCx<'a, '_> {
         Ok(local)
     }
 
+    /// [`BodyCx::define`] of the result of a call that gives a value of the
+    /// type `ty`. On `js` the local keeps the type, which tells the JS
+    /// emitter whether the value can hold a handle.
+    pub(super) fn define_result(
+        &mut self,
+        repr: Repr,
+        ty: Ty,
+        value: Rvalue,
+    ) -> Result<Local, Ice> {
+        let local = self.define(repr, value)?;
+        self.keep_type(local, ty)?;
+        Ok(local)
+    }
+
+    /// Keeps `ty` as the type of `local` on `js` ([`BodyCx::define_result`]).
+    pub(super) fn keep_type(&mut self, local: Local, ty: Ty) -> Result<(), Ice> {
+        if self.cx.target == crate::Target::Js {
+            self.b.set_type(local, ty)?;
+        }
+        Ok(())
+    }
+
     /// Makes the start of `span` the position of what follows (D-938,
     /// D-1170) and returns the position it replaces, for
     /// [`BodyCx::leave_position`]. A span outside the unit's file, or a

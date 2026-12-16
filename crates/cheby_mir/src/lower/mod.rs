@@ -45,6 +45,7 @@ mod interp_tests;
 mod intrinsic;
 #[cfg(test)]
 mod intrinsic_tests;
+mod js;
 mod list;
 mod modcons;
 mod panic;
@@ -62,6 +63,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_diag::{FileId, SourceMap, Span};
 use cheby_iface::{DefId, DisplayCx, Generics, Ice, ModuleId, PackageId, Ty, display};
+use cheby_package::Target;
 use cheby_types::thir::{self, ExprId};
 
 pub use consts::scalar_literal;
@@ -85,9 +87,28 @@ pub struct LowerCx<'a> {
     /// To render locations as `path:line:col` (D-421), so MIR and its dump
     /// are self-contained.
     pub sources: &'a SourceMap,
+    /// The target the unit is lowered for: which `@external` replaces a
+    /// body (§12.5), and whether code may use what only the native runtime
+    /// has, such as an address inside a map.
+    pub target: Target,
 }
 
 impl LowerCx<'_> {
+    /// Whether the unit holds the function `def`. On `js` it holds only
+    /// what exists there: nothing else can be called. On native it holds
+    /// the others too, since a constant's initializer, which runs on the
+    /// host, may call them (§12.6, D-512).
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if `def` is not readable.
+    fn lowers(&self, def: DefId) -> Result<bool, Ice> {
+        Ok(match self.target {
+            Target::Native => true,
+            Target::Js => self.defs.item(def)?.targets.contains(Target::Js),
+        })
+    }
+
     /// `path:line:col` of the start of `span`.
     ///
     /// # Errors
@@ -465,9 +486,19 @@ fn lower_items_with(
     if fold_consts {
         pending.literal_consts = consts::literal_consts(module, cx.defs.globals);
     }
-    let mut fns: Vec<&thir::FnDef> = module.fns.iter().filter(|f| wanted(f.def)).collect();
+    let mut fns: Vec<&thir::FnDef> = Vec::new();
+    for f in module.fns.iter().filter(|f| wanted(f.def)) {
+        if cx.lowers(f.def)? {
+            fns.push(f);
+        }
+    }
     fns.sort_by_key(|f| f.def);
-    let mut consts: Vec<&thir::ConstDef> = module.consts.iter().filter(|c| wanted(c.def)).collect();
+    let mut consts: Vec<&thir::ConstDef> = match cx.target {
+        Target::Native => module.consts.iter().filter(|c| wanted(c.def)).collect(),
+        // Constants are evaluated on the native host, and the link writes
+        // their values, so no initializer reaches `js`.
+        Target::Js => Vec::new(),
+    };
     consts.sort_by_key(|c| c.def);
     let mut functions = Vec::new();
     // Items in `DefIndex` order: merge functions and constants.
@@ -582,6 +613,18 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
         .iter()
         .map(|p| p.bounds.len())
         .sum::<usize>();
+    if cx.target == Target::Js {
+        return match (&f.js_external, &f.body) {
+            (Some(ext), _) => js::lower_wrapper(f, ext, sig, cx),
+            (None, Some(body)) => {
+                body::lower_body(FnKey::Item(f.def), f.span, body, dicts, cx, pending)
+            }
+            (None, None) => Err(Ice::new(format!(
+                "the function {:?} does not exist on `js`",
+                f.def
+            ))),
+        };
+    }
     match (&f.native_external, &f.body) {
         // With a body too, the body is for the other targets (D-207, D-510).
         (Some(ext), _) => {
@@ -665,14 +708,19 @@ fn finish_unit(
     for &(iface_fn, dyn_iface) in &pending.dyn_forwards {
         functions.push(dict::dyn_forward(iface_fn, dyn_iface, cx)?);
     }
-    functions.extend(closure::trampolines(pending.trampolines())?);
+    if cx.target == Target::Native {
+        functions.extend(closure::trampolines(pending.trampolines())?);
+    }
     let source = unit_positions(&mut functions, &pending, cx);
     // A lookup taken apart at once needs no `Some`, and field reads move
     // up to the consumption of a sibling projection, so every RC mode and
-    // borrowing inference see them there (D-911).
-    for f in &mut functions {
-        crate::lookup::run(f)?;
-        crate::hoist::run(f, &|ty| cx.defs.handle_free(ty))?;
+    // borrowing inference see them there (D-911). Both serve what `js` does
+    // not have: the address of a map's value, and reuse of a unique object.
+    if cx.target == Target::Native {
+        for f in &mut functions {
+            crate::lookup::run(f)?;
+            crate::hoist::run(f, &|ty| cx.defs.handle_free(ty))?;
+        }
     }
     let statics = pending.statics;
     let tables = Tables::of(&functions, &statics, &layouts, &cx.defs)?;
@@ -902,6 +950,7 @@ fn collect_defs(f: &Function, m: &mut Mentions) {
                 Rvalue::Use(_)
                 | Rvalue::StoreHole { .. }
                 | Rvalue::CallForeign { .. }
+                | Rvalue::CallJs { .. }
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::ReadLayout { .. }
                 | Rvalue::Box { .. }

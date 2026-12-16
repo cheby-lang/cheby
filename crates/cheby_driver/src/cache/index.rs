@@ -41,6 +41,9 @@ pub enum CommandFamily {
     Test,
     /// `cheby build`.
     Build,
+    /// A build for `js` of any command, which checks the package for that
+    /// target.
+    Js,
 }
 
 impl CommandFamily {
@@ -52,6 +55,7 @@ impl CommandFamily {
             Self::Run => "run",
             Self::Test => "test",
             Self::Build => "build",
+            Self::Js => "js",
         }
     }
 }

@@ -13,7 +13,7 @@
 //!   cheby.lock        the example has git dependencies (D-1889)
 //!   session           optional, the requests of an example that serves
 //!   expected.session  the responses to them (D-1892)
-//!   test.toml         milestone, skip-run, reason, timing
+//!   test.toml         milestone, skip-run, reason, timing, native-only
 //! ```
 //!
 //! `{http_fixture}` in an `args` line or an `env` value stands for the URL
@@ -26,6 +26,9 @@
 //! test group (D-725, D-1555). Another type, or `timing = true` with
 //! `skip-run = true`, is an error, since a check-only example waits for
 //! nothing (D-886).
+//!
+//! `native-only` is an optional string, the documented difference between the
+//! targets for which the example has no trials on JS (D-2286, [`crate::js`]).
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "a test matches only the variants it checks"
@@ -55,6 +58,8 @@ pub struct TestConfig {
     /// The example waits for real time, so its trials run alone, in
     /// nextest's `timing` test group (D-725, D-1555).
     pub timing: bool,
+    /// Why the example runs only on native (D-2286).
+    pub native_only: Option<String>,
 }
 
 /// The inputs and goldens of one example run.
@@ -133,12 +138,14 @@ impl TestConfig {
         let mut skip_run = false;
         let mut reason = None;
         let mut timing = false;
+        let mut native_only = None;
         for (key, value) in &table {
             match (key.as_str(), value) {
                 ("milestone", toml::Value::String(s)) => milestone = Some(s.parse()?),
                 ("skip-run", toml::Value::Boolean(b)) => skip_run = *b,
                 ("reason", toml::Value::String(s)) => reason = Some(s.clone()),
                 ("timing", toml::Value::Boolean(b)) => timing = *b,
+                ("native-only", toml::Value::String(s)) => native_only = Some(s.clone()),
                 _ => return Err(format!("unknown or ill-typed key `{key}`")),
             }
         }
@@ -156,6 +163,7 @@ impl TestConfig {
             skip_run,
             reason,
             timing,
+            native_only,
         })
     }
 }

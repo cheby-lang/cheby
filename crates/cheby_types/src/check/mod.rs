@@ -57,8 +57,8 @@ use crate::infer::{InferCtxt, InferTy, TyVid, VarKind, contains_error};
 use crate::lower_ty::TyLowering;
 use crate::sig::{fn_decl, lower_fn_sig};
 use crate::thir::{
-    self, Body, Callee, ConstDef, EntryInfo, Expr, ExprId, ExprKind, External, FnDef, Lit, PatId,
-    PatKind, TestDef,
+    self, Body, Callee, ConstDef, EntryInfo, Expr, ExprId, ExprKind, External, FnDef, JsExternal,
+    Lit, PatId, PatKind, TestDef,
 };
 use crate::{TypesInput, consts, exhaust, has_error, targets, warnings};
 
@@ -421,6 +421,15 @@ fn check_fn(
         context: item.attrs.std_context,
         blocking: item.attrs.blocking,
     });
+    let js_external = item
+        .attrs
+        .js_external()
+        .map(|(module, name, span)| JsExternal {
+            module: module.into(),
+            name: name.into(),
+            span,
+            is_async: item.attrs.is_async,
+        });
     // Every top-level `main` is an entry point (D-137, D-448); a wrong
     // signature is E0050, reported with the signature.
     let entry_kind = if item.name == sym::MAIN && sig_ok {
@@ -454,12 +463,10 @@ fn check_fn(
     // cross-target check rejects such uses), but a constant's initializer,
     // which is not target-checked (§12.6, D-512), may reach it, and the
     // back end gives it a body that reports the effect (E0077, D-533).
-    let js_only = item
-        .attrs
-        .externals
-        .iter()
-        .any(|e| matches!(e, cheby_resolve::ExternalAttr::Js { .. }));
-    if !sig_ok || has_error(&diags) || (body.is_none() && native_external.is_none() && !js_only) {
+    if !sig_ok
+        || has_error(&diags)
+        || (body.is_none() && native_external.is_none() && js_external.is_none())
+    {
         // A function with neither a body nor any external was reported by
         // the resolver (E0046).
         return Ok((None, diags, facts));
@@ -478,6 +485,7 @@ fn check_fn(
             def,
             span: item.name_span,
             native_external,
+            js_external,
             body,
             entry,
         })),

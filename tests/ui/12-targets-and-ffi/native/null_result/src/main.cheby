@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @milestone: M3
 // @decisions: D-947, D-940
+// @native-only: its package has only the target `native`
 //! The package's C function `app_name` returns NULL for a `String`. The
 //! call panics with ``foreign function `app_name` returned null``, located
 //! at the `@external` function's declaration, before the result is used

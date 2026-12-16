@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @milestone: M4
+// @flags: --target js
+// @decisions: D-037
+//! `Int` is a JS number on `js`, so a result outside ±(2^53 - 1) panics where
+//! native goes on (§12.4).
+
+import std::io
+
+fn next(n: Int) -> Int {
+  n + 1
+}
+
+fn main() {
+  let largest = 9_007_199_254_740_990
+  let last = next(largest)
+  io::println("{last}")
+  let past = next(last)
+  io::println("{past}")
+}

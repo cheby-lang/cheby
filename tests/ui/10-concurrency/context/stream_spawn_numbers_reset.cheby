@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1048, D-1567, D-1574
+// @native-only: it reads results of `Int` past 2^53, which panic on `js` (D-132)
 //! A seeded stream's spawn number counts the spawns and the captures
 //! since the stream's last draw, and every draw starts it again at one. A
 //! capture takes a number as a spawn does: running a body under it draws

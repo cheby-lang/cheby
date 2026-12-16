@@ -475,7 +475,7 @@ pub(crate) fn steps() -> Vec<Step> {
         "-j",
         "1",
         "-E",
-        "test(~10-concurrency/deadlock/)",
+        "test(~10-concurrency/deadlock/) & not test(~@js)",
     ];
     // The UI tests of properties, whose cases take turns on the M:N
     // scheduler (D-2041), at two thread counts under migration stress.
@@ -487,7 +487,7 @@ pub(crate) fn steps() -> Vec<Step> {
         "-j",
         "1",
         "-E",
-        "test(~13-tooling/property/) | test(~10-concurrency/property/)",
+        "(test(~13-tooling/property/) | test(~10-concurrency/property/)) & not test(~@js)",
     ];
     vec![
         Step {
@@ -1662,9 +1662,9 @@ mod tests {
             thread[3].commands,
             [
                 "CHEBY_THREADS=4 CHEBY_RT_STRESS_MIGRATE=1 cargo nextest run -p cheby_cli \
-                 --test ui -j 1 -E 'test(~10-concurrency/deadlock/)'",
+                 --test ui -j 1 -E 'test(~10-concurrency/deadlock/) & not test(~@js)'",
                 "CHEBY_THREADS=2 CHEBY_RT_STRESS_MIGRATE=1 cargo nextest run -p cheby_cli \
-                 --test ui -j 1 -E 'test(~10-concurrency/deadlock/)'"
+                 --test ui -j 1 -E 'test(~10-concurrency/deadlock/) & not test(~@js)'"
             ]
         );
         // D-2041: the property UI tests, whose cases take turns.
@@ -1672,9 +1672,9 @@ mod tests {
             thread[4].commands,
             [
                 "CHEBY_THREADS=4 CHEBY_RT_STRESS_MIGRATE=1 cargo nextest run -p cheby_cli \
-                 --test ui -j 1 -E 'test(~13-tooling/property/) | test(~10-concurrency/property/)'",
+                 --test ui -j 1 -E '(test(~13-tooling/property/) | test(~10-concurrency/property/)) & not test(~@js)'",
                 "CHEBY_THREADS=2 CHEBY_RT_STRESS_MIGRATE=1 cargo nextest run -p cheby_cli \
-                 --test ui -j 1 -E 'test(~13-tooling/property/) | test(~10-concurrency/property/)'"
+                 --test ui -j 1 -E '(test(~13-tooling/property/) | test(~10-concurrency/property/)) & not test(~@js)'"
             ]
         );
         assert!(

@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1048, D-1573
+// @native-only: it reads results of `Int` past 2^53, which panic on `js` (D-132)
 //! An inner `random::with_generator` sets a stream of its own while its
 //! body runs. When the body returns, the outer stream continues where it
 //! stood: its next draw is the one after the outer stream's last draw,

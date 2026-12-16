@@ -1,6 +1,7 @@
 // @mode: run-pass
 // @decisions: D-659, D-660, D-125, D-298
 // @milestone: M2
+// @native-only: the stack of a `js` program is the host's (D-2278)
 //! `fiber::spawn_with_stack` sets one fiber's stack in place of
 //! `fiber-stack = "1MiB"`: with 64 MiB the recursion that overflows the
 //! default fits, and a request of 0 bytes is clamped to 1 MiB, so it

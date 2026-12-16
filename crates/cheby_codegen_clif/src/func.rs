@@ -1109,6 +1109,12 @@ impl Translator<'_, '_> {
                 }
                 return self.foreign_call(symbol, sig, &vals);
             }
+            Rvalue::CallJs { callee, .. } => {
+                return Err(CodegenError::ice(format!(
+                    "a call of the JS function `{}` in native code",
+                    callee.name
+                )));
+            }
             Rvalue::CallRuntime { func, args } => return self.call_helper(*func, args),
             Rvalue::ReadLayout { base } => {
                 let base = self.local(*base)?;

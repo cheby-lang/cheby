@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2041, D-1837
+// @native-only: its token replays a schedule of native (D-1835)
 //! A fiber of a case that computes keeps the case's turn: the yield checks of its long loop give
 //! its worker to other fibers, but no other fiber of the case acts. So a spawned fiber that sends
 //! at once has not sent when the body, after computing, receives with `channel::receive_now`.

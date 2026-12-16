@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1046, D-1048
+// @native-only: it reads results of `Int` past 2^53, which panic on `js` (D-132)
 //! Under a seeded stream, the n-th fiber spawned since the last draw
 //! starts from the stream derived from the spawner's state `s` and `n`:
 //! SplitMix64's output function of `s + n × 0xD1B54A32D192ED03`, modulo

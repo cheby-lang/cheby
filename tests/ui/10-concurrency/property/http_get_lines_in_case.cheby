@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1827, D-1968, D-2216, D-2221
+// @native-only: its token replays a schedule of native (D-1835)
 //! The decisions inside a client call of `std::http` keep the lines of their `net::` operations
 //! and are located at the user's call, here that of `http::get` (D-2221). The token replays the
 //! case whose world is `[0, 0, 1]`: the request goes out in 2 pieces. The assertion fails on

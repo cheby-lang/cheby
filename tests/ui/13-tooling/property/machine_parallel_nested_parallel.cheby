@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1845, D-2198, D-2204, D-2029, D-1838
+// @native-only: the shrunk world has other lists on `js`, which has fewer decision points (D-1833)
 //! When two commands of `run_parallel` overlap, `perform` on the fiber of a
 //! list runs `run_parallel` again, and when two of the inner call's commands
 //! overlap, each waits to receive from a channel that nothing sends to. The

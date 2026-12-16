@@ -34,13 +34,13 @@ use cheby_types::thir::{Dict, EntryInfo};
 use crate::abi::{abi_sig, entry_sig};
 use crate::builder::FunctionBuilder;
 use crate::ir::{
-    Callee, CmpOp, Const, EntryKind, FnKey, Function, LayoutRef, Local, Operand, RuntimeFn, Rvalue,
-    Stmt, TagType, Terminator, UnitKind,
+    Callee, CmpOp, Const, EntryKind, FnKey, Function, JsCallee, JsParam, JsRet, LayoutRef, Local,
+    Operand, RuntimeFn, Rvalue, Stmt, TagType, Terminator, UnitKind,
 };
 use crate::lower::dict::{IfaceShape, Statics, dict_closed, dict_iface};
 use crate::lower::{LowerCx, Pending, closure, finish_unit};
 use crate::repr::{CType, ForeignSig, Repr};
-use crate::{Abi, MirModule};
+use crate::{Abi, MirModule, Target};
 
 /// The exit status of a `main` that returned normally
 /// (`cheby_runtime::abi::status::SUCCESS`; MIR does not depend on the
@@ -84,8 +84,10 @@ pub fn lower_entries(entries: &[EntryRequest<'_>], cx: &LowerCx<'_>) -> Result<M
     // Nothing in MIR records which kernels call closures back (plan
     // §4.3.4), so every entries unit carries the trampolines of every
     // arity the runtime supports; the JIT defines each once (D-561).
-    let arities: BTreeSet<u32> = (0..=MAX_TRAMPOLINE_ARITY).collect();
-    functions.extend(closure::trampolines(&arities)?);
+    if cx.target == Target::Native {
+        let arities: BTreeSet<u32> = (0..=MAX_TRAMPOLINE_ARITY).collect();
+        functions.extend(closure::trampolines(&arities)?);
+    }
     finish_unit(UnitKind::Entries, functions, Vec::new(), pending, cx)
 }
 
@@ -363,20 +365,41 @@ fn report_result(
         b.terminate(Terminator::Return(Operand::Local(text)))?;
         return Ok(());
     }
-    // `io::eprintln` is a `@std_context` kernel (D-2042): the thunk passes
-    // its own context first. `main` never runs inside a case, so the
-    // kernel decides nothing here.
-    b.push(Stmt::Eval(Rvalue::CallForeign {
-        symbol: EPRINTLN.into(),
-        sig: ForeignSig {
-            params: vec![CType::Ptr, CType::Ptr],
-            ret: CType::Void,
-        },
-        args: vec![Operand::Const(Const::Ctx), Operand::Local(text)],
-        blocking: false,
-    }))?;
+    b.push(Stmt::Eval(print_error(text, cx.target)))?;
     b.terminate(Terminator::Return(status(STATUS_ERR)))?;
     Ok(())
+}
+
+/// The call of `io::eprintln` that writes `main`'s error text `text`.
+fn print_error(text: Local, target: Target) -> Rvalue {
+    match target {
+        // `io::eprintln` is a `@std_context` kernel (D-2042): the thunk
+        // passes its own context first. `main` never runs inside a case, so
+        // the kernel decides nothing here.
+        Target::Native => Rvalue::CallForeign {
+            symbol: EPRINTLN.into(),
+            sig: ForeignSig {
+                params: vec![CType::Ptr, CType::Ptr],
+                ret: CType::Void,
+            },
+            args: vec![Operand::Const(Const::Ctx), Operand::Local(text)],
+            blocking: false,
+        },
+        Target::Js => Rvalue::CallJs {
+            callee: Box::new(JsCallee {
+                module: "std::io".into(),
+                file: "./io.mjs".into(),
+                name: "eprintln".into(),
+                is_async: false,
+                std: true,
+                params: vec![JsParam::Plain(Repr::Value)],
+                ret: JsRet::Nil,
+                makes_handles: false,
+                loc: None,
+            }),
+            args: vec![Operand::Local(text)],
+        },
+    }
 }
 
 /// The exit status `code` as the thunk's `i64` result.
