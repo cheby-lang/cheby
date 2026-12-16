@@ -277,6 +277,7 @@ pub fn rem(a: BigInt, b: BigInt) -> BigInt
 
 Return `a / b` rounded toward zero and its remainder, which has the sign of `a`, as `/` and `%` do on `Int`. They make `BigInt` satisfy `Div` and `Rem` (D-069, D-092, D-2105, D-2108).
 
+- **Requires:** `b` is not zero (D-2341).
 - **Panics:** `division by zero` when `b` is zero, as `/` and `%` do on `Int`.
 
 ```cheby
@@ -301,6 +302,7 @@ pub fn modulo(a: BigInt, b: BigInt) -> BigInt
 
 Return `a / b` rounded toward negative infinity and its remainder, which has the sign of `b`, as in `std::int` (D-1056, D-2108).
 
+- **Requires:** `b` is not zero (D-2341).
 - **Panics:** `division by zero` when `b` is zero.
 
 ```cheby

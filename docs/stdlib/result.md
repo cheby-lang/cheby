@@ -175,6 +175,7 @@ pub fn expect<T, E: Show>(r: Result<T, E>, message: String) -> T
 
 Returns the value of an `Ok`, and panics on an `Err` (D-1646). The panic's message is `message`, then `: ` and the `show` of the error, so `result::expect(int::parse("x"), "bad count")` panics with `bad count: Nil`.
 
+- **Requires:** `result::is_ok(r)` (D-2341).
 - **Panics:** on an `Err`, with the message above. The panic is located at the place of the call, the start of the path that names `expect`, as for [`option::expect`](option.md#expect) (§4.8, §11.6, D-1629, D-1647).
 - **Cost:** O(1), plus the `show` of the error on an `Err`. Informative.
 

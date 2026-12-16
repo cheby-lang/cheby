@@ -610,6 +610,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2298    | The JS parser and minifier is `oxc` 0.163, pinned to the exact version                              |
 | D-2309    | A function that always waits exists on JS only as a generator; others have up to two variants       |
 | D-2313    | On JS a case switches only where an operation may suspend; polls count toward the limit             |
+| D-2344    | `cheby verify` is its own command, with a pinned SMT solver fetched on first use (D-2348)           |
+| D-2360    | A Lean 4 model in `formal/`: a runnable interpreter and proofs in three parts (D-2361)              |
+| D-2362    | The model's three proofs gate 1.0; the fibers part has stated theorems and a fallback (D-2363)      |
+| D-2365    | A differential fuzz target runs generated programs on the model, on native and on JS                |
+| D-2366    | Kani harnesses for the runtime's pure groups and a TLA+ model of the scheduler, nightly (D-2367)    |
 
 ## Open questions
 
