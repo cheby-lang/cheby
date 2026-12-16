@@ -40,7 +40,13 @@ item_body       = fn_decl
 
 visibility      = "pub" | "priv" ;                        (* default: package-visible, D-162 *)
 
-fn_decl         = [ visibility ] "fn" LOWER [ type_params ] "(" [ params ] ")" [ "->" type ] [ block ] ;
+fn_decl         = [ visibility ] "fn" LOWER [ type_params ] "(" [ params ] ")" [ "->" type ]
+                  ( [ block ] | contracts [ NL block ] ) ;                        (* D-2328 *)
+contracts       = NL contract_clause { NL contract_clause } ;
+contract_clause = requires_clause | ensures_clause | decreases_clause ;
+requires_clause = "requires" expr [ "as" expr ] ;                                (* Bool condition, String message *)
+ensures_clause  = "ensures" pattern "=>" expr [ "as" expr ] ;                    (* irrefutable pattern, D-2329 *)
+decreases_clause = "decreases" expr ;                                            (* read by cheby verify only, D-2351 *)
 type_params     = "<" type_param { "," type_param } [ "," ] ">" ;
 type_param      = UPPER [ ":" bound ] ;
 bound           = interface_ref { "+" interface_ref } ;
@@ -48,7 +54,8 @@ interface_ref   = [ LOWER "::" ] UPPER ;
 params          = param { "," param } [ "," ] ;
 param           = LOWER ":" type ;
 
-type_decl       = [ "pub" [ "exposed" ] | "priv" ] "type" UPPER [ plain_params ] [ type_body ] ;   (* exposed requires pub, D-150 *)
+type_decl       = [ "pub" [ "exposed" ] | "priv" ] "type" UPPER [ plain_params ] [ type_body [ NL invariant_clause ] ] ;   (* exposed requires pub, D-150 *)
+invariant_clause = "invariant" pattern "=>" expr [ "as" expr ] ;                 (* irrefutable pattern, D-2335 *)
 plain_params    = "<" UPPER { "," UPPER } [ "," ] ">" ;
 type_body       = "{" [ NL ] variant { "," [ NL ] variant } [ "," ] [ NL ] "}"
                 | "{" [ NL ] field { "," [ NL ] field } [ "," ] [ NL ] "}" ;   (* single-variant shorthand, §4.3.3 *)
@@ -120,7 +127,7 @@ use_stmt        = "use" [ use_binder { "," use_binder } ] "<-" expr ;
 use_binder      = pattern [ ":" type ] ;
 assert_stmt     = "assert" expr [ "as" expr ] ;                                  (* String message, D-160 *)
 guard_stmt      = "guard" expr "else" block ;                                    (* Bool condition, D-1340 *)
-local_fn        = "fn" LOWER "(" [ closure_params ] ")" [ "->" type ] block ;
+local_fn        = "fn" LOWER "(" [ closure_params ] ")" [ "->" type ] ( block | contracts NL block ) ;   (* D-2336 *)
 ```
 
 A `use_stmt` consumes the rest of its block ([§5.10](05-expressions.md#510-use)).
@@ -263,16 +270,17 @@ Identifiers are ASCII only (D-127). `LOWER` excludes keywords. A reserved word t
 Keywords ([§2.4](02-lexical-structure.md#24-keywords)):
 
 ```
-as  assert  case  const  dyn  else  exposed  fn  guard  import  interface
-let  panic  priv  pub  test  todo  type  use  when
+as  assert  case  const  decreases  dyn  else  ensures  exposed  fn  guard
+import  interface  invariant  let  panic  priv  pub  requires  test  todo
+type  use  when
 ```
 
-Reserved words, which have no meaning but cannot be used as identifiers (D-128, D-240):
+Reserved words, which have no meaning but cannot be used as identifiers (D-128, D-240, D-2338):
 
 ```
 if  for  while  loop  break  continue  return  mut  impl
 trait  struct  enum  match  async  await  macro  self  super  where  yield
-go
+go  pure  ghost  lemma  forall
 ```
 
 Reserved `UPPER` identifier: `Self`.

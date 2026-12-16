@@ -118,6 +118,7 @@ pub fn expect<T>(o: Option<T>, message: String) -> T
 
 Returns the value of a `Some`, and panics with `message` on `None` (D-1646). It is for a lookup that cannot fail, such as a parent in a union-find, where the reason stays next to the call.
 
+- **Requires:** `option::is_some(o)` (D-2341).
 - **Panics:** on `None`, with `message` as the panic's message. The panic is located at the place of the call, the start of the path that names `expect`, as a `let assert` is located at its pattern: in a pipe stage that is the stage, and for `expect` passed as a function value the place where it is named (§4.8, §11.6, D-1629, D-1647).
 - **Cost:** O(1). Informative.
 

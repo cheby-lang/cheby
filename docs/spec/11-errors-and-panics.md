@@ -237,6 +237,7 @@ The following are panics, not undefined behavior or silent results:
 | an `Int` leaving the safe-integer range on JS                          | D-037               |
 | `==` or hashing reaching a function value or a handle                  | D-070, D-189, D-233 |
 | a failed `let assert` or `assert`                                      | D-068, D-096        |
+| a violated contract or invariant, under `cheby test` and in the REPL   | D-2330, D-2339      |
 | reaching `panic` or `todo`                                             | D-068               |
 | list index out of range, in the standard library's panicking accessors | D-039               |
 | spawning into a scope that has ended                                   | D-666               |
@@ -270,3 +271,34 @@ A `cheby.h` function that foreign code calls ([§12.5.1](12-targets-and-ffi.md#1
 During constant evaluation, a request over the memory limit, including one whose size overflows, is E0076 instead ([§13.9](13-tooling.md#139-compile-time-evaluation), D-617). A request under the limit that the system refuses is the panic, so the constant gets E0075 (D-642).
 
 _Note:_ the reference implementation sets aside a 4 MiB reserve per process and frees it before it reports, so even complete exhaustion ends as this panic. The panic is located at `<unknown location>` (D-642).
+
+## 11.9 Contracts
+
+A contract ([§4.2.2](04-declarations.md#422-contracts)) and an invariant ([§4.3.5](04-declarations.md#435-invariants)) are specifications. A program never evaluates one: `cheby run`, `cheby build` and an executable behave as if the clauses were not written. `cheby test` and the REPL check them, and there a violated one is a panic (D-2330, ADR-0097).
+
+Under `cheby test` and in the REPL:
+
+- **`requires`.** A call that names a function evaluates the function's `requires` clauses in order, after the arguments and before the call. This holds for every function that the package under test calls, those of the standard library and of dependencies included. A call through a function value checks nothing (D-2331).
+- **`ensures`.** When a call of a function of the package under test returns, the function's `ensures` clauses are evaluated in order, with the arguments of that call. The clauses of the standard library and of dependencies are not checked, since their own test runs check them (D-2332). A function that calls itself in tail position checks once, when the outermost call returns, against that call's arguments ([§5.15.3](05-expressions.md#5153-guaranteed-tail-calls)) (D-2333).
+- **Invariants.** Each construction of a value of a type that has an invariant, by a constructor or a record update in the package under test, evaluates the invariant on the new value (D-2335).
+- **Effects.** A condition must be free of effects. When its evaluation reaches a foreign function other than those a constant may use ([§13.9](13-tooling.md#139-compile-time-evaluation)), it panics, and the message names the function (D-2334). A panic of another kind raised while a condition is evaluated, such as an overflow, is that panic.
+
+| Clause      | First line of the message      | Located at                            |
+| ----------- | ------------------------------ | ------------------------------------- |
+| `requires`  | `precondition failed: <text>`  | the call                              |
+| `ensures`   | `postcondition failed: <text>` | the start of the clause's condition   |
+| `invariant` | `invariant failed: <text>`     | the constructor call or record update |
+
+`<text>` is the source text of the condition, or the message after `as`, which is evaluated only when the check fails. When the condition is a comparison, the `left:` and `right:` lines of [§11.5](#115-assert) follow (D-2339).
+
+_Example:_ with the `clamp` of [§4.2.2](04-declarations.md#422-contracts), a test that calls `clamp(5, 10, 0)` panics with:
+
+```
+precondition failed: low <= high
+  left: 10
+ right: 0
+```
+
+Inside a case of a property a violated `requires` fails the case. `property::assume` is the way to skip a case (D-2342).
+
+A function of the standard library that panics for an argument states the condition as a `requires` clause, which its page shows as **Requires** (D-2341). In a program such a call panics as its page says. Under `cheby test` it is reported at the call as a failed precondition.

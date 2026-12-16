@@ -1155,6 +1155,7 @@ pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>>
 
 Returns every run of `n` adjacent elements of `xs`, in order, and `[]` when `n` exceeds the length of `xs` (D-1607).
 
+- **Requires:** `n >= 1` (D-2341).
 - **Panics:** when `n` is below 1.
 - **Cost:** O(m log n) for m windows, which share `xs`'s tree as slices do. Informative.
 
@@ -1175,6 +1176,7 @@ pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>>
 
 Returns `xs` cut into runs of `n` elements from the front. The last run holds what is left, so it may be shorter, and `chunks([], n)` is `[]` (D-1607).
 
+- **Requires:** `n >= 1` (D-2341).
 - **Panics:** when `n` is below 1.
 - **Cost:** O(m log n) for m chunks. Informative.
 
@@ -1234,6 +1236,7 @@ pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>>
 
 Returns every choice of `k` elements of `xs`, each keeping the order of `xs`, in lexicographic order of the chosen positions, as Python's `itertools.combinations` does. Equal elements are not merged. `combinations(xs, 0)` is `[[]]`, and a `k` beyond the length of `xs` gives `[]` (D-1609).
 
+- **Requires:** `k >= 0` (D-2341).
 - **Panics:** when `k` is negative.
 - **Cost:** O(k) for each of the C(n, k) results. Informative.
 

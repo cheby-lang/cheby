@@ -12,6 +12,7 @@ pub exposed type Machine<M, C, R> {
 
 - **Properties and cases.** [`check`](#check), [`try_check`](#try_check), [`for_all`](#for_all) and [`try_for_all`](#try_for_all) each run one property. A property runs 100 cases unless `cheby test --cases N` or [`with_cases`](#with_cases) says otherwise (D-1809). A test may run several properties, one after another, and they are numbered from 1 in the order they start (D-1807, D-1813).
 - **Failing.** A case fails when its body panics, which a failed `assert` does, when a `try_` body returns `Err`, when the case deadlocks, when it does not finish, when one of its detached fibers panics, or when it calls `process::exit` (D-1811, D-1838, D-1839, D-1841). A property with a failing case panics with [the report](#the-report), so its test fails.
+- **Contracts.** A violated `requires` clause in a case is a panic of its body, so it fails the case. [`assume`](#assume) is the way to skip a case whose values a function does not accept (§11.9, D-2342).
 - **The same cases on every run.** A run of `cheby test` has one seed, 0 unless `--seed` sets it, and a property's cases follow from that seed, the test's full name and the property's number. So a property that fails keeps failing in the same way until the code changes, and one that passes keeps passing (D-1807). `cheby test --seed random` explores other cases.
 - **Shrinking.** A case is a record of the choices its generators made, and shrinking edits that record and runs the case again, for at most 2,000 runs (D-1803, D-1805). Nothing is written for it, and a value built through a function is built through it again after every step.
 - **Skipped cases.** [`assume`](#assume) and `gen::filter` skip a case, and so does a draw that makes too many choices. A property that skips ten times as many cases as it must run gives up and fails (D-1805, D-1812).
@@ -353,6 +354,17 @@ The fibers of a case act one at a time. A fiber is switched out only at a **deci
 - When no fiber of the case can act and the case fires its timers, the fiber that acts next is a choice of the case among the fibers that can then act, in the order above: those that the firing woke and any that the system woke meanwhile. It counts as a decision. When only one fiber can act, it acts with no decision, and nothing is counted (D-2079, D-2086). This choice offers no early firing under [`with_timer_races`](#with_timer_races), since the woken fiber's next decision point offers one (D-2096).
 - A draw runs without a switch, unless the drawing fiber must wait (D-2054).
 - A case that passes 100,000 decision points fails as one that did not finish. Every decision counts, also one with a single candidate, so a body on one fiber that prints 100,000 lines fails so too (D-2037). Code that reaches no decision point at all, such as a loop that only computes, cannot be stopped by a timer of the case, not by a `fiber::timeout` in the body either, and hangs its test, unless a cancellation from outside the case, such as a timeout around the property, stops it (D-1837, D-2058).
+
+A property can run every schedule of a case within a bound, where the rules above draw one (D-2356):
+
+- A setting beside [`with_timer_races`](#with_timer_races) takes a bound on switches and a body. A property started under it runs, for each of its cases, every schedule within the bound. A schedule is the case's choices of which fiber acts next and of which ready arm a `selector::select` takes. The values of the case are drawn once and are the same in each of its schedules.
+- A decision counts toward the bound when its choice is not the fiber that acted last although that fiber is a candidate. A decision where the acting fiber waits or has ended counts nothing, and every candidate there is tried. So a pass says that no schedule with at most that many switches away from a fiber that could go on fails (D-2357).
+- The property runs at most a fixed number of schedules for one case. When it reaches the number before the schedules within the bound are done, the property fails and reports the number, so a pass never means less than the claim above (D-2358).
+- The choices of [`with_timer_races`](#with_timer_races) and [`with_network_faults`](#with_network_faults) stay drawn. A failing schedule is shrunk, reported and written to the failure file as any failing case, and its token replays it. Each target runs the schedules of its own decision points (D-2359).
+
+> **Open (OQ-property-1):** The setting's name, the limit on schedules for one case, and whether `cheby test` has options for them. _Proposed:_ `with_all_schedules(switches, body)`.
+
+_Note:_ the setting is not built yet.
 
 ### Time
 

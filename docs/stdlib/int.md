@@ -617,6 +617,7 @@ pub fn div(a: Int, b: Int) -> Int
 
 Returns `a / b`, truncated toward zero (D-069). It makes `Int` satisfy `Div` (§8.7).
 
+- **Requires:** `b != 0` (D-2341).
 - **Panics:** when `b` is 0 (D-069), and for `min_value / -1`, whose result does not fit (§3.3.1).
 - **Cost:** O(1). Informative.
 
@@ -635,6 +636,7 @@ pub fn rem(a: Int, b: Int) -> Int
 
 Returns `a % b`, the remainder of `div`, with the sign of `a` (D-092). It makes `Int` satisfy `Rem` (§8.7, D-2105).
 
+- **Requires:** `b != 0` (D-2341).
 - **Panics:** when `b` is 0 (D-069).
 - **Cost:** O(1). Informative.
 
@@ -654,6 +656,7 @@ pub fn floor_div(a: Int, b: Int) -> Int
 
 Returns `a / b` rounded toward negative infinity (D-1056). It differs from `div` only when the division is not exact and `a` and `b` have different signs, where it is one less. With `modulo`, `a == int::floor_div(a, b) * b + int::modulo(a, b)` for every `a` and every `b` other than 0.
 
+- **Requires:** `b != 0` (D-2341).
 - **Panics:** when `b` is 0, as `/` does (D-069), and for `min_value` divided by -1, whose result does not fit, as `div` does (§3.3.1).
 - **Cost:** O(1). Informative.
 
@@ -682,6 +685,7 @@ pub fn modulo(a: Int, b: Int) -> Int
 
 Returns the remainder of `floor_div`, which is 0 or has the sign of `b` (D-1056). For a positive `b` it is from 0 to `b - 1`, so `int::modulo(index, length)` wraps an index around a sequence in both directions. It differs from `rem` only when the remainder is not 0 and `a` and `b` have different signs, where it is `rem(a, b) + b`.
 
+- **Requires:** `b != 0` (D-2341).
 - **Panics:** when `b` is 0, as `%` does (D-069).
 - **Cost:** O(1). Informative.
 
