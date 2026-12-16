@@ -17,8 +17,8 @@ fn scaled(n: Int, factor: Int) -> Int {
 fn main() {
   let label = "rows"
   let rows = list::map([1, 2, 3], fn(row) {
-    let cells = [row, row + 1, 9_007_199_254_740_991 * 1024]
-    let kept = list::filter(cells, fn(n) { scaled(n, row + 1) > string::length(label) })
+    let cells = [row, row + 1, 9_007_199_254_740_991]
+    let kept = list::filter(cells, fn(n) { scaled(n, row * 10_000) > string::length(label) })
     list::length(kept)
   })
   io::println("not reached: {label} {rows:?}")

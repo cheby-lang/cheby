@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2047, D-1835, D-1987
+// @native-only: its token replays a schedule of native (D-1835)
 //! A token's second byte names the target whose world it holds. A failing case whose fibers made
 //! a world choice has `native`'s byte, and its token replays the failure. The same token with
 //! `js`'s byte cannot be replayed on native: `property could not replay its token`. A case

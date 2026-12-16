@@ -1,5 +1,5 @@
 //! Prints a syntax tree as the text and the open places of a
-//! [`Body`](crate::record::Body). Here variables get their names: their own
+//! [`Body`]. Here variables get their names: their own
 //! when it is free where they are visible, with a number otherwise.
 
 use cheby_iface::Ice;

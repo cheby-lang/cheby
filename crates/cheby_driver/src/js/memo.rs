@@ -58,11 +58,11 @@ impl<'a> Memo<'a> {
         if let Some(found) = found {
             return Ok(found);
         }
-        let made = make()?;
+        let record = make()?;
         // A write that fails is skipped: the next command misses (D-1129).
-        let payload = records::encode(std::slice::from_ref(&made));
+        let payload = records::encode(std::slice::from_ref(&record));
         let _ = cache.store.put_record(&key, &payload);
-        Ok(made)
+        Ok(record)
     }
 
     /// The key of the record `part` of `module`; `None` for a module without

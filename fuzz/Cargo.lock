@@ -160,6 +160,7 @@ dependencies = [
  "libc",
  "rayon",
  "rustc-hash",
+ "serde_json",
  "siphasher",
 ]
 
@@ -205,6 +206,7 @@ dependencies = [
 name = "cheby_js"
 version = "0.1.0"
 dependencies = [
+ "cheby_iface",
  "cheby_mir",
  "oxc_allocator",
  "oxc_ast",
@@ -217,6 +219,7 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_span",
  "oxc_syntax",
+ "rustc-hash",
 ]
 
 [[package]]

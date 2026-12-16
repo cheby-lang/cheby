@@ -79,6 +79,11 @@ impl Built {
     }
 }
 
+/// Whether the file at `path` has the extension `extension`.
+fn is(path: &str, extension: &str) -> bool {
+    Path::new(path).extension().is_some_and(|e| e == extension)
+}
+
 /// The files in `dir`, each text by its path.
 fn files(dir: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -198,15 +203,18 @@ fn the_flags_choose_the_files() {
 
     let release = build(true, plain, Some("out")).unwrap();
     assert!(release.has("out/main.mjs"));
-    assert!(release.files.keys().all(|path| !path.ends_with(".map")));
+    assert!(release.files.keys().all(|path| !is(path, "map")));
     let apart = build(true, maps, None).unwrap();
     assert!(apart.has("js/app.maps/app/main.cheby.mjs.map"));
-    assert!(apart.files["js/app/main.mjs"] == release.files["out/main.mjs"]);
+    assert_eq!(
+        apart.files["js/app/main.mjs"],
+        release.files["out/main.mjs"]
+    );
     assert!(
         apart
             .files
             .iter()
-            .all(|(path, text)| { !path.ends_with(".mjs") || !text.contains("sourceMappingURL") })
+            .all(|(path, text)| { !is(path, "mjs") || !text.contains("sourceMappingURL") })
     );
 
     let one = build(false, bundle, None).unwrap();

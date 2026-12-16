@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-2029, D-2080, D-2089
+// @native-only: on `js` a start of a child waits for the host, so no switch is needed (D-2273)
 //! A switch inside a `process::run` that ends a spawned fiber's function is located at that call
 //! and named `process::run`: a tail call to `process::run` keeps its caller's frame, as one to a
 //! log function does, so the world line names the user's call and not `<unknown location>`

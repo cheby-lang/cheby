@@ -2,7 +2,7 @@
 //! are numbers, `I64` and `U64` are `BigInt`s.
 //!
 //! Most forms read an operand twice, so the operands that come here are names
-//! and literals where [`twice`] says so.
+//! and literals where [`checked_twice`] and [`compare_twice`] say so.
 
 use cheby_iface::Ice;
 use cheby_mir::{ArithOp, BitOp, CmpOp, Repr};

@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @milestone: M3
 // @decisions: D-1573, D-1594
+// @native-only: its package has only the target `native`
 //! `main` panics while values it provided are still bound: a list, a
 //! string and a foreign handle. The handle's drop function writes a line
 //! to standard error, and that line comes before the panic report: the

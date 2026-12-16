@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-2029, D-2080, D-2085
+// @native-only: its token replays a schedule of native (D-1835)
 //! The fibers that `process::run` starts for a child's streams are members of the case: their spawn
 //! place is the user's call of `process::run`, and every decision inside the call, theirs and the
 //! calling fiber's, is named `process::run` at that call (§10.12). The case fails when the spawned

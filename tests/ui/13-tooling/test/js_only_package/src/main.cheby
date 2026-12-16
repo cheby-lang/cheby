@@ -1,8 +1,9 @@
 // @mode: run-pass
 // @command: test
-// @decisions: D-190, D-541
-//! In a package whose `targets` is only `js`, every test exists only on
-//! `js`: `cheby test` on native has nothing to run (§12.6, §13.3).
+// @flags: --target js
+// @decisions: D-190, D-541, D-2260, D-2262
+//! The tests of a package whose `targets` is only `js` run on a JavaScript
+//! host, and the report is native's (§12.6, §13.3, §13.6).
 
 @external(js, "./clock.mjs", "now")
 fn now() -> Int

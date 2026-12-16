@@ -521,6 +521,14 @@ const unlift = (m, empty) => {
 
 export const $mapUpsert = (m, k, update) => {
   m = current(m);
+  if (m.n === 0) {
+    // Nothing needs the key's hash before the update, and a key without one
+    // panics after it, as on native.
+    const v = $call1(update, $None);
+    const x = hashOf(k, m.s);
+    settle(m);
+    return changeOf(m, null, new Entry(x, $dup(k), v));
+  }
   const x = hashOf(k, m.s);
   settle(m);
   const hit = find(m.r, x, k);
@@ -547,6 +555,12 @@ export const $mapUpsert = (m, k, update) => {
 /** `$mapUpsert` with an update that may suspend. */
 export function* $mapUpsert$s(m, k, update) {
   m = current(m);
+  if (m.n === 0) {
+    const v = yield* $callS(update, $None);
+    const x = hashOf(k, m.s);
+    settle(m);
+    return changeOf(m, null, new Entry(x, $dup(k), v));
+  }
   const x = hashOf(k, m.s);
   settle(m);
   const hit = find(m.r, x, k);

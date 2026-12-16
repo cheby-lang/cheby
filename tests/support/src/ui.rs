@@ -371,7 +371,14 @@ impl UiTest {
 }
 
 impl UiTest {
-    /// Whether the test also runs on JS (D-2286): a test of `cheby run` or
+    /// Whether the test runs only on JS: its flags hold `--target js`, and its
+    /// goldens are those of JS.
+    #[must_use]
+    pub fn is_js_only(&self) -> bool {
+        self.header.mode.runs() && self.header.flags.windows(2).any(|w| w == ["--target", "js"])
+    }
+
+    /// Whether the test runs on JS (D-2286): a test of `cheby run` or
     /// `cheby test` that is not `@native-only`. The reuse report exists only
     /// for native.
     #[must_use]

@@ -119,11 +119,15 @@ pub fn milestone(test: Milestone) -> Milestone {
 ///
 /// - The lines of a backtrace. On JS they are the host's own stack, whose
 ///   form is not specified (D-2280). The line `backtrace:` stays.
-/// - The target that the token of a failing case names when the case holds
-///   choices of its world (D-2062). A token of `js` becomes that of `native`.
+/// - Of a failing case that holds choices of its world, the token and how
+///   many cases and runs found it. A schedule belongs to the target that
+///   wrote it (D-1835), since JS has fewer decision points (D-1833). What the
+///   report says of the case itself stays.
 #[must_use]
 pub fn without_differences(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    let mut lines: Vec<&str> = Vec::new();
+    // Where the report that is being read says how the case was found.
+    let mut found = None;
     let mut in_backtrace = false;
     for line in text.split_inclusive('\n') {
         in_backtrace = in_backtrace && is_frame(line);
@@ -131,20 +135,24 @@ pub fn without_differences(text: &str) -> String {
             continue;
         }
         in_backtrace = line.trim_end() == "backtrace:";
-        match line.split_once(TOKEN) {
-            Some((before, token)) => {
-                out.push_str(before);
-                out.push_str(TOKEN);
-                out.push_str(&native_token(token));
+        if line.starts_with("property failed after ") {
+            found = Some(lines.len());
+        }
+        let holds_world = line
+            .split_once("replay: ")
+            .is_some_and(|(_, token)| names_target(token));
+        if holds_world {
+            if let Some(first) = found.and_then(|at: usize| lines.get_mut(at)) {
+                *first = "property failed after <n> cases, shrunk in <n> runs\n";
             }
-            None => out.push_str(line),
+            found = None;
+            lines.push("replay: <a schedule of the target>\n");
+        } else {
+            lines.push(line);
         }
     }
-    out
+    lines.concat()
 }
-
-/// What stands before a token in a property's report.
-const TOKEN: &str = "replay: ";
 
 /// Whether `line` is one of a backtrace's: `  in f at …` and the notes
 /// `  <…>` and `  (…)` of native, or `    at f (…)` of a host.
@@ -155,20 +163,13 @@ fn is_frame(line: &str) -> bool {
     })
 }
 
-/// The token with `native` in place of `js`. Its first two bytes are the
-/// version, 1, and the target, 1 for `native` and 2 for `js`, so the target is
-/// in the third character of its base64.
-fn native_token(token: &str) -> String {
-    let mut chars = token.chars();
-    let start: String = chars.by_ref().take(2).collect();
-    let target = chars.next().map(|c| match (start.as_str(), c) {
-        ("AQ", 'I') => 'E',
-        ("AQ", 'J') => 'F',
-        ("AQ", 'K') => 'G',
-        ("AQ", 'L') => 'H',
-        _ => c,
-    });
-    start.chars().chain(target).chain(chars).collect()
+/// Whether a property's token names its target, which one with choices of the
+/// case's world does (D-2062). The first two bytes are the version, 1, and the
+/// target, 0 for none, so the third character of the base64 tells.
+fn names_target(token: &str) -> bool {
+    token
+        .strip_prefix("AQ")
+        .is_some_and(|rest| !rest.starts_with(['A', 'B', 'C', 'D']))
 }
 
 #[cfg(test)]
@@ -176,15 +177,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_backtrace_and_a_tokens_target_do_not_count() {
+    fn a_backtrace_and_a_schedule_do_not_count() {
         let native = "panicked at a.cheby:1:1:\nno\nbacktrace:\n  in a::b at a.cheby:1:1\n  \
-                      (2 more frames)\nseed: 0  replay: AQEH7JDp\nend\n";
+                      (2 more frames)\nproperty failed after 1 case, shrunk in 59 runs\n  draw: 1\n\
+                      seed: 0  replay: AQEH7JDp\nend\n";
         let js = "panicked at a.cheby:1:1:\nno\nbacktrace:\n    at new $Panic (rt.mjs:1:2)\n    \
-                  at a$b (a.mjs:3:4)\nseed: 0  replay: AQIH7JDp\nend\n";
+                  at a$b (a.mjs:3:4)\nproperty failed after 4 cases, shrunk in 97 runs\n  \
+                  draw: 1\nseed: 0  replay: AQIJ9X\nend\n";
         assert_eq!(without_differences(native), without_differences(js));
-        // Only a target is translated, and only what follows `backtrace:` goes.
-        let plain = "seed: 0  replay: AQAC_9X3\n  in a::b\n";
-        assert_eq!(without_differences(plain), plain);
+        assert!(without_differences(js).contains("\n  draw: 1\n"));
+    }
+
+    #[test]
+    fn a_case_of_draws_alone_compares_as_it_is() {
+        let text = "property failed after 2 cases, shrunk in 3 runs\nseed: 0  replay: AQAC_9X3\n  \
+                    in a::b\n";
+        assert_eq!(without_differences(text), text);
     }
 
     #[test]

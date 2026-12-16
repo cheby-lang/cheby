@@ -2,6 +2,7 @@
 // @exit: 1
 // @command: test
 // @decisions: D-458, D-541, D-543, D-784, D-944
+// @native-only: the host frees memory on `js`, so no test leaks there
 //! In a toolchain with debug assertions, a passing test that leaves objects
 //! alive fails with the leak check's message, which names the leaked kinds.
 //! This one leaks on purpose: it sends a channel's receiver into the channel

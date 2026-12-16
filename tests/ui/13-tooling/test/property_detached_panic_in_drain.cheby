@@ -2,6 +2,7 @@
 // @command: test
 // @flags: --seed 7
 // @decisions: D-2084, D-2078, D-2058, D-1962
+// @native-only: a fiber that computes is not preempted on `js` (D-185)
 //! A timeout around a property cancels a case whose body spins while a detached fiber is held
 //! right before a panic. The case drains with no ending, and the detached fiber's panic is printed
 //! to the test's output, which `cheby test` keeps, although the generated case drops its own: its

@@ -3,6 +3,7 @@
 // @command: test
 // @flags: --seed 1
 // @decisions: D-2102
+// @native-only: its token replays a schedule of native (D-1835)
 //! The body's own panic comes inside a scope of the body, which catches it. While the body's fiber
 //! unwinds to that scope, the scope waits for its member, and the detached fiber gets the turn and
 //! panics. The scope then catches the body's panic, so the detached fiber's panic stands as the

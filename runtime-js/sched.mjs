@@ -550,7 +550,9 @@ function* abandoned(fiber, value, thrown) {
 const start = (fiber) => {
   const { f, args } = fiber;
   if (fiber.target !== null) throw CANCEL;
-  fiber.f = null;
+  // The fiber holds its function until it ends, as on native, so what the
+  // function captures lives as long.
+  $dup(f);
   fiber.args = null;
   if (f.g === undefined) {
     return { done: true, value: args === null ? f() : f(...args) };
@@ -630,8 +632,7 @@ const fail = (fiber, e) => {
 /** Ends `fiber` with state 1 and its value, or with state 2 and the error. */
 const end = (fiber, state, value) => {
   const { home, cell, run } = fiber;
-  // It was cancelled before it started.
-  if (fiber.f !== null) $drop(fiber.f);
+  $drop(fiber.f);
   fiber.f = null;
   // A full stack can leave scopes that never closed. Their fibers have no
   // scope to fail any more, so they are cancelled.

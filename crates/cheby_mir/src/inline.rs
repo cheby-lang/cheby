@@ -1343,6 +1343,11 @@ fn optimize_inner(
             }
         }
     }
+    if passes.nested_closures {
+        for f in &mut unit.functions {
+            crate::simplify::finish(f, &tags)?;
+        }
+    }
     if cx.imported
         && let Some((_, defs)) = across
     {

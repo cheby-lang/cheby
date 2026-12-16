@@ -1,7 +1,7 @@
-panicked at tests/ui/13-tooling/property/short_read_framing_replay_in_case.cheby:15:10:
+panicked at tests/ui/13-tooling/property/short_read_framing_replay_in_case.cheby:16:10:
 property failed on its replay token
-  short read at tests/ui/13-tooling/property/short_read_framing_replay_in_case.cheby:20:34 in net::read_bytes: 4 of 5 bytes
-panicked at tests/ui/13-tooling/property/short_read_framing_replay_in_case.cheby:21:10:
+  short read at tests/ui/13-tooling/property/short_read_framing_replay_in_case.cheby:21:34 in net::read_bytes: 4 of 5 bytes
+panicked at tests/ui/13-tooling/property/short_read_framing_replay_in_case.cheby:22:10:
 assertion failed: message == bytes::from_string("hello")
   left: bytes::from_list([0x68, 0x65, 0x6c, 0x6c])
  right: bytes::from_list([0x68, 0x65, 0x6c, 0x6c, 0x6f])

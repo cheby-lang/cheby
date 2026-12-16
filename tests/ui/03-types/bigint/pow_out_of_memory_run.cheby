@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-2108, D-642
+// @native-only: an allocation that does not fit is a panic only on native (D-2278)
 //! A power too large to allocate panics with `out of memory` before any
 //! work.
 

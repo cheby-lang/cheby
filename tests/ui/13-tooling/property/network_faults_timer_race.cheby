@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-2045, D-2216, D-2220, D-2234
+// @native-only: what it switches at is no suspension point on `js`, so no decision point (D-1833)
 //! A writer that assumes no time passes while it writes. In a case the clock moves only when a timer
 //! fires, and without `property::with_timer_races` a timer fires only when no fiber can act, so a
 //! fiber that never waits sees no time pass. The timer of a delayed piece is a timer of the case:

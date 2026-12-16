@@ -50,7 +50,8 @@
 //! runs the command with `--target js`, on `node` or the host that
 //! `CHEBY_JS_HOST` names, and compares the same goldens (D-2286,
 //! `cheby_test_support::js`). A test with `// @native-only: <reason>` or the
-//! flag `--reuse-report` has none. The trials are never blessed, and they are
+//! flag `--reuse-report` has none, and a test whose flags hold `--target js`
+//! has no other trial. The trials are never blessed, and they are
 //! ignored where the host is missing.
 //!
 //! Every child, `cheby` or an executable, gets `CHEBY_CACHE` set to one
@@ -89,12 +90,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cheby_test_support::cache::{FreshDir, HarnessCache};
+use cheby_test_support::js::{self, JsHost};
 use cheby_test_support::milestone::{Expectation, POISON_ENV, Setting, Verdicts};
 use cheby_test_support::threads::RC_ENV;
-use cheby_test_support::js::{self, JsHost};
-use cheby_test_support::ui::{
-    self, Layout, Mode, REUSE_REPORT_FLAG, RunCommand, RunInput, UiTest,
-};
+use cheby_test_support::ui::{self, Layout, Mode, REUSE_REPORT_FLAG, RunCommand, RunInput, UiTest};
 use cheby_test_support::{aot, bless_enabled, golden, platform, process, repo_root};
 use libtest_mimic::{Arguments, Trial};
 
@@ -159,6 +158,7 @@ fn main() -> ExitCode {
         .collect();
     let trials = tests
         .into_iter()
+        .filter(|test| !test.is_js_only())
         .map(|test| {
             let expectation = current.expectation(test.header.milestone);
             let verdicts = verdicts.clone();
@@ -279,9 +279,17 @@ fn check_package(
         // `--color=never` keeps goldens plain even if the developer's
         // environment forces color (`CLICOLOR_FORCE`).
         cmd.args(["--color=never", command])
-            .args(js.iter().flat_map(|host| host.flags()))
             .args(&test.header.flags)
             .current_dir(package);
+        if let Some(host) = js {
+            // A test that runs only on JS names the target itself.
+            let flags = host.flags();
+            cmd.args(
+                flags
+                    .get(if test.is_js_only() { 2 } else { 0 }..)
+                    .unwrap_or_default(),
+            );
+        }
         // No trial writes `cheby.failures` into its package (D-1828), so a
         // test cannot also pass `--prune-failures`, a usage error with it.
         // A test that names the flag itself gets it once.
@@ -418,10 +426,7 @@ type ShownFile = (String, String);
 
 /// Writes the test's package into a fresh temporary directory and returns
 /// the directory, with the files whose paths are rewritten in the output.
-fn make_package(
-    test: &UiTest,
-    js: Option<JsHost>,
-) -> Result<(PathBuf, Vec<ShownFile>), String> {
+fn make_package(test: &UiTest, js: Option<JsHost>) -> Result<(PathBuf, Vec<ShownFile>), String> {
     // A test and its `@js` trial may run at once.
     let suffix = js.map_or("", |_| js::SUFFIX);
     let dir = packages_dir().join(format!("{}{suffix}", test.name.replace('/', "__")));

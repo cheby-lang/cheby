@@ -1,7 +1,7 @@
-panicked at tests/ui/10-concurrency/property/http_get_lines_in_case.cheby:20:10:
+panicked at tests/ui/10-concurrency/property/http_get_lines_in_case.cheby:21:10:
 property failed on its replay token
-  pieces at tests/ui/10-concurrency/property/http_get_lines_in_case.cheby:24:24 in net::write_bytes: 92 bytes in 2 pieces
-panicked at tests/ui/10-concurrency/property/http_get_lines_in_case.cheby:25:10:
+  pieces at tests/ui/10-concurrency/property/http_get_lines_in_case.cheby:25:24 in net::write_bytes: 92 bytes in 2 pieces
+panicked at tests/ui/10-concurrency/property/http_get_lines_in_case.cheby:26:10:
 assertion failed: got.status == 404
   left: 200
  right: 404

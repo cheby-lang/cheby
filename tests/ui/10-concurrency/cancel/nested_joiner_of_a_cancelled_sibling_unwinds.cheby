@@ -1,6 +1,7 @@
 // @mode: run-pass
 // @decisions: D-667, D-668
 // @milestone: M2
+// @native-only: a fiber that computes is not preempted on `js` (D-185)
 //! A fiber in a scope nested in a failing scope is being cancelled from the
 //! moment that scope fails, so when it joins a sibling of its scope's
 //! opener that the cancellation ended, it unwinds instead of panicking

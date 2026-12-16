@@ -793,14 +793,7 @@ fn back_end(
     }));
     push(lower_entries(&requests, &cx).unwrap());
     if matches!(mode, Mode::Release { .. } | Mode::Js { release: true }) {
-        optimize_local(
-            &mut units,
-            modules,
-            &cx.defs,
-            checked,
-            globals,
-            mode.target(),
-        );
+        optimize_local(&mut units, modules, &cx, checked, globals);
     }
     // The facts each unit contributes, named through the whole build's
     // interfaces, and their union (D-969).
@@ -837,11 +830,11 @@ fn literal_values(
 fn optimize_local(
     units: &mut [MirModule],
     modules: &ModuleTable,
-    defs: &Defs<'_>,
+    cx: &LowerCx<'_>,
     checked: &BTreeMap<ModuleId, (thir::Module, Vec<ModuleId>)>,
     globals: &Globals,
-    target: crate::Target,
 ) {
+    let defs = &cx.defs;
     if let Some(mut probe) = RELEASE_PROBE.with(|slot| slot.borrow_mut().take()) {
         probe(units, defs);
     }
@@ -862,7 +855,7 @@ fn optimize_local(
     let each = |refs: &mut [&mut MirModule], step: &crate::export::LayerStep<'_>| {
         refs.iter_mut().map(|unit| step(unit)).collect()
     };
-    let passes = crate::inline::Passes::of(&crate::ReleaseOptions::ALL, target);
+    let passes = crate::inline::Passes::of(&crate::ReleaseOptions::ALL, cx.target);
     for unit in units.iter_mut().filter(|unit| local(unit)) {
         crate::fold_consts::fold_unit(unit, values);
     }

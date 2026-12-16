@@ -435,3 +435,60 @@ fn values_of_every_kind_are_matched_and_compared() {
 fn the_text_of_a_program_is_the_same_each_time() {
     assert_eq!(program(HELD).0, program(HELD).0);
 }
+
+const TURNS: &str = r#"
+import std::channel
+import std::int
+import std::io
+
+fn jobs(tx: channel::Sender<Int>, n: Int, made: List<fn() -> Nil>) -> List<fn() -> Nil> {
+  case n {
+    0 => made
+    _ => {
+      let job = fn() {
+        let _ = channel::send(tx, n)
+        Nil
+      }
+      case int::show(100 / n) {
+        "0" => made
+        _ => jobs(tx, n - 1, [job, ..made])
+      }
+    }
+  }
+}
+
+fn run(all: List<fn() -> Nil>) {
+  case all {
+    [] => Nil
+    [job, ..rest] => {
+      job()
+      run(rest)
+    }
+  }
+}
+
+fn digits(rx: channel::Receiver<Int>, n: Int) -> Int {
+  case channel::receive(rx) {
+    Ok(digit) => digits(rx, n * 10 + digit)
+    Err(_) => n
+  }
+}
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(4)
+  run(jobs(tx, 3, []))
+  let n = digits(rx, 0)
+  io::println("{n}")
+}
+"#;
+
+/// A function value that is made in a loop releases itself when it is
+/// called, not that of a later turn, also when the function that makes it
+/// releases it as it unwinds. So the channel closes here after the last job.
+#[test]
+fn a_function_value_made_in_a_loop_releases_itself() {
+    let (text, out) = program(TURNS);
+    let code = function(&text, "jobs");
+    assert!(code.contains("catch"), "{code}");
+    assert_eq!(out, "123\n", "{code}");
+}

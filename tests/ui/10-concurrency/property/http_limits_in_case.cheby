@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1013, D-1240, D-1827, D-1836, D-1968, D-2029, D-2216, D-2221, D-2223, D-2238
+// @native-only: its token replays a schedule of native (D-1835)
 //! The limits of `http::serve_on` are timers of the case. A client sends half a request head and
 //! waits for an answer: no fiber can act then, so the case's clock moves on to the head limit, 30
 //! seconds after the server read the head's first bytes, and the server closes the connection

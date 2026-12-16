@@ -1,6 +1,7 @@
 // @mode: run-pass
 // @decisions: D-657, D-175, D-298, D-303
 // @milestone: M2
+// @native-only: `js` runs fibers on one thread (D-185)
 //! `set_thread_count` clamps its count to 1 to 1024, so a count of zero
 //! or less gives one thread, and a negative literal written for it is a
 //! warning. `thread_count` then returns the count that was set (§10.2).

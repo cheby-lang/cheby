@@ -124,10 +124,11 @@ fn a_packages_externals_go_through_wrappers() {
     assert!(!text.contains("call_foreign"), "{text}");
 }
 
-/// A release build copies the code of a closure into its callers, and there
-/// takes each capture from what the closure was made of: on `js` nothing
-/// reads the captures of a closure from outside it. The closure stays used
-/// where its captures may hold a handle, which its release releases
+/// A release build copies the code of a closure to where it is called. On
+/// `js` nothing reads the captures of a closure from outside it, so there
+/// each capture is what the closure was made of. `main` is left without its
+/// closure, as on native. `kept` gives its closure away, and the closure
+/// stays used at each such read, since its release releases the node
 /// (D-205).
 #[test]
 fn copied_code_reads_no_capture_of_a_closure() {
@@ -149,6 +150,12 @@ fn twice(f: fn(Int) -> Nil) {
   f(2)
 }
 
+fn kept(page: Node) -> fn(Int) -> Nil {
+  let times = fn(n) { show(page, n) }
+  times(4)
+  times
+}
+
 fn main() {
   let page = node(\"a\")
   let name = \"b\"
@@ -156,6 +163,8 @@ fn main() {
   twice(times)
   io::println(name)
   times(3)
+  let again = kept(page)
+  again(5)
 }
 ";
     let lowered = lower_source_js(&[("", SOURCE)], true);

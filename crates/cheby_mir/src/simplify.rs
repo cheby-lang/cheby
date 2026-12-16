@@ -236,12 +236,30 @@ pub fn run(f: &mut Function, tags: &Known) -> Result<bool, Ice> {
         }
         changed = true;
     }
-    changed |= captures(f, tags)?;
     if changed {
         drop_unreachable(f)?;
         tidy(f);
     }
     Ok(changed)
+}
+
+/// Ends the clean-up of `f` where closures are nested
+/// ([`Known::set_nested_closures`]): it reads no capture of another closure
+/// afterwards ([`captures`]). It comes after the last [`run`], since
+/// [`scalar_ctors`] takes a closure apart only as long as nothing but such
+/// reads uses it, which inlining may bring about late.
+///
+/// # Errors
+///
+/// An [`Ice`] for malformed MIR.
+pub(crate) fn finish(f: &mut Function, tags: &Known) -> Result<(), Ice> {
+    if f.precounted || f.entry_unwind.is_some() || f.blocks.iter().any(|b| !b.unwind.is_empty()) {
+        return Ok(());
+    }
+    if captures(f, tags)? {
+        tidy(f);
+    }
+    Ok(())
 }
 
 /// Calls `op` on every operand of `value` and `local` on every local where

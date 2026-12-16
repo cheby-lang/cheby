@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1827, D-1968, D-1845, D-2196
+// @native-only: its token replays a schedule of native (D-1835)
 //! Inside `with_replay`, the token of `machine_parallel_race`'s failure runs
 //! its one case again: the same lists, the same switch, and the same failure
 //! at the call of `run_parallel`, under the replay's first line (§13.6.1).

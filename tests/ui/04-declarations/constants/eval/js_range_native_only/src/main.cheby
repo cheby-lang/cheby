@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-358, D-540
+// @native-only: its `main` exists only on native
 //! A package that targets both `native` and `js` may use
 //! `int::max_value` from native-only code and declare its own
 //! `@target(native)` constant outside the JS safe range: neither exists on

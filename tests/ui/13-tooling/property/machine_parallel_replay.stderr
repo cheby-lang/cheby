@@ -1,9 +1,9 @@
-panicked at tests/ui/13-tooling/property/machine_parallel_replay.cheby:32:10:
+panicked at tests/ui/13-tooling/property/machine_parallel_replay.cheby:33:10:
 property failed on its replay token
-  command 1 at tests/ui/13-tooling/property/machine_parallel_replay.cheby:35:3, list 1: Nil
-  command 2 at tests/ui/13-tooling/property/machine_parallel_replay.cheby:35:3, list 2: Nil
-  switch at tests/ui/13-tooling/property/machine_parallel_replay.cheby:24:22 in channel::send: fiber 3 acts (spawned at tests/ui/13-tooling/property/machine_parallel_replay.cheby:35:3)
-panicked at tests/ui/13-tooling/property/machine_parallel_replay.cheby:35:3:
+  command 1 at tests/ui/13-tooling/property/machine_parallel_replay.cheby:36:3, list 1: Nil
+  command 2 at tests/ui/13-tooling/property/machine_parallel_replay.cheby:36:3, list 2: Nil
+  switch at tests/ui/13-tooling/property/machine_parallel_replay.cheby:25:22 in channel::send: fiber 3 acts (spawned at tests/ui/13-tooling/property/machine_parallel_replay.cheby:36:3)
+panicked at tests/ui/13-tooling/property/machine_parallel_replay.cheby:36:3:
 no order of the commands gives their results from the model
   fiber 2 (list 1) started command 1
   fiber 3 (list 2) started command 2
