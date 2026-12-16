@@ -50,23 +50,25 @@ Identifiers are ASCII only (D-127). A non-ASCII letter in an identifier is a com
 
 ## 2.4 Keywords
 
-The following words are keywords and cannot be used as `LOWER` identifiers (D-1342):
+The following words are keywords and cannot be used as `LOWER` identifiers (D-1342, D-2338):
 
 ```
-as        assert    case      const     dyn       else      exposed
-fn        guard     import    interface let       panic     priv
-pub       test      todo      type      use       when
+as        assert    case      const     decreases dyn       else
+ensures   exposed   fn        guard     import    interface invariant
+let       panic     priv      pub       requires  test      todo
+type      use       when
 ```
 
-The following words are also reserved, although Cheby gives them no meaning (D-128, D-240):
+The following words are also reserved, although Cheby gives them no meaning (D-128, D-240, D-2338):
 
 ```
 if        for       while     loop      break     continue  return
 mut       impl      trait     struct    enum      match     async
 await     macro     self      super     where     yield     go
+pure      ghost     lemma     forall
 ```
 
-They are reserved so the compiler can give targeted errors for constructs Cheby deliberately lacks (for example "Cheby has no `if`, use `case`", or "Cheby has no `go`, spawn a fiber in a scope" for Go's `go` statement), and so they stay free for later additions, since adding keywords after 1.0 would break code (D-075, D-128).
+They are reserved so the compiler can give targeted errors for constructs Cheby deliberately lacks (for example "Cheby has no `if`, use `case`", or "Cheby has no `go`, spawn a fiber in a scope" for Go's `go` statement), and so they stay free for later additions, since adding keywords after 1.0 would break code (D-075, D-128). `pure`, `ghost`, `lemma` and `forall` are kept for later additions to contracts ([§4.2.2](04-declarations.md#422-contracts)) and proofs ([§13.14](13-tooling.md#1314-verification)) (D-2338).
 
 A reserved word used as a name is a compile error, reported once where the name is bound or declared, or where it is used if nothing binds it. When a reserved word breaks the grammar instead, as `if` does in `if n > 0 { 1 }`, the syntax error carries the targeted help (D-469).
 

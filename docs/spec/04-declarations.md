@@ -69,7 +69,8 @@ pub exposed type Error {
 ## 4.2 Functions
 
 ```ebnf
-fn_decl     = [ visibility ] "fn" LOWER [ type_params ] "(" [ params ] ")" [ "->" type ] [ block ] ;
+fn_decl     = [ visibility ] "fn" LOWER [ type_params ] "(" [ params ] ")" [ "->" type ]
+              ( [ block ] | contracts [ NL block ] ) ;   (* contracts: §4.2.2 *)
 type_params = "<" type_param { "," type_param } [ "," ] ">" ;
 type_param  = UPPER [ ":" bound ] ;
 bound       = interface_ref { "+" interface_ref } ;
@@ -83,6 +84,7 @@ param       = LOWER ":" type ;
 - A function without a body is allowed only with an `@external` attribute ([§12.5](12-targets-and-ffi.md#125-foreign-functions)).
 - Parameters are bindings and follow the no-shadowing rule ([§5.2.3](05-expressions.md#523-no-shadowing)).
 - Type parameters are `UPPER` names and may have interface bounds ([§8.4](08-interfaces.md#84-bounds)).
+- Contract clauses may stand between the return type and the body ([§4.2.2](#422-contracts)).
 
 Parameters of top-level functions are plain names, so signatures and generated documentation always name them. Destructure with `let` in the body. Closures and local functions may take irrefutable patterns as parameters ([§5.7](05-expressions.md#57-anonymous-functions)) (D-242).
 
@@ -123,10 +125,51 @@ Any module's `main` can be run by module path, for example `cheby run my_app::to
 
 `main` may have any visibility, including `priv`, because `cheby run` finds it by module path (D-163). It is usually written without a visibility prefix, `fn main()`, since `pub` would export it as part of the package's API.
 
+### 4.2.2 Contracts
+
+A function may state a **contract**: what it requires of its arguments, and what it ensures of its result (D-2328).
+
+```ebnf
+contracts        = NL contract_clause { NL contract_clause } ;
+contract_clause  = requires_clause | ensures_clause | decreases_clause ;
+requires_clause  = "requires" expr [ "as" expr ] ;
+ensures_clause   = "ensures" pattern "=>" expr [ "as" expr ] ;
+decreases_clause = "decreases" expr ;
+```
+
+- A `requires` clause holds a condition of type `Bool` over the function's parameters. A caller must make it hold.
+- An `ensures` clause holds an irrefutable pattern, which binds the value the function returns as the pattern of a `case` arm binds its subject, and a condition of type `Bool` over the parameters and the pattern's bindings (D-2329). The function must make it hold. No form names an earlier value of a parameter, since no value changes (D-017).
+- The expression after `as` has type `String`. It is the message of a failed check, in place of the condition's source text ([§11.9](11-errors-and-panics.md#119-contracts)).
+- A function may have any number of `requires` and `ensures` clauses. Those of each kind are checked in the order written.
+- A `decreases` clause is read only by `cheby verify` ([§13.14.4](13-tooling.md#13144-functions-in-contracts)) (D-2351).
+- A top-level function, an `@external` function and a local named function ([§5.8](05-expressions.md#58-local-named-functions)) may carry clauses. A closure cannot (D-2336).
+- A `requires` clause sees the parameters, and an `ensures` clause also the bindings of its pattern. A contract may name only items that are visible wherever its function is, so the contract of a `pub` function names `pub` items only (D-2337). The caller evaluates a `requires` clause, and documentation shows the contract to every user.
+- A contract is type-checked in every build, and it is part of its function's signature in the module's interface ([§13.12.3](13-tooling.md#13123-interface-artifacts-and-recompilation)) (D-2340).
+- An `ensures` clause on a function that returns `Never` is a compile error, and so is any clause on `main`, which nothing calls (D-2340).
+
+A program does not evaluate contracts. `cheby test` and the REPL check them, and `cheby verify` proves them ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)) (D-2330, ADR-0097).
+
+```cheby
+pub fn clamp(value: Int, low: Int, high: Int) -> Int
+  requires low <= high
+  ensures clamped => low <= clamped && clamped <= high
+{
+  case {
+    value < low => low
+    value > high => high
+    _ => value
+  }
+}
+```
+
+> **Open (OQ-04-7):** Whether a clause may stand on the line of the signature, and the body's `{` on the line of a clause. _Proposed:_ no. Each clause starts a line, and so does the body after clauses, which is the form `cheby fmt` gives (D-2343) and keeps a condition apart from the `{` that follows it.
+
+> **Open (OQ-04-8):** Contracts on the functions of an interface. _Proposed:_ none, until there is a rule for how a module that satisfies an interface structurally (D-020) honours them.
+
 ## 4.3 Type declarations
 
 ```ebnf
-type_decl   = [ "pub" [ "exposed" ] | "priv" ] "type" UPPER [ plain_params ] [ type_body ] ;   (* no body: external type, §12.5.3 *)
+type_decl   = [ "pub" [ "exposed" ] | "priv" ] "type" UPPER [ plain_params ] [ type_body [ NL invariant_clause ] ] ;   (* no body: external type, §12.5.3; invariant: §4.3.5 *)
 plain_params = "<" UPPER { "," UPPER } [ "," ] ">" ;
 type_body   = "{" [ NL ] variant { "," [ NL ] variant } [ "," ] [ NL ] "}"   (* variants *)
             | "{" [ NL ] field { "," [ NL ] field } [ "," ] [ NL ] "}" ;    (* single-variant shorthand *)
@@ -213,6 +256,30 @@ Types are opaque outside their package by default (D-035, D-048). The package is
 Code outside package `p` can still pass values of an opaque type around, compare them with `==`, hash them and debug-print them ([§3.13](03-types.md#313-equality-hashing-and-debug-printing)), with the same panics on functions and handles as any other value (D-233), and use any `pub` functions the package provides.
 
 _Rationale:_ the default lets a library change its representation without breaking users (ADR-0016). This reverses Gleam, where types are transparent unless marked `opaque`.
+
+### 4.3.5 Invariants
+
+A type declaration with a body may end with an **invariant**, which says what holds for every value of the type (D-2335).
+
+```ebnf
+invariant_clause = "invariant" pattern "=>" expr [ "as" expr ] ;
+```
+
+- The pattern is irrefutable and binds a value of the type. A type with several variants takes a name. The condition has type `Bool`, and the expression after `as` has type `String`, as in a contract ([§4.2.2](#422-contracts)).
+- The invariant of a type that is opaque outside its package is private to the package and may use the type's constructors and fields. The invariant of an `exposed` type may name only `pub` items, as the contract of a `pub` function does (D-2337).
+- An invariant is type-checked in every build (D-2340). A program does not evaluate it. `cheby test` and the REPL check it at every construction of a value of the type, and `cheby verify` proves it there ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)).
+
+A value never changes (D-017), so an invariant that held when a value was built holds as long as the value lives.
+
+```cheby
+/// A time limit in whole seconds, never negative.
+pub type Limit {
+  Limit(Int),
+}
+  invariant Limit(seconds) => seconds >= 0
+```
+
+> **Open (OQ-04-9):** The line an invariant stands on, and the form `cheby fmt` gives it. _Proposed:_ the line after the body's `}`, indented by two spaces, as a function's clauses are.
 
 ## 4.4 Type aliases
 

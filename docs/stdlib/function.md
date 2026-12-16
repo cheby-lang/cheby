@@ -12,6 +12,7 @@ pub fn iterate<T>(x: T, n: Int, f: fn(T) -> T) -> T
 
 Applies `f` to `x` `n` times and returns the result, so `iterate(x, 0, f)` is `x` and `iterate(x, 2, f)` is `f(f(x))` (D-1611).
 
+- **Requires:** `n >= 0` (D-2341).
 - **Panics:** when `n` is negative.
 - **Cost:** n calls to `f`. Informative.
 

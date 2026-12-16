@@ -15,6 +15,7 @@ Cheby ships as one `cheby` binary that contains the compiler, runtime, REPL, tes
 | `cheby fmt`                                | format source files ([§13.7](#137-formatter))                      | D-079, D-1031       |
 | `cheby lsp`                                | language server over stdio ([§13.11](#1311-language-server))       | D-031               |
 | `cheby doc [path]`                         | look an API up, or generate HTML ([§13.10](#1310-documentation))   | D-078, D-1947       |
+| `cheby verify`                             | prove a package's contracts ([§13.14](#1314-verification))         | D-2344, D-2345      |
 | `cheby add`, `cheby update`, `cheby fetch` | manage dependencies ([§13.4](#134-dependencies-and-lockfile))      | D-044, D-097        |
 | `cheby explain <code>`                     | explain a diagnostic code ([§13.8](#138-diagnostics-and-warnings)) | D-420               |
 | `cheby guide`                              | print the guide for coding agents                                  | D-1952              |
@@ -191,7 +192,7 @@ A central registry may be added later. Its introduction must not break git depen
 
 ## 13.5 REPL
 
-`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019).
+`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts and invariants as `cheby test` does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2330).
 
 ### 13.5.1 Inputs
 
@@ -348,6 +349,7 @@ _Note:_ the reference implementation tests the REPL with transcripts in `tests/r
 - A child that a test starts with `std::process` ends with the test's fibers, which unwind, so its `process::with_child` stops it ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-1294, D-1917). An inherited standard output or standard error of such a child goes to a temporary file, whose bytes join the test's captured output when the child is reaped, so they stay with their test in source order (D-723). The order between the child's output and the test's own writes while the child runs is not kept, nor the order between the child's two streams. When an unwinding body kills such a child and leaves it to the reaper, the test's capture keeps the file and joins its bytes when the test ends, after the test's other output (D-1922). An inherited standard input is the process's, as `io::read_line` has it in a test (D-1918).
 - No signal reaches a `process::until_interrupted` scope in a test: Ctrl-C keeps the host's behavior, and the scope's body runs as in any scope ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-1073).
 - `cheby test` creates one directory per run under the host's temporary directory and removes it, with everything in it, when the run ends, after failed tests too. Every `file::with_temp_dir` of the run creates its directory under it, so a test that panics or is cancelled, which leaves its own directory in place, leaves nothing behind once the run ends. The paths under it differ from run to run, so they are never part of a golden (D-1066, D-1067). If the directory cannot be created, the run's directories go under the host's temporary directory, where a failing test's directory stays (D-1206). Inside a case of a property, `file::with_temp_dir` creates its directory under a directory of the case, which is removed when the case ends (D-1841).
+- A test run checks contracts ([§11.9](11-errors-and-panics.md#119-contracts)): the `requires` clauses of every function that the package calls by name, and the `ensures` clauses and the invariants of the package itself. No other build evaluates them, and the standard library and dependencies are compiled as for `cheby run` (D-2330, D-2331, D-2332).
 - Test output reports each failure with its panic message, which for `assert` includes both sides of a failing comparison (D-096). A test whose body returns `Err(e)` shows `e` as `main` prints it ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-529).
 - Tests can be filtered by name and by module: `cheby test [FILTER] [--module PATH]`. A test's full name is `<module path> "<test name>"`. `FILTER` selects the tests whose full name contains it, and `--module` selects the tests of that module and its submodules (D-541). `PATH` must be a well-formed module path that is a module of the package or the prefix of one. Otherwise the command stops with status 1 before any test is compiled, with the tool error "`x` is not a module path" or "there is no module `x` in this package", as `cheby run` does ([§13.1](#131-the-cheby-command)) (D-464, D-597).
 - `cheby test` selects only the tests that exist on its target ([§13.1](#131-the-cheby-command)): a test's targets, including its module's `@!target`, and for a local test the package's `targets` too, must contain that target. A test that exists only on the other target is neither run nor counted as filtered out ([§12.6](12-targets-and-ffi.md#126-target-specific-code)) (D-597, D-2261).
@@ -376,6 +378,7 @@ A **property test** is a test that runs a property of the standard library's [`s
 
 - **Seed.** A run of `cheby test` has one seed, a whole number from 0 to 2⁵³−1, which is 0 by default. `--seed N` sets it. `--seed random` takes it from the host and writes `note: seed N` to standard error after the warnings and the reuse report and before the first test, also when no test is selected. A compile error stops the command before the note. A property's cases follow from the seed, the test's full name and the property's number, counted from 1 among the properties its test has started, on any of its fibers. A property that starts while another of the test runs panics and is not counted. So two runs with the same seed test the same cases (D-1807, D-1964, D-1980).
 - **Cases.** A property runs 100 cases. `--cases N` sets another default, with `N` at least 1, and `--cases 0` is a usage error. `property::with_cases` in the code wins over the flag (D-1809).
+- **Contracts.** A violated `requires` in a case fails the case, as any panic of its body does (D-2342).
 - **The failure block.** When a property fails, the failure block of its test holds the property's report alone, with no `panicked at` line of the library: a first line such as `property failed after 10 cases, shrunk in 24 runs`, whose counts take the singular for one, as in `1 case` and `1 run` (D-2025, D-2026), one line for each value the case drew, one for each choice of the case's world that was not its first option, then what ended the case, and last the line `seed: <seed>  replay: <token>`. Every number in it is a count, so the block is the same on every run (D-1805, D-1825). With `CHEBY_BACKTRACE=1` the backtrace of the panic that ended the reported run follows that line ([§11.6](11-errors-and-panics.md#116-panic-and-todo)), with the frames of the property's body only (D-1979, D-1999, D-2009). The [page](../stdlib/property.md#the-report) has the layout.
 - **Output.** Each case writes into a capture of its own. What a case writes to standard output and standard error is kept only for the run that the report shows, and a passing property shows nothing of its cases. A table of labels, which a property writes when it ends, is kept, and stands above the test's line with the test's other output. The table of a test's first property has no heading, and that of each later property starts with `property <n>:`. A table counts the generated cases that ran and nothing else: not the entries of `cheby.failures`, the runs of shrinking or the reruns. Under `property::with_replay` it counts the token's one case. A property none of whose counted cases carried a label writes no table and no heading (D-1816, D-1817, D-1962, D-1967, D-1991, D-2001).
 - **Inside a case.** A case is a closed world with a schedule, a clock and a network of its own ([§10.12](10-concurrency.md#1012-cases-of-a-property)). A deadlock, a call of `process::exit` and a panic of a detached fiber inside a case fail that case, which the property then makes smaller and reports, where in a plain test the first two fail the test at once and the third is only printed (D-1838, D-1839, D-1841).
@@ -411,6 +414,7 @@ _Note:_ the reference implementation gives each test a session record with the r
 
 - The output does not depend on the input's layout beyond what the style keeps (such as blank lines between statements and comments).
 - Formatting never changes the meaning of a program.
+- The clauses of a function's contract ([§4.2.2](04-declarations.md#422-contracts)) are each on a line of their own after the signature, indented by two spaces, and the body's `{` is then on a line of its own (D-2343).
 - Without arguments, `cheby fmt` formats every `.cheby` file under the package's `src/`. It follows symbolic links but visits each directory and file once (D-1151). With paths, it formats those files, and `-` reads a source from standard input and writes it formatted to standard output. A file with a syntax error is reported and left as it is, and the command then exits with status 1 (D-1031). So is a read-only file, and a symbolic link stays a link while its target is formatted (D-1154).
 - `cheby fmt --check` writes nothing. It lists each file that would change on standard output, one per line, and exits with status 1 if any would, for CI (D-1031). A file named on the command line is listed as given, in command-line order. Without arguments, files are listed relative to the package root, in sorted order, and standard input is listed as `-` (D-1146).
 - The formatter is part of the compatibility promise: after 1.0, rule changes to the canonical style are allowed, but `cheby fmt` must be able to migrate code when a language change needs it (D-075).
@@ -668,6 +672,8 @@ Nothing that depends on function bodies is part of an interface in debug builds:
 - Constant values are linked in as data. Only their declared types are in the interface. Release builds may also export the values of small scalar constants (D-257).
 - Whether a function suspends on JS, which of its two variants a call takes and whether a call goes through a trampoline is computed at link time from small per-module summaries, not stored in interfaces. A module's compiled JS leaves those places open, so it does not depend on them ([§12.3.1](12-targets-and-ffi.md#1231-fibers-on-js)) (D-258, D-2281, D-2288, ADR-0048, ADR-0096).
 
+A function's contract and a type's invariant are part of the interface, since they are written outside the body. Changing one recompiles the modules that use the item (D-2340).
+
 When a module needs a fact about a type from a module it does not import, for example whether a `geometry::Point` received through another module's signature satisfies `Show`, it reads that module's interface directly, and the dependency is recorded for recompilation (D-260). Such reads are recorded in every per-module phase that makes them, checking, code generation and borrowing inference alike, and a cached result is used only while every interface it read is unchanged (D-955). The passes over a whole build that read interfaces, such as the package-wide warnings, record nothing, because each is replayed from or keyed by cache entries of its own (D-1123). Interface artifacts do not copy facts about other modules' types.
 
 Test blocks and doc examples are compiled as separate units, outside interface artifacts and normal cached code (D-265).
@@ -736,3 +742,72 @@ All tools ship in v1, but the reference implementation is built in this order (D
 3. AOT object output and linking,
 4. the JS backend,
 5. formatter, language server, documentation and package manager, grown alongside the others.
+
+## 13.14 Verification
+
+`cheby verify` proves properties of a package's code (D-2344). It is a command of its own. `cheby check`, `cheby build`, `cheby run` and `cheby test` prove nothing and need no proof, so verification costs nothing to a build.
+
+### 13.14.1 What is proved
+
+For every function of a verified module ([§13.14.2](#13142-verified-modules-and-assumptions)), `cheby verify` proves (D-2345):
+
+- that no panic of [§11.8](11-errors-and-panics.md#118-runtime-panics) that a value causes is reachable, which includes that every `assert` and `let assert` holds and that no `panic` or `todo` is reached,
+- that every `requires` clause holds at every call that names a function,
+- that every `ensures` clause holds wherever the function returns,
+- that every invariant holds at every construction of a value of its type.
+
+It proves nothing about stack overflow, running out of memory, termination, deadlock or what foreign code does.
+
+A proof reads a call as an unknown value that meets the callee's `ensures` clauses. A call cannot change a value that its caller holds (D-017), so this holds whether or not the callee has effects, and code that reads files or talks to fibers is verified like any other (D-2346).
+
+> **Open (OQ-13-9):** Which rows of §11.8's table count as caused by a value. _Proposed:_ integer overflow and the JS integer range (at the strict level, [§13.14.3](#13143-integers)), division by zero, shifts out of range, `==` or hashing that reaches a function or a handle, a failed `let assert` or `assert`, `panic` and `todo`, and an index out of range. Not the rows about scopes and joined fibers, nor those about foreign functions.
+
+### 13.14.2 Verified modules and assumptions
+
+The manifest names the modules that must verify (D-2349). A function outside them, and every `@external` function, is **assumed** to keep its contract. The report of `cheby verify` lists each assumed contract that a proof used.
+
+There is no statement that states a fact without proof. A fact that the prover cannot derive is the contract of a function in a module that is not verified, where the report shows it (D-2353).
+
+In a verified module (D-2350):
+
+- The body of a closure is proved for every argument of its parameter types, together with what it captured.
+- A function with a `requires` clause cannot be used as a value. A call through a function value therefore has nothing to prove.
+
+So a proof that needs a fact about the arguments that a library function passes to a closure, such as the elements that `list::map` passes, cannot be made. Such code is written as a recursive function, whose contract says what holds at every step ([§5.8](05-expressions.md#58-local-named-functions)).
+
+> **Open (OQ-13-10):** The manifest key that names the verified modules, the options of `cheby verify` and its exit statuses.
+
+### 13.14.3 Integers
+
+`cheby verify` has two levels (D-2347, ADR-0098):
+
+- At the first level `Int` is the mathematical integers, and integer overflow is not something a proof must rule out.
+- At the strict level overflow is proved impossible against the range of a chosen target ([§3.3](03-types.md#33-numeric-types), [§12.4](12-targets-and-ffi.md#124-semantic-differences-between-targets)).
+
+A report names the level of its proofs. A function proved at the first level can still panic with `integer overflow`.
+
+### 13.14.4 Functions in contracts
+
+A function that a contract or an invariant calls is a definition in the prover's logic. It must be free of effects, and it must be shown to terminate (D-2351):
+
+- A function whose recursive calls each take a smaller part of a list or of a constructor's fields is accepted as it is.
+- Any other recursive function needs a `decreases` clause ([§4.2.2](04-declarations.md#422-contracts)).
+
+No other function needs to terminate, so a server's loop is verified without a measure.
+
+> **Open (OQ-13-11):** The form of a `decreases` measure, and mutual recursion. _Proposed:_ one expression of type `Int` that is at least 0 when the function is entered and smaller at each recursive call.
+
+### 13.14.5 The standard library
+
+The prover knows the meaning of numbers, `Bool`, user-defined types, tuples, `Option`, `Result`, `List`, `Map`, `Set` and `String` (D-2352). Every other function of the standard library is unknown to it and keeps its contract. The order in which a `Map` or a `Set` gives its entries is not part of what the prover knows.
+
+### 13.14.6 The prover and its results
+
+`cheby verify` proves with an SMT solver at a version that the toolchain pins. The solver is not part of the `cheby` binary and is fetched on first use. It runs with a fixed seed and a limit on steps, not on time, so a proof passes or fails the same on every machine (D-2348, ADR-0099).
+
+- A proof that fails reports the values that break it when the solver gives them.
+- "Not proved within the limit" is a result of its own. It does not say that the code is wrong.
+- Results are cached per function. A function is proved again when its body, a contract it relies on, the level or the solver's version changes (D-2354).
+- `cheby test` checks a contract whether or not it was proved (D-2355).
+
+> **Open (OQ-13-12):** Which solver is used, where it is fetched from and how the download is checked.

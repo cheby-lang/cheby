@@ -289,7 +289,7 @@ let total = list::fold(entries, 0, fn(acc, (_, quantity)) { acc + quantity })
 ## 5.8 Local named functions
 
 ```ebnf
-local_fn    = "fn" LOWER "(" [ closure_param { "," closure_param } [ "," ] ] ")" [ "->" type ] block ;
+local_fn    = "fn" LOWER "(" [ closure_param { "," closure_param } [ "," ] ] ")" [ "->" type ] ( block | contracts NL block ) ;   (* contracts: §4.2.2 *)
 ```
 
 A statement of the form `fn name(…) { … }` inside a block declares a local named function (D-110):
@@ -299,6 +299,7 @@ A statement of the form `fn name(…) { … }` inside a block declares a local n
 - Its name is a binding and follows the no-shadowing rule ([§5.2.3](#523-no-shadowing)).
 - Parameters are irrefutable patterns, as for closures ([§5.7](#57-anonymous-functions)) (D-242). Parameter and return types are optional and inferred. It is monomorphic (D-123).
 - Tail calls to itself, and all other tail calls in its body, are guaranteed (D-015).
+- It may carry contract clauses ([§4.2.2](04-declarations.md#422-contracts)), which may also name the bindings in scope before it (D-2336, D-2337). The contract of a local function that carries a loop's state says what holds at every step of the loop.
 
 Local functions are the usual way to write loops that carry state (ADR-0001):
 
@@ -626,6 +627,8 @@ An expression is in **tail position** if its value becomes the result of the enc
 Every call in tail position is a **tail call** and must not grow the stack (D-015). This includes calls to the same function, mutual recursion between top-level functions, calls to local functions, closures and function values, and calls through `dyn` interface values. A program may loop forever through tail calls in constant stack space (ADR-0006).
 
 Calls to `@external` functions are not covered by the guarantee ([§12.8](12-targets-and-ffi.md#128-tail-calls)).
+
+Under `cheby test` and in the REPL an `ensures` clause is checked after a call returns ([§11.9](11-errors-and-panics.md#119-contracts)). There a function with an `ensures` clause still makes a tail call when it calls itself in tail position, and the clause is checked once, when the outermost call returns. Every other call in tail position in such a function is an ordinary call there and uses the stack (D-2333). A program checks no contract, so the guarantee holds in it without exception.
 
 A call modulo cons ([§5.15.4](#5154-tail-calls-modulo-cons)) is guaranteed in the same way, and the tail calls that continue one are made as [§5.15.4](#5154-tail-calls-modulo-cons) says (D-2244, D-2247).
 
