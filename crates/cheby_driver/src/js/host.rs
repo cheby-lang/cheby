@@ -24,11 +24,11 @@ impl Host {
         }
     }
 
-    /// The oldest version that the target supports (D-2252).
+    /// The oldest version that the target supports (D-2252, D-2316).
     const fn oldest(self) -> (u32, u32) {
         match self {
             Self::Node => (24, 0),
-            Self::Bun => (1, 2),
+            Self::Bun => (1, 4),
         }
     }
 
@@ -36,7 +36,7 @@ impl Host {
     const fn needs(self) -> &'static str {
         match self {
             Self::Node => "24",
-            Self::Bun => "1.2",
+            Self::Bun => "1.4",
         }
     }
 }

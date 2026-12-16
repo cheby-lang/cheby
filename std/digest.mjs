@@ -1,7 +1,7 @@
 // The kernels of std/digest.cheby: SHA-1, the SHA-2 family and HMAC by the
 // host (D-2130), a comparison in constant time, and CRC32.
 //
-// Node, Deno and Bun hash at once with node:crypto. A browser hashes with
+// Node and Bun hash at once with node:crypto. A browser hashes with
 // crypto.subtle, which gives a `Promise` and takes the whole input, so a
 // kernel waits there and a hasher keeps what it read until `finish` (D-2133).
 

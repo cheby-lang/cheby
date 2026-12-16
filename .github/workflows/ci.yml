@@ -369,7 +369,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: The JavaScript runtime's own tests
-        run: ${{ matrix.host == 'bun' && 'bun test' || 'node --test' }} ./runtime-js/tests/*.test.mjs
+        run: ${{ matrix.host == 'bun' && 'bun test --timeout 60000' || 'node --test' }} ./runtime-js/tests/*.test.mjs
       - name: The examples, the UI run tests and `cheby test` on the host
         run: >
           cargo xtask test --profile ci

@@ -4,7 +4,7 @@ Goal: every example runs on Node from `cheby build --target js`, with the same g
 
 Prerequisites: M3 done. JS parts of the tier-1 to tier-3 stdlib specified. OQ-P14 (file IO, standard input and `std::env` on JS hosts, including browsers) and OQ-P15 (tests on JS) are settled by the session [The JavaScript target](../decisions/LOG.md#2026-12-16-the-javascript-target), D-2252 to D-2286.
 
-Hosts: Node 24 and later, Bun 1.2 and later, and browsers. Deno is not a host in v1 (D-2252). A JS build is a program: JS code reaches it only through callbacks and `run` (D-2253, D-2254).
+Hosts: Node 24 and later, Bun 1.4 and later, and browsers. Deno is not a host in v1 (D-2252, D-2316). A JS build is a program: JS code reaches it only through callbacks and `run` (D-2253, D-2254).
 
 Detail level: workstreams with outcomes. How the target is built is in [js-backend.md](js-backend.md).
 
@@ -119,7 +119,7 @@ The JavaScript target, 4.1 to 4.4 and the JS sides of 4.6, 4.7 and 4.10, is buil
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
 | 4.1 Emitter                   | Done, with `--bundle`, `--minify`, source maps and TypeScript declarations (D-2256, D-2259, D-2297) |
 | 4.2 Suspension analysis       | Done, over the whole program at the link step (D-2281, D-2294, D-2309)                              |
-| 4.3 JS runtime                | Done: std's tests pass on Node 26 and Bun 1.4; `std::json` is not measured                          |
+| 4.3 JS runtime                | Done: std's tests pass on Node 24 and 26 and on Bun 1.4 (D-2316)                                     |
 | 4.4 Cross-target conformance  | Built. The first CI run of its jobs is still to come                                                |
 | 4.5 The LSP core              | Its status is in [m5-tooling.md](m5-tooling.md#status)                                              |
 | 4.6 Context values            | Done on both targets, but for the final reading of the cost gate                                    |
@@ -135,11 +135,11 @@ What exists for 4.1 to 4.4:
 - **The commands.** `cheby build`, `run` and `test` take `--target js`, and the last two `--host node` or `--host bun` (D-2260).
 - **The harnesses.** The examples and the UI run tests have `@js` trials against native's goldens, with `CHEBY_JS_HOST` as the host. A test that pins something only native has says so with `// @native-only:` or `native-only` in `test.toml`. `cargo xtask test-std --target js` runs std's tests, `cargo xtask test-browsers` the browser smoke test, and the test `js_differential` compares generated programs on both targets.
 
+`std::json` was measured as 4.3 asks, on a loaded machine: parsing 3.3 million characters took 759 ms on Node and 296 ms in a native release build. UTF-8 decoding was about 5% of it and garbage collection 41%, so the byte steps stay Cheby.
+
 Left for M4, beside 4.8 and 4.9:
 
 - A green CI run with the new jobs `js`, on Node 24 and on Bun, and `browsers`.
-- The oldest Bun. D-2252 says 1.2, but versions before 1.4 fail std's tests of `std::net`, `std::http` and `std::process`, so CI runs 1.4.
-- The measurement of `std::json` on Node that 4.3 asks for.
 
 The native side of 4.6, as it was built:
 

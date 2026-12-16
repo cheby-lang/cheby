@@ -232,6 +232,10 @@ fn a_wrong_import_is_an_error_at_its_place() {
         "src/main.mjs:2:8: there is no file `src/gone.mjs`"
     );
     assert_eq!(
+        refused(&[("src/main.mjs", "import '../../nowhere/b.mjs';")]),
+        "src/main.mjs:1:8: `../../nowhere/b.mjs` leaves the package, whose build can only copy its own files"
+    );
+    assert_eq!(
         refused(&[("src/main.mjs", "import './sub';"), ("src/sub/a.mjs", "")]),
         "src/main.mjs:1:8: `src/sub` is not a file"
     );

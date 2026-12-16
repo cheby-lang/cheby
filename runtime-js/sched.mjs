@@ -1339,6 +1339,6 @@ const idle = () => {
   );
   if (run.isTest) cancelRun(report);
   else endRun(run, { kind: "deadlock", report });
-  // Bun 1.2 runs no microtask after `beforeExit` unless something waits.
+  // Bun may run no microtask after `beforeExit` unless something waits.
   setTimeout(() => {}, 0);
 };

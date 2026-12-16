@@ -136,18 +136,18 @@ fn the_host_is_looked_up_and_its_version_checked() {
         error(&node, &old),
         "error: `node` on `PATH` is v22.9.0; `--target js` needs Node 24 or later\n"
     );
-    let old = fixture.host("bun", "echo 1.1.45");
+    let old = fixture.host("bun", "echo 1.3.14");
     assert_eq!(
         error(&bun, &old),
-        "error: `bun` on `PATH` is 1.1.45; `--target js` needs Bun 1.2 or later\n"
+        "error: `bun` on `PATH` is 1.3.14; `--target js` needs Bun 1.4 or later\n"
     );
     let odd = fixture.host("bun", "exit 3");
     assert_eq!(
         error(&bun, &odd),
-        "error: `bun --version` gave no version; `--target js` needs Bun 1.2 or later\n"
+        "error: `bun --version` gave no version; `--target js` needs Bun 1.4 or later\n"
     );
     // The host gets the program's start file and the arguments.
-    let script = "if [ \"$1\" = --version ]; then echo 1.2.0; else \
+    let script = "if [ \"$1\" = --version ]; then echo 1.4.0; else \
                   echo \"${1##*/} $2 $CHEBY_PROGRAM_NAME\"; exit 7; fi";
     let new = fixture.host("bun", script);
     let out = fixture.cheby(&[&bun[..], &["--", "x"]].concat(), Some(&new));

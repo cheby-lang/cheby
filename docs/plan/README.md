@@ -593,7 +593,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2227    | Network tests live in `std::gen::web`; a loopback ping-pong and a size are read for information     |
 | D-2248    | A call modulo cons builds around a `Nil` hole and jumps to a destination-passing clone, `mcons`     |
 | D-2251    | On JS the clone of a call modulo cons is a loop that writes its hole; an exit item of M4            |
-| D-2252    | JS hosts are Node 24+, Bun 1.2+ and browsers; Deno leaves v1 and M4's exit criteria                 |
+| D-2252    | JS hosts are Node 24+, Bun 1.4+ (D-2316) and browsers; Deno leaves v1 and M4's exit criteria        |
 | D-2256    | `--bundle` joins hand-written JS by our own joiner over limited forms; a JS parser in `cheby`       |
 | D-2262    | OQ-P15: `cheby test --target js` runs `-j N` host processes by module under the parent's report     |
 | D-2263    | All of property testing is built on JS in M4, the simulated network included                        |

@@ -493,11 +493,12 @@ impl<'a> Files<'a> {
             return Err(format!("`{package}` is no package of this build"));
         };
         let wanted = from.join(specifier);
-        let path = wanted.canonicalize().map_err(|_| {
-            let wanted = plain(&wanted);
-            let wanted = wanted.strip_prefix(root).unwrap_or(&wanted);
-            format!("there is no file `{shown}{}`", slashes(wanted))
-        })?;
+        let path = wanted
+            .canonicalize()
+            .map_err(|_| match plain(&wanted).strip_prefix(root) {
+                Ok(inside) => format!("there is no file `{shown}{}`", slashes(inside)),
+                Err(_) => leaves(specifier),
+            })?;
         let Ok(inside) = path.strip_prefix(root) else {
             return Err(leaves(specifier));
         };

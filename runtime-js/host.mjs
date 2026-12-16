@@ -28,8 +28,8 @@ export const $builtin = (name) => (getBuiltin === null ? null : getBuiltin("node
 
 const fs = $builtin("fs");
 
-/** The oldest version that D-2252 promises, by host. */
-const OLDEST = { node: [24, 0], bun: [1, 2] };
+/** The oldest version that D-2252 and D-2316 promise, by host. */
+const OLDEST = { node: [24, 0], bun: [1, 4] };
 
 /**
  * What the host lacks, as the text of an error, or null when it has all the
@@ -38,7 +38,7 @@ const OLDEST = { node: [24, 0], bun: [1, 2] };
 export const $unfit = () => {
   const versions = proc?.versions;
   const name = versions?.bun !== undefined ? "bun" : versions?.node !== undefined ? "node" : null;
-  const wanted = "a Cheby program needs Node 24, Bun 1.2 or a browser with ECMAScript 2024";
+  const wanted = "a Cheby program needs Node 24, Bun 1.4 or a browser with ECMAScript 2024";
   if (name !== null) {
     const version = versions[name];
     const [major, minor] = version.split(".").map(Number);
