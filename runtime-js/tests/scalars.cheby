@@ -1,0 +1,401 @@
+//! Applies the operation of each line of a file to its operands and prints the
+//! results. scalars.mjs does the same with the kernels of the JS runtime, and
+//! scalars.test.mjs compares both.
+
+import std::bigint
+import std::bytes
+import std::digest
+import std::env
+import std::f32
+import std::fiber
+import std::float
+import std::i32
+import std::i64
+import std::i8
+import std::int
+import std::io
+import std::list
+import std::result
+import std::string
+import std::u16
+import std::u32
+import std::u64
+import std::u8
+
+fn int_of(text: String) -> Int {
+  result::unwrap_or(int::parse(text), 0)
+}
+
+fn float_of(text: String) -> Float {
+  result::unwrap_or(float::parse(text), 0.0)
+}
+
+fn f32_of(text: String) -> F32 {
+  result::unwrap_or(f32::parse(text), 0.0)
+}
+
+fn i64_of(text: String) -> I64 {
+  result::unwrap_or(i64::parse(text), 0)
+}
+
+fn u64_of(text: String) -> U64 {
+  result::unwrap_or(u64::parse(text), 0)
+}
+
+fn i32_of(text: String) -> I32 {
+  result::unwrap_or(i32::parse(text), 0)
+}
+
+fn u32_of(text: String) -> U32 {
+  result::unwrap_or(u32::parse(text), 0)
+}
+
+fn i8_of(text: String) -> I8 {
+  result::unwrap_or(i8::parse(text), 0)
+}
+
+fn u8_of(text: String) -> U8 {
+  result::unwrap_or(u8::parse(text), 0)
+}
+
+fn big_of(text: String) -> bigint::BigInt {
+  result::unwrap_or(bigint::parse(text), bigint::from_int(0))
+}
+
+fn text_of(codes: String) -> String {
+  let values = string::words(codes)
+    |> list::map(_, int_of)
+  result::unwrap_or(string::from_code_point_values(values), "?")
+}
+
+fn bytes_of(codes: String) -> bytes::Bytes {
+  string::words(codes)
+  |> list::map(_, u8_of)
+  |> bytes::from_list
+}
+
+fn run(op: String, a: String, b: String, c: String) -> String {
+  case op {
+    "float_show" => {
+      let x = float_of(a)
+      "{x:?} {x}"
+    }
+    "f32_show" => {
+      let x = f32_of(a)
+      "{x:?} {x}"
+    }
+    "float_parse" => {
+      let x = float::parse(text_of(a))
+      "{x:?}"
+    }
+    "f32_parse" => {
+      let x = f32::parse(text_of(a))
+      "{x:?}"
+    }
+    "to_fixed" => float::to_fixed(float_of(a), int_of(b))
+    "float_round" => {
+      let x = float_of(a)
+      let t = (float::truncate(x), float::round(x), float::floor(x), float::ceil(x))
+      "{t:?}"
+    }
+    "f32_round" => {
+      let x = f32_of(a)
+      let t = (f32::truncate(x), f32::round(x), f32::floor(x), f32::ceil(x))
+      "{t:?}"
+    }
+    "float_arithmetic" => {
+      let x = float_of(a)
+      let y = float_of(b)
+      let t = [x + y, x - y, x * y, x / y, float::rem(x, y), -x, float::sqrt(x)]
+      "{t:?}"
+    }
+    "f32_arithmetic" => {
+      let x = f32_of(a)
+      let y = f32_of(b)
+      let t = [x + y, x - y, x * y, x / y, f32::rem(x, y), -x, f32::from_float(float_of(a))]
+      "{t:?}"
+    }
+    "math" => {
+      let x = float_of(a)
+      let t = [float::exp(x), float::ln(x), float::sin(x), float::cos(x), float::tan(x)]
+      "{t:?}"
+    }
+    "pow_atan2" => {
+      let x = float_of(a)
+      let y = float_of(b)
+      let t = [float::pow(x, y), float::atan2(x, y)]
+      "{t:?}"
+    }
+    "int_parse" => {
+      let t = text_of(a)
+      let r = int::parse_base(t, int_of(b))
+      "{r:?}"
+    }
+    "sized_parse" => {
+      let t = text_of(a)
+      let k = int_of(b)
+      let r =
+        (i8::parse_base(t, k), u8::parse_base(t, k), i32::parse_base(t, k), u32::parse_base(t, k))
+      let s = (i64::parse_base(t, k), u64::parse_base(t, k), u16::parse_base(t, k), i8::parse(t))
+      "{r:?} {s:?}"
+    }
+    "int_base" => {
+      let r = int::to_base(int_of(a), int_of(b))
+      "{r:?}"
+    }
+    "int_bits" => {
+      let x = int_of(a)
+      let y = int_of(b)
+      let t = [x & y, x | y, x ^ y]
+      "{t:?}"
+    }
+    "int_shl" => {
+      let t = int_of(a) << int_of(b)
+      "{t}"
+    }
+    "int_shr" => {
+      let t = int_of(a) >> int_of(b)
+      "{t}"
+    }
+    "int_pow" => {
+      let t = int::checked_pow(int_of(a), int_of(b))
+      "{t:?}"
+    }
+    "int_wrapping" => {
+      let x = int_of(a)
+      let y = int_of(b)
+      let t = [int::wrapping_add(x, y), int::wrapping_sub(x, y), int::wrapping_mul(x, y)]
+      "{t:?}"
+    }
+    "int_mul" => {
+      let t = int::checked_mul(int_of(a), int_of(b))
+      "{t:?}"
+    }
+    "i8" => {
+      let x = i8_of(a)
+      let y = i8_of(b)
+      let t = [
+        i8::wrapping_add(x, y),
+        i8::wrapping_sub(x, y),
+        i8::wrapping_mul(x, y),
+        i8::wrapping_neg(x),
+      ]
+      let u = [
+        i8::checked_add(x, y),
+        i8::checked_sub(x, y),
+        i8::checked_mul(x, y),
+        i8::checked_neg(x),
+      ]
+      "{t:?} {u:?}"
+    }
+    "i32" => {
+      let x = i32_of(a)
+      let y = i32_of(b)
+      let t = [
+        i32::wrapping_add(x, y),
+        i32::wrapping_sub(x, y),
+        i32::wrapping_mul(x, y),
+        x & y,
+        x | y,
+        x ^ y,
+      ]
+      let u = [i32::checked_add(x, y), i32::checked_sub(x, y), i32::checked_mul(x, y)]
+      "{t:?} {u:?}"
+    }
+    "u32" => {
+      let x = u32_of(a)
+      let y = u32_of(b)
+      let t = [
+        u32::wrapping_add(x, y),
+        u32::wrapping_sub(x, y),
+        u32::wrapping_mul(x, y),
+        x & y,
+        x | y,
+        x ^ y,
+      ]
+      let u = [u32::checked_add(x, y), u32::checked_sub(x, y), u32::checked_mul(x, y)]
+      "{t:?} {u:?}"
+    }
+    "shift_32" => {
+      let t = [i32_of(a) << i32_of(c), i32_of(a) >> i32_of(c)]
+      let u = [u32_of(b) << u32_of(c), u32_of(b) >> u32_of(c)]
+      "{t:?} {u:?}"
+    }
+    "shift_8" => {
+      let t = [i8_of(a) << i8_of(c), i8_of(a) >> i8_of(c)]
+      let u = [u8_of(b) << u8_of(c), u8_of(b) >> u8_of(c)]
+      "{t:?} {u:?}"
+    }
+    "shift_64" => {
+      let t = [i64_of(a) << i64_of(c), i64_of(a) >> i64_of(c)]
+      let u = [u64_of(b) << u64_of(c), u64_of(b) >> u64_of(c)]
+      "{t:?} {u:?}"
+    }
+    "i64" => {
+      let x = i64_of(a)
+      let y = i64_of(b)
+      let t = [
+        i64::wrapping_add(x, y),
+        i64::wrapping_sub(x, y),
+        i64::wrapping_mul(x, y),
+        i64::wrapping_neg(x),
+      ]
+      let u = [i64::checked_add(x, y), i64::checked_sub(x, y), i64::checked_mul(x, y)]
+      let v =
+        (i32::from_i64(x), u8::from_i64(x), u64::from_i64(x), float::from_i64(x), f32::from_i64(x))
+      "{t:?} {u:?} {v:?}"
+    }
+    "u64" => {
+      let x = u64_of(a)
+      let y = u64_of(b)
+      let t = [u64::wrapping_add(x, y), u64::wrapping_sub(x, y), u64::wrapping_mul(x, y)]
+      let u = [u64::checked_add(x, y), u64::checked_sub(x, y), u64::checked_mul(x, y)]
+      let v = (i64::from_u64(x), u32::from_u64(x), float::from_u64(x), f32::from_u64(x))
+      "{t:?} {u:?} {v:?}"
+    }
+    "int_convert" => {
+      let x = int_of(a)
+      let v =
+        (i8::from_int(x), u8::from_int(x), i32::from_int(x), u32::from_int(x), u64::from_int(x))
+      let w = (float::from_int(x), f32::from_int(x))
+      "{v:?} {w:?}"
+    }
+    "case" => {
+      let t = text_of(a)
+      let r = [string::uppercase(t), string::lowercase(t)]
+      "{r:?}"
+    }
+    "graphemes" => {
+      let t = text_of(a)
+      let g = string::to_graphemes(t)
+      let n = string::grapheme_length(t)
+      "{n} {g:?}"
+    }
+    "text" => {
+      let t = text_of(a)
+      let n = string::length(t)
+      let r = [string::trim(t), string::trim_start(t), string::trim_end(t), string::reverse(t)]
+      let w = string::words(t)
+      let p = string::to_code_points(t)
+      let v = string::to_code_point_values(t)
+      let d = bytes::from_string(t)
+      "{n} {r:?} {w:?} {p:?} {v:?} {d:?}"
+    }
+    "text_pair" => {
+      let t = text_of(a)
+      let s = text_of(b)
+      let o = string::compare(t, s)
+      let l = [string::starts_with(t, s), string::ends_with(t, s), string::contains(t, s)]
+      let p = string::split(t, s)
+      let q = string::split_once(t, s)
+      let r = [string::remove_prefix(t, s), string::remove_suffix(t, s), string::join(p, s)]
+      "{o:?} {l:?} {p:?} {q:?} {r:?}"
+    }
+    "pad" => {
+      let t = text_of(a)
+      let s = text_of(b)
+      let n = int_of(c)
+      let r = [string::pad_start(t, n, s), string::pad_end(t, n, s), string::repeat(s, n)]
+      "{r:?}"
+    }
+    "slice" => {
+      let r = string::slice(text_of(a), int_of(b), int_of(c))
+      "{r:?}"
+    }
+    "utf8" => {
+      let d = bytes_of(a)
+      let r = string::from_bytes(d)
+      let l = string::from_bytes_lossy(d)
+      "{r:?} {l:?}"
+    }
+    "index_of" => {
+      let r = bytes::index_of(bytes_of(a), bytes_of(b), int_of(c))
+      "{r:?}"
+    }
+    "read_integers" => {
+      let d = bytes_of(a)
+      let n = int_of(b)
+      let r = (
+        bytes::read_i8(d, n),
+        bytes::read_u16_be(d, n),
+        bytes::read_u16_le(d, n),
+        bytes::read_i16_be(d, n),
+        bytes::read_i16_le(d, n),
+      )
+      let s = (
+        bytes::read_u32_be(d, n),
+        bytes::read_u32_le(d, n),
+        bytes::read_i32_be(d, n),
+        bytes::read_i32_le(d, n),
+      )
+      let t = (
+        bytes::read_u64_be(d, n),
+        bytes::read_u64_le(d, n),
+        bytes::read_i64_be(d, n),
+        bytes::read_i64_le(d, n),
+      )
+      "{r:?} {s:?} {t:?}"
+    }
+    "bigint_pair" => {
+      let x = big_of(a)
+      let y = big_of(b)
+      let o = bigint::compare(x, y)
+      let t = [x + y, x - y, x * y, bigint::gcd(x, y), -x, bigint::abs(x)]
+      let q = [bigint::checked_div(x, y), bigint::checked_rem(x, y)]
+      let e = x == y
+      "{o:?} {t:?} {q:?} {e}"
+    }
+    "bigint_floor" => {
+      let x = big_of(a)
+      let y = big_of(b)
+      let t = [bigint::floor_div(x, y), bigint::modulo(x, y)]
+      "{t:?}"
+    }
+    "bigint_one" => {
+      let x = big_of(a)
+      let n = int_of(b)
+      let t = bigint::to_base(x, n)
+      let f = float::from_bigint(x)
+      let i = (i64::from_bigint(x), u64::from_bigint(x))
+      let p = bigint::pow(x, int_of(c))
+      "{t:?} {f} {i:?} {p:?}"
+    }
+    "bigint_parse" => {
+      let r = bigint::parse_base(text_of(a), int_of(b))
+      let f = bigint::find_all(text_of(a))
+      "{r:?} {f:?}"
+    }
+    "digest" => {
+      let k = bytes_of(a)
+      let d = bytes_of(b)
+      let all = [digest::Sha1, digest::Sha256, digest::Sha384, digest::Sha512]
+      let r = list::map(all, digest::hash(_, d))
+      let s = list::map(all, digest::hmac(_, k, d))
+      let crc = digest::crc32(d)
+      "{r:?} {s:?} {crc}"
+    }
+    _ => "unknown {op}"
+  }
+}
+
+fn line(text: String) -> String {
+  case string::split(text, "\t") {
+    [op, a, b, c] => case fiber::scope(fn(_) { run(op, a, b, c) }) {
+      Ok(out) => out
+      Err(failure) => {
+        let message = fiber::message(failure)
+        "PANIC {message}"
+      }
+    }
+    _ => "malformed"
+  }
+}
+
+fn main() {
+  let assert [path, ..] = env::args()
+  let assert Ok(text) = io::read_file(path)
+  string::split(text, "\n")
+  |> list::map(_, line)
+  |> string::join(_, "\n")
+  |> io::print
+}

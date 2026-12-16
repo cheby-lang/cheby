@@ -254,7 +254,7 @@ const CAPITAL_SIGMA: char = 'Σ';
 
 /// What the `Final_Sigma` condition needs of a code point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SigmaClass {
+pub(super) enum SigmaClass {
     /// `Case_Ignorable`: skipped when looking for the cased letter.
     Ignorable,
     /// `Cased` and not `Case_Ignorable`.
@@ -282,7 +282,7 @@ fn ignorable_then_cased(chars: impl Iterator<Item = char>) -> bool {
 /// `AcΣ` gives `ς` when `c` is ignorable or cased, and ` cΣ` when it is
 /// cased and not ignorable. Each text is a few bytes, so this allocates
 /// nothing that grows with the data.
-fn sigma_class(c: char) -> SigmaClass {
+pub(super) fn sigma_class(c: char) -> SigmaClass {
     if c.is_ascii() {
         return match c {
             // ASCII's `Case_Ignorable` code points: `MidLetter`,

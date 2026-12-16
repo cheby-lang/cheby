@@ -41,6 +41,8 @@ mod big;
 mod eval;
 mod fast;
 #[cfg(test)]
+mod js_tables;
+#[cfg(test)]
 mod reference;
 mod tables;
 #[cfg(test)]
