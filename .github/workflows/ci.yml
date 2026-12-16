@@ -371,7 +371,7 @@ jobs:
         run: >
           cargo xtask test --profile ci
           -E '(binary_id(cheby_cli::conformance) | binary_id(cheby_cli::ui)) & test(/@js$/)
-          | binary_id(cheby_cli::js_test)'
+          | binary_id(cheby_cli::js_test) | binary_id(cheby_cli::js_differential)'
         env:
           CHEBY_PENDING: require
       # As in the `test` jobs (D-1559).

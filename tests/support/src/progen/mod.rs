@@ -50,6 +50,10 @@
 //! Fusion sinks at most 8 `dup`s to one point that neither cancel nor
 //! fold there (D-865); the run goes beyond that bound, so the
 //! differential and the fuzz target reach it.
+//!
+//! [`between_targets`] compares `native` with `js` instead. It runs these
+//! programs and those of [`generate_effects`], which are about what the JS
+//! target does in its own way: waits, handles and tail calls.
 
 mod diff;
 mod effects;
@@ -57,6 +61,7 @@ mod eval;
 mod generator;
 mod model;
 mod source;
+mod targets;
 
 use std::path::Path;
 
@@ -66,6 +71,7 @@ pub use diff::{
 };
 pub use effects::generate_effects;
 pub use eval::{EvalError, Expected, evaluate};
+pub use targets::{TargetOptions, TargetReport, between_targets};
 
 /// The seeds of `rc_differential`'s 40 programs
 /// (`crates/cheby_cli/tests/rc_differential.rs`).
@@ -74,6 +80,11 @@ pub const DIFF_SEEDS: std::ops::Range<u64> = 1_000..1_040;
 /// The seeds of the generator's self-check: 200 programs that must check
 /// cleanly and finish under `cheby`, and that the evaluator must cover.
 pub const CHECK_SEEDS: std::ops::Range<u64> = 0..200;
+
+/// The seeds of `js_differential`'s programs about waits and handles
+/// (`crates/cheby_cli/tests/js_differential.rs`), of [`generate_effects`].
+/// Five of these 40 found a defect of the JS target when it was written.
+pub const EFFECT_SEEDS: std::ops::Range<u64> = 45..85;
 
 /// The line of the main module's documentation that marks a program
 /// whose `main` ends with a planted panic, so that it exits with 101.

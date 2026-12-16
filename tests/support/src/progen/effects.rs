@@ -96,7 +96,9 @@ impl Ty {
             Self::Opt(t) => format!("Option<{}>", t.text()),
             Self::List(t) => format!("List<{}>", t.text()),
             Self::Pair(a, b) => format!("({}, {})", a.text(), b.text()),
-            Self::Fun(ps, r) => format!("fn({}) -> {}", joined(ps.iter().map(Self::text)), r.text()),
+            Self::Fun(ps, r) => {
+                format!("fn({}) -> {}", joined(ps.iter().map(Self::text)), r.text())
+            }
         }
     }
 
@@ -262,7 +264,7 @@ fn caught<T>(f: fn() -> T, otherwise: fn() -> T) -> T {
 }
 "#;
 
-const ACT: &str = r#"//! An interface that some types satisfy with a function that waits.
+const ACT: &str = "//! An interface that some types satisfy with a function that waits.
 
 interface Act {
   fn act(Self, Int) -> Int
@@ -286,9 +288,9 @@ fn actor<T: Act>(x: T) -> fn(Int) -> Int {
 fn hidden<T: Act>(x: T) -> dyn Act {
   x
 }
-"#;
+";
 
-const ONE: &str = r#"//! A type whose function waits and which holds a handle.
+const ONE: &str = "//! A type whose function waits and which holds a handle.
 
 import std::channel
 
@@ -303,9 +305,9 @@ fn act(x: One, n: Int) -> Int {
   kit::pause()
   (x.n + n) % 1009
 }
-"#;
+";
 
-const TWO: &str = r#"//! A type whose function calls a function value.
+const TWO: &str = "//! A type whose function calls a function value.
 
 type Two {
   f: fn(Int) -> Int,
@@ -315,9 +317,9 @@ fn act(x: Two, n: Int) -> Int {
   let Two { f } = x
   f(n)
 }
-"#;
+";
 
-const THREE: &str = r#"//! A type whose function never waits.
+const THREE: &str = "//! A type whose function never waits.
 
 type Three {
   n: Int,
@@ -326,7 +328,7 @@ type Three {
 fn act(x: Three, n: Int) -> Int {
   (x.n * n) % 1009
 }
-"#;
+";
 
 impl Gen {
     fn name(&mut self, base: &str) -> String {
@@ -434,7 +436,13 @@ impl Gen {
         if !self.charge(VALUE_BUDGET) {
             return None;
         }
-        let args = joined(params.iter().map(|p| self.expr(p, depth)).collect::<Vec<_>>().into_iter());
+        let args = joined(
+            params
+                .iter()
+                .map(|p| self.expr(p, depth))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        );
         Some(format!("{name}({args})"))
     }
 
@@ -442,7 +450,9 @@ impl Gen {
     fn instance(&mut self, ret: &Ty, ty: &Ty) -> Option<(Ty, Ty)> {
         let a = match (ret, ty) {
             (Ty::Param, t) => t.clone(),
-            (Ty::Opt(r), Ty::Opt(t)) | (Ty::List(r), Ty::List(t)) if **r == Ty::Param => (**t).clone(),
+            (Ty::Opt(r), Ty::Opt(t)) | (Ty::List(r), Ty::List(t)) if **r == Ty::Param => {
+                (**t).clone()
+            }
             _ => self.small_type(),
         };
         let b = match self.src.below(5) {
@@ -697,9 +707,7 @@ impl Gen {
 
     fn record(&mut self, n: usize, less: u32, is_leaf: bool) -> String {
         let fields = self.recs.get(n).cloned().unwrap_or_default();
-        if !is_leaf
-            && let Some(base) = self.known(&Ty::Rec(n))
-        {
+        if !is_leaf && let Some(base) = self.known(&Ty::Rec(n)) {
             let i = self.src.below(fields.len());
             if let Some(f) = fields.get(i) {
                 let e = self.expr(f, less);
@@ -822,7 +830,7 @@ impl Gen {
             _ => Ty::Int,
         };
         let value = self.expr(&subject, less);
-        let s = self.bound(&subject, &value);
+        let on = self.bound(&subject, &value);
         let mut arms = Vec::new();
         let mut arm = |g: &mut Self, pattern: String, vars: Vec<(String, Ty)>| {
             let body = g.block(vars, ty, less, 1);
@@ -881,7 +889,7 @@ impl Gen {
                 arm(self, "_".to_owned(), Vec::new());
             }
         }
-        self.bound(ty, &format!("case {s} {{\n{}\n}}", arms.join("\n")))
+        self.bound(ty, &format!("case {on} {{\n{}\n}}", arms.join("\n")))
     }
 
     // Blocks
@@ -964,32 +972,34 @@ impl Gen {
     /// A value from a scope, whose body may panic or run a fiber.
     fn scope(&mut self) {
         let of = self.any_type(1);
-        let (s, r, v) = (self.name("s"), self.name("r"), self.name("v"));
-        self.scopes.push(s.clone());
+        let (scope, result, out) = (self.name("s"), self.name("r"), self.name("v"));
+        self.scopes.push(scope.clone());
         let body = self.block_with(Vec::new(), 2, |g| {
             match g.src.below(4) {
                 // A fiber that the end of the body cancels, and which holds
                 // what it captured until then.
                 0 => {
                     let keep = g.any_type(1);
-                    let e = g.known(&keep).unwrap_or_else(|| "t0".to_owned());
-                    let k = g.name("k");
+                    let value = g.known(&keep).unwrap_or_else(|| "t0".to_owned());
+                    let kept = g.name("k");
                     g.push(format!(
-                        "let _f{k} = fiber::spawn({s}, fn() {{\nlet {k} = {e}\n\
-                         time::sleep(duration::hours(1))\n{k}\n}})"
+                        "let _f{kept} = fiber::spawn({scope}, fn() {{\nlet {kept} = {value}\n\
+                         time::sleep(duration::hours(1))\n{kept}\n}})"
                     ));
                     g.push("kit::pause()".to_owned());
-                    let e = g.expr(&of, 1);
-                    let v = g.bound(&of, &e);
-                    g.push(format!("fiber::cancel({s})"));
-                    v
+                    let value = g.expr(&of, 1);
+                    let last = g.bound(&of, &value);
+                    g.push(format!("fiber::cancel({scope})"));
+                    last
                 }
                 // One that the body joins at once.
                 1 => {
                     let body = g.block(Vec::new(), &of, 2, 1);
-                    let f = g.name("f");
-                    g.push(format!("let {f} = fiber::spawn({s}, fn() {{\n{body}\n}})"));
-                    format!("fiber::join({f})")
+                    let fiber = g.name("f");
+                    g.push(format!(
+                        "let {fiber} = fiber::spawn({scope}, fn() {{\n{body}\n}})"
+                    ));
+                    format!("fiber::join({fiber})")
                 }
                 _ => g.expr(&of, 2),
             }
@@ -997,27 +1007,27 @@ impl Gen {
         self.scopes.pop();
         let (x, p) = (self.name("x"), self.name("p"));
         let other = self.block(Vec::new(), &of, 1, 0);
-        self.push(format!("let {r} = fiber::scope(fn({s}) {{\n{body}\n}})"));
         self.push(format!(
-            "let {v}: {} = case {r} {{\nOk({x}) => {x}\nErr({p}) => {{\n\
+            "let {result} = fiber::scope(fn({scope}) {{\n{body}\n}})"
+        ));
+        self.push(format!(
+            "let {out}: {} = case {result} {{\nOk({x}) => {x}\nErr({p}) => {{\n\
              io::println(\"{p} \" + fiber::message({p}))\n{other}\n}}\n}}",
             of.text()
         ));
-        self.env.push((v, of));
+        self.env.push((out, of));
     }
 
-    /// A timeout whose body holds something and never ends by itself.
+    /// A timeout whose body holds something and never ends by itself. The body
+    /// does nothing that can be seen, since on a busy machine the time may be
+    /// over before it starts.
     fn wait_for_nothing(&mut self) {
         let of = self.any_type(1);
-        let body = self.block_with(Vec::new(), 1, |g| {
-            let e = g.expr(&of, 1);
-            let v = g.bound(&of, &e);
-            g.push("time::sleep(duration::hours(1))".to_owned());
-            v
-        });
-        let (r, x) = (self.name("r"), self.name("x"));
+        let value = self.known(&of).unwrap_or_else(|| "t0".to_owned());
+        let (r, x, kept) = (self.name("r"), self.name("x"), self.name("k"));
         self.push(format!(
-            "let {r} = fiber::timeout(duration::milliseconds(2), fn() {{\n{body}\n}})"
+            "let {r} = fiber::timeout(duration::milliseconds(2), fn() {{\nlet {kept} = {value}\n\
+             time::sleep(duration::hours(1))\n{kept}\n}})"
         ));
         self.push(format!(
             "case {r} {{\nOk(_) => io::println(\"{x} ended\")\nErr(_) => io::println(\"{x} late\")\n}}"
@@ -1027,7 +1037,12 @@ impl Gen {
     /// A local function that loops and captures what is around it.
     fn local_loop(&mut self) {
         let of = self.any_type(2);
-        let (f, n, acc, v) = (self.name("step"), self.name("n"), self.name("acc"), self.name("v"));
+        let (f, n, acc, v) = (
+            self.name("step"),
+            self.name("n"),
+            self.name("acc"),
+            self.name("v"),
+        );
         let start = self.expr(&of, 1);
         let steps = self.src.range(1, STEPS);
         let times = u64::try_from(steps).unwrap_or(1);
@@ -1092,11 +1107,16 @@ impl Gen {
             params.push((self.name("k"), Ty::fun(vec![ret.clone()], ret.clone())));
         }
         let pair = shape == Shape::Loop && self.src.chance(50);
-        let names: Vec<String> = (0..if pair { 2 } else { 1 }).map(|_| self.name("f")).collect();
+        let names: Vec<String> = (0..if pair { 2 } else { 1 })
+            .map(|_| self.name("f"))
+            .collect();
         let mut texts = Vec::new();
         let mut cost = 0;
         for (i, name) in names.iter().enumerate() {
-            let next = names.get(i.saturating_add(1)).or_else(|| names.first()).unwrap_or(name);
+            let next = names
+                .get(i.saturating_add(1))
+                .or_else(|| names.first())
+                .unwrap_or(name);
             self.cost = 0;
             self.budget = CALL_BUDGET;
             self.mult = if shape == Shape::Plain { 1 } else { 5 };
@@ -1151,7 +1171,9 @@ impl Gen {
                     let inner = g.block(vec![(x.clone(), ret.clone())], ret, 1, 1);
                     let v = g.name("v");
                     let ty = ret.text();
-                    let k = format!("fn({x}: {ty}) -> {ty} {{\nlet {v}: {ty} = {{\n{inner}\n}}\n{last}({v})\n}}");
+                    let k = format!(
+                        "fn({x}: {ty}) -> {ty} {{\nlet {v}: {ty} = {{\n{inner}\n}}\n{last}({v})\n}}"
+                    );
                     step(g, Some((last, k)))
                 }
                 Shape::Cons => {
@@ -1177,10 +1199,14 @@ impl Gen {
             });
             format!("case {count} {{\n0 => {{\n{end}\n}}\n_ => {{\n{more}\n}}\n}}")
         };
-        let generics = if self.is_generic { "<A, B: act::Act>" } else { "" };
-        let list = joined(params.iter().map(|(n, t)| format!("{n}: {}", t.text())));
+        let generics = if self.is_generic {
+            "<A, B: act::Act>"
+        } else {
+            ""
+        };
+        let declared = joined(params.iter().map(|(n, t)| format!("{n}: {}", t.text())));
         format!(
-            "fn {name}{generics}(w: List<channel::Receiver<Int>>, t0: channel::Sender<Int>, {list}) -> {} {{\n{body}\n}}\n",
+            "fn {name}{generics}(w: List<channel::Receiver<Int>>, t0: channel::Sender<Int>, {declared}) -> {} {{\n{body}\n}}\n",
             ret.text()
         )
     }
@@ -1234,7 +1260,9 @@ impl Gen {
 
     fn main_module(&mut self, seed: u64) -> String {
         for _ in 0..self.src.range(1, 2) {
-            let fields = (0..self.src.range(1, 4)).map(|_| self.any_type(1)).collect();
+            let fields = (0..self.src.range(1, 4))
+                .map(|_| self.any_type(1))
+                .collect();
             self.recs.push(fields);
         }
         for _ in 0..self.src.range(1, 2) {
@@ -1263,7 +1291,12 @@ impl Gen {
         }
         let mut text = format!("//! A program about waits and handles (seed {seed}).\n\n{IMPORTS}");
         for (n, fields) in self.recs.iter().enumerate() {
-            let fields = joined(fields.iter().enumerate().map(|(i, t)| format!("k{i}: {}", t.text())));
+            let fields = joined(
+                fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| format!("k{i}: {}", t.text())),
+            );
             let _ = write!(text, "\ntype R{n} {{ {fields} }}\n");
         }
         for (n, item) in self.sums.iter().enumerate() {

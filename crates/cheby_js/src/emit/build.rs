@@ -1048,6 +1048,8 @@ impl<'c, 'a> Builder<'c, 'a> {
                 let var = self.item.var(None)?;
                 *e = Expr::Var(var);
                 self.emit(StmtKind::Let(var, Some(value)))?;
+            } else {
+                return Err(Ice::new("moves that wait for nothing"));
             }
         }
         Ok(())
@@ -1064,12 +1066,19 @@ impl<'c, 'a> Builder<'c, 'a> {
 }
 
 /// The value that gets a name of its own when no move can come first: the one
-/// with an effect, or any.
+/// with an effect, or one that reads the variable of another move. Any other
+/// one keeps no variable from changing, so to name it would not help.
 fn saved(moves: &mut [(Var, Expr)]) -> Option<&mut Expr> {
+    let keeps = |n: usize, e: &Expr| {
+        moves
+            .iter()
+            .enumerate()
+            .any(|(m, &(v, _))| m != n && e.reads(v))
+    };
     let n = moves
         .iter()
         .position(|(_, e)| e.has_effect())
-        .unwrap_or_default();
+        .or_else(|| (0..).zip(&*moves).position(|(n, (_, e))| keeps(n, e)))?;
     moves.get_mut(n).map(|(_, e)| e)
 }
 

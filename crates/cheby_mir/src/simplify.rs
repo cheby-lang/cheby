@@ -243,7 +243,7 @@ pub fn run(f: &mut Function, tags: &Known) -> Result<bool, Ice> {
         round |= forward_empty(f);
         round |= drop_unreachable(f)?;
         round |= merge(f);
-        round |= dead(f);
+        round |= dead(f, tags);
         if !round {
             break;
         }
@@ -549,7 +549,7 @@ const fn is_pure(value: &Rvalue) -> bool {
 /// Whether `value` is checked arithmetic on constants that does not
 /// overflow: [`fold_rvalue`] folds its uses, and it may go like a pure
 /// value.
-fn cannot_panic(value: &Rvalue) -> bool {
+fn cannot_panic(value: &Rvalue, tags: &Known) -> bool {
     let none = FxHashMap::default();
     matches!(
         value,
@@ -564,7 +564,7 @@ fn cannot_panic(value: &Rvalue) -> bool {
         &none,
         &FxHashMap::default(),
         &FxHashMap::default(),
-        &Known::default(),
+        tags,
     )
     .is_some()
 }
@@ -1135,9 +1135,9 @@ fn thread(f: &mut Function, tags: &Known) -> bool {
 }
 
 /// Whether every statement of `b` is pure ([`is_pure`], [`cannot_panic`]).
-fn pure_block(b: &Block) -> bool {
+fn pure_block(b: &Block, tags: &Known) -> bool {
     b.stmts.iter().all(|s| match s {
-        Stmt::Assign { value, .. } => is_pure(value) || cannot_panic(value),
+        Stmt::Assign { value, .. } => is_pure(value) || cannot_panic(value, tags),
         Stmt::Eval(_)
         | Stmt::Dup(_)
         | Stmt::Drop(_)
@@ -1240,7 +1240,7 @@ fn thread_one(f: &mut Function, tags: &Known) -> bool {
             if !args.iter().all(|a| is_plain(&plain, a)) {
                 continue;
             }
-            if !f.blocks.get(pred).is_some_and(pure_block) {
+            if !f.blocks.get(pred).is_some_and(|b| pure_block(b, tags)) {
                 continue;
             }
             if let Some(case) = tags
@@ -2377,7 +2377,7 @@ fn keeps_releases(trial: &Function, fields: &[Operand], reads: &CtorReads) -> Re
 
 /// Removes unused definitions of pure values and unused block parameters
 /// (module docs).
-fn dead(f: &mut Function) -> bool {
+fn dead(f: &mut Function, tags: &Known) -> bool {
     let mut counts = use_counts(f);
     let plain = plain_locals(f);
     let mut changed = false;
@@ -2415,7 +2415,7 @@ fn dead(f: &mut Function) -> bool {
                     plain.get(l.index()) != Some(&true) && (live.is_none() || !after.contains(&l))
                 });
                 let removable = count(&counts, *dst) == 0
-                    && (is_pure(value) || cannot_panic(value))
+                    && (is_pure(value) || cannot_panic(value, tags))
                     && !keeps_alive;
                 if removable {
                     if let Some(k) = keep.get_mut(i) {

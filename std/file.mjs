@@ -187,7 +187,7 @@ const isDirectory = (path) => {
 export const sys_list_dir = (path) =>
   onPath(path, () => {
     // By the bytes of the names, which is native's order.
-    const names = fs.readdirSync(path, { encoding: "buffer" }).sort((a, b) => a.compare(b));
+    const names = fs.readdirSync(path, { encoding: "buffer" }).sort(globalThis.Buffer.compare);
     const texts = names.map(decode);
     return texts.includes(null) ? invalidData : $ok($listOf(texts));
   });

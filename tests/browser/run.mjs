@@ -6,10 +6,11 @@
 //
 // `<site>` is a directory with the builds and `tests.json`, a list of tests:
 //
-//     { name, module, args, env, stdin, stdout, stderr, status }
+//     { name, module, script, args, env, stdin, stdout, stderr, status }
 //
-// `module` is the path of a module that exports `run` (§13.1), and the last
-// three say what it must give. A browser is `chromium`, `firefox` or `webkit`.
+// `module` is the path of a module that exports `run` (§13.1), or with `script`
+// the one that a page loads to start the program. The last three say what it
+// must give. A browser is `chromium`, `firefox` or `webkit`.
 
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -31,8 +32,9 @@ const started = (module) => `${EMPTY}<script type="module" src="/${module}"></sc
 
 const server = createServer((request, response) => {
   const url = new URL(request.url, "http://localhost");
-  const page = url.pathname === "/" ? EMPTY : url.pathname === "/start" ? started(url.search.slice(1)) : null;
-  if (page !== null) {
+  if (url.pathname === "/") {
+    const script = url.search.slice(1);
+    const page = script === "" ? EMPTY : started(script);
     response.writeHead(200, { "content-type": "text/html" }).end(page);
     return;
   }
@@ -113,7 +115,7 @@ const asScript = async (context, test) => {
         if (lines.length >= wanted.length) resolve();
       });
     });
-    await page.goto(`${origin}/start?${test.module}`);
+    await page.goto(`${origin}/?${test.module}`);
     await within(finished).catch((error) => errors.push(error.message));
     if (lines.join("\n") !== wanted.join("\n")) {
       errors.push("the console has", ...lines, "instead of", ...wanted);
@@ -125,6 +127,11 @@ const asScript = async (context, test) => {
     await page.close();
   }
 };
+
+// The pages are on this machine, and Firefox would ask a proxy for them.
+for (const name of Object.keys(process.env)) {
+  if (/^(https?|all)_proxy$/i.test(name)) delete process.env[name];
+}
 
 let failed = 0;
 const report = (name, errors) => {
@@ -142,11 +149,8 @@ for (const name of browsers) {
     continue;
   }
   const context = await browser.newContext();
-  for (const test of tests) report(`${name} ${test.name}`, await viaRun(context, test));
-  // A script gets no arguments and no input.
-  const plain = tests.filter((test) => test.args.length === 0 && test.stdin === "" && test.stderr === "");
-  for (const test of plain.slice(0, 3)) {
-    report(`${name} ${test.name} as a script`, await asScript(context, test));
+  for (const test of tests) {
+    report(`${name} ${test.name}`, await (test.script ? asScript : viaRun)(context, test));
   }
   await browser.close();
 }

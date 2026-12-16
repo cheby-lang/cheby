@@ -1119,6 +1119,10 @@ fn intern_used(
 /// Which release passes run beside inlining and its clean-up: the
 /// release profile's `spec` and `unbox` levers ([`crate::ReleaseOptions`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "two levers of the profile and two facts of the target, each read alone"
+)]
 pub struct Passes {
     /// Calls of known dictionaries, function values and closures made
     /// direct by the clean-up ([`crate::simplify`]), and clones for the
