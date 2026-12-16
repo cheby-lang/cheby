@@ -4,7 +4,7 @@ The build driver: it runs the compiler's phases over a package (spec §13.12). I
 
 ## Place in the pipeline
 
-`cheby_driver` depends on `cheby_diag`, `cheby_syntax`, `cheby_package`, `cheby_resolve`, `cheby_iface`, `cheby_types`, `cheby_mir`, `cheby_codegen_clif`, `cheby_jit`, `cheby_runtime`, `cheby_consteval`, and on the M3 and M4 skeletons `cheby_link` and `cheby_js`. `cheby_cli`, `cheby_repl`, `cheby_lsp` and `cheby_doc` depend on it, as do `xtask`, `bench/gen` and the fuzz targets.
+`cheby_driver` depends on `cheby_diag`, `cheby_syntax`, `cheby_package`, `cheby_resolve`, `cheby_iface`, `cheby_types`, `cheby_mir`, `cheby_codegen_clif`, `cheby_jit`, `cheby_runtime`, `cheby_consteval`, `cheby_link` and `cheby_js`. `cheby_cli`, `cheby_repl`, `cheby_lsp` and `cheby_doc` depend on it, as do `xtask`, `bench/gen` and the fuzz targets.
 
 A build runs these steps, each in the crate named:
 

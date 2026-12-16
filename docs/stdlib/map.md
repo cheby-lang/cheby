@@ -13,7 +13,7 @@ pub type Map<K, V>
 - **Kernels.** `new`, `from_list`, `size`, `is_empty`, `get`, `has_key`, `insert`, `remove`, `pop`, `upsert`, `keys`, `values` and `to_list` are runtime kernels, and their costs are required (D-274, D-300). The other functions are written in Cheby over them, and their costs are informative. `insert`, `remove`, `pop` and `upsert` update the map in place when it is unique (§9.3).
 - **Equality, hashing and printing.** Two maps are `==` when they hold the same entries, in any order, and equal maps hash equally (D-093, §3.13). Debug printing writes `map::from_list([…])` with the entries sorted by the debug text of each `(key, value)` pair, so it is the same on every run (D-344).
 - **Interfaces.** `Map` satisfies neither `Show` nor `Compare`, because its order changes between runs (§8.8, D-344).
-- **Costs.** For a map of n entries, a lookup or an update takes O(log n), effectively constant.
+- **Costs.** For a map of n entries, a lookup or an update takes O(log n), effectively constant. On JS the costs of this page hold amortized: the newest version of a map changes in place, and an older one that is read again undoes the changes first. A map that holds handles is copied when it is shared and changed (D-2292, D-2293).
 
 ```cheby
 test "maps compare by contents and print sorted" {

@@ -421,8 +421,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1558    | CI profile: no fail-fast, 2 retries, slow at 60 s, killed after 15 periods, JUnit uploaded          |
 | D-1559    | `xtask junit-report`: the JUnit report as a job summary and an unzipped HTML page per job           |
 | D-1560    | More lints (unsafe docs, hash order, enum wildcards, some `nursery`); CI runs typos, taplo, etc.    |
-| D-1561    | `sanitize-cfg` clippies the workspace and checks fuzz/; a cfg-only build names no runtime            |
-| D-1562    | Under ASan, `jits_commit_only_what_they_use` skips its process-memory bound; per-JIT checks stay     |
+| D-1561    | `sanitize-cfg` clippies the workspace and checks fuzz/; a cfg-only build names no runtime           |
+| D-1562    | Under ASan, `jits_commit_only_what_they_use` skips its process-memory bound; per-JIT checks stay    |
 | D-1563    | Workstream 4.6 (`std::context`, clocks, seeded streams) is built on native first, JS with 4.3       |
 | D-1571    | A fiber's context is a persistent map in the runtime's HAMT, one pointer per fiber                  |
 | D-1573    | `provide` and `with` are Cheby over swap kernels; scopes and entries restore the context            |
@@ -602,6 +602,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2281    | A higher-order function may be emitted plain and as a generator; its cache key holds the variant    |
 | D-2282    | On JS a trampoline only for tail calls that can close a cycle, found per module                     |
 | D-2286    | Examples and UI run tests run on Node; CI on Node 24 and Bun; a browser smoke test, three engines   |
+| D-2288    | One JS record per module is compiled and cached; the link step decides calls and counts             |
+| D-2289    | A fiber on JS is a chain of `yield*`; a kernel that may wait returns a marker instead               |
+| D-2291    | Lists on JS are views of shared arrays; maps and sets are owner-edited hash tries (D-2292)          |
+| D-2294    | The trampoline is decided over the whole program's graph of tail calls, not per module              |
+| D-2297    | A JS build writes TypeScript declarations of `run` and of `cheby:ffi`                               |
+| D-2298    | The JS parser and minifier is `oxc` 0.163, pinned to the exact version                              |
+| D-2309    | A function that always waits exists on JS only as a generator; others have up to two variants       |
+| D-2313    | On JS a case switches only where an operation may suspend; polls count toward the limit             |
 
 ## Open questions
 

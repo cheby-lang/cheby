@@ -97,7 +97,7 @@ A test that checks exact values under a stream stays valid only while the fibers
 
 _Note:_ spawning a worker pool under a stream takes spawn numbers like any other spawn. So when a pool is spawned inside `with_generator` and jobs are captured after it, the jobs' draws depend on the number of workers. Spawn the pool before setting the stream, as example [`033_request_context`](../examples/033_request_context/src/main.cheby) does (D-1048, D-1567).
 
-When `body` returns or unwinds, the fiber's stream is again what it was before the call, so an outer stream continues from where it stood. The stream is part of the fiber's context, but no key names it: the fiber holds it beside its bindings, and only this module reaches it (D-1574). Seeded streams belong to tier 4. They are implemented on native with `std::context`, and their JS side follows with M4's JS runtime (D-1049, D-1563).
+When `body` returns or unwinds, the fiber's stream is again what it was before the call, so an outer stream continues from where it stood. The stream is part of the fiber's context, but no key names it: the fiber holds it beside its bindings, and only this module reaches it (D-1574). Seeded streams belong to tier 4, with `std::context` (D-1049, D-1563).
 
 _Note:_ the outer stream comes back with its spawn count as well as its state. Spawns and captures made under it before the call still count toward its next spawn number, and those made under `body`'s stream do not. A scope's close that catches a panic from inside `body` puts back both in the same way (D-1573, D-1574).
 

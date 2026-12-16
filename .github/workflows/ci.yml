@@ -51,11 +51,14 @@
 #   Every job that runs tests of `cheby_js` or `cheby_cli` installs Node 24,
 #   on which those run what they generate. The `@js` trials of the harnesses
 #   are left to the job `js`.
-# - `js`: the JavaScript target on Node 24 and on Bun 1.2, the oldest hosts
-#   it supports (D-2252, D-2286), on Linux: the tests of the runtime in
-#   runtime-js/tests, the `@js` trials of the conformance and UI harnesses,
-#   each a required test (`CHEBY_PENDING=require`), `cheby test --target js`
-#   end to end, and the standard library's tests.
+# - `js`: the JavaScript target on Node 24 and on Bun 1.4 (D-2252, D-2286), on
+#   Linux. Older versions of Bun fail std's tests of `std::net`,
+#   `std::http` and `std::process`: a half-closed socket is closed, and a
+#   server that does not speak TLS counts as one that does. The job runs the
+#   tests of the runtime in runtime-js/tests, the `@js` trials of the
+#   conformance and UI harnesses, each a required test
+#   (`CHEBY_PENDING=require`), `cheby test --target js` end to end, and the
+#   standard library's tests.
 # - `browsers`: some examples, built for `js`, in headless Chromium, Firefox
 #   and WebKit, which Playwright installs (D-2286, `cargo xtask
 #   test-browsers`).
@@ -364,9 +367,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: matrix.host == 'bun'
         with:
-          bun-version: 1.2.23
+          bun-version: 1.4.5
       - name: The JavaScript runtime's own tests
-        run: ${{ matrix.host == 'bun' && 'bun test' || 'node --test' }} runtime-js/tests/*.test.mjs
+        run: ${{ matrix.host == 'bun' && 'bun test' || 'node --test' }} ./runtime-js/tests/*.test.mjs
       - name: The examples, the UI run tests and `cheby test` on the host
         run: >
           cargo xtask test --profile ci

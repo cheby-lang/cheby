@@ -6,19 +6,19 @@ Prerequisites: M3 done. JS parts of the tier-1 to tier-3 stdlib specified. OQ-P1
 
 Hosts: Node 24 and later, Bun 1.2 and later, and browsers. Deno is not a host in v1 (D-2252). A JS build is a program: JS code reaches it only through callbacks and `run` (D-2253, D-2254).
 
-Detail level: workstreams with outcomes. This file is refined into tasks when M4 starts.
+Detail level: workstreams with outcomes. How the target is built is in [js-backend.md](js-backend.md).
 
 ## Workstreams
 
 ### 4.1 Emitter
 
 - MIR to ES modules, one per Cheby module, plus copied `.mjs` foreign files at the same relative paths, with the relative files they import (D-074, D-208, D-2258). The output is the directory `build/js/<package>/` with the entry modules `main.mjs` and `program.mjs`, whose `run(options)` returns a `Promise` of the exit status, and the runtime copied from the `cheby` binary (D-2254, D-2255).
-- `--bundle` writes one ES module: generated code under unique names, and each hand-written file, the runtime's and the packages', joined as one function scope by our own joiner over limited module forms, with a tool error for every other form. `--minify` shortens a bundle. Both need a JS parser in `cheby`, `oxc` as proposed, checked for licences, size and determinism first (D-2256, D-2257).
+- `--bundle` writes one ES module: generated code under unique names, and each hand-written file, the runtime's and the packages', joined as one function scope by our own joiner over limited module forms, with a tool error for every other form. `--minify` shortens a bundle. Both need a JS parser in `cheby`, which is `oxc` (D-2256, D-2257, D-2298).
 - Value representations of §12.3.3: `Int` as a number checked to ±(2⁵³−1) (D-037), `I64` and `U64` as `BigInt` (D-106), `F32` with `Math.fround`, strings as JS strings (D-038). A `Float` or an `F32` in a generic position is a box of its own class, where MIR boxes it (D-2264).
-- Self tail calls as loops. A trampoline only for a direct tail call inside a cycle of its module's graph of tail calls and for a tail call through a function value or a `dyn` value; every other tail call is a plain call (D-015, D-2282, ADR-0006).
+- Self tail calls as loops. A trampoline only for a tail call that can close a cycle of the program's graph of tail calls, with function values and `dyn` values in the graph; every other tail call is a plain call (D-015, D-2282, D-2294, ADR-0006).
 - Panics and cancellations as JS exceptions, with `try` and `finally` only where a function owns a handle or is a catch point (D-2279). The engine's stack error becomes the panic `stack overflow` (D-2277).
 - Constants evaluated on the native host and written as code that builds them when their module loads (D-2284).
-- Calls modulo cons as a jump into the function's clone, a loop that writes its hole (D-2244, D-2251, ADR-0090).
+- Calls modulo cons as a loop in the function itself that writes its hole (D-2244, D-2251, D-2312, ADR-0090).
 - Source maps: linked and with sources in debug builds, none in release builds unless `--source-maps` writes them to a sibling directory (D-074, D-2259). Generated functions have readable names, which the host's stack shows under `CHEBY_BACKTRACE=1` (D-2280).
 - `@external(js, …)` imports and `@async` externals as suspension points (D-188). The boundary trusts the signature, a throw or a rejection is a panic, a function-typed parameter is wrapped as a JS function, and `cheby:ffi` mirrors `cheby.h` (D-2265 to D-2268).
 
@@ -26,15 +26,15 @@ Detail level: workstreams with outcomes. This file is refined into tasks when M4
 
 - Per-module summaries of direct suspension and call edges, computed with the MIR (D-258, ADR-0048).
 - A link step that computes transitive suspension, conservative for function values that come out of data and for `dyn` values (ADR-0005).
-- Two variants of a function that calls its function parameters or uses its dictionaries, plain and generator. The link step chooses a variant per call from what is known about the arguments, and only reached variants are emitted (D-2281, ADR-0096).
-- JS code generated and cached per function, keyed on its IR hash and its variant, so an edit regenerates only functions whose status changed.
+- Two variants of a function that calls its function parameters or uses its dictionaries, plain and generator. The link step chooses a variant per call from what is known about the arguments, and only reached variants are written (D-2281, D-2309, ADR-0096).
+- JS code generated and cached as one record per module, with what depends on the rest of the program left open for the link step, so an edit generates only the edited module again (D-2288).
 - No entry yield checks on JS (D-185, ADR-0035).
 
 ### 4.3 JS runtime (`runtime-js/`)
 
 - Collection and string kernels (D-274), equality, hashing and debug printing with the same type descriptors as native (D-237).
 - Measure `std::json` on Node. Its parser works on UTF-8 bytes (D-900), so on JS each parsed string or number costs a UTF-8 decode through the package-visible `string::from_byte_range` (D-905), which `string.mjs` must export with one shared `TextDecoder("utf-8", { ignoreBOM: true })` so that a leading U+FEFF is kept as on native (D-366), and the text costs one encode through `bytes::from_string`. If those conversions dominate, give the byte steps JS kernels that work on the string directly. The writer converts nothing: it calls the package-visible `string::add_json_quoted` (D-903), which `string.mjs` must export with the other kernels. The parser finds the plain runs of its strings with the package-visible `bytes::json_plain_end` (D-904), which `bytes.mjs` must export.
-- Cooperative fiber scheduler over generators, scopes, cancellation at real suspension points, channels, selectors and timers (§12.3.1, D-232). It returns to the host after a time slice (D-2270), changes its state only in its driver (D-2277), reports a deadlock when the host is idle (D-2271) and ends the program when `main` returns (D-2272). Whether `yield*` chains or a stack of generators kept by the runtime is faster is measured first.
+- Cooperative fiber scheduler over generators, scopes, cancellation at real suspension points, channels, selectors and timers (§12.3.1, D-232). It returns to the host after a time slice (D-2270), changes its state only in its driver (D-2277), reports a deadlock when the host is idle (D-2271) and ends the program when `main` returns (D-2272). A fiber is a chain of `yield*`, which was measured faster than a stack of generators kept by the runtime (D-2289).
 - Hashing with HalfSipHash-1-3 under a key per process (D-2283). A check of the host's features at start (D-2285).
 - Handle reference counting where Perceus would count, and the handle flag for values that may contain handles (D-100, D-172, ADR-0028).
 - Callbacks from foreign code as new detached fibers (D-191).
@@ -113,7 +113,35 @@ This workstream is built on native first, as one piece of work, before the JS ba
 
 ## Status
 
-The JS work, 4.1 to 4.4, has not started. Three workstreams run ahead of it. The LSP core, 4.5, has its own status in [m5-tooling.md](m5-tooling.md#status). The native side of 4.6 is implemented:
+The JavaScript target, 4.1 to 4.4 and the JS sides of 4.6, 4.7 and 4.10, is built. How it is built is in [js-backend.md](js-backend.md), and its decisions are D-2252 to D-2315. M4 is not done: the list below and the exit criteria say what is left, and `tests/milestone` still names M4.
+
+| Workstream                    | State                                                                                               |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| 4.1 Emitter                   | Done, with `--bundle`, `--minify`, source maps and TypeScript declarations (D-2256, D-2259, D-2297) |
+| 4.2 Suspension analysis       | Done, over the whole program at the link step (D-2281, D-2294, D-2309)                              |
+| 4.3 JS runtime                | Done: std's tests pass on Node 26 and Bun 1.4; `std::json` is not measured                          |
+| 4.4 Cross-target conformance  | Built. The first CI run of its jobs is still to come                                                |
+| 4.5 The LSP core              | Its status is in [m5-tooling.md](m5-tooling.md#status)                                              |
+| 4.6 Context values            | Done on both targets, but for the final reading of the cost gate                                    |
+| 4.7 Additions after M3        | Done on both targets                                                                                |
+| 4.8 The warm restart, from M3 | Not started                                                                                         |
+| 4.9 From M3's exit            | What a plain `main` runs on is settled by D-2261. The other items are not started                   |
+| 4.10 Property testing         | Done on both targets. Full CI runs of waves 3 and 4 are still to come                               |
+
+What exists for 4.1 to 4.4:
+
+- **The compiler.** `crates/cheby_js` with the emitter, the linker, the joiner of bundles and the reader of foreign files, and `crates/cheby_driver/src/js/` with the records in the build cache, constants, the output directory, the hosts and the test run.
+- **The runtime.** `runtime-js/` and the `.mjs` kernels in `std/`, with tests of their own in `runtime-js/tests/`, which run under `node --test` and `bun test`.
+- **The commands.** `cheby build`, `run` and `test` take `--target js`, and the last two `--host node` or `--host bun` (D-2260).
+- **The harnesses.** The examples and the UI run tests have `@js` trials against native's goldens, with `CHEBY_JS_HOST` as the host. A test that pins something only native has says so with `// @native-only:` or `native-only` in `test.toml`. `cargo xtask test-std --target js` runs std's tests, `cargo xtask test-browsers` the browser smoke test, and the test `js_differential` compares generated programs on both targets.
+
+Left for M4, beside 4.8 and 4.9:
+
+- A green CI run with the new jobs `js`, on Node 24 and on Bun, and `browsers`.
+- The oldest Bun. D-2252 says 1.2, but versions before 1.4 fail std's tests of `std::net`, `std::http` and `std::process`, so CI runs 1.4.
+- The measurement of `std::json` on Node that 4.3 asks for.
+
+The native side of 4.6, as it was built:
 
 - `std::context` with keys, `get`, `provide`, `Context`, `capture`, `with` and `empty`, over seven `@std_context` kernels. A fiber's bindings are a map in the runtime's HAMT, and a captured context is runtime kind 48 (D-1566, D-1571, D-1583).
 - The key rewrite through `@std_initializer`, E0080 and E0081 with their explanations and UI tests, and the key's identity in the REPL and after `:reload` (D-1580, D-1589, D-1599, D-1600).
@@ -122,11 +150,11 @@ The JS work, 4.1 to 4.4, has not started. Three workstreams run ahead of it. The
 - `std::log` ships on native, so no std module was planned, and E0038's probes use the made-up module `unshipped_probe` (D-1633). Workstream 4.10 planned two again (D-1846), and its wave 1 ships both (D-1988).
 - The tests of `context.md`, `time.md` and `random.md` run, so none of them is in `PENDING_SPEC_TESTS`. Example 033, `request_context`, passes as an M3 example (D-1582).
 
-Still to come for 4.6: the final reading of the cost gate (D-1577, D-1586, D-1592, D-1596) and the full CI run, then, with 4.3, the JS side: `context.mjs` over `map.mjs`, the stream and clock kernels of `random.mjs` and `time.mjs`, and the context of a foreign callback's fiber, whose stream state per call is still open (D-1569).
+Still to come for 4.6: the final reading of the cost gate (D-1577, D-1586, D-1592, D-1596) and the full CI run. Its JS side is `std/context.mjs` and the stream and clock kernels of `std/random.mjs` and `std/time.mjs`, and a foreign callback's fiber has the context and a seeded stream of its own (D-1569, D-2269).
 
-The native side of 4.7's first two items is implemented: `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now`, `receive_now` and `Refused`, and `selector::select_now`, over the kernels `sys_raise` (`crates/cheby_runtime/src/fiber_ops/raise.rs`), `sys_yield_now` (`fiber_ops/yielding.rs`), `sys_send_now` and `sys_receive_now` (`fiber_ops/channel.rs`) and `sys_select_now` (`fiber_ops/select.rs`). A raised panic's backtrace starts at `sys_raise`'s caller under the line `  in std::fiber::raise`, and the UI test `11-errors-and-panics/backtrace/raised_panic` pins it. `yield_now` is in `waits.rs`. Their spec tests run, so none of them is in `PENDING_SPEC_TESTS` (D-1097 to D-1099, D-1102). Still to come for 4.7: the `.mjs` side of these five kernels, of `sys_send_for` and `sys_receive_for`, the package-private send and receive of `std::channel` that take the name of the function a world line shows (D-2091, D-2093), and of the other JS kernels, with 4.3, and `yield_now` as a suspension point in the suspension analysis, with 4.2.
+4.7 is implemented on both targets. On native its first two items are `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now`, `receive_now` and `Refused`, and `selector::select_now`, over the kernels `sys_raise` (`crates/cheby_runtime/src/fiber_ops/raise.rs`), `sys_yield_now` (`fiber_ops/yielding.rs`), `sys_send_now` and `sys_receive_now` (`fiber_ops/channel.rs`) and `sys_select_now` (`fiber_ops/select.rs`). A raised panic's backtrace starts at `sys_raise`'s caller under the line `  in std::fiber::raise`, and the UI test `11-errors-and-panics/backtrace/raised_panic` pins it. `yield_now` is in `waits.rs`. Their spec tests run, so none of them is in `PENDING_SPEC_TESTS` (D-1097 to D-1099, D-1102). On JS the kernels are in `std/fiber.mjs`, `std/channel.mjs` and `std/selector.mjs`.
 
-Workstream 4.10, property testing, is designed and logged (D-1800 to D-1850), and the gaps that its waves' plans and their building found against `main` are settled (D-1961 to D-2027 for wave 1, D-2028 to D-2101 for wave 2, D-2196 to D-2214 for wave 3, D-2215 to D-2243 for wave 4). All four waves are implemented on native.
+Workstream 4.10, property testing, is designed and logged (D-1800 to D-1850), and the gaps that its waves' plans and their building found against `main` are settled (D-1961 to D-2027 for wave 1, D-2028 to D-2101 for wave 2, D-2196 to D-2214 for wave 3, D-2215 to D-2243 for wave 4). All four waves are implemented on native, and on JS over `std/property.mjs`, `runtime-js/case.mjs` and `runtime-js/casenet.mjs` (D-2263, D-2313, D-2314).
 Wave 1, the library and the runner:
 
 - `std::gen`, Cheby with no kernels, with the combinators and the generators of the built-in types, and five area modules under it with the generators of std's other data types: `std::gen::collections`, `std::gen::clock`, `std::gen::text`, `std::gen::web` and `std::gen::system`. No other std module ships a generator, and none but `std::property` and the area modules imports `std::gen`. Driver tests pin these imports (D-1823, D-2016, D-2018).
@@ -162,15 +190,17 @@ Wave 4, the simulated network:
 - Rust tests in `sched/case/net_tests.rs`, `net_tests.rs` and `property_tests.rs`, loom models 8 to 12 in `sched/case_models.rs`, and UI tests under `tests/ui/10-concurrency/property/` and `tests/ui/13-tooling/property/`: a 100,000-byte echo, refusals, short reads, pieces, faults, `http` and `https`, the network's deadlocks, tail calls under `--release`, shrinking, and `run_parallel` over sockets. The four UI tests of D-2030's panic are gone, and D-1997 and D-2007 stay pinned by Rust tests on an isolated entry (D-2227).
 - `std::gen::web` imports `std::io` and `std::net` and holds the page test of the network and std's properties of the network and of `std::http`, a `run_sequential` machine of a server among them. Its closure of modules is pinned, and no program loads more (D-1848, D-2227). The guide's section on property tests says what a case's network does.
 
-Wave 4 leaves the naming of the decisions inside `std::http` by the function the code called, and faults beyond refusals, resets and delays, on its session's `Open:` list (D-2220, D-2221). On the thread backend a case that spawns a fiber, arms a timer or opens a socket keeps its panic until M6 (D-2036, D-2215). The JS side, `./property.mjs` and `./net.mjs`, has not started (D-1846). Wave 3's readings of D-1577 and D-1984 against the baselines of D-2195 and its sanitizer runs passed. Wave 4's reading of D-1577 passed, its reading of D-1984 stopped at std's first use and at the warm run of `lib_property`, and the user accepted that cost (D-2243). The loopback program and the size of `KERNELS_MAIN`, read for information, moved by less than 1% (D-2227). Its sanitizer runs passed. Still to come: the full CI runs of waves 3 and 4 after the push.
+Wave 4 leaves the naming of the decisions inside `std::http` by the function the code called, and faults beyond refusals, resets and delays, on its session's `Open:` list (D-2220, D-2221). On the thread backend a case that spawns a fiber, arms a timer or opens a socket keeps its panic until M6 (D-2036, D-2215). Wave 3's readings of D-1577 and D-1984 against the baselines of D-2195 and its sanitizer runs passed. Wave 4's reading of D-1577 passed, its reading of D-1984 stopped at std's first use and at the warm run of `lib_property`, and the user accepted that cost (D-2243). The loopback program and the size of `KERNELS_MAIN`, read for information, moved by less than 1% (D-2227). Its sanitizer runs passed. Still to come: the full CI runs of waves 3 and 4 after the push.
 
 ## Exit criteria
 
-- Every example passes on Node with the native goldens, except where the JS panics of §12.4 are the expected result and the example records it.
-- Channel closing and handle drops happen at the same points on both targets, checked by dedicated UI run tests.
-- An edit to one function body regenerates only the JS of functions whose variant or IR changed (D-2281).
-- Node 24 and Bun run the conformance suite, the UI run tests and std's tests in CI. Browser support is checked with a smoke test in Chromium, Firefox and WebKit (D-2252, D-2286).
-- `cheby build --target js --bundle` builds every example into one file that passes its goldens on Node, and `--minify` changes no output (D-2256, D-2257).
+The criteria below that have no _State_ are met locally: std's tests and the UI run tests that they name pass on Node and on Bun 1.4. The exit also needs a green CI run and 4.8 and 4.9.
+
+- Every example passes on Node with the native goldens, except where the JS panics of §12.4 are the expected result and the example records it. _State:_ met locally on Node and Bun. 030 is an example of `native` alone, since its package brings C code.
+- Channel closing and handle drops happen at the same points on both targets, checked by dedicated UI run tests. _State:_ met locally, by the `@js` trials of the UI run tests and by `js_differential`, whose programs print every release.
+- An edit to one function body generates only the JS record of its module again, and the link step writes the files (D-2288, in place of D-2281's functions). _State:_ met, by the test `an_edit_builds_only_the_records_that_it_changes` of `cheby_driver`.
+- Node 24 and Bun run the conformance suite, the UI run tests and std's tests in CI. Browser support is checked with a smoke test in Chromium, Firefox and WebKit (D-2252, D-2286). _State:_ the jobs `js` and `browsers` are written. What `js` runs passes locally on Node and on Bun 1.4. No run of the browser test is recorded yet.
+- `cheby build --target js --bundle` builds every example into one file that passes its goldens on Node, and `--minify` changes no output (D-2256, D-2257). _State:_ met, read once by hand on 2026-12-16 on Node, for every example that runs to its end but 031, whose HTTP fixture only the harness starts. No test repeats it: the browser smoke test has eight examples as bundles, four of them minified.
 - `std::context`, clocks in context and seeded random streams pass their spec tests on native and on Node (D-1049).
 - `std::log` passes its spec tests on native and on Node. It has no `.mjs` file of its own (D-1614, D-1635).
 - `std::secret` passes its spec tests on native and on Node. It has no `.mjs` file either (D-1901).

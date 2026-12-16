@@ -22,7 +22,7 @@ cheby/
     cheby_codegen_clif/   MIR to Cranelift IR, shared by JIT and AOT
     cheby_jit/            JIT module, indirection table, loading of code records
     cheby_link/           objects replayed from code records, program object, C compiles, linking (M3)
-    cheby_js/             JS emitter, suspension analysis, the bundle's joiner and minifier (M4)
+    cheby_js/             JS emitter, linker with the suspension analysis, the bundle's joiner and minifier (M4)
     cheby_runtime/        native runtime, an rlib
     cheby_rt_exe/         runtime archive of executables: mimalloc and cheby_runtime, a staticlib (M3)
     cheby_driver/         build graph, parallel scheduling, build cache
@@ -33,13 +33,14 @@ cheby/
     cheby_doc/            `cheby doc <path>`, the text lookup (D-1947); documentation generator (M5)
     cheby_pkg/            dependency resolution and fetching (M5)
     cheby_cli/            the `cheby` binary, whose build script computes the build ID (M3)
-  runtime-js/             JS runtime, ES modules (M4)
+  runtime-js/             JS runtime, ES modules, with its tests in runtime-js/tests/ (M4)
   std/                    standard library sources (Cheby, plus .mjs kernels)
   tests/
     ui/                   compile-time rule tests (D-275)
     conformance/          harness that runs docs/examples against goldens
     repl/                 scripted REPL sessions
     lsp/                  language server tests and goldens, run over stdio (D-1352)
+    browser/              the browser smoke test of the JS target, run by Playwright (D-2286)
     support/              cheby_test_support: shared harness code, and from M2 the program generator (D-809)
   bench/                  synthetic project generator and runtime benchmarks
   fuzz/                   cargo-fuzz targets: lex, parse, check, the server's analysis, and naive-versus-Perceus RC (M2)

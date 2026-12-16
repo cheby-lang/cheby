@@ -13,7 +13,7 @@ pub type Set<T>
 - **Kernels.** `new`, `from_list`, `size`, `is_empty`, `contains`, `insert`, `remove` and `to_list` are runtime kernels, and their costs are required (D-274, D-300). The other functions are written in Cheby over them, and their costs are informative. `insert` and `remove` update the set in place when it is unique (§9.3).
 - **Equality, hashing and printing.** Two sets are `==` when they hold the same elements, in any order, and equal sets hash equally (D-093, §3.13). Debug printing writes `set::from_list([…])` with the elements sorted by their debug text, compared as UTF-8 bytes, so it is the same on every run (D-344, D-382, D-587).
 - **Interfaces.** `Set` satisfies neither `Show` nor `Compare`, because its order changes between runs (§8.8, D-344).
-- **Costs.** For a set of n elements, a lookup or an update takes O(log n), effectively constant.
+- **Costs.** For a set of n elements, a lookup or an update takes O(log n), effectively constant. On JS the costs of this page hold amortized, as those of [`std::map`](map.md) do (D-2292, D-2293).
 
 ```cheby
 test "sets compare by contents and print sorted" {

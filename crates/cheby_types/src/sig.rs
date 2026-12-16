@@ -28,8 +28,9 @@
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
     ConstSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics, Ice,
-    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, Name, PackageId,
-    ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, interface_hash, sym,
+    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, Name,
+    PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin,
+    interface_hash, sym,
 };
 use cheby_resolve::ItemDef;
 use cheby_syntax::ast::{

@@ -14,7 +14,7 @@ pub type Uuid
 - **Equality, hashing and printing.** Two UUIDs are `==` when their 128 bits are, and they hash alike. Debug printing writes the text of [`show`](#show), as in `Some(017f22e2-79b0-7cc3-98c4-dc0c0c07398f)`, through the standard-library-only attribute of D-342 (§3.13, D-2128).
 - **Written in Cheby.** The module has no kernels of its own. [`v5`](#v5) hashes with [`std::digest`](digest.md), whose kernels run in constants, so it works on Windows only from M6 (D-2130, D-2136, D-2137). Everything except [`v4`](#v4) and [`v7`](#v7) runs in constants, and reaching those two while computing a constant is E0077, because they read a kernel and the context (D-537, D-2124). It runs on JS unchanged.
 - **The name `uuid`.** A module that imports `std::uuid` cannot use `uuid` as the name of a local or a parameter, since a binding must not have the name of an imported module (D-062, D-1053). `id` is the name the examples use.
-- **Tier.** The module is in tier 4, and ships on native before M4, as `std::secret` does (D-1901, D-2124).
+- **Tier.** The module is in tier 4, and shipped before M4's JS runtime, as `std::secret` did (D-1901, D-2124).
 
 Every function costs O(1). The costs are informative.
 

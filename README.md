@@ -6,7 +6,7 @@
 
 Cheby is a statically typed, expression-oriented programming language with immutable data, lightweight fibers and deterministic memory management. Its syntax is inspired by Rust, its semantics by Gleam and Erlang, and its concurrency by Go. Programs compile to native code through Cranelift and to JavaScript.
 
-> **Status:** pre-1.0. The language specification is a draft. The reference implementation has finished milestones M1, the single-fiber core, M2, the runtime, and M3, AOT output and the build cache: `cheby check`, `run`, `test` and `repl` work through a Cranelift JIT, with fibers on an M:N scheduler, channels, selectors, scopes, deadlock detection and Perceus reference counting, `cheby build --target native` writes executables, and a global cache keeps compiled modules between commands. The JavaScript backend comes in M4. Breaking changes are allowed until 1.0.
+> **Status:** pre-1.0. The language specification is a draft. The reference implementation has finished milestones M1, the single-fiber core, M2, the runtime, and M3, AOT output and the build cache: `cheby check`, `run`, `test` and `repl` work through a Cranelift JIT, with fibers on an M:N scheduler, channels, selectors, scopes, deadlock detection and Perceus reference counting, `cheby build --target native` writes executables, and a global cache keeps compiled modules between commands. M4, the JavaScript backend, is in progress: `--target js` on `cheby build`, `run` and `test` works on Node 24 and later, Bun and browsers. Breaking changes are allowed until 1.0.
 
 ## Install
 
@@ -92,7 +92,8 @@ The [overview](docs/spec/01-overview.md) lists what Cheby has, what it deliberat
 | [`docs/examples/`](docs/examples/)                | 37 example programs with goldens, the conformance suite |
 | [`docs/diagnostics/`](docs/diagnostics/README.md) | Explanations of diagnostic codes, for `cheby explain`   |
 | [`crates/`](crates/)                              | The compiler, runtime and tools, one Cargo workspace    |
-| [`std/`](std/)                                    | The standard library's Cheby sources                    |
+| [`std/`](std/)                                    | The standard library's Cheby sources and JS kernels     |
+| [`runtime-js/`](runtime-js/)                      | The JavaScript runtime                                  |
 | [`tests/`](tests/)                                | Conformance, UI, REPL and language server harnesses     |
 | [`xtask/`](xtask/)                                | Developer commands, run as `cargo xtask`                |
 | [`dist/`](dist/)                                  | `install.sh` and the notices' configuration of releases |

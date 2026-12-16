@@ -7,7 +7,7 @@ Generators of the data of [`std::http`](../http.md), for property tests (D-2016)
 - **Properties.** Its tests hold round trips of `std::http`: `http::method_of` reads back `http::method_name`; a request's path and query, given to `http::send` as a URL, are sent as they were, and a head in the form that `http::send` writes for them, its request line and the caller's headers, reads back, through the parser of `http::serve`, to the request's method, segments, query and headers. The tests write that head themselves, because the writer of `http::send` is private, so its `host` line and default headers are not under the property; and `http::header` reads back what `http::with_header` and `http::add_header` set (D-1848, D-2023).
 - **The network.** Its tests also hold the page test of [the network of a case](../property.md#the-network) and std's properties of the network: bytes arrive in order and whole under any read sizes and pieces, `io::copy` moves bytes through a connection, the writes of two writers stay whole, a request that `http::send` writes reaches `http::serve_on` whole, with the `host` line and the default headers of the client's writer, and a key-value handler served in a case agrees with a `Map` under `property::run_sequential` and under `property::run_parallel` (D-1845, D-1848, D-2227).
 - **Constants.** Its functions run in constants, as those of `std::gen` do, so a constant may hold what `gen::sample` returns (D-1977).
-- **Status.** Wave 1 of property testing ships it on native with `std::gen`, and it runs on JS unchanged with M4's JS runtime (D-1847, D-2016).
+- **Status.** Wave 1 of property testing ships it with `std::gen`, and the same Cheby code runs on JS (D-1847, D-2016).
 
 ## `std::http`
 

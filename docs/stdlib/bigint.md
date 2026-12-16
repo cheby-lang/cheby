@@ -14,7 +14,7 @@ pub type BigInt
 - **Equality, hashing and printing.** Two values are `==` exactly when they are the same number, and they hash alike. The debug text of a value is its decimal digits, as in `Some(123)`, through the standard-library-only attribute of D-342 (§3.13, D-2109).
 - **Representation.** _Informative:_ a value within ±(2⁵³−1) holds an `Int`, on every target, and arithmetic on such values whose result surely fits uses the built-in operators. Any other value holds its magnitude in 64-bit limbs, and the runtime's kernels do the work (D-2104, D-2111).
 - **Constants.** Every function of the module runs in constants, and a constant may hold a `BigInt` (D-2110).
-- **Targets.** The kernels are native in M3's runtime, and their JS side, `./bigint.mjs` over JS's `BigInt`, comes with M4 (D-2103).
+- **Targets.** The kernels are in the runtime on native, and in `./bigint.mjs` over JS's `BigInt` on JS (D-2103).
 - **Cost.** _Informative:_ addition, subtraction and comparison are O(n) in the number of limbs. Multiplication is O(n²) below 32 limbs per operand and O(n^1.59) above, by Karatsuba's method. Division is O(n m). `show`, `to_base`, `parse` and `parse_base` are O(n²) in the number of digits (D-2111).
 
 ```cheby

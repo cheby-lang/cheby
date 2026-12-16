@@ -12,6 +12,8 @@ The kernels have no effects, so compile-time evaluation runs them, and they may 
 
 The functions that return a changed list, such as `push`, `prepend`, `append` and `set`, update their first argument in place when it is unique (§9.3). A list built with `push` in a fold therefore costs amortized O(1) per element, and so does one built with `prepend`, or taken apart from either end with `[first, ..rest]` or `[..rest, last]` when the match is its last use: a list of more than 32 elements keeps the leaf at each end outside its tree, and the tree changes once per 32 elements (D-1757). `slice`, `take` and `drop` cut a unique list in place too, and release the elements they cut that no other list holds (§9.2); `split_at` reuses a unique list for its back half (D-894).
 
+On JS a `List` is a view of a JS array with room at both ends, not a tree, and the costs of this page hold amortized (D-2291). The newest version of a list grows and changes in place, whether or not older versions are still held, so building, walking and updating a list costs about what it costs with a JS array. An older version that is changed or read after that is built again first, in O(log n) amortized. A list that holds handles is copied when it is shared and changed ([§9.8](../spec/09-memory-model.md#98-memory-on-the-js-target), D-2293).
+
 Lists compare with `==` element by element and debug-print as `[1, 2]` (§3.13). `List<T>` satisfies `Compare` and `Show` when `T` does (§8.7, §8.8, D-064, D-136).
 
 ## Building

@@ -18,9 +18,10 @@ pub type Hasher
 - **Not for passwords.** These hashes are fast by design. A stored password needs a slow hash, such as Argon2 or scrypt, which this module does not have.
 - **`Hasher`.** A hash or an HMAC in progress, for data that comes in pieces, such as a file read in parts (D-2133). It is a value: [`update`](#update) and [`finish`](#finish) leave the hasher they are given usable, so two hashes can share a start. It holds the host's state, so it is a handle: `==` and hashing panic on it, its debug text is `<Hasher>`, and no constant may hold one (§3.13, §4.5, D-233). Inside a case of a property, [`update`](#update) and [`finish`](#finish) on a hasher made outside the case panic with `a Hasher from outside the case was used inside it`, as the other handles do ([`std::property`](property.md), D-2194).
 - **Results are `Bytes`.** Write them with [`hex::encode`](hex.md#encode) or [`base64::encode`](base64.md#encode). Compare a code that comes from outside with [`equal`](#equal), never `==` (D-2132, D-2134).
-- **Kernels.** The module's public functions are Cheby over eight private kernels, which use `ring` on native and the host's `crypto` on JS, `node:crypto` on Node and Bun and `crypto.subtle` in browsers, in `./digest.mjs`, which comes with M4 (D-986, D-2130). The kernels are effect-free and give the same bytes on every target, so constants may run them (D-537, D-2136).
+- **Kernels.** The module's public functions are Cheby over eight private kernels, which use `ring` on native and the host's `crypto` on JS, `node:crypto` on Node and Bun and `crypto.subtle` in browsers, in `./digest.mjs` (D-986, D-2130). The kernels are effect-free and give the same bytes on every target, so constants may run them (D-537, D-2136).
+- **In a browser.** `crypto.subtle` exists only on a page served over HTTPS or from the machine itself. On any other page every function that hashes panics with a message that says so, while `crc32`, `crc32_update`, `equal` and `output_length` work (D-2302). Hashing suspends the fiber there, since the browser answers with a `Promise`, and a `Hasher` keeps its bytes until `finish`.
 - **Windows.** Until M6, every function that hashes ends the program on Windows with a fatal runtime error, as `std::net` and `std::http` do there (D-714, D-983, D-2130). `crc32`, `crc32_update`, `equal` and `output_length` work.
-- **Tier.** The module is in tier 4, and ships on native before M4 (D-2130).
+- **Tier.** The module is in tier 4, and shipped on native before M4's JS side (D-2130).
 
 The costs are informative. Hashing costs O(n) in the length of the data.
 
@@ -97,7 +98,7 @@ pub fn update(hasher: Hasher, data: bytes::Bytes) -> Hasher
 
 Returns a hasher that has read what `hasher` has read and then `data`. `hasher` itself is unchanged (D-2133).
 
-- **Cost:** O(n) in the length of `data`. When nothing else holds `hasher`, the state is updated in place, and otherwise it is copied first, a few hundred bytes (D-525).
+- **Cost:** O(n) in the length of `data`. When nothing else holds `hasher`, the state is updated in place, and otherwise it is copied first, a few hundred bytes (D-525). On JS it is always copied (D-2302).
 
 ### `finish`
 

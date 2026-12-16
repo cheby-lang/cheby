@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## What this repository is
 
-The home of the Cheby programming language and its reference implementation, in the phase before 1.0. Milestones M1, the single-fiber core, M2, the runtime, and M3, AOT output and the build cache, are done (see the `Status` sections of `docs/plan/m1-core.md`, `docs/plan/m2-runtime.md` and `docs/plan/m3-aot-and-cache.md`). M4, the JavaScript backend, is next, and `tests/milestone` names it.
+The home of the Cheby programming language and its reference implementation, in the phase before 1.0. Milestones M1, the single-fiber core, M2, the runtime, and M3, AOT output and the build cache, are done (see the `Status` sections of `docs/plan/m1-core.md`, `docs/plan/m2-runtime.md` and `docs/plan/m3-aot-and-cache.md`). M4, the JavaScript backend, is in progress, and `tests/milestone` names it: the JavaScript target works, and the `Status` section of `docs/plan/m4-js.md` says what is left.
 
 Design documents:
 
@@ -20,8 +20,9 @@ Design documents:
 Implementation:
 
 - `crates/`: the Cargo workspace, 21 `cheby_*` crates (D-270, D-284). [`docs/plan/architecture.md`](docs/plan/architecture.md) describes each crate and the compiler pipeline.
-- `std/`: the standard library's Cheby sources, with their `test` blocks next to the code (D-479).
-- `tests/`: the conformance, UI, REPL and language server harnesses and their inputs, `tests/support` (shared harness code), `tests/milestone` and `tests/tree-sitter-cheby.rev`.
+- `std/`: the standard library's Cheby sources, with their `test` blocks next to the code (D-479), and its JavaScript kernels, the `.mjs` files.
+- `runtime-js/`: the JavaScript runtime, with its tests in `runtime-js/tests/`. [`docs/plan/js-backend.md`](docs/plan/js-backend.md) is the contract between it, the compiler and std's kernels.
+- `tests/`: the conformance, UI, REPL and language server harnesses and their inputs, `tests/support` (shared harness code), `tests/browser` (the browser smoke test), `tests/milestone` and `tests/tree-sitter-cheby.rev`.
 - `xtask/`: developer commands, run as `cargo xtask <command>`.
 - `dist/`: `install.sh` and `cargo-about`'s configuration for the release archives that `cargo xtask dist` builds and `.github/workflows/release.yml` publishes (D-2114, D-2118, D-2120).
 - `bench/gen`: the synthetic project generator for compile-speed budgets (D-291).
@@ -121,6 +122,9 @@ cargo xtask coverage              # decisions cited in the spec that no test nam
 cargo xtask decisions lint        # the decision log's form, every D-NNN names an entry, ADR numbers
 cargo xtask cross-check           # compiler parser against tree-sitter
 cargo xtask test-std              # std's own test blocks, one module at a time; std's warnings fail it
+cargo xtask test-std --target js  # the same tests on Node; `--host bun` on Bun
+cargo xtask test-browsers         # some examples in Chromium, Firefox and WebKit; needs Playwright
+node --test runtime-js/tests/*.test.mjs   # the JavaScript runtime's own tests; also `bun test`
 cargo xtask check-examples        # cheby check in every example
 # cheby fmt's form in std and the examples
 cargo run --locked -q -p cheby_cli -- fmt --check $(git ls-files 'std/*.cheby' 'docs/examples/*/src/*.cheby')
@@ -140,7 +144,7 @@ cargo check --manifest-path fuzz/Cargo.toml --bins --locked   # fuzz/Cargo.lock 
 
 - Tests run under [cargo-nextest](https://nexte.st), never `cargo test`, which is not supported (D-1553). Install it with `cargo install cargo-nextest --locked`. `cargo xtask test [ARGS]` builds the runtime archive, which `cheby build` links, then runs `cargo nextest run --workspace --locked ARGS` with one build cache shared by the whole run, and prints the harnesses' pending summary at the end (D-1554, D-1556, D-1950). A plain `cargo nextest run` works too, but every harness trial then compiles `std` from scratch, and the archive is as stale as the last `cargo build -p cheby_rt_exe` left it. Select tests with nextest's filters: `cargo xtask test -E 'binary_id(cheby_cli::ui)' deadlock`. `.config/nextest.toml` holds the configuration, and CI uses its `ci` profile (D-1558). `cargo xtask junit-report --html FILE` renders that profile's JUnit report as an HTML page, which CI shows in each job's summary and uploads (D-1559). Doctests do not run.
 - Locally, run only the tests a change can affect, and leave the whole suite to CI, which takes about 16 minutes. `cargo xtask affected` prints the commands of the list above that the uncommitted changes can fail, and `cargo xtask affected --run` runs them, each with its output in a file under `target/affected/`; `--base main` takes every change of the branch (D-1948). What it does by rule is this: A change to one std module, for example, needs its test blocks (`cargo xtask test-std io`), the UI tests and LSP goldens that name it (`cargo xtask test -E 'binary_id(cheby_cli::lsp)' completion`), the MIR and CLIF goldens that pin its code (`cargo xtask test -E 'package(cheby_driver) & test(/mir_of|clif_of|aot_001/)'`), and, when it adds or changes an `@external`, the checks of kernels against their declarations (`cargo xtask test -E 'package(cheby_runtime) & test(/kernels_match/)'`). Run the whole suite only for a broad change, such as one to the compiler or the runtime, or when asked.
-- The harnesses are test targets of `cheby_cli`: `conformance` (the examples), `ui` (`tests/ui/`), `repl` (`tests/repl/`) and `lsp` (`cheby lsp` over stdio, with its tests in `tests/lsp/`). Run one with `cargo xtask test -E 'binary_id(cheby_cli::<name>)'`. Their trial names start with the expectation, such as `[pass]` or `[pending]`, which changes with `tests/milestone`. A UI check test's `.stderr` golden is also the expected output of an `lsp` parity trial, so a changed golden can fail both harnesses.
+- The harnesses are test targets of `cheby_cli`: `conformance` (the examples), `ui` (`tests/ui/`), `repl` (`tests/repl/`) and `lsp` (`cheby lsp` over stdio, with its tests in `tests/lsp/`). Run one with `cargo xtask test -E 'binary_id(cheby_cli::<name>)'`. Their trial names start with the expectation, such as `[pass]` or `[pending]`, which changes with `tests/milestone`. From M4 every example and UI run test also has an `@js` trial, on `node` or the host that `CHEBY_JS_HOST` names, against the same goldens (D-2286). A UI check test's `.stderr` golden is also the expected output of an `lsp` parity trial, so a changed golden can fail both harnesses.
 - `tests/ui/` holds one rule per test, grouped by spec chapter. The header comment says whether the test must compile, fail or run. [`tests/ui/README.md`](tests/ui/README.md) documents every directive, and `// @decisions:` names the decisions a test pins, which `cargo xtask coverage` reads.
 - Send the output of a build, lint or test run to a file, then search the file: `cargo xtask test > "$LOG" 2>&1; grep -E 'FAIL|Summary' "$LOG"`. Never pipe cargo straight into `tail`, `head` or `grep`, because a filter that hides the line you need costs a second run. Run a command that may take more than a few minutes in the background, and never the same command twice without a change between the runs.
 - If a small rebuild takes minutes, count the entries of `target/debug/deps` before looking elsewhere. On macOS, rustc used to leave millions of stale `*.rcgu.o` files there, and every rustc lists the directory first. `.cargo/config.toml` now stops that, but a `RUSTFLAGS` variable turns its flag off. `cargo xtask doctor` counts them, and reports the tools of the list above that are missing or not at CI's version, a tree-sitter pin that the sibling checkouts do not share, worktrees whose directory is gone, and a stale runtime archive (D-1950). It changes nothing.

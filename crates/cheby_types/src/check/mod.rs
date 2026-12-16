@@ -57,8 +57,8 @@ use crate::infer::{InferCtxt, InferTy, TyVid, VarKind, contains_error};
 use crate::lower_ty::TyLowering;
 use crate::sig::{fn_decl, lower_fn_sig};
 use crate::thir::{
-    self, Body, Callee, ConstDef, EntryInfo, Expr, ExprId, ExprKind, External, FnDef, JsExternal, Lit, PatId,
-    PatKind, TestDef,
+    self, Body, Callee, ConstDef, EntryInfo, Expr, ExprId, ExprKind, External, FnDef, JsExternal,
+    Lit, PatId, PatKind, TestDef,
 };
 use crate::{TypesInput, consts, exhaust, has_error, targets, warnings};
 
