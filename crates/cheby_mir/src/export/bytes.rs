@@ -575,6 +575,7 @@ impl Writer {
                 self.js_value(value);
             }
         }
+        self.bool(callee.makes_handles);
         match callee.loc {
             Some(loc) => {
                 self.bool(true);
@@ -1594,6 +1595,7 @@ impl<'a> Reader<'a> {
                 1 => JsRet::Value(self.js_value()?),
                 _ => return None,
             },
+            makes_handles: self.bool()?,
             loc: if self.bool()? {
                 Some(StrId::from_u32(self.u32()?))
             } else {

@@ -51,10 +51,7 @@ pub enum Symbol {
     /// in the program.
     Item(Box<str>),
     /// An export of a file of `runtime-js/`.
-    Runtime {
-        file: Box<str>,
-        name: Box<str>,
-    },
+    Runtime { file: Box<str>, name: Box<str> },
     /// An export of a JS file that an `@external(js, …)` of `module` names:
     /// `file` is the specifier as it is written.
     Foreign {
@@ -82,7 +79,8 @@ pub struct Item {
     /// Where a function's name is, `path:line:column`, for the report of a
     /// stack overflow (D-2277).
     pub entry: Option<Box<str>>,
-    /// Whether the item's code can make a handle.
+    /// Whether the item's code can hand the program a handle that it did not
+    /// have. The link uses the code without counts when no item does.
     pub makes_handles: bool,
     /// The code without counts.
     pub body: Body,
@@ -162,7 +160,10 @@ pub struct Body {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Op {
     /// The next `.0` bytes of [`Body::text`], from `start`.
-    Text { start: u32, end: u32 },
+    Text {
+        start: u32,
+        end: u32,
+    },
     Sym(SymbolId),
     FnValue(SymbolId),
     /// [`Body::sites`]; the site's own ops follow, and the code goes on at
@@ -172,7 +173,10 @@ pub enum Op {
     /// at [`Func::end`].
     Func(u32),
     /// What follows comes from this line and column, from 1.
-    At { line: u32, column: u32 },
+    At {
+        line: u32,
+        column: u32,
+    },
 }
 
 /// A function of a [`Body`]. An item that is no function has an empty one at

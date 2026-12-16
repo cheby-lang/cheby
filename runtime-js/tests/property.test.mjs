@@ -16,6 +16,7 @@ import * as process from "../../std/process.mjs";
 import * as property from "../../std/property.mjs";
 import * as selector from "../../std/selector.mjs";
 import * as time from "../../std/time.mjs";
+import { started } from "./children.mjs";
 import { fn, outcome, value, wait } from "./fibers.mjs";
 
 const { scope_run$s: scopeRun } = fiber;
@@ -497,6 +498,19 @@ test("the temporary directories of a case go with it", async () => {
   });
   assert.equal(got.panic, null);
   assert.ok(!fs.existsSync(path));
+});
+
+test("the children of a case end with it", async () => {
+  let pid;
+  const before = performance.now();
+  const got = await oneCase(function* () {
+    const child = yield* started("sh", ["-c", "echo $$; exec sleep 100"]);
+    const line = yield* wait(process.sys_read_line(process.sys_output(child, 1)));
+    pid = Number(line.f0.f0);
+  });
+  assert.equal(got.panic, null);
+  assert.ok(performance.now() - before < 5000);
+  assert.throws(() => globalThis.process.kill(pid, 0), { code: "ESRCH" });
 });
 
 // The network of a case

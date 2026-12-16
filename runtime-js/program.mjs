@@ -49,25 +49,30 @@ let isRunning = false;
 export const start = async (main, options, name) => {
   const chosen = checked(options);
   if (isRunning) throw new Error("the program is already running");
-  const lack = $unfit();
-  if (lack !== null) {
+  const wrong = prepare(chosen, name);
+  if (wrong !== null) {
     const say = chosen.stderr ?? ((text) => console.error(text.trimEnd()));
-    say(`error: ${lack}\n`);
+    say(`error: ${wrong}\n`);
     return FAILURE;
   }
   isRunning = true;
   try {
-    $configure(chosen, name);
-    const wrong = readBacktrace();
-    if (wrong !== null) {
-      $writeErr(`error: ${wrong}\n`);
-      return FAILURE;
-    }
     const status = statusOf(await startRun(main));
     return $endStreams() !== null && status === SUCCESS ? FAILURE : status;
   } finally {
     isRunning = false;
   }
+};
+
+/**
+ * Checks the host and sets what the program `name` sees of it. Returns what is
+ * wrong, or null.
+ */
+export const prepare = (options, name) => {
+  const lack = $unfit();
+  if (lack !== null) return lack;
+  $configure(options, name);
+  return readBacktrace();
 };
 
 /** Ends the host's process with the status of `run`, for `main.mjs` (D-2272). */

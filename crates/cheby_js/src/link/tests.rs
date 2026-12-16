@@ -13,7 +13,7 @@ use crate::record::{
     Site, Span, Symbol, SymbolId,
 };
 use crate::test_support::build;
-use crate::values::{Code, Values};
+use crate::values::{Code, Values, undefined};
 
 /// A piece of code.
 #[derive(Clone)]
@@ -768,6 +768,100 @@ fn counts_are_written_only_for_a_program_with_handles() {
 
 // Files
 
+/// What the program `source` becomes in files, without the runtime's.
+fn generated(source: &str) -> String {
+    let built = build(&[("", source)], false, true);
+    let records: Vec<&Record> = built.records.iter().collect();
+    // The driver evaluates the constants. Their values do not matter here.
+    let mut constants = Values::new("app");
+    for name in undefined(&records, &[&built.main]) {
+        let mut code = Code::default();
+        code.push("undefined");
+        constants.add(name, code);
+    }
+    let constants = constants.finish();
+    let records: Vec<&Record> = records.into_iter().chain([&constants]).collect();
+    let entry = Entry::Main {
+        item: &built.main,
+        program: "app",
+    };
+    let linked = link(&records, &entry, true).unwrap();
+    let repo = repo();
+    let embedded = |place: &str| std::fs::read_to_string(repo.join(place)).ok();
+    let targets = linked.load(&mut Files::new(&embedded)).unwrap();
+    let files = linked
+        .directory(&targets, Maps::Linked, &|_| Some(""))
+        .unwrap();
+    for file in &files {
+        let linked = file.text.contains("sourceMappingURL");
+        assert_eq!(file.map.is_some(), linked, "{}", file.path);
+        assert_eq!(linked, file.path.ends_with(".cheby.mjs"), "{}", file.path);
+    }
+    files.into_iter().map(|f| f.text).collect()
+}
+
+#[test]
+fn a_program_without_handles_counts_nothing() {
+    let hello = "import std::io\n\nfn main() { io::println(\"hello\") }\n";
+    let pure = r#"
+import std::bigint
+import std::io
+import std::list
+import std::map
+import std::string
+
+type Tree {
+  Leaf,
+  Node(Tree, Int, Tree),
+}
+
+fn insert(tree: Tree, key: Int) -> Tree {
+  case tree {
+    Leaf => Node(Leaf, key, Leaf)
+    Node(left, k, right) when key < k => Node(insert(left, key), k, right)
+    Node(left, k, right) => Node(left, k, insert(right, key))
+  }
+}
+
+fn size(tree: Tree) -> Int {
+  case tree {
+    Leaf => 0
+    Node(left, _, right) => size(left) + 1 + size(right)
+  }
+}
+
+fn main() {
+  let xs = list::map(list::range(0, 9), fn(x) { x * 2 })
+  let tree = list::fold(xs, Leaf, insert)
+  let counts = map::upsert(map::new(), "a", fn(_) { size(tree) })
+  let words = list::sort(string::split("b a", " "))
+  let big = bigint::pow(bigint::from_int(2), 100)
+  io::eprintln("{counts:?} {words:?} {big}")
+}
+"#;
+    for source in [hello, pure] {
+        let text = generated(source);
+        assert!(!text.contains("$dup") && !text.contains("$drop"), "{text}");
+    }
+}
+
+#[test]
+fn a_program_with_a_handle_of_any_kind_is_counted() {
+    for (import, code) in [
+        ("channel", "channel::new::<Int>(0)"),
+        ("fiber", "fiber::scope(fn(_) { 1 })"),
+        ("context", "context::capture()"),
+        ("digest", "digest::new(digest::Sha256)"),
+    ] {
+        let source = format!(
+            "import std::{import}\nimport std::list\n\n\
+             fn main() {{\n  let made = {code}\n  let _ = list::length([made, made])\n}}\n"
+        );
+        let text = generated(&source);
+        assert!(text.contains("$dup("), "{import}: {text}");
+    }
+}
+
 /// Two modules: `app::shapes` has a value that needs a later one.
 fn two_modules() -> (Record, Record) {
     let mut shapes = App::new();
@@ -821,6 +915,25 @@ fn a_file_exports_what_others_use_and_orders_its_values() {
          export const run = (options) => $start(app$main, options, \"app\");\n"
     );
     assert_eq!(run(&linked, "main.mjs", ""), "[ 1 ] app$shapes$Box {}\n");
+}
+
+#[test]
+fn an_item_goes_to_the_file_of_its_home() {
+    let place = |home: &str| {
+        let mut app = App::new();
+        app.value("app$desc", &[Text("1")]).home = Some(home.into());
+        app.function(
+            "app$main",
+            "",
+            &[Text("\n  return "), Name("app$desc"), Text(";")],
+        );
+        let record = app.record("app");
+        let files = files(&main_of(&[&record], false));
+        let defines = |f: &&OutFile| f.text.contains("const app$desc = 1;");
+        files.values().find(defines).unwrap().path.clone()
+    };
+    assert_eq!(place("std::list"), "std/list.cheby.mjs");
+    assert_eq!(place(""), "app/main.cheby.mjs");
 }
 
 #[test]

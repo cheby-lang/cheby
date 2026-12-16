@@ -394,6 +394,7 @@ fn print_error(text: Local, target: Target) -> Rvalue {
                 std: true,
                 params: vec![JsParam::Plain(Repr::Value)],
                 ret: JsRet::Nil,
+                makes_handles: false,
                 loc: None,
             }),
             args: vec![Operand::Local(text)],

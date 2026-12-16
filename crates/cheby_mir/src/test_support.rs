@@ -103,7 +103,7 @@ pub(crate) enum Mode {
     /// when `counted`, as `Counted`; otherwise left as lowered.
     Release { counted: bool },
     /// As a build for `js` lowers and counts ([`MirOptions::for_js`]).
-    Js,
+    Js { release: bool },
 }
 
 impl Mode {
@@ -121,7 +121,7 @@ impl Mode {
     /// The target the units are lowered for.
     const fn target(self) -> crate::Target {
         match self {
-            Self::Js => crate::Target::Js,
+            Self::Js { .. } => crate::Target::Js,
             Self::Counted
             | Self::Uncounted
             | Self::Split { .. }
@@ -428,9 +428,10 @@ pub(crate) fn lower_std_inferred() -> Result<Lowered, String> {
     )
 }
 
-/// [`lower_source`] for `js`, with the `test` blocks ([`Mode::Js`]).
-pub(crate) fn lower_source_js(files: &[(&str, &str)]) -> Lowered {
-    lower_package_with("app", files, true, None, Mode::Js)
+/// [`lower_source`] for `js`, with the `test` blocks ([`Mode::Js`]), as a
+/// debug build or a release build counts it.
+pub(crate) fn lower_source_js(files: &[(&str, &str)], release: bool) -> Lowered {
+    lower_package_with("app", files, true, None, Mode::Js { release })
         .unwrap_or_else(|errors| panic!("front-end errors: {errors}"))
 }
 
@@ -662,7 +663,7 @@ const fn split_of(mode: Mode) -> Option<usize> {
         | Mode::Inferred { .. }
         | Mode::CountedWith(_)
         | Mode::LateBound
-        | Mode::Js
+        | Mode::Js { .. }
         | Mode::Release { .. } => None,
     }
 }
@@ -791,8 +792,15 @@ fn back_end(
         info: Some(&t.entry),
     }));
     push(lower_entries(&requests, &cx).unwrap());
-    if matches!(mode, Mode::Release { .. }) {
-        optimize_local(&mut units, modules, &cx.defs, checked, globals);
+    if matches!(mode, Mode::Release { .. } | Mode::Js { release: true }) {
+        optimize_local(
+            &mut units,
+            modules,
+            &cx.defs,
+            checked,
+            globals,
+            mode.target(),
+        );
     }
     // The facts each unit contributes, named through the whole build's
     // interfaces, and their union (D-969).
@@ -832,6 +840,7 @@ fn optimize_local(
     defs: &Defs<'_>,
     checked: &BTreeMap<ModuleId, (thir::Module, Vec<ModuleId>)>,
     globals: &Globals,
+    target: crate::Target,
 ) {
     if let Some(mut probe) = RELEASE_PROBE.with(|slot| slot.borrow_mut().take()) {
         probe(units, defs);
@@ -853,7 +862,7 @@ fn optimize_local(
     let each = |refs: &mut [&mut MirModule], step: &crate::export::LayerStep<'_>| {
         refs.iter_mut().map(|unit| step(unit)).collect()
     };
-    let passes = crate::inline::Passes::ALL;
+    let passes = crate::inline::Passes::of(&crate::ReleaseOptions::ALL, target);
     for unit in units.iter_mut().filter(|unit| local(unit)) {
         crate::fold_consts::fold_unit(unit, values);
     }
@@ -914,11 +923,11 @@ fn finish(
         Mode::Counted
         | Mode::Split { .. }
         | Mode::CountedWith(_)
-        | Mode::Js
+        | Mode::Js { .. }
         | Mode::Release { counted: true } => {
             let options = match mode {
                 Mode::CountedWith(options) => options,
-                Mode::Js => MirOptions::default().for_js(),
+                Mode::Js { .. } => MirOptions::default().for_js(),
                 Mode::Counted
                 | Mode::Uncounted
                 | Mode::Split { .. }

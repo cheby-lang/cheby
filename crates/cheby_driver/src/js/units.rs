@@ -18,7 +18,6 @@ pub(crate) enum Part<'a> {
     /// Its functions and types.
     Code,
     /// These `test` blocks of it.
-    #[expect(dead_code, reason = "`cheby test --target js` starts here")]
     Tests(&'a [&'a thir::TestDef]),
 }
 

@@ -103,7 +103,8 @@ const named = (c, name) => {
 /** One scope, which is also the handle `fiber::Scope`. */
 export class Scope extends $Handle {
   constructor(parent, owner) {
-    super();
+    // The scope around the whole program, or a detached fiber, is nobody's.
+    super(owner !== null);
     this.parent = parent;
     this.owner = owner;
     this.depth = parent === null ? 0 : parent.depth + 1;

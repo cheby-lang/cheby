@@ -19,6 +19,8 @@ use cheby_mir::fold_consts::ConstValues;
 use cheby_mir::{Const, Defs, MirOptions};
 use cheby_runtime::layout::FieldKind;
 
+use super::memo::Memo;
+use crate::cache::Hash128;
 use crate::frontend::Frontend;
 use crate::load_set::{Start, Summaries};
 
@@ -74,6 +76,8 @@ impl Evaluated {
 
 /// The constants `wanted`, and those that they share, as one record per
 /// module. `defined` tells the modules whose constants other records hold.
+/// A module's record comes from `memo` when its constants have the values
+/// that they had.
 ///
 /// # Errors
 ///
@@ -83,6 +87,7 @@ pub(crate) fn records(
     wanted: &[DefId],
     evaluated: &Evaluated,
     defined: &dyn Fn(ModuleId) -> bool,
+    memo: Option<&Memo<'_>>,
 ) -> Result<Vec<Record>, Ice> {
     let mut graphs: BTreeMap<Box<str>, ConstGraph> = BTreeMap::new();
     for image in &evaluated.images {
@@ -121,10 +126,6 @@ pub(crate) fn records(
             .ok_or_else(|| Ice::new(format!("the constant `{}` has no value", info.path)))?
             .clone();
         graph.absorb(&graphs)?;
-        let Some(ItemSig::Const(sig)) = item(info.def).map(|item| &item.sig) else {
-            return Err(Ice::new(format!("`{}` is no constant", info.path)));
-        };
-        graph.annotate(sig.ty, &types)?;
         let parts = graph.objects.iter().flat_map(ConstObject::parts);
         for part in parts.chain([&graph.root]) {
             if let ConstRef::Other { path, .. } = part {
@@ -146,22 +147,43 @@ pub(crate) fn records(
         globals: &front.globals,
     };
     // In the order of the evaluation, so a value follows those it mentions.
-    let mut modules: Vec<(ModuleId, Values)> = Vec::new();
+    let mut modules: Vec<(ModuleId, Vec<(&ConstInfo, ConstGraph)>)> = Vec::new();
     for info in &evaluated.infos {
-        let Some(graph) = printed.get(&*info.path) else {
+        let Some(graph) = printed.remove(&*info.path) else {
             continue;
         };
-        let known = modules.iter().position(|(m, _)| *m == info.def.module);
-        let at = known.unwrap_or(modules.len());
-        if known.is_none() {
-            let path = front.modules.try_get(info.def.module)?.path.to_string();
-            modules.push((info.def.module, Values::new(&path)));
-        }
-        if let Some((_, values)) = modules.get_mut(at) {
-            Printer::new(graph, &info.path, &defs, values)?.print()?;
+        let module = info.def.module;
+        match modules.iter_mut().find(|(m, _)| *m == module) {
+            Some((_, all)) => all.push((info, graph)),
+            None => modules.push((module, vec![(info, graph)])),
         }
     }
-    Ok(modules.into_iter().map(|(_, v)| v.finish()).collect())
+    let print = |module: ModuleId, all: &[(&ConstInfo, ConstGraph)]| {
+        let path = front.modules.try_get(module)?.path.to_string();
+        let mut values = Values::new(&path);
+        for (info, graph) in all {
+            let Some(ItemSig::Const(sig)) = item(info.def).map(|item| &item.sig) else {
+                return Err(Ice::new(format!("`{}` is no constant", info.path)));
+            };
+            let mut graph = graph.clone();
+            graph.annotate(sig.ty, &types)?;
+            Printer::new(&graph, &info.path, &defs, &mut values)?.print()?;
+        }
+        Ok(values.finish())
+    };
+    modules
+        .iter()
+        .map(|(module, all)| {
+            let Some(memo) = memo else {
+                return print(*module, all);
+            };
+            let graphs: Vec<&ConstGraph> = all.iter().map(|(_, graph)| graph).collect();
+            let values = Hash128::of(format!("{graphs:?}").as_bytes()).to_hex();
+            memo.record(*module, &format!("constants {values}"), || {
+                print(*module, all)
+            })
+        })
+        .collect()
 }
 
 /// The JS name of the constant at `path`, `geo::shapes::limit`.

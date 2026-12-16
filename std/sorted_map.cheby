@@ -961,7 +961,8 @@ test "the tree stays balanced through random inserts and removes" {
     }
   }
   fn next(seed: Int) -> Int {
-    (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+    // The product is an `Int` on every target.
+    seed * 48_271 % 2_147_483_647
   }
   // Inserts or removes `steps` pseudo-random keys below 500 in `m` and in
   // the reference `seen`, one remove for two inserts, checking the tree

@@ -46,6 +46,13 @@
 //! which nextest does not run); a missing or stale archive fails the
 //! test with the build's tool error and never skips it (D-929, D-930).
 //!
+//! Every test of `cheby run` and `cheby test` is also a trial `<name>@js` that
+//! runs the command with `--target js`, on `node` or the host that
+//! `CHEBY_JS_HOST` names, and compares the same goldens (D-2286,
+//! `cheby_test_support::js`). A test with `// @native-only: <reason>` or the
+//! flag `--reuse-report` has none. The trials are never blessed, and they are
+//! ignored where the host is missing.
+//!
 //! Every child, `cheby` or an executable, gets `CHEBY_CACHE` set to one
 //! fresh owner-only directory in the system's temporary directory that
 //! the harness creates when it starts and deletes when the run ends, also
@@ -84,7 +91,10 @@ use std::time::Duration;
 use cheby_test_support::cache::{FreshDir, HarnessCache};
 use cheby_test_support::milestone::{Expectation, POISON_ENV, Setting, Verdicts};
 use cheby_test_support::threads::RC_ENV;
-use cheby_test_support::ui::{self, Layout, Mode, RunCommand, RunInput, UiTest};
+use cheby_test_support::js::{self, JsHost};
+use cheby_test_support::ui::{
+    self, Layout, Mode, REUSE_REPORT_FLAG, RunCommand, RunInput, UiTest,
+};
 use cheby_test_support::{aot, bless_enabled, golden, platform, process, repo_root};
 use libtest_mimic::{Arguments, Trial};
 
@@ -99,8 +109,6 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 const COMPILE_ERROR_EXIT: i32 = 1;
 /// Exit code of a program whose root fiber panics (D-182).
 const PANIC_EXIT: i32 = 101;
-/// The flag whose tests always run under Perceus counting (D-717).
-const REUSE_REPORT_FLAG: &str = "--reuse-report";
 
 fn main() -> ExitCode {
     let args = Arguments::from_args();
@@ -115,9 +123,10 @@ fn main() -> ExitCode {
             // deleted when `main` and the last test that holds it are done,
             // whatever the tests' results.
             Arc::new(HarnessCache::create("ui")?),
+            JsHost::from_env()?,
         ))
     });
-    let (current, tests, verdicts, timeout, cache) = match setup {
+    let (current, tests, verdicts, timeout, cache, js) = match setup {
         Ok(setup) => setup,
         Err(message) => {
             eprintln!("UI harness: {message}");
@@ -135,6 +144,19 @@ fn main() -> ExitCode {
         eprintln!("UI harness: tests with `// @command: build` are ignored: {reason}");
     }
 
+    if let Err(reason) = &js {
+        eprintln!("UI harness: the `@js` trials are ignored: {reason}");
+    }
+
+    let js_trials: Vec<Trial> = tests
+        .iter()
+        .filter(|test| test.runs_on_js())
+        .map(|test| {
+            let host = js.as_ref().ok().copied();
+            js_trial(test.clone(), host, current, &verdicts, &cache, timeout)
+                .with_ignored_flag(bless || host.is_none() || platform::runs_skipped())
+        })
+        .collect();
     let trials = tests
         .into_iter()
         .map(|test| {
@@ -149,13 +171,14 @@ fn main() -> ExitCode {
                 || (test.builds_an_executable() && (bless || platform::executables_skipped()));
             Trial::test(name.clone(), move || {
                 let bless = bless && expectation != Expectation::Fail;
-                let result = run_test(&test, bless, &cache, timeout);
+                let result = run_test(&test, None, bless, &cache, timeout);
                 verdicts.judge(&name, test.header.milestone, expectation, result)?;
                 Ok(())
             })
             .with_kind(expectation.kind())
             .with_ignored_flag(skipped)
         })
+        .chain(js_trials)
         .collect();
 
     let conclusion = libtest_mimic::run(&args, trials);
@@ -165,16 +188,41 @@ fn main() -> ExitCode {
     conclusion.exit_code()
 }
 
+/// The trial `<name>@js` (D-2286), on `host` when the machine has it.
+fn js_trial(
+    test: UiTest,
+    host: Option<JsHost>,
+    current: Setting,
+    verdicts: &Verdicts,
+    cache: &Arc<HarnessCache>,
+    timeout: Duration,
+) -> Trial {
+    let milestone = js::milestone(test.header.milestone);
+    let expectation = current.expectation(milestone);
+    let name = js::trial_name(&test.name);
+    let verdicts = verdicts.clone();
+    let cache = Arc::clone(cache);
+    Trial::test(name.clone(), move || {
+        let host = host.unwrap_or(JsHost::Node);
+        let result = run_test(&test, Some(host), false, &cache, timeout);
+        verdicts.judge(&name, milestone, expectation, result)?;
+        Ok(())
+    })
+    .with_kind(expectation.kind())
+}
+
+/// Runs `test` on native, or on `js`.
 fn run_test(
     test: &UiTest,
+    js: Option<JsHost>,
     bless: bool,
     cache: &HarnessCache,
     timeout: Duration,
 ) -> Result<(), String> {
-    let (package, files) = make_package(test)?;
+    let (package, files) = make_package(test, js)?;
     let left = package.join("cheby.failures");
     let shipped = std::fs::read(&left).ok();
-    let result = check_package(test, bless, &package, &files, cache, timeout);
+    let result = check_package(test, js, bless, &package, &files, cache, timeout);
     // No trial may write a `cheby.failures` into its package (D-1828): a
     // trial that leaves one its test did not ship, or changes a shipped
     // one, fails though its goldens match, so a missing
@@ -206,6 +254,7 @@ fn packages_dir() -> PathBuf {
 
 fn check_package(
     test: &UiTest,
+    js: Option<JsHost>,
     bless: bool,
     package: &Path,
     files: &[ShownFile],
@@ -230,6 +279,7 @@ fn check_package(
         // `--color=never` keeps goldens plain even if the developer's
         // environment forces color (`CLICOLOR_FORCE`).
         cmd.args(["--color=never", command])
+            .args(js.iter().flat_map(|host| host.flags()))
             .args(&test.header.flags)
             .current_dir(package);
         // No trial writes `cheby.failures` into its package (D-1828), so a
@@ -276,6 +326,11 @@ fn check_package(
         golden::write(&stderr_golden, &stderr, false)?;
         return golden::write(&stdout_golden, &stdout, false);
     }
+    let comparable = |text: String| match js {
+        Some(_) => js::without_differences(&text),
+        None => text,
+    };
+    let (stderr, stdout) = (comparable(stderr), comparable(stdout));
     let expected_stderr = match golden::read(&stderr_golden)? {
         Some(golden) => golden,
         None if mode.fails_to_compile() => {
@@ -283,9 +338,9 @@ fn check_package(
         }
         None => String::new(),
     };
-    golden::compare("stderr", &expected_stderr, &stderr)?;
+    golden::compare("stderr", &comparable(expected_stderr), &stderr)?;
     let expected_stdout = golden::read(&stdout_golden)?.unwrap_or_default();
-    golden::compare("stdout", &expected_stdout, &stdout)
+    golden::compare("stdout", &comparable(expected_stdout), &stdout)
 }
 
 /// A build test (D-1026): `cheby --color=never build -o <tmp>/<name>` and
@@ -363,8 +418,13 @@ type ShownFile = (String, String);
 
 /// Writes the test's package into a fresh temporary directory and returns
 /// the directory, with the files whose paths are rewritten in the output.
-fn make_package(test: &UiTest) -> Result<(PathBuf, Vec<ShownFile>), String> {
-    let dir = packages_dir().join(test.name.replace('/', "__"));
+fn make_package(
+    test: &UiTest,
+    js: Option<JsHost>,
+) -> Result<(PathBuf, Vec<ShownFile>), String> {
+    // A test and its `@js` trial may run at once.
+    let suffix = js.map_or("", |_| js::SUFFIX);
+    let dir = packages_dir().join(format!("{}{suffix}", test.name.replace('/', "__")));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }

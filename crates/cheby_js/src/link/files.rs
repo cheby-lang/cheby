@@ -94,12 +94,15 @@ impl<'p, 'a> Layout<'p, 'a> {
         files.insert(main.to_owned(), Vec::new());
         for (n, code) in rendered.codes.iter().enumerate() {
             let entry = program.entry(code.def.item)?;
-            let module = entry.item.home.as_deref().unwrap_or(&entry.record.module);
-            let place = match entry.record.unit {
-                _ if entry.item.home.is_some() => module_place(module, false),
-                RecordUnit::Code => module_place(module, false),
-                RecordUnit::Tests => module_place(module, true),
-                RecordUnit::Entries => main.to_owned(),
+            // The descriptor of a built-in type has no module of its own, so
+            // it stays with the code that brought it.
+            let home = entry.item.home.as_deref().filter(|home| !home.is_empty());
+            let module = &entry.record.module;
+            let place = match (home, entry.record.unit) {
+                (Some(home), _) => module_place(home, false),
+                (None, RecordUnit::Code) => module_place(module, false),
+                (None, RecordUnit::Tests) => module_place(module, true),
+                (None, RecordUnit::Entries) => main.to_owned(),
             };
             files.entry(place.clone()).or_default().push(n);
             by_def.insert(code.def, (n, place));
@@ -191,10 +194,13 @@ impl<'p, 'a> Layout<'p, 'a> {
                 text.block(&format!("export {}", self.tail.text));
             }
             let map = match maps {
-                Maps::None => None,
-                Maps::Linked | Maps::Apart => Some(text.map(&origins, sources).to_json_string()),
+                Maps::Linked | Maps::Apart if !text.marks.is_empty() => {
+                    Some(text.map(&origins, sources).to_json_string())
+                }
+                // A file without code from a source needs no map.
+                Maps::None | Maps::Linked | Maps::Apart => None,
             };
-            if maps == Maps::Linked {
+            if map.is_some() && maps == Maps::Linked {
                 let name = place.rsplit_once('/').map_or(&**place, |(_, name)| name);
                 text.push(&["//# sourceMappingURL=", &url(name), ".map\n"]);
             }

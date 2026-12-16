@@ -216,12 +216,16 @@ impl Expr {
 
     /// The opposite of a condition.
     pub(crate) fn negated(self) -> Self {
-        match self {
-            Self::Bool(b) => Self::Bool(!b),
-            Self::Un(UnOp::Not, e) => *e,
-            Self::Bin(BinOp::Same, a, b) => Self::Bin(BinOp::NotSame, a, b),
-            Self::Bin(BinOp::NotSame, a, b) => Self::Bin(BinOp::Same, a, b),
-            e => Self::Un(UnOp::Not, Box::new(e)),
+        if let Self::Bool(b) = self {
+            Self::Bool(!b)
+        } else if let Self::Un(UnOp::Not, e) = self {
+            *e
+        } else if let Self::Bin(BinOp::Same, a, b) = self {
+            Self::Bin(BinOp::NotSame, a, b)
+        } else if let Self::Bin(BinOp::NotSame, a, b) = self {
+            Self::Bin(BinOp::Same, a, b)
+        } else {
+            Self::Un(UnOp::Not, Box::new(self))
         }
     }
 
@@ -395,14 +399,13 @@ pub(crate) fn ends(body: &[Stmt]) -> bool {
         | StmtKind::Continue(_)
         | StmtKind::Return(_)
         | StmtKind::Throw(_) => true,
-        StmtKind::If(_, a, b) => ends(a) && ends(b),
+        StmtKind::If(_, a, b) | StmtKind::Try(a, b) => ends(a) && ends(b),
         StmtKind::Switch(_, cases) => {
             cases.iter().any(|(values, _)| values.is_empty())
                 && cases.iter().all(|(_, body)| ends(body))
         }
         StmtKind::Block(label, body) => !breaks(body, *label) && ends(body),
         StmtKind::Loop(label, body) => !breaks(body, *label),
-        StmtKind::Try(a, b) => ends(a) && ends(b),
         StmtKind::Let(..) | StmtKind::Assign(..) | StmtKind::Store(..) | StmtKind::Expr(_) => false,
     })
 }

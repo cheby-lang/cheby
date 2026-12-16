@@ -944,7 +944,7 @@ impl<'c> Copier<'c> {
             if let (
                 Stmt::Assign {
                     dst,
-                    value: Rvalue::Call { .. },
+                    value: Rvalue::Call { .. } | Rvalue::CallJs { .. },
                 },
                 Stmt::Assign { dst: new, .. },
             ) = (s, &copied)

@@ -142,7 +142,7 @@ const descriptors = (a, b) => {
   if (a === b) return true;
   const x = a.n;
   const y = b.n;
-  if (x !== y && (x.n !== y.n || x.m !== y.m)) return false;
+  if (x !== y && (x.s !== y.s || x.m !== y.m)) return false;
   return a.a.length === b.a.length && a.a.every((part, i) => descriptors(part, b.a[i]));
 };
 
@@ -361,7 +361,7 @@ class Hasher extends $HashState {
   /** Writes a type descriptor. */
   descriptor(x) {
     this.word($hashString(x.n.m, this.key));
-    this.word($hashString(x.n.n, this.key));
+    this.word($hashString(x.n.s, this.key));
     this.word(x.a.length);
     for (const part of x.a) this.descriptor(part);
   }

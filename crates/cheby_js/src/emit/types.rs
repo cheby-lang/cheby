@@ -63,7 +63,11 @@ pub(super) fn emit(cx: &mut Unit<'_>, out: &mut Vec<Item>) -> Result<(), Ice> {
 }
 
 /// The items of one type.
-fn declared(cx: &mut Unit<'_>, mut ctors: Vec<&LayoutDesc>, out: &mut Vec<Item>) -> Result<(), Ice> {
+fn declared(
+    cx: &mut Unit<'_>,
+    mut ctors: Vec<&LayoutDesc>,
+    out: &mut Vec<Item>,
+) -> Result<(), Ice> {
     ctors.sort_by_key(|l| l.tag);
     let Some(first) = ctors.first() else {
         return Ok(());
@@ -265,7 +269,11 @@ pub(super) fn ctor_name(cx: &Unit<'_>, def: DefId) -> Result<String, Ice> {
 }
 
 /// A new object of the constructor `def`.
-pub(super) fn new_object(cx: &mut Unit<'_>, def: DefId, mut fields: Vec<Expr>) -> Result<Expr, Ice> {
+pub(super) fn new_object(
+    cx: &mut Unit<'_>,
+    def: DefId,
+    mut fields: Vec<Expr>,
+) -> Result<Expr, Ice> {
     let (class, tag) = match def {
         builtin::SOME => (cx.rt("$Option")?, Some(0)),
         builtin::OK => (cx.rt("$Result")?, Some(0)),

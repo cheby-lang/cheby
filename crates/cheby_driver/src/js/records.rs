@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use cheby_diag::SourceMap;
-use cheby_iface::{DefId, Ice, ModuleId};
+use cheby_iface::{DefId, DefKind, Ice, ModuleId};
 use cheby_js::record::Record;
 use cheby_mir::export::Exported;
 use cheby_mir::fold_consts::ConstValues;
@@ -66,15 +66,11 @@ pub(crate) fn constants(front: &Frontend, module: ModuleId) -> Result<Vec<DefId>
         .set
         .get(module)
         .ok_or_else(|| Ice::new(format!("module {module:?} has no interface")))?;
-    Ok(checked(front, module)?
-        .thir
-        .consts
-        .iter()
-        .map(|c| c.def)
-        .filter(|def| {
-            own.item(def.index)
-                .is_some_and(|item| item.targets.contains(Target::Js))
-        })
+    Ok(own
+        .items
+        .iter_enumerated()
+        .filter(|(_, item)| item.kind == DefKind::Const && item.targets.contains(Target::Js))
+        .map(|(index, _)| DefId { module, index })
         .collect())
 }
 
@@ -237,7 +233,7 @@ fn compute(std: &CheckedStd, mir: &MirOptions) -> Result<Whole, Ice> {
     }
     let evaluated = consts::evaluate(front, sources, &consts::starts(&wanted), *mir)?
         .map_err(|_| Ice::new("a constant of std does not evaluate"))?;
-    for record in consts::records(front, &wanted, &evaluated, &|_| false)? {
+    for record in consts::records(front, &wanted, &evaluated, &|_| false, None)? {
         records
             .entry(record.module.to_string())
             .or_default()
@@ -273,7 +269,7 @@ pub(crate) fn optimize(
 }
 
 /// The payload of one module's records.
-fn encode(records: &[Record]) -> Vec<u8> {
+pub(crate) fn encode(records: &[Record]) -> Vec<u8> {
     let mut w = Writer::new();
     w.len(records.len());
     for record in records {
@@ -285,7 +281,7 @@ fn encode(records: &[Record]) -> Vec<u8> {
 }
 
 /// The records of a payload, or `None` when it is damaged.
-fn decode(payload: &[u8]) -> Option<Vec<Record>> {
+pub(crate) fn decode(payload: &[u8]) -> Option<Vec<Record>> {
     let mut r = Reader::new(unsealed(payload)?);
     let records = (0..r.len()?)
         .map(|_| {

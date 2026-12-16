@@ -1,0 +1,124 @@
+module app
+
+fn app::node(_0: value) -> value check str#0 {
+  entry unwind bb2
+  str#0 = "src/main.cheby:8:4"
+bb0:
+  _1: value = call_js "./dom.mjs" "node"(borrow _0) -> external app::Node ; unwind bb2
+  drop _0
+  return _1
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+}
+
+fn app::show(_0: value, _1: int) -> value check str#0 {
+  entry unwind bb2
+  str#0 = "src/main.cheby:12:4"
+bb0:
+  call_js "./dom.mjs" "show"(borrow external _0, borrow _1) -> nil ; unwind bb2
+  drop _0
+  return const nil
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+}
+
+fn app::twice(_0: value) -> value check str#0 {
+  entry unwind bb2
+  str#0 = "src/main.cheby:14:4"
+bb0:
+  _1: value = box int const int 1
+  dup _0
+  _2: value = call _0(_1) ; unwind bb2
+  drop _2
+  _3: value = box int const int 2
+  tail_call _0(_3)
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+}
+
+fn app::main() -> value check str#0 {
+  entry unwind bb3
+  str#0 = "src/main.cheby:19:4"
+  str#1 = "a"
+  str#2 = "b"
+bb0:
+  _0: value = const str#1
+  _1: value = call app::node(_0) ; unwind bb3
+  _2: value = const str#2
+  dup _1
+  _3: value = alloc closure/1(const code <closure app::main#0>, _1) ; unwind bb6
+  dup _1
+  _13: value = _1
+  dup _3
+  _20: value = _3
+  drop _20
+  _15: value = call app::show(_13, const int 1) ; unwind bb8
+  goto bb2(_15)
+bb1(_4: value):
+  drop _4
+  call_js "./io.mjs" "println"(borrow _2) -> nil ; unwind bb8
+  drop _2
+  _10: value = _1
+  _12: value = _3
+  drop _12
+  tail_call app::show(_10, const int 3)
+bb2(_7: value):
+  drop _7
+  dup _1
+  _16: value = _1
+  dup _3
+  _19: value = _3
+  drop _19
+  _18: value = call app::show(_16, const int 2) ; unwind bb8
+  goto bb1(_18)
+bb3:
+  resume
+bb4:
+  drop _1
+  goto bb3()
+bb5:
+  drop _1
+  goto bb4()
+bb6:
+  drop _2
+  goto bb5()
+bb7:
+  drop _2
+  goto bb4()
+bb8:
+  drop _3
+  goto bb7()
+}
+
+fn closure app::main#0(_0: value, _1: value) -> value check str#0 {
+  entry unwind bb3
+  str#0 = "src/main.cheby:22:15"
+bb0:
+  _2: value = field _0.1 of closure/1
+  dup _2
+  drop _0
+  _3: int = unbox int _1
+  drop _1
+  tail_call app::show(_2, _3)
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+bb3:
+  drop _1
+  goto bb2()
+}
+
+callee app::node(value) -> value
+callee app::show(value, int) -> value
+callee app::twice(value) -> value

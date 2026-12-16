@@ -11,8 +11,8 @@
 
 use cheby_iface::{DefId, Ice, Idx};
 use cheby_mir::{
-    BlockId, Callee, FnKey, Function, Local, LocalDecl, Operand, PanicKind, Rvalue, Stmt,
-    StrId, Terminator,
+    BlockId, Callee, FnKey, Function, Local, LocalDecl, Operand, PanicKind, Rvalue, Stmt, StrId,
+    Terminator,
 };
 
 use crate::ast::At;
@@ -166,7 +166,7 @@ impl<'m> Cfg<'m> {
         cfg.add(f);
         let mut source = 0;
         while let Some(f) = cfg.sources.get(source).map(|s| s.f) {
-            for block in f.blocks.iter() {
+            for block in &f.blocks {
                 let node = cfg.node(cx, source, block)?;
                 cfg.nodes.push(node);
             }
@@ -295,7 +295,7 @@ impl<'m> Cfg<'m> {
     }
 
     /// Every parameter of a node with the argument of each jump to it.
-    fn arguments(&self) -> Vec<(usize, usize, Option<usize>)> {
+    pub(super) fn arguments(&self) -> Vec<(usize, usize, Option<usize>)> {
         let mut out = Vec::new();
         for (n, node) in self.nodes.iter().enumerate() {
             if let End::Goto(t, args) = node.end
@@ -463,6 +463,7 @@ impl<'m> Cfg<'m> {
             }
         }
         self.skip_unreachable();
+        self.join_lines()?;
         self.places = vec![Place::default(); self.nodes.len()];
         self.choose_copies()?;
         self.order()?;
@@ -505,8 +506,8 @@ impl<'m> Cfg<'m> {
         }
     }
 
-    /// Marks the nodes that are copied to each jump to them.
-    fn choose_copies(&mut self) -> Result<(), Ice> {
+    /// How many jumps of reachable nodes reach each node.
+    fn jumps(&self) -> Result<Vec<usize>, Ice> {
         let mut jumps = vec![0_usize; self.nodes.len()];
         let mut seen = vec![false; self.nodes.len()];
         let mut work = vec![self.entry];
@@ -524,6 +525,42 @@ impl<'m> Cfg<'m> {
                 work.push(t);
             }
         }
+        Ok(jumps)
+    }
+
+    /// Makes a node and the only one that jumps to it one node, so that a
+    /// value has its reader beside it.
+    fn join_lines(&mut self) -> Result<(), Ice> {
+        let jumps = self.jumps()?;
+        for n in 0..self.nodes.len() {
+            if jumps.get(n) == Some(&0) && n != self.entry {
+                continue;
+            }
+            while let End::Goto(t, _) = self.node_at(n)?.end {
+                let to = self.node_at(t)?;
+                let is_line = t != n
+                    && t != self.entry
+                    && jumps.get(t) == Some(&1)
+                    && to.source == self.node_at(n)?.source
+                    && to.params.iter().all(|&p| self.is_alias(p));
+                if !is_line {
+                    break;
+                }
+                let (end, end_at, end_pad) = (to.end.clone(), to.end_at, to.end_pad);
+                let node = self.nodes.get_mut(t).ok_or_else(|| missing("block"))?;
+                let steps = std::mem::take(&mut node.steps);
+                node.end = End::Unreachable;
+                let node = self.nodes.get_mut(n).ok_or_else(|| missing("block"))?;
+                node.steps.extend(steps);
+                (node.end, node.end_at, node.end_pad) = (end, end_at, end_pad);
+            }
+        }
+        Ok(())
+    }
+
+    /// Marks the nodes that are copied to each jump to them.
+    fn choose_copies(&mut self) -> Result<(), Ice> {
+        let jumps = self.jumps()?;
         // A copy has variables of its own, so nothing else may read them.
         let mut outside = vec![false; self.locals.len()];
         for n in 0..self.nodes.len() {
@@ -580,8 +617,8 @@ impl<'m> Cfg<'m> {
                 continue;
             };
             // Where a copied node is, is not known here.
-            let back = self.place(to)?.is_loop
-                && (self.place(n)?.copied || self.goes_back(n, to)?);
+            let back =
+                self.place(to)?.is_loop && (self.place(n)?.copied || self.goes_back(n, to)?);
             if back
                 && arg != Some(p)
                 && let Some(c) = self.changing.get_mut(p)
@@ -851,10 +888,10 @@ impl<'m> Cfg<'m> {
                 };
                 out.push(self.local(node.source, *l));
             }
-            next = match node.end {
-                End::Goto(t, _) => Some(t),
-                _ => None,
-            };
+            next = None;
+            if let End::Goto(t, _) = node.end {
+                next = Some(t);
+            }
         }
         Ok(out)
     }
@@ -895,13 +932,12 @@ impl<'m> Cfg<'m> {
         self.pinned.get(l).copied().unwrap_or(false)
     }
 
-    /// Counts the reads of each local and removes the steps whose result
-    /// nothing reads and that do nothing else.
-    fn remove_dead(&mut self) -> Result<(), Ice> {
+    /// How often each node is jumped to in the text, where a copied node is
+    /// written once per jump to it.
+    fn written_jumps(&self) -> Result<Vec<u32>, Ice> {
         let mut jumps = vec![0_u32; self.nodes.len()];
         for n in 0..self.nodes.len() {
             if self.place(n)?.number.is_some() {
-                // A copied node is written once per jump to it.
                 let mut work = self.node_at(n)?.end.targets();
                 while let Some(t) = work.pop() {
                     if let Some(j) = jumps.get_mut(t) {
@@ -913,9 +949,14 @@ impl<'m> Cfg<'m> {
                 }
             }
         }
+        Ok(jumps)
+    }
+
+    /// Finds the home of each local, and gives the node and the step that
+    /// define it, if it is no parameter.
+    fn find_homes(&mut self) -> Vec<Option<(usize, usize)>> {
         self.homes = vec![None; self.locals.len()];
         let mut steps: Vec<Option<(usize, usize)>> = vec![None; self.locals.len()];
-        let mut params: Vec<Vec<usize>> = vec![Vec::new(); self.locals.len()];
         for (n, node) in self.nodes.iter().enumerate() {
             for &p in &node.params {
                 if let Some(h) = self.homes.get_mut(p) {
@@ -932,6 +973,15 @@ impl<'m> Cfg<'m> {
                 }
             }
         }
+        steps
+    }
+
+    /// Counts the reads of each local and removes the steps whose result
+    /// nothing reads and that do nothing else.
+    fn remove_dead(&mut self) -> Result<(), Ice> {
+        let jumps = self.written_jumps()?;
+        let steps = self.find_homes();
+        let mut params: Vec<Vec<usize>> = vec![Vec::new(); self.locals.len()];
         self.reads = vec![Reads::default(); self.locals.len()];
         for n in 0..self.nodes.len() {
             if !self.is_used(n) {
@@ -1007,7 +1057,11 @@ impl<'m> Cfg<'m> {
             for x in lost {
                 let own = steps.get(x).copied().flatten().map(|(n, _)| n);
                 let here = steps.get(l).copied().flatten().map(|(n, _)| n);
-                let by = if own.is_some() && own == here { 1 } else { weight };
+                let by = if own.is_some() && own == here {
+                    1
+                } else {
+                    weight
+                };
                 if let Some(r) = self.reads.get_mut(x) {
                     r.count = r.count.saturating_sub(by);
                     if r.count == 0 {
@@ -1016,6 +1070,11 @@ impl<'m> Cfg<'m> {
                 }
             }
         }
+        self.remove_steps(&gone)
+    }
+
+    /// Removes the steps that define the locals in `gone`.
+    fn remove_steps(&mut self, gone: &[bool]) -> Result<(), Ice> {
         for n in 0..self.nodes.len() {
             let offset = self
                 .sources

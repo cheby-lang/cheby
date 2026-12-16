@@ -152,7 +152,9 @@ pub fn undefined<'a>(records: &[&'a Record], roots: &[&'a str]) -> BTreeSet<&'a 
         };
         for body in std::iter::once(&item.body).chain(&item.counted) {
             for id in mentioned(body) {
-                let symbol = usize::try_from(id.0).ok().and_then(|n| record.symbols.get(n));
+                let symbol = usize::try_from(id.0)
+                    .ok()
+                    .and_then(|n| record.symbols.get(n));
                 if let Some(Symbol::Item(name)) = symbol
                     && seen.insert(name)
                 {
@@ -197,7 +199,9 @@ mod tests {
         values.add("unused", unused);
         let record = values.finish();
         assert_eq!(
-            undefined(&[&record], &["main"]).into_iter().collect::<Vec<_>>(),
+            undefined(&[&record], &["main"])
+                .into_iter()
+                .collect::<Vec<_>>(),
             ["geo$limit"]
         );
         assert_eq!(part_name("geo", "limit", 1), "geo$limit$$k1");

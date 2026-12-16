@@ -46,7 +46,7 @@ pub(super) fn strip(body: &mut Block, idle: Idle) {
         return;
     };
     match &mut last.kind {
-        StmtKind::If(_, a, b) => {
+        StmtKind::If(_, a, b) | StmtKind::Try(a, b) => {
             strip(a, idle);
             strip(b, idle);
         }
@@ -56,10 +56,6 @@ pub(super) fn strip(body: &mut Block, idle: Idle) {
             }
         }
         StmtKind::Block(_, b) => strip(b, idle),
-        StmtKind::Try(a, b) => {
-            strip(a, idle);
-            strip(b, idle);
-        }
         // The end of a loop's body is not the end of the loop.
         StmtKind::Loop(..)
         | StmtKind::Let(..)

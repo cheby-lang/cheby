@@ -77,7 +77,10 @@ fn plain(built: &Built, counted: bool) -> String {
             match symbol {
                 Symbol::Item(_) => {}
                 Symbol::Runtime { file, name } => {
-                    imports.insert((name.to_string(), format!("{}/runtime-js/{file}", root.display())));
+                    imports.insert((
+                        name.to_string(),
+                        format!("{}/runtime-js/{file}", root.display()),
+                    ));
                 }
                 Symbol::Foreign { module, file, name } => {
                     let path = module.replace("::", "/");
@@ -89,8 +92,14 @@ fn plain(built: &Built, counted: bool) -> String {
             }
         }
     }
-    imports.insert(("$Float".to_owned(), format!("{}/runtime-js/rt.mjs", root.display())));
-    imports.insert(("$F32".to_owned(), format!("{}/runtime-js/rt.mjs", root.display())));
+    imports.insert((
+        "$Float".to_owned(),
+        format!("{}/runtime-js/rt.mjs", root.display()),
+    ));
+    imports.insert((
+        "$F32".to_owned(),
+        format!("{}/runtime-js/rt.mjs", root.display()),
+    ));
     let mut out = String::new();
     for (name, file) in imports {
         writeln!(out, "import {{ {name} }} from {};", quoted(&file)).unwrap();
@@ -147,11 +156,11 @@ impl Plain<'_> {
     fn ops(&mut self, mut at: u32, end: u32) {
         while at < end {
             let op = self.body.ops[usize::try_from(at).unwrap()];
-            at += 1;
+            at = at.saturating_add(1);
             match op {
                 Op::Text { start, end } => {
                     let range = usize::try_from(start).unwrap()..usize::try_from(end).unwrap();
-                    self.out.push_str(&self.body.text[range]);
+                    self.out.push_str(self.body.text.get(range).unwrap());
                 }
                 Op::Sym(id) => self.out.push_str(&self.symbol(id)),
                 Op::FnValue(id) => {
@@ -193,8 +202,8 @@ fn node(name: &str, code: &str, args: &[&str]) -> String {
     let file = dir.join(format!("{name}.mjs"));
     std::fs::write(&file, code).unwrap();
     let out = Command::new("node").args(args).arg(&file).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).into_owned()
-        + &String::from_utf8_lossy(&out.stderr);
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
     if std::env::var_os("CHEBY_JS_KEEP").is_none() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -212,7 +221,6 @@ fn own(built: &Built) -> String {
             .cloned()
             .collect(),
         main: String::new(),
-        tests: Vec::new(),
         consts: Vec::new(),
         dump: String::new(),
     };
@@ -225,15 +233,15 @@ fn own(built: &Built) -> String {
 
 #[test]
 fn all_of_std_parses() {
-    let mut modules: Vec<String> = std::fs::read_dir(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
-    )
-    .unwrap()
-    .filter_map(|e| {
-        let name = e.unwrap().file_name().to_string_lossy().into_owned();
-        name.strip_suffix(".cheby").map(|m| format!("import std::{m}"))
-    })
-    .collect();
+    let mut modules: Vec<String> =
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"))
+            .unwrap()
+            .filter_map(|e| {
+                let name = e.unwrap().file_name().to_string_lossy().into_owned();
+                name.strip_suffix(".cheby")
+                    .map(|m| format!("import std::{m}"))
+            })
+            .collect();
     modules.sort();
     let source = format!("{}\n\nfn main() {{\n  Nil\n}}\n", modules.join("\n"));
     let built = build(&[("", &source)], false, false);

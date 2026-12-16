@@ -10,8 +10,13 @@
 mod consts;
 mod embedded;
 mod host;
+mod memo;
 mod output;
 mod records;
+pub(crate) mod test;
+pub(crate) mod test_build;
+#[cfg(test)]
+mod tests;
 mod units;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +42,7 @@ use crate::cache::index::CommandFamily;
 use crate::frontend::{self, Frontend};
 use crate::load_set::Start;
 use crate::{BuildOptions, BuildOutcome, Cache, CheckOutput, Error, Origin, RunOptions};
+use memo::Memo;
 use output::Tree;
 use units::Part;
 
@@ -253,12 +259,37 @@ fn compile(
     wanted: Wanted,
     cache: &Cache,
 ) -> Result<Compiled, Error> {
+    let once = |warm| {
+        compile_once(
+            origin,
+            module_path,
+            deny_warnings,
+            profile,
+            wanted,
+            (cache, warm),
+        )
+    };
+    match once(true)? {
+        Some(compiled) => Ok(compiled),
+        None => once(false)?.ok_or_else(|| Ice::new("a build started again twice").into()),
+    }
+}
+
+/// [`compile`]. With `warm` it checks only the modules of the package that
+/// changed, and gives `None` when that was not enough: when it needs the body
+/// of another, or fails, since a message may need one too.
+fn compile_once(
+    origin: Origin<'_>,
+    module_path: Option<&str>,
+    deny_warnings: bool,
+    profile: Profile,
+    wanted: Wanted,
+    (cache, warm): (&Cache, bool),
+) -> Result<Option<Compiled>, Error> {
     let mut out = CheckOutput {
         deny_warnings,
         ..CheckOutput::default()
     };
-    // Std comes from its front records, and every module of the package is
-    // checked.
     let front = crate::front_end_family(
         origin,
         frontend::Mode::Build,
@@ -266,11 +297,11 @@ fn compile(
         Some(Target::Js),
         &mut out,
         Some(cache),
-        Some((true, module_path, profile)),
+        Some((!warm, module_path, profile)),
     )?;
     out.sources.sort(&mut out.diagnostics);
     let Some((front, package)) = front.filter(|_| !out.has_errors()) else {
-        return Ok(Compiled::Failed(out));
+        return Ok(Some(Compiled::Failed(out)));
     };
     let build = Build {
         root: origin.root(),
@@ -278,7 +309,7 @@ fn compile(
         out: &out,
         mir: crate::backend::mir_options_for(profile)?,
         wanted,
-        cache,
+        cache: Some(cache),
     };
     let made = if wanted.library && module_path.is_none() && front.package_kind == Kind::Library {
         build.library()
@@ -287,14 +318,15 @@ fn compile(
         build.program(module, &package)
     };
     match made {
-        Ok(made) => Ok(Compiled::Ready {
+        Ok(made) => Ok(Some(Compiled::Ready {
             output: out,
             package,
             made,
-        }),
+        })),
+        Err(_) if !front.warm.is_empty() => Ok(None),
         Err(Failure::Diagnostics(diagnostics)) => {
             crate::report_back_end(&mut out, diagnostics);
-            Ok(Compiled::Failed(out))
+            Ok(Some(Compiled::Failed(out)))
         }
         Err(Failure::Error(error)) => Err(error),
     }
@@ -349,7 +381,8 @@ struct Build<'a> {
     out: &'a CheckOutput,
     mir: MirOptions,
     wanted: Wanted,
-    cache: &'a Cache,
+    /// Std's records are computed in this process without one.
+    cache: Option<&'a Cache>,
 }
 
 impl Build<'_> {
@@ -374,7 +407,7 @@ impl Build<'_> {
         let mut loaded = front.order.clone();
         loaded.sort_unstable();
         let entries = records::emit(front, None, &loaded, &unit)?;
-        let modules = self.closure(module)?;
+        let modules = self.closure(&[module]);
         // A release build folds the values of its constants into their
         // readers, so it evaluates them first, as on native.
         let first = match self.mir.release {
@@ -393,7 +426,11 @@ impl Build<'_> {
         all.extend(self.constants(&wanted, first)?);
         let embedded = |place: &str| embedded::find(place).map(str::to_owned);
         let mut files = self.files(&embedded)?;
-        self.link(&all, &root, &mut files, package)
+        let entry = link::Entry::Main {
+            item: &root,
+            program: package,
+        };
+        self.link(&all, &entry, &mut files)
     }
 
     /// Compiles every module of a library and evaluates its constants, which
@@ -425,16 +462,14 @@ impl Build<'_> {
             .collect()
     }
 
-    /// The modules outside std that `module` imports, itself included, in
-    /// build order.
-    fn closure(&self, module: ModuleId) -> Result<Vec<ModuleId>, Ice> {
-        // A module's dependencies are transitive.
-        let deps: BTreeSet<ModuleId> = crate::backend::checked(self.front, module)?
-            .deps
-            .iter()
-            .copied()
-            .collect();
-        Ok(self.package_modules(|m| m == module || deps.contains(&m)))
+    /// The modules outside std that `modules` import, themselves included,
+    /// in build order.
+    fn closure(&self, modules: &[ModuleId]) -> Vec<ModuleId> {
+        let mut all: BTreeSet<ModuleId> = modules.iter().copied().collect();
+        for &module in modules {
+            all.extend(memo::imported(self.front, module));
+        }
+        self.package_modules(|module| all.contains(&module))
     }
 
     /// The records of `modules` and of the std modules that the package
@@ -450,8 +485,9 @@ impl Build<'_> {
             .into_iter()
             .map(|module| Ok(front.modules.try_get(module)?.path.to_string()))
             .collect::<Result<Vec<String>, Ice>>()?;
-        let share = self.cache.store.share();
-        let std = records::of_std(&std, Some((&share, self.cache.reads)), &self.mir)?;
+        let cache = self.cache.map(|cache| (cache.store.share(), cache.reads));
+        let cache = cache.as_ref().map(|(share, reads)| (share, *reads));
+        let std = records::of_std(&std, cache, &self.mir)?;
         let mut all = std.records;
         if let Some(levers) = self.mir.release.filter(|levers| levers.inline) {
             let mut units = units::lower_all(front, sources, modules)?;
@@ -465,9 +501,14 @@ impl Build<'_> {
             let units = modules.iter().copied().zip(units).collect();
             all.extend(records::of_optimized(front, units, &self.mir)?);
         } else {
+            let memo = Memo::new(front, self.cache, self.mir);
             let own: Vec<Result<Record, Ice>> = modules
                 .par_iter()
-                .map(|&module| records::record_of(front, sources, module, &Part::Code, &self.mir))
+                .map(|&module| {
+                    memo.record(module, "code", || {
+                        records::record_of(front, sources, module, &Part::Code, &self.mir)
+                    })
+                })
                 .collect();
             for record in own {
                 all.push(record?);
@@ -520,24 +561,21 @@ impl Build<'_> {
             None => self.evaluate(&consts::starts(wanted))?,
         };
         let is_std = |module| crate::backend::is_std(self.front, module);
-        Ok(consts::records(self.front, wanted, &evaluated, &is_std)?)
+        let memo = Memo::new(self.front, self.cache, self.mir);
+        let records = consts::records(self.front, wanted, &evaluated, &is_std, Some(&memo))?;
+        Ok(records)
     }
 
-    /// The files of the program whose items `all` defines and whose entry is
-    /// `root`.
+    /// The files of the program whose items `all` defines and that starts at
+    /// `entry`.
     fn link(
         &self,
         all: &[Record],
-        root: &str,
+        entry: &link::Entry<'_>,
         files: &mut Files<'_>,
-        package: &str,
     ) -> Result<Made, Failure> {
-        let entry = link::Entry::Main {
-            item: root,
-            program: package,
-        };
         let all: Vec<&Record> = all.iter().collect();
-        let linked = link::link(&all, &entry, self.wanted.maps != link::Maps::None)?;
+        let linked = link::link(&all, entry, self.wanted.maps != link::Maps::None)?;
         let targets = linked.load(files).map_err(|errors| {
             let text: Vec<String> = errors
                 .iter()

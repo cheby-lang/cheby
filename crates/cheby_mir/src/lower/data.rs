@@ -156,7 +156,7 @@ impl BodyCx<'_, '_> {
                 tag: desc.tag,
                 layout: desc.layout,
                 index,
-                offset: field.offset,
+                offset: self.place_of(field.offset, index),
                 repr: field.repr,
                 type_def: desc.type_def,
             });
@@ -182,6 +182,15 @@ impl BodyCx<'_, '_> {
         }
         self.switch_to(join)?;
         Ok(Some(Operand::Local(result)))
+    }
+
+    /// Where an object holds its field `index`, for [`group_reads`]: at
+    /// `offset` in memory, but an object of `js` has numbered fields.
+    fn place_of(&self, offset: i32, index: u32) -> i32 {
+        match self.cx.target {
+            crate::Target::Native => offset,
+            crate::Target::Js => i32::try_from(index).unwrap_or(i32::MAX),
+        }
     }
 
     /// `T { ..base, fields }` (D-156, D-501): `base`, then the new values
@@ -261,7 +270,7 @@ impl BodyCx<'_, '_> {
                     tag: desc.tag,
                     layout: desc.layout,
                     index,
-                    offset: f.offset,
+                    offset: self.place_of(f.offset, index),
                     repr: f.repr,
                     type_def: desc.type_def,
                 });
@@ -661,7 +670,7 @@ struct Read {
     layout: LayoutRef,
     /// The field's declaration index.
     index: u32,
-    /// The field's byte offset.
+    /// The field's byte offset, or on `js` its index.
     offset: i32,
     repr: Repr,
     type_def: DefId,

@@ -184,6 +184,12 @@ enum Cmd {
             value_parser = clap::value_parser!(i64).range(0..=MAX_SEED)
         )]
         seed: i64,
+        /// Run the tests on this target (D-2286)
+        #[arg(long, default_value = "native", value_parser = ["native", "js"])]
+        target: String,
+        /// The host of `--target js`; `node` without it
+        #[arg(long, value_parser = ["node", "bun"])]
+        host: Option<String>,
     },
     /// Measure compile speed on generated projects (D-247)
     BenchCompile(bench::Args),
@@ -237,7 +243,10 @@ fn main() -> ExitCode {
             filter,
             release,
             seed,
-        } => test_std(filter.as_deref(), release, seed),
+            target,
+            host,
+        } => js_host(&target, host.as_deref())
+            .and_then(|js| test_std(filter.as_deref(), release, seed, js)),
         Cmd::BenchCompile(args) => bench::run(&root, &args),
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),
@@ -279,15 +288,21 @@ fn bless(root: &Path, filter: Option<&str>) -> Result<(), String> {
 /// block per failure, and the counts per module and in total. Fails when a
 /// test failed or did not build, or a std module has a warning (D-1955).
 /// With `release`, the tests are built in the release profile. Every
-/// test's properties run with `seed` (D-1983).
-fn test_std(filter: Option<&str>, release: bool, seed: i64) -> Result<(), String> {
+/// test's properties run with `seed` (D-1983). With `js` they run on that
+/// host (D-2286).
+fn test_std(
+    filter: Option<&str>,
+    release: bool,
+    seed: i64,
+    js: Option<cheby_driver::Host>,
+) -> Result<(), String> {
     let profile = if release {
         cheby_driver::Profile::Release
     } else {
         cheby_driver::Profile::Debug
     };
     let report =
-        cheby_driver::test_std_in(filter, profile, seed).map_err(|e| e.message().to_owned())?;
+        cheby_driver::test_std_in(filter, profile, seed, js).map_err(|e| e.message().to_owned())?;
     print!("{}", report.render());
     if report.success() {
         Ok(())
@@ -301,6 +316,16 @@ fn test_std(filter: Option<&str>, release: bool, seed: i64) -> Result<(), String
             "{} std tests failed, {} did not build, and std has {warnings}",
             counts.failed, counts.not_built
         ))
+    }
+}
+
+/// The host that `--target` and `--host` choose, or `None` for `native`.
+fn js_host(target: &str, host: Option<&str>) -> Result<Option<cheby_driver::Host>, String> {
+    match (target, host) {
+        ("native", None) => Ok(None),
+        ("native", Some(_)) => Err("`--host` needs `--target js`".to_owned()),
+        (_, Some("bun")) => Ok(Some(cheby_driver::Host::Bun)),
+        (_, _) => Ok(Some(cheby_driver::Host::Node)),
     }
 }
 
@@ -487,7 +512,7 @@ mod tests {
 
     use clap::Parser as _;
 
-    use super::{Cli, Cmd, MAX_SEED};
+    use super::{Cli, Cmd, MAX_SEED, js_host};
 
     /// The filter, the release flag and the seed of a `test-std` command
     /// line with `args`, or `None` when it does not parse.
@@ -497,10 +522,13 @@ mod tests {
             filter,
             release,
             seed,
+            target,
+            host,
         } = cli.command
         else {
             panic!("not test-std: {:?}", cli.command);
         };
+        assert_eq!(js_host(&target, host.as_deref()), Ok(None));
         Some((filter, release, seed))
     }
 
@@ -520,6 +548,16 @@ mod tests {
         for wrong in ["9007199254740992", "-1", "random", "1.5", ""] {
             assert_eq!(test_std(&["--seed", wrong]), None, "--seed {wrong}");
         }
+    }
+
+    /// `--target js` runs on Node without `--host`, which `native` refuses.
+    #[test]
+    fn std_tests_take_a_js_host() {
+        use cheby_driver::Host;
+
+        assert_eq!(js_host("js", None), Ok(Some(Host::Node)));
+        assert_eq!(js_host("js", Some("bun")), Ok(Some(Host::Bun)));
+        assert!(js_host("native", Some("node")).is_err());
     }
 
     /// A negative seed is read as the flag's value and reports the range,

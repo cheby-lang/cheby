@@ -10,10 +10,11 @@
 //! stack, and a reader takes them only when that keeps their order.
 
 use cheby_iface::{Ice, TyKind};
-use cheby_mir::{FnKey, Function, LayoutRef, Local, Operand, Repr, Stmt, StrId};
+use cheby_mir::{EntryKind, FnKey, Function, LayoutRef, Local, Operand, Repr, Stmt, StrId};
 
 use crate::ast::{At, BinOp, Expr, Func, Label, StmtKind, Var};
 use crate::emit::cfg::{Cfg, End, Step};
+use crate::emit::cursor;
 use crate::emit::tidy;
 use crate::emit::unwind::Owned;
 use crate::emit::{Block, ItemCx, Unit, arith, holds, rvalue};
@@ -69,6 +70,15 @@ pub(super) enum Val {
     Hole(Expr, Slot),
 }
 
+/// A value that a function value captured.
+#[derive(Clone, Debug)]
+pub(super) struct Capture {
+    pub(super) expr: Expr,
+    pub(super) known: Vec<Atom>,
+    /// Whether it may hold a handle.
+    pub(super) holds: bool,
+}
+
 /// A function value.
 #[derive(Debug)]
 pub(super) struct FnValue {
@@ -111,7 +121,7 @@ pub(super) struct Builder<'c, 'a> {
     many_holes: bool,
     /// The running function value, with what it captured.
     pub(super) this: Option<usize>,
-    pub(super) env: Vec<(Expr, Vec<Atom>)>,
+    pub(super) env: Vec<Capture>,
     pub(super) names_itself: bool,
     pub(super) owned: Owned,
     /// The list that was taken apart last, and the place of its head.
@@ -124,7 +134,7 @@ pub(super) fn item_function<'a>(
     item: &mut ItemCx,
     f: &'a Function,
 ) -> Result<(Vec<Var>, Block), Ice> {
-    let mut b = Builder::new(cx, item, f)?;
+    let mut b = Builder::new(cx, item, f, None)?;
     let mut params = Vec::with_capacity(f.params.len());
     for (n, &p) in f.params.iter().enumerate() {
         let l = b.cfg.local(0, p);
@@ -143,7 +153,7 @@ pub(super) fn function_value(
     cx: &mut Unit<'_>,
     item: &mut ItemCx,
     key: FnKey,
-    env: Vec<(Expr, Vec<Atom>)>,
+    env: Vec<Capture>,
     this: Expr,
 ) -> Result<FnValue, Ice> {
     if let FnKey::ValueShim(def) = key
@@ -158,17 +168,19 @@ pub(super) fn function_value(
     }
     let f = cx.function_of(key)?;
     let id = item.func();
-    let mut b = Builder::new(cx, item, f)?;
+    let held: Vec<bool> = env.iter().map(|c| c.holds).collect();
+    let mut b = Builder::new(cx, item, f, Some(&held))?;
     let mut locals = f.params.iter().map(|&p| b.cfg.local(0, p));
     let own = locals
         .next()
         .ok_or_else(|| Ice::new("a closure without its own value"))?;
     let locals: Vec<usize> = locals.collect();
     b.this = Some(own);
-    b.steady.extend(env.iter().filter_map(|(e, _)| match e {
-        Expr::Var(v) => Some(*v),
-        _ => None,
-    }));
+    for c in &env {
+        if let Expr::Var(v) = &c.expr {
+            b.steady.push(*v);
+        }
+    }
     b.env = env;
     b.set(own, Val::Atom(this))?;
     b.know(own, vec![Atom::Func(id)]);
@@ -185,16 +197,25 @@ pub(super) fn function_value(
 }
 
 impl<'c, 'a> Builder<'c, 'a> {
-    fn new(cx: &'c mut Unit<'a>, item: &'c mut ItemCx, f: &'a Function) -> Result<Self, Ice> {
+    /// The builder of `f`. For the code of a function value, `held` says which
+    /// of its captures may hold a handle.
+    fn new(
+        cx: &'c mut Unit<'a>,
+        item: &'c mut ItemCx,
+        f: &'a Function,
+        held: Option<&[bool]>,
+    ) -> Result<Self, Ice> {
         let mut cfg = Cfg::new(cx, f)?;
         let counts = if item.counted {
-            holds::locals(cx, &cfg)
+            holds::locals(cx, &cfg, held)
         } else {
             vec![false; cfg.locals.len()]
         };
         cfg.analyze(&counts)?;
         if !cfg.reducible {
-            return Err(Ice::new("the graph of a function has a loop with two entries"));
+            return Err(Ice::new(
+                "the graph of a function has a loop with two entries",
+            ));
         }
         let mut slots: Vec<Slot> = Vec::new();
         for (layout, field) in cfg.holes() {
@@ -239,7 +260,18 @@ impl<'c, 'a> Builder<'c, 'a> {
         self.tree(self.cfg.entry)?;
         self.flush()?;
         let body = std::mem::take(&mut self.out);
-        let body = self.guarded(tidy::function(body))?;
+        let mut body = tidy::function(body);
+        let list = |name: &str| crate::record::Symbol::Runtime {
+            file: "list.mjs".into(),
+            name: name.into(),
+        };
+        if let (Some(at), Some(slice)) = (
+            self.cx.symbols.known(&list("$listAt")),
+            self.cx.symbols.known(&list("$listSlice")),
+        ) {
+            cursor::lists(&mut body, cursor::Lists { at, slice }, self.item)?;
+        }
+        let body = self.guarded(body)?;
         Ok((body, self.names_itself))
     }
 
@@ -413,10 +445,12 @@ impl<'c, 'a> Builder<'c, 'a> {
             .ok_or_else(|| Ice::new("a local without a place"))?;
         match slot {
             Val::Atom(e) => Ok(e.clone()),
-            Val::Deferred(_) => match std::mem::replace(slot, Val::Gone) {
-                Val::Deferred(e) => Ok(e),
-                _ => Err(Ice::new("a value was lost")),
-            },
+            Val::Deferred(_) => {
+                let Val::Deferred(e) = std::mem::replace(slot, Val::Gone) else {
+                    return Err(Ice::new("a value was lost"));
+                };
+                Ok(e)
+            }
             Val::Pending => {
                 *slot = Val::Gone;
                 let at = self
@@ -504,20 +538,21 @@ impl<'c, 'a> Builder<'c, 'a> {
 
     /// `e` as a name or a literal that a function value can read later.
     pub(super) fn captured(&mut self, e: Expr) -> Result<Expr, Ice> {
-        match e {
-            Expr::Var(v) if self.changing.contains(&v) => {
-                let name = self
-                    .item
-                    .vars
-                    .get(usize::try_from(v.0).unwrap_or(usize::MAX))
-                    .cloned()
-                    .flatten();
-                let copy = self.item.var(name)?;
-                self.emit(StmtKind::Let(copy, Some(Expr::Var(v))))?;
-                Ok(Expr::Var(copy))
-            }
-            e => self.named(e),
+        let Expr::Var(v) = e else {
+            return self.named(e);
+        };
+        if !self.changing.contains(&v) {
+            return Ok(e);
         }
+        let name = self
+            .item
+            .vars
+            .get(usize::try_from(v.0).unwrap_or(usize::MAX))
+            .cloned()
+            .flatten();
+        let copy = self.item.var(name)?;
+        self.emit(StmtKind::Let(copy, Some(e)))?;
+        Ok(Expr::Var(copy))
     }
 
     // Statements
@@ -714,7 +749,10 @@ impl<'c, 'a> Builder<'c, 'a> {
             End::Return(op) => {
                 self.escapes(source, std::slice::from_ref(op))?;
                 let mut e = self.operand(source, op)?;
-                if matches!(self.cfg.source(source)?.key, FnKey::Entry(_)) {
+                // A test gives nil, or the text of its `Err`, as it is.
+                if let FnKey::Entry(kind) = self.cfg.source(source)?.key
+                    && !matches!(kind, EntryKind::Test(_))
+                {
                     e = status(e);
                 }
                 self.emit(StmtKind::Return(e))
@@ -783,10 +821,12 @@ impl<'c, 'a> Builder<'c, 'a> {
             && let [value] = values.as_slice()
         {
             let value = arith::case(repr, *value)?;
-            let c = match value {
-                Expr::Bool(true) => on,
-                Expr::Bool(false) => on.negated(),
-                value => Expr::bin(BinOp::Same, on, value),
+            let c = if value == Expr::Bool(true) {
+                on
+            } else if value == Expr::Bool(false) {
+                on.negated()
+            } else {
+                Expr::bin(BinOp::Same, on, value)
             };
             let a = self.capture(|s| s.jump(source, *t, &[]))?;
             let b = self.capture(|s| s.jump(source, last, &[]))?;
@@ -1028,17 +1068,20 @@ fn saved(moves: &mut [(Var, Expr)]) -> Option<&mut Expr> {
 
 /// The status that an entry returns, which is a plain number on JS.
 fn status(e: Expr) -> Expr {
-    match &e {
-        Expr::Num(n) => Expr::Num(n.trim_end_matches('n').into()),
-        _ => arith::global("Number", "", vec![e]),
+    if let Expr::Num(n) = &e {
+        return Expr::Num(n.trim_end_matches('n').into());
     }
+    arith::global("Number", "", vec![e])
 }
 
 /// The place of field `n` of `base`, a constructor or a tuple.
 pub(super) fn slot_of(base: Expr, layout: LayoutRef, n: u32) -> (Expr, Slot) {
-    match layout {
-        LayoutRef::Tuple(arity) if arity > 8 => (base.member("a"), Slot::Index(n)),
-        _ => (base, Slot::Field(n)),
+    if let LayoutRef::Tuple(arity) = layout
+        && arity > 8
+    {
+        (base.member("a"), Slot::Index(n))
+    } else {
+        (base, Slot::Field(n))
     }
 }
 
@@ -1084,9 +1127,12 @@ fn choice(c: Expr, a: Expr, b: Expr) -> Expr {
         (Expr::Bool(true), b) => Expr::bin(BinOp::Or, c, b),
         (Expr::Bool(false), b) => Expr::bin(BinOp::And, c.negated(), b),
         (a, Expr::Bool(true)) => Expr::bin(BinOp::Or, c.negated(), a),
-        (a, b) => match c {
-            Expr::Bin(BinOp::NotSame, x, y) => Expr::cond(Expr::Bin(BinOp::Same, x, y), b, a),
-            c => Expr::cond(c, a, b),
-        },
+        (a, b) => {
+            if let Expr::Bin(BinOp::NotSame, x, y) = c {
+                Expr::cond(Expr::Bin(BinOp::Same, x, y), b, a)
+            } else {
+                Expr::cond(c, a, b)
+            }
+        }
     }
 }

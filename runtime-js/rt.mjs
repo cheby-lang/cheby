@@ -173,10 +173,16 @@ export class $Desc {
     this.a = a;
   }
 }
-/** A nominal descriptor: the type's printed name and its module path. */
-export class $Nominal {
-  constructor(n, m) {
-    this.n = n;
+const NO_ARGUMENTS = [];
+/**
+ * A nominal descriptor: the type's printed name and its module path. It is
+ * also the whole descriptor of a type without arguments.
+ */
+export class $Nominal extends $Desc {
+  constructor(s, m) {
+    super(null, NO_ARGUMENTS);
+    this.n = this;
+    this.s = s;
     this.m = m;
   }
 }
@@ -202,11 +208,12 @@ const state = { handles: false };
 
 /** The base of every handle: one count, and `$free` at zero. */
 export class $Handle {
-  constructor() {
+  /** `isSeen` is false for one that the program cannot get. */
+  constructor(isSeen = true) {
     this.h = 1;
     /** The case of a property that made it, or null (D-2055). */
     this.made = $world.current;
-    state.handles = true;
+    if (isSeen) state.handles = true;
   }
   /** Ends the handle. A subclass closes what it stands for. */
   $free() {}
@@ -329,6 +336,24 @@ export const $f = (x) => {
   return x;
 };
 
+/** `$f` of an object of which only these parts may be flagged. */
+export const $f1 = (x, a) => {
+  if (state.handles && $flagged(a)) x.h = 1;
+  return x;
+};
+export const $f2 = (x, a, b) => {
+  if (state.handles && ($flagged(a) || $flagged(b))) x.h = 1;
+  return x;
+};
+export const $f3 = (x, a, b, c) => {
+  if (state.handles && ($flagged(a) || $flagged(b) || $flagged(c))) x.h = 1;
+  return x;
+};
+export const $f4 = (x, a, b, c, d) => {
+  if (state.handles && ($flagged(a) || $flagged(b) || $flagged(c) || $flagged(d))) x.h = 1;
+  return x;
+};
+
 /**
  * Flags the new function value `f` when one of its captures `c` is flagged,
  * and returns it.
@@ -378,7 +403,7 @@ export class $Cancel {}
 export const $panic = (kind, message, location) => {
   const base = $messages[kind];
   const text = message === undefined ? base : kind === 1 ? `${base}: ${message}` : message;
-  throw new $Panic(text, location);
+  throw new $Panic(text, location === undefined ? "<unknown location>" : location);
 };
 
 /**

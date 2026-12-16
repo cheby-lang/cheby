@@ -314,6 +314,8 @@ export const sys_fail = (report, attach, path, line, column) => {
   const panic = new $Panic(report, `${path}:${line}:${column}`);
   // The backtrace is the failing case's, or there is none.
   panic.stack = attach && property.last !== null ? property.last.stack : null;
+  // A test's failure block shows the report alone (runtime-js/testhost.mjs).
+  panic.isProperty = true;
   property.close();
   throw panic;
 };

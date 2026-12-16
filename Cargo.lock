@@ -354,6 +354,7 @@ dependencies = [
  "object",
  "rayon",
  "rustc-hash",
+ "serde_json",
  "siphasher",
 ]
 

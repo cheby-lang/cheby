@@ -2351,8 +2351,19 @@ fn tally_of(body: fn() -> Nil) -> Tally {
 }
 
 /// A loop that reaches no decision point, for the test of an outer timeout.
+@target(native)
 fn spin(n: Int) -> Int {
   spin(n + 1)
+}
+
+/// A loop that suspends now and then, where a timeout takes effect on `js` too
+/// (D-232).
+fn spin_and_yield(n: Int) -> Int {
+  case n % 10_000 {
+    0 => fiber::yield_now()
+    _ => Nil
+  }
+  spin_and_yield(n + 1)
 }
 
 /// The stream that a property's cases split, from the run's seed, the test's
@@ -3452,9 +3463,18 @@ test "with_network_faults is in force only inside it" {
 }
 
 // An outer timeout cancels even a body that reaches no decision point (D-2058),
-// and the next property runs (D-1985).
+// and the next property runs (D-1985). On `js` only a body that suspends is
+// cancelled (D-232).
+@target(native)
 test "a property that a timeout cancels lets the next one run" {
   let outcome = fiber::timeout(duration::milliseconds(20), fn() { check(fn() { let _ = spin(0) }) })
+  assert outcome == Err(fiber::TimedOut)
+  check(fn() { Nil })
+}
+
+test "a property that a timeout cancels where it suspends lets the next one run" {
+  let body = fn() { let _ = spin_and_yield(0) }
+  let outcome = fiber::timeout(duration::milliseconds(20), fn() { check(body) })
   assert outcome == Err(fiber::TimedOut)
   check(fn() { Nil })
 }
@@ -3751,12 +3771,16 @@ test "a lost update shrinks to one switch" {
 
 /// Polls `rx` with `channel::receive_now` until a value comes: a decision point
 /// that waits for nothing, so on a world of zeros the polling fiber goes on for
-/// ever.
+/// ever. On `js` another fiber can go first only where this one may suspend, as
+/// at the close of a scope (D-1833).
 fn poll(rx: channel::Receiver<Int>) -> Int {
   case channel::receive_now(rx) {
     Some(Ok(value)) => value
     Some(Err(Nil)) => -1
-    None => poll(rx)
+    None => {
+      let _ = fiber::scope(fn(_) { Nil })
+      poll(rx)
+    }
   }
 }
 
@@ -4498,16 +4522,14 @@ test "i32 arithmetic agrees with Int arithmetic" {
   assert i32::compare(a, b) == int::compare(x, y)
   assert i32::checked_add(a, b) == i32::from_int(x + y)
   assert i32::checked_sub(a, b) == i32::from_int(x - y)
-  assert i32::checked_mul(a, b) == result::try(int::checked_mul(x, y), i32::from_int)
+  // A product may be past the range of `Int` on `js` (D-132).
+  let product = i64::wrapping_mul(i64::from_i32(a), i64::from_i32(b))
+  assert i32::checked_mul(a, b) == i32::from_i64(product)
   assert i32::checked_div(a, b) == quotient
   assert i32::checked_rem(a, b) == remainder
   assert i32::wrapping_add(a, b) == i32::wrapping_from_int(x + y)
   assert i32::wrapping_sub(a, b) == i32::wrapping_from_int(x - y)
-  let product = case int::checked_mul(x, y) {
-    Ok(n) => i32::wrapping_mul(a, b) == i32::wrapping_from_int(n)
-    Err(_) => True
-  }
-  assert product
+  assert i32::wrapping_mul(a, b) == i32::wrapping_from_i64(product)
 }
 
 // Properties of `std::i64` that need this module (D-630, D-1848).
@@ -4780,7 +4802,9 @@ test "map merge takes the value of the other map on a shared key" {
 }
 
 test "map filter and upsert agree with its sorted pairs" {
-  let entries = gen::list(gen::pair(gen::int_between(0, 9), gen::int()))
+  // One more than a value is an `Int` on every target.
+  let values = gen::int_between(-1000, 1000)
+  let entries = gen::list(gen::pair(gen::int_between(0, 9), values))
   use (pairs, k) <- for_all(gen::pair(entries, gen::int_between(0, 9)))
   let m = map::from_list(pairs)
   let keep = fn(key, value) { key % 2 == 0 || value > 0 }
@@ -5041,16 +5065,14 @@ test "u32 arithmetic agrees with Int arithmetic" {
   assert u32::compare(a, b) == int::compare(x, y)
   assert u32::checked_add(a, b) == u32::from_int(x + y)
   assert u32::checked_sub(a, b) == u32::from_int(x - y)
-  assert u32::checked_mul(a, b) == result::try(int::checked_mul(x, y), u32::from_int)
+  // A product may be past the range of `Int` on `js` (D-132).
+  let product = u64::wrapping_mul(u64::from_u32(a), u64::from_u32(b))
+  assert u32::checked_mul(a, b) == u32::from_u64(product)
   assert u32::checked_div(a, b) == quotient
   assert u32::checked_rem(a, b) == remainder
   assert u32::wrapping_add(a, b) == u32::wrapping_from_int(x + y)
   assert u32::wrapping_sub(a, b) == u32::wrapping_from_int(x - y)
-  let product = case int::checked_mul(x, y) {
-    Ok(n) => u32::wrapping_mul(a, b) == u32::wrapping_from_int(n)
-    Err(_) => True
-  }
-  assert product
+  assert u32::wrapping_mul(a, b) == u32::wrapping_from_u64(product)
 }
 
 // Properties of `std::u64` that need this module (D-630, D-1848).

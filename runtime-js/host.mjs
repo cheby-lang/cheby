@@ -145,7 +145,7 @@ const Buffer = globalThis.Buffer;
 const hostSink = (fd) =>
   $isBrowser
     ? consoleSink(fd === 1 ? "log" : "error")
-    : { write: (text) => writeAll(fd, text), end: () => {}, raw: true };
+    : { write: (text) => writeAll(fd, text), end: () => {}, takesBytes: true, isHost: true };
 
 /** One call of the console per finished line (D-2274). */
 const consoleSink = (method) => {
@@ -250,15 +250,17 @@ export const $writeBytes = (fd, data) => {
   const stream = fd === 1 ? out : err;
   let e = fd === 1 ? flush() : null;
   if (e === null) {
-    if (!stream.sink.raw) stream.decoder ??= new TextDecoder("utf-8", { ignoreBOM: true });
-    e = stream.sink.write(stream.sink.raw ? data : stream.decoder.decode(data, { stream: true }));
+    const { sink } = stream;
+    const isText = !sink.takesBytes;
+    if (isText) stream.decoder ??= new TextDecoder("utf-8", { ignoreBOM: true });
+    e = sink.write(isText ? stream.decoder.decode(data, { stream: true }) : data);
   }
   if (fd === 1) out.reported = e !== null;
   return e;
 };
 
 /** Whether what the program writes to the stream `fd` goes to the host's descriptor. */
-export const $writesToHost = (fd) => (fd === 1 ? out : err).sink.raw === true;
+export const $writesToHost = (fd) => (fd === 1 ? out : err).sink.isHost === true;
 
 /** Flushes standard output and returns null or the host's error (D-574). */
 export const $flushOut = () => {
@@ -284,12 +286,13 @@ export const $endStreams = () => {
 
 /**
  * Sends what the program writes to other functions, for a test whose output
- * is captured (D-723), and returns a function that undoes it.
+ * is captured (D-723), and returns a function that undoes it. With
+ * `takesBytes` the functions get what the program writes as bytes as it is.
  */
-export const $capture = (stdout, stderr) => {
+export const $capture = (stdout, stderr, takesBytes = false) => {
   const saved = [out.sink, err.sink, out.text, out.reported, out.isCaptured];
-  out.sink = givenSink(stdout);
-  err.sink = givenSink(stderr);
+  out.sink = { ...givenSink(stdout), takesBytes };
+  err.sink = { ...givenSink(stderr), takesBytes };
   out.text = "";
   out.reported = false;
   out.isCaptured = true;

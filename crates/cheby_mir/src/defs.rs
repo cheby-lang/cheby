@@ -138,6 +138,22 @@ impl<'a> Defs<'a> {
         walk.ty(ty, None)
     }
 
+    /// [`Defs::handle_free`] of `ty` if no type variable in it stands for a
+    /// type with handles: whether a value of `ty` holds only those handles
+    /// that the values of its type variables do.
+    #[must_use]
+    pub fn handle_free_itself(&self, ty: Ty) -> bool {
+        let mut walk = HandleWalk {
+            defs: self,
+            known: BTreeMap::new(),
+            active: Vec::new(),
+            pending: Vec::new(),
+            steps: 0,
+        };
+        // A variable past these counts as one that may hold a handle.
+        walk.ty(ty, Some(&[true; 32]))
+    }
+
     /// The interface of `module` as this unit sees it.
     pub(crate) fn interface(&self, module: ModuleId) -> Option<&'a ModuleInterface> {
         match self.own {

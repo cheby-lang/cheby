@@ -1,11 +1,11 @@
 //! What each MIR instruction becomes as an expression.
 
-use cheby_iface::{Ice, ItemSig, TyKind};
+use cheby_iface::{DefId, Ice, ItemSig, TyKind};
 use cheby_mir::repr::repr_of;
 use cheby_mir::{Callee, Const, LayoutRef, Local, Operand, Repr, RuntimeFn, Rvalue, Stmt};
 
 use crate::ast::{self, BinOp, Expr, Site, StmtKind};
-use crate::emit::build::{Builder, Val, function_value, slot_of};
+use crate::emit::build::{Builder, Capture, Val, function_value, slot_of};
 use crate::emit::cfg::direct;
 use crate::emit::{arith, dict_field};
 use crate::record::Atom;
@@ -13,11 +13,9 @@ use crate::record::Atom;
 /// The locals that `s` reads, in order.
 pub(super) fn locals_of(s: &Stmt) -> Vec<Local> {
     match s {
-        Stmt::Assign { value, .. } | Stmt::Eval(value) => value
-            .operands()
-            .iter()
-            .filter_map(Operand::local)
-            .collect(),
+        Stmt::Assign { value, .. } | Stmt::Eval(value) => {
+            value.operands().iter().filter_map(Operand::local).collect()
+        }
         Stmt::Dup(l) | Stmt::Drop(l) | Stmt::DropKeep { local: l, .. } => vec![*l],
         Stmt::ClearUnwind => Vec::new(),
     }
@@ -127,7 +125,12 @@ pub(super) fn is_removable(s: &Stmt) -> bool {
 impl<'a> Builder<'_, 'a> {
     /// The instruction that defines `dst`, a local of the MIR function
     /// `source`.
-    pub(super) fn assign(&mut self, source: usize, dst: Local, value: &'a Rvalue) -> Result<(), Ice> {
+    pub(super) fn assign(
+        &mut self,
+        source: usize,
+        dst: Local,
+        value: &'a Rvalue,
+    ) -> Result<(), Ice> {
         let l = self.cfg.local(source, dst);
         let e = match value {
             Rvalue::Use(op) => {
@@ -135,7 +138,7 @@ impl<'a> Builder<'_, 'a> {
                 self.operand(source, op)?
             }
             Rvalue::Call { callee, args } => {
-                self.locate(source, dst, callee)?;
+                self.locate(source, dst, callee, args)?;
                 self.call(source, callee, args, false)?
             }
             Rvalue::CallJs { callee, args } => {
@@ -165,20 +168,7 @@ impl<'a> Builder<'_, 'a> {
                 layout,
                 field,
             } => return self.field(source, l, *base, *layout, *field),
-            Rvalue::LoadConst(def) => {
-                let ItemSig::Const(sig) = &self.cx.defs.item(*def)?.sig else {
-                    return Err(Ice::new(format!("{def:?} is no constant")));
-                };
-                let repr = repr_of(sig.ty, self.cx.defs.globals);
-                let symbol = self.cx.item_of(*def)?;
-                if matches!(
-                    self.cx.defs.globals.types.kind(sig.ty),
-                    TyKind::Fn { .. }
-                ) {
-                    self.know(l, vec![Atom::Item(symbol)]);
-                }
-                self.boxed(Expr::Sym(symbol), repr)?
-            }
+            Rvalue::LoadConst(def) => self.constant(l, *def)?,
             Rvalue::Box { value, from } => {
                 let e = self.operand(source, value)?;
                 self.know(l, Vec::new());
@@ -241,6 +231,21 @@ impl<'a> Builder<'_, 'a> {
             | Rvalue::AllocReuse { .. } => return Err(unexpected(value)),
         };
         self.define(l, e)
+    }
+
+    /// The value of the constant `def`, for the local `l`.
+    fn constant(&mut self, l: usize, def: DefId) -> Result<Expr, Ice> {
+        let ItemSig::Const(sig) = &self.cx.defs.item(def)?.sig else {
+            return Err(Ice::new(format!("{def:?} is no constant")));
+        };
+        let globals = self.cx.defs.globals;
+        let repr = repr_of(sig.ty, globals);
+        let is_function = matches!(globals.types.kind(sig.ty), TyKind::Fn { .. });
+        let symbol = self.cx.item_of(def)?;
+        if is_function {
+            self.know(l, vec![Atom::Item(symbol)]);
+        }
+        self.boxed(Expr::Sym(symbol), repr)
     }
 
     /// An instruction without a result.
@@ -354,7 +359,7 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// The generic value `e` as one of `to`.
-    pub(super) fn unboxed(&mut self, e: Expr, to: Repr) -> Result<Expr, Ice> {
+    pub(super) fn unboxed(&mut self, mut e: Expr, to: Repr) -> Result<Expr, Ice> {
         let class = match to {
             Repr::Float => self.cx.rt("$Float")?,
             Repr::F32 => self.cx.rt("$F32")?,
@@ -370,12 +375,13 @@ impl<'a> Builder<'_, 'a> {
             | Repr::U32
             | Repr::U64 => return Ok(e),
         };
-        Ok(match e {
-            Expr::New(c, mut args) if c == class && args.len() == 1 => {
-                args.pop().unwrap_or(Expr::Undefined)
-            }
-            e => e.member("v"),
-        })
+        if let Expr::New(c, args) = &mut e
+            && *c == class
+            && let [only] = args.as_mut_slice()
+        {
+            return Ok(std::mem::replace(only, Expr::Undefined));
+        }
+        Ok(e.member("v"))
     }
 
     /// Field `n` of `base`.
@@ -397,9 +403,9 @@ impl<'a> Builder<'_, 'a> {
             if self.this != Some(b) {
                 return Err(Ice::new("a field of a closure that is not the running one"));
             }
-            let (e, known) = capture.ok_or_else(|| Ice::new("a closure without a capture"))?;
-            self.know(l, known);
-            return self.define(l, e);
+            let capture = capture.ok_or_else(|| Ice::new("a closure without a capture"))?;
+            self.know(l, capture.known);
+            return self.define(l, capture.expr);
         }
         if let LayoutRef::Dict { fns, .. } = layout {
             let index = usize::try_from(n).unwrap_or(usize::MAX);
@@ -422,7 +428,7 @@ impl<'a> Builder<'_, 'a> {
                 Box::new(e.member("a")),
                 Box::new(Expr::int(i64::from(n).saturating_sub(1))),
             ),
-            LayoutRef::DescNominal => e.member(if n == 0 { "n" } else { "m" }),
+            LayoutRef::DescNominal => e.member(if n == 0 { "s" } else { "m" }),
             LayoutRef::Ctor(_) | LayoutRef::Tuple(_) => {
                 let (base, slot) = slot_of(e, layout, n);
                 slot.of(base)
@@ -452,10 +458,15 @@ impl<'a> Builder<'_, 'a> {
                 let known = self.known_of(source, c)?;
                 let e = self.operand(source, c)?;
                 let e = self.captured(e)?;
-                if self.may_hold(source, c) {
+                let holds = self.may_hold(source, c);
+                if holds {
                     held.push(e.clone());
                 }
-                env.push((e, known));
+                env.push(Capture {
+                    expr: e,
+                    known,
+                    holds,
+                });
             }
             let this = self.item.var(self.name_of(l))?;
             let mut value = function_value(self.cx, self.item, *key, env, Expr::Var(this))?;
@@ -473,7 +484,11 @@ impl<'a> Builder<'_, 'a> {
         if let LayoutRef::Dict { .. } = layout {
             let mut known = Vec::new();
             for op in fields {
-                known.extend(self.known_of(source, op)?.into_iter().filter(|a| *a != Atom::Data));
+                known.extend(
+                    self.known_of(source, op)?
+                        .into_iter()
+                        .filter(|a| *a != Atom::Data),
+                );
             }
             known.sort();
             known.dedup();
@@ -482,20 +497,54 @@ impl<'a> Builder<'_, 'a> {
             self.escapes(source, fields)?;
         }
         let ops: Vec<&Operand> = fields.iter().collect();
-        let values = self.operands(source, &ops)?;
+        let mut values = self.operands(source, &ops)?;
+        let is_open = self.item.counted && self.cfg.is_open(l);
+        let mut held = if is_open || matches!(layout, LayoutRef::Dict { .. }) {
+            Vec::new()
+        } else {
+            self.held(source, fields, &mut values)?
+        };
         let e = self.cx.object(layout, values)?;
-        if self.item.counted && self.cfg.is_open(l) {
+        if is_open {
             self.name(l, e)?;
             return self.flag_open(l);
         }
-        let holds = !matches!(layout, LayoutRef::Dict { .. })
-            && fields.iter().any(|op| self.may_hold(source, op));
-        let e = if holds {
-            Expr::pure(self.cx.rt("$f")?, vec![e])
-        } else {
-            e
+        let flag = match held.len() {
+            0 => return self.define(l, e),
+            n @ 1..=4 => format!("$f{n}"),
+            _ => {
+                held.clear();
+                "$f".to_owned()
+            }
         };
+        held.insert(0, e);
+        let e = Expr::pure(self.cx.rt(&flag)?, held);
         self.define(l, e)
+    }
+
+    /// Those `values` of the `fields` of a new object that may hold a handle.
+    /// They are written twice, so they get names, and so does what is
+    /// evaluated before them.
+    fn held(
+        &mut self,
+        source: usize,
+        fields: &[Operand],
+        values: &mut [Expr],
+    ) -> Result<Vec<Expr>, Ice> {
+        let Some(last) = fields.iter().rposition(|op| self.may_hold(source, op)) else {
+            return Ok(Vec::new());
+        };
+        let mut held = Vec::new();
+        for (op, e) in fields.iter().zip(values).take(last.saturating_add(1)) {
+            let holds = self.may_hold(source, op);
+            if holds || e.has_effect() {
+                *e = self.named(std::mem::replace(e, Expr::Undefined))?;
+            }
+            if holds {
+                held.push(e.clone());
+            }
+        }
+        Ok(held)
     }
 
     /// Whether `op` may hold a handle, in code with counts.
@@ -525,36 +574,18 @@ impl<'a> Builder<'_, 'a> {
         func: RuntimeFn,
         args: &'a [Operand],
     ) -> Result<Expr, Ice> {
-        match func {
+        if matches!(
+            func,
             RuntimeFn::ListPush
-            | RuntimeFn::ListPrepend
-            | RuntimeFn::ListSet
-            | RuntimeFn::StrAppend
-            | RuntimeFn::ListAppend => self.escapes(source, args)?,
-            RuntimeFn::StrWithCapacity => return Ok(Expr::Str("".into())),
-            RuntimeFn::ListUnconsHead
-            | RuntimeFn::ListUnconsHeadFloat
-            | RuntimeFn::ListUnconsHeadF32 => {
-                let e = if self.item.counted {
-                    Expr::call(self.cx.runtime("list.mjs", "$listHead")?, Vec::new())
-                } else {
-                    let (list, at) = self
-                        .head
-                        .take()
-                        .ok_or_else(|| Ice::new("a list's head without its rest"))?;
-                    Expr::pure(self.cx.runtime("list.mjs", "$listAt")?, vec![list, at])
-                };
-                return self.unboxed(
-                    e,
-                    match func {
-                        RuntimeFn::ListUnconsHeadFloat => Repr::Float,
-                        RuntimeFn::ListUnconsHeadF32 => Repr::F32,
-                        _ => Repr::Value,
-                    },
-                );
-            }
-            _ => {}
+                | RuntimeFn::ListPrepend
+                | RuntimeFn::ListSet
+                | RuntimeFn::StrAppend
+                | RuntimeFn::ListAppend
+        ) {
+            self.escapes(source, args)?;
         }
+        // Without a handle inside, a list is as in code without counts.
+        let holds = args.iter().any(|op| self.may_hold(source, op));
         let ops: Vec<&Operand> = args.iter().collect();
         let mut values = self.operands(source, &ops)?;
         let list = |name: &str| ("list.mjs", name.to_owned());
@@ -592,47 +623,20 @@ impl<'a> Builder<'_, 'a> {
             RuntimeFn::ListSet => list("$listSet"),
             RuntimeFn::ListSlice => list("$listSlice"),
             RuntimeFn::ListSliceOwned => list("$listSliceOwned"),
-            RuntimeFn::ListGet | RuntimeFn::ListGetFloat | RuntimeFn::ListGetF32 => {
-                let to = match func {
-                    RuntimeFn::ListGetFloat => Repr::Float,
-                    RuntimeFn::ListGetF32 => Repr::F32,
-                    _ => Repr::Value,
-                };
-                // A float holds no handle, so it needs no count.
-                let name = if self.item.counted && to == Repr::Value {
-                    "$listGet"
-                } else {
-                    "$listAt"
-                };
-                let f = self.cx.runtime("list.mjs", name)?;
-                return self.unboxed(self.reading(f, values), to);
-            }
-            RuntimeFn::ListUncons | RuntimeFn::ListUnconsOwned => {
-                if self.item.counted {
-                    list(if func == RuntimeFn::ListUncons {
-                        "$listUncons"
-                    } else {
-                        "$listUnconsOwned"
-                    })
-                } else {
-                    let mut named = Vec::with_capacity(values.len());
-                    for e in values {
-                        named.push(self.named(e)?);
-                    }
-                    let [xs, at, start, end] = <[Expr; 4]>::try_from(named)
-                        .map_err(|_| Ice::new("a list is taken apart with four arguments"))?;
-                    self.head = Some((xs.clone(), at));
-                    let f = self.cx.runtime("list.mjs", "$listSlice")?;
-                    return Ok(Expr::pure(f, vec![xs, start, end]));
-                }
-            }
-            RuntimeFn::StrWithCapacity
-            | RuntimeFn::EffectCheck
+            RuntimeFn::ListGet => list(if holds { "$listGet" } else { "$listAt" }),
+            // A float holds no handle, so it needs no count.
+            RuntimeFn::ListGetFloat => return self.float_at(values, Repr::Float),
+            RuntimeFn::ListGetF32 => return self.float_at(values, Repr::F32),
+            RuntimeFn::ListUncons if holds => list("$listUncons"),
+            RuntimeFn::ListUnconsOwned if holds => list("$listUnconsOwned"),
+            RuntimeFn::ListUncons | RuntimeFn::ListUnconsOwned => return self.uncons(values),
+            RuntimeFn::ListUnconsHead => return self.head(Repr::Value),
+            RuntimeFn::ListUnconsHeadFloat => return self.head(Repr::Float),
+            RuntimeFn::ListUnconsHeadF32 => return self.head(Repr::F32),
+            RuntimeFn::StrWithCapacity => return Ok(Expr::Str("".into())),
+            RuntimeFn::EffectCheck
             | RuntimeFn::ScopeOpen
             | RuntimeFn::ScopeClose
-            | RuntimeFn::ListUnconsHead
-            | RuntimeFn::ListUnconsHeadFloat
-            | RuntimeFn::ListUnconsHeadF32
             | RuntimeFn::MapFind
             | RuntimeFn::MapValueAt
             | RuntimeFn::MapUpsert
@@ -664,23 +668,44 @@ impl<'a> Builder<'_, 'a> {
             }
         };
         let f = self.cx.runtime(file, &name)?;
-        Ok(
-            if matches!(func, RuntimeFn::Equal | RuntimeFn::Debug) {
-                Expr::call(f, values)
-            } else {
-                self.reading(f, values)
-            },
-        )
+        Ok(if matches!(func, RuntimeFn::Equal | RuntimeFn::Debug) {
+            Expr::call(f, values)
+        } else {
+            reading(f, values, holds)
+        })
     }
 
-    /// A call of a list function. Lists never change, so it has no effect,
-    /// unless counts let it change a list in place.
-    fn reading(&self, f: crate::record::SymbolId, args: Vec<Expr>) -> Expr {
-        if self.item.counted {
-            Expr::call(f, args)
-        } else {
-            Expr::pure(f, args)
+    /// An element of a list of floats, with the list and the index in
+    /// `values`.
+    fn float_at(&mut self, values: Vec<Expr>, to: Repr) -> Result<Expr, Ice> {
+        let f = self.cx.runtime("list.mjs", "$listAt")?;
+        self.unboxed(Expr::pure(f, values), to)
+    }
+
+    /// The rest of a list that holds no handle. `values` are the list, the
+    /// index of the element that is taken, and the bounds of the rest.
+    fn uncons(&mut self, values: Vec<Expr>) -> Result<Expr, Ice> {
+        let mut named = Vec::with_capacity(values.len());
+        for e in values {
+            named.push(self.named(e)?);
         }
+        let [xs, at, start, end] = <[Expr; 4]>::try_from(named)
+            .map_err(|_| Ice::new("a list is taken apart with four arguments"))?;
+        self.head = Some((xs.clone(), at));
+        let f = self.cx.runtime("list.mjs", "$listSlice")?;
+        Ok(Expr::pure(f, vec![xs, start, end]))
+    }
+
+    /// The element that the last list which was taken apart gave.
+    fn head(&mut self, to: Repr) -> Result<Expr, Ice> {
+        let e = match self.head.take() {
+            Some((list, at)) => Expr::pure(self.cx.runtime("list.mjs", "$listAt")?, vec![list, at]),
+            None if self.item.counted => {
+                Expr::call(self.cx.runtime("list.mjs", "$listHead")?, Vec::new())
+            }
+            None => return Err(Ice::new("a list's head without its rest")),
+        };
+        self.unboxed(e, to)
     }
 
     /// A call of a Cheby function.
@@ -729,8 +754,7 @@ impl<'a> Builder<'_, 'a> {
                     self.cx.item(&name)?
                 }
                 Callee::Direct(_) | Callee::Borrowing(..) | Callee::Indirect(_) => {
-                    let def =
-                        direct(callee).ok_or_else(|| Ice::new("a call without a callee"))?;
+                    let def = direct(callee).ok_or_else(|| Ice::new("a call without a callee"))?;
                     self.cx.item_of(def)?
                 }
             };
@@ -746,7 +770,13 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// Notes where a wait in a call of std is, for a deadlock's report.
-    fn locate(&mut self, source: usize, dst: Local, callee: &Callee) -> Result<(), Ice> {
+    fn locate(
+        &mut self,
+        source: usize,
+        dst: Local,
+        callee: &Callee,
+        args: &[Operand],
+    ) -> Result<(), Ice> {
         let f = self.cfg.source(source)?;
         let Some(&(_, loc)) = f.call_locs.iter().find(|(l, _)| *l == dst) else {
             return Ok(());
@@ -754,12 +784,13 @@ impl<'a> Builder<'_, 'a> {
         let Some(def) = direct(callee) else {
             return Ok(());
         };
-        let name = self.cx.mir.name(def)?;
-        let waits = cheby_mir::waits::FRAME_KEEPING
-            .iter()
-            .chain(cheby_mir::waits::FRAME_KEEPING_EXCEPTIONS)
-            .chain(WAITS_OF_ITS_OWN)
-            .any(|&(m, i)| m == &*name.module && i == &*name.item);
+        // A function that is given a waiting one of std may call it.
+        let mut waits = self.waits(def)?;
+        for op in args {
+            if let Operand::Const(Const::FnValue(f)) = op {
+                waits |= self.waits(*f)?;
+            }
+        }
         if !waits {
             return Ok(());
         }
@@ -770,14 +801,38 @@ impl<'a> Builder<'_, 'a> {
             .ok_or_else(|| Ice::new("a call without its location"))?;
         self.waits_at(text)
     }
+
+    /// Whether `def` is a function of std whose wait is reported where it is
+    /// called.
+    fn waits(&self, def: DefId) -> Result<bool, Ice> {
+        let name = self.cx.defs.name(def)?;
+        Ok(cheby_mir::waits::FRAME_KEEPING
+            .iter()
+            .chain(cheby_mir::waits::FRAME_KEEPING_EXCEPTIONS)
+            .chain(WAITS_OF_ITS_OWN)
+            .any(|&(m, i)| m == &*name.module && i == &*name.item))
+    }
 }
 
-/// Functions of std that wait and whose frames native finds without the
-/// tables of `cheby_mir::waits`: the module and the name of each.
+/// The functions of std that wait, or check a handle, and also call a
+/// function value, so that the tables of `cheby_mir::waits` leave them out:
+/// the module and the name of each. Native finds the user's call of them on
+/// the stack.
 const WAITS_OF_ITS_OWN: &[(&str, &str)] = &[
+    ("std::channel", "fold"),
+    ("std::channel", "try_fold"),
+    ("std::fiber", "map"),
+    ("std::fiber", "race"),
     ("std::fiber", "scope"),
     ("std::fiber", "timeout"),
+    ("std::fiber", "try_map"),
+    ("std::http", "serve"),
+    ("std::http", "serve_on"),
+    ("std::io", "copy"),
+    ("std::process", "until_interrupted"),
+    ("std::process", "with_child"),
     ("std::selector", "select"),
+    ("std::selector", "select_now"),
 ];
 
 /// Whether `e` is a name or a field of one, which may be written twice.
@@ -807,6 +862,16 @@ fn is_path(e: &Expr) -> bool {
     }
 }
 
+/// A call of a list function. Lists never change, so it has no effect, unless
+/// counts let it change a list that `holds` a handle in place.
+fn reading(f: crate::record::SymbolId, args: Vec<Expr>, holds: bool) -> Expr {
+    if holds {
+        Expr::call(f, args)
+    } else {
+        Expr::pure(f, args)
+    }
+}
+
 /// The string `a` followed by `b`.
 fn joined(a: Expr, b: Expr) -> Expr {
     match (a, b) {
@@ -817,8 +882,6 @@ fn joined(a: Expr, b: Expr) -> Expr {
     }
 }
 
-
 fn unexpected(value: &Rvalue) -> Ice {
     Ice::new(format!("the JS emitter does not expect {value:?}"))
 }
-

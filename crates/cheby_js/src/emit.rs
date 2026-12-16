@@ -7,8 +7,11 @@
 mod arith;
 mod build;
 mod cfg;
+mod cursor;
 mod holds;
 mod js_call;
+#[cfg(test)]
+mod program_tests;
 mod rvalue;
 #[cfg(test)]
 mod tests;
@@ -30,7 +33,9 @@ use rustc_hash::FxHashMap;
 use crate::ast::{Expr, Func, Stmt, Var};
 use crate::names;
 use crate::print;
-use crate::record::{Atom, Item, ItemKind, Param, ParamKind, Record, RecordUnit, Ret, Symbol, SymbolId};
+use crate::record::{
+    Atom, Item, ItemKind, Param, ParamKind, Record, RecordUnit, Ret, Symbol, SymbolId,
+};
 
 /// The record of `unit`, whose interfaces `defs` reads.
 ///
@@ -39,7 +44,7 @@ use crate::record::{Atom, Item, ItemKind, Param, ParamKind, Record, RecordUnit, 
 /// An [`Ice`] if the unit holds something that lowering for `js` does not
 /// make, or is inconsistent.
 pub fn emit(unit: &MirModule, defs: &Defs<'_>) -> Result<Record, Ice> {
-    let mut cx = Unit::new(unit, defs)?;
+    let mut cx = Unit::new(unit, defs);
     let mut items = Vec::new();
     types::emit(&mut cx, &mut items)?;
     for f in &unit.functions {
@@ -47,7 +52,7 @@ pub fn emit(unit: &MirModule, defs: &Defs<'_>) -> Result<Record, Ice> {
             items.push(cx.function(f, name)?);
         }
     }
-    for object in &unit.statics {
+    for object in unit.statics.iter().filter(|s| !is_dyn_show(s)) {
         items.push(cx.static_item(object)?);
     }
     Ok(Record {
@@ -92,6 +97,11 @@ pub(crate) struct Symbols {
 }
 
 impl Symbols {
+    /// The id of a symbol that the unit already uses.
+    fn known(&self, symbol: &Symbol) -> Option<SymbolId> {
+        self.ids.get(symbol).copied()
+    }
+
     /// The id of `symbol`.
     pub(crate) fn id(&mut self, symbol: Symbol) -> Result<SymbolId, Ice> {
         if let Some(&id) = self.ids.get(&symbol) {
@@ -114,8 +124,6 @@ struct Unit<'a> {
     /// The name of each static object.
     statics: Vec<Box<str>>,
     symbols: Symbols,
-    /// Whether a std kernel makes a handle, by its module and name.
-    kernels: FxHashMap<(Box<str>, Box<str>), bool>,
 }
 
 /// What is collected while one item is built.
@@ -162,7 +170,7 @@ impl ItemCx {
 }
 
 impl<'a> Unit<'a> {
-    fn new(mir: &'a MirModule, defs: &'a Defs<'a>) -> Result<Self, Ice> {
+    fn new(mir: &'a MirModule, defs: &'a Defs<'a>) -> Self {
         let mut used: FxHashMap<String, u32> = FxHashMap::default();
         let infix = match mir.unit {
             UnitKind::Code(_) | UnitKind::Entries => "",
@@ -192,14 +200,13 @@ impl<'a> Unit<'a> {
                 }
             })
             .collect();
-        Ok(Self {
+        Self {
             mir,
             defs,
             functions: mir.function_index(),
             statics,
             symbols: Symbols::default(),
-            kernels: FxHashMap::default(),
-        })
+        }
     }
 
     /// The export `name` of the runtime file `file`.
@@ -289,8 +296,8 @@ impl<'a> Unit<'a> {
             .enumerate()
             .map(|(n, &p)| {
                 let decl = f.local(p)?;
-                let may_hold = decl.repr == Repr::Value
-                    && decl.ty.is_none_or(|ty| !self.defs.handle_free(ty));
+                let may_hold =
+                    decl.repr == Repr::Value && decl.ty.is_none_or(|ty| !self.defs.handle_free(ty));
                 Ok(Param {
                     kind: match decl.repr {
                         Repr::Float | Repr::F32 => ParamKind::Unboxed,
@@ -395,7 +402,11 @@ impl<'a> Unit<'a> {
             };
             let mut env = Vec::with_capacity(captures.len());
             for c in captures {
-                env.push((self.constant(c, &object.strings)?, self.const_atoms(c)?));
+                env.push(build::Capture {
+                    expr: self.constant(c, &object.strings)?,
+                    known: self.const_atoms(c)?,
+                    holds: false,
+                });
             }
             let this = match self.statics.get(object.id.index()).cloned() {
                 Some(name) => Expr::Sym(self.item(&name)?),
@@ -434,6 +445,9 @@ impl<'a> Unit<'a> {
             Const::StaticCtor(def) => self.static_ctor(*def)?,
             Const::FnValue(def) => Expr::FnValue(self.item_of(*def)?),
             Const::EmptyList => Expr::Sym(self.runtime("list.mjs", "$EmptyList")?),
+            Const::Static(id) if self.mir.static_object(*id).is_some_and(is_dyn_show) => {
+                Expr::Sym(self.runtime("gen.mjs", "$dShow")?)
+            }
             Const::Static(id) => {
                 let name = self
                     .statics
@@ -445,7 +459,9 @@ impl<'a> Unit<'a> {
             Const::BuiltinDesc(d) => Expr::Sym(self.runtime("gen.mjs", builtin_desc(*d))?),
             Const::ErrNil => Expr::Sym(self.rt("$ErrNil")?),
             Const::Code(_) | Const::Ctx => {
-                return Err(Ice::new(format!("the constant {c:?} reached the JS emitter")));
+                return Err(Ice::new(format!(
+                    "the constant {c:?} reached the JS emitter"
+                )));
             }
         })
     }
@@ -524,7 +540,9 @@ impl<'a> Unit<'a> {
             }
             LayoutRef::DescNominal => Expr::New(self.rt("$Nominal")?, fields),
             LayoutRef::Builtin(_) | LayoutRef::Closure(_) => {
-                return Err(Ice::new(format!("the JS emitter makes no object of {layout:?}")));
+                return Err(Ice::new(format!(
+                    "the JS emitter makes no object of {layout:?}"
+                )));
             }
         })
     }
@@ -538,6 +556,12 @@ fn dict_field(n: usize, fns: u32) -> Box<str> {
         Some(n) if n < fns => format!("f{n}").into(),
         Some(n) => format!("e{}", n.saturating_sub(fns)).into(),
     }
+}
+
+/// Whether `object` is the descriptor of `dyn Show`. The interface is built
+/// in, so no module is the home of its descriptor, and the runtime has it.
+fn is_dyn_show(object: &StaticObject) -> bool {
+    object.layout == LayoutRef::DescNominal && object.module.is_empty()
 }
 
 /// The export of `gen.mjs` that is the nominal descriptor `d`.

@@ -142,8 +142,66 @@ fn callee_of(
         std: info.package == PackageId::STD,
         params,
         ret,
+        makes_handles: makes_handles(sig, info.package == PackageId::STD, cx)?,
         loc: None,
     })
+}
+
+/// [`JsCallee::makes_handles`] of a function with the signature `sig`.
+fn makes_handles(sig: &FnSig, std: bool, cx: &LowerCx<'_>) -> Result<bool, Ice> {
+    if gives_handle(sig.ret, std, cx)? {
+        return Ok(true);
+    }
+    for p in &sig.params {
+        if let TyKind::Fn { params, .. } = cx.defs.globals.types.kind(p.ty) {
+            for &given in params {
+                if gives_handle(given, std, cx)? {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a value of type `ty` that a JS function gives may hold a new
+/// handle. A std kernel gives values of a type variable only as it got them,
+/// and a package's function may give any value there.
+fn gives_handle(ty: Ty, std: bool, cx: &LowerCx<'_>) -> Result<bool, Ice> {
+    let parts = match cx.defs.globals.types.kind(ty) {
+        TyKind::Error | TyKind::Never => return Ok(false),
+        TyKind::Param(_) | TyKind::Dyn { .. } => return Ok(!std),
+        TyKind::Fn { ret, .. } => std::slice::from_ref(ret),
+        TyKind::Tuple(parts) => parts,
+        TyKind::Named { def, args } if def.module == ModuleId::BUILTIN => args,
+        TyKind::Named { .. } if !std => return Ok(!cx.defs.handle_free(ty)),
+        TyKind::Named { def, args } => {
+            let name = cx.defs.name(*def)?;
+            let item = &cx.defs.item(*def)?.sig;
+            if matches!(item, ItemSig::Type(t) if matches!(t.kind, TypeDefKind::External)) {
+                // The runtime's map of a fiber's bindings is no handle object
+                // (D-1584).
+                return Ok(!(&*name.module == "std::context" && &*name.item == "Bindings"));
+            }
+            // Another module cannot see what an opaque type holds. So no
+            // kernel of std gives a handle inside one, and std's own module,
+            // which can see it, checks that.
+            let is_own = cx.defs.own.is_some_and(|own| own.module == def.module);
+            if is_own && args.is_empty() && !cx.defs.handle_free(ty) {
+                return Err(Ice::new(format!(
+                    "a kernel of std gives a handle inside a `{}::{}`",
+                    name.module, name.item
+                )));
+            }
+            args
+        }
+    };
+    for &part in parts {
+        if gives_handle(part, std, cx)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// How an argument of type `ty` crosses.

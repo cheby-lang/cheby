@@ -65,12 +65,60 @@ fn mangled(text: &str) -> String {
 /// The words that JS does not take as the name of a variable in a module, and
 /// the globals that generated code reads. Sorted.
 const RESERVED: [&str; 54] = [
-    "arguments", "async", "await", "break", "case", "catch", "class", "const", "continue",
-    "debugger", "default", "delete", "do", "else", "enum", "eval", "export", "extends", "false",
-    "finally", "for", "function", "get", "globalThis", "if", "implements", "import", "in",
-    "instanceof", "interface", "let", "new", "null", "of", "package", "private", "protected",
-    "public", "return", "set", "static", "super", "switch", "this", "throw", "true", "try",
-    "typeof", "undefined", "var", "void", "while", "with", "yield",
+    "arguments",
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "eval",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "get",
+    "globalThis",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "of",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "set",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
 ];
 
 /// Whether a variable cannot have the name `name`.
@@ -92,10 +140,19 @@ mod tests {
 
     #[test]
     fn dependencies_are_named_by_their_identity() {
-        assert_eq!(item("geometry#0.1::shape", "area"), "geometry$0_1$shape$area");
-        assert_eq!(item("github.com/ann/shapes#2", "area"), "github_com_ann_shapes$2$area");
+        assert_eq!(
+            item("geometry#0.1::shape", "area"),
+            "geometry$0_1$shape$area"
+        );
+        assert_eq!(
+            item("github.com/ann/shapes#2", "area"),
+            "github_com_ann_shapes$2$area"
+        );
         assert_eq!(package_dir("geometry#0.1"), "geometry@0.1");
-        assert_eq!(package_dir("github.com/ann/shapes#2"), "github.com-ann-shapes@2");
+        assert_eq!(
+            package_dir("github.com/ann/shapes#2"),
+            "github.com-ann-shapes@2"
+        );
     }
 
     #[test]

@@ -34,8 +34,6 @@ pub(crate) struct Built {
     pub(crate) records: Vec<Record>,
     /// The name of the entry that calls `main`.
     pub(crate) main: String,
-    /// The entries of the tests with their names.
-    pub(crate) tests: Vec<String>,
     /// The constants whose values a literal gives, by their item, and the
     /// text of the literal.
     pub(crate) consts: Vec<(String, String)>,
@@ -162,6 +160,10 @@ fn parse(file: FileId, text: &str) -> SyntaxTree {
 /// `""` being the root module, which must have a `main`: what `main` and, with
 /// `with_tests`, the tests reach. Without `only_reached` every function of every
 /// loaded module is there.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the steps of one build, in their order"
+)]
 pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool) -> Built {
     let package = "app";
     let globals = Globals::new();
@@ -303,9 +305,11 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
     if diags.iter().any(Diagnostic::is_error) {
         let mut sorted = diags.clone();
         sources.sort(&mut sorted);
-        panic!("front-end errors: {}", cheby_diag::render_all(&sorted, &sources));
+        panic!(
+            "front-end errors: {}",
+            cheby_diag::render_all(&sorted, &sources)
+        );
     }
-
 
     let root = modules.find(&ModulePath::root(package)).unwrap();
     let main = checked[&root]
@@ -350,7 +354,7 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
             units.push(lower_tests(thir, &cx).unwrap());
         }
     }
-    let mut all = order.clone();
+    let mut all = order;
     all.sort_unstable();
     let view = DepView::new(&set, &all);
     let cx = LowerCx {
@@ -376,8 +380,8 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
         let UnitKind::Code(id) = unit.unit else {
             return Ok::<_, Ice>(BTreeMap::new());
         };
-        let (thir, deps) = &checked[&id];
-        let readable = DepView::new(&set, deps);
+        let (thir, below) = &checked[&id];
+        let readable = DepView::new(&set, below);
         let defs = Defs {
             own: set.get(id),
             deps: &readable,
@@ -401,11 +405,11 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
     let records = units
         .iter()
         .map(|unit| {
-            let (own, deps) = match unit.unit {
+            let (own, below) = match unit.unit {
                 UnitKind::Code(id) | UnitKind::Tests(id) => (set.get(id), checked[&id].1.clone()),
                 UnitKind::Entries => (None, all.clone()),
             };
-            let view = DepView::new(&set, &deps);
+            let view = DepView::new(&set, &below);
             let defs = Defs {
                 own,
                 deps: &view,
@@ -422,7 +426,12 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
     for (id, (thir, _)) in &checked {
         let module = modules.get(*id).unwrap().path.to_string();
         for c in &thir.consts {
-            let name = crate::constant_name(&module, globals.names.get(set.get(*id).unwrap().item(c.def.index).unwrap().name));
+            let name = crate::constant_name(
+                &module,
+                globals
+                    .names
+                    .get(set.get(*id).unwrap().item(c.def.index).unwrap().name),
+            );
             if let Some(value) = scalar_literal(c, &globals) {
                 consts.push((name, literal(&value)));
             }
@@ -431,13 +440,6 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
     Built {
         records,
         main: crate::entry_name(EntryKind::Main(main.def), package),
-        tests: tests
-            .iter()
-            .map(|&(m, t)| {
-                let module = modules.get(m).unwrap().path.to_string();
-                crate::entry_name(EntryKind::Test(t.def), &module)
-            })
-            .collect(),
         consts,
         dump,
     }
@@ -453,8 +455,26 @@ fn literal(value: &Const) -> String {
             cheby_mir::Repr::I64 => format!("{}n", i64::from_ne_bytes(bits.to_ne_bytes())),
             cheby_mir::Repr::U64 => format!("{bits}n"),
             cheby_mir::Repr::F32 => format!("{:?}", f32::from_bits(u32::try_from(*bits).unwrap())),
-            _ => i64::from_ne_bytes(bits.to_ne_bytes()).to_string(),
+            cheby_mir::Repr::Value
+            | cheby_mir::Repr::Int
+            | cheby_mir::Repr::Float
+            | cheby_mir::Repr::Bool
+            | cheby_mir::Repr::I8
+            | cheby_mir::Repr::I16
+            | cheby_mir::Repr::I32
+            | cheby_mir::Repr::U8
+            | cheby_mir::Repr::U16
+            | cheby_mir::Repr::U32 => i64::from_ne_bytes(bits.to_ne_bytes()).to_string(),
         },
-        other => panic!("{other:?} is no scalar"),
+        Const::Str(_)
+        | Const::Nil
+        | Const::StaticCtor(_)
+        | Const::FnValue(_)
+        | Const::Code(_)
+        | Const::EmptyList
+        | Const::Static(_)
+        | Const::BuiltinDesc(_)
+        | Const::Ctx
+        | Const::ErrNil => panic!("{value:?} is no scalar"),
     }
 }

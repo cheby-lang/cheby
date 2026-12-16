@@ -10,9 +10,19 @@ use crate::record::SymbolId;
 
 /// The std kernels that keep a function argument and call it only from
 /// another fiber: it makes no call of theirs wait.
-const KEEPERS: &[(&str, &str)] = &[
-    ("std::fiber", "sys_spawn"),
-    ("std::selector", "sys_add_"),
+const KEEPERS: &[(&str, &str)] = &[("std::fiber", "sys_spawn"), ("std::selector", "sys_add_")];
+
+/// The modules whose kernels tell a case of a property where they were
+/// called: a handle of another case panics there, and a fiber is spawned
+/// there (D-2029, D-2055).
+const TELLERS: &[&str] = &[
+    "std::channel",
+    "std::digest",
+    "std::fiber",
+    "std::file",
+    "std::net",
+    "std::process",
+    "std::selector",
 ];
 
 impl<'a> Builder<'_, 'a> {
@@ -41,9 +51,11 @@ impl<'a> Builder<'_, 'a> {
         }
     }
 
-    /// Notes where a wait in a JS function is, for a deadlock's report.
+    /// Notes where a wait in a JS function is, for a deadlock's report, and
+    /// where a kernel of a handle is called, for the report of a property.
     fn locate_js(&mut self, source: usize, dst: Local, callee: &JsCallee) -> Result<(), Ice> {
-        if !callee.is_async {
+        let is_told = callee.is_async || (callee.std && TELLERS.contains(&&*callee.module));
+        if !is_told {
             return Ok(());
         }
         let f = self.cfg.source(source)?;
@@ -95,9 +107,7 @@ impl<'a> Builder<'_, 'a> {
         }
         let ops: Vec<&Operand> = args.iter().collect();
         let args = self.operands(source, &ops)?;
-        if self.makes_handle(callee) {
-            self.item.makes_handles = true;
-        }
+        self.item.makes_handles |= callee.makes_handles;
         let symbol = self.foreign(callee)?;
         Ok(Expr::Site(Box::new(Site {
             callee: ast::Callee::Js {
@@ -112,23 +122,6 @@ impl<'a> Builder<'_, 'a> {
         })))
     }
 
-    /// Whether a std kernel can make a handle: only those of the modules
-    /// that declare handle types do.
-    fn makes_handle(&self, callee: &JsCallee) -> bool {
-        matches!(
-            &*callee.module,
-            "std::channel"
-                | "std::fiber"
-                | "std::file"
-                | "std::io"
-                | "std::net"
-                | "std::process"
-                | "std::selector"
-                | "std::stream"
-                | "std::property"
-        )
-    }
-
     /// A call of a package's function. What it throws becomes a panic at its
     /// declaration.
     fn package(
@@ -137,6 +130,7 @@ impl<'a> Builder<'_, 'a> {
         callee: &'a JsCallee,
         args: &'a [Operand],
     ) -> Result<Expr, Ice> {
+        self.item.makes_handles |= callee.makes_handles;
         self.escapes(source, args)?;
         let ops: Vec<&Operand> = args.iter().collect();
         let mut values = Vec::with_capacity(args.len());
@@ -177,9 +171,8 @@ impl<'a> Builder<'_, 'a> {
             }));
         }
         let wrap = self.cx.runtime("sched.mjs", "$foreign")?;
-        let catch = vec![
-            StmtKind::Throw(Expr::call(wrap, vec![Expr::Caught, name, loc])).at(self.at),
-        ];
+        let catch =
+            vec![StmtKind::Throw(Expr::call(wrap, vec![Expr::Caught, name, loc])).at(self.at)];
         let result = match &callee.ret {
             JsRet::Nil => None,
             JsRet::Value(v) => Some((self.item.var(None)?, v)),

@@ -976,6 +976,10 @@ pub struct JsCallee {
     /// In the declared order, one per argument.
     pub params: Vec<JsParam>,
     pub ret: JsRet,
+    /// Whether the function can hand over a handle that the program did not
+    /// have: its result, or what it passes to a callback, may hold a value of
+    /// an external type. A program that reaches no such call needs no counts.
+    pub makes_handles: bool,
     /// The location of the declaration, `path:line:col` (D-421), of a
     /// package's function; `None` for std's. The location of a call is in
     /// [`Function::call_locs`], as a Cheby call's is.

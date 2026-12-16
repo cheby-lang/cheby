@@ -338,6 +338,13 @@ enum Command {
         /// Remove the stale entries of `cheby.failures` after the tests run (D-1829)
         #[arg(long, conflicts_with = "no_failure_file")]
         prune_failures: bool,
+        /// Target to run the tests on: `native`, or `js` when `cheby.toml` leaves `native` out
+        /// (D-2260, D-2261)
+        #[arg(long)]
+        target: Option<Target>,
+        /// JavaScript host of `--target js`, found on `PATH`; `node` without it (D-2260)
+        #[arg(long)]
+        host: Option<Host>,
     },
     /// Format source files (§13.7, D-1031)
     Fmt {
@@ -662,6 +669,8 @@ fn run_command() -> ExitCode {
             cases,
             no_failure_file,
             prune_failures,
+            target,
+            host,
         } => {
             // A file stands where the filter does, and the filter after it
             // (D-1949).
@@ -685,7 +694,8 @@ fn run_command() -> ExitCode {
             test(
                 out,
                 file.as_deref(),
-                &cheby_driver::TestOptions {
+                (target, host),
+                cheby_driver::TestOptions {
                     filter,
                     module,
                     deny_warnings,
@@ -695,6 +705,7 @@ fn run_command() -> ExitCode {
                     cases,
                     no_failure_file,
                     prune_failures,
+                    js: None,
                 },
                 cheby_driver::ReportStyle {
                     json: cli.format == Format::Json,
@@ -1083,6 +1094,10 @@ fn run(
     }
 }
 
+/// The tool error for `--reuse-report` on `js`.
+const NO_REUSE_ON_JS: &str =
+    "`--reuse-report` needs the `native` target: `js` reuses nothing in place";
+
 /// The target a command works for (D-2261). A single file has no manifest
 /// that could leave one out.
 fn target_of(
@@ -1105,8 +1120,7 @@ fn run_js(
     options: &cheby_driver::RunOptions,
 ) -> ExitCode {
     if options.reuse_report {
-        return out
-            .error("`--reuse-report` needs the `native` target: `js` reuses nothing in place");
+        return out.error(NO_REUSE_ON_JS);
     }
     let cache = match open_cache(out) {
         Ok(cache) => cache,
@@ -1158,7 +1172,8 @@ fn run_js(
 fn test(
     out: Out,
     file: Option<&str>,
-    options: &cheby_driver::TestOptions,
+    (target, host): (Option<Target>, Option<Host>),
+    mut options: cheby_driver::TestOptions,
     report: cheby_driver::ReportStyle,
     seed_note: bool,
 ) -> ExitCode {
@@ -1172,14 +1187,27 @@ fn test(
     if options.prune_failures && matches!(work, single::Work::File(_)) {
         return out.error("a single file has no `cheby.failures`");
     }
+    match target_of(&work, target) {
+        Ok(cheby_driver::Target::Js) if options.reuse_report => {
+            return out.error(NO_REUSE_ON_JS);
+        }
+        Ok(cheby_driver::Target::Js) => {
+            options.js = Some(host.map(Into::into).unwrap_or_default());
+        }
+        Ok(cheby_driver::Target::Native) if host.is_some() => {
+            return out.error("`--host` needs `--target js`");
+        }
+        Ok(cheby_driver::Target::Native) => {}
+        Err(e) => return out.error(e.message()),
+    }
     let cache = match open_cache(out) {
         Ok(cache) => cache,
         Err(code) => return code,
     };
     let prepared = match &work {
-        single::Work::Package(root) => cheby_driver::prepare_test_cached(root, options, &cache),
+        single::Work::Package(root) => cheby_driver::prepare_test_cached(root, &options, &cache),
         single::Work::File(loaded) => {
-            cheby_driver::prepare_test_file_cached(&loaded.file, options, &cache)
+            cheby_driver::prepare_test_file_cached(&loaded.file, &options, &cache)
         }
     };
     let mut program = match prepared {

@@ -2471,7 +2471,7 @@ fn tidy(f: &mut Function) {
         for s in &b.stmts {
             if let Stmt::Assign { dst, value } = s {
                 mark(&mut defined, *dst);
-                if matches!(value, Rvalue::Call { .. }) {
+                if matches!(value, Rvalue::Call { .. } | Rvalue::CallJs { .. }) {
                     mark(&mut by_call, *dst);
                 }
             }

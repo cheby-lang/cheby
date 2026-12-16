@@ -3,6 +3,7 @@
 //! addresses.
 
 use crate::golden_tests::check_golden;
+use crate::ir::{LayoutRef, Rvalue, Stmt};
 use crate::test_support::lower_source_js;
 
 const STD: &str = "import std::int
@@ -93,7 +94,7 @@ fn main() {
 /// `upsert` and `sort_with` goes to the kernel.
 #[test]
 fn std_kernels_are_called_at_the_call_site() {
-    let lowered = lower_source_js(&[("", STD)]);
+    let lowered = lower_source_js(&[("", STD)], false);
     let unit = lowered.unit("app");
     let text = crate::dump(unit).unwrap();
     check_golden("js/std", &text);
@@ -117,8 +118,63 @@ fn std_kernels_are_called_at_the_call_site() {
 /// each value crosses.
 #[test]
 fn a_packages_externals_go_through_wrappers() {
-    let lowered = lower_source_js(&[("", PACKAGE)]);
+    let lowered = lower_source_js(&[("", PACKAGE)], false);
     let text = crate::dump(lowered.unit("app")).unwrap();
     check_golden("js/package", &text);
     assert!(!text.contains("call_foreign"), "{text}");
+}
+
+/// A release build copies the code of a closure into its callers, and there
+/// takes each capture from what the closure was made of: on `js` nothing
+/// reads the captures of a closure from outside it. The closure stays used
+/// where its captures may hold a handle, which its release releases
+/// (D-205).
+#[test]
+fn copied_code_reads_no_capture_of_a_closure() {
+    const SOURCE: &str = "import std::io
+
+@external(js, \"./dom.mjs\", \"release\")
+type Node
+
+@external(js, \"./dom.mjs\", \"node\")
+@external(native, \"app_node\")
+fn node(name: String) -> Node
+
+@external(js, \"./dom.mjs\", \"show\")
+@external(native, \"app_show\")
+fn show(node: Node, count: Int)
+
+fn twice(f: fn(Int) -> Nil) {
+  f(1)
+  f(2)
+}
+
+fn main() {
+  let page = node(\"a\")
+  let name = \"b\"
+  let times = fn(n) { show(page, n) }
+  twice(times)
+  io::println(name)
+  times(3)
+}
+";
+    let lowered = lower_source_js(&[("", SOURCE)], true);
+    let text = lowered.dump();
+    for f in lowered.units.iter().flat_map(|unit| &unit.functions) {
+        for s in f.blocks.iter().flat_map(|b| &b.stmts) {
+            if let Stmt::Assign {
+                value:
+                    Rvalue::Field {
+                        base,
+                        layout: LayoutRef::Closure(_),
+                        ..
+                    },
+                ..
+            } = s
+            {
+                assert_eq!(f.params.first(), Some(base), "{:?} in:\n{text}", f.key);
+            }
+        }
+    }
+    check_golden("js/release", &crate::dump(lowered.unit("app")).unwrap());
 }

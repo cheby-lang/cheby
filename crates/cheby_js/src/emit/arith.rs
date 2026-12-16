@@ -24,9 +24,14 @@ pub(super) fn float(x: f64) -> Expr {
 
 /// The sized number of `repr` with these bits.
 pub(super) fn sized(repr: Repr, bits: u64) -> Result<Expr, Ice> {
-    let signed = i64::from_ne_bytes(bits.to_ne_bytes());
+    // A case of a switch has only the bits of its width.
+    let unused = 64_u32.saturating_sub(repr.int_bits().unwrap_or(64));
+    let signed = i64::from_ne_bytes(bits.to_ne_bytes())
+        .wrapping_shl(unused)
+        .wrapping_shr(unused);
     Ok(match repr {
-        Repr::I8 | Repr::I16 | Repr::I32 | Repr::U8 | Repr::U16 | Repr::U32 => Expr::int(signed),
+        Repr::I8 | Repr::I16 | Repr::I32 => Expr::int(signed),
+        Repr::U8 | Repr::U16 | Repr::U32 => Expr::int(i64::try_from(bits).unwrap_or(i64::MAX)),
         Repr::I64 => Expr::Num(format!("{signed}n").into()),
         Repr::U64 => Expr::Num(format!("{bits}n").into()),
         Repr::F32 => {
@@ -105,13 +110,9 @@ fn range(repr: Repr) -> Option<(i64, i64)> {
         Repr::U8 => (0, 255),
         Repr::U16 => (0, 65_535),
         Repr::U32 => (0, 4_294_967_295),
-        Repr::Value
-        | Repr::Int
-        | Repr::Float
-        | Repr::Bool
-        | Repr::I64
-        | Repr::U64
-        | Repr::F32 => return None,
+        Repr::Value | Repr::Int | Repr::Float | Repr::Bool | Repr::I64 | Repr::U64 | Repr::F32 => {
+            return None;
+        }
     })
 }
 
@@ -151,10 +152,9 @@ pub(super) fn checked(
     // The result `t`, if it fits.
     let fit = |cx: &mut Unit<'_>, t: Expr, loc: Expr| -> Result<Expr, Ice> {
         Ok(match bounds {
-            Some((low, high)) => Expr::call(
-                cx.rt("$cr")?,
-                vec![t, Expr::int(low), Expr::int(high), loc],
-            ),
+            Some((low, high)) => {
+                Expr::call(cx.rt("$cr")?, vec![t, Expr::int(low), Expr::int(high), loc])
+            }
             None => Expr::cond(
                 Expr::bin(
                     BinOp::Same,
@@ -188,15 +188,21 @@ pub(super) fn checked(
             {
                 let sign = if quotient { BinOp::Div } else { BinOp::Rem };
                 let t = Expr::bin(sign, a.clone(), b.clone());
-                return Ok(match repr {
-                    Repr::Int => Expr::cond(
+                return Ok(if repr == Repr::Int {
+                    let helper = cx.rt(name)?;
+                    Expr::cond(
                         is_int32(&a),
                         to_int32(t),
-                        Expr::call(cx.rt(name)?, vec![a, b, loc]),
-                    ),
-                    Repr::U32 if quotient => Expr::bin(BinOp::UShr, t, Expr::int(0)),
-                    _ if !quotient && !signed => t,
-                    _ => to_int32(t),
+                        Expr::call(helper, vec![a, b, loc]),
+                    )
+                } else if signed {
+                    to_int32(t)
+                } else if !quotient {
+                    t
+                } else if repr == Repr::U32 {
+                    Expr::bin(BinOp::UShr, t, Expr::int(0))
+                } else {
+                    to_int32(t)
                 });
             }
             let t = Expr::call(cx.rt(name)?, vec![a, b, loc.clone()]);
@@ -222,14 +228,16 @@ pub(super) fn checked(
             if let Some(n) = by
                 && (0..bits.min(32)).contains(&n)
             {
-                return Ok(match repr {
-                    Repr::Int => Expr::cond(
+                return Ok(if repr == Repr::Int {
+                    Expr::cond(
                         is_int32(&a),
                         Expr::bin(BinOp::Shr, a.clone(), b.clone()),
                         Expr::call(cx.runtime("num.mjs", "$shr")?, vec![a, b, loc]),
-                    ),
-                    _ if signed => Expr::bin(BinOp::Shr, a, b),
-                    _ => Expr::bin(BinOp::UShr, a, b),
+                    )
+                } else if signed {
+                    Expr::bin(BinOp::Shr, a, b)
+                } else {
+                    Expr::bin(BinOp::UShr, a, b)
                 });
             }
             shift(cx, "$shr", a, b, repr, loc)
@@ -265,7 +273,11 @@ fn checked_big(
     repr: Repr,
     loc: Expr,
 ) -> Result<Expr, Ice> {
-    let check = cx.rt(if repr == Repr::I64 { "$ckI64" } else { "$ckU64" })?;
+    let check = cx.rt(if repr == Repr::I64 {
+        "$ckI64"
+    } else {
+        "$ckU64"
+    })?;
     let wide = |op| Expr::bin(op, a.clone(), b.clone());
     Ok(match op {
         ArithOp::Add => Expr::call(check, vec![wide(BinOp::Add), loc]),
@@ -323,7 +335,11 @@ pub(super) fn wrapping(
             Expr::call(cx.runtime("num.mjs", name)?, vec![a, b, loc])
         }
         Repr::I64 | Repr::U64 => {
-            let name = if repr == Repr::I64 { "asIntN" } else { "asUintN" };
+            let name = if repr == Repr::I64 {
+                "asIntN"
+            } else {
+                "asUintN"
+            };
             global("BigInt", name, vec![Expr::int(64), Expr::bin(sign, a, b)])
         }
         Repr::I32 if !product => to_int32(Expr::bin(sign, a, b)),
@@ -350,11 +366,7 @@ pub(super) fn wrapping(
             } else {
                 Expr::bin(sign, a, b)
             };
-            Expr::bin(
-                BinOp::Shr,
-                Expr::bin(BinOp::Shl, t, rest.clone()),
-                rest,
-            )
+            Expr::bin(BinOp::Shr, Expr::bin(BinOp::Shl, t, rest.clone()), rest)
         }
         Repr::Value | Repr::Float | Repr::Bool | Repr::F32 => {
             return Err(Ice::new(format!("wrapping arithmetic on {repr}")));
@@ -393,10 +405,7 @@ pub(super) fn bitwise(
         if op == BitOp::And && (small(&a) || small(&b)) {
             return Ok(Expr::bin(sign, a, b));
         }
-        return Ok(Expr::call(
-            cx.runtime("num.mjs", name)?,
-            vec![a, b, loc],
-        ));
+        return Ok(Expr::call(cx.runtime("num.mjs", name)?, vec![a, b, loc]));
     }
     let t = Expr::bin(sign, a, b);
     Ok(if repr == Repr::U32 {
@@ -511,9 +520,11 @@ mod tests {
 
     #[test]
     fn floats_keep_every_digit() {
-        let text = |x| match float(x) {
-            Expr::Num(n) => n,
-            e => panic!("{e:?}"),
+        let text = |x| {
+            let Expr::Num(n) = float(x) else {
+                panic!("{x} is no number");
+            };
+            n
         };
         assert_eq!(&*text(2.0), "2");
         assert_eq!(&*text(-0.0), "-0");

@@ -153,7 +153,11 @@ fn read_len(r: &mut Reader<'_>) -> Result<usize, DecodeError> {
     let n = usize::try_from(r.u32()?).map_err(|_| DecodeError)?;
     // Every element takes a byte at least, so damaged bytes ask for no
     // more memory than they have.
-    if n <= r.rest.len() { Ok(n) } else { Err(DecodeError) }
+    if n <= r.rest.len() {
+        Ok(n)
+    } else {
+        Err(DecodeError)
+    }
 }
 
 impl Part for Box<str> {
@@ -192,7 +196,11 @@ impl<T: Part> Part for Option<T> {
         }
     }
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        if r.get()? { r.get().map(Some) } else { Ok(None) }
+        if r.get()? {
+            r.get().map(Some)
+        } else {
+            Ok(None)
+        }
     }
 }
 

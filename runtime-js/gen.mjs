@@ -36,3 +36,4 @@ export const $dResult = new $Nominal("Result", "");
 export const $dOrder = new $Nominal("Order", "");
 export const $dTuple = new $Nominal("Tuple", "");
 export const $dFn = new $Nominal("Fn", "");
+export const $dShow = new $Nominal("dyn Show", "");

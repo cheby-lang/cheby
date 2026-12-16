@@ -323,12 +323,15 @@ export class Case {
 
   /** `fiber::yield_now`: every fiber that can act comes before the running one. */
   yieldTurn() {
-    const to = this.pick("fiber::yield_now", true);
-    if (to === null) {
+    const { member } = self();
+    if (member === null || this.acting !== member) {
       checkCancel();
       return undefined;
     }
-    this.give(to);
+    const to = this.pick("fiber::yield_now", true);
+    if (to !== null) this.give(to);
+    // Alone the fiber suspends too: a timeout around the case, which is the
+    // host's, takes effect only there (D-232).
     return stepBack(checkCancel);
   }
 

@@ -64,7 +64,7 @@ fn length(n: usize) -> u32 {
 /// Text with names in it, for an item that is no tree.
 #[derive(Debug, Default)]
 pub(crate) struct Text {
-    text: String,
+    out: String,
     ops: Vec<Op>,
     /// Where the text that is in no op yet starts.
     open: u32,
@@ -72,7 +72,7 @@ pub(crate) struct Text {
 
 impl Text {
     pub(crate) fn push(&mut self, text: &str) {
-        self.text.push_str(text);
+        self.out.push_str(text);
     }
 
     pub(crate) fn sym(&mut self, id: SymbolId) {
@@ -90,7 +90,7 @@ impl Text {
 
     /// Puts the open text into an op.
     fn close(&mut self) {
-        let end = length(self.text.len());
+        let end = length(self.out.len());
         if end > self.open {
             self.ops.push(Op::Text {
                 start: self.open,
@@ -109,7 +109,7 @@ impl Text {
     pub(crate) fn finish(mut self) -> Body {
         self.close();
         Body {
-            text: self.text.into(),
+            text: self.out.into(),
             ops: self.ops,
             funcs: vec![Func::default()],
             ..Body::default()
@@ -234,7 +234,9 @@ impl Printer {
             .and_then(|n| self.names.get(n))
             .and_then(Option::as_deref)
             .ok_or_else(|| {
-                Ice::new(format!("the JS variable {var:?} is used before it is declared"))
+                Ice::new(format!(
+                    "the JS variable {var:?} is used before it is declared"
+                ))
             })?;
         self.out.push(name);
         Ok(())
