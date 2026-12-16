@@ -41,6 +41,7 @@ export const serve = async (tests) => {
     send({ refused: wrong });
     process.exit(1);
   }
+  watch(job.watch, job.parent);
   captureConsole();
   const alone = resources();
   const run = async (first, last) => {
@@ -58,6 +59,15 @@ export const serve = async (tests) => {
     if (take(`${job.claims}/${i}`)) await run(first, last);
   }
   process.exit(0);
+};
+
+/** Ends this host when the process `parent` is gone: `file` is testwatch.mjs. */
+const watch = (file, parent) => {
+  const { Worker } = $builtin("worker_threads");
+  const worker = new Worker(file, { workerData: parent });
+  worker.on("message", () => process.exit(1));
+  // The watch must not keep a host alive: that would hide a deadlock.
+  worker.unref();
 };
 
 /** Makes the file `path`, and says whether no other host had made it. */
