@@ -49,7 +49,7 @@ pub type Error
 - **Constants.** [`json`](#json), [`text`](#text), [`with_header`](#with_header), [`add_header`](#add_header), [`header`](#header), [`request_header`](#request_header) and [`method_name`](#method_name) are Cheby over `std::json`, `std::list` and `std::string`, so they run in constants, and a constant may hold a `Response`. The client and the server do not: reaching them while computing a constant is E0077 (D-090, D-537, D-991).
 - **`std::json` inside this module.** `std/http.cheby` writes `import std::json as jsons`, because its function `json` and the module name `json` would share the value namespace (§7.3, §7.4, D-111). The plural follows std's own aliases, such as `import std::map as maps` in `std/set.cheby` and `import std::list as lists` in `std/json.cheby`. Signatures on this page name the type `json::Value`, as `cheby doc` prints it. The tests on this page are written as they sit in `std/http.cheby` apart from the `http::` prefixes (D-662), so they write `jsons::`. A reader who copies one into a package writes `import std::json as jsons` too.
 - **`std::url` inside this module.** `std/http.cheby` writes `import std::url as urls`, because the client calls, such as [`get`](#get) and [`send`](#send), take a parameter `url`, and a binding must not have the name of an imported module (D-062, D-1053). The server's decoders and the encoders a caller uses to build a URL are the functions of [`std::url`](url.md), so the two cannot drift (D-1069). Code on this page writes `urls::`, as `std/http.cheby` does.
-- **On JS.** OQ-P14, with M4. The direction: `send`, which every other client call is, uses the host's `fetch` through a private `@async` kernel, and `serve` takes requests from the host's server API through a queue that a Cheby loop reads, so handlers still run inside `serve`'s scope (D-207). The native client is shaped so that `fetch` can match it: it follows redirects, encodes URLs as the WHATWG parser does, lower-cases header names and decodes bodies strictly (D-1070).
+- **On JS.** With M4. On Node and Bun this module runs the same Cheby code as on native, over [`std::net`](net.md), whose kernels bind the host's TCP and TLS sockets, and the kernels that parse heads have JS forms with the same results. So everything on this page holds there, cancellation by `fiber::timeout` included (D-2275, ADR-0095). In a browser, `send`, which every other client call is, uses `fetch` through a private `@async` kernel, and [`serve`](#serve) and [`serve_on`](#serve_on) fail with an error for which `io::is_unsupported` holds; [In a browser](#in-a-browser) lists what differs there. Inside a case of a property every JS host, browsers included, runs the Cheby code over the case's network (D-2263). The client is shaped as `fetch` is: it follows redirects, encodes URLs as the WHATWG parser does, lower-cases header names and decodes bodies strictly (D-1070).
 
 The tests that need a server start one on the loopback address, with a port the operating system chose, in a detached fiber that `cheby test` tears down when the test ends (D-723, D-990). Requests to other machines have an _Example_.
 
@@ -57,7 +57,7 @@ The tests that need a server start one on the loopback address, with a port the 
 
 Every final status is `Ok`, so a caller such as 031 sees its `404` with its body (D-297). An interim `1xx` head other than `101` is skipped, a `101`, which the client never asks for, is an invalid response, and an HTTP/1.0 answer is read as an HTTP/1.1 one (D-1216). Redirects with status 301, 302, 303, 307 and 308 are followed, at most 10 in a row, as `fetch` does: a 303 after a method other than `GET` or `HEAD`, and a 301 or 302 after `POST`, continue as `GET` without a body and without the headers that describe it, while other methods keep their method and body and a `HEAD` stays `HEAD` (D-1212), and `authorization` and `cookie` headers are dropped for good when a redirect leaves the origin. A redirect without a `location` header is returned as the response. A `location` is resolved against the current URL as WHATWG resolves a reference, and one with a scheme other than `http` or `https` is an invalid URL. The client has no timeout of its own: a caller wraps it in `fiber::timeout`. Each request opens one connection and closes it afterwards. No content encoding is asked for, so bodies arrive uncompressed (D-232, D-1008, D-1212).
 
-The client reads a response head of at most 64 KiB, the server's own limit, and a longer head is `Err` for which [`is_invalid_response`](#is_invalid_response) holds. The number is informative. Node's own limit is 16 KiB, so on JS a head between 16 and 64 KiB may fail there first. A body has no limit in tier 3: a body larger than memory ends the program with `out of memory` ([§11.8.2](../spec/11-errors-and-panics.md#1182-out-of-memory), D-642, D-1074).
+The client reads a response head of at most 64 KiB, the server's own limit, and a longer head is `Err` for which [`is_invalid_response`](#is_invalid_response) holds. The number is informative. It holds on Node and Bun too, where this module's own code reads the head, and a browser's `fetch` has limits of its own (D-2275). A body has no limit in tier 3: a body larger than memory ends the program with `out of memory` ([§11.8.2](../spec/11-errors-and-panics.md#1182-out-of-memory), D-642, D-1074).
 
 ### `get`
 
@@ -67,7 +67,7 @@ pub fn get(url: String) -> Result<Response, Error>
 
 Sends a `GET` request for `url` and returns the final response, after following redirects. It is `send(Get, url, [], "")` (D-1009).
 
-A `url` is absolute, with the scheme `http` or `https` in any case, a host name, an IPv4 address or an IPv6 address in brackets, an optional port, and an optional path and query. A fragment, such as `#top`, is not sent. A host name outside ASCII is an invalid URL until the client converts such names (D-1008).
+A `url` is absolute, with the scheme `http` or `https` in any case, a host name, an IPv4 address or an IPv6 address in brackets, an optional port, and an optional path and query. A fragment, such as `#top`, is not sent. A host name outside ASCII is an invalid URL on every target, in a browser too, where the check runs before `fetch` is called, until the client converts such names (D-1008, D-2276).
 
 The client sends the path and the query as `fetch` does, after the WHATWG URL parser (D-1070):
 
@@ -82,12 +82,8 @@ The client reads the rest of a URL as that parser reads an `http` or `https` URL
 - Tabs and line breaks are removed anywhere in the URL, and C0 controls and spaces around it.
 - Any number of `/` or `\` may follow the scheme, and `\` separates path segments as `/` does.
 - A host name is percent-decoded and lower-cased. One that holds a control, a space or a character that WHATWG forbids in a domain, `#%/:<>?@[\]^|`, is an invalid URL.
-- An IPv4 address in shorthand, such as `127.1`, is not normalized, and an IPv6 address is lower-cased but not compressed, so `host` names the address as written.
+- An IPv4 address is written in four decimal parts, so the shorthand `127.1` becomes `127.0.0.1`, and an IPv6 address is lower-cased and compressed, as that parser writes them. `host` names the address in that form, and `net::connect` gets it, on every target (D-2276). Until M4 builds this, the native client sends an address as it is written (D-1247).
 - An empty port means none, and the scheme's own port is left out of `host`.
-
-> **Open (OQ-http-3):** IPv4 shorthand and IPv6 compression. `fetch` sends `127.1` as `127.0.0.1` and an IPv6 address in its compressed form, and the native client sends both as written, so `host` differs between the targets (D-232, D-1247). _Proposed:_ until the native client parses addresses, it sends them as written. M4 settles this with the JS side (OQ-P14).
-
-> **Open (OQ-http-1):** international domain names. `fetch` accepts a host name outside ASCII, and the native client rejects it as an invalid URL, so the two targets differ (D-232). _Proposed:_ until the native client converts such names, the JS kernel rejects them too, with `is_invalid_url`, so both targets give the same result. M4 settles this with the JS side (OQ-P14).
 
 - **Fails:** `Err` for which [`is_invalid_url`](#is_invalid_url) holds when `url` is not such a URL, including a relative one or one with a user name. `Err` with an IO failure ([`io_error`](#io_error)) when the host cannot be found, the connection is refused or reset, or the operating system fails otherwise. `Err` for which [`is_tls`](#is_tls) holds when an HTTPS connection cannot be secured, [`is_invalid_response`](#is_invalid_response) when the server's answer is not HTTP/1.1, its head is over 64 KiB or its body is not valid UTF-8 (D-1074), and [`is_too_many_redirects`](#is_too_many_redirects) after 10 redirects in a row.
 - **Cost:** O(n) in the size of the response, plus the network. Informative.
@@ -790,6 +786,19 @@ A cancellation of the fiber that called `serve_on` cancels `accept_loop`'s scope
 - A handler that closes its own server's listener is one of the cancelled fibers, so it unwinds before its response is sent (D-1064).
 
 The head kernels are `sys_parse_request_head` and `sys_parse_response_head`. They take the bytes read so far and return the parsed head and how many bytes it used, or that more bytes are needed: the response kernel gives the status and the request kernel the request line `<method> <target> HTTP/1.<minor>`, each with the headers in wire order and their names in lower case. A head that is not valid HTTP/1.1 or HTTP/1.0 is kind 400, and one over 64 KiB, or more than 64 KiB that holds no complete head, is kind 431: the statuses the server answers with, not `io` kinds (D-1013, D-1210). With the TLS kernels, they are ordinary kernels that never wait, so they need no `@std_context` (D-983, D-985).
+
+## In a browser
+
+In a browser the client works through `fetch`, and the browser decides some things that this module decides elsewhere. The guarantee that a program computes the same result on every target ([§12.4](../spec/12-targets-and-ffi.md#124-semantic-differences-between-targets)) covers this module on native, on Node and on Bun, and in a browser with these differences (D-2275, D-2276):
+
+- **CORS.** A request to another origin succeeds only when that server allows it. A request that the browser refuses is `Err` with an IO failure ([`io_error`](#io_error)).
+- **Request headers.** A page may not set some headers, such as `host` and `cookie`, and the browser adds its own.
+- **Response headers.** For a request to another origin a page reads only the headers that the server exposes.
+- **Redirects.** The browser follows redirects itself, by its own rules and limit, so [`is_too_many_redirects`](#is_too_many_redirects) may never hold there.
+- **Limits.** The limit of the head and the order of the headers are the browser's.
+- **The server.** [`serve`](#serve) and [`serve_on`](#serve_on) fail with an error for which `io::is_unsupported` holds.
+
+Inside a case of a property none of this applies: the client and the server run this module's own code over the case's network, as on every other host (D-2263).
 
 ## Generating values
 

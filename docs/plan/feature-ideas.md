@@ -92,6 +92,7 @@ Rank 1 is the next thing to start. Within a group, a lower rank goes first. Size
 | 53   | Named or default arguments         | Language | L    | Yes          | Nothing    | Record updates cover most uses; worth an explicit yes or no |
 | 54   | WebAssembly backend                | Targets  | XL   | Yes          | JS backend | A third backend; Cranelift cannot emit wasm                 |
 | 55   | Units of measure, refinement types | Language | XL   | Yes          | Nothing    | Research-sized                                              |
+| 56   | Exported functions for JS code     | Interop  | L    | Yes          | JS backend | A JS build is a program in v1 (D-2253, ADR-0091)            |
 
 D-057 rules out macros and derive in v1, so neither is listed.
 

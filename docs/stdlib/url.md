@@ -128,4 +128,4 @@ Each of these can be added later without breaking a program:
 
 - parsing a whole URL, `url::parse`, with its scheme, host, port, path, query and fragment: the HTTP client's parser stays private until a caller needs it (D-1008, D-1069);
 - building a whole URL from its parts;
-- host names outside ASCII, which the HTTP client rejects until it converts them ([OQ-http-1](http.md#get)).
+- host names outside ASCII, which the HTTP client rejects on every target until it converts them ([`http::get`](http.md#get), D-2276).

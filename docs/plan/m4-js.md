@@ -2,7 +2,9 @@
 
 Goal: every example runs on Node from `cheby build --target js`, with the same goldens as native (D-006, D-099, step 4; spec §1.1 principle 5).
 
-Prerequisites: M3 done. JS parts of the tier-1 to tier-3 stdlib specified. OQ-P14 (file IO, standard input and `std::env` on JS hosts, including browsers) settled.
+Prerequisites: M3 done. JS parts of the tier-1 to tier-3 stdlib specified. OQ-P14 (file IO, standard input and `std::env` on JS hosts, including browsers) and OQ-P15 (tests on JS) are settled by the session [The JavaScript target](../decisions/LOG.md#2026-12-16-the-javascript-target), D-2252 to D-2286.
+
+Hosts: Node 24 and later, Bun 1.2 and later, and browsers. Deno is not a host in v1 (D-2252). A JS build is a program: JS code reaches it only through callbacks and `run` (D-2253, D-2254).
 
 Detail level: workstreams with outcomes. This file is refined into tasks when M4 starts.
 
@@ -10,35 +12,41 @@ Detail level: workstreams with outcomes. This file is refined into tasks when M4
 
 ### 4.1 Emitter
 
-- MIR to ES modules, one per Cheby module, plus copied `.mjs` foreign files at the same relative paths (D-074, D-208).
-- Value representations of §12.3.3: `Int` as a number checked to ±(2⁵³−1) (D-037), `I64` and `U64` as `BigInt` (D-106), `F32` with `Math.fround`, strings as JS strings (D-038).
-- Self tail calls as loops, other tail calls through trampolines (D-015, ADR-0006).
+- MIR to ES modules, one per Cheby module, plus copied `.mjs` foreign files at the same relative paths, with the relative files they import (D-074, D-208, D-2258). The output is the directory `build/js/<package>/` with the entry modules `main.mjs` and `program.mjs`, whose `run(options)` returns a `Promise` of the exit status, and the runtime copied from the `cheby` binary (D-2254, D-2255).
+- `--bundle` writes one ES module: generated code under unique names, and each hand-written file, the runtime's and the packages', joined as one function scope by our own joiner over limited module forms, with a tool error for every other form. `--minify` shortens a bundle. Both need a JS parser in `cheby`, `oxc` as proposed, checked for licences, size and determinism first (D-2256, D-2257).
+- Value representations of §12.3.3: `Int` as a number checked to ±(2⁵³−1) (D-037), `I64` and `U64` as `BigInt` (D-106), `F32` with `Math.fround`, strings as JS strings (D-038). A `Float` or an `F32` in a generic position is a box of its own class, where MIR boxes it (D-2264).
+- Self tail calls as loops. A trampoline only for a direct tail call inside a cycle of its module's graph of tail calls and for a tail call through a function value or a `dyn` value; every other tail call is a plain call (D-015, D-2282, ADR-0006).
+- Panics and cancellations as JS exceptions, with `try` and `finally` only where a function owns a handle or is a catch point (D-2279). The engine's stack error becomes the panic `stack overflow` (D-2277).
+- Constants evaluated on the native host and written as code that builds them when their module loads (D-2284).
 - Calls modulo cons as a jump into the function's clone, a loop that writes its hole (D-2244, D-2251, ADR-0090).
-- Source maps (D-074).
-- `@external(js, …)` imports and `@async` externals as suspension points (D-188).
+- Source maps: linked and with sources in debug builds, none in release builds unless `--source-maps` writes them to a sibling directory (D-074, D-2259). Generated functions have readable names, which the host's stack shows under `CHEBY_BACKTRACE=1` (D-2280).
+- `@external(js, …)` imports and `@async` externals as suspension points (D-188). The boundary trusts the signature, a throw or a rejection is a panic, a function-typed parameter is wrapped as a JS function, and `cheby:ffi` mirrors `cheby.h` (D-2265 to D-2268).
 
 ### 4.2 Suspension analysis
 
 - Per-module summaries of direct suspension and call edges, computed with the MIR (D-258, ADR-0048).
-- A link step that computes transitive suspension, conservative for calls through function values and `dyn` values (ADR-0005).
-- JS code generated and cached per function, keyed on its IR hash and whether it suspends, so an edit regenerates only functions whose status changed.
+- A link step that computes transitive suspension, conservative for function values that come out of data and for `dyn` values (ADR-0005).
+- Two variants of a function that calls its function parameters or uses its dictionaries, plain and generator. The link step chooses a variant per call from what is known about the arguments, and only reached variants are emitted (D-2281, ADR-0096).
+- JS code generated and cached per function, keyed on its IR hash and its variant, so an edit regenerates only functions whose status changed.
 - No entry yield checks on JS (D-185, ADR-0035).
 
 ### 4.3 JS runtime (`runtime-js/`)
 
 - Collection and string kernels (D-274), equality, hashing and debug printing with the same type descriptors as native (D-237).
 - Measure `std::json` on Node. Its parser works on UTF-8 bytes (D-900), so on JS each parsed string or number costs a UTF-8 decode through the package-visible `string::from_byte_range` (D-905), which `string.mjs` must export with one shared `TextDecoder("utf-8", { ignoreBOM: true })` so that a leading U+FEFF is kept as on native (D-366), and the text costs one encode through `bytes::from_string`. If those conversions dominate, give the byte steps JS kernels that work on the string directly. The writer converts nothing: it calls the package-visible `string::add_json_quoted` (D-903), which `string.mjs` must export with the other kernels. The parser finds the plain runs of its strings with the package-visible `bytes::json_plain_end` (D-904), which `bytes.mjs` must export.
-- Cooperative fiber scheduler over generators, scopes, cancellation at real suspension points, channels, selectors and timers (§12.3.1, D-232).
+- Cooperative fiber scheduler over generators, scopes, cancellation at real suspension points, channels, selectors and timers (§12.3.1, D-232). It returns to the host after a time slice (D-2270), changes its state only in its driver (D-2277), reports a deadlock when the host is idle (D-2271) and ends the program when `main` returns (D-2272). Whether `yield*` chains or a stack of generators kept by the runtime is faster is measured first.
+- Hashing with HalfSipHash-1-3 under a key per process (D-2283). A check of the host's features at start (D-2285).
 - Handle reference counting where Perceus would count, and the handle flag for values that may contain handles (D-100, D-172, ADR-0028).
 - Callbacks from foreign code as new detached fibers (D-191).
-- IO through host asynchronous APIs, on Node first, then Deno, Bun and browsers (D-074). A standard stream that is closed or missing at start is a null device, and only failures of streams that were open at start end the program with status 1 (D-306, D-474).
+- IO on Node first, then Bun and browsers (D-2252). Files and writes to the standard streams are synchronous on Node and Bun, and standard input, sockets and children are `@async` (D-2273). A browser writes to `console`, has no input, arguments or environment unless `run` gives them, and fails every file, socket and child operation with `io::is_unsupported` (D-2274). A standard stream that is closed or missing at start is a null device, and only failures of streams that were open at start end the program with status 1 (D-306, D-474).
 
-- The `.mjs` files of tier 3, whose bindings M3 declares, with `@async` where the host API returns a `Promise`. Every std `@async` kernel resolves with the `(kind, message)` error pair instead of rejecting (D-986). `std::http` binds `fetch` and the host's server API (D-1003).
+- The `.mjs` files of tier 3, whose bindings M3 declares, with `@async` where the host API returns a `Promise`. Every std `@async` kernel resolves with the `(kind, message)` error pair instead of rejecting (D-986). On Node and Bun `std::http` runs its Cheby code over `./net.mjs`, which binds the host's TCP and TLS sockets, with JS kernels for the head parsers that agree with the native ones. Only a browser binds `fetch`, for `http::send` (D-2275). Std's URL code normalizes IP hosts and refuses host names outside ASCII on every target (D-2276).
 - `./property.mjs` follows the notes of `sys_case_note`: -1 and -2 open and close a span on the case's one stack of open spans, shared by every fiber of the case, and -3 marks the open draw as a machine's step, whose first read in a strict replay whose record has been read to its end reads a stop. The confirming run of D-1806 is such a strict replay, so the runner on JS must send and follow that note there too (D-2205, D-2206, D-2212).
 
 ### 4.4 Cross-target conformance
 
-- The harness runs every example on native and on Node and compares both against the same goldens.
+- `cheby run --target js` and `cheby test --target js` start a host from `PATH`, `node` or the one `--host` names (D-2260, D-2261). The test command runs `-j N` host processes, each with whole modules, under the parent's report, session records and failure file (D-2262).
+- The harness runs every example and every UI run test on native and on Node and compares both against the same goldens. CI runs them and std's tests on Node 24 and on Bun, and a browser smoke test in Chromium, Firefox and WebKit (D-2286).
 - The differential fuzzer compares native and JS output (testing.md §8), with the documented JS-only panics of §12.4 as the only allowed difference.
 
 ### 4.5 The LSP core (M5 lane)
@@ -61,7 +69,7 @@ This workstream is built on native first, as one piece of work, before the JS ba
 - The example `request_context`, under the next free number, whose `test.toml` names M3, so it binds at once, as the new UI tests and REPL transcripts do (D-1576, D-1582).
 - The cost gate: the fiber group of `bench/runtime` and a loop of `time::now` calls in a new group `bench/runtime/time/`, timed before and after on one machine. Any one benchmark whose median run time of `main` reaches a ratio of 1.05, after a rerun, stops the work (D-1577, D-1586). The gate also reads `rc/map_updates` and the `collections` group, and the final measurement reports the new build under three provided values against an empty context, with no stop line (D-1592, D-1596).
 - The tests of these parts in `context.md`, `time.md` and `random.md` leave `PENDING_SPEC_TESTS` when the native side passes them (D-741, D-1049, D-1563).
-- On JS, with 4.3: the same module over `map.mjs`, and a Cheby function passed to foreign code takes the passing fiber's context with it for its callbacks' fibers (D-1569). Which stream state each call of one callback starts from is open.
+- On JS, with 4.3: the same module over `map.mjs`, and a Cheby function passed to foreign code takes the passing fiber's context with it for its callbacks' fibers (D-1569). Call `n` of one callback starts from the state of the captured context's `n`-th spawn (D-2269).
 
 ### 4.7 Standard-library additions after M3
 
@@ -74,7 +82,7 @@ This workstream is built on native first, as one piece of work, before the JS ba
 - `./float.mjs` `to_fixed(x, digits)` (D-1085): clamp `digits` to 0 to 100; NaN gives `NaN` and the infinities `inf` and `-inf`; below 1e21 in size, `Math.abs(x).toFixed(digits)`, which is exact and rounds ties away from zero, with a `-` whenever the sign bit is set (`x < 0 || Object.is(x, -0)`); from 1e21 up, `BigInt(Math.abs(x)).toString()` with the sign, then `.` and `digits` zeros when `digits > 0`. The native kernel's tests, `to_fixed_*` in `crates/cheby_runtime/src/num/float/tests.rs`, are the table to check against.
 - `./string.mjs` `words` (D-1092): split at runs of `White_Space` with the explicit table of 25 code points that `trim`'s JS kernels share (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000), never `\s`. The std tests "words splits at runs of White_Space" and "words keeps text that is not White_Space together" pin U+0085 and U+FEFF, and the runtime test `white_space_is_the_table_of_25_code_points` pins the table.
 - `./bytes.mjs` `index_of(data, part, from)` (D-1094): `from` clamped to 0 to the length, an empty `part` found at the clamped `from`, and O(n + m), so a linear search such as two-way or KMP, never a nested loop.
-- `./process.mjs` for `std::process`'s children (D-1907, D-1919): `sys_start`, `sys_wait`, `sys_signal`, `sys_stdin`, `sys_output`, `sys_read_bytes`, `sys_read_line`, `sys_read_all`, `sys_write_bytes`, `sys_write`, `sys_close` and `sys_finish`, with `@async` where the host returns a `Promise`, over the child processes of Node, Deno and Bun. Each resolves with the `(kind, message)` error pair instead of rejecting (D-986). They keep the native rules: the checks before the start, the streams and their defaults, the seek of a `File` given as standard input, `Status` from the exit code or the signal, `is_broken_pipe` for a write to a closed pipe, the kill at the end of `with_child` and at every end of the program, and the capture of a child's inherited output under `cheby test` (D-1908 to D-1918). In a browser every runner fails with a new `io::is_unsupported` kind, with OQ-P14 (D-1919).
+- `./process.mjs` for `std::process`'s children (D-1907, D-1919): `sys_start`, `sys_wait`, `sys_signal`, `sys_stdin`, `sys_output`, `sys_read_bytes`, `sys_read_line`, `sys_read_all`, `sys_write_bytes`, `sys_write`, `sys_close` and `sys_finish`, with `@async` where the host returns a `Promise`, over the child processes of Node and Bun. Each resolves with the `(kind, message)` error pair instead of rejecting (D-986). They keep the native rules: the checks before the start, the streams and their defaults, the seek of a `File` given as standard input, `Status` from the exit code or the signal, `is_broken_pipe` for a write to a closed pipe, the kill at the end of `with_child` and at every end of the program, and the capture of a child's inherited output under `cheby test` (D-1908 to D-1918). In a browser every runner fails with a new `io::is_unsupported` kind, with OQ-P14 (D-1919).
 - `duration::scale` on JS (D-1101): where the seconds of the result leave ±(2⁵³−1), it panics with `integer overflow`, as native does beyond 64 bits, so the JS side checks the safe range of its `Int` steps and reports that message, and the std test "scale panics where the result does not fit" passes on Node.
 - `random`'s `split`, `next_bool`, `choose` and `shuffle`, `channel`'s `fold`, `try_fold`, `to_list` and `send_all`, `std::base64`, `std::hex`, `to_base`, the wrapping conversions, `string::lines` and `from_bytes_lossy`, and `result`'s and `decode`'s additions are Cheby and owe M4 nothing beyond passing their tests on Node. `random`'s private `derived(generator, n)` is D-1048's derivation, for 4.6's seeded streams to reuse.
 - The tests of these functions in `fiber.md`, `channel.md` and `selector.md` leave `PENDING_SPEC_TESTS` (D-741).
@@ -101,7 +109,7 @@ This workstream is built on native first, as one piece of work, before the JS ba
 - **Wave 4, the simulated network.** The kernels of `std::net` on in-memory listeners and connections inside a case, with drawn read sizes and write pieces, and `with_network_faults` (D-1842, D-1843). The gaps of the wave's plan are settled in D-2215 to D-2227: the network replaces D-2030's panic on native, and on the thread backend a socket in a case panics with D-1969's text until M6; the world lines of the network and the early firing of a delay's timer; a write delivered piece by piece, with a decision before each piece after the first; every operation of `std::net` but `local_port` a decision point, with `net::listen` and `net::connect` keeping their caller's frame; a close's gentle reset, a backlog of 128 and one wildcard; the faults of `with_network_faults`, with a harsh reset; the lines of `std::http`; where the network lives, behind D-2092's table; the network's waits in a deadlock's lines; what the network counts and draws; ports, names and closes; `https` in a case; and where the network's tests live.
 - **Std's own tests.** Each wave adds the properties of D-1848 that it makes possible, and reports what they add to `cargo xtask test-std`.
 - **Pending tests.** Wave 1 ships `gen.md`, `property.md` and the pages of the five area modules, so their tests run in std. The four tests of `property.md` that need a later wave stay in `PENDING_SPEC_TESTS` until it lands: two of wave 2, a sleep and a deadlock inside a case, one of wave 3, a machine, and one of wave 4, a connect inside a case (D-741, D-1988, D-2016). Wave 2's two now run, the sleep in `std::gen::clock` and the deadlock in `std::property` (D-2034), and so does wave 3's, the machine, in `std::property` (D-1844, D-1845), and wave 4's, the connect, in `std::gen::web`, so none stays (D-2227).
-- **On JS, with 4.3.** `std::gen` runs unchanged. `std::property` needs its kernels in `./property.mjs`, controlled cases on the cooperative scheduler with JS's own decision points (D-1833), virtual time, and the simulated network in `./net.mjs`. `http::send` and `http::serve` inside a case are open, since they run over the host's API on JS (D-1842). How tests run on JS is OQ-P15. Until it is settled, a property on JS runs with seed 0 and 100 cases and uses no failure file (D-1813).
+- **On JS, with 4.3.** `std::gen` runs unchanged. `std::property` needs its kernels in `./property.mjs`, controlled cases on the cooperative scheduler with JS's own decision points (D-1833), virtual time, and the simulated network in `./net.mjs`. All of it is built in M4 (D-2263). Inside a case `http::send` and `http::serve` run std's own code over the case's network on every JS host, browsers included (D-2263, D-2275). Under `cheby test --target js` a property uses the session, the flags and the failure file as on native (D-2262), and under every other JS host it runs with seed 0 and 100 cases and uses no failure file (D-1813).
 
 ## Status
 
@@ -160,15 +168,16 @@ Wave 4 leaves the naming of the decisions inside `std::http` by the function the
 
 - Every example passes on Node with the native goldens, except where the JS panics of §12.4 are the expected result and the example records it.
 - Channel closing and handle drops happen at the same points on both targets, checked by dedicated UI run tests.
-- An edit to one function body regenerates only the JS of functions whose suspension status or IR changed.
-- Deno and Bun run the conformance suite in CI. Browser support is checked with a smoke test.
+- An edit to one function body regenerates only the JS of functions whose variant or IR changed (D-2281).
+- Node 24 and Bun run the conformance suite, the UI run tests and std's tests in CI. Browser support is checked with a smoke test in Chromium, Firefox and WebKit (D-2252, D-2286).
+- `cheby build --target js --bundle` builds every example into one file that passes its goldens on Node, and `--minify` changes no output (D-2256, D-2257).
 - `std::context`, clocks in context and seeded random streams pass their spec tests on native and on Node (D-1049).
 - `std::log` passes its spec tests on native and on Node. It has no `.mjs` file of its own (D-1614, D-1635).
 - `std::secret` passes its spec tests on native and on Node. It has no `.mjs` file either (D-1901).
 - `std::uuid` passes its spec tests on native and on Node, with no `.mjs` file of its own. On Node the fraction of a millisecond in `v7` is 0 (D-2124, D-2126).
-- `std::digest` passes its spec tests on native and on Node. Its `./digest.mjs` binds `node:crypto` on Node, Deno and Bun and `crypto.subtle` in browsers, where a `Hasher` keeps its bytes until `finish`, and computes CRC32 and `equal` itself (D-2130, D-2133).
+- `std::digest` passes its spec tests on native and on Node. Its `./digest.mjs` binds `node:crypto` on Node and Bun and `crypto.subtle` in browsers, where a `Hasher` keeps its bytes until `finish`, and computes CRC32 and `equal` itself (D-2130, D-2133).
 - `std::bigint` passes its spec tests on native and on Node. Its `./bigint.mjs` implements the kernels of `std/bigint.cheby` over JS's `BigInt`, reading and writing the canonical bytes of D-2104, so a value has one form on both targets and a constant evaluated on native is valid on JS (D-2103, D-2104, D-2110).
 - `std::process` passes its spec tests on native and on Node through `./process.mjs`, and in a browser each of its runners fails with `io::is_unsupported` (D-1907, D-1919).
 - `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now` and `receive_now`, and `selector::select_now` pass their spec tests on native and on Node, and the JS kernels of `float::to_fixed`, `string::words` and `bytes::index_of`, and `duration::scale`'s safe-range check, pass the std tests on Node (D-1085, D-1092, D-1094, D-1097 to D-1099, D-1101, D-1102).
-- `std::gen` and `std::property` pass their spec tests on native, and on Node as far as OQ-P15 is settled (D-1846, D-1847).
+- `std::gen` and `std::property` pass their spec tests on native and on Node, controlled cases and the simulated network included (D-1846, D-1847, D-2263).
 - The UI run tests of calls modulo cons, under `tests/ui/05-expressions/modcons/`, pass on Node: each builds a value a million deep in constant stack (D-2244, D-2251).
