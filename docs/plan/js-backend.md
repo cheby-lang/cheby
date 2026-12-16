@@ -60,7 +60,7 @@ A fiber is a chain of generators joined by `yield*`. Measured against a stack of
 - **Kinds of call.** The record marks each call site with the callee and what is known of its function arguments and dictionaries. The linker renders a plain call `f(x)`, a suspending one `yield* f$s(x)`, and for a function value in a suspending function `f.g === undefined ? f(x) : yield* f.g(x)`.
 - **The analysis** is a fixpoint over summaries. For each function: whether it waits itself, which parameters it calls, which parameters escape into data, and its calls with an abstract value per argument: closures written there, parameters, static dictionaries, data. A function that only its parameters can suspend has both variants (D-2281). A call of a function value that comes out of data suspends only if some suspending function value of the program with that number of parameters escapes into data.
 - **Bounces.** A tail call that D-2282 puts on the trampoline stores the function and its arguments in `$t` and returns the marker `$T`. A caller that is not in tail position itself and whose callee may bounce checks for `$T` and runs `$bounce()`. Nothing is allocated, and the check costs about 2 ns. A call in tail position passes the marker on.
-- Runtime code that calls a function value uses `$call0` … `$call3`, which handle `$T`.
+- A call takes over one reference to the function value and to each argument, as in MIR. Runtime code that only borrows a function value calls it with `$call0` … `$call3` or `$callS`, which count it first and handle `$T`.
 
 ## 6. Counts
 

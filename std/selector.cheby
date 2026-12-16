@@ -74,6 +74,7 @@ fn sys_add_after<E>(
 @std_context
 @external(native, "cheby_selector_sys_wait")
 @external(js, "./selector.mjs", "sys_wait")
+@async
 fn sys_wait<E>(selector: Selector<E>) -> fn() -> E
 
 /// Moves the value that `sys_wait` took for a receive arm on `receiver`

@@ -9,7 +9,7 @@
 
 /** A kernel that waits returns it; the caller yields (js-backend.md §5). */
 export const $P = Symbol("pending");
-/** A bounced tail call returns it; `$t` holds the call (D-2282). */
+/** A bounced tail call returns it, and `$bounce` makes the call (D-2282). */
 export const $T = Symbol("tail");
 
 // Types with constructors
@@ -184,16 +184,18 @@ export class $Nominal {
 // Handles and counts (js-backend.md §6)
 
 /**
- * Whether a handle was ever made. Until then no value is flagged, so
- * nothing looks for flags.
+ * `handles`: whether a handle was ever made. Until then no value is flagged,
+ * so nothing looks for flags. It is a field of a constant object, not a
+ * `let`: V8 takes such a field for a constant until it changes, so the
+ * checks cost nothing in a program without handles.
  */
-export let $handles = false;
+const state = { handles: false };
 
 /** The base of every handle: one count, and `$free` at zero. */
 export class $Handle {
   constructor() {
     this.h = 1;
-    $handles = true;
+    state.handles = true;
   }
   /** Ends the handle. A subclass closes what it stands for. */
   $free() {}
@@ -219,17 +221,22 @@ export class $Ext extends $Handle {
 
 /** Whether `x` holds a handle and is counted. */
 export const $flagged = (x) =>
-  $handles && (typeof x === "object" ? x !== null && x.h > 0 : typeof x === "function" && x.h > 0);
+  state.handles && (typeof x === "object" ? x !== null && x.h > 0 : typeof x === "function" && x.h > 0);
 
 /** One reference more to `x`, which it returns. */
 export const $dup = (x) => {
-  if ($handles && x !== undefined && x.h > 0) x.h++;
+  if (state.handles && x !== undefined && x.h > 0) x.h++;
   return x;
 };
 
 /** One reference less to `x`; releases it at zero. */
 export const $drop = (x) => {
-  if ($handles && x !== undefined && x.h > 0 && --x.h === 0) release(x);
+  if (state.handles && x !== undefined && x.h > 0 && --x.h === 0) {
+    // An assignment, which cannot fail: a call may find the stack full, and
+    // then the next release finds `x` here.
+    dying[dying.length] = x;
+    if (!releasing) release();
+  }
 };
 
 /**
@@ -239,9 +246,9 @@ export const $drop = (x) => {
 const dying = [];
 let releasing = false;
 
-const release = (x) => {
-  dying.push(x);
-  if (releasing) return;
+const release = () => {
+  // Nothing below may meet a full stack: it would end a value in part.
+  $room();
   releasing = true;
   try {
     while (dying.length > 0) {
@@ -253,6 +260,28 @@ const release = (x) => {
     releasing = false;
   }
 };
+
+/** Releases what a full stack left. The scheduler calls it between fibers. */
+export const $settle = () => {
+  if (dying.length > 0 && !releasing) release();
+};
+
+/**
+ * Throws the host's error of a full stack now when the stack has no room for
+ * the few calls of a kernel, so that a kernel that has passed it can change
+ * state in several steps (D-2277).
+ */
+export const $room = () => {
+  try {
+    probe(10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  } catch {
+    // The host's own error names the last few calls, which are all probes.
+    throw new RangeError("Maximum call stack size exceeded");
+  }
+};
+/** Ten calls with many arguments take about 3 KiB, at a third of the cost of small frames. */
+const probe = (n, a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q, r, s, t, u, v, w, x, y) =>
+  n === 0 ? a : probe(n - 1, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q, r, s, t, u, v, w, x, y, a) + 1;
 
 /**
  * Calls `f` on each part of `x`, a value that is no handle. A collection's
@@ -279,7 +308,7 @@ export const $parts = (x, f) => {
  * takes the parts over, so it counts nothing.
  */
 export const $f = (x) => {
-  if ($handles) {
+  if (state.handles) {
     let any = false;
     $parts(x, (y) => {
       if ($flagged(y)) any = true;
@@ -294,7 +323,7 @@ export const $f = (x) => {
  * and returns it.
  */
 export const $fc = (f, c) => {
-  if ($handles && c.some($flagged)) {
+  if (state.handles && c.some($flagged)) {
     f.h = 1;
     f.c = c;
   }
@@ -344,9 +373,10 @@ export const $panic = (kind, message, location) => {
 /**
  * Whether the engine threw `e` because its stack is full (D-2277): a
  * `RangeError` in V8 and JavaScriptCore, an `InternalError` in SpiderMonkey.
+ * Little of the stack is free here, too little to compile a regular expression.
  */
 export const $isStackOverflow = (e) =>
-  (e instanceof RangeError && /call stack/i.test(e.message)) ||
+  (e instanceof RangeError && e.message.includes("call stack")) ||
   (typeof InternalError === "function" && e instanceof InternalError);
 
 // Checked arithmetic (js-backend.md §4)
@@ -403,18 +433,76 @@ export const $remB = (a, b, location) => {
 
 // Calls of function values (js-backend.md §5)
 
-/** The bounced call: the function and its arguments. */
-export const $t = { f: null, a: null };
+/**
+ * The bounced call: the function, its number of arguments, and the arguments.
+ * Up to four have fields of their own, so that a bounce allocates nothing. More
+ * are an array in `a`, and then `n` is -1.
+ */
+const tail = { f: null, n: 0, a: undefined, b: undefined, c: undefined, d: undefined };
+
+/** Leaves the call of `f` to the caller: `return $tail1(f, x)` (D-2282). */
+export const $tail0 = (f) => {
+  tail.f = f;
+  tail.n = 0;
+  return $T;
+};
+export const $tail1 = (f, a) => {
+  tail.f = f;
+  tail.n = 1;
+  tail.a = a;
+  return $T;
+};
+export const $tail2 = (f, a, b) => {
+  tail.f = f;
+  tail.n = 2;
+  tail.a = a;
+  tail.b = b;
+  return $T;
+};
+export const $tail3 = (f, a, b, c) => {
+  tail.f = f;
+  tail.n = 3;
+  tail.a = a;
+  tail.b = b;
+  tail.c = c;
+  return $T;
+};
+export const $tail4 = (f, a, b, c, d) => {
+  tail.f = f;
+  tail.n = 4;
+  tail.a = a;
+  tail.b = b;
+  tail.c = c;
+  tail.d = d;
+  return $T;
+};
+export const $tailN = (f, ...a) => {
+  tail.f = f;
+  tail.n = -1;
+  tail.a = a;
+  return $T;
+};
+
+/** Calls `f` with the arguments of the bounced call, which it forgets. */
+const jump = (f) => {
+  const { n, a, b, c, d } = tail;
+  tail.f = null;
+  tail.a = undefined;
+  if (n === 1) return f(a);
+  tail.b = undefined;
+  if (n === 2) return f(a, b);
+  tail.c = undefined;
+  if (n === 3) return f(a, b, c);
+  tail.d = undefined;
+  if (n === 4) return f(a, b, c, d);
+  return n === 0 ? f() : f(...a);
+};
 
 /** Runs the bounced call until one returns a value. */
 export const $bounce = () => {
   let r;
-  do {
-    const { f, a } = $t;
-    $t.f = null;
-    $t.a = null;
-    r = f(...a);
-  } while (r === $T);
+  do r = jump(tail.f);
+  while (r === $T);
   return r;
 };
 
@@ -422,34 +510,37 @@ export const $bounce = () => {
 export function* $bounceS() {
   let r;
   do {
-    const { f, a } = $t;
-    $t.f = null;
-    $t.a = null;
-    r = f.g === undefined ? f(...a) : yield* f.g(...a);
+    const { f } = tail;
+    r = f.g === undefined ? jump(f) : yield* jump(f.g);
   } while (r === $T);
   return r;
 }
 
-/** Calls of a function value from a kernel. It must not suspend. */
+/**
+ * Calls of a function value from a kernel. It must not suspend. A call takes
+ * the function over, as it takes its arguments, and a kernel only borrows it,
+ * so these count it first.
+ */
 export const $call0 = (f) => {
-  const r = f();
+  const r = $dup(f)();
   return r === $T ? $bounce() : r;
 };
 export const $call1 = (f, x) => {
-  const r = f(x);
+  const r = $dup(f)(x);
   return r === $T ? $bounce() : r;
 };
 export const $call2 = (f, x, y) => {
-  const r = f(x, y);
+  const r = $dup(f)(x, y);
   return r === $T ? $bounce() : r;
 };
 export const $call3 = (f, x, y, z) => {
-  const r = f(x, y, z);
+  const r = $dup(f)(x, y, z);
   return r === $T ? $bounce() : r;
 };
 
 /** A call of a function value that may suspend, from runtime code. */
 export function* $callS(f, ...a) {
+  $dup(f);
   const r = f.g === undefined ? f(...a) : yield* f.g(...a);
   return r === $T ? yield* $bounceS() : r;
 }

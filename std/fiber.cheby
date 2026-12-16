@@ -58,6 +58,7 @@ pub exposed type Timeout {
 /// comes between opening and closing the scope (D-665, D-666).
 @external(native, "cheby_rt_scope_run")
 @external(js, "./fiber.mjs", "scope_run")
+@async
 fn scope_run<T>(timed: Bool, seconds: Int, nanoseconds: Int, body: fn(Scope) -> T) -> Result<T, Nil>
 
 /// Why the scope that `scope_run` just closed failed: 0 for a panic and 1
@@ -256,6 +257,7 @@ test "a detached fiber runs on its own" {
 @std_context
 @external(native, "cheby_fiber_sys_join")
 @external(js, "./fiber.mjs", "sys_join")
+@async
 fn sys_join<T>(fiber: Fiber<T>) -> T
 
 /// Waits until `fiber` has ended and returns its value directly (D-177).
@@ -757,6 +759,7 @@ test "try_map cancels the calls in flight" {
 @std_context
 @external(native, "cheby_fiber_sys_yield_now")
 @external(js, "./fiber.mjs", "sys_yield_now")
+@async
 fn sys_yield_now() -> Nil
 
 /// Suspends the calling fiber once and puts it behind the fibers that can
