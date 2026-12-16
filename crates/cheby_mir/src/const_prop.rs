@@ -147,6 +147,7 @@ fn rewrite_rvalue(value: &mut Rvalue, constants: &FxHashMap<Local, Const>) {
     match value {
         Rvalue::Call { args, .. }
         | Rvalue::CallForeign { args, .. }
+        | Rvalue::CallJs { args, .. }
         | Rvalue::CallRuntime { args, .. } => rewrite(args, constants),
         Rvalue::Alloc { fields, .. } | Rvalue::AllocReuse { fields, .. } => {
             rewrite(fields, constants);

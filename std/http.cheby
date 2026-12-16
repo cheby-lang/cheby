@@ -221,7 +221,13 @@ pub fn send(
 ) -> Result<Response, Error> {
   use target <- result::try(parse_url(url))
   use fields <- result::try(request_fields(method, headers))
-  follow(Outgoing { method, target, headers: fields, body }, 0)
+  let address = scheme_of(target) + "://" + target.authority + target.path + target.query
+  case sys_fetch(method_name(method), address, fields, body) {
+    None => follow(Outgoing { method, target, headers: fields, body }, 0)
+    Some(Ok((status, fetched, data))) => response_of(status, fetched, data)
+    Some(Err((400, _))) => Err(Error { kind: InvalidResponse })
+    Some(Err((code, message))) => Err(from_io(io::from_os(code, message)))
+  }
 }
 
 test "send rejects a header that could split the request" {
@@ -557,12 +563,17 @@ priv fn exchange(outgoing: Outgoing) -> Result<Response, Error> {
   use response_head <- result::try(read_head(connection, bytes::new()))
   use body <- result::try(read_body(connection, outgoing.method, response_head))
   let _ = net::close(connection)
-  case string::from_bytes(body) {
-    Ok(decoded) => Ok(Response {
-      status: response_head.status,
-      headers: response_head.headers,
-      body: decoded,
-    })
+  response_of(response_head.status, response_head.headers, body)
+}
+
+/// The response with the body `data`, which must be valid UTF-8 (D-1007).
+priv fn response_of(
+  status: Int,
+  headers: List<(String, String)>,
+  data: bytes::Bytes,
+) -> Result<Response, Error> {
+  case string::from_bytes(data) {
+    Ok(body) => Ok(Response { status, headers, body })
     Err(Nil) => Err(Error { kind: InvalidResponse })
   }
 }
@@ -1067,6 +1078,14 @@ type Target {
   query: String,
 }
 
+/// The scheme that `target`'s URL starts with.
+priv fn scheme_of(target: Target) -> String {
+  case target.secure {
+    True => "https"
+    False => "http"
+  }
+}
+
 /// What a redirect may keep across: the scheme, the host and the port.
 priv fn origin(target: Target) -> (Bool, String, Int) {
   (target.secure, target.host, target.port)
@@ -1076,8 +1095,9 @@ priv fn origin(target: Target) -> (Bool, String, Int) {
 /// those schemes (D-1008, D-1070): tabs and line breaks are removed, and
 /// spaces and controls around the URL; the scheme is matched in any case,
 /// and the slashes after it may be `/` or `\`; the host is a name, an IPv4
-/// address or an IPv6 address in brackets, in lower case, with no user
-/// name and only ASCII (until the client converts names, D-1008); the port
+/// address or an IPv6 address in brackets, in the form that the parser
+/// writes (D-2276), with no user name and only ASCII (until the client
+/// converts names, D-1008); the port
 /// is decimal, at most 65535, and dropped when it is the scheme's own; the
 /// path is encoded with the path percent-encode set and the query with the
 /// special-query set, an existing `%XX` kept, and `.` and `..` segments
@@ -1128,15 +1148,9 @@ priv fn parse_authority(secure: Bool, authority: String) -> Result<(String, Int,
   }
   let parts = case string::starts_with(authority, "[") {
     True => case string::split_once(string::remove_prefix(authority, "["), "]") {
-      Some((address, after)) => case is_ipv6(address), after == ""
+      Some((address, after)) => case ipv6_host(address), after == ""
         || string::starts_with(after, ":") {
-        True, True => Some(
-          (
-            ascii_lower(address),
-            "[" + ascii_lower(address) + "]",
-            string::remove_prefix(after, ":"),
-          ),
-        )
+        Some(host), True => Some((host, "[" + host + "]", string::remove_prefix(after, ":")))
         _, _ => None
       }
       None => None
@@ -1163,21 +1177,95 @@ priv fn parse_authority(secure: Bool, authority: String) -> Result<(String, Int,
   }
 }
 
-/// A host name or IPv4 address, percent-decoded and in lower case, or
-/// `None` when it is empty, outside ASCII, or holds a code point that
-/// WHATWG forbids in a domain (a user name's `@` among them).
+/// A host name, percent-decoded and in lower case, or an IPv4 address in
+/// four decimal parts (D-2276). `None` when it is empty, outside ASCII,
+/// holds a code point that WHATWG forbids in a domain (a user name's `@`
+/// among them), or ends in a number without being an IPv4 address.
 priv fn host_name(input: String) -> Option<String> {
   case urls::percent_decode(input, False) {
     Ok(decoded) => {
       let data = bytes::from_string(decoded)
       let allowed = bytes::fold(data, True, fn(ok, byte) { ok && is_domain_byte(byte) })
       case allowed && !bytes::is_empty(data) {
-        True => Some(ascii_lower(decoded))
+        True => ipv4_or_name(ascii_lower(decoded))
         False => None
       }
     }
     Err(Nil) => None
   }
+}
+
+/// The IPv4 address that `name` writes, in four decimal parts, or `name`
+/// itself when its last part is not a number. WHATWG's parser reads one to
+/// four parts, each decimal, octal after `0` or hexadecimal after `0x`; the
+/// last one fills the bytes that are left, so `127.1` is `127.0.0.1`. One
+/// `.` may end the address.
+priv fn ipv4_or_name(name: String) -> Option<String> {
+  let written = string::split(name, ".")
+  let parts = case list::last(written), list::length(written) {
+    Some(""), 1 => written
+    Some(""), _ => list::drop_last(written, 1)
+    _, _ => written
+  }
+  case option::then(list::last(parts), ipv4_last) {
+    None => Some(name)
+    Some(last) => {
+      let firsts = option::all(list::map(list::drop_last(parts, 1), ipv4_number))
+      use numbers <- option::then(firsts)
+      let count = list::length(numbers)
+      let room = int::pow(256, int::max(4 - count, 0))
+      case count <= 3 && last < room && list::all(numbers, fn(n) { n <= 255 }) {
+        True => {
+          let high = list::fold(numbers, 0, fn(sum, n) { sum * 256 + n })
+          Some(show_ipv4(high * room + last))
+        }
+        False => None
+      }
+    }
+  }
+}
+
+/// The last part of a host as a number, or `None` when the host is a name.
+/// Digits that are no octal number, such as `08`, still make the host an
+/// address, an invalid one, so they give a number that no address holds.
+priv fn ipv4_last(part: String) -> Option<Int> {
+  case ipv4_number(part), part != "" && number_in(part, 10) != None {
+    None, True => Some(too_large)
+    number, _ => number
+  }
+}
+
+/// The number that one part of an IPv4 address writes.
+priv fn ipv4_number(part: String) -> Option<Int> {
+  case {
+    part == "" => None
+    string::starts_with(part, "0x") => number_in(string::remove_prefix(part, "0x"), 16)
+    part != "0" && string::starts_with(part, "0") => number_in(part, 8)
+    _ => number_in(part, 10)
+  }
+}
+
+/// What `number_in` gives for every larger number. No address holds it.
+priv const too_large: Int = 4_294_967_296
+
+/// The number that `digits` write in `base`, at most `too_large`, and 0 for
+/// no digits, as WHATWG's parser reads `0x`.
+priv fn number_in(digits: String, base: Int) -> Option<Int> {
+  bytes::fold(bytes::from_string(digits), Some(0), fn(sum, byte) {
+    case sum, option::map(urls::hex_value(byte), int::from_u8) {
+      Some(n), Some(digit) when digit < base => Some(int::min(n * base + digit, too_large))
+      _, _ => None
+    }
+  })
+}
+
+/// The IPv4 address `address` in four decimal parts.
+priv fn show_ipv4(address: Int) -> String {
+  let a = address / 16_777_216
+  let b = address / 65_536 % 256
+  let c = address / 256 % 256
+  let d = address % 256
+  "{a}.{b}.{c}.{d}"
 }
 
 /// Whether `byte` may appear in a host name: ASCII, not a control or a
@@ -1187,14 +1275,199 @@ priv fn is_domain_byte(byte: U8) -> Bool {
   byte > 0x20 && byte < 0x7F && bytes::index_of(forbidden, bytes::from_list([byte]), 0) == None
 }
 
-/// Whether `input` can be an IPv6 address: hex digits, `:` and `.`, with
-/// at least one `:`.
-priv fn is_ipv6(input: String) -> Bool {
-  let data = bytes::from_string(input)
-  let allowed = bytes::fold(data, True, fn(ok, byte) {
-    ok && (urls::hex_value(byte) != None || byte == 0x3A || byte == 0x2E)
+/// The IPv6 address that `input` writes, in the form of WHATWG's parser
+/// (D-2276), or `None`. `::` stands for one or more pieces of zeros, at most
+/// once, and the last two pieces may be an IPv4 address.
+priv fn ipv6_host(input: String) -> Option<String> {
+  case string::split(input, "::") {
+    [whole] => {
+      use pieces <- option::then(ipv6_pieces(whole, True))
+      case list::length(pieces) == 8 {
+        True => Some(show_ipv6(pieces))
+        False => None
+      }
+    }
+    [before, after] => {
+      use firsts <- option::then(ipv6_pieces(before, False))
+      use lasts <- option::then(ipv6_pieces(after, True))
+      let zeros = 8 - list::length(firsts) - list::length(lasts)
+      case zeros >= 1 {
+        True => Some(show_ipv6(list::flatten([firsts, list::repeat(0, zeros), lasts])))
+        False => None
+      }
+    }
+    _ => None
+  }
+}
+
+/// The 16-bit pieces of one side of an IPv6 address's `::`, which may be
+/// empty. An IPv4 address may end it when `may_end_in_ipv4`.
+priv fn ipv6_pieces(side: String, may_end_in_ipv4: Bool) -> Option<List<Int>> {
+  let written = case side {
+    "" => []
+    _ => string::split(side, ":")
+  }
+  let count = list::length(written)
+  let pieces = list::map(list::enumerate(written), fn((index, piece)) {
+    let digits = string::length(piece)
+    case may_end_in_ipv4 && index == count - 1 && string::contains(piece, ".") {
+      True => ipv4_pieces(piece)
+      False when digits >= 1 && digits <= 4 => option::map(number_in(piece, 16), fn(n) { [n] })
+      False => None
+    }
   })
-  allowed && string::contains(input, ":")
+  option::map(option::all(pieces), list::flatten)
+}
+
+/// The two pieces of an IPv4 address inside an IPv6 address: four decimal
+/// parts, none with a leading zero.
+priv fn ipv4_pieces(address: String) -> Option<List<Int>> {
+  let parts = list::map(string::split(address, "."), fn(part) {
+    case part == "" || (part != "0" && string::starts_with(part, "0")) {
+      True => None
+      False => number_in(part, 10)
+    }
+  })
+  case option::all(parts) {
+    Some([a, b, c, d]) when list::all([a, b, c, d], fn(n) { n <= 255 }) => Some([
+      a * 256 + b,
+      c * 256 + d,
+    ])
+    _ => None
+  }
+}
+
+/// The eight pieces of an IPv6 address in lower-case hexadecimal, with `::`
+/// for the first of the longest runs of two or more zeros.
+priv fn show_ipv6(pieces: List<Int>) -> String {
+  let start = (0, 0, 0)
+  let (_, zeros, length) =
+    list::fold(list::enumerate(pieces), start, fn((run, at, longest), (index, piece)) {
+      case piece {
+        0 when run + 1 > longest => (run + 1, index - run, run + 1)
+        0 => (run + 1, at, longest)
+        _ => (0, at, longest)
+      }
+    })
+  let show_pieces = fn(shown) {
+    list::map(shown, fn(piece) { result::unwrap_or(int::to_base(piece, 16), "") })
+    |> string::join(_, ":")
+  }
+  case length >= 2 {
+    True => show_pieces(list::take(pieces, zeros)) +
+      "::" +
+      show_pieces(list::drop(pieces, zeros + length))
+    False => show_pieces(pieces)
+  }
+}
+
+test "an IPv4 host is written in four decimal parts" {
+  let hosts = [
+    ("127.0.0.1", "127.0.0.1"),
+    ("127.1", "127.0.0.1"),
+    ("127.0.0.1.", "127.0.0.1"),
+    ("2130706433", "127.0.0.1"),
+    ("0x7F.1", "127.0.0.1"),
+    ("0x7f000001", "127.0.0.1"),
+    ("0177.0.0.01", "127.0.0.1"),
+    ("%31%32%37.1", "127.0.0.1"),
+    ("1.2.3", "1.2.0.3"),
+    ("1.65535", "1.0.255.255"),
+    ("0x", "0.0.0.0"),
+    ("0.0x.0", "0.0.0.0"),
+    ("4294967295", "255.255.255.255"),
+  ]
+  assert list::map(hosts, fn((written, _)) { written_host(written) }) ==
+    list::map(hosts, fn((_, shown)) { Some(shown) })
+}
+
+test "a host that ends in a number and is no IPv4 address is an invalid URL" {
+  let hosts = [
+    "256.0.0.1",
+    "1.2.3.256",
+    "1.2.65536",
+    "1.16777216",
+    "4294967296",
+    "99999999999999999999999999",
+    "0xffffffffffffffffffffffff",
+    "1.2.3.4.5",
+    "1..2",
+    "08",
+    "1.2.3.09",
+    "example.1",
+    "example.0x1f",
+    "0x1g.1",
+    ".1",
+  ]
+  assert list::all(hosts, fn(host) { written_host(host) == None })
+}
+
+test "a host whose last part is not a number is a name" {
+  let hosts = ["1.2.3.4.example", "0xg", "1.0x1g", "127.0.0.1..", "example.com.", "1a", ".", "-1"]
+  assert list::all(hosts, fn(host) { written_host(host) == Some(host) })
+}
+
+test "an IPv6 host is compressed and in lower case" {
+  let hosts = [
+    ("::1", "::1"),
+    ("::", "::"),
+    ("0:0:0:0:0:0:0:1", "::1"),
+    ("2001:DB8::00Ff:0", "2001:db8::ff:0"),
+    ("1:0:0:2:0:0:0:3", "1:0:0:2::3"),
+    ("1:0:0:2:0:0:3:4", "1::2:0:0:3:4"),
+    ("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7"),
+    ("1::2:3:4:5:6:7", "1:0:2:3:4:5:6:7"),
+    ("1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:0"),
+    ("1:2:3:4:5:6::", "1:2:3:4:5:6::"),
+    ("::ffff:127.0.0.1", "::ffff:7f00:1"),
+    ("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"),
+  ]
+  assert list::map(hosts, fn((written, _)) { written_host("[" + written + "]") }) ==
+    list::map(hosts, fn((_, shown)) { Some("[" + shown + "]") })
+}
+
+test "a host in brackets that is no IPv6 address is an invalid URL" {
+  let hosts = [
+    "",
+    ":",
+    ":::",
+    "1",
+    "1:2:3:4:5:6:7",
+    "1:2:3:4:5:6:7:8:9",
+    "1:2:3:4:5:6:7:8::",
+    "1::2::3",
+    ":1:2:3:4:5:6:7",
+    "1:2:3:4:5:6:7:",
+    "12345::",
+    "g::",
+    "::1.2.3",
+    "::1.2.3.4.5",
+    "::1.2.3.256",
+    "::01.2.3.4",
+    "::1.2.3.4:5",
+    "1.2.3.4::",
+    "1:2:3:4:5:6:7:1.2.3.4",
+    "fe80::1%25eth0",
+    "127.0.0.1",
+  ]
+  assert list::all(hosts, fn(host) { written_host("[" + host + "]") == None })
+}
+
+test "the client connects to an address in its normalized form and names it in host" {
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  fiber::spawn_detached(fn() { fake_server(listener, 1, fn(request) { reply(200, [], request) }) })
+  let assert Ok(response) = get("http://0x7F.1:{port}/")
+  assert string::contains(response.body, "\r\nhost: 127.0.0.1:{port}\r\n")
+}
+
+/// The `host` header's value for a URL with the host `host`, for the tests
+/// above, or `None` for an invalid URL.
+priv fn written_host(host: String) -> Option<String> {
+  case parse_url("http://" + host + "/") {
+    Ok(target) => Some(target.authority)
+    Err(_) => None
+  }
 }
 
 /// `input` without tabs and line breaks, and without the controls and
@@ -1309,10 +1582,7 @@ priv fn in_query(byte: U8) -> Bool {
 /// WHATWG's parser resolves a URL against a base of a special scheme.
 priv fn resolve(base: Target, location: String) -> Result<Target, Error> {
   let reference = clean_url(location)
-  let scheme = case base.secure {
-    True => "https"
-    False => "http"
-  }
+  let scheme = scheme_of(base)
   let site = scheme + "://" + base.authority
   let data = bytes::from_string(reference)
   let slash_at = fn(index) {
@@ -2971,6 +3241,23 @@ priv fn reply(status: Int, headers: List<(String, String)>, body: String) -> byt
 }
 
 // Kernels
+
+/// Sends a request through a browser's `fetch`, which follows redirects
+/// itself, and gives the final response's status, headers and body, or the
+/// failure's kind and message, with kind 400 for a header value that is not
+/// UTF-8 (D-2275). `None` when this module's own client sends the request:
+/// on native, on Node and Bun, and inside a case of a property on every host
+/// (D-2263).
+@external(js, "./http.mjs", "sys_fetch")
+@async
+priv fn sys_fetch(
+  _method: String,
+  _address: String,
+  _headers: List<(String, String)>,
+  _body: String,
+) -> Option<Result<(Int, List<(String, String)>, bytes::Bytes), (Int, String)>> {
+  None
+}
 
 /// Parses a response head from the bytes read so far: `None` until the
 /// head is complete, then its status, its headers in wire order with

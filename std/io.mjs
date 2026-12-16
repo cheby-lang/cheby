@@ -14,6 +14,7 @@ import {
   unsupported,
 } from "../runtime-js/ioerror.mjs";
 import { decode } from "../runtime-js/reader.mjs";
+import { decide, inTurn } from "../runtime-js/sched.mjs";
 import { readLine } from "../runtime-js/stdin.mjs";
 
 const fs = $builtin("fs");
@@ -32,8 +33,9 @@ export const sys_write_stdout = (text) => written($writeOut(text));
 // `_caller` names the function in a report of native's simulated system only.
 export const sys_write_stderr = (text, _caller) => written($writeErr(text));
 
-/** Waits for a line of standard input (D-345). */
-export const sys_read_line = () => readLine("io::read_line");
+/** Waits for a line of standard input (D-345), in a case inside its turn (D-1841). */
+export const sys_read_line = () =>
+  decide("io::read_line", null, () => inTurn(readLine("io::read_line")));
 
 // Whole files
 

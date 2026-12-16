@@ -1216,6 +1216,7 @@ fn same_fn(a: &FnSig, b: &FnSig) -> bool {
         && a.initializer == b.initializer
         && a.call_site == b.call_site
         && a.kernel == b.kernel
+        && a.js_kernel == b.js_kernel
         && a.params.len() == b.params.len()
         && a.params.iter().zip(&b.params).all(|(x, y)| x.ty == y.ty)
 }
@@ -1427,6 +1428,7 @@ pub fn forwarder_fn(
         def,
         span,
         native_external: None,
+        js_external: None,
         body: Some(thir::Body {
             params,
             locals,
@@ -1564,6 +1566,7 @@ fn make_body(
             initializer: None,
             call_site: None,
             kernel: None,
+            js_kernel: None,
         }),
     )?;
     Ok(MadeBody {
@@ -2335,6 +2338,7 @@ mod tests {
             initializer: None,
             call_site: None,
             kernel: None,
+            js_kernel: None,
         };
         let span = Span::new(FileId::new(1), TextRange::empty(0));
         let target = show.defines[0].def;

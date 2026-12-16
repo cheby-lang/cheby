@@ -21,10 +21,13 @@ import {
   $Result,
   $some,
   $T2,
+  $world,
 } from "../runtime-js/rt.mjs";
 import {
   checkChain,
   current,
+  decide,
+  glance,
   enqueue,
   firstParked,
   Queue,
@@ -161,7 +164,11 @@ const offer = (channel, value) => {
   return 0;
 };
 
-export const send = (sender, value) => {
+export const send = (sender, value) =>
+  $world.current === null
+    ? sendNow(sender, value)
+    : decide("channel::send", sender, () => sendNow(sender, value));
+const sendNow = (sender, value) => {
   const { channel } = sender;
   const sent = offer(channel, value);
   if (sent === 0) return OkNil;
@@ -214,7 +221,15 @@ export const ready = (channel) => {
   return channel.hasSender ? null : $ErrNil;
 };
 
-export const receive = (receiver) => {
+/** Whether `ready` would give something. */
+export const isReady = (channel) =>
+  channel.count > 0 || !channel.hasSender || firstParked(channel.senders) !== null;
+
+export const receive = (receiver) =>
+  $world.current === null
+    ? receiveNow(receiver)
+    : decide("channel::receive", receiver, () => receiveNow(receiver));
+const receiveNow = (receiver) => {
   const { channel } = receiver;
   const result = ready(channel);
   if (result !== null) return result;
@@ -224,13 +239,25 @@ export const receive = (receiver) => {
   return $P;
 };
 
-/** The caller's name is for a controlled case's world lines (D-2091). */
-export const sys_send_for = (sender, value, _caller) => send(sender, value);
-export const sys_receive_for = (receiver, _caller) => receive(receiver);
+/** Those of std::log, which the lines of a case's report name (D-2091). */
+export const sys_send_for = (sender, value, caller) => {
+  if ($world.current === null) return sendNow(sender, value);
+  const op = $world.current.nameOfCall(caller, "channel::send");
+  return decide(op, sender, () => sendNow(sender, value));
+};
+export const sys_receive_for = (receiver, caller) => {
+  if ($world.current === null) return receiveNow(receiver);
+  const op = $world.current.nameOfCall(caller, "channel::receive");
+  return decide(op, receiver, () => receiveNow(receiver));
+};
 
-export const sys_send_now = (sender, value) => offer(sender.channel, value);
+export const sys_send_now = (sender, value) => {
+  glance(sender);
+  return offer(sender.channel, value);
+};
 
 export const sys_receive_now = (receiver) => {
+  glance(receiver);
   const result = ready(receiver.channel);
   return result === null ? $None : $f($some(result));
 };

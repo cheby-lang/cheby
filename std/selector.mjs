@@ -1,19 +1,43 @@
 // The kernels of std/selector.cheby (§10.6).
 
-import { $drop, $dup, $ErrNil, $Handle, $None, $P, $room, $some, $f } from "../runtime-js/rt.mjs";
-import { after, checkChain, current, enqueue, self, span, wake } from "../runtime-js/sched.mjs";
-import { ready } from "./channel.mjs";
+import {
+  $drop,
+  $dup,
+  $ErrNil,
+  $f,
+  $Handle,
+  $None,
+  $P,
+  $room,
+  $some,
+  $world,
+} from "../runtime-js/rt.mjs";
+import {
+  after,
+  checkChain,
+  checkMade,
+  current,
+  enqueue,
+  self,
+  span,
+  wake,
+} from "../runtime-js/sched.mjs";
+import { isReady, ready } from "./channel.mjs";
 
 /**
  * A selector is a list of arms, the last added first, and adding one shares
- * the rest. An arm has a receiver, or a span in milliseconds.
+ * the rest. An arm has a receiver, or a span, also in milliseconds. A selector
+ * belongs to the case of a property in which its empty one was made (D-2055).
  */
 class Selector extends $Handle {
-  constructor(rest, receiver, ms, apply) {
+  constructor(rest, receiver, seconds, nanoseconds, apply) {
     super();
+    if (rest !== null) this.made = rest.made;
     this.rest = rest;
     this.receiver = receiver;
-    this.ms = ms;
+    this.seconds = seconds;
+    this.nanoseconds = nanoseconds;
+    this.ms = receiver === null ? span(seconds, nanoseconds) : 0;
     this.apply = apply;
   }
   $free() {
@@ -25,13 +49,17 @@ class Selector extends $Handle {
 }
 Selector.prototype.$name = "Selector";
 
-export const sys_new = () => new Selector(null, null, 0, undefined);
+export const sys_new = () => new Selector(null, null, 0, 0, undefined);
 
-export const sys_add_receive = (selector, receiver, apply) =>
-  new Selector($dup(selector), $dup(receiver), 0, $dup(apply));
+export const sys_add_receive = (selector, receiver, apply) => {
+  checkMade(selector);
+  return new Selector($dup(selector), $dup(receiver), 0, 0, $dup(apply));
+};
 
-export const sys_add_after = (selector, seconds, nanoseconds, apply) =>
-  new Selector($dup(selector), null, span(seconds, nanoseconds), $dup(apply));
+export const sys_add_after = (selector, seconds, nanoseconds, apply) => {
+  checkMade(selector);
+  return new Selector($dup(selector), null, seconds, nanoseconds, $dup(apply));
+};
 
 /** The arms in an order that is drawn at random, so that no arm starves. */
 const shuffled = (selector) => {
@@ -44,6 +72,36 @@ const shuffled = (selector) => {
     arms[j] = arm;
   }
   return arms;
+};
+
+/**
+ * The arms in a case of a property, which draws nothing at random: the case
+ * chooses among the ones that are ready, or, when the select `waits`, among
+ * the timers that are due first (D-2044, D-2045). The others follow in the
+ * order in which they were added.
+ */
+const chosen = (world, selector, waits) => {
+  const arms = [];
+  for (let s = selector; s.rest !== null; s = s.rest) arms.unshift(s);
+  let among = arms.filter((arm) =>
+    arm.receiver === null ? arm.ms <= 0 : isReady(arm.receiver.channel),
+  );
+  if (among.length === 0 && waits) {
+    const timers = arms.filter(({ receiver }) => receiver === null);
+    const soonest = Math.min(...timers.map(({ ms }) => ms));
+    among = timers.filter(({ ms }) => ms === soonest);
+  }
+  if (among.length < 2) return arms;
+  const places = among.map((arm) => arms.indexOf(arm));
+  const [first] = arms.splice(places[world.chooseArm(places, arms.length)], 1);
+  return [first, ...arms];
+};
+
+const checkArms = (world, selector) => {
+  world.check(selector);
+  for (let s = selector; s.rest !== null; s = s.rest) {
+    if (s.receiver !== null) world.check(s.receiver);
+  }
 };
 
 /**
@@ -84,8 +142,16 @@ class Entry {
 }
 
 export const sys_wait = (selector) => {
+  const { current: world } = $world;
+  if (world === null) return waitFor(null, shuffled(selector));
+  checkArms(world, selector);
+  return world.decide("selector::select", null, () =>
+    waitFor(world, chosen(world, selector, true)),
+  );
+};
+
+const waitFor = (world, arms) => {
   $room();
-  const arms = shuffled(selector);
   const taken = takeReady(arms);
   if (taken !== null) return taken;
   const w = current();
@@ -103,7 +169,11 @@ export const sys_wait = (selector) => {
     }
   }
   if (soonest !== null && soonest.ms !== Infinity) {
-    w.timer = after(soonest.ms, expire, new Entry(w, soonest));
+    const entry = new Entry(w, soonest);
+    w.timer =
+      world === null
+        ? after(soonest.ms, expire, entry)
+        : world.arm(soonest.seconds, soonest.nanoseconds, expire, entry, w.op);
   }
   return $P;
 };
@@ -131,7 +201,12 @@ export const take_selected = (_receiver) => {
 };
 
 export const sys_select_now = (selector) => {
+  const { current: world } = $world;
+  if (world !== null) {
+    checkArms(world, selector);
+    world.glance();
+  }
   $room();
-  const taken = takeReady(shuffled(selector));
+  const taken = takeReady(world === null ? shuffled(selector) : chosen(world, selector, false));
   return taken === null ? $None : $f($some(taken));
 };

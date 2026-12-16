@@ -69,6 +69,20 @@ lsp-types = "0.97"
 memchr = "2.8.3"
 mio = { version = "1", features = ["os-poll"] }
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
+# The JS parser and minifier of `--bundle` and `--minify` (D-2257). Their
+# versions are exact, since a release may change the minified text or the
+# syntax tree. All but the source maps are released together.
+oxc_allocator = "=0.163.0"
+oxc_ast = "=0.163.0"
+oxc_ast_visit = "=0.163.0"
+oxc_codegen = "=0.163.0"
+oxc_diagnostics = "=0.163.0"
+oxc_minifier = "=0.163.0"
+oxc_parser = { version = "=0.163.0", default-features = false }
+oxc_semantic = "=0.163.0"
+oxc_sourcemap = "=11.0.0"
+oxc_span = "=0.163.0"
+oxc_syntax = "=0.163.0"
 parking_lot = "0.13"
 proptest = "1.12"
 rayon = "1.12"

@@ -33,6 +33,7 @@ import {
   $room,
   $settle,
   $T,
+  $world,
 } from "./rt.mjs";
 import { $Exit, $flushOut, $isBrowser, $writeErr } from "./host.mjs";
 import { $deadlockReport, $locate, $overflow, $panicReport, $unknown } from "./report.mjs";
@@ -83,6 +84,13 @@ class Fiber {
     this.failure = null;
     /** The location of its call into std, while it does not run ($at). */
     this.at = undefined;
+    /**
+     * The case of a property it belongs to, what the case knows of it, and
+     * the property that it runs (runtime-js/case.mjs), or null.
+     */
+    this.world = null;
+    this.member = null;
+    this.property = null;
   }
 }
 
@@ -115,6 +123,9 @@ export class Scope extends $Handle {
     this.timer = null;
     /** What `until_interrupted` set: a function that its close calls. */
     this.armed = null;
+    /** The case whose body it runs, and its name in a case's report, or null. */
+    this.encloses = null;
+    this.label = null;
   }
 }
 named(Scope, "Scope");
@@ -146,6 +157,14 @@ export class Queue {
   }
 }
 
+// What a wait of a case's fiber waits for (runtime-js/case.mjs)
+/** Another fiber or a timer. */
+export const INSIDE = 0;
+/** The system: the other fibers of the case act meanwhile. */
+export const OUTSIDE = 1;
+/** The host, inside the fiber's turn: no other fiber of the case acts. */
+export const IN_TURN = 2;
+
 /**
  * One wait of a fiber. It is its own entry in a queue. An entry has `w`, the
  * wait, its neighbours, and `x`, what it waits with, such as a value to send.
@@ -169,6 +188,7 @@ class Wait {
     this.arms = null;
     this.op = "";
     this.at = undefined;
+    this.kind = INSIDE;
     // As an entry of a queue
     this.w = this;
     this.x = undefined;
@@ -225,23 +245,18 @@ let driving = false;
 let scheduled = false;
 
 /**
- * What a controlled case of `std::property` replaces (D-1832, D-2263): which
- * runnable fiber is next, and the clock and the timers. It is null outside a
- * case. `ready(fiber)` is called for each fiber that becomes runnable,
- * `next()` gives the next one or null, `clock()` gives milliseconds, and
- * `after(ms, f, x)` and `stop(timer)` are the timers.
+ * Makes `fiber` runnable, behind those that are. A case of a property holds
+ * its fibers back, and lets one of them run at a time (D-1832, D-2263).
  */
-export const $world = { current: null };
-
-/** Makes `fiber` runnable, behind those that are. */
 const ready = (fiber) => {
-  if ($world.current !== null) {
-    $world.current.ready(fiber);
-  } else {
-    if (tail === null) head = fiber;
-    else tail.next = fiber;
-    tail = fiber;
-  }
+  if (fiber.world === null || !fiber.world.holds(fiber)) runSoon(fiber);
+};
+
+/** `ready` without asking the fiber's case, for the case itself. */
+export const runSoon = (fiber) => {
+  if (tail === null) head = fiber;
+  else tail.next = fiber;
+  tail = fiber;
   if (!driving && !scheduled) {
     scheduled = true;
     queueMicrotask(drive);
@@ -250,7 +265,6 @@ const ready = (fiber) => {
 
 /** The one place that chooses which fiber runs next. */
 const nextFiber = () => {
-  if ($world.current !== null) return $world.current.next();
   const fiber = head;
   if (fiber !== null) {
     head = fiber.next;
@@ -258,6 +272,21 @@ const nextFiber = () => {
     fiber.next = null;
   }
   return fiber;
+};
+
+/** Makes `world` the case of the code that runs from now on, or null. */
+const visit = (world) => {
+  const { current } = $world;
+  if (current !== null) current.leave();
+  $world.current = world;
+  if (world !== null) world.enter();
+};
+
+/** Puts the running fiber into the case `world` as `member`, or takes it out. */
+export const moveTo = (world, member) => {
+  running.world = world;
+  running.member = member;
+  visit(world);
 };
 
 /** The fiber that runs: its context, its stream, what it selected. */
@@ -288,6 +317,29 @@ export const current = () => {
 };
 
 /**
+ * The token of a wait that nothing cancels, for the end of a scope or of a
+ * case. The kernel returns `$P`.
+ */
+export const hold = (op) => {
+  const w = new Wait(running);
+  w.holds = true;
+  w.op = op;
+  return (running.w = w);
+};
+
+/**
+ * Makes the running fiber runnable again at once, behind those that a case
+ * lets run first. `finish` gives the kernel's result then.
+ */
+export const stepBack = (finish) => {
+  const w = new Wait(running);
+  w.finish = finish;
+  w.state = WON;
+  running.w = w;
+  return $P;
+};
+
+/**
  * Makes the running fiber wait, with the token of `current()` or a new one.
  * `cancel` is called once, with no arguments, when the wait is cancelled, and
  * may be null. `op` is the name of the operation in a deadlock's report. The
@@ -297,7 +349,14 @@ export const park = (cancel = null, op = "std") => {
   const w = running.w === null ? current() : running.w;
   w.op = op;
   w.cancel = cancel;
+  w.kind = OUTSIDE;
   return $P;
+};
+
+/** Makes the wait that `result` may stand for one inside the fiber's turn. */
+export const inTurn = (result) => {
+  if (result === $P) running.w.kind = IN_TURN;
+  return result;
 };
 
 /**
@@ -341,10 +400,7 @@ export const serve = (e, value) => {
   w.value = value;
   w.state = WON;
   const { fiber } = w;
-  if ($world.current !== null) {
-    $world.current.ready(fiber);
-    return;
-  }
+  if (fiber.world !== null && fiber.world.holds(fiber)) return;
   if (tail === null) head = fiber;
   else tail.next = fiber;
   tail = fiber;
@@ -359,6 +415,27 @@ export const firstParked = (queue) => {
   let e = queue.head;
   while (e !== null && e.w.state !== PARKED) e = e.next;
   return e;
+};
+
+// Cases of a property
+
+/**
+ * What a kernel that may wait does, `run`, on `handle` or on null. In a case
+ * of a property another fiber may go first (D-2041).
+ */
+export const decide = (op, handle, run) =>
+  $world.current === null ? run() : $world.current.decide(op, handle, run);
+
+/** Panics in a case of a property when `handle` was made outside it (D-2055). */
+export const checkMade = (handle) => {
+  if ($world.current !== null) $world.current.check(handle);
+};
+
+/** The same for a kernel that cannot wait, and looks whether it would have to. */
+export const glance = (handle) => {
+  if ($world.current === null) return;
+  $world.current.check(handle);
+  $world.current.glance();
 };
 
 // The driver
@@ -384,7 +461,7 @@ const drive = () => {
     if (--left === 0) {
       const now = performance.now();
       if (now >= until) {
-        if (head !== null || $world.current !== null) laterTask();
+        if (head !== null) laterTask();
         break;
       }
       // Fibers that switch fast are not timed at every switch.
@@ -394,6 +471,8 @@ const drive = () => {
     }
   }
   driving = false;
+  // What the host calls meanwhile belongs to no case.
+  if ($world.current !== null) visit(null);
   setHostTimer();
 };
 
@@ -414,6 +493,7 @@ const step = (fiber) => {
   const { w } = fiber;
   fiber.w = null;
   running = fiber;
+  if (fiber.world !== $world.current) visit(fiber.world);
   $at.l = fiber.at;
   let value;
   let thrown = false;
@@ -435,6 +515,17 @@ const step = (fiber) => {
     thrown = true;
   }
   if (fiber.w !== null) forget(fiber);
+  if (fiber.property !== null && !(value instanceof $Exit)) {
+    // A cancellation or a panic passed a property, whose case has to end.
+    const w = new Wait(fiber);
+    w.state = WON;
+    fiber.w = w;
+    fiber.it = abandoned(fiber, value, thrown);
+    fiber.at = $at.l;
+    ready(fiber);
+    running = null;
+    return;
+  }
   try {
     // The host's timers and callbacks see a whole state: nothing here can
     // meet a full stack, because the driver is at its bottom.
@@ -446,6 +537,13 @@ const step = (fiber) => {
   }
   running = null;
 };
+
+/** Ends the property that `fiber` left open, and then goes on as the fiber did. */
+function* abandoned(fiber, value, thrown) {
+  if (fiber.property.close() === $P) yield undefined;
+  if (thrown) throw value;
+  return value;
+}
 
 /** Calls the fiber's function. The result has the form of a generator's. */
 const start = (fiber) => {
@@ -487,8 +585,10 @@ const stop = (fiber, at) => {
   if (w === null) throw new Error("a fiber yielded and waits for nothing");
   fiber.at = $at.l;
   w.at = at !== undefined ? at : $at.l;
-  if (w.state === FRESH) w.state = PARKED;
-  else ready(fiber);
+  if (w.state === FRESH) {
+    w.state = PARKED;
+    if (fiber.world !== null) fiber.world.parked(fiber);
+  } else ready(fiber);
 };
 
 /** Gives up the wait that a kernel of `fiber` prepared before it threw. */
@@ -512,8 +612,9 @@ const fail = (fiber, e) => {
     $locate(error);
     const { home } = fiber;
     if (home.parent !== null) {
+      if (fiber.world !== null) fiber.world.panicked(fiber, error);
       recordPanic(fiber, home, error);
-    } else if (fiber !== home.run.root) {
+    } else if (fiber !== home.run.root && !fiber.world?.detachedPanicked(error)) {
       // Nobody else learns of a detached fiber's panic (§10.4).
       $flushOut();
       $writeErr($panicReport(error));
@@ -564,6 +665,7 @@ const end = (fiber, state, value) => {
   $drop(fiber.ctx);
   fiber.ctx = $noBindings;
   if (cell !== null) leave(fiber, home);
+  if (fiber.world !== null) fiber.world.ended(fiber);
 };
 
 /** Takes `fiber` out of `s`, and wakes the owner when it was the last. */
@@ -642,6 +744,7 @@ const walk = (target, scopes) => {
     for (let fiber = s.first; fiber !== null; fiber = fiber.after) reach(fiber, target);
     reach(s.owner, target);
     for (let inner = s.inner; inner !== null; inner = inner.after) scopes.push(inner);
+    if (s.encloses !== null) s.encloses.cancelDetached();
   }
 };
 
@@ -662,7 +765,7 @@ export const cancelSpawned = (s) => {
 };
 
 /** The outermost scope from `s` up that fails, or null. */
-const outermostFailing = (s) => {
+export const outermostFailing = (s) => {
   let found = null;
   for (let t = s; t !== null; t = t.parent) if (failing(t)) found = t;
   return found;
@@ -699,7 +802,8 @@ export function* runScope(timed, seconds, nanoseconds, body) {
   // The close needs the room that the opening has.
   $room();
   const fiber = running;
-  const { scope: parent, ctx, outer } = fiber;
+  const { scope: parent, ctx, outer, world, property } = fiber;
+  const isDrawing = world !== null && world.drawer === fiber;
   const s = new Scope(parent, fiber);
   const at = $at.l;
   if (failing(parent)) s.cancelled = true;
@@ -710,8 +814,9 @@ export function* runScope(timed, seconds, nanoseconds, body) {
   $dup(ctx);
   if (timed) {
     const ms = span(seconds, nanoseconds);
+    if (world !== null) s.timer = world.arm(seconds, nanoseconds, cancel, s, "fiber::timeout");
     // A limit that has passed ends the body's first wait.
-    if (ms <= 0) cancel(s);
+    else if (ms <= 0) cancel(s);
     else if (ms !== Infinity) s.timer = after(ms, cancel, s);
   }
 
@@ -727,16 +832,19 @@ export function* runScope(timed, seconds, nanoseconds, body) {
     if (!(error instanceof $Panic) && error !== CANCEL) throw error;
     if (fiber.w !== null) forget(fiber);
     if (fiber.scope !== s) abandon(fiber, s);
-    if (error !== CANCEL) recordPanic(fiber, s, error);
+    if (error !== CANCEL) {
+      if (fiber.world !== null) fiber.world.panicked(fiber, error);
+      recordPanic(fiber, s, error);
+    }
   }
 
   $at.l = at;
+  const op = timed ? "fiber::timeout" : "fiber::scope";
+  if (fiber.world !== null && fiber.world.decidesAtClose(s) && fiber.world.pause(op)) {
+    yield undefined;
+  }
   while (s.first !== null) {
-    const w = new Wait(fiber);
-    w.holds = true;
-    w.op = timed ? "fiber::timeout" : "fiber::scope";
-    s.waiter = w;
-    fiber.w = w;
+    s.waiter = hold(op);
     yield undefined;
   }
   if (error !== null && error.location === null) {
@@ -757,6 +865,18 @@ export function* runScope(timed, seconds, nanoseconds, body) {
   fiber.ctx = ctx;
   while (fiber.outer !== outer) popStream();
   stopTimer(s.timer);
+  if (fiber.world !== null) {
+    // A draw that started inside the scope and did not end is over (D-1986).
+    if (!isDrawing && fiber.world === world && world.drawer === fiber) world.drawer = null;
+    if (error !== null && fiber.world === world) world.unwound(fiber, s);
+  }
+  if (error !== null && fiber.property !== null) {
+    // A property or a case that started inside the scope is over, too.
+    const { property: open } = fiber;
+    if (open !== property ? open.close() === $P : fiber.world !== world && open.endCase() === $P) {
+      yield undefined;
+    }
+  }
 
   const target = outermostFailing(parent);
   if (target !== null) reach(fiber, target);
@@ -800,6 +920,7 @@ const inherit = (child, ctx, streamOn, streamState, n) => {
 
 /** `fiber::spawn`: a new fiber in `s` that calls `f`. */
 export const spawn = (s, f) => {
+  checkMade(s);
   if (s.ended) throw new $Panic("spawn into a scope that has ended", $unknown);
   $room();
   const parent = running;
@@ -812,27 +933,29 @@ export const spawn = (s, f) => {
   const target = outermostFailing(s);
   if (target !== null) child.target = target;
   adopt(s, child);
+  if (parent.world !== null) parent.world.join(child);
   ready(child);
   return cell;
 };
 
 /** Starts a fiber that nobody waits for, with a scope of its own. */
-const detach = (run, f, args, ctx, streamOn, streamState, n) => {
+const detach = (run, world, f, args, ctx, streamOn, streamState, n) => {
   const home = new Scope(null, null);
   const child = new Fiber(f, args, home, run);
   home.owner = child;
   home.run = run;
   inherit(child, ctx, streamOn, streamState, n);
   run.detached.add(home);
+  if (world !== null) world.join(child);
   ready(child);
 };
 
 /** `fiber::spawn_detached`. */
 export const spawnDetached = (f) => {
   $room();
-  const { run, ctx, streamOn, streamState } = running;
+  const { run, world, ctx, streamOn, streamState } = running;
   const n = streamOn ? ++running.spawns : 0;
-  detach(run, $dup(f), null, ctx, streamOn, streamState, n);
+  detach(run, world, $dup(f), null, ctx, streamOn, streamState, n);
 };
 
 /**
@@ -841,25 +964,28 @@ export const spawnDetached = (f) => {
  * does nothing (D-2268, D-2272). `convert` has an element per parameter of `f`: a
  * function that makes a Cheby value of what foreign code passes, or null
  * where that is one already. Passing `f` is a capture of the running fiber's
- * context (D-2269).
+ * context (D-2269). A function that a case of a property passed starts fibers
+ * of that case, and does nothing once the case has ended.
  */
 export const $callback = (f, convert) => {
   const fiber = running;
-  const { run, streamOn } = fiber;
+  const { run, world, streamOn } = fiber;
   const ctx = $dup(fiber.ctx);
   const state = streamOn ? derive(fiber.streamState, ++fiber.spawns) : 0n;
   let calls = 0;
   $dup(f);
   return (...given) => {
-    if (run.ended) return;
+    if (run.ended || (world !== null && world.closed)) return;
     const args = convert.map((into, i) => (into === null ? given[i] : into(given[i])));
     calls++;
-    detach(run, $dup(f), args, ctx, streamOn, state, calls);
+    detach(run, world, $dup(f), args, ctx, streamOn, state, calls);
   };
 };
 
 /** `fiber::join` (D-668). */
-export const join = (cell) => {
+export const join = (cell) =>
+  $world.current === null ? joinNow(cell) : decide("fiber::join", cell, () => joinNow(cell));
+const joinNow = (cell) => {
   if (cell.state === 0) {
     const w = current();
     w.op = "fiber::join";
@@ -880,10 +1006,8 @@ const joined = ({ x: cell }) => {
 
 /** `fiber::yield_now`: lets every fiber that can run now go first (D-1102). */
 export const yieldNow = () => {
-  const w = current();
-  w.finish = yielded;
-  w.state = WON;
-  return $P;
+  checkCancel();
+  return $world.current === null ? stepBack(yielded) : $world.current.yieldTurn();
 };
 const yielded = () => {
   checkCancel();
@@ -944,10 +1068,6 @@ export const span = (seconds, nanoseconds) => {
   return seconds * 1000 + nanoseconds / 1e6;
 };
 
-/** The monotonic clock in milliseconds since the host started. */
-export const clock = () =>
-  $world.current !== null ? $world.current.clock() : performance.now();
-
 /**
  * The timers, as a binary heap by the time they are due and then by their
  * age, so that they go off in the order of their times however the host
@@ -992,10 +1112,12 @@ const siftDown = (timer, from) => {
   place(timer, i);
 };
 
-/** Calls `f(x)` between fibers once `ms` milliseconds have passed. */
+/**
+ * Calls `f(x)` between fibers once `ms` milliseconds of the host's time have
+ * passed. A case of a property has its own time and its own `arm`.
+ */
 export const after = (ms, f, x) => {
-  if ($world.current !== null) return $world.current.after(ms, f, x);
-  const timer = { due: performance.now() + ms, age: age++, f, x, i: 0 };
+  const timer = { due: performance.now() + ms, age: age++, f, x, i: 0, world: null };
   timers.push(timer);
   siftUp(timer, timers.length - 1);
   // The driver sets the host's timer when it stops, once for many of ours.
@@ -1006,8 +1128,8 @@ export const after = (ms, f, x) => {
 /** Forgets a timer of `after`. Null, and one that went off, are nothing. */
 export const stopTimer = (timer) => {
   if (timer === null) return;
-  if ($world.current !== null) {
-    $world.current.stop(timer);
+  if (timer.world !== null) {
+    timer.world.disarm(timer);
     return;
   }
   const { i } = timer;
@@ -1049,7 +1171,9 @@ const goOff = () => {
 };
 
 /** `time::sleep` (D-682). */
-export const sleep = (seconds, nanoseconds) => {
+export const sleep = (seconds, nanoseconds) =>
+  $world.current === null ? sleepNow(seconds, nanoseconds) : $world.current.sleep(seconds, nanoseconds);
+const sleepNow = (seconds, nanoseconds) => {
   const ms = span(seconds, nanoseconds);
   if (ms <= 0) return undefined;
   $room();
@@ -1092,7 +1216,7 @@ export const $await = (promise, name, location) => {
     (value) => wake(w, value),
     (e) => wakeThrow(w, $foreign(e, name, location)),
   );
-  return park(null, name);
+  return inTurn(park(null, name));
 };
 
 // Runs: the program, or one test
@@ -1111,14 +1235,27 @@ export const $await = (promise, name, location) => {
  *
  * Every other fiber of the run stops then, without unwinding. Runs come one
  * after the other. With `isTest` a deadlock cancels the root's scope, so that
- * the test unwinds (D-857, D-2262).
+ * the test unwinds (D-857, D-2262). `session` is what the test's properties
+ * read and write, or null (std/property.mjs).
  */
-export const startRun = (main, isTest = false) => {
+export const startRun = (main, isTest = false, session = null) => {
   if (active !== null) throw new Error("a Cheby program is already running");
   const { promise, resolve } = Promise.withResolvers();
   const home = new Scope(null, null);
   const detached = new Set();
-  const run = { root: null, home, detached, ended: false, report: null, isTest, resolve };
+  const run = {
+    root: null,
+    home,
+    detached,
+    ended: false,
+    report: null,
+    isTest,
+    resolve,
+    session,
+    /** How many properties started, and whether one is under way (D-1964). */
+    properties: 0,
+    inProperty: false,
+  };
   const root = new Fiber(main, null, home, run);
   run.root = root;
   home.run = run;

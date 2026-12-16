@@ -10,8 +10,10 @@
 //! - `cheby build [module_path] [--target native|js] [-o PATH]` builds an
 //!   executable for the host (D-937, D-936), linked with `cc` against the
 //!   runtime archive next to `cheby`, which `cargo build -p cheby_rt_exe`
-//!   builds (D-929); `--target js` is planned for M4 (D-282), and Windows
-//!   executables for M6 (D-935).
+//!   builds (D-929); with `--target js` it writes a directory of ES modules
+//!   (D-2255). Windows executables come in M6 (D-935).
+//! - `cheby run --target js [--host node|bun]` runs the program on a
+//!   JavaScript host from `PATH` (D-2260).
 //! - `cheby check --target native|js` checks the code as it runs on that
 //!   target only (D-550).
 //! - `-j N`/`--jobs N`, global, sets the number of worker threads of the
@@ -225,9 +227,20 @@ enum Command {
         /// Target to build for; `native` when the manifest allows it
         #[arg(long, value_enum)]
         target: Option<Target>,
-        /// Write the executable to PATH instead of `build/native/<name>`
+        /// Write the executable to PATH instead of `build/native/<name>`, or for `js` the directory
+        /// of modules instead of `build/js/<name>/` (D-2255)
         #[arg(short = 'o', value_name = "PATH")]
         output: Option<std::path::PathBuf>,
+        /// For `js`: write one module, `build/js/<name>.mjs`, instead of a directory (D-2256)
+        #[arg(long)]
+        bundle: bool,
+        /// For `js` with `--bundle`: shorten the names and the text of the module (D-2257)
+        #[arg(long)]
+        minify: bool,
+        /// For `js` with `--release`: write source maps to `build/js/<name>.maps/`; a debug build
+        /// has them beside its modules (D-2259)
+        #[arg(long)]
+        source_maps: bool,
         /// Treat every warning as an error and link nothing after one (D-549)
         #[arg(long)]
         deny_warnings: bool,
@@ -236,13 +249,19 @@ enum Command {
         #[arg(long)]
         release: bool,
     },
-    /// Compile with the JIT and run a module's `main` (D-137)
+    /// Compile with the JIT, or for `js` start a JavaScript host, and run a module's `main` (D-137)
     Run {
         /// Module path, such as `my_app::tools::migrate`; defaults to the root module. A
         /// `.cheby` file, or `-` for the source on standard input, runs without a package
         /// (D-1949)
         #[arg(value_name = "MODULE_PATH|FILE", add = clap_complete::ArgValueCompleter::new(complete::modules_or_files))]
         module_path: Option<String>,
+        /// Target to run on; `native` when the manifest allows it (D-2261)
+        #[arg(long, value_enum)]
+        target: Option<Target>,
+        /// JavaScript host of `--target js`, found on `PATH`; `node` without it (D-2260)
+        #[arg(long, value_enum)]
+        host: Option<Host>,
         /// Treat every warning as an error and run nothing after one (D-549)
         #[arg(long)]
         deny_warnings: bool,
@@ -464,6 +483,21 @@ impl From<Target> for cheby_driver::Target {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Host {
+    Node,
+    Bun,
+}
+
+impl From<Host> for cheby_driver::Host {
+    fn from(host: Host) -> Self {
+        match host {
+            Host::Node => Self::Node,
+            Host::Bun => Self::Bun,
+        }
+    }
+}
+
 /// The stack of the thread that runs the command. Parts of the compiler
 /// recurse over the source's structure, such as the decision trees of long
 /// list patterns (about six frames per tested element), so the 8 MiB main
@@ -564,6 +598,9 @@ fn run_command() -> ExitCode {
             module_path,
             target,
             output,
+            bundle,
+            minify,
+            source_maps,
             deny_warnings,
             release,
         } => build(
@@ -572,12 +609,19 @@ fn run_command() -> ExitCode {
                 module_path,
                 target,
                 output,
+                js: cheby_driver::JsOutput {
+                    bundle,
+                    minify,
+                    source_maps,
+                },
                 deny_warnings,
                 profile: profile(release),
             },
         ),
         Command::Run {
             module_path,
+            target,
+            host,
             deny_warnings,
             reuse_report,
             release,
@@ -591,6 +635,7 @@ fn run_command() -> ExitCode {
             run(
                 out,
                 file.as_deref(),
+                (target, host),
                 cheby_driver::RunOptions {
                     module_path,
                     args,
@@ -974,13 +1019,27 @@ fn check(out: Out, file: Option<&str>, options: cheby_driver::CheckOptions, fix:
 /// before the program starts, or, with `--deny-warnings`, stop it like
 /// errors (D-549). The build reads and writes the cache's front records
 /// (D-955); the cache is closed before the program starts, which may end
-/// the process itself, and `cheby run` never trims (D-961).
-fn run(out: Out, file: Option<&str>, options: cheby_driver::RunOptions) -> ExitCode {
+/// the process itself, and `cheby run` never trims (D-961). With
+/// `--target js` it is [`run_js`].
+fn run(
+    out: Out,
+    file: Option<&str>,
+    (target, host): (Option<Target>, Option<Host>),
+    options: cheby_driver::RunOptions,
+) -> ExitCode {
     let _phases = cheby_driver::phases::command("run");
     let work = match work(out, file, "run") {
         Ok(work) => work,
         Err(code) => return code,
     };
+    match target_of(&work, target) {
+        Ok(cheby_driver::Target::Js) => return run_js(out, work, host, &options),
+        Ok(cheby_driver::Target::Native) if host.is_some() => {
+            return out.error("`--host` needs `--target js`");
+        }
+        Ok(cheby_driver::Target::Native) => {}
+        Err(e) => return out.error(e.message()),
+    }
     let cache = match open_cache(out) {
         Ok(cache) => cache,
         Err(code) => return code,
@@ -1022,6 +1081,67 @@ fn run(out: Out, file: Option<&str>, options: cheby_driver::RunOptions) -> ExitC
         Ok(status) => ExitCode::from(u8::try_from(status).unwrap_or(1)),
         Err(e) => out.error(e.message()),
     }
+}
+
+/// The target a command works for (D-2261). A single file has no manifest
+/// that could leave one out.
+fn target_of(
+    work: &single::Work,
+    requested: Option<Target>,
+) -> Result<cheby_driver::Target, cheby_driver::Error> {
+    let requested = requested.map(Into::into);
+    match work {
+        single::Work::Package(root) => cheby_driver::build_target(root, requested),
+        single::Work::File(_) => Ok(requested.unwrap_or(cheby_driver::Target::Native)),
+    }
+}
+
+/// `cheby run --target js [--host node|bun]` (D-2260): builds the program
+/// into the cache and starts the host, whose exit status is the command's.
+fn run_js(
+    out: Out,
+    work: single::Work,
+    host: Option<Host>,
+    options: &cheby_driver::RunOptions,
+) -> ExitCode {
+    if options.reuse_report {
+        return out
+            .error("`--reuse-report` needs the `native` target: `js` reuses nothing in place");
+    }
+    let cache = match open_cache(out) {
+        Ok(cache) => cache,
+        Err(code) => return code,
+    };
+    let host = host.map(Into::into).unwrap_or_default();
+    let program = match cheby_driver::prepare_run_js(work.origin(), options, host, &cache) {
+        Ok(cheby_driver::PreparedJs::Ready(program)) => program,
+        Ok(cheby_driver::PreparedJs::CompileFailed(result)) => {
+            out.diagnostics(&result);
+            return finish_cache(out, cache, false, ExitCode::FAILURE);
+        }
+        Err(e) => {
+            let code = out.error(e.message());
+            return finish_cache(out, cache, false, code);
+        }
+    };
+    out.diagnostics(&program.output);
+    // The source read from standard input is compiled, and its file would
+    // outlive a process that another takes the place of.
+    drop(work);
+    let status = |ran: Result<i32, cheby_driver::Error>| match ran {
+        Ok(status) => ExitCode::from(u8::try_from(status).unwrap_or(1)),
+        Err(e) => out.error(e.message()),
+    };
+    // A temporary cache holds the program's files while it runs.
+    if cache.store().is_temporary() {
+        let code = status(program.run());
+        return finish_cache(out, cache, false, code);
+    }
+    let finished = finish_cache(out, cache, false, ExitCode::SUCCESS);
+    if finished != ExitCode::SUCCESS {
+        return finished;
+    }
+    status(program.replace_process())
 }
 
 /// `cheby test [FILTER] [--module PATH]` (§13.6, D-541): checks and
@@ -1500,6 +1620,7 @@ struct BuildArgs {
     module_path: Option<String>,
     target: Option<Target>,
     output: Option<std::path::PathBuf>,
+    js: cheby_driver::JsOutput,
     deny_warnings: bool,
     profile: cheby_driver::Profile,
 }
@@ -1511,8 +1632,9 @@ struct BuildArgs {
 /// under the package root, or to `-o PATH`, a relative path being taken
 /// from the current directory. The default target is `native` when the
 /// manifest allows it; a target the manifest leaves out is `cheby check`'s
-/// tool error (D-550); `--target js` keeps D-282's error until M4, and
-/// `--target native` is "not available yet (M6)" on Windows (D-935).
+/// tool error (D-550); `--target js` writes a directory of ES modules
+/// (D-2255) or one module with `--bundle` (D-2256), and `--target native`
+/// is "not available yet (M6)" on Windows (D-935).
 /// Warnings go to standard error before the link, and `--deny-warnings`
 /// stops the build after them (D-549); success prints nothing else. The
 /// build reads and writes the cache's front records (D-955) and trims the
@@ -1520,15 +1642,6 @@ struct BuildArgs {
 /// archive next to `cheby` (`cargo build -p cheby_rt_exe`, D-929).
 fn build(out: Out, args: BuildArgs) -> ExitCode {
     let _phases = cheby_driver::phases::command("build");
-    let js_not_yet = || {
-        let code = out.error("`cheby build --target js` is not available yet (planned for M4)");
-        out.help("use `cheby check` to type-check the package, or `cheby run` to run it");
-        code
-    };
-    // D-282's error needs no package.
-    if matches!(args.target, Some(Target::Js)) {
-        return js_not_yet();
-    }
     let root = match package_root(out) {
         Ok(root) => root,
         Err(code) => return code,
@@ -1537,10 +1650,16 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
         Ok(target) => target,
         Err(e) => return out.error(e.message()),
     };
-    if matches!(target, cheby_driver::Target::Js) {
-        return js_not_yet();
+    let is_js = matches!(target, cheby_driver::Target::Js);
+    let js_flags = [
+        ("--bundle", args.js.bundle),
+        ("--minify", args.js.minify),
+        ("--source-maps", args.js.source_maps),
+    ];
+    if let Some((flag, _)) = js_flags.iter().find(|(_, given)| *given && !is_js) {
+        return out.error(&format!("`{flag}` needs `--target js`"));
     }
-    if cfg!(windows) {
+    if cfg!(windows) && !is_js {
         return out.error(
             "`cheby build --target native` is not available yet on Windows (planned for M6)",
         );
@@ -1564,9 +1683,12 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
     };
     // The warnings are printed once the build has passed every check, before
     // the link, which may still fail.
-    let built = cheby_driver::build_cached_with(&root, &options, &cache, &mut |warnings| {
-        out.diagnostics(warnings);
-    });
+    let warn = &mut |warnings: &cheby_driver::CheckOutput| out.diagnostics(warnings);
+    let built = if is_js {
+        cheby_driver::build_js(&root, &options, args.js, &cache, warn)
+    } else {
+        cheby_driver::build_cached_with(&root, &options, &cache, warn)
+    };
     let code = match built {
         Ok(cheby_driver::BuildOutcome::Linked { .. } | cheby_driver::BuildOutcome::Compiled(_)) => {
             ExitCode::SUCCESS
@@ -1584,7 +1706,7 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
 mod tests {
     use clap::{CommandFactory, Parser as _};
 
-    use super::{Cli, Command, MAX_SAFE, Seed, Target};
+    use super::{Cli, Command, Host, MAX_SAFE, Seed, Target};
 
     #[test]
     fn cli_is_well_formed() {
@@ -1794,6 +1916,9 @@ mod tests {
             module_path,
             target,
             output,
+            bundle,
+            minify,
+            source_maps,
             deny_warnings,
             release,
         } = cli.command
@@ -1802,6 +1927,7 @@ mod tests {
         };
         assert_eq!(module_path, None);
         assert!(target.is_none() && output.is_none() && !deny_warnings && !release);
+        assert!(!bundle && !minify && !source_maps);
         let cli = Cli::try_parse_from([
             "cheby",
             "-j",
@@ -1831,6 +1957,40 @@ mod tests {
         assert_eq!(output, Some(std::path::PathBuf::from("out/app")));
         assert!(deny_warnings);
         assert!(Cli::try_parse_from(["cheby", "build", "--target", "wasm"]).is_err());
+    }
+
+    /// The flags of a JS build (D-2256, D-2257, D-2259) on `build` only, and
+    /// `--target` and `--host` on `run` (D-2260).
+    #[test]
+    fn parses_the_js_flags() {
+        let flags = ["cheby", "build", "--target", "js", "--bundle", "--minify"];
+        let Command::Build {
+            target,
+            bundle,
+            minify,
+            source_maps,
+            ..
+        } = Cli::try_parse_from(flags).unwrap().command
+        else {
+            panic!("not build");
+        };
+        assert!(matches!(target, Some(Target::Js)));
+        assert!(bundle && minify && !source_maps);
+        let run = ["cheby", "run", "--target", "js", "--host", "bun", "app::a"];
+        let Command::Run {
+            module_path,
+            target,
+            host,
+            ..
+        } = Cli::try_parse_from(run).unwrap().command
+        else {
+            panic!("not run");
+        };
+        assert_eq!(module_path.as_deref(), Some("app::a"));
+        assert!(matches!(target, Some(Target::Js)));
+        assert!(matches!(host, Some(Host::Bun)));
+        assert!(Cli::try_parse_from(["cheby", "run", "--host", "deno"]).is_err());
+        assert!(Cli::try_parse_from(["cheby", "run", "--bundle"]).is_err());
     }
 
     /// `--release` on `build`, `run` and `test` only, before `--` only, and

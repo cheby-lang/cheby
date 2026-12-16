@@ -221,6 +221,7 @@ fn sys_case_hash_seed(seed: Int)
 @std_context
 @external(native, "cheby_property_sys_case_end")
 @external(js, "./property.mjs", "sys_case_end")
+@async
 fn sys_case_end(failed: Bool) -> Int
 
 /// The labels of the case that ended last, sorted (D-1817).

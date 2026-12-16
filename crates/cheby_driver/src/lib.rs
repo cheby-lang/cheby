@@ -18,6 +18,8 @@
 //!   native symbols (E0053) and constant-evaluation errors are reported
 //!   like compile errors before `main` runs; lowering reports nothing
 //!   (D-554).
+//! - [`build_js`] and [`prepare_run_js`] are `cheby build` and
+//!   `cheby run` for `js` (M4).
 //! - [`prepare_test`] and [`TestProgram::run`] are `cheby test` (G4,
 //!   D-541), and [`test_std`] tests the standard library itself (D-542).
 //! - With `--reuse-report` ([`RunOptions::reuse_report`],
@@ -47,11 +49,6 @@
 //! nothing after the front end runs, and [`CheckOutput::render_with`]
 //! renders each as `error[W…]`, the first with a note naming the flag.
 
-// Dependencies of the planned crate graph (docs/plan/architecture.md) that
-// no code uses yet; these keep cargo's `unused_dependencies` lint quiet
-// until the milestone named on each line uses them.
-use cheby_js as _; // M4
-
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -79,6 +76,7 @@ pub mod dependencies;
 mod failures;
 mod fix;
 mod frontend;
+mod js;
 mod load_set;
 mod native;
 pub mod phases;
@@ -95,6 +93,7 @@ pub use cheby_mir::Profile;
 pub use cheby_package::{EXTENSION, is_valid_name, module_file, suggest_name};
 pub use cheby_package::{Kind, Target};
 pub use fix::{AppliedFix, apply_fixes};
+pub use js::{Host, JsOutput, JsProgram, PreparedJs, build_js, prepare_run_js};
 pub use test::prepare_test_file_cached;
 pub use test::{
     ModuleTests, PreparedTests, ReportStyle, TestCounts, TestOptions, TestOutcome, TestProgram,
@@ -807,6 +806,7 @@ fn front_end_family<'a>(
                 cache::index::CommandFamily::Run
                     | cache::index::CommandFamily::Test
                     | cache::index::CommandFamily::Build
+                    | cache::index::CommandFamily::Js
             ) =>
         {
             backend::mir_options_for(profile)

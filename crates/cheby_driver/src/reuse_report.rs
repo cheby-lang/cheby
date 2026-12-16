@@ -423,6 +423,7 @@ fn in_place_call(
             )
         }
         Rvalue::Use(_)
+        | Rvalue::CallJs { .. }
         | Rvalue::CallRuntime { .. }
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
@@ -545,6 +546,7 @@ fn constants(f: &Function, incoming: &BTreeMap<Local, Vec<Option<Local>>>) -> BT
                 }
                 Rvalue::Call { .. }
                 | Rvalue::CallForeign { .. }
+                | Rvalue::CallJs { .. }
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::AllocPlaceholder { .. }
                 | Rvalue::InitField { .. }
@@ -569,10 +571,7 @@ fn constants(f: &Function, incoming: &BTreeMap<Local, Vec<Option<Local>>>) -> BT
                 changed |= set(&mut fields, *dst, v);
             }
         }
-        for (&p, args) in incoming {
-            if args.is_empty() {
-                continue;
-            }
+        for (&p, args) in incoming.iter().filter(|(_, args)| !args.is_empty()) {
             // What every incoming value has in common.
             let mut common: Option<ConstFields> = Some(None);
             for arg in args {
@@ -1133,7 +1132,7 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::LoopCheck => false,
                 }
             }
-            Rvalue::Call { .. } | Rvalue::CallForeign { .. } => {
+            Rvalue::Call { .. } | Rvalue::CallForeign { .. } | Rvalue::CallJs { .. } => {
                 value.uses().iter().any(|(l, _)| holds.contains_key(l))
                     && self.may_hold(call, dst)?
                     && join_into(holds, dst, Hold::Any)

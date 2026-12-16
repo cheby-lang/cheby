@@ -486,6 +486,7 @@ fn rvalue_local_only(value: &Rvalue, out: &mut FxHashSet<Local>) {
         Rvalue::Use(_)
         | Rvalue::Call { .. }
         | Rvalue::CallForeign { .. }
+        | Rvalue::CallJs { .. }
         | Rvalue::CallRuntime { .. }
         | Rvalue::Alloc { .. }
         | Rvalue::AllocPlaceholder { .. }
@@ -722,6 +723,14 @@ impl<'c> Copier<'c> {
                 args: self.operands(args)?,
                 blocking: *blocking,
             },
+            Rvalue::CallJs { callee, args } => {
+                let mut callee = callee.clone();
+                callee.loc = callee.loc.map(|loc| self.string(loc)).transpose()?;
+                Rvalue::CallJs {
+                    callee,
+                    args: self.operands(args)?,
+                }
+            }
             Rvalue::CallRuntime { func, args } => Rvalue::CallRuntime {
                 func: *func,
                 args: self.operands(args)?,
@@ -1024,7 +1033,7 @@ impl<'c> Copier<'c> {
 }
 
 /// Which strings of `f`'s table its body uses: constants, checked
-/// operations' and panics' locations. Not its entry's location, which an
+/// operations', JS calls' and panics' locations. Not its entry's location, which an
 /// inlined body has no use for.
 fn used_strings(f: &Function) -> Vec<bool> {
     let mut ids: Vec<StrId> = Vec::new();
@@ -1041,6 +1050,9 @@ fn used_strings(f: &Function) -> Vec<bool> {
                 }
                 if let Rvalue::Checked { loc, .. } = value {
                     ids.push(*loc);
+                }
+                if let Rvalue::CallJs { callee, .. } = value {
+                    ids.extend(callee.loc);
                 }
             }
         }
@@ -1115,6 +1127,9 @@ pub struct Passes {
     /// Unboxed parameters and results of clones ([`crate::unbox`]), with
     /// `spec`.
     pub unbox: bool,
+    /// Whether a closure's code is written inside the function that makes
+    /// the closure, as on `js`, so that nothing else reads its captures.
+    pub nested_closures: bool,
 }
 
 impl Passes {
@@ -1122,14 +1137,16 @@ impl Passes {
     pub const ALL: Self = Self {
         spec: true,
         unbox: true,
+        nested_closures: false,
     };
 
-    /// The passes that `levers` leave on.
+    /// The passes that `levers` leave on, for units lowered for `target`.
     #[must_use]
-    pub const fn of(levers: &crate::ReleaseOptions) -> Self {
+    pub const fn of(levers: &crate::ReleaseOptions, target: crate::Target) -> Self {
         Self {
             spec: levers.spec,
             unbox: levers.unbox,
+            nested_closures: matches!(target, crate::Target::Js),
         }
     }
 }
@@ -1252,6 +1269,7 @@ fn optimize_inner(
     with_loops(unit, &mut in_cycle);
     let mut tags = crate::simplify::Known::of(unit);
     tags.set_devirt(passes.spec);
+    tags.set_nested_closures(passes.nested_closures);
     if let Some((bodies, _)) = across {
         tags.set_consts(bodies.consts());
     }
@@ -1670,9 +1688,13 @@ pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
                         return false;
                     }
                 }
+                // A package's foreign call stays in its wrapper, the one
+                // place that converts its values and catches its throw.
+                Rvalue::CallJs { callee, .. } if !callee.std => return false,
                 Rvalue::Call { callee, .. } if callee_bad(callee) => return false,
                 Rvalue::Use(_)
                 | Rvalue::Call { .. }
+                | Rvalue::CallJs { .. }
                 | Rvalue::CallRuntime { .. }
                 | Rvalue::Alloc { .. }
                 | Rvalue::AllocPlaceholder { .. }
@@ -1698,15 +1720,12 @@ pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
                 | Rvalue::AllocReuse { .. } => {}
             }
         }
+        if matches!(&b.term, Terminator::TailCall { callee, .. } if callee_bad(callee)) {
+            return false;
+        }
         let term_ops: Vec<Operand> = match &b.term {
-            Terminator::TailCall { callee, args } => {
-                if callee_bad(callee) {
-                    return false;
-                }
-                args.clone()
-            }
+            Terminator::TailCall { args, .. } | Terminator::Goto { args, .. } => args.clone(),
             Terminator::Return(op) => vec![op.clone()],
-            Terminator::Goto { args, .. } => args.clone(),
             Terminator::Branch { cond, .. } => vec![cond.clone()],
             Terminator::Switch { on, .. } => vec![on.clone()],
             Terminator::Panic { message, .. } => message.iter().cloned().collect(),

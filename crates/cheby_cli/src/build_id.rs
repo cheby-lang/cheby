@@ -58,12 +58,13 @@ mod tests {
         }
     }
 
-    const FILES: [(&str, &str); 6] = [
+    const FILES: [(&str, &str); 7] = [
         ("Cargo.lock", "# lock\n"),
         ("rust-toolchain.toml", "[toolchain]\n"),
         ("crates/a/Cargo.toml", "[package]\nname = \"a\"\n"),
         ("crates/a/src/lib.rs", "//! a\n"),
         ("crates/b/src/lib.rs", "//! b\n"),
+        ("runtime-js/rt.mjs", "// rt\n"),
         ("std/core/list.cheby", "//! list\n"),
     ];
 
@@ -160,13 +161,14 @@ mod tests {
         }
         // A byte of a source, a file's name, a new file, and bytes moved
         // from one file to the next.
-        let edits: [&[(&str, &str)]; 4] = [
+        let edits: [&[(&str, &str)]; 5] = [
             &[("crates/a/src/lib.rs", "//! A\n")],
             &[
                 ("std/core/list.cheby", "//! b\n"),
                 ("crates/b/src/lib.rs", "//! list\n"),
             ],
             &[("crates/b/src/new.rs", "")],
+            &[("runtime-js/rt.mjs", "// RT\n")],
             &[
                 ("crates/a/src/lib.rs", "//! a\n//"),
                 ("crates/b/src/lib.rs", "! b\n"),
@@ -193,11 +195,13 @@ mod tests {
         assert!(paths.iter().any(|p| p == "Cargo.lock"));
         assert!(paths.iter().any(|p| p == "crates/cheby_cli/build.rs"));
         assert!(paths.iter().any(|p| p.starts_with("std/")));
+        assert!(paths.iter().any(|p| p == "runtime-js/rt.mjs"));
         assert!(
-            paths
-                .iter()
-                .all(|p| p.starts_with("crates/") || p.starts_with("std/") || !p.contains('/')),
-            "only crates/, std/ and the two root files"
+            paths.iter().all(|p| {
+                let dirs = ["crates/", "runtime-js/", "std/"];
+                dirs.iter().any(|dir| p.starts_with(dir)) || !p.contains('/')
+            }),
+            "only crates/, runtime-js/, std/ and the two root files"
         );
         assert!(
             !paths

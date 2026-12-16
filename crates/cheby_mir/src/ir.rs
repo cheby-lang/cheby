@@ -763,6 +763,15 @@ pub enum Rvalue {
         args: Vec<Operand>,
         blocking: bool,
     },
+    /// A call of an ES module's function, the `@external(js, …)` of a
+    /// function of the program (§12.5.2): borrowed arguments, an owned
+    /// result, and it may always unwind. Only in units lowered for
+    /// [`crate::Target::Js`]. With [`JsRet::Nil`] it is evaluated only for
+    /// effect ([`Stmt::Eval`]).
+    CallJs {
+        callee: Box<JsCallee>,
+        args: Vec<Operand>,
+    },
     /// A runtime helper, with the ownership [`RuntimeFn`] documents.
     CallRuntime { func: RuntimeFn, args: Vec<Operand> },
     /// A new object: owned fields in declaration order (a closure's code
@@ -942,6 +951,109 @@ pub enum Rvalue {
     },
 }
 
+/// The target of a [`Rvalue::CallJs`]: one function of an ES module, with
+/// what the call needs to know of its declaration (§12.5.2).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct JsCallee {
+    /// The path of the Cheby module whose `@external(js, …)` names the
+    /// function, such as `std::list`. A relative [`Self::file`] is
+    /// resolved against that module's file (D-030).
+    pub module: Box<str>,
+    /// The module specifier as it is written: `./list.mjs`, `node:fs`.
+    pub file: Box<str>,
+    /// The export's name.
+    pub name: Box<str>,
+    /// Whether the function is `@async`. A package's returns a `Promise`
+    /// (D-188); std's may return the marker of a pending wait, which the
+    /// caller waits for.
+    pub is_async: bool,
+    /// Whether std declares the function. A std kernel is trusted: it takes
+    /// handles and function values as they are, and its throws are the
+    /// runtime's own panics. A package's function is wrapped: its throw is a
+    /// panic at [`Self::loc`] (D-2267), and [`JsParam`] and [`JsValue`] say
+    /// what is converted.
+    pub std: bool,
+    /// In the declared order, one per argument.
+    pub params: Vec<JsParam>,
+    pub ret: JsRet,
+    /// The location of the declaration, `path:line:col` (D-421), of a
+    /// package's function; `None` for std's. The location of a call is in
+    /// [`Function::call_locs`], as a Cheby call's is.
+    pub loc: Option<StrId>,
+}
+
+impl JsCallee {
+    /// Whether the function takes argument `n` over. A kernel borrows its
+    /// arguments, but for the body that `fiber::scope` runs: what only the
+    /// body captures is released inside it, as on native, and not once the
+    /// scope's fibers have ended.
+    #[must_use]
+    pub fn takes(&self, n: usize) -> bool {
+        self.std
+            && self.is_async
+            && &*self.module == "std::fiber"
+            && matches!(self.params.get(n), Some(JsParam::Function(_)))
+    }
+}
+
+/// How a [`Rvalue::CallJs`] passes one argument.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum JsParam {
+    /// The value in this representation, as it is. A value of a std handle
+    /// type is one too.
+    Plain(Repr),
+    /// A value of an external type of a package (§12.5.3): the foreign value
+    /// inside it.
+    External,
+    /// A function value (D-2268), with its parameters in order. A package's
+    /// foreign function gets a JS function that starts a fiber, which
+    /// converts each argument from the form foreign code passes to a uniform
+    /// value. A std kernel gets the function value itself.
+    Function(Box<[JsValue]>),
+}
+
+/// A value that foreign code hands to Cheby code.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum JsValue {
+    /// A value in this representation.
+    Plain(Repr),
+    /// A foreign value that becomes a value of this external type.
+    External(JsExternal),
+}
+
+/// The result of a [`Rvalue::CallJs`].
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum JsRet {
+    /// `Nil`: what the function returns is not read.
+    Nil,
+    /// Any other type.
+    Value(JsValue),
+}
+
+impl JsRet {
+    /// The representation of the result, `None` for [`JsRet::Nil`].
+    #[must_use]
+    pub const fn repr(&self) -> Option<Repr> {
+        match self {
+            Self::Nil => None,
+            Self::Value(JsValue::Plain(repr)) => Some(*repr),
+            Self::Value(JsValue::External(_)) => Some(Repr::Value),
+        }
+    }
+}
+
+/// An external type that a package declares (§12.5.3).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct JsExternal {
+    /// The path of the module that declares the type.
+    pub module: Box<str>,
+    /// The type's name, which debug text prints. The declaring module's
+    /// unit lists the type with its drop function
+    /// ([`MirModule::externals`]), so a change of that function changes no
+    /// other unit.
+    pub name: Box<str>,
+}
+
 /// Bitwise operators ([`Rvalue::Bitwise`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum BitOp {
@@ -1020,7 +1132,19 @@ impl Rvalue {
         match self {
             Self::Use(op) => operand_uses(std::slice::from_ref(op), UseKind::Owned, &mut out),
             Self::Call { callee, args } => call_uses(callee, args, &mut out),
-            Self::CallForeign { args, .. } => operand_uses(args, UseKind::Borrowed, &mut out),
+            Self::CallForeign { args, .. } => {
+                operand_uses(args, UseKind::Borrowed, &mut out);
+            }
+            Self::CallJs { callee, args } => {
+                for (n, arg) in args.iter().enumerate() {
+                    let kind = if callee.takes(n) {
+                        UseKind::Owned
+                    } else {
+                        UseKind::Borrowed
+                    };
+                    operand_uses(std::slice::from_ref(arg), kind, &mut out);
+                }
+            }
             Self::CallRuntime { func, args } => {
                 let params = func.params();
                 for (n, arg) in args.iter().enumerate() {
@@ -1089,7 +1213,9 @@ impl Rvalue {
                 out.extend(args.iter().cloned());
                 out
             }
-            Self::CallForeign { args, .. } | Self::CallRuntime { args, .. } => args.clone(),
+            Self::CallForeign { args, .. }
+            | Self::CallJs { args, .. }
+            | Self::CallRuntime { args, .. } => args.clone(),
             Self::Alloc { fields, .. } => fields.clone(),
             Self::DropReuse { local, .. } => vec![Operand::Local(*local)],
             Self::AllocReuse { token, fields, .. } => {
@@ -1129,6 +1255,7 @@ impl Rvalue {
             Self::Use(_)
             | Self::Call { .. }
             | Self::CallForeign { .. }
+            | Self::CallJs { .. }
             | Self::CallRuntime { .. }
             | Self::Alloc { .. }
             | Self::AllocPlaceholder { .. }

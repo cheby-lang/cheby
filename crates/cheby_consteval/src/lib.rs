@@ -65,6 +65,7 @@
 //! D-1190). `cheby check` writes images and installs
 //! nothing.
 
+mod graph;
 mod range;
 mod refs;
 #[cfg(test)]
@@ -84,6 +85,7 @@ use cheby_runtime::consteval::{Abandoned, ConstTable, Limit, UNRESOLVED_MESSAGE,
 use cheby_runtime::{ConstEvalLimits, EntryConfig, EntryMode, EntryOutcome, PanicReport};
 
 pub use cheby_runtime::consteval::image::ConstImage;
+pub use graph::{ConstField, ConstGraph, ConstObject, ConstRef, const_graph};
 pub use range::ConstTypes;
 pub use refs::image_references;
 

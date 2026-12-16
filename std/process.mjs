@@ -25,16 +25,17 @@ import {
   unsupported,
 } from "../runtime-js/ioerror.mjs";
 import { $listArray } from "../runtime-js/list.mjs";
-import { $drop, $f, $Handle, $ok, $room, $T2 } from "../runtime-js/rt.mjs";
-import { checkCancel, current, park, wake } from "../runtime-js/sched.mjs";
+import { $drop, $f, $Handle, $ok, $room, $T2, $world } from "../runtime-js/rt.mjs";
+import { checkCancel, checkMade, current, decide, hold, park, wake } from "../runtime-js/sched.mjs";
 import { shareInput } from "../runtime-js/stdin.mjs";
 import { Alive, done, Opened, StreamInput, StreamOutput, Waiters } from "../runtime-js/stream.mjs";
 
 const fs = $builtin("fs");
 const net = $builtin("net");
 
-/** Ends the program as a termination does (D-709, D-1022). */
-export const sys_exit = (status) => $exit(status);
+/** Ends the program as a termination does (D-709, D-1022), or fails a case (D-2056). */
+export const sys_exit = (status) =>
+  $world.current === null ? $exit(status) : $world.current.exit(status);
 
 /** The name of an operation in a report: the public function that called it. */
 const named = (caller, own) =>
@@ -47,7 +48,9 @@ const named = (caller, own) =>
         : own;
 
 /** Names a scope in the report of a case of a property, and nothing outside one. */
-export const sys_name_scope = (_caller) => undefined;
+export const sys_name_scope = (caller) => {
+  $world.current?.nameScope(named(caller, "process::run"), null, false);
+};
 
 // Handles
 
@@ -128,8 +131,10 @@ export class Child extends $Handle {
 
   /** Adds what the child wrote to the program's own output to that. */
   join() {
+    // The host calls this outside the case of a property that made the child.
+    const isDropped = this.made !== null && this.made.isSilent;
     for (const { fd, stream } of this.captured) {
-      $writeBytes(stream, contents(fd));
+      if (!isDropped) $writeBytes(stream, contents(fd));
       fs.closeSync(fd);
     }
     this.captured = [];
@@ -162,6 +167,27 @@ export class Child extends $Handle {
   }
 }
 Child.prototype.$name = "Child";
+
+/** The children that a case of a property started (D-2051). */
+class CaseChildren {
+  constructor() {
+    this.all = [];
+  }
+
+  /** Ends those that still run and waits for them. The result is `then`'s, or `$P`. */
+  end(then) {
+    this.all = this.all.filter((child) => child.status === null && child.signal("SIGKILL") === done);
+    return this.wait(then);
+  }
+
+  wait(then) {
+    const child = this.all.find(({ status }) => status === null);
+    if (child === undefined) return then();
+    const w = hold("process::finish");
+    w.finish = () => this.wait(then);
+    return child.ending.park(w, null, w.op);
+  }
+}
 
 /** The handles `process::Reader` and `process::Writer`: an end of a child's pipe. */
 export class Reader extends $Handle {
@@ -205,13 +231,26 @@ export const sys_start = (
   errCode,
   errFile,
   caller,
-) => {
+) =>
+  decide(named(caller, "process::start"), null, () =>
+    start(
+      program,
+      args,
+      dir,
+      clearEnv,
+      env,
+      [
+        [inCode, inFile],
+        [outCode, outFile],
+        [errCode, errFile],
+      ],
+      caller,
+    ),
+  );
+
+const start = (program, args, dir, clearEnv, env, streams, caller) => {
   if ($isBrowser) return unsupported;
-  const streams = [
-    [inCode, inFile],
-    [outCode, outFile],
-    [errCode, errFile],
-  ];
+  const [, [outCode], [errCode]] = streams;
   for (const [i, [code, file]] of streams.entries()) {
     if (code === TO_FILE ? file.t === 1 : code > AS_STDOUT || (code === AS_STDOUT && i < 2)) {
       return invalidInput;
@@ -230,7 +269,9 @@ export const sys_start = (
     edits.some(([name]) => name === "" || name.includes("="));
   if (isWrong) return invalidInput;
   for (const [code, file] of streams) {
-    if (code === TO_FILE && file.f0.closed) return closed;
+    if (code !== TO_FILE) continue;
+    checkMade(file.f0);
+    if (file.f0.closed) return closed;
   }
   checkCancel();
   $flushBeforeRead();
@@ -260,8 +301,13 @@ export const sys_start = (
   // its streams is made first.
   let result = null;
   let w = null;
+  const { current: world } = $world;
   const tell = (outcome) => {
     result = outcome;
+    if (world !== null && outcome.t === 0) {
+      outcome.f0.made = world;
+      (world.children ??= new CaseChildren()).all.push(outcome.f0);
+    }
     // A start that was cancelled meanwhile leaves no child.
     if (w !== null && !wake(w, outcome)) $drop(outcome);
   };
@@ -406,7 +452,9 @@ const connected = (tell) => {
 
 // A child
 
-export const sys_wait = (child, caller) => {
+export const sys_wait = (child, caller) =>
+  decide(named(caller, "process::wait"), child, () => waitFor(child, caller));
+const waitFor = (child, caller) => {
   checkCancel();
   $room();
   if (child.finished) return closed;
@@ -417,6 +465,7 @@ export const sys_wait = (child, caller) => {
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGKILL"];
 
 export const sys_signal = (child, which) => {
+  checkMade(child);
   const signal = SIGNALS[which];
   if (signal === undefined) return invalidInput;
   if (child.finished) return closed;
@@ -425,7 +474,13 @@ export const sys_signal = (child, which) => {
 };
 
 /** Ends a child after its runner's body: kills it if it runs, and waits for it. */
-export const sys_finish = (child, caller) => {
+export const sys_finish = (child, caller) =>
+  $world.current === null
+    ? finish(child, caller)
+    : $world.current.decideAlways(named(caller, "process::finish"), child, () =>
+        finish(child, caller),
+      );
+const finish = (child, caller) => {
   if (child.finished) return undefined;
   $room();
   child.finished = true;
@@ -440,9 +495,15 @@ export const sys_finish = (child, caller) => {
 
 // Pipes
 
-export const sys_stdin = (child) => new Writer(child.input);
+export const sys_stdin = (child) => {
+  checkMade(child);
+  return new Writer(child.input);
+};
 
-export const sys_output = (child, which) => new Reader(child.outputs[which - 1]);
+export const sys_output = (child, which) => {
+  checkMade(child);
+  return new Reader(child.outputs[which - 1]);
+};
 
 const takeLine = (buffer) => buffer.line();
 const takeAll = (buffer) => {
@@ -450,24 +511,28 @@ const takeAll = (buffer) => {
   return all instanceof Uint8Array ? $ok($bytes(all)) : all;
 };
 
-export const sys_read_bytes = (reader, limit) =>
-  reader.pipe.read((buffer) => buffer.bytes(limit), "process::read_bytes");
+const read = (reader, take, op) => decide(op, reader, () => reader.pipe.read(take, op));
 
-export const sys_read_line = (reader) => reader.pipe.read(takeLine, "process::read_line");
+export const sys_read_bytes = (reader, limit) =>
+  read(reader, (buffer) => buffer.bytes(limit), "process::read_bytes");
+
+export const sys_read_line = (reader) => read(reader, takeLine, "process::read_line");
 
 export const sys_read_all = (reader, caller) =>
-  reader.pipe.read(takeAll, named(caller, "process::read_all"));
+  read(reader, takeAll, named(caller, "process::read_all"));
+
+const write = (writer, data, op) => decide(op, writer, () => writer.pipe.write(data, op));
 
 export const sys_write_bytes = (writer, data, caller) =>
-  writer.pipe.write($u8(data), named(caller, "process::write_bytes"));
+  write(writer, $u8(data), named(caller, "process::write_bytes"));
 
 const encoder = new TextEncoder();
 
-export const sys_write = (writer, text) =>
-  writer.pipe.write(encoder.encode(text), "process::write");
+export const sys_write = (writer, text) => write(writer, encoder.encode(text), "process::write");
 
 /** Closes a child's standard input now. Fibers that wait to write are told so. */
 export const sys_close = (writer) => {
+  checkMade(writer);
   const { pipe } = writer;
   if (pipe.closed !== null) return pipe.closed;
   if (pipe.stream === undefined) return invalidInput;

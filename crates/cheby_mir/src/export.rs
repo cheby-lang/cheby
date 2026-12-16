@@ -998,7 +998,9 @@ fn map_rvalue(
             map_callee(callee, defs)?;
             map_operands(args, defs, statics)?;
         }
-        Rvalue::CallForeign { args, .. } | Rvalue::CallRuntime { args, .. } => {
+        Rvalue::CallForeign { args, .. }
+        | Rvalue::CallJs { args, .. }
+        | Rvalue::CallRuntime { args, .. } => {
             map_operands(args, defs, statics)?;
         }
         Rvalue::Alloc { layout, fields } | Rvalue::AllocReuse { layout, fields, .. } => {
@@ -1177,6 +1179,7 @@ fn for_operands_mut(value: &mut Rvalue, f: &mut dyn FnMut(&mut Operand)) {
         }
         Rvalue::Call { args, .. }
         | Rvalue::CallForeign { args, .. }
+        | Rvalue::CallJs { args, .. }
         | Rvalue::CallRuntime { args, .. }
         | Rvalue::Alloc { fields: args, .. }
         | Rvalue::AllocReuse { fields: args, .. } => args.iter_mut().for_each(f),

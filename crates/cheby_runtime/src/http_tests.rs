@@ -396,3 +396,79 @@ fn http_head_kernels_match_their_declarations() {
         );
     }
 }
+
+impl<T> HeadOutcome<T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> HeadOutcome<U> {
+        match self {
+            Self::Partial => HeadOutcome::Partial,
+            Self::Complete(head, length) => HeadOutcome::Complete(f(head), length),
+            Self::Failed(kind, message) => HeadOutcome::Failed(kind, message),
+        }
+    }
+}
+
+/// The bytes that `text` writes with the escapes of `http_heads.txt`.
+fn unescape(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.extend(c.to_string().bytes());
+            continue;
+        }
+        out.push(match chars.next() {
+            Some('r') => b'\r',
+            Some('n') => b'\n',
+            Some('t') => b'\t',
+            Some('\\') => b'\\',
+            Some('x') => {
+                let hex: String = chars.by_ref().take(2).collect();
+                u8::from_str_radix(&hex, 16).unwrap()
+            }
+            other => panic!("{other:?} in {text}"),
+        });
+    }
+    out
+}
+
+/// What `http_heads.txt` writes for a head, whose first line is `first`.
+fn shown(outcome: HeadOutcome<(String, Vec<(String, String)>)>) -> String {
+    let escape = |text: &str| text.replace('\\', "\\\\").replace('\t', "\\t");
+    match outcome {
+        HeadOutcome::Partial => "partial".to_owned(),
+        HeadOutcome::Failed(kind, message) => format!("err {kind} {message}"),
+        HeadOutcome::Complete((first, headers), length) => {
+            let mut out = format!("ok {length} {}", escape(&first));
+            for (name, value) in headers {
+                write!(out, " {name}=[{}]", escape(&value)).unwrap();
+            }
+            out
+        }
+    }
+}
+
+/// Native and the JS kernels (`runtime-js/tests/http.test.mjs`) give the
+/// results of one file.
+#[test]
+fn http_heads_have_the_results_of_the_shared_file() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-js/tests/http_heads.txt");
+    let text = std::fs::read_to_string(path).unwrap();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert!(lines.len() > 100);
+    for case in lines.chunks(2) {
+        let &[input, expected] = case else {
+            panic!("{case:?} is no case");
+        };
+        let (kind, data) = input.split_once(' ').unwrap();
+        let data = unescape(data);
+        let outcome = match kind {
+            "response" => parse_response(&data).map(|head| (head.status.to_string(), head.headers)),
+            "request" => parse_request(&data).map(|head| (head.line(), head.headers)),
+            other => panic!("{other} is no kind"),
+        };
+        assert_eq!(shown(outcome), expected, "{input}");
+    }
+}

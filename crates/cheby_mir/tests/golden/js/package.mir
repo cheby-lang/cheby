@@ -1,0 +1,125 @@
+module app
+
+fn app::node(_0: value, _1: float) -> value check str#0 {
+  entry unwind bb2
+  str#0 = "src/main.cheby:7:4"
+bb0:
+  _2: value = call_js "./dom.mjs" "node"(borrow _0, borrow _1) -> external app::Node ; unwind bb2
+  drop _0
+  return _2
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+}
+
+fn app::listen(_0: value, _1: value) -> value check str#0 {
+  entry unwind bb3
+  str#0 = "src/main.cheby:11:4"
+bb0:
+  call_js "./dom.mjs" "listen"(borrow external _0, borrow fn(external app::Node, float, value) _1) -> nil ; unwind bb3
+  drop _0
+  drop _1
+  return const nil
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+bb3:
+  drop _1
+  goto bb2()
+}
+
+fn app::load(_0: value) -> value check str#0 {
+  entry unwind bb2
+  str#0 = "src/main.cheby:16:4"
+bb0:
+  _1: float = call_js async "./dom.mjs" "load"(borrow external _0) -> float ; unwind bb2
+  drop _0
+  _2: value = box float _1 ; unwind bb1
+  return _2
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+}
+
+fn app::area(_0: float, _1: float) -> value check str#0 {
+  entry unwind bb1
+  str#0 = "src/main.cheby:20:4"
+bb0:
+  tail_call app::times(_0, _1)
+bb1:
+  resume
+}
+
+fn app::times(_0: float, _1: float) -> value check str#0 {
+  entry unwind bb1
+  str#0 = "src/main.cheby:26:4"
+bb0:
+  _2: float = call_js "./area.mjs" "times"(borrow _0, borrow _1) -> float ; unwind bb1
+  _3: value = box float _2 ; unwind bb1
+  return _3
+bb1:
+  resume
+}
+
+fn app::main() -> value check str#0 {
+  entry unwind bb1
+  str#0 = "src/main.cheby:30:4"
+  str#1 = "a"
+bb0:
+  _0: value = const str#1
+  _1: value = call app::node(_0, const float 2.0) ; unwind bb1
+  _2: value = alloc closure/0(const code <closure app::main#0>) ; unwind bb2
+  dup _1
+  _3: value = call app::listen(_1, _2) ; unwind bb2
+  drop _3
+  _4: value = call app::load(_1) ; unwind bb1
+  _5: float = unbox float _4
+  drop _4
+  _6: value = call app::area(_5, const float 1.0) ; unwind bb1
+  _7: float = unbox float _6
+  drop _6
+  return const nil
+bb1:
+  resume
+bb2:
+  drop _1
+  goto bb1()
+}
+
+fn closure app::main#0(_0: value, _1: value, _2: value, _3: value) -> value check str#0 {
+  entry unwind bb5
+  str#0 = "src/main.cheby:32:13"
+bb0:
+  drop _0
+  drop _1
+  drop _3
+  _4: float = unbox float _2
+  drop _2
+  return const nil
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+bb3:
+  drop _1
+  goto bb2()
+bb4:
+  drop _2
+  goto bb3()
+bb5:
+  drop _3
+  goto bb4()
+}
+
+callee app::node(value, float) -> value
+callee app::listen(value, value) -> value
+callee app::load(value) -> value
+callee app::area(float, float) -> value
+callee app::times(float, float) -> value

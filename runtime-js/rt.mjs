@@ -181,6 +181,15 @@ export class $Nominal {
   }
 }
 
+// Cases of a property (§10.12, D-2263)
+
+/**
+ * The case of a property that the running fiber belongs to, or null. It is a
+ * field of a constant object, as `state` below is, so a program without
+ * properties pays nothing for the tests of it.
+ */
+export const $world = { current: null };
+
 // Handles and counts (js-backend.md §6)
 
 /**
@@ -195,6 +204,8 @@ const state = { handles: false };
 export class $Handle {
   constructor() {
     this.h = 1;
+    /** The case of a property that made it, or null (D-2055). */
+    this.made = $world.current;
     state.handles = true;
   }
   /** Ends the handle. A subclass closes what it stands for. */

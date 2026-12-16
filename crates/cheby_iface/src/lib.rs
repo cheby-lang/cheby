@@ -44,7 +44,7 @@ pub use ids::{
 };
 pub use iface::{
     AliasDef, BuiltinType, ConstSig, CtorFields, CtorSig, FnSig, IfaceItem, InterfaceDef,
-    InterfaceFnSig, ItemSig, ModuleInterface, ParamSig, TypeDef, TypeDefKind, TypeHooks,
+    InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, ParamSig, TypeDef, TypeDefKind, TypeHooks,
     interface_fns, structure_visible,
 };
 pub use index::{Idx, IndexVec};

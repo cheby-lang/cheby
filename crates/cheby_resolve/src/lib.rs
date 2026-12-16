@@ -152,6 +152,21 @@ impl ResolvedModule {
             })
             .collect()
     }
+
+    /// The JS drop function of each external type this module declares
+    /// with an `@external(js, "specifier", "name")` (§12.5.3, D-2268), as
+    /// (type, specifier, name), in `DefIndex` order.
+    #[must_use]
+    pub fn external_js_drops(&self) -> Vec<(DefIndex, Box<str>, Box<str>)> {
+        self.items
+            .iter_enumerated()
+            .filter(|(_, item)| item.kind == DefKind::Type)
+            .filter_map(|(index, item)| {
+                let (module, name, _) = item.attrs.js_external()?;
+                Some((index, module.into(), name.into()))
+            })
+            .collect()
+    }
 }
 
 /// An item of the module being resolved.
@@ -242,6 +257,16 @@ impl ItemAttrs {
         self.externals.iter().find_map(|e| match e {
             ExternalAttr::Native { symbol, span, .. } => Some((&**symbol, *span)),
             ExternalAttr::Js { .. } => None,
+        })
+    }
+
+    /// The module specifier, the export's name and the attribute of the
+    /// `@external(js, "specifier", "name")`, if any.
+    #[must_use]
+    pub fn js_external(&self) -> Option<(&str, &str, Span)> {
+        self.externals.iter().find_map(|e| match e {
+            ExternalAttr::Js { module, name, span } => Some((&**module, &**name, *span)),
+            ExternalAttr::Native { .. } => None,
         })
     }
 }

@@ -170,6 +170,7 @@ fn fn_sig(params: &[Ty], ret: Ty) -> ItemSig {
         initializer: None,
         call_site: None,
         kernel: None,
+        js_kernel: None,
     })
 }
 
@@ -178,6 +179,7 @@ fn fn_def(n: u32, file: FileId, body: thir::Body) -> thir::FnDef {
         def: def(n),
         span: sp(file, n),
         native_external: None,
+        js_external: None,
         body: Some(body),
         entry: (n == MAIN).then_some(EntryInfo::Nil),
     }
@@ -278,6 +280,7 @@ fn fixture() -> Fixture {
             context: false,
             blocking: false,
         }),
+        js_external: None,
         body: None,
         entry: None,
     });
@@ -340,6 +343,7 @@ fn fixture() -> Fixture {
             context: false,
             blocking: false,
         }),
+        js_external: None,
         body: None,
         entry: None,
     });
@@ -388,6 +392,7 @@ impl Fixture {
                 globals: &self.globals,
             },
             sources: &self.sources,
+            target: crate::Target::Native,
         };
         let wanted: Vec<DefId> = wanted.iter().map(|&n| def(n)).collect();
         lower_items(&self.thir, &|d| wanted.contains(&d), &cx)
@@ -539,6 +544,7 @@ fn reachability_follows_dictionaries_constants_and_operators() {
         def: def(MAIN),
         span: sp(file, 0),
         native_external: None,
+        js_external: None,
         body: Some(b.finish(call, Ty::NIL)),
         entry: Some(EntryInfo::Nil),
     };
@@ -579,6 +585,7 @@ fn result_mains_show_dyn_errors_through_forwarding_dictionaries() {
             globals: &f.globals,
         },
         sources: &f.sources,
+        target: crate::Target::Native,
     };
     let dyn_show = f.globals.types.intern(cheby_iface::TyKind::Dyn {
         iface: builtin::SHOW,

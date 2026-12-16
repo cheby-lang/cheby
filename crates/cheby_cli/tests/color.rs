@@ -337,16 +337,15 @@ fn repl_follows_the_flag() {
 /// errors do too.
 fn tool_and_usage_errors_follow_the_flag() {
     let dir = Path::new(TMP);
-    let build = cheby(dir, &["--color=always", "build", "--target", "js"], &[]);
-    assert_eq!(build.status, Some(1));
+    let new = cheby(dir, &["--color=always", "new", "My-App"], &[]);
+    assert_eq!(new.status, Some(1));
     assert_eq!(
-        build.stderr,
-        "\x1b[1;91merror\x1b[0m\x1b[1m: `cheby build --target js` is not available yet \
-         (planned for M4)\x1b[0m\n\x1b[1;96mhelp\x1b[0m: use `cheby check` to type-check the \
-         package, or `cheby run` to run it\n"
+        new.stderr,
+        "\x1b[1;91merror\x1b[0m\x1b[1m: `My-App` is not a valid package name: package names \
+         are lower-case identifiers, such as `my_app`\x1b[0m\n\x1b[1;96mhelp\x1b[0m: try `my_app`\n"
     );
-    let plain = cheby(dir, &["build", "--target", "js"], &[]);
-    assert_eq!(strip_colors(&build.stderr), plain.stderr);
+    let plain = cheby(dir, &["new", "My-App"], &[]);
+    assert_eq!(strip_colors(&new.stderr), plain.stderr);
 
     let usage = cheby(dir, &["--color=always", "bogus"], &[]);
     assert_eq!(usage.status, Some(2));

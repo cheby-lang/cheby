@@ -665,12 +665,26 @@ pub(crate) fn constant_images(
     if let Some((_, outcome)) = first {
         return Ok(outcome);
     }
-    let infos = const_infos(front, sources, &lowered.reach)?;
+    Ok(evaluated_constants(front, sources, &lowered.reach, mir)?.1)
+}
+
+/// The constants of a program, in D-535's order, and their images or the
+/// diagnostics of those that have no value.
+pub(crate) type EvaluatedConsts = (Vec<ConstInfo>, Result<Vec<ConstImage>, Vec<Diagnostic>>);
+
+/// The constants in `reach`, and [`constant_images`] of them.
+pub(crate) fn evaluated_constants(
+    front: &Frontend,
+    sources: &SourceMap,
+    reach: &Reach,
+    mir: MirOptions,
+) -> Result<EvaluatedConsts, Ice> {
+    let infos = const_infos(front, sources, reach)?;
     // K5b: the hits by value from the store; the misses evaluated (D-977).
-    crate::cache::consts::images_through_cache(
+    let images = crate::cache::consts::images_through_cache(
         front,
         sources,
-        &lowered.reach,
+        reach,
         &infos,
         mir,
         false,
@@ -685,7 +699,8 @@ pub(crate) fn constant_images(
                 command_scope(),
             )
         },
-    )
+    )?;
+    Ok((infos, images))
 }
 
 /// The directory of `CHEBY_DUMP_DIR` that holds the evaluation module's
@@ -1313,7 +1328,7 @@ fn lower_reached(
     let entries_unit = if entries.is_empty() {
         None
     } else {
-        Some(lower_entry_unit(front, sources, &entries)?)
+        Some(lower_entry_unit(front, sources, &entries, Target::Native)?)
     };
     let done = lower_through_cache(
         &cx,
@@ -1500,7 +1515,7 @@ impl Lowering<'_> {
 }
 
 /// Whether `module` is a std module of `front`.
-fn is_std(front: &Frontend, module: ModuleId) -> bool {
+pub(crate) fn is_std(front: &Frontend, module: ModuleId) -> bool {
     front
         .modules
         .get(module)
@@ -1865,7 +1880,7 @@ fn lower_through_cache(
             &mut units,
             std.whole,
             std_release.as_deref(),
-            levers,
+            (levers, Target::Native),
             &values,
         )?;
     }
@@ -2119,15 +2134,16 @@ fn lower_through_cache(
 /// optimized. The units of a layer run in parallel; each one's result
 /// depends on the layers before it only, and the first error in build
 /// order is reported (D-264). The clean-up folds the reads of the
-/// constants `consts` gives ([`cheby_mir::fold_consts`]).
-fn optimize_release(
+/// constants `consts` gives ([`cheby_mir::fold_consts`]). Gives the bodies
+/// that the units export, for the units of another build.
+pub(crate) fn optimize_release(
     front: &Frontend,
     units: &mut [MirModule],
     std_whole: bool,
     std: Option<&crate::std_cache::StdExports>,
-    levers: cheby_mir::ReleaseOptions,
+    (levers, target): (cheby_mir::ReleaseOptions, Target),
     consts: &cheby_mir::fold_consts::ConstValues,
-) -> Result<(), Ice> {
+) -> Result<Vec<cheby_mir::export::Exported>, Ice> {
     let none = cheby_mir::export::PortableBodies::new();
     let portable: &dyn cheby_mir::export::PortableSource = std.map_or(&none, |s| s.bodies());
     let selected = |unit: &MirModule| match unit.unit {
@@ -2141,11 +2157,10 @@ fn optimize_release(
             portable,
             defs,
             &cheby_mir::inline::InlineBudget::DEFAULT,
-            cheby_mir::inline::Passes::of(&levers),
+            cheby_mir::inline::Passes::of(&levers, target),
             consts,
             &each_in_parallel,
         )
-        .map(|_| ())
     })
 }
 
@@ -2485,7 +2500,11 @@ pub(crate) fn lower_whole(
 
 /// The view of `deps` in `front`'s interfaces, recording into `log` if
 /// one is given (D-955).
-fn view_of<'a>(front: &'a Frontend, deps: &'a [ModuleId], log: Option<&'a ReadLog>) -> DepView<'a> {
+pub(crate) fn view_of<'a>(
+    front: &'a Frontend,
+    deps: &'a [ModuleId],
+    log: Option<&'a ReadLog>,
+) -> DepView<'a> {
     match log {
         Some(log) => DepView::recording(&front.set, deps, log),
         None => DepView::new(&front.set, deps),
@@ -2531,6 +2550,7 @@ fn lower_module(
             globals: &front.globals,
         },
         sources,
+        target: Target::Native,
     };
     let cx = cx_with(&code_deps);
     let tests_cx = cx_with(&tests_deps);
@@ -2624,7 +2644,10 @@ fn local_modules(front: &Frontend) -> Vec<ModuleId> {
         .collect()
 }
 
-fn checked(front: &Frontend, module: ModuleId) -> Result<&crate::frontend::Checked, Ice> {
+pub(crate) fn checked(
+    front: &Frontend,
+    module: ModuleId,
+) -> Result<&crate::frontend::Checked, Ice> {
     front
         .checked(module)
         .ok_or_else(|| Ice::new(format!("module {module:?} was not checked")))
@@ -2671,10 +2694,11 @@ pub(crate) fn hooks_of(front: &Frontend, module: ModuleId) -> Result<Vec<DefId>,
 
 /// The entry unit with the thunks of `entries` (D-137, D-453), checked as
 /// lowered; counting waits for the whole build (D-779).
-fn lower_entry_unit(
+pub(crate) fn lower_entry_unit(
     front: &Frontend,
     sources: &SourceMap,
     entries: &[EntryRequest<'_>],
+    target: Target,
 ) -> Result<MirModule, Ice> {
     let mut all: Vec<ModuleId> = front.order.clone();
     all.sort_unstable();
@@ -2687,6 +2711,7 @@ fn lower_entry_unit(
             globals: &front.globals,
         },
         sources,
+        target,
     };
     let unit = lower_entries(entries, &cx)?;
     check_lowered(&unit)?;

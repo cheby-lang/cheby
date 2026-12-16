@@ -28,7 +28,7 @@
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
     ConstSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics, Ice,
-    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, ModuleInterface, Name, PackageId,
+    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, Name, PackageId,
     ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, interface_hash, sym,
 };
 use cheby_resolve::ItemDef;
@@ -178,6 +178,7 @@ impl<'a> SigCx<'a> {
             initializer,
             call_site,
             kernel: self.kernel(item),
+            js_kernel: self.js_kernel(item),
         }))
     }
 
@@ -193,6 +194,21 @@ impl<'a> SigCx<'a> {
         item.attrs
             .native_external()
             .map(|(symbol, _)| symbol.into())
+    }
+
+    /// The JS kernel a caller calls in place of the wrapper on `js`
+    /// ([`FnSig::js_kernel`]): a std function's `@external(js, …)`.
+    fn js_kernel(&self, item: &ItemDef) -> Option<Box<JsKernel>> {
+        if self.input.package != PackageId::STD {
+            return None;
+        }
+        item.attrs.js_external().map(|(file, name, _)| {
+            Box::new(JsKernel {
+                file: file.into(),
+                name: name.into(),
+                is_async: item.attrs.is_async,
+            })
+        })
     }
 
     /// The constructor named by `@std_initializer(constructor)` (D-1599)

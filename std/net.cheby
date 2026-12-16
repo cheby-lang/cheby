@@ -438,6 +438,7 @@ priv fn sys_write_bytes(connection: Connection, data: bytes::Bytes) -> Result<Ni
 @std_context
 @external(native, "cheby_net_sys_shutdown_write")
 @external(js, "./net.mjs", "sys_shutdown_write")
+@async
 priv fn sys_shutdown_write(connection: Connection) -> Result<Nil, (Int, String)>
 
 /// Closes a connection now, waking the fibers that wait on it.

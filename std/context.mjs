@@ -2,7 +2,7 @@
 // that nothing changes: a program has few keys, so a copy for each binding
 // and a search from its start are faster than a map.
 
-import { $drop, $dup, $f, $Handle } from "../runtime-js/rt.mjs";
+import { $drop, $dup, $f, $Handle, $world } from "../runtime-js/rt.mjs";
 import { $noBindings, derive, popStream, pushStream, self } from "../runtime-js/sched.mjs";
 
 /** The bindings `a`, each with the identity `k` of its key and the value `v`. */
@@ -81,10 +81,18 @@ export const sys_capture = () => {
   return captured;
 };
 
+/**
+ * In a case of a property a context without a stream gets one of the fiber's,
+ * so that what the code inside draws is replayed with the case (D-1814).
+ */
 export const sys_enter = (captured) => {
   const fiber = self();
   const bindings = $dup(captured.bindings);
-  pushStream(captured.streamOn, captured.streamState);
+  if ($world.current !== null && !captured.streamOn && fiber.streamOn) {
+    pushStream(true, derive(fiber.streamState, ++fiber.spawns));
+  } else {
+    pushStream(captured.streamOn, captured.streamState);
+  }
   const outer = fiber.ctx;
   fiber.ctx = bindings;
   return outer;

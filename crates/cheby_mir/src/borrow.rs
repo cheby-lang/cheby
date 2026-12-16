@@ -1389,6 +1389,7 @@ impl Scan<'_> {
             }
             Rvalue::Use(_)
             | Rvalue::CallForeign { .. }
+            | Rvalue::CallJs { .. }
             | Rvalue::CallRuntime { .. }
             | Rvalue::Alloc { .. }
             | Rvalue::AllocPlaceholder { .. }

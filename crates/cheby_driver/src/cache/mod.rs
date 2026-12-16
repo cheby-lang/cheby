@@ -53,7 +53,7 @@ pub mod replay;
 pub(crate) mod seal;
 mod store;
 mod trim;
-mod wire;
+pub(crate) mod wire;
 mod writer;
 
 #[cfg(test)]

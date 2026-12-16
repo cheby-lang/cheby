@@ -79,6 +79,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         initializer: None,
         call_site: call_site.map(|name| globals.names.intern(name)),
         kernel: None,
+        js_kernel: None,
     };
     let here_ty = globals.types.func([Ty::STRING], Ty::NIL);
     let mut items = IndexVec::new();
@@ -140,6 +141,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         def: def(n),
         span: sp(file, n),
         native_external: None,
+        js_external: None,
         body: Some(body),
         entry: None,
     };
@@ -192,6 +194,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
             globals: &globals,
         },
         sources: &sources,
+        target: crate::Target::Native,
     };
     let lower = |n: u32| lower_items(&module, &|d| d == def(n), &cx);
     // The written function and its constructor lower as items.

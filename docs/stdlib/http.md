@@ -82,7 +82,7 @@ The client reads the rest of a URL as that parser reads an `http` or `https` URL
 - Tabs and line breaks are removed anywhere in the URL, and C0 controls and spaces around it.
 - Any number of `/` or `\` may follow the scheme, and `\` separates path segments as `/` does.
 - A host name is percent-decoded and lower-cased. One that holds a control, a space or a character that WHATWG forbids in a domain, `#%/:<>?@[\]^|`, is an invalid URL.
-- An IPv4 address is written in four decimal parts, so the shorthand `127.1` becomes `127.0.0.1`, and an IPv6 address is lower-cased and compressed, as that parser writes them. `host` names the address in that form, and `net::connect` gets it, on every target (D-2276). Until M4 builds this, the native client sends an address as it is written (D-1247).
+- An IPv4 address is written in four decimal parts, so the shorthand `127.1` becomes `127.0.0.1`, and an IPv6 address is lower-cased and compressed, as that parser writes them. `host` names the address in that form, and `net::connect` gets it, on every target (D-2276). A host whose last part is a number and that is not an IPv4 address, such as `256.0.0.1` or `example.1`, is an invalid URL.
 - An empty port means none, and the scheme's own port is left out of `host`.
 
 - **Fails:** `Err` for which [`is_invalid_url`](#is_invalid_url) holds when `url` is not such a URL, including a relative one or one with a user name. `Err` with an IO failure ([`io_error`](#io_error)) when the host cannot be found, the connection is refused or reset, or the operating system fails otherwise. `Err` for which [`is_tls`](#is_tls) holds when an HTTPS connection cannot be secured, [`is_invalid_response`](#is_invalid_response) when the server's answer is not HTTP/1.1, its head is over 64 KiB or its body is not valid UTF-8 (D-1074), and [`is_too_many_redirects`](#is_too_many_redirects) after 10 redirects in a row.
@@ -647,7 +647,7 @@ The third test of [`get`](#get) uses it.
 pub fn is_tls(error: Error) -> Bool
 ```
 
-Tells whether `error` means that an HTTPS connection could not be secured, for example because the server's certificate is not valid for its name. Its text is `TLS failure`. The client checks certificates against the Mozilla roots built into the runtime, so every machine trusts the same roots (D-1011).
+Tells whether `error` means that an HTTPS connection could not be secured, for example because the server's certificate is not valid for its name. Its text is `TLS failure`. The client checks certificates against the Mozilla roots built into the runtime, so every machine trusts the same roots (D-1011). Node and Bun have the Mozilla roots built in too, and the client uses theirs there, with those that the user adds to the host, for example with `NODE_EXTRA_CA_CERTS`.
 
 - **Cost:** O(1). Informative.
 

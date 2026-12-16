@@ -20,8 +20,9 @@ import {
 } from "../runtime-js/ioerror.mjs";
 import { $listOf } from "../runtime-js/list.mjs";
 import { decode } from "../runtime-js/reader.mjs";
-import { $Handle, $f, $ok, $panic } from "../runtime-js/rt.mjs";
+import { $Handle, $f, $ok, $panic, $world } from "../runtime-js/rt.mjs";
 import { $unknown } from "../runtime-js/report.mjs";
+import { checkMade, decide, inTurn } from "../runtime-js/sched.mjs";
 import { readBytes, readLine } from "../runtime-js/stdin.mjs";
 
 const fs = $builtin("fs");
@@ -39,6 +40,8 @@ export class File extends $Handle {
     this.input = input;
     /** Whether it is a standard stream, whose descriptor never closes (D-1071). */
     this.std = std;
+    // A case of a property may use the standard streams of the code around it.
+    if (std) this.made = undefined;
     this.closed = false;
   }
   $free() {
@@ -71,6 +74,7 @@ export const sys_open = (path, mode) =>
 export const sys_std_stream = (which) => new File(which, null, true);
 
 export const sys_close = (file) => {
+  checkMade(file);
   if (file.closed) return closed;
   file.closed = true;
   if (file.std) return done;
@@ -89,19 +93,24 @@ const isStdin = (file) => file.std && file.fd === 0;
 const takeLine = (buffer) => buffer.line();
 
 export const sys_read_line = (file) => {
+  checkMade(file);
   if (file.closed) return closed;
   if (file.input !== null) return file.input.read(takeLine);
-  return isStdin(file) ? readLine("file::read_line") : invalidInput;
+  if (!isStdin(file)) return invalidInput;
+  return decide("file::read_line", null, () => inTurn(readLine("file::read_line")));
 };
 
 export const sys_read_bytes = (file, limit) => {
+  checkMade(file);
   if (file.closed) return closed;
   if (file.input !== null) return file.input.read((buffer) => buffer.bytes(limit));
-  return isStdin(file) ? readBytes(limit, "file::read_bytes") : invalidInput;
+  if (!isStdin(file)) return invalidInput;
+  return decide("file::read_bytes", null, () => inTurn(readBytes(limit, "file::read_bytes")));
 };
 
 /** Writes `text` at once, all of it, so nothing is left to write later (D-994). */
 export const sys_write = (file, text) => {
+  checkMade(file);
   if (file.closed) return closed;
   if (file.input !== null || isStdin(file)) return invalidInput;
   if (file.std) {
@@ -112,6 +121,7 @@ export const sys_write = (file, text) => {
 };
 
 export const sys_write_bytes = (file, data) => {
+  checkMade(file);
   if (file.closed) return closed;
   if (file.input !== null || isStdin(file)) return invalidInput;
   if (file.std) {
@@ -282,20 +292,30 @@ export const sys_info = (path) =>
 /** How often a new name is tried, as on native. */
 const TRIES = 64;
 
-/** A new directory that only the user may enter, under the temporary root. */
+/** A new directory that only the user may enter, under `root`. */
+const newDirectory = (root, prefix) => {
+  const start = root === "" || root.endsWith("/") ? root : root + "/";
+  for (let n = 1; ; n++) {
+    const [a, b] = globalThis.crypto.getRandomValues(new Uint32Array(2));
+    const name = a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+    const path = start + prefix + name;
+    try {
+      fs.mkdirSync(path, 0o700);
+      return path;
+    } catch (e) {
+      if (e.code !== "EEXIST" || n === TRIES) throw e;
+    }
+  }
+};
+
+/**
+ * A new directory under the temporary root. Those of a case of a property are
+ * in one directory, which goes when the case ends (D-2057).
+ */
 export const sys_create_temp_dir = () =>
   onPath("", () => {
-    const root = $tempRoot();
-    const start = root === "" || root.endsWith("/") ? root : root + "/";
-    for (let n = 1; ; n++) {
-      const [a, b] = globalThis.crypto.getRandomValues(new Uint32Array(2));
-      const name = a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
-      const path = start + "cheby-" + name;
-      try {
-        fs.mkdirSync(path, 0o700);
-        return $ok(path);
-      } catch (e) {
-        if (e.code !== "EEXIST" || n === TRIES) throw e;
-      }
-    }
+    const { current: world } = $world;
+    let root = $tempRoot();
+    if (world !== null) root = world.temporary ??= newDirectory(root, "cheby-case-");
+    return $ok(newDirectory(root, "cheby-"));
   });

@@ -1,11 +1,12 @@
 // The kernels of std/fiber.cheby. The scheduler, runtime-js/sched.mjs, does the
 // work.
 
-import { $Panic, $T3 } from "../runtime-js/rt.mjs";
+import { $Panic, $T3, $world } from "../runtime-js/rt.mjs";
 import { $isBrowser } from "../runtime-js/host.mjs";
 import {
   cancel,
   cancelSpawned,
+  checkMade,
   join,
   runScope,
   self,
@@ -35,7 +36,10 @@ export const sys_spawn_detached = spawnDetached;
 
 export const sys_join = join;
 
-export const sys_cancel = cancelSpawned;
+export const sys_cancel = (owner) => {
+  checkMade(owner);
+  cancelSpawned(owner);
+};
 
 export const sys_yield_now = yieldNow;
 
@@ -90,6 +94,9 @@ const settle = (succeeded) => {
 };
 
 export const sys_arm_interrupt = (owner) => {
+  checkMade(owner);
+  // No signal reaches a case of a property (D-2056).
+  if ($world.current !== null) return;
   if ($isBrowser || first !== null || self().run.isTest) return;
   if (armed.size === 0) install();
   armed.add(owner);

@@ -287,7 +287,31 @@ pub(crate) struct WholeStd {
     /// Std's own front end, which checked every std module: the release
     /// profile optimizes std's units over its interfaces
     /// ([`release_std`]).
-    front: Frontend,
+    checked: Arc<CheckedStd>,
+}
+
+/// Std checked whole in a front end of its own: what its native code, its
+/// records and its code for `js` are lowered from.
+pub(crate) struct CheckedStd {
+    pub front: Frontend,
+    pub sources: SourceMap,
+}
+
+/// [`CheckedStd`], computed on the first call of the process.
+///
+/// # Errors
+///
+/// An internal error when std does not check.
+pub(crate) fn checked_std() -> Result<Arc<CheckedStd>, Ice> {
+    static CHECKED: OnceLock<Result<Arc<CheckedStd>, String>> = OnceLock::new();
+    CHECKED
+        .get_or_init(|| {
+            check_std()
+                .map(Arc::new)
+                .map_err(|e| e.ice_message().to_owned())
+        })
+        .clone()
+        .map_err(Ice::new)
 }
 
 /// What a std module's front record holds (D-1262), made
@@ -388,9 +412,8 @@ fn whole_std_package(
     })
 }
 
-/// Checks every std module, lowers each whole and infers std's masks over
-/// all of them (D-968).
-fn compute_whole_std() -> Result<WholeStd, Error> {
+/// Checks every std module.
+fn check_std() -> Result<CheckedStd, Error> {
     let mut sources = SourceMap::new();
     let mut diagnostics = Vec::new();
     let package = whole_std_package(&mut sources, &mut diagnostics)?;
@@ -403,11 +426,19 @@ fn compute_whole_std() -> Result<WholeStd, Error> {
     if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(Ice::new("the standard library does not check").into());
     }
-    let std: Vec<ModuleId> = std_modules(&front);
-    let mut units = crate::backend::lower_whole(&front, &sources, &std)?;
+    Ok(CheckedStd { front, sources })
+}
+
+/// Lowers every std module whole and infers std's masks over all of them
+/// (D-968).
+fn compute_whole_std() -> Result<WholeStd, Error> {
+    let checked = checked_std()?;
+    let CheckedStd { front, sources } = &*checked;
+    let std: Vec<ModuleId> = std_modules(front);
+    let mut units = crate::backend::lower_whole(front, sources, &std)?;
     let mut masked = units.clone();
-    let inferred = crate::borrowing::infer(&front, &mut masked, &|unit, facts| {
-        crate::backend::unit_masks_of(&front, unit, facts)
+    let inferred = crate::borrowing::infer(front, &mut masked, &|unit, facts| {
+        crate::backend::unit_masks_of(front, unit, facts)
     })?;
     let by_def = inferred.masks;
     let mut named = Vec::new();
@@ -422,7 +453,7 @@ fn compute_whole_std() -> Result<WholeStd, Error> {
         }
     }
     named.sort();
-    let constructors = attr_constructors(&front, &std)?;
+    let constructors = attr_constructors(front, &std)?;
     // The units keep no mask: a build applies them only under borrowing.
     units.retain(|unit| matches!(unit.unit, UnitKind::Code(_)));
     let modules = std
@@ -431,7 +462,7 @@ fn compute_whole_std() -> Result<WholeStd, Error> {
         .collect::<Result<Vec<String>, Ice>>()?;
     let fronts = std
         .iter()
-        .map(|&m| std_front_of(&front, m))
+        .map(|&m| std_front_of(front, m))
         .collect::<Result<Vec<StdFront>, Ice>>()?;
     Ok(WholeStd {
         units,
@@ -440,7 +471,7 @@ fn compute_whole_std() -> Result<WholeStd, Error> {
         constructors,
         modules,
         fronts,
-        front,
+        checked: Arc::clone(&checked),
     })
 }
 
@@ -523,7 +554,7 @@ pub(crate) fn release_std(levers: ReleaseOptions) -> Result<Arc<ReleaseStd>, Ice
 /// computed constants would make std's release code depend on an
 /// evaluation.
 fn compute_release_std(whole: &WholeStd, levers: ReleaseOptions) -> Result<ReleaseStd, Ice> {
-    let front = &whole.front;
+    let front = &whole.checked.front;
     let budget = cheby_mir::inline::InlineBudget::DEFAULT;
     let mut units = whole.units.clone();
     let none = cheby_mir::export::PortableBodies::new();
@@ -544,7 +575,7 @@ fn compute_release_std(whole: &WholeStd, levers: ReleaseOptions) -> Result<Relea
             &none,
             defs,
             &budget,
-            cheby_mir::inline::Passes::of(&levers),
+            cheby_mir::inline::Passes::of(&levers, cheby_mir::Target::Native),
             &values,
             &crate::backend::each_in_parallel,
         )?;
@@ -578,7 +609,7 @@ fn compute_release_std(whole: &WholeStd, levers: ReleaseOptions) -> Result<Relea
 /// Std's scalar literal constants (`cheby_mir::scalar_literal`), from
 /// std's own front end `front`: by def, and by path (`module::name`, as
 /// a build's constants are named), sorted.
-fn std_literals(
+pub(crate) fn std_literals(
     front: &Frontend,
 ) -> Result<
     (
@@ -881,7 +912,7 @@ pub(crate) fn private_constant_names(
 }
 
 /// The std modules of `front`, in build order.
-fn std_modules(front: &Frontend) -> Vec<ModuleId> {
+pub(crate) fn std_modules(front: &Frontend) -> Vec<ModuleId> {
     front
         .order
         .iter()

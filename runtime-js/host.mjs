@@ -182,7 +182,7 @@ const givenSink = (f) => ({
  * whether the last thing that happened is a failure that
  * `io::write_stdout` returned (D-574).
  */
-const out = { sink: null, text: "", reported: false };
+const out = { sink: null, text: "", reported: false, isCaptured: false };
 /** Standard error, which has no buffer. */
 const err = { sink: null };
 out.sink = hostSink(1);
@@ -287,16 +287,20 @@ export const $endStreams = () => {
  * is captured (D-723), and returns a function that undoes it.
  */
 export const $capture = (stdout, stderr) => {
-  const saved = [out.sink, err.sink, out.text, out.reported];
+  const saved = [out.sink, err.sink, out.text, out.reported, out.isCaptured];
   out.sink = givenSink(stdout);
   err.sink = givenSink(stderr);
   out.text = "";
   out.reported = false;
+  out.isCaptured = true;
   return () => {
     flush();
-    [out.sink, err.sink, out.text, out.reported] = saved;
+    [out.sink, err.sink, out.text, out.reported, out.isCaptured] = saved;
   };
 };
+
+/** Whether `$capture` is in force, so that a case can drop its own output. */
+export const $isCaptured = () => out.isCaptured;
 
 // Input
 

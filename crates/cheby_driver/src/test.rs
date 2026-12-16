@@ -518,25 +518,33 @@ fn failure_block(module: &str, name: &str, text: &str) -> String {
     format!("---- {module} \"{name}\" ----\n{text}")
 }
 
-/// Whether `test` exists on the native target: its own targets, which
-/// include its module's `@!target`, narrowed by the package's `targets`
-/// for a local test (D-190), contain `native`. A test that exists only on
-/// `js` is not part of a native build (§12.6), so it is neither run nor
-/// counted as filtered out (D-597).
+/// [`exists_on`] for `native`.
 pub(crate) fn on_native(front: &Frontend, test: &thir::TestDef) -> bool {
-    let native = cheby_package::Target::Native;
+    exists_on(front, test, cheby_package::Target::Native)
+}
+
+/// Whether `test` exists on `target`: its own targets, which include its
+/// module's `@!target`, narrowed by the package's `targets` for a local
+/// test (D-190), contain it. A test of the other target alone is not part
+/// of the build (§12.6), so it is neither run nor counted as filtered out
+/// (D-597).
+pub(crate) fn exists_on(
+    front: &Frontend,
+    test: &thir::TestDef,
+    target: cheby_package::Target,
+) -> bool {
     let local = front
         .modules
         .get(test.def.module)
         .is_some_and(|info| info.package == PackageId::LOCAL);
-    if local && !front.package_targets.contains(native) {
+    if local && !front.package_targets.contains(target) {
         return false;
     }
     front
         .set
         .get(test.def.module)
         .and_then(|iface| iface.item(test.def.index))
-        .is_none_or(|item| item.targets.contains(native))
+        .is_none_or(|item| item.targets.contains(target))
 }
 
 /// Checks the package at `root` and compiles the tests `options` selects

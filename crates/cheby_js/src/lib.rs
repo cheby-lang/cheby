@@ -2,7 +2,18 @@
 //!
 //! Planned for M4. See `docs/plan/architecture.md`.
 
-// Dependencies of the planned crate graph (docs/plan/architecture.md) that
-// no code uses yet; these keep cargo's `unused_dependencies` lint quiet
-// until the milestone named on each line uses them.
-use cheby_mir as _; // M4
+mod ast;
+pub mod bundle;
+mod emit;
+pub mod foreign;
+pub mod link;
+mod names;
+mod print;
+pub mod record;
+#[cfg(test)]
+mod test_support;
+pub mod types;
+pub mod values;
+
+pub use emit::{constant_name, emit, entry_name};
+pub use names::package_dir;

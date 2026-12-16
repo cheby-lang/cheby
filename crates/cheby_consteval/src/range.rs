@@ -151,24 +151,11 @@ impl Builder<'_, '_> {
                     let ctors = ctors.clone();
                     let mut by_tag: Vec<(u32, Box<[usize]>)> = Vec::with_capacity(ctors.len());
                     for &ctor in &ctors {
-                        let ctor_item = self.item(DefId::new(def.module, ctor))?;
-                        let ItemSig::Ctor(sig) = &ctor_item.sig else {
-                            return Err(Ice::new(format!(
-                                "a constructor of {def:?} has no constructor signature"
-                            )));
-                        };
-                        let tag = sig.tag;
-                        let field_types: Vec<Ty> = match &sig.fields {
-                            CtorFields::Unit => Vec::new(),
-                            CtorFields::Positional(tys) => tys.to_vec(),
-                            CtorFields::Named(fields) => fields.iter().map(|(_, ty)| *ty).collect(),
-                        };
+                        let (tag, field_types) =
+                            ctor_fields(self.types, DefId::new(def.module, ctor), args)?;
                         let fields = field_types
                             .into_iter()
-                            .map(|field| {
-                                let field = subst(self.types.types, field, args)?;
-                                self.node(field)
-                            })
+                            .map(|field| self.node(field))
                             .collect::<Result<Box<[_]>, _>>()?;
                         by_tag.push((tag, fields));
                     }
@@ -198,9 +185,33 @@ impl Builder<'_, '_> {
     }
 }
 
+/// The index of the constructor `ctor` among those of its type, and the
+/// types of its fields when the type has the arguments `args`.
+pub(crate) fn ctor_fields(
+    types: &ConstTypes<'_>,
+    ctor: DefId,
+    args: &[Ty],
+) -> Result<(u32, Vec<Ty>), Ice> {
+    let item =
+        (types.item)(ctor).ok_or_else(|| Ice::new(format!("no constructor {ctor:?} to see")))?;
+    let ItemSig::Ctor(sig) = &item.sig else {
+        return Err(Ice::new(format!("{ctor:?} has no constructor signature")));
+    };
+    let fields: Vec<Ty> = match &sig.fields {
+        CtorFields::Unit => Vec::new(),
+        CtorFields::Positional(tys) => tys.to_vec(),
+        CtorFields::Named(fields) => fields.iter().map(|(_, ty)| *ty).collect(),
+    };
+    let fields = fields
+        .into_iter()
+        .map(|field| subst(types.types, field, args))
+        .collect::<Result<_, _>>()?;
+    Ok((sig.tag, fields))
+}
+
 /// `ty` with every `Param(i)` replaced by `args[i]` (the type's own
 /// parameters in a constructor field or an alias target).
-fn subst(types: &TyInterner, ty: Ty, args: &[Ty]) -> Result<Ty, Ice> {
+pub(crate) fn subst(types: &TyInterner, ty: Ty, args: &[Ty]) -> Result<Ty, Ice> {
     let all = |tys: &[Ty]| -> Result<Box<[Ty]>, Ice> {
         tys.iter().map(|&t| subst(types, t, args)).collect()
     };

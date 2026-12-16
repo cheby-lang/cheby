@@ -36,9 +36,10 @@ use crate::borrow::{
     unit_facts,
 };
 use crate::lower::{lower_items_late_bound, lower_items_split, lower_tests_split};
+use crate::reach::reachable_on;
 use crate::{
     Defs, EntryKind, EntryRequest, LowerCx, MirModule, MirOptions, Program, Root, Stage,
-    count_lowered_with, dump, dump_function, lower_entries, reachable, validate,
+    count_lowered_with, dump, dump_function, lower_entries, validate,
 };
 
 /// What [`lower_source`] produced.
@@ -101,6 +102,35 @@ pub(crate) enum Mode {
     /// ([`crate::inline::optimize`]) and checked as lowered again, then,
     /// when `counted`, as `Counted`; otherwise left as lowered.
     Release { counted: bool },
+    /// As a build for `js` lowers and counts ([`MirOptions::for_js`]).
+    Js,
+}
+
+impl Mode {
+    /// Whether the units hold what nothing reaches too.
+    const fn reaches_all(self) -> bool {
+        matches!(
+            self,
+            Self::Inferred {
+                reach_all: true,
+                ..
+            }
+        )
+    }
+
+    /// The target the units are lowered for.
+    const fn target(self) -> crate::Target {
+        match self {
+            Self::Js => crate::Target::Js,
+            Self::Counted
+            | Self::Uncounted
+            | Self::Split { .. }
+            | Self::Inferred { .. }
+            | Self::CountedWith(_)
+            | Self::LateBound
+            | Self::Release { .. } => crate::Target::Native,
+        }
+    }
 }
 
 impl Lowered {
@@ -398,6 +428,12 @@ pub(crate) fn lower_std_inferred() -> Result<Lowered, String> {
     )
 }
 
+/// [`lower_source`] for `js`, with the `test` blocks ([`Mode::Js`]).
+pub(crate) fn lower_source_js(files: &[(&str, &str)]) -> Lowered {
+    lower_package_with("app", files, true, None, Mode::Js)
+        .unwrap_or_else(|errors| panic!("front-end errors: {errors}"))
+}
+
 /// [`lower_source`] as a release build with the `inline` lever lowers it
 /// ([`Mode::Release`]): counted when `counted`, else as lowered and
 /// optimized.
@@ -626,6 +662,7 @@ const fn split_of(mode: Mode) -> Option<usize> {
         | Mode::Inferred { .. }
         | Mode::CountedWith(_)
         | Mode::LateBound
+        | Mode::Js
         | Mode::Release { .. } => None,
     }
 }
@@ -697,7 +734,7 @@ fn back_end(
     }
     let mut roots = vec![Root::Fn(&main)];
     roots.extend(tests.iter().map(|&(_, t)| Root::Test(t)));
-    let reach = reachable(&program, &roots).unwrap();
+    let reach = reachable_on(mode.target(), &program, &roots).unwrap();
     let mut units = Vec::new();
     let mut push = |unit: MirModule| {
         if let Err(errors) = validate(&unit, Stage::Lowered) {
@@ -709,13 +746,7 @@ fn back_end(
         }
         units.push(unit);
     };
-    let reach_all = matches!(
-        mode,
-        Mode::Inferred {
-            reach_all: true,
-            ..
-        }
-    );
+    let reach_all = mode.reaches_all();
     for &id in order {
         if !reach_all && !reach.needs_module(id) {
             continue;
@@ -730,6 +761,7 @@ fn back_end(
                 globals,
             },
             sources,
+            target: mode.target(),
         };
         let wanted = |def| reach_all || reach.contains(def);
         push(lower_code(thir, &wanted, &cx, mode));
@@ -748,6 +780,7 @@ fn back_end(
             globals,
         },
         sources,
+        target: mode.target(),
     };
     let mut requests = vec![EntryRequest {
         kind: EntryKind::Main(main.def),
@@ -881,9 +914,11 @@ fn finish(
         Mode::Counted
         | Mode::Split { .. }
         | Mode::CountedWith(_)
+        | Mode::Js
         | Mode::Release { counted: true } => {
             let options = match mode {
                 Mode::CountedWith(options) => options,
+                Mode::Js => MirOptions::default().for_js(),
                 Mode::Counted
                 | Mode::Uncounted
                 | Mode::Split { .. }

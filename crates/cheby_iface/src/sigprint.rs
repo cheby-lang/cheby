@@ -449,6 +449,7 @@ mod tests {
             initializer: None,
             call_site: None,
             kernel: None,
+            js_kernel: None,
         })
     }
 

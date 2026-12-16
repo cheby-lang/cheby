@@ -47,6 +47,8 @@ pub struct TrimReport {
     /// Packages' shared libraries deleted from `v1/lib/` (D-941,
     /// D-1197).
     pub libraries: usize,
+    /// Programs that ran for `js`, deleted from `v1/js/`.
+    pub programs: usize,
     /// Old blobs the caller's predicate kept.
     pub kept: usize,
 }
@@ -175,6 +177,12 @@ impl Store {
         for path in entries(&v1.join(crate::native::LIB_DIR)) {
             if old(&path) && fs::remove_file(&path).is_ok() {
                 report.libraries = report.libraries.saturating_add(1);
+            }
+        }
+        // The programs that ran for `js`, directories that a run touches.
+        for path in entries(&v1.join(crate::js::CACHE_DIR)) {
+            if old(&path) && fs::remove_dir_all(&path).is_ok() {
+                report.programs = report.programs.saturating_add(1);
             }
         }
         report

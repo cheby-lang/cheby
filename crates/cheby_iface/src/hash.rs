@@ -365,6 +365,15 @@ impl Encoder<'_> {
                     }
                     None => out.byte(0),
                 }
+                match &f.js_kernel {
+                    Some(js) => {
+                        out.byte(1);
+                        out.str(&js.file)?;
+                        out.str(&js.name)?;
+                        out.byte(u8::from(js.is_async));
+                    }
+                    None => out.byte(0),
+                }
             }
             ItemSig::Type(t) => {
                 out.byte(1);
@@ -538,6 +547,7 @@ mod tests {
                 initializer: None,
                 call_site: None,
                 kernel: None,
+                js_kernel: None,
             }),
         }
     }
@@ -721,6 +731,20 @@ mod tests {
         };
         assert_ne!(base, kernel("cheby_list_length"));
         assert_ne!(kernel("cheby_list_length"), kernel("cheby_list_get"));
+        let js = |name: &str, is_async: bool| {
+            with(&|item| {
+                if let ItemSig::Fn(f) = &mut item.sig {
+                    f.js_kernel = Some(Box::new(crate::JsKernel {
+                        file: "./list.mjs".into(),
+                        name: name.into(),
+                        is_async,
+                    }));
+                }
+            })
+        };
+        assert_ne!(base, js("length", false));
+        assert_ne!(js("length", false), js("get", false));
+        assert_ne!(js("length", false), js("length", true));
         // The span is not part of the hash.
         assert_eq!(base, with(&|item| item.span = Some(span(77))));
 

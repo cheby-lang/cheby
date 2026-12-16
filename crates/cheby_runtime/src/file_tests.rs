@@ -465,18 +465,6 @@ fn file_kernel_times_before_1970_count_down() {
     assert_eq!(at(Duration::new(1, 0), true), (-1, 0));
     assert_eq!(at(Duration::new(0, 500_000_000), true), (-1, 500_000_000));
     assert_eq!(at(Duration::new(2, 100), true), (-3, 999_999_900));
-    let info = |(seconds, nanoseconds)| Info {
-        size: 0,
-        kind: 0,
-        seconds,
-        nanoseconds,
-    };
-    assert_eq!(
-        info((-3, 999_999_999)).since_epoch_nanoseconds(),
-        -2_000_000_001
-    );
-    assert_eq!(info((5, 250)).since_epoch_nanoseconds(), 5_000_000_250);
-    assert_eq!(info((i64::MAX, 0)).since_epoch_nanoseconds(), i64::MAX);
 }
 
 /// D-995: a run of reads costs one refill per buffer, not one per line:

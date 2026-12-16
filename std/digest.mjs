@@ -9,7 +9,7 @@ import { $bytes, $concatBytes, $u8 } from "../runtime-js/bytes.mjs";
 import { $builtin } from "../runtime-js/host.mjs";
 import { $unknown } from "../runtime-js/num.mjs";
 import { $Handle, $Panic } from "../runtime-js/rt.mjs";
-import { $await } from "../runtime-js/sched.mjs";
+import { $await, checkMade } from "../runtime-js/sched.mjs";
 
 const crypto = $builtin("crypto");
 
@@ -129,8 +129,14 @@ export const sys_new_hmac = (code, key) => {
   return new Hasher(padded(0x36), padded(0x5c));
 };
 
-export const sys_update = (hasher, data) => hasher.update(data);
-export const sys_finish = (hasher) => hasher.finish();
+export const sys_update = (hasher, data) => {
+  checkMade(hasher);
+  return hasher.update(data);
+};
+export const sys_finish = (hasher) => {
+  checkMade(hasher);
+  return hasher.finish();
+};
 
 // Comparing
 

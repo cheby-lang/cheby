@@ -11,8 +11,8 @@ import { $isBrowser } from "../runtime-js/host.mjs";
 import { failure, OTHER } from "../runtime-js/ioerror.mjs";
 import { $listArray, $listOf } from "../runtime-js/list.mjs";
 import { decode } from "../runtime-js/reader.mjs";
-import { $None, $ok, $some, $T2, $T3 } from "../runtime-js/rt.mjs";
-import { $world, current, park, wake } from "../runtime-js/sched.mjs";
+import { $None, $ok, $some, $T2, $T3, $world } from "../runtime-js/rt.mjs";
+import { current, park, wake } from "../runtime-js/sched.mjs";
 
 /** The longest head, its empty line included (D-1013). */
 const LIMIT = 65_536;

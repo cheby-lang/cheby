@@ -358,6 +358,7 @@ mod tests {
             initializer: None,
             call_site: None,
             kernel: None,
+            js_kernel: None,
         };
         let plain = ForeignSig {
             params: vec![CType::I64, CType::Ptr],
@@ -378,6 +379,7 @@ mod tests {
             initializer: None,
             call_site: None,
             kernel: None,
+            js_kernel: None,
         };
         assert_eq!(
             foreign_sig_with_context(&nullary, &globals, true),

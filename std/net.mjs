@@ -3,6 +3,9 @@
 //
 // The host accepts connections and reads ahead by itself. What no fiber has
 // asked for stays with the handle, so a cancelled wait loses nothing.
+//
+// A case of a property has a network of its own (runtime-js/casenet.mjs),
+// whose handles have the methods of the ones here.
 
 import { $builtin, $isBrowser } from "../runtime-js/host.mjs";
 import { $u8 } from "../runtime-js/bytes.mjs";
@@ -16,8 +19,8 @@ import {
   unsupported,
 } from "../runtime-js/ioerror.mjs";
 import { BLOCK } from "../runtime-js/reader.mjs";
-import { $drop, $f, $Handle, $ok, $room } from "../runtime-js/rt.mjs";
-import { checkCancel, current, park, wake } from "../runtime-js/sched.mjs";
+import { $drop, $f, $Handle, $ok, $room, $world } from "../runtime-js/rt.mjs";
+import { checkCancel, checkMade, current, decide, park, wake } from "../runtime-js/sched.mjs";
 import { Alive, done, Opened, StreamInput, StreamOutput, Waiters } from "../runtime-js/stream.mjs";
 
 const net = $builtin("net");
@@ -45,6 +48,19 @@ export class Connection extends $Handle {
     this.output = new StreamOutput(socket, alive, netFailure);
     this.closed = false;
     opened.add(this);
+  }
+
+  read(limit) {
+    return this.input.read((buffer) => buffer.bytes(Math.min(limit, BLOCK)), "net::read_bytes");
+  }
+
+  write(data) {
+    return this.output.write(data, "net::write_bytes");
+  }
+
+  /** Closes the writing side, behind the writes under way. */
+  shutdown() {
+    return this.output.end("net::shutdown_write");
   }
 
   /** Closes the socket. Every operation on it is closed from now on. */
@@ -82,6 +98,14 @@ export class Listener extends $Handle {
     });
     server.on("error", (e) => this.arrive(netFailure(e)));
     opened.add(this);
+  }
+
+  accept() {
+    checkCancel();
+    $room();
+    if (this.closed) return closed;
+    if (this.arrived.length > 0) return this.arrived.shift();
+    return this.waiters.park(current(), null, "net::accept");
   }
 
   arrive(result) {
@@ -130,7 +154,15 @@ const resolve = (host, found) => {
 
 // Listening
 
-export const sys_listen = (host, port) => {
+export const sys_listen = (host, port) =>
+  decide("net::listen", null, () => {
+    if ($world.current !== null) {
+      return isAddress(host, port) ? $world.current.net.listen(host, port) : invalidInput;
+    }
+    return listen(host, port);
+  });
+
+const listen = (host, port) => {
   if ($isBrowser) return unsupported;
   if (!isAddress(host, port)) return invalidInput;
   const w = current();
@@ -155,17 +187,15 @@ export const sys_listen = (host, port) => {
   }, "net::listen");
 };
 
-export const sys_local_port = (listener) => listener.port;
-
-export const sys_accept = (listener) => {
-  checkCancel();
-  $room();
-  if (listener.closed) return closed;
-  if (listener.arrived.length > 0) return listener.arrived.shift();
-  return listener.waiters.park(current(), null, "net::accept");
+export const sys_local_port = (listener) => {
+  checkMade(listener);
+  return listener.port;
 };
 
+export const sys_accept = (listener) => decide("net::accept", listener, () => listener.accept());
+
 export const sys_close_listener = (listener) => {
+  checkMade(listener);
   if (listener.closed) return closed;
   $room();
   listener.stop();
@@ -221,13 +251,25 @@ const plainly = (socket, w) => {
   return socket;
 };
 
-export const sys_connect = (host, port) => connect(host, port, "net::connect", plainly);
+export const sys_connect = (host, port) =>
+  decide("net::connect", null, () => {
+    if ($world.current !== null) {
+      return isAddress(host, port) ? $world.current.net.connect(host, port) : invalidInput;
+    }
+    return connect(host, port, "net::connect", plainly);
+  });
 
 /**
  * `sys_connect` with TLS on the connection. The certificate must be one for
- * `host` from an authority that the runtime trusts (D-1011).
+ * `host` from an authority that the runtime trusts (D-1011). Nothing in a case
+ * of a property speaks TLS.
  */
 export const sys_connect_tls = (host, port) =>
+  decide("net::connect", null, () =>
+    $world.current === null ? connectSecurely(host, port) : notSecured,
+  );
+
+const connectSecurely = (host, port) =>
   connect(host, port, "net::connect", (socket, w) => {
     const name = net.isIP(host) === 0 ? host : "";
     const secured = tls.connect({
@@ -252,15 +294,16 @@ export const sys_connect_tls = (host, port) =>
 // Reading and writing
 
 export const sys_read_bytes = (connection, limit) =>
-  connection.input.read((buffer) => buffer.bytes(Math.min(limit, BLOCK)), "net::read_bytes");
+  decide("net::read_bytes", connection, () => connection.read(limit));
 
 export const sys_write_bytes = (connection, data) =>
-  connection.output.write($u8(data), "net::write_bytes");
+  decide("net::write_bytes", connection, () => connection.write($u8(data)));
 
-/** Closes the writing side, behind the writes under way. */
-export const sys_shutdown_write = (connection) => connection.output.end("net::shutdown_write");
+export const sys_shutdown_write = (connection) =>
+  decide("net::shutdown_write", connection, () => connection.shutdown());
 
 export const sys_close = (connection) => {
+  checkMade(connection);
   if (connection.closed) return closed;
   $room();
   connection.stop();

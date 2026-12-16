@@ -30,8 +30,9 @@ use super::{Exported, PortableBodies, PortableBody};
 use crate::borrow::BorrowMask;
 use crate::ir::{
     Abi, ArithOp, BitOp, Block, BlockId, BuiltinDesc, BuiltinLayout, Callee, CmpOp, Const,
-    EntryKind, FnKey, Function, LayoutRef, Local, LocalDecl, Operand, PanicKind, RuntimeFn, Rvalue,
-    StaticId, StaticKind, StaticObject, Stmt, StrId, TagType, Terminator,
+    EntryKind, FnKey, Function, JsCallee, JsExternal, JsParam, JsRet, JsValue, LayoutRef, Local,
+    LocalDecl, Operand, PanicKind, RuntimeFn, Rvalue, StaticId, StaticKind, StaticObject, Stmt,
+    StrId, TagType, Terminator,
 };
 use crate::positions::{Pos, PosRef, Positions};
 use crate::repr::{CType, ForeignSig, Repr};
@@ -42,8 +43,12 @@ const MAGIC: &[u8; 4] = b"CBXB";
 /// kernels (`crate::kernels_instr`), 3 the exports for clones
 /// (`crate::specialize`): an export's `inline` flag, its helpers and the
 /// clone key; 4 a function's [`Function::copied_from`]; 5 the hole of a
-/// call modulo cons and its clone's key (D-2248).
-const VERSION: u8 = 5;
+/// call modulo cons and its clone's key (D-2248); 6 the calls of JS
+/// functions.
+const VERSION: u8 = 6;
+
+/// The tag of a [`Rvalue::CallJs`].
+const JS_CALL: u8 = 26;
 
 /// The span of every function of a body in [`portable_form`]: the
 /// exporter's spans name files of its own source map, which no reader
@@ -540,6 +545,59 @@ impl Writer {
         }
     }
 
+    fn js_callee(&mut self, callee: &JsCallee) {
+        self.str(&callee.module);
+        self.str(&callee.file);
+        self.str(&callee.name);
+        self.bool(callee.is_async);
+        self.bool(callee.std);
+        self.len(callee.params.len());
+        for param in &callee.params {
+            match param {
+                JsParam::Plain(repr) => {
+                    self.u8(0);
+                    self.repr(*repr);
+                }
+                JsParam::External => self.u8(1),
+                JsParam::Function(params) => {
+                    self.u8(2);
+                    self.len(params.len());
+                    for value in params {
+                        self.js_value(value);
+                    }
+                }
+            }
+        }
+        match &callee.ret {
+            JsRet::Nil => self.u8(0),
+            JsRet::Value(value) => {
+                self.u8(1);
+                self.js_value(value);
+            }
+        }
+        match callee.loc {
+            Some(loc) => {
+                self.bool(true);
+                self.u32(loc.as_u32());
+            }
+            None => self.bool(false),
+        }
+    }
+
+    fn js_value(&mut self, value: &JsValue) {
+        match value {
+            JsValue::Plain(repr) => {
+                self.u8(0);
+                self.repr(*repr);
+            }
+            JsValue::External(ty) => {
+                self.u8(1);
+                self.str(&ty.module);
+                self.str(&ty.name);
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per rvalue, in declaration order"
@@ -570,6 +628,11 @@ impl Writer {
                 self.ctype(sig.ret);
                 self.operands(args);
                 self.bool(*blocking);
+            }
+            Rvalue::CallJs { callee, args } => {
+                self.u8(JS_CALL);
+                self.js_callee(callee);
+                self.operands(args);
             }
             Rvalue::CallRuntime { func, args } => {
                 self.u8(3);
@@ -1503,6 +1566,49 @@ impl<'a> Reader<'a> {
                 hole: self.operand()?,
                 value: self.operand()?,
             },
+            JS_CALL => Rvalue::CallJs {
+                callee: Box::new(self.js_callee()?),
+                args: self.operands()?,
+            },
+            _ => return None,
+        })
+    }
+
+    fn js_callee(&mut self) -> Option<JsCallee> {
+        Some(JsCallee {
+            module: self.str()?,
+            file: self.str()?,
+            name: self.str()?,
+            is_async: self.bool()?,
+            std: self.bool()?,
+            params: self.list(|r| {
+                Some(match r.u8()? {
+                    0 => JsParam::Plain(r.repr()?),
+                    1 => JsParam::External,
+                    2 => JsParam::Function(r.list(Self::js_value)?.into()),
+                    _ => return None,
+                })
+            })?,
+            ret: match self.u8()? {
+                0 => JsRet::Nil,
+                1 => JsRet::Value(self.js_value()?),
+                _ => return None,
+            },
+            loc: if self.bool()? {
+                Some(StrId::from_u32(self.u32()?))
+            } else {
+                None
+            },
+        })
+    }
+
+    fn js_value(&mut self) -> Option<JsValue> {
+        Some(match self.u8()? {
+            0 => JsValue::Plain(self.repr()?),
+            1 => JsValue::External(JsExternal {
+                module: self.str()?,
+                name: self.str()?,
+            }),
             _ => return None,
         })
     }

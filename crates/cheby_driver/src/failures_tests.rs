@@ -939,7 +939,7 @@ fn judge_failures_a_passing_entry_without_lines_gets_them() {
         results(1, vec![(0, Verdict::Passed, lines(&["[0]"]))], vec![]),
     )];
     let judgement = judge_entries(&file, &[EntryKind::Selected(0)], &tests, false);
-    assert_eq!(judgement.stale, Vec::new());
+    assert_eq!(judgement.stale, [0_usize; 0]);
     assert_eq!(
         judgement.changes.fills,
         vec![(file.entries[0].key(), lines(&["[0]"]))]
@@ -961,7 +961,7 @@ fn judge_failures_a_failing_entry_is_never_stale_and_is_replaced() {
         ),
     )];
     let judgement = judge_entries(&file, &[EntryKind::Selected(0)], &tests, true);
-    assert_eq!(judgement.stale, Vec::new());
+    assert_eq!(judgement.stale, [0_usize; 0]);
     assert_eq!(
         judgement.changes.replacements,
         vec![(file.entries[0].key(), entry("m", "t", 1, "NEW", &["[9]"]))]
@@ -1126,7 +1126,7 @@ fn judge_failures_a_test_that_failed_before_its_second_property_keeps_entry_2() 
     )];
     let kinds = [EntryKind::Selected(0), EntryKind::Selected(0)];
     let judgement = judge_entries(&file, &kinds, &tests, true);
-    assert_eq!(judgement.stale, Vec::new());
+    assert_eq!(judgement.stale, [0_usize; 0]);
     assert_eq!(judgement.changes.removals, Vec::new());
     assert_eq!(judgement.changes.replacements.len(), 1);
 }
@@ -1159,7 +1159,7 @@ fn judge_failures_entries_after_the_first_failing_entry_are_left_alone() {
     )];
     let kinds = [EntryKind::Selected(0), EntryKind::Selected(0)];
     let judgement = judge_entries(&file, &kinds, &tests, true);
-    assert_eq!(judgement.stale, Vec::new());
+    assert_eq!(judgement.stale, [0_usize; 0]);
     assert_eq!(judgement.changes.replacements.len(), 1);
     assert_eq!(judgement.changes.replacements[0].0, file.entries[0].key());
 }
@@ -1237,7 +1237,7 @@ fn judge_failures_a_failing_entry_without_lines_gets_them_in_a_passing_test() {
         results(1, vec![(0, Verdict::Failed, lines(&["[1]"]))], vec![]),
     )];
     let judgement = judge_entries(&file, &[EntryKind::Selected(0)], &tests, true);
-    assert_eq!(judgement.stale, Vec::new());
+    assert_eq!(judgement.stale, [0_usize; 0]);
     assert_eq!(
         judgement.changes,
         Changes {
@@ -1256,7 +1256,7 @@ fn judge_failures_a_failing_entry_without_lines_gets_them_in_a_failed_test() {
         results(1, vec![(0, Verdict::Failed, lines(&["[1]"]))], vec![]),
     )];
     let judgement = judge_entries(&file, &[EntryKind::Selected(0)], &tests, true);
-    assert_eq!(judgement.stale, Vec::new());
+    assert_eq!(judgement.stale, [0_usize; 0]);
     assert_eq!(
         judgement.changes.fills,
         vec![(file.entries[0].key(), lines(&["[1]"]))]
@@ -1364,7 +1364,7 @@ fn judge_failures_the_last_verdict_of_an_entry_counts() {
     };
     assert_eq!(
         judge(vec![unfollowable.clone(), passed.clone()]),
-        Vec::new()
+        [0_usize; 0]
     );
     assert_eq!(judge(vec![passed, unfollowable]), vec![0]);
 }
@@ -1398,7 +1398,7 @@ replay: BARE
     )];
     let kinds = [EntryKind::Selected(0), EntryKind::Selected(0)];
     let judgement = judge_entries(&file, &kinds, &tests, false);
-    assert_eq!(judgement.stale, Vec::new());
+    assert_eq!(judgement.stale, [0_usize; 0]);
     assert!(write(dir.path(), &judgement.changes).unwrap());
     assert_eq!(
         std::fs::read_to_string(dir.file()).unwrap(),
