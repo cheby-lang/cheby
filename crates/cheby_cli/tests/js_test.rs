@@ -8,8 +8,8 @@
     reason = "test helpers: a failed setup step fails the test"
 )]
 
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use cheby_test_support::cache::{FreshDir, HarnessCache};
 use cheby_test_support::js::JsHost;
@@ -279,6 +279,94 @@ test result: FAILED. 3 passed; 1 failed; 0 filtered out
 "
     );
     assert_eq!(out.status, Some(1), "{}", out.stderr);
+}
+
+/// The hosts end with the `cheby` that started them, also when it is killed
+/// and their tests compute or wait.
+#[test]
+fn the_hosts_end_with_a_killed_cheby() {
+    let module = |name: &str| {
+        format!(
+            "@external(js, \"./host.mjs\", \"{name}\")
+fn {name}() -> Nil
+
+@target(js)
+test \"{name}\" {{
+  {name}()
+}}
+"
+        )
+    };
+    let (computes, waits) = (module("computes"), module("waits"));
+    let Some(package) = Package::new(&[
+        ("src/main.cheby", &computes),
+        (
+            "src/other.cheby",
+            &waits.replacen("@external", "@async\n@external", 1),
+        ),
+        (
+            "src/host.mjs",
+            "import { renameSync, writeFileSync } from \"node:fs\";
+const started = (name) => {
+  writeFileSync(`${name}.new`, String(process.pid));
+  renameSync(`${name}.new`, `${name}.pid`);
+};
+export const computes = () => {
+  started(\"computes\");
+  for (;;);
+};
+export const waits = () => {
+  started(\"waits\");
+  return new Promise((resolve) => setTimeout(resolve, 1e8));
+};
+",
+        ),
+    ]) else {
+        return;
+    };
+    let mut cmd = Command::new(CHEBY);
+    cmd.args(["--color=never", "test", "--jobs", "2"])
+        .args(package.host.flags())
+        .current_dir(package.dir.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    package.cache.apply(&mut cmd);
+    let mut cheby = cmd.spawn().unwrap();
+    let path = |name: &str| package.dir.path().join(format!("{name}.pid"));
+    let started = until(|| path("computes").exists() && path("waits").exists());
+    cheby.kill().unwrap();
+    cheby.wait().unwrap();
+    assert!(started, "the tests did not start");
+    let pids = ["computes", "waits"].map(|name| package.read(&format!("{name}.pid")));
+    let ended = until(|| !pids.iter().any(|pid| is_running(pid)));
+    for pid in &pids {
+        let _ = Command::new("kill").args(["-9", pid]).output();
+    }
+    assert!(ended, "a host outlived `cheby`");
+}
+
+/// Waits for `done`, and says whether it came in time.
+fn until(done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() > Duration::from_secs(60) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+/// Whether the process is there and has not ended: one that nobody has
+/// waited for yet has the state `Z`.
+fn is_running(pid: &str) -> bool {
+    let out = Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&out.stdout);
+    !matches!(state.trim().chars().next(), None | Some('Z'))
 }
 
 /// A failing case with a schedule is kept for the target that found it, and

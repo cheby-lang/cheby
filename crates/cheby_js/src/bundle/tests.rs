@@ -419,6 +419,8 @@ fn all_places() -> Vec<String> {
                 if name != "tests" {
                     walk(root, &place, places);
                 }
+            } else if name == "testwatch.mjs" {
+                // A thread of its own runs it, and no program imports it.
             } else if entry.path().extension().is_some_and(|e| e == "mjs") {
                 places.push(place);
             }

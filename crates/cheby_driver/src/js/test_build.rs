@@ -21,6 +21,9 @@ use crate::{Cache, CheckOutput, Profile};
 /// [`link::TESTS`] exports.
 const HOST: &str = "runtime-js/testhost.mjs";
 
+/// What [`HOST`] runs on a second thread, which no import names.
+pub(super) const WATCH: &str = "runtime-js/testwatch.mjs";
+
 /// Compiles the tests `roots` of a package that is checked for `js`, and
 /// gives the program's files. Its test `i` is `roots[i]`. The inner error
 /// holds the diagnostics of constants that do not evaluate.
@@ -108,9 +111,11 @@ impl Build<'_> {
         all.extend(self.constants(&wanted, first)?);
         let embedded = |place: &str| embedded::find(place).map(str::to_owned);
         let mut files = self.files(&embedded)?;
-        files
-            .add_embedded(HOST)
-            .map_err(|error| super::foreign_error(&error))?;
+        for place in [HOST, WATCH] {
+            files
+                .add_embedded(place)
+                .map_err(|error| super::foreign_error(&error))?;
+        }
         match self.link(&all, &link::Entry::Tests(&items), &mut files)? {
             Made::Directory { mut files, .. } => {
                 files.insert(

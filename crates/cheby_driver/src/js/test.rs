@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::host::{self, Host};
 use super::output::{self, Tree};
+use super::test_build::WATCH;
 use crate::test::TestOutcome;
 use crate::{Cache, Error};
 
@@ -100,7 +101,7 @@ impl Program {
         };
         let modules = ranges(job.modules);
         let marker = marker();
-        let file = place.write_job(job, &modules, &marker)?;
+        let file = place.write_job(job, &modules, &marker, &dir)?;
         let mut command = host::command(&self.host, &dir, job.package, &[]);
         command
             .arg(&file)
@@ -188,16 +189,21 @@ impl Place {
         Ok(Self(dir))
     }
 
-    /// Writes the file that tells the hosts what to run.
+    /// Writes the file that tells the hosts what to run from the build in
+    /// `dir`.
     fn write_job(
         &self,
         job: &Job<'_>,
         modules: &[(usize, usize)],
         marker: &str,
+        dir: &Path,
     ) -> Result<PathBuf, Error> {
         let sessions: Vec<Value> = job.sessions.iter().map(session).collect();
         let text = json!({
             "marker": marker,
+            // Its end is the end of the hosts (runtime-js/testwatch.mjs).
+            "parent": std::process::id(),
+            "watch": dir.join(WATCH),
             "claims": self.0.join("claims"),
             "name": job.package,
             "modules": modules,
