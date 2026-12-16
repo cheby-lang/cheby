@@ -109,7 +109,9 @@
 //! JS (D-2286, `cheby_test_support::js`): every example that is run also has
 //! the trials `<name>@js` and `<name>::test@js`, which run `cheby run
 //! --target js` and `cheby test --target js` on `node`, or on the host that
-//! `CHEBY_JS_HOST` names, and expect what the base trials do. An example
+//! `CHEBY_JS_HOST` names, and expect what the base trials do. A third,
+//! `<name>::bundle@js`, builds the example with `--bundle` and with `--release
+//! --bundle --minify` and runs each file on that host. An example
 //! whose `test.toml` gives a `native-only` reason has none. They are never
 //! blessed, and they are ignored where the host is missing.
 //!
@@ -421,30 +423,70 @@ fn check_executable(ex: &Example, variants: &[Variant], base: &Run) -> Result<()
     )
 }
 
-/// The trials `<name>@js` and `<name>::test@js` (D-2286): the base trials on
-/// the JS host `host`.
+/// The trials `<name>@js` and `<name>::test@js` (D-2286), the base trials on
+/// the JS host `host`, and `<name>::bundle@js` ([`check_bundles`]).
 fn js_trials(
     ex: &Example,
     host: JsHost,
     current: Setting,
     verdicts: &Verdicts,
     run: &Run,
-) -> [Trial; 2] {
+) -> [Trial; 3] {
     let milestone = js::milestone(ex.config.milestone);
     let expectation = current.expectation(milestone);
-    let trial = |name: String, check: fn(&Example, &[&str], &Run) -> Result<(), String>| {
+    let trial = |name: String, check: fn(&Example, JsHost, &Run) -> Result<(), String>| {
         let (ex, verdicts, run) = (ex.clone(), verdicts.clone(), run.clone());
         Trial::test(name.clone(), move || {
-            let result = check(&ex, &host.flags(), &run);
+            let result = check(&ex, host, &run);
             verdicts.judge(&name, milestone, expectation, result)?;
             Ok(())
         })
         .with_kind(expectation.kind())
     };
     [
-        trial(js::trial_name(&ex.name), check_run),
-        trial(js::trial_name(&format!("{}::test", ex.name)), check_tests),
+        trial(js::trial_name(&ex.name), |ex, host, run| {
+            check_run(ex, &host.flags(), run)
+        }),
+        trial(
+            js::trial_name(&format!("{}::test", ex.name)),
+            |ex, host, run| check_tests(ex, &host.flags(), run),
+        ),
+        trial(
+            js::trial_name(&format!("{}::bundle", ex.name)),
+            check_bundles,
+        ),
     ]
+}
+
+/// The flags of the bundles that [`check_bundles`] builds: a development
+/// build in one file, and what a program is shipped as.
+const BUNDLES: [&[&str]; 2] = [&["--bundle"], &["--release", "--bundle", "--minify"]];
+
+/// Builds the example as one file, plain and minified (D-2256, D-2257), runs
+/// each on `host` and compares the result with the goldens. Standard error is
+/// the build's followed by the program's, as for an executable.
+fn check_bundles(ex: &Example, host: JsHost, run: &Run) -> Result<(), String> {
+    let goldens = ex.goldens()?;
+    let run_args = ex.run_args(&goldens)?;
+    for flags in BUNDLES {
+        let label = flags.join(" ");
+        let dir = FreshDir::create(&format!("cheby-bundle-{}", ex.name))?;
+        let bundle = dir.path().join(format!("{}.mjs", ex.name));
+        let output = bundle.to_string_lossy().into_owned();
+        let args = [&["build", "--target", "js", "-o", &output], flags].concat();
+        let out = aot::build_then_run(
+            || cheby(&ex.dir, &args, &run_args.env, None, run),
+            || {
+                let mut cmd = Command::new(host.name());
+                cmd.arg(&bundle).args(&run_args.args).current_dir(&ex.dir);
+                child_env(&mut cmd, &run_args.env, run.variant, run);
+                let stdin = goldens.stdin.as_deref().map(str::as_bytes);
+                process::run(cmd, stdin, run.timeout)
+            },
+        )?;
+        matches_goldens(&goldens, &out).map_err(|e| format!("`{label}`: {e}"))?;
+    }
+    Ok(())
 }
 
 /// The trial that runs the example and compares its output with the
@@ -645,11 +687,16 @@ fn check_example(ex: &Example, run: &Run) -> Result<(), String> {
 /// result with its goldens.
 fn check_run(ex: &Example, flags: &[&str], run: &Run) -> Result<(), String> {
     let goldens = ex.goldens()?;
+    let out = run_example(ex, &goldens, flags, run)?;
+    matches_goldens(&goldens, &out)
+}
+
+/// Compares what a run of an example gave with its goldens.
+fn matches_goldens(goldens: &example::Goldens, out: &process::RunOutput) -> Result<(), String> {
     let expected_stdout = goldens
         .stdout
         .as_deref()
         .ok_or("missing expected.stdout; record it with `cargo xtask bless`")?;
-    let out = run_example(ex, &goldens, flags, run)?;
     let expected_exit = goldens.exit.unwrap_or(0);
     if out.status != Some(expected_exit) {
         return Err(format!(
