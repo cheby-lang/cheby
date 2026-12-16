@@ -97,8 +97,7 @@ pub struct MirModule {
     /// The unit's source file, D-421's diagnostic path (`src/main.cheby`,
     /// `std/io.cheby`), which its functions' positions are in (D-938):
     /// what its code record and line table name. `None` for the entries
-    /// unit and with positions off ([`crate::positions`]). Dumps do not
-    /// print it.
+    /// unit ([`crate::positions`]). Dumps do not print it.
     pub source: Option<Box<str>>,
 }
 
@@ -445,7 +444,7 @@ pub struct Function {
     /// The source positions the function's blocks name ([`Block::pos`])
     /// and its entry's (D-938, [`crate::positions`]). Code generation sets
     /// source locations from them, which change no code; the dumps never
-    /// print them. Empty with positions off.
+    /// print them. Empty for generated code.
     pub positions: crate::positions::Positions,
     /// For a closure that the release inliner copied from another unit's
     /// body ([`crate::inline`]), which keys it as a closure of the host:
@@ -528,7 +527,7 @@ pub struct Block {
     /// The source position of each statement, then the terminator's
     /// ([`crate::positions`], D-938): `stmts.len() + 1` references into
     /// [`Function::positions`], or empty when the block keeps none
-    /// (positions off). Passes that add, remove or move statements keep it
+    /// (generated code). Passes that add, remove or move statements keep it
     /// in step ([`Block::retain_stmts`], [`Block::insert_stmts`]); the
     /// dumps never print it.
     pub pos: Vec<crate::positions::PosRef>,

@@ -84,6 +84,26 @@ mod native_libs;
 mod sanitize;
 mod test;
 
+// The allocator of `cheby`, the same code (D-890): `bench-compile` checks and
+// compiles in this process, so it reads what ships (D-2371).
+#[cfg(not(any(cheby_sanitize = "address", cheby_sanitize = "thread")))]
+#[path = "../../crates/cheby_rt_exe/src/global.rs"]
+mod global;
+
+/// The global allocator. Sanitizer builds keep the system allocator, which
+/// the sanitizers intercept (D-721).
+#[cfg(not(any(cheby_sanitize = "address", cheby_sanitize = "thread")))]
+#[global_allocator]
+static GLOBAL: global::Mimalloc = global::Mimalloc;
+// `cheby` registers this for idle workers (D-2141). No program runs in this
+// process, so here it only keeps the dead-code lint quiet.
+#[cfg(not(any(cheby_sanitize = "address", cheby_sanitize = "thread")))]
+const _: fn() = global::collect;
+// Sanitizer builds still depend on mimalloc; this keeps cargo's
+// `unused_dependencies` lint quiet in them.
+#[cfg(any(cheby_sanitize = "address", cheby_sanitize = "thread"))]
+use libmimalloc_sys as _;
+
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

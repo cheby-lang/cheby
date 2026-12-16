@@ -3061,6 +3061,7 @@ dependencies = [
  "cheby_test_support",
  "clap",
  "flate2",
+ "libmimalloc-sys",
  "roxmltree",
  "serde_json",
  "tar",

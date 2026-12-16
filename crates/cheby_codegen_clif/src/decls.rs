@@ -1016,7 +1016,7 @@ impl Decls {
         // metadata too: Cranelift's writer prints `@<loc>` before each
         // instruction and indents every instruction once any is set, so
         // the printed copy clears them and a dump is the same with
-        // positions on and off (D-1171).
+        // and without positions (D-1171).
         if func.debug_tags.is_empty() && func.srclocs.is_empty() {
             let _ = write!(out, "{}", func.display());
         } else {

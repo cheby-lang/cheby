@@ -147,9 +147,12 @@ pub(crate) struct Frontend {
     /// The package hits a warm `cheby run` or `cheby test` did not check
     /// (D-1250): what is read of them instead of their THIR.
     pub warm: BTreeMap<ModuleId, crate::warm_keys::WarmModule>,
+    /// What checks a module of [`Frontend::warm`] when the back end needs
+    /// its body after all ([`Frontend::check_missed`], D-2369).
+    pub(crate) second: crate::second_check::SecondCheck,
     /// Whether something asked for the checked body of a module in
-    /// [`Frontend::warm`]: a warm build that then fails starts again with
-    /// every module checked ([`Frontend::wanted_body`]).
+    /// [`Frontend::warm`] that has none: a warm build that then fails starts
+    /// again with every module checked ([`Frontend::wanted_body`]).
     pub wanted: std::sync::atomic::AtomicBool,
     /// Per module id: its syntax tree, for the modules
     /// [`Retain::trees`] covers (`None` for the others); empty under
@@ -325,9 +328,26 @@ impl Frontend {
             .ok()
             .and_then(|n| self.checked.get(n))
             .and_then(Option::as_ref)
+            .or_else(|| self.second.checked(module))
     }
 
-    /// Whether the build asked for the checked body of a warm hit (D-1250):
+    /// Checks the modules of `modules` that a warm command left unchecked,
+    /// since the back end needs their bodies (D-2369): those that no record
+    /// answers for. [`Frontend::checked`] then has them. A module that this
+    /// cannot check is left without a body, and the command starts again.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if a check fails on an internal error.
+    pub(crate) fn check_missed(
+        &self,
+        modules: impl IntoIterator<Item = ModuleId>,
+    ) -> Result<(), Ice> {
+        crate::second_check::check_missed(self, modules)
+    }
+
+    /// Whether the build asked for the checked body of a warm hit that it
+    /// could not check on its own (D-1250, D-2369):
     /// the command starts again with every module checked.
     pub(crate) fn wanted_body(&self) -> bool {
         self.wanted.load(Ordering::Relaxed)
@@ -584,7 +604,7 @@ impl ModuleLookup for DriverLookup<'_> {
 }
 
 /// Where the `test` blocks of a module are.
-fn test_ranges(tree: &SyntaxTree) -> Vec<cheby_diag::TextRange> {
+pub(crate) fn test_ranges(tree: &SyntaxTree) -> Vec<cheby_diag::TextRange> {
     use cheby_syntax::ast::{AstNode as _, Item, SourceFile};
     SourceFile::cast(tree.root())
         .into_iter()
@@ -592,6 +612,28 @@ fn test_ranges(tree: &SyntaxTree) -> Vec<cheby_diag::TextRange> {
         .filter(|item| matches!(item, Item::Test(_)))
         .map(|item| item.significant_span().range)
         .collect()
+}
+
+/// Whether the imports `requests` of a module parsed after loading name the
+/// modules `targets`, which the package index gave for it (D-962).
+pub(crate) fn imports_match(
+    requests: &[ImportRequest],
+    targets: &[ImportTarget],
+    modules: &ModuleTable,
+    globals: &Globals,
+) -> bool {
+    requests.len() == targets.len()
+        && requests.iter().zip(targets).all(|(request, target)| {
+            let written: Vec<&str> = request
+                .path
+                .iter()
+                .map(|&(name, _)| globals.names.get(name))
+                .collect();
+            target
+                .module()
+                .and_then(|m| modules.get(m))
+                .is_some_and(|m| m.path.to_string() == written.join("::"))
+        })
 }
 
 /// The module path whose segments are `first` and `rest`.
@@ -1795,6 +1837,35 @@ impl BuildInputs<'_> {
             return Ok(false);
         }
         let view = DepView::new(self.set, &deps);
+        // D-1250: in a warm `cheby run`, `cheby test` or `cheby build` a
+        // package hit gets its private items and its tests, which no encoding
+        // holds (D-953, D-1121), from its warm facts, and numbers its items
+        // as its source does (D-2370), so its own summaries and its tests
+        // name defs as a cold build's do, and so does a check of it later in
+        // the command (D-2369). The facts are kept for its warm module.
+        // Without them the front end starts again.
+        if self.mode == Mode::Build
+            && let Some(&f2) = self.shared.f2.get(index(module)?).and_then(OnceLock::get)
+            && let Some(facts) = crate::warm_keys::read_facts(store, f2)
+            && let Some(placement) = crate::warm_keys::placement(&facts, file, self.globals)
+        {
+            let Ok(iface) = cheby_iface::decode_placed(
+                module,
+                info.package,
+                artifact.h,
+                &view,
+                self.modules,
+                self.globals,
+                placement,
+                (file, &artifact.spans),
+            ) else {
+                return Ok(false);
+            };
+            if let Some(slot) = self.shared.facts.get(index(module)?) {
+                let _ = slot.set(facts);
+            }
+            return Ok(self.set.publish(Arc::new(iface)).is_ok() || self.set.get(module).is_some());
+        }
         let Ok(mut iface) = cheby_iface::decode_interface(
             module,
             info.package,
@@ -1818,19 +1889,6 @@ impl BuildInputs<'_> {
                 .ok_or_else(|| Ice::new(format!("std module `{}` has no text", info.path)))?
                 .text_arc();
             crate::std_cache::add_private_constants(record, file, &text, self.globals, &mut iface)?;
-        }
-        // D-1250: a warm `cheby run` or `cheby test` adds the hit's private
-        // items and tests, which no encoding holds (D-953, D-1121), from its
-        // warm facts, after its items, so its own summaries and its tests
-        // name defs as a cold build's do; the facts are kept for its warm
-        // module.
-        if self.mode == Mode::Build
-            && let Some(&f2) = self.shared.f2.get(index(module)?).and_then(OnceLock::get)
-            && let Some(facts) =
-                crate::warm_keys::add_hidden(&cx.cache.store, f2, file, self.globals, &mut iface)?
-            && let Some(slot) = self.shared.facts.get(index(module)?)
-        {
-            let _ = slot.set(facts);
         }
         Ok(self.set.publish(Arc::new(iface)).is_ok() || self.set.get(module).is_some())
     }
@@ -1863,19 +1921,7 @@ impl BuildInputs<'_> {
         let requests: &[ImportRequest] = if late_syntax.is_some() {
             late_requests = collect_imports(tree, &self.globals.names);
             let targets = get(self.targets, id)?;
-            let same = late_requests.len() == targets.len()
-                && late_requests.iter().zip(targets).all(|(request, target)| {
-                    let written: Vec<&str> = request
-                        .path
-                        .iter()
-                        .map(|&(name, _)| self.globals.names.get(name))
-                        .collect();
-                    target
-                        .module()
-                        .and_then(|m| self.modules.get(m))
-                        .is_some_and(|m| m.path.to_string() == written.join("::"))
-                });
-            if !same {
+            if !imports_match(&late_requests, targets, self.modules, self.globals) {
                 return Err(Stop::Restart);
             }
             &late_requests
@@ -3825,6 +3871,12 @@ fn run_inner(
             trees
         }
     };
+    let second = cache.filter(|_| !warm.is_empty()).map_or_else(
+        || Ok(crate::second_check::SecondCheck::default()),
+        |CacheUse { cache, .. }| {
+            crate::second_check::SecondCheck::new(&warm, &modules, sources, &graph, cache)
+        },
+    )?;
     Ok(Frontend {
         globals,
         modules,
@@ -3854,6 +3906,7 @@ fn run_inner(
         cache_store: cache.map(|use_| (use_.cache.store.share(), use_.cache.reads)),
         warm_f2,
         warm,
+        second,
         wanted: std::sync::atomic::AtomicBool::new(false),
         trees,
         cut_imports,

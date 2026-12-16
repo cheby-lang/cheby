@@ -1444,10 +1444,16 @@ impl Lowering<'_> {
     /// Lowers the units `parts`, each checked as lowered, in parallel on
     /// rayon's global pool (G1, D-263), taken in build order so the units
     /// and the error reported do not depend on the thread count (D-264).
-    /// Lowering a module reads only its THIR and the interfaces (D-246).
+    /// Lowering a module reads only its THIR and the interfaces (D-246). The
+    /// modules that a warm command did not check are checked first (D-2369).
     fn lower(&self, parts: &BTreeSet<At>) -> Result<Vec<(At, MirModule)>, Ice> {
         let jobs: BTreeSet<usize> = parts.iter().map(|&(job, _)| job).collect();
         let jobs: Vec<usize> = jobs.into_iter().collect();
+        self.front.check_missed(
+            jobs.iter()
+                .filter_map(|&job| self.jobs.get(job))
+                .map(|&(module, _)| module),
+        )?;
         let lowered: Vec<Result<Vec<(At, MirModule)>, Ice>> = jobs
             .par_iter()
             .map(|&job| {
@@ -2578,11 +2584,24 @@ fn lower_module(
         // Only the tests given: the selected ones under D-510, whose
         // others may reach items this build does not lower, or every test
         // on native of a whole tests unit (D-970).
+        // A warm hit's selected tests have no body (D-1250), so each is
+        // taken from the module's check.
+        let bodies: BTreeMap<DefId, &thir::TestDef> =
+            checked.thir.tests.iter().map(|t| (t.def, t)).collect();
+        let tests: Result<Vec<thir::TestDef>, Ice> = selected
+            .iter()
+            .map(|t| {
+                bodies
+                    .get(&t.def)
+                    .map(|&t| t.clone())
+                    .ok_or_else(|| Ice::new(format!("the test `{}` was not checked", t.name)))
+            })
+            .collect();
         let only = thir::Module {
             module,
             fns: Vec::new(),
             consts: Vec::new(),
-            tests: selected.iter().map(|&t| t.clone()).collect(),
+            tests: tests?,
         };
         counted(lower_tests_recording(&only, &tests_cx, record_sites))
     });

@@ -23,7 +23,7 @@ The emitter's control flow comes from MIR's dominator tree, so a loop, a branch 
 
 ### Records in the cache
 
-- A module's record is named by the module's source, the interfaces of all modules that it imports, directly or not, and the settings. The record of its constants is named by their values too. A warm build reads the records of unchanged modules and needs no checked body of them. If one is missing, it starts again with every module checked.
+- A module's record is named by the module's source, the interfaces of all modules that it imports, directly or not, and the settings. The record of its constants is named by their values too. A warm build reads the records of unchanged modules and needs no checked body of them. If one is missing, it checks that module then (D-2369).
 - Std's records are stored together on their first use. A release build inlines across modules, so it keeps std's records only.
 - `cheby run --target js` writes its directory into the cache, under `js/`, and runs it from there. On Unix the host then replaces the `cheby` process.
 

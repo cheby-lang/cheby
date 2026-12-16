@@ -1,8 +1,8 @@
 //! `CHEBY_PHASES` from the command line (D-974, D-1277): a cold
 //! and a warm `cheby run` of a small package write every phase they pass
-//! in the file's format, a warm run that starts again writes `restart`
-//! (D-1256), `cheby build` writes `link`, `cheby check` and `cheby test`
-//! write theirs, and a warm run with `CHEBY_PHASES` after a cold run
+//! in the file's format, a warm run that checks a module after its lookups
+//! writes no `restart` (D-2369), `cheby build` writes `link`, `cheby check`
+//! and `cheby test` write theirs, and a warm run with `CHEBY_PHASES` after a cold run
 //! without it misses nothing: the variable is no setting and no key input
 //! (D-958).
 //!
@@ -55,7 +55,7 @@ fn check(s: String) -> Bool {
 ";
 
 /// A body edit of `check` that puts its parameter in a list: it owns it
-/// now, so its mask changes (D-812) and a warm run starts again (D-1256).
+/// now, so its mask changes (D-812) and a warm run lowers `main` again.
 const UTIL_MASK: &str = "//! Util.
 
 /// Whether `s` is `x`.
@@ -195,7 +195,6 @@ fn cheby(dir: &Path, args: &[&str], cache: &Path, log: &Path, phases: Option<&Pa
         .env("CHEBY_CACHE_LOG", log)
         .env_remove("CHEBY_DUMP_DIR")
         .env_remove("CHEBY_RC")
-        .env_remove("CHEBY_POSITIONS")
         .env_remove("CHEBY_PHASES");
     if let Some(path) = phases {
         let _ = std::fs::remove_file(path);
@@ -268,16 +267,16 @@ fn phases_cold_and_warm_run_write_every_phase_they_pass() {
     assert!(!phases.has("restart"), "{:?}", phases.names());
 }
 
-/// A mask-changing edit makes a warm run start again (D-1256): its file
-/// has `restart`, and the second attempt's parses under `parse`; a body
-/// edit that changes no mask does not.
+/// After a mask-changing edit a warm run checks the callers too (D-2369):
+/// it starts nothing again, so its file has no `restart`, as after a body
+/// edit that changes no mask.
 #[test]
 #[cfg_attr(
     windows,
     ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
 )]
-fn phases_warm_restart_writes_restart() {
-    let tmp = FreshDir::create("cheby-phases-restart").unwrap();
+fn phases_second_check_writes_no_restart() {
+    let tmp = FreshDir::create("cheby-phases-second").unwrap();
     let dir = package(tmp.path());
     let cache = tmp.path().join("cache");
     let file = tmp.path().join("phases.txt");
@@ -305,12 +304,13 @@ fn phases_warm_restart_writes_restart() {
     );
     assert_eq!(mask.out.stdout, cold.out.stdout, "{}", mask.out.stderr);
     let phases = mask.phases.unwrap();
-    if !mask.log.iter().any(|l| l == "parse app::other") {
-        // A toolchain without borrow inference changes no mask, so nothing
-        // restarts (cache-hit test 2's guard).
-        return;
-    }
-    assert!(phases.has("restart"), "{phases:?}");
+    let parses: Vec<&String> = mask
+        .log
+        .iter()
+        .filter(|l| l.starts_with("parse "))
+        .collect();
+    assert_eq!(parses, ["parse app", "parse app::util"]);
+    assert!(!phases.has("restart"), "{phases:?}");
     assert!(phases.has("parse") && phases.has("check"), "{phases:?}");
 }
 

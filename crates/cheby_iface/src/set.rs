@@ -16,9 +16,24 @@ use crate::{
 /// their interfaces while others read theirs (D-263). A reader sees only
 /// the modules its [`DepView`] allows, and those are published before it
 /// starts, so what it reads never depends on the schedule.
+///
+/// A module with a decoded interface may be checked from source later
+/// (D-2370). [`InterfaceSet::complete`] then puts the checked interface in
+/// front of the decoded one. Both number their items alike and give every
+/// item that another module may name the same signature, so a reader sees no
+/// difference; only the module's own private items gain signatures.
 #[derive(Clone, Debug)]
 pub struct InterfaceSet {
-    ifaces: IndexVec<ModuleId, OnceLock<Arc<ModuleInterface>>>,
+    ifaces: IndexVec<ModuleId, Slot>,
+}
+
+/// One module's interface.
+#[derive(Clone, Debug, Default)]
+struct Slot {
+    /// The interface the module published.
+    published: OnceLock<Arc<ModuleInterface>>,
+    /// The checked one that completes a decoded one.
+    complete: OnceLock<Arc<ModuleInterface>>,
 }
 
 impl InterfaceSet {
@@ -27,7 +42,10 @@ impl InterfaceSet {
     pub fn new(builtin: ModuleInterface) -> Self {
         let mut ifaces = IndexVec::new();
         // An empty vector always has room for one element.
-        let _ = ifaces.push(OnceLock::from(Arc::new(builtin)));
+        let _ = ifaces.push(Slot {
+            published: OnceLock::from(Arc::new(builtin)),
+            complete: OnceLock::new(),
+        });
         Self { ifaces }
     }
 
@@ -39,7 +57,7 @@ impl InterfaceSet {
     /// An [`Ice`] if `count` is beyond the id space.
     pub fn reserve_modules(&mut self, count: usize) -> Result<(), Ice> {
         while self.ifaces.len() < count {
-            self.ifaces.push(OnceLock::new())?;
+            self.ifaces.push(Slot::default())?;
         }
         Ok(())
     }
@@ -67,8 +85,46 @@ impl InterfaceSet {
             .ifaces
             .get(module)
             .ok_or_else(|| Ice::new(format!("no interface slot for {module:?}")))?;
-        slot.set(iface)
+        slot.published
+            .set(iface)
             .map_err(|_| Ice::new(format!("interface of {module:?} published twice")))
+    }
+
+    /// Puts `iface`, a module's interface checked from source, in front of
+    /// the decoded one it published.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if the module published none, was completed before, or
+    /// `iface` differs from the published one in its hash or in the name,
+    /// kind, visibility or parent of an item.
+    pub fn complete(&self, iface: Arc<ModuleInterface>) -> Result<(), Ice> {
+        let module = iface.module;
+        let slot = self
+            .ifaces
+            .get(module)
+            .ok_or_else(|| Ice::new(format!("no interface slot for {module:?}")))?;
+        let published = slot
+            .published
+            .get()
+            .ok_or_else(|| Ice::new(format!("{module:?} has no interface to complete")))?;
+        let alike = published.hash == iface.hash
+            && published.items.len() == iface.items.len()
+            && published
+                .items
+                .iter_enumerated()
+                .zip(iface.items.iter_enumerated())
+                .all(|((_, a), (_, b))| {
+                    (a.name, a.kind, a.vis, a.parent) == (b.name, b.kind, b.vis, b.parent)
+                });
+        if !alike {
+            return Err(Ice::new(format!(
+                "the checked interface of {module:?} does not number its items as the decoded one"
+            )));
+        }
+        slot.complete
+            .set(iface)
+            .map_err(|_| Ice::new(format!("interface of {module:?} completed twice")))
     }
 
     #[must_use]
@@ -79,7 +135,8 @@ impl InterfaceSet {
     /// The shared handle of a module's interface.
     #[must_use]
     pub fn get_arc(&self, module: ModuleId) -> Option<&Arc<ModuleInterface>> {
-        self.ifaces.get(module).and_then(OnceLock::get)
+        let slot = self.ifaces.get(module)?;
+        slot.complete.get().or_else(|| slot.published.get())
     }
 }
 

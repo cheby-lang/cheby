@@ -176,12 +176,6 @@ fn line(artifact: &str, module: &str, verdict: &str) -> String {
     format!("{artifact} {module} {verdict}")
 }
 
-/// Whether the environment's positions are on (`CHEBY_POSITIONS`, D-1173):
-/// a record names its source path only then.
-fn positions_on() -> bool {
-    backend::mir_options_from_env().is_ok_and(|mir| mir.positions)
-}
-
 /// Damages the one record of `source` with `damage`, then checks that the
 /// next run misses `module`'s lookup of `artifact`, writes the record
 /// again, and exits as the cold build does; and that the run after hits it.
@@ -192,9 +186,6 @@ fn damaged_is_a_miss(
     module: &str,
     damage: fn(&mut Vec<u8>),
 ) {
-    if !positions_on() {
-        return;
-    }
     let mut f = Fixture::new(name);
     let (cold_output, cold_exit) = f.cold();
     assert_eq!(cold_exit, 0);
@@ -351,9 +342,6 @@ fn seal_truncated_record_is_a_miss() {
     ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
 )]
 fn seal_wraps_the_record_bytes() {
-    if !positions_on() {
-        return;
-    }
     let mut f = Fixture::new("wraps");
     assert_eq!(f.run().exit, 0);
     let (_, bytes) = f.records_of("src/calc.cheby").into_iter().next().unwrap();

@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## What this repository is
 
-The home of the Cheby programming language and its reference implementation, in the phase before 1.0. Milestones M1, the single-fiber core, M2, the runtime, and M3, AOT output and the build cache, are done (see the `Status` sections of `docs/plan/m1-core.md`, `docs/plan/m2-runtime.md` and `docs/plan/m3-aot-and-cache.md`). M4, the JavaScript backend, is in progress, and `tests/milestone` names it: the JavaScript target works, and the `Status` section of `docs/plan/m4-js.md` says what is left.
+The home of the Cheby programming language and its reference implementation, in the phase before 1.0. Milestones M1, the single-fiber core, M2, the runtime, M3, AOT output and the build cache, and M4, the JavaScript backend, are done (see the `Status` sections of `docs/plan/m1-core.md`, `docs/plan/m2-runtime.md`, `docs/plan/m3-aot-and-cache.md` and `docs/plan/m4-js.md`). M5, the tooling, is in progress, and `tests/milestone` names it: the `Status` section of `docs/plan/m5-tooling.md` says what is left.
 
 Design documents:
 

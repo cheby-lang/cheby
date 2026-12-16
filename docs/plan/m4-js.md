@@ -89,14 +89,14 @@ This workstream is built on native first, as one piece of work, before the JS ba
 
 ### 4.8 The warm restart, from M3
 
-- A design step, in an entry of its own, for a partial second check: when a warm `cheby run` or `cheby test` finds hits whose code records miss, it checks again only those modules and what their lowering needs, instead of starting again with every module parsed after D-1256's three causes. It is designed together with the work on the warm start that M3's exit reads (D-1303, D-1304).
+- A partial second check: when a warm `cheby run`, `cheby test` or `cheby build`, native or JS, finds hits whose code records miss, it parses and checks only those modules, against the interfaces it has, instead of starting again with every module parsed after D-1256's three causes (D-1303, D-2369). For that a decoded interface numbers its items as the module's source does (D-2370). The code is `crates/cheby_driver/src/second_check.rs`.
 
 ### 4.9 From M3's exit
 
-- M4's first change removes `CHEBY_POSITIONS` and D-1193's positions byte, with a gate of its own, since it moves cache keys (D-1317). `bench-compile --restarts` then needs another setting for its `settings` cause.
-- `xtask` gets the shipped allocator, so that D-1316's path reads what ships, and 20,000 is read again when it lands.
-- A same-window A/B of M2's `xtask` against M3's reads the fall of 13% to 21% against M2's exit, which sits in the back end with no cause read. Each `xtask` is built for its own tree, since a binary bakes in its repository root. It runs in a quiet window, on AC power with the lid open, since `caffeinate -ims` does not hold off clamshell sleep.
-- What a plain `fn main` does on native in a package with `targets = ["js"]`: nothing says yet, and it runs. `main_of` reads `native` only (D-1333), so it takes a target when `--target js` lands, and the rule is settled with it.
+- `CHEBY_POSITIONS` and D-1193's positions byte are removed, with a gate of their own, since it moves cache keys (D-1317). The `settings` cause of `bench-compile --restarts` is `CHEBY_UNWIND_EDGES=off` (D-2368).
+- `xtask` has the shipped allocator, so that D-1316's path reads what ships. 20,000 lines per second per core stands (D-2371).
+- A same-window A/B of M2's `xtask` against M3's reads the fall of 13% to 21% against M2's exit, which sits in the back end. It reads 13% on a Linux laptop too, and the user accepted it (D-2373).
+- What a plain `fn main` does on native in a package with `targets = ["js"]`: without `--target`, a command takes `native` when the package's `targets` hold it and `js` otherwise, and `main` is looked for on that target (D-2261).
 - Doc examples as tests, from `docs/plan/m5-tooling.md`, are generated bodies, so that slice looks at D-1328's rule.
 
 ### 4.10 Property testing (tier 4)
@@ -113,7 +113,7 @@ This workstream is built on native first, as one piece of work, before the JS ba
 
 ## Status
 
-The JavaScript target, 4.1 to 4.4 and the JS sides of 4.6, 4.7 and 4.10, is built. How it is built is in [js-backend.md](js-backend.md), and its decisions are D-2252 to D-2315. M4 is not done: the list below and the exit criteria say what is left, and `tests/milestone` still names M4.
+The JavaScript target, 4.1 to 4.4 and the JS sides of 4.6, 4.7 and 4.10, is built, and M4 is done: the exit criteria are met, and `tests/milestone` names M5 (D-2374). How the target is built is in [js-backend.md](js-backend.md), and its decisions are D-2252 to D-2315. The last items, 4.8, 4.9 and the cost gate of 4.6, are D-2368 to D-2373.
 
 | Workstream                    | State                                                                                               |
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -122,11 +122,11 @@ The JavaScript target, 4.1 to 4.4 and the JS sides of 4.6, 4.7 and 4.10, is buil
 | 4.3 JS runtime                | Done: std's tests pass on Node 24 and 26 and on Bun 1.4 (D-2316)                                     |
 | 4.4 Cross-target conformance  | Done. Its jobs `js` and `browsers` pass in CI                                                       |
 | 4.5 The LSP core              | Its status is in [m5-tooling.md](m5-tooling.md#status)                                              |
-| 4.6 Context values            | Done on both targets, but for the final reading of the cost gate                                    |
+| 4.6 Context values            | Done on both targets, with the cost gate read (D-2372)                                              |
 | 4.7 Additions after M3        | Done on both targets                                                                                |
-| 4.8 The warm restart, from M3 | Not started                                                                                         |
-| 4.9 From M3's exit            | What a plain `main` runs on is settled by D-2261. The other items are not started                   |
-| 4.10 Property testing         | Done on both targets. Full CI runs of waves 3 and 4 are still to come                               |
+| 4.8 The warm restart, from M3 | Done (D-2369, D-2370)                                                                               |
+| 4.9 From M3's exit            | Done (D-2261, D-2368, D-2371, D-2373). Doc examples as tests belong to M5                           |
+| 4.10 Property testing         | Done on both targets                                                                                |
 
 What exists for 4.1 to 4.4:
 
@@ -137,7 +137,7 @@ What exists for 4.1 to 4.4:
 
 `std::json` was measured as 4.3 asks, on a loaded machine: parsing 3.3 million characters took 759 ms on Node and 296 ms in a native release build. UTF-8 decoding was about 5% of it and garbage collection 41%, so the byte steps stay Cheby.
 
-The first CI run with the jobs `js`, on Node 24 and on Bun, and `browsers` passed with every other job: the CI run 49751332443 of `js-target` at `3effd36e`, on 2026-12-16. Left for M4 are 4.8, 4.9 and the cost gate of 4.6.
+The first CI run with the jobs `js`, on Node 24 and on Bun, and `browsers` passed with every other job: the CI run 49751332443 of `js-target` at `3effd36e`, on 2026-12-16.
 
 The native side of 4.6, as it was built:
 
@@ -148,7 +148,7 @@ The native side of 4.6, as it was built:
 - `std::log` ships on native, so no std module was planned, and E0038's probes use the made-up module `unshipped_probe` (D-1633). Workstream 4.10 planned two again (D-1846), and its wave 1 ships both (D-1988).
 - The tests of `context.md`, `time.md` and `random.md` run, so none of them is in `PENDING_SPEC_TESTS`. Example 033, `request_context`, passes as an M3 example (D-1582).
 
-Still to come for 4.6: the final reading of the cost gate (D-1577, D-1586, D-1592, D-1596) and the full CI run. Its JS side is `std/context.mjs` and the stream and clock kernels of `std/random.mjs` and `std/time.mjs`, and a foreign callback's fiber has the context and a seeded stream of its own (D-1569, D-2269).
+The cost gate of 4.6 is read: one benchmark, a loop over empty scopes, is at 1.057 of the base, and the cost is accepted (D-1577, D-1586, D-1592, D-1596, D-2372). Its JS side is `std/context.mjs` and the stream and clock kernels of `std/random.mjs` and `std/time.mjs`, and a foreign callback's fiber has the context and a seeded stream of its own (D-1569, D-2269).
 
 4.7 is implemented on both targets. On native its first two items are `fiber::raise`, `map`, `try_map` and `yield_now`, `channel::send_now`, `receive_now` and `Refused`, and `selector::select_now`, over the kernels `sys_raise` (`crates/cheby_runtime/src/fiber_ops/raise.rs`), `sys_yield_now` (`fiber_ops/yielding.rs`), `sys_send_now` and `sys_receive_now` (`fiber_ops/channel.rs`) and `sys_select_now` (`fiber_ops/select.rs`). A raised panic's backtrace starts at `sys_raise`'s caller under the line `  in std::fiber::raise`, and the UI test `11-errors-and-panics/backtrace/raised_panic` pins it. `yield_now` is in `waits.rs`. Their spec tests run, so none of them is in `PENDING_SPEC_TESTS` (D-1097 to D-1099, D-1102). On JS the kernels are in `std/fiber.mjs`, `std/channel.mjs` and `std/selector.mjs`.
 
@@ -188,11 +188,11 @@ Wave 4, the simulated network:
 - Rust tests in `sched/case/net_tests.rs`, `net_tests.rs` and `property_tests.rs`, loom models 8 to 12 in `sched/case_models.rs`, and UI tests under `tests/ui/10-concurrency/property/` and `tests/ui/13-tooling/property/`: a 100,000-byte echo, refusals, short reads, pieces, faults, `http` and `https`, the network's deadlocks, tail calls under `--release`, shrinking, and `run_parallel` over sockets. The four UI tests of D-2030's panic are gone, and D-1997 and D-2007 stay pinned by Rust tests on an isolated entry (D-2227).
 - `std::gen::web` imports `std::io` and `std::net` and holds the page test of the network and std's properties of the network and of `std::http`, a `run_sequential` machine of a server among them. Its closure of modules is pinned, and no program loads more (D-1848, D-2227). The guide's section on property tests says what a case's network does.
 
-Wave 4 leaves the naming of the decisions inside `std::http` by the function the code called, and faults beyond refusals, resets and delays, on its session's `Open:` list (D-2220, D-2221). On the thread backend a case that spawns a fiber, arms a timer or opens a socket keeps its panic until M6 (D-2036, D-2215). Wave 3's readings of D-1577 and D-1984 against the baselines of D-2195 and its sanitizer runs passed. Wave 4's reading of D-1577 passed, its reading of D-1984 stopped at std's first use and at the warm run of `lib_property`, and the user accepted that cost (D-2243). The loopback program and the size of `KERNELS_MAIN`, read for information, moved by less than 1% (D-2227). Its sanitizer runs passed. Still to come: the full CI runs of waves 3 and 4 after the push.
+Wave 4 leaves the naming of the decisions inside `std::http` by the function the code called, and faults beyond refusals, resets and delays, on its session's `Open:` list (D-2220, D-2221). On the thread backend a case that spawns a fiber, arms a timer or opens a socket keeps its panic until M6 (D-2036, D-2215). Wave 3's readings of D-1577 and D-1984 against the baselines of D-2195 and its sanitizer runs passed. Wave 4's reading of D-1577 passed, its reading of D-1984 stopped at std's first use and at the warm run of `lib_property`, and the user accepted that cost (D-2243). The loopback program and the size of `KERNELS_MAIN`, read for information, moved by less than 1% (D-2227). Its sanitizer runs passed, and so did CI on `main` after each wave's merge.
 
 ## Exit criteria
 
-The criteria below that have no _State_ are met locally: std's tests and the UI run tests that they name pass on Node and on Bun 1.4. The exit also needs 4.8, 4.9 and the cost gate of 4.6.
+Every criterion is met (D-2374). The criteria below that have no _State_ are met by std's tests and the UI run tests that they name, on Node and on Bun 1.4. The exit was read on Linux x86-64 with `CHEBY_MILESTONE=M5 CHEBY_PENDING=require`, and CI passed the JavaScript target on all its platforms at `3effd36e`.
 
 - Every example passes on Node with the native goldens, except where the JS panics of §12.4 are the expected result and the example records it. _State:_ met locally on Node and Bun. 030 is an example of `native` alone, since its package brings C code.
 - Channel closing and handle drops happen at the same points on both targets, checked by dedicated UI run tests. _State:_ met locally, by the `@js` trials of the UI run tests and by `js_differential`, whose programs print every release.

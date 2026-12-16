@@ -321,34 +321,19 @@ fn positions_of_a_statement_the_rc_pass_inserts() {
     }
 }
 
-/// Positions change nothing else (D-938): the units counted with
-/// positions off equal those counted with them once their positions are
-/// cleared, and the dumps are the same (D-1171).
+/// Positions change no dump (D-938, D-1171): the dumps of a build's units
+/// are the same once their positions are cleared.
 #[test]
-fn positions_change_no_mir_and_no_dump() {
+fn positions_change_no_dump() {
     for src in [CALLS, CASES] {
-        let on = lower_package_options("app", &[("", src)], MirOptions::default()).unwrap();
-        let off = lower_package_options(
-            "app",
-            &[("", src)],
-            MirOptions {
-                positions: false,
-                ..MirOptions::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(on.dump(), off.dump());
-        assert!(on.units.iter().any(|u| u.source.is_some()));
-        for (mut with, without) in on.units.into_iter().zip(off.units) {
-            assert!(without.source.is_none());
-            assert!(
-                without
-                    .functions
-                    .iter()
-                    .all(|f| f.positions.is_empty() && f.blocks.iter().all(|b| !b.has_positions()))
-            );
-            positions::clear(&mut with);
-            assert_eq!(with, without);
+        let mut lowered =
+            lower_package_options("app", &[("", src)], MirOptions::default()).unwrap();
+        let with = lowered.dump();
+        assert!(lowered.units.iter().any(|u| u.source.is_some()));
+        for unit in &mut lowered.units {
+            positions::clear(unit);
+            assert!(unit.source.is_none());
         }
+        assert_eq!(lowered.dump(), with);
     }
 }

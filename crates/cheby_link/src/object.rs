@@ -22,8 +22,8 @@
 //!
 //! A record with positions (D-938) also gets its DWARF line tables,
 //! `.debug_line` and a minimal `.debug_info` with their sections
-//! (`crate::dwarf`); a record without them, as with
-//! `CHEBY_POSITIONS=off`, and the program object get none.
+//! (`crate::dwarf`); a record without them and the program object get
+//! none.
 //!
 //! D-1253: replay moves the module record's function table out of the
 //! record, each entry into a part of the object tied to its function, so

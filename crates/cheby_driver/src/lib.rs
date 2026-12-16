@@ -82,6 +82,7 @@ mod native;
 pub mod phases;
 mod reuse_replay;
 mod reuse_report;
+mod second_check;
 pub mod session;
 mod std_cache;
 pub mod std_lib;
@@ -113,7 +114,7 @@ pub struct Cache {
     /// The driver's counts, never printed: the package modules each front
     /// end of the command parsed and checked from source, by path, once
     /// per parse and per check (D-1135).
-    counts: std::sync::Mutex<Counts>,
+    counts: Arc<std::sync::Mutex<Counts>>,
 }
 
 /// The package modules a command's front ends parsed and checked.
@@ -121,6 +122,15 @@ pub struct Cache {
 struct Counts {
     parsed: Vec<String>,
     checked: Vec<String>,
+}
+
+/// Adds the modules `parsed` and `checked` to `counts`.
+fn count(counts: &std::sync::Mutex<Counts>, parsed: Vec<String>, checked: Vec<String>) {
+    let mut counts = counts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    counts.parsed.extend(parsed);
+    counts.checked.extend(checked);
 }
 
 impl Cache {
@@ -151,19 +161,14 @@ impl Cache {
             store,
             log,
             reads: std::env::var_os("CHEBY_DUMP_DIR").is_none(),
-            counts: std::sync::Mutex::new(Counts::default()),
+            counts: Arc::default(),
         }
     }
 
     /// Adds a front end's parsed and checked package modules to the
     /// command's counts.
     pub(crate) fn count(&self, parsed: Vec<String>, checked: Vec<String>) {
-        let mut counts = self
-            .counts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        counts.parsed.extend(parsed);
-        counts.checked.extend(checked);
+        count(&self.counts, parsed, checked);
     }
 
     /// The package modules the command's front ends parsed, by path, once

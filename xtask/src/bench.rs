@@ -3,7 +3,7 @@
 //! numbers (I1, D-247, plan §8.5, docs/plan/testing.md §7). Reported,
 //! never enforced. `--oqp11` and `--restarts` (with `--lines N`, `--rounds
 //! N` and `--from DIR`) measure OQ-P11's edit-to-run rounds and RB-3's
-//! restart causes instead (`bench_oqp11.rs`; D-974, D-1256).
+//! causes instead (`bench_oqp11.rs`; D-974, D-1256, D-2369).
 //!
 //! Every row also has the cold columns (D-975, D-1266,
 //! D-1280): a cold `cheby check` and a cold `cheby build -o
@@ -112,7 +112,7 @@ pub(crate) struct Args {
     /// `CHEBY_PHASES`
     #[arg(long, conflicts_with_all = ["quick", "shapes"])]
     oqp11: bool,
-    /// RB-3's restart causes (D-1256), at 100k lines and at `--lines`;
+    /// A warm run after each of RB-3's causes (D-1256, D-2369), at 100k lines and at `--lines`;
     /// with `--oqp11` or alone
     #[arg(long, conflicts_with_all = ["quick", "shapes"])]
     restarts: bool,

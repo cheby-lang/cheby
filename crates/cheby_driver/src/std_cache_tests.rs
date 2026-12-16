@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 use crate::cache::{BuildId, BuildKind, CacheLog, Settings, Store};
-use crate::std_cache::{std_code_key, std_code_key_at, std_front_key, std_settings};
+use crate::std_cache::{std_code_key, std_front_key, std_settings};
 
 /// The build ID of every test store.
 const BUILD: BuildId = BuildId([12; 16]);
@@ -330,8 +330,6 @@ fn std_cache_keys() {
         std
     );
     let key = std_code_key(BUILD, "std::io", &std);
-    assert_eq!(key, std_code_key_at(BUILD, "std::io", &std, true));
-    assert_ne!(key, std_code_key_at(BUILD, "std::io", &std, false));
     assert_ne!(key, std_code_key(BUILD, "std::list", &std));
     assert_ne!(key, std_code_key(BuildId([13; 16]), "std::io", &std));
     let naive = Settings {

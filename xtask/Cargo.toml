@@ -18,6 +18,8 @@ cheby_test_support.workspace = true
 clap.workspace = true
 # `dist` writes the release archive (D-2118).
 flate2.workspace = true
+# The allocator of `cheby`, for what the benchmarks measure in process (D-2371).
+libmimalloc-sys.workspace = true
 # `junit-report` reads nextest's JUnit XML (D-1559).
 roxmltree.workspace = true
 serde_json.workspace = true

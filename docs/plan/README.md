@@ -342,7 +342,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1145    | The program differential compares standard error only where the reference evaluator fixes it        |
 | D-1150    | `cheby fmt` uses 100 columns, the width the user chose at CP2 (D-1252)                              |
 | D-1162    | Executables hold the toolchain's source paths until M6's distributed toolchain remaps them          |
-| D-1173    | The hidden `CHEBY_POSITIONS=off` turns source positions off until M4's first change (D-1317)        |
+| D-1173    | The hidden `CHEBY_POSITIONS=off` turned source positions off until M4 removed it (D-1317)           |
 | D-1174    | Linux executables hold the runtime archive's debug paths, the toolchain checkout's too, until M6    |
 | D-1180    | `cheby check` compiled std without borrow masks until K6 cached std's one code (D-1264)             |
 | D-1187    | Every command but the REPL evaluates constants on `plain` code, std's one code from K6 (D-1264)     |
@@ -352,7 +352,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1217    | Every JIT host compiles each unit alone into a code record; std's records are stored from K6        |
 | D-1223    | `--reuse-report` read no code record until K4d replayed the reuse lines beside it (D-1257)          |
 | D-1250    | K4d ends the warm check from source for `run` and `test`, N9 for `build` (D-1285)                   |
-| D-1251    | Every record keeps positions; hidden `CHEBY_POSITIONS` stays until M4's first change (D-1317)       |
+| D-1251    | Every record keeps its source positions, for `cheby run`, `cheby test` and `cheby build`            |
 | D-1252    | `cheby fmt`'s width is 100 columns; T1b reformats the examples and std at 100 in wave 9             |
 | D-1253    | N9 lands linker GC of record entries in wave 10, names as offsets, no layout version change         |
 | D-1254    | Wave 9's gate reads x86-64 through `bench.yml` with the time outside `main` split                   |
@@ -368,14 +368,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1284    | D-960's stress test: eight `cheby check` processes start together on one cold cache, in five rounds |
 | D-1301    | A K9 gate triggers on a reading over its budget when its phase is the largest and at least 40%      |
 | D-1302    | No K9 fallback in M3; the best, our own loader, still leaves `deep` at about 2.7 s and 3.4 s        |
-| D-1303    | RB-3's warm restart stays for M3; a partial second check is designed in M4 with the warm start      |
+| D-1303    | RB-3's warm restart stayed for M3; M4 checks the missed modules in place instead (D-2369)          |
 | D-1304    | X1 reads D-247's latency budget and brings options to revise it, such as a budget per shape         |
 | D-1305    | The cache's cold cost is accepted at CP3; a cold `run`'s profile is read in X1's window             |
 | D-1310    | Wave 12's x86-64 reading is carried to the committed tree, once; D-1272 stands for later waves      |
 | D-1314    | A budget's number covers the slowest CPU seen on `ubuntu-24.04`'s label, today the EPYC 7763        |
 | D-1315    | OQ-P11 settles on a budget per shape: 0.65 s on `wide`, 6.5 s on `deep`, which M6 enforces          |
 | D-1316    | D-247's throughput is 20,000 lines/s per core on `ubuntu-24.04`, on `xtask`'s in-memory path        |
-| D-1317    | `CHEBY_POSITIONS` goes as M4's first change, with a gate of its own                                 |
+| D-1317    | M4 removed `CHEBY_POSITIONS` and the positions byte of cache keys                                   |
 | D-1318    | Wave 13's x86-64 reading is carried to the log commit's tree, once; D-1272 stands for later         |
 | D-1319    | M3's exit stands with the nightly's failures; one change after the bump fixes them, no re-gate      |
 | D-1320    | The stress mode sends a fiber that has run to an idle worker, any other to the global queue         |
@@ -615,6 +615,13 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2362    | The model's three proofs gate 1.0; the fibers part has stated theorems and a fallback (D-2363)      |
 | D-2365    | A differential fuzz target runs generated programs on the model, on native and on JS                |
 | D-2366    | Kani harnesses for the runtime's pure groups and a TLA+ model of the scheduler, nightly (D-2367)    |
+| D-2368    | `CHEBY_POSITIONS` is gone; the `settings` cause is `CHEBY_UNWIND_EDGES=off`                         |
+| D-2369    | A warm command checks modules whose records are missing in place, with no restart                   |
+| D-2370    | A decoded interface numbers its items as the source does; warm facts hold the places                |
+| D-2371    | `xtask` runs on the allocator that `cheby` ships; 20,000 lines/s per core stands                    |
+| D-2372    | The context work passes its cost gate, with the cost of an empty scope accepted                     |
+| D-2373    | M3's slower code generation against M2 is accepted                                                  |
+| D-2374    | M4 is done, read on Linux x86-64 and in CI; `tests/milestone` names M5                              |
 
 ## Open questions
 

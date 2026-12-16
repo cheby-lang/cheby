@@ -315,7 +315,13 @@ impl ModuleInterface {
         Ok(index)
     }
 
-    /// Whether item `index` came from [`Self::push_hidden`]: private, with
+    /// Marks item `index` as [`Self::push_hidden`]'s are.
+    pub(crate) fn hide(&mut self, index: DefIndex) {
+        self.hidden.insert(index);
+    }
+
+    /// Whether item `index` came from [`Self::push_hidden`], or is one that
+    /// [`crate::decode_placed`] placed without a signature: private, with
     /// no signature to read, and not an item in error.
     #[must_use]
     pub fn is_hidden(&self, index: DefIndex) -> bool {

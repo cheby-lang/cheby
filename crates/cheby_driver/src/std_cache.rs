@@ -221,34 +221,18 @@ pub(crate) fn std_settings(command: &Settings) -> Settings {
     }
 }
 
-/// Std module `module`'s code record key (`KeyKind::Code`), logged as
-/// `code.std <module> hit|miss`, with positions on (D-1173):
-/// [`std_code_key_at`].
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "plan §2.3's contract; tests call it")
-)]
-pub(crate) fn std_code_key(build: BuildId, module: &str, settings: &Settings) -> Key {
-    std_code_key_at(build, module, settings, true)
-}
-
-/// Std module `module`'s code record key under `KeyKind::Code`: the build
-/// ID, the tag `std-k1`, the module's path, `settings` (whose kind is
-/// `std`) and the positions switch (D-1173), each field length-prefixed.
+/// Std module `module`'s code record key under `KeyKind::Code`, logged as
+/// `code.std <module> hit|miss`: the build ID, the tag `std-k1`, the
+/// module's path and `settings` (whose kind is `std`), each field
+/// length-prefixed.
 /// Std's masks are inferred over every std module (D-968), so they are a
 /// function of the build ID and the settings, and no mask, callee or
 /// identity enters the key (D-1264).
-pub(crate) fn std_code_key_at(
-    build: BuildId,
-    module: &str,
-    settings: &Settings,
-    positions: bool,
-) -> Key {
+pub(crate) fn std_code_key(build: BuildId, module: &str, settings: &Settings) -> Key {
     Key::builder(KeyKind::Code, build)
         .str("std-k1")
         .str(module)
         .settings(settings)
-        .bytes(&[u8::from(positions)])
         .finish()
 }
 
@@ -830,7 +814,7 @@ pub(crate) fn walkable(
 /// ([`walkable`]), and the module's code record holds its initializer and
 /// its slot. A decoded interface holds no `priv` item (D-953), so each is
 /// a constant entry of the record's summaries that the interface lacks.
-/// Like a package hit's private items ([`crate::warm_keys::add_hidden`]),
+/// Like a package hit's private items ([`crate::warm_keys::placement`]),
 /// it has no signature (`ItemSig::Error`, [`ModuleInterface::is_hidden`]):
 /// a module that names it reports E0043 and is checked again with std from
 /// source (D-1136), and E0078's range check, which reads a constant's type,
@@ -1069,7 +1053,7 @@ pub(crate) fn std_records(
     let mut found = BTreeMap::new();
     let mut missed = false;
     for module in modules {
-        let key = std_code_key_at(build, module, settings, mir.positions);
+        let key = std_code_key(build, module, settings);
         let record = if at.reads {
             at.store
                 .get_record(&key)
@@ -1106,7 +1090,7 @@ pub(crate) fn std_records(
 /// Std's first use (D-980), whichever command makes it
 /// (D-1266): every std module checked, lowered whole
 /// and inferred as one unit ([`whole_std`]), counted with `mir`, compiled
-/// alone into its code record and stored under [`std_code_key_at`], and
+/// alone into its code record and stored under [`std_code_key`], and
 /// its front record stored under [`std_front_key`] with its interface
 /// artifact (D-1262), all behind the command (D-1138);
 /// `parse.std <module>` is logged for each std module. A write that fails
@@ -1129,7 +1113,7 @@ pub(crate) fn first_use(
     let code = compile_whole(&whole, mir)?;
     let build = at.store.build_id();
     for (module, record) in &code {
-        let key = std_code_key_at(build, module, settings, mir.positions);
+        let key = std_code_key(build, module, settings);
         let _ = at
             .store
             .put_record(&key, &crate::cache::seal::seal_code(record));

@@ -1,8 +1,8 @@
 //! `cargo xtask bench-compile --oqp11` and `--restarts` (K7): OQ-P11's
-//! edit-to-run rounds (D-974) and the three causes that start a warm
-//! command again (D-1256, the review's RB-3). Reported, never enforced: the
-//! budget (D-1315's number per shape, in `bench_oqp11.py`) and the three fallback
-//! gates, whose rule is D-1301's; `.github/scripts/bench_oqp11.py`
+//! edit-to-run rounds (D-974) and the three causes that leave an unchanged
+//! module without a code record (D-1256, D-2369, the review's RB-3).
+//! Reported, never enforced: the budget (D-1315's number per shape, in
+//! `bench_oqp11.py`) and the three fallback gates, whose rule is D-1301's; `.github/scripts/bench_oqp11.py`
 //! renders them and evaluates the rule. On x86-64 they run in
 //! `.github/workflows/bench.yml`'s two steps that only `-f compile=true`
 //! turns on, each with `continue-on-error` and its own timeout, so they
@@ -18,25 +18,28 @@
 //!   is the median of its rounds' whole-command times. Every run writes
 //!   `CHEBY_PHASES`, and each phase's median sits beside the reading. Every
 //!   run's output must equal the cold run's.
-//! - `--restarts`: a warm `cheby run` after each of RB-3's causes, on `wide`
+//! - `--restarts`, named for what the causes did before D-2369: a warm
+//!   `cheby run` after each of RB-3's causes, on `wide`
 //!   and `deep` with seed 1, at 100k lines (`--rounds` rounds) and at
 //!   `--lines` when it is larger (at most 3 rounds at 1M): an edit only a
 //!   reader's lowering reads (`reader_lowering`, cache-hit test 6's shape),
 //!   a body edit that changes a package-visible function's borrow mask
 //!   (`mask`, D-812, cache-hit test 2's shape), and a change of settings
-//!   (`settings`: `CHEBY_POSITIONS=off` after a run with positions on,
-//!   D-1173, D-958); beside an unedited warm run (`unedited`) and a
+//!   (`settings`: `CHEBY_UNWIND_EDGES=off` after a run with edges on,
+//!   D-742, D-958); beside an unedited warm run (`unedited`) and a
 //!   one-body edit (`one_body`) as references; and one sample row of `mask`
 //!   under `cheby test`. The edit sites live in a fixture module the tool
 //!   adds to its own copy of each project ([`add_fixture`],
 //!   D-1279); `bench/gen`'s output never changes. Every
 //!   measured round reaches a state never seen before (a fresh field name
 //!   or a further mask each round; for `settings` a fresh cache per round,
-//!   filled by one untimed run with positions on), and each cause starts
-//!   from its own fresh cache filled by an untimed run. Every measured run
-//!   of a cause must write `restart` in its phases file, and the cause's
-//!   untimed logged run must parse every package module again, or the tool
-//!   fails: no median mixes runs that started again with runs that did not.
+//!   filled by one untimed run with edges on), and each cause starts
+//!   from its own fresh cache filled by an untimed run. No measured run
+//!   may write `restart` in its phases file, since the second check needs
+//!   none (D-2369), and a cause's untimed logged run must parse
+//!   at least two package modules, one that was not edited among them, or
+//!   the tool fails. `main` of `wide` reaches few modules, so even
+//!   `settings` checks no others there.
 //!   `CHEBY_CACHE_LOG` is never set on a timed run; the `parse` and
 //!   `parse.std` counts (D-1135, D-1263) come from one more untimed run per
 //!   cause, on a fresh state of its own.
@@ -453,7 +456,7 @@ fn same_output(cold: &Ran, run: Ran, what: &str) -> Result<Ran, String> {
     }
 }
 
-/// One of RB-3's restart causes, or a reference (D-1256).
+/// One of RB-3's causes, or a reference (D-1256).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cause {
     /// A warm run with no edit.
@@ -466,7 +469,7 @@ pub(crate) enum Cause {
     /// A body edit that changes a package-visible function's borrow mask
     /// (D-812, cache-hit test 2's shape).
     Mask,
-    /// `CHEBY_POSITIONS=off` after a run with positions on (D-1173, D-958).
+    /// `CHEBY_UNWIND_EDGES=off` after a run with edges on (D-742, D-958).
     Settings,
 }
 
@@ -491,8 +494,9 @@ impl Cause {
         }
     }
 
-    /// Whether every measured run must start again.
-    pub(crate) const fn restarts(self) -> bool {
+    /// Whether it leaves unchanged modules without a code record, so a warm
+    /// run checks them after its lookups (D-2369).
+    pub(crate) const fn misses_records(self) -> bool {
         matches!(self, Self::ReaderLowering | Self::Mask | Self::Settings)
     }
 
@@ -729,10 +733,10 @@ fn restart_row(
     };
     let phases = base.join("phases.txt");
     let log = base.join("cache.log");
-    // Positions on for every fill; `settings` turns them off for the runs.
-    let fill_env: [Extra<'_>; 1] = [("CHEBY_POSITIONS", None)];
+    // Edges on for every fill; `settings` turns them off for the runs.
+    let fill_env: [Extra<'_>; 1] = [("CHEBY_UNWIND_EDGES", None)];
     let run_env: &[Extra<'_>] = if cause == Cause::Settings {
-        &[("CHEBY_POSITIONS", Some("off"))]
+        &[("CHEBY_UNWIND_EDGES", Some("off"))]
     } else {
         &fill_env
     };
@@ -769,9 +773,9 @@ fn restart_row(
             ));
         }
         if round <= rounds {
-            if cause.restarts() && !run.restarted() {
+            if run.restarted() {
                 return Err(format!(
-                    "{label}: round {round} did not start again (no `restart` in its phases)"
+                    "{label}: round {round} started again (`restart` in its phases, D-2369)"
                 ));
             }
             runs.push(run);
@@ -783,8 +787,8 @@ fn restart_row(
 }
 
 /// A restart row (plan §2.1) from its measured `runs` and the logged run's
-/// `log`, failing when a cause's logged run did not parse every package
-/// module again.
+/// `log`, failing when a cause's logged run parsed no module beside the
+/// edited one: then no code record was missing.
 pub(crate) fn restart_json(
     dir: &Path,
     (shape, lines): (Shape, usize),
@@ -796,19 +800,15 @@ pub(crate) fn restart_json(
     let modules = count_modules(dir)?;
     let parses = log.lines().filter(|l| l.starts_with("parse ")).count();
     let std_parses = log.lines().filter(|l| l.starts_with("parse.std ")).count();
-    if cause.restarts() && parses != modules {
+    if cause.misses_records() && parses < 2 {
         return Err(format!(
             "{} {lines} {} `cheby {command}`: the logged run parsed {parses} of {modules} \
-             package modules; a restart checks every module again (D-1256)",
+             package modules, so no unchanged module missed its code record (D-2369)",
             shape.name(),
             cause.name()
         ));
     }
     let times: Vec<u64> = runs.iter().map(|run| nanos(run.time)).collect();
-    let first: Vec<u64> = runs
-        .iter()
-        .map(|run| run.phases.get("restart").copied().unwrap_or(0))
-        .collect();
     Ok(json!({
         "shape": shape.name(),
         "lines": lines,
@@ -818,8 +818,7 @@ pub(crate) fn restart_json(
         "runs_ns": times,
         "median_ns": median(&times),
         "restarted": runs.iter().filter(|run| run.restarted()).count(),
-        "first_attempt_ns": median(&first),
-        "rechecked_modules": if runs.iter().any(Ran::restarted) { parses } else { 0 },
+        "checked_modules": if cause.misses_records() { parses } else { 0 },
         "parses": parses,
         "std_parses": std_parses,
         "phases_median": phases_median(runs),
@@ -855,8 +854,8 @@ pub(crate) fn render(oqp11: Option<&Value>, restarts: Option<&Value>) -> String 
     }
     if let Some(r) = restarts {
         out.push_str(
-            "\n| Restart cause | Command | Median | Restarted | First attempt | Parses |\n\
-             | ------------- | ------- | ------ | --------- | ------------- | ------ |\n",
+            "\n| Cause | Command | Median | Restarted | Parses |\n\
+             | ----- | ------- | ------ | --------- | ------ |\n",
         );
         for row in r
             .get("rows")
@@ -868,7 +867,7 @@ pub(crate) fn render(oqp11: Option<&Value>, restarts: Option<&Value>) -> String 
             let text = |key: &str| field(key).as_str().unwrap_or_default().to_owned();
             let _ = writeln!(
                 out,
-                "| `{}` {} {} | `{}` | {} | {} of {} | {} | {} |",
+                "| `{}` {} {} | `{}` | {} | {} of {} | {} |",
                 text("shape"),
                 field("lines"),
                 text("cause"),
@@ -876,7 +875,6 @@ pub(crate) fn render(oqp11: Option<&Value>, restarts: Option<&Value>) -> String 
                 secs(row, "/median_ns"),
                 field("restarted"),
                 field("runs_ns").as_array().map_or(0, Vec::len),
-                secs(row, "/first_attempt_ns"),
                 field("parses"),
             );
         }
@@ -1039,13 +1037,13 @@ mod tests {
                 "settings"
             ]
         );
-        assert_eq!(Cause::ALL.iter().filter(|c| c.restarts()).count(), 3);
+        assert_eq!(Cause::ALL.iter().filter(|c| c.misses_records()).count(), 3);
     }
 
-    /// A cause's row: its runs all started again and its logged run parsed
-    /// every package module, or the tool fails.
+    /// A cause's row counts what its logged run parsed, at least one module
+    /// beside the edited one, or the tool fails.
     #[test]
-    fn restarts_row_needs_every_module_parsed_again() {
+    fn restarts_row_of_a_cause_needs_a_missed_record() {
         let tmp = FreshDir::create("xtask-restarts").unwrap_or_else(|e| panic!("{e}"));
         let src = tmp.path().join("src/k7");
         std::fs::create_dir_all(&src).unwrap_or_else(|e| panic!("{e}"));
@@ -1053,8 +1051,8 @@ mod tests {
             std::fs::write(tmp.path().join("src").join(file), "").unwrap_or_else(|e| panic!("{e}"));
         }
         let runs = [
-            ran(100, &[("restart", 40), ("check", 20)]),
-            ran(120, &[("restart", 50)]),
+            ran(100, &[("lower", 40), ("check", 20)]),
+            ran(120, &[("check", 50)]),
         ];
         let log = "parse bench\nparse bench::k7::a\nparse.std std::io\n";
         let row = restart_json(
@@ -1069,9 +1067,8 @@ mod tests {
         for (key, value) in [
             ("cause", json!("mask")),
             ("command", json!("run")),
-            ("restarted", json!(2)),
-            ("first_attempt_ns", json!(50)),
-            ("rechecked_modules", json!(2)),
+            ("restarted", json!(0)),
+            ("checked_modules", json!(2)),
             ("parses", json!(2)),
             ("std_parses", json!(1)),
             ("median_ns", json!(120_000_000_u64)),
@@ -1083,7 +1080,7 @@ mod tests {
             restart_json(
                 tmp.path(),
                 (Shape::Wide, 10_000),
-                Cause::Mask,
+                Cause::Settings,
                 "run",
                 &runs,
                 partial
@@ -1100,14 +1097,14 @@ mod tests {
             partial,
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(reference.get("rechecked_modules"), Some(&json!(0)));
+        assert_eq!(reference.get("checked_modules"), Some(&json!(0)));
         assert_eq!(reference.get("restarted"), Some(&json!(0)));
     }
 
     /// `.github/scripts/bench_oqp11.py` on fixture files: the OQ-P11 and
     /// restart tables and the cold columns render (0), a file without any
-    /// is 1, a usage error 2, and a cause row whose runs did not all start
-    /// again is never rendered as a reading.
+    /// is 1, a usage error 2, and a row with a run that started again is
+    /// never rendered as a reading.
     #[test]
     fn oqp11_renderer_on_fixture_files() {
         let script =
@@ -1144,12 +1141,12 @@ mod tests {
                                           "body_edit": edit(800_000_000), "main_edit": edit(200_000_000)}}},
             "restarts": {"rounds": 1, "rows": [
                 {"shape": "wide", "lines": 100_000, "command": "run", "cause": "mask",
-                 "modules": 403, "runs_ns": [141_000_000], "median_ns": 141_000_000, "restarted": 1,
-                 "first_attempt_ns": 60_000_000, "rechecked_modules": 403, "parses": 403,
+                 "modules": 403, "runs_ns": [141_000_000], "median_ns": 141_000_000, "restarted": 0,
+                 "checked_modules": 3, "parses": 3,
                  "std_parses": 23},
                 {"shape": "deep", "lines": 100_000, "command": "run", "cause": "settings",
                  "modules": 403, "runs_ns": [1, 2], "median_ns": 2, "restarted": 1,
-                 "first_attempt_ns": 1, "rechecked_modules": 403, "parses": 403, "std_parses": 0}]},
+                 "checked_modules": 403, "parses": 403, "std_parses": 0}]},
         });
         let Some((status, text)) = render(&full) else {
             eprintln!("no python3: the renderer is not exercised");
@@ -1166,7 +1163,7 @@ mod tests {
             "The fallback gates' rule (D-1301)",
             "D-1301's rule on this reading: the gate of lazy compilation (D-923) triggers.",
             "D-1301's rule on this reading: no gate triggers.",
-            "| `wide` | 100000 | `run` | `mask` | 0.141 s | 1 of 1 | 0.060 s | 403 of 403 | 403 | 23 |",
+            "| `wide` | 100000 | `run` | `mask` | 0.141 s | 3 of 403 | 3 | 23 |",
             "not a reading: 1 of 2 runs started again",
             "| 10000 lines, `wide` | 0.300 s | 0.100 s | 0.200 s | 0.900 s | 0.700 s | 0.200 s |",
         ] {

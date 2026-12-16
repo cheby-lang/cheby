@@ -17,8 +17,7 @@
 //!   once, D-421's diagnostic path (`src/main.cheby`, `std/io.cheby`),
 //!   and each function's rows ([`crate::SourceRow`]), from which
 //!   `cheby_link` writes DWARF line tables when it replays the record
-//!   (D-915). Both are empty with positions off (`CHEBY_POSITIONS=off`,
-//!   D-1173).
+//!   (D-915). Both are empty for a unit without source positions.
 //!
 //! Nothing in a record is an address, an absolute path, a hash-map order
 //! or an id other than a declaration index, so its bytes follow from the
@@ -242,8 +241,7 @@ pub struct RecordFunction {
     pub relocs: Vec<RecordReloc>,
     /// Its source rows (D-938), sorted by strictly increasing offset, each
     /// inside the code, lines and columns from 1, in the record's
-    /// [`CodeRecord::source`]; empty with positions off and for code
-    /// without positions.
+    /// [`CodeRecord::source`]; empty for code without positions.
     pub positions: Vec<SourceRow>,
 }
 
@@ -309,7 +307,7 @@ pub struct CodeRecord {
     pub data: Vec<RecordData>,
     /// The unit's source path, D-421's diagnostic path (`src/main.cheby`,
     /// `std/io.cheby`), relative and `/`-separated, never absolute
-    /// (D-938); `None` with positions off and for units without source
+    /// (D-938); `None` for units without source
     /// (the entries unit). A record whose functions have rows names one.
     pub source: Option<String>,
     /// The profile the record's code was compiled in. A release record

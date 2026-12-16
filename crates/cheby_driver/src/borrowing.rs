@@ -123,6 +123,11 @@ impl RecordSink {
         }
     }
 
+    /// Logs that the command parsed the package module at `path` (D-1135).
+    pub(crate) fn parsed(&self, path: &str) {
+        self.log.parsed(path);
+    }
+
     /// The interface hash of the package module at `path`.
     pub(crate) fn interface(&self, path: &str) -> Option<Hash128> {
         self.modules.get(path).map(|keys| keys.interface)
@@ -836,7 +841,7 @@ pub(crate) struct KeyUnit<'a> {
 /// The code key of each of `units` (D-1193), computed the same way whether
 /// the unit was lowered or not, so a key computed before lowering finds the
 /// record a cold command stored (K4c): the build ID, the settings of the
-/// build kind `kind` and `mir` (D-958), the positions switch (D-1173), the
+/// build kind `kind` and `mir` (D-958), the
 /// identity, the own masks, and the slot symbol, with the mask `masks`
 /// gives (D-1109), of each function of the package in another module that
 /// the unit's facts name as a callee (D-1191's facts list exactly a unit's
@@ -890,7 +895,6 @@ pub(crate) fn unit_keys<V: KeyView + ?Sized>(
             build,
             part: unit.part,
             settings: &settings,
-            positions: mir.positions,
             identity: unit.identity,
             own: unit.own,
             callees: &callees,

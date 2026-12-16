@@ -24,6 +24,21 @@ pub(crate) struct Memo<'a> {
     settings: Settings,
 }
 
+/// A record that the cache does not have: where it goes, if it has a key.
+pub(crate) struct Missing<'a>(Option<(&'a Cache, Key)>);
+
+impl Missing<'_> {
+    /// Keeps `record`, which was made for this place, and gives it back.
+    pub(crate) fn keep(self, record: Record) -> Record {
+        if let Some((cache, key)) = self.0 {
+            // A write that fails is skipped: the next command misses (D-1129).
+            let payload = records::encode(std::slice::from_ref(&record));
+            let _ = cache.store.put_record(&key, &payload);
+        }
+        record
+    }
+}
+
 impl<'a> Memo<'a> {
     pub(crate) fn new(front: &'a Frontend, cache: Option<&'a Cache>, mir: MirOptions) -> Self {
         Self {
@@ -45,8 +60,25 @@ impl<'a> Memo<'a> {
         part: &str,
         make: impl FnOnce() -> Result<Record, Ice>,
     ) -> Result<Record, Ice> {
+        match self.find(module, part)? {
+            Ok(found) => Ok(found),
+            Err(missing) => Ok(missing.keep(make()?)),
+        }
+    }
+
+    /// The record `part` of `module` from the cache, or the place to keep it
+    /// once it is made.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if `module` is not in the build.
+    pub(crate) fn find(
+        &self,
+        module: ModuleId,
+        part: &str,
+    ) -> Result<Result<Record, Missing<'a>>, Ice> {
         let Some((cache, key)) = self.cache.zip(self.key(module, part)?) else {
-            return make();
+            return Ok(Err(Missing(None)));
         };
         let found = cache
             .reads
@@ -55,14 +87,7 @@ impl<'a> Memo<'a> {
             .and_then(|bytes| records::decode(&bytes)?.pop());
         let path = self.front.modules.try_get(module)?.path.to_string();
         cache.log.record("code.js", &path, found.is_some());
-        if let Some(found) = found {
-            return Ok(found);
-        }
-        let record = make()?;
-        // A write that fails is skipped: the next command misses (D-1129).
-        let payload = records::encode(std::slice::from_ref(&record));
-        let _ = cache.store.put_record(&key, &payload);
-        Ok(record)
+        Ok(found.ok_or(Missing(Some((cache, key)))))
     }
 
     /// The key of the record `part` of `module`; `None` for a module without
