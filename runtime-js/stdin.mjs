@@ -55,7 +55,9 @@ const hostInput = () => {
   let found;
   try {
     found = fs.fstatSync(0);
-  } catch {
+  } catch (e) {
+    // Only the host's calls throw an error with a code.
+    if (e.code === undefined) throw e;
     // Closed when the program started: at its end (D-474).
     return { read: (take) => take(atEnd()) };
   }

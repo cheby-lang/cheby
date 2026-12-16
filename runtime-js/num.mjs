@@ -4,8 +4,9 @@
 //
 // An `Int` is a number within ±(2^53 - 1) and never -0 (js-backend.md §3).
 // Where native has a result outside that range, JS panics with "integer
-// overflow" (D-037, D-357). A panic of a kernel has no known location, as
-// native's have none (D-732).
+// overflow" (D-037, D-357). The emitter gives the kernels that can do so the
+// place of their call as a last argument, `location`, since native has no
+// such panic. Every other panic of a kernel has no known location (D-732).
 
 import { $ErrNil, $ok, $panic } from "./rt.mjs";
 
@@ -168,21 +169,22 @@ export const $fitI64 = (n) => (BigInt.asIntN(64, n) === n ? $ok(n) : $ErrNil);
 export const $fitU64 = (n) => (BigInt.asUintN(64, n) === n ? $ok(n) : $ErrNil);
 
 /** `Ok` of a `BigInt` as an `Int`, whose range has 64 bits (D-357). */
-export const $fitInt = (n) => (BigInt.asIntN(64, n) === n ? $ok($intOfBig(n)) : $ErrNil);
+export const $fitInt = (n, location) =>
+  BigInt.asIntN(64, n) === n ? $ok($intOfBig(n, location)) : $ErrNil;
 
 /**
  * `Ok` of the product of two `Int`s, or `Err(Nil)` when 64 bits do not
  * hold it.
  */
-export const $fitProduct = (a, b) => {
+export const $fitProduct = (a, b, location) => {
   const t = a * b;
   if (t <= MAX && t >= -MAX) return $ok(t + 0);
-  return $fitInt(BigInt(a) * BigInt(b));
+  return $fitInt(BigInt(a) * BigInt(b), location);
 };
 
 /** `Ok` of the whole number `x` as an `Int` (D-132, D-357). */
-export const $fitWhole = (x) =>
-  x >= -TWO_63 && x < TWO_63 ? $ok($int(x + 0)) : $ErrNil;
+export const $fitWhole = (x, location) =>
+  x >= -TWO_63 && x < TWO_63 ? $ok($int(x + 0, location)) : $ErrNil;
 
 // Integers as text (D-312, D-390)
 
@@ -240,10 +242,10 @@ export const $parseS = (text, base, low, high) => {
 };
 
 /** `int::parse_base`. */
-export const $parseInt = (text, base) => {
+export const $parseInt = (text, base, location) => {
   const n = $readInt(text, base);
   if (typeof n === "number") return $ok(n);
-  return n === undefined ? $ErrNil : $fitInt(n);
+  return n === undefined ? $ErrNil : $fitInt(n, location);
 };
 
 /** `i64::parse_base`. */

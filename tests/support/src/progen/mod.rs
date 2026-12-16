@@ -52,6 +52,7 @@
 //! differential and the fuzz target reach it.
 
 mod diff;
+mod effects;
 mod eval;
 mod generator;
 mod model;
@@ -63,6 +64,7 @@ pub use diff::{
     DiffError, DiffErrorKind, DiffOptions, DiffReport, differential_with, program_in, shared_cache,
     without_nesting_warnings,
 };
+pub use effects::generate_effects;
 pub use eval::{EvalError, Expected, evaluate};
 
 /// The seeds of `rc_differential`'s 40 programs

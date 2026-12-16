@@ -291,6 +291,7 @@ impl BodyCx<'_, '_> {
         } else {
             let is_kernel = matches!(value, Rvalue::CallJs { .. });
             let raw = self.b.assign(ret_repr, value)?;
+            self.keep_type(raw, ret_ty)?;
             // A wait names the user's call in a deadlock's report, as on
             // native, where the caller keeps its frame for it (D-861).
             if is_kernel

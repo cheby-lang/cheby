@@ -25,6 +25,38 @@ const TELLERS: &[&str] = &[
     "std::selector",
 ];
 
+/// The std kernels that panic where native has a result, because an `Int`
+/// is smaller here (D-037). They take the place of the call as one more
+/// argument, `location`, which nothing else tells.
+pub(super) const LOCATED: &[(&str, &[&str])] = &[
+    ("std::bigint", &["to_int"]),
+    ("std::f32", &["ceil", "floor", "round", "truncate"]),
+    ("std::float", &["ceil", "floor", "round", "truncate"]),
+    (
+        "std::int",
+        &[
+            "checked_add",
+            "checked_mul",
+            "checked_pow",
+            "checked_sub",
+            "from_i64",
+            "from_u64",
+            "parse",
+            "parse_base",
+            "wrapping_add",
+            "wrapping_mul",
+            "wrapping_sub",
+        ],
+    ),
+];
+
+/// Whether the kernel `callee` is one of [`LOCATED`].
+fn is_located(callee: &JsCallee) -> bool {
+    LOCATED
+        .iter()
+        .any(|(m, names)| *m == &*callee.module && names.contains(&&*callee.name))
+}
+
 impl<'a> Builder<'_, 'a> {
     pub(super) fn call_js(
         &mut self,
@@ -106,7 +138,11 @@ impl<'a> Builder<'_, 'a> {
             known.push(self.known_of(source, a)?);
         }
         let ops: Vec<&Operand> = args.iter().collect();
-        let args = self.operands(source, &ops)?;
+        let mut args = self.operands(source, &ops)?;
+        if is_located(callee) {
+            args.push(self.here());
+            known.push(Vec::new());
+        }
         self.item.makes_handles |= callee.makes_handles;
         let symbol = self.foreign(callee)?;
         Ok(Expr::Site(Box::new(Site {

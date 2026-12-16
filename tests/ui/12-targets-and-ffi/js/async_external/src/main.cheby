@@ -1,0 +1,39 @@
+// @mode: run-pass
+// @milestone: M4
+// @flags: --target js
+// @decisions: D-188, D-200, D-2267
+//! A call of an `@async` external suspends its fiber until the `Promise`
+//! settles, while other fibers run (§12.5.2).
+
+import std::channel
+import std::fiber
+import std::io
+
+@external(js, "./host.mjs", "later")
+@async
+fn later(ms: Int, value: String) -> String
+
+@external(js, "./host.mjs", "rejected")
+@async
+fn rejected() -> Nil
+
+/// The message of the panic that `f` ends with.
+fn message_of(f: fn() -> Nil) -> String {
+  case fiber::scope(fn(_) { f() }) {
+    Ok(_) => "no panic"
+    Err(failure) => fiber::message(failure)
+  }
+}
+
+fn main() {
+  let (tx, rx) = channel::new::<String>(4)
+  let _ = fiber::scope(fn(s) {
+    let _ = fiber::spawn(s, fn() { channel::send(tx, later(60, "slow")) })
+    let _ = fiber::spawn(s, fn() { channel::send(tx, later(5, "fast")) })
+    Nil
+  })
+  let (first, second) = (channel::receive(rx), channel::receive(rx))
+  io::println("{first:?} {second:?}")
+  io::println(later(0, "in the root fiber"))
+  io::println(message_of(fn() { rejected() }))
+}

@@ -19,6 +19,8 @@ export const sys_current_dir = () => {
   try {
     return $ok(globalThis.process.cwd().toWellFormed());
   } catch (e) {
+    // Only the host's calls throw an error with a code.
+    if (e.code === undefined) throw e;
     return osFailure(e);
   }
 };

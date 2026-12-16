@@ -34,18 +34,13 @@ class Entry {
   }
 }
 
-class Node {
-  constructor(m, a, e) {
-    /** A bit for each of the 32 places that is taken; 0 in a bucket. */
-    this.m = m;
-    /** The entries and nodes at those places, in order. */
-    this.a = a;
-    /** The owner that made the node and may change it. */
-    this.e = e;
-  }
-}
+// A node is an array: a bit for each of the 32 places that is taken (0 in a
+// bucket), the owner that made the node and may change it, and the entries
+// and nodes at those places, in order. One array is one object less to read
+// per level than an object with an array in it.
+const ITEMS = 2;
 
-const EMPTY = new Node(0, [], null);
+const EMPTY = [0, null];
 
 /** What an owner's nodes know it by. */
 class Owner {
@@ -55,27 +50,23 @@ class Owner {
   }
 }
 
-/** `t` of a past collection: the one made from it, and the entry that changed. */
-class Past {
-  constructor(next) {
-    this.next = next;
-    /** The entry before and after the change, or null where there is none. */
-    this.was = null;
-    this.now = null;
-  }
-}
-
 /** What maps and sets share. */
 class Trie {
   constructor(n, r, s, t) {
     /** The number of entries. */
     this.n = n;
-    /** The root, or null for a past collection. */
+    /** The root. */
     this.r = r;
     /** The key of its hashes. */
     this.s = s;
-    /** An `Owner`, a `Past`, or null for a collection whose nodes are shared. */
+    /** An `Owner`, or null for a collection whose nodes are shared. */
     this.t = t;
+    /**
+     * Null or, for a past collection, the one made from it. Then `r` is the
+     * entry before that change and `t` the one after it, or null where there
+     * is none.
+     */
+    this.p = null;
   }
 
   $equal(other, equal, depth) {
@@ -114,15 +105,15 @@ class Trie {
 }
 
 export class $Map extends Trie {
-  /** An empty collection of this kind that is not finished. */
-  $fresh(s, t) {
-    return new $Map(0, EMPTY, s, t);
+  /** A collection of this kind. */
+  $make(n, r, s, t) {
+    return new $Map(n, r, s, t);
   }
 }
 
 export class $Set extends Trie {
-  $fresh(s, t) {
-    return new $Set(0, EMPTY, s, t);
+  $make(n, r, s, t) {
+    return new $Set(n, r, s, t);
   }
 }
 
@@ -132,11 +123,10 @@ export const $EmptySet = new $Set(0, EMPTY, $hashing.key, null);
 // Walks
 
 const addEntries = (out, node) => {
-  const { a } = node;
-  for (let i = 0; i < a.length; i++) {
-    const c = a[i];
-    if (c instanceof Entry) out.push(c);
-    else addEntries(out, c);
+  for (let i = ITEMS; i < node.length; i++) {
+    const c = node[i];
+    if (Array.isArray(c)) addEntries(out, c);
+    else out.push(c);
   }
 };
 
@@ -172,21 +162,26 @@ const count = (v) => {
   return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 };
 
+/** The entry of the bucket `node` under the key `k`, whose hash is `x`, or null. */
+const inBucket = (node, x, k) => {
+  for (let i = ITEMS; i < node.length && node[i].x === x; i++) {
+    if (same(node[i].k, k)) return node[i];
+  }
+  return null;
+};
+
 /**
  * The only entry that a key with the hash `x` can be equal to, or null. In a
  * bucket it is the one whose key is equal to `k`.
  */
 const candidate = (node, x, k) => {
   for (let s = 0; ; s += 5) {
-    const { m, a } = node;
-    if (m === 0) {
-      for (let i = 0; i < a.length && a[i].x === x; i++) if (same(a[i].k, k)) return a[i];
-      return null;
-    }
+    const m = node[0];
+    if (m === 0) return inBucket(node, x, k);
     const bit = 1 << ((x >>> s) & 31);
     if ((m & bit) === 0) return null;
-    const c = a[count(m & (bit - 1))];
-    if (c instanceof Entry) return c.x === x ? c : null;
+    const c = node[ITEMS + count(m & (bit - 1))];
+    if (!Array.isArray(c)) return c.x === x ? c : null;
     node = c;
   }
 };
@@ -197,56 +192,103 @@ const find = (node, x, k) => {
   return e !== null && same(e.k, k) ? e : null;
 };
 
-// Changes of a trie. Keys are compared before, by `find`: comparing may run
-// Cheby code. From the walk on nothing calls back, and everything is made
-// before the first write to a node that a collection shows, so a full stack
+// Changes of a trie. Keys are compared before: comparing may run Cheby code.
+// From the walk on nothing calls back. A change makes new nodes and ends with
+// one write to a node that a collection shows, or with none, so a full stack
 // leaves every collection as it was (D-2277).
 
 /** The nodes of the last walk, from the root, and the place taken in each. */
 const path = new Array(8).fill(EMPTY);
 const places = new Array(8).fill(0);
+/** The depth where it ended. */
+let walked = 0;
+/** The number of walks, by which code knows that its walk is the last one. */
+let walks = 0;
 
-// What to do with the array of a node.
-const INSERT = 0;
-const REPLACE = 1;
-const REMOVE = 2;
-
-/** Changes the array `a`. It calls nothing, so it does all or nothing. */
-const change = (a, action, at, item) => {
-  if (action === REPLACE) {
-    a[at] = item;
-  } else if (action === INSERT) {
-    a.push(item);
-    for (let i = a.length - 1; i > at; i--) a[i] = a[i - 1];
-    a[at] = item;
-  } else {
-    for (let i = at + 1; i < a.length; i++) a[i - 1] = a[i];
-    a.pop();
+/**
+ * Walks down the path of the hash `x` and returns what it ends at: an entry,
+ * a bucket, or null at a free place.
+ */
+const walk = (root, x) => {
+  walks++;
+  let node = root;
+  for (let depth = 0; ; depth++) {
+    path[depth] = node;
+    const m = node[0];
+    if (m === 0 && node.length > ITEMS) {
+      walked = depth;
+      return node;
+    }
+    const bit = 1 << ((x >>> (5 * depth)) & 31);
+    const at = ITEMS + count(m & (bit - 1));
+    places[depth] = at;
+    const c = (m & bit) === 0 ? null : node[at];
+    if (!Array.isArray(c)) {
+      walked = depth;
+      return c;
+    }
+    node = c;
   }
 };
 
 /**
- * Makes a change in the node at `depth` of `path` and gives it the places
- * `m`. Nodes of `owner` are written, and others are copied up to the first
- * node of `owner` or the root. It returns the root.
+ * `find` by `walk`. Its walk is still the last one when the key is no object:
+ * comparing objects may run Cheby code, which may use other maps.
  */
-const apply = (depth, action, at, item, m, owner) => {
+const locate = (root, x, k) => {
+  const c = walk(root, x);
+  if (c === null) return null;
+  if (Array.isArray(c)) return inBucket(c, x, k);
+  return c.x === x && same(c.k, k) ? c : null;
+};
+
+/**
+ * Puts `item` at the place `at` of the node at `depth` of `path`, and returns
+ * the root. The first node of `owner` on the way up is written, and those
+ * below it are copied.
+ */
+const replace = (depth, at, item, owner) => {
   for (;;) {
     const node = path[depth];
-    if (node.e === owner) {
-      change(node.a, action, at, item);
-      node.m = m;
+    if (node[1] === owner) {
+      node[at] = item;
       return path[0];
     }
-    const copy = new Node(m, node.a.slice(), owner);
-    change(copy.a, action, at, item);
+    const copy = node.slice();
+    copy[1] = owner;
+    copy[at] = item;
     if (depth === 0) return copy;
     depth--;
     at = places[depth];
     item = copy;
-    action = REPLACE;
-    m = path[depth].m;
   }
+};
+
+/** Puts the new node `node` in the place of the one at `depth` of `path`. */
+const replaceNode = (depth, node, owner) =>
+  depth === 0 ? node : replace(depth - 1, places[depth - 1], node, owner);
+
+/** `node` with `item` added at `at` and the places `m`. Its array fits exactly. */
+const grown = (node, at, item, m, owner) => {
+  const n = node.length;
+  const y = new Array(n + 1);
+  y[0] = m;
+  y[1] = owner;
+  for (let i = ITEMS; i < at; i++) y[i] = node[i];
+  y[at] = item;
+  for (let i = at; i < n; i++) y[i + 1] = node[i];
+  return y;
+};
+
+/** `node` without what is at `at`, with the places `m`. */
+const shrunk = (node, at, m, owner) => {
+  const n = node.length - 1;
+  const y = new Array(n);
+  y[0] = m;
+  y[1] = owner;
+  for (let i = ITEMS; i < at; i++) y[i] = node[i];
+  for (let i = at; i < n; i++) y[i] = node[i + 1];
+  return y;
 };
 
 /**
@@ -254,78 +296,79 @@ const apply = (depth, action, at, item, m, owner) => {
  * `x`, and the entry `e`.
  */
 const branch = (s, c, x, e, owner) => {
-  if (x === e.x) return new Node(0, [c, e], owner);
+  if (x === e.x) return pairOf(0, owner, c, e);
   const i = (x >>> s) & 31;
   const j = (e.x >>> s) & 31;
-  if (i === j) return new Node(1 << i, [branch(s + 5, c, x, e, owner)], owner);
-  return new Node((1 << i) | (1 << j), i < j ? [c, e] : [e, c], owner);
+  const m = (1 << i) | (1 << j);
+  if (i !== j) return i < j ? pairOf(m, owner, c, e) : pairOf(m, owner, e, c);
+  const y = new Array(3);
+  y[0] = m;
+  y[1] = owner;
+  y[2] = branch(s + 5, c, x, e, owner);
+  return y;
+};
+
+const pairOf = (m, owner, c, d) => {
+  const y = new Array(4);
+  y[0] = m;
+  y[1] = owner;
+  y[2] = c;
+  y[3] = d;
+  return y;
 };
 
 /**
  * Puts the entry `e` in the place of the entry `hit`, or adds it where
- * `hit` is null, and returns the root.
+ * `hit` is null, and returns the root. `isWalked` says that the last walk
+ * was the one to `e`.
  */
-const put = (root, e, hit, owner) => {
+const put = (root, e, hit, owner, isWalked) => {
   const { x } = e;
-  let node = root;
-  let depth = 0;
-  for (let s = 0; ; s += 5) {
-    path[depth] = node;
-    const { m, a } = node;
-    if (m === 0 && a.length > 0) {
-      if (a[0].x !== x) {
-        const both = branch(s, node, a[0].x, e, owner);
-        return apply(depth - 1, REPLACE, places[depth - 1], both, path[depth - 1].m, owner);
-      }
-      if (hit === null) return apply(depth, INSERT, a.length, e, 0, owner);
-      return apply(depth, REPLACE, a.indexOf(hit), e, 0, owner);
+  if (!isWalked) walk(root, x);
+  const depth = walked;
+  const node = path[depth];
+  const m = node[0];
+  if (m === 0 && node.length > ITEMS) {
+    if (node[ITEMS].x !== x) {
+      return replaceNode(depth, branch(5 * depth, node, node[ITEMS].x, e, owner), owner);
     }
-    const bit = 1 << ((x >>> s) & 31);
-    const at = count(m & (bit - 1));
-    if ((m & bit) === 0) return apply(depth, INSERT, at, e, m | bit, owner);
-    const c = a[at];
-    if (c instanceof Entry) {
-      return apply(depth, REPLACE, at, c === hit ? e : branch(s + 5, c, c.x, e, owner), m, owner);
-    }
-    places[depth] = at;
-    node = c;
-    depth++;
+    if (hit !== null) return replace(depth, node.indexOf(hit, ITEMS), e, owner);
+    return replaceNode(depth, grown(node, node.length, e, 0, owner), owner);
   }
+  const at = places[depth];
+  const bit = 1 << ((x >>> (5 * depth)) & 31);
+  if ((m & bit) === 0) return replaceNode(depth, grown(node, at, e, m | bit, owner), owner);
+  if (hit !== null) return replace(depth, at, e, owner);
+  const c = node[at];
+  return replace(depth, at, branch(5 * depth + 5, c, c.x, e, owner), owner);
 };
 
-/** Takes the entry `hit` out and returns the root. */
-const take = (root, hit, owner) => {
+/** Takes the entry `hit` out and returns the root. `isWalked` is as for `put`. */
+const take = (root, hit, owner, isWalked) => {
   const { x } = hit;
-  let node = root;
-  let depth = 0;
-  for (let s = 0; ; s += 5) {
-    path[depth] = node;
-    const { m, a } = node;
-    const bit = m === 0 ? 0 : 1 << ((x >>> s) & 31);
-    const at = m === 0 ? a.indexOf(hit) : count(m & (bit - 1));
-    if (a[at] !== hit) {
-      places[depth] = at;
-      node = a[at];
-      depth++;
-      continue;
-    }
-    if (depth === 0 || a.length !== 2 || !(a[1 - at] instanceof Entry)) {
-      return apply(depth, REMOVE, at, null, m & ~bit, owner);
-    }
-    // An entry alone moves up to the first node that holds something else,
-    // so that equal collections have the same nodes.
-    const alone = a[1 - at];
-    do depth--;
-    while (depth > 0 && path[depth].a.length === 1);
-    return apply(depth, REPLACE, places[depth], alone, path[depth].m, owner);
+  if (!isWalked) walk(root, x);
+  let depth = walked;
+  const node = path[depth];
+  const isBucket = node[0] === 0;
+  const at = isBucket ? node.indexOf(hit, ITEMS) : places[depth];
+  // The other one of two.
+  const alone = node.length === ITEMS + 2 ? node[2 * ITEMS + 1 - at] : null;
+  if (depth === 0 || alone === null || Array.isArray(alone)) {
+    const m = isBucket ? 0 : node[0] & ~(1 << ((x >>> (5 * depth)) & 31));
+    return replaceNode(depth, shrunk(node, at, m, owner), owner);
   }
+  // An entry alone moves up to the first node that holds something else, so
+  // that equal collections have the same nodes.
+  do depth--;
+  while (depth > 0 && path[depth].length === ITEMS + 1);
+  return replace(depth, places[depth], alone, owner);
 };
 
 // Versions
 
 /** Makes `m` a collection with a root. */
 const settle = (m) => {
-  if (m.r === null) revive(m);
+  if (m.p !== null) revive(m);
 };
 
 /**
@@ -335,55 +378,55 @@ const settle = (m) => {
 const revive = (m) => {
   const between = [];
   let next = m;
-  while (next.r === null) {
+  while (next.p !== null) {
     between.push(next);
-    next = next.t.next;
+    next = next.p;
   }
   next.t = null;
   for (let i = between.length - 1; i >= 0; i--) {
     const past = between[i];
-    const { was, now } = past.t;
-    const owner = new Owner();
-    const root = was === null ? take(next.r, now, owner) : put(next.r, was, now, owner);
-    past.t = null;
+    const { r: was, t: now } = past;
+    const root = changed(next.r, now, was, new Owner(), false);
     past.r = root;
+    past.t = null;
+    past.p = null;
     next = past;
   }
 };
+
+/** The root with the entry `was` replaced by `now`; null stands for no entry. */
+const changed = (root, was, now, owner, isWalked) =>
+  now === null ? take(root, was, owner, isWalked) : put(root, now, was, owner, isWalked);
+
+/** The change of the number of entries by such a change. */
+const added = (was, now) => (now === null ? -1 : was === null ? 1 : 0);
 
 /**
  * Changes `m`, which holds no handles: `was` is its entry that goes or null,
  * and `now` the one that comes or null.
  */
-const update = (m, was, now) => {
-  settle(m);
-  let owner = m.t;
-  if (owner !== null && ++owner.c > 64 + (m.n >> 3)) {
-    // A past collection is at most this many changes away from one that
-    // has its nodes.
+const update = (m, was, now, isWalked) => {
+  if (!isWalked) settle(m);
+  const owner = m.t;
+  const n = m.n + added(was, now);
+  if (owner === null || ++owner.c > 64 + (m.n >> 3)) {
+    // Also when the owner made many versions: a past collection is at most
+    // this many changes away from one that has its nodes.
     m.t = null;
-    owner = null;
+    const next = new Owner();
+    return m.$make(n, changed(m.r, was, now, next, isWalked), m.s, next);
   }
-  if (owner === null) {
-    const y = m.$fresh(m.s, new Owner());
-    y.r = now === null ? take(m.r, was, y.t) : put(m.r, now, was, y.t);
-    y.n = m.n + (now === null ? -1 : was === null ? 1 : 0);
-    return y;
-  }
-  const y = m.$fresh(m.s, owner);
-  const past = new Past(y);
-  past.was = was;
-  past.now = now;
-  y.n = m.n + (now === null ? -1 : was === null ? 1 : 0);
-  y.r = now === null ? take(m.r, was, owner) : put(m.r, now, was, owner);
-  m.r = null;
-  m.t = past;
+  const y = m.$make(n, EMPTY, m.s, owner);
+  y.r = changed(m.r, was, now, owner, isWalked);
+  m.r = was;
+  m.t = now;
+  m.p = y;
   return y;
 };
 
 /** `m`, or an empty collection under the running code's key when it is empty. */
 const current = (m) =>
-  m.n === 0 && m.s !== $hashing.key ? m.$fresh($hashing.key, null) : m;
+  m.n === 0 && m.s !== $hashing.key ? m.$make(0, EMPTY, $hashing.key, null) : m;
 
 // Collections that hold handles
 
@@ -396,9 +439,7 @@ const counted = (m) => {
   }
   settle(m);
   m.t = null;
-  const y = m.$fresh(m.s, new Owner());
-  y.n = m.n;
-  y.r = m.r;
+  const y = m.$make(m.n, m.r, m.s, new Owner());
   if (m.h !== undefined) $parts(m, $dup);
   y.h = 1;
   $drop(m);
@@ -410,8 +451,8 @@ const $parts = (m, f) => m.$parts(f);
 /** `update` for `m`, which is consumed, and `now`, whose counts it takes over. */
 const countedUpdate = (m, was, now) => {
   const y = counted(m);
-  y.r = now === null ? take(y.r, was, y.t) : put(y.r, now, was, y.t);
-  y.n += now === null ? -1 : was === null ? 1 : 0;
+  y.r = changed(y.r, was, now, y.t, false);
+  y.n += added(was, now);
   if (was !== null) {
     // The stored key stays (D-588), so a replacement releases the value only.
     if (now === null) $drop(was.k);
@@ -427,10 +468,11 @@ const counts = (m, now) =>
 /**
  * Changes the borrowed `m`. The counts of `now` are taken over. With a count
  * of 1 the caller drops the last reference to `m` right after, so `m` changes
- * in place and the result has a count more (D-525).
+ * in place and the result has a count more (D-525). `isWalked` says that the
+ * last walk was the one to the change in `m`.
  */
-const changeOf = (m, was, now) => {
-  if (!counts(m, now)) return update(m, was, now);
+const changeOf = (m, was, now, isWalked) => {
+  if (!counts(m, now)) return update(m, was, now, isWalked);
   if (m.h !== 1) return countedUpdate($dup(m), was, now);
   return $dup(countedUpdate(m, was, now));
 };
@@ -470,13 +512,16 @@ export const $setGet = (m, k) => {
   return e === null ? $None : some($dup(e.k));
 };
 
+/** Whether the walk of `locate` to the key `k` is still the last one. */
+const isPlain = (k) => typeof k !== "object";
+
 /** `m` with the value `v` under `k`, which replaces the key only if it is new. */
 export const $mapInsert = (m, k, v) => {
   m = current(m);
   const x = hashOf(k, m.s);
   settle(m);
-  const hit = find(m.r, x, k);
-  return changeOf(m, hit, new Entry(x, hit === null ? $dup(k) : hit.k, $dup(v)));
+  const hit = locate(m.r, x, k);
+  return changeOf(m, hit, new Entry(x, hit === null ? $dup(k) : hit.k, $dup(v)), isPlain(k));
 };
 
 /** `m` with the element `k`, or `m` itself when it has one. */
@@ -484,20 +529,22 @@ export const $setInsert = (m, k) => {
   m = current(m);
   const x = hashOf(k, m.s);
   settle(m);
-  if (find(m.r, x, k) !== null) return $dup(m);
-  return changeOf(m, null, new Entry(x, $dup(k), undefined));
+  if (locate(m.r, x, k) !== null) return $dup(m);
+  return changeOf(m, null, new Entry(x, $dup(k), undefined), isPlain(k));
 };
 
 export const $mapRemove = (m, k) => {
-  const e = lookup(m, k);
-  return e === null ? $dup(m) : changeOf(m, e, null);
+  const x = hashOf(k, m.s);
+  settle(m);
+  const hit = locate(m.r, x, k);
+  return hit === null ? $dup(m) : changeOf(m, hit, null, isPlain(k));
 };
 
 export const $mapPop = (m, k) => {
   const e = lookup(m, k);
   if (e === null) return pair($None, $dup(m));
   const found = some($dup(e.v));
-  return pair(found, changeOf(m, e, null));
+  return pair(found, changeOf(m, e, null, false));
 };
 
 /**
@@ -508,33 +555,43 @@ export const $mapPop = (m, k) => {
 const lift = (m, hit) => {
   const y = counted(m);
   const empty = new Entry(hit.x, hit.k, undefined);
-  y.r = put(y.r, empty, hit, y.t);
+  y.r = put(y.r, empty, hit, y.t, false);
   return empty;
 };
 
 /** Removes what `lift` left when the update failed. */
 const unlift = (m, empty) => {
-  m.r = take(m.r, empty, m.t);
+  m.r = take(m.r, empty, m.t, false);
   m.n--;
   $drop(empty.k);
 };
 
+/**
+ * The end of an upsert of a key `k` that an empty `m` did not have. Native
+ * hashes the key only here, after the update, so a key without a hash
+ * panics after it as well.
+ */
+const first = (m, k, v) => {
+  let x;
+  try {
+    x = hashOf(k, m.s);
+  } catch (e) {
+    $drop(v);
+    throw e;
+  }
+  return changeOf(m, null, new Entry(x, $dup(k), v), false);
+};
+
 export const $mapUpsert = (m, k, update) => {
   m = current(m);
-  if (m.n === 0) {
-    // Nothing needs the key's hash before the update, and a key without one
-    // panics after it, as on native.
-    const v = $call1(update, $None);
-    const x = hashOf(k, m.s);
-    settle(m);
-    return changeOf(m, null, new Entry(x, $dup(k), v));
-  }
+  if (m.n === 0) return first(m, k, $call1(update, $None));
   const x = hashOf(k, m.s);
   settle(m);
-  const hit = find(m.r, x, k);
+  const hit = locate(m.r, x, k);
+  const mine = isPlain(k) ? walks : -1;
   if (hit === null) {
     const v = $call1(update, $None);
-    return changeOf(m, null, new Entry(x, $dup(k), v));
+    return changeOf(m, null, new Entry(x, $dup(k), v), walks === mine);
   }
   if (m.h === 1) {
     const old = some(hit.v);
@@ -546,27 +603,23 @@ export const $mapUpsert = (m, k, update) => {
       unlift(m, empty);
       throw e;
     }
-    return changeOf(m, empty, new Entry(x, hit.k, v));
+    return changeOf(m, empty, new Entry(x, hit.k, v), false);
   }
   const v = $call1(update, some($dup(hit.v)));
-  return changeOf(m, hit, new Entry(x, hit.k, v));
+  return changeOf(m, hit, new Entry(x, hit.k, v), walks === mine);
 };
 
 /** `$mapUpsert` with an update that may suspend. */
 export function* $mapUpsert$s(m, k, update) {
   m = current(m);
-  if (m.n === 0) {
-    const v = yield* $callS(update, $None);
-    const x = hashOf(k, m.s);
-    settle(m);
-    return changeOf(m, null, new Entry(x, $dup(k), v));
-  }
+  if (m.n === 0) return first(m, k, yield* $callS(update, $None));
   const x = hashOf(k, m.s);
   settle(m);
-  const hit = find(m.r, x, k);
+  const hit = locate(m.r, x, k);
+  const mine = isPlain(k) ? walks : -1;
   if (hit === null) {
     const v = yield* $callS(update, $None);
-    return changeOf(m, null, new Entry(x, $dup(k), v));
+    return changeOf(m, null, new Entry(x, $dup(k), v), walks === mine);
   }
   if (m.h === 1) {
     const old = some(hit.v);
@@ -580,10 +633,10 @@ export function* $mapUpsert$s(m, k, update) {
     } finally {
       if (!done) unlift(m, empty);
     }
-    return changeOf(m, empty, new Entry(x, hit.k, v));
+    return changeOf(m, empty, new Entry(x, hit.k, v), false);
   }
   const v = yield* $callS(update, some($dup(hit.v)));
-  return changeOf(m, hit, new Entry(x, hit.k, v));
+  return changeOf(m, hit, new Entry(x, hit.k, v), walks === mine);
 }
 
 /**
@@ -592,16 +645,16 @@ export function* $mapUpsert$s(m, k, update) {
  */
 const build = (empty, n, key, value, isCounted) => {
   const s = $hashing.key;
-  const y = empty.$fresh(s, new Owner());
+  const y = empty.$make(0, EMPTY, s, new Owner());
   for (let i = 0; i < n; i++) {
     const k = key(i);
     const x = hashOf(k, s);
-    const hit = find(y.r, x, k);
+    const hit = locate(y.r, x, k);
     if (hit === null) {
-      y.r = put(y.r, new Entry(x, k, value(i)), null, y.t);
+      y.r = put(y.r, new Entry(x, k, value(i)), null, y.t, isPlain(k));
       y.n++;
     } else if (empty === $EmptyMap) {
-      y.r = put(y.r, new Entry(x, hit.k, value(i)), hit, y.t);
+      y.r = put(y.r, new Entry(x, hit.k, value(i)), hit, y.t, isPlain(k));
     }
   }
   if (isCounted) {
@@ -619,13 +672,13 @@ const nothing = () => undefined;
  */
 class HashSet {
   constructor() {
-    this.set = $EmptySet.$fresh($hashing.key, new Owner());
+    this.set = $EmptySet.$make(0, EMPTY, $hashing.key, new Owner());
   }
   add(k) {
     const { set } = this;
     const x = hashOf(k, set.s);
-    if (find(set.r, x, k) !== null) return false;
-    set.r = put(set.r, new Entry(x, k, undefined), null, set.t);
+    if (locate(set.r, x, k) !== null) return false;
+    set.r = put(set.r, new Entry(x, k, undefined), null, set.t, isPlain(k));
     return true;
   }
 }

@@ -492,3 +492,39 @@ fn a_function_value_made_in_a_loop_releases_itself() {
     assert!(code.contains("catch"), "{code}");
     assert_eq!(out, "123\n", "{code}");
 }
+
+const OUT_OF_RANGE: &str = r#"
+import std::fiber
+import std::float
+import std::int
+import std::io
+
+fn report(f: fn() -> Result<Int, Nil>) {
+  case fiber::scope(fn(_) { f() }) {
+    Ok(_) => io::println("no panic")
+    Err(failure) => io::println(fiber::show(failure))
+  }
+}
+
+fn main() {
+  report(fn() { int::parse("9007199254740992") })
+  report(fn() { float::round(1.0e16) })
+  report(fn() {
+    int::checked_add(int::max_safe, 1)
+  })
+  report(fn() { int::parse("9007199254740991") })
+}
+"#;
+
+/// A kernel that panics only here, where an `Int` is smaller (D-037), says
+/// where it was called, as an operator does.
+#[test]
+fn a_kernel_out_of_range_panics_at_its_call() {
+    let (_, out) = program(OUT_OF_RANGE);
+    let places: Vec<&str> = out
+        .lines()
+        .filter(|l| !l.is_empty() && !l.contains("integer overflow"))
+        .map(|l| l.split_once("main.cheby:").map_or(l, |(_, place)| place))
+        .collect();
+    assert_eq!(places, ["15:17:", "16:17:", "18:5:", "no panic"], "{out}");
+}

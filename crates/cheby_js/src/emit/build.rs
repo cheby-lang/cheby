@@ -141,7 +141,14 @@ pub(super) fn item_function<'a>(
         params.push(b.param(l)?);
         let n = u32::try_from(n).map_err(|_| Ice::new("too many parameters"))?;
         if b.may_be_function(l) {
-            b.know(l, vec![Atom::Param(n)]);
+            // A step of a loop gives a parameter that it changes another
+            // value, which it lets escape.
+            let known = if b.cfg.changes(l) {
+                vec![Atom::Param(n), Atom::Data]
+            } else {
+                vec![Atom::Param(n)]
+            };
+            b.know(l, known);
         }
     }
     Ok((params, b.run()?.0))

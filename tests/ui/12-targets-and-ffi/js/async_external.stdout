@@ -1,0 +1,3 @@
+Ok("fast") Ok("slow")
+in the root fiber
+foreign function `rejected` failed: not today

@@ -316,7 +316,7 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// The location of the statement, for a panic that only JS has.
-    fn here(&self) -> Expr {
+    pub(super) fn here(&self) -> Expr {
         match (&self.cx.mir.source, self.at) {
             (Some(file), Some((line, column))) => {
                 Expr::Str(format!("{file}:{line}:{column}").into())

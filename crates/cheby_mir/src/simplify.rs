@@ -100,6 +100,9 @@ pub struct Known {
     /// Whether the code of a closure is written inside the function that
     /// makes it, as on `js` ([`Known::set_nested_closures`]).
     nested_closures: bool,
+    /// Whether an `Int` holds at most 53 bits, as on `js` (D-037): an
+    /// operation whose result is wider panics there, so it is not folded.
+    safe_ints: bool,
     /// The values of the constants the build folds
     /// ([`crate::fold_consts`]): an `unbox` of such a constant's slot word
     /// is its raw value. Empty unless the release profile's `consts`
@@ -150,6 +153,16 @@ impl Known {
     /// Whether closures are nested ([`Known::set_nested_closures`]).
     pub(crate) const fn nested_closures(&self) -> bool {
         self.nested_closures
+    }
+
+    /// Says that an `Int` holds at most 53 bits, as on `js` (D-037).
+    pub(crate) const fn set_safe_ints(&mut self, on: bool) {
+        self.safe_ints = on;
+    }
+
+    /// Whether the target's `Int` holds `n`.
+    const fn holds_int(&self, n: i64) -> bool {
+        !self.safe_ints || n.unsigned_abs() < 1 << 53
     }
 
     /// Adds static objects that joined the unit.
@@ -643,7 +656,9 @@ fn fold_rvalue(
                     ArithOp::Rem => a.checked_rem(b),
                     ArithOp::Shl | ArithOp::Shr => None,
                 };
-                folded.map(|v| Operand::Const(Const::Int(v)))
+                folded
+                    .filter(|&v| tags.holds_int(v))
+                    .map(|v| Operand::Const(Const::Int(v)))
             }
             _ => None,
         },

@@ -20,7 +20,7 @@ fn embedded(place: &str) -> Option<String> {
         "runtime-js/program.mjs" => "export const finish = () => {};\n",
         "runtime-js/ffi.mjs" => "export const some = (v) => [v];\n",
         "runtime-js/rt.mjs" => {
-            "// The header.\n\nimport { helper, spare } from \"./more.mjs\";\nimport { hidden } from \"./unused.mjs\";\n\nexport class $A {}\nclass B {}\nconst $tag = (c, n) => {\n  c.prototype.n = helper(n);\n};\n$tag($A, \"a\");\n$tag(B, \"b\");\nB.prototype.x = 1;\nexport { B as $B };\nconst table = [];\nfor (let i = 0; i < 3; i++) table.push(i);\nexport const $sum = () => table.reduce((a, b) => a + b);\nexport const $spare = () => spare + hidden;\nexport const $new = () => new $A().n;\n"
+            "// The header.\n\nimport { helper, spare } from \"./more.mjs\";\nimport { hidden } from \"./unused.mjs\";\n\nexport class $A {}\nclass B {}\nconst $tag = (c, n) => {\n  c.prototype.n = helper(n);\n};\n$tag($A, \"a\");\n$tag(B, \"b\");\nB.prototype.x = 1;\nexport { B as $B };\nconst table = [];\nfor (let i = 0; i < 3; i++) table.push(i);\nexport const $sum = () => table.reduce((a, b) => a + b);\nexport const $spare = () => spare + hidden;\nexport const $new = () => new $A().n;\nexport const $isStackOverflow = () => false;\n"
         }
         "runtime-js/more.mjs" => {
             "export const helper = (n) => `<${n}>`;\nexport const spare = 1;\nglobalThis.more = true;\n"

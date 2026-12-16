@@ -119,7 +119,23 @@ export const remove_suffix = (text, suffix) =>
 
 export const lowercase = (text) => $lowercase(text);
 export const uppercase = (text) => $uppercase(text);
-export const reverse = (text) => $codePoints(text).reverse().join("");
+/** Units on their way into a string. */
+const units = new Uint16Array(4096);
+
+export const reverse = (text) => {
+  if ($hasPairs(text)) return $codePoints(text).reverse().join("");
+  let out = "";
+  if (text.length <= 64) {
+    for (let i = text.length - 1; i >= 0; i--) out += text[i];
+    return out;
+  }
+  for (let end = text.length; end > 0; end -= units.length) {
+    const n = Math.min(end, units.length);
+    for (let i = 0; i < n; i++) units[i] = text.charCodeAt(end - 1 - i);
+    out += String.fromCharCode.apply(null, n === units.length ? units : units.subarray(0, n));
+  }
+  return out;
+};
 
 export const slice = (text, start, end) => {
   const from = start < 0 ? 0 : start;

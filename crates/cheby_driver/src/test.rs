@@ -242,7 +242,7 @@ pub struct TestProgram {
 enum Code {
     /// No test is selected.
     None,
-    Native(Jit),
+    Native(Box<Jit>),
     /// A program for a JS host (D-2262).
     Js(js::test::Program),
 }
@@ -682,22 +682,8 @@ fn prepare_test_once(
     let Some((front, package)) = front.filter(|_| !out.has_errors()) else {
         return Ok(PreparedTests::CompileFailed(out));
     };
-    // `--module` is checked like `cheby run`'s module path (D-464,
-    // D-597).
     let scope = match &options.module {
-        Some(text) => {
-            let path = parse_module_path(text)
-                .ok_or_else(|| Error::new(format!("`{text}` is not a module path")))?;
-            let exists = local_modules(&front)
-                .iter()
-                .any(|(module_path, _)| within(module_path, &path));
-            if !exists {
-                return Err(
-                    Error::new(format!("there is no module `{path}` in this package")).into(),
-                );
-            }
-            Some(path)
-        }
+        Some(text) => Some(scope_of(&front, text)?),
         None => None,
     };
     let Selection {
@@ -742,7 +728,7 @@ fn prepare_test_once(
         match built {
             Ok(built) => {
                 reuse_report = built.reuse_report.unwrap_or_default();
-                Code::Native(built.jit)
+                Code::Native(Box::new(built.jit))
             }
             Err(diagnostics) => {
                 crate::report_back_end(&mut out, diagnostics);
@@ -769,6 +755,23 @@ fn prepare_test_once(
         cases: options.default_cases(),
         failures,
     })))
+}
+
+/// The module that `--module` names. It is checked like `cheby run`'s module
+/// path (D-464, D-597).
+fn scope_of(front: &Frontend, text: &str) -> Result<ModulePath, Error> {
+    let path = parse_module_path(text)
+        .ok_or_else(|| Error::new(format!("`{text}` is not a module path")))?;
+    let exists = local_modules(front)
+        .iter()
+        .any(|(module_path, _)| within(module_path, &path));
+    if exists {
+        Ok(path)
+    } else {
+        Err(Error::new(format!(
+            "there is no module `{path}` in this package"
+        )))
+    }
 }
 
 /// The tests of a package that `cheby test` selects (D-541).
@@ -1952,42 +1955,8 @@ fn self_test(
             sources,
             ..CheckOutput::default()
         };
-        let build = |modules: &[JsModule<'_>]| {
-            let roots: Vec<TestRoot<'_>> = modules
-                .iter()
-                .flat_map(|&(_, _, module, ref tests)| {
-                    tests.iter().map(move |&test| TestRoot { module, test })
-                })
-                .collect();
-            match js::test_build::build(Path::new("."), &front, &out, &roots, profile, None) {
-                Ok(Ok(files)) => Ok(files),
-                Ok(Err(diagnostics)) => Err(join_codes(&diagnostics)),
-                Err(error) => Err(error.message().to_owned()),
-            }
-        };
-        // A module that does not build is found by building each alone.
-        let files = match build(&for_js) {
-            Ok(files) => files,
-            Err(_) => {
-                for_js.retain(|one| match build(std::slice::from_ref(one)) {
-                    Ok(_) => true,
-                    Err(codes) => {
-                        let (at, path, _, tests) = one;
-                        if let Some(module) = report.modules.get_mut(*at) {
-                            *module = not_built_module(path.clone(), tests, codes);
-                        }
-                        false
-                    }
-                });
-                build(&for_js).map_err(Error::new)?
-            }
-        };
-        run_std_js(
-            &js::test::Program::new(host, files, None)?,
-            &for_js,
-            seed,
-            &mut report,
-        )?;
+        let program = std_program(&front, &out, &mut for_js, (profile, host), &mut report)?;
+        run_std_js(&program, &for_js, seed, &mut report)?;
     }
     Ok(report)
 }
@@ -1995,6 +1964,45 @@ fn self_test(
 /// The tests of a std module that run on JS: its place in the report, its
 /// path, its id and the tests.
 type JsModule<'a> = (usize, String, ModuleId, Vec<&'a thir::TestDef>);
+
+/// The program of the tests of `modules` for `host`. A module that does not build
+/// leaves them, with its errors in `report`.
+fn std_program(
+    front: &Frontend,
+    out: &CheckOutput,
+    modules: &mut Vec<JsModule<'_>>,
+    (profile, host): (cheby_mir::Profile, Host),
+    report: &mut TestReport,
+) -> Result<js::test::Program, Error> {
+    let build = |modules: &[JsModule<'_>]| {
+        let roots: Vec<TestRoot<'_>> = modules
+            .iter()
+            .flat_map(|&(_, _, module, ref tests)| {
+                tests.iter().map(move |&test| TestRoot { module, test })
+            })
+            .collect();
+        match js::test_build::build(Path::new("."), front, out, &roots, profile, None) {
+            Ok(Ok(files)) => Ok(files),
+            Ok(Err(diagnostics)) => Err(join_codes(&diagnostics)),
+            Err(error) => Err(error.message().to_owned()),
+        }
+    };
+    if let Ok(files) = build(modules) {
+        return js::test::Program::new(host, files, None);
+    }
+    // The module that does not build is found by building each alone.
+    modules.retain(|one| {
+        let Err(codes) = build(std::slice::from_ref(one)) else {
+            return true;
+        };
+        let (at, path, _, tests) = one;
+        if let Some(module) = report.modules.get_mut(*at) {
+            *module = not_built_module(path.clone(), tests, codes);
+        }
+        false
+    });
+    js::test::Program::new(host, build(modules).map_err(Error::new)?, None)
+}
 
 /// Runs std's tests `modules` on a JS host, with the output of each written
 /// when its turn has come, and puts their results into `report`.

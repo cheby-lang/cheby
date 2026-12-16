@@ -92,9 +92,9 @@ export const from_u16 = (n) => n;
 export const from_u32 = (n) => n;
 export const from_u64 = (n) => result(n);
 
-export const to_int = (n, data) => {
+export const to_int = (n, data, location) => {
   const v = value(n, data);
-  return BigInt.asIntN(64, v) === v ? $ok($intOfBig(v)) : $ErrNil;
+  return BigInt.asIntN(64, v) === v ? $ok($intOfBig(v, location)) : $ErrNil;
 };
 export const to_i64 = (n, data) => {
   const v = value(n, data);

@@ -375,7 +375,12 @@ impl UiTest {
     /// goldens are those of JS.
     #[must_use]
     pub fn is_js_only(&self) -> bool {
-        self.header.mode.runs() && self.header.flags.windows(2).any(|w| w == ["--target", "js"])
+        self.header.mode.runs()
+            && self
+                .header
+                .flags
+                .windows(2)
+                .any(|w| w == ["--target", "js"])
     }
 
     /// Whether the test runs on JS (D-2286): a test of `cheby run` or

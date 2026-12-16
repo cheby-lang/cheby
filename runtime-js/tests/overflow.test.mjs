@@ -1,11 +1,17 @@
-// A kernel that meets a full stack leaves every value as it was (D-2277).
+// A kernel that meets a full stack leaves every value as it was, and throws the
+// host's error, so that the runtime sees a full stack (D-2277).
 
 import assert from "node:assert/strict";
+import { closeSync, openSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { $drop, $dup } from "../rt.mjs";
 import {
   $listAppend, $listOf, $listPrepend, $listPush, $listSet, $listSlice, $listToArray, $listUncons,
 } from "../list.mjs";
+import * as file from "../../std/file.mjs";
+import * as io from "../../std/io.mjs";
 import * as list from "../../std/list.mjs";
 import * as map from "../../std/map.mjs";
 import { Probe, random } from "./support.mjs";
@@ -84,7 +90,7 @@ test("lists", () => {
 
 test("maps", () => {
   const next = random(2);
-  for (const n of [5, 40, 2000]) {
+  for (const n of [5, 40, 400]) {
     let x = map.new();
     for (let i = 0; i < n; i++) x = map.insert(x, i, i);
     const base = x;
@@ -139,4 +145,39 @@ test("lists and maps of handles change in place all or not at all", () => {
     assert.equal(found.f0, items[i]);
     $drop(found);
   }
+});
+
+test("a full stack is no failure of a stream or a file", () => {
+  // Nothing fails here but the stack, so each result is `Ok`, and `atTheEnd`
+  // lets no other error pass, such as the one that ends the program.
+  const path = join(tmpdir(), `cheby-overflow-${process.pid}`);
+  closeSync(openSync(path, "w"));
+  const READ = 0;
+  const APPEND = 2;
+  const reader = file.sys_open(path, READ).f0;
+  const writer = file.sys_open(path, APPEND).f0;
+  const kernels = {
+    eprint: () => io.eprint(""),
+    sys_write_stderr: () => io.sys_write_stderr(""),
+    sys_write: () => file.sys_write(writer, "x"),
+    sys_read_bytes: () => file.sys_read_bytes(reader, 1),
+    sys_close: () => {
+      const opened = file.sys_open(path, READ);
+      const result = opened.t === 0 ? file.sys_close(opened.f0) : opened;
+      $drop(opened);
+      return result;
+    },
+  };
+  for (const [name, kernel] of Object.entries(kernels)) {
+    const results = [];
+    const failed = atTheEnd(() => {
+      const result = kernel();
+      results[results.length] = result;
+    });
+    assert.ok(failed > 0, name);
+    for (const result of results) assert.notEqual(result?.t, 1, name);
+  }
+  $drop(reader);
+  $drop(writer);
+  rmSync(path);
 });

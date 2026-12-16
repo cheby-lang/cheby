@@ -228,14 +228,15 @@ impl<'a> BodyCx<'a, '_> {
                 // its caller's frame, which gives a deadlock line, the
                 // handle panic and a world line their location (D-861,
                 // D-856, D-2076, D-2081, D-2083).
-                let result = self.define(Repr::Value, Rvalue::Call { callee, args: ops })?;
+                let result =
+                    self.define_result(Repr::Value, ret_ty, Rvalue::Call { callee, args: ops })?;
                 self.terminate(Terminator::Return(Operand::Local(result)))?;
             } else {
                 self.terminate(Terminator::TailCall { callee, args: ops })?;
             }
             return Ok(None);
         }
-        let result = self.define(Repr::Value, Rvalue::Call { callee, args: ops })?;
+        let result = self.define_result(Repr::Value, ret_ty, Rvalue::Call { callee, args: ops })?;
         self.from_uniform(Operand::Local(result), ret_ty).map(Some)
     }
 

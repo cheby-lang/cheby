@@ -53,6 +53,8 @@ export class DiskInput {
     try {
       n = read(this.fd, block, this.next);
     } catch (e) {
+      // Only the host's calls throw an error with a code.
+      if (e.code === undefined) throw e;
       this.buffer.clear();
       this.buffer.finish(this.fail(e));
       return;

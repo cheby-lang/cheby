@@ -111,6 +111,17 @@ test("standard error joins standard output in order", () =>
     $drop(child);
     $drop(out);
     assert.equal(fs.readFileSync(path, "utf8"), "1\n2\n3\n4\n");
+    // A socket's path has 103 bytes at most on macOS.
+    const { env } = globalThis.process;
+    const before = env.TMPDIR;
+    env.TMPDIR = join(root, "long".repeat(30));
+    fs.mkdirSync(env.TMPDIR);
+    try {
+      assert.deepEqual(yield* output("sh", ["-c", script], { stderr: AS_STDOUT }), want);
+    } finally {
+      if (before === undefined) delete env.TMPDIR;
+      else env.TMPDIR = before;
+    }
   }));
 
 test("a child reads a file from where the program stopped", () =>

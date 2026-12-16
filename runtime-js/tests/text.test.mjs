@@ -59,6 +59,15 @@ test("an append leaves every value as it is", () => {
   }
 });
 
+test("a text of any length is reversed by code points", () => {
+  for (const n of [0, 1, 64, 65, 4095, 4096, 4097, 10_000]) {
+    const text = Array.from({ length: n }, (_, i) => String.fromCharCode(0x100 + (i % 0x2000))).join("");
+    const expected = text.split("").reverse().join("");
+    assert.equal(string.reverse(text), expected);
+    assert.equal(string.reverse(text + "😀"), "😀" + expected);
+  }
+});
+
 test("every integer that is pushed is read back", () => {
   const kinds = {
     i8: [-128, 127],

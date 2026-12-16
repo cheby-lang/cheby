@@ -6,6 +6,8 @@
 // Nothing here waits. Files and output are synchronous (D-2273), and the
 // only read of standard input, `readInput`, calls back.
 
+import { $isStackOverflow } from "./rt.mjs";
+
 // Which host it is
 
 const proc = globalThis.process;
@@ -112,10 +114,12 @@ export const $endProcess = (status) => {
 // Output
 
 /**
- * Writes all of `text` to the descriptor `fd`. A descriptor that was closed
- * when the program started takes everything (D-474). One that does not block
- * and is full is waited for, since another process may have made the shared
- * pipe or terminal so.
+ * Writes all of `text` to the descriptor `fd`, and returns null or the
+ * system's error. A descriptor that was closed when the program started takes
+ * everything (D-474). One that does not block and is full is waited for, since
+ * another process may have made the shared pipe or terminal so. Only the
+ * system's errors have a code: any other, such as that of a full stack, is no
+ * failed write and goes on.
  */
 const writeAll = (fd, text) => {
   let rest = text;
@@ -131,6 +135,7 @@ const writeAll = (fd, text) => {
     } catch (e) {
       if (e.code === "EAGAIN") Atomics.wait(still, 0, 0, 2);
       else if (e.code === "EBADF") return null;
+      else if (e.code === undefined) throw e;
       else if (e.code !== "EINTR") return e;
     }
   }
@@ -164,13 +169,14 @@ const consoleSink = (method) => {
   };
 };
 
-/** A function that `run` was given. Its throw is a failed write. */
+/** A function that `run` was given. Its throw is a failed write, except for a full stack. */
 const givenSink = (f) => ({
   write: (text) => {
     try {
       f(text);
       return null;
     } catch (e) {
+      if ($isStackOverflow(e)) throw e;
       return e instanceof Error ? e : new Error(String(e));
     }
   },
@@ -199,15 +205,18 @@ const put = (text) => {
     return out.text.length < LONGEST ? null : flush();
   }
   const line = out.text === "" && end === text.length ? text : out.text + text.slice(0, end);
-  out.text = text.slice(end);
-  return out.sink.write(line);
+  const rest = text.slice(end);
+  // Until the line is written nothing changes, since the stack may be full.
+  const e = out.sink.write(line);
+  out.text = rest;
+  return e;
 };
 
 const flush = () => {
   if (out.text === "") return null;
-  const text = out.text;
+  const e = out.sink.write(out.text);
   out.text = "";
-  return out.sink.write(text);
+  return e;
 };
 
 /**

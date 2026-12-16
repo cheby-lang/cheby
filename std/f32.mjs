@@ -21,7 +21,7 @@ export const parse = (text) => {
 };
 export const show = (x) => $textF32(x);
 
-export const truncate = (x) => $fitWhole(Math.trunc(x));
-export const round = (x) => $fitWhole($round(x));
-export const floor = (x) => $fitWhole(Math.floor(x));
-export const ceil = (x) => $fitWhole(Math.ceil(x));
+export const truncate = (x, location) => $fitWhole(Math.trunc(x), location);
+export const round = (x, location) => $fitWhole($round(x), location);
+export const floor = (x, location) => $fitWhole(Math.floor(x), location);
+export const ceil = (x, location) => $fitWhole(Math.ceil(x), location);

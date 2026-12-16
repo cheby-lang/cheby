@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn messages_are_found_among_what_foreign_code_writes() {
-        let mut unread = b"\x1em {\"begin\":0}\nraw\n\x1em {}\nhalf\x1em {\"st".to_vec();
+        let mut unread = b"\x1em {\"begin\":0}\nraw\n\x1em {}\nhalf\x1em {\"".to_vec();
         let message = |text: &str| Part::Message(text.as_bytes().to_vec());
         let raw = |text: &str| Part::Raw(text.as_bytes().to_vec());
         assert_eq!(
@@ -605,12 +605,12 @@ mod tests {
                 raw("half")
             ]
         );
-        unread.extend(b"dout\":\"a\"}\n");
+        unread.extend(b"stdout\":\"a\"}\n");
         assert_eq!(
             parts(&mut unread, b"\x1em "),
             [message("{\"stdout\":\"a\"}")]
         );
-        assert!(unread.is_empty());
+        assert_eq!(unread, b"");
     }
 
     #[test]

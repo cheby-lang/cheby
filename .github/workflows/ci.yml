@@ -46,8 +46,19 @@
 #   and `cheby_driver`'s runner and stuck-test modules in src/test.rs and
 #   the FIFO test in src/lifecycle_tests.rs. `cheby_jit`'s
 #   src/start_root_tests.rs is built there, and its one test is ignored.
-#   The harnesses follow tests/milestone (D-288); CI sets none of the
-#   strict-run variables (D-544).
+#   The harnesses follow tests/milestone (D-288); only the job `js` sets a
+#   strict-run variable (D-544).
+#   Every job that runs tests of `cheby_js` or `cheby_cli` installs Node 24,
+#   on which those run what they generate. The `@js` trials of the harnesses
+#   are left to the job `js`.
+# - `js`: the JavaScript target on Node 24 and on Bun 1.2, the oldest hosts
+#   it supports (D-2252, D-2286), on Linux: the tests of the runtime in
+#   runtime-js/tests, the `@js` trials of the conformance and UI harnesses,
+#   each a required test (`CHEBY_PENDING=require`), `cheby test --target js`
+#   end to end, and the standard library's tests.
+# - `browsers`: some examples, built for `js`, in headless Chromium, Firefox
+#   and WebKit, which Playwright installs (D-2286, `cargo xtask
+#   test-browsers`).
 # - `fmt`: rustfmt, once, because formatting does not depend on the platform.
 # - `lint`: the checks that are not Rust's, once (D-1560): spelling with
 #   `typos` (_typos.toml), TOML formatting with `taplo` (.taplo.toml), the
@@ -110,7 +121,7 @@
 # - The C compiler: `cheby_cli` links mimalloc as its global allocator
 #   (D-890), which libmimalloc-sys compiles from C during the build, as
 #   C++17 under MSVC. Every job that builds `cheby_cli` (`test`, `rc-naive`,
-#   `examples`, `bench`, `bench-gate` and `sanitize-cfg`) first runs
+#   `js`, `browsers`, `examples`, `bench`, `bench-gate` and `sanitize-cfg`) first runs
 #   `.github/actions/c-compiler`. It
 #   installs nothing: it names the image's compiler (gcc on Ubuntu, Xcode's
 #   clang on macOS, MSVC's `cl.exe` for the runner's architecture on
@@ -169,6 +180,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsqlite3-dev
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
       - run: cargo build --workspace --all-targets --locked
       # `cheby build` links the runtime archive next to `cheby`, which
       # nextest does not build (D-929).
@@ -176,7 +190,7 @@ jobs:
         run: cargo build -p cheby_rt_exe --locked
       - run: cargo clippy --workspace --all-targets --locked
       - name: Every test under cargo-nextest (D-1553, D-1558)
-        run: cargo xtask test --profile ci
+        run: cargo xtask test --profile ci -E 'not test(/@js$/)'
         env:
           CHEBY_HARNESS_SCALE: ${{ matrix.scale || 1 }}
       - name: Upload the JUnit report
@@ -306,7 +320,9 @@ jobs:
       - name: The runtime archive
         run: cargo build -p cheby_rt_exe --locked
       - name: UI tests under naive reference counting
-        run: CHEBY_RC=naive cargo xtask test --profile ci -E 'binary_id(cheby_cli::ui)'
+        run: >
+          CHEBY_RC=naive cargo xtask test --profile ci
+          -E 'binary_id(cheby_cli::ui) & not test(/@js$/)'
       # As in the `test` jobs (D-1559).
       - name: Render the JUnit report
         id: render
@@ -324,6 +340,75 @@ jobs:
           archive: false
       - name: The standard library's tests under naive reference counting
         run: CHEBY_RC=naive cargo xtask test-std
+
+  js:
+    name: js (${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [node, bun]
+    runs-on: ubuntu-24.04
+    env:
+      CHEBY_JS_HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.151
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.host == 'bun'
+        with:
+          bun-version: 1.2.23
+      - name: The JavaScript runtime's own tests
+        run: ${{ matrix.host == 'bun' && 'bun test' || 'node --test' }} runtime-js/tests/*.test.mjs
+      - name: The examples, the UI run tests and `cheby test` on the host
+        run: >
+          cargo xtask test --profile ci
+          -E '(binary_id(cheby_cli::conformance) | binary_id(cheby_cli::ui)) & test(/@js$/)
+          | binary_id(cheby_cli::js_test)'
+        env:
+          CHEBY_PENDING: require
+      # As in the `test` jobs (D-1559).
+      - name: Render the JUnit report
+        id: render
+        if: (success() || failure()) && hashFiles('target/nextest/ci/junit.xml') != ''
+        run: >
+          cargo xtask junit-report
+          --title 'js, ${{ matrix.host }}'
+          --html 'target/nextest/ci/junit-js-${{ matrix.host }}.html'
+          --summary "$GITHUB_STEP_SUMMARY"
+      - name: Upload the HTML report
+        if: (success() || failure()) && steps.render.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/nextest/ci/junit-js-${{ matrix.host }}.html
+          archive: false
+      - name: The standard library's tests on the host
+        run: cargo xtask test-std --target js --host '${{ matrix.host }}'
+
+  browsers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Playwright and its browsers
+        working-directory: tests/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium firefox webkit
+      - name: Examples in Chromium, Firefox and WebKit
+        run: cargo xtask test-browsers
 
   examples:
     name: examples (${{ matrix.name }})

@@ -170,6 +170,46 @@ test("a key that holds a function panics, also in an empty map", () => {
   }
 });
 
+test("upsert hashes the key where native does", () => {
+  Probe.live = 0;
+  const f = () => 1;
+  const full = map.insert(map.new(), 1, 1);
+  for (const upsert of [
+    map.upsert,
+    (m, k, update) => finish(map.upsert$s(m, k, suspending(update))),
+  ]) {
+    let calls = 0;
+    const update = () => {
+      calls++;
+      return new Probe(1);
+    };
+    // Before the update when the map has entries.
+    panicOf(() => upsert(full, f, update));
+    assert.equal(calls, 0);
+    // After it when the map is empty, and then the new value is released.
+    panicOf(() => upsert(map.new(), f, update));
+    assert.equal(calls, 1);
+    assert.equal(Probe.live, 0);
+  }
+});
+
+test("the update of an upsert may use maps, the same one as well", () => {
+  let x = map.new();
+  for (let i = 0; i < 500; i++) {
+    const before = x;
+    x = map.upsert(x, i, (old) => {
+      assert.equal(old.t, 1);
+      let other = before;
+      for (let k = 0; k < i % 5; k++) other = map.insert(other, 1000 + k, k);
+      return map.size(other);
+    });
+    assert.equal(map.size(before), i);
+    assert.equal(map.get(x, i).f0, i + (i % 5));
+  }
+  assert.equal(map.size(x), 500);
+  assert.equal(map.has_key(x, 1000), false);
+});
+
 test("100,000 entries are built, updated and read in little time", () => {
   const n = 100_000;
   const start = performance.now();

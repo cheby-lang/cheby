@@ -23,10 +23,10 @@ export const parse = (text) => {
 export const show = (x) => $textFloat(x);
 export const to_fixed = (x, digits) => $toFixed(x, digits);
 
-export const truncate = (x) => $fitWhole(Math.trunc(x));
-export const round = (x) => $fitWhole($round(x));
-export const floor = (x) => $fitWhole(Math.floor(x));
-export const ceil = (x) => $fitWhole(Math.ceil(x));
+export const truncate = (x, location) => $fitWhole(Math.trunc(x), location);
+export const round = (x, location) => $fitWhole($round(x), location);
+export const floor = (x, location) => $fitWhole(Math.floor(x), location);
+export const ceil = (x, location) => $fitWhole(Math.ceil(x), location);
 
 // IEEE 754 rounds a square root correctly, so the host's is the one.
 export const sqrt = (x) => Math.sqrt(x);

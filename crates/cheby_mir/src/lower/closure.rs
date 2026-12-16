@@ -167,7 +167,7 @@ impl BodyCx<'_, '_> {
             self.terminate(Terminator::TailCall { callee, args: ops })?;
             return Ok(None);
         }
-        let result = self.define(Repr::Value, Rvalue::Call { callee, args: ops })?;
+        let result = self.define_result(Repr::Value, ret_ty, Rvalue::Call { callee, args: ops })?;
         self.from_uniform(Operand::Local(result), ret_ty).map(Some)
     }
 

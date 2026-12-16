@@ -255,6 +255,38 @@ fn all_of_std_parses() {
     node("counted", &plain(&built, true), &["--check"]);
 }
 
+/// The emitter gives a kernel the place of its call exactly where the
+/// kernel's last parameter is `location`.
+#[test]
+fn the_kernels_that_take_a_location_get_one() {
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(std).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "mjs") {
+            continue;
+        }
+        let module = path.file_stem().unwrap().to_string_lossy().into_owned();
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            if let Some((name, rest)) = line
+                .strip_prefix("export const ")
+                .and_then(|l| l.split_once(" = ("))
+                && let Some((params, _)) = rest.split_once(") =>")
+                && params.split(", ").last() == Some("location")
+            {
+                found.push(format!("std::{module}::{name}"));
+            }
+        }
+    }
+    found.sort();
+    let mut expected: Vec<String> = super::js_call::LOCATED
+        .iter()
+        .flat_map(|(m, names)| names.iter().map(move |n| format!("{m}::{n}")))
+        .collect();
+    expected.sort();
+    assert_eq!(found, expected);
+}
+
 #[test]
 fn probe() {
     let Some(path) = std::env::var_os("CHEBY_JS_PROBE") else {

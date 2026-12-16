@@ -2,14 +2,15 @@
 
 One test per rule, grouped by spec chapter (D-275, [testing.md](../../docs/plan/testing.md#2-ui-tests)). A test is a single `.cheby` file, or a directory holding a whole package when the rule needs several modules or its own `cheby.toml`. Each test starts with `// @key: value` directives:
 
-| Directive    | Meaning                                                                                                                                    |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@mode`      | `check-pass`, `check-fail`, `parse-fail`, `run-pass` or `run-fail` (required)                                                              |
-| `@decisions` | decision-log entries the test pins, such as `D-244, D-245`, read by `cargo xtask coverage`                                                 |
-| `@milestone` | milestone in which the test must pass, `M1` by default                                                                                     |
-| `@exit`      | expected exit code of a `run-fail` test, `101` by default                                                                                  |
-| `@command`   | `test` makes a run test use `cheby test` (D-543), `build` makes it use `cheby build` and run the executable (D-1026); `run` is the default |
-| `@flags`     | words added after the subcommand in every mode, split at whitespace, such as `--deny-warnings` or `--target js`                            |
+| Directive      | Meaning                                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@mode`        | `check-pass`, `check-fail`, `parse-fail`, `run-pass` or `run-fail` (required)                                                               |
+| `@decisions`   | decision-log entries the test pins, such as `D-244, D-245`, read by `cargo xtask coverage`                                                  |
+| `@milestone`   | milestone in which the test must pass, `M1` by default                                                                                      |
+| `@exit`        | expected exit code of a `run-fail` test, `101` by default                                                                                   |
+| `@command`     | `test` makes a run test use `cheby test` (D-543), `build` makes it use `cheby build` and run the executable (D-1026); `run` is the default  |
+| `@flags`       | words added after the subcommand in every mode, split at whitespace, such as `--deny-warnings` or `--target js`                             |
+| `@native-only` | why a run test has no trial on JS, such as `the value is past 2^53`: what it pins is a difference of §12.4 or a part that only `native` has |
 
 Goldens sit next to the test: `.stderr` for diagnostics (required for `check-fail` and `parse-fail`) and `.stdout` for program output. `parse-fail` files must also be rejected by `tree-sitter-cheby` (`cargo xtask cross-check`). Record goldens with `cargo xtask bless`.
 
@@ -20,6 +21,20 @@ Goldens sit next to the test: `.stderr` for diagnostics (required for `check-fai
 With `// @command: test`, the goldens hold the output of `cheby test` (D-541): its report on standard output, and warnings or compile errors on standard error. A test that fails makes `cheby test` exit with 1, so such a UI test is `run-fail` with `// @exit: 1`; a compile error also exits with 1. A `name.stdin` file works as for `cheby run`; `cheby test` takes no program arguments, so a `name.args` file beside such a test is an error. The harness adds `--no-failure-file` after the test's `@flags`, unless they hold it, so no test writes `cheby.failures` into its package, and a test cannot use `--prune-failures`, which is a usage error beside it (D-1828, D-1976). A trial that leaves a `cheby.failures` in its package that the test did not ship, or changes one it shipped, fails, even when its goldens match.
 
 With `// @command: build`, a `run-pass` or `run-fail` test builds its package with `cheby build`, then runs the executable, and compares the same goldens as a run test (D-1026). It pins what `cheby build` reports, such as E0053 at build time, the names E0055 reserves and E0036's errors in the `[native]` table. The UI runner reads it from M3 on.
+
+## Run tests on JS
+
+Every run test also runs on a JS host, as the trial `<name>@js`, with the same goldens, since a program gives the same output on every target (D-232, D-2286). Its milestone is the test's own, or M4 when that is later. `cargo xtask bless` ignores the trial: goldens are written on `native`.
+
+- `CHEBY_JS_HOST` chooses the host, `node` or `bun`. Without it the host is `node`, and on a machine that has none the trials are ignored with a note. A host that the variable names must be there.
+- `// @native-only: <reason>` leaves the trial out. Use it only when the test pins something that §12.4 lists as different on JS, such as an `Int` past 2^53, or something only `native` has, such as the reuse report. When just one line of a test is such a thing, change the test instead.
+- A test whose `@flags` hold `--target js` runs only on JS: `<name>@js` is its one trial. Write its goldens by hand from the spec.
+- Two things are left out of the comparison. The frames of a `backtrace:` are the host's (D-2280). And a case of `std::property` whose token names a target has the choices of that target (D-1835, D-2047), so its token and the counts of cases and runs before it are not compared.
+
+```sh
+CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@js$/)'
+CHEBY_JS_HOST=bun CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@js$/)'
+```
 
 ## Input of run tests
 

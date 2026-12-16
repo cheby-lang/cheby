@@ -76,14 +76,20 @@ export const sys_std_stream = (which) => new File(which, null, true);
 export const sys_close = (file) => {
   checkMade(file);
   if (file.closed) return closed;
-  file.closed = true;
-  if (file.std) return done;
+  if (file.std) {
+    file.closed = true;
+    return done;
+  }
   try {
     fs.closeSync(file.fd);
   } catch (e) {
+    // Only the host's calls throw an error with a code.
+    if (e.code === undefined) throw e;
     // The descriptor is gone all the same.
-    if (e.code !== "EINTR") return osFailure(e);
+    file.closed = true;
+    return e.code === "EINTR" ? done : osFailure(e);
   }
+  file.closed = true;
   return done;
 };
 
@@ -139,6 +145,7 @@ const writeAll = (fd, data) => {
     try {
       at += fs.writeSync(fd, data, at, data.length - at);
     } catch (e) {
+      if (e.code === undefined) throw e;
       if (e.code !== "EINTR") return osFailure(e);
     }
   }

@@ -1,0 +1,25 @@
+// @mode: run-fail
+// @milestone: M4
+// @flags: --target js
+// @decisions: D-2267
+//! A throw of a foreign function is a panic of the calling fiber at the
+//! function's declaration, which a supervisor sees as any other (§12.5.2).
+
+import std::fiber
+import std::io
+
+@external(js, "./host.mjs", "fail")
+fn fail(how: String) -> Nil
+
+/// The message of the panic that `f` ends with.
+fn message_of(f: fn() -> Nil) -> String {
+  case fiber::scope(fn(_) { f() }) {
+    Ok(_) => "no panic"
+    Err(failure) => fiber::message(failure)
+  }
+}
+
+fn main() {
+  io::println(message_of(fn() { fail("text") }))
+  fail("error")
+}

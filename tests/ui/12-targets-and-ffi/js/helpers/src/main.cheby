@@ -1,0 +1,45 @@
+// @mode: run-pass
+// @milestone: M4
+// @flags: --target js
+// @decisions: D-2264, D-2265
+//! The helpers of `cheby:ffi` build and read the values that foreign code must
+//! not look into (§12.5.2).
+
+import std::bytes
+import std::io
+
+@external(js, "./host.mjs", "half")
+fn half(n: Int) -> Option<Int>
+
+@external(js, "./host.mjs", "orZero")
+fn or_zero(n: Option<Int>) -> Int
+
+@external(js, "./host.mjs", "parse")
+fn parse(text: String) -> Result<Float, String>
+
+@external(js, "./host.mjs", "isOk")
+fn is_ok(result: Result<Float, String>) -> Bool
+
+@external(js, "./host.mjs", "doubled")
+fn doubled(list: List<Int>) -> List<Int>
+
+@external(js, "./host.mjs", "halves")
+fn halves(list: List<Float>) -> List<Float>
+
+@external(js, "./host.mjs", "halves32")
+fn halves32(list: List<F32>) -> List<F32>
+
+@external(js, "./host.mjs", "reversed")
+fn reversed(data: bytes::Bytes) -> bytes::Bytes
+
+fn show<T>(value: T) -> Nil {
+  io::println("{value:?}")
+}
+
+fn main() {
+  show((half(8), half(7), or_zero(Some(3)), or_zero(None)))
+  show((parse("2"), parse("x"), is_ok(Ok(1.0)), is_ok(Err("no"))))
+  show((doubled([1, 2, 3]), doubled([])))
+  show((halves([1.0, 4.0]), halves32([1.0, 4.0])))
+  show(reversed(bytes::from_string("abc")) == bytes::from_string("cba"))
+}

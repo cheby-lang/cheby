@@ -1130,6 +1130,8 @@ pub struct Passes {
     /// Whether a closure's code is written inside the function that makes
     /// the closure, as on `js`, so that nothing else reads its captures.
     pub nested_closures: bool,
+    /// Whether an `Int` holds at most 53 bits, as on `js` (D-037).
+    pub safe_ints: bool,
 }
 
 impl Passes {
@@ -1138,6 +1140,7 @@ impl Passes {
         spec: true,
         unbox: true,
         nested_closures: false,
+        safe_ints: false,
     };
 
     /// The passes that `levers` leave on, for units lowered for `target`.
@@ -1147,6 +1150,7 @@ impl Passes {
             spec: levers.spec,
             unbox: levers.unbox,
             nested_closures: matches!(target, crate::Target::Js),
+            safe_ints: matches!(target, crate::Target::Js),
         }
     }
 }
@@ -1270,6 +1274,7 @@ fn optimize_inner(
     let mut tags = crate::simplify::Known::of(unit);
     tags.set_devirt(passes.spec);
     tags.set_nested_closures(passes.nested_closures);
+    tags.set_safe_ints(passes.safe_ints);
     if let Some((bodies, _)) = across {
         tags.set_consts(bodies.consts());
     }

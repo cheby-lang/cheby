@@ -306,6 +306,8 @@ impl Flow<'_, '_> {
             LayoutRef::Dict { .. } | LayoutRef::Desc { .. } | LayoutRef::DescNominal => {
                 Origin::NOTHING
             }
+            // The first field of a `dyn` value is its dictionary.
+            LayoutRef::Dyn if n == 0 => Origin::NOTHING,
             LayoutRef::Tuple(_) | LayoutRef::Dyn | LayoutRef::Builtin(_) => Origin::Of(vec![base]),
         }
     }

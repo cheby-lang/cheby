@@ -370,12 +370,9 @@ impl<'a> Unit<'a> {
             .get(object.id.index())
             .cloned()
             .ok_or_else(|| Ice::new("a static object without a name"))?;
-        let mut item = ItemCx::new(false);
-        let mut holds = Vec::new();
-        let value = self.static_value(object, &mut item, &mut holds)?;
+        let plain = self.static_body(object, false)?;
+        let counted = self.static_body(object, true)?;
         let home = (object.module != self.mir.path).then(|| object.module.clone());
-        let mut body = print::value(&value, item)?;
-        body.holds = holds;
         Ok(Item {
             name,
             home,
@@ -383,10 +380,27 @@ impl<'a> Unit<'a> {
             params: Vec::new(),
             ret: Ret::Uniform,
             entry: None,
-            makes_handles: false,
-            counted: None,
-            body,
+            makes_handles: plain.1,
+            counted: (counted.0 != plain.0).then_some(counted.0),
+            body: plain.0,
         })
+    }
+
+    /// The body of a static object, and whether its code can make a handle.
+    /// The code in a dictionary counts as any other does: the forwarder of a
+    /// `dyn` value takes the value out of its box and gives it away.
+    fn static_body(
+        &mut self,
+        object: &'a StaticObject,
+        counted: bool,
+    ) -> Result<(crate::record::Body, bool), Ice> {
+        let mut item = ItemCx::new(counted);
+        let mut holds = Vec::new();
+        let value = self.static_value(object, &mut item, &mut holds)?;
+        let makes = item.makes_handles;
+        let mut body = print::value(&value, item)?;
+        body.holds = holds;
+        Ok((body, makes))
     }
 
     /// The value of a static object. The functions inside it go to `holds`.

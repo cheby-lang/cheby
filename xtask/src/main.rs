@@ -43,6 +43,8 @@
 //!   warning in any std module (D-1955); `--release` builds them in the
 //!   release profile, and `--seed N`, a whole number from 0 to 2^53 - 1,
 //!   sets the seed of every std test's session, 0 by default (D-1983).
+//! - `test-browsers`: runs some examples, built for `js`, in headless
+//!   Chromium, Firefox and `WebKit` (D-2286; [`browsers`]).
 //! - `bench-compile`: compile-speed numbers on generated projects (I1,
 //!   D-247, plan §8.5), with the size of the code and its RC operations
 //!   (D-718).
@@ -69,6 +71,7 @@ mod affected;
 mod bench;
 mod bench_oqp11;
 mod bench_run;
+mod browsers;
 mod cache;
 mod cross_check;
 mod decisions;
@@ -191,6 +194,8 @@ enum Cmd {
         #[arg(long, value_parser = ["node", "bun"])]
         host: Option<String>,
     },
+    /// Run some examples, built for `js`, in headless browsers (D-2286)
+    TestBrowsers(browsers::Args),
     /// Measure compile speed on generated projects (D-247)
     BenchCompile(bench::Args),
     /// Measure the run time of the programs under `bench/runtime` (D-718)
@@ -247,6 +252,7 @@ fn main() -> ExitCode {
             host,
         } => js_host(&target, host.as_deref())
             .and_then(|js| test_std(filter.as_deref(), release, seed, js)),
+        Cmd::TestBrowsers(args) => browsers::run(&root, &args),
         Cmd::BenchCompile(args) => bench::run(&root, &args),
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),

@@ -370,7 +370,8 @@ const resolve = (program, variables) => {
       denied = true;
       fs.accessSync(path, fs.constants.X_OK);
       return path;
-    } catch {
+    } catch (e) {
+      if (e.code === undefined) throw e;
       // Not there, or not to be run. The next directory may have it.
     }
   }
@@ -411,10 +412,19 @@ const inherited = (fd, captured) => {
   return file;
 };
 
-/** A new path in the temporary directory. */
-const temporary = (what) => {
+/** A new path in the directory `root`. */
+const temporary = (what, root = $tempRoot()) => {
   const [a, b] = globalThis.crypto.getRandomValues(new Uint32Array(2));
-  return $builtin("path").join($tempRoot(), "cheby-" + what + "-" + a.toString(16) + b.toString(16));
+  return $builtin("path").join(root, "cheby-" + what + "-" + a.toString(16) + b.toString(16));
+};
+
+/** The most bytes of a socket's path on every system: macOS takes 103, and Linux 107. */
+const SOCKET_PATH = 103;
+
+/** A new path for a socket. A path in a temporary directory with a long name may be too long. */
+const socketPath = () => {
+  const path = temporary("pipe");
+  return globalThis.Buffer.byteLength(path) <= SOCKET_PATH ? path : temporary("pipe", "/tmp");
 };
 
 /**
@@ -437,7 +447,7 @@ const connected = (tell) => {
     server.close();
     tell(e, null, null);
   };
-  const path = temporary("pipe");
+  const path = socketPath();
   server.once("error", fail);
   server.listen(path, () => {
     const socket = net.connect(path);

@@ -1126,7 +1126,7 @@ fn run_js(
         Ok(cache) => cache,
         Err(code) => return code,
     };
-    let host = host.map(Into::into).unwrap_or_default();
+    let host = host.map_or_default(Into::into);
     let program = match cheby_driver::prepare_run_js(work.origin(), options, host, &cache) {
         Ok(cheby_driver::PreparedJs::Ready(program)) => program,
         Ok(cheby_driver::PreparedJs::CompileFailed(result)) => {
@@ -1192,7 +1192,7 @@ fn test(
             return out.error(NO_REUSE_ON_JS);
         }
         Ok(cheby_driver::Target::Js) => {
-            options.js = Some(host.map(Into::into).unwrap_or_default());
+            options.js = Some(host.map_or_default(Into::into));
         }
         Ok(cheby_driver::Target::Native) if host.is_some() => {
             return out.error("`--host` needs `--target js`");
