@@ -4198,7 +4198,7 @@ Goal: settle what the building of M4 needed to know. The user left these decisio
 
 Open:
 
-- The first CI run of the jobs `js` and `browsers`.
+- ~~The first CI run of the jobs `js` and `browsers`.~~ Done: it passed on 2026-12-16.
 - The plan items 4.8 and 4.9 of M4, which are not part of the JS target.
 
 Spec: §12.3, §12.5, §13.1 and `url.md` follow when the target passes its tests. The plan: `docs/plan/js-backend.md`.

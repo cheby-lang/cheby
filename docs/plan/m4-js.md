@@ -120,7 +120,7 @@ The JavaScript target, 4.1 to 4.4 and the JS sides of 4.6, 4.7 and 4.10, is buil
 | 4.1 Emitter                   | Done, with `--bundle`, `--minify`, source maps and TypeScript declarations (D-2256, D-2259, D-2297) |
 | 4.2 Suspension analysis       | Done, over the whole program at the link step (D-2281, D-2294, D-2309)                              |
 | 4.3 JS runtime                | Done: std's tests pass on Node 24 and 26 and on Bun 1.4 (D-2316)                                     |
-| 4.4 Cross-target conformance  | Built. The first CI run of its jobs is still to come                                                |
+| 4.4 Cross-target conformance  | Done. Its jobs `js` and `browsers` pass in CI                                                       |
 | 4.5 The LSP core              | Its status is in [m5-tooling.md](m5-tooling.md#status)                                              |
 | 4.6 Context values            | Done on both targets, but for the final reading of the cost gate                                    |
 | 4.7 Additions after M3        | Done on both targets                                                                                |
@@ -137,9 +137,7 @@ What exists for 4.1 to 4.4:
 
 `std::json` was measured as 4.3 asks, on a loaded machine: parsing 3.3 million characters took 759 ms on Node and 296 ms in a native release build. UTF-8 decoding was about 5% of it and garbage collection 41%, so the byte steps stay Cheby.
 
-Left for M4, beside 4.8 and 4.9:
-
-- A green CI run with the new jobs `js`, on Node 24 and on Bun, and `browsers`.
+The first CI run with the jobs `js`, on Node 24 and on Bun, and `browsers` passed with every other job: the CI run 49751332443 of `js-target` at `3effd36e`, on 2026-12-16. Left for M4 are 4.8, 4.9 and the cost gate of 4.6.
 
 The native side of 4.6, as it was built:
 
@@ -194,12 +192,12 @@ Wave 4 leaves the naming of the decisions inside `std::http` by the function the
 
 ## Exit criteria
 
-The criteria below that have no _State_ are met locally: std's tests and the UI run tests that they name pass on Node and on Bun 1.4. The exit also needs a green CI run and 4.8 and 4.9.
+The criteria below that have no _State_ are met locally: std's tests and the UI run tests that they name pass on Node and on Bun 1.4. The exit also needs 4.8, 4.9 and the cost gate of 4.6.
 
 - Every example passes on Node with the native goldens, except where the JS panics of §12.4 are the expected result and the example records it. _State:_ met locally on Node and Bun. 030 is an example of `native` alone, since its package brings C code.
 - Channel closing and handle drops happen at the same points on both targets, checked by dedicated UI run tests. _State:_ met locally, by the `@js` trials of the UI run tests and by `js_differential`, whose programs print every release.
 - An edit to one function body generates only the JS record of its module again, and the link step writes the files (D-2288, in place of D-2281's functions). _State:_ met, by the test `an_edit_builds_only_the_records_that_it_changes` of `cheby_driver`.
-- Node 24 and Bun run the conformance suite, the UI run tests and std's tests in CI. Browser support is checked with a smoke test in Chromium, Firefox and WebKit (D-2252, D-2286). _State:_ the jobs `js` and `browsers` are written. What `js` runs passes locally on Node and on Bun 1.4. The browser test passes locally in the three engines, 12 examples in each.
+- Node 24 and Bun run the conformance suite, the UI run tests and std's tests in CI. Browser support is checked with a smoke test in Chromium, Firefox and WebKit (D-2252, D-2286). _State:_ met by the first CI run of the jobs `js` and `browsers`, with Node 24 and Bun 1.4.5 and 12 examples in each of the three browser engines.
 - `cheby build --target js --bundle` builds every example into one file that passes its goldens on Node, and `--minify` changes no output (D-2256, D-2257). _State:_ met, read once by hand on 2026-12-16 on Node, for every example that runs to its end but 031, whose HTTP fixture only the harness starts. No test repeats it: the browser smoke test has eight examples as bundles, four of them minified.
 - `std::context`, clocks in context and seeded random streams pass their spec tests on native and on Node (D-1049).
 - `std::log` passes its spec tests on native and on Node. It has no `.mjs` file of its own (D-1614, D-1635).
