@@ -58,7 +58,7 @@ The crates depend on each other in pipeline order (D-284, D-465). The table list
 | `cheby_repl`         | `cheby_diag`, `cheby_driver`, `cheby_runtime`                                                                                                                                                                           |
 | `cheby_fmt`          | `cheby_diag`, `cheby_syntax`                                                                                                                                                                                            |
 | `cheby_lsp`          | `cheby_driver`, `cheby_syntax`, `cheby_fmt`, and the externals `lsp-server` and `lsp-types` (D-1351)                                                                                                                    |
-| `cheby_doc`          | `cheby_driver`                                                                                                                                                                                                          |
+| `cheby_doc`          | `cheby_diag`, `cheby_driver`, `cheby_syntax`, and the external `pulldown-cmark`                                                                                                                                         |
 | `cheby_pkg`          | `cheby_diag`, `cheby_package`                                                                                                                                                                                           |
 | `cheby_cli`          | `cheby_diag`, `cheby_driver`, `cheby_repl`, `cheby_fmt`, `cheby_lsp`, `cheby_doc`, `cheby_pkg`, `cheby_runtime`                                                                                                         |
 
@@ -93,10 +93,10 @@ Three rules shape the graph:
 | [`cheby_js`](cheby_js/README.md)                     | M4        | JavaScript emitter, linker with the suspension analysis, and bundler             |
 | [`cheby_fmt`](cheby_fmt/README.md)                   | M3, M5    | Formatter (`cheby fmt`); its later parts land beside M3 (D-1029)                 |
 | [`cheby_lsp`](cheby_lsp/README.md)                   | M5        | Language server: diagnostics, navigation, completion, inlays, constant values    |
-| [`cheby_doc`](cheby_doc/README.md)                   | M5        | Documentation generator (skeleton)                                               |
+| [`cheby_doc`](cheby_doc/README.md)                   | M5        | Documentation: the text of `cheby doc <path>` and the HTML pages of a package    |
 | [`cheby_pkg`](cheby_pkg/README.md)                   | M5        | Dependency resolution, lockfile and fetching                                     |
 
-The milestone column names the milestone that gives the crate its first real contents. Milestones are described in [`docs/plan/README.md`](../docs/plan/README.md). M1 to M3 are done, and M4 is in progress: the JavaScript target of `cheby build`, `run` and `test` works. `cheby_rt_exe`, `cheby_fmt` and `cheby_link` have their first contents, and `cheby build` links executables, which needs the runtime archive next to `cheby` (`cargo build -p cheby_rt_exe`, D-929). `cheby_lsp` has its contents ahead of M5: `cheby lsp` publishes diagnostics and serves hover, navigation, completion, signature help, inlay hints, semantic tokens, formatting and the values of constants, and its remaining waves, from rename on, follow (D-1354, D-1517). `cheby_doc`'s generator comes with M5.
+The milestone column names the milestone that gives the crate its first real contents. Milestones are described in [`docs/plan/README.md`](../docs/plan/README.md). M1 to M3 are done, and M4 is in progress: the JavaScript target of `cheby build`, `run` and `test` works. `cheby_rt_exe`, `cheby_fmt` and `cheby_link` have their first contents, and `cheby build` links executables, which needs the runtime archive next to `cheby` (`cargo build -p cheby_rt_exe`, D-929). `cheby_lsp` has its contents ahead of M5: `cheby lsp` publishes diagnostics and serves hover, navigation, completion, signature help, inlay hints, semantic tokens, formatting and the values of constants, and its remaining waves, from rename on, follow (D-1354, D-1517). `cheby_doc` writes the HTML pages of `cheby doc` (D-2440 to D-2442).
 
 ## Outside `crates/`
 

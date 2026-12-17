@@ -95,7 +95,7 @@ The report is written after the warnings and before anything runs. Its places ar
 
 `cheby run` and `cheby repl` produce no output files: they run code in memory with the JIT (D-007, D-019). Like every command, they may read and write the build cache ([§13.12.4](#13124-build-cache-and-standard-library)), and the JIT runs the same compiled code that `cheby build` links into an executable (D-254, D-255, D-914).
 
-`cheby new <name>` creates a directory `<name>` with a `cheby.toml` that has the name and version `0.1.0`, a `src/main.cheby` whose `main` prints a greeting, a `.gitignore` that lists `build/`, and an `AGENTS.md` with the toolchain's guide for coding agents, which `--no-guide` leaves out (D-1952). It prints nothing on success. With `--library`, the manifest also has `kind = "library"`, and `src/main.cheby` has one `pub` function and a test instead of `main` (D-1872). A name that is not a valid package name, `std` included, which [§7.1](07-modules-and-packages.md#71-packages) reserves, or a path that already exists, is a tool error that writes nothing, and a write that fails removes what the command created (D-1032, D-1214, D-1215).
+`cheby new <name>` creates a directory `<name>` with a `cheby.toml` that has the name and version `0.1.0`, a `src/main.cheby` whose `main` prints a greeting, a `.gitignore` that lists `build/`, and an `AGENTS.md` with the toolchain's guide for coding agents, which `--no-guide` leaves out (D-1952). It also has a directory `docs/` with a first page and a `.nojekyll`, and the manifest names `docs` in `[doc]`, so `cheby doc` writes its pages where GitHub Pages can publish them ([§13.10](#1310-documentation)). `--no-docs` leaves the directory and the table out (D-2443). It prints nothing on success. With `--library`, the manifest also has `kind = "library"`, and `src/main.cheby` has one `pub` function, with an example in its doc comment, and a test instead of `main` (D-1872, D-2443). A name that is not a valid package name, `std` included, which [§7.1](07-modules-and-packages.md#71-packages) reserves, or a path that already exists, is a tool error that writes nothing, and a write that fails removes what the command created (D-1032, D-1214, D-1215).
 
 ## 13.2 Project layout
 
@@ -142,6 +142,9 @@ geometry = { path = "../geometry" }
 time-limit = "10s"
 memory-limit = "1GiB"
 
+[doc]
+output = "docs"
+
 [runtime]
 fiber-stack = "16MiB"
 main-stack = "256MiB"
@@ -166,7 +169,8 @@ Here `json` and `json_next` are majors 1 and 2 of one repository, which are two 
 - The optional `[const-eval]` table raises or lowers the compile-time evaluation limits of [§13.9](#139-compile-time-evaluation) for the package (D-195). `time-limit` is an integer followed by `ms` or `s`, such as `"10s"`, and `memory-limit` is an integer followed by `KiB`, `MiB` or `GiB`, such as `"1GiB"` (D-536). The integer is written in decimal digits and may have leading zeros. It must be greater than zero, because a zero limit would fail every constant and no value means "no limit", and the limit in milliseconds or bytes must fit in 64 bits (D-616).
 - The optional `[runtime]` table sets the stack reservations of fibers on native targets ([§10.1](10-concurrency.md#101-fibers)) (D-125, D-660). `fiber-stack` is the reservation of every fiber that does not set its own, 8 MiB by default. `main-stack` is the reservation of the root fiber running `main`, of each test and of each REPL entry, 64 MiB by default in the reference implementation. A value has the form of `memory-limit`, must be from 1 MiB to 16 GiB, and is rounded up to whole pages. Only the table of the package being run, tested or built applies. In a dependency it is checked and has no effect. It has no effect on JS (D-660). An executable takes the table as it was when the executable was built, and does not read `cheby.toml` when it runs (D-927).
 - The optional `[native]` table lists the package's C sources, `sources`, and the system libraries it links, `libraries`, as [§12.5.4](12-targets-and-ffi.md#1254-native-code-in-packages) describes. It is allowed only when `targets` includes `native` (D-940).
-- The top-level keys are exactly `name`, `version`, `description`, `licences`, `kind`, `targets`, `[dependencies]`, `[overrides]`, `[const-eval]`, `[runtime]` and `[native]`, a dependency has only `git`, `tag` and `rev`, or only `path`, an override has only `path`, `[const-eval]` has only `time-limit` and `memory-limit`, `[runtime]` has only `fiber-stack` and `main-stack`, and `[native]` has only `sources` and `libraries`. Any other key is a compile error, so a misspelled key such as `verison` is never ignored silently (D-444, D-536, D-660, D-940, D-1851, D-1856). A value of the wrong form in `[const-eval]` or `[runtime]`, or a `[runtime]` value outside its range, is a compile error too (D-536, D-660).
+- The optional `[doc]` table has `output`, the directory where `cheby doc` writes its pages ([§13.10](#1310-documentation)), such as `"docs"`. It is relative to the package and must be inside it, other than the package's own directory and `src` (D-2441). In a dependency it has no effect.
+- The top-level keys are exactly `name`, `version`, `description`, `licences`, `kind`, `targets`, `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`, a dependency has only `git`, `tag` and `rev`, or only `path`, an override has only `path`, `[const-eval]` has only `time-limit` and `memory-limit`, `[doc]` has only `output`, `[runtime]` has only `fiber-stack` and `main-stack`, and `[native]` has only `sources` and `libraries`. Any other key is a compile error, so a misspelled key such as `verison` is never ignored silently (D-444, D-536, D-660, D-940, D-1851, D-1856). A value of the wrong form in `[const-eval]` or `[runtime]`, or a `[runtime]` value outside its range, is a compile error too (D-536, D-660).
 
 ## 13.4 Dependencies and lockfile
 
@@ -341,7 +345,7 @@ _Note:_ the reference implementation tests the REPL with transcripts in `tests/r
 `cheby test` compiles the package with its `test` blocks and runs them (D-055):
 
 - Every test runs as a root fiber, like `main`, in its own root scope ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-040, D-723). A test body has type `Nil` or `Result<Nil, E>`. A test passes if its body finishes without panicking and, for a `Result` body, returns `Ok` ([§4.7](04-declarations.md#47-tests)) (D-140).
-- Code examples in doc comments are compiled and run as tests ([§13.10](#1310-documentation)) (D-197).
+- The examples in doc comments are compiled and run as tests of the module they are in, with names such as `doc total` ([§13.10.1](#13101-examples-in-doc-comments)) (D-197, D-2438).
 - Tests run in parallel, at most as many at once as the scheduler has threads ([§10.2](10-concurrency.md#102-scheduling)), so `CHEBY_THREADS` bounds them as it bounds `cheby run` (D-658, D-723). They cannot interfere through shared data, because all data is immutable (D-004). Tests that run at once still share the process's state: standard input, whose lines they take in an unspecified order, and the scheduler's thread count. So one test's `runtime::set_thread_count` changes what the tests beside it observe and the bound of the tests started after it, which is read when each test starts (D-835).
 - Detached fibers that a test, or a fiber the test started, spawns end when the test ends: they are cancelled and unwind, in every build, and no user code runs while they do ([§10.4](10-concurrency.md#104-detached-fibers)) (D-723, D-782, D-799).
 - A deadlock in a test ([§10.4](10-concurrency.md#104-detached-fibers)) fails the test, whose failure block holds the deadlock report. The test's root scope is cancelled, so its fibers unwind, its detached fibers are then torn down as at the end of every test, and the other tests go on (D-724, D-859). A deadlock inside a case of a property fails that case instead ([§13.6.1](#1361-property-tests)) (D-1838).
@@ -591,10 +595,59 @@ Hash-based collections (`Map`, `Set`) may appear in constants, even though the h
 
 `cheby doc`, without an argument, generates HTML documentation for a package from its `pub` items and their `///` and `//!` doc comments (D-078):
 
-- Doc comments are Markdown.
+- Doc comments are Markdown. HTML in them is shown as text (D-2442).
 - The pages show each item's signature, the variants and fields of `exposed` types, and the interfaces each type satisfies structurally ([chapter 8](08-interfaces.md)).
-- Code blocks in doc comments are highlighted as Cheby.
-- Code examples in doc comments are compiled and run as tests by `cheby test`, so they cannot go stale (D-197).
+- Code blocks in doc comments are highlighted as Cheby, unless their tag names another language.
+- Code examples in doc comments are compiled and run as tests by `cheby test`, so they cannot go stale ([§13.10.1](#13101-examples-in-doc-comments)) (D-197).
+- Only `pub` items are shown, for a program as for a library, and only those of the package itself. The root module has a page, and so has each other module with a `pub` item (D-2440).
+- The pages are written to the directory that `-o DIR` names, else to `output` in the manifest's `[doc]` table ([§13.3](#133-manifest)), else to `build/doc`. The command prints the path of the first page, `index.html`, and `--open` also opens it in the browser (D-2441).
+- A later run replaces the files that `cheby doc` wrote and removes the pages of modules that are gone. A file that it did not write is never changed, and one that is in the way is a tool error (D-2441).
+- The same package gives the same files. They need no network and no server (D-2442).
+- A package with a compile error gets its diagnostics and status 1, and no page is written (D-2440).
+
+### 13.10.1 Examples in doc comments
+
+A fenced code block in a doc comment is an example when it has no tag, or when its tag starts with `cheby` or with one of the first four words below. `cheby test` compiles and runs it (D-197, D-2438). These words may follow `cheby`, with spaces or commas between them:
+
+| Word           | Meaning                                          |
+| -------------- | ------------------------------------------------ |
+| `no_run`       | check the example, and do not run it             |
+| `should_panic` | the example passes when it panics                |
+| `compile_fail` | the example passes when it has a compile error   |
+| `ignore`       | do nothing with the example                      |
+| `native`, `js` | the example exists only on the targets it names |
+
+Another word after `cheby` is a compile error, and so are two of the first four words together. A block with any other tag, such as `text` or `json`, is no example.
+
+Each example is compiled as a module of its own (D-2437):
+
+- It starts with an import of the documented module, unless it has one itself or imports another module under the same name.
+- Its imports and items come first. The rest is the body of a test ([§4.7](04-declarations.md#47-tests)), so its last expression has type `Nil` or `Result<Nil, E>`. The rest starts at the first line that is no import and no item, or at the first function that leaves out its result's type or a parameter's, which makes it a local function ([§5.8](05-expressions.md#58-local-named-functions)).
+- It sees what another module of the package sees, so a `priv` item is out of its reach.
+- It exists on the targets that its tag, the documented item and the module have in common.
+
+_Example:_
+
+```cheby
+/// The sum of `prices`.
+///
+/// ```
+/// assert prices::total([1, 2]) == 3
+/// ```
+///
+/// ```cheby should_panic
+/// import std::int
+///
+/// let _ = prices::total([int::max_value, 1])
+/// ```
+pub fn total(prices: List<Int>) -> Int {
+  list::fold(prices, 0, fn(sum, price) { sum + price })
+}
+```
+
+An example is a test of the documented module. Its name is `doc` and the documented item, such as `doc total`, `doc Shape::Circle` for a variant and `doc` for the module's own comment. Further examples of the same item are `doc total 2`, `doc total 3` and so on, counted with those that do not run. A `test` block inside an example is named after it, as `doc total: rounds down`. Filters, the report and `--format json` treat an example as any test ([§13.6](#136-tests)), and a diagnostic or panic names its line in the doc comment. Warnings in examples are not reported. Only `cheby test` reads examples: `cheby check`, `cheby build` and `cheby run` do not report what is wrong in one (D-2438).
+
+### 13.10.2 Looking an API up
 
 `cheby doc <path>` looks an API up and writes it to standard output as text (D-1947). It looks in the standard library and, inside a package, in the modules of the package and of the dependencies that its manifest names, each under the path that an import in the package writes for it. A module of the package shows every item. A module of the standard library or of a dependency shows the items that the package may name, and the constructors and fields of a type only when the package may see them ([§4.3](04-declarations.md#43-type-declarations)).
 
@@ -617,6 +670,13 @@ std::list::map
 pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>
 
   Returns the results of calling `f` on each element, in order.
+
+  ```cheby
+  import std::string
+
+  assert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]
+  assert list::map(["a", "bc"], string::length) == [1, 2]
+  ```
 ```
 
 ## 13.11 Language server

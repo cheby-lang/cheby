@@ -11,18 +11,18 @@ Each feature is weighed by four things, in this order:
 3. Its size, from S (days) to XL (a milestone).
 4. Whether it waits on another feature.
 
-Rank 1 is the next thing to start. Within a group, a lower rank goes first. Sizes are rough. "Design first" says whether a design session with log entries comes before code; "planned" means the plan files already hold that design.
+Rank 1 is the next thing to start. Within a group, a lower rank goes first. Sizes are rough. "Design first" says whether a design session with log entries comes before code; "planned" means the plan files already hold that design, and "Done" that the feature is built, with the decision to start reading from.
 
 ## Now
 
 | Rank | Feature                                                                                                                                                              | Area      | Size | Design first | Depends on       | Why this rank                                                                                                             |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- | ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| 1    | Property testing, waves 3 and 4, then merge                                                                                                                          | Testing   | M    | No, planned  | Nothing          | In flight; the `property` branch drifts further from `main` each week                                                     |
-| 2    | JS backend: emitter, suspension analysis, JS runtime, cross-target tests (M4 4.1 to 4.4), with bare ES module names in `@external(js, …)` passed through to the host | Milestone | XL   | Yes          | Nothing          | The critical path to v1; every new std module adds `.mjs` work to its exit list                                           |
+| 1    | Property testing, waves 3 and 4, then merge                                                                                                                          | Testing   | M    | Done, D-1832 | Nothing          | In flight; the `property` branch drifts further from `main` each week                                                     |
+| 2    | JS backend: emitter, suspension analysis, JS runtime, cross-target tests (M4 4.1 to 4.4), with bare ES module names in `@external(js, …)` passed through to the host | Milestone | XL   | Done, D-2252 | Nothing          | The critical path to v1; every new std module adds `.mjs` work to its exit list                                           |
 | 3    | Tail calls modulo cons                                                                                                                                               | Compiler  | M    | Done, D-2244 | Nothing          | Recursion that builds a list or tree runs in constant stack; the main friction of a language with no loops (D-002, D-015) |
 | 4    | LSP memory marks (W15, W16) and checkpoint 3                                                                                                                         | Tooling   | M    | Done, D-2436 | Nothing          | Reuse lens, `tail` marks and ownership hover; no other editor shows these                                                 |
-| 5    | Deterministic simulation testing: a seeded scheduler under `cheby test`                                                                                              | Testing   | L    | Yes          | Property testing | Turns races in fiber code into failures that replay; seeded streams and fixed clocks already exist (D-1047, D-1048)       |
-| 6    | `cheby doc` HTML and doc examples run as tests                                                                                                                       | Tooling   | M    | Partly       | Nothing          | Two M5 exit criteria; checks every std doc example                                                                        |
+| 5    | Deterministic simulation testing: a seeded scheduler under `cheby test`                                                                                              | Testing   | L    | Done, D-1832 | Property testing | Turns races in fiber code into failures that replay; seeded streams and fixed clocks already exist (D-1047, D-1048)       |
+| 6    | `cheby doc` HTML and doc examples run as tests                                                                                                                       | Tooling   | M    | Done, D-2437 | Nothing          | Two M5 exit criteria; checks every std doc example                                                                        |
 | 7    | Decide `memo::fix` with this year's Advent of Code cases                                                                                                             | Std       | S    | Yes          | Nothing          | The note said "reconsider after AoC 2026"; the evidence is fresh now                                                      |
 
 ## Next
@@ -99,5 +99,5 @@ D-057 rules out macros and derive in v1, so neither is listed.
 ## Not features, but open
 
 - No release is tagged. The only tag is `nightly`. Cutting v0.1.0 waits for its own decision (D-2114).
-- `property` is the only branch with work that `main` lacks.
-- Leftovers: 28 `worktree-agent-*` branches from the performance round, three `w*-bench` branches on origin, `lsp-before-rebase`, `core-before-trailer-rewrite`, `design/std-context`, and one locked agent worktree under `.claude/worktrees/`.
+- No branch but the bench branches below has work that `main` lacks, apart from those still in review.
+- Leftovers: three `w*-bench` branches on origin.
