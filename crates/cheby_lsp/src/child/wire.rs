@@ -49,6 +49,8 @@ use cheby_driver::analysis::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::ownership::OwnershipSection;
+
 /// The schema this build writes and reads: `--schema` and the document's
 /// `schema` (D-1410). It guards against a stale `current_exe` after an
 /// upgrade under a running server.
@@ -179,10 +181,9 @@ pub struct Sections {
     /// `--want constants`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub constants: Option<Section<ConstantsSection>>,
-    /// `--want ownership`: O §7.2's `files`. The W15 wave gives it its
-    /// type; until then it is read and written as raw JSON.
+    /// `--want ownership` (D-1416).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ownership: Option<serde_json::Value>,
+    pub ownership: Option<Section<OwnershipSection>>,
 }
 
 /// One section's outcome.
@@ -713,14 +714,14 @@ mod tests {
     }
 
     #[test]
-    fn reader_ignores_unknown_keys_and_takes_ownership_as_json() {
+    fn reader_ignores_unknown_keys_and_takes_an_empty_ownership_section() {
         let text = r#"{"schema":1,"status":"ok","front":"clean","later":true,
-            "sections":{"ownership":{"files":[]},"reuse":{"status":"skipped","reason":"x"}}}"#;
+            "sections":{"ownership":{"status":"ok","files":[]},"reuse":{"status":"skipped","reason":"x"}}}"#;
         let envelope = Envelope::parse(text.as_bytes()).expect("parses");
         assert_eq!(envelope.front, Some(Front::Clean));
         assert_eq!(
             envelope.sections.ownership,
-            Some(serde_json::json!({ "files": [] }))
+            Some(Section::Ok(OwnershipSection { files: Vec::new() }))
         );
     }
 

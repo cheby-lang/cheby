@@ -7,10 +7,12 @@
 
 use std::path::Path;
 
+use cheby_driver::analysis::TextSize;
 use lsp_types::{Hover, HoverContents, HoverParams, MarkupContent, MarkupKind};
 use serde_json::Value;
 
-use crate::features::ide::hover::{StdDocs, hover as hover_at, source};
+use crate::features::ide::hover::{HoverText, StdDocs, hover as hover_at, source};
+use crate::features::ide::memory;
 use crate::features::{Analyzed, HandlerOutput, RequestCx, RequestError, params};
 use crate::text::lines::LspLines;
 use crate::text::uri::{normalize, uri_to_path};
@@ -76,7 +78,14 @@ fn answer(
     let doc = source(&analyzed.snapshot, path)?;
     let lines = LspLines::new(doc.text, doc.bom);
     let offset = lines.offset(doc.text, position, cx.encoding);
-    let found = hover_at(analyzed, &doc, offset, std, cx.constants.as_deref())?;
+    let found = hover_at(analyzed, &doc, offset, std, cx.constants.as_deref());
+    let found = match (found, memory_notes(cx, analyzed, path, offset)) {
+        (Some(mut found), Some(memory)) => {
+            found.notes.extend(memory.notes);
+            found
+        }
+        (found, memory) => found.or(memory)?,
+    };
     let kind = if caps.markdown {
         MarkupKind::Markdown
     } else {
@@ -89,6 +98,23 @@ fn answer(
         }),
         range: Some(lines.range(doc.text, found.range, cx.encoding)),
     })
+}
+
+/// What the memory facts say at `offset` of the document at `path`
+/// (D-1421): lines that follow the other notes, or a hover of their own on
+/// a token that has none, such as the bracket of a tuple.
+fn memory_notes(
+    cx: &RequestCx<'_>,
+    analyzed: &Analyzed,
+    path: &Path,
+    offset: TextSize,
+) -> Option<HoverText> {
+    let snapshot = &*analyzed.snapshot;
+    let facts = cx.memory.get(snapshot.root())?;
+    let file = snapshot.file_of(path)?;
+    let view = snapshot.module_at(file)?;
+    let marks = memory::marks(snapshot, view, facts)?;
+    memory::hover(view, &marks, snapshot.source(file)?.text(), offset)
 }
 
 #[cfg(test)]

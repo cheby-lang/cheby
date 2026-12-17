@@ -844,6 +844,7 @@ fn handled(pkg: &Pkg, links: bool, std_dir: Option<&Path>) -> Value {
         std: &StdService::none(),
         uris: &UriMap::new(),
         constants: None,
+        memory: crate::features::MemoryByRoot::new(),
         reports: None,
     };
     let env = NavEnv {

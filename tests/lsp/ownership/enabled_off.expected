@@ -1,0 +1,41 @@
+== diagnostics
+{}
+
+== execute cheby.showOwnershipReport
+{
+  "answer": null,
+  "showDocument": [],
+  "showMessage": [
+    "info: cheby: there are no memory facts for this text. They are read when a package with no errors is saved."
+  ]
+}
+
+== src/main.cheby:8:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn pair(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `lsp_test`."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 7
+    },
+    "start": {
+      "character": 3,
+      "line": 7
+    }
+  }
+}
+
+== src/main.cheby inlayHint
+[
+  "14:9 type `: Int`",
+  "14:12 type `: Int`"
+]
+
+== src/main.cheby viewOwnership
+null
+
+== src/main.cheby viewMir
+null

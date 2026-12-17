@@ -6,7 +6,9 @@
 //! arguments. A run lens runs a command the client runs, `cheby.runTest`
 //! or `cheby.runMain` (D-1378), whose one argument is `{ "command": argv,
 //! "cwd": cwd }`, its paths plain paths in the platform's form (D-2167).
-//! `lenses.enable` off answers `null`, run lenses included, as
+//! A memory lens runs `cheby.showOwnership` with the document's URI and
+//! the function's name (D-1378), and `ownership.lens` picks the functions
+//! that have one (D-1376, D-1420). `lenses.enable` off answers `null`, run lenses included, as
 //! `semanticTokens.enabled: false` does (D-1376); `lenses.interfaces` and
 //! `lenses.provides` turn their providers off. A document the snapshot
 //! has no module for answers `null` too.
@@ -22,10 +24,11 @@ use lsp_types::{CodeLens, CodeLensParams, Command};
 use serde_json::{Value, json};
 
 use crate::features::handlers::explain::NOOP_COMMAND;
+use crate::features::handlers::memory::SHOW_COMMAND;
 use crate::features::ide::lenses::{LensCommand, LensCx, lenses};
 use crate::features::{Analyzed, HandlerOutput, RequestCx, RequestError, params};
 use crate::text::lines::{Bom, LspLines};
-use crate::text::uri::{normalize, uri_to_path};
+use crate::text::uri::{normalize, path_to_uri, uri_to_path};
 
 /// `textDocument/codeLens`, class `Doc` (module doc).
 ///
@@ -69,6 +72,10 @@ pub(crate) fn code_lens(
         provides: settings.provides,
         client_commands: &cx.settings.client_commands,
         root: (!snapshot.is_single_file()).then(|| snapshot.root()),
+        memory: cx
+            .memory
+            .get(snapshot.root())
+            .map(|facts| (&**facts, cx.settings.ownership.lens)),
     };
     let answer: Vec<CodeLens> = lenses(&lcx)
         .into_iter()
@@ -92,7 +99,7 @@ pub(crate) fn code_lens(
 /// # Errors
 ///
 /// `Failed` for a run lens whose `cwd` is not UTF-8, which JSON cannot
-/// carry.
+/// carry, and for a memory lens whose path has no URI.
 pub(crate) fn command(title: String, command: LensCommand) -> Result<Command, RequestError> {
     Ok(match command {
         LensCommand::Noop => Command {
@@ -100,6 +107,16 @@ pub(crate) fn command(title: String, command: LensCommand) -> Result<Command, Re
             command: NOOP_COMMAND.to_owned(),
             arguments: None,
         },
+        LensCommand::ShowOwnership { path, item } => {
+            let uri = path_to_uri(&path).map_err(|_| {
+                RequestError::Failed(format!("the path {} has no URI", path.display()))
+            })?;
+            Command {
+                title,
+                command: SHOW_COMMAND.to_owned(),
+                arguments: Some(vec![json!(uri.as_str()), json!(item)]),
+            }
+        }
         LensCommand::Client { command, argv, cwd } => {
             let cwd = cwd.to_str().ok_or_else(|| {
                 RequestError::Failed(format!("the folder {} is not UTF-8", cwd.display()))

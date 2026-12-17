@@ -31,6 +31,15 @@
 //!   snapshot changes the text a value is read against
 //!   ([`Server::recheck_constant_hints`]). Only with the row on and a
 //!   client that takes the request, and at most once per change.
+//! - The memory marks are the other results that hints and lenses show.
+//!   When a run's facts differ from the ones shown, or they are dropped,
+//!   the client is asked for both again (`Server::recheck_memory`). An edit
+//!   asks for nothing: the client asks for an edited document's hints
+//!   itself, and a mark elsewhere stays, since its function has not changed
+//!   (D-1422).
+//! - `cheby/ownershipStatus` goes out at the end of a turn that changed
+//!   the state of a package's ownership job or how its last run ended, to
+//!   a client with `experimental.chebyOwnershipStatus` (D-2380).
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,7 +59,9 @@ use super::effects::Effect;
 use super::progress::IdleParams;
 use super::schedule::RunState;
 use super::state::Doc;
-use super::{ClientCaps, Outgoing, Server, Settings, codes};
+use super::{
+    ClientCaps, Outgoing, OwnershipInlays, OwnershipLens, OwnershipTail, Server, Settings, codes,
+};
 use crate::ServerOptions;
 use crate::text::uri::{normalize, path_to_uri, uri_to_path};
 
@@ -65,6 +76,7 @@ fn child_env<'a>(
     ChildEnv {
         exe: options.child.as_deref(),
         evaluate: settings.constants.evaluate,
+        ownership: settings.ownership.enabled,
         timeout: Duration::from_secs(settings.constants.child_timeout_seconds),
         target: settings.analysis.target,
         progress: caps.work_done_progress,
@@ -248,8 +260,112 @@ impl Server {
             let files = self.children.report_files(&root, &paths);
             self.republish_child(&root, &files);
         }
-        // A run's values, or its marks, may have changed (D-1679).
-        self.recheck_constant_hints(Recheck::Values);
+        // A run's values, or its marks, may have changed (D-1679), and so
+        // may the memory facts. One refresh covers both.
+        let constants = self.recompute_constant_hints(Recheck::Values);
+        let memory = self.recheck_memory();
+        if constants || memory {
+            self.request("workspace/inlayHint/refresh", Value::Null, Outgoing::Ignore);
+        }
+    }
+
+    /// Looks again at each package's memory facts, asks the client for its
+    /// lenses again when a package whose lens it was sent has others now,
+    /// and returns whether to ask for its hints again too.
+    fn recheck_memory(&mut self) -> bool {
+        let packages = &self.packages;
+        let mut changed: Vec<PathBuf> = Vec::new();
+        self.shown_memory
+            .retain(|root, _| packages.contains_key(root));
+        for root in packages.keys() {
+            let facts = self.children.memory(root);
+            let same = match (self.shown_memory.get(root), &facts) {
+                (Some(shown), Some(facts)) => Arc::ptr_eq(shown, facts) || shown.same_marks(facts),
+                (None, None) => true,
+                (Some(_), None) | (None, Some(_)) => false,
+            };
+            if !same {
+                changed.push(root.clone());
+            }
+            match facts {
+                Some(facts) => {
+                    self.shown_memory.insert(root.clone(), facts);
+                }
+                None => {
+                    self.shown_memory.remove(root);
+                }
+            }
+        }
+        if self.settings.ownership.lens != OwnershipLens::Off
+            && let Some(root) = changed
+                .iter()
+                .find(|root| self.lenses_served.contains(*root))
+        {
+            self.refresh_lenses_of(root);
+        }
+        !changed.is_empty() && self.memory_hints_on()
+    }
+
+    /// Whether the memory or tail inlay rows are on and the client takes
+    /// `workspace/inlayHint/refresh`.
+    fn memory_hints_on(&self) -> bool {
+        let ownership = &self.settings.ownership;
+        self.caps.inlay_refresh
+            && self.settings.inlay_hints.enable
+            && (ownership.inlays != OwnershipInlays::Off || ownership.tail != OwnershipTail::Off)
+    }
+
+    /// Whether some package has memory facts, so that a change of
+    /// `ownership.*` changes what the client shows.
+    pub(crate) fn shows_memory(&self) -> bool {
+        !self.shown_memory.is_empty()
+    }
+
+    /// `cheby.refreshOwnership` (D-1378): reads the memory facts of the
+    /// package that holds `path`, or of every package, again now.
+    pub(crate) fn refresh_ownership(&mut self, path: Option<&Path>) {
+        let root = path.map(|path| {
+            self.docs
+                .get(path)
+                .and_then(|doc| doc.root.clone())
+                .unwrap_or_else(|| path.to_path_buf())
+        });
+        self.children
+            .refresh_ownership(root.as_deref(), Instant::now());
+    }
+
+    /// Sends `cheby/ownershipStatus` for each package whose ownership job
+    /// changed since the last one: `{ "root", "state", "last" }`, with
+    /// `state` `idle`, `waiting` or `running` and `last` how the last run
+    /// ended, as `cheby/status` words it, or `null`. Only with
+    /// `experimental.chebyOwnershipStatus` (D-1378, D-2380).
+    pub(crate) fn send_ownership_status(&mut self) {
+        if !self.caps.ownership_status {
+            return;
+        }
+        let packages = &self.packages;
+        self.ownership_sent
+            .retain(|root, _| packages.contains_key(root));
+        let mut notices = Vec::new();
+        for root in packages.keys() {
+            let Some((state, last)) = self.children.ownership_notice(root) else {
+                continue;
+            };
+            let Ok(uri) = path_to_uri(root) else {
+                continue;
+            };
+            let params = json!({ "root": uri.as_str(), "state": state, "last": last });
+            if self.ownership_sent.get(root) != Some(&params) {
+                self.ownership_sent.insert(root.clone(), params.clone());
+                notices.push(params);
+            }
+        }
+        for params in notices {
+            self.apply(Effect::Notify {
+                method: "cheby/ownershipStatus",
+                params,
+            });
+        }
     }
 
     /// A report of the package at `root` was published: keep its files,

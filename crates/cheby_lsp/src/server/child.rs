@@ -8,7 +8,7 @@
 //!
 //! | Point         | `constants` (W9)                                 | `ownership` (W15)                 |
 //! | ------------- | ------------------------------------------------ | --------------------------------- |
-//! | Runs when     | the report is clean: on save, first clean report | any save, first open              |
+//! | Runs when     | the report is clean: on save, first clean report | any save, first clean report      |
 //! | Dirty buffers | do not stop it (S-27)                            | do not stop it                    |
 //! | New save      | kill, wait [`COALESCE`], run                     | `again`: one more run after it    |
 //! | Windows       | never spawned (D-1414)                           | yes                               |
@@ -87,6 +87,8 @@
 //! sets [`ConstValues::evaluating`], kept in step with [`ChildState`],
 //! and hover then says that the constants are being evaluated (D-1511).
 //!
+//! The ownership half of [`Children`] is in [`super::ownership`].
+//!
 //! The logic is on [`Children`], which reads the server only through a
 //! [`ChildEnv`] and answers with an [`Outbox`], so its tests need no
 //! server. The `Server` methods that apply it are in `child_loop`.
@@ -94,7 +96,10 @@
 //! `CHEBY_LSP_CHILD_FIXTURE` names a file of canned child documents that
 //! stand in for spawning, so hover on constants is tested in process and
 //! on Windows. The file holds one [`Envelope`] or a JSON array of them:
-//! the process's `n`th run takes the `n`th, and the last repeats. It is
+//! the process's `n`th run takes the `n`th, and the last repeats. A document
+//! with an ownership section is the ownership job's, and the rest are the
+//! constants job's, each job with a count of its own; with no document of
+//! its own, the ownership job does not run. The file is
 //! read again at each run, and its paths are relative to the package
 //! root, as the child's are. The variable is read only under
 //! `cfg(debug_assertions)`, so a release server never takes results from
@@ -117,10 +122,12 @@ use lsp_types::MessageType;
 use serde_json::{Value, json};
 
 use super::effects::Effect;
+use super::ownership::OwnershipRuns;
 use super::progress::{Progress, ProgressToken};
 use crate::child::MAX_TEXT;
 use crate::child::wire::{
-    ConstantsSection, Envelope, Front, Section, Status, SymbolData, WireDiagnostic, WireSeverity,
+    ConstantsSection, Envelope, Front, Section, Sections, Status, SymbolData, WireDiagnostic,
+    WireSeverity,
 };
 
 /// How long a save waits before its child starts, so that format-on-save
@@ -134,7 +141,6 @@ pub(crate) const STDOUT_CAP: usize = 67_108_864;
 pub(crate) const STDERR_CAP: usize = 65_536;
 
 /// The ownership job's time limit (D-1411).
-#[expect(dead_code, reason = "W15 starts the ownership job")]
 pub(crate) const OWNERSHIP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The ownership job's `-j` (D-1411).
@@ -152,8 +158,7 @@ const CONSTANTS_TITLE: &str = "Evaluating constants";
 pub(crate) enum ChildJob {
     /// `--want constants`.
     Constants,
-    /// `--want ownership`: the W15 wave's.
-    #[expect(dead_code, reason = "W15 starts the ownership job")]
+    /// `--want ownership`.
     Ownership,
 }
 
@@ -185,7 +190,7 @@ pub(crate) enum ChildState {
 
 impl ChildState {
     /// The state's name for `cheby/status`.
-    const fn name(&self) -> &'static str {
+    pub(super) const fn name(&self) -> &'static str {
         match self {
             Self::Idle => "idle",
             Self::Waiting { .. } => "waiting",
@@ -212,7 +217,6 @@ pub(crate) struct Running {
     pub deadline: Instant,
     /// Ownership: a save came during the run, so one more follows it
     /// (D-1411). Constants never set it: a save kills instead.
-    #[expect(dead_code, reason = "W15 reads it for the ownership job")]
     pub again: bool,
     /// Its `$/progress` token, when the client takes progress (D-1415).
     pub progress: Option<ProgressToken>,
@@ -299,8 +303,10 @@ pub(crate) struct LastRun {
 pub(crate) struct PackageChild {
     /// The constants job.
     pub constants: ChildState,
-    /// The ownership job (W15).
+    /// The ownership job.
     pub ownership: ChildState,
+    /// The ownership job's results and what decides its next run.
+    pub owned: OwnershipRuns,
     /// The last constants run cut short by its time limit or its stdout
     /// cap: no new run for the same key of the text on disk (A §11.5,
     /// D-1493).
@@ -443,6 +449,8 @@ pub(crate) struct ChildEnv<'a> {
     pub exe: Option<&'a Path>,
     /// `constants.evaluate`.
     pub evaluate: bool,
+    /// `ownership.enabled`.
+    pub ownership: bool,
     /// `constants.childTimeoutSeconds`.
     pub timeout: Duration,
     /// `analysis.target`, which the constants child checks for as `cheby
@@ -477,6 +485,8 @@ pub(crate) struct Children {
     pub next_run: u64,
     /// Canned documents in place of spawning, in a debug build only.
     pub fixture: Option<PathBuf>,
+    /// How many canned documents each job took.
+    fixture_runs: BTreeMap<ChildJob, u64>,
     /// The packages that were busy, or saved, since their last
     /// `cheby/idle` (`progress`).
     pub idle_owed: BTreeSet<PathBuf>,
@@ -484,7 +494,7 @@ pub(crate) struct Children {
     /// waits for an event, not for the timer.
     scheduled_at: Option<Instant>,
     /// [`Children::kill_all`] ran (`shutdown`): nothing comes due again.
-    closed: bool,
+    pub(super) closed: bool,
     sender: Sender<ChildDone>,
     receiver: Receiver<ChildDone>,
 }
@@ -511,6 +521,7 @@ impl Children {
             progress: Progress::default(),
             next_run: 0,
             fixture: fixture_from(cfg!(debug_assertions), std::env::var_os(FIXTURE_VAR)),
+            fixture_runs: BTreeMap::new(),
             idle_owed: BTreeSet::new(),
             scheduled_at: None,
             closed: false,
@@ -527,6 +538,14 @@ impl Children {
     /// The sender a reader thread takes.
     pub(crate) fn sender(&self) -> Sender<ChildDone> {
         self.sender.clone()
+    }
+
+    /// The next canned document of `job` in `fixture`.
+    pub(super) fn canned(&mut self, fixture: &Path, job: ChildJob) -> ChildOutcome {
+        let count = self.fixture_runs.entry(job).or_default();
+        let run = *count;
+        *count = count.saturating_add(1);
+        fixture_outcome(fixture, job, run)
     }
 
     /// Whether a constants child can run for a package under `env`: the
@@ -627,6 +646,7 @@ impl Children {
             return;
         }
         let runs = facts.is_package && self.can_run(env);
+        let owns = facts.is_package && self.can_own(env);
         let package = self.packages.entry(root.to_path_buf()).or_default();
         package.is_package = facts.is_package;
         package.has_constants = facts.has_constants;
@@ -657,6 +677,7 @@ impl Children {
             .filter(|(path, _)| !report.held.contains(*path))
             .map(|(path, file)| (path.clone(), Arc::clone(file)))
             .collect();
+        package.own_on_report(owns, now);
         if !runs || !report.clean {
             return;
         }
@@ -688,7 +709,8 @@ impl Children {
     /// the one its running constants child started from, or from the last
     /// run's when none runs, kills the child and makes a run due after
     /// [`COALESCE`] (D-1411, D-1494). Unchanged text leaves a running
-    /// child and a due run as they are. Ownership is the W15 wave's.
+    /// child and a due run as they are. An ownership run comes due too, or
+    /// follows the one that runs (D-1411).
     fn on_save_unsynced(
         &mut self,
         root: &Path,
@@ -705,7 +727,8 @@ impl Children {
         let Some(package) = self.packages.get_mut(root) else {
             return;
         };
-        if runs && package.evaluates {
+        let evaluates = runs && package.evaluates;
+        if evaluates || package.owned.runs {
             // A file the latest report does not know yet, such as a new
             // module, is read too, by this key and the next ones until a
             // report comes, so a later save of another file compares the
@@ -714,12 +737,13 @@ impl Children {
                 .read
                 .extend(saved.iter().filter(|path| reads(root, path)).cloned());
             let key = disk_key(&package.read);
+            package.own_on_save(key, now);
             let since = match &package.constants {
                 ChildState::Running(running) => Some(running.key),
                 ChildState::Waiting { .. } => package.due_key.or(package.last_key),
                 ChildState::Idle => package.last_key,
             };
-            if since == Some(key) {
+            if evaluates && since == Some(key) {
                 // Nothing comes due. With no run waiting, the text on disk
                 // is the last run's, such as after an undo saved back to
                 // it, so that run's readings stand (D-1501). A waiting
@@ -730,7 +754,9 @@ impl Children {
                 }
                 return;
             }
-            package.due_key = Some(key);
+            if evaluates {
+                package.due_key = Some(key);
+            }
         }
         if let ChildState::Running(running) = std::mem::take(&mut package.constants) {
             let took = now.saturating_duration_since(running.started);
@@ -740,7 +766,7 @@ impl Children {
                 took,
             });
         }
-        if runs && package.evaluates {
+        if evaluates {
             package.constants = ChildState::Waiting {
                 due: now.checked_add(COALESCE).unwrap_or(now),
             };
@@ -760,6 +786,7 @@ impl Children {
         if self.closed {
             return;
         }
+        self.own_on_settings(env, now, out);
         let can_run = self.can_run(env);
         let roots: Vec<PathBuf> = self.packages.keys().cloned().collect();
         for root in roots {
@@ -816,7 +843,11 @@ impl Children {
     /// whose report is not clean waits for the next clean report, as
     /// [`Children::on_settings`] has it.
     fn on_target_unsynced(&mut self, env: &ChildEnv<'_>, now: Instant, out: &mut Outbox) {
-        if self.closed || !self.can_run(env) {
+        if self.closed {
+            return;
+        }
+        self.own_on_target(now, out);
+        if !self.can_run(env) {
             return;
         }
         for package in self.packages.values_mut() {
@@ -845,9 +876,11 @@ impl Children {
         }
     }
 
-    /// Kills what passed its time limit, then starts the earliest due run
-    /// when no constants child runs in the process (A §11.4, §11.5).
+    /// Kills what passed its time limit, then starts every due ownership
+    /// run, and the earliest due constants run when no constants child runs
+    /// in the process (A §11.4, §11.5).
     fn schedule_unsynced(&mut self, env: &ChildEnv<'_>, now: Instant, out: &mut Outbox) {
+        self.own_schedule(env, now, out);
         let expired: Vec<PathBuf> = self
             .packages
             .iter()
@@ -945,7 +978,7 @@ impl Children {
         self.next_run = self.next_run.saturating_add(1);
         if let Some(fixture) = self.fixture.clone() {
             package.last_key = Some(key);
-            let outcome = fixture_outcome(&fixture, run);
+            let outcome = self.canned(&fixture, ChildJob::Constants);
             self.finish(root, outcome, Some(0), now, now, out);
             return;
         }
@@ -987,7 +1020,8 @@ impl Children {
 
     /// A child's output ended. Output of a run that was killed is dropped.
     fn on_done_unsynced(&mut self, done: ChildDone, now: Instant, out: &mut Outbox) {
-        if done.job != ChildJob::Constants {
+        if done.job == ChildJob::Ownership {
+            self.own_on_done(done, now, out);
             return;
         }
         let Some(package) = self.packages.get_mut(&done.root) else {
@@ -1263,7 +1297,7 @@ impl Children {
         }
         json!({
             "constants": constants,
-            "ownership": state(&package.ownership),
+            "ownership": package.owned.status(state(&package.ownership), editor),
             "notEvaluated": why_not,
         })
     }
@@ -1370,12 +1404,12 @@ fn reads(root: &Path, path: &Path) -> bool {
 }
 
 /// `d` in whole milliseconds, cut at `u64::MAX`.
-fn millis(d: Duration) -> u64 {
+pub(super) fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// `stderr`'s text after a colon, or nothing when it is empty.
-fn stderr_tail(stderr: &str) -> String {
+pub(super) fn stderr_tail(stderr: &str) -> String {
     let stderr = stderr.trim();
     if stderr.is_empty() {
         String::new()
@@ -1408,7 +1442,12 @@ fn clear_results(root: &Path, package: &mut PackageChild, out: &mut Outbox) {
 }
 
 /// Kills a running child, waits for it, and ends its progress.
-fn end_running(running: Running, progress: &mut Progress, message: &str, out: &mut Outbox) {
+pub(super) fn end_running(
+    running: Running,
+    progress: &mut Progress,
+    message: &str,
+    out: &mut Outbox,
+) {
     let Running {
         mut child,
         progress: token,
@@ -1422,7 +1461,7 @@ fn end_running(running: Running, progress: &mut Progress, message: &str, out: &m
 
 /// `Child::kill` then `wait` (A §11.5). A kill fails only for a process
 /// that already ended, which is the goal, and `wait` then reaps it.
-fn stop(child: &mut Child) {
+pub(super) fn stop(child: &mut Child) {
     drop(child.kill());
     drop(child.wait());
 }
@@ -1437,7 +1476,7 @@ fn constants_jobs() -> usize {
 /// Starts `cheby -j N __backend` for `job` at `root`, with reader threads
 /// that send a [`ChildDone`] on `sender` (A §11.4). `target` is
 /// `analysis.target`, passed as `--target` when set (D-1489).
-fn spawn(
+pub(super) fn spawn(
     exe: &Path,
     root: &Path,
     job: ChildJob,
@@ -1530,23 +1569,40 @@ fn read_output(
     Ok(())
 }
 
-/// The `run`th canned document of the fixture file (module docs).
-fn fixture_outcome(path: &Path, run: u64) -> ChildOutcome {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) => return ChildOutcome::Io(format!("{FIXTURE_VAR}: {e}")),
+/// The canned documents of `job` in the fixture file (module docs).
+///
+/// # Errors
+///
+/// The text of a file that cannot be read or is not JSON.
+pub(super) fn canned_documents(path: &Path, job: ChildJob) -> Result<Vec<Value>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{FIXTURE_VAR}: {e}"))?;
+    let documents = match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Array(documents)) => documents,
+        Ok(document) => vec![document],
+        Err(e) => return Err(format!("{FIXTURE_VAR}: {e}")),
     };
-    let stdout = match serde_json::from_str::<Value>(&text) {
-        Ok(Value::Array(documents)) => {
-            let n = usize::try_from(run).unwrap_or(usize::MAX);
-            documents
-                .get(n)
-                .or_else(|| documents.last())
-                .map_or_default(Value::to_string)
-        }
-        Ok(document) => document.to_string(),
-        Err(e) => return ChildOutcome::Io(format!("{FIXTURE_VAR}: {e}")),
+    let of = |document: &Value| match document.pointer("/sections/ownership") {
+        Some(section) if !section.is_null() => ChildJob::Ownership,
+        Some(_) | None => ChildJob::Constants,
     };
+    Ok(documents
+        .into_iter()
+        .filter(|document| of(document) == job)
+        .collect())
+}
+
+/// The `run`th canned document of `job` in the fixture file (module
+/// docs).
+fn fixture_outcome(path: &Path, job: ChildJob, run: u64) -> ChildOutcome {
+    let documents = match canned_documents(path, job) {
+        Ok(documents) => documents,
+        Err(e) => return ChildOutcome::Io(e),
+    };
+    let n = usize::try_from(run).unwrap_or(usize::MAX);
+    let stdout = documents
+        .get(n)
+        .or_else(|| documents.last())
+        .map_or_default(Value::to_string);
     ChildOutcome::Exited {
         status: Some(0),
         stdout: stdout.into_bytes(),
@@ -1555,20 +1611,20 @@ fn fixture_outcome(path: &Path, run: u64) -> ChildOutcome {
 }
 
 /// `relative`, a `/` path of the child, under `root`.
-fn absolute(root: &Path, relative: &str) -> PathBuf {
+pub(super) fn absolute(root: &Path, relative: &str) -> PathBuf {
     relative
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .fold(root.to_path_buf(), |path, segment| path.join(segment))
 }
 
-/// Why a document gives no constants section: a line for the log, if
+/// Why a document gives no section of its job: a line for the log, if
 /// any, and the outcome for `cheby/status`.
-struct Unusable {
+pub(super) struct Unusable {
     /// The log line's level and text.
-    log: Option<(MessageType, String)>,
+    pub log: Option<(MessageType, String)>,
     /// The outcome.
-    outcome: String,
+    pub outcome: String,
     /// The child skipped evaluation because the saved files have
     /// front-end errors: nothing failed (D-1497).
     front_errors: bool,
@@ -1585,10 +1641,14 @@ impl Unusable {
     }
 }
 
-/// The constants section of an `ok` document whose front end was clean,
-/// with the hash of each file it read by its `/` path, `cheby.toml`'s
-/// included.
-fn usable(envelope: Envelope) -> Result<(ConstantsSection, BTreeMap<String, Hash128>), Unusable> {
+/// The section `pick` takes, `name`'s, of an `ok` document whose front end
+/// was clean, with the hash of each file it read by its `/` path,
+/// `cheby.toml`'s included.
+pub(super) fn usable<T>(
+    envelope: Envelope,
+    name: &str,
+    pick: fn(Sections) -> Option<Section<T>>,
+) -> Result<(T, BTreeMap<String, Hash128>), Unusable> {
     if envelope.schema != crate::child::wire::SCHEMA {
         return Err(Unusable::failed(format!(
             "the child wrote schema {}, not {}",
@@ -1606,7 +1666,7 @@ fn usable(envelope: Envelope) -> Result<(ConstantsSection, BTreeMap<String, Hash
         }
     }
     let front_errors = envelope.front == Some(Front::Errors);
-    let section = match envelope.sections.constants {
+    let section = match pick(envelope.sections) {
         Some(Section::Ok(section)) => section,
         // The saved files do not check, or the child cannot evaluate.
         Some(Section::Skipped { reason }) => {
@@ -1618,9 +1678,9 @@ fn usable(envelope: Envelope) -> Result<(ConstantsSection, BTreeMap<String, Hash
         }
         Some(Section::Failed { message }) => return Err(Unusable::failed(message)),
         None => {
-            return Err(Unusable::failed(
-                "the document has no constants section".to_owned(),
-            ));
+            return Err(Unusable::failed(format!(
+                "the document has no {name} section"
+            )));
         }
     };
     if front_errors {
@@ -1656,7 +1716,7 @@ fn apply_envelope(
             format!("constants of {}: {text}", root.display()),
         ));
     };
-    let (section, hashes) = match usable(envelope) {
+    let (section, hashes) = match usable(envelope, "constants", |sections| sections.constants) {
         Ok(usable) => usable,
         Err(unusable) => {
             let values = Arc::make_mut(&mut package.values);

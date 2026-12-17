@@ -12,7 +12,7 @@
 //!
 //! Every hint is computed over whole bodies and only then limited to the
 //! request's range, so a range never changes which hints exist, only which
-//! are sent. The memory and tail rows (X §7.3) are not here.
+//! are sent. The memory and tail rows (X §7.3) are `ide::memory`'s.
 //!
 //! A constant's value shows only while it reads current (D-1510), and
 //! nothing shows in any other state: an inlay is read at a glance, and
@@ -769,7 +769,7 @@ fn is_pipe(node: SyntaxNode<'_>) -> bool {
 
 /// Whether `node` is the right side of a `|>`, a stage that the piped
 /// value is passed to.
-fn is_pipe_stage(node: SyntaxNode<'_>) -> bool {
+pub(crate) fn is_pipe_stage(node: SyntaxNode<'_>) -> bool {
     node.parent()
         .filter(|&parent| is_pipe(parent))
         .and_then(BinExpr::cast)
@@ -788,7 +788,7 @@ fn is_inner_pipe(node: SyntaxNode<'_>) -> bool {
 }
 
 /// The range of `node` from its first to its last significant token.
-fn node_significant(node: SyntaxNode<'_>) -> TextRange {
+pub(crate) fn node_significant(node: SyntaxNode<'_>) -> TextRange {
     let significant =
         |t: &cheby_syntax::SyntaxToken<'_>| !t.kind().is_trivia() && t.kind() != K::NEWLINE;
     let mut tokens = node.tokens().filter(significant);

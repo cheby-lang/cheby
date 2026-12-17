@@ -28,6 +28,7 @@ mod child;
 mod child_loop;
 mod docs;
 mod effects;
+mod ownership;
 mod pool;
 mod progress;
 mod publish;
@@ -64,9 +65,12 @@ use self::child::Children;
 pub(crate) use self::child::{ConstReading, ConstValues};
 use self::child_loop::{Recheck, ShownConstants};
 pub(crate) use self::effects::Effect;
+pub(crate) use self::ownership::MemoryFacts;
 use self::pool::{QueryDone, QueryPool};
 use self::schedule::{JobTexts, Parked, Served};
-pub(crate) use self::settings::Settings;
+pub(crate) use self::settings::{
+    Inlays as OwnershipInlays, Lens as OwnershipLens, Settings, Tail as OwnershipTail,
+};
 use self::state::{Doc, Once, Package};
 use self::watch::Watch;
 use crate::ServerOptions;
@@ -212,6 +216,11 @@ pub(crate) struct Server {
     /// from, while the row is on and the client takes
     /// `workspace/inlayHint/refresh` (D-1679, `child_loop`).
     shown_constants: BTreeMap<PathBuf, ShownConstants>,
+    /// By package root, the memory facts its hints and lenses were last
+    /// asked for with (`child_loop`).
+    shown_memory: BTreeMap<PathBuf, Arc<MemoryFacts>>,
+    /// By package root, the last `cheby/ownershipStatus` sent.
+    ownership_sent: BTreeMap<PathBuf, Value>,
     /// The package roots a `textDocument/codeLens` was sent off for since
     /// the last `workspace/codeLens/refresh`, while the client takes the
     /// refresh: a new snapshot of one of them asks the client for its
@@ -312,6 +321,8 @@ pub(crate) fn serve(connection: Connection, options: ServerOptions) -> Result<En
         children: Children::new(),
         generations: BTreeMap::new(),
         shown_constants: BTreeMap::new(),
+        shown_memory: BTreeMap::new(),
+        ownership_sent: BTreeMap::new(),
         lenses_served: BTreeSet::new(),
         #[cfg(test)]
         test: TestSwitches::default(),
@@ -465,6 +476,7 @@ impl Server {
             self.end_idle_sessions();
             self.sync_sweeps();
             self.schedule_children();
+            self.send_ownership_status();
             self.send_idle();
         }
     }
@@ -699,8 +711,15 @@ impl Server {
             settings.diagnostics.explain_links != self.settings.diagnostics.explain_links;
         // `clientCommands` decides the run lenses (D-2167), so it refreshes
         // them as `lenses.*` does (A §12.3, R-5).
+        let (was, now) = (&self.settings.ownership, &settings.ownership);
+        // The memory marks move only when there are some. `enabled` gives
+        // or drops them, which `recheck_memory` sees.
+        let marks = self.shows_memory();
+        let inlays_changed =
+            inlays_changed || marks && (now.inlays != was.inlays || now.tail != was.tail);
         let lenses_changed = settings.lenses != self.settings.lenses
-            || settings.client_commands != self.settings.client_commands;
+            || settings.client_commands != self.settings.client_commands
+            || marks && now.lens != was.lens;
         self.settings = Arc::new(settings);
         if target_changed {
             self.mark_all_dirty();

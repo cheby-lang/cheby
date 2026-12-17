@@ -31,6 +31,7 @@
 mod api;
 mod backend_query;
 mod inputs;
+mod ownership;
 mod plain;
 mod session;
 mod snapshot;
@@ -84,9 +85,14 @@ pub use crate::std_lib::{item_names as std_item_names, items_of as std_items_of}
 pub use api::{ApiIndex, ApiItem, ApiModule, ApiOrigin, api_index};
 pub use backend_query::{
     BackendError, BackendFile, BackendJob, BackendRequest, BackendResult, ConstDiagnostic,
-    ConstValue, ConstantsOut, FrontOutcome, Section, backend_query, cut_text,
+    ConstValue, ConstantsOut, FrontOutcome, OwnedModule, OwnershipOut, Section, backend_query,
+    cut_text,
 };
 pub use inputs::{Overlay, OverlayFile, TextOrigin};
+pub use ownership::{
+    AllocOutcome, CaptureFact, CopyCost, CopyReason, DropFact, Fact, FactKind, ItemFacts, MirText,
+    ParamFact, TailKind, Tier, item_key, item_ranges,
+};
 pub use plain::{
     InputsKey, NormMap, Placed, PlainDiagnostic, PlainEdit, PlainHelp, PlainLabel, exact_key,
     normalize, normalized_key, plain,

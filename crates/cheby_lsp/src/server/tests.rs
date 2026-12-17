@@ -325,7 +325,13 @@ fn advertised(encoding: &str) -> Value {
             "codeActionKinds": ["quickfix", "refactor.rewrite", "source.organizeImports", "source.fixAll.cheby", "source"],
             "resolveProvider": true,
         },
-        "executeCommandProvider": { "commands": ["cheby.explain", "cheby.noop"] },
+        "executeCommandProvider": { "commands": [
+                "cheby.explain",
+                "cheby.noop",
+                "cheby.showOwnership",
+                "cheby.showOwnershipReport",
+                "cheby.refreshOwnership",
+            ] },
         "foldingRangeProvider": true,
         "hoverProvider": true,
         "completionProvider": {
@@ -1029,6 +1035,8 @@ fn a_swept_change_reruns_the_constants() {
     // No `didChangeWatchedFiles`: the server sweeps (D-1374).
     let params = package.params(&json!({
         "capabilities": { "experimental": { "chebyIdle": true } },
+        // The fake counts every child, so only the constants' runs.
+        "initializationOptions": { "ownership": { "enabled": false } },
     }));
     let (mut client, _) = Client::start_with(params, Vec::new(), Some(exe));
     open(&client, &package.at("src/main.cheby"), SOURCE, 1);
@@ -1498,4 +1506,130 @@ fn constant_values_refresh_the_inlay_hints() {
         [1, 2, 2, 3, 3, 4, 5, 5]
     );
     assert_eq!(constant_refreshes(false, MAIN, EDITED), [0; 8]);
+}
+
+/// Two ownership documents of `package`: one with no facts, and the one
+/// the child gives.
+fn with_and_without_facts(package: &Temp) -> [crate::child::wire::Envelope; 2] {
+    let facts = crate::child::answer(crate::child::Args {
+        schema: crate::child::wire::SCHEMA,
+        root: package.at(""),
+        target: None,
+        want: "ownership".to_owned(),
+        max_text: 0,
+        mir: None,
+    });
+    let mut without = facts.clone();
+    without.sections.ownership = Some(crate::child::wire::Section::Ok(
+        crate::child::ownership::OwnershipSection { files: Vec::new() },
+    ));
+    [without, facts]
+}
+
+/// D-1422, D-2149, D-2378, D-2379, D-2380: facts that change refresh the
+/// hints and the lenses once, here after `cheby.refreshOwnership`, an edit
+/// that only moves a marked function refreshes no hints, and a client with
+/// `experimental.chebyOwnershipStatus` hears of the job. The first canned
+/// document has no facts, and the second is a real one, read in process, so
+/// this runs on Windows too.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the fixture is read only in a debug build (S-24)"
+)]
+fn memory_facts_refresh_the_marks_and_notify_their_status() {
+    const MAIN: &str = "//! Root.\n\nfn pair(n: Int) -> (Int, Int) {\n  (n, n)\n}\n\nfn main() {\n  \
+                        let _ = pair(1)\n}\n";
+    let package = Temp::package("memory_refresh", &[("src/main.cheby", MAIN)]);
+    let documents = with_and_without_facts(&package);
+    let tools = Temp::package("memory_refresh_fixture", &[]);
+    let fixture = tools.at("fixture.json");
+    std::fs::write(&fixture, serde_json::to_string(&documents).unwrap()).unwrap();
+    // SAFETY: nextest runs each test in a process of its own (D-1553), and
+    // no other thread of this one runs yet: the server starts below and
+    // reads the variable when it starts.
+    unsafe {
+        std::env::set_var(super::child::FIXTURE_VAR, &fixture);
+    }
+    let path = package.at("src/main.cheby");
+    let params = package.params(&json!({
+        "capabilities": {
+            "workspace": {
+                "inlayHint": { "refreshSupport": true },
+                "codeLens": { "refreshSupport": true },
+            },
+            "experimental": { "chebyIdle": true, "chebyOwnershipStatus": true },
+        },
+        "initializationOptions": {
+            "analysis": { "debounceMs": 0 },
+            "ownership": { "lens": "all", "inlays": "all" },
+        },
+    }));
+    let (mut client, _) = Client::start(params, Vec::new());
+    let count = |client: &Client| {
+        ["workspace/inlayHint/refresh", "workspace/codeLens/refresh"].map(|method| {
+            client
+                .requests
+                .iter()
+                .filter(|r| r.method == method)
+                .count()
+        })
+    };
+    let last = |client: &Client| {
+        let mut notes = client.notifications.iter();
+        let note = notes.rfind(|note| note.method == "cheby/ownershipStatus")?;
+        Some((note.params["state"].clone(), note.params["last"].clone()))
+    };
+    open(&client, &path, MAIN, 1);
+    while last(&client) != Some((json!("idle"), json!("ok: 0 functions, 0 marks"))) {
+        next_idle(&mut client);
+    }
+    let document = json!({ "textDocument": { "uri": uri(&path) } });
+    let lenses = |client: &mut Client| {
+        let answer = client
+            .request("textDocument/codeLens", document.clone())
+            .unwrap();
+        let lenses = answer.as_array().unwrap().iter();
+        lenses
+            .map(|lens| lens["command"]["title"].as_str().unwrap().to_owned())
+            .filter(|title| title.starts_with("memory"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lenses(&mut client), Vec::<String>::new());
+    client.settings();
+    let [hints_before, lenses_before] = count(&client);
+    client
+        .request(
+            "workspace/executeCommand",
+            json!({ "command": "cheby.refreshOwnership", "arguments": [uri(&path)] }),
+        )
+        .unwrap();
+    while last(&client) != Some((json!("idle"), json!("ok: 2 functions, 0 marks"))) {
+        next_idle(&mut client);
+    }
+    client.settings();
+    assert_eq!(count(&client), [hints_before + 1, lenses_before + 1]);
+    assert_eq!(lenses(&mut client), ["memory: 1 allocation"]);
+
+    let moved = MAIN.replace("Root.", "Root.\n//! Edited.");
+    change(&client, &path, &moved, 2);
+    client.wait_publish(&path, |p| p["version"] == 2);
+    next_idle(&mut client);
+    client.settings();
+    assert_eq!(count(&client)[0], hints_before + 1);
+    let range = json!({
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 9, "character": 0 },
+    });
+    let answer = client
+        .request(
+            "textDocument/inlayHint",
+            json!({ "textDocument": { "uri": uri(&path) }, "range": range }),
+        )
+        .unwrap();
+    let hint = &answer[0];
+    assert_eq!(hint["label"], " allocates", "{answer}");
+    let end = json!({ "line": 4, "character": 8 });
+    assert_eq!(hint["position"], end, "{answer}");
+    client.stop();
 }

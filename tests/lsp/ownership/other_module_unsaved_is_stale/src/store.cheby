@@ -1,0 +1,7 @@
+//! A list that grows at its end.
+
+import std::list
+
+pub fn add(items: List<Int>, item: Int) -> List<Int> {
+  list::append(items, [item])
+}

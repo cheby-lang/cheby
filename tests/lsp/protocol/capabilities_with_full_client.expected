@@ -36,7 +36,10 @@
     "executeCommandProvider": {
       "commands": [
         "cheby.explain",
-        "cheby.noop"
+        "cheby.noop",
+        "cheby.showOwnership",
+        "cheby.showOwnershipReport",
+        "cheby.refreshOwnership"
       ]
     },
     "foldingRangeProvider": true,

@@ -1,0 +1,38 @@
+== diagnostics
+{}
+
+== src/main.cheby:6:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn both(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `app`.\n\nMemory: 1 allocation."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 5
+    },
+    "start": {
+      "character": 3,
+      "line": 5
+    }
+  }
+}
+
+== src/main.cheby:11:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn pair(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `app`.\n\nMemory: 1 allocation."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 10
+    },
+    "start": {
+      "character": 3,
+      "line": 10
+    }
+  }
+}

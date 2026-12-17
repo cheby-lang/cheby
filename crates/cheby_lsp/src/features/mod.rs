@@ -42,7 +42,7 @@ use serde_json::Value;
 
 use self::stdlib::StdService;
 use crate::server::codes;
-use crate::server::{ClientCaps, ConstValues, Effect, Settings};
+use crate::server::{ClientCaps, ConstValues, Effect, MemoryFacts, Settings};
 use crate::text::lines::{Bom, LspLines, PositionEncoding};
 use crate::text::uri::UriMap;
 
@@ -180,6 +180,9 @@ impl CancelToken {
     }
 }
 
+/// The memory facts of packages, by root.
+pub(crate) type MemoryByRoot = BTreeMap<PathBuf, Arc<MemoryFacts>>;
+
 /// What every handler may read besides its target (A §3.3). Its fields
 /// come from values the main loop moved into the job, so a handler never
 /// reads the main loop's state.
@@ -200,6 +203,11 @@ pub(crate) struct RequestCx<'a> {
     /// mode, Windows (D-1414), `constants.evaluate` off, or a request on
     /// a std document.
     pub constants: Option<Arc<ConstValues>>,
+    /// The memory facts of the request's package, or of every package for a
+    /// workspace request, by package root (D-1422). A package with none has
+    /// no entry: before its first run, in single-file mode, in a std
+    /// checkout, or with `ownership.enabled` off.
+    pub memory: MemoryByRoot,
     /// The client's spelling of each open document, which an answer that
     /// names one echoes (A §6.1).
     pub uris: &'a UriMap,

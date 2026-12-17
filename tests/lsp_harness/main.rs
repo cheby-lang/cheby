@@ -4152,6 +4152,9 @@ fn document_blocks(
         if name == "inlayHint" && !is_error(&answer) {
             answer = editing::inlay_hints(&answer, text, encoding, &display);
         }
+        if matches!(name.as_str(), "viewOwnership" | "viewMir") {
+            answer = editing::answer_lines(&answer);
+        }
         if name == "formatting" {
             check_formatting(env, dir, text, &answer, encoding)
                 .map_err(|e| format!("{file} formatting: {e}"))?;
@@ -4345,6 +4348,7 @@ fn golden_blocks(
                     apply_block(&mut client, &answer, &words, &text, start, resolve)
                 }
                 "signatureHelp" if !is_error(&answer) => editing::signature_help(&answer, encoding),
+                "viewOwnership" | "viewMir" => Ok(editing::answer_lines(&answer)),
                 "inlayHint" if !is_error(&answer) => {
                     Ok(editing::inlay_hints(&answer, &text, encoding, &display))
                 }
@@ -4673,13 +4677,19 @@ fn settings_step(client: &mut Client, dir: &Path, name: &str) -> Result<(), Stri
 fn command_step(client: &mut Client, step: &Step) -> Result<Option<String>, String> {
     match step {
         Step::Execute(command, arguments) => {
-            let arguments: Vec<Value> = arguments.iter().map(|a| json!(a)).collect();
-            let block = editing::execute_block(client, command, &arguments)?;
             let mut label = format!("execute {command}");
-            for argument in &arguments {
+            let mut sent: Vec<Value> = Vec::new();
+            for argument in arguments {
                 label.push(' ');
-                label.push_str(argument.as_str().unwrap_or_default());
+                label.push_str(argument);
+                let path = Path::new(argument);
+                sent.push(if path.extension().is_some_and(|ext| ext == "cheby") {
+                    json!(client.uri(path)?)
+                } else {
+                    json!(argument)
+                });
             }
+            let block = editing::execute_block(client, command, &sent)?;
             Ok(Some(case::block(&label, &block)))
         }
         Step::Explain(code) => {
