@@ -94,6 +94,7 @@ It uses the grammar at the commit pinned in `tests/tree-sitter-cheby.rev` (D-290
 
 ```sh
 npm run parse-examples   # must report 0 failed parses
+npm run parse-wasm       # the Wasm build that Zed loads; fails on a C function it lacks
 npm test
 ```
 
