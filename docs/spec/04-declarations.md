@@ -51,7 +51,7 @@ Unused items warn according to their visibility (D-152, D-080): an unused `priv`
 
 ### 4.1.4 Doc comments
 
-`///` comments before an item document it, and `//!` comments at the top of a file document the module (D-078). `///` comments may also document a variant or a field of a type declaration (D-211), and a function of an interface declaration (D-227). They are used by `cheby doc` and the language server ([chapter 13](13-tooling.md)). Doc comments are Markdown.
+`///` comments before an item document it, and `//!` comments at the top of a file document the module (D-078). `///` comments may also document a variant or a field of a type declaration (D-211), and a function of an interface declaration (D-227). They are used by `cheby doc` and the language server ([chapter 13](13-tooling.md)). Doc comments are Markdown, and `cheby test` compiles and runs the examples in them ([§13.10.1](13-tooling.md#13101-examples-in-doc-comments)) (D-197, D-2437).
 
 ```cheby
 /// Why a request failed.

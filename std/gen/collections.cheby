@@ -23,13 +23,17 @@ import std::sorted_set
 /// and builds the heap with `heap::from_list`, so every heap it gives pops its
 /// smallest item first. A generator of max-heaps is
 /// `gen::map(gen::list(item), heap::from_list_max)` (D-2012). Shrinking removes items.
+///
+/// ```cheby
+/// import std::gen
+/// import std::heap
+/// import std::list
+///
+/// let drawn = gen::sample(collections::heap_of(gen::int()), 0, 50)
+/// assert list::all(drawn, fn(h) { heap::size(h) <= 100 })
+/// ```
 pub fn heap_of<T: Compare>(item: gen::Generator<T>) -> gen::Generator<heap::Heap<T>> {
   gen::map(gen::list(item), heap::from_list)
-}
-
-test "heap_of builds heaps from drawn items" {
-  let drawn = gen::sample(heap_of(gen::int()), 0, 50)
-  assert list::all(drawn, fn(h) { heap::size(h) <= 100 })
 }
 
 test "heap_of applies heap::from_list to the lists that list draws" {
@@ -43,16 +47,20 @@ test "heap_of applies heap::from_list to the lists that list draws" {
 /// Gives a `Multimap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair` does,
 /// with keys from `key` and values from `value`, and builds the result with
 /// `multimap::from_list`. Shrinking removes pairs.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::multimap
+///
+/// let drawn = gen::sample(collections::multimap_of(gen::constant(1), gen::bool()), 0, 50)
+/// assert list::all(drawn, fn(m) { list::all(multimap::keys(m), fn(k) { k == 1 }) })
+/// ```
 pub fn multimap_of<K, V>(
   key: gen::Generator<K>,
   value: gen::Generator<V>,
 ) -> gen::Generator<multimap::Multimap<K, V>> {
   gen::map(gen::list(gen::pair(key, value)), multimap::from_list)
-}
-
-test "multimap_of builds multimaps from drawn pairs" {
-  let drawn = gen::sample(multimap_of(gen::constant(1), gen::bool()), 0, 50)
-  assert list::all(drawn, fn(m) { list::all(multimap::keys(m), fn(k) { k == 1 }) })
 }
 
 test "multimap_of applies multimap::from_list to the lists that list draws" {
@@ -69,16 +77,20 @@ test "multimap_of applies multimap::from_list to the lists that list draws" {
 /// Gives an `OrderedMap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair`
 /// does, with keys from `key` and values from `value`, and builds the result
 /// with `ordered_map::from_list`. Shrinking removes pairs.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::ordered_map
+///
+/// let drawn = gen::sample(collections::ordered_map_of(gen::constant(1), gen::bool()), 0, 50)
+/// assert list::all(drawn, fn(m) { list::all(ordered_map::keys(m), fn(k) { k == 1 }) })
+/// ```
 pub fn ordered_map_of<K, V>(
   key: gen::Generator<K>,
   value: gen::Generator<V>,
 ) -> gen::Generator<ordered_map::OrderedMap<K, V>> {
   gen::map(gen::list(gen::pair(key, value)), ordered_map::from_list)
-}
-
-test "ordered_map_of builds ordered maps from drawn pairs" {
-  let drawn = gen::sample(ordered_map_of(gen::constant(1), gen::bool()), 0, 50)
-  assert list::all(drawn, fn(m) { list::all(ordered_map::keys(m), fn(k) { k == 1 }) })
 }
 
 test "ordered_map_of applies ordered_map::from_list to the lists that list draws" {
@@ -95,16 +107,20 @@ test "ordered_map_of applies ordered_map::from_list to the lists that list draws
 /// Gives an `OrderedMultimap<K, V>`: it draws a list of pairs, as `gen::list` of
 /// `gen::pair` does, with keys from `key` and values from `value`, and builds the
 /// result with `ordered_multimap::from_list`. Shrinking removes pairs.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::ordered_multimap
+///
+/// let drawn = gen::sample(collections::ordered_multimap_of(gen::constant(1), gen::bool()), 0, 50)
+/// assert list::all(drawn, fn(m) { list::all(ordered_multimap::keys(m), fn(k) { k == 1 }) })
+/// ```
 pub fn ordered_multimap_of<K, V>(
   key: gen::Generator<K>,
   value: gen::Generator<V>,
 ) -> gen::Generator<ordered_multimap::OrderedMultimap<K, V>> {
   gen::map(gen::list(gen::pair(key, value)), ordered_multimap::from_list)
-}
-
-test "ordered_multimap_of builds ordered multimaps from drawn pairs" {
-  let drawn = gen::sample(ordered_multimap_of(gen::constant(1), gen::bool()), 0, 50)
-  assert list::all(drawn, fn(m) { list::all(ordered_multimap::keys(m), fn(k) { k == 1 }) })
 }
 
 test "ordered_multimap_of applies ordered_multimap::from_list to the lists that list draws" {
@@ -120,13 +136,17 @@ test "ordered_multimap_of applies ordered_multimap::from_list to the lists that 
 
 /// Gives an `OrderedSet<T>`: it draws a list from `item`, as `gen::list` does, and builds
 /// the result with `ordered_set::from_list`. Shrinking removes items.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::ordered_set
+///
+/// let drawn = gen::sample(collections::ordered_set_of(gen::int_between(1, 3)), 0, 50)
+/// assert list::all(drawn, fn(s) { ordered_set::size(s) <= 3 })
+/// ```
 pub fn ordered_set_of<T>(item: gen::Generator<T>) -> gen::Generator<ordered_set::OrderedSet<T>> {
   gen::map(gen::list(item), ordered_set::from_list)
-}
-
-test "ordered_set_of builds ordered sets from drawn items" {
-  let drawn = gen::sample(ordered_set_of(gen::int_between(1, 3)), 0, 50)
-  assert list::all(drawn, fn(s) { ordered_set::size(s) <= 3 })
 }
 
 test "ordered_set_of applies ordered_set::from_list to the lists that list draws" {
@@ -142,16 +162,20 @@ test "ordered_set_of applies ordered_set::from_list to the lists that list draws
 /// Gives a `SortedMap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair` does,
 /// with keys from `key` and values from `value`, and builds the result with
 /// `sorted_map::from_list`. Shrinking removes pairs.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::sorted_map
+///
+/// let drawn = gen::sample(collections::sorted_map_of(gen::constant(1), gen::bool()), 0, 50)
+/// assert list::all(drawn, fn(m) { list::all(sorted_map::keys(m), fn(k) { k == 1 }) })
+/// ```
 pub fn sorted_map_of<K: Compare, V>(
   key: gen::Generator<K>,
   value: gen::Generator<V>,
 ) -> gen::Generator<sorted_map::SortedMap<K, V>> {
   gen::map(gen::list(gen::pair(key, value)), sorted_map::from_list)
-}
-
-test "sorted_map_of builds sorted maps from drawn pairs" {
-  let drawn = gen::sample(sorted_map_of(gen::constant(1), gen::bool()), 0, 50)
-  assert list::all(drawn, fn(m) { list::all(sorted_map::keys(m), fn(k) { k == 1 }) })
 }
 
 test "sorted_map_of applies sorted_map::from_list to the lists that list draws" {
@@ -168,16 +192,20 @@ test "sorted_map_of applies sorted_map::from_list to the lists that list draws" 
 /// Gives a `SortedMultimap<K, V>`: it draws a list of pairs, as `gen::list` of `gen::pair`
 /// does, with keys from `key` and values from `value`, and builds the result
 /// with `sorted_multimap::from_list`. Shrinking removes pairs.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::sorted_multimap
+///
+/// let drawn = gen::sample(collections::sorted_multimap_of(gen::constant(1), gen::bool()), 0, 50)
+/// assert list::all(drawn, fn(m) { list::all(sorted_multimap::keys(m), fn(k) { k == 1 }) })
+/// ```
 pub fn sorted_multimap_of<K: Compare, V>(
   key: gen::Generator<K>,
   value: gen::Generator<V>,
 ) -> gen::Generator<sorted_multimap::SortedMultimap<K, V>> {
   gen::map(gen::list(gen::pair(key, value)), sorted_multimap::from_list)
-}
-
-test "sorted_multimap_of builds sorted multimaps from drawn pairs" {
-  let drawn = gen::sample(sorted_multimap_of(gen::constant(1), gen::bool()), 0, 50)
-  assert list::all(drawn, fn(m) { list::all(sorted_multimap::keys(m), fn(k) { k == 1 }) })
 }
 
 test "sorted_multimap_of applies sorted_multimap::from_list to the lists that list draws" {
@@ -193,15 +221,19 @@ test "sorted_multimap_of applies sorted_multimap::from_list to the lists that li
 
 /// Gives a `SortedSet<T>`: it draws a list from `item`, as `gen::list` does, and builds
 /// the result with `sorted_set::from_list`. Shrinking removes items.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::sorted_set
+///
+/// let drawn = gen::sample(collections::sorted_set_of(gen::int_between(1, 3)), 0, 50)
+/// assert list::all(drawn, fn(s) { sorted_set::size(s) <= 3 })
+/// ```
 pub fn sorted_set_of<T: Compare>(
   item: gen::Generator<T>,
 ) -> gen::Generator<sorted_set::SortedSet<T>> {
   gen::map(gen::list(item), sorted_set::from_list)
-}
-
-test "sorted_set_of builds sorted sets from drawn items" {
-  let drawn = gen::sample(sorted_set_of(gen::int_between(1, 3)), 0, 50)
-  assert list::all(drawn, fn(s) { sorted_set::size(s) <= 3 })
 }
 
 test "sorted_set_of applies sorted_set::from_list to the lists that list draws" {

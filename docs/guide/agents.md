@@ -17,8 +17,9 @@ cheby doc std                      # the modules of the standard library
 cheby doc parse                    # every item with that name, or with it in its name
 cheby explain E0042                # the long explanation of a diagnostic code
 cheby run                          # run `main`
-cheby test                         # run the `test` blocks
+cheby test                         # run the `test` blocks and the examples in doc comments
 cheby test --report-failures-only  # only the failures and the summary
+cheby doc                          # write the package's HTML documentation
 cheby fmt                          # format every file of the package
 ```
 
@@ -163,6 +164,55 @@ test "add parses both sides" {
   assert first_or_zero([7, 8]) == 7
 }
 ```
+
+## Documentation and its examples
+
+`///` before an item and `//!` at the top of a file are Markdown. A code block in them is an example
+that `cheby test` compiles and runs, so give each `pub` function one. Tag it `cheby`, so that an
+editor colours it.
+
+```cheby
+//! Prices in cents.
+
+import std::list
+
+/// The sum of `prices`.
+///
+/// ```cheby
+/// assert script::total([100, 250]) == 350
+/// ```
+pub fn total(prices: List<Int>) -> Int {
+  list::fold(prices, 0, fn(sum, price) { sum + price })
+}
+
+/// The first price. It panics when there is none.
+///
+/// ```cheby should_panic
+/// let _ = script::first([])
+/// ```
+pub fn first(prices: List<Int>) -> Int {
+  case prices {
+    [] => panic as "no prices"
+    [price, ..] => price
+  }
+}
+```
+
+- An example is a module of its own that already imports the documented one, here `script`, the
+  name of a lone file's module. So write `prices::total` in `src/prices.cheby`, and the package's
+  name in `src/main.cheby`. Import everything else the example uses. `priv` items are out of its
+  reach.
+- It ends as a test does, with `Nil` or a `Result`: use `assert`, or `let _ =` for a value you do not
+  need.
+- After `cheby` may come `should_panic`, `compile_fail`, `no_run` for what must not run in a test,
+  such as a server, `ignore`, and `native` or `js` for one target. Give a block that is not Cheby
+  code another tag, such as `text`.
+- The report names an example after its item: `doc total`, then `doc total 2`. `cheby check` does not
+  look at examples, so run `cheby test` after you change one.
+- `cheby doc` writes pages of the `pub` items to the directory of `[doc] output` in `cheby.toml`,
+  which a new package sets to `docs`. To publish them, commit that directory and choose the branch
+  and its `/docs` folder in the settings of GitHub Pages. Do not edit the pages: the next run
+  replaces them.
 
 ## Property tests
 

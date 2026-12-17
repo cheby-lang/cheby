@@ -76,6 +76,7 @@ test "multiples of both are FizzBuzz" {
 - **Deterministic memory:** Perceus-style reference counting instead of a tracing GC.
 - **Same results on every target:** native and JavaScript share semantics.
 - **Tooling ships with the language:** one `cheby` binary includes the compiler, REPL, test runner, formatter, language server, doc generator and package manager.
+- **Documentation that is tested:** the examples in doc comments run as tests with `cheby test`, and `cheby doc` writes them into the HTML pages of a package.
 - **Fast compiles:** type-checking a module needs only the interfaces of its dependencies.
 
 The [overview](docs/spec/01-overview.md) lists what Cheby has, what it deliberately leaves out, and why.

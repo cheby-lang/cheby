@@ -76,6 +76,7 @@
     reason = "a test matches only the variants it checks"
 )]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -99,6 +100,7 @@ use cheby_types::thir;
 
 use crate::backend::{self, Roots, TestRoot};
 use crate::cache::index::CommandFamily;
+use crate::examples::{Example, Examples, Run, Wanted};
 use crate::failures::{self, FailureFile, RunOutcome, TestRun};
 use crate::frontend::{self, Frontend};
 use crate::js::{self, Host};
@@ -184,6 +186,35 @@ struct Selected {
     /// Its entries of the failure file, which its session hands its
     /// properties (D-1829, D-1830).
     entries: Vec<SessionEntry>,
+    /// Whether it is a `should_panic` example, which passes when it panics
+    /// (D-197).
+    should_panic: bool,
+}
+
+/// An example that the check alone judged, as `no_run`, `compile_fail` and
+/// one without a statement are (D-197).
+#[derive(Clone, Debug)]
+struct Judged {
+    /// How many of the run's tests come before it in the report.
+    after: usize,
+    module: String,
+    name: String,
+    outcome: TestOutcome,
+}
+
+/// The failure block of a `compile_fail` example that compiles.
+const COMPILED: &str = "the example is marked `compile_fail` and has no compile error\n";
+/// The failure block of a `should_panic` example that ends.
+const NO_PANIC: &str = "the example is marked `should_panic` and did not panic\n";
+
+/// The outcome of a `should_panic` example that ended with `outcome`: it
+/// passes when its failure is a panic.
+fn expecting_panic(outcome: TestOutcome) -> TestOutcome {
+    match outcome {
+        TestOutcome::Passed => TestOutcome::Failed(NO_PANIC.to_owned()),
+        TestOutcome::Failed(text) if text.starts_with("panicked at ") => TestOutcome::Passed,
+        other @ (TestOutcome::Failed(_) | TestOutcome::NotBuilt(_)) => other,
+    }
 }
 
 impl Selected {
@@ -219,6 +250,8 @@ pub struct TestProgram {
     package: String,
     code: Code,
     tests: Vec<Selected>,
+    /// The examples that do not run, in the report's order.
+    judged: Vec<Judged>,
     filtered_out: usize,
     /// The package's `[runtime]` stacks (D-660).
     stacks: Stacks,
@@ -662,6 +695,7 @@ fn prepare_test_once(
     let mark = crate::log_mark(cache);
     let mut out = CheckOutput {
         deny_warnings: options.deny_warnings,
+        examples: Examples::wanting(Wanted::Compiling),
         ..CheckOutput::default()
     };
     // A build for `js` emits every module it loads, so it has no warm runs.
@@ -683,16 +717,21 @@ fn prepare_test_once(
         return Ok(PreparedTests::CompileFailed(out));
     };
     let scope = match &options.module {
-        Some(text) => Some(scope_of(&front, text)?),
+        Some(text) => Some(scope_of(&front, &out.examples, text)?),
         None => None,
     };
+    let compiling = compiling(&out.examples, options.target(), || {
+        crate::compiling_examples(origin, options.target())
+    })?;
     let Selection {
         roots,
         mut tests,
+        judged,
         filtered_out,
         every,
     } = select(
         &front,
+        (&out.examples, &compiling),
         options.target(),
         scope.as_ref(),
         options.filter.as_deref(),
@@ -736,18 +775,18 @@ fn prepare_test_once(
             }
         }
     };
-    // The root package's `[runtime]` stacks (D-660).
-    let stacks = Stacks {
-        main: crate::stack_bytes(front.main_stack),
-        fiber: crate::stack_bytes(front.fiber_stack),
-    };
     Ok(PreparedTests::Ready(Box::new(TestProgram {
         output: out,
         package,
         code,
         tests,
+        judged,
         filtered_out,
-        stacks,
+        // The root package's `[runtime]` stacks (D-660).
+        stacks: Stacks {
+            main: crate::stack_bytes(front.main_stack),
+            fiber: crate::stack_bytes(front.fiber_stack),
+        },
         threads: None,
         reuse_report,
         report: ReportStyle::default(),
@@ -757,14 +796,30 @@ fn prepare_test_once(
     })))
 }
 
+/// The `compile_fail` examples among `examples` that compile after all, as
+/// `check`, a second run of the front end, finds them. It runs only when
+/// `target` has such an example.
+fn compiling(
+    examples: &Examples,
+    target: Target,
+    check: impl FnOnce() -> Result<BTreeSet<ModulePath>, Error>,
+) -> Result<BTreeSet<ModulePath>, Error> {
+    let failing = |one: &Example| one.run == Run::CompileFail && one.exists_on(target);
+    if examples.all.values().any(failing) {
+        check()
+    } else {
+        Ok(BTreeSet::new())
+    }
+}
+
 /// The module that `--module` names. It is checked like `cheby run`'s module
 /// path (D-464, D-597).
-fn scope_of(front: &Frontend, text: &str) -> Result<ModulePath, Error> {
+fn scope_of(front: &Frontend, examples: &Examples, text: &str) -> Result<ModulePath, Error> {
     let path = parse_module_path(text)
         .ok_or_else(|| Error::new(format!("`{text}` is not a module path")))?;
-    let exists = local_modules(front)
-        .iter()
-        .any(|(module_path, _)| within(module_path, &path));
+    let exists = local_modules(front).iter().any(|(module_path, _)| {
+        within(module_path, &path) && !examples.all.contains_key(module_path)
+    });
     if exists {
         Ok(path)
     } else {
@@ -778,6 +833,7 @@ fn scope_of(front: &Frontend, text: &str) -> Result<ModulePath, Error> {
 struct Selection<'f> {
     roots: Vec<TestRoot<'f>>,
     tests: Vec<Selected>,
+    judged: Vec<Judged>,
     /// How many tests on the target the filter and `--module` left out.
     filtered_out: usize,
     /// Every local test on any target, for the failure file's orphans
@@ -787,9 +843,12 @@ struct Selection<'f> {
 
 /// Selects the local tests on `target` whose module is `scope` or inside
 /// it and whose full name contains `filter`, in module order and then in
-/// source order (D-541, D-597).
+/// source order (D-541, D-597). A module's examples follow its tests, each
+/// with the module's path and the example's name. `compiling` holds the
+/// `compile_fail` examples that compile (D-197).
 fn select<'f>(
     front: &'f Frontend,
+    (examples, compiling): (&Examples, &BTreeSet<ModulePath>),
     target: Target,
     scope: Option<&ModulePath>,
     filter: Option<&str>,
@@ -797,28 +856,79 @@ fn select<'f>(
     let mut selection = Selection {
         roots: Vec::new(),
         tests: Vec::new(),
+        judged: Vec::new(),
         filtered_out: 0,
         every: Vec::new(),
     };
-    for (path, module) in local_modules(front) {
-        // A warm hit's tests come from its warm facts (D-1250).
-        let Some(module_tests) = front.tests_of(module) else {
-            continue;
-        };
+    let modules = local_modules(front);
+    let id_of = |path: &ModulePath| {
+        let at = modules
+            .binary_search_by(|(other, _)| other.cmp(path))
+            .ok()?;
+        modules.get(at).map(|(_, id)| *id)
+    };
+    // Each module, then its examples in source order.
+    let mut units: Vec<(&ModulePath, Option<usize>, &ModulePath)> = modules
+        .iter()
+        .filter(|(path, _)| !examples.all.contains_key(path))
+        .map(|(path, _)| (path, None, path))
+        .chain(
+            examples
+                .all
+                .iter()
+                .map(|(path, one)| (&one.module, Some(one.order), path)),
+        )
+        .collect();
+    units.sort();
+    for (path, _, own) in units {
+        let example = examples.all.get(own);
         let shown = path.to_string();
-        for test in module_tests {
-            selection.every.push((shown.clone(), test.name.to_string()));
+        let in_scope = scope.is_none_or(|scope| within(path, scope));
+        // A warm hit's tests come from its warm facts (D-1250).
+        let module = id_of(own);
+        let tests = module.and_then(|module| front.tests_of(module));
+        let judged = example.filter(|one| {
+            matches!(one.run, Run::NoRun | Run::CompileFail) || tests.is_none_or(<[_]>::is_empty)
+        });
+        if let Some(one) = judged {
+            selection.every.push((shown.clone(), one.name.clone()));
+            if !one.exists_on(target) {
+                continue;
+            }
+            if !in_scope || !matches_filter(&shown, &one.name, filter) {
+                selection.filtered_out = selection.filtered_out.saturating_add(1);
+                continue;
+            }
+            selection.judged.push(Judged {
+                after: selection.tests.len(),
+                module: shown,
+                name: one.name.clone(),
+                outcome: if one.run == Run::CompileFail && compiling.contains(own) {
+                    TestOutcome::Failed(COMPILED.to_owned())
+                } else {
+                    TestOutcome::Passed
+                },
+            });
+            continue;
+        }
+        for (module, test) in module.into_iter().flat_map(|module| {
+            let tests = tests.unwrap_or_default();
+            tests.iter().map(move |test| (module, test))
+        }) {
+            let name =
+                example.map_or_else(|| test.name.to_string(), |one| one.test_name(&test.name));
+            selection.every.push((shown.clone(), name.clone()));
             if !exists_on(front, test, target) {
                 continue;
             }
-            let in_scope = scope.is_none_or(|scope| within(&path, scope));
-            if in_scope && matches_filter(&shown, &test.name, filter) {
+            if in_scope && matches_filter(&shown, &name, filter) {
                 selection.roots.push(TestRoot { module, test });
                 selection.tests.push(Selected {
                     module: shown.clone(),
-                    name: test.name.to_string(),
+                    name,
                     def: test.def,
                     entries: Vec::new(),
+                    should_panic: example.is_some_and(|one| one.run == Run::ShouldPanic),
                 });
             } else {
                 selection.filtered_out = selection.filtered_out.saturating_add(1);
@@ -998,26 +1108,40 @@ impl TestProgram {
             .collect();
         let mut outcomes = Vec::new();
         let style = self.report;
+        let mut write_one = |module: &str, name: &str, outcome: TestOutcome, chunks: Vec<Chunk>| {
+            let passed = matches!(outcome, TestOutcome::Passed);
+            if !(passed && style.failures_only) {
+                if style.json {
+                    let line = json_line(module, name, &outcome, &chunks);
+                    out.write_all(line.as_bytes())?;
+                } else {
+                    replay(chunks, out, err)?;
+                    let line = test_line(module, name, &outcome);
+                    out.write_all(format!("{line}\n").as_bytes())?;
+                }
+                printed = true;
+            }
+            push_result(&mut report, module, name, outcome);
+            Ok::<(), std::io::Error>(())
+        };
+        // The examples that do not run are written at their places among
+        // the tests (D-197).
+        let mut judged = self.judged.iter().peekable();
         let mut sink = |test: &Selected, outcome: TestOutcome, chunks: Vec<Chunk>| {
+            while let Some(one) = judged.next_if(|one| one.after <= outcomes.len()) {
+                write_one(&one.module, &one.name, one.outcome.clone(), Vec::new())?;
+            }
+            let outcome = if test.should_panic {
+                expecting_panic(outcome)
+            } else {
+                outcome
+            };
             outcomes.push(match outcome {
                 TestOutcome::Passed => RunOutcome::Passed,
                 TestOutcome::Failed(_) => RunOutcome::Failed,
                 TestOutcome::NotBuilt(_) => RunOutcome::NotRun,
             });
-            let passed = matches!(outcome, TestOutcome::Passed);
-            if !(passed && style.failures_only) {
-                if style.json {
-                    let line = json_line(&test.module, &test.name, &outcome, &chunks);
-                    out.write_all(line.as_bytes())?;
-                } else {
-                    replay(chunks, out, err)?;
-                    let line = test_line(&test.module, &test.name, &outcome);
-                    out.write_all(format!("{line}\n").as_bytes())?;
-                }
-                printed = true;
-            }
-            push_result(&mut report, &test.module, &test.name, outcome);
-            Ok(())
+            write_one(&test.module, &test.name, outcome, chunks)
         };
         let started = Instant::now();
         let results = match &self.code {
@@ -1047,8 +1171,10 @@ impl TestProgram {
                 }
             }
         };
+        let rest = judged
+            .try_for_each(|one| write_one(&one.module, &one.name, one.outcome.clone(), Vec::new()));
         report.run_time = started.elapsed();
-        let Some(results) = results else {
+        let Some(results) = results.filter(|_| rest.is_ok()) else {
             // D-783, D-834: the run stops at once and prints nothing more;
             // `cheby test` exits with 1.
             report.terminated = true;
@@ -1845,12 +1971,54 @@ pub fn test_std_in(
     js: Option<Host>,
 ) -> Result<TestReport, Error> {
     self_test(
-        std_test_package,
+        std_with_examples,
         PackageId::STD,
         filter,
         (profile, js),
         seed,
     )
+}
+
+/// The modules of the package `tested`, sorted by path, without those made
+/// for examples.
+fn std_modules(
+    front: &Frontend,
+    examples: &Examples,
+    tested: PackageId,
+) -> Vec<(ModulePath, ModuleId)> {
+    let mut std_modules: Vec<(ModulePath, ModuleId)> = front
+        .modules
+        .iter()
+        .filter(|(id, info)| info.package == tested && *id != ModuleId::BUILTIN)
+        .filter(|(_, info)| !examples.all.contains_key(&info.path))
+        .map(|(id, info)| (info.path.clone(), id))
+        .collect();
+    std_modules.sort();
+    std_modules
+}
+
+/// The warnings in the modules `std_modules`, rendered: one fails the
+/// self-test (D-1955). The root module's unused imports of every std module
+/// are not std's.
+fn std_warnings(
+    front: &Frontend,
+    std_modules: &[(ModulePath, ModuleId)],
+    sources: &SourceMap,
+    diagnostics: &[Diagnostic],
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for &(_, module) in std_modules {
+        let Some(file) = front.modules.get(module).and_then(|info| info.file) else {
+            continue;
+        };
+        let mut here: Vec<&Diagnostic> = diagnostics
+            .iter()
+            .filter(|d| !d.is_error() && d.primary_span().is_some_and(|s| s.file == file))
+            .collect();
+        here.sort_by_key(|d| d.primary_span().map(|s| s.range.start()));
+        warnings.extend(here.into_iter().map(|d| cheby_diag::render(d, sources)));
+    }
+    warnings
 }
 
 /// The self-test of the package that `package` builds: the tests of its
@@ -1863,46 +2031,38 @@ pub fn test_std_in(
 ///
 /// As [`test_std`].
 fn self_test(
-    package: impl FnOnce(&mut SourceMap, &mut Vec<Diagnostic>) -> Result<Package, Error>,
+    package: impl Fn(Wanted, &mut SourceMap, &mut Vec<Diagnostic>) -> Result<(Package, Examples), Error>,
     tested: PackageId,
     filter: Option<&str>,
     (profile, js): (cheby_mir::Profile, Option<Host>),
     seed: i64,
 ) -> Result<TestReport, Error> {
+    let target = js.map_or(Target::Native, |_| Target::Js);
     let mut sources = SourceMap::new();
     let mut diagnostics = Vec::new();
-    let package = package(&mut sources, &mut diagnostics)?;
+    let (package_of, examples) = package(Wanted::Compiling, &mut sources, &mut diagnostics)?;
     let front = frontend::run(
-        package,
+        package_of,
         frontend::Mode::StdTests,
         &mut sources,
         &mut diagnostics,
     )?;
+    let compiling = compiling(&examples, target, || {
+        let mut sources = SourceMap::new();
+        let mut diagnostics = Vec::new();
+        let (package, examples) = package(Wanted::Failing, &mut sources, &mut diagnostics)?;
+        frontend::run(
+            package,
+            frontend::Mode::StdTests,
+            &mut sources,
+            &mut diagnostics,
+        )?;
+        Ok(examples.compiling(&diagnostics))
+    })?;
     cheby_runtime::entry::set_program(Vec::new(), STD_TEST_PACKAGE.to_owned());
     let mut report = TestReport::default();
-    let mut std_modules: Vec<(ModulePath, ModuleId)> = front
-        .modules
-        .iter()
-        .filter(|(id, info)| info.package == tested && *id != ModuleId::BUILTIN)
-        .map(|(id, info)| (info.path.clone(), id))
-        .collect();
-    std_modules.sort();
-    // A warning in a std module fails the self-test (D-1955). The root
-    // module's unused imports of every std module are not std's.
-    for &(_, module) in &std_modules {
-        let Some(file) = front.modules.get(module).and_then(|info| info.file) else {
-            continue;
-        };
-        let mut here: Vec<&Diagnostic> = diagnostics
-            .iter()
-            .filter(|d| !d.is_error() && d.primary_span().is_some_and(|s| s.file == file))
-            .collect();
-        here.sort_by_key(|d| d.primary_span().map(|s| s.range.start()));
-        report
-            .warnings
-            .extend(here.into_iter().map(|d| cheby_diag::render(d, &sources)));
-    }
-    let target = js.map_or(Target::Native, |_| Target::Js);
+    let std_modules = std_modules(&front, &examples, tested);
+    report.warnings = std_warnings(&front, &std_modules, &sources, &diagnostics);
     let mut for_js = Vec::new();
     for (path, module) in std_modules {
         let shown = path.to_string();
@@ -1915,20 +2075,34 @@ fn self_test(
             });
             continue;
         };
-        let mut selected: Vec<&thir::TestDef> = Vec::new();
-        for test in checked
-            .thir
-            .tests
-            .iter()
-            .filter(|t| exists_on(&front, t, target))
-        {
-            if matches_filter(&shown, &test.name, filter) {
-                selected.push(test);
-            } else {
+        let own = checked.thir.tests.iter().map(|test| StdTest {
+            module,
+            test,
+            name: test.name.to_string(),
+            should_panic: false,
+        });
+        let (of_examples, judged) = std_examples(
+            (&front, &sources, &diagnostics),
+            (&examples, &compiling),
+            &path,
+        );
+        let mut kept = |name: &str| {
+            let kept = matches_filter(&shown, name, filter);
+            if !kept {
                 report.filtered_out = report.filtered_out.saturating_add(1);
             }
-        }
-        if selected.is_empty() {
+            kept
+        };
+        let selected: Vec<StdTest<'_>> = own
+            .chain(of_examples)
+            .filter(|one| exists_on(&front, one.test, target) && kept(&one.name))
+            .collect();
+        let done: Vec<_> = judged
+            .into_iter()
+            .filter(|(example, result)| example.exists_on(target) && kept(&result.name))
+            .map(|(_, result)| result)
+            .collect();
+        if selected.is_empty() && done.is_empty() {
             continue;
         }
         if let Some(codes) = errors {
@@ -1937,18 +2111,21 @@ fn self_test(
                 .push(not_built_module(shown, &selected, codes));
             continue;
         }
-        if js.is_some() {
-            for_js.push((report.modules.len(), shown.clone(), module, selected));
+        if js.is_some() || selected.is_empty() {
+            let at = report.modules.len();
             report.modules.push(ModuleTests {
-                path: shown,
+                path: shown.clone(),
                 not_built: None,
-                tests: Vec::new(),
+                tests: done,
             });
+            if !selected.is_empty() {
+                for_js.push((at, shown, selected));
+            }
             continue;
         }
-        report.modules.push(std_module_tests(
-            &front, &sources, module, shown, &selected, profile, seed,
-        )?);
+        let mut ran = std_module_tests(&front, &sources, shown, &selected, profile, seed)?;
+        ran.tests.extend(done);
+        report.modules.push(ran);
     }
     if let Some(host) = js {
         let out = CheckOutput {
@@ -1961,9 +2138,98 @@ fn self_test(
     Ok(report)
 }
 
+/// A test of the self-test: a `test` block of a std module, or one of an
+/// example in its doc comments (D-197).
+struct StdTest<'a> {
+    /// The module that holds it: for an example, its generated one.
+    module: ModuleId,
+    test: &'a thir::TestDef,
+    /// The name it is shown with.
+    name: String,
+    should_panic: bool,
+}
+
+impl<'a> StdTest<'a> {
+    const fn root(&self) -> TestRoot<'a> {
+        TestRoot {
+            module: self.module,
+            test: self.test,
+        }
+    }
+
+    fn result(&self, outcome: TestOutcome) -> TestResult {
+        TestResult {
+            name: self.name.clone(),
+            outcome: if self.should_panic {
+                expecting_panic(outcome)
+            } else {
+                outcome
+            },
+        }
+    }
+}
+
+/// The examples of the std module `path`: the tests of those that run, and
+/// the results of the others. One that does not compile fails with its
+/// diagnostics, and the others still run.
+fn std_examples<'a>(
+    (front, sources, diagnostics): (&'a Frontend, &SourceMap, &[Diagnostic]),
+    (examples, compiling): (&'a Examples, &BTreeSet<ModulePath>),
+    path: &ModulePath,
+) -> (Vec<StdTest<'a>>, Vec<(&'a Example, TestResult)>) {
+    let mut tests = Vec::new();
+    let mut judged = Vec::new();
+    let mut here: Vec<(&ModulePath, &Example)> = examples
+        .all
+        .iter()
+        .filter(|(_, one)| one.module == *path)
+        .collect();
+    here.sort_by_key(|(_, one)| one.order);
+    for (own, example) in here {
+        let mut judge = |outcome| {
+            let name = example.name.clone();
+            judged.push((example, TestResult { name, outcome }));
+        };
+        if example.run == Run::CompileFail {
+            judge(if compiling.contains(own) {
+                TestOutcome::Failed(COMPILED.to_owned())
+            } else {
+                TestOutcome::Passed
+            });
+            continue;
+        }
+        let module = front.modules.iter().find(|(_, info)| info.path == *own);
+        let Some((module, info)) = module else {
+            judge(TestOutcome::NotBuilt("not checked".to_owned()));
+            continue;
+        };
+        let errors: String = diagnostics
+            .iter()
+            .filter(|d| d.is_error() && d.primary_span().map(|s| s.file) == info.file)
+            .map(|d| cheby_diag::render(d, sources))
+            .collect();
+        let checked = front.checked(module).filter(|_| errors.is_empty());
+        let Some(checked) = checked else {
+            judge(TestOutcome::Failed(errors));
+            continue;
+        };
+        if example.run == Run::NoRun || checked.thir.tests.is_empty() {
+            judge(TestOutcome::Passed);
+            continue;
+        }
+        tests.extend(checked.thir.tests.iter().map(|test| StdTest {
+            module,
+            test,
+            name: example.test_name(&test.name),
+            should_panic: example.run == Run::ShouldPanic,
+        }));
+    }
+    (tests, judged)
+}
+
 /// The tests of a std module that run on JS: its place in the report, its
-/// path, its id and the tests.
-type JsModule<'a> = (usize, String, ModuleId, Vec<&'a thir::TestDef>);
+/// path and the tests.
+type JsModule<'a> = (usize, String, Vec<StdTest<'a>>);
 
 /// The program of the tests of `modules` for `host`. A module that does not build
 /// leaves them, with its errors in `report`.
@@ -1977,9 +2243,7 @@ fn std_program(
     let build = |modules: &[JsModule<'_>]| {
         let roots: Vec<TestRoot<'_>> = modules
             .iter()
-            .flat_map(|&(_, _, module, ref tests)| {
-                tests.iter().map(move |&test| TestRoot { module, test })
-            })
+            .flat_map(|(_, _, tests)| tests.iter().map(StdTest::root))
             .collect();
         match js::test_build::build(Path::new("."), front, out, &roots, profile, None) {
             Ok(Ok(files)) => Ok(files),
@@ -1995,7 +2259,7 @@ fn std_program(
         let Err(codes) = build(std::slice::from_ref(one)) else {
             return true;
         };
-        let (at, path, _, tests) = one;
+        let (at, path, tests) = one;
         if let Some(module) = report.modules.get_mut(*at) {
             *module = not_built_module(path.clone(), tests, codes);
         }
@@ -2012,13 +2276,13 @@ fn run_std_js(
     seed: i64,
     report: &mut TestReport,
 ) -> Result<(), Error> {
-    let tests: Vec<(usize, &thir::TestDef)> = modules
+    let tests: Vec<(usize, &StdTest<'_>)> = modules
         .iter()
-        .flat_map(|(at, _, _, tests)| tests.iter().map(move |&test| (*at, test)))
+        .flat_map(|(at, _, tests)| tests.iter().map(move |test| (*at, test)))
         .collect();
     let sessions: Vec<SessionInit> = modules
         .iter()
-        .flat_map(|(_, path, _, tests)| {
+        .flat_map(|(_, path, tests)| {
             tests
                 .iter()
                 .map(move |test| std_session(path, &test.name, seed))
@@ -2036,10 +2300,7 @@ fn run_std_js(
         if let Some(&(at, test)) = tests.get(index)
             && let Some(module) = report.modules.get_mut(at)
         {
-            module.tests.push(TestResult {
-                name: test.name.to_string(),
-                outcome,
-            });
+            module.tests.push(test.result(outcome));
         }
         Ok(())
     };
@@ -2057,16 +2318,12 @@ fn run_std_js(
 fn std_module_tests(
     front: &Frontend,
     sources: &SourceMap,
-    module: ModuleId,
     path: String,
-    selected: &[&thir::TestDef],
+    selected: &[StdTest<'_>],
     profile: cheby_mir::Profile,
     seed: i64,
 ) -> Result<ModuleTests, Error> {
-    let roots = selected
-        .iter()
-        .map(|&test| TestRoot { module, test })
-        .collect();
+    let roots = selected.iter().map(StdTest::root).collect();
     // One runtime per module batch (D-690), stopped when it returns.
     // Std has no manifest: the default stacks (D-660).
     let runtime = test_runtime(STD_TEST_PACKAGE, Stacks::DEFAULT, None)?;
@@ -2074,8 +2331,8 @@ fn std_module_tests(
     let batch = match build_codes(front, sources, Roots::Tests(roots), profile) {
         Ok(jit) => jit,
         Err(codes) => {
-            for &test in selected {
-                let alone = vec![TestRoot { module, test }];
+            for test in selected {
+                let alone = vec![test.root()];
                 match build_codes(front, sources, Roots::Tests(alone), profile) {
                     // The runner tears the test's detached fibers down
                     // before it returns, so none of them can run this
@@ -2083,8 +2340,9 @@ fn std_module_tests(
                     // D-782); the runtime's token keeps the code until
                     // the runtime stops anyway.
                     Ok(jit) => {
+                        let one = std::slice::from_ref(test);
                         let ran =
-                            run_std_tests(&jit, runtime.as_ref(), &path, &[test], seed, &mut tests);
+                            run_std_tests(&jit, runtime.as_ref(), &path, one, seed, &mut tests);
                         if let Err(error) = ran {
                             complete_halt(runtime);
                             drop(jit);
@@ -2092,7 +2350,7 @@ fn std_module_tests(
                         }
                     }
                     Err(codes) => tests.push(TestResult {
-                        name: test.name.to_string(),
+                        name: test.name.clone(),
                         outcome: TestOutcome::NotBuilt(codes),
                     }),
                 }
@@ -2151,7 +2409,7 @@ fn run_std_tests(
     jit: &Jit,
     runtime: Option<&Runtime>,
     path: &str,
-    tests: &[&thir::TestDef],
+    tests: &[StdTest<'_>],
     seed: i64,
     results: &mut Vec<TestResult>,
 ) -> Result<(), Error> {
@@ -2169,19 +2427,18 @@ fn run_std_tests(
         sessions: &sessions,
         hooks: &mut hooks,
     };
-    let end = runner.run(tests, |test| test.def, &mut |test, outcome, _chunks| {
-        results.push(TestResult {
-            name: test.name.to_string(),
-            outcome,
-        });
-        Ok(())
-    })?;
+    let end = runner.run(
+        tests,
+        |test| test.test.def,
+        &mut |test, outcome, _chunks| {
+            results.push(test.result(outcome));
+            Ok(())
+        },
+    )?;
     match end {
         RunEnd::Done => Ok(()),
         RunEnd::Exited { index, status } => {
-            let name = tests
-                .get(index)
-                .map_or_default(|test| test.name.to_string());
+            let name = tests.get(index).map_or_default(|test| test.name.clone());
             Err(terminated(path, &name, status))
         }
         RunEnd::WriteFailed => Err(Ice::new("the std self-test could not keep a result").into()),
@@ -2201,13 +2458,13 @@ fn terminated(module: &str, name: &str, status: i32) -> Error {
 }
 
 /// A module none of whose selected tests built.
-fn not_built_module(path: String, selected: &[&thir::TestDef], codes: String) -> ModuleTests {
+fn not_built_module(path: String, selected: &[StdTest<'_>], codes: String) -> ModuleTests {
     ModuleTests {
         path,
         tests: selected
             .iter()
             .map(|test| TestResult {
-                name: test.name.to_string(),
+                name: test.name.clone(),
                 outcome: TestOutcome::NotBuilt(codes.clone()),
             })
             .collect(),
@@ -2265,6 +2522,52 @@ pub(crate) fn std_test_package(
         let _ = writeln!(text, "import std::{}", module.path);
     }
     self_test_package(sources, diagnostics, text)
+}
+
+/// [`std_test_package`] with the `wanted` examples of std's doc comments
+/// (D-197) as modules of the package, which see std's `pub` items only, as
+/// every caller of std does.
+fn std_with_examples(
+    wanted: Wanted,
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(Package, Examples), Error> {
+    let mut package = std_test_package(sources, diagnostics)?;
+    let mut examples = Examples::wanting(wanted);
+    let mut taken = BTreeSet::new();
+    for module in std_lib::STD_MODULES {
+        let mut path = ModulePath::root("std");
+        let mut parent = ModulePath::root(STD_TEST_PACKAGE);
+        for segment in module.path.split("::") {
+            path = path.child(segment);
+            parent = parent.child(segment);
+        }
+        let display = format!("std/{}.cheby", module.path.replace("::", "/"));
+        let file = sources
+            .add_file(display, module.source)
+            .map_err(|_| Error::from(Ice::new("a std module is too large")))?;
+        let before = diagnostics.len();
+        let added = examples.of_module(
+            (&path, &parent),
+            file,
+            None,
+            &mut taken,
+            sources,
+            diagnostics,
+            &|_, _| false,
+        )?;
+        package.modules.extend(added);
+        // A wrong tag stops the run: no test stands for it.
+        let wrong = diagnostics
+            .iter()
+            .skip(before)
+            .find(|d| d.primary_span().is_some_and(|span| span.file == file));
+        if let Some(wrong) = wrong {
+            return Err(Error::new(cheby_diag::render(wrong, sources)));
+        }
+    }
+    package.modules.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((package, examples))
 }
 
 /// The in-memory package [`STD_TEST_PACKAGE`] of [`self_test`], whose one
@@ -2941,7 +3244,10 @@ mod std_session_tests {
     /// `std_module_tests` and `run_std_tests`.
     fn last_lines(seed: i64) -> Vec<String> {
         let report = self_test(
-            |sources, diagnostics| self_test_package(sources, diagnostics, SOURCE.to_owned()),
+            |_, sources, diagnostics| {
+                let package = self_test_package(sources, diagnostics, SOURCE.to_owned())?;
+                Ok((package, crate::examples::Examples::default()))
+            },
             PackageId::LOCAL,
             None,
             (cheby_mir::Profile::Debug, None),
@@ -3069,6 +3375,7 @@ mod failure_file_tests {
             name: name.to_owned(),
             def: DefId::new(ModuleId::from_u32(1), DefIndex::from_u32(0)),
             entries: Vec::new(),
+            should_panic: false,
         }
     }
 

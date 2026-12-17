@@ -55,66 +55,72 @@ test "ordered multimaps compare, hash and print by contents and order" {
 // Building
 
 /// Returns an empty multimap.
+///
+/// ```cheby
+/// let empty = ordered_multimap::new::<String, Int>()
+/// assert ordered_multimap::is_empty(empty)
+/// assert ordered_multimap::to_list(empty) == []
+/// ```
 pub fn new<K, V>() -> OrderedMultimap<K, V> {
   OrderedMultimap { entries: ordered_map::new(), total: 0 }
-}
-
-test "new is empty" {
-  let empty = new::<String, Int>()
-  assert is_empty(empty)
-  assert to_list(empty) == []
 }
 
 /// Returns a multimap with every pair, as if each were inserted in turn:
 /// repeated pairs give repeated values, and each key takes the place of
 /// its first occurrence.
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("b", 1), ("a", 2), ("b", 1)])
+/// assert ordered_multimap::to_list(tags) == [("b", [1, 1]), ("a", [2])]
+/// ```
 pub fn from_list<K, V>(pairs: List<(K, V)>) -> OrderedMultimap<K, V> {
   list::fold(pairs, new(), fn(built, (key, value)) { insert(built, key, value) })
-}
-
-test "from_list keeps every pair" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 1)])
-  assert to_list(tags) == [("b", [1, 1]), ("a", [2])]
 }
 
 // Size
 
 /// Returns the number of keys, O(1). `count` returns the number of values
 /// (D-363).
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("a", 1), ("a", 2), ("b", 3)])
+/// assert ordered_multimap::size(tags) == 2
+/// ```
 pub fn size<K, V>(m: OrderedMultimap<K, V>) -> Int {
   ordered_map::size(m.entries)
 }
 
-test "size counts keys" {
-  let tags = from_list([("a", 1), ("a", 2), ("b", 3)])
-  assert size(tags) == 2
-}
-
 /// Returns the total number of values over every key, O(1): the multimap
 /// keeps the total next to its map (D-363).
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("a", 1), ("a", 2), ("b", 3)])
+/// assert ordered_multimap::count(tags) == 3
+/// ```
 pub fn count<K, V>(m: OrderedMultimap<K, V>) -> Int {
   m.total
 }
 
-test "count counts values" {
-  let tags = from_list([("a", 1), ("a", 2), ("b", 3)])
-  assert count(tags) == 3
-}
-
 /// Tells whether the multimap has no keys, and so no values.
+///
+/// ```cheby
+/// assert ordered_multimap::is_empty(ordered_multimap::new::<String, Int>())
+/// assert !ordered_multimap::is_empty(ordered_multimap::from_list([("a", 1)]))
+/// ```
 pub fn is_empty<K, V>(m: OrderedMultimap<K, V>) -> Bool {
   ordered_map::is_empty(m.entries)
-}
-
-test "is_empty tells an empty multimap" {
-  assert is_empty(new::<String, Int>())
-  assert !is_empty(from_list([("a", 1)]))
 }
 
 // Lookup
 
 /// Returns the values stored under `key`, in insertion order, or `[]` when
 /// `key` is not present (D-364).
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("a", 1), ("b", 3), ("a", 2)])
+/// assert ordered_multimap::get(tags, "a") == [1, 2]
+/// assert ordered_multimap::get(tags, "z") == []
+/// ```
 pub fn get<K, V>(m: OrderedMultimap<K, V>, key: K) -> List<V> {
   case ordered_map::get(m.entries, key) {
     Some(values) => values
@@ -122,44 +128,38 @@ pub fn get<K, V>(m: OrderedMultimap<K, V>, key: K) -> List<V> {
   }
 }
 
-test "get returns every value of a key" {
-  let tags = from_list([("a", 1), ("b", 3), ("a", 2)])
-  assert get(tags, "a") == [1, 2]
-  assert get(tags, "z") == []
-}
-
 /// Tells whether `key` is present.
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("a", 1)])
+/// assert ordered_multimap::has_key(tags, "a")
+/// assert !ordered_multimap::has_key(tags, "b")
+/// ```
 pub fn has_key<K, V>(m: OrderedMultimap<K, V>, key: K) -> Bool {
   ordered_map::has_key(m.entries, key)
 }
 
-test "has_key tells whether a key is present" {
-  let tags = from_list([("a", 1)])
-  assert has_key(tags, "a")
-  assert !has_key(tags, "b")
-}
-
 /// Returns the oldest key still present, with its values.
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("b", 3), ("a", 1), ("b", 4)])
+/// assert ordered_multimap::first(tags) == Some(("b", [3, 4]))
+/// assert ordered_multimap::first(ordered_multimap::new::<String, Int>()) == None
+/// ```
 pub fn first<K, V>(m: OrderedMultimap<K, V>) -> Option<(K, List<V>)> {
   ordered_map::first(m.entries)
 }
 
-test "first is the oldest key" {
-  let tags = from_list([("b", 3), ("a", 1), ("b", 4)])
-  assert first(tags) == Some(("b", [3, 4]))
-  assert first(new::<String, Int>()) == None
-}
-
 /// Returns the newest key, the one first inserted most recently, with its
 /// values.
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("b", 3), ("a", 1), ("b", 4)])
+/// assert ordered_multimap::last(tags) == Some(("a", [1]))
+/// assert ordered_multimap::last(ordered_multimap::new::<String, Int>()) == None
+/// ```
 pub fn last<K, V>(m: OrderedMultimap<K, V>) -> Option<(K, List<V>)> {
   ordered_map::last(m.entries)
-}
-
-test "last is the newest key" {
-  let tags = from_list([("b", 3), ("a", 1), ("b", 4)])
-  assert last(tags) == Some(("a", [1]))
-  assert last(new::<String, Int>()) == None
 }
 
 // Updating
@@ -169,6 +169,13 @@ test "last is the newest key" {
 /// (D-340). It costs O(log n + log m) (D-846), m the number of values of
 /// `key`, as in `multimap`: the key's update is O(log n), and appending to
 /// its `List<V>` is O(log m).
+///
+/// ```cheby
+/// let start = ordered_multimap::from_list([("b", 1), ("a", 2)])
+/// let again = ordered_multimap::insert(ordered_multimap::insert(start, "b", 1), "c", 3)
+/// assert ordered_multimap::to_list(again) == [("b", [1, 1]), ("a", [2]), ("c", [3])]
+/// assert ordered_multimap::get(start, "b") == [1]
+/// ```
 pub fn insert<K, V>(m: OrderedMultimap<K, V>, key: K, value: V) -> OrderedMultimap<K, V> {
   // Taking the record apart first ends `m` before the map changes, so a
   // multimap held only here reaches `upsert` unshared and can be updated
@@ -183,17 +190,19 @@ pub fn insert<K, V>(m: OrderedMultimap<K, V>, key: K, value: V) -> OrderedMultim
   OrderedMultimap { entries: grown, total: total + 1 }
 }
 
-test "insert appends a value and keeps the key's position" {
-  let start = from_list([("b", 1), ("a", 2)])
-  let again = insert(insert(start, "b", 1), "c", 3)
-  assert to_list(again) == [("b", [1, 1]), ("a", [2]), ("c", [3])]
-  assert get(start, "b") == [1]
-}
-
 /// Returns the multimap without `key` and all of its values, or unchanged
 /// when `key` is not present. The other keys keep their order, and a
 /// removed key inserted again goes at the end, with only the new value
 /// (D-340).
+///
+/// ```cheby
+/// let start = ordered_multimap::from_list([("a", 1), ("a", 2), ("b", 3)])
+/// let removed = ordered_multimap::remove(start, "a")
+/// let back = ordered_multimap::insert(removed, "a", 9)
+/// assert ordered_multimap::to_list(removed) == [("b", [3])]
+/// assert ordered_multimap::to_list(back) == [("b", [3]), ("a", [9])]
+/// assert ordered_multimap::remove(start, "z") == start
+/// ```
 pub fn remove<K, V>(m: OrderedMultimap<K, V>, key: K) -> OrderedMultimap<K, V> {
   case ordered_map::get(m.entries, key) {
     Some(values) => {
@@ -208,80 +217,97 @@ pub fn remove<K, V>(m: OrderedMultimap<K, V>, key: K) -> OrderedMultimap<K, V> {
   }
 }
 
-test "remove then insert moves a key to the end" {
-  let start = from_list([("a", 1), ("a", 2), ("b", 3)])
-  let removed = remove(start, "a")
-  let back = insert(removed, "a", 9)
-  assert to_list(removed) == [("b", [3])]
-  assert to_list(back) == [("b", [3]), ("a", [9])]
-  assert remove(start, "z") == start
-}
-
 // Iterating
 
 /// Returns the keys in the multimap's order, each once.
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert ordered_multimap::keys(tags) == ["b", "a"]
+/// ```
 pub fn keys<K, V>(m: OrderedMultimap<K, V>) -> List<K> {
   ordered_map::keys(m.entries)
 }
 
-test "keys come in insertion order" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert keys(tags) == ["b", "a"]
-}
-
 /// Returns each key with its values, in the multimap's order.
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert ordered_multimap::to_list(tags) == [("b", [1, 3]), ("a", [2])]
+/// ```
 pub fn to_list<K, V>(m: OrderedMultimap<K, V>) -> List<(K, List<V>)> {
   ordered_map::to_list(m.entries)
 }
 
-test "to_list groups the values by key" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert to_list(tags) == [("b", [1, 3]), ("a", [2])]
-}
-
 /// Returns one pair per value, in the order of the keys and, within a key,
 /// in insertion order, O(n + t) for t values.
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert ordered_multimap::to_pairs(tags) == [("b", 1), ("b", 3), ("a", 2)]
+/// ```
 pub fn to_pairs<K, V>(m: OrderedMultimap<K, V>) -> List<(K, V)> {
   fold(m, [], fn(pairs, key, values) {
     list::fold(values, pairs, fn(found, value) { list::push(found, (key, value)) })
   })
 }
 
-test "to_pairs groups the pairs by key" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert to_pairs(tags) == [("b", 1), ("b", 3), ("a", 2)]
-}
-
 /// Combines the keys in the multimap's order, starting from `initial`,
 /// calling `f` once per key with all of its values.
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = ordered_multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// let text = ordered_multimap::fold(tags, "", fn(acc, key, values) {
+///   let n = list::length(values)
+///   acc + "{key}{n}"
+/// })
+/// assert text == "b2a1"
+/// ```
 pub fn fold<K, V, A>(m: OrderedMultimap<K, V>, initial: A, f: fn(A, K, List<V>) -> A) -> A {
   ordered_map::fold(m.entries, initial, f)
 }
 
-test "fold visits each key once in order" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  let text = fold(tags, "", fn(acc, key, values) {
-    let n = list::length(values)
-    acc + "{key}{n}"
-  })
-  assert text == "b2a1"
-}
-
 /// Calls `f` once per key, in the multimap's order, with all of its values,
 /// for its effects.
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = ordered_multimap::from_list([("a", 1), ("b", 2), ("b", 3)])
+/// ordered_multimap::each(tags, fn(_, values) { assert !list::is_empty(values) })
+/// ```
 pub fn each<K, V>(m: OrderedMultimap<K, V>, f: fn(K, List<V>)) {
   ordered_map::each(m.entries, f)
-}
-
-test "each sees every key with its values" {
-  let tags = from_list([("a", 1), ("b", 2), ("b", 3)])
-  each(tags, fn(_, values) { assert !list::is_empty(values) })
 }
 
 /// Combines the keys in the multimap's order like `fold`, each with all of
 /// its values, and stops at the first `Err` that `f` returns (D-1080,
 /// D-1082). It follows the order through `ordered_map::try_fold`, so a
 /// walk that stops after k keys takes O(k).
+///
+/// ```cheby
+/// import std::list
+///
+/// fn add_single(total: Int, key: String, values: List<Int>) -> Result<Int, String> {
+///   case values {
+///     [n] => Ok(total + n)
+///     _ => Err(key)
+///   }
+/// }
+/// let tags = ordered_multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert ordered_multimap::try_fold(tags, 0, add_single) == Err("b")
+/// assert ordered_multimap::try_fold(ordered_multimap::remove(tags, "b"), 0, add_single) == Ok(2)
+/// assert ordered_multimap::try_fold(ordered_multimap::new(), 7, add_single) == Ok(7)
+/// let stops = ordered_multimap::try_fold(tags, 0, fn(total, key, values) {
+///   case key {
+///     "a" => panic as "not reached"
+///     _ => Err(total + list::length(values))
+///   }
+/// })
+/// assert stops == Err(2)
+/// ```
 pub fn try_fold<K, V, A, E>(
   m: OrderedMultimap<K, V>,
   initial: A,
@@ -290,60 +316,50 @@ pub fn try_fold<K, V, A, E>(
   ordered_map::try_fold(m.entries, initial, f)
 }
 
-test "try_fold stops at the first error" {
-  fn add_single(total: Int, key: String, values: List<Int>) -> Result<Int, String> {
-    case values {
-      [n] => Ok(total + n)
-      _ => Err(key)
-    }
-  }
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert try_fold(tags, 0, add_single) == Err("b")
-  assert try_fold(remove(tags, "b"), 0, add_single) == Ok(2)
-  assert try_fold(new(), 7, add_single) == Ok(7)
-  let stops = try_fold(tags, 0, fn(total, key, values) {
-    case key {
-      "a" => panic as "not reached"
-      _ => Err(total + list::length(values))
-    }
-  })
-  assert stops == Err(2)
-}
-
 /// Tells whether `predicate` returns `True` for some key with its values,
 /// in the multimap's order, stopping at the first such key (D-1082).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = ordered_multimap::from_list([("b", 2), ("a", 1), ("b", 3), ("c", 4)])
+/// assert ordered_multimap::any(tags, fn(key, values) {
+///   case key {
+///     "a" => panic as "not reached"
+///     _ => list::length(values) > 1
+///   }
+/// })
+/// assert !ordered_multimap::any(tags, fn(key, _) { key == "d" })
+/// assert !ordered_multimap::any(ordered_multimap::new::<String, Int>(), fn(_, _) { True })
+/// ```
 pub fn any<K, V>(m: OrderedMultimap<K, V>, predicate: fn(K, List<V>) -> Bool) -> Bool {
   ordered_map::any(m.entries, predicate)
-}
-
-test "any stops at the first matching key" {
-  let tags = from_list([("b", 2), ("a", 1), ("b", 3), ("c", 4)])
-  assert any(tags, fn(key, values) {
-    case key {
-      "a" => panic as "not reached"
-      _ => list::length(values) > 1
-    }
-  })
-  assert !any(tags, fn(key, _) { key == "d" })
-  assert !any(new::<String, Int>(), fn(_, _) { True })
 }
 
 /// Tells whether `predicate` returns `True` for every key with its values,
 /// in the multimap's order, stopping at the first key for which it returns
 /// `False` (D-1082).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = ordered_multimap::from_list([("a", 1), ("b", 2), ("b", 3)])
+/// assert ordered_multimap::all(tags, fn(_, values) { !list::is_empty(values) })
+/// assert !ordered_multimap::all(tags, fn(_, values) { list::length(values) > 1 })
+/// assert ordered_multimap::all(ordered_multimap::new::<String, Int>(), fn(_, _) { False })
+/// ```
 pub fn all<K, V>(m: OrderedMultimap<K, V>, predicate: fn(K, List<V>) -> Bool) -> Bool {
   ordered_map::all(m.entries, predicate)
 }
 
-test "all needs every key to match" {
-  let tags = from_list([("a", 1), ("b", 2), ("b", 3)])
-  assert all(tags, fn(_, values) { !list::is_empty(values) })
-  assert !all(tags, fn(_, values) { list::length(values) > 1 })
-  assert all(new::<String, Int>(), fn(_, _) { False })
-}
-
 /// Returns the first key in the multimap's order, with its values, for
 /// which `predicate` returns `True`, stopping there (D-1082).
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("c", 4), ("b", 2), ("a", 1), ("b", 3)])
+/// assert ordered_multimap::find(tags, fn(key, _) { key != "c" }) == Some(("b", [2, 3]))
+/// assert ordered_multimap::find(tags, fn(key, _) { key == "d" }) == None
+/// ```
 pub fn find<K, V>(
   m: OrderedMultimap<K, V>,
   predicate: fn(K, List<V>) -> Bool,
@@ -351,17 +367,19 @@ pub fn find<K, V>(
   ordered_map::find(m.entries, predicate)
 }
 
-test "find returns the first matching key in order" {
-  let tags = from_list([("c", 4), ("b", 2), ("a", 1), ("b", 3)])
-  assert find(tags, fn(key, _) { key != "c" }) == Some(("b", [2, 3]))
-  assert find(tags, fn(key, _) { key == "d" }) == None
-}
-
 // Transforming
 
 /// Returns the keys, with all their values, for which `keep` returns
 /// `True`, in the same order. `keep` is called once per key, in the
 /// multimap's order, O(n log n).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = ordered_multimap::from_list([("c", 1), ("c", 2), ("a", 3), ("b", 4), ("b", 5)])
+/// let repeated = ordered_multimap::filter(tags, fn(_, values) { list::length(values) > 1 })
+/// assert ordered_multimap::keys(repeated) == ["c", "b"]
+/// ```
 pub fn filter<K, V>(
   m: OrderedMultimap<K, V>,
   keep: fn(K, List<V>) -> Bool,
@@ -371,27 +389,21 @@ pub fn filter<K, V>(
   OrderedMultimap { entries: kept, total }
 }
 
-test "filter keeps whole keys in order" {
-  let tags = from_list([("c", 1), ("c", 2), ("a", 3), ("b", 4), ("b", 5)])
-  let repeated = filter(tags, fn(_, values) { list::length(values) > 1 })
-  assert keys(repeated) == ["c", "b"]
-}
-
 // Text
 
 /// Writes `ordered_multimap::from_list([`, one pair per value in the order
 /// of `to_pairs` written with `show`, and `])` (D-355). It makes
 /// `OrderedMultimap<K, V>` satisfy `Show` when `K` and `V` do (D-064,
 /// D-344).
+///
+/// ```cheby
+/// let tags = ordered_multimap::from_list([("b", 3), ("a", 1), ("b", 4)])
+/// assert ordered_multimap::show(tags) == "ordered_multimap::from_list([(b, 3), (b, 4), (a, 1)])"
+/// assert "{tags}" == "ordered_multimap::from_list([(b, 3), (b, 4), (a, 1)])"
+/// ```
 pub fn show<K: Show, V: Show>(m: OrderedMultimap<K, V>) -> String {
   let pairs = to_pairs(m)
   "ordered_multimap::from_list({pairs})"
-}
-
-test "an ordered multimap shows one pair per value" {
-  let tags = from_list([("b", 3), ("a", 1), ("b", 4)])
-  assert show(tags) == "ordered_multimap::from_list([(b, 3), (b, 4), (a, 1)])"
-  assert "{tags}" == "ordered_multimap::from_list([(b, 3), (b, 4), (a, 1)])"
 }
 
 // Internal tests

@@ -5,6 +5,15 @@
 //! module is this one (D-447, D-353).
 
 /// Swaps `Less` and `Greater`, and keeps `Equal`.
+///
+/// ```cheby
+/// import std::int
+/// import std::list
+///
+/// assert order::reverse(int::compare(1, 2)) == Greater
+/// assert order::reverse(Equal) == Equal
+/// assert list::sort_with([1, 3, 2], fn(a, b) { order::reverse(int::compare(a, b)) }) == [3, 2, 1]
+/// ```
 pub fn reverse(o: Order) -> Order {
   case o {
     Less => Greater
@@ -14,6 +23,17 @@ pub fn reverse(o: Order) -> Order {
 }
 
 /// Returns `first` unless it is `Equal`, in which case it calls `next`.
+///
+/// ```cheby
+/// import std::int
+/// import std::list
+/// import std::string
+///
+/// fn by_length_then_text(a: String, b: String) -> Order {
+///   order::then(int::compare(string::length(a), string::length(b)), fn() { string::compare(a, b) })
+/// }
+/// assert list::sort_with(["bb", "c", "aa"], by_length_then_text) == ["c", "aa", "bb"]
+/// ```
 pub fn then(first: Order, next: fn() -> Order) -> Order {
   case first {
     Equal => next()
@@ -22,6 +42,11 @@ pub fn then(first: Order, next: fn() -> Order) -> Order {
 }
 
 /// Orders `Less` before `Equal` before `Greater`. It makes `Order` satisfy `Compare`.
+///
+/// ```cheby
+/// assert order::compare(Less, Greater) == Less
+/// assert order::compare(Greater, Equal) == Greater
+/// ```
 pub fn compare(a: Order, b: Order) -> Order {
   case a, b {
     Less, Less => Equal
@@ -34,21 +59,16 @@ pub fn compare(a: Order, b: Order) -> Order {
   }
 }
 
-test "orders compare in declaration order" {
-  assert compare(Less, Greater) == Less
-  assert compare(Greater, Equal) == Greater
-}
-
 /// Returns `"Less"`, `"Equal"` or `"Greater"`. It makes `Order` satisfy `Show`.
+///
+/// ```cheby
+/// assert order::show(Less) == "Less"
+/// assert order::show(Greater) == "Greater"
+/// ```
 pub fn show(o: Order) -> String {
   case o {
     Less => "Less"
     Equal => "Equal"
     Greater => "Greater"
   }
-}
-
-test "an order shows as its constructor" {
-  assert show(Less) == "Less"
-  assert show(Greater) == "Greater"
 }

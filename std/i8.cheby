@@ -522,11 +522,6 @@ test "i8 wrapping arithmetic wraps around" {
 
 // Tests of `std::int` that need this module.
 
-test "from_i8 widens" {
-  assert int::from_i8(-128) == -128
-  assert int::from_i8(max_value) == 127
-}
-
 // Puzzle helpers. They sit at the end of the file, so no std location that
 // a golden pins moves (D-1603).
 

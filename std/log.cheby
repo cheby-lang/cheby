@@ -189,6 +189,12 @@ fn rank(level: Level) -> Int {
 /// Returns `debug`, `info`, `warn` or `error`. It makes `Level` satisfy
 /// `Show` (§8.8). The JSON line writes this text, and the text line writes
 /// it in upper case (D-1615).
+///
+/// ```cheby
+/// assert log::show(log::Warn) == "warn"
+/// let level = log::Error
+/// assert "{level}" == "error"
+/// ```
 pub fn show(level: Level) -> String {
   case level {
     Debug => "debug"
@@ -196,12 +202,6 @@ pub fn show(level: Level) -> String {
     Warn => "warn"
     Error => "error"
   }
-}
-
-test "show names a level in lower case" {
-  assert show(Warn) == "warn"
-  let level = Error
-  assert "{level}" == "error"
 }
 
 test "show names every level" {
@@ -223,6 +223,14 @@ fn ascii_lower(point: Int) -> Int {
 /// character can stand for one of a name's letters.
 ///
 /// - **Fails:** `Err(Nil)` for every other text.
+///
+/// ```cheby
+/// assert log::parse("warn") == Ok(log::Warn)
+/// assert log::parse("WARN") == Ok(log::Warn)
+/// assert log::parse("Info") == Ok(log::Info)
+/// assert log::parse("warning") == Err(Nil)
+/// assert log::parse(" info") == Err(Nil)
+/// ```
 pub fn parse(text: String) -> Result<Level, Nil> {
   let points = list::map(string::to_code_point_values(text), ascii_lower)
   case string::from_code_point_values(points) {
@@ -232,14 +240,6 @@ pub fn parse(text: String) -> Result<Level, Nil> {
     Ok("error") => Ok(Error)
     _ => Err(Nil)
   }
-}
-
-test "parse reads a level in any case" {
-  assert parse("warn") == Ok(Warn)
-  assert parse("WARN") == Ok(Warn)
-  assert parse("Info") == Ok(Info)
-  assert parse("warning") == Err(Nil)
-  assert parse(" info") == Err(Nil)
 }
 
 test "parse reads every level and only ASCII case" {
@@ -260,14 +260,16 @@ test "parse reads every level and only ASCII case" {
 /// Orders levels as `Debug`, `Info`, `Warn`, `Error`. It makes `Level`
 /// satisfy `Compare`, so the comparison operators work on levels (§8.7,
 /// D-1615).
+///
+/// ```cheby
+/// import std::list
+///
+/// assert log::compare(log::Debug, log::Info) == Less
+/// assert log::Error >= log::Warn
+/// assert list::sort([log::Error, log::Debug, log::Warn]) == [log::Debug, log::Warn, log::Error]
+/// ```
 pub fn compare(a: Level, b: Level) -> Order {
   ints::compare(rank(a), rank(b))
-}
-
-test "levels rise from Debug to Error" {
-  assert compare(Debug, Info) == Less
-  assert Error >= Warn
-  assert list::sort([Error, Debug, Warn]) == [Debug, Warn, Error]
 }
 
 test "compare orders each pair of levels" {
@@ -284,19 +286,24 @@ test "compare orders each pair of levels" {
 /// `context::provide`, for the code it calls and everything spawned
 /// meanwhile (D-1044, D-1616). Its value type holds a function, which a
 /// key's type may (D-1578), and its default holds none.
+///
+/// ```cheby
+/// import std::channel
+/// import std::context
+///
+/// let (seen_tx, seen) = channel::new::<String>(4)
+/// let sink = log::custom_logger(log::Debug, fn(record) {
+///   let _ = channel::send(seen_tx, record.message)
+/// })
+/// context::provide(log::logger, sink, fn() { log::info("inside") })
+/// assert channel::receive(seen) == Ok("inside")
+/// assert channel::receive(seen) == Err(Nil)
+/// ```
 pub const logger: context::Key<Logger> = context::key(text_logger(Info))
 
 /// The key of the scoped fields that `with_fields` adds, outermost first.
 /// It is `priv`, so no code outside this module can name it (D-1619).
 priv const scoped: context::Key<List<Field>> = context::key([])
-
-test "the logger in context decides what a call does" {
-  let (seen_tx, seen) = channel::new::<String>(4)
-  let sink = custom_logger(Debug, fn(record) { let _ = channel::send(seen_tx, record.message) })
-  context::provide(logger, sink, fn() { info("inside") })
-  assert channel::receive(seen) == Ok("inside")
-  assert channel::receive(seen) == Err(Nil)
-}
 
 test "the default logger writes text lines from Info" {
   assert context::get(logger) == text_logger(Info)
@@ -322,30 +329,38 @@ pub fn json_logger(level: Level) -> Logger {
 /// logger in context is the silent one, so a log call inside it does
 /// nothing, and a fiber spawned inside it keeps the silent logger. Several
 /// fibers may call `handle` at the same time (D-1616, D-1625).
+///
+/// ```cheby
+/// import std::channel
+/// import std::context
+///
+/// let (seen_tx, seen) = channel::new::<String>(4)
+/// let sink = log::custom_logger(log::Warn, fn(record) {
+///   let _ = channel::send(seen_tx, record.message)
+/// })
+/// context::provide(log::logger, sink, fn() {
+///   log::info("dropped")
+///   log::warn("kept")
+/// })
+/// assert channel::receive(seen) == Ok("kept")
+/// assert channel::receive(seen) == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+/// import std::context
+///
+/// let (seen_tx, seen) = channel::new::<String>(4)
+/// let sink = log::custom_logger(log::Debug, fn(record) {
+///   log::error("from the handler")
+///   let _ = channel::send(seen_tx, record.message)
+/// })
+/// context::provide(log::logger, sink, fn() { log::info("once") })
+/// assert channel::receive(seen) == Ok("once")
+/// assert channel::receive(seen) == Err(Nil)
+/// ```
 pub fn custom_logger(level: Level, handle: fn(Record) -> Nil) -> Logger {
   Logger { form: Custom(level, handle) }
-}
-
-test "a logger drops the records below its level" {
-  let (seen_tx, seen) = channel::new::<String>(4)
-  let sink = custom_logger(Warn, fn(record) { let _ = channel::send(seen_tx, record.message) })
-  context::provide(logger, sink, fn() {
-    info("dropped")
-    warn("kept")
-  })
-  assert channel::receive(seen) == Ok("kept")
-  assert channel::receive(seen) == Err(Nil)
-}
-
-test "a log call inside a handler does nothing" {
-  let (seen_tx, seen) = channel::new::<String>(4)
-  let sink = custom_logger(Debug, fn(record) {
-    error("from the handler")
-    let _ = channel::send(seen_tx, record.message)
-  })
-  context::provide(logger, sink, fn() { info("once") })
-  assert channel::receive(seen) == Ok("once")
-  assert channel::receive(seen) == Err(Nil)
 }
 
 test "a handler runs under the silent logger, also in the fibers it spawns" {
@@ -379,19 +394,22 @@ test "a level of a logger takes that level and those above it" {
 
 /// Returns a logger that drops every record. Under it a log call reads
 /// the context and returns (D-1616).
+///
+/// ```cheby
+/// import std::channel
+/// import std::context
+///
+/// let (built_tx, built) = channel::new::<String>(4)
+/// context::provide(log::logger, log::silent_logger(), fn() {
+///   log::error_lazy(fn() {
+///     let _ = channel::send(built_tx, "built")
+///     "never logged"
+///   })
+/// })
+/// assert channel::receive(built) == Err(Nil)
+/// ```
 pub fn silent_logger() -> Logger {
   Logger { form: Silent }
-}
-
-test "the silent logger takes no record" {
-  let (built_tx, built) = channel::new::<String>(4)
-  context::provide(logger, silent_logger(), fn() {
-    error_lazy(fn() {
-      let _ = channel::send(built_tx, "built")
-      "never logged"
-    })
-  })
-  assert channel::receive(built) == Err(Nil)
 }
 
 test "a logger prints as <Logger> and compares by form and level" {
@@ -593,6 +611,40 @@ const in_capture: Int = 17
 /// `@std_call_site`, the compiler calls `info_at` in its place with the
 /// place where it is named, so no program reaches this body (D-1617,
 /// D-1628, D-1630).
+///
+/// ```cheby
+/// let (_, records) = log::capture(fn() {
+///   log::info("started")
+///   log::error("failed")
+/// })
+/// let assert [first, second] = records
+/// assert first.level == log::Info
+/// assert first.message == "started"
+/// assert first.fields == []
+/// assert second.level == log::Error
+/// ```
+///
+/// ```cheby
+/// let (_, records) = log::capture(fn() { log::info("here") })
+/// let assert [record] = records
+/// assert record.location.path == "std/log.cheby"
+/// assert record.location.line >= 1
+/// assert record.location.column >= 1
+/// ```
+///
+/// ```cheby
+/// import std::list
+///
+/// // The messages of `records`.
+/// fn messages(records: List<log::Record>) -> List<String> {
+///   list::map(records, fn(record) { record.message })
+/// }
+///
+/// let (_, records) = log::capture(fn() { list::each(["a", "b"], log::info) })
+/// let assert [first, second] = records
+/// assert messages(records) == ["a", "b"]
+/// assert first.location == second.location
+/// ```
 @std_call_site(info_at)
 pub fn info(message: String) {
   let _ = message
@@ -602,33 +654,6 @@ pub fn info(message: String) {
 /// What a call of `info` at `path`:`line`:`column` does (D-1628).
 fn info_at(message: String, path: String, line: Int, column: Int) {
   write_at(Info, message, [], path, line, column, in_info)
-}
-
-test "a call logs its message at its level" {
-  let (_, records) = capture(fn() {
-    info("started")
-    error("failed")
-  })
-  let assert [first, second] = records
-  assert first.level == Info
-  assert first.message == "started"
-  assert first.fields == []
-  assert second.level == Error
-}
-
-test "a record carries the place of its call" {
-  let (_, records) = capture(fn() { info("here") })
-  let assert [record] = records
-  assert record.location.path == "std/log.cheby"
-  assert record.location.line >= 1
-  assert record.location.column >= 1
-}
-
-test "a log function named as a value reports where it is named" {
-  let (_, records) = capture(fn() { list::each(["a", "b"], info) })
-  let assert [first, second] = records
-  assert messages(records) == ["a", "b"]
-  assert first.location == second.location
 }
 
 test "a pipe stage reports the line of its stage" {
@@ -644,6 +669,22 @@ test "a pipe stage reports the line of its stage" {
 
 /// Logs `message` at level `Info` with the scoped fields followed by
 /// `fields` (D-1617, D-1628).
+///
+/// ```cheby
+/// let (_, records) = log::capture(fn() {
+///   log::info_with("listening", [log::field("host", "localhost"), log::int("port", 8080)])
+/// })
+/// let assert [record] = records
+/// assert record.fields == [log::field("host", "localhost"), log::int("port", 8080)]
+/// ```
+///
+/// ```cheby
+/// let (_, records) = log::capture(fn() {
+///   log::info_with("retry", [log::int("try", 1), log::bool("ok", False), log::int("try", 2)])
+/// })
+/// let assert [record] = records
+/// assert record.fields == [log::int("try", 2), log::bool("ok", False)]
+/// ```
 @std_call_site(info_with_at)
 pub fn info_with(message: String, fields: List<Field>) {
   let _ = (message, fields)
@@ -655,25 +696,29 @@ fn info_with_at(message: String, fields: List<Field>, path: String, line: Int, c
   write_at(Info, message, fields, path, line, column, in_info_with)
 }
 
-test "a call passes its fields" {
-  let (_, records) = capture(fn() {
-    info_with("listening", [field("host", "localhost"), int("port", 8080)])
-  })
-  let assert [record] = records
-  assert record.fields == [field("host", "localhost"), int("port", 8080)]
-}
-
-test "the last field of one name wins in place" {
-  let (_, records) = capture(fn() {
-    info_with("retry", [int("try", 1), bool("ok", False), int("try", 2)])
-  })
-  let assert [record] = records
-  assert record.fields == [int("try", 2), bool("ok", False)]
-}
-
 /// Logs the message that `build` returns, at level `Info`, with the scoped
 /// fields. `build` is called only when the logger in context accepts the
 /// level, once, on the calling fiber (D-1617, D-1628).
+///
+/// ```cheby
+/// import std::channel
+/// import std::context
+///
+/// let (built_tx, built) = channel::new::<String>(4)
+/// let sink = log::custom_logger(log::Info, fn(_) { Nil })
+/// context::provide(log::logger, sink, fn() {
+///   log::debug_lazy(fn() {
+///     let _ = channel::send(built_tx, "debug")
+///     "never logged"
+///   })
+///   log::info_lazy(fn() {
+///     let _ = channel::send(built_tx, "info")
+///     "logged"
+///   })
+/// })
+/// assert channel::receive(built) == Ok("info")
+/// assert channel::receive(built) == Err(Nil)
+/// ```
 @std_call_site(info_lazy_at)
 pub fn info_lazy(build: fn() -> String) {
   let _ = build
@@ -683,23 +728,6 @@ pub fn info_lazy(build: fn() -> String) {
 /// What a call of `info_lazy` at `path`:`line`:`column` does (D-1628).
 fn info_lazy_at(build: fn() -> String, path: String, line: Int, column: Int) {
   write_lazy_at(Info, fn() { (build(), []) }, path, line, column, in_info_lazy)
-}
-
-test "a lazy call builds only what a logger takes" {
-  let (built_tx, built) = channel::new::<String>(4)
-  let sink = custom_logger(Info, fn(_) { Nil })
-  context::provide(logger, sink, fn() {
-    debug_lazy(fn() {
-      let _ = channel::send(built_tx, "debug")
-      "never logged"
-    })
-    info_lazy(fn() {
-      let _ = channel::send(built_tx, "info")
-      "logged"
-    })
-  })
-  assert channel::receive(built) == Ok("info")
-  assert channel::receive(built) == Err(Nil)
 }
 
 test "a dropped call does not read the clock" {
@@ -723,6 +751,15 @@ test "a dropped call does not read the clock" {
 /// Logs the message and the fields that `build` returns, at level `Info`,
 /// after the scoped fields. `build` is called as `info_lazy`'s is (D-1617,
 /// D-1628).
+///
+/// ```cheby
+/// let (_, records) = log::capture(fn() {
+///   log::info_with_lazy(fn() { ("sized", [log::int("bytes", 512)]) })
+/// })
+/// let assert [record] = records
+/// assert record.message == "sized"
+/// assert record.fields == [log::int("bytes", 512)]
+/// ```
 @std_call_site(info_with_lazy_at)
 pub fn info_with_lazy(build: fn() -> (String, List<Field>)) {
   let _ = build
@@ -733,13 +770,6 @@ pub fn info_with_lazy(build: fn() -> (String, List<Field>)) {
 /// (D-1628).
 fn info_with_lazy_at(build: fn() -> (String, List<Field>), path: String, line: Int, column: Int) {
   write_lazy_at(Info, build, path, line, column, in_info_with_lazy)
-}
-
-test "a lazy call may build its fields too" {
-  let (_, records) = capture(fn() { info_with_lazy(fn() { ("sized", [int("bytes", 512)]) }) })
-  let assert [record] = records
-  assert record.message == "sized"
-  assert record.fields == [int("bytes", 512)]
 }
 
 /// Logs `message` at level `Debug`, as `info` does at `Info` (D-1617).
@@ -943,15 +973,15 @@ test "every log function logs at its level" {
 /// Returns a field whose value is the text `show` gives for `value`. A
 /// `String` is kept as it is. The JSON line writes it as a string, also
 /// when `value` is a number (D-1618).
+///
+/// ```cheby
+/// assert log::field_value(log::field("host", "localhost")) == "localhost"
+/// assert log::field_value(log::field("left", Some(3))) == "Some(3)"
+/// assert log::field("n", "1") == log::field("n", 1)
+/// assert log::field("n", 1) != log::int("n", 1)
+/// ```
 pub fn field<T: Show>(name: String, value: T) -> Field {
   Field { name, content: Text(Show::show(value)) }
-}
-
-test "field keeps the text of a value" {
-  assert field_value(field("host", "localhost")) == "localhost"
-  assert field_value(field("left", Some(3))) == "Some(3)"
-  assert field("n", "1") == field("n", 1)
-  assert field("n", 1) != int("n", 1)
 }
 
 test "a field's text is what show gives" {
@@ -976,16 +1006,16 @@ pub fn float(name: String, value: Float) -> Field {
 
 /// Returns a field whose value is `value`. The text line writes `True` or
 /// `False`, and the JSON line `true` or `false` (D-1618).
+///
+/// ```cheby
+/// assert log::field_value(log::int("port", 8080)) == "8080"
+/// assert log::field_value(log::float("ratio", 0.5)) == "0.5"
+/// assert log::field_value(log::bool("ready", True)) == "True"
+/// assert log::int("port", 8080) == log::int("port", 8080)
+/// assert log::int("port", 8080) != log::int("port", 8081)
+/// ```
 pub fn bool(name: String, value: Bool) -> Field {
   Field { name, content: Flag(value) }
-}
-
-test "typed fields keep their kind" {
-  assert field_value(int("port", 8080)) == "8080"
-  assert field_value(float("ratio", 0.5)) == "0.5"
-  assert field_value(bool("ready", True)) == "True"
-  assert int("port", 8080) == int("port", 8080)
-  assert int("port", 8080) != int("port", 8081)
 }
 
 test "fields of one name differ by kind and value" {
@@ -998,13 +1028,13 @@ test "fields of one name differ by kind and value" {
 /// Returns a field whose value is the debug text of `value` (§3.13), for a
 /// value whose type has no `show`, such as a record or a `Map`. The JSON
 /// line writes it as a string (D-1618).
+///
+/// ```cheby
+/// assert log::field_value(log::inspect("pair", (1, "a"))) == "(1, \"a\")"
+/// assert log::inspect("text", "a") == log::field("text", "\"a\"")
+/// ```
 pub fn inspect<T>(name: String, value: T) -> Field {
   Field { name, content: Text("{value:?}") }
-}
-
-test "inspect keeps the debug text of any value" {
-  assert field_value(inspect("pair", (1, "a"))) == "(1, \"a\")"
-  assert inspect("text", "a") == field("text", "\"a\"")
 }
 
 /// Returns the name of `entry` (D-1618).
@@ -1015,6 +1045,19 @@ pub fn field_name(entry: Field) -> String {
 /// Returns the value of `entry` as text: the text of a `field` or an
 /// `inspect` field, and `show` of an `Int`, a `Float` or a `Bool`. It is
 /// the text that the text line writes, before any quoting (D-1618).
+///
+/// ```cheby
+/// let entry = log::int("port", 8080)
+/// assert log::field_name(entry) == "port"
+/// assert log::field_value(entry) == "8080"
+/// ```
+///
+/// ```cheby
+/// let port = log::int("port", 8080)
+/// let host = log::field("host", "my host")
+/// assert "{port:?}" == "port=8080"
+/// assert "{host:?}" == "host=\"my host\""
+/// ```
 pub fn field_value(entry: Field) -> String {
   case entry.content {
     Text(text) => text
@@ -1022,19 +1065,6 @@ pub fn field_value(entry: Field) -> String {
     Real(x) => floats::show(x)
     Flag(b) => bools::show(b)
   }
-}
-
-test "a field is read by name and value" {
-  let entry = int("port", 8080)
-  assert field_name(entry) == "port"
-  assert field_value(entry) == "8080"
-}
-
-test "a field prints as the text line writes it" {
-  let port = int("port", 8080)
-  let host = field("host", "my host")
-  assert "{port:?}" == "port=8080"
-  assert "{host:?}" == "host=\"my host\""
 }
 
 test "a list of fields prints as the text line writes them" {
@@ -1056,42 +1086,45 @@ test "fields are set elements and map keys" {
 /// also in the fibers spawned meanwhile. When `body` returns or unwinds,
 /// the fiber's scoped fields are again what they were, since they are the
 /// value of the private key `scoped` (D-1619).
+///
+/// ```cheby
+/// let (_, records) = log::capture(fn() {
+///   use <- log::with_fields([log::field("request", "a17"), log::int("try", 1)])
+///   use <- log::with_fields([log::field("user", "ada")])
+///   log::info_with("done", [log::int("try", 2), log::bool("ok", True)])
+/// })
+/// let assert [record] = records
+/// assert record.fields == [
+///   log::field("request", "a17"),
+///   log::int("try", 2),
+///   log::field("user", "ada"),
+///   log::bool("ok", True),
+/// ]
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+/// import std::list
+///
+/// let (_, records) = log::capture(fn() {
+///   use <- log::with_fields([log::field("request", "a17")])
+///   use owner <- fiber::scope()
+///   fiber::join(fiber::spawn(owner, fn() { log::info("in the fiber") }))
+/// })
+/// let assert [record] = records
+/// assert list::map(record.fields, log::field_name) == ["request"]
+/// ```
+///
+/// ```cheby
+/// let (_, records) = log::capture(fn() {
+///   log::with_fields([log::field("request", "a17")], fn() { log::info("inside") })
+///   log::info("outside")
+/// })
+/// let assert [_, outside] = records
+/// assert outside.fields == []
+/// ```
 pub fn with_fields<R>(fields: List<Field>, body: fn() -> R) -> R {
   context::provide(scoped, list::append(context::get(scoped), fields), body)
-}
-
-test "scoped fields come first, and a later field of one name wins in place" {
-  let (_, records) = capture(fn() {
-    use <- with_fields([field("request", "a17"), int("try", 1)])
-    use <- with_fields([field("user", "ada")])
-    info_with("done", [int("try", 2), bool("ok", True)])
-  })
-  let assert [record] = records
-  assert record.fields == [
-    field("request", "a17"),
-    int("try", 2),
-    field("user", "ada"),
-    bool("ok", True),
-  ]
-}
-
-test "a spawned fiber inherits the scoped fields" {
-  let (_, records) = capture(fn() {
-    use <- with_fields([field("request", "a17")])
-    use owner <- fiber::scope()
-    fiber::join(fiber::spawn(owner, fn() { info("in the fiber") }))
-  })
-  let assert [record] = records
-  assert list::map(record.fields, field_name) == ["request"]
-}
-
-test "scoped fields end with their body" {
-  let (_, records) = capture(fn() {
-    with_fields([field("request", "a17")], fn() { info("inside") })
-    info("outside")
-  })
-  let assert [_, outside] = records
-  assert outside.fields == []
 }
 
 test "nested scoped fields replace an outer one of the same name and end with their body" {
@@ -1219,6 +1252,88 @@ fn text_part(entry: Field) -> String {
 /// fields as `name=value`, each after one space. It writes the record's
 /// fields as they are, also when a record built by hand repeats a name
 /// (D-1621, D-1623).
+///
+/// ```cheby
+/// import std::duration
+/// import std::time
+///
+/// // 2026-11-17T10:00:00.5Z.
+/// const opening: time::Timestamp = time::from_unix(duration::milliseconds(1_794_909_600_500))
+///
+/// // A record of level `Info` with `message` and `fields`, logged at `opening`.
+/// fn sample(message: String, fields: List<log::Field>) -> log::Record {
+///   log::Record {
+///     timestamp: opening,
+///     level: log::Info,
+///     location: log::Location { path: "src/main.cheby", line: 12, column: 3 },
+///     message,
+///     fields,
+///   }
+/// }
+///
+/// let record = sample("listening", [log::int("port", 8080), log::field("host", "my host")])
+/// let line = "2026-11-17T10:00:00.5Z INFO src/main.cheby:12:3: listening port=8080 host=\"my host\""
+/// assert log::text_line(record) == line
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::string
+/// import std::time
+///
+/// // 2026-11-17T10:00:00.5Z.
+/// const opening: time::Timestamp = time::from_unix(duration::milliseconds(1_794_909_600_500))
+///
+/// // A record of level `Info` with `message` and `fields`, logged at `opening`.
+/// fn sample(message: String, fields: List<log::Field>) -> log::Record {
+///   log::Record {
+///     timestamp: opening,
+///     level: log::Info,
+///     location: log::Location { path: "src/main.cheby", line: 12, column: 3 },
+///     message,
+///     fields,
+///   }
+/// }
+///
+/// let fields = [
+///   log::field("empty", ""),
+///   log::field("pair", "a=b"),
+///   log::field("said", "say \"hi\""),
+///   log::field("slash", "a\\b"),
+///   log::field("lines", "a\nb"),
+///   log::field("my name", "é"),
+///   log::field("braces", "\{x}"),
+/// ]
+/// let line = log::text_line(sample("m", fields))
+/// let tail =
+///   r#": m empty="" pair="a=b" said="say \"hi\"" slash="a\\b" lines="a\nb" "my name"=é braces={x}"#
+/// assert string::ends_with(line, tail)
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::list
+/// import std::string
+/// import std::time
+///
+/// // 2026-11-17T10:00:00.5Z.
+/// const opening: time::Timestamp = time::from_unix(duration::milliseconds(1_794_909_600_500))
+///
+/// // A record of level `Info` with `message` and `fields`, logged at `opening`.
+/// fn sample(message: String, fields: List<log::Field>) -> log::Record {
+///   log::Record {
+///     timestamp: opening,
+///     level: log::Info,
+///     location: log::Location { path: "src/main.cheby", line: 12, column: 3 },
+///     message,
+///     fields,
+///   }
+/// }
+///
+/// let line = log::text_line(sample("a\nb\tc \"q\" \\ \u{1b}", []))
+/// assert string::ends_with(line, r#": a\nb\tc "q" \ \u{1b}"#)
+/// assert list::length(string::lines(line)) == 1
+/// ```
 pub fn text_line(record: Record) -> String {
   let at = time::show(record.timestamp)
   let tag = level_tag(record.level)
@@ -1226,34 +1341,6 @@ pub fn text_line(record: Record) -> String {
   let message = one_line(record.message)
   let head = "{at} {tag} {place}: {message}"
   list::fold(record.fields, head, fn(out, entry) { out + " " + text_part(entry) })
-}
-
-test "text_line writes a record for people" {
-  let record = sample("listening", [int("port", 8080), field("host", "my host")])
-  let line = "2026-11-17T10:00:00.5Z INFO src/main.cheby:12:3: listening port=8080 host=\"my host\""
-  assert text_line(record) == line
-}
-
-test "text_line quotes a name or a value that a reader could not split" {
-  let fields = [
-    field("empty", ""),
-    field("pair", "a=b"),
-    field("said", "say \"hi\""),
-    field("slash", "a\\b"),
-    field("lines", "a\nb"),
-    field("my name", "é"),
-    field("braces", "\{x}"),
-  ]
-  let line = text_line(sample("m", fields))
-  let tail =
-    r#": m empty="" pair="a=b" said="say \"hi\"" slash="a\\b" lines="a\nb" "my name"=é braces={x}"#
-  assert string::ends_with(line, tail)
-}
-
-test "text_line keeps a message on one line" {
-  let line = text_line(sample("a\nb\tc \"q\" \\ \u{1b}", []))
-  assert string::ends_with(line, r#": a\nb\tc "q" \ \u{1b}"#)
-  assert list::length(string::lines(line)) == 1
 }
 
 test "text_line escapes each control character and nothing else" {
@@ -1334,6 +1421,67 @@ fn add_json_member(out: String, entry: Field) -> String {
 /// are escaped as `json::to_string` escapes them. It writes the record's
 /// fields as they are, so a record built by hand that repeats a name gives
 /// an object that repeats a key (D-1622, D-1623).
+///
+/// ```cheby
+/// import std::duration
+/// import std::string
+/// import std::time
+///
+/// // 2026-11-17T10:00:00.5Z.
+/// const opening: time::Timestamp = time::from_unix(duration::milliseconds(1_794_909_600_500))
+///
+/// // A record of level `Info` with `message` and `fields`, logged at `opening`.
+/// fn sample(message: String, fields: List<log::Field>) -> log::Record {
+///   log::Record {
+///     timestamp: opening,
+///     level: log::Info,
+///     location: log::Location { path: "src/main.cheby", line: 12, column: 3 },
+///     message,
+///     fields,
+///   }
+/// }
+///
+/// let record = sample("listening", [log::int("port", 8080), log::field("host", "my host")])
+/// let line =
+///   r#"{"time":"2026-11-17T10:00:00.5Z","level":"info","message":"listening","location":"src/main.cheby:12:3","fields":{"port":8080,"host":"my host"}}"#
+/// assert log::json_line(record) == line
+/// assert string::ends_with(log::json_line(sample("m", [])), r#""fields":{}}"#)
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::float
+/// import std::string
+/// import std::time
+///
+/// // 2026-11-17T10:00:00.5Z.
+/// const opening: time::Timestamp = time::from_unix(duration::milliseconds(1_794_909_600_500))
+///
+/// // A record of level `Info` with `message` and `fields`, logged at `opening`.
+/// fn sample(message: String, fields: List<log::Field>) -> log::Record {
+///   log::Record {
+///     timestamp: opening,
+///     level: log::Info,
+///     location: log::Location { path: "src/main.cheby", line: 12, column: 3 },
+///     message,
+///     fields,
+///   }
+/// }
+///
+/// let fields = [
+///   log::float("nan", float::nan),
+///   log::float("half", 0.5),
+///   log::bool("ok", False),
+///   log::field("text", "a\"b\n"),
+///   log::field("five", 5),
+///   log::inspect("pair", (1, "a")),
+/// ]
+/// let line = log::json_line(sample("say \"hi\"", fields))
+/// let tail =
+///   r#""fields":{"nan":null,"half":0.5,"ok":false,"text":"a\"b\n","five":"5","pair":"(1, \"a\")"}}"#
+/// assert string::ends_with(line, tail)
+/// assert string::contains(line, r#""message":"say \"hi\"""#)
+/// ```
 pub fn json_line(record: Record) -> String {
   "\{\"time\":"
   |> string::add_json_quoted(_, time::show(record.timestamp))
@@ -1346,30 +1494,6 @@ pub fn json_line(record: Record) -> String {
   |> string::add(_, ",\"fields\":\{")
   |> add_json_members(_, record.fields)
   |> string::add(_, "}}")
-}
-
-test "json_line writes five keys, with the fields nested" {
-  let record = sample("listening", [int("port", 8080), field("host", "my host")])
-  let line =
-    r#"{"time":"2026-11-17T10:00:00.5Z","level":"info","message":"listening","location":"src/main.cheby:12:3","fields":{"port":8080,"host":"my host"}}"#
-  assert json_line(record) == line
-  assert string::ends_with(json_line(sample("m", [])), r#""fields":{}}"#)
-}
-
-test "json_line writes each kind of field as JSON does" {
-  let fields = [
-    float("nan", floats::nan),
-    float("half", 0.5),
-    bool("ok", False),
-    field("text", "a\"b\n"),
-    field("five", 5),
-    inspect("pair", (1, "a")),
-  ]
-  let line = json_line(sample("say \"hi\"", fields))
-  let tail =
-    r#""fields":{"nan":null,"half":0.5,"ok":false,"text":"a\"b\n","five":"5","pair":"(1, \"a\")"}}"#
-  assert string::ends_with(line, tail)
-  assert string::contains(line, r#""message":"say \"hi\"""#)
 }
 
 test "json_line writes every number and escape as std::json does" {
@@ -1407,6 +1531,75 @@ test "json_line writes every number and escape as std::json does" {
 /// `capture` keeps its caller's frame, so the line names that call (D-2093).
 ///
 /// - **Cost:** O(n) in the number of records. Informative.
+///
+/// ```cheby
+/// import std::context
+/// import std::duration
+/// import std::time
+///
+/// // 2026-11-17T10:00:00.5Z.
+/// const opening: time::Timestamp = time::from_unix(duration::milliseconds(1_794_909_600_500))
+///
+/// use <- context::provide(time::clock, time::fixed_clock(opening))
+/// let (outcome, records) = log::capture(fn() {
+///   log::debug("first")
+///   log::error("second")
+///   7
+/// })
+/// assert outcome == 7
+/// let assert [first, second] = records
+/// assert first.level == log::Debug
+/// assert first.timestamp == opening
+/// assert second.message == "second"
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+/// import std::list
+///
+/// // The messages of `records`.
+/// fn messages(records: List<log::Record>) -> List<String> {
+///   list::map(records, fn(record) { record.message })
+/// }
+///
+/// let (outcome, records) = log::capture(fn() {
+///   use owner <- fiber::scope()
+///   fiber::join(fiber::spawn(owner, fn() { log::info("from the fiber") }))
+///   log::info("after the join")
+/// })
+/// assert outcome == Ok(Nil)
+/// assert messages(records) == ["from the fiber", "after the join"]
+/// ```
+///
+/// ```cheby
+/// import std::list
+///
+/// // The messages of `records`.
+/// fn messages(records: List<log::Record>) -> List<String> {
+///   list::map(records, fn(record) { record.message })
+/// }
+///
+/// let ((_, inner), outer) = log::capture(fn() {
+///   log::info("outer")
+///   log::capture(fn() { log::info("inner") })
+/// })
+/// assert messages(inner) == ["inner"]
+/// assert messages(outer) == ["outer"]
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// let outcome = {
+///   use _ <- fiber::scope()
+///   log::capture(fn() {
+///     log::info("before")
+///     panic as "boom"
+///   })
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "boom"
+/// ```
 pub fn capture<R>(body: fn() -> R) -> (R, List<Record>) {
   let (sender, receiver) = channel::new::<Option<Record>>(ints::max_safe)
   let result = context::provide(logger, Logger { form: Collecting(sender) }, body)
@@ -1423,51 +1616,6 @@ fn received(receiver: channel::Receiver<Option<Record>>, kept: List<Record>) -> 
     Ok(None) => list::reverse(kept)
     Err(Nil) => list::reverse(kept)
   }
-}
-
-test "capture returns the body's result and its records" {
-  use <- context::provide(time::clock, time::fixed_clock(opening))
-  let (outcome, records) = capture(fn() {
-    debug("first")
-    error("second")
-    7
-  })
-  assert outcome == 7
-  let assert [first, second] = records
-  assert first.level == Debug
-  assert first.timestamp == opening
-  assert second.message == "second"
-}
-
-test "capture collects what a scoped fiber logs" {
-  let (outcome, records) = capture(fn() {
-    use owner <- fiber::scope()
-    fiber::join(fiber::spawn(owner, fn() { info("from the fiber") }))
-    info("after the join")
-  })
-  assert outcome == Ok(Nil)
-  assert messages(records) == ["from the fiber", "after the join"]
-}
-
-test "captures nest, and the inner one takes its records" {
-  let ((_, inner), outer) = capture(fn() {
-    info("outer")
-    capture(fn() { info("inner") })
-  })
-  assert messages(inner) == ["inner"]
-  assert messages(outer) == ["outer"]
-}
-
-test "a panic of the body passes through capture" {
-  let outcome = {
-    use _ <- fiber::scope()
-    capture(fn() {
-      info("before")
-      panic as "boom"
-    })
-  }
-  let assert Err(failure) = outcome
-  assert fiber::message(failure) == "boom"
 }
 
 test "each fiber's records keep their order" {

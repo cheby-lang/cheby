@@ -54,59 +54,62 @@ test "ordered sets compare, hash and print by contents and order" {
 // Building
 
 /// Returns an empty set.
+///
+/// ```cheby
+/// let empty = ordered_set::new::<Int>()
+/// assert ordered_set::is_empty(empty)
+/// assert ordered_set::to_list(empty) == []
+/// ```
 pub fn new<T>() -> OrderedSet<T> {
   OrderedSet { items: ordered_map::new() }
 }
 
-test "new is empty" {
-  let empty = new::<Int>()
-  assert is_empty(empty)
-  assert to_list(empty) == []
-}
-
 /// Returns a set of the given items, as if each were inserted in turn, so
 /// a repeated item keeps the place of its first occurrence (D-340).
+///
+/// ```cheby
+/// assert ordered_set::to_list(ordered_set::from_list(["pear", "apple", "pear"])) == [
+///   "pear",
+///   "apple",
+/// ]
+/// ```
 pub fn from_list<T>(items: List<T>) -> OrderedSet<T> {
   list::fold(items, new(), fn(built, item) { insert(built, item) })
-}
-
-test "from_list drops duplicates and keeps first positions" {
-  assert to_list(from_list(["pear", "apple", "pear"])) == ["pear", "apple"]
 }
 
 // Size
 
 /// Returns the number of elements, O(1).
+///
+/// ```cheby
+/// assert ordered_set::size(ordered_set::from_list([1, 2, 1])) == 2
+/// assert ordered_set::size(ordered_set::new::<Int>()) == 0
+/// ```
 pub fn size<T>(s: OrderedSet<T>) -> Int {
   ordered_map::size(s.items)
 }
 
-test "size counts distinct elements" {
-  assert size(from_list([1, 2, 1])) == 2
-  assert size(new::<Int>()) == 0
-}
-
 /// Tells whether the set has no elements.
+///
+/// ```cheby
+/// assert ordered_set::is_empty(ordered_set::new::<Int>())
+/// assert !ordered_set::is_empty(ordered_set::from_list([1]))
+/// ```
 pub fn is_empty<T>(s: OrderedSet<T>) -> Bool {
   ordered_map::is_empty(s.items)
-}
-
-test "is_empty tells an empty set" {
-  assert is_empty(new::<Int>())
-  assert !is_empty(from_list([1]))
 }
 
 // Lookup
 
 /// Tells whether `item` is in the set.
+///
+/// ```cheby
+/// let primes = ordered_set::from_list([5, 2, 3])
+/// assert ordered_set::contains(primes, 3)
+/// assert !ordered_set::contains(primes, 4)
+/// ```
 pub fn contains<T>(s: OrderedSet<T>, item: T) -> Bool {
   ordered_map::has_key(s.items, item)
-}
-
-test "contains looks an element up" {
-  let primes = from_list([5, 2, 3])
-  assert contains(primes, 3)
-  assert !contains(primes, 4)
 }
 
 /// The element of an entry of the underlying map.
@@ -119,32 +122,40 @@ fn element<T>(found: Option<(T, Nil)>) -> Option<T> {
 
 /// Returns the element that comes first in the set's order, the oldest
 /// element still present.
+///
+/// ```cheby
+/// let seen = ordered_set::from_list([5, 2, 8])
+/// assert ordered_set::first(seen) == Some(5)
+/// assert ordered_set::first(ordered_set::remove(seen, 5)) == Some(2)
+/// assert ordered_set::first(ordered_set::new::<Int>()) == None
+/// ```
 pub fn first<T>(s: OrderedSet<T>) -> Option<T> {
   element(ordered_map::first(s.items))
 }
 
-test "first is the oldest element" {
-  let seen = from_list([5, 2, 8])
-  assert first(seen) == Some(5)
-  assert first(remove(seen, 5)) == Some(2)
-  assert first(new::<Int>()) == None
-}
-
 /// Returns the element that comes last in the set's order, the one
 /// inserted most recently.
+///
+/// ```cheby
+/// assert ordered_set::last(ordered_set::from_list([5, 2, 8])) == Some(8)
+/// assert ordered_set::last(ordered_set::new::<Int>()) == None
+/// ```
 pub fn last<T>(s: OrderedSet<T>) -> Option<T> {
   element(ordered_map::last(s.items))
-}
-
-test "last is the newest element" {
-  assert last(from_list([5, 2, 8])) == Some(8)
-  assert last(new::<Int>()) == None
 }
 
 // Updating
 
 /// Returns the set with `item` added at the end, or the set unchanged when
 /// `item` is already in it, so the element keeps its place (D-340).
+///
+/// ```cheby
+/// let start = ordered_set::from_list([3, 1])
+/// let added = ordered_set::insert(start, 2)
+/// assert ordered_set::to_list(added) == [3, 1, 2]
+/// assert ordered_set::insert(added, 3) == added
+/// assert ordered_set::to_list(start) == [3, 1]
+/// ```
 pub fn insert<T>(s: OrderedSet<T>, item: T) -> OrderedSet<T> {
   case contains(s, item) {
     True => s
@@ -152,65 +163,77 @@ pub fn insert<T>(s: OrderedSet<T>, item: T) -> OrderedSet<T> {
   }
 }
 
-test "insert adds at the end and keeps an existing position" {
-  let start = from_list([3, 1])
-  let added = insert(start, 2)
-  assert to_list(added) == [3, 1, 2]
-  assert insert(added, 3) == added
-  assert to_list(start) == [3, 1]
-}
-
 /// Returns the set without `item`, or unchanged when `item` is not in it.
 /// The other elements keep their order, and a removed element inserted
 /// again goes at the end (D-340).
+///
+/// ```cheby
+/// let start = ordered_set::from_list([1, 2, 3])
+/// let removed = ordered_set::remove(start, 1)
+/// let back = ordered_set::insert(removed, 1)
+/// assert ordered_set::to_list(removed) == [2, 3]
+/// assert ordered_set::to_list(back) == [2, 3, 1]
+/// assert back != start
+/// assert ordered_set::remove(start, 9) == start
+/// ```
 pub fn remove<T>(s: OrderedSet<T>, item: T) -> OrderedSet<T> {
   OrderedSet { items: ordered_map::remove(s.items, item) }
-}
-
-test "remove then insert moves an element to the end" {
-  let start = from_list([1, 2, 3])
-  let removed = remove(start, 1)
-  let back = insert(removed, 1)
-  assert to_list(removed) == [2, 3]
-  assert to_list(back) == [2, 3, 1]
-  assert back != start
-  assert remove(start, 9) == start
 }
 
 // Iterating
 
 /// Returns the elements in the set's order, O(n).
+///
+/// ```cheby
+/// assert ordered_set::to_list(ordered_set::from_list(["b", "c", "a"])) == ["b", "c", "a"]
+/// ```
 pub fn to_list<T>(s: OrderedSet<T>) -> List<T> {
   ordered_map::keys(s.items)
 }
 
-test "to_list gives the elements in insertion order" {
-  assert to_list(from_list(["b", "c", "a"])) == ["b", "c", "a"]
-}
-
 /// Combines the elements in the set's order, starting from `initial`.
+///
+/// ```cheby
+/// let letters = ordered_set::from_list(["b", "c", "a"])
+/// assert ordered_set::fold(letters, "", fn(text, letter) { text + letter }) == "bca"
+/// ```
 pub fn fold<T, A>(s: OrderedSet<T>, initial: A, f: fn(A, T) -> A) -> A {
   list::fold(to_list(s), initial, f)
 }
 
-test "fold visits the elements in insertion order" {
-  let letters = from_list(["b", "c", "a"])
-  assert fold(letters, "", fn(text, letter) { text + letter }) == "bca"
-}
-
 /// Calls `f` once per element, in the set's order, for its effects.
+///
+/// ```cheby
+/// ordered_set::each(ordered_set::from_list([6, 2, 4]), fn(n) { assert n % 2 == 0 })
+/// ```
 pub fn each<T>(s: OrderedSet<T>, f: fn(T)) {
   list::each(to_list(s), f)
-}
-
-test "each calls the function once per element" {
-  each(from_list([6, 2, 4]), fn(n) { assert n % 2 == 0 })
 }
 
 /// Combines the elements in the set's order like `fold`, and stops at the
 /// first `Err` that `f` returns (D-1080, D-1082). It follows the order
 /// through `ordered_map::try_fold`, so a walk that stops after k elements
 /// takes O(k).
+///
+/// ```cheby
+/// fn add_positive(total: Int, n: Int) -> Result<Int, Int> {
+///   case n > 0 {
+///     True => Ok(total + n)
+///     False => Err(n)
+///   }
+/// }
+/// assert ordered_set::try_fold(ordered_set::from_list([3, 1, 2]), 0, add_positive) == Ok(6)
+/// assert ordered_set::try_fold(ordered_set::from_list([3, -1, -2]), 0, add_positive) == Err(-1)
+/// assert ordered_set::try_fold(ordered_set::new(), 7, add_positive) == Ok(7)
+/// let stops = ordered_set::try_fold(ordered_set::from_list([3, 1, 2]), 0, fn(total, n) {
+///   case n {
+///     2 => panic as "not reached"
+///     1 => Err(total)
+///     _ => Ok(total + n)
+///   }
+/// })
+/// assert stops == Err(3)
+/// ```
 pub fn try_fold<T, A, E>(
   s: OrderedSet<T>,
   initial: A,
@@ -219,60 +242,46 @@ pub fn try_fold<T, A, E>(
   ordered_map::try_fold(s.items, initial, fn(found, item, _) { f(found, item) })
 }
 
-test "try_fold stops at the first error" {
-  fn add_positive(total: Int, n: Int) -> Result<Int, Int> {
-    case n > 0 {
-      True => Ok(total + n)
-      False => Err(n)
-    }
-  }
-  assert try_fold(from_list([3, 1, 2]), 0, add_positive) == Ok(6)
-  assert try_fold(from_list([3, -1, -2]), 0, add_positive) == Err(-1)
-  assert try_fold(new(), 7, add_positive) == Ok(7)
-  let stops = try_fold(from_list([3, 1, 2]), 0, fn(total, n) {
-    case n {
-      2 => panic as "not reached"
-      1 => Err(total)
-      _ => Ok(total + n)
-    }
-  })
-  assert stops == Err(3)
-}
-
 /// Tells whether `predicate` returns `True` for some element, in the set's
 /// order, stopping at the first such element (D-1082).
+///
+/// ```cheby
+/// let digits = ordered_set::from_list([3, 1, 2])
+/// assert ordered_set::any(digits, fn(n) {
+///   case n {
+///     2 => panic as "not reached"
+///     _ => n == 1
+///   }
+/// })
+/// assert !ordered_set::any(digits, fn(n) { n > 3 })
+/// assert !ordered_set::any(ordered_set::new::<Int>(), fn(_) { True })
+/// ```
 pub fn any<T>(s: OrderedSet<T>, predicate: fn(T) -> Bool) -> Bool {
   ordered_map::any(s.items, fn(item, _) { predicate(item) })
-}
-
-test "any stops at the first match" {
-  let digits = from_list([3, 1, 2])
-  assert any(digits, fn(n) {
-    case n {
-      2 => panic as "not reached"
-      _ => n == 1
-    }
-  })
-  assert !any(digits, fn(n) { n > 3 })
-  assert !any(new::<Int>(), fn(_) { True })
 }
 
 /// Tells whether `predicate` returns `True` for every element, in the
 /// set's order, stopping at the first element for which it returns `False`
 /// (D-1082).
+///
+/// ```cheby
+/// let digits = ordered_set::from_list([3, 1, 2])
+/// assert ordered_set::all(digits, fn(n) { n > 0 })
+/// assert !ordered_set::all(digits, fn(n) { n > 1 })
+/// assert ordered_set::all(ordered_set::new::<Int>(), fn(_) { False })
+/// ```
 pub fn all<T>(s: OrderedSet<T>, predicate: fn(T) -> Bool) -> Bool {
   ordered_map::all(s.items, fn(item, _) { predicate(item) })
 }
 
-test "all needs every element to match" {
-  let digits = from_list([3, 1, 2])
-  assert all(digits, fn(n) { n > 0 })
-  assert !all(digits, fn(n) { n > 1 })
-  assert all(new::<Int>(), fn(_) { False })
-}
-
 /// Returns the first element in the set's order for which `predicate`
 /// returns `True`, stopping there (D-1082).
+///
+/// ```cheby
+/// let digits = ordered_set::from_list([3, 1, 2])
+/// assert ordered_set::find(digits, fn(n) { n < 3 }) == Some(1)
+/// assert ordered_set::find(digits, fn(n) { n > 3 }) == None
+/// ```
 pub fn find<T>(s: OrderedSet<T>, predicate: fn(T) -> Bool) -> Option<T> {
   case ordered_map::find(s.items, fn(item, _) { predicate(item) }) {
     Some((item, _)) => Some(item)
@@ -280,84 +289,78 @@ pub fn find<T>(s: OrderedSet<T>, predicate: fn(T) -> Bool) -> Option<T> {
   }
 }
 
-test "find returns the first match in insertion order" {
-  let digits = from_list([3, 1, 2])
-  assert find(digits, fn(n) { n < 3 }) == Some(1)
-  assert find(digits, fn(n) { n > 3 }) == None
-}
-
 // Transforming
 
 /// Returns the elements for which `keep` returns `True`, in the same order.
 /// `keep` is called once per element, in the set's order, O(n log n).
+///
+/// ```cheby
+/// let digits = ordered_set::from_list([4, 1, 2, 3])
+/// assert ordered_set::to_list(ordered_set::filter(digits, fn(n) { n % 2 == 0 })) == [4, 2]
+/// ```
 pub fn filter<T>(s: OrderedSet<T>, keep: fn(T) -> Bool) -> OrderedSet<T> {
   OrderedSet { items: ordered_map::filter(s.items, fn(item, _) { keep(item) }) }
-}
-
-test "filter keeps the matching elements in order" {
-  let digits = from_list([4, 1, 2, 3])
-  assert to_list(filter(digits, fn(n) { n % 2 == 0 })) == [4, 2]
 }
 
 /// Returns the set of the results of `f`, in the order of the elements
 /// they came from. `f` is called once per element, in the set's order, and
 /// a result already present keeps the place where it first appeared.
+///
+/// ```cheby
+/// let digits = ordered_set::from_list([4, 1, 2, 3])
+/// assert ordered_set::to_list(ordered_set::map(digits, fn(n) { n / 2 })) == [2, 0, 1]
+/// ```
 pub fn map<T, U>(s: OrderedSet<T>, f: fn(T) -> U) -> OrderedSet<U> {
   from_list(list::map(to_list(s), f))
-}
-
-test "map can merge elements" {
-  let digits = from_list([4, 1, 2, 3])
-  assert to_list(map(digits, fn(n) { n / 2 })) == [2, 0, 1]
 }
 
 // Combining
 
 /// Returns the elements of `s` in their order, followed by the elements of
 /// `other` that are not in `s`, in `other`'s order.
+///
+/// ```cheby
+/// let first_set = ordered_set::from_list([3, 1])
+/// let second_set = ordered_set::from_list([2, 1, 4])
+/// assert ordered_set::to_list(ordered_set::union(first_set, second_set)) == [3, 1, 2, 4]
+/// ```
 pub fn union<T>(s: OrderedSet<T>, other: OrderedSet<T>) -> OrderedSet<T> {
   fold(other, s, fn(joined, item) { insert(joined, item) })
 }
 
-test "union appends the new elements of the second set" {
-  let first_set = from_list([3, 1])
-  let second_set = from_list([2, 1, 4])
-  assert to_list(union(first_set, second_set)) == [3, 1, 2, 4]
-}
-
 /// Returns the elements of `s` that are also in `other`, in `s`'s order.
+///
+/// ```cheby
+/// let first_set = ordered_set::from_list([3, 2, 1])
+/// let second_set = ordered_set::from_list([1, 2, 4])
+/// assert ordered_set::to_list(ordered_set::intersection(first_set, second_set)) == [2, 1]
+/// ```
 pub fn intersection<T>(s: OrderedSet<T>, other: OrderedSet<T>) -> OrderedSet<T> {
   filter(s, fn(item) { contains(other, item) })
 }
 
-test "intersection keeps the order of the first set" {
-  let first_set = from_list([3, 2, 1])
-  let second_set = from_list([1, 2, 4])
-  assert to_list(intersection(first_set, second_set)) == [2, 1]
-}
-
 /// Returns the elements of `s` that are not in `other`, in `s`'s order.
+///
+/// ```cheby
+/// let first_set = ordered_set::from_list([3, 2, 1])
+/// let second_set = ordered_set::from_list([2, 4])
+/// assert ordered_set::to_list(ordered_set::difference(first_set, second_set)) == [3, 1]
+/// ```
 pub fn difference<T>(s: OrderedSet<T>, other: OrderedSet<T>) -> OrderedSet<T> {
   filter(s, fn(item) { !contains(other, item) })
 }
 
-test "difference removes the elements of the second set" {
-  let first_set = from_list([3, 2, 1])
-  let second_set = from_list([2, 4])
-  assert to_list(difference(first_set, second_set)) == [3, 1]
-}
-
 /// Tells whether every element of `s` is in `other`, ignoring order.
+///
+/// ```cheby
+/// let small = ordered_set::from_list([2, 1])
+/// let large = ordered_set::from_list([1, 2, 3])
+/// assert ordered_set::is_subset(small, large)
+/// assert !ordered_set::is_subset(large, small)
+/// assert ordered_set::is_subset(ordered_set::new(), small)
+/// ```
 pub fn is_subset<T>(s: OrderedSet<T>, other: OrderedSet<T>) -> Bool {
   list::all(to_list(s), fn(item) { contains(other, item) })
-}
-
-test "is_subset ignores order" {
-  let small = from_list([2, 1])
-  let large = from_list([1, 2, 3])
-  assert is_subset(small, large)
-  assert !is_subset(large, small)
-  assert is_subset(new(), small)
 }
 
 // Text
@@ -365,15 +368,15 @@ test "is_subset ignores order" {
 /// Writes `ordered_set::from_list([`, the elements in order written with
 /// `show`, and `])` (D-355). It makes `OrderedSet<T>` satisfy `Show` when
 /// `T` does (D-064, D-344).
+///
+/// ```cheby
+/// let words = ordered_set::from_list(["b", "a"])
+/// assert ordered_set::show(words) == "ordered_set::from_list([b, a])"
+/// assert "{words}" == "ordered_set::from_list([b, a])"
+/// ```
 pub fn show<T: Show>(s: OrderedSet<T>) -> String {
   let items = to_list(s)
   "ordered_set::from_list({items})"
-}
-
-test "an ordered set shows its elements in order" {
-  let words = from_list(["b", "a"])
-  assert show(words) == "ordered_set::from_list([b, a])"
-  assert "{words}" == "ordered_set::from_list([b, a])"
 }
 
 // Internal tests
@@ -392,6 +395,12 @@ test "an element removed and inserted again goes to the end" {
 
 /// Returns the number of elements for which `predicate` returns `True`,
 /// calling it once per element in insertion order (D-1659).
+///
+/// ```cheby
+/// let digits = ordered_set::from_list([3, 1, 4, 2])
+/// assert ordered_set::count(digits, fn(n) { n % 2 == 0 }) == 2
+/// assert ordered_set::count(ordered_set::new::<Int>(), fn(_) { True }) == 0
+/// ```
 pub fn count<T>(s: OrderedSet<T>, predicate: fn(T) -> Bool) -> Int {
   ordered_map::count(s.items, fn(item, _) { predicate(item) })
 }
@@ -405,15 +414,13 @@ test "count counts the matching elements" {
 
 /// Adds the elements to `zero` in insertion order, so the result is the
 /// same on every run and every target (D-1650, D-1659).
+///
+/// ```cheby
+/// assert ordered_set::sum(ordered_set::from_list([1, 2, 3, 2]), 0) == 6
+/// assert ordered_set::sum(ordered_set::new::<Int>(), 0) == 0
+/// assert ordered_set::sum(ordered_set::from_list([1.0e16, 1.0, -1.0e16]), 0.0) == 0.0
+/// assert ordered_set::sum(ordered_set::from_list([1.0e16, -1.0e16, 1.0]), 0.0) == 1.0
+/// ```
 pub fn sum<T: Add>(s: OrderedSet<T>, zero: T) -> T {
   list::sum(to_list(s), zero)
-}
-
-test "sum adds in insertion order" {
-  assert sum(from_list([1, 2, 3, 2]), 0) == 6
-  assert sum(new::<Int>(), 0) == 0
-  // In this order the 1.0 is lost against 1.0e16; added last, it would
-  // be kept.
-  assert sum(from_list([1.0e16, 1.0, -1.0e16]), 0.0) == 0.0
-  assert sum(from_list([1.0e16, -1.0e16, 1.0]), 0.0) == 1.0
 }

@@ -20,30 +20,36 @@ import std::string
 /// Returns `base` followed by the components of `relative`, normalized.
 /// `relative`'s root is dropped, so the result stays under `base`, except
 /// where a `..` climbs out of it. An empty `base` is `.` (D-1077, D-1435).
+///
+/// ```cheby
+/// assert filepath::join("a", "/b") == "a/b"
+/// assert filepath::join("a", "C:/b") == "a/C:/b"
+/// assert filepath::join("a", "//srv/share/x") == "a/srv/share/x"
+/// assert filepath::join("", "/b") == "b"
+/// assert filepath::join("", "") == "."
+/// ```
+///
+/// ```cheby
+/// assert filepath::join("a/b", "../c") == "a/c"
+/// assert filepath::join("uploads", "../../etc") == "../etc"
+/// assert filepath::join("C:\\Temp", "x") == "C:/Temp/x"
+/// assert filepath::join("/", "..") == "/"
+/// ```
 pub fn join(base: String, relative: String) -> String {
   let start = read(base)
   let joined = list::append(start.names, parts_of(relative))
   render(Path { root: start.root, names: resolve(is_rooted(start.root), joined) })
 }
 
-test "join keeps an absolute second argument under its base" {
-  assert join("a", "/b") == "a/b"
-  assert join("a", "C:/b") == "a/C:/b"
-  assert join("a", "//srv/share/x") == "a/srv/share/x"
-  assert join("", "/b") == "b"
-  assert join("", "") == "."
-}
-
-test "join normalizes its result" {
-  assert join("a/b", "../c") == "a/c"
-  assert join("uploads", "../../etc") == "../etc"
-  assert join("C:\\Temp", "x") == "C:/Temp/x"
-  assert join("/", "..") == "/"
-}
-
 /// Joins `parts` from left to right, starting from the first part
 /// normalized, so the first part keeps its root. No parts give `.`
 /// (D-1435).
+///
+/// ```cheby
+/// assert filepath::join_all([]) == "."
+/// assert filepath::join_all(["/usr", "local", "bin"]) == "/usr/local/bin"
+/// assert filepath::join_all(["a", "/b", "c"]) == "a/b/c"
+/// ```
 pub fn join_all(parts: List<String>) -> String {
   case list::first(parts) {
     None => "."
@@ -51,15 +57,17 @@ pub fn join_all(parts: List<String>) -> String {
   }
 }
 
-test "join_all joins from left to right" {
-  assert join_all([]) == "."
-  assert join_all(["/usr", "local", "bin"]) == "/usr/local/bin"
-  assert join_all(["a", "/b", "c"]) == "a/b/c"
-}
-
 /// Returns `join(base, relative)`, or `None` when a `..` of `relative`
 /// would climb above `base`. The check reads the text alone, so a symbolic
 /// link inside `base` can still lead out of it (D-1435).
+///
+/// ```cheby
+/// assert filepath::join_within("up", "x/../y") == Some("up/y")
+/// assert filepath::join_within("up", "../../etc") == None
+/// assert filepath::join_within("up", "x/../..") == None
+/// assert filepath::join_within("up", "/etc") == Some("up/etc")
+/// assert filepath::join_within("../up", "x") == Some("../up/x")
+/// ```
 pub fn join_within(base: String, relative: String) -> Option<String> {
   let depth = list::fold(parts_of(relative), Some(0), fn(reached, part) {
     case reached, part {
@@ -75,17 +83,23 @@ pub fn join_within(base: String, relative: String) -> Option<String> {
   }
 }
 
-test "join_within refuses to climb above its base" {
-  assert join_within("up", "x/../y") == Some("up/y")
-  assert join_within("up", "../../etc") == None
-  assert join_within("up", "x/../..") == None
-  assert join_within("up", "/etc") == Some("up/etc")
-  assert join_within("../up", "x") == Some("../up/x")
-}
-
 /// Appends the entry name `name` to `dir` with neither normalized, so a
 /// name from `file::list_dir` that holds `\` stays one name. Returns `None`
 /// when `name` is `""`, `.` or `..`, or contains `/` (D-1436).
+///
+/// ```cheby
+/// assert filepath::child("dir", "a\\b") == Some("dir/a\\b")
+/// assert filepath::child("C:\\Temp", "x") == Some("C:\\Temp/x")
+/// assert filepath::child("/", "etc") == Some("/etc")
+/// assert filepath::child("", "a") == Some("a")
+/// ```
+///
+/// ```cheby
+/// assert filepath::child("dir", "") == None
+/// assert filepath::child("dir", ".") == None
+/// assert filepath::child("dir", "..") == None
+/// assert filepath::child("dir", "x/y") == None
+/// ```
 pub fn child(dir: String, name: String) -> Option<String> {
   case {
     name == "" || name == "." || name == ".." || string::contains(name, "/") => None
@@ -95,44 +109,30 @@ pub fn child(dir: String, name: String) -> Option<String> {
   }
 }
 
-test "child keeps a name as written" {
-  assert child("dir", "a\\b") == Some("dir/a\\b")
-  assert child("C:\\Temp", "x") == Some("C:\\Temp/x")
-  assert child("/", "etc") == Some("/etc")
-  assert child("", "a") == Some("a")
-}
-
-test "child refuses what is not one name" {
-  assert child("dir", "") == None
-  assert child("dir", ".") == None
-  assert child("dir", "..") == None
-  assert child("dir", "x/y") == None
-}
-
 // Normalizing
 
 /// Returns `path` with repeated separators, `.` and a trailing separator
 /// removed, each `..` resolved against the name before it, every separator
 /// written as `/`, and `.` for an empty result, as Go's `Clean` does
 /// (D-1434).
+///
+/// ```cheby
+/// assert filepath::normalize("a//./b/../c/") == "a/c"
+/// assert filepath::normalize("../a/..") == ".."
+/// assert filepath::normalize("/..") == "/"
+/// assert filepath::normalize("") == "."
+/// assert filepath::normalize("C:\\a\\..\\b") == "C:/b"
+/// ```
+///
+/// ```cheby
+/// assert filepath::normalize("\\\\srv\\share\\x\\") == "//srv/share/x"
+/// assert filepath::normalize("//a") == "/a"
+/// assert filepath::normalize("C:") == "C:."
+/// assert filepath::normalize("C:x/..") == "C:."
+/// assert filepath::normalize("a/../C:x") == "./C:x"
+/// ```
 pub fn normalize(path: String) -> String {
   render(read(path))
-}
-
-test "normalize cleans a path as Go does" {
-  assert normalize("a//./b/../c/") == "a/c"
-  assert normalize("../a/..") == ".."
-  assert normalize("/..") == "/"
-  assert normalize("") == "."
-  assert normalize("C:\\a\\..\\b") == "C:/b"
-}
-
-test "normalize reads drives and shares" {
-  assert normalize("\\\\srv\\share\\x\\") == "//srv/share/x"
-  assert normalize("//a") == "/a"
-  assert normalize("C:") == "C:."
-  assert normalize("C:x/..") == "C:."
-  assert normalize("a/../C:x") == "./C:x"
 }
 
 // Taking a path apart
@@ -140,6 +140,20 @@ test "normalize reads drives and shares" {
 /// Returns the root of `path` as `normalize` writes it, if it has one,
 /// followed by its names, so `join_all(components(path))` is
 /// `normalize(path)` (D-1437).
+///
+/// ```cheby
+/// assert filepath::components("/a/b") == ["/", "a", "b"]
+/// assert filepath::components("a\\b") == ["a", "b"]
+/// assert filepath::components("C:x") == ["C:", "x"]
+/// assert filepath::components("//srv/share/x") == ["//srv/share", "x"]
+/// assert filepath::components(".") == []
+/// ```
+///
+/// ```cheby
+/// assert filepath::join_all(filepath::components("C:x")) == filepath::normalize("C:x")
+/// assert filepath::join_all(filepath::components("/a/./b/")) == filepath::normalize("/a/./b/")
+/// assert filepath::join_all(filepath::components("a/../C:x")) == filepath::normalize("a/../C:x")
+/// ```
 pub fn components(path: String) -> List<String> {
   let read_path = read(path)
   let head = case read_path.root {
@@ -155,22 +169,16 @@ pub fn components(path: String) -> List<String> {
   list::append(head, read_path.names)
 }
 
-test "components lists the root and the names" {
-  assert components("/a/b") == ["/", "a", "b"]
-  assert components("a\\b") == ["a", "b"]
-  assert components("C:x") == ["C:", "x"]
-  assert components("//srv/share/x") == ["//srv/share", "x"]
-  assert components(".") == []
-}
-
-test "components joins back into the normalized path" {
-  assert join_all(components("C:x")) == normalize("C:x")
-  assert join_all(components("/a/./b/")) == normalize("/a/./b/")
-  assert join_all(components("a/../C:x")) == normalize("a/../C:x")
-}
-
 /// Returns the last name of `path`, or `None` when it has none or the last
 /// is `..` (D-1437).
+///
+/// ```cheby
+/// assert filepath::file_name("a/b") == Some("b")
+/// assert filepath::file_name("a/b/") == Some("b")
+/// assert filepath::file_name("/") == None
+/// assert filepath::file_name("a/..") == None
+/// assert filepath::file_name("..") == None
+/// ```
 pub fn file_name(path: String) -> Option<String> {
   case list::last(read(path).names) {
     Some("..") => None
@@ -178,17 +186,23 @@ pub fn file_name(path: String) -> Option<String> {
   }
 }
 
-test "file_name reads the last name" {
-  assert file_name("a/b") == Some("b")
-  assert file_name("a/b/") == Some("b")
-  assert file_name("/") == None
-  assert file_name("a/..") == None
-  assert file_name("..") == None
-}
-
 /// Returns `path` without its last name, or `None` when it has no name or
 /// the last is `..`. What is left is the root, or `.` when there is none
 /// (D-1437).
+///
+/// ```cheby
+/// assert filepath::parent("a/b") == Some("a")
+/// assert filepath::parent("a") == Some(".")
+/// assert filepath::parent("/a") == Some("/")
+/// assert filepath::parent("C:\\Temp\\x") == Some("C:/Temp")
+/// assert filepath::parent("C:x") == Some("C:.")
+/// ```
+///
+/// ```cheby
+/// assert filepath::parent("/") == None
+/// assert filepath::parent("") == None
+/// assert filepath::parent("../..") == None
+/// ```
 pub fn parent(path: String) -> Option<String> {
   let read_path = read(path)
   case list::last(read_path.names) {
@@ -201,22 +215,14 @@ pub fn parent(path: String) -> Option<String> {
   }
 }
 
-test "parent removes the last name" {
-  assert parent("a/b") == Some("a")
-  assert parent("a") == Some(".")
-  assert parent("/a") == Some("/")
-  assert parent("C:\\Temp\\x") == Some("C:/Temp")
-  assert parent("C:x") == Some("C:.")
-}
-
-test "parent has no answer at a root or above" {
-  assert parent("/") == None
-  assert parent("") == None
-  assert parent("../..") == None
-}
-
 /// Returns `path`'s parent and file name, or `None` exactly when it has no
 /// file name (D-1437).
+///
+/// ```cheby
+/// assert filepath::split("a/b") == Some(("a", "b"))
+/// assert filepath::split("b") == Some((".", "b"))
+/// assert filepath::split("/") == None
+/// ```
 pub fn split(path: String) -> Option<(String, String)> {
   case parent(path), file_name(path) {
     Some(dir), Some(name) => Some((dir, name))
@@ -224,14 +230,15 @@ pub fn split(path: String) -> Option<(String, String)> {
   }
 }
 
-test "split gives the parent and the name" {
-  assert split("a/b") == Some(("a", "b"))
-  assert split("b") == Some((".", "b"))
-  assert split("/") == None
-}
-
 /// Returns the normalized `path`, followed by each of its parents until
 /// `parent` gives `None` (D-1437).
+///
+/// ```cheby
+/// assert filepath::ancestors("a/b/c") == ["a/b/c", "a/b", "a", "."]
+/// assert filepath::ancestors("/x") == ["/x", "/"]
+/// assert filepath::ancestors("") == ["."]
+/// assert filepath::ancestors("../a") == ["../a", ".."]
+/// ```
 pub fn ancestors(path: String) -> List<String> {
   fn walk(current, found) {
     let more = list::push(found, current)
@@ -243,17 +250,17 @@ pub fn ancestors(path: String) -> List<String> {
   walk(normalize(path), [])
 }
 
-test "ancestors starts with the path itself" {
-  assert ancestors("a/b/c") == ["a/b/c", "a/b", "a", "."]
-  assert ancestors("/x") == ["/x", "/"]
-  assert ancestors("") == ["."]
-  assert ancestors("../a") == ["../a", ".."]
-}
-
 // Extensions
 
 /// Returns the file name of `path` without its extension, or `None` when
 /// it has no file name (D-1438).
+///
+/// ```cheby
+/// assert filepath::stem("a.tar.gz") == Some("a.tar")
+/// assert filepath::stem(".bashrc") == Some(".bashrc")
+/// assert filepath::stem("dir/notes") == Some("notes")
+/// assert filepath::stem("/") == None
+/// ```
 pub fn stem(path: String) -> Option<String> {
   case file_name(path) {
     Some(name) => {
@@ -264,16 +271,17 @@ pub fn stem(path: String) -> Option<String> {
   }
 }
 
-test "stem drops the last extension" {
-  assert stem("a.tar.gz") == Some("a.tar")
-  assert stem(".bashrc") == Some(".bashrc")
-  assert stem("dir/notes") == Some("notes")
-  assert stem("/") == None
-}
-
 /// Returns the text after the last `.` of the file name of `path`, or
 /// `None` when it has no file name, has no `.`, or has its only `.` first,
 /// as `.bashrc` does (D-1438).
+///
+/// ```cheby
+/// assert filepath::extension("a.tar.gz") == Some("gz")
+/// assert filepath::extension("a") == None
+/// assert filepath::extension("a.") == Some("")
+/// assert filepath::extension(".bashrc") == None
+/// assert filepath::extension("v1.2/notes") == None
+/// ```
 pub fn extension(path: String) -> Option<String> {
   case file_name(path) {
     Some(name) => {
@@ -284,16 +292,15 @@ pub fn extension(path: String) -> Option<String> {
   }
 }
 
-test "extension reads the text after the last dot" {
-  assert extension("a.tar.gz") == Some("gz")
-  assert extension("a") == None
-  assert extension("a.") == Some("")
-  assert extension(".bashrc") == None
-  assert extension("v1.2/notes") == None
-}
-
 /// Returns every extension of the file name of `path`, front to back, so
 /// its last element is `extension`'s (D-1438).
+///
+/// ```cheby
+/// assert filepath::extensions("a.tar.gz") == ["tar", "gz"]
+/// assert filepath::extensions("v1.2.3") == ["2", "3"]
+/// assert filepath::extensions(".config.json") == ["json"]
+/// assert filepath::extensions(".bashrc") == []
+/// ```
 pub fn extensions(path: String) -> List<String> {
   fn collect(name, found) {
     case split_dot(name) {
@@ -307,16 +314,22 @@ pub fn extensions(path: String) -> List<String> {
   }
 }
 
-test "extensions lists every extension" {
-  assert extensions("a.tar.gz") == ["tar", "gz"]
-  assert extensions("v1.2.3") == ["2", "3"]
-  assert extensions(".config.json") == ["json"]
-  assert extensions(".bashrc") == []
-}
-
 /// Returns `path` with its extension replaced by `new_extension`, after
 /// one leading `.` is dropped from it, or removed when that leaves `""`. A
 /// path with no file name comes back normalized (D-1438).
+///
+/// ```cheby
+/// assert filepath::with_extension("a.txt", "md") == "a.md"
+/// assert filepath::with_extension("a.txt", ".md") == "a.md"
+/// assert filepath::with_extension("a.tar.gz", "zip") == "a.tar.zip"
+/// assert filepath::with_extension("dir/a", "md") == "dir/a.md"
+/// assert filepath::with_extension(".bashrc", "bak") == ".bashrc.bak"
+/// ```
+///
+/// ```cheby
+/// assert filepath::with_extension("a.txt", "") == "a"
+/// assert filepath::with_extension("/", "md") == "/"
+/// ```
 pub fn with_extension(path: String, new_extension: String) -> String {
   let wanted = string::remove_prefix(new_extension, ".")
   case split(path) {
@@ -331,21 +344,15 @@ pub fn with_extension(path: String, new_extension: String) -> String {
   }
 }
 
-test "with_extension replaces the last extension" {
-  assert with_extension("a.txt", "md") == "a.md"
-  assert with_extension("a.txt", ".md") == "a.md"
-  assert with_extension("a.tar.gz", "zip") == "a.tar.zip"
-  assert with_extension("dir/a", "md") == "dir/a.md"
-  assert with_extension(".bashrc", "bak") == ".bashrc.bak"
-}
-
-test "with_extension removes the extension with empty text" {
-  assert with_extension("a.txt", "") == "a"
-  assert with_extension("/", "md") == "/"
-}
-
 /// Returns `path` with its file name replaced by `name`, or with `name`
 /// appended when it has none, as `join` writes it (D-1438).
+///
+/// ```cheby
+/// assert filepath::with_file_name("a/b", "c") == "a/c"
+/// assert filepath::with_file_name("b", "c") == "c"
+/// assert filepath::with_file_name("/", "c") == "/c"
+/// assert filepath::with_file_name("..", "c") == "../c"
+/// ```
 pub fn with_file_name(path: String, name: String) -> String {
   case split(path) {
     Some((dir, _)) => join(dir, name)
@@ -353,47 +360,48 @@ pub fn with_file_name(path: String, name: String) -> String {
   }
 }
 
-test "with_file_name replaces the last name" {
-  assert with_file_name("a/b", "c") == "a/c"
-  assert with_file_name("b", "c") == "c"
-  assert with_file_name("/", "c") == "/c"
-  assert with_file_name("..", "c") == "../c"
-}
-
 // Comparing and relating
 
 /// Tells whether `path` starts with a root: `/`, a drive such as `C:/`, or
 /// a share such as `//server/share`. A drive with no separator after it,
 /// as in `C:x`, is relative (D-1439).
+///
+/// ```cheby
+/// assert filepath::is_absolute("/x")
+/// assert filepath::is_absolute("C:/x")
+/// assert filepath::is_absolute("C:\\x")
+/// assert filepath::is_absolute("//srv/share/x")
+/// assert !filepath::is_absolute("C:x")
+/// assert !filepath::is_absolute("x")
+/// ```
 pub fn is_absolute(path: String) -> Bool {
   is_rooted(read(path).root)
 }
 
-test "is_absolute reads every kind of root" {
-  assert is_absolute("/x")
-  assert is_absolute("C:/x")
-  assert is_absolute("C:\\x")
-  assert is_absolute("//srv/share/x")
-  assert !is_absolute("C:x")
-  assert !is_absolute("x")
-}
-
 /// Tells whether the components of `prefix` begin the components of
 /// `path` (D-1439).
+///
+/// ```cheby
+/// assert filepath::starts_with("/a/b", "/a")
+/// assert !filepath::starts_with("/ab", "/a")
+/// assert !filepath::starts_with("a/b", "/a")
+/// assert filepath::starts_with("a", "")
+/// ```
 pub fn starts_with(path: String, prefix: String) -> Bool {
   let wanted = components(prefix)
   list::take(components(path), list::length(wanted)) == wanted
 }
 
-test "starts_with compares whole components" {
-  assert starts_with("/a/b", "/a")
-  assert !starts_with("/ab", "/a")
-  assert !starts_with("a/b", "/a")
-  assert starts_with("a", "")
-}
-
 /// Tells whether the components of `suffix` end the components of `path`.
 /// A suffix with a root matches only a whole path (D-1439).
+///
+/// ```cheby
+/// assert filepath::ends_with("a/b/c", "b/c")
+/// assert !filepath::ends_with("a/bc", "c")
+/// assert filepath::ends_with("/a/b", "/a/b")
+/// assert !filepath::ends_with("x/a/b", "/a/b")
+/// assert filepath::ends_with("a", "")
+/// ```
 pub fn ends_with(path: String, suffix: String) -> Bool {
   let found = components(path)
   let wanted = components(suffix)
@@ -401,18 +409,23 @@ pub fn ends_with(path: String, suffix: String) -> Bool {
   extra >= 0 && list::drop(found, extra) == wanted
 }
 
-test "ends_with compares whole components" {
-  assert ends_with("a/b/c", "b/c")
-  assert !ends_with("a/bc", "c")
-  assert ends_with("/a/b", "/a/b")
-  assert !ends_with("x/a/b", "/a/b")
-  assert ends_with("a", "")
-}
-
 /// Returns a path from `base` to `path`, with `..` for each name of
 /// `base` that it climbs, as Go's `Rel` does. Returns `None` when the two
 /// have different roots, or when the part of `base` that differs holds a
 /// `..` (D-1439).
+///
+/// ```cheby
+/// assert filepath::relative_to("/a/b/c", "/a") == Some("b/c")
+/// assert filepath::relative_to("/a/x", "/a/b") == Some("../x")
+/// assert filepath::relative_to("/a", "/a") == Some(".")
+/// assert filepath::relative_to("../a", "../b") == Some("../a")
+/// ```
+///
+/// ```cheby
+/// assert filepath::relative_to("a", "/a") == None
+/// assert filepath::relative_to("C:/x", "D:/x") == None
+/// assert filepath::relative_to("x", "../y") == None
+/// ```
 pub fn relative_to(path: String, base: String) -> Option<String> {
   let target = read(path)
   let from = read(base)
@@ -436,32 +449,19 @@ pub fn relative_to(path: String, base: String) -> Option<String> {
   }
 }
 
-test "relative_to climbs out of the base" {
-  assert relative_to("/a/b/c", "/a") == Some("b/c")
-  assert relative_to("/a/x", "/a/b") == Some("../x")
-  assert relative_to("/a", "/a") == Some(".")
-  assert relative_to("../a", "../b") == Some("../a")
-}
-
-test "relative_to needs one root and a known base" {
-  assert relative_to("a", "/a") == None
-  assert relative_to("C:/x", "D:/x") == None
-  assert relative_to("x", "../y") == None
-}
-
 /// Returns `path` normalized when it is absolute, and otherwise
 /// `join(cwd, path)`, which is absolute when `cwd` is (D-1439).
+///
+/// ```cheby
+/// assert filepath::absolute("/etc", "/home") == "/etc"
+/// assert filepath::absolute("x", "/home") == "/home/x"
+/// assert filepath::absolute("../x", "C:\\Users\\me") == "C:/Users/x"
+/// ```
 pub fn absolute(path: String, cwd: String) -> String {
   case is_absolute(path) {
     True => normalize(path)
     False => join(cwd, path)
   }
-}
-
-test "absolute keeps an absolute path and joins a relative one" {
-  assert absolute("/etc", "/home") == "/etc"
-  assert absolute("x", "/home") == "/home/x"
-  assert absolute("../x", "C:\\Users\\me") == "C:/Users/x"
 }
 
 // Reading paths

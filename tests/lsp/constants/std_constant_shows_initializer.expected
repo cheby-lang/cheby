@@ -5,7 +5,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub const max_safe: Int = 9_007_199_254_740_991\n```\n\n---\n\nDefined in `std::int`.\n\n---\n\nThe largest `Int` that works on every target, 2^53-1 (D-037)."
+    "value": "```cheby\npub const max_safe: Int = 9_007_199_254_740_991\n```\n\n---\n\nDefined in `std::int`.\n\n---\n\nThe largest `Int` that works on every target, 2^53-1 (D-037).\n\n```cheby\nassert int::max_safe == 9_007_199_254_740_991\nassert int::checked_sub(int::max_safe, 1) == Ok(9_007_199_254_740_990)\n```"
   },
   "range": {
     "end": {

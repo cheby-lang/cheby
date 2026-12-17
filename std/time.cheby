@@ -156,53 +156,61 @@ test "now is after 2020" {
 
 /// Returns the point `since_epoch` after the Unix epoch. A negative span
 /// gives a point before 1970.
+///
+/// ```cheby
+/// import std::duration
+///
+/// assert time::show(time::from_unix(duration::zero)) == "1970-01-01T00:00:00Z"
+/// assert time::show(time::from_unix(duration::seconds(946_684_800))) == "2000-01-01T00:00:00Z"
+/// assert time::show(time::from_unix(duration::seconds(-1))) == "1969-12-31T23:59:59Z"
+/// ```
 pub fn from_unix(since_epoch: duration::Duration) -> Timestamp {
   Timestamp { since_epoch: since_epoch }
 }
 
-test "from_unix counts from the Unix epoch" {
-  assert show(from_unix(duration::zero)) == "1970-01-01T00:00:00Z"
-  assert show(from_unix(duration::seconds(946_684_800))) == "2000-01-01T00:00:00Z"
-  assert show(from_unix(duration::seconds(-1))) == "1969-12-31T23:59:59Z"
-}
-
 /// Returns the span from the Unix epoch to `stamp`, the inverse of
 /// `from_unix`.
+///
+/// ```cheby
+/// import std::duration
+///
+/// let stamp = time::from_unix(duration::milliseconds(1_792_585_800_250))
+/// assert time::to_unix(stamp) == duration::milliseconds(1_792_585_800_250)
+/// assert duration::to_seconds(time::to_unix(stamp)) == 1_792_585_800
+/// ```
 pub fn to_unix(stamp: Timestamp) -> duration::Duration {
   stamp.since_epoch
-}
-
-test "to_unix is the inverse of from_unix" {
-  let stamp = from_unix(duration::milliseconds(1_792_585_800_250))
-  assert to_unix(stamp) == duration::milliseconds(1_792_585_800_250)
-  assert duration::to_seconds(to_unix(stamp)) == 1_792_585_800
 }
 
 /// Returns the point `span` after `stamp`, or before it when `span` is
 /// negative. It panics where `Duration` arithmetic overflows (D-025,
 /// D-650).
+///
+/// ```cheby
+/// import std::duration
+///
+/// let start = time::from_unix(duration::seconds(946_684_800))
+/// assert time::show(time::add(start, duration::hours(36))) == "2000-01-02T12:00:00Z"
+/// assert time::show(time::add(start, duration::milliseconds(-500))) == "1999-12-31T23:59:59.5Z"
+/// ```
 pub fn add(stamp: Timestamp, span: duration::Duration) -> Timestamp {
   Timestamp { since_epoch: stamp.since_epoch + span }
 }
 
-test "add moves a point by a span" {
-  let start = from_unix(duration::seconds(946_684_800))
-  assert show(add(start, duration::hours(36))) == "2000-01-02T12:00:00Z"
-  assert show(add(start, duration::milliseconds(-500))) == "1999-12-31T23:59:59.5Z"
-}
-
 /// Orders two points by time, earlier first. It makes `Timestamp` satisfy
 /// `Compare`, so `<`, `<=`, `>` and `>=` work (§8.7).
+///
+/// ```cheby
+/// import std::duration
+///
+/// let first = time::from_unix(duration::seconds(10))
+/// let second = time::from_unix(duration::seconds(20))
+/// assert time::compare(first, second) == Less
+/// assert first < second
+/// assert time::compare(second, second) == Equal
+/// ```
 pub fn compare(a: Timestamp, b: Timestamp) -> Order {
   duration::compare(a.since_epoch, b.since_epoch)
-}
-
-test "earlier points compare as less" {
-  let first = from_unix(duration::seconds(10))
-  let second = from_unix(duration::seconds(20))
-  assert compare(first, second) == Less
-  assert first < second
-  assert compare(second, second) == Equal
 }
 
 test "points before 1970 compare as earlier" {
@@ -311,6 +319,14 @@ fn fraction_digits_text(value: Int, width: Int) -> String {
 /// zero, without trailing zeros (D-1019). Years outside 0 to 9999, which
 /// RFC 3339 cannot write, have a sign and at least five digits, and
 /// `parse` does not read them.
+///
+/// ```cheby
+/// import std::duration
+///
+/// let stamp = time::from_unix(duration::milliseconds(1_792_585_800_250))
+/// assert time::show(stamp) == "2026-10-21T12:30:00.25Z"
+/// assert "{stamp}" == "2026-10-21T12:30:00.25Z"
+/// ```
 pub fn show(stamp: Timestamp) -> String {
   let since_epoch = stamp.since_epoch
   let days = int::floor_div(since_epoch.seconds, seconds_per_day)
@@ -324,12 +340,6 @@ pub fn show(stamp: Timestamp) -> String {
   let second_part = two_digits(of_day % 60)
   let fraction = fraction_text(since_epoch.nanoseconds)
   "{year_part}-{month_part}-{day_part}T{hour_part}:{minute_part}:{second_part}{fraction}Z"
-}
-
-test "show writes RFC 3339 in UTC" {
-  let stamp = from_unix(duration::milliseconds(1_792_585_800_250))
-  assert show(stamp) == "2026-10-21T12:30:00.25Z"
-  assert "{stamp}" == "2026-10-21T12:30:00.25Z"
 }
 
 test "show writes up to nine fraction digits without trailing zeros" {
@@ -504,6 +514,18 @@ fn point(year: Int, month: Int, day: Int, at: TimeText) -> Result<Timestamp, Nil
 /// `Err(Nil)`, including a fraction of more than nine digits, a date that
 /// does not exist and a leap second `:60`, which Unix time cannot
 /// represent.
+///
+/// ```cheby
+/// import std::duration
+///
+/// let assert Ok(stamp) = time::parse("2026-10-21T14:30:00+02:00")
+/// assert time::show(stamp) == "2026-10-21T12:30:00Z"
+/// assert time::parse("2026-10-21t12:30:00.25z") ==
+///   Ok(time::from_unix(duration::milliseconds(1_792_585_800_250)))
+/// assert time::parse("2026-10-21") == Err(Nil)
+/// assert time::parse("2026-10-21 12:30:00Z") == Err(Nil)
+/// assert time::parse("2026-02-30T00:00:00Z") == Err(Nil)
+/// ```
 pub fn parse(text: String) -> Result<Timestamp, Nil> {
   case string::to_code_point_values(text) {
     [y1, y2, y3, y4, 45, mo1, mo2, 45, d1, d2, t, ..rest] when t == 84 || t == 116 => {
@@ -514,16 +536,6 @@ pub fn parse(text: String) -> Result<Timestamp, Nil> {
     }
     _ => Err(Nil)
   }
-}
-
-test "parse reads RFC 3339 with any offset" {
-  let assert Ok(stamp) = parse("2026-10-21T14:30:00+02:00")
-  assert show(stamp) == "2026-10-21T12:30:00Z"
-  assert parse("2026-10-21t12:30:00.25z") ==
-    Ok(from_unix(duration::milliseconds(1_792_585_800_250)))
-  assert parse("2026-10-21") == Err(Nil)
-  assert parse("2026-10-21 12:30:00Z") == Err(Nil)
-  assert parse("2026-02-30T00:00:00Z") == Err(Nil)
 }
 
 test "parse reads T and Z in either case" {
@@ -642,14 +654,6 @@ pub fn monotonic() -> instant::Instant {
   instant::from_origin(duration::Duration { seconds: seconds, nanoseconds: nanoseconds })
 }
 
-test "instants compare with the operators" {
-  let first = monotonic()
-  let later = instant::add(first, duration::seconds(1))
-  assert first < later
-  assert instant::compare(later, later) == Equal
-  assert instant::between(first, later) == duration::seconds(1)
-}
-
 test "monotonic never goes backwards" {
   let first = monotonic()
   let second = monotonic()
@@ -659,28 +663,33 @@ test "monotonic never goes backwards" {
 /// Returns the span from `start` to now on the monotonic clock, as
 /// `instant::between(start, monotonic())` (D-1057). It is never negative
 /// for an instant read earlier in the same process.
+///
+/// ```cheby
+/// import std::duration
+///
+/// let start = time::monotonic()
+/// assert time::elapsed(start) >= duration::zero
+/// ```
 pub fn elapsed(start: instant::Instant) -> duration::Duration {
   instant::between(start, monotonic())
-}
-
-test "elapsed is never negative" {
-  let start = monotonic()
-  assert elapsed(start) >= duration::zero
 }
 
 /// Returns the span from now on the monotonic clock to `deadline`, as
 /// `instant::between(monotonic(), deadline)`. It is negative once
 /// `deadline` has passed (D-1057).
+///
+/// ```cheby
+/// import std::duration
+/// import std::time::instant
+///
+/// let start = time::monotonic()
+/// let deadline = instant::add(start, duration::hours(1))
+/// assert time::until(deadline) <= duration::hours(1)
+/// assert time::until(deadline) > duration::minutes(59)
+/// assert time::until(start) <= duration::zero
+/// ```
 pub fn until(deadline: instant::Instant) -> duration::Duration {
   instant::between(monotonic(), deadline)
-}
-
-test "until counts down to a deadline" {
-  let start = monotonic()
-  let deadline = instant::add(start, duration::hours(1))
-  assert until(deadline) <= duration::hours(1)
-  assert until(deadline) > duration::minutes(59)
-  assert until(start) <= duration::zero
 }
 
 // Waiting
@@ -692,21 +701,26 @@ test "until counts down to a deadline" {
 /// arms no timer, so a deadlock report lists the fiber as `blocked in
 /// time::sleep` (D-891, D-1058). A tail call to `sleep` keeps its caller's
 /// frame (D-1059).
+///
+/// ```cheby
+/// import std::duration
+///
+/// let start = time::monotonic()
+/// time::sleep(duration::milliseconds(10))
+/// assert time::elapsed(start) >= duration::milliseconds(10)
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::fiber
+///
+/// let outcome = fiber::timeout(duration::milliseconds(10), fn() { time::sleep(duration::hours(1)) })
+/// assert outcome == Err(fiber::TimedOut)
+/// ```
 pub fn sleep(span: duration::Duration) {
   // A `Duration`'s seconds carry its sign and its nanoseconds are never
   // negative, which is the pair the runtime reads (D-652, D-682).
   sys_sleep(span.seconds, span.nanoseconds)
-}
-
-test "sleep waits at least its span" {
-  let start = monotonic()
-  sleep(duration::milliseconds(10))
-  assert elapsed(start) >= duration::milliseconds(10)
-}
-
-test "a sleep is cancelled by a timeout" {
-  let outcome = fiber::timeout(duration::milliseconds(10), fn() { sleep(duration::hours(1)) })
-  assert outcome == Err(fiber::TimedOut)
 }
 
 test "a sleep of zero or less returns at once" {
@@ -723,6 +737,23 @@ test "a sleep of zero or less returns at once" {
 /// (D-1047). It can be cancelled, a deadline more than 2⁶³ − 1
 /// nanoseconds away is an endless sleep (D-1058), and a tail call to it
 /// keeps its caller's frame (D-1059).
+///
+/// ```cheby
+/// import std::duration
+/// import std::time::instant
+///
+/// let deadline = instant::add(time::monotonic(), duration::milliseconds(10))
+/// time::sleep_until(deadline)
+/// assert time::until(deadline) <= duration::zero
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::fiber
+///
+/// let outcome = fiber::timeout(duration::seconds(10), fn() { time::sleep_until(time::monotonic()) })
+/// assert outcome == Ok(Nil)
+/// ```
 pub fn sleep_until(deadline: instant::Instant) {
   let clock_now = reading(sys_monotonic())
   // Only a deadline still ahead is subtracted, so the span never
@@ -734,17 +765,6 @@ pub fn sleep_until(deadline: instant::Instant) {
     }
     False => Nil
   }
-}
-
-test "sleep_until waits until its deadline" {
-  let deadline = instant::add(monotonic(), duration::milliseconds(10))
-  sleep_until(deadline)
-  assert until(deadline) <= duration::zero
-}
-
-test "sleep_until returns at once for a deadline that has passed" {
-  let outcome = fiber::timeout(duration::seconds(10), fn() { sleep_until(monotonic()) })
-  assert outcome == Ok(Nil)
 }
 
 test "sleep_until is cancelled by a timeout" {
@@ -768,24 +788,31 @@ test "sleep_until of the earliest reading returns at once" {
 /// spawned meanwhile (D-1044). Its value type holds functions, which a
 /// key's type may (D-1578), and its default holds none, so it is static
 /// data.
+///
+/// ```cheby
+/// import std::context
+/// import std::duration
+///
+/// let launch = time::from_unix(duration::seconds(1_700_000_000))
+/// use <- context::provide(time::clock, time::fixed_clock(launch))
+/// assert time::now() == launch
+/// assert time::elapsed(time::monotonic()) == duration::zero
+/// ```
+///
+/// ```cheby
+/// import std::context
+/// import std::duration
+/// import std::fiber
+///
+/// use <- context::provide(time::clock, time::fixed_clock(time::from_unix(duration::zero)))
+/// let outcome = fiber::timeout(duration::milliseconds(10), fn() { time::sleep(duration::hours(1)) })
+/// assert outcome == Err(fiber::TimedOut)
+/// ```
 pub const clock: context::Key<Clock> = context::key(system_clock())
 
 /// The identity of the key `clock`, which `now` and `monotonic` give their
 /// kernels to look it up in the fiber's context (D-1572, D-1597).
 const clock_identity: (U64, String, String) = clock.identity
-
-test "a fixed clock fixes now" {
-  let launch = from_unix(duration::seconds(1_700_000_000))
-  use <- context::provide(clock, fixed_clock(launch))
-  assert now() == launch
-  assert elapsed(monotonic()) == duration::zero
-}
-
-test "a clock in context does not change sleep" {
-  use <- context::provide(clock, fixed_clock(from_unix(duration::zero)))
-  let outcome = fiber::timeout(duration::milliseconds(10), fn() { sleep(duration::hours(1)) })
-  assert outcome == Err(fiber::TimedOut)
-}
 
 /// Returns the clock that reads the system's real-time clock for `now`
 /// and the runtime's monotonic clock for `monotonic` (D-1021). It is plain
@@ -807,6 +834,21 @@ pub fn fixed_clock(at: Timestamp) -> Clock {
 /// their own clock is the one in context, since the calls would nest until
 /// the stack overflows: they read another clock with `now_on` or
 /// `monotonic_on` (D-1570).
+///
+/// ```cheby
+/// import std::context
+/// import std::duration
+/// import std::time::instant
+///
+/// let start = instant::from_origin(duration::seconds(5))
+/// let fake = time::custom_clock(fn() { time::from_unix(duration::zero) }, fn() {
+///   instant::from_origin(duration::seconds(8))
+/// })
+/// use <- context::provide(time::clock, fake)
+/// assert time::now() == time::from_unix(duration::zero)
+/// assert time::elapsed(start) == duration::seconds(3)
+/// assert time::until(instant::from_origin(duration::seconds(10))) == duration::seconds(2)
+/// ```
 pub fn custom_clock(
   read_now: fn() -> Timestamp,
   read_monotonic: fn() -> instant::Instant,
@@ -814,22 +856,35 @@ pub fn custom_clock(
   Custom(read_now, read_monotonic)
 }
 
-test "a custom clock calls its functions" {
-  let start = instant::from_origin(duration::seconds(5))
-  let fake = custom_clock(fn() { from_unix(duration::zero) }, fn() {
-    instant::from_origin(duration::seconds(8))
-  })
-  use <- context::provide(clock, fake)
-  assert now() == from_unix(duration::zero)
-  assert elapsed(start) == duration::seconds(3)
-  assert until(instant::from_origin(duration::seconds(10))) == duration::seconds(2)
-}
-
 /// Returns the current time on the wall clock of `source`, whatever clock
 /// is in context: the system's real-time clock for the system clock, the
 /// clock's point for a fixed clock, and what the clock's first function
 /// returns for a custom clock (D-1570). Only the system clock reaches a
 /// kernel. The parameter is not named `clock`, which is the key (D-062).
+///
+/// ```cheby
+/// import std::context
+/// import std::duration
+///
+/// let launch = time::from_unix(duration::seconds(1_700_000_000))
+/// use <- context::provide(time::clock, time::fixed_clock(time::from_unix(duration::zero)))
+/// assert time::now_on(time::fixed_clock(launch)) == launch
+/// assert time::now() == time::from_unix(duration::zero)
+/// ```
+///
+/// ```cheby
+/// import std::context
+/// import std::duration
+///
+/// fn read_tomorrow() {
+///   time::add(time::now_on(time::system_clock()), duration::hours(24))
+/// }
+/// fn read_monotonic() {
+///   time::monotonic_on(time::system_clock())
+/// }
+/// use <- context::provide(time::clock, time::custom_clock(read_tomorrow, read_monotonic))
+/// assert time::now_on(time::system_clock()) < time::now()
+/// ```
 pub fn now_on(source: Clock) -> Timestamp {
   wall_of(source, own_name)
 }
@@ -844,42 +899,27 @@ fn wall_of(source: Clock, caller: Int) -> Timestamp {
   }
 }
 
-test "now_on reads the clock it is given" {
-  let launch = from_unix(duration::seconds(1_700_000_000))
-  use <- context::provide(clock, fixed_clock(from_unix(duration::zero)))
-  assert now_on(fixed_clock(launch)) == launch
-  assert now() == from_unix(duration::zero)
-}
-
-test "a custom clock builds on the system clock with now_on" {
-  fn read_tomorrow() {
-    add(now_on(system_clock()), duration::hours(24))
-  }
-  fn read_monotonic() {
-    monotonic_on(system_clock())
-  }
-  use <- context::provide(clock, custom_clock(read_tomorrow, read_monotonic))
-  assert now_on(system_clock()) < now()
-}
-
 /// Returns the current reading of the monotonic clock of `source`,
 /// whatever clock is in context: the runtime's monotonic clock for the
 /// system clock, `instant::from_origin(duration::zero)` for a fixed clock,
 /// and what the clock's second function returns for a custom clock
 /// (D-1570). Only the system clock reaches a kernel.
+///
+/// ```cheby
+/// import std::duration
+/// import std::time::instant
+///
+/// let fake = time::custom_clock(fn() { time::from_unix(duration::zero) }, fn() {
+///   instant::from_origin(duration::seconds(8))
+/// })
+/// assert time::monotonic_on(fake) == instant::from_origin(duration::seconds(8))
+/// let fixed = time::fixed_clock(time::from_unix(duration::zero))
+/// assert time::monotonic_on(fixed) == instant::from_origin(duration::zero)
+/// ```
 pub fn monotonic_on(source: Clock) -> instant::Instant {
   case source {
     System => instant::from_origin(reading(sys_monotonic()))
     Fixed(_) => instant::from_origin(duration::zero)
     Custom(_, read_monotonic) => read_monotonic()
   }
-}
-
-test "monotonic_on reads the clock it is given" {
-  let fake = custom_clock(fn() { from_unix(duration::zero) }, fn() {
-    instant::from_origin(duration::seconds(8))
-  })
-  assert monotonic_on(fake) == instant::from_origin(duration::seconds(8))
-  let fixed = fixed_clock(from_unix(duration::zero))
-  assert monotonic_on(fixed) == instant::from_origin(duration::zero)
 }

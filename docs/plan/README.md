@@ -630,6 +630,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2431    | A change of a dependency read in place reruns the packages that read it                             |
 | D-2432    | The LSP trials of example 030 run with its git dependency fetched                                   |
 | D-2436    | W14 to W19 reach `main` in one pull request, with checkpoint 3 after it                             |
+| D-2437    | An example in a doc comment is compiled as a module of its own that imports the documented one      |
+| D-2439    | The examples of `docs/stdlib` are std's doc examples, and a test compares them                      |
+| D-2440    | `cheby doc` writes pages for the `pub` items of one package                                         |
+| D-2443    | `cheby new` sets up `docs/` for GitHub Pages                                                        |
 
 ## Open questions
 

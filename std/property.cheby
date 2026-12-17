@@ -369,6 +369,32 @@ test "the count and the fiber numbers of a case" {
 /// property gives up (D-1802, D-1811, D-1825). Through `@std_call_site`, the
 /// compiler calls `check_at` in its place with the place where it is named, so
 /// no program reaches this body (D-1630, D-1965).
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+///
+/// use <- property::check()
+/// let xs = property::draw(gen::non_empty_list(gen::int()))
+/// let i = property::draw(gen::int_between(0, list::length(xs) - 1))
+/// assert list::get(xs, i) != None
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+/// import std::gen
+/// import std::string
+///
+/// let outcome = {
+///   use _ <- fiber::scope()
+///   use <- property::check()
+///   let n = property::draw(gen::int_between(0, 100))
+///   assert n < 50
+/// }
+/// let assert Err(failure) = outcome
+/// assert string::starts_with(fiber::message(failure), "property failed after ")
+/// assert string::contains(fiber::message(failure), ": 50\n")
+/// ```
 @std_call_site(check_at)
 pub fn check(body: fn() -> Nil) {
   let _ = body
@@ -384,29 +410,28 @@ fn check_at(body: fn() -> Nil, path: String, line: Int, column: Int) {
   run_at(cases, path, line, column)
 }
 
-test "an index within the list reads Some" {
-  use <- check()
-  let xs = draw(gen::non_empty_list(gen::int()))
-  let i = draw(gen::int_between(0, list::length(xs) - 1))
-  assert list::get(xs, i) != None
-}
-
-test "a failing case fails the property, and is reported shrunk" {
-  let outcome = {
-    use _ <- fiber::scope()
-    use <- check()
-    let n = draw(gen::int_between(0, 100))
-    assert n < 50
-  }
-  let assert Err(failure) = outcome
-  assert string::starts_with(fiber::message(failure), "property failed after ")
-  assert string::contains(fiber::message(failure), ": 50\n")
-}
-
 /// As `check`, for a body that returns a `Result`, so that `use x <-
 /// result::try(…)` works in it. A case also fails when `body` returns `Err`, and
 /// the report shows the result as debug text (D-1811). Through
 /// `@std_call_site`, the compiler calls `try_check_at` in its place (D-1965).
+///
+/// ```cheby
+/// import std::fiber
+/// import std::gen
+/// import std::string
+///
+/// let outcome = {
+///   use _ <- fiber::scope()
+///   use <- property::try_check()
+///   let n = property::draw(gen::int_between(0, 9))
+///   case n < 5 {
+///     True => Ok(Nil)
+///     False => Err("large")
+///   }
+/// }
+/// let assert Err(failure) = outcome
+/// assert string::contains(fiber::message(failure), "Err(\"large\")")
+/// ```
 @std_call_site(try_check_at)
 pub fn try_check<E>(body: fn() -> Result<Nil, E>) {
   let _ = body
@@ -426,24 +451,18 @@ fn error_text<E>(outcome: Result<Nil, E>) -> Option<String> {
   }
 }
 
-test "an Err fails a try_ property" {
-  let outcome = {
-    use _ <- fiber::scope()
-    use <- try_check()
-    let n = draw(gen::int_between(0, 9))
-    case n < 5 {
-      True => Ok(Nil)
-      False => Err("large")
-    }
-  }
-  let assert Err(failure) = outcome
-  assert string::contains(fiber::message(failure), "Err(\"large\")")
-}
-
 /// Runs a property whose cases draw one value from `generator` and call `body`
 /// with it: `check(fn() { body(draw(generator)) })`, with the draw named by the
 /// place of `for_all` (D-1802, D-1826). Through `@std_call_site`, the compiler
 /// calls `for_all_at` in its place (D-1965).
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+///
+/// use xs <- property::for_all(gen::list(gen::int()))
+/// assert list::reverse(list::reverse(xs)) == xs
+/// ```
 @std_call_site(for_all_at)
 pub fn for_all<T>(generator: gen::Generator<T>, body: fn(T) -> Nil) {
   let _ = (generator, body)
@@ -466,14 +485,20 @@ fn for_all_at<T>(
   run_at(cases, path, line, column)
 }
 
-test "reverse twice is the identity" {
-  use xs <- for_all(gen::list(gen::int()))
-  assert list::reverse(list::reverse(xs)) == xs
-}
-
 /// As `for_all`, for a body that returns a `Result`, with the rules of
 /// `try_check` (D-1811). Through `@std_call_site`, the compiler calls
 /// `try_for_all_at` in its place (D-1965).
+///
+/// ```cheby
+/// import std::gen
+/// import std::int
+/// import std::result
+///
+/// use n <- property::try_for_all(gen::int())
+/// use back <- result::try(int::parse(int::show(n)))
+/// assert back == n
+/// Ok(Nil)
+/// ```
 @std_call_site(try_for_all_at)
 pub fn try_for_all<T, E>(generator: gen::Generator<T>, body: fn(T) -> Result<Nil, E>) {
   let _ = (generator, body)
@@ -496,13 +521,6 @@ fn try_for_all_at<T, E>(
   run_at(cases, path, line, column)
 }
 
-test "parse reads back what show wrote" {
-  use n <- try_for_all(gen::int())
-  use back <- result::try(int::parse(int::show(n)))
-  assert back == n
-  Ok(Nil)
-}
-
 // Inside a case
 
 /// Draws a value from `generator` for the running case and returns it (D-1802).
@@ -510,6 +528,15 @@ test "parse reads back what show wrote" {
 /// is written (D-1826). It panics outside a case and inside a generator
 /// (D-1966), and a rejected draw skips the case (D-1969). Through
 /// `@std_call_site`, the compiler calls `draw_at` in its place (D-1826).
+///
+/// ```cheby
+/// import std::fiber
+/// import std::gen
+///
+/// let outcome = fiber::scope(fn(_) { property::draw(gen::int()) })
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "`property::draw` called outside a case"
+/// ```
 @std_call_site(draw_at)
 pub fn draw<T>(generator: gen::Generator<T>) -> T {
   let _ = generator
@@ -632,12 +659,6 @@ fn sink(note: gen::Note) -> Bool {
   }
 }
 
-test "draw outside a case panics" {
-  let outcome = fiber::scope(fn(_) { draw(gen::int()) })
-  let assert Err(failure) = outcome
-  assert fiber::message(failure) == "`property::draw` called outside a case"
-}
-
 /// Ends the running case as skipped when `condition` is `False`, and does
 /// nothing when it is `True`. `assume(False)` marks the case as skipped and then
 /// panics with `` `property::assume` skipped the case `` at the place of the call,
@@ -645,6 +666,27 @@ test "draw outside a case panics" {
 /// of the body catches the panic (D-1812, D-1969, D-2027). It panics outside a
 /// case, at the place of the call (D-1813, D-2024). Through `@std_call_site`,
 /// the compiler calls `assume_at` in its place.
+///
+/// ```cheby
+/// import std::gen
+///
+/// use (a, b) <- property::for_all(gen::pair(gen::int_between(-99, 99), gen::int_between(-9, 9)))
+/// property::assume(b != 0)
+/// assert a * b / b == a
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+/// import std::string
+///
+/// let outcome = {
+///   use _ <- fiber::scope()
+///   use <- property::check()
+///   property::assume(False)
+/// }
+/// let assert Err(failure) = outcome
+/// assert string::starts_with(fiber::message(failure), "property gave up: ")
+/// ```
 @std_call_site(assume_at)
 pub fn assume(condition: Bool) {
   let _ = condition
@@ -665,22 +707,6 @@ fn assume_at(condition: Bool, path: String, line: Int, column: Int) {
   }
 }
 
-test "assume skips the cases that do not fit" {
-  use (a, b) <- for_all(gen::pair(gen::int_between(-99, 99), gen::int_between(-9, 9)))
-  assume(b != 0)
-  assert a * b / b == a
-}
-
-test "a property that skips every case gives up" {
-  let outcome = {
-    use _ <- fiber::scope()
-    use <- check()
-    assume(False)
-  }
-  let assert Err(failure) = outcome
-  assert string::starts_with(fiber::message(failure), "property gave up: ")
-}
-
 /// Counts the running case under `text`. When a property that labelled a case
 /// ends, it writes a table of its labels to standard output: a line of two
 /// spaces, the share of the generated cases that ran in whole percent, rounded
@@ -690,6 +716,19 @@ test "a property that skips every case gives up" {
 /// writes no table and no heading (D-1817, D-1967, D-1991, D-2001). It panics
 /// outside a case, at the place of the call (D-1813, D-2024). Through
 /// `@std_call_site`, the compiler calls `label_at` in its place.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+///
+/// use xs <- property::for_all(gen::list(gen::int()))
+/// property::label(case list::length(xs) {
+///   0 => "empty"
+///   1 => "one"
+///   _ => "longer"
+/// })
+/// assert list::length(list::sort(xs)) == list::length(xs)
+/// ```
 @std_call_site(label_at)
 pub fn label(text: String) {
   let _ = text
@@ -704,29 +743,21 @@ fn label_at(text: String, path: String, line: Int, column: Int) {
   sys_case_label(text)
 }
 
-test "sort keeps the length" {
-  use xs <- for_all(gen::list(gen::int()))
-  label(case list::length(xs) {
-    0 => "empty"
-    1 => "one"
-    _ => "longer"
-  })
-  assert list::length(list::sort(xs)) == list::length(xs)
-}
-
 // Settings
 
 /// Runs `body`, and the properties that start inside it run `count` cases each,
 /// whatever `cheby test --cases` says. A `count` below 1 counts as 1 (D-1809,
 /// D-1810).
+///
+/// ```cheby
+/// import std::gen
+///
+/// use <- property::with_cases(1000)
+/// use (a, b) <- property::for_all(gen::pair(gen::int_between(0, 999), gen::int_between(0, 999)))
+/// assert a + b == b + a
+/// ```
 pub fn with_cases<R>(count: Int, body: fn() -> R) -> R {
   context::provide(case_count, Some(int::max(count, 1)), body)
-}
-
-test "with_cases sets the number of cases" {
-  use <- with_cases(1000)
-  use (a, b) <- for_all(gen::pair(gen::int_between(0, 999), gen::int_between(0, 999)))
-  assert a + b == b + a
 }
 
 /// Runs `body`, and the properties that start inside it run the one case that
@@ -739,6 +770,21 @@ test "with_cases sets the number of cases" {
 /// its replay token`, without shrinking. A token that does not decode, or whose
 /// case the property cannot follow exactly or skips, fails the property with
 /// `property could not replay its token` (D-1963, D-1968, D-1994).
+///
+/// ```cheby
+/// import std::fiber
+/// import std::gen
+/// import std::string
+///
+/// let outcome = {
+///   use _ <- fiber::scope()
+///   use <- property::with_replay("not a token")
+///   use n <- property::for_all(gen::int())
+///   assert n == n
+/// }
+/// let assert Err(failure) = outcome
+/// assert string::starts_with(fiber::message(failure), "property could not replay its token")
+/// ```
 pub fn with_replay<R>(token: String, body: fn() -> R) -> R {
   context::provide(replay_token, Some(token), body)
 }
@@ -769,17 +815,6 @@ pub fn with_timer_races<R>(body: fn() -> R) -> R {
 /// it (D-1810, D-2045, D-2220).
 pub fn with_network_faults<R>(body: fn() -> R) -> R {
   context::provide(network_faults, True, body)
-}
-
-test "a token that is no token fails the property" {
-  let outcome = {
-    use _ <- fiber::scope()
-    use <- with_replay("not a token")
-    use n <- for_all(gen::int())
-    assert n == n
-  }
-  let assert Err(failure) = outcome
-  assert string::starts_with(fiber::message(failure), "property could not replay its token")
 }
 
 // Machines
@@ -1463,6 +1498,50 @@ const most_listed: Int = 8
 /// rejects skips the case (D-2197). Through `@std_call_site`, the compiler
 /// calls `run_parallel_at` in its place, so its panics and its lines name the
 /// place of the call (D-1630, D-2197).
+///
+/// ```cheby
+/// import std::channel
+/// import std::gen
+/// import std::list
+///
+/// fn queue() -> property::Machine<List<Int>, Option<Int>, Option<Int>> {
+///   property::Machine {
+///     start: [],
+///     command: fn(_) { gen::option(gen::int()) },
+///     expect: fn(waiting, command) {
+///       case command, waiting {
+///         Some(n), _ => (list::append(waiting, [n]), None)
+///         None, [first, ..rest] => (rest, Some(first))
+///         None, [] => ([], None)
+///       }
+///     },
+///   }
+/// }
+/// fn perform(
+///   tx: channel::Sender<Int>,
+///   rx: channel::Receiver<Int>,
+///   command: Option<Int>,
+/// ) -> Option<Int> {
+///   case command {
+///     Some(n) => {
+///       let _ = channel::send_now(tx, n)
+///       None
+///     }
+///     None => case channel::receive_now(rx) {
+///       Some(Ok(n)) => Some(n)
+///       _ => None
+///     }
+///   }
+/// }
+/// property::check(fn() {
+///   let (tx, rx) = channel::new::<Int>(128)
+///   property::run_sequential(queue(), fn(command) { perform(tx, rx, command) })
+/// })
+/// property::check(fn() {
+///   let (tx, rx) = channel::new::<Int>(128)
+///   property::run_parallel(queue(), 2, fn(command) { perform(tx, rx, command) })
+/// })
+/// ```
 @std_call_site(run_parallel_at)
 pub fn run_parallel<M, C, R>(machine: Machine<M, C, R>, fibers: Int, perform: fn(C) -> R) {
   let _ = (machine, fibers, perform)
@@ -1773,46 +1852,6 @@ fn lost_update() -> Result<Nil, fiber::Panic> {
   let (tx, rx) = channel::new::<Int>(1)
   let assert Ok(_) = channel::send(tx, 0)
   run_parallel(counter(), 2, fn(_) { bumped(tx, rx, fn(_) { True }) })
-}
-
-test "a buffered channel is a queue, for one fiber and for two" {
-  fn queue() -> Machine<List<Int>, Option<Int>, Option<Int>> {
-    Machine {
-      start: [],
-      command: fn(_) { gen::option(gen::int()) },
-      expect: fn(waiting, command) {
-        case command, waiting {
-          Some(n), _ => (list::append(waiting, [n]), None)
-          None, [first, ..rest] => (rest, Some(first))
-          None, [] => ([], None)
-        }
-      },
-    }
-  }
-  fn perform(
-    tx: channel::Sender<Int>,
-    rx: channel::Receiver<Int>,
-    command: Option<Int>,
-  ) -> Option<Int> {
-    case command {
-      Some(n) => {
-        let _ = channel::send_now(tx, n)
-        None
-      }
-      None => case channel::receive_now(rx) {
-        Some(Ok(n)) => Some(n)
-        _ => None
-      }
-    }
-  }
-  check(fn() {
-    let (tx, rx) = channel::new::<Int>(128)
-    run_sequential(queue(), fn(command) { perform(tx, rx, command) })
-  })
-  check(fn() {
-    let (tx, rx) = channel::new::<Int>(128)
-    run_parallel(queue(), 2, fn(command) { perform(tx, rx, command) })
-  })
 }
 
 // D-1813, D-2197: the panic comes before the machine's `command` is called.

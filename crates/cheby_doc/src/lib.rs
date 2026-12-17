@@ -7,8 +7,12 @@
 //! names in an [`ApiIndex`], which the driver builds from std, the package
 //! and its dependencies, and [`render_text`] and [`render_json`] write it.
 //!
-//! The HTML generator of `cheby doc` without a path is planned for M5. See
-//! `docs/plan/architecture.md`.
+//! `cheby doc` without a path writes the package's HTML pages: [`html`]
+//! makes them from a [`DocPackage`](cheby_driver::analysis::DocPackage)
+//! and writes them.
+
+mod highlight;
+pub mod html;
 
 use std::fmt::Write as _;
 

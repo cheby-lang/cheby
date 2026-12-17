@@ -23,7 +23,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>\n```\n```cheby\nfn(List<Int>, fn(Int) -> Int) -> List<Int>\n```\n\n---\n\nDefined in `std::list`.\n\n---\n\nReturns the results of calling `f` on each element, in order."
+    "value": "```cheby\npub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>\n```\n```cheby\nfn(List<Int>, fn(Int) -> Int) -> List<Int>\n```\n\n---\n\nDefined in `std::list`.\n\n---\n\nReturns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
   },
   "range": {
     "end": {
@@ -146,21 +146,21 @@
         "range": {
           "end": {
             "character": 13,
-            "line": 73
+            "line": 75
           },
           "start": {
             "character": 7,
-            "line": 73
+            "line": 75
           }
         },
         "selectionRange": {
           "end": {
             "character": 13,
-            "line": 73
+            "line": 75
           },
           "start": {
             "character": 7,
-            "line": 73
+            "line": 75
           }
         },
         "uri": "<std>/std/list.cheby"
@@ -192,21 +192,21 @@
         "range": {
           "end": {
             "character": 10,
-            "line": 428
+            "line": 434
           },
           "start": {
             "character": 7,
-            "line": 428
+            "line": 434
           }
         },
         "selectionRange": {
           "end": {
             "character": 10,
-            "line": 428
+            "line": 434
           },
           "start": {
             "character": 7,
-            "line": 428
+            "line": 434
           }
         },
         "uri": "<std>/std/list.cheby"

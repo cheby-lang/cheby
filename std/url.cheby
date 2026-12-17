@@ -29,25 +29,25 @@ import std::string
 /// as they are, a space becomes `+`, and every other byte becomes `%XX`.
 /// Each pair is written `name=value`, also when the value is empty, and
 /// the pairs are joined with `&` in order. There is no leading `?`.
+///
+/// ```cheby
+/// assert url::encode_query([("q", "a&b=c"), ("page", "2")]) == "q=a%26b%3Dc&page=2"
+/// assert url::encode_query([("q", "two words"), ("lang", "é")]) == "q=two+words&lang=%C3%A9"
+/// ```
+///
+/// ```cheby
+/// assert url::encode_query([("k", "Az09*-._")]) == "k=Az09*-._"
+/// assert url::encode_query([("k", "~!'()/?+")]) == "k=%7E%21%27%28%29%2F%3F%2B"
+/// ```
+///
+/// ```cheby
+/// assert url::encode_query([]) == ""
+/// assert url::encode_query([("flag", ""), ("", "x")]) == "flag=&=x"
+/// ```
 pub fn encode_query(pairs: List<(String, String)>) -> String {
   pairs
   |> list::map(_, fn((name, value)) { encode_form(name) + "=" + encode_form(value) })
   |> string::join(_, "&")
-}
-
-test "encode_query escapes what would split a pair" {
-  assert encode_query([("q", "a&b=c"), ("page", "2")]) == "q=a%26b%3Dc&page=2"
-  assert encode_query([("q", "two words"), ("lang", "é")]) == "q=two+words&lang=%C3%A9"
-}
-
-test "encode_query keeps letters, digits and four marks" {
-  assert encode_query([("k", "Az09*-._")]) == "k=Az09*-._"
-  assert encode_query([("k", "~!'()/?+")]) == "k=%7E%21%27%28%29%2F%3F%2B"
-}
-
-test "encode_query writes every pair, also an empty one" {
-  assert encode_query([]) == ""
-  assert encode_query([("flag", ""), ("", "x")]) == "flag=&=x"
 }
 
 /// Reads `text` as an `application/x-www-form-urlencoded` query and
@@ -56,6 +56,27 @@ test "encode_query writes every pair, also an empty one" {
 /// first `=`; a piece without one has the value `""`. In each name and
 /// value, `+` is a space and `%XX` is the byte with that value. `Err(Nil)`
 /// when the decoded bytes of a name or a value are not valid UTF-8.
+///
+/// ```cheby
+/// let pairs = [("q", "a&b=c"), ("note", "50% off"), ("flag", "")]
+/// assert url::decode_query(url::encode_query(pairs)) == Ok(pairs)
+/// assert url::decode_query("x=1&&y=two+words&flag") == Ok([
+///   ("x", "1"),
+///   ("y", "two words"),
+///   ("flag", ""),
+/// ])
+/// assert url::decode_query("q=%FF") == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// assert url::decode_query("a=100%&b=%zz&c=%4") == Ok([("a", "100%"), ("b", "%zz"), ("c", "%4")])
+/// assert url::decode_query("e=%c3%a9&sum=1%2B1&eq=a=b") == Ok([
+///   ("e", "é"),
+///   ("sum", "1+1"),
+///   ("eq", "a=b"),
+/// ])
+/// assert url::decode_query("") == Ok([])
+/// ```
 pub fn decode_query(text: String) -> Result<List<(String, String)>, Nil> {
   text
   |> string::split(_, "&")
@@ -72,54 +93,37 @@ pub fn decode_query(text: String) -> Result<List<(String, String)>, Nil> {
   })
 }
 
-test "decode_query reads what encode_query writes" {
-  let pairs = [("q", "a&b=c"), ("note", "50% off"), ("flag", "")]
-  assert decode_query(encode_query(pairs)) == Ok(pairs)
-  assert decode_query("x=1&&y=two+words&flag") == Ok([("x", "1"), ("y", "two words"), ("flag", "")])
-  assert decode_query("q=%FF") == Err(Nil)
-}
-
-test "decode_query keeps a percent sign that starts no escape" {
-  assert decode_query("a=100%&b=%zz&c=%4") == Ok([("a", "100%"), ("b", "%zz"), ("c", "%4")])
-  assert decode_query("e=%c3%a9&sum=1%2B1&eq=a=b") == Ok([
-    ("e", "é"),
-    ("sum", "1+1"),
-    ("eq", "a=b"),
-  ])
-  assert decode_query("") == Ok([])
-}
-
 // Path segments
 
 /// Returns `segment` percent-encoded for one segment of a URL's path:
 /// ASCII letters, digits, `-`, `.`, `_` and `~` stay as they are, and every
 /// other byte becomes `%XX`, so a `/` becomes `%2F`.
+///
+/// ```cheby
+/// assert url::encode_segment("a/b c") == "a%2Fb%20c"
+/// assert url::decode_segment("a%2Fb%20c") == Ok("a/b c")
+/// ```
+///
+/// ```cheby
+/// assert url::encode_segment("Az09-._~") == "Az09-._~"
+/// assert url::encode_segment("a+b?c#d é") == "a%2Bb%3Fc%23d%20%C3%A9"
+/// ```
 pub fn encode_segment(segment: String) -> String {
   percent_encode(segment, is_unreserved, False)
-}
-
-test "encode_segment keeps a slash inside one segment" {
-  assert encode_segment("a/b c") == "a%2Fb%20c"
-  assert decode_segment("a%2Fb%20c") == Ok("a/b c")
-}
-
-test "encode_segment keeps only unreserved characters" {
-  assert encode_segment("Az09-._~") == "Az09-._~"
-  assert encode_segment("a+b?c#d é") == "a%2Bb%3Fc%23d%20%C3%A9"
 }
 
 /// Decodes one percent-encoded segment of a URL's path: `%XX` is the byte
 /// with that value, and every other character stays as it is, `+` and a
 /// `%` that starts no escape included. `Err(Nil)` when the decoded bytes
 /// are not valid UTF-8.
+///
+/// ```cheby
+/// assert url::decode_segment("a+b") == Ok("a+b")
+/// assert url::decode_segment("100%") == Ok("100%")
+/// assert url::decode_segment("%FF") == Err(Nil)
+/// ```
 pub fn decode_segment(segment: String) -> Result<String, Nil> {
   percent_decode(segment, False)
-}
-
-test "decode_segment keeps a plus sign" {
-  assert decode_segment("a+b") == Ok("a+b")
-  assert decode_segment("100%") == Ok("100%")
-  assert decode_segment("%FF") == Err(Nil)
 }
 
 // Encoding and decoding

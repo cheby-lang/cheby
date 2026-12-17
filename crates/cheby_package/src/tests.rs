@@ -710,7 +710,7 @@ error[E0036]: unknown key `colour` in `cheby.toml`
 2 | colour = 1
   | ^^^^^^ unknown key
   |
-  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `[dependencies]`, `[overrides]`, `[const-eval]`, `[runtime]` and `[native]`
+  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`
 
 "
     );
@@ -1352,4 +1352,45 @@ fn parse_at_checks_native_sources_on_disk() {
         ["src/ok.c", "src/missing.c"]
     );
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// D-2441: `[doc] output` is a directory inside the package and outside
+/// `src`.
+#[test]
+fn doc_output() {
+    let with = |table: &str| parse(&format!("name = \"app\"\nversion = \"0.1.0\"\n{table}"));
+    assert_eq!(with("").0.unwrap().doc_output, None);
+    assert_eq!(with("\n[doc]\n").0.unwrap().doc_output, None);
+    for good in ["docs", "./docs", "site/api", "source"] {
+        let (manifest, rendered) = with(&format!("\n[doc]\noutput = \"{good}\"\n"));
+        assert_eq!(rendered, "");
+        assert_eq!(manifest.unwrap().doc_output.as_deref(), Some(good));
+    }
+    for bad in [
+        "",
+        ".",
+        "src",
+        "./src/docs",
+        "../docs",
+        "docs/../..",
+        "/docs",
+        "a/../src",
+    ] {
+        let (manifest, rendered) = with(&format!("\n[doc]\noutput = \"{bad}\"\n"));
+        assert_eq!(manifest.unwrap().doc_output, None, "{bad}");
+        assert!(
+            rendered.starts_with(&format!(
+                "error[E0036]: `{bad}` is no directory for the documentation\n"
+            )),
+            "{rendered}"
+        );
+    }
+    let (_, rendered) = with("\n[doc]\nout = \"docs\"\n");
+    assert!(
+        rendered.contains("unknown key `out` in `[doc]`")
+            && rendered.contains("= help: the only key is `output`"),
+        "{rendered}"
+    );
+    let (_, rendered) = with("doc = \"docs\"\n");
+    assert!(rendered.contains("`doc` must be a table"), "{rendered}");
 }

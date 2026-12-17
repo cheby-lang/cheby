@@ -35,7 +35,7 @@
       "detail": "pub fn length<T>(xs: List<T>) -> Int",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the number of elements in `xs` (D-301)."
+        "value": "Returns the number of elements in `xs` (D-301).\n\n```cheby\nassert list::length([7, 8, 9]) == 3\nassert list::length(list::new::<Int>()) == 0\n```"
       },
       "kind": 3,
       "label": "length",
@@ -62,7 +62,7 @@
       "detail": "pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the results of calling `f` on each element, in order."
+        "value": "Returns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
       },
       "insertTextFormat": 2,
       "kind": 3,
@@ -90,7 +90,7 @@
       "detail": "pub fn range(start: Int, end: Int) -> List<Int>",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the integers from `start` up to but not including `end` (D-319)."
+        "value": "Returns the integers from `start` up to but not including `end` (D-319).\n\n```cheby\nassert list::range(0, 4) == [0, 1, 2, 3]\nassert list::range(-2, 1) == [-2, -1, 0]\nassert list::range(3, 3) == []\nassert list::range(5, 1) == []\n```"
       },
       "insertTextFormat": 2,
       "kind": 3,
@@ -123,7 +123,7 @@
     "detail": "pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>",
     "documentation": {
       "kind": "markdown",
-      "value": "Returns the results of calling `f` on each element, in order."
+      "value": "Returns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
     },
     "insertTextFormat": 2,
     "kind": 3,

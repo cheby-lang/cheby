@@ -95,7 +95,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub fn append<T>(xs: List<T>, other: List<T>) -> List<T>\n```\n```cheby\nfn(List<Int>, List<Int>) -> List<Int>\n```\n\n---\n\nDefined in `std::list`.\n\n`list::append` updates `items` in place when it is unique.\n\n---\n\nReturns the elements of `xs` followed by those of `other` (D-316)."
+    "value": "```cheby\npub fn append<T>(xs: List<T>, other: List<T>) -> List<T>\n```\n```cheby\nfn(List<Int>, List<Int>) -> List<Int>\n```\n\n---\n\nDefined in `std::list`.\n\n`list::append` updates `items` in place when it is unique.\n\n---\n\nReturns the elements of `xs` followed by those of `other` (D-316).\n\n```cheby\nassert list::append([1, 2], [3]) == [1, 2, 3]\nassert list::append([1], []) == [1]\n```"
   },
   "range": {
     "end": {
@@ -167,7 +167,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub fn add(a: String, b: String) -> String\n```\n\n---\n\n`+` calls this function.\n\nDefined in `std::string`.\n\n`string::add` updates `name` in place when it is unique.\n\n---\n\nReturns `a` followed by `b`. It makes `String` satisfy `Add`, so `+` concatenates."
+    "value": "```cheby\npub fn add(a: String, b: String) -> String\n```\n\n---\n\n`+` calls this function.\n\nDefined in `std::string`.\n\n`string::add` updates `name` in place when it is unique.\n\n---\n\nReturns `a` followed by `b`. It makes `String` satisfy `Add`, so `+` concatenates.\n\n```cheby\nlet first = \"Ada\"\nassert string::add(\"con\", \"cat\") == \"concat\"\nassert first + \" \" + \"Lovelace\" == \"Ada Lovelace\"\n```"
   },
   "range": {
     "end": {

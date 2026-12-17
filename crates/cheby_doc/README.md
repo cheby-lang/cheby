@@ -1,14 +1,16 @@
 # cheby_doc
 
-The documentation generator behind `cheby doc` (spec §13.10). It will render the `///` item comments and `//!` module comments of a package and of the standard library.
+What `cheby doc` shows (spec §13.10).
+
+## What is in it
+
+- `lib.rs`: `cheby doc <path>`, which looks an API up and prints it as text or JSON (D-1947).
+- `html.rs`: `cheby doc` without a path, which makes a package's HTML pages and writes them into a directory (D-2440 to D-2442). `style.css` and `search.js` are copied beside the pages.
+- `highlight.rs`: Cheby code as HTML, coloured by the compiler's lexer.
 
 ## Place in the pipeline
 
-`cheby_doc` depends on `cheby_driver`, through which it gets a checked package with its interfaces and doc comments. Only `cheby_cli` depends on it.
-
-## Status
-
-Planned for M5. The crate is a skeleton: one `lib.rs` with a crate-level doc comment and no items. It exists so the workspace has its final shape from the start (D-284), and so the dependency edges above are fixed before the code lands. Its first real contents are described in [`docs/plan/m5-tooling.md`](../../docs/plan/m5-tooling.md).
+`cheby_doc` depends on `cheby_driver`, which reads the package: `analysis::api_index` for the lookup and `analysis::doc_package` for the pages. The driver's `examples` module holds the Markdown options and the reader of a code block's tag, so a page shows as an example what `cheby test` runs. Only `cheby_cli` depends on this crate.
 
 ## Read more
 

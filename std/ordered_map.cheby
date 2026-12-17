@@ -16,7 +16,6 @@
 import std::list
 import std::map
 import std::set
-import std::string
 
 /// The place of a key in the order, and its value: `before` and `after`
 /// name the keys next to it, `None` at the two ends of the order.
@@ -74,53 +73,59 @@ test "ordered maps compare, hash and print by contents and order" {
 // Building
 
 /// Returns an empty map.
+///
+/// ```cheby
+/// let empty = ordered_map::new::<String, Int>()
+/// assert ordered_map::is_empty(empty)
+/// assert ordered_map::to_list(empty) == []
+/// ```
 pub fn new<K, V>() -> OrderedMap<K, V> {
   OrderedMap { index: map::new(), oldest: None, newest: None }
-}
-
-test "new is empty" {
-  let empty = new::<String, Int>()
-  assert is_empty(empty)
-  assert to_list(empty) == []
 }
 
 /// Returns a map with the given pairs, as if each were inserted in turn:
 /// the last value of a repeated key wins (D-329), and the key keeps the
 /// place of its first occurrence (D-340).
+///
+/// ```cheby
+/// let fruit = ordered_map::from_list([("pear", 1), ("apple", 2), ("pear", 3)])
+/// assert ordered_map::to_list(fruit) == [("pear", 3), ("apple", 2)]
+/// ```
 pub fn from_list<K, V>(pairs: List<(K, V)>) -> OrderedMap<K, V> {
   list::fold(pairs, new(), fn(built, (key, value)) { insert(built, key, value) })
-}
-
-test "from_list keeps the first position and the last value" {
-  let fruit = from_list([("pear", 1), ("apple", 2), ("pear", 3)])
-  assert to_list(fruit) == [("pear", 3), ("apple", 2)]
 }
 
 // Size
 
 /// Returns the number of keys, O(1).
+///
+/// ```cheby
+/// assert ordered_map::size(ordered_map::from_list([("a", 1), ("b", 2), ("a", 3)])) == 2
+/// assert ordered_map::size(ordered_map::new::<String, Int>()) == 0
+/// ```
 pub fn size<K, V>(m: OrderedMap<K, V>) -> Int {
   map::size(m.index)
 }
 
-test "size counts keys" {
-  assert size(from_list([("a", 1), ("b", 2), ("a", 3)])) == 2
-  assert size(new::<String, Int>()) == 0
-}
-
 /// Tells whether the map has no keys.
+///
+/// ```cheby
+/// assert ordered_map::is_empty(ordered_map::new::<String, Int>())
+/// assert !ordered_map::is_empty(ordered_map::from_list([("a", 1)]))
+/// ```
 pub fn is_empty<K, V>(m: OrderedMap<K, V>) -> Bool {
   map::is_empty(m.index)
-}
-
-test "is_empty tells an empty map" {
-  assert is_empty(new::<String, Int>())
-  assert !is_empty(from_list([("a", 1)]))
 }
 
 // Lookup
 
 /// Returns the value stored under `key`.
+///
+/// ```cheby
+/// let ages = ordered_map::from_list([("ada", 36), ("alan", 41)])
+/// assert ordered_map::get(ages, "alan") == Some(41)
+/// assert ordered_map::get(ages, "grace") == None
+/// ```
 pub fn get<K, V>(m: OrderedMap<K, V>, key: K) -> Option<V> {
   case map::get(m.index, key) {
     Some(found) => Some(found.value)
@@ -128,21 +133,15 @@ pub fn get<K, V>(m: OrderedMap<K, V>, key: K) -> Option<V> {
   }
 }
 
-test "get looks a key up" {
-  let ages = from_list([("ada", 36), ("alan", 41)])
-  assert get(ages, "alan") == Some(41)
-  assert get(ages, "grace") == None
-}
-
 /// Tells whether `key` is in the map.
+///
+/// ```cheby
+/// let ages = ordered_map::from_list([("ada", 36)])
+/// assert ordered_map::has_key(ages, "ada")
+/// assert !ordered_map::has_key(ages, "alan")
+/// ```
 pub fn has_key<K, V>(m: OrderedMap<K, V>, key: K) -> Bool {
   map::has_key(m.index, key)
-}
-
-test "has_key tells whether a key is present" {
-  let ages = from_list([("ada", 36)])
-  assert has_key(ages, "ada")
-  assert !has_key(ages, "alan")
 }
 
 /// The key `end`, one end of the order, with its value.
@@ -158,27 +157,27 @@ fn end_entry<K, V>(index: map::Map<K, Entry<K, V>>, end: Option<K>) -> Option<(K
 
 /// Returns the entry that comes first in the map's order, the oldest key
 /// still present.
+///
+/// ```cheby
+/// let queue = ordered_map::from_list([("bob", 2), ("ada", 1), ("cy", 3)])
+/// assert ordered_map::first(queue) == Some(("bob", 2))
+/// assert ordered_map::first(ordered_map::remove(queue, "bob")) == Some(("ada", 1))
+/// assert ordered_map::first(ordered_map::new::<String, Int>()) == None
+/// ```
 pub fn first<K, V>(m: OrderedMap<K, V>) -> Option<(K, V)> {
   end_entry(m.index, m.oldest)
 }
 
-test "first is the oldest key" {
-  let queue = from_list([("bob", 2), ("ada", 1), ("cy", 3)])
-  assert first(queue) == Some(("bob", 2))
-  assert first(remove(queue, "bob")) == Some(("ada", 1))
-  assert first(new::<String, Int>()) == None
-}
-
 /// Returns the entry that comes last in the map's order, the key inserted
 /// most recently.
+///
+/// ```cheby
+/// let queue = ordered_map::from_list([("bob", 2), ("ada", 1), ("cy", 3)])
+/// assert ordered_map::last(queue) == Some(("cy", 3))
+/// assert ordered_map::last(ordered_map::new::<String, Int>()) == None
+/// ```
 pub fn last<K, V>(m: OrderedMap<K, V>) -> Option<(K, V)> {
   end_entry(m.index, m.newest)
-}
-
-test "last is the newest key" {
-  let queue = from_list([("bob", 2), ("ada", 1), ("cy", 3)])
-  assert last(queue) == Some(("cy", 3))
-  assert last(new::<String, Int>()) == None
 }
 
 // Updating
@@ -232,6 +231,15 @@ fn link_newest<K, V>(
 
 /// Returns the map with `value` stored under `key`. A new key goes at the
 /// end, and a key already present keeps its place (D-340).
+///
+/// ```cheby
+/// let start = ordered_map::from_list([("b", 1), ("a", 2)])
+/// let added = ordered_map::insert(start, "c", 3)
+/// let replaced = ordered_map::insert(added, "b", 10)
+/// assert ordered_map::to_list(added) == [("b", 1), ("a", 2), ("c", 3)]
+/// assert ordered_map::to_list(replaced) == [("b", 10), ("a", 2), ("c", 3)]
+/// assert ordered_map::to_list(start) == [("b", 1), ("a", 2)]
+/// ```
 pub fn insert<K, V>(m: OrderedMap<K, V>, key: K, value: V) -> OrderedMap<K, V> {
   let OrderedMap { index, oldest, newest } = m
   let held = map::size(index)
@@ -247,19 +255,20 @@ pub fn insert<K, V>(m: OrderedMap<K, V>, key: K, value: V) -> OrderedMap<K, V> {
   }
 }
 
-test "insert adds at the end and replaces in place" {
-  let start = from_list([("b", 1), ("a", 2)])
-  let added = insert(start, "c", 3)
-  let replaced = insert(added, "b", 10)
-  assert to_list(added) == [("b", 1), ("a", 2), ("c", 3)]
-  assert to_list(replaced) == [("b", 10), ("a", 2), ("c", 3)]
-  assert to_list(start) == [("b", 1), ("a", 2)]
-}
-
 /// Returns the map without `key`, or unchanged when `key` is not in it.
 /// The other keys keep their order, and a removed key inserted again goes
 /// at the end (D-340). The keys before and after `key` are linked to each
 /// other, or become an end of the order.
+///
+/// ```cheby
+/// let start = ordered_map::from_list([("a", 1), ("b", 2), ("c", 3)])
+/// let removed = ordered_map::remove(start, "a")
+/// let back = ordered_map::insert(removed, "a", 1)
+/// assert ordered_map::keys(removed) == ["b", "c"]
+/// assert ordered_map::keys(back) == ["b", "c", "a"]
+/// assert back != start
+/// assert ordered_map::remove(start, "z") == start
+/// ```
 pub fn remove<K, V>(m: OrderedMap<K, V>, key: K) -> OrderedMap<K, V> {
   case map::get(m.index, key) {
     Some(Entry { before, after, .. }) => {
@@ -290,6 +299,13 @@ pub fn remove<K, V>(m: OrderedMap<K, V>, key: K) -> OrderedMap<K, V> {
 /// Returns the value stored under `key` and the map without `key`, or
 /// `None` and the map unchanged when `key` is not in it, with one lookup
 /// (D-2146). The other keys keep their order, as for `remove` (D-340).
+///
+/// ```cheby
+/// let start = ordered_map::from_list([("a", 1), ("b", 2), ("c", 3)])
+/// let assert (Some(2), rest) = ordered_map::pop(start, "b")
+/// assert ordered_map::keys(rest) == ["a", "c"]
+/// assert ordered_map::pop(start, "z") == (None, start)
+/// ```
 pub fn pop<K, V>(m: OrderedMap<K, V>, key: K) -> (Option<V>, OrderedMap<K, V>) {
   let OrderedMap { index, oldest, newest } = m
   case map::pop(index, key) {
@@ -342,19 +358,25 @@ test "pop returns the value and keeps the order of the rest" {
   assert pop(from_list([("a", 1)]), "a") == (Some(1), new())
 }
 
-test "remove then insert moves a key to the end" {
-  let start = from_list([("a", 1), ("b", 2), ("c", 3)])
-  let removed = remove(start, "a")
-  let back = insert(removed, "a", 1)
-  assert keys(removed) == ["b", "c"]
-  assert keys(back) == ["b", "c", "a"]
-  assert back != start
-  assert remove(start, "z") == start
-}
-
 /// Calls `update` once with the value under `key`, if any, and stores its
 /// result there. A key already present keeps its place, and a new key goes
 /// at the end (D-340).
+///
+/// ```cheby
+/// import std::list
+///
+/// fn bump(previous: Option<Int>) -> Int {
+///   case previous {
+///     Some(n) => n + 1
+///     None => 1
+///   }
+/// }
+/// let words = ["to", "be", "or", "not", "to", "be"]
+/// let counts = list::fold(words, ordered_map::new(), fn(acc, word) {
+///   ordered_map::upsert(acc, word, bump)
+/// })
+/// assert ordered_map::to_list(counts) == [("to", 2), ("be", 2), ("or", 1), ("not", 1)]
+/// ```
 pub fn upsert<K, V>(m: OrderedMap<K, V>, key: K, update: fn(Option<V>) -> V) -> OrderedMap<K, V> {
   // On an index held only here, `map::upsert` moves the stored entry into
   // its callback, so `update` gets the value unshared and can change it in
@@ -373,69 +395,62 @@ pub fn upsert<K, V>(m: OrderedMap<K, V>, key: K, update: fn(Option<V>) -> V) -> 
   }
 }
 
-test "upsert keeps the position of an existing key" {
-  fn bump(previous: Option<Int>) -> Int {
-    case previous {
-      Some(n) => n + 1
-      None => 1
-    }
-  }
-  let words = ["to", "be", "or", "not", "to", "be"]
-  let counts = list::fold(words, new(), fn(acc, word) { upsert(acc, word, bump) })
-  assert to_list(counts) == [("to", 2), ("be", 2), ("or", 1), ("not", 1)]
-}
-
 /// Returns the entries of both maps, as if each entry of `other` were
 /// inserted into `m` in `other`'s order: a shared key keeps its place in
 /// `m` and takes the value from `other`, and the keys only in `other`
 /// follow (D-340).
+///
+/// ```cheby
+/// let base = ordered_map::from_list([("b", 1), ("a", 2)])
+/// let changes = ordered_map::from_list([("c", 30), ("b", 10)])
+/// assert ordered_map::to_list(ordered_map::merge(base, changes)) == [("b", 10), ("a", 2), ("c", 30)]
+/// ```
 pub fn merge<K, V>(m: OrderedMap<K, V>, other: OrderedMap<K, V>) -> OrderedMap<K, V> {
   fold(other, m, fn(merged, key, value) { insert(merged, key, value) })
-}
-
-test "merge appends new keys and replaces shared ones in place" {
-  let base = from_list([("b", 1), ("a", 2)])
-  let changes = from_list([("c", 30), ("b", 10)])
-  assert to_list(merge(base, changes)) == [("b", 10), ("a", 2), ("c", 30)]
 }
 
 // Iterating
 
 /// Returns the keys in the map's order, O(n).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert ordered_map::keys(scores) == ["b", "c", "a"]
+/// ```
 pub fn keys<K, V>(m: OrderedMap<K, V>) -> List<K> {
   fold(m, [], fn(found, key, _) { list::push(found, key) })
 }
 
-test "keys come in insertion order" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert keys(scores) == ["b", "c", "a"]
-}
-
 /// Returns the values in the order of their keys.
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert ordered_map::values(scores) == [2, 3, 1]
+/// ```
 pub fn values<K, V>(m: OrderedMap<K, V>) -> List<V> {
   fold(m, [], fn(found, _, value) { list::push(found, value) })
-}
-
-test "values follow the order of their keys" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert values(scores) == [2, 3, 1]
 }
 
 /// Returns the entries as pairs, in the map's order. Like every walk, it
 /// follows the links from the oldest key and looks each key up in `index`:
 /// n lookups, each O(log n) and effectively constant, so the walk is O(n)
 /// in the same sense as `Map`'s costs (D-848).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("a", 1)])
+/// assert ordered_map::to_list(scores) == [("b", 2), ("a", 1)]
+/// ```
 pub fn to_list<K, V>(m: OrderedMap<K, V>) -> List<(K, V)> {
   fold(m, [], fn(found, key, value) { list::push(found, (key, value)) })
 }
 
-test "to_list gives the entries in insertion order" {
-  let scores = from_list([("b", 2), ("a", 1)])
-  assert to_list(scores) == [("b", 2), ("a", 1)]
-}
-
 /// Combines the entries in the map's order, starting from `initial`. Like
 /// `to_list`, it looks each key up, effectively O(1) per entry (D-848).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert ordered_map::fold(scores, "", fn(text, key, _) { text + key }) == "bca"
+/// ```
 pub fn fold<K, V, A>(m: OrderedMap<K, V>, initial: A, f: fn(A, K, V) -> A) -> A {
   fold_from(m.index, m.oldest, initial, f)
 }
@@ -458,25 +473,44 @@ fn fold_from<K, V, A>(
   }
 }
 
-test "fold visits the keys in insertion order" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert fold(scores, "", fn(text, key, _) { text + key }) == "bca"
-}
-
 /// Calls `f` once per entry, in the map's order, for its effects.
+///
+/// ```cheby
+/// import std::string
+///
+/// let lengths = ordered_map::from_list([("bb", 2), ("a", 1)])
+/// ordered_map::each(lengths, fn(key, value) { assert string::length(key) == value })
+/// ```
 pub fn each<K, V>(m: OrderedMap<K, V>, f: fn(K, V)) {
   fold(m, Nil, fn(_, key, value) { f(key, value) })
-}
-
-test "each calls the function once per entry" {
-  let lengths = from_list([("bb", 2), ("a", 1)])
-  each(lengths, fn(key, value) { assert string::length(key) == value })
 }
 
 /// Combines the entries in the map's order like `fold`, and stops at the
 /// first `Err` that `f` returns (D-1080, D-1082). It follows the links
 /// and looks each key up, as `fold` does (D-848), so a walk that stops
 /// after k entries takes O(k).
+///
+/// ```cheby
+/// fn add_small(total: Int, key: String, value: Int) -> Result<Int, String> {
+///   case value < 10 {
+///     True => Ok(total + value)
+///     False => Err(key)
+///   }
+/// }
+/// let scores = ordered_map::from_list([("b", 2), ("c", 30), ("a", 40)])
+/// assert ordered_map::try_fold(scores, 0, add_small) == Err("c")
+/// let small = ordered_map::remove(ordered_map::remove(scores, "c"), "a")
+/// assert ordered_map::try_fold(small, 0, add_small) == Ok(2)
+/// assert ordered_map::try_fold(ordered_map::new(), 7, add_small) == Ok(7)
+/// let stops = ordered_map::try_fold(scores, 0, fn(total, key, value) {
+///   case key {
+///     "a" => panic as "not reached"
+///     "c" => Err(total)
+///     _ => Ok(total + value)
+///   }
+/// })
+/// assert stops == Err(2)
+/// ```
 pub fn try_fold<K, V, A, E>(
   m: OrderedMap<K, V>,
   initial: A,
@@ -505,30 +539,20 @@ fn try_fold_from<K, V, A, E>(
   }
 }
 
-test "try_fold stops at the first error" {
-  fn add_small(total: Int, key: String, value: Int) -> Result<Int, String> {
-    case value < 10 {
-      True => Ok(total + value)
-      False => Err(key)
-    }
-  }
-  let scores = from_list([("b", 2), ("c", 30), ("a", 40)])
-  assert try_fold(scores, 0, add_small) == Err("c")
-  let small = remove(remove(scores, "c"), "a")
-  assert try_fold(small, 0, add_small) == Ok(2)
-  assert try_fold(new(), 7, add_small) == Ok(7)
-  let stops = try_fold(scores, 0, fn(total, key, value) {
-    case key {
-      "a" => panic as "not reached"
-      "c" => Err(total)
-      _ => Ok(total + value)
-    }
-  })
-  assert stops == Err(2)
-}
-
 /// Tells whether `predicate` returns `True` for some entry, in the map's
 /// order, stopping at the first such entry (D-1082).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert ordered_map::any(scores, fn(key, value) {
+///   case key {
+///     "a" => panic as "not reached"
+///     _ => value == 3
+///   }
+/// })
+/// assert !ordered_map::any(scores, fn(_, value) { value > 3 })
+/// assert !ordered_map::any(ordered_map::new::<String, Int>(), fn(_, _) { True })
+/// ```
 pub fn any<K, V>(m: OrderedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bool {
   case find(m, predicate) {
     Some(_) => True
@@ -536,20 +560,20 @@ pub fn any<K, V>(m: OrderedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bool {
   }
 }
 
-test "any stops at the first match" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert any(scores, fn(key, value) {
-    case key {
-      "a" => panic as "not reached"
-      _ => value == 3
-    }
-  })
-  assert !any(scores, fn(_, value) { value > 3 })
-  assert !any(new::<String, Int>(), fn(_, _) { True })
-}
-
 /// Tells whether `predicate` returns `True` for every entry, in the map's
 /// order, stopping at the first entry for which it returns `False` (D-1082).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert ordered_map::all(scores, fn(_, value) { value > 0 })
+/// assert !ordered_map::all(scores, fn(key, value) {
+///   case key {
+///     "a" => panic as "not reached"
+///     _ => value < 3
+///   }
+/// })
+/// assert ordered_map::all(ordered_map::new::<String, Int>(), fn(_, _) { False })
+/// ```
 pub fn all<K, V>(m: OrderedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bool {
   let walked = try_fold(m, Nil, fn(_, key, value) {
     case predicate(key, value) {
@@ -560,20 +584,14 @@ pub fn all<K, V>(m: OrderedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bool {
   walked == Ok(Nil)
 }
 
-test "all needs every entry to match" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert all(scores, fn(_, value) { value > 0 })
-  assert !all(scores, fn(key, value) {
-    case key {
-      "a" => panic as "not reached"
-      _ => value < 3
-    }
-  })
-  assert all(new::<String, Int>(), fn(_, _) { False })
-}
-
 /// Returns the first entry in the map's order for which `predicate`
 /// returns `True`, stopping there (D-1082).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert ordered_map::find(scores, fn(_, value) { value != 2 }) == Some(("c", 3))
+/// assert ordered_map::find(scores, fn(_, value) { value > 3 }) == None
+/// ```
 pub fn find<K, V>(m: OrderedMap<K, V>, predicate: fn(K, V) -> Bool) -> Option<(K, V)> {
   let walked = try_fold(m, Nil, fn(_, key, value) {
     case predicate(key, value) {
@@ -587,17 +605,17 @@ pub fn find<K, V>(m: OrderedMap<K, V>, predicate: fn(K, V) -> Bool) -> Option<(K
   }
 }
 
-test "find returns the first match in insertion order" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert find(scores, fn(_, value) { value != 2 }) == Some(("c", 3))
-  assert find(scores, fn(_, value) { value > 3 }) == None
-}
-
 // Transforming
 
 /// Returns a map with the same keys in the same order, each value replaced
 /// by `f` of its key and value. `f` is called once per entry, in the map's
 /// order. Each key keeps its links.
+///
+/// ```cheby
+/// let counts = ordered_map::from_list([("b", 2), ("a", 1)])
+/// let labels = ordered_map::map_values(counts, fn(key, value) { "{key}={value}" })
+/// assert ordered_map::to_list(labels) == [("b", "b=2"), ("a", "a=1")]
+/// ```
 pub fn map_values<K, V, W>(m: OrderedMap<K, V>, f: fn(K, V) -> W) -> OrderedMap<K, W> {
   let mapped = map_from(m.index, m.oldest, map::new(), f)
   OrderedMap { index: mapped, oldest: m.oldest, newest: m.newest }
@@ -624,15 +642,15 @@ fn map_from<K, V, W>(
   }
 }
 
-test "map_values keeps the keys and their order" {
-  let counts = from_list([("b", 2), ("a", 1)])
-  let labels = map_values(counts, fn(key, value) { "{key}={value}" })
-  assert to_list(labels) == [("b", "b=2"), ("a", "a=1")]
-}
-
 /// Returns the entries for which `keep` returns `True`, in the same order.
 /// `keep` is called once per entry, in the map's order, and each entry it
 /// drops is removed, O(n log n).
+///
+/// ```cheby
+/// let counts = ordered_map::from_list([("c", 3), ("b", 2), ("a", 1)])
+/// let odd = ordered_map::filter(counts, fn(_, value) { value % 2 == 1 })
+/// assert ordered_map::keys(odd) == ["c", "a"]
+/// ```
 pub fn filter<K, V>(m: OrderedMap<K, V>, keep: fn(K, V) -> Bool) -> OrderedMap<K, V> {
   fold(m, m, fn(kept, key, value) {
     case keep(key, value) {
@@ -642,26 +660,20 @@ pub fn filter<K, V>(m: OrderedMap<K, V>, keep: fn(K, V) -> Bool) -> OrderedMap<K
   })
 }
 
-test "filter keeps the matching entries in order" {
-  let counts = from_list([("c", 3), ("b", 2), ("a", 1)])
-  let odd = filter(counts, fn(_, value) { value % 2 == 1 })
-  assert keys(odd) == ["c", "a"]
-}
-
 // Text
 
 /// Writes `ordered_map::from_list([`, the entries in the map's order as
 /// pairs written with `show`, and `])` (D-355). It makes `OrderedMap<K, V>`
 /// satisfy `Show` when `K` and `V` do (D-064, D-344).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("a", 1)])
+/// assert ordered_map::show(scores) == "ordered_map::from_list([(b, 2), (a, 1)])"
+/// assert "{scores}" == "ordered_map::from_list([(b, 2), (a, 1)])"
+/// ```
 pub fn show<K: Show, V: Show>(m: OrderedMap<K, V>) -> String {
   let pairs = to_list(m)
   "ordered_map::from_list({pairs})"
-}
-
-test "an ordered map shows its entries in order" {
-  let scores = from_list([("b", 2), ("a", 1)])
-  assert show(scores) == "ordered_map::from_list([(b, 2), (a, 1)])"
-  assert "{scores}" == "ordered_map::from_list([(b, 2), (a, 1)])"
 }
 
 // Internal tests
@@ -816,6 +828,12 @@ test "a large map is walked without growing the stack" {
 
 /// Returns the value stored under `key`, or `default` when `key` is not
 /// in the map (D-1648, D-1659).
+///
+/// ```cheby
+/// let ages = ordered_map::from_list([("ada", 36), ("alan", 41)])
+/// assert ordered_map::get_or(ages, "ada", 0) == 36
+/// assert ordered_map::get_or(ages, "grace", 0) == 0
+/// ```
 pub fn get_or<K, V>(m: OrderedMap<K, V>, key: K, default: V) -> V {
   case get(m, key) {
     Some(value) => value
@@ -832,6 +850,12 @@ test "get_or falls back for a missing key" {
 
 /// Returns the number of entries for which `predicate` returns `True`,
 /// calling it once per entry in the map's order (D-1659).
+///
+/// ```cheby
+/// let scores = ordered_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert ordered_map::count(scores, fn(_, value) { value > 1 }) == 2
+/// assert ordered_map::count(ordered_map::new::<String, Int>(), fn(_, _) { True }) == 0
+/// ```
 pub fn count<K, V>(m: OrderedMap<K, V>, predicate: fn(K, V) -> Bool) -> Int {
   fold(m, 0, fn(found, key, value) {
     case predicate(key, value) {

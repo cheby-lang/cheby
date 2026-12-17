@@ -9,27 +9,31 @@
 //! so none grows the stack with the length of a list (D-094), and none of
 //! the kernels calls back into Cheby.
 
-import std::bool
 import std::float
 import std::int
 import std::ops::{Add, Compare, Mul}
-import std::order
 import std::string
-import std::u32
 
 // Building
 
 /// Returns the empty list, the same as `[]`.
+///
+/// ```cheby
+/// assert list::new::<Int>() == []
+/// assert list::length(list::new::<String>()) == 0
+/// ```
 pub fn new<T>() -> List<T> {
   []
 }
 
-test "new is the empty list" {
-  assert new::<Int>() == []
-  assert length(new::<String>()) == 0
-}
-
 /// Returns the integers from `start` up to but not including `end` (D-319).
+///
+/// ```cheby
+/// assert list::range(0, 4) == [0, 1, 2, 3]
+/// assert list::range(-2, 1) == [-2, -1, 0]
+/// assert list::range(3, 3) == []
+/// assert list::range(5, 1) == []
+/// ```
 pub fn range(start: Int, end: Int) -> List<Int> {
   fn step(found: List<Int>, next: Int) -> List<Int> {
     case next < end {
@@ -40,14 +44,14 @@ pub fn range(start: Int, end: Int) -> List<Int> {
   step([], start)
 }
 
-test "range excludes its end" {
-  assert range(0, 4) == [0, 1, 2, 3]
-  assert range(-2, 1) == [-2, -1, 0]
-  assert range(3, 3) == []
-  assert range(5, 1) == []
-}
-
 /// Returns a list of `times` copies of `item`.
+///
+/// ```cheby
+/// let negative = 0 - 2
+/// assert list::repeat("ab", 3) == ["ab", "ab", "ab"]
+/// assert list::repeat("ab", 0) == []
+/// assert list::repeat("ab", negative) == []
+/// ```
 @std_clamped(times)
 pub fn repeat<T>(item: T, times: Int) -> List<T> {
   fn step(found: List<T>, left: Int) -> List<T> {
@@ -59,48 +63,46 @@ pub fn repeat<T>(item: T, times: Int) -> List<T> {
   step([], times)
 }
 
-test "repeat clamps its count" {
-  let negative = 0 - 2
-  assert repeat("ab", 3) == ["ab", "ab", "ab"]
-  assert repeat("ab", 0) == []
-  assert repeat("ab", negative) == []
-}
-
 // Size and access
 
 /// Returns the number of elements in `xs` (D-301).
+///
+/// ```cheby
+/// assert list::length([7, 8, 9]) == 3
+/// assert list::length(list::new::<Int>()) == 0
+/// ```
 @external(native, "cheby_list_length")
 @external(js, "./list.mjs", "length")
 pub fn length<T>(xs: List<T>) -> Int
 
-test "length counts the elements" {
-  assert length([7, 8, 9]) == 3
-  assert length(new::<Int>()) == 0
-}
-
 /// Tells whether `xs` has no elements.
+///
+/// ```cheby
+/// assert list::is_empty(list::new::<Int>())
+/// assert !list::is_empty([0])
+/// ```
 pub fn is_empty<T>(xs: List<T>) -> Bool {
   length(xs) == 0
 }
 
-test "is_empty tells whether there are elements" {
-  assert is_empty(new::<Int>())
-  assert !is_empty([0])
-}
-
 /// Returns the element at `index`, counting from 0, or `None` outside the list (D-318).
+///
+/// ```cheby
+/// assert list::get([10, 20, 30], 0) == Some(10)
+/// assert list::get([10, 20, 30], 2) == Some(30)
+/// assert list::get([10, 20, 30], 3) == None
+/// assert list::get([10, 20, 30], -1) == None
+/// ```
 @external(native, "cheby_list_get")
 @external(js, "./list.mjs", "get")
 pub fn get<T>(xs: List<T>, index: Int) -> Option<T>
 
-test "get reads by position" {
-  assert get([10, 20, 30], 0) == Some(10)
-  assert get([10, 20, 30], 2) == Some(30)
-  assert get([10, 20, 30], 3) == None
-  assert get([10, 20, 30], -1) == None
-}
-
 /// Returns the first element of `xs`.
+///
+/// ```cheby
+/// assert list::first([1, 2, 3]) == Some(1)
+/// assert list::first(list::new::<Int>()) == None
+/// ```
 pub fn first<T>(xs: List<T>) -> Option<T> {
   case xs {
     [head, ..] => Some(head)
@@ -108,12 +110,12 @@ pub fn first<T>(xs: List<T>) -> Option<T> {
   }
 }
 
-test "first reads the front" {
-  assert first([1, 2, 3]) == Some(1)
-  assert first(new::<Int>()) == None
-}
-
 /// Returns the last element of `xs`.
+///
+/// ```cheby
+/// assert list::last([1, 2, 3]) == Some(3)
+/// assert list::last(list::new::<Int>()) == None
+/// ```
 pub fn last<T>(xs: List<T>) -> Option<T> {
   case xs {
     [.., tail] => Some(tail)
@@ -121,104 +123,99 @@ pub fn last<T>(xs: List<T>) -> Option<T> {
   }
 }
 
-test "last reads the back" {
-  assert last([1, 2, 3]) == Some(3)
-  assert last(new::<Int>()) == None
-}
-
 // Adding and updating
 
 /// Returns `xs` with `item` added at the end, the same as `[..xs, item]`.
+///
+/// ```cheby
+/// assert list::push([1, 2], 3) == [1, 2, 3]
+/// assert list::fold([1, 2, 3], [], list::push) == [1, 2, 3]
+/// ```
 @external(native, "cheby_rt_std_list_push")
 @external(js, "./list.mjs", "push")
 pub fn push<T>(xs: List<T>, item: T) -> List<T>
 
-test "push adds at the end" {
-  assert push([1, 2], 3) == [1, 2, 3]
-  assert fold([1, 2, 3], [], push) == [1, 2, 3]
-}
-
 /// Returns `xs` with `item` added at the front, the same as `[item, ..xs]`.
+///
+/// ```cheby
+/// assert list::prepend([2, 3], 1) == [1, 2, 3]
+/// assert list::fold([1, 2, 3], [], list::prepend) == [3, 2, 1]
+/// ```
 @external(native, "cheby_rt_std_list_prepend")
 @external(js, "./list.mjs", "prepend")
 pub fn prepend<T>(xs: List<T>, item: T) -> List<T>
 
-test "prepend adds at the front" {
-  assert prepend([2, 3], 1) == [1, 2, 3]
-  assert fold([1, 2, 3], [], prepend) == [3, 2, 1]
-}
-
 /// Returns the elements of `xs` followed by those of `other` (D-316).
+///
+/// ```cheby
+/// assert list::append([1, 2], [3]) == [1, 2, 3]
+/// assert list::append([1], []) == [1]
+/// ```
 @external(native, "cheby_list_append")
 @external(js, "./list.mjs", "append")
 pub fn append<T>(xs: List<T>, other: List<T>) -> List<T>
 
-test "append concatenates two lists" {
-  assert append([1, 2], [3]) == [1, 2, 3]
-  assert append([1], []) == [1]
-}
-
 /// Returns `xs` with the element at `index` replaced, or `xs` unchanged outside the list (D-318).
+///
+/// ```cheby
+/// assert list::set([1, 2, 3], 1, 20) == [1, 20, 3]
+/// assert list::set([1, 2, 3], 3, 40) == [1, 2, 3]
+/// assert list::set([1, 2, 3], -1, 0) == [1, 2, 3]
+/// ```
 @external(native, "cheby_list_set")
 @external(js, "./list.mjs", "set")
 pub fn set<T>(xs: List<T>, index: Int, item: T) -> List<T>
 
-test "set replaces one element" {
-  assert set([1, 2, 3], 1, 20) == [1, 20, 3]
-  assert set([1, 2, 3], 3, 40) == [1, 2, 3]
-  assert set([1, 2, 3], -1, 0) == [1, 2, 3]
-}
-
 // Slicing
 
 /// Returns the elements from `start` up to but not including `end` (D-319).
+///
+/// ```cheby
+/// assert list::slice([0, 1, 2, 3, 4], 1, 3) == [1, 2]
+/// assert list::slice([0, 1, 2], 2, 10) == [2]
+/// assert list::slice([0, 1, 2], 2, 1) == []
+/// ```
 @external(native, "cheby_list_slice")
 @external(js, "./list.mjs", "slice")
 @std_clamped(start, end)
 pub fn slice<T>(xs: List<T>, start: Int, end: Int) -> List<T>
 
-test "slice cuts out a range" {
-  assert slice([0, 1, 2, 3, 4], 1, 3) == [1, 2]
-  assert slice([0, 1, 2], 2, 10) == [2]
-  assert slice([0, 1, 2], 2, 1) == []
-}
-
 /// Returns the first `count` elements of `xs`.
+///
+/// ```cheby
+/// let negative = 0 - 1
+/// assert list::take([1, 2, 3], 2) == [1, 2]
+/// assert list::take([1, 2, 3], 10) == [1, 2, 3]
+/// assert list::take([1, 2, 3], negative) == []
+/// ```
 @external(native, "cheby_list_take")
 @external(js, "./list.mjs", "take")
 @std_clamped(count)
 pub fn take<T>(xs: List<T>, count: Int) -> List<T>
 
-test "take keeps a prefix" {
-  let negative = 0 - 1
-  assert take([1, 2, 3], 2) == [1, 2]
-  assert take([1, 2, 3], 10) == [1, 2, 3]
-  assert take([1, 2, 3], negative) == []
-}
-
 /// Returns `xs` without its first `count` elements.
+///
+/// ```cheby
+/// let negative = 0 - 1
+/// assert list::drop([1, 2, 3], 2) == [3]
+/// assert list::drop([1, 2, 3], 10) == []
+/// assert list::drop([1, 2, 3], negative) == [1, 2, 3]
+/// ```
 @external(native, "cheby_list_drop")
 @external(js, "./list.mjs", "drop")
 @std_clamped(count)
 pub fn drop<T>(xs: List<T>, count: Int) -> List<T>
 
-test "drop removes a prefix" {
-  let negative = 0 - 1
-  assert drop([1, 2, 3], 2) == [3]
-  assert drop([1, 2, 3], 10) == []
-  assert drop([1, 2, 3], negative) == [1, 2, 3]
-}
-
 /// Splits `xs` after its first `count` elements.
+///
+/// ```cheby
+/// assert list::split_at([1, 2, 3, 4], 1) == ([1], [2, 3, 4])
+/// assert list::split_at([1, 2], 5) == ([1, 2], [])
+/// ```
 @external(native, "cheby_list_split_at")
 @external(js, "./list.mjs", "split_at")
 @std_clamped(count)
 pub fn split_at<T>(xs: List<T>, count: Int) -> (List<T>, List<T>)
-
-test "split_at splits after a prefix" {
-  assert split_at([1, 2, 3, 4], 1) == ([1], [2, 3, 4])
-  assert split_at([1, 2], 5) == ([1, 2], [])
-}
 
 /// The length of the longest prefix of `xs` whose elements all satisfy
 /// `keep`. It stops calling `keep` at the first element that fails, and
@@ -232,46 +229,46 @@ priv fn prefix_length<T>(xs: List<T>, keep: fn(T) -> Bool) -> Int {
 
 /// Returns the longest prefix of `xs` whose elements all satisfy `keep`,
 /// stopping at the first element that does not (D-1084).
+///
+/// ```cheby
+/// assert list::take_while([1, 2, 5, 1], fn(n) { n < 3 }) == [1, 2]
+/// assert list::take_while([5, 1], fn(n) { n < 3 }) == []
+/// assert list::take_while([1, 2], fn(n) { n < 3 }) == [1, 2]
+/// let stops = list::take_while([1, 5, 9], fn(n) {
+///   case n {
+///     9 => panic as "not reached"
+///     _ => n < 3
+///   }
+/// })
+/// assert stops == [1]
+/// ```
 pub fn take_while<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
   take(xs, prefix_length(xs, keep))
 }
 
-test "take_while keeps the matching prefix" {
-  assert take_while([1, 2, 5, 1], fn(n) { n < 3 }) == [1, 2]
-  assert take_while([5, 1], fn(n) { n < 3 }) == []
-  assert take_while([1, 2], fn(n) { n < 3 }) == [1, 2]
-  let stops = take_while([1, 5, 9], fn(n) {
-    case n {
-      9 => panic as "not reached"
-      _ => n < 3
-    }
-  })
-  assert stops == [1]
-}
-
 /// Returns `xs` without the longest prefix whose elements all satisfy
 /// `keep`, stopping at the first element that does not (D-1084).
+///
+/// ```cheby
+/// assert list::drop_while([1, 2, 5, 1], fn(n) { n < 3 }) == [5, 1]
+/// assert list::drop_while([5, 1], fn(n) { n < 3 }) == [5, 1]
+/// assert list::drop_while([1, 2], fn(n) { n < 3 }) == []
+/// ```
 pub fn drop_while<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
   drop(xs, prefix_length(xs, keep))
 }
 
-test "drop_while removes the matching prefix" {
-  assert drop_while([1, 2, 5, 1], fn(n) { n < 3 }) == [5, 1]
-  assert drop_while([5, 1], fn(n) { n < 3 }) == [5, 1]
-  assert drop_while([1, 2], fn(n) { n < 3 }) == []
-}
-
 /// Splits `xs` after the longest prefix whose elements all satisfy `keep`,
 /// the same as `(take_while(xs, keep), drop_while(xs, keep))` (D-1084).
+///
+/// ```cheby
+/// let is_digit = fn(c) { c >= "0" && c <= "9" }
+/// assert list::split_while(["4", "2", "+", "1"], is_digit) == (["4", "2"], ["+", "1"])
+/// assert list::split_while(["x"], is_digit) == ([], ["x"])
+/// assert list::split_while(list::new::<String>(), is_digit) == ([], [])
+/// ```
 pub fn split_while<T>(xs: List<T>, keep: fn(T) -> Bool) -> (List<T>, List<T>) {
   split_at(xs, prefix_length(xs, keep))
-}
-
-test "split_while splits after the matching prefix" {
-  let is_digit = fn(c) { c >= "0" && c <= "9" }
-  assert split_while(["4", "2", "+", "1"], is_digit) == (["4", "2"], ["+", "1"])
-  assert split_while(["x"], is_digit) == ([], ["x"])
-  assert split_while(new::<String>(), is_digit) == ([], [])
 }
 
 test "the while functions cut a long list" {
@@ -286,16 +283,28 @@ test "the while functions cut a long list" {
 // Searching
 
 /// Tells whether some element of `xs` is `==` to `item`, stopping at the first match.
+///
+/// ```cheby
+/// assert list::contains(["a", "b"], "b")
+/// assert !list::contains([1, 2], 3)
+/// ```
 pub fn contains<T>(xs: List<T>, item: T) -> Bool {
   any(xs, fn(element) { element == item })
 }
 
-test "contains looks for an equal element" {
-  assert contains(["a", "b"], "b")
-  assert !contains([1, 2], 3)
-}
-
 /// Returns the first element for which `predicate` returns `True`.
+///
+/// ```cheby
+/// assert list::find([1, 4, 9], fn(n) { n > 3 }) == Some(4)
+/// assert list::find([1, 4, 9], fn(n) { n > 10 }) == None
+/// let stops = list::find([1, 2, 3], fn(n) {
+///   case n {
+///     3 => panic as "not reached"
+///     _ => n == 2
+///   }
+/// })
+/// assert stops == Some(2)
+/// ```
 pub fn find<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Option<T> {
   fn step(rest: List<T>) -> Option<T> {
     case rest {
@@ -307,20 +316,29 @@ pub fn find<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Option<T> {
   step(xs)
 }
 
-test "find returns the first match" {
-  assert find([1, 4, 9], fn(n) { n > 3 }) == Some(4)
-  assert find([1, 4, 9], fn(n) { n > 10 }) == None
-  let stops = find([1, 2, 3], fn(n) {
-    case n {
-      3 => panic as "not reached"
-      _ => n == 2
-    }
-  })
-  assert stops == Some(2)
-}
-
 /// Returns the first `Some` that `f` returns, calling `f` front to back and
 /// stopping there (D-1081, D-379).
+///
+/// ```cheby
+/// import std::int
+///
+/// let parsed = fn(text) {
+///   case int::parse(text) {
+///     Ok(n) => Some(n)
+///     Err(_) => None
+///   }
+/// }
+/// assert list::find_map(["a", "12", "7"], parsed) == Some(12)
+/// assert list::find_map(["a", "b"], parsed) == None
+/// let stops = list::find_map([1, 2, 3], fn(n) {
+///   case n {
+///     3 => panic as "not reached"
+///     2 => Some(n * 10)
+///     _ => None
+///   }
+/// })
+/// assert stops == Some(20)
+/// ```
 pub fn find_map<T, U>(xs: List<T>, f: fn(T) -> Option<U>) -> Option<U> {
   case xs {
     [] => None
@@ -331,26 +349,12 @@ pub fn find_map<T, U>(xs: List<T>, f: fn(T) -> Option<U>) -> Option<U> {
   }
 }
 
-test "find_map returns the first Some" {
-  let parsed = fn(text) {
-    case int::parse(text) {
-      Ok(n) => Some(n)
-      Err(_) => None
-    }
-  }
-  assert find_map(["a", "12", "7"], parsed) == Some(12)
-  assert find_map(["a", "b"], parsed) == None
-  let stops = find_map([1, 2, 3], fn(n) {
-    case n {
-      3 => panic as "not reached"
-      2 => Some(n * 10)
-      _ => None
-    }
-  })
-  assert stops == Some(20)
-}
-
 /// Returns the index of the first element for which `predicate` returns `True` (D-378).
+///
+/// ```cheby
+/// assert list::position(["a", "b", "c", "b"], fn(s) { s == "b" }) == Some(1)
+/// assert list::position(["a"], fn(s) { s == "z" }) == None
+/// ```
 pub fn position<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Option<Int> {
   fn step(rest: List<T>, index: Int) -> Option<Int> {
     case rest {
@@ -362,12 +366,18 @@ pub fn position<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Option<Int> {
   step(xs, 0)
 }
 
-test "position returns the index of the first match" {
-  assert position(["a", "b", "c", "b"], fn(s) { s == "b" }) == Some(1)
-  assert position(["a"], fn(s) { s == "z" }) == None
-}
-
 /// Tells whether `predicate` returns `True` for some element, stopping at the first.
+///
+/// ```cheby
+/// assert list::any([1, 2, 3], fn(n) {
+///   case n {
+///     3 => panic as "not reached"
+///     _ => n == 2
+///   }
+/// })
+/// assert !list::any([1, 2], fn(n) { n > 5 })
+/// assert !list::any(list::new::<Int>(), fn(n) { n > 5 })
+/// ```
 pub fn any<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Bool {
   fn step(rest: List<T>) -> Bool {
     case rest {
@@ -379,18 +389,13 @@ pub fn any<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Bool {
   step(xs)
 }
 
-test "any stops at the first match" {
-  assert any([1, 2, 3], fn(n) {
-    case n {
-      3 => panic as "not reached"
-      _ => n == 2
-    }
-  })
-  assert !any([1, 2], fn(n) { n > 5 })
-  assert !any(new::<Int>(), fn(n) { n > 5 })
-}
-
 /// Tells whether `predicate` returns `True` for every element, stopping at the first that fails.
+///
+/// ```cheby
+/// assert list::all([2, 4], fn(n) { n % 2 == 0 })
+/// assert !list::all([2, 3, 4], fn(n) { n % 2 == 0 })
+/// assert list::all(list::new::<Int>(), fn(n) { n > 5 })
+/// ```
 pub fn all<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Bool {
   fn step(rest: List<T>) -> Bool {
     case rest {
@@ -402,13 +407,12 @@ pub fn all<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Bool {
   step(xs)
 }
 
-test "all needs every element to match" {
-  assert all([2, 4], fn(n) { n % 2 == 0 })
-  assert !all([2, 3, 4], fn(n) { n % 2 == 0 })
-  assert all(new::<Int>(), fn(n) { n > 5 })
-}
-
 /// Returns the number of elements for which `predicate` returns `True`.
+///
+/// ```cheby
+/// assert list::count([1, 2, 3, 4], fn(n) { n % 2 == 0 }) == 2
+/// assert list::count(["a"], fn(s) { s == "b" }) == 0
+/// ```
 pub fn count<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Int {
   fold(xs, 0, fn(total, item) {
     case predicate(item) {
@@ -418,24 +422,26 @@ pub fn count<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Int {
   })
 }
 
-test "count counts the matches" {
-  assert count([1, 2, 3, 4], fn(n) { n % 2 == 0 }) == 2
-  assert count(["a"], fn(s) { s == "b" }) == 0
-}
-
 // Transforming
 
 /// Returns the results of calling `f` on each element, in order.
+///
+/// ```cheby
+/// import std::string
+///
+/// assert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]
+/// assert list::map(["a", "bc"], string::length) == [1, 2]
+/// ```
 pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
   fold(xs, [], fn(found, item) { push(found, f(item)) })
 }
 
-test "map transforms every element" {
-  assert map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]
-  assert map(["a", "bc"], string::length) == [1, 2]
-}
-
 /// Returns the elements for which `keep` returns `True`, in order.
+///
+/// ```cheby
+/// assert list::filter([1, 2, 3, 4], fn(n) { n % 2 == 0 }) == [2, 4]
+/// assert list::filter(["a", ""], fn(s) { s != "" }) == ["a"]
+/// ```
 pub fn filter<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
   fold(xs, [], fn(found, item) {
     case keep(item) {
@@ -445,12 +451,18 @@ pub fn filter<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
   })
 }
 
-test "filter keeps the matching elements" {
-  assert filter([1, 2, 3, 4], fn(n) { n % 2 == 0 }) == [2, 4]
-  assert filter(["a", ""], fn(s) { s != "" }) == ["a"]
-}
-
 /// Calls `f` on each element and returns the values of the `Some` results, in order (D-379).
+///
+/// ```cheby
+/// import std::int
+/// import std::result
+///
+/// assert list::filter_map([0, 2, 5], list::get(["a", "b", "c"], _)) == ["a", "c"]
+/// assert list::filter_map(["1", "x", "3"], fn(text) { result::to_option(int::parse(text)) }) == [
+///   1,
+///   3,
+/// ]
+/// ```
 pub fn filter_map<T, U>(xs: List<T>, f: fn(T) -> Option<U>) -> List<U> {
   fold(xs, [], fn(found, item) {
     case f(item) {
@@ -461,47 +473,52 @@ pub fn filter_map<T, U>(xs: List<T>, f: fn(T) -> Option<U>) -> List<U> {
 }
 
 /// Calls `f` on each element and concatenates the resulting lists, in order.
+///
+/// ```cheby
+/// assert list::flat_map([1, 2], fn(n) { [n, n * 10] }) == [1, 10, 2, 20]
+/// assert list::flat_map([1, 2], fn(_) { list::new::<Int>() }) == []
+/// ```
 pub fn flat_map<T, U>(xs: List<T>, f: fn(T) -> List<U>) -> List<U> {
   fold(xs, [], fn(found, item) { append(found, f(item)) })
 }
 
-test "flat_map concatenates the results" {
-  assert flat_map([1, 2], fn(n) { [n, n * 10] }) == [1, 10, 2, 20]
-  assert flat_map([1, 2], fn(_) { new::<Int>() }) == []
-}
-
 /// Concatenates the lists in `lists`, in order.
+///
+/// ```cheby
+/// assert list::flatten([[1], [], [2, 3]]) == [1, 2, 3]
+/// assert list::flatten(list::new::<List<Int>>()) == []
+/// ```
 pub fn flatten<T>(lists: List<List<T>>) -> List<T> {
   fold(lists, [], append)
 }
 
-test "flatten concatenates a list of lists" {
-  assert flatten([[1], [], [2, 3]]) == [1, 2, 3]
-  assert flatten(new::<List<Int>>()) == []
-}
-
 /// Returns the elements of `xs` in the opposite order.
+///
+/// ```cheby
+/// assert list::reverse([1, 2, 3]) == [3, 2, 1]
+/// assert list::reverse(list::new::<Int>()) == []
+/// ```
 pub fn reverse<T>(xs: List<T>) -> List<T> {
   fold(xs, [], prepend)
 }
 
-test "reverse flips the order" {
-  assert reverse([1, 2, 3]) == [3, 2, 1]
-  assert reverse(new::<Int>()) == []
-}
-
 /// Returns `xs` without repeated elements, keeping the first of each group of `==` elements.
 /// Elements are hashed like `Set` elements (§3.13).
+///
+/// ```cheby
+/// assert list::unique([3, 1, 3, 2, 1]) == [3, 1, 2]
+/// assert list::unique(["a", "a"]) == ["a"]
+/// ```
 @external(native, "cheby_list_unique")
 @external(js, "./list.mjs", "unique")
 pub fn unique<T>(xs: List<T>) -> List<T>
 
-test "unique keeps the first of each element" {
-  assert unique([3, 1, 3, 2, 1]) == [3, 1, 2]
-  assert unique(["a", "a"]) == ["a"]
-}
-
 /// Splits `xs` into the elements for which `keep` returns `True` and the others.
+///
+/// ```cheby
+/// assert list::partition([1, 2, 3, 4], fn(n) { n > 2 }) == ([3, 4], [1, 2])
+/// assert list::partition([1], fn(n) { n > 2 }) == ([], [1])
+/// ```
 pub fn partition<T>(xs: List<T>, keep: fn(T) -> Bool) -> (List<T>, List<T>) {
   fold(xs, ([], []), fn((kept, dropped), item) {
     case keep(item) {
@@ -511,23 +528,23 @@ pub fn partition<T>(xs: List<T>, keep: fn(T) -> Bool) -> (List<T>, List<T>) {
   })
 }
 
-test "partition splits by a predicate" {
-  assert partition([1, 2, 3, 4], fn(n) { n > 2 }) == ([3, 4], [1, 2])
-  assert partition([1], fn(n) { n > 2 }) == ([], [1])
-}
-
 /// Pairs each element with its index, counting from 0 (D-380).
+///
+/// ```cheby
+/// assert list::enumerate(["a", "b"]) == [(0, "a"), (1, "b")]
+/// let labels = list::map(list::enumerate(["x", "y"]), fn((index, name)) { "{index}:{name}" })
+/// assert labels == ["0:x", "1:y"]
+/// ```
 pub fn enumerate<T>(xs: List<T>) -> List<(Int, T)> {
   zip(range(0, length(xs)), xs)
 }
 
-test "enumerate pairs elements with their indexes" {
-  assert enumerate(["a", "b"]) == [(0, "a"), (1, "b")]
-  let labels = map(enumerate(["x", "y"]), fn((index, name)) { "{index}:{name}" })
-  assert labels == ["0:x", "1:y"]
-}
-
 /// Pairs the elements of `xs` and `other` by position, up to the shorter length.
+///
+/// ```cheby
+/// assert list::zip([1, 2, 3], ["a", "b"]) == [(1, "a"), (2, "b")]
+/// assert list::zip([1], list::new::<String>()) == []
+/// ```
 pub fn zip<T, U>(xs: List<T>, other: List<U>) -> List<(T, U)> {
   fn step(found: List<(T, U)>, left: List<T>, right: List<U>) -> List<(T, U)> {
     case left, right {
@@ -538,23 +555,25 @@ pub fn zip<T, U>(xs: List<T>, other: List<U>) -> List<(T, U)> {
   step([], xs, other)
 }
 
-test "zip pairs by position" {
-  assert zip([1, 2, 3], ["a", "b"]) == [(1, "a"), (2, "b")]
-  assert zip([1], new::<String>()) == []
-}
-
 /// Splits a list of pairs into the list of first elements and the list of second elements.
+///
+/// ```cheby
+/// assert list::unzip([(1, "a"), (2, "b")]) == ([1, 2], ["a", "b"])
+/// ```
 pub fn unzip<T, U>(items: List<(T, U)>) -> (List<T>, List<U>) {
   fold(items, ([], []), fn((firsts, seconds), (a, b)) { (push(firsts, a), push(seconds, b)) })
-}
-
-test "unzip splits pairs" {
-  assert unzip([(1, "a"), (2, "b")]) == ([1, 2], ["a", "b"])
 }
 
 // Folding and visiting
 
 /// Combines the elements from front to back, starting from `initial`.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert list::fold([1, 2, 3], 0, int::add) == 6
+/// assert list::fold(["a", "b", "c"], "", fn(text, s) { text + s }) == "abc"
+/// ```
 pub fn fold<T, A>(xs: List<T>, initial: A, f: fn(A, T) -> A) -> A {
   case xs {
     [] => initial
@@ -562,16 +581,34 @@ pub fn fold<T, A>(xs: List<T>, initial: A, f: fn(A, T) -> A) -> A {
   }
 }
 
-test "fold combines from the front" {
-  assert fold([1, 2, 3], 0, int::add) == 6
-  assert fold(["a", "b", "c"], "", fn(text, s) { text + s }) == "abc"
-}
-
 // The `try_` functions match `Ok` and `Err` with `case`: `std::result`
 // imports this module, so this module cannot import it (D-145, D-1081).
 
 /// Combines the elements from front to back like `fold`, stopping at the
 /// first `Err` that `f` returns (D-1080, D-1081).
+///
+/// ```cheby
+/// import std::int
+///
+/// fn total(texts: List<String>) -> Result<Int, Nil> {
+///   use running, text <- list::try_fold(texts, 0)
+///   case int::parse(text) {
+///     Ok(n) => Ok(running + n)
+///     Err(Nil) => Err(Nil)
+///   }
+/// }
+/// assert total(["1", "2", "3"]) == Ok(6)
+/// assert total(["1", "x", "3"]) == Err(Nil)
+/// assert total([]) == Ok(0)
+/// let stops = list::try_fold([1, 2, 3], 0, fn(running, n) {
+///   case n {
+///     3 => panic as "not reached"
+///     2 => Err("stopped after {running}")
+///     _ => Ok(running + n)
+///   }
+/// })
+/// assert stops == Err("stopped after 1")
+/// ```
 pub fn try_fold<T, A, E>(xs: List<T>, initial: A, f: fn(A, T) -> Result<A, E>) -> Result<A, E> {
   case xs {
     [] => Ok(initial)
@@ -582,29 +619,23 @@ pub fn try_fold<T, A, E>(xs: List<T>, initial: A, f: fn(A, T) -> Result<A, E>) -
   }
 }
 
-test "try_fold stops at the first error" {
-  fn total(texts: List<String>) -> Result<Int, Nil> {
-    use running, text <- try_fold(texts, 0)
-    case int::parse(text) {
-      Ok(n) => Ok(running + n)
-      Err(Nil) => Err(Nil)
-    }
-  }
-  assert total(["1", "2", "3"]) == Ok(6)
-  assert total(["1", "x", "3"]) == Err(Nil)
-  assert total([]) == Ok(0)
-  let stops = try_fold([1, 2, 3], 0, fn(running, n) {
-    case n {
-      3 => panic as "not reached"
-      2 => Err("stopped after {running}")
-      _ => Ok(running + n)
-    }
-  })
-  assert stops == Err("stopped after 1")
-}
-
 /// Returns the results of calling `f` on each element, in order, or the
 /// first `Err` that `f` returns, where it stops calling `f` (D-1081).
+///
+/// ```cheby
+/// import std::int
+///
+/// assert list::try_map(["1", "2"], int::parse) == Ok([1, 2])
+/// assert list::try_map(["1", "two", "x"], int::parse) == Err(Nil)
+/// let stops = list::try_map([1, 2, 3], fn(n) {
+///   case n {
+///     3 => panic as "not reached"
+///     2 => Err("two")
+///     _ => Ok(n)
+///   }
+/// })
+/// assert stops == Err("two")
+/// ```
 pub fn try_map<T, U, E>(xs: List<T>, f: fn(T) -> Result<U, E>) -> Result<List<U>, E> {
   fn step(found: List<U>, rest: List<T>) -> Result<List<U>, E> {
     case rest {
@@ -618,21 +649,28 @@ pub fn try_map<T, U, E>(xs: List<T>, f: fn(T) -> Result<U, E>) -> Result<List<U>
   step([], xs)
 }
 
-test "try_map stops at the first error" {
-  assert try_map(["1", "2"], int::parse) == Ok([1, 2])
-  assert try_map(["1", "two", "x"], int::parse) == Err(Nil)
-  let stops = try_map([1, 2, 3], fn(n) {
-    case n {
-      3 => panic as "not reached"
-      2 => Err("two")
-      _ => Ok(n)
-    }
-  })
-  assert stops == Err("two")
-}
-
 /// Calls `f` on each element, front to back, for its effects, and stops at
 /// the first `Err` that `f` returns (D-1081).
+///
+/// ```cheby
+/// let positive = fn(n) {
+///   case n > 0 {
+///     True => Ok(Nil)
+///     False => Err(n)
+///   }
+/// }
+/// assert list::try_each([1, 2], positive) == Ok(Nil)
+/// assert list::try_each([1, -2, -3], positive) == Err(-2)
+/// assert list::try_each([], positive) == Ok(Nil)
+/// let stops = list::try_each([1, 2, 3], fn(n) {
+///   case n {
+///     3 => panic as "not reached"
+///     2 => Err(n)
+///     _ => Ok(Nil)
+///   }
+/// })
+/// assert stops == Err(2)
+/// ```
 pub fn try_each<T, E>(xs: List<T>, f: fn(T) -> Result<Nil, E>) -> Result<Nil, E> {
   case xs {
     [] => Ok(Nil)
@@ -641,26 +679,6 @@ pub fn try_each<T, E>(xs: List<T>, f: fn(T) -> Result<Nil, E>) -> Result<Nil, E>
       stopped => stopped
     }
   }
-}
-
-test "try_each stops at the first error" {
-  let positive = fn(n) {
-    case n > 0 {
-      True => Ok(Nil)
-      False => Err(n)
-    }
-  }
-  assert try_each([1, 2], positive) == Ok(Nil)
-  assert try_each([1, -2, -3], positive) == Err(-2)
-  assert try_each([], positive) == Ok(Nil)
-  let stops = try_each([1, 2, 3], fn(n) {
-    case n {
-      3 => panic as "not reached"
-      2 => Err(n)
-      _ => Ok(Nil)
-    }
-  })
-  assert stops == Err(2)
 }
 
 test "the try functions walk a long list" {
@@ -683,47 +701,47 @@ test "the try functions walk a long list" {
 }
 
 /// Adds the elements to `zero`, front to back (D-381, D-406).
+///
+/// ```cheby
+/// assert list::sum([1, 2, 3], 0) == 6
+/// assert list::sum([0.5, 0.25], 0.0) == 0.75
+/// assert list::sum([], 0) == 0
+/// ```
 pub fn sum<T: Add>(xs: List<T>, zero: T) -> T {
   fold(xs, zero, fn(total, item) { total + item })
 }
 
-test "sum adds to the starting value" {
-  assert sum([1, 2, 3], 0) == 6
-  assert sum([0.5, 0.25], 0.0) == 0.75
-  assert sum([], 0) == 0
-}
-
 /// Multiplies `one` by the elements, front to back (D-381, D-406).
+///
+/// ```cheby
+/// assert list::product([2, 3, 4], 1) == 24
+/// assert list::product([], 1) == 1
+/// ```
 pub fn product<T: Mul>(xs: List<T>, one: T) -> T {
   fold(xs, one, fn(total, item) { total * item })
 }
 
-test "product multiplies from the starting value" {
-  assert product([2, 3, 4], 1) == 24
-  assert product([], 1) == 1
-}
-
 /// Returns the largest element by `compare`, the last of equal ones (D-407, D-408).
+///
+/// ```cheby
+/// assert list::max([3, 9, 2]) == Some(9)
+/// assert list::max(["pear", "apple"]) == Some("pear")
+/// let empty: List<Int> = []
+/// assert list::max(empty) == None
+/// ```
 pub fn max<T: Compare>(xs: List<T>) -> Option<T> {
   max_with(xs, fn(a, b) { Compare::compare(a, b) })
 }
 
-test "max finds the largest element" {
-  assert max([3, 9, 2]) == Some(9)
-  assert max(["pear", "apple"]) == Some("pear")
-  let empty: List<Int> = []
-  assert max(empty) == None
-}
-
 /// Returns the smallest element by `compare`, the first of equal ones (D-407, D-408).
+///
+/// ```cheby
+/// assert list::min([3, 9, 2]) == Some(2)
+/// let empty: List<String> = []
+/// assert list::min(empty) == None
+/// ```
 pub fn min<T: Compare>(xs: List<T>) -> Option<T> {
   min_with(xs, fn(a, b) { Compare::compare(a, b) })
-}
-
-test "min finds the smallest element" {
-  assert min([3, 9, 2]) == Some(2)
-  let empty: List<String> = []
-  assert min(empty) == None
 }
 
 // list.md names the comparison parameter of `max_with`, `min_with` and
@@ -735,6 +753,13 @@ test "min finds the smallest element" {
 // would bind it.
 
 /// Returns the largest element by `by`, the last of equal ones (D-408, D-409).
+///
+/// ```cheby
+/// import std::int
+///
+/// let by_count = fn((_, a), (_, b)) { int::compare(a, b) }
+/// assert list::max_with([("a", 2), ("b", 5), ("c", 5)], by_count) == Some(("c", 5))
+/// ```
 pub fn max_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> Option<T> {
   case xs {
     [] => None
@@ -747,12 +772,14 @@ pub fn max_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> Option<T> {
   }
 }
 
-test "max_with returns the last of equal elements" {
-  let by_count = fn((_, a), (_, b)) { int::compare(a, b) }
-  assert max_with([("a", 2), ("b", 5), ("c", 5)], by_count) == Some(("c", 5))
-}
-
 /// Returns the smallest element by `by`, the first of equal ones (D-408, D-409).
+///
+/// ```cheby
+/// import std::int
+///
+/// let by_count = fn((_, a), (_, b)) { int::compare(a, b) }
+/// assert list::min_with([("a", 2), ("b", 1), ("c", 1)], by_count) == Some(("b", 1))
+/// ```
 pub fn min_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> Option<T> {
   case xs {
     [] => None
@@ -765,12 +792,12 @@ pub fn min_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> Option<T> {
   }
 }
 
-test "min_with returns the first of equal elements" {
-  let by_count = fn((_, a), (_, b)) { int::compare(a, b) }
-  assert min_with([("a", 2), ("b", 1), ("c", 1)], by_count) == Some(("b", 1))
-}
-
 /// Combines the elements from back to front, starting from `initial`.
+///
+/// ```cheby
+/// assert list::fold_right(["a", "b", "c"], "", fn(text, s) { text + s }) == "cba"
+/// assert list::fold_right([1, 2], [], list::push) == [2, 1]
+/// ```
 pub fn fold_right<T, A>(xs: List<T>, initial: A, f: fn(A, T) -> A) -> A {
   case xs {
     [] => initial
@@ -778,12 +805,11 @@ pub fn fold_right<T, A>(xs: List<T>, initial: A, f: fn(A, T) -> A) -> A {
   }
 }
 
-test "fold_right combines from the back" {
-  assert fold_right(["a", "b", "c"], "", fn(text, s) { text + s }) == "cba"
-  assert fold_right([1, 2], [], push) == [2, 1]
-}
-
 /// Calls `f` on each element, front to back, for its effects.
+///
+/// ```cheby
+/// list::each([1, 2, 3], fn(n) { assert n > 0 })
+/// ```
 pub fn each<T>(xs: List<T>, f: fn(T)) {
   case xs {
     [] => Nil
@@ -794,21 +820,17 @@ pub fn each<T>(xs: List<T>, f: fn(T)) {
   }
 }
 
-test "each visits every element" {
-  each([1, 2, 3], fn(n) { assert n > 0 })
-}
-
 // Sorting and comparing
 
 /// Returns the elements in increasing order by `T`'s `compare`, stably (D-299, D-335).
+///
+/// ```cheby
+/// assert list::sort([3, 1, 2]) == [1, 2, 3]
+/// assert list::sort(["pear", "apple"]) == ["apple", "pear"]
+/// assert list::sort([(2, "b"), (1, "z"), (2, "a")]) == [(1, "z"), (2, "a"), (2, "b")]
+/// ```
 pub fn sort<T: Compare>(xs: List<T>) -> List<T> {
   sort_with(xs, fn(a, b) { Compare::compare(a, b) })
-}
-
-test "sort orders by compare" {
-  assert sort([3, 1, 2]) == [1, 2, 3]
-  assert sort(["pear", "apple"]) == ["apple", "pear"]
-  assert sort([(2, "b"), (1, "z"), (2, "a")]) == [(1, "z"), (2, "a"), (2, "b")]
 }
 
 /// Returns the elements in increasing order by `by`, where `Less` means the first argument
@@ -816,33 +838,44 @@ test "sort orders by compare" {
 /// merged in adjacent pairs, front to back, until one run is left, and a merge takes from the
 /// left run unless `by` returns `Greater`, so equal elements keep their order. It makes the
 /// same pairs and calls on every target (D-1448); the runtime keeps its state between calls.
+///
+/// ```cheby
+/// import std::int
+/// import std::string
+///
+/// let by_length = fn(a: String, b: String) { int::compare(string::length(a), string::length(b)) }
+/// assert list::sort_with(["bb", "a", "cc", "d"], by_length) == ["a", "d", "bb", "cc"]
+/// assert list::sort_with([1, 3, 2], fn(a, b) { int::compare(b, a) }) == [3, 2, 1]
+/// ```
+///
+/// ```cheby
+/// assert list::sort_with([1, 2, 3, 4, 5], fn(_, _) { Greater }) == [5, 4, 3, 2, 1]
+/// assert list::sort_with([1, 2, 3, 4, 5, 6], fn(_, _) { Greater }) == [6, 5, 4, 3, 2, 1]
+/// assert list::sort_with([3, 1, 2], fn(_, _) { Less }) == [3, 1, 2]
+/// assert list::sort_with(list::new::<Int>(), fn(_, _) { Greater }) == []
+/// let mixed = list::sort_with(list::range(0, 13), fn(x, y) {
+///   case (x * 7 + y * 3) % 5 {
+///     0 => Greater
+///     1 => Equal
+///     _ => Less
+///   }
+/// })
+/// assert mixed == [0, 1, 2, 8, 3, 9, 4, 10, 5, 11, 6, 12, 7]
+/// ```
 @external(native, "cheby_rt_std_list_sort_with")
 @external(js, "./list.mjs", "sort_with")
 pub fn sort_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> List<T>
 
-test "sort_with is stable" {
-  let by_length = fn(a: String, b: String) { int::compare(string::length(a), string::length(b)) }
-  assert sort_with(["bb", "a", "cc", "d"], by_length) == ["a", "d", "bb", "cc"]
-  assert sort_with([1, 3, 2], fn(a, b) { int::compare(b, a) }) == [3, 2, 1]
-}
-
-test "sort_with merges in the same order for any comparison" {
-  assert sort_with([1, 2, 3, 4, 5], fn(_, _) { Greater }) == [5, 4, 3, 2, 1]
-  assert sort_with([1, 2, 3, 4, 5, 6], fn(_, _) { Greater }) == [6, 5, 4, 3, 2, 1]
-  assert sort_with([3, 1, 2], fn(_, _) { Less }) == [3, 1, 2]
-  assert sort_with(new::<Int>(), fn(_, _) { Greater }) == []
-  let mixed = sort_with(range(0, 13), fn(x, y) {
-    case (x * 7 + y * 3) % 5 {
-      0 => Greater
-      1 => Equal
-      _ => Less
-    }
-  })
-  assert mixed == [0, 1, 2, 8, 3, 9, 4, 10, 5, 11, 6, 12, 7]
-}
-
 /// Compares two lists lexicographically (D-136). It makes `List<T>` satisfy `Compare` when
 /// `T` does (D-064).
+///
+/// ```cheby
+/// assert list::compare([1, 2], [1, 3]) == Less
+/// assert list::compare([1, 2], [1, 2, 0]) == Less
+/// assert list::compare(["b"], ["a", "z"]) == Greater
+/// assert list::compare([1], [1]) == Equal
+/// assert [2] > [1, 9]
+/// ```
 pub fn compare<T: Compare>(a: List<T>, b: List<T>) -> Order {
   fn step(left: List<T>, right: List<T>) -> Order {
     case left, right {
@@ -858,84 +891,25 @@ pub fn compare<T: Compare>(a: List<T>, b: List<T>) -> Order {
   step(a, b)
 }
 
-test "lists compare lexicographically" {
-  assert compare([1, 2], [1, 3]) == Less
-  assert compare([1, 2], [1, 2, 0]) == Less
-  assert compare(["b"], ["a", "z"]) == Greater
-  assert compare([1], [1]) == Equal
-  assert [2] > [1, 9]
-}
-
 // Text
 
 /// Writes `[`, the `show` of each element separated by `, `, and `]` (D-355). It makes
 /// `List<T>` satisfy `Show` when `T` does (D-064).
+///
+/// ```cheby
+/// let numbers = [1, 2]
+/// let words = ["a", "b"]
+/// assert "{numbers}" == "[1, 2]"
+/// assert list::show(words) == "[a, b]"
+/// assert list::show(list::new::<Int>()) == "[]"
+/// ```
 pub fn show<T: Show>(xs: List<T>) -> String {
   let parts = map(xs, fn(item) { Show::show(item) })
   let joined = string::join(parts, ", ")
   "[{joined}]"
 }
 
-test "a list shows its elements" {
-  let numbers = [1, 2]
-  let words = ["a", "b"]
-  assert "{numbers}" == "[1, 2]"
-  assert show(words) == "[a, b]"
-  assert show(new::<Int>()) == "[]"
-}
-
-// Tests of `std::bool` that need this module.
-
-test "False comes before True" {
-  assert bool::compare(False, True) == Less
-  assert bool::compare(True, True) == Equal
-  assert sort([True, False, True]) == [False, True, True]
-}
-
-// Tests of `std::float` that need this module.
-
-test "compare is a total order" {
-  assert float::compare(1.0, 2.0) == Less
-  assert float::compare(-0.0, 0.0) == Equal
-  assert float::compare(float::nan, float::infinity) == Greater
-  assert float::compare(float::nan, float::nan) == Equal
-  assert sort([float::nan, 1.0, float::neg_infinity]) == [float::neg_infinity, 1.0, float::nan]
-}
-
-test "float add is plus as a function" {
-  assert float::add(0.5, 0.25) == 0.75
-  assert fold([0.5, 1.5, 2.0], 0.0, float::add) == 4.0
-  assert float::add(float::infinity, float::neg_infinity) == float::nan
-}
-
 // Tests of `std::int` that need this module.
-
-test "from_u32 widens" {
-  assert int::from_u32(u32::max_value) == 4_294_967_295
-  assert get(["a", "b", "c"], int::from_u32(1)) == Some("b")
-}
-
-test "compare orders by value" {
-  assert int::compare(1, 2) == Less
-  assert int::compare(2, 2) == Equal
-  assert int::compare(-1, -2) == Greater
-  assert sort_with([3, 1, 2], fn(a, b) { int::compare(b, a) }) == [3, 2, 1]
-}
-
-test "max picks the larger" {
-  assert int::max(3, 7) == 7
-  assert fold([4, 9, 2], int::min_safe, int::max) == 9
-}
-
-test "int add is plus as a function" {
-  assert int::add(2, 3) == 5
-  assert fold([1, 2, 3], 0, int::add) == 6
-}
-
-test "mul is times as a function" {
-  assert int::mul(-4, 5) == -20
-  assert fold([1, 2, 3, 4], 1, int::mul) == 24
-}
 
 // Tests of `std::ops` that need this module. The function exists for the
 // test, and the module has a function named `first`, so its first
@@ -955,36 +929,20 @@ test "a bound names an operator interface" {
   assert largest("pear", ["apple", "fig"]) == "pear"
 }
 
-// Tests of `std::order` that need this module.
-
-test "reverse flips a comparison" {
-  assert order::reverse(int::compare(1, 2)) == Greater
-  assert order::reverse(Equal) == Equal
-  assert sort_with([1, 3, 2], fn(a, b) { order::reverse(int::compare(a, b)) }) == [3, 2, 1]
-}
-
-test "then breaks ties with the next key" {
-  fn by_length_then_text(a: String, b: String) -> Order {
-    order::then(int::compare(string::length(a), string::length(b)), fn() { string::compare(a, b) })
-  }
-  assert sort_with(["bb", "c", "aa"], by_length_then_text) == ["c", "aa", "bb"]
-}
-
 // Tests of `std::string` that need this module.
-
-test "strings compare by code point" {
-  assert string::compare("apple", "banana") == Less
-  assert string::compare("app", "apple") == Less
-  assert string::compare("Z", "a") == Less
-  assert string::compare("é", "z") == Greater
-  assert sort(["b", "c", "a"]) == ["a", "b", "c"]
-}
 
 // Puzzle helpers. They sit at the end of the file, so no std location that
 // a golden pins moves (D-1603).
 
 /// Returns every run of `n` adjacent elements of `xs`, in order, and `[]`
 /// when `n` exceeds the length. It panics when `n` is below 1 (D-1607).
+///
+/// ```cheby
+/// assert list::windows([1, 2, 3, 4], 2) == [[1, 2], [2, 3], [3, 4]]
+/// assert list::windows([1, 2, 3], 3) == [[1, 2, 3]]
+/// assert list::windows([1, 2, 3], 4) == []
+/// assert list::windows(list::new::<Int>(), 1) == []
+/// ```
 pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>> {
   guard n >= 1 else {
     panic as "list::windows needs a size of at least 1"
@@ -999,15 +957,15 @@ pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>> {
   step([], 0)
 }
 
-test "windows slides over adjacent elements" {
-  assert windows([1, 2, 3, 4], 2) == [[1, 2], [2, 3], [3, 4]]
-  assert windows([1, 2, 3], 3) == [[1, 2, 3]]
-  assert windows([1, 2, 3], 4) == []
-  assert windows(new::<Int>(), 1) == []
-}
-
 /// Returns `xs` cut into runs of `n` elements from the front, the last of
 /// which may be shorter. It panics when `n` is below 1 (D-1607).
+///
+/// ```cheby
+/// assert list::chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
+/// assert list::chunks([1, 2, 3, 4], 2) == [[1, 2], [3, 4]]
+/// assert list::chunks([1, 2], 5) == [[1, 2]]
+/// assert list::chunks(list::new::<Int>(), 3) == []
+/// ```
 pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>> {
   guard n >= 1 else {
     panic as "list::chunks needs a size of at least 1"
@@ -1022,32 +980,32 @@ pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>> {
   step([], 0)
 }
 
-test "chunks cuts from the front" {
-  assert chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
-  assert chunks([1, 2, 3, 4], 2) == [[1, 2], [3, 4]]
-  assert chunks([1, 2], 5) == [[1, 2]]
-  assert chunks(new::<Int>(), 3) == []
-}
-
 /// Returns the columns of `rows`: row `i` of the result holds element `i`
 /// of each row that has one, in row order, so a missing cell is skipped
 /// (D-1608).
+///
+/// ```cheby
+/// assert list::transpose([[1, 2, 3], [4, 5, 6]]) == [[1, 4], [2, 5], [3, 6]]
+/// assert list::transpose([[1, 2, 3], [4]]) == [[1, 4], [2], [3]]
+/// assert list::transpose([[1], [], [2, 3]]) == [[1, 2], [3]]
+/// assert list::transpose(list::new::<List<Int>>()) == []
+/// assert list::transpose([list::new::<Int>()]) == []
+/// ```
 pub fn transpose<T>(rows: List<List<T>>) -> List<List<T>> {
   let width = fold(rows, 0, fn(widest, row) { int::max(widest, length(row)) })
   range(0, width)
   |> map(_, fn(i) { filter_map(rows, fn(row) { get(row, i) }) })
 }
 
-test "transpose turns rows into columns" {
-  assert transpose([[1, 2, 3], [4, 5, 6]]) == [[1, 4], [2, 5], [3, 6]]
-  assert transpose([[1, 2, 3], [4]]) == [[1, 4], [2], [3]]
-  assert transpose([[1], [], [2, 3]]) == [[1, 2], [3]]
-  assert transpose(new::<List<Int>>()) == []
-  assert transpose([new::<Int>()]) == []
-}
-
 /// Returns every pair `(xs[i], xs[j])` with `i < j`, in order of the
 /// positions (D-1609).
+///
+/// ```cheby
+/// assert list::pairs([1, 2, 3]) == [(1, 2), (1, 3), (2, 3)]
+/// assert list::pairs([7, 7]) == [(7, 7)]
+/// assert list::pairs([1]) == []
+/// assert list::pairs(list::new::<Int>()) == []
+/// ```
 pub fn pairs<T>(xs: List<T>) -> List<(T, T)> {
   fn step(rest: List<T>, found: List<(T, T)>) -> List<(T, T)> {
     case rest {
@@ -1058,17 +1016,18 @@ pub fn pairs<T>(xs: List<T>) -> List<(T, T)> {
   step(xs, [])
 }
 
-test "pairs lists every pair once" {
-  assert pairs([1, 2, 3]) == [(1, 2), (1, 3), (2, 3)]
-  assert pairs([7, 7]) == [(7, 7)]
-  assert pairs([1]) == []
-  assert pairs(new::<Int>()) == []
-}
-
 /// Returns every choice of `k` elements of `xs`, keeping their order, in
 /// lexicographic order of the positions. Equal elements are not merged.
 /// `combinations(xs, 0)` is `[[]]`, a `k` beyond the length gives `[]`,
 /// and a negative `k` panics (D-1609).
+///
+/// ```cheby
+/// assert list::combinations([1, 2, 3], 2) == [[1, 2], [1, 3], [2, 3]]
+/// assert list::combinations([1, 2, 3, 4], 3) == [[1, 2, 3], [1, 2, 4], [1, 3, 4], [2, 3, 4]]
+/// assert list::combinations([1, 2], 0) == [[]]
+/// assert list::combinations([1, 2], 3) == []
+/// assert list::combinations([5, 5], 1) == [[5], [5]]
+/// ```
 pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>> {
   guard k >= 0 else {
     panic as "list::combinations needs a size of at least 0"
@@ -1085,17 +1044,23 @@ pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>> {
   step(xs, [], k, [])
 }
 
-test "combinations chooses k elements in order" {
-  assert combinations([1, 2, 3], 2) == [[1, 2], [1, 3], [2, 3]]
-  assert combinations([1, 2, 3, 4], 3) == [[1, 2, 3], [1, 2, 4], [1, 3, 4], [2, 3, 4]]
-  assert combinations([1, 2], 0) == [[]]
-  assert combinations([1, 2], 3) == []
-  assert combinations([5, 5], 1) == [[5], [5]]
-}
-
 /// Returns every ordering of `xs`, in lexicographic order of the
 /// positions. Equal elements are not merged, and `permutations([])` is
 /// `[[]]` (D-1609).
+///
+/// ```cheby
+/// assert list::permutations([1, 2, 3]) == [
+///   [1, 2, 3],
+///   [1, 3, 2],
+///   [2, 1, 3],
+///   [2, 3, 1],
+///   [3, 1, 2],
+///   [3, 2, 1],
+/// ]
+/// assert list::permutations([1]) == [[1]]
+/// assert list::permutations(list::new::<Int>()) == [[]]
+/// assert list::length(list::permutations([4, 4])) == 2
+/// ```
 pub fn permutations<T>(xs: List<T>) -> List<List<T>> {
   fn step(rest: List<T>, chosen: List<T>, found: List<List<T>>) -> List<List<T>> {
     case rest {
@@ -1111,22 +1076,15 @@ pub fn permutations<T>(xs: List<T>) -> List<List<T>> {
   step(xs, [], [])
 }
 
-test "permutations lists every ordering" {
-  assert permutations([1, 2, 3]) == [
-    [1, 2, 3],
-    [1, 3, 2],
-    [2, 1, 3],
-    [2, 3, 1],
-    [3, 1, 2],
-    [3, 2, 1],
-  ]
-  assert permutations([1]) == [[1]]
-  assert permutations(new::<Int>()) == [[]]
-  assert length(permutations([4, 4])) == 2
-}
-
 /// Returns the element at `index`, counting from 0, or `default` outside
 /// the list, including at a negative index (D-318, D-1648).
+///
+/// ```cheby
+/// assert list::get_or([10, 20, 30], 1, 0) == 20
+/// assert list::get_or([10, 20, 30], 3, 0) == 0
+/// assert list::get_or([10, 20, 30], -1, 0) == 0
+/// assert list::get_or(list::new::<String>(), 0, "none") == "none"
+/// ```
 pub fn get_or<T>(xs: List<T>, index: Int, default: T) -> T {
   case get(xs, index) {
     Some(item) => item
@@ -1134,15 +1092,16 @@ pub fn get_or<T>(xs: List<T>, index: Int, default: T) -> T {
   }
 }
 
-test "get_or falls back outside the list" {
-  assert get_or([10, 20, 30], 1, 0) == 20
-  assert get_or([10, 20, 30], 3, 0) == 0
-  assert get_or([10, 20, 30], -1, 0) == 0
-  assert get_or(new::<String>(), 0, "none") == "none"
-}
-
 /// Returns the value of the fold after each element, front to back, so the
 /// result is as long as `xs` and does not start with `initial` (D-1651).
+///
+/// ```cheby
+/// import std::int
+///
+/// assert list::scan([1, 2, 3], 0, int::add) == [1, 3, 6]
+/// assert list::scan(["a", "b", "c"], "", fn(text, s) { text + s }) == ["a", "ab", "abc"]
+/// assert list::scan(list::new::<Int>(), 0, int::add) == []
+/// ```
 pub fn scan<T, A>(xs: List<T>, initial: A, f: fn(A, T) -> A) -> List<A> {
   fn step(rest: List<T>, running: A, found: List<A>) -> List<A> {
     case rest {
@@ -1166,6 +1125,15 @@ test "scan keeps every running value" {
 /// Returns the runs of elements between the elements for which
 /// `is_separator` returns `True`, in order, without the separators and
 /// without empty runs (D-1652). It calls `is_separator` once per element.
+///
+/// ```cheby
+/// let is_zero = fn(n) { n == 0 }
+/// assert list::split_when([1, 0, 0, 2, 0], is_zero) == [[1], [2]]
+/// assert list::split_when([0, 1, 2, 0, 3], is_zero) == [[1, 2], [3]]
+/// assert list::split_when([1, 2], is_zero) == [[1, 2]]
+/// assert list::split_when([0, 0], is_zero) == []
+/// assert list::split_when(list::new::<Int>(), is_zero) == []
+/// ```
 pub fn split_when<T>(xs: List<T>, is_separator: fn(T) -> Bool) -> List<List<T>> {
   fn ended(found: List<List<T>>, run: List<T>) -> List<List<T>> {
     case run {
@@ -1183,20 +1151,19 @@ pub fn split_when<T>(xs: List<T>, is_separator: fn(T) -> Bool) -> List<List<T>> 
   step(xs, [], [])
 }
 
-test "split_when drops the separators and empty runs" {
-  let is_zero = fn(n) { n == 0 }
-  assert split_when([1, 0, 0, 2, 0], is_zero) == [[1], [2]]
-  assert split_when([0, 1, 2, 0, 3], is_zero) == [[1, 2], [3]]
-  assert split_when([1, 2], is_zero) == [[1, 2]]
-  assert split_when([0, 0], is_zero) == []
-  assert split_when(new::<Int>(), is_zero) == []
-}
-
 // The stdlib spec calls the count of `take_last` and `drop_last` `count`,
 // the name of this module's `count` function, so their bodies call it
 // `amount` (D-483).
 
 /// Returns the last `count` elements of `xs` (D-1653).
+///
+/// ```cheby
+/// let negative = 0 - 1
+/// assert list::take_last([1, 2, 3], 2) == [2, 3]
+/// assert list::take_last([1, 2, 3], 10) == [1, 2, 3]
+/// assert list::take_last([1, 2, 3], 0) == []
+/// assert list::take_last([1, 2, 3], negative) == []
+/// ```
 @std_clamped(amount)
 pub fn take_last<T>(xs: List<T>, amount: Int) -> List<T> {
   case amount > 0 {
@@ -1215,6 +1182,14 @@ test "take_last keeps a suffix" {
 }
 
 /// Returns `xs` without its last `count` elements (D-1653).
+///
+/// ```cheby
+/// let negative = 0 - 1
+/// assert list::drop_last([1, 2, 3], 1) == [1, 2]
+/// assert list::drop_last([1, 2, 3], 10) == []
+/// assert list::drop_last([1, 2, 3], 0) == [1, 2, 3]
+/// assert list::drop_last([1, 2, 3], negative) == [1, 2, 3]
+/// ```
 @std_clamped(amount)
 pub fn drop_last<T>(xs: List<T>, amount: Int) -> List<T> {
   case amount > 0 {
@@ -1234,6 +1209,12 @@ test "drop_last removes a suffix" {
 
 /// Returns the index of the element that `max` returns, the last of equal
 /// largest elements (D-408, D-1655).
+///
+/// ```cheby
+/// assert list::max_index([3, 9, 2, 9, 1]) == Some(3)
+/// assert list::max_index(["pear", "apple"]) == Some(0)
+/// assert list::max_index(list::new::<Int>()) == None
+/// ```
 pub fn max_index<T: Compare>(xs: List<T>) -> Option<Int> {
   extreme_index(xs, fn(item, best) { Compare::compare(item, best) != Less })
 }
@@ -1248,6 +1229,12 @@ test "max_index finds the last of the largest elements" {
 
 /// Returns the index of the element that `min` returns, the first of equal
 /// smallest elements (D-408, D-1655).
+///
+/// ```cheby
+/// assert list::min_index([3, 1, 2, 1]) == Some(1)
+/// assert list::min_index(["pear", "apple"]) == Some(1)
+/// assert list::min_index(list::new::<Int>()) == None
+/// ```
 pub fn min_index<T: Compare>(xs: List<T>) -> Option<Int> {
   extreme_index(xs, fn(item, best) { Compare::compare(item, best) == Less })
 }

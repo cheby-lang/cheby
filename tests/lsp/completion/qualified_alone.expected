@@ -43,7 +43,7 @@
     "detail": "pub fn reverse(o: Order) -> Order",
     "documentation": {
       "kind": "markdown",
-      "value": "Swaps `Less` and `Greater`, and keeps `Equal`."
+      "value": "Swaps `Less` and `Greater`, and keeps `Equal`.\n\n```cheby\nimport std::int\nimport std::list\n\nassert order::reverse(int::compare(1, 2)) == Greater\nassert order::reverse(Equal) == Equal\nassert list::sort_with([1, 3, 2], fn(a, b) { order::reverse(int::compare(a, b)) }) == [3, 2, 1]\n```"
     },
     "insertTextFormat": 2,
     "kind": 3,

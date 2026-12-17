@@ -21,7 +21,6 @@
 
 import std::channel
 import std::duration
-import std::fiber
 
 // Types
 
@@ -88,13 +87,13 @@ fn take_selected<T>(receiver: channel::Receiver<T>) -> Result<T, Nil>
 
 /// Returns a selector with no arms. `E` is usually inferred from the arms
 /// added next (D-673).
+///
+/// ```cheby
+/// let waiting = selector::new::<Int>()
+/// assert "{waiting:?}" == "<Selector>"
+/// ```
 pub fn new<E>() -> Selector<E> {
   sys_new()
-}
-
-test "selectors print as a placeholder" {
-  let waiting = new::<Int>()
-  assert "{waiting:?}" == "<Selector>"
 }
 
 /// Returns `selector` with an arm that receives from `receiver` and passes
@@ -102,6 +101,27 @@ test "selectors print as a placeholder" {
 /// arm is ready when the channel has a buffered value, when a sender is
 /// waiting on a capacity-0 channel, or when the channel is closed and
 /// empty, in which case `map` gets `Err(Nil)` (D-180, D-206).
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(1)
+/// let assert Ok(Nil) = channel::send(tx, 7)
+/// let got = selector::new()
+///   |> selector::receive(_, rx, fn(r) { r })
+///   |> selector::select
+/// assert got == Ok(7)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (_, rx) = channel::new::<Int>(0)
+/// let got = selector::new()
+///   |> selector::receive(_, rx, fn(r) { r })
+///   |> selector::select
+/// assert got == Err(Nil)
+/// ```
 pub fn receive<T, E>(
   selector: Selector<E>,
   receiver: channel::Receiver<T>,
@@ -112,52 +132,40 @@ pub fn receive<T, E>(
   sys_add_receive(selector, receiver, fn() { map(take_selected(receiver)) })
 }
 
-test "select takes a value from a ready arm" {
-  let (tx, rx) = channel::new::<Int>(1)
-  let assert Ok(Nil) = channel::send(tx, 7)
-  let got = new()
-    |> receive(_, rx, fn(r) { r })
-    |> select
-  assert got == Ok(7)
-}
-
-test "a closed channel's arm is ready with Err(Nil)" {
-  let (_, rx) = channel::new::<Int>(0)
-  let got = new()
-    |> receive(_, rx, fn(r) { r })
-    |> select
-  assert got == Err(Nil)
-}
-
 /// Returns `selector` with a timer arm, which is ready once `wait` has
 /// passed since `select` started waiting, and whose result is `map()`
 /// (D-103, D-673). The clock starts anew in each `select` call. A `wait`
 /// of zero or less is ready at once (D-652). A selector may have several
 /// timer arms, and a selector with only a timer arm is a sleep.
+///
+/// ```cheby
+/// import std::channel
+/// import std::duration
+///
+/// let (keep, never) = channel::new::<Int>(0)
+/// let got = selector::new()
+///   |> selector::receive(_, never, fn(_) { "message" })
+///   |> selector::after(_, duration::milliseconds(10), fn() { "timer" })
+///   |> selector::select
+/// assert got == "timer"
+/// // `select` released the selector, which held the only `Receiver`.
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
+///
+/// ```cheby
+/// import std::duration
+///
+/// let got = selector::new()
+///   |> selector::after(_, duration::milliseconds(0), fn() { 1 })
+///   |> selector::select
+/// assert got == 1
+/// ```
 pub fn after<E>(selector: Selector<E>, wait: duration::Duration, map: fn() -> E) -> Selector<E> {
   // The span goes to the runtime as whole seconds and the nanoseconds
   // after them, as `fiber::timeout` passes its limit (D-652).
   let seconds = duration::to_seconds(wait)
   let nanoseconds = duration::to_nanoseconds(wait - duration::seconds(seconds))
   sys_add_after(selector, seconds, nanoseconds, map)
-}
-
-test "a timer arm is ready once its time has passed" {
-  let (keep, never) = channel::new::<Int>(0)
-  let got = new()
-    |> receive(_, never, fn(_) { "message" })
-    |> after(_, duration::milliseconds(10), fn() { "timer" })
-    |> select
-  assert got == "timer"
-  // `select` released the selector, which held the only `Receiver`.
-  assert channel::send(keep, 1) == Err(1)
-}
-
-test "a timer of zero is ready at once" {
-  let got = new()
-    |> after(_, duration::milliseconds(0), fn() { 1 })
-    |> select
-  assert got == 1
 }
 
 // Waiting
@@ -170,45 +178,55 @@ test "a timer of zero is ready at once" {
 /// released (D-205, D-670); a panic in it is a panic of the calling fiber.
 /// A selector without arms waits until the fiber is cancelled, and a
 /// cancelled `select` takes no value from any arm (D-670, D-673).
+///
+/// ```cheby
+/// import std::channel
+/// import std::fiber
+///
+/// let (tx, rx) = channel::new::<Int>(0)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { channel::send(tx, 3) })
+///   selector::new()
+///   |> selector::receive(_, rx, fn(r) { r })
+///   |> selector::select
+/// }
+/// assert outcome == Ok(Ok(3))
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (_, left) = channel::new::<Nil>(0)
+/// let (_, right) = channel::new::<Nil>(0)
+/// let choose = selector::new()
+///   |> selector::receive(_, left, fn(_) { True })
+///   |> selector::receive(_, right, fn(_) { False })
+/// fn count(remaining, lefts) {
+///   case remaining {
+///     0 => lefts
+///     _ => case selector::select(choose) {
+///       True => count(remaining - 1, lefts + 1)
+///       False => count(remaining - 1, lefts)
+///     }
+///   }
+/// }
+/// let lefts = count(200, 0)
+/// assert lefts > 0 && lefts < 200
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::fiber
+///
+/// let waited = fiber::timeout(duration::milliseconds(10), fn() {
+///   selector::select(selector::new::<Nil>())
+/// })
+/// assert waited == Err(fiber::TimedOut)
+/// ```
 pub fn select<E>(selector: Selector<E>) -> E {
   let chosen = sys_wait(selector)
   chosen()
-}
-
-test "a waiting selector takes a handoff on a capacity-0 channel" {
-  let (tx, rx) = channel::new::<Int>(0)
-  let outcome = {
-    use owner <- fiber::scope()
-    fiber::spawn(owner, fn() { channel::send(tx, 3) })
-    new()
-    |> receive(_, rx, fn(r) { r })
-    |> select
-  }
-  assert outcome == Ok(Ok(3))
-}
-
-test "select chooses among ready arms without favoring one" {
-  let (_, left) = channel::new::<Nil>(0)
-  let (_, right) = channel::new::<Nil>(0)
-  let choose = new()
-    |> receive(_, left, fn(_) { True })
-    |> receive(_, right, fn(_) { False })
-  fn count(remaining, lefts) {
-    case remaining {
-      0 => lefts
-      _ => case select(choose) {
-        True => count(remaining - 1, lefts + 1)
-        False => count(remaining - 1, lefts)
-      }
-    }
-  }
-  let lefts = count(200, 0)
-  assert lefts > 0 && lefts < 200
-}
-
-test "a selector without arms waits until it is cancelled" {
-  let waited = fiber::timeout(duration::milliseconds(10), fn() { select(new::<Nil>()) })
-  assert waited == Err(fiber::TimedOut)
 }
 
 /// `select` without the wait: `Some` of the chosen arm's function, its
@@ -229,69 +247,32 @@ fn sys_select_now<E>(selector: Selector<E>) -> Option<fn() -> E>
 /// mapping function exactly once, on the calling fiber, after `selector`
 /// has been released, and calls none when no arm is ready. It is not a
 /// suspension point (§10.6, D-185).
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(1)
+/// let waiting = selector::new()
+///   |> selector::receive(_, rx, fn(r) { r })
+/// assert selector::select_now(waiting) == None
+/// let assert Ok(Nil) = channel::send(tx, 7)
+/// assert selector::select_now(waiting) == Some(Ok(7))
+/// ```
+///
+/// ```cheby
+/// import std::duration
+///
+/// let later = selector::new()
+///   |> selector::after(_, duration::seconds(10), fn() { "later" })
+/// assert selector::select_now(later) == None
+/// let now = selector::new()
+///   |> selector::after(_, duration::zero, fn() { "now" })
+/// assert selector::select_now(now) == Some("now")
+/// assert selector::select_now(selector::new::<Nil>()) == None
+/// ```
 pub fn select_now<E>(selector: Selector<E>) -> Option<E> {
   case sys_select_now(selector) {
     Some(chosen) => Some(chosen())
     None => None
   }
-}
-
-test "select_now takes from a ready arm" {
-  let (tx, rx) = channel::new::<Int>(1)
-  let waiting = new()
-    |> receive(_, rx, fn(r) { r })
-  assert select_now(waiting) == None
-  let assert Ok(Nil) = channel::send(tx, 7)
-  assert select_now(waiting) == Some(Ok(7))
-}
-
-test "a timer arm is ready in select_now only when it is zero" {
-  let later = new()
-    |> after(_, duration::seconds(10), fn() { "later" })
-  assert select_now(later) == None
-  let now = new()
-    |> after(_, duration::zero, fn() { "now" })
-  assert select_now(now) == Some("now")
-  assert select_now(new::<Nil>()) == None
-}
-
-// Tests of `std::channel` that need this module.
-
-test "a blocked send fails when the last Receiver goes" {
-  let (tx, rx) = channel::new::<Int>(0)
-  let outcome = {
-    use owner <- fiber::scope()
-    let sender = fiber::spawn(owner, fn() { channel::send(tx, 9) })
-    // Give the sender time to block, then drop the only `Receiver`.
-    new()
-    |> after(_, duration::milliseconds(10), fn() { Nil })
-    |> select
-    let _ = rx
-    fiber::join(sender)
-  }
-  assert outcome == Ok(Err(9))
-}
-
-test "send_now on capacity 0 needs a waiting receiver" {
-  let (tx, rx) = channel::new::<Int>(0)
-  assert channel::send_now(tx, 1) == Err(channel::Full(1))
-  let outcome = {
-    use owner <- fiber::scope()
-    let receiver = fiber::spawn(owner, fn() { channel::receive(rx) })
-    // Offer the value until the receiver waits, pausing between offers.
-    fn offer(value) {
-      case channel::send_now(tx, value) {
-        Ok(Nil) => Nil
-        Err(_) => {
-          new()
-          |> after(_, duration::milliseconds(1), fn() { Nil })
-          |> select
-          offer(value)
-        }
-      }
-    }
-    offer(2)
-    fiber::join(receiver)
-  }
-  assert outcome == Ok(Ok(2))
 }

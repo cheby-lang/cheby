@@ -530,10 +530,22 @@ fn dict_refs(dict: &Dict, push: &mut dyn FnMut(DefId)) {
 
 /// The functions of module `module` that its types name as equality,
 /// hashing and debug-printing hooks (D-342), each with the type: the type
-/// uses them.
+/// uses them. With them go the constructors that its functions name.
 pub(super) fn hook_refs(own: &ModuleInterface, module: ModuleId) -> Vec<ThirRef> {
     let mut out = Vec::new();
     for (index, item) in own.items.iter_enumerated() {
+        // A function that names its constructor uses it: the calls that the
+        // compiler puts in its place are in other modules (D-1599, D-1628).
+        if let ItemSig::Fn(sig) = &item.sig {
+            for name in [sig.initializer, sig.call_site].into_iter().flatten() {
+                if let Some(f) = own.lookup(Namespace::Value, name) {
+                    out.push(ThirRef {
+                        owner: index,
+                        def: DefId::new(module, f),
+                    });
+                }
+            }
+        }
         let ItemSig::Type(def) = &item.sig else {
             continue;
         };

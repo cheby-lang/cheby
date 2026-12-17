@@ -15,8 +15,8 @@ use cheby_driver::analysis::{
 };
 
 use super::{
-    HoverText, StdDocs, cheby_fences, fenced, fits_header, hover, inline_code, show_initializer,
-    source, unfenced, value_block, written_initializer,
+    HoverText, StdDocs, cheby_fences, fenced, fits_header, hover, inline_code, popup_docs,
+    show_initializer, source, unfenced, value_block, written_initializer,
 };
 use crate::features::Analyzed;
 use crate::features::ide::checkout_tests::Checkout;
@@ -458,6 +458,42 @@ fn bare_fences_become_cheby() {
         cheby_fences(docs),
         "Text.\n\n```cheby\nlet x = 1\n```\n\n```text\nplain\n```\n  ```cheby\n  y\n  ```"
     );
+}
+
+/// D-2444: a popup has the text, one example and how many are left.
+#[test]
+fn popups_have_one_example() {
+    let one = "Adds.\n\n```\nadd(1)\n```";
+    assert_eq!(popup_docs(one), "Adds.\n\n```cheby\nadd(1)\n```");
+    let two = format!("{one}\n\n```cheby should_panic\nadd(0)\n```\n");
+    assert_eq!(
+        popup_docs(&two),
+        "Adds.\n\n```cheby\nadd(1)\n```\n\n_1 more example in the source._"
+    );
+    let long = format!("Adds.\n\n```\n{}```\n", "add(1)\n".repeat(9));
+    assert_eq!(popup_docs(&long), "Adds.\n\n_1 example in the source._");
+}
+
+/// Every tag of an example becomes the one an editor colours.
+#[test]
+fn tags_of_examples_become_cheby() {
+    for tag in [
+        "cheby",
+        "no_run",
+        "should_panic",
+        "cheby compile_fail",
+        "cheby,js",
+        "cheby no-run",
+    ] {
+        assert_eq!(
+            cheby_fences(&format!("```{tag}\nf()\n```")),
+            "```cheby\nf()\n```",
+            "{tag}"
+        );
+    }
+    for other in ["```js\nf()\n```", "```json\n{}\n```"] {
+        assert_eq!(cheby_fences(other), other);
+    }
 }
 
 #[test]

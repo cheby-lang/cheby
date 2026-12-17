@@ -1,0 +1,17 @@
+test ui_test "doc twice" ... FAILED
+test ui_test "doc twice 2" ... FAILED
+test ui_test "doc twice 3" ... FAILED
+
+---- ui_test "doc twice" ----
+panicked at tests/ui/13-tooling/doc_examples/failures.cheby:11:12:
+assertion failed: ui_test::twice(three) == 7
+  left: 6
+ right: 7
+
+---- ui_test "doc twice 2" ----
+the example is marked `should_panic` and did not panic
+
+---- ui_test "doc twice 3" ----
+the example is marked `compile_fail` and has no compile error
+
+test result: FAILED. 0 passed; 3 failed; 0 filtered out

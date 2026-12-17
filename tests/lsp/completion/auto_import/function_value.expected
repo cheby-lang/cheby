@@ -44,7 +44,7 @@
     "detail": "pub fn length(text: String) -> Int",
     "documentation": {
       "kind": "markdown",
-      "value": "Returns the number of code points in `text` (D-302)."
+      "value": "Returns the number of code points in `text` (D-302).\n\n```cheby\nassert string::length(\"\") == 0\nassert string::length(\"café\") == 4\nassert string::length(\"e\\u{301}\") == 2\nassert string::length(\"🇳🇱\") == 2\n```"
     },
     "filterText": "length",
     "kind": 3,

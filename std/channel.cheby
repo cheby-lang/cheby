@@ -34,25 +34,38 @@ pub type Receiver<T>
 /// a receiver takes the value (D-054). A negative capacity counts as 0
 /// (D-298, D-672). The buffer's memory grows with the values it holds, not
 /// with `capacity`.
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<Int>(2)
+/// let assert Ok(Nil) = channel::send(tx, 1)
+/// let assert Ok(Nil) = channel::send(tx, 2)
+/// assert channel::receive(rx) == Ok(1)
+/// assert channel::receive(rx) == Ok(2)
+/// assert channel::receive(rx) == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::fiber
+///
+/// let capacity = -1
+/// let (tx, rx) = channel::new::<Int>(capacity)
+/// // Nobody receives, so a send on a capacity-0 channel waits.
+/// let attempt = fiber::timeout(duration::milliseconds(10), fn() { channel::send(tx, 1) })
+/// assert attempt == Err(fiber::TimedOut)
+/// // The cancelled send delivered nothing, and the only `Sender` is gone.
+/// assert channel::receive(rx) == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<Int>(0)
+/// assert "{tx:?} {rx:?}" == "<Sender> <Receiver>"
+/// ```
 @std_context
 @external(native, "cheby_channel_new")
 @external(js, "./channel.mjs", "new")
 @std_clamped(capacity)
 pub fn new<T>(capacity: Int) -> (Sender<T>, Receiver<T>)
-
-test "a channel delivers values in the order they were sent" {
-  let (tx, rx) = new::<Int>(2)
-  let assert Ok(Nil) = send(tx, 1)
-  let assert Ok(Nil) = send(tx, 2)
-  assert receive(rx) == Ok(1)
-  assert receive(rx) == Ok(2)
-  assert receive(rx) == Err(Nil)
-}
-
-test "handles print as placeholders" {
-  let (tx, rx) = new::<Int>(0)
-  assert "{tx:?} {rx:?}" == "<Sender> <Receiver>"
-}
 
 // Sending and receiving
 
@@ -63,16 +76,48 @@ test "handles print as placeholders" {
 /// `Err(value)` when every `Receiver` has been dropped, before the call or
 /// while the fiber waited. A cancelled `send` has not enqueued `value`
 /// (D-102, D-670).
+///
+/// ```cheby
+/// import std::fiber
+///
+/// let (tx, rx) = channel::new::<String>(0)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let sender = fiber::spawn(owner, fn() { channel::send(tx, "hello") })
+///   let received = channel::receive(rx)
+///   (received, fiber::join(sender))
+/// }
+/// assert outcome == Ok((Ok("hello"), Ok(Nil)))
+/// ```
+///
+/// ```cheby
+/// let (tx, _) = channel::new::<String>(4)
+/// assert channel::send(tx, "lost") == Err("lost")
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::fiber
+/// import std::selector
+///
+/// let (tx, rx) = channel::new::<Int>(0)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let sender = fiber::spawn(owner, fn() { channel::send(tx, 9) })
+///   // Give the sender time to block, then drop the only `Receiver`.
+///   selector::new()
+///   |> selector::after(_, duration::milliseconds(10), fn() { Nil })
+///   |> selector::select
+///   let _ = rx
+///   fiber::join(sender)
+/// }
+/// assert outcome == Ok(Err(9))
+/// ```
 @std_context
 @external(native, "cheby_channel_send")
 @external(js, "./channel.mjs", "send")
 @async
 pub fn send<T>(sender: Sender<T>, value: T) -> Result<Nil, T>
-
-test "send gives the value back once every Receiver is gone" {
-  let (tx, _) = new::<String>(4)
-  assert send(tx, "lost") == Err("lost")
-}
 
 /// `send`, whose decision a world line of a case of a property names for the
 /// function of code `caller`: a log function for codes 1 to 16, with which
@@ -98,6 +143,26 @@ test "sys_send_for sends as send does" {
 /// exists, the calling fiber waits. Values buffered before the last
 /// `Sender` was dropped are still received; then it returns `Err(Nil)`. A
 /// cancelled `receive` takes nothing (D-670).
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<String>(2)
+/// let assert Ok(Nil) = channel::send(tx, "last words")
+/// // `tx` is not used again, so the channel is closed now.
+/// assert channel::receive(rx) == Ok("last words")
+/// assert channel::receive(rx) == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// let (inner_tx, inner_rx) = channel::new::<Int>(0)
+/// let (spare_tx, _) = channel::new::<Int>(0)
+/// let (tx, rx) = channel::new::<channel::Sender<Int>>(1)
+/// let assert Ok(Nil) = channel::send(tx, inner_tx)
+/// // Dropping the only `Receiver` releases the buffered `inner_tx`,
+/// // although `tx` is still alive.
+/// let _ = rx
+/// assert channel::receive(inner_rx) == Err(Nil)
+/// let assert Err(_) = channel::send(tx, spare_tx)
+/// ```
 @std_context
 @external(native, "cheby_channel_receive")
 @external(js, "./channel.mjs", "receive")
@@ -120,26 +185,6 @@ test "sys_receive_for receives as receive does" {
   assert sys_receive_for(rx, 17) == Ok("named")
   // `tx` is not used again, so the channel is closed now.
   assert sys_receive_for(rx, 0) == Err(Nil)
-}
-
-test "receive drains the buffer before it reports the closing" {
-  let (tx, rx) = new::<String>(2)
-  let assert Ok(Nil) = send(tx, "last words")
-  // `tx` is not used again, so the channel is closed now.
-  assert receive(rx) == Ok("last words")
-  assert receive(rx) == Err(Nil)
-}
-
-test "values still buffered are released with the last Receiver" {
-  let (inner_tx, inner_rx) = new::<Int>(0)
-  let (spare_tx, _) = new::<Int>(0)
-  let (tx, rx) = new::<Sender<Int>>(1)
-  let assert Ok(Nil) = send(tx, inner_tx)
-  // Dropping the only `Receiver` releases the buffered `inner_tx`,
-  // although `tx` is still alive.
-  let _ = rx
-  assert receive(inner_rx) == Err(Nil)
-  let assert Err(_) = send(tx, spare_tx)
 }
 
 // Not waiting
@@ -168,26 +213,54 @@ fn sys_send_now<T>(sender: Sender<T>, value: T) -> Int
 /// choice. It returns `Err(Closed(value))` when every `Receiver` is gone,
 /// which is checked first, and `Err(Full(value))` otherwise. It never waits
 /// and is not a suspension point (§10.5, D-185).
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<Int>(1)
+/// assert channel::send_now(tx, 1) == Ok(Nil)
+/// assert channel::send_now(tx, 2) == Err(channel::Full(2))
+/// assert channel::receive_now(rx) == Some(Ok(1))
+/// assert channel::send_now(tx, 3) == Ok(Nil)
+/// assert channel::receive_now(rx) == Some(Ok(3))
+/// ```
+///
+/// ```cheby
+/// let (tx, _) = channel::new::<Int>(0)
+/// assert channel::send_now(tx, 3) == Err(channel::Closed(3))
+/// ```
+///
+/// ```cheby
+/// import std::duration
+/// import std::fiber
+/// import std::selector
+///
+/// let (tx, rx) = channel::new::<Int>(0)
+/// assert channel::send_now(tx, 1) == Err(channel::Full(1))
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let receiver = fiber::spawn(owner, fn() { channel::receive(rx) })
+///   // Offer the value until the receiver waits, pausing between offers.
+///   fn offer(value) {
+///     case channel::send_now(tx, value) {
+///       Ok(Nil) => Nil
+///       Err(_) => {
+///         selector::new()
+///         |> selector::after(_, duration::milliseconds(1), fn() { Nil })
+///         |> selector::select
+///         offer(value)
+///       }
+///     }
+///   }
+///   offer(2)
+///   fiber::join(receiver)
+/// }
+/// assert outcome == Ok(Ok(2))
+/// ```
 pub fn send_now<T>(sender: Sender<T>, value: T) -> Result<Nil, Refused<T>> {
   case sys_send_now(sender, value) {
     0 => Ok(Nil)
     1 => Err(Full(value))
     _ => Err(Closed(value))
   }
-}
-
-test "send_now reports a full buffer and gives the value back" {
-  let (tx, rx) = new::<Int>(1)
-  assert send_now(tx, 1) == Ok(Nil)
-  assert send_now(tx, 2) == Err(Full(2))
-  assert receive_now(rx) == Some(Ok(1))
-  assert send_now(tx, 3) == Ok(Nil)
-  assert receive_now(rx) == Some(Ok(3))
-}
-
-test "send_now without receivers is Closed" {
-  let (tx, _) = new::<Int>(0)
-  assert send_now(tx, 3) == Err(Closed(3))
 }
 
 /// `receive` without the wait: `Some` of what `receive` would return when
@@ -203,17 +276,17 @@ fn sys_receive_now<T>(receiver: Receiver<T>) -> Option<Result<T, Nil>>
 /// `Some(Err(Nil))` means that the channel is closed and empty, and `None`
 /// that it is empty and some `Sender` still exists. It never waits and is
 /// not a suspension point (§10.5, D-185).
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<String>(1)
+/// assert channel::receive_now(rx) == None
+/// let assert Ok(Nil) = channel::send(tx, "ready")
+/// assert channel::receive_now(rx) == Some(Ok("ready"))
+/// // `tx` is not used again, so the channel is closed and empty now.
+/// assert channel::receive_now(rx) == Some(Err(Nil))
+/// ```
 pub fn receive_now<T>(receiver: Receiver<T>) -> Option<Result<T, Nil>> {
   sys_receive_now(receiver)
-}
-
-test "receive_now never waits" {
-  let (tx, rx) = new::<String>(1)
-  assert receive_now(rx) == None
-  let assert Ok(Nil) = send(tx, "ready")
-  assert receive_now(rx) == Some(Ok("ready"))
-  // `tx` is not used again, so the channel is closed and empty now.
-  assert receive_now(rx) == Some(Err(Nil))
 }
 
 // Draining and filling
@@ -222,6 +295,15 @@ test "receive_now never waits" {
 /// into the accumulator in the order received, as `list::fold` does
 /// (D-1100). It calls `f` on the calling fiber, so a tail call to it keeps
 /// its tail call (D-1059).
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<Int>(3)
+/// let assert Ok(Nil) = channel::send(tx, 1)
+/// let assert Ok(Nil) = channel::send(tx, 2)
+/// let assert Ok(Nil) = channel::send(tx, 3)
+/// // `tx` is not used again, so the channel is closed now.
+/// assert channel::fold(rx, [], fn(seen, n) { [n, ..seen] }) == [3, 2, 1]
+/// ```
 pub fn fold<T, A>(receiver: Receiver<T>, initial: A, f: fn(A, T) -> A) -> A {
   case receive(receiver) {
     Ok(value) => fold(receiver, f(initial, value), f)
@@ -229,19 +311,31 @@ pub fn fold<T, A>(receiver: Receiver<T>, initial: A, f: fn(A, T) -> A) -> A {
   }
 }
 
-test "fold receives until the channel is closed" {
-  let (tx, rx) = new::<Int>(3)
-  let assert Ok(Nil) = send(tx, 1)
-  let assert Ok(Nil) = send(tx, 2)
-  let assert Ok(Nil) = send(tx, 3)
-  // `tx` is not used again, so the channel is closed now.
-  assert fold(rx, [], fn(seen, n) { [n, ..seen] }) == [3, 2, 1]
-}
-
 /// Receives and folds as `fold` does, but `f` returns a `Result`: the
 /// first `Err` stops it and is returned, and the values still in the
 /// channel stay there. Otherwise it returns `Ok` of the last accumulator
 /// (D-1080, D-1100).
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<Int>(4)
+/// let assert Ok(Nil) = channel::send_all(tx, [1, 2, -3, 4])
+/// let total = channel::try_fold(rx, 0, fn(sum, n) {
+///   case n < 0 {
+///     True => Err(n)
+///     False => Ok(sum + n)
+///   }
+/// })
+/// assert total == Err(-3)
+/// assert channel::receive(rx) == Ok(4)
+/// assert channel::receive(rx) == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<Int>(2)
+/// let assert Ok(Nil) = channel::send_all(tx, [5, 6])
+/// let total: Result<Int, Nil> = channel::try_fold(rx, 0, fn(sum, n) { Ok(sum + n) })
+/// assert total == Ok(11)
+/// ```
 pub fn try_fold<T, A, E>(
   receiver: Receiver<T>,
   initial: A,
@@ -256,30 +350,27 @@ pub fn try_fold<T, A, E>(
   }
 }
 
-test "try_fold stops at the first Err and leaves the rest" {
-  let (tx, rx) = new::<Int>(4)
-  let assert Ok(Nil) = send_all(tx, [1, 2, -3, 4])
-  let total = try_fold(rx, 0, fn(sum, n) {
-    case n < 0 {
-      True => Err(n)
-      False => Ok(sum + n)
-    }
-  })
-  assert total == Err(-3)
-  assert receive(rx) == Ok(4)
-  assert receive(rx) == Err(Nil)
-}
-
-test "try_fold of a closed channel is Ok of the last accumulator" {
-  let (tx, rx) = new::<Int>(2)
-  let assert Ok(Nil) = send_all(tx, [5, 6])
-  let total: Result<Int, Nil> = try_fold(rx, 0, fn(sum, n) { Ok(sum + n) })
-  assert total == Ok(11)
-}
-
 /// Returns every value received until the channel is closed and empty, in
 /// the order received (D-1100). It calls no function value, so a tail call
 /// to it keeps its caller's frame (D-1059).
+///
+/// ```cheby
+/// let (tx, rx) = channel::new::<String>(2)
+/// let assert Ok(Nil) = channel::send_all(tx, ["a", "b"])
+/// assert channel::to_list(rx) == ["a", "b"]
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// let (tx, rx) = channel::new::<Int>(0)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { channel::send_all(tx, [1, 2, 3, 4]) })
+///   channel::to_list(rx)
+/// }
+/// assert outcome == Ok([1, 2, 3, 4])
+/// ```
 pub fn to_list<T>(receiver: Receiver<T>) -> List<T> {
   receive_into(receiver, [])
 }
@@ -293,16 +384,30 @@ fn receive_into<T>(receiver: Receiver<T>, received: List<T>) -> List<T> {
   }
 }
 
-test "to_list drains a closed channel" {
-  let (tx, rx) = new::<String>(2)
-  let assert Ok(Nil) = send_all(tx, ["a", "b"])
-  assert to_list(rx) == ["a", "b"]
-}
-
 /// Sends the elements of `xs` in order and returns `Ok(Nil)`, or, once
 /// every `Receiver` is gone, `Err` with the elements it could not send,
 /// starting with the refused one (D-179, D-1100). It calls no function
 /// value, so a tail call to it keeps its caller's frame (D-1059).
+///
+/// ```cheby
+/// let (tx, _) = channel::new::<Int>(4)
+/// assert channel::send_all(tx, [1, 2, 3]) == Err([1, 2, 3])
+/// assert channel::send_all(tx, []) == Ok(Nil)
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// let (tx, rx) = channel::new::<Int>(0)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let sender = fiber::spawn(owner, fn() { channel::send_all(tx, [1, 2, 3]) })
+///   let first = channel::receive(rx)
+///   // `rx` is not used again, so the sender's next send fails.
+///   (first, fiber::join(sender))
+/// }
+/// assert outcome == Ok((Ok(1), Err([2, 3])))
+/// ```
 pub fn send_all<T>(sender: Sender<T>, xs: List<T>) -> Result<Nil, List<T>> {
   case xs {
     [] => Ok(Nil)
@@ -311,10 +416,4 @@ pub fn send_all<T>(sender: Sender<T>, xs: List<T>) -> Result<Nil, List<T>> {
       Err(refused) => Err([refused, ..rest])
     }
   }
-}
-
-test "send_all gives back what it could not send" {
-  let (tx, _) = new::<Int>(4)
-  assert send_all(tx, [1, 2, 3]) == Err([1, 2, 3])
-  assert send_all(tx, []) == Ok(Nil)
 }

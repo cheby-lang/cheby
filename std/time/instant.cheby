@@ -29,28 +29,33 @@ pub type Instant {
 
 /// Returns the reading `span` after the monotonic clock's origin (D-1057).
 /// `time::monotonic` builds the system clock's readings with it.
+///
+/// ```cheby
+/// import std::duration
+///
+/// let first = instant::from_origin(duration::seconds(1))
+/// let second = instant::from_origin(duration::seconds(3))
+/// assert instant::between(first, second) == duration::seconds(2)
+/// assert first == instant::from_origin(duration::milliseconds(1_000))
+/// ```
 pub fn from_origin(span: duration::Duration) -> Instant {
   Instant { since_origin: span }
-}
-
-test "from_origin counts from the origin" {
-  let first = from_origin(duration::seconds(1))
-  let second = from_origin(duration::seconds(3))
-  assert between(first, second) == duration::seconds(2)
-  assert first == from_origin(duration::milliseconds(1_000))
 }
 
 /// Returns the reading `span` after `at`, or before it when `span` is
 /// negative. It panics where `Duration` arithmetic overflows, as
 /// `time::add` does (D-025, D-650, D-1057).
+///
+/// ```cheby
+/// import std::duration
+///
+/// let start = instant::from_origin(duration::seconds(10))
+/// assert instant::add(start, duration::seconds(5)) == instant::from_origin(duration::seconds(15))
+/// assert instant::add(start, duration::milliseconds(-500)) ==
+///   instant::from_origin(duration::milliseconds(9_500))
+/// ```
 pub fn add(at: Instant, span: duration::Duration) -> Instant {
   Instant { since_origin: at.since_origin + span }
-}
-
-test "add moves a reading by a span" {
-  let start = from_origin(duration::seconds(10))
-  assert add(start, duration::seconds(5)) == from_origin(duration::seconds(15))
-  assert add(start, duration::milliseconds(-500)) == from_origin(duration::milliseconds(9_500))
 }
 
 test "add before the origin gives a reading before it" {
@@ -65,6 +70,17 @@ test "add before the origin gives a reading before it" {
 /// Orders two readings by time, earlier first. It makes `Instant` satisfy
 /// `Compare`, so `<`, `<=`, `>` and `>=` work on readings (§8.7, D-045,
 /// D-1057).
+///
+/// ```cheby
+/// import std::duration
+/// import std::time
+///
+/// let first = time::monotonic()
+/// let later = instant::add(first, duration::seconds(1))
+/// assert first < later
+/// assert instant::compare(later, later) == Equal
+/// assert instant::between(first, later) == duration::seconds(1)
+/// ```
 pub fn compare(a: Instant, b: Instant) -> Order {
   duration::compare(a.since_origin, b.since_origin)
 }
@@ -81,13 +97,15 @@ test "compare orders readings by time" {
 
 /// Returns the span from `earlier` to `later`, which is negative when
 /// `later` is the earlier reading (D-1018, D-1057).
+///
+/// ```cheby
+/// import std::duration
+///
+/// let first = instant::from_origin(duration::seconds(2))
+/// let second = instant::from_origin(duration::seconds(7))
+/// assert instant::between(first, second) == duration::seconds(5)
+/// assert instant::between(second, first) == -instant::between(first, second)
+/// ```
 pub fn between(earlier: Instant, later: Instant) -> duration::Duration {
   later.since_origin - earlier.since_origin
-}
-
-test "between measures from the first reading to the second" {
-  let first = from_origin(duration::seconds(2))
-  let second = from_origin(duration::seconds(7))
-  assert between(first, second) == duration::seconds(5)
-  assert between(second, first) == -between(first, second)
 }

@@ -1,5 +1,5 @@
 fn spec app::sorted#0 of std::list::sort_with(_0: value, _1: value) -> value check str#0 {
-  str#0 = "std/list.cheby:821:8"
+  str#0 = "std/list.cheby:867:8"
 bb0:
   _2: value = call_runtime sort_start(borrow _0)
   _3: u64 = call_runtime buffer_step(borrow _2, borrow const int -1)

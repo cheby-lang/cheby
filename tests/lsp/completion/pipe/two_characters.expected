@@ -61,7 +61,7 @@
     "detail": "pub fn unique<T>(xs: List<T>) -> List<T>",
     "documentation": {
       "kind": "markdown",
-      "value": "Returns `xs` without repeated elements, keeping the first of each group of `==` elements.\nElements are hashed like `Set` elements (§3.13)."
+      "value": "Returns `xs` without repeated elements, keeping the first of each group of `==` elements.\nElements are hashed like `Set` elements (§3.13).\n\n```cheby\nassert list::unique([3, 1, 3, 2, 1]) == [3, 1, 2]\nassert list::unique([\"a\", \"a\"]) == [\"a\"]\n```"
     },
     "filterText": "unique",
     "kind": 3,

@@ -23,6 +23,7 @@ use cheby_driver::analysis::{
     BodyFacts, CtorFields, DefId, DefIndex, DefKind, FileId, FileLocation, Generics, ItemSig,
     ModuleView, Snapshot, StdIndex, TextRange, TextSize, Ty, TyKind, item_docs,
 };
+use cheby_driver::examples::brief;
 use cheby_syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 use crate::features::Analyzed;
@@ -412,7 +413,8 @@ impl<'s> Cx<'s> {
             let key = self.snapshot.key_of(def)?;
             std_index(self.std)?.get(&key)?.doc.clone()
         })?;
-        Some(cheby_fences(&docs))
+        // The popup is above the code being written, so it has no examples.
+        Some(brief(&docs, false).0)
     }
 }
 
@@ -482,30 +484,6 @@ fn push_part(label: &str, start: usize, end: usize, ranges: &mut Vec<TextRange>)
         ));
     }
     Some(())
-}
-
-/// `docs` with each bare opening fence marked as Cheby, since doc
-/// comments are Cheby by default (§13.10), as hover marks them.
-fn cheby_fences(docs: &str) -> String {
-    let mut open = false;
-    let lines: Vec<String> = docs
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            if !trimmed.starts_with("```") {
-                return line.to_owned();
-            }
-            let was_open = open;
-            open = !open;
-            if !was_open && trimmed.trim_end() == "```" {
-                let indent = line.len().saturating_sub(trimmed.len());
-                format!("{}```cheby", line.get(..indent).unwrap_or(""))
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect();
-    lines.join("\n")
 }
 
 #[cfg(test)]

@@ -26,6 +26,15 @@ import std::time::instant as instants
 /// seconds are drawn as `gen::int` draws them, so they stay within `int::min_safe`
 /// and `int::max_safe` on every target (D-1819, D-2012). Shrinking moves
 /// toward `duration::zero`.
+///
+/// ```cheby
+/// import std::duration
+/// import std::gen
+/// import std::list
+///
+/// let spans = gen::sample(clock::duration(), 0, 20)
+/// assert list::all(spans, fn(d) { duration::add(d, duration::zero) == d })
+/// ```
 pub fn duration() -> gen::Generator<durations::Duration> {
   let whole = gen::int()
   let below_second = gen::one_of(gen::constant(0), [gen::int_between(1, durations::billion - 1)])
@@ -33,11 +42,6 @@ pub fn duration() -> gen::Generator<durations::Duration> {
     durations::Duration { seconds: s, nanoseconds: n }
   })
   gen::frequency((1, gen::constant(durations::zero)), [(9, span)])
-}
-
-test "duration gives spans" {
-  let spans = gen::sample(duration(), 0, 20)
-  assert list::all(spans, fn(d) { durations::add(d, durations::zero) == d })
 }
 
 test "duration gives negative and positive spans, with and without nanoseconds" {
@@ -60,18 +64,23 @@ test "duration gives zero and spans at both ends of the range" {
 /// `instant::from_origin` of a span that is not negative, whose seconds go up to
 /// `int::max_safe` on every target (D-1819, D-2012). It favors the origin, and
 /// shrinking moves toward it.
+///
+/// ```cheby
+/// import std::duration
+/// import std::gen
+/// import std::list
+/// import std::time::instant
+///
+/// let origin = instant::from_origin(duration::zero)
+/// let readings = gen::sample(clock::instant(), 0, 50)
+/// assert list::all(readings, fn(at) { instant::compare(origin, at) != Greater })
+/// ```
 pub fn instant() -> gen::Generator<instants::Instant> {
   let whole = gen::int_between(0, int::max_safe)
   let fraction = gen::one_of(gen::constant(0), [gen::int_between(1, 999_999_999)])
   gen::map(gen::pair(whole, fraction), fn((s, n)) {
     instants::from_origin(durations::add(durations::seconds(s), durations::nanoseconds(n)))
   })
-}
-
-test "instant gives readings at or after the origin" {
-  let origin = instants::from_origin(durations::zero)
-  let readings = gen::sample(instant(), 0, 50)
-  assert list::all(readings, fn(at) { instants::compare(origin, at) != Greater })
 }
 
 test "instant gives the origin and readings at the largest seconds" {
@@ -92,17 +101,21 @@ const last_timestamp_second: Int = 253_402_300_799
 /// without a fraction of a second, favoring the Unix epoch. Shrinking moves
 /// toward the Unix epoch. Inside a case of a property `time::now` reads the
 /// case's clock, which no generator changes.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::time
+///
+/// let points = gen::sample(clock::timestamp(), 0, 50)
+/// assert list::all(points, fn(stamp) { time::parse(time::show(stamp)) == Ok(stamp) })
+/// ```
 pub fn timestamp() -> gen::Generator<time::Timestamp> {
   let whole = gen::int_between(first_timestamp_second, last_timestamp_second)
   let fraction = gen::one_of(gen::constant(0), [gen::int_between(1, 999_999_999)])
   gen::map(gen::pair(whole, fraction), fn((s, n)) {
     time::from_unix(durations::add(durations::seconds(s), durations::nanoseconds(n)))
   })
-}
-
-test "timestamp gives points that show and parse back" {
-  let points = gen::sample(timestamp(), 0, 50)
-  assert list::all(points, fn(stamp) { time::parse(time::show(stamp)) == Ok(stamp) })
 }
 
 /// Whether `stamp` falls inside a second rather than at its start, for the

@@ -47,7 +47,7 @@
       "detail": "pub fn show(n: Int) -> String",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns `n` in decimal. It makes `Int` satisfy `Show`."
+        "value": "Returns `n` in decimal. It makes `Int` satisfy `Show`.\n\n```cheby\nlet count = 3\nassert int::show(-42) == \"-42\"\nassert int::show(0) == \"0\"\nassert \"{count} items\" == \"3 items\"\nassert int::parse(int::show(-1234)) == Ok(-1234)\n```"
       },
       "filterText": "show",
       "kind": 3,

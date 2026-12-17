@@ -122,6 +122,14 @@ fn stream() -> Generator {
 /// itself, which it advances (D-1048). On JS it panics when the drawn
 /// integer is outside ±(2⁵³−1), which needs a bound outside that range
 /// (D-037).
+///
+/// ```cheby
+/// let roll = random::int_between(1, 6)
+/// assert roll >= 1 && roll <= 6
+/// assert random::int_between(0, 0) == 0
+/// let reversed = random::int_between(10, 5)
+/// assert reversed >= 5 && reversed <= 10
+/// ```
 pub fn int_between(low: Int, high: Int) -> Int {
   case sys_stream_on() {
     True => {
@@ -136,19 +144,16 @@ pub fn int_between(low: Int, high: Int) -> Int {
   }
 }
 
-test "int_between stays within its bounds" {
-  let roll = int_between(1, 6)
-  assert roll >= 1 && roll <= 6
-  assert int_between(0, 0) == 0
-  let reversed = int_between(10, 5)
-  assert reversed >= 5 && reversed <= 10
-}
-
 /// Returns a `Float` from `0.0` up to but not including `1.0`, drawn from
 /// the host's random source: one of the 2⁵³ values `k / 2⁵³`, each equally
 /// likely. It is `next_fraction(from_host())` without the generator
 /// (D-655). Under a seeded stream it is `next_fraction` on the stream
 /// itself, which it advances (D-1048).
+///
+/// ```cheby
+/// let x = random::fraction()
+/// assert x >= 0.0 && x < 1.0
+/// ```
 pub fn fraction() -> Float {
   case sys_stream_on() {
     True => {
@@ -161,11 +166,6 @@ pub fn fraction() -> Float {
       drawn
     }
   }
-}
-
-test "fraction is at least zero and below one" {
-  let x = fraction()
-  assert x >= 0.0 && x < 1.0
 }
 
 /// Returns a generator whose state is 64 bits from the host's random
@@ -193,26 +193,80 @@ pub fn from_host() -> Generator {
 /// `body` returns, the outer stream is put back here, as far as it had
 /// advanced; when it unwinds, the scope that catches the failure puts it
 /// back (D-1573).
+///
+/// ```cheby
+/// use <- random::with_generator(random::from_seed(7))
+/// let a = random::fraction()
+/// let b = random::int_between(1, 6)
+/// let (x, after) = random::next_fraction(random::from_seed(7))
+/// let (y, _) = random::next_int_between(after, 1, 6)
+/// assert (a, b) == (x, y)
+/// ```
+///
+/// ```cheby
+/// let inside = random::with_generator(random::from_seed(42), fn() { random::from_host() })
+/// let again = random::with_generator(random::from_seed(42), fn() { random::from_host() })
+/// assert inside == again
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// let alone = random::with_generator(random::from_seed(42), fn() { random::fraction() })
+/// let after_spawn = random::with_generator(random::from_seed(42), fn() {
+///   let _ = {
+///     use owner <- fiber::scope()
+///     fiber::spawn(owner, fn() { random::fraction() })
+///   }
+///   random::fraction()
+/// })
+/// assert alone == after_spawn
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// fn draws() {
+///   use <- random::with_generator(random::from_seed(42))
+///   use owner <- fiber::scope()
+///   let first = fiber::spawn(owner, fn() { random::fraction() })
+///   let second = fiber::spawn(owner, fn() { random::fraction() })
+///   (fiber::join(first), fiber::join(second))
+/// }
+/// let assert Ok((a, b)) = draws()
+/// assert draws() == Ok((a, b))
+/// assert a != b
+/// ```
+///
+/// ```cheby
+/// import std::context
+/// import std::fiber
+///
+/// let spawned = random::with_generator(random::from_seed(42), fn() {
+///   use owner <- fiber::scope()
+///   fiber::join(fiber::spawn(owner, fn() { random::fraction() }))
+/// })
+/// let captured = random::with_generator(random::from_seed(42), fn() {
+///   context::with(context::capture(), fn() { random::fraction() })
+/// })
+/// assert spawned == Ok(captured)
+/// ```
+///
+/// ```cheby
+/// import std::context
+///
+/// let alone = random::with_generator(random::from_seed(42), fn() { random::fraction() })
+/// let after_capture = random::with_generator(random::from_seed(42), fn() {
+///   let _ = context::capture()
+///   random::fraction()
+/// })
+/// assert alone == after_capture
+/// ```
 pub fn with_generator<R>(generator: Generator, body: fn() -> R) -> R {
   sys_stream_push(generator.state)
   let result = body()
   sys_stream_pop()
   result
-}
-
-test "with_generator makes host draws follow the seeded draws" {
-  use <- with_generator(from_seed(7))
-  let a = fraction()
-  let b = int_between(1, 6)
-  let (x, after) = next_fraction(from_seed(7))
-  let (y, _) = next_int_between(after, 1, 6)
-  assert (a, b) == (x, y)
-}
-
-test "with_generator gives the same draws for the same generator" {
-  let inside = with_generator(from_seed(42), fn() { from_host() })
-  let again = with_generator(from_seed(42), fn() { from_host() })
-  assert inside == again
 }
 
 test "from_host under a stream is the output of one step" {
@@ -229,16 +283,16 @@ test "from_host under a stream is the output of one step" {
 /// Returns the generator whose state is the 64 bits of `seed` in two's
 /// complement (D-655). Every `Int` is a valid seed, and different seeds
 /// give different generators.
+///
+/// ```cheby
+/// let (first, _) = random::next_int_between(random::from_seed(42), 1, 6)
+/// let (again, _) = random::next_int_between(random::from_seed(42), 1, 6)
+/// assert first == again
+/// assert random::from_seed(42) == random::from_seed(42)
+/// assert random::from_seed(42) != random::from_seed(43)
+/// ```
 pub fn from_seed(seed: Int) -> Generator {
   Generator { state: bits_of(seed) }
-}
-
-test "a seed always gives the same numbers" {
-  let (first, _) = next_int_between(from_seed(42), 1, 6)
-  let (again, _) = next_int_between(from_seed(42), 1, 6)
-  assert first == again
-  assert from_seed(42) == from_seed(42)
-  assert from_seed(42) != from_seed(43)
 }
 
 /// Returns a new generator and `generator` advanced by one step, in that
@@ -246,37 +300,37 @@ test "a seed always gives the same numbers" {
 /// first fiber spawned from `generator`'s state, and the advanced one is
 /// the generator a step leaves, so the two draw different numbers and
 /// neither repeats what `generator` would have drawn first.
+///
+/// ```cheby
+/// let (child, advanced) = random::split(random::from_seed(42))
+/// assert "{child:?}" == "Generator \{ state: 814261035509592648 }"
+/// assert "{advanced:?}" == "Generator \{ state: 11400714819323198527 }"
+/// let (_, after_one) = random::next_fraction(random::from_seed(42))
+/// assert advanced == after_one
+/// assert random::split(random::from_seed(42)) == (child, advanced)
+/// ```
+///
+/// ```cheby
+/// fn rolls(generator, count, drawn) {
+///   case count {
+///     0 => drawn
+///     _ => {
+///       let (n, next) = random::next_int_between(generator, 1, 6)
+///       rolls(next, count - 1, [..drawn, n])
+///     }
+///   }
+/// }
+/// let (child, advanced) = random::split(random::from_seed(42))
+/// assert rolls(child, 5, []) == [5, 6, 3, 3, 1]
+/// assert rolls(advanced, 5, []) == [2, 1, 1, 5, 1]
+/// let (grandchild, _) = random::split(child)
+/// assert "{grandchild:?}" == "Generator \{ state: 735673624672101622 }"
+/// let (from_zero, _) = random::split(random::from_seed(0))
+/// assert "{from_zero:?}" == "Generator \{ state: 9370218965779684112 }"
+/// ```
 pub fn split(generator: Generator) -> (Generator, Generator) {
   let (_, advanced) = step(generator)
   (derived(generator, 1), advanced)
-}
-
-test "split gives a new generator and the advanced one" {
-  let (child, advanced) = split(from_seed(42))
-  assert "{child:?}" == "Generator \{ state: 814261035509592648 }"
-  assert "{advanced:?}" == "Generator \{ state: 11400714819323198527 }"
-  let (_, after_one) = next_fraction(from_seed(42))
-  assert advanced == after_one
-  assert split(from_seed(42)) == (child, advanced)
-}
-
-test "split derives generators that draw apart" {
-  fn rolls(generator, count, drawn) {
-    case count {
-      0 => drawn
-      _ => {
-        let (n, next) = next_int_between(generator, 1, 6)
-        rolls(next, count - 1, [..drawn, n])
-      }
-    }
-  }
-  let (child, advanced) = split(from_seed(42))
-  assert rolls(child, 5, []) == [5, 6, 3, 3, 1]
-  assert rolls(advanced, 5, []) == [2, 1, 1, 5, 1]
-  let (grandchild, _) = split(child)
-  assert "{grandchild:?}" == "Generator \{ state: 735673624672101622 }"
-  let (from_zero, _) = split(from_seed(0))
-  assert "{from_zero:?}" == "Generator \{ state: 9370218965779684112 }"
 }
 
 /// The 64 bits of `n` in two's complement.
@@ -343,6 +397,27 @@ fn step_until(generator: Generator, threshold: U64) -> (U64, Generator) {
 /// modulo 2⁶⁴; a span of all 2⁶⁴ integers takes one output as it is
 /// (D-655). On JS it panics when the drawn integer is outside ±(2⁵³−1),
 /// which needs a bound outside that range (D-037).
+///
+/// ```cheby
+/// fn roll(generator, count, rolls) {
+///   case count {
+///     0 => rolls
+///     _ => {
+///       let (n, next) = random::next_int_between(generator, 1, 6)
+///       roll(next, count - 1, [..rolls, n])
+///     }
+///   }
+/// }
+/// assert roll(random::from_seed(42), 10, []) == [2, 2, 1, 1, 5, 1, 2, 3, 2, 3]
+/// assert roll(random::from_seed(2026), 5, []) == [2, 6, 3, 1, 4]
+/// ```
+///
+/// ```cheby
+/// let generator = random::from_seed(7)
+/// assert random::next_int_between(generator, 6, 1) == random::next_int_between(generator, 1, 6)
+/// let (zero, _) = random::next_int_between(generator, 0, 0)
+/// assert zero == 0
+/// ```
 pub fn next_int_between(generator: Generator, low: Int, high: Int) -> (Int, Generator) {
   let start = bits_of(int::min(low, high))
   let last = bits_of(int::max(low, high))
@@ -361,27 +436,6 @@ pub fn next_int_between(generator: Generator, low: Int, high: Int) -> (Int, Gene
   }
 }
 
-test "next_int_between rolls a die from a seed" {
-  fn roll(generator, count, rolls) {
-    case count {
-      0 => rolls
-      _ => {
-        let (n, next) = next_int_between(generator, 1, 6)
-        roll(next, count - 1, [..rolls, n])
-      }
-    }
-  }
-  assert roll(from_seed(42), 10, []) == [2, 2, 1, 1, 5, 1, 2, 3, 2, 3]
-  assert roll(from_seed(2026), 5, []) == [2, 6, 3, 1, 4]
-}
-
-test "next_int_between treats its bounds alike in either order" {
-  let generator = from_seed(7)
-  assert next_int_between(generator, 6, 1) == next_int_between(generator, 1, 6)
-  let (zero, _) = next_int_between(generator, 0, 0)
-  assert zero == 0
-}
-
 @target(native)
 test "next_int_between covers the widest ranges" {
   let generator = from_seed(1)
@@ -397,56 +451,77 @@ test "next_int_between covers the widest ranges" {
 /// Returns a `Float` from `0.0` up to but not including `1.0`, and the
 /// generator that comes after it. It takes one step and returns the
 /// output's top 53 bits divided by 2⁵³, which is exact (D-655).
+///
+/// ```cheby
+/// let (a, after) = random::next_fraction(random::from_seed(42))
+/// let (b, _) = random::next_fraction(after)
+/// assert a == 0.7415648787718233
+/// assert b == 0.1599103928769201
+/// ```
 pub fn next_fraction(generator: Generator) -> (Float, Generator) {
   let (output, next) = step(generator)
   let assert Ok(top) = int::from_u64(output >> 11)
   (float::from_int(top) / fractions, next)
 }
 
-test "next_fraction draws from a seed" {
-  let (a, after) = next_fraction(from_seed(42))
-  let (b, _) = next_fraction(after)
-  assert a == 0.7415648787718233
-  assert b == 0.1599103928769201
-}
-
 /// Returns `True` or `False`, each equally likely, and the generator that
 /// comes after it. It takes one step and returns `True` when the output's
 /// highest bit is 1 (D-1096).
+///
+/// ```cheby
+/// fn flips(generator, count, drawn) {
+///   case count {
+///     0 => drawn
+///     _ => {
+///       let (b, next) = random::next_bool(generator)
+///       flips(next, count - 1, [..drawn, b])
+///     }
+///   }
+/// }
+/// assert flips(random::from_seed(42), 10, []) == [
+///   True,
+///   False,
+///   False,
+///   False,
+///   False,
+///   True,
+///   False,
+///   True,
+///   False,
+///   True,
+/// ]
+/// assert flips(random::from_seed(7), 4, []) == [False, False, True, True]
+/// ```
 pub fn next_bool(generator: Generator) -> (Bool, Generator) {
   let (output, next) = step(generator)
   (output >= highest_bit, next)
-}
-
-test "next_bool flips coins from a seed" {
-  fn flips(generator, count, drawn) {
-    case count {
-      0 => drawn
-      _ => {
-        let (b, next) = next_bool(generator)
-        flips(next, count - 1, [..drawn, b])
-      }
-    }
-  }
-  assert flips(from_seed(42), 10, []) == [
-    True,
-    False,
-    False,
-    False,
-    False,
-    True,
-    False,
-    True,
-    False,
-    True,
-  ]
-  assert flips(from_seed(7), 4, []) == [False, False, True, True]
 }
 
 /// Returns an element of `xs`, each position equally likely, and the
 /// generator that comes after it: the element at `next_int_between(generator,
 /// 0, length - 1)`. An empty list gives `(None, generator)` and draws
 /// nothing (D-1096).
+///
+/// ```cheby
+/// fn picks(generator, count, drawn) {
+///   case count {
+///     0 => drawn
+///     _ => {
+///       let (pick, next) = random::choose(generator, ["a", "b", "c"])
+///       picks(next, count - 1, [..drawn, pick])
+///     }
+///   }
+/// }
+/// assert picks(random::from_seed(42), 6, []) == [
+///   Some("b"),
+///   Some("b"),
+///   Some("a"),
+///   Some("a"),
+///   Some("b"),
+///   Some("a"),
+/// ]
+/// assert random::choose::<Int>(random::from_seed(7), []) == (None, random::from_seed(7))
+/// ```
 pub fn choose<T>(generator: Generator, xs: List<T>) -> (Option<T>, Generator) {
   case xs {
     [] => (None, generator)
@@ -457,32 +532,22 @@ pub fn choose<T>(generator: Generator, xs: List<T>) -> (Option<T>, Generator) {
   }
 }
 
-test "choose picks an element from a seed" {
-  fn picks(generator, count, drawn) {
-    case count {
-      0 => drawn
-      _ => {
-        let (pick, next) = choose(generator, ["a", "b", "c"])
-        picks(next, count - 1, [..drawn, pick])
-      }
-    }
-  }
-  assert picks(from_seed(42), 6, []) == [
-    Some("b"),
-    Some("b"),
-    Some("a"),
-    Some("a"),
-    Some("b"),
-    Some("a"),
-  ]
-  assert choose::<Int>(from_seed(7), []) == (None, from_seed(7))
-}
-
 /// Returns the elements of `xs` in an order drawn with every order equally
 /// likely, and the generator that comes after it. It is Fisher–Yates: for
 /// `i` from `length - 1` down to 1, it draws `j` with
 /// `next_int_between(generator, 0, i)` and swaps the elements at `i` and
 /// `j`. A list of fewer than two elements draws nothing (D-1096).
+///
+/// ```cheby
+/// import std::list
+///
+/// let (shuffled, _) = random::shuffle(random::from_seed(42), list::range(1, 11))
+/// assert shuffled == [1, 10, 6, 9, 7, 5, 8, 3, 2, 4]
+/// let (letters, _) = random::shuffle(random::from_seed(2026), ["a", "b", "c", "d", "e"])
+/// assert letters == ["d", "a", "c", "e", "b"]
+/// assert random::shuffle(random::from_seed(42), [1]) == ([1], random::from_seed(42))
+/// assert random::shuffle::<Int>(random::from_seed(42), []) == ([], random::from_seed(42))
+/// ```
 pub fn shuffle<T>(generator: Generator, xs: List<T>) -> (List<T>, Generator) {
   shuffle_down(generator, xs, list::length(xs) - 1)
 }
@@ -506,13 +571,4 @@ fn swapped<T>(xs: List<T>, i: Int, j: Int) -> List<T> {
   xs
   |> list::set(_, i, at_j)
   |> list::set(_, j, at_i)
-}
-
-test "shuffle reorders a list from a seed" {
-  let (shuffled, _) = shuffle(from_seed(42), list::range(1, 11))
-  assert shuffled == [1, 10, 6, 9, 7, 5, 8, 3, 2, 4]
-  let (letters, _) = shuffle(from_seed(2026), ["a", "b", "c", "d", "e"])
-  assert letters == ["d", "a", "c", "e", "b"]
-  assert shuffle(from_seed(42), [1]) == ([1], from_seed(42))
-  assert shuffle::<Int>(from_seed(42), []) == ([], from_seed(42))
 }

@@ -69,7 +69,7 @@
       "detail": "pub fn url_encode(data: bytes::Bytes) -> String",
       "documentation": {
         "kind": "markdown",
-        "value": "Encodes `data` with the URL-safe alphabet, where `-` and `_` stand for\n`+` and `/`, and with no padding (RFC 4648 §5)."
+        "value": "Encodes `data` with the URL-safe alphabet, where `-` and `_` stand for\n`+` and `/`, and with no padding (RFC 4648 §5).\n\n```cheby\nimport std::bytes\n\nlet data = bytes::from_list([0xFB, 0xFF])\nassert base64::encode(data) == \"+/8=\"\nassert base64::url_encode(data) == \"-_8\"\nassert base64::url_decode(\"-_8\") == Ok(data)\nassert base64::url_decode(\"-_8=\") == Ok(data)\n```"
       },
       "filterText": "url_encode",
       "insertTextFormat": 2,
@@ -118,7 +118,7 @@
     "detail": "pub fn url_encode(data: bytes::Bytes) -> String",
     "documentation": {
       "kind": "markdown",
-      "value": "Encodes `data` with the URL-safe alphabet, where `-` and `_` stand for\n`+` and `/`, and with no padding (RFC 4648 §5)."
+      "value": "Encodes `data` with the URL-safe alphabet, where `-` and `_` stand for\n`+` and `/`, and with no padding (RFC 4648 §5).\n\n```cheby\nimport std::bytes\n\nlet data = bytes::from_list([0xFB, 0xFF])\nassert base64::encode(data) == \"+/8=\"\nassert base64::url_encode(data) == \"-_8\"\nassert base64::url_decode(\"-_8\") == Ok(data)\nassert base64::url_decode(\"-_8=\") == Ok(data)\n```"
     },
     "filterText": "url_encode",
     "insertTextFormat": 2,

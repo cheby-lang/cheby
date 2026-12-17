@@ -91,7 +91,7 @@
       "detail": "pub fn enumerate<T>(xs: List<T>) -> List<(Int, T)>",
       "documentation": {
         "kind": "markdown",
-        "value": "Pairs each element with its index, counting from 0 (D-380)."
+        "value": "Pairs each element with its index, counting from 0 (D-380).\n\n```cheby\nassert list::enumerate([\"a\", \"b\"]) == [(0, \"a\"), (1, \"b\")]\nlet labels = list::map(list::enumerate([\"x\", \"y\"]), fn((index, name)) { \"{index}:{name}\" })\nassert labels == [\"0:x\", \"1:y\"]\n```"
       },
       "filterText": "enumerate",
       "insertTextFormat": 2,
@@ -140,7 +140,7 @@
     "detail": "pub fn enumerate<T>(xs: List<T>) -> List<(Int, T)>",
     "documentation": {
       "kind": "markdown",
-      "value": "Pairs each element with its index, counting from 0 (D-380)."
+      "value": "Pairs each element with its index, counting from 0 (D-380).\n\n```cheby\nassert list::enumerate([\"a\", \"b\"]) == [(0, \"a\"), (1, \"b\")]\nlet labels = list::map(list::enumerate([\"x\", \"y\"]), fn((index, name)) { \"{index}:{name}\" })\nassert labels == [\"0:x\", \"1:y\"]\n```"
     },
     "filterText": "enumerate",
     "insertTextFormat": 2,

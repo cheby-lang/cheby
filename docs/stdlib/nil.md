@@ -1,6 +1,12 @@
 # `std::nil`
 
-The module of the built-in `Nil` type, the unit type with the single value `Nil` (§3.6, D-353). `Nil` is in the prelude as both a type and a value (D-112).
+The module of the built-in `Nil` type, the unit type with the single value `Nil` (§3.6, D-353). `Nil` is in the prelude as both a type and a value (D-112), and this module is where the type is declared (§8.2):
+
+```cheby
+pub exposed type Nil {
+  Nil,
+}
+```
 
 ### `show`
 

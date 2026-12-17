@@ -42,6 +42,8 @@
 //! block of its own, broken by its brackets as `cheby fmt` breaks a
 //! literal (D-1512).
 
+use std::fmt::Write as _;
+
 use std::iter::Peekable;
 use std::str::Chars;
 
@@ -52,6 +54,7 @@ use cheby_driver::analysis::{
     LocalKind, ModuleId, ModuleView, Name, ParamIdx, Snapshot, StdIndex, Targets, TextRange,
     TextSize, Ty, builtin, cut_text, field_docs, interface_fns, item_docs,
 };
+use cheby_driver::examples::{brief, parse_fence};
 use cheby_fmt::doc::{Doc, print};
 use cheby_syntax::ast::{AstNode, CallExpr, SourceFile, module_doc_text};
 use cheby_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
@@ -881,7 +884,7 @@ impl<'s> Cx<'s> {
             let key = self.snapshot.key_of(def)?;
             self.std.get()?.get(&key)?.doc.clone()
         })?;
-        Some(cheby_fences(&docs))
+        Some(popup_docs(&docs))
     }
 
     /// A field: `radius: Float`, its type, and its docs.
@@ -904,7 +907,7 @@ impl<'s> Cx<'s> {
         hover
             .notes
             .push(format!("Field of `{}`.", self.printer.def_name(ty)));
-        hover.docs = self.field_docs(ty, text).map(|d| cheby_fences(&d));
+        hover.docs = self.field_docs(ty, text).map(|d| popup_docs(&d));
         hover
     }
 
@@ -1530,20 +1533,43 @@ fn inline_code(text: &str) -> String {
     format!("{fence}{pad}{text}{pad}{fence}")
 }
 
-/// `docs` with each bare opening fence marked as Cheby, since doc
-/// comments are Cheby by default (§13.10).
+/// The doc comment `docs` for a popup (D-2444): its text, its first short
+/// example, and a line that counts the others.
+pub(crate) fn popup_docs(docs: &str) -> String {
+    let (text, left_out) = brief(docs, true);
+    let mut out = cheby_fences(&text);
+    if left_out == 0 {
+        return out;
+    }
+    let more = if out.contains("```cheby") {
+        " more"
+    } else {
+        ""
+    };
+    let noun = if left_out == 1 { "example" } else { "examples" };
+    if !out.is_empty() {
+        out.push_str("\n\n");
+    }
+    let _ = write!(out, "_{left_out}{more} {noun} in the source._");
+    out
+}
+
+/// `docs` with the opening fence of each example tagged `cheby` alone, since
+/// a block without a tag is Cheby too (§13.10), and an editor colours a
+/// block by a tag it knows: `no_run` and `cheby should_panic` are none.
 fn cheby_fences(docs: &str) -> String {
     let mut open = false;
     let lines: Vec<String> = docs
         .lines()
         .map(|line| {
             let trimmed = line.trim_start();
-            if !trimmed.starts_with("```") {
+            let Some(info) = trimmed.strip_prefix("```") else {
                 return line.to_owned();
-            }
+            };
             let was_open = open;
             open = !open;
-            if !was_open && trimmed.trim_end() == "```" {
+            // A tag with a wrong word (E0082) is an example's as well.
+            if !was_open && !matches!(parse_fence(info), Ok(None)) {
                 let indent = line.len().saturating_sub(trimmed.len());
                 format!("{}```cheby", line.get(..indent).unwrap_or(""))
             } else {

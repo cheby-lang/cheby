@@ -72,6 +72,7 @@ impl SourceMap {
             path,
             text,
             line_index,
+            origins: None,
         });
         Ok(id)
     }
@@ -87,6 +88,26 @@ impl SourceMap {
             .iter()
             .zip(0u32..)
             .map(|(file, index)| (FileId::new(index), file))
+    }
+
+    /// [`SourceMap::add_file`] for a text made from lines of the file at
+    /// `path`, such as an example in a doc comment (D-197): every position
+    /// in it is shown as the place in that file that `lines` gives.
+    ///
+    /// # Errors
+    ///
+    /// As [`SourceMap::add_file`].
+    pub fn add_mapped_file(
+        &mut self,
+        path: impl Into<String>,
+        text: impl Into<Arc<str>>,
+        lines: Vec<LineOrigin>,
+    ) -> Result<FileId, FileTooLarge> {
+        let id = self.add_file(path, text)?;
+        if let Some(file) = self.files.last_mut() {
+            file.origins = Some(lines);
+        }
+        Ok(id)
     }
 
     /// The position of the start of `span`, or `None` for an unknown file.
@@ -121,6 +142,19 @@ pub struct SourceFile {
     path: String,
     text: Arc<str>,
     line_index: LineIndex,
+    /// Where each line of a text made from lines of another file is in
+    /// that file ([`SourceMap::add_mapped_file`]).
+    origins: Option<Vec<LineOrigin>>,
+}
+
+/// Where a line of a mapped file is in the file it was taken from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineOrigin {
+    /// The 1-based line there.
+    pub line: u32,
+    /// How many columns stand before the line's text there, such as the 4
+    /// of `/// `.
+    pub indent: u32,
 }
 
 impl SourceFile {
@@ -146,10 +180,29 @@ impl SourceFile {
         &self.line_index
     }
 
-    /// The line and column of `offset` in this file.
+    /// The line and column of `offset` in this file, or, for a mapped
+    /// file, in the file its line comes from.
     #[must_use]
     pub fn line_col(&self, offset: TextSize) -> LineCol {
-        self.line_index.line_col(&self.text, offset)
+        let own = self.line_index.line_col(&self.text, offset);
+        match self.origin(own.line) {
+            Some(origin) => LineCol {
+                line: origin.line,
+                col: own.col.saturating_add(origin.indent),
+            },
+            None => own,
+        }
+    }
+
+    /// The number that `line` of this file's text is shown with.
+    #[must_use]
+    pub fn shown_line(&self, line: u32) -> u32 {
+        self.origin(line).map_or(line, |origin| origin.line)
+    }
+
+    fn origin(&self, line: u32) -> Option<LineOrigin> {
+        let index = usize::try_from(line.checked_sub(1)?).ok()?;
+        self.origins.as_ref()?.get(index).copied()
     }
 }
 
@@ -349,6 +402,26 @@ mod tests {
         assert_eq!(index.line_col(text, 6), lc(1, 4));
         assert_eq!(index.line_col(text, 0), lc(1, 1));
         assert_eq!(index.line_range(text, 1), Some(TextRange::new(3, 7)));
+    }
+
+    #[test]
+    fn a_mapped_file_shows_the_places_its_lines_come_from() {
+        let mut map = SourceMap::new();
+        let lines = [(3, 0), (4, 4), (9, 6)].map(|(line, indent)| LineOrigin { line, indent });
+        let id = map
+            .add_mapped_file("src/a.cheby", "x\nab\ncd\n", lines.to_vec())
+            .unwrap();
+        let at = |offset| {
+            map.location(Span::new(id, TextRange::empty(offset)))
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(at(0), "src/a.cheby:3:1");
+        assert_eq!(at(3), "src/a.cheby:4:6");
+        assert_eq!(at(5), "src/a.cheby:9:7");
+        // Past the mapped lines, the position is the text's own.
+        assert_eq!(at(8), "src/a.cheby:4:1");
+        assert_eq!(map.file(id).unwrap().shown_line(2), 4);
     }
 
     #[test]

@@ -12,13 +12,17 @@ import std::string
 
 /// Gives a `log::Level`: each of the four levels, equally likely. Shrinking
 /// moves toward `Debug`. The other types of `std::log` have no generator.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::log
+///
+/// let levels = gen::sample(system::log_level(), 0, 20)
+/// assert list::all(levels, fn(level) { log::parse(log::show(level)) == Ok(level) })
+/// ```
 pub fn log_level() -> gen::Generator<log::Level> {
   gen::element(log::Debug, [log::Info, log::Warn, log::Error])
-}
-
-test "log_level gives levels that show and parse back" {
-  let levels = gen::sample(log_level(), 0, 20)
-  assert list::all(levels, fn(level) { log::parse(log::show(level)) == Ok(level) })
 }
 
 test "log_level gives each of the four levels" {
@@ -33,6 +37,20 @@ test "log_level gives each of the four levels" {
 /// Shrinking moves toward `Exited(0)`. `Interrupt` is an error type and gets no
 /// generator (D-1821). `Command` and `Stream` have none, because they describe
 /// real programs, and `to_file` holds a file (D-1972).
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::process
+///
+/// let statuses = gen::sample(system::process_status(), 0, 50)
+/// assert list::all(statuses, fn(status) {
+///   case status {
+///     process::Exited(code) => code >= 0 && code <= 255
+///     process::Signaled(number) => number >= 1
+///   }
+/// })
+/// ```
 pub fn process_status() -> gen::Generator<process::Status> {
   let exited = gen::map(gen::int_between(0, 255), fn(code) { process::Exited(code) })
   let signaled = gen::map(gen::int_between(1, 31), fn(number) { process::Signaled(number) })
@@ -42,20 +60,17 @@ pub fn process_status() -> gen::Generator<process::Status> {
 /// Gives a `process::Output`: a status from `process_status`, and short `Bytes` for
 /// `stdout` and `stderr`, mostly ASCII text. Shrinking moves toward `Exited(0)`
 /// with both streams empty.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+///
+/// assert list::length(gen::sample(system::process_output(), 0, 20)) == 20
+/// ```
 pub fn process_output() -> gen::Generator<process::Output> {
   let stream = gen::map(gen::string(), bytes::from_string)
   gen::map(gen::triple(process_status(), stream, stream), fn((ended, out, err)) {
     process::Output { status: ended, stdout: out, stderr: err }
-  })
-}
-
-test "process_status gives exit codes from 0 to 255 and signal numbers from 1" {
-  let statuses = gen::sample(process_status(), 0, 50)
-  assert list::all(statuses, fn(status) {
-    case status {
-      process::Exited(code) => code >= 0 && code <= 255
-      process::Signaled(number) => number >= 1
-    }
   })
 }
 
@@ -74,10 +89,6 @@ test "process_status gives both variants, signals up to 31" {
       process::Signaled(number) => number <= 31
     }
   })
-}
-
-test "process_output gives outputs" {
-  assert list::length(gen::sample(process_output(), 0, 20)) == 20
 }
 
 test "process_output gives short streams of text" {

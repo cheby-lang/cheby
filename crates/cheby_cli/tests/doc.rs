@@ -1,6 +1,7 @@
 //! `cheby doc <path>` end to end (§13.10, D-1947): the built binary looks
 //! modules and items up in std from any directory, and in a package and
-//! its path dependency by the paths the package imports them with.
+//! its path dependency by the paths the package imports them with. Without
+//! a path, it writes the package's HTML pages (D-2440, D-2441).
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failed setup step fails the test"
@@ -139,6 +140,13 @@ fn a_std_item_in_full() {
 pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>
 
   Returns the results of calling `f` on each element, in order.
+
+  ```cheby
+  import std::string
+
+  assert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]
+  assert list::map([\"a\", \"bc\"], string::length) == [1, 2]
+  ```
 ";
     for path in ["std::list::map", "list::map"] {
         let out = std_doc(&[path]);
@@ -336,7 +344,7 @@ fn json_lines() {
 }
 
 /// A package that cannot be read costs a note, and std still answers.
-/// Without a path, `cheby doc` is the HTML generator, which M5 brings.
+/// Without a path there is nothing to fall back to, so its error is shown.
 #[test]
 fn an_unreadable_package_leaves_std() {
     let dir = FreshDir::create("cli-doc-broken").unwrap();
@@ -354,8 +362,99 @@ fn an_unreadable_package_leaves_std() {
     assert!(out.stdout.starts_with("std::list::length\n"));
     let html = doc_in(dir.path(), cache.path(), &[]);
     assert_eq!(html.status, Some(1));
+    assert!(html.stderr.starts_with("error[E0036]: "), "{}", html.stderr);
+    assert!(!dir.path().join("build").exists());
+}
+
+/// Without a path, `cheby doc` writes the package's pages to `build/doc`,
+/// with its `pub` items only, a program's too (D-2440).
+#[test]
+fn pages_of_a_package() {
+    let packages = Packages::new();
+    let out = packages.doc("geometry", &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
     assert_eq!(
-        html.stderr,
-        "error: `cheby doc` is not implemented yet (planned for M5)\n"
+        (out.stdout.as_str(), out.stderr.as_str()),
+        ("build/doc/index.html\n", "")
     );
+    let pages = packages.dir.path().join("geometry/build/doc");
+    let index = std::fs::read_to_string(pages.join("index.html")).unwrap();
+    for shown in [
+        "id=\"Shape\"",
+        "id=\"Point\"",
+        "id=\"square\"",
+        "id=\"area\"",
+    ] {
+        assert!(index.contains(shown), "{shown}: {index}");
+    }
+    // Neither the package's helper nor the variants of an opaque type.
+    for hidden in ["scaled", "Circle("] {
+        assert!(!index.contains(hidden), "{hidden}: {index}");
+    }
+    // The same package gives the same bytes.
+    let again = packages.doc("geometry", &["-o", "other"]);
+    assert_eq!(again.stdout, "other/index.html\n");
+    for name in ["index.html", "cheby-doc.css", "cheby-doc.js"] {
+        let other = packages.dir.path().join("geometry/other").join(name);
+        assert_eq!(
+            std::fs::read(pages.join(name)).unwrap(),
+            std::fs::read(other).unwrap(),
+            "{name}"
+        );
+    }
+
+    let out = packages.doc("app", &["--format=json"]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "{\"type\":\"doc\",\"path\":\"build/doc/index.html\"}\n"
+    );
+    let app = packages.dir.path().join("app/build/doc");
+    let index = std::fs::read_to_string(app.join("index.html")).unwrap();
+    assert!(
+        index.contains("This package has no <code>pub</code> items."),
+        "{index}"
+    );
+    assert!(!app.join("app.util.html").exists());
+}
+
+/// `[doc] output` names the directory of the pages, from any directory of
+/// the package, and a file there that `cheby doc` did not write stays
+/// (D-2441).
+#[test]
+fn pages_go_where_the_manifest_says() {
+    let packages = Packages::new();
+    let root = packages.dir.path().join("geometry");
+    let manifest = root.join("cheby.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{text}\n[doc]\noutput = \"docs\"\n")).unwrap();
+    let out = doc_in(&root.join("src"), packages.cache.path(), &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert!(root.join("docs/index.html").is_file());
+    assert!(!root.join("build/doc").exists());
+
+    std::fs::write(root.join("docs/index.html"), "<p>mine</p>\n").unwrap();
+    let out = packages.doc("geometry", &[]);
+    assert_eq!((out.stdout.as_str(), out.status), ("", Some(1)));
+    assert_eq!(
+        out.stderr,
+        "error: `docs/index.html` is in the way: `cheby doc` did not write it\n\
+         help: move it, or give another directory with `-o` or with `output` in `[doc]`\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("docs/index.html")).unwrap(),
+        "<p>mine</p>\n"
+    );
+}
+
+/// A package with an error gets its diagnostics and no page.
+#[test]
+fn no_pages_for_a_package_with_an_error() {
+    let packages = Packages::new();
+    let main = packages.dir.path().join("geometry/src/main.cheby");
+    std::fs::write(&main, GEOMETRY.replace("side * side", "side == side")).unwrap();
+    let out = packages.doc("geometry", &[]);
+    assert_eq!((out.stdout.as_str(), out.status), ("", Some(1)));
+    assert!(out.stderr.starts_with("error[E0047]: "), "{}", out.stderr);
+    assert!(!packages.dir.path().join("geometry/build/doc").exists());
 }

@@ -5,6 +5,14 @@
 //! functions that repeat them.
 
 /// Orders `False` before `True` (D-136). It makes `Bool` satisfy `Compare`.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert bool::compare(False, True) == Less
+/// assert bool::compare(True, True) == Equal
+/// assert list::sort([True, False, True]) == [False, True, True]
+/// ```
 pub fn compare(a: Bool, b: Bool) -> Order {
   case a, b {
     False, True => Less
@@ -14,15 +22,15 @@ pub fn compare(a: Bool, b: Bool) -> Order {
 }
 
 /// Returns `"True"` or `"False"`. It makes `Bool` satisfy `Show`.
+///
+/// ```cheby
+/// let yes = True
+/// assert bool::show(False) == "False"
+/// assert "{yes}" == "True"
+/// ```
 pub fn show(b: Bool) -> String {
   case b {
     True => "True"
     False => "False"
   }
-}
-
-test "a bool shows as its constructor" {
-  let yes = True
-  assert show(False) == "False"
-  assert "{yes}" == "True"
 }

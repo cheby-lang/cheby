@@ -351,12 +351,6 @@ pub fn wrapping_mul(a: U16, b: U16) -> U16
 @external(js, "./u16.mjs", "wrapping_neg")
 pub fn wrapping_neg(n: U16) -> U16
 
-// Tests of `std::int` that need this module.
-
-test "from_u16 widens" {
-  assert int::from_u16(max_value) == 65_535
-}
-
 // Examples
 
 test "the u16 range" {

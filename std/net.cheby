@@ -43,22 +43,24 @@ pub type Connection
 /// Starts listening for TCP connections on `host` and `port`. A name is
 /// resolved, and the first address it gives is used. A `port` of 0 lets
 /// the operating system choose a free port (D-998).
+///
+/// ```cheby
+/// import std::io
+///
+/// let assert Err(reason) = net::listen("127.0.0.1", 70_000)
+/// assert io::is_invalid_input(reason)
+/// let assert Err(negative) = net::listen("127.0.0.1", -1)
+/// assert io::is_invalid_input(negative)
+/// ```
+///
+/// ```cheby
+/// let assert Ok(listener) = net::listen("127.0.0.1", 0)
+/// let port = net::local_port(listener)
+/// assert port > 0 && port <= 65_535
+/// assert "{listener:?}" == "<Listener>"
+/// ```
 pub fn listen(host: String, port: Int) -> Result<Listener, io::Error> {
   io::lift(sys_listen(host, port))
-}
-
-test "listen rejects a port out of range" {
-  let assert Err(reason) = listen("127.0.0.1", 70_000)
-  assert io::is_invalid_input(reason)
-  let assert Err(negative) = listen("127.0.0.1", -1)
-  assert io::is_invalid_input(negative)
-}
-
-test "a listener on port 0 gets a port of its own" {
-  let assert Ok(listener) = listen("127.0.0.1", 0)
-  let port = local_port(listener)
-  assert port > 0 && port <= 65_535
-  assert "{listener:?}" == "<Listener>"
 }
 
 test "listen rejects an empty host and a host with U+0000" {
@@ -145,13 +147,15 @@ test "a cancelled accept takes no connection" {
 /// system gives them, until one connects; when every one fails, the error
 /// is the last one's. A cancelled `connect` leaves no connection (D-998,
 /// D-1000, D-1002).
+///
+/// ```cheby
+/// import std::io
+///
+/// let assert Err(reason) = net::connect("127.0.0.1", 65_536)
+/// assert io::is_invalid_input(reason)
+/// ```
 pub fn connect(host: String, port: Int) -> Result<Connection, io::Error> {
   io::lift(sys_connect(host, port))
-}
-
-test "connect rejects a port out of range" {
-  let assert Err(reason) = connect("127.0.0.1", 65_536)
-  assert io::is_invalid_input(reason)
 }
 
 test "connect rejects an empty host and a host with U+0000" {
@@ -177,6 +181,42 @@ test "a closed listener's port refuses a connection" {
 /// and every byte before that has been read. `limit` caps the result and
 /// never sizes an allocation: a read takes at most the kernel's own block.
 /// A cancelled `read_bytes` has taken nothing (D-999, D-1000, D-1062).
+///
+/// ```cheby
+/// import std::bytes
+/// import std::fiber
+///
+/// let assert Ok(listener) = net::listen("127.0.0.1", 0)
+/// let port = net::local_port(listener)
+/// // The server echoes everything it reads, then closes its side when
+/// // the client has closed its own.
+/// fiber::spawn_detached(fn() {
+///   let assert Ok(peer) = net::accept(listener)
+///   fn echo() {
+///     case net::read_bytes(peer, 1_024) {
+///       Ok(Some(chunk)) => {
+///         let assert Ok(Nil) = net::write_bytes(peer, chunk)
+///         echo()
+///       }
+///       Ok(None) => Nil
+///       Err(_) => Nil
+///     }
+///   }
+///   echo()
+/// })
+/// let assert Ok(client) = net::connect("127.0.0.1", port)
+/// let assert Ok(Nil) = net::write_bytes(client, bytes::from_string("ping"))
+/// let assert Ok(Nil) = net::shutdown_write(client)
+/// fn collect(received) {
+///   case net::read_bytes(client, 1_024) {
+///     Ok(Some(chunk)) => collect(bytes::append(received, chunk))
+///     Ok(None) => received
+///     Err(_) => received
+///   }
+/// }
+/// assert collect(bytes::new()) == bytes::from_string("ping")
+/// assert "{client:?}" == "<Connection>"
+/// ```
 @std_clamped(limit)
 pub fn read_bytes(connection: Connection, limit: Int) -> Result<Option<bytes::Bytes>, io::Error> {
   // As in `accept`: no call follows the kernel on success, so a pending
@@ -185,39 +225,6 @@ pub fn read_bytes(connection: Connection, limit: Int) -> Result<Option<bytes::By
     Ok(read) => Ok(read)
     Err(failure) => io::lift(Err(failure))
   }
-}
-
-test "a connection carries bytes both ways over loopback" {
-  let assert Ok(listener) = listen("127.0.0.1", 0)
-  let port = local_port(listener)
-  // The server echoes everything it reads, then closes its side when
-  // the client has closed its own.
-  fiber::spawn_detached(fn() {
-    let assert Ok(peer) = accept(listener)
-    fn echo() {
-      case read_bytes(peer, 1_024) {
-        Ok(Some(chunk)) => {
-          let assert Ok(Nil) = write_bytes(peer, chunk)
-          echo()
-        }
-        Ok(None) => Nil
-        Err(_) => Nil
-      }
-    }
-    echo()
-  })
-  let assert Ok(client) = connect("127.0.0.1", port)
-  let assert Ok(Nil) = write_bytes(client, bytes::from_string("ping"))
-  let assert Ok(Nil) = shutdown_write(client)
-  fn collect(received) {
-    case read_bytes(client, 1_024) {
-      Ok(Some(chunk)) => collect(bytes::append(received, chunk))
-      Ok(None) => received
-      Err(_) => received
-    }
-  }
-  assert collect(bytes::new()) == bytes::from_string("ping")
-  assert "{client:?}" == "<Connection>"
 }
 
 // `io::copy` over a connection (D-1072): `Connection` satisfies `io::Source` and `io::Sink`
@@ -319,27 +326,30 @@ pub fn shutdown_write(connection: Connection) -> Result<Nil, io::Error> {
 /// Closes `connection` now. A fiber waiting on it wakes with an `Err` for
 /// which `io::is_closed` holds, and so does every later operation on it,
 /// another close included. Never waits (D-1063).
+///
+/// ```cheby
+/// import std::fiber
+/// import std::io
+///
+/// let assert Ok(listener) = net::listen("127.0.0.1", 0)
+/// let assert Ok(client) = net::connect("127.0.0.1", net::local_port(listener))
+/// let assert Ok(peer) = net::accept(listener)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let waiting = fiber::spawn(owner, fn() { net::read_bytes(client, 16) })
+///   let assert Ok(Nil) = net::close(client)
+///   fiber::join(waiting)
+/// }
+/// // Whether the read parked before the close or started after it, it
+/// // fails the same way.
+/// let assert Ok(Err(reason)) = outcome
+/// assert io::is_closed(reason)
+/// assert net::read_bytes(peer, 16) == Ok(None)
+/// let assert Err(again) = net::close(client)
+/// assert io::is_closed(again)
+/// ```
 pub fn close(connection: Connection) -> Result<Nil, io::Error> {
   io::lift(sys_close(connection))
-}
-
-test "close wakes a reader, and the peer sees the end" {
-  let assert Ok(listener) = listen("127.0.0.1", 0)
-  let assert Ok(client) = connect("127.0.0.1", local_port(listener))
-  let assert Ok(peer) = accept(listener)
-  let outcome = {
-    use owner <- fiber::scope()
-    let waiting = fiber::spawn(owner, fn() { read_bytes(client, 16) })
-    let assert Ok(Nil) = close(client)
-    fiber::join(waiting)
-  }
-  // Whether the read parked before the close or started after it, it
-  // fails the same way.
-  let assert Ok(Err(reason)) = outcome
-  assert io::is_closed(reason)
-  assert read_bytes(peer, 16) == Ok(None)
-  let assert Err(again) = close(client)
-  assert io::is_closed(again)
 }
 
 test "a closed connection refuses every operation" {
@@ -360,20 +370,23 @@ test "a closed connection refuses every operation" {
 /// Closes `listener` now, so it accepts no more connections. A fiber
 /// waiting to accept wakes with an `Err` for which `io::is_closed` holds.
 /// Connections it has already accepted stay open (D-1063).
+///
+/// ```cheby
+/// import std::fiber
+/// import std::io
+///
+/// let assert Ok(listener) = net::listen("127.0.0.1", 0)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let waiting = fiber::spawn(owner, fn() { net::accept(listener) })
+///   let assert Ok(Nil) = net::close_listener(listener)
+///   fiber::join(waiting)
+/// }
+/// let assert Ok(Err(reason)) = outcome
+/// assert io::is_closed(reason)
+/// ```
 pub fn close_listener(listener: Listener) -> Result<Nil, io::Error> {
   io::lift(sys_close_listener(listener))
-}
-
-test "close_listener wakes a fiber that waits to accept" {
-  let assert Ok(listener) = listen("127.0.0.1", 0)
-  let outcome = {
-    use owner <- fiber::scope()
-    let waiting = fiber::spawn(owner, fn() { accept(listener) })
-    let assert Ok(Nil) = close_listener(listener)
-    fiber::join(waiting)
-  }
-  let assert Ok(Err(reason)) = outcome
-  assert io::is_closed(reason)
 }
 
 test "a closed listener refuses accept and a second close" {

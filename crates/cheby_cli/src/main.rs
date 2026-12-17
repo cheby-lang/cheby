@@ -59,11 +59,6 @@
 //! Color only adds escapes: the text is the same. Panic reports of a
 //! running program stay plain (D-449).
 
-// Dependencies of the planned crate graph (docs/plan/architecture.md) that
-// no code uses yet; these keep cargo's `unused_dependencies` lint quiet
-// until the milestone named on each line uses them.
-use cheby_doc as _; // M5
-
 mod build_id;
 mod color;
 mod complete;
@@ -201,6 +196,10 @@ enum Command {
         /// Leave out `AGENTS.md`, the guide for coding agents (D-1952)
         #[arg(long)]
         no_guide: bool,
+        /// Leave out `docs/`, where `cheby doc` writes pages that GitHub Pages can publish
+        /// (D-2443)
+        #[arg(long)]
+        no_docs: bool,
     },
     /// Type-check the package without producing artifacts (D-282)
     Check {
@@ -362,12 +361,19 @@ enum Command {
         #[arg(long, hide = true)]
         stdio: bool,
     },
-    /// Look an API up as text; without a path, generate HTML documentation (§13.10)
+    /// Look an API up as text; without a path, write the package's HTML documentation (§13.10)
     Doc {
         /// A module, such as `std::list`, an item, such as `list::map`, or a name to search
         /// for, in std, the package and its dependencies (D-1947)
         #[arg(add = clap_complete::ArgValueCompleter::new(complete::doc_paths))]
         path: Option<String>,
+        /// Write the pages to DIR instead of `[doc] output` of `cheby.toml` or `build/doc`
+        /// (D-2441)
+        #[arg(short = 'o', value_name = "DIR", conflicts_with = "path")]
+        output: Option<std::path::PathBuf>,
+        /// Show the pages in the browser
+        #[arg(long, conflicts_with = "path")]
+        open: bool,
     },
     /// Add a git dependency to the manifest and lockfile (§13.4)
     Add {
@@ -574,7 +580,7 @@ fn run_command() -> ExitCode {
             | Command::Repl { .. }
             | Command::Test { .. }
             | Command::Lsp { .. }
-            | Command::Doc { path: Some(_) }
+            | Command::Doc { .. }
             | Command::Backend(_)
     );
     if builds && let Err(e) = cheby_driver::configure_jobs(cli.jobs) {
@@ -585,7 +591,14 @@ fn run_command() -> ExitCode {
             name,
             library,
             no_guide,
-        } => new(out, &name, kind(library), !no_guide),
+            no_docs,
+        } => {
+            let extras = new::Extras {
+                guide: !no_guide,
+                docs: !no_docs,
+            };
+            new(out, &name, kind(library), extras)
+        }
         Command::Guide => guide(),
         Command::Check {
             file,
@@ -721,8 +734,14 @@ fn run_command() -> ExitCode {
             // Without its own path the server runs no child jobs.
             child: std::env::current_exe().ok(),
         }),
-        Command::Doc { path: None } => out.not_yet("doc", "M5"),
-        Command::Doc { path: Some(path) } => doc(out, &path),
+        Command::Doc {
+            path: Some(path), ..
+        } => doc(out, &path),
+        Command::Doc {
+            path: None,
+            output,
+            open,
+        } => doc_pages(out, output, open),
         Command::Add {
             url,
             tag,
@@ -857,12 +876,6 @@ impl Out {
             };
             write_stderr(&line);
         }
-    }
-
-    fn not_yet(self, command: &str, milestone: &str) -> ExitCode {
-        self.error(&format!(
-            "`cheby {command}` is not implemented yet (planned for {milestone})"
-        ))
     }
 }
 
@@ -1292,12 +1305,118 @@ fn doc(out: Out, query: &str) -> ExitCode {
     }
 }
 
+/// `cheby doc` without a path (§13.10, D-2440, D-2441): writes the HTML pages
+/// of the package to `output`, else to `[doc] output` of its manifest, else
+/// to `build/doc`, and prints the path of the first page. A package with an
+/// error gets its diagnostics and no page.
+fn doc_pages(out: Out, output: Option<std::path::PathBuf>, open: bool) -> ExitCode {
+    let root = match package_root(out) {
+        Ok(root) => root,
+        Err(code) => return code,
+    };
+    let cache = match open_cache(out) {
+        Ok(cache) => cache,
+        Err(code) => return code,
+    };
+    let checked = cheby_driver::check_cached(&root, &cheby_driver::CheckOptions::default(), &cache);
+    let code = match checked {
+        Ok(result) if result.has_errors() => {
+            out.diagnostics(&result);
+            ExitCode::FAILURE
+        }
+        Ok(_) => write_pages(out, &root, output, open),
+        Err(e) => out.error(e.message()),
+    };
+    finish_cache(out, cache, true, code)
+}
+
+/// Writes the pages of the package at `root`, which checks.
+fn write_pages(
+    out: Out,
+    root: &std::path::Path,
+    output: Option<std::path::PathBuf>,
+    open: bool,
+) -> ExitCode {
+    use cheby_doc::html::{INDEX, WriteError, site, write_site};
+    let package = match cheby_driver::analysis::doc_package(root) {
+        Ok(package) => package,
+        Err(e) => return out.error(e.message()),
+    };
+    let dir = output.unwrap_or_else(|| {
+        root.join(
+            package
+                .output
+                .as_deref()
+                .unwrap_or(cheby_doc::html::DEFAULT_OUTPUT),
+        )
+    });
+    // Paths are shown as the user would write them in the working directory.
+    let shown = |path: &std::path::Path| {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        cheby_diag::display_path(path, &cwd)
+    };
+    match write_site(&dir, &site(&package)) {
+        Ok(()) => {}
+        Err(WriteError::NotOurs(path)) => {
+            let code = out.error(&format!(
+                "`{}` is in the way: `cheby doc` did not write it",
+                shown(&path)
+            ));
+            out.help("move it, or give another directory with `-o` or with `output` in `[doc]`");
+            return code;
+        }
+        Err(WriteError::Io(path, error)) => {
+            return out.error(&format!("cannot write `{}`: {error}", shown(&path)));
+        }
+    }
+    let index = dir.join(INDEX);
+    let line = match out.format {
+        Format::Text => format!("{}\n", shown(&index)),
+        Format::Json => format!(
+            "{{\"type\":\"doc\",\"path\":{}}}\n",
+            cheby_diag::json_string(&shown(&index))
+        ),
+    };
+    if std::io::stdout().lock().write_all(line.as_bytes()).is_err() {
+        return ExitCode::FAILURE;
+    }
+    if open && let Err(e) = open_page(&index) {
+        return out.error(&format!("cannot open `{}`: {e}", shown(&index)));
+    }
+    ExitCode::SUCCESS
+}
+
+/// Opens `page` with the program that the host opens pages with.
+fn open_page(page: &std::path::Path) -> std::io::Result<()> {
+    let page = std::path::absolute(page)?;
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(page);
+        command
+    } else {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let mut command = std::process::Command::new(program);
+        command.arg(page);
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
 /// `cheby new <name>` (D-1032, spec §13.1): creates the package `name` in
 /// the working directory and prints nothing. An invalid name and an
 /// existing path are tool errors that write nothing, the first with a
 /// `help:` line when a valid name is close (D-464).
-fn new(out: Out, name: &str, kind: cheby_driver::Kind, guide: bool) -> ExitCode {
-    match new::new_package(std::path::Path::new(""), name, kind, guide) {
+fn new(out: Out, name: &str, kind: cheby_driver::Kind, extras: new::Extras) -> ExitCode {
+    match new::new_package(std::path::Path::new(""), name, kind, extras) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let code = out.error(&e.message());
@@ -2205,7 +2324,7 @@ mod tests {
     fn cheby_new_parses_one_name() {
         let cli = Cli::try_parse_from(["cheby", "new", "my_app"]).unwrap();
         assert!(
-            matches!(cli.command, Command::New { name, library: false, no_guide: false } if name == "my_app")
+            matches!(cli.command, Command::New { name, library: false, no_guide: false, no_docs: false } if name == "my_app")
         );
         assert!(Cli::try_parse_from(["cheby", "new"]).is_err());
         assert!(Cli::try_parse_from(["cheby", "new", "a", "b"]).is_err());

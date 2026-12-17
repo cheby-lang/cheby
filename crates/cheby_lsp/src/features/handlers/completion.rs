@@ -31,7 +31,7 @@ use serde_json::Value;
 use super::hierarchy::CallKey;
 use crate::features::ide::completion::items::EntryKind;
 use crate::features::ide::completion::{Completions, Entry, Options, StdAccess, complete};
-use crate::features::ide::hover::source;
+use crate::features::ide::hover::{popup_docs, source};
 use crate::features::ide::signature::file_at;
 use crate::features::{Analyzed, DocText, HandlerOutput, RequestCx, RequestError, params};
 use crate::text::lines::{LspLines, PositionEncoding};
@@ -356,36 +356,11 @@ fn docs(snapshot: Option<&Snapshot>, symbol: &Symbol, std: StdAccess<'_>) -> Opt
             format!("Only on {}.", on.join(" and "))
         }
     });
-    let parts: Vec<String> = [note, text.map(|t| cheby_fences(&t))]
+    let parts: Vec<String> = [note, text.map(|t| popup_docs(&t))]
         .into_iter()
         .flatten()
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n\n"))
-}
-
-/// `docs` with each bare opening fence marked as Cheby, since doc
-/// comments are Cheby by default (§13.10). Hover's rule, for the same
-/// text.
-fn cheby_fences(docs: &str) -> String {
-    let mut open = false;
-    let lines: Vec<String> = docs
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            if !trimmed.starts_with("```") {
-                return line.to_owned();
-            }
-            let was_open = open;
-            open = !open;
-            if !was_open && trimmed.trim_end() == "```" {
-                let indent = line.len().saturating_sub(trimmed.len());
-                format!("{}```cheby", line.get(..indent).unwrap_or(""))
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect();
-    lines.join("\n")
 }
 
 #[cfg(test)]

@@ -324,12 +324,12 @@ test "drop removes a prefix" {
 ### `take_last`
 
 ```cheby
-pub fn take_last<T>(xs: List<T>, count: Int) -> List<T>
+pub fn take_last<T>(xs: List<T>, amount: Int) -> List<T>
 ```
 
-Returns the last `count` elements of `xs`, sharing structure with `xs` (D-1653).
+Returns the last `amount` elements of `xs`, sharing structure with `xs` (D-1653).
 
-- **Clamps:** `count` to `0` to `length`, as `take` does, so a negative count gives `[]` and a count past the end gives `xs` (D-298, D-303).
+- **Clamps:** `amount` to `0` to `length`, as `take` does, so a negative count gives `[]` and a count past the end gives `xs` (D-298, D-303).
 - **Cost:** O(log n). Informative.
 
 ```cheby
@@ -345,12 +345,12 @@ test "take_last keeps a suffix" {
 ### `drop_last`
 
 ```cheby
-pub fn drop_last<T>(xs: List<T>, count: Int) -> List<T>
+pub fn drop_last<T>(xs: List<T>, amount: Int) -> List<T>
 ```
 
-Returns `xs` without its last `count` elements, so `drop_last(xs, 1)` is every element but the last (D-1653).
+Returns `xs` without its last `amount` elements, so `drop_last(xs, 1)` is every element but the last (D-1653).
 
-- **Clamps:** `count` to `0` to `length`, as `drop` does, so a negative count gives `xs` and a count past the end gives `[]` (D-298, D-303).
+- **Clamps:** `amount` to `0` to `length`, as `drop` does, so a negative count gives `xs` and a count past the end gives `[]` (D-298, D-303).
 - **Cost:** O(log n). Informative.
 
 ```cheby
@@ -1041,13 +1041,13 @@ test "min finds the smallest element" {
 ### `max_with`
 
 ```cheby
-pub fn max_with<T>(xs: List<T>, compare: fn(T, T) -> Order) -> Option<T>
+pub fn max_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> Option<T>
 ```
 
-Returns the largest element by `compare`, or `None` for `[]`, as `sort_with` takes a comparison function (D-409). Among elements that compare `Equal`, it returns the last (D-408).
+Returns the largest element in the order of `by`, or `None` for `[]`, as `sort_with` takes a comparison function (D-409). Among elements that compare `Equal`, it returns the last (D-408).
 
 - **Fails:** `None` for `[]`.
-- **Cost:** O(n), plus the calls to `compare`. Informative.
+- **Cost:** O(n), plus the calls to `by`. Informative.
 
 ```cheby
 test "max_with returns the last of equal elements" {
@@ -1059,13 +1059,13 @@ test "max_with returns the last of equal elements" {
 ### `min_with`
 
 ```cheby
-pub fn min_with<T>(xs: List<T>, compare: fn(T, T) -> Order) -> Option<T>
+pub fn min_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> Option<T>
 ```
 
-Returns the smallest element by `compare`, or `None` for `[]` (D-409). Among elements that compare `Equal`, it returns the first (D-408).
+Returns the smallest element in the order of `by`, or `None` for `[]` (D-409). Among elements that compare `Equal`, it returns the first (D-408).
 
 - **Fails:** `None` for `[]`.
-- **Cost:** O(n), plus the calls to `compare`. Informative.
+- **Cost:** O(n), plus the calls to `by`. Informative.
 
 ```cheby
 test "min_with returns the first of equal elements" {
@@ -1299,14 +1299,14 @@ test "sort orders by compare" {
 ### `sort_with`
 
 ```cheby
-pub fn sort_with<T>(xs: List<T>, compare: fn(T, T) -> Order) -> List<T>
+pub fn sort_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> List<T>
 ```
 
-Returns the elements of `xs` in increasing order by `compare`, where `Less` means the first argument goes first (D-335). The sort is stable (D-299).
+Returns the elements of `xs` in the increasing order of `by`, where `Less` means the first argument goes first (D-335). The sort is stable (D-299).
 
-It is a bottom-up merge sort, and every target runs this algorithm, so a `compare` that is not a consistent order gives the same list everywhere and sees the same calls in the same order (D-1448). Each element starts as a run of one. Each round merges the runs in adjacent pairs, front to back, and a last run without a partner waits for the next round, until one run is left. A merge calls `compare` with the front elements of its left and right runs, takes the right one when the result is `Greater` and the left one otherwise, and copies the rest of either run once the other is empty. The runtime runs the sort one comparison at a time: it names the next pair, the caller's code calls `compare` and hands back the answer, so no runtime frame is under a call of `compare` (D-1448, D-1787).
+It is a bottom-up merge sort, and every target runs this algorithm, so a `by` that is not a consistent order gives the same list everywhere and sees the same calls in the same order (D-1448). Each element starts as a run of one. Each round merges the runs in adjacent pairs, front to back, and a last run without a partner waits for the next round, until one run is left. A merge calls `by` with the front elements of its left and right runs, takes the right one when the result is `Greater` and the left one otherwise, and copies the rest of either run once the other is empty. The runtime runs the sort one comparison at a time: it names the next pair, the caller's code calls `by` and hands back the answer, so no runtime frame is under a call of `by` (D-1448, D-1787).
 
-- **Cost:** O(n log n) calls to `compare`. Informative.
+- **Cost:** O(n log n) calls to `by`. Informative.
 
 ```cheby
 test "sort_with is stable" {

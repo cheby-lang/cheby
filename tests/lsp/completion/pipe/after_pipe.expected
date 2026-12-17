@@ -32,7 +32,7 @@
       "detail": "pub fn fold<T, A>(xs: List<T>, initial: A, f: fn(A, T) -> A) -> A",
       "documentation": {
         "kind": "markdown",
-        "value": "Combines the elements from front to back, starting from `initial`."
+        "value": "Combines the elements from front to back, starting from `initial`.\n\n```cheby\nimport std::int\n\nassert list::fold([1, 2, 3], 0, int::add) == 6\nassert list::fold([\"a\", \"b\", \"c\"], \"\", fn(text, s) { text + s }) == \"abc\"\n```"
       },
       "filterText": "fold",
       "insertTextFormat": 2,
@@ -61,7 +61,7 @@
       "detail": "pub fn length<T>(xs: List<T>) -> Int",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the number of elements in `xs` (D-301)."
+        "value": "Returns the number of elements in `xs` (D-301).\n\n```cheby\nassert list::length([7, 8, 9]) == 3\nassert list::length(list::new::<Int>()) == 0\n```"
       },
       "filterText": "length",
       "kind": 3,
@@ -89,7 +89,7 @@
       "detail": "pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the results of calling `f` on each element, in order."
+        "value": "Returns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
       },
       "filterText": "map",
       "insertTextFormat": 2,
@@ -123,7 +123,7 @@
     "detail": "pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>",
     "documentation": {
       "kind": "markdown",
-      "value": "Returns the results of calling `f` on each element, in order."
+      "value": "Returns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
     },
     "filterText": "map",
     "insertTextFormat": 2,

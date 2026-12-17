@@ -88,7 +88,7 @@
       "detail": "pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the results of calling `f` on each element, in order."
+        "value": "Returns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
       },
       "insertTextFormat": 2,
       "kind": 3,
@@ -124,7 +124,7 @@
       "detail": "pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the results of calling `f` on each element, in order."
+        "value": "Returns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
       },
       "insertTextFormat": 2,
       "kind": 3,
@@ -160,7 +160,7 @@
       "detail": "pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the results of calling `f` on each element, in order."
+        "value": "Returns the results of calling `f` on each element, in order.\n\n```cheby\nimport std::string\n\nassert list::map([1, 2, 3], fn(n) { n * 10 }) == [10, 20, 30]\nassert list::map([\"a\", \"bc\"], string::length) == [1, 2]\n```"
       },
       "filterText": ".map",
       "insertTextFormat": 2,
