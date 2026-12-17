@@ -310,11 +310,15 @@ impl DocText {
 /// query thread, so the main loop reads no file for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PackageName {
-    /// Known: `std` for a std checkout's file, `script` in single-file
-    /// mode, none for a std document or one that no session owns.
+    /// Known: `std` for a std checkout's file, none for a std document or
+    /// one that no session owns.
     Known(Option<String>),
     /// The name in the manifest of the package at this root.
     Manifest(PathBuf),
+    /// For this file in single-file mode, the name in the nearest manifest
+    /// above it, as `cheby fmt` reads it (D-1953, D-2434), or `script`
+    /// where there is none.
+    Enclosing(PathBuf),
 }
 
 impl PackageName {
@@ -323,6 +327,11 @@ impl PackageName {
         match self {
             Self::Known(name) => name.clone(),
             Self::Manifest(root) => cheby_driver::package_name(root),
+            Self::Enclosing(file) => file
+                .parent()
+                .and_then(cheby_driver::find_package_root)
+                .and_then(|root| cheby_driver::package_name(&root))
+                .or_else(|| Some(cheby_driver::SINGLE_PACKAGE.to_owned())),
         }
     }
 }

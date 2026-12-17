@@ -395,9 +395,7 @@ impl Server {
         let package = match &doc.route {
             DocRoute::Package(root) => PackageName::Manifest(root.clone()),
             DocRoute::StdCheckout { .. } => PackageName::Known(Some("std".to_owned())),
-            DocRoute::SingleFile { .. } => {
-                PackageName::Known(Some(cheby_driver::SINGLE_PACKAGE.to_owned()))
-            }
+            DocRoute::SingleFile { .. } => PackageName::Enclosing(path.to_path_buf()),
             DocRoute::Std | DocRoute::Unowned => PackageName::Known(None),
         };
         let live = Arc::new(LiveText::new(
