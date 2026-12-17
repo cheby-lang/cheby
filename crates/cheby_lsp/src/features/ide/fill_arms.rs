@@ -113,6 +113,7 @@ pub(crate) fn resolve(
         | ActionId::RemoveImport
         | ActionId::OrganizeImports
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }

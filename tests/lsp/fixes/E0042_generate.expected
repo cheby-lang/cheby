@@ -1,0 +1,317 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0042",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+      },
+      "message": "cannot find value `area` in this scope\nnot found",
+      "range": {
+        "end": {
+          "character": 6,
+          "line": 6
+        },
+        "start": {
+          "character": 2,
+          "line": 6
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0042",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+      },
+      "message": "cannot find value `render` in this scope\nnot found",
+      "range": {
+        "end": {
+          "character": 13,
+          "line": 11
+        },
+        "start": {
+          "character": 7,
+          "line": 11
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0042",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+      },
+      "message": "cannot find value `missing` in this scope\nnot found",
+      "range": {
+        "end": {
+          "character": 17,
+          "line": 17
+        },
+        "start": {
+          "character": 10,
+          "line": 17
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:7:3 codeAction
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "kind": "generateFn",
+        "module": "lsp_test",
+        "name": "area"
+      },
+      "range": [
+        265,
+        265
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0042",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+        },
+        "message": "cannot find value `area` in this scope\nnot found",
+        "range": {
+          "end": {
+            "character": 6,
+            "line": 6
+          },
+          "start": {
+            "character": 2,
+            "line": 6
+          }
+        },
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "kind": "quickfix",
+    "title": "Generate function `area`"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 265,
+        "kind": "refactor",
+        "op": {
+          "arg": 0,
+          "kind": "callToPipe"
+        }
+      },
+      "range": [
+        265,
+        265
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Rewrite as a pipe"
+  },
+  {
+    "command": {
+      "arguments": [
+        "E0042"
+      ],
+      "command": "cheby.explain",
+      "title": "Explain E0042"
+    },
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        265,
+        265
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0042",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+        },
+        "message": "cannot find value `area` in this scope\nnot found",
+        "range": {
+          "end": {
+            "character": 6,
+            "line": 6
+          },
+          "start": {
+            "character": 2,
+            "line": 6
+          }
+        },
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "kind": "quickfix",
+    "title": "Explain E0042"
+  }
+]
+
+== src/main.cheby:7:3 action Generate function `area`
+{
+  "actions": [
+    "Generate function `area`",
+    "Rewrite as a pipe",
+    "Explain E0042"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "kind": "generateFn",
+        "module": "lsp_test",
+        "name": "area"
+      },
+      "range": [
+        265,
+        265
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0042",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+        },
+        "message": "cannot find value `area` in this scope\nnot found",
+        "range": {
+          "end": {
+            "character": 6,
+            "line": 6
+          },
+          "start": {
+            "character": 2,
+            "line": 6
+          }
+        },
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "\n\nfn area(width: Int, int_value: Int, string_value: String) -> Float {\n  todo\n}",
+              "range": {
+                "end": {
+                  "character": 1,
+                  "line": 7
+                },
+                "start": {
+                  "character": 1,
+                  "line": 7
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Generate function `area`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:12:8 action Generate function `render`
+{
+  "actions": [
+    "Generate function `render`",
+    "Rewrite as calls",
+    "Explain E0042"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "kind": "generateFn",
+        "module": "lsp_test",
+        "name": "render"
+      },
+      "range": [
+        343,
+        343
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0042",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+        },
+        "message": "cannot find value `render` in this scope\nnot found",
+        "range": {
+          "end": {
+            "character": 13,
+            "line": 11
+          },
+          "start": {
+            "character": 7,
+            "line": 11
+          }
+        },
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "\n\nfn render<T: Show>(bool_value: Bool, value: T) -> String {\n  todo\n}",
+              "range": {
+                "end": {
+                  "character": 1,
+                  "line": 12
+                },
+                "start": {
+                  "character": 1,
+                  "line": 12
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Generate function `render`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:18:11 noAction Generate function `missing`
+{
+  "actions": [
+    "Explain E0042"
+  ]
+}

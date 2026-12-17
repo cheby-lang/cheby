@@ -65,6 +65,7 @@
   "actions": [
     "write `max_value`",
     "Add the type `Int`",
+    "Inline `maxValue`",
     "Explain E0006"
   ],
   "answer": {

@@ -1,12 +1,16 @@
 //! Refactors (X §6.7, plan W13): rewrites that keep meaning and comments
-//! (D-1401), offered as `refactor.rewrite` actions with no edit and
-//! computed on `codeAction/resolve` (D-2156).
+//! (D-1401), offered as `refactor.rewrite`, `refactor.extract` and
+//! `refactor.inline` actions with no edit and computed on
+//! `codeAction/resolve` (D-2156).
 //!
 //! [`provide`] lists the offers of every submodule at the [`Candidates`]
 //! the cursor or selection touches (D-2157): [`pipe`] for call and pipe,
 //! [`use_`] for `use` and callback, [`guard`] for `case` and guard,
 //! [`annotate`] for a type that the code leaves out. [`expand`] shows the
-//! same writers' code in hover.
+//! same writers' code in hover. Those that move code, [`extract`],
+//! [`inline`] and [`promote`] (D-1426, D-2417), find their construct at
+//! the cursor or the selection themselves, over what [`flow`] knows of the
+//! body.
 //! Listing builds no text and runs no `verify` (G2 plan §1.8). On resolve
 //! the frame calls [`resolve_checked`], which rebuilds the op at its node,
 //! writes it and checks the draft (`rewrite::check_draft`), then
@@ -15,7 +19,8 @@
 //! (D-2156).
 //!
 //! A refactor's id is [`RefactorOp`] with `at`, the start of its node
-//! (G2 plan §1.5). On resolve the node is the outermost of the op's kind
+//! (G2 plan §1.5); an extraction's is its selection, the start in `at` and
+//! the end in the op. On resolve the node is the outermost of the op's kind
 //! that starts there: for a pipe op the pipeline's outermost pipe (L-4),
 //! and for a call op the outermost call, since a call that starts where an
 //! enclosing call starts is in that call's callee or a receiver in it,
@@ -31,8 +36,13 @@
 
 pub(crate) mod annotate;
 pub(crate) mod expand;
+pub(crate) mod extract;
+pub(crate) mod flow;
 pub(crate) mod guard;
+pub(crate) mod inline;
+pub(crate) mod new_fn;
 pub(crate) mod pipe;
+pub(crate) mod promote;
 pub(crate) mod use_;
 
 use std::path::PathBuf;
@@ -94,6 +104,45 @@ pub(crate) enum RefactorOp {
     AnnotateBinding,
     /// "Add the result type `T`" (D-2406).
     AnnotateResult,
+    /// "Extract to `let`" (D-2417), of the code from `at` to `end`.
+    ExtractLet {
+        /// The end of the selected code, a byte offset as `at` is.
+        end: u32,
+    },
+    /// "Extract to a function" (D-2418), of the code from `at` to `end`.
+    ExtractFunction {
+        /// The end of the selected code, a byte offset as `at` is.
+        end: u32,
+    },
+    /// "Inline `x`" (D-2419), of the `let` at `at`.
+    InlineLet,
+    /// "Move `step` to the module" (D-2420), of the local function at
+    /// `at`.
+    PromoteLocalFn,
+}
+
+impl RefactorOp {
+    /// The kind of its action, which `only` filters by.
+    const fn action_kind(self) -> ActionKind {
+        match self {
+            Self::CallToPipe { .. }
+            | Self::CallsToPipeline
+            | Self::StageToCall { .. }
+            | Self::PipelineToCalls
+            | Self::UseToCallback
+            | Self::CallbackToUse
+            | Self::CaseToGuard
+            | Self::GuardToCase
+            | Self::CaseToSubjectless
+            | Self::SubjectlessToCase
+            | Self::AnnotateBinding
+            | Self::AnnotateResult => ActionKind::RefactorRewrite,
+            Self::ExtractLet { .. } | Self::ExtractFunction { .. } | Self::PromoteLocalFn => {
+                ActionKind::RefactorExtract
+            }
+            Self::InlineLet => ActionKind::RefactorInline,
+        }
+    }
 }
 
 /// The registry's provider: candidates by G2-Q9 (D-2157), offers from each
@@ -111,26 +160,30 @@ pub(crate) fn provide(
         return Vec::new();
     };
     let at = candidates(tree, range);
-    if at.is_empty() {
-        return Vec::new();
-    }
     let rcx = RefactorCx { fix: cx, tree };
-    let mut offers = pipe::offers(&rcx, &at);
-    offers.extend(use_::offers(&rcx, &at));
-    offers.extend(guard::offers(&rcx, &at));
-    offers.extend(annotate::offers(&rcx, &at));
-    offers
-        .into_iter()
-        .filter(|offer| {
+    let mut offers = Vec::new();
+    if !at.is_empty() {
+        offers.extend(pipe::offers(&rcx, &at));
+        offers.extend(use_::offers(&rcx, &at));
+        offers.extend(guard::offers(&rcx, &at));
+        offers.extend(annotate::offers(&rcx, &at));
+        offers.retain(|offer| {
             // Resolve must find the node the offer was listed at (module
             // doc); an offer that disagrees is a submodule's bug.
             let agrees = agrees(tree, &at, offer);
             debug_assert!(agrees, "{offer:?} is not resolved at its candidate");
             agrees
-        })
+        });
+    }
+    // These read the same construct on resolve as here, from `at` and `end`.
+    offers.extend(extract::offers(&rcx, range));
+    offers.extend(inline::offers(&rcx, range));
+    offers.extend(promote::offers(&rcx, range));
+    offers
+        .into_iter()
         .map(|offer| Action {
             title: offer.title,
-            kind: ActionKind::RefactorRewrite,
+            kind: offer.op.action_kind(),
             diagnostic: None,
             preferred: false,
             removes: false,
@@ -174,6 +227,10 @@ fn agrees(tree: &SyntaxTree, at: &Candidates<'_>, offer: &Offer) -> bool {
         RefactorOp::GuardToCase => at.guard,
         RefactorOp::AnnotateBinding => at.binding,
         RefactorOp::AnnotateResult => at.function,
+        RefactorOp::ExtractLet { .. }
+        | RefactorOp::ExtractFunction { .. }
+        | RefactorOp::InlineLet
+        | RefactorOp::PromoteLocalFn => None,
     };
     listed.is_some_and(|node| node_at(tree, offer.at, offer.op) == Some(node))
 }
@@ -218,21 +275,29 @@ pub(crate) fn resolve_checked(
     let (op, at) = (*op, *at);
     let tree = editable(cx).ok_or_else(gone)?;
     let path = cx.path().ok_or_else(gone)?.to_path_buf();
-    let node = node_at(tree, at, op).ok_or_else(gone)?;
+    let node = || node_at(tree, at, op).ok_or_else(gone);
     let rcx = RefactorCx { fix: cx, tree };
     let replacements = match op {
         RefactorOp::CallToPipe { .. }
         | RefactorOp::CallsToPipeline
         | RefactorOp::StageToCall { .. }
-        | RefactorOp::PipelineToCalls => pipe::write(&rcx, op, node)?,
-        RefactorOp::UseToCallback | RefactorOp::CallbackToUse => use_::write(&rcx, op, node)?,
+        | RefactorOp::PipelineToCalls => pipe::write(&rcx, op, node()?)?,
+        RefactorOp::UseToCallback | RefactorOp::CallbackToUse => use_::write(&rcx, op, node()?)?,
         RefactorOp::CaseToGuard
         | RefactorOp::GuardToCase
         | RefactorOp::CaseToSubjectless
-        | RefactorOp::SubjectlessToCase => guard::write(&rcx, op, node)?,
+        | RefactorOp::SubjectlessToCase => guard::write(&rcx, op, node()?)?,
         RefactorOp::AnnotateBinding | RefactorOp::AnnotateResult => {
-            annotate::write(&rcx, op, node)?
+            annotate::write(&rcx, op, node()?)?
         }
+        RefactorOp::ExtractLet { end } => {
+            extract::write_let(&rcx, picked(at, end).ok_or_else(gone)?)?
+        }
+        RefactorOp::ExtractFunction { end } => {
+            extract::write_function(&rcx, picked(at, end).ok_or_else(gone)?)?
+        }
+        RefactorOp::InlineLet => inline::write(&rcx, at)?,
+        RefactorOp::PromoteLocalFn => promote::write(&rcx, at)?,
     };
     if replacements.is_empty() {
         // A writer that answers nothing would resolve to an action with no
@@ -242,8 +307,12 @@ pub(crate) fn resolve_checked(
     let drafted = check_draft(tree, cx.text, &replacements, Shape::Any)?;
     // D-2161 and D-2162: pipe to calls never writes a new W0015, checked
     // here on the whole rewritten file, as listing checks the statement.
+    // Neither does a call or a value that moves (D-2417).
     let to_calls = match op {
-        RefactorOp::StageToCall { .. } | RefactorOp::PipelineToCalls => true,
+        RefactorOp::StageToCall { .. }
+        | RefactorOp::PipelineToCalls
+        | RefactorOp::ExtractFunction { .. }
+        | RefactorOp::InlineLet => true,
         RefactorOp::CallToPipe { .. }
         | RefactorOp::CallsToPipeline
         | RefactorOp::UseToCallback
@@ -253,7 +322,9 @@ pub(crate) fn resolve_checked(
         | RefactorOp::CaseToSubjectless
         | RefactorOp::SubjectlessToCase
         | RefactorOp::AnnotateBinding
-        | RefactorOp::AnnotateResult => false,
+        | RefactorOp::AnnotateResult
+        | RefactorOp::ExtractLet { .. }
+        | RefactorOp::PromoteLocalFn => false,
     };
     if to_calls && adds_nested_calls(tree, cx.text, &drafted.edits) {
         return Err(Refusal(
@@ -301,6 +372,10 @@ fn node_at(tree: &SyntaxTree, at: TextSize, op: RefactorOp) -> Option<SyntaxNode
             K::LET_STMT | K::GUARD_STMT | K::USE_BINDER | K::PARAM
         ),
         RefactorOp::AnnotateResult => matches!(node.kind(), K::CLOSURE | K::LOCAL_FN),
+        RefactorOp::InlineLet => node.kind() == K::LET_STMT,
+        RefactorOp::PromoteLocalFn => node.kind() == K::LOCAL_FN,
+        // Its construct is a range.
+        RefactorOp::ExtractLet { .. } | RefactorOp::ExtractFunction { .. } => false,
     };
     token
         .parent()?
@@ -308,6 +383,39 @@ fn node_at(tree: &SyntaxTree, at: TextSize, op: RefactorOp) -> Option<SyntaxNode
         .take_while(|node| node.text_range().start() == at)
         .filter(|&node| wanted(node))
         .last()
+}
+
+/// The code from `at` to `end` that an extraction names, `None` for an
+/// empty or a reversed range.
+fn picked(at: TextSize, end: TextSize) -> Option<TextRange> {
+    (at < end).then(|| TextRange::new(at, end))
+}
+
+/// The tokens that `range` points at, for an op on one name or keyword: at
+/// a cursor the one that holds it, then the one that ends there; for a
+/// selection the one token it covers, and nothing for a wider one.
+fn pointed(tree: &SyntaxTree, range: TextRange) -> Vec<SyntaxToken<'_>> {
+    let root = tree.root();
+    if range.end() > root.text_range().end() {
+        return Vec::new();
+    }
+    let right = root.token_at_offset(range.start());
+    if !range.is_empty() {
+        return right
+            .filter(|token| token.text_range() == range)
+            .into_iter()
+            .collect();
+    }
+    let left = match right {
+        Some(token) if token.text_range().start() == range.start() => token.prev_token(),
+        Some(_) => None,
+        None => root.last_token(),
+    };
+    right
+        .into_iter()
+        .chain(left)
+        .filter(|token| significant(token.kind()))
+        .collect()
 }
 
 /// Whether `node` is a pipe: a `BIN_EXPR` whose operator is `|>`.
@@ -731,3 +839,6 @@ pub(super) fn outermost(mut pipe: SyntaxNode<'_>) -> SyntaxNode<'_> {
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod testing;

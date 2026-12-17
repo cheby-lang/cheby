@@ -241,24 +241,6 @@ pub(crate) enum Piece {
     Written(String),
 }
 
-/// `text`, which holds a type, as written pieces that the token check can
-/// lex alone: a `>>` that closes two lists of type arguments is two tokens
-/// in a type and one alone, so each `>` after a `>` starts a piece.
-pub(crate) fn written_type(text: &str) -> Vec<Piece> {
-    let mut pieces: Vec<String> = vec![String::new()];
-    let mut closed = false;
-    for c in text.chars() {
-        if closed && c == '>' {
-            pieces.push(String::new());
-        }
-        closed = c == '>';
-        if let Some(piece) = pieces.last_mut() {
-            piece.push(c);
-        }
-    }
-    pieces.into_iter().map(Piece::Written).collect()
-}
-
 /// One replacement of a draft: `range` of the text becomes its pieces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Replacement {
@@ -644,7 +626,7 @@ fn intended_tokens<'a>(
                 out.extend(
                     (0..lexed.len())
                         .filter(|&i| significant(lexed.kind(i)))
-                        .map(|i| (lexed.kind(i), lexed.text(new, i))),
+                        .flat_map(|i| halves(lexed.kind(i), lexed.text(new, i))),
                 );
             }
         }
@@ -674,11 +656,22 @@ fn tokens_in(root: SyntaxNode<'_>, range: TextRange) -> Option<Vec<(K, &str)>> {
             if !range.contains_range(place) {
                 return None;
             }
-            out.push((token.kind(), token.text()));
+            out.extend(halves(token.kind(), token.text()));
         }
         at = token.next_token();
     }
     Some(out)
+}
+
+/// The token of `kind` and `text` as the token check compares it: a `>>`
+/// is two `>`, since it closes two type argument lists in a type (§2.6,
+/// D-430), where the parser splits it, and the lexer alone does not know.
+fn halves(kind: K, text: &str) -> impl Iterator<Item = (K, &str)> {
+    let (first, second) = match (kind, text.split_at_checked(1)) {
+        (K::SHR, Some((one, two))) => ((K::GT, one), Some((K::GT, two))),
+        _ => ((kind, text), None),
+    };
+    std::iter::once(first).chain(second)
 }
 
 /// Whether `edits` applied to `text`, the text of `tree`, which has

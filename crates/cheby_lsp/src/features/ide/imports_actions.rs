@@ -106,6 +106,7 @@ pub(crate) fn resolve(
         | ActionId::RemoveImport
         | ActionId::FillArms
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }

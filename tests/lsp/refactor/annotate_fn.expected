@@ -109,7 +109,8 @@
 == src/main.cheby:23:6 action Add the result type `String`
 {
   "actions": [
-    "Add the result type `String`"
+    "Add the result type `String`",
+    "Move `decorate` to the module"
   ],
   "answer": {
     "data": {

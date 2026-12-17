@@ -95,7 +95,11 @@ pub(crate) fn write(
         | RefactorOp::CaseToSubjectless
         | RefactorOp::SubjectlessToCase
         | RefactorOp::AnnotateBinding
-        | RefactorOp::AnnotateResult => None,
+        | RefactorOp::AnnotateResult
+        | RefactorOp::ExtractLet { .. }
+        | RefactorOp::ExtractFunction { .. }
+        | RefactorOp::InlineLet
+        | RefactorOp::PromoteLocalFn => None,
     };
     replacement.map(|r| vec![r]).ok_or_else(gone)
 }

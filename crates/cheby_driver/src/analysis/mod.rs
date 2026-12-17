@@ -66,7 +66,7 @@ pub use cheby_iface::{
 pub use cheby_package::{ModulePath, Target, Targets};
 pub use cheby_resolve::std_alias;
 pub use cheby_resolve::{
-    BodyRes, ImportItemRequest, ImportRequest, ImportTarget, ItemDef, ItemHelp, LocalDecl,
+    BodyRes, ImportItemRequest, ImportRequest, ImportTarget, ItemDef, ItemHelp, LocalDecl, LocalId,
     LocalKind, MissingItem, ModuleScope, Res, ResolvedModule, ScopeEntry, ScopeSource, StdItemName,
     StdItems, StdSuggestion, field_docs, item_docs,
 };

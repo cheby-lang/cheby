@@ -92,7 +92,11 @@ pub(crate) fn write(
         | RefactorOp::UseToCallback
         | RefactorOp::CallbackToUse
         | RefactorOp::AnnotateBinding
-        | RefactorOp::AnnotateResult => None,
+        | RefactorOp::AnnotateResult
+        | RefactorOp::ExtractLet { .. }
+        | RefactorOp::ExtractFunction { .. }
+        | RefactorOp::InlineLet
+        | RefactorOp::PromoteLocalFn => None,
     };
     let plan = plan.ok_or_else(gone)?;
     Ok(vec![plan.replacement(cx.tree, cx.fix.text)])

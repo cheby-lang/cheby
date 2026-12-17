@@ -288,6 +288,8 @@ pub(crate) fn server_capabilities(encoding: PositionEncoding) -> ServerCapabilit
         code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
             code_action_kinds: Some(vec![
                 CodeActionKind::QUICKFIX,
+                CodeActionKind::REFACTOR_EXTRACT,
+                CodeActionKind::REFACTOR_INLINE,
                 CodeActionKind::REFACTOR_REWRITE,
                 CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
                 CodeActionKind::from(FIX_ALL_KIND),
@@ -483,7 +485,7 @@ mod tests {
         assert_eq!(
             caps["codeActionProvider"],
             serde_json::json!({
-                "codeActionKinds": ["quickfix", "refactor.rewrite", "source.organizeImports", "source.fixAll.cheby", "source"],
+                "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline", "refactor.rewrite", "source.organizeImports", "source.fixAll.cheby", "source"],
                 "resolveProvider": true,
             })
         );

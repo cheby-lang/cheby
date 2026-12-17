@@ -1,0 +1,32 @@
+// @decisions: D-1426, D-2420, D-1401
+//! "Move `step` to the module" (D-2420): the locals it reads become its
+//! first parameters, passed at every call, and its comment goes with it. It
+//! is not offered for one that is used as a value and reads a local.
+
+import std::list
+
+fn total(xs: List<Int>, scale: Int) -> Int {
+  // Adds up the rest.
+  fn step(rest, sum) {
+    case rest {
+      [] => sum
+      [x, ..tail] => step(tail, sum + x * scale)
+    }
+  }
+  step(xs, 0)
+}
+
+fn shifted(xs: List<Int>, by: Int) -> List<Int> {
+  fn shift(x: Int) -> Int {
+    x + by
+  }
+  list::map(xs, shift)
+}
+
+fn main() {
+  assert total([1, 2], 3) == 9
+  assert shifted([1], 2) == [3]
+}
+//> 10:3 codeAction refactor.extract
+//> 10:3 action Move `step` to the module
+//> 20:6 noAction Move `shift` to the module

@@ -1,0 +1,31 @@
+// @decisions: D-1426, D-2419, D-498
+//! "Inline `x`" (D-2419), from the `let` and from a use: a call moves to
+//! its one use in the next statement, and a short quiet value to every use,
+//! in parentheses where an operator needs them. It is not offered where a
+//! call would run later than it did (D-498).
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn twice(n: Int) -> Int {
+  n * 2
+}
+
+fn main() {
+  let point = Point { x: 1, y: 2 }
+  let side = point.x
+  let total = side + point.y
+  let scaled = total * 3
+  let late = twice(scaled)
+  let once = twice(1)
+  let text = "{side}"
+  assert once + late == 20
+  assert text == "1"
+}
+//> 18:7 codeAction refactor.inline
+//> 18:7 action Inline `side`
+//> 19:7 action Inline `total`
+//> 21:7 noAction Inline `late`
+//> 24:10 noAction Inline `once`

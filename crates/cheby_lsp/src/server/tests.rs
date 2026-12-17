@@ -322,7 +322,7 @@ fn advertised(encoding: &str) -> Value {
         "documentFormattingProvider": true,
         "documentRangeFormattingProvider": true,
         "codeActionProvider": {
-            "codeActionKinds": ["quickfix", "refactor.rewrite", "source.organizeImports", "source.fixAll.cheby", "source"],
+            "codeActionKinds": ["quickfix", "refactor.extract", "refactor.inline", "refactor.rewrite", "source.organizeImports", "source.fixAll.cheby", "source"],
             "resolveProvider": true,
         },
         "executeCommandProvider": { "commands": [

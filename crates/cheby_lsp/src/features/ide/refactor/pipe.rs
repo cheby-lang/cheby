@@ -242,7 +242,11 @@ pub(crate) fn write(
         | RefactorOp::CaseToSubjectless
         | RefactorOp::SubjectlessToCase
         | RefactorOp::AnnotateBinding
-        | RefactorOp::AnnotateResult => return Err(gone()),
+        | RefactorOp::AnnotateResult
+        | RefactorOp::ExtractLet { .. }
+        | RefactorOp::ExtractFunction { .. }
+        | RefactorOp::InlineLet
+        | RefactorOp::PromoteLocalFn => return Err(gone()),
     };
     Ok(vec![replacement])
 }

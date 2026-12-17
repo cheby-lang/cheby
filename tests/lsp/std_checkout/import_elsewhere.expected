@@ -45,6 +45,7 @@
 {
   "actions": [
     "Use `probe_only::only_in_the_checkout` and import `std::probe_only`",
+    "Generate function `only_in_the_checkout`",
     "Explain E0042"
   ],
   "answer": {

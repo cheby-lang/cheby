@@ -28,6 +28,7 @@
 == src/main.cheby:16:23 action Rewrite as a pipe
 {
   "actions": [
+    "Inline `n`",
     "Rewrite as a pipe"
   ],
   "answer": {

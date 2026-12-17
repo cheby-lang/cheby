@@ -86,6 +86,10 @@ pub(crate) struct Action {
 pub(crate) enum ActionKind {
     /// `quickfix`: a fix of a diagnostic, and Explain.
     QuickFix,
+    /// `refactor.extract`: code moved to a `let` or a function (D-1426).
+    RefactorExtract,
+    /// `refactor.inline`: a `let` written at its uses (D-1426).
+    RefactorInline,
     /// `refactor.rewrite`: a rewrite such as "Use a field path".
     RefactorRewrite,
     /// `source.organizeImports` (D-1691).
@@ -155,6 +159,14 @@ pub(crate) enum ActionId {
         interface: String,
         /// The one function, or `None` for all of them.
         function: Option<String>,
+    },
+    /// Generate the function that the unresolved path at the range calls
+    /// (`generate`, D-2421).
+    GenerateFn {
+        /// The module it goes into, as its path.
+        module: String,
+        /// Its name.
+        name: String,
     },
     /// Raise `item` of `module` to the visibility a use needs (`stubs`,
     /// D-1706).
@@ -631,6 +643,10 @@ mod tests {
             RefactorOp::GuardToCase,
             RefactorOp::CaseToSubjectless,
             RefactorOp::SubjectlessToCase,
+            RefactorOp::ExtractLet { end: 4 },
+            RefactorOp::ExtractFunction { end: 4 },
+            RefactorOp::InlineLet,
+            RefactorOp::PromoteLocalFn,
         ];
         for op in ops {
             let id = ActionId::Refactor { op, at: 0 };

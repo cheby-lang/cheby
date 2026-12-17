@@ -240,6 +240,25 @@
     "data": {
       "hash": "<hash>",
       "id": {
+        "at": 282,
+        "kind": "refactor",
+        "op": {
+          "kind": "inlineLet"
+        }
+      },
+      "range": [
+        333,
+        333
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.inline",
+    "title": "Inline `square`"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
         "at": 325,
         "kind": "refactor",
         "op": {
@@ -304,6 +323,7 @@
     "Add the missing function `area`",
     "Add the missing function `scale`",
     "Add all missing functions",
+    "Inline `square`",
     "Rewrite as a pipe",
     "Explain E0063"
   ],

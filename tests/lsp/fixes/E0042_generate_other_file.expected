@@ -1,0 +1,178 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0042",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+      },
+      "message": "there is no value `area` in module `app::shape`\nnot found",
+      "range": {
+        "end": {
+          "character": 20,
+          "line": 11
+        },
+        "start": {
+          "character": 16,
+          "line": 11
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 14,
+                "line": 11
+              },
+              "start": {
+                "character": 9,
+                "line": 11
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "`app::shape`"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0042",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+      },
+      "message": "there is no value `area` in module `std::list`\nnot found",
+      "range": {
+        "end": {
+          "character": 19,
+          "line": 13
+        },
+        "start": {
+          "character": 15,
+          "line": 13
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 13,
+                "line": 13
+              },
+              "start": {
+                "character": 9,
+                "line": 13
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "`std::list`"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:12:17 action Generate function `area`
+{
+  "actions": [
+    "Generate function `area`",
+    "Rewrite as a pipe",
+    "Explain E0042"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "kind": "generateFn",
+        "module": "app::shape",
+        "name": "area"
+      },
+      "range": [
+        350,
+        350
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0042",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+        },
+        "message": "there is no value `area` in module `app::shape`\nnot found",
+        "range": {
+          "end": {
+            "character": 20,
+            "line": 11
+          },
+          "start": {
+            "character": 16,
+            "line": 11
+          }
+        },
+        "relatedInformation": [
+          {
+            "location": {
+              "range": {
+                "end": {
+                  "character": 14,
+                  "line": 11
+                },
+                "start": {
+                  "character": 9,
+                  "line": 11
+                }
+              },
+              "uri": "src/main.cheby"
+            },
+            "message": "`app::shape`"
+          }
+        ],
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "\n\nfn area(square: Shape) -> Int {\n  todo\n}",
+              "range": {
+                "end": {
+                  "character": 1,
+                  "line": 5
+                },
+                "start": {
+                  "character": 1,
+                  "line": 5
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/shape.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Generate function `area`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:14:16 noAction Generate function `area`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Explain E0042"
+  ]
+}

@@ -38,17 +38,15 @@
 //!   symbols whose name cannot reach the output in a copy of the example,
 //!   which must pass `cheby check` and print its `expected.stdout`.
 //! - `refactor_sweep/<name>` and `refactor_run/<name>`: the refactor
-//!   sweep (D-2168). The first lists `refactor.rewrite` at every name, `|>`,
-//!   `(`, `use`, `case` and `guard`, each listing after a wait for
-//!   `cheby/idle`, takes at most 3 offers of each kind and 20 in all,
-//!   round robin over the kinds, and puts each through the applied-edit
+//!   sweep (D-2168). The first lists `refactor` at every name, `|>`, `(`,
+//!   `use`, `case` and `guard`, and on expressions and statements (D-2422),
+//!   each listing after a wait for `cheby/idle`, takes at most 3 offers of
+//!   each kind and 32 in all, round robin over the kinds, and puts each through the applied-edit
 //!   check, then its reverse where one is offered on what it wrote, then
 //!   undoes both; any refusal fails it, a dropped comment or a new W0015
-//!   too. `refactor_sweep/030_shop_service` is pending while M4 is, so
-//!   there a failure shows only as "still failing" in the pending summary
-//!   or in a run with `CHEBY_PENDING=require`. The second applies 8, round
-//!   robin over the kinds, each in a copy of the example, which must pass
-//!   `cheby check` and print its `expected.stdout`.
+//!   too. The second applies 8, round robin over the kinds, each in a copy
+//!   of the example, which must pass `cheby check` and print its
+//!   `expected.stdout`.
 //! - `json_run/round_trip`: the types of `tests/fixtures/json_round_trip`
 //!   each get "Generate JSON functions", the edits put through the
 //!   applied-edit check as `refactor_sweep/*` does, and the package they
@@ -2279,8 +2277,8 @@ fn sweep_renames(env: &Env, dir: &Path, trial_name: &str, checks: bool) -> Resul
 }
 
 /// The trial of D-1677's process half for `ex`, or none for an example it
-/// leaves out: one that is only checked (030, whose `cheby check` fails
-/// before any rename), one that waits for real time (`timing`), and those
+/// leaves out: one that is only checked (030, a server that never ends),
+/// one that waits for real time (`timing`), and those
 /// of [`RENAME_RUN_SKIP`]. Ignored on Windows, where `cheby check` and
 /// `cheby run` build a JIT (D-545, D-641).
 fn rename_run_trial(
@@ -2602,7 +2600,7 @@ fn check_and_run(
 
 /// Refactors `refactor_sweep/*` applies per example, at most, each with
 /// its reverse where one is offered (G2-Q20, D-2168).
-const REFACTOR_SWEEP_BUDGET: usize = 20;
+const REFACTOR_SWEEP_BUDGET: usize = 32;
 /// Refactors `refactor_sweep/*` applies of each kind, at most (D-2168).
 const REFACTOR_SWEEP_PER_KIND: usize = 3;
 /// Refactors `refactor_run/*` applies and runs per example (D-2168).
@@ -2649,7 +2647,8 @@ fn refactor_session(env: &Env, dir: &Path) -> Result<RefactorSession, String> {
 }
 
 /// Every refactor listed at the points of `opened` that
-/// `editing::refactor_points` gives, each once, with a wait for
+/// `editing::refactor_points` gives and at the selections that
+/// `editing::refactor_selections` gives, each once, with a wait for
 /// `cheby/idle` before each listing (`editing::refactor_offers`).
 fn listed_refactors(
     client: &mut Client,
@@ -2661,7 +2660,15 @@ fn listed_refactors(
     for (_, uri, text) in opened {
         let lines = Lines::new(text, Bom::Counted);
         for at in editing::refactor_points(text) {
-            points.push((uri.clone(), lines.position(at, encoding)));
+            let at = lines.position(at, encoding);
+            points.push((uri.clone(), at, at));
+        }
+        for (start, end) in editing::refactor_selections(text) {
+            points.push((
+                uri.clone(),
+                lines.position(start, encoding),
+                lines.position(end, encoding),
+            ));
         }
     }
     editing::refactor_offers(&mut editing::Live { client, settle }, &points)
@@ -2710,8 +2717,9 @@ fn kind_lines(counts: &BTreeMap<String, KindCounts>, run: bool) -> Vec<String> {
         .collect()
 }
 
-/// G2-Q20's server half (D-2168): `refactor.rewrite` is listed at every
-/// name, `|>`, `(`, `use`, `case` and `guard` of the example at `dir`,
+/// G2-Q20's server half (D-2168): `refactor` is listed at every name,
+/// `|>`, `(`, `use`, `case` and `guard` of the example at `dir`, and on
+/// the selections of `editing::refactor_selections` (D-2422),
 /// after a wait for `cheby/idle` before each listing, so the offers are
 /// the same on every run. Of the refactors offered, at most
 /// [`REFACTOR_SWEEP_PER_KIND`] of each kind and [`REFACTOR_SWEEP_BUDGET`]

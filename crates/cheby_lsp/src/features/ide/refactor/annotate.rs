@@ -30,7 +30,7 @@ use super::guard::cut;
 use super::{Candidates, Offer, RefactorCx, RefactorOp, gone};
 use crate::features::ide::cursor::is_significant;
 use crate::features::ide::print::Printer;
-use crate::features::ide::rewrite::{Replacement, written_type};
+use crate::features::ide::rewrite::{Piece, Replacement};
 use crate::features::ide::{Refusal, scope};
 
 /// The offers at `at`: the binding's, then the function's.
@@ -66,7 +66,7 @@ pub(crate) fn write(
     let plan = plan(cx, op, node).ok_or_else(gone)?;
     Ok(vec![Replacement {
         range: TextRange::empty(plan.at),
-        pieces: written_type(&format!("{}{}", plan.mark.text(), plan.ty)),
+        pieces: vec![Piece::Written(format!("{}{}", plan.mark.text(), plan.ty))],
     }])
 }
 
@@ -134,7 +134,11 @@ fn plan(cx: &RefactorCx<'_>, op: RefactorOp, node: SyntaxNode<'_>) -> Option<Pla
         | RefactorOp::CaseToGuard
         | RefactorOp::GuardToCase
         | RefactorOp::CaseToSubjectless
-        | RefactorOp::SubjectlessToCase => return None,
+        | RefactorOp::SubjectlessToCase
+        | RefactorOp::ExtractLet { .. }
+        | RefactorOp::ExtractFunction { .. }
+        | RefactorOp::InlineLet
+        | RefactorOp::PromoteLocalFn => return None,
     };
     let source = Printer::new(&cx.fix.analyzed.snapshot, cx.fix.view)
         .type_source(ty, body.generics)

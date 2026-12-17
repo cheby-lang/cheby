@@ -5,6 +5,8 @@
     "codeActionProvider": {
       "codeActionKinds": [
         "quickfix",
+        "refactor.extract",
+        "refactor.inline",
         "refactor.rewrite",
         "source.organizeImports",
         "source.fixAll.cheby",

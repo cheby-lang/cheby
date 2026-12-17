@@ -4,7 +4,8 @@
 == src/main.cheby:7:7 action Add the type `Int`
 {
   "actions": [
-    "Add the type `Int`"
+    "Add the type `Int`",
+    "Inline `doubled`"
   ],
   "answer": {
     "data": {

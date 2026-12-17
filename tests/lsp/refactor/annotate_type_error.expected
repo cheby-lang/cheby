@@ -63,7 +63,8 @@
 == src/main.cheby:6:7 action Add the type `Int`
 {
   "actions": [
-    "Add the type `Int`"
+    "Add the type `Int`",
+    "Inline `n`"
   ],
   "answer": {
     "data": {
