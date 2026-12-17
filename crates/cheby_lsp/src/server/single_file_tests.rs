@@ -307,7 +307,8 @@ fn idle_generation_grows_across_a_session_that_ends() {
 fn stray_file_is_formatted_with_the_enclosing_package_name() {
     let package = Temp::package("single_format", &[("src/main.cheby", MAIN)]);
     let file = package.at("scripts/tool.cheby");
-    let text = "//! A tool.\n\nimport std::io\n\nimport app::b\n\nfn main() {\n  io::println(b::g())\n}\n";
+    let text =
+        "//! A tool.\n\nimport std::io\n\nimport app::b\n\nfn main() {\n  io::println(b::g())\n}\n";
     let (mut client, _) = Client::start(package.params(&json!({})), Vec::new());
     open(&client, &file, text, 1);
     let edits = client
