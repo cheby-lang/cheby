@@ -1,0 +1,12 @@
+// @decisions: D-1389, D-1401, D-1426, D-2406
+//! In a body with a type error a binding whose type is known still gets
+//! it, and one whose type is not gets no offer (D-2406).
+
+fn main() {
+  let n = 1
+  let wrong: String = n
+  let lost = missing(n)
+  assert wrong == "a" && lost == 2
+}
+//> 6:7 action Add the type `Int`
+//> 8:7 noAction Add the type `Int`

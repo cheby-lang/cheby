@@ -158,6 +158,7 @@
 {
   "actions": [
     "Wrap in `Some(…)`",
+    "Change the return type to `Int`",
     "Explain E0047"
   ],
   "answer": {

@@ -4,7 +4,9 @@
 //!
 //! [`provide`] lists the offers of every submodule at the [`Candidates`]
 //! the cursor or selection touches (D-2157): [`pipe`] for call and pipe,
-//! [`use_`] for `use` and callback, [`guard`] for `case` and guard.
+//! [`use_`] for `use` and callback, [`guard`] for `case` and guard,
+//! [`annotate`] for a type that the code leaves out. [`expand`] shows the
+//! same writers' code in hover.
 //! Listing builds no text and runs no `verify` (G2 plan §1.8). On resolve
 //! the frame calls [`resolve_checked`], which rebuilds the op at its node,
 //! writes it and checks the draft (`rewrite::check_draft`), then
@@ -27,6 +29,8 @@
 //! cannot resolve an edit (D-2156). A `const` initializer is a body like any other
 //! (D-2158).
 
+pub(crate) mod annotate;
+pub(crate) mod expand;
 pub(crate) mod guard;
 pub(crate) mod pipe;
 pub(crate) mod use_;
@@ -86,6 +90,10 @@ pub(crate) enum RefactorOp {
     CaseToSubjectless,
     /// "Rewrite as `case` on `b`" (D-2166).
     SubjectlessToCase,
+    /// "Add the type `T`" (D-2406).
+    AnnotateBinding,
+    /// "Add the result type `T`" (D-2406).
+    AnnotateResult,
 }
 
 /// The registry's provider: candidates by G2-Q9 (D-2157), offers from each
@@ -110,6 +118,7 @@ pub(crate) fn provide(
     let mut offers = pipe::offers(&rcx, &at);
     offers.extend(use_::offers(&rcx, &at));
     offers.extend(guard::offers(&rcx, &at));
+    offers.extend(annotate::offers(&rcx, &at));
     offers
         .into_iter()
         .filter(|offer| {
@@ -163,6 +172,8 @@ fn agrees(tree: &SyntaxTree, at: &Candidates<'_>, offer: &Offer) -> bool {
             at.case
         }
         RefactorOp::GuardToCase => at.guard,
+        RefactorOp::AnnotateBinding => at.binding,
+        RefactorOp::AnnotateResult => at.function,
     };
     listed.is_some_and(|node| node_at(tree, offer.at, offer.op) == Some(node))
 }
@@ -219,6 +230,9 @@ pub(crate) fn resolve_checked(
         | RefactorOp::GuardToCase
         | RefactorOp::CaseToSubjectless
         | RefactorOp::SubjectlessToCase => guard::write(&rcx, op, node)?,
+        RefactorOp::AnnotateBinding | RefactorOp::AnnotateResult => {
+            annotate::write(&rcx, op, node)?
+        }
     };
     if replacements.is_empty() {
         // A writer that answers nothing would resolve to an action with no
@@ -237,7 +251,9 @@ pub(crate) fn resolve_checked(
         | RefactorOp::CaseToGuard
         | RefactorOp::GuardToCase
         | RefactorOp::CaseToSubjectless
-        | RefactorOp::SubjectlessToCase => false,
+        | RefactorOp::SubjectlessToCase
+        | RefactorOp::AnnotateBinding
+        | RefactorOp::AnnotateResult => false,
     };
     if to_calls && adds_nested_calls(tree, cx.text, &drafted.edits) {
         return Err(Refusal(
@@ -264,7 +280,7 @@ pub(crate) fn resolve_checked(
 
 /// The node of `op`'s kind that starts at `at` in `tree`, the outermost
 /// of them (module doc): a `CALL_EXPR`, a pipe, a `USE_STMT`, a
-/// `CASE_EXPR` or a `GUARD_STMT`.
+/// `CASE_EXPR`, a `GUARD_STMT`, or what [`annotate`] writes a type in.
 fn node_at(tree: &SyntaxTree, at: TextSize, op: RefactorOp) -> Option<SyntaxNode<'_>> {
     let token = tree
         .root()
@@ -280,6 +296,11 @@ fn node_at(tree: &SyntaxTree, at: TextSize, op: RefactorOp) -> Option<SyntaxNode
             node.kind() == K::CASE_EXPR
         }
         RefactorOp::GuardToCase => node.kind() == K::GUARD_STMT,
+        RefactorOp::AnnotateBinding => matches!(
+            node.kind(),
+            K::LET_STMT | K::GUARD_STMT | K::USE_BINDER | K::PARAM
+        ),
+        RefactorOp::AnnotateResult => matches!(node.kind(), K::CLOSURE | K::LOCAL_FN),
     };
     token
         .parent()?
@@ -357,6 +378,12 @@ pub(crate) struct Candidates<'t> {
     pub guard: Option<SyntaxNode<'t>>,
     /// A selection that covers exactly one argument of `call`.
     pub argument: Option<SyntaxNode<'t>>,
+    /// A `let`, a `use` binder or a local parameter whose pattern, or
+    /// `let`, the cursor touches ([`annotate`]).
+    pub binding: Option<SyntaxNode<'t>>,
+    /// A closure or a local function whose `fn`, name or parentheses the
+    /// cursor touches ([`annotate`]).
+    pub function: Option<SyntaxNode<'t>>,
 }
 
 impl Candidates<'_> {
@@ -367,6 +394,8 @@ impl Candidates<'_> {
             && self.use_stmt.is_none()
             && self.case.is_none()
             && self.guard.is_none()
+            && self.binding.is_none()
+            && self.function.is_none()
     }
 }
 
@@ -409,6 +438,7 @@ pub(crate) fn candidates(tree: &SyntaxTree, range: TextRange) -> Candidates<'_> 
         }
         if significant(token.kind()) {
             own(token, &mut found);
+            annotate::own(token, &mut found);
         }
         at = token.next_token();
     }

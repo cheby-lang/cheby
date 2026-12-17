@@ -90,7 +90,9 @@ pub(crate) fn write(
         | RefactorOp::StageToCall { .. }
         | RefactorOp::PipelineToCalls
         | RefactorOp::UseToCallback
-        | RefactorOp::CallbackToUse => None,
+        | RefactorOp::CallbackToUse
+        | RefactorOp::AnnotateBinding
+        | RefactorOp::AnnotateResult => None,
     };
     let plan = plan.ok_or_else(gone)?;
     Ok(vec![plan.replacement(cx.tree, cx.fix.text)])
@@ -457,7 +459,7 @@ fn from_subjectless<'t>(cx: &RefactorCx<'_>, case: SyntaxNode<'t>) -> Option<Pla
 
 /// `text` for a title (D-2159, D-2180): its white space runs as one space,
 /// cut at 30 characters, code points, with `…` after.
-fn cut(text: &str) -> String {
+pub(super) fn cut(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= 30 {
         return flat;

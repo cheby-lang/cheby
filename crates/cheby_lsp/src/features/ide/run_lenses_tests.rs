@@ -319,10 +319,10 @@ fn one_command_its_lenses() {
     );
 }
 
-/// A test marked `@target(js)` exists only on `js`, which `cheby test` never runs
-/// (D-597), and a `main` marked so is no `main` for `cheby run` (D-1333):
-/// neither gets a lens. A module whose `@!target(js)` leaves out `native`,
-/// and a package whose `targets` do, get none at all.
+/// A test or a `main` marked `@target(js)` exists only on `js`, where
+/// `cheby test` and `cheby run` find it with `--target js` alone (D-597,
+/// D-1333, D-2410). So do those of a module whose `@!target(js)` leaves out
+/// `native`, and of a package whose `targets` do.
 #[test]
 fn not_on_native() {
     let main = "//! Targets.
@@ -354,19 +354,35 @@ test \"on js\" {
 }
 ";
     let pkg = Pkg::new("run_targets", &[("main.cheby", main), ("web.cheby", web)]);
-    let on: Vec<String> = pkg
-        .lenses("main.cheby", &both())
-        .into_iter()
-        .map(|lens| lens.on)
-        .collect();
-    assert_eq!(on, ["\"on native\""]);
-    assert_eq!(pkg.lenses("web.cheby", &both()), NONE);
+    let commands = |pkg: &Pkg, file: &str| -> Vec<String> {
+        pkg.lenses(file, &both())
+            .into_iter()
+            .map(|lens| lens.argv.join(" "))
+            .collect()
+    };
+    assert_eq!(
+        commands(&pkg, "main.cheby"),
+        [
+            "cheby run --target js app",
+            "cheby test --target js --module app app \"only on js\"",
+            "cheby test --module app app \"on native\"",
+        ]
+    );
+    assert_eq!(
+        commands(&pkg, "web.cheby"),
+        ["cheby test --target js --module app::web app::web \"on js\""]
+    );
     let js = Pkg::with_manifest(
         "run_js_package",
         Some("name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"js\"]\n"),
         &[("main.cheby", ROOT), ("util.cheby", UTIL)],
     );
-    assert_eq!(js.lenses("main.cheby", &both()), NONE);
+    let lenses = commands(&js, "main.cheby");
+    assert_eq!(lenses.len(), 2, "{lenses:?}");
+    assert!(
+        lenses.iter().all(|line| line.contains(" --target js ")),
+        "{lenses:?}"
+    );
 }
 
 /// The std base's snapshot, which a std document opened in a package's

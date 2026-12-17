@@ -4,7 +4,8 @@
 == src/main.cheby:6:4 action Rewrite as `case`
 {
   "actions": [
-    "Rewrite as `case`"
+    "Rewrite as `case`",
+    "Add the type `Option<Int>`"
   ],
   "answer": {
     "data": {

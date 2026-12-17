@@ -1,0 +1,95 @@
+== diagnostics
+{}
+
+== src/main.cheby:20:4 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "Short for:\n```cheby\nwith(n, fn(x) {\n  // ^ hover\n  x + 1\n})\n```"
+  },
+  "range": {
+    "end": {
+      "character": 5,
+      "line": 19
+    },
+    "start": {
+      "character": 2,
+      "line": 19
+    }
+  }
+}
+
+== src/main.cheby:26:7 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "Short for:\n```cheby\ncase n {\n  Some(x) => {\n    // …\n  }\n  _ => {\n    //^ hover\n    0\n  }\n}\n```"
+  },
+  "range": {
+    "end": {
+      "character": 11,
+      "line": 25
+    },
+    "start": {
+      "character": 6,
+      "line": 25
+    }
+  }
+}
+
+== src/main.cheby:40:4 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "Short for:\n```cheby\ncase n > 0 {\n  False => {\n    // ^ hover\n    0\n  }\n  True => {\n    n\n  }\n}\n```"
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 39
+    },
+    "start": {
+      "character": 2,
+      "line": 39
+    }
+  }
+}
+
+== src/main.cheby:48:13 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "Short for:\n```cheby\ntwice(n)\n```"
+  },
+  "range": {
+    "end": {
+      "character": 14,
+      "line": 47
+    },
+    "start": {
+      "character": 12,
+      "line": 47
+    }
+  }
+}
+
+== src/main.cheby:48:22 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "Short for:\n```cheby\nadd(1, twice(n))\n```"
+  },
+  "range": {
+    "end": {
+      "character": 23,
+      "line": 47
+    },
+    "start": {
+      "character": 21,
+      "line": 47
+    }
+  }
+}
+
+== src/main.cheby:51:20 hover
+null

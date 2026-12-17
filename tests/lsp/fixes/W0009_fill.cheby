@@ -1,0 +1,33 @@
+// @decisions: D-1388, D-1393, D-1426, D-1736, D-2407
+//! W0009 offers each local in scope whose type is the one the `todo`'s
+//! context expects, the innermost first, with no name that starts with
+//! `_`. A `todo` with no expected type, or with no such local, gets none.
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn pick(first: Int, label: String, _unused: Int) -> Int {
+  let second = first + 1
+  let point = Point { x: todo, y: second }
+  let third = todo
+  let text: Float = todo as "a size"
+  assert label == "{text}" && third == 1
+  point.x
+}
+
+fn inner(xs: List<Int>, start: Int) -> List<Int> {
+  let apply = fn(x: Int, f: fn(Int) -> Int) { f(x) }
+  let _ = apply(start, fn(n) { todo })
+  todo as "the list"
+}
+
+fn main() {
+  assert pick(1, "a", 2) == 1 && inner([], 1) == []
+}
+//> 13:26 action Fill with `second`
+//> 14:15 noAction Fill with `first`
+//> 15:21 noAction Fill with `first`
+//> 22:32 action Fill with `n`
+//> 23:3 action Fill with `xs`
