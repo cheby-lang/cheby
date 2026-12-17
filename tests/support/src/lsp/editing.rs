@@ -3964,7 +3964,6 @@ mod tests {
         // none three, and the two of a kind are 0 and 50, not 0 and 34.
         let many: Vec<(String, (usize, usize))> = REFACTOR_OPS
             .iter()
-            .take(10)
             .enumerate()
             .flat_map(|(k, op)| (0..100).map(move |n| ((*op).to_owned(), (k, n))))
             .collect();
@@ -3979,7 +3978,7 @@ mod tests {
             assert_eq!(of_kind, [0, 50], "kind {k}");
         }
         // Eight picks over sixteen kinds: the first eight from kind 0, and the
-        // last six reached from kind 8.
+        // last eight from kind 8.
         let kinds_of = |first: usize| -> Vec<usize> {
             sample_by_kind(&many, 8, 8, first)
                 .into_iter()
@@ -3987,7 +3986,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(kinds_of(0), [0, 1, 2, 3, 4, 5, 6, 7]);
-        assert_eq!(kinds_of(8), [8, 9, 10, 11, 12, 13, 0, 1]);
+        assert_eq!(kinds_of(8), [8, 9, 10, 11, 12, 13, 14, 15]);
         assert_eq!(sample_by_kind::<u8>(&[], 3, 20, 0), Vec::<u8>::new());
     }
 
