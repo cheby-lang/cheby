@@ -14,6 +14,7 @@ pub(crate) mod implementation;
 pub(crate) mod inlay;
 pub(crate) mod lens;
 pub(crate) mod links;
+pub(crate) mod memory;
 pub(crate) mod nav;
 pub(crate) mod rename;
 pub(crate) mod selection;

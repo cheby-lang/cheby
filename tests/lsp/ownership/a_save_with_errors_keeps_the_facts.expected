@@ -1,0 +1,87 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Int`, found `String`",
+      "range": {
+        "end": {
+          "character": 13,
+          "line": 9
+        },
+        "start": {
+          "character": 10,
+          "line": 9
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 7,
+                "line": 9
+              },
+              "start": {
+                "character": 6,
+                "line": 9
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "the left operand of `+` has type `Int`"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:8:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn both(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `app`."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 7
+    },
+    "start": {
+      "character": 3,
+      "line": 7
+    }
+  }
+}
+
+== src/main.cheby:13:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn pair(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `app`.\n\nMemory: 1 allocation.\n\nThese memory facts are from the last save: the package has changed since."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 12
+    },
+    "start": {
+      "character": 3,
+      "line": 12
+    }
+  }
+}
+
+== src/main.cheby inlayHint
+[
+  "15:9 - ` allocates` tooltip `Building a tuple of 2 allocates: no value of the same size dies before it. These memory facts are from the last save: the package has changed since.`",
+  "19:9 type `: Int`",
+  "19:12 type `: Int`",
+  "20:9 type `: Int`",
+  "20:12 type `: Int`"
+]

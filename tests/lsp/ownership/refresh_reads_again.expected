@@ -1,0 +1,27 @@
+== diagnostics
+{}
+
+== execute cheby.refreshOwnership src/main.cheby
+{
+  "answer": null,
+  "showDocument": [],
+  "showMessage": []
+}
+
+== src/main.cheby:7:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn pair(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `lsp_test`.\n\nMemory: 1 allocation."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 6
+    },
+    "start": {
+      "character": 3,
+      "line": 6
+    }
+  }
+}

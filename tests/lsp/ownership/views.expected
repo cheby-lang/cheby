@@ -1,0 +1,92 @@
+== diagnostics
+{}
+
+== execute cheby.showOwnership src/main.cheby pair
+{
+  "answer": null,
+  "showDocument": [
+    {
+      "takeFocus": true,
+      "text": [
+        "# Memory facts of `lsp_test`",
+        "",
+        "## `pair`, line 9",
+        "",
+        "- Memory: 1 allocation.",
+        "- 12:3: Building a tuple of 2 allocates: no value of the same size dies before it.",
+        ""
+      ],
+      "uri": "<cache>/lsp/explain/memory/lsp_test.pair.md"
+    }
+  ],
+  "showMessage": []
+}
+
+== execute cheby.showOwnership src/main.cheby gone
+{
+  "answer": null,
+  "showDocument": [],
+  "showMessage": [
+    "info: cheby: there are no memory facts for this text. They are read when a package with no errors is saved."
+  ]
+}
+
+== execute cheby.showOwnershipReport src/main.cheby
+{
+  "answer": null,
+  "showDocument": [
+    {
+      "takeFocus": true,
+      "text": [
+        "# Memory facts of `lsp_test`",
+        "",
+        "## `pair`, line 9",
+        "",
+        "- Memory: 1 allocation.",
+        "- 12:3: Building a tuple of 2 allocates: no value of the same size dies before it.",
+        "",
+        "## `main`, line 18",
+        "",
+        "- Releases `a` on line 21, `b` on line 21.",
+        ""
+      ],
+      "uri": "<cache>/lsp/explain/memory/report.md"
+    }
+  ],
+  "showMessage": []
+}
+
+== src/main.cheby:9:6 viewOwnership
+[
+  "# Memory facts of `lsp_test`",
+  "",
+  "## `pair`, line 9",
+  "",
+  "- Memory: 1 allocation.",
+  "- 12:3: Building a tuple of 2 allocates: no value of the same size dies before it.",
+  ""
+]
+
+== src/main.cheby:9:6 viewMir
+[
+  "fn lsp_test::pair(_0: value) -> value check str#0 {",
+  "  entry unwind bb2",
+  "  str#0 = \"src/main.cheby:9:4\"",
+  "bb0:",
+  "  dup _0",
+  "  _1: value = alloc tuple/2(_0, _0) ; unwind bb3",
+  "  return _1",
+  "bb1:",
+  "  resume",
+  "bb2:",
+  "  drop _0",
+  "  goto bb1()",
+  "bb3:",
+  "  drop _0",
+  "  goto bb2()",
+  "}",
+  ""
+]
+
+== src/main.cheby:14:4 viewOwnership
+null

@@ -33,6 +33,7 @@ use crate::features::handlers::edit::EditCaps;
 use crate::features::handlers::explain::{EXPLAIN_COMMAND, NOOP_COMMAND};
 use crate::features::handlers::folding::FoldingCaps;
 use crate::features::handlers::hover::HoverCaps;
+use crate::features::handlers::memory::{REFRESH_COMMAND, REPORT_COMMAND, SHOW_COMMAND};
 use crate::features::handlers::nav::LinkCaps;
 use crate::features::handlers::signature::SignatureCaps;
 use crate::features::handlers::symbols::SymbolCaps;
@@ -66,6 +67,9 @@ pub(crate) struct ClientCaps {
     pub work_done_progress: bool,
     /// `experimental.chebyIdle`: the client takes `cheby/idle` (D-1415).
     pub idle_notification: bool,
+    /// `experimental.chebyOwnershipStatus`: the client takes
+    /// `cheby/ownershipStatus` (D-1378, D-2380).
+    pub ownership_status: bool,
     /// `textDocument.documentSymbol`: what an outline may hold.
     pub symbols: SymbolCaps,
     /// `textDocument.foldingRange`: what a fold may be.
@@ -226,6 +230,7 @@ impl ClientCaps {
             code_lens_refresh: flag("/capabilities/workspace/codeLens/refreshSupport"),
             work_done_progress: flag("/capabilities/window/workDoneProgress"),
             idle_notification: flag("/capabilities/experimental/chebyIdle"),
+            ownership_status: flag("/capabilities/experimental/chebyOwnershipStatus"),
             symbols: SymbolCaps::from_params(params),
             folding: FoldingCaps::from_params(params),
             hover: HoverCaps::from_params(params),
@@ -249,8 +254,9 @@ impl ClientCaps {
 /// with open, close and save, which is what diagnostics need, the requests
 /// of `routes` (plan §1.10), and workspace folders with their changes
 /// (A §6.5). Code actions are quick fixes, rewrites and source actions,
-/// resolved lazily (D-1683). The commands are `cheby.explain` and
-/// `cheby.noop`, a lens's that does nothing (D-1378, D-1693, D-2149).
+/// resolved lazily (D-1683). The commands are the five of D-1378:
+/// `cheby.explain`, `cheby.noop`, a lens's that does nothing (D-1693,
+/// D-2149), and the three of the memory facts.
 /// Code lenses have no resolve (D-2149). Completion triggers on `.`, `:`, `@` and `>` and resolves
 /// its items' docs later, signature help triggers on `(` and `,`
 /// (D-1379, X §9.2), and inlay hints are whole when sent (plan §1.10).
@@ -289,7 +295,15 @@ pub(crate) fn server_capabilities(encoding: PositionEncoding) -> ServerCapabilit
             resolve_provider: Some(true),
         })),
         execute_command_provider: Some(ExecuteCommandOptions {
-            commands: vec![EXPLAIN_COMMAND.to_owned(), NOOP_COMMAND.to_owned()],
+            commands: [
+                EXPLAIN_COMMAND,
+                NOOP_COMMAND,
+                SHOW_COMMAND,
+                REPORT_COMMAND,
+                REFRESH_COMMAND,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             work_done_progress_options: WorkDoneProgressOptions::default(),
         }),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
@@ -473,7 +487,13 @@ mod tests {
         );
         assert_eq!(
             caps["executeCommandProvider"],
-            serde_json::json!({ "commands": ["cheby.explain", "cheby.noop"] })
+            serde_json::json!({ "commands": [
+                "cheby.explain",
+                "cheby.noop",
+                "cheby.showOwnership",
+                "cheby.showOwnershipReport",
+                "cheby.refreshOwnership",
+            ] })
         );
         assert_eq!(
             caps["codeLensProvider"],

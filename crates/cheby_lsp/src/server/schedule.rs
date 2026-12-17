@@ -473,7 +473,7 @@ impl Server {
             return;
         };
         let target = QueryTarget::Snapshot(Arc::clone(&served.analyzed));
-        let env = self.with_constants(parked.env, &parked.root);
+        let env = self.with_results(parked.env, &parked.root);
         let env = self.with_reports(env, &parked.root);
         self.start_query(parked.id, parked.route, parked.params, target, env);
     }

@@ -2315,7 +2315,8 @@ pub fn moved_offset(
 /// `answer`, each `window/showDocument`'s params with its path as goldens
 /// show it, and the `window/showMessage` lines the server sent before it.
 /// A document `cheby.explain` opened must hold the explanation that
-/// `cheby explain` prints for the code it was given.
+/// `cheby explain` prints for the code it was given, and any other shows
+/// its lines as `text`.
 ///
 /// # Errors
 ///
@@ -2333,23 +2334,25 @@ pub fn execute_block(
         Ok(value) => value,
         Err(e) => json!({ "error": { "code": e.code, "message": e.message } }),
     };
-    let documents = client.take_shown_documents();
+    let mut documents = client.take_shown_documents();
     let messages = shown_messages(&client.take_where(is_show_message));
-    if command == EXPLAIN_COMMAND {
-        let code = arguments
-            .first()
+    let code = arguments
+        .first()
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    for document in &mut documents {
+        let uri = document
+            .get("uri")
             .and_then(Value::as_str)
-            .unwrap_or_default();
-        for document in &documents {
-            let uri = document
-                .get("uri")
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("a `window/showDocument` with no URI: {document}"))?;
-            let path = super::uri::uri_to_path(uri)
-                .ok_or_else(|| format!("`window/showDocument` of {uri}, which is no file"))?;
-            let written = std::fs::read_to_string(&path)
-                .map_err(|e| format!("the explanation at {}: {e}", path.display()))?;
+            .ok_or_else(|| format!("a `window/showDocument` with no URI: {document}"))?;
+        let path = super::uri::uri_to_path(uri)
+            .ok_or_else(|| format!("`window/showDocument` of {uri}, which is no file"))?;
+        let written = std::fs::read_to_string(&path)
+            .map_err(|e| format!("the text at {}: {e}", path.display()))?;
+        if command == EXPLAIN_COMMAND {
             same_explanation(code, &written)?;
+        } else if let Some(map) = document.as_object_mut() {
+            map.insert("text".to_owned(), text_lines(&written));
         }
     }
     Ok(json!({
@@ -2357,6 +2360,12 @@ pub fn execute_block(
         "showDocument": client.normalize(&Value::Array(documents)),
         "showMessage": messages,
     }))
+}
+
+/// `answer`, a text as the array of its lines, anything else as it is.
+#[must_use]
+pub fn answer_lines(answer: &Value) -> Value {
+    answer.as_str().map_or_else(|| answer.clone(), text_lines)
 }
 
 /// The block of an `explain CODE` step: `cheby/explain`'s answer's `code`

@@ -197,6 +197,7 @@ pub(crate) mod tests {
             std: &crate::features::stdlib::StdService::none(),
             uris: &crate::text::uri::UriMap::new(),
             constants: None,
+            memory: crate::features::MemoryByRoot::new(),
             reports: None,
         };
         f(&cx)

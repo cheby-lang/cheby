@@ -172,6 +172,7 @@ impl Env {
             cancel: &self.cancel,
             std: &self.std,
             constants: None,
+            memory: crate::features::MemoryByRoot::new(),
             uris: &self.uris,
             reports: reports.map(Arc::new),
         }

@@ -24,6 +24,9 @@ pub(crate) enum Effect {
     /// as a stale closed file or a new module (D-1389, D-1669), before any
     /// watcher or sweep reported it (D-1443).
     Sweep { root: PathBuf },
+    /// The ownership job runs again now for the package of the document or
+    /// root `path`, or for every package: `cheby.refreshOwnership`.
+    RefreshOwnership { path: Option<PathBuf> },
 }
 
 impl Effect {
@@ -55,6 +58,7 @@ impl Server {
                 self.request(method, params, Outgoing::Ignore);
             }
             Effect::Sweep { root } => self.sweep_now(&root),
+            Effect::RefreshOwnership { path } => self.refresh_ownership(path.as_deref()),
         }
     }
 

@@ -1,0 +1,16 @@
+// @decisions: D-1376, D-1422
+// @requests: inlayHint, viewOwnership, viewMir
+// @settings: {"ownership": {"enabled": false, "inlays": "all"}}
+// @steps: idle, execute cheby.showOwnershipReport
+//! With `ownership.enabled` off no run reads the facts, so nothing shows
+//! them, the views are `null`, and the command says that there are none.
+
+fn pair(n: Int) -> (Int, Int) {
+  // ^ hover
+  (n, n)
+}
+
+fn main() {
+  let (a, b) = pair(1)
+  assert a == b
+}

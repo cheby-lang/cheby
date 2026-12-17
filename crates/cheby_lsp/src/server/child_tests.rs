@@ -10,7 +10,7 @@
 use cheby_driver::analysis::{ModulePath, SymbolNs, TextOrigin, exact_key};
 
 use super::*;
-use crate::child::wire::{FileHash, Sections, WireHash, WireRange, WireValue};
+use crate::child::wire::{FileHash, WireHash, WireRange, WireValue};
 
 /// A package session's kind, for `Children::status`.
 const PKG: &PackageKind = &PackageKind::Package;
@@ -109,6 +109,7 @@ fn env(analyzing: &BTreeSet<PathBuf>) -> ChildEnv<'_> {
     ChildEnv {
         exe: None,
         evaluate: true,
+        ownership: false,
         timeout: Duration::from_secs(60),
         target: None,
         progress: true,

@@ -1,0 +1,45 @@
+// @decisions: D-1412
+// @requests: inlayHint
+// @rewrite: crlf
+// @settings: {"ownership": {}}
+// @steps: idle
+//! `default_hints` in a file whose lines end with a carriage return and
+//! a line feed: the facts' offsets are in normalized text, so each hint
+//! ends the same expression.
+
+import std::list
+
+type Dot {
+  Dot(Int),
+}
+
+fn both(dot: Dot) -> (Dot, Dot) {
+  let Dot(n) = dot
+  let twin = Dot(n + 1)
+  (twin, dot)
+}
+
+fn twice(items: List<Int>) -> (List<Int>, List<Int>) {
+  let more = list::append(items, [1])
+  (more, items)
+}
+
+fn sum(items: List<Int>) -> Int {
+  case items {
+    [] => 0
+    [first, ..rest] => first + sum(rest)
+  }
+}
+
+fn count(items: List<Int>, seen: Int) -> Int {
+  case items {
+    [] => seen
+    [_, ..rest] => count(rest, seen + 1)
+  }
+}
+
+fn main() {
+  let (a, b) = twice([1])
+  let (Dot(c), Dot(d)) = both(Dot(1))
+  assert sum(a) + count(b, 0) + c + d > 0
+}

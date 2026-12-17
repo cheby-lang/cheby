@@ -81,6 +81,7 @@ fn run_lenses(
         provides: false,
         client_commands: commands,
         root,
+        memory: None,
     };
     provide(&cx)
         .into_iter()
@@ -574,6 +575,7 @@ fn handler_starts_no_child() {
             std: &crate::features::stdlib::StdService::none(),
             uris: &crate::text::uri::UriMap::new(),
             constants: None,
+            memory: crate::features::MemoryByRoot::new(),
             reports: None,
         };
         code_lens(&cx, &pkg.analyzed, params.clone()).expect("an answer")
@@ -651,6 +653,7 @@ test \"shows\" {
         provides: false,
         client_commands: &commands,
         root: Some(snapshot.root()),
+        memory: None,
     };
     let titles: Vec<String> = lenses(&cx).into_iter().map(|lens| lens.title).collect();
     assert_eq!(titles, ["satisfies Show", "▶ Run", "▶ Run test"]);
@@ -712,6 +715,7 @@ test \"shows\" {
         provides: false,
         client_commands: &commands,
         root: Some(&root),
+        memory: None,
     };
     let titles: Vec<String> = lenses(&cx).into_iter().map(|lens| lens.title).collect();
     assert_eq!(titles, ["satisfies Show"]);
