@@ -18,14 +18,30 @@ pub(crate) const GITIGNORE: &str = "build/\n";
 /// `cheby_package` refuses in a manifest although it is a `LOWER` name.
 const RESERVED_NAME: &str = "std";
 
+/// What `cheby new` writes besides the package itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Extras {
+    /// `AGENTS.md`, the guide for coding agents (D-1952).
+    pub guide: bool,
+    /// `docs/`, which GitHub Pages can publish, and the `[doc]` table that
+    /// makes `cheby doc` write there (D-2443).
+    pub docs: bool,
+}
+
 /// The `cheby.toml` of a new package `name` (D-097); a program's names no
-/// kind (D-1851).
-pub(crate) fn manifest(name: &str, kind: Kind) -> String {
+/// kind (D-1851), and with `docs` the table `[doc]` names the directory of
+/// the pages (D-2443).
+pub(crate) fn manifest(name: &str, kind: Kind, docs: bool) -> String {
     let kind = match kind {
         Kind::Program => "",
         Kind::Library => "kind = \"library\"\n",
     };
-    format!("name = \"{name}\"\nversion = \"0.1.0\"\n{kind}")
+    let docs = if docs {
+        "\n[doc]\noutput = \"docs\"\n"
+    } else {
+        ""
+    };
+    format!("name = \"{name}\"\nversion = \"0.1.0\"\n{kind}{docs}")
 }
 
 /// The `src/main.cheby` of a new package `name`: a `//!` comment and a
@@ -37,10 +53,11 @@ pub(crate) fn main_source(name: &str) -> String {
 }
 
 /// The `src/main.cheby` of a new library `name`: a `//!` comment, one
-/// `pub` function and its test (D-1872).
+/// `pub` function with an example in its doc comment (D-2443), and its test
+/// (D-1872).
 pub(crate) fn library_source(name: &str) -> String {
     format!(
-        "//! The {name} library.\n\n/// The sum of `a` and `b`.\npub fn add(a: Int, b: Int) -> Int {{\n  a + b\n}}\n\ntest \"add sums\" {{\n  assert add(1, 2) == 3\n}}\n"
+        "//! The {name} library.\n\n/// The sum of `a` and `b`.\n///\n/// ```cheby\n/// assert {name}::add(1, 2) == 3\n/// ```\npub fn add(a: Int, b: Int) -> Int {{\n  a + b\n}}\n\ntest \"add sums\" {{\n  assert add(-1, 1) == 0\n}}\n"
     )
 }
 
@@ -99,16 +116,17 @@ impl NewError {
 
 /// Creates the package `name` under `base` (the working directory when
 /// `base` is empty) with exactly `cheby.toml`, `src/main.cheby` and
-/// `.gitignore`, and with `guide` the guide for coding agents as `AGENTS.md`
-/// (D-1952). It runs no `git init` and prints nothing. An invalid name
+/// `.gitignore`, and what `extras` asks for: the guide for coding agents as
+/// `AGENTS.md` (D-1952), and `docs/` with a first page and the `.nojekyll`
+/// that makes GitHub Pages publish the files as they are (D-2443). It runs no `git init` and prints nothing. An invalid name
 /// or an existing path writes nothing.
 pub(crate) fn new_package(
     base: &Path,
     name: &str,
     kind: Kind,
-    guide: bool,
+    extras: Extras,
 ) -> Result<(), NewError> {
-    new_package_with(base, name, kind, guide, &mut write_new_file)
+    new_package_with(base, name, kind, extras, &mut write_new_file)
 }
 
 /// [`new_package`], with the function that writes each file, so that a
@@ -117,7 +135,7 @@ fn new_package_with(
     base: &Path,
     name: &str,
     kind: Kind,
-    guide: bool,
+    extras: Extras,
     write: &mut dyn FnMut(&Path, &str) -> std::io::Result<()>,
 ) -> Result<(), NewError> {
     if !cheby_driver::is_valid_name(name) {
@@ -155,7 +173,7 @@ fn new_package_with(
         });
     }
     let mut created = vec![Created::Dir(dir.clone())];
-    let filled = fill(&dir, name, kind, guide, write, &mut created);
+    let filled = fill(&dir, name, kind, extras, write, &mut created);
     if filled.is_err() {
         // Remove what this command created, the newest first. Anything
         // else found in the directory stays, and so does the directory
@@ -183,19 +201,24 @@ fn fill(
     dir: &Path,
     name: &str,
     kind: Kind,
-    guide: bool,
+    extras: Extras,
     write: &mut dyn FnMut(&Path, &str) -> std::io::Result<()>,
     created: &mut Vec<Created>,
 ) -> Result<(), NewError> {
     let shown = |rel: &str| format!("{name}/{rel}");
-    let src = dir.join("src");
-    std::fs::create_dir(&src).map_err(|error| NewError::Create {
-        path: shown("src"),
-        error,
-    })?;
-    created.push(Created::Dir(src));
+    for (rel, wanted) in [("src", true), ("docs", extras.docs)] {
+        if !wanted {
+            continue;
+        }
+        let path = dir.join(rel);
+        std::fs::create_dir(&path).map_err(|error| NewError::Create {
+            path: shown(rel),
+            error,
+        })?;
+        created.push(Created::Dir(path));
+    }
     let mut files = vec![
-        ("cheby.toml", manifest(name, kind)),
+        ("cheby.toml", manifest(name, kind, extras.docs)),
         (
             "src/main.cheby",
             match kind {
@@ -205,9 +228,13 @@ fn fill(
         ),
         (".gitignore", GITIGNORE.to_owned()),
     ];
-    if guide {
+    if extras.guide {
         // The guide for coding agents, as `cheby guide` prints it (D-1952).
         files.push((crate::guide::FILE, crate::guide::GUIDE.to_owned()));
+    }
+    if extras.docs {
+        files.push(("docs/index.html", cheby_doc::html::placeholder(name)));
+        files.push(("docs/.nojekyll", String::new()));
     }
     for (rel, text) in files {
         let path = rel
@@ -246,13 +273,19 @@ mod tests {
     use cheby_test_support::cache::FreshDir;
 
     use super::{
-        GITIGNORE, Kind, NewError, library_source, main_source, manifest, new_package,
+        Extras, GITIGNORE, Kind, NewError, library_source, main_source, manifest, new_package,
         new_package_with,
     };
 
     /// The widths CP2 chose from (D-1150); it chose 100, `cheby_fmt::WIDTH`
     /// (D-1252). The skeleton stays a fixed point at all three.
     const WIDTHS: [usize; 3] = [80, 100, 120];
+
+    /// Neither the guide nor `docs/`.
+    const BARE: Extras = Extras {
+        guide: false,
+        docs: false,
+    };
 
     /// The skeleton is a fixed point of the formatter at every measured
     /// width, the chosen one included, for short and long names (D-1032,
@@ -275,7 +308,7 @@ mod tests {
     #[test]
     fn cheby_new_skeleton_texts() {
         assert_eq!(
-            manifest("my_app", Kind::Program),
+            manifest("my_app", Kind::Program, false),
             "name = \"my_app\"\nversion = \"0.1.0\"\n"
         );
         assert_eq!(
@@ -297,12 +330,12 @@ mod tests {
     #[test]
     fn cheby_new_writes_exactly_three_files() {
         let base = FreshDir::create("cheby-new").unwrap();
-        new_package(base.path(), "my_app", Kind::Program, false).unwrap();
+        new_package(base.path(), "my_app", Kind::Program, BARE).unwrap();
         let dir = base.path().join("my_app");
         assert_eq!(names_in(&dir), [".gitignore", "cheby.toml", "src"]);
         assert_eq!(names_in(&dir.join("src")), ["main.cheby"]);
         let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
-        assert_eq!(read("cheby.toml"), manifest("my_app", Kind::Program));
+        assert_eq!(read("cheby.toml"), manifest("my_app", Kind::Program, false));
         assert_eq!(read("src/main.cheby"), main_source("my_app"));
         assert_eq!(read(".gitignore"), GITIGNORE);
     }
@@ -313,7 +346,11 @@ mod tests {
     #[test]
     fn cheby_new_writes_the_guide() {
         let base = FreshDir::create("cheby-new-guide").unwrap();
-        new_package(base.path(), "my_app", Kind::Program, true).unwrap();
+        let extras = Extras {
+            guide: true,
+            docs: false,
+        };
+        new_package(base.path(), "my_app", Kind::Program, extras).unwrap();
         let dir = base.path().join("my_app");
         assert_eq!(
             names_in(&dir),
@@ -325,10 +362,58 @@ mod tests {
         );
     }
 
+    /// D-2443: with `docs/`, the manifest names it, and `cheby doc` may
+    /// replace the page in it.
+    #[test]
+    fn cheby_new_sets_up_the_docs() {
+        let base = FreshDir::create("cheby-new-docs").unwrap();
+        let extras = Extras {
+            guide: false,
+            docs: true,
+        };
+        new_package(base.path(), "geometry", Kind::Library, extras).unwrap();
+        let dir = base.path().join("geometry");
+        assert_eq!(names_in(&dir), [".gitignore", "cheby.toml", "docs", "src"]);
+        assert_eq!(names_in(&dir.join("docs")), [".nojekyll", "index.html"]);
+        let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
+        assert_eq!(
+            read("cheby.toml"),
+            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n\n\
+             [doc]\noutput = \"docs\"\n"
+        );
+        let page = read("docs/index.html");
+        let first = page.lines().next().unwrap();
+        assert!(first.contains(cheby_doc::html::MARKER), "{page}");
+        assert!(page.contains("<h1>geometry</h1>"), "{page}");
+    }
+
+    /// A failed write also removes `docs/`.
+    #[test]
+    fn cheby_new_failed_docs_are_removed() {
+        let base = FreshDir::create("cheby-new-docs").unwrap();
+        let mut write = |path: &Path, text: &str| {
+            if path.ends_with("docs/.nojekyll") {
+                return Err(std::io::Error::other("disk full"));
+            }
+            std::fs::write(path, text)
+        };
+        let extras = Extras {
+            guide: true,
+            docs: true,
+        };
+        let err =
+            new_package_with(base.path(), "my_app", Kind::Program, extras, &mut write).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "cannot create `my_app/docs/.nojekyll`: disk full"
+        );
+        assert_eq!(names_in(base.path()), Vec::<String>::new());
+    }
+
     #[test]
     fn cheby_new_library_writes_its_kind() {
         let base = FreshDir::create("cheby-new").unwrap();
-        new_package(base.path(), "geometry", Kind::Library, false).unwrap();
+        new_package(base.path(), "geometry", Kind::Library, BARE).unwrap();
         let dir = base.path().join("geometry");
         assert_eq!(names_in(&dir), [".gitignore", "cheby.toml", "src"]);
         let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
@@ -343,19 +428,19 @@ mod tests {
     #[test]
     fn cheby_new_name_errors() {
         let base = FreshDir::create("cheby-new").unwrap();
-        let err = new_package(base.path(), "MyApp", Kind::Program, false).unwrap_err();
+        let err = new_package(base.path(), "MyApp", Kind::Program, BARE).unwrap_err();
         assert_eq!(
             err.message(),
             "`MyApp` is not a valid package name: package names are lower-case identifiers, \
              such as `my_app`"
         );
         assert_eq!(err.help().as_deref(), Some("try `my_app`"));
-        let err = new_package(base.path(), "---", Kind::Program, false).unwrap_err();
+        let err = new_package(base.path(), "---", Kind::Program, BARE).unwrap_err();
         assert!(matches!(err, NewError::InvalidName { .. }));
         assert_eq!(err.help(), None);
-        let err = new_package(base.path(), "type", Kind::Program, false).unwrap_err();
+        let err = new_package(base.path(), "type", Kind::Program, BARE).unwrap_err();
         assert_eq!(err.help().as_deref(), Some("try `type_`"));
-        let err = new_package(base.path(), "std", Kind::Program, false).unwrap_err();
+        let err = new_package(base.path(), "std", Kind::Program, BARE).unwrap_err();
         assert_eq!(
             err.message(),
             "`std` is not a valid package name: it is reserved for the standard library"
@@ -380,7 +465,7 @@ mod tests {
             std::fs::write(path, text)
         };
         let err =
-            new_package_with(base.path(), "my_app", Kind::Program, false, &mut write).unwrap_err();
+            new_package_with(base.path(), "my_app", Kind::Program, BARE, &mut write).unwrap_err();
         assert_eq!(
             err.message(),
             "cannot create `my_app/src/main.cheby`: disk full"
@@ -399,7 +484,7 @@ mod tests {
             Err(std::io::Error::other(format!("no {}", path.display())))
         };
         let err =
-            new_package_with(base.path(), "my_app", Kind::Program, false, &mut write).unwrap_err();
+            new_package_with(base.path(), "my_app", Kind::Program, BARE, &mut write).unwrap_err();
         assert!(
             err.message()
                 .starts_with("cannot create `my_app/cheby.toml`: ")

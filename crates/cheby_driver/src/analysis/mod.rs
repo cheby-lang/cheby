@@ -32,6 +32,7 @@ mod api;
 mod backend_query;
 mod inputs;
 mod ownership;
+mod pages;
 mod plain;
 mod session;
 mod snapshot;
@@ -93,6 +94,7 @@ pub use ownership::{
     AllocOutcome, CaptureFact, CopyCost, CopyReason, DropFact, Fact, FactKind, ItemFacts, MirText,
     ParamFact, TailKind, Tier, item_key, item_ranges,
 };
+pub use pages::{DocInterface, DocItem, DocModule, DocPackage, DocPart, doc_package};
 pub use plain::{
     InputsKey, NormMap, Placed, PlainDiagnostic, PlainEdit, PlainHelp, PlainLabel, exact_key,
     normalize, normalized_key, plain,

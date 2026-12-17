@@ -92,6 +92,9 @@ pub struct Manifest {
     /// `[native]` (D-940), validated; `None` without the table, or when
     /// the table has an error.
     pub native: Option<NativeTable>,
+    /// `[doc] output`: the directory, relative to the package, where
+    /// `cheby doc` writes its pages (D-2441); `None` when not given.
+    pub doc_output: Option<String>,
     /// The `cheby.toml` file in the source map, for diagnostics about the
     /// package as a whole.
     pub file: FileId,
@@ -668,7 +671,10 @@ const MEMORY_UNITS: &[(&str, u64)] = &[("KiB", 1 << 10), ("MiB", 1 << 20), ("GiB
 /// The top-level keys, in the order §13.3 lists them, for help lines
 /// (D-444, D-940).
 const KNOWN_KEYS: &str = "`name`, `version`, `description`, `licences`, `kind`, `targets`, \
-     `[dependencies]`, `[overrides]`, `[const-eval]`, `[runtime]` and `[native]`";
+     `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`";
+
+/// The help line of an unknown key in `[doc]` (D-2441).
+const DOC_KEYS: &str = "the only key is `output`";
 
 /// The help line of an unknown key in `[native]` (D-940).
 const NATIVE_KEYS: &str = "the keys are `sources` and `libraries`";
@@ -700,6 +706,7 @@ impl Reader<'_> {
         let mut fiber_stack = Manifest::DEFAULT_FIBER_STACK;
         let mut main_stack = Manifest::DEFAULT_MAIN_STACK;
         let mut native = None;
+        let mut doc_output = None;
         for (key, value) in table {
             match key.get_ref().as_ref() {
                 "native" => native = Some((key.span(), self.native(value))),
@@ -709,6 +716,7 @@ impl Reader<'_> {
                 "targets" => targets = self.targets(value).unwrap_or(Targets::ALL),
                 "description" => description = self.string(value, "`description`"),
                 "licences" => licences = self.licences(value),
+                "doc" => doc_output = self.doc(value),
                 "const-eval" => self.const_eval(value, &mut time_limit, &mut memory_limit),
                 "overrides" => overrides = self.overrides(value),
                 "runtime" => self.runtime(value, &mut fiber_stack, &mut main_stack),
@@ -774,8 +782,62 @@ impl Reader<'_> {
             fiber_stack,
             main_stack,
             native,
+            doc_output,
             file: self.file,
         })
+    }
+
+    /// Reads `[doc]` (D-2441): `output`, a directory inside the package, and
+    /// no other key. The package's own directory and `src` are refused, since
+    /// the pages would stand among its files.
+    fn doc(&mut self, value: &Spanned<DeValue<'_>>) -> Option<String> {
+        let Some(table) = value.get_ref().as_table() else {
+            self.wrong_type(value, "`doc`", "a table");
+            return None;
+        };
+        let mut output = None;
+        for (key, value) in table {
+            if key.get_ref().as_ref() != "output" {
+                let diag = self
+                    .diag(
+                        format!("unknown key `{}` in `[doc]`", key.get_ref()),
+                        key.span(),
+                        "unknown key",
+                    )
+                    .with_help(DOC_KEYS);
+                self.push(diag);
+                continue;
+            }
+            let Some(text) = self.string(value, "`output`") else {
+                continue;
+            };
+            let path = Path::new(&text);
+            let first = path
+                .components()
+                .find(|part| !matches!(part, std::path::Component::CurDir));
+            let own = match first {
+                None => true,
+                Some(part) => part.as_os_str() == "src",
+            };
+            if own || text.contains(['\\', '\0']) || text.contains("..") || !stays_inside(path) {
+                let diag = self
+                    .diag(
+                        format!(
+                            "`{}` is no directory for the documentation",
+                            text.escape_debug()
+                        ),
+                        value.span(),
+                        "",
+                    )
+                    .with_help(
+                        "give a directory inside the package and outside `src`, such as `docs`",
+                    );
+                self.push(diag);
+                continue;
+            }
+            output = Some(text);
+        }
+        output
     }
 
     /// Reads `[native]` (D-940): `sources` and `libraries`, each a list of

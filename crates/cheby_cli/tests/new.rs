@@ -69,7 +69,7 @@ fn new_app(work: &FreshDir) -> PathBuf {
     work.path().join("app")
 }
 
-/// Exactly the three files of the answer, with their texts; no `git init`;
+/// Exactly the files of the answer, the guide and `docs/` (D-2443), with their texts; no `git init`;
 /// the package checks and is in `cheby fmt`'s form.
 #[test]
 fn cheby_new_package_checks_and_is_formatted() {
@@ -78,11 +78,14 @@ fn cheby_new_package_checks_and_is_formatted() {
     assert_eq!(names_in(work.path()), ["app"]);
     assert_eq!(
         names_in(&app),
-        [".gitignore", "AGENTS.md", "cheby.toml", "src"]
+        [".gitignore", "AGENTS.md", "cheby.toml", "docs", "src"]
     );
     assert_eq!(names_in(&app.join("src")), ["main.cheby"]);
     let read = |rel: &str| std::fs::read_to_string(app.join(rel)).unwrap();
-    assert_eq!(read("cheby.toml"), "name = \"app\"\nversion = \"0.1.0\"\n");
+    assert_eq!(
+        read("cheby.toml"),
+        "name = \"app\"\nversion = \"0.1.0\"\n\n[doc]\noutput = \"docs\"\n"
+    );
     assert_eq!(
         read("src/main.cheby"),
         "//! The app program.\n\nimport std::io\n\nfn main() {\n  io::println(\"Hello, world!\")\n}\n"
@@ -144,7 +147,8 @@ fn cheby_new_library_tests_and_builds() {
     let dir = work.path().join("geometry");
     let out = cheby(&dir, &["test"]);
     assert_eq!((out.stderr.as_str(), out.status), ("", Some(0)));
-    assert!(out.stdout.contains("1 passed"), "{}", out.stdout);
+    // The test and the example of `add`.
+    assert!(out.stdout.contains("2 passed"), "{}", out.stdout);
     for args in [["build"].as_slice(), &["build", "--release"]] {
         let out = cheby(&dir, args);
         assert_eq!(
@@ -153,7 +157,7 @@ fn cheby_new_library_tests_and_builds() {
         );
         assert_eq!(
             names_in(&dir),
-            [".gitignore", "AGENTS.md", "cheby.toml", "src"]
+            [".gitignore", "AGENTS.md", "cheby.toml", "docs", "src"]
         );
     }
     // D-1875: no file is written, so `-o` is refused.
@@ -169,7 +173,7 @@ fn cheby_new_library_tests_and_builds() {
     );
     assert_eq!(
         names_in(&dir),
-        [".gitignore", "AGENTS.md", "cheby.toml", "src"]
+        [".gitignore", "AGENTS.md", "cheby.toml", "docs", "src"]
     );
 }
 
@@ -262,5 +266,34 @@ fn cheby_new_refuses_an_existing_path() {
     assert_eq!(
         std::fs::read_link(dir.join("link")).unwrap(),
         dir.join("missing")
+    );
+}
+
+/// `cheby doc` replaces the first page of a new package's `docs/`, and
+/// `--no-docs` leaves the directory and the `[doc]` table out (D-2443).
+#[test]
+fn cheby_new_docs_are_ready_for_the_pages() {
+    let work = fresh();
+    cheby(work.path(), &["new", "--library", "geometry"]);
+    let dir = work.path().join("geometry");
+    assert_eq!(names_in(&dir.join("docs")), [".nojekyll", "index.html"]);
+    let out = cheby(&dir, &["doc"]);
+    assert_eq!(
+        (out.stdout.as_str(), out.stderr.as_str(), out.status),
+        ("docs/index.html\n", "", Some(0))
+    );
+    assert_eq!(
+        names_in(&dir.join("docs")),
+        [".nojekyll", "cheby-doc.css", "cheby-doc.js", "index.html"]
+    );
+    let page = std::fs::read_to_string(dir.join("docs/index.html")).unwrap();
+    assert!(page.contains("<section id=\"add\">"), "{page}");
+
+    cheby(work.path(), &["new", "bare", "--no-docs", "--no-guide"]);
+    let dir = work.path().join("bare");
+    assert_eq!(names_in(&dir), [".gitignore", "cheby.toml", "src"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("cheby.toml")).unwrap(),
+        "name = \"bare\"\nversion = \"0.1.0\"\n"
     );
 }

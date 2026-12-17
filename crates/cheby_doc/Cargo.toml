@@ -11,6 +11,12 @@ publish = false
 # The JSON lines of `--format json` (D-1944).
 cheby_diag.workspace = true
 cheby_driver.workspace = true
+# The colours of the code in the HTML pages.
+cheby_syntax.workspace = true
+pulldown-cmark.workspace = true
+
+[dev-dependencies]
+cheby_test_support.workspace = true
 
 [lints]
 workspace = true
