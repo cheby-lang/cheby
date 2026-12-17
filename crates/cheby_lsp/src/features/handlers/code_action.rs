@@ -307,7 +307,7 @@ fn list(
                 && has_edit(a)
                 && actions
                     .iter()
-                    .filter(|b| b.diagnostic == a.diagnostic && has_edit(b))
+                    .filter(|b| b.diagnostic == a.diagnostic && has_edit(b) && !generates(b))
                     .count()
                     == 1
         })
@@ -379,6 +379,12 @@ fn kind_of(kind: ActionKind) -> CodeActionKind {
         ActionKind::SourceOrganizeImports => CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
         ActionKind::Source => CodeActionKind::SOURCE,
     }
+}
+
+/// Whether `action` writes the stub of a function, which takes no
+/// preference from a fix that finds what was meant (D-2421).
+const fn generates(action: &Action) -> bool {
+    matches!(action.data, Some(ActionId::GenerateFn { .. }))
 }
 
 /// Whether `a` is a fix with an edit, at listing or on resolve. A

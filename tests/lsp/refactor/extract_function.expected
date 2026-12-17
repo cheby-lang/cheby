@@ -1,30 +1,5 @@
 == diagnostics
-{
-  "src/main.cheby": [
-    {
-      "code": "W0002",
-      "codeDescription": {
-        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0002.md"
-      },
-      "message": "unused parameter `count`\nnever used",
-      "range": {
-        "end": {
-          "character": 33,
-          "line": 23
-        },
-        "start": {
-          "character": 28,
-          "line": 23
-        }
-      },
-      "severity": 2,
-      "source": "cheby",
-      "tags": [
-        1
-      ]
-    }
-  ]
-}
+{}
 
 == src/main.cheby:10:3 codeAction refactor.extract
 [
@@ -175,16 +150,16 @@
     "data": {
       "hash": "<hash>",
       "id": {
-        "at": 776,
+        "at": 764,
         "kind": "refactor",
         "op": {
-          "end": 793,
+          "end": 781,
           "kind": "extractFunction"
         }
       },
       "range": [
-        776,
-        793
+        764,
+        781
       ],
       "uri": "src/main.cheby"
     },

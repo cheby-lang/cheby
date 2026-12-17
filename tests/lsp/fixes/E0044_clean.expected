@@ -45,6 +45,7 @@
 {
   "actions": [
     "Rename `sum` to `sum_2`",
+    "Inline `sum`",
     "Explain E0044"
   ],
   "answer": {
