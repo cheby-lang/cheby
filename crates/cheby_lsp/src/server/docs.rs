@@ -206,8 +206,9 @@ impl Server {
             // the child and makes a run due (D-1411, D-1494). Its outbox
             // looks at the constant inlay row again, and a save changes no
             // text and no snapshot, so it needs no look of its own (D-1679).
-            self.child_on_save(&root, &[path]);
+            self.child_on_save(&root, std::slice::from_ref(&path));
         }
+        self.dependency_changed(&path);
         // A document outside every package rejoins one whose `cheby.toml`
         // appeared, even when no watcher reported it (A §8.2, §8.3).
         self.reroute();

@@ -42,7 +42,7 @@ use serde_json::Value;
 
 use self::stdlib::StdService;
 use crate::server::codes;
-use crate::server::{ClientCaps, ConstValues, Effect, Settings};
+use crate::server::{ClientCaps, ConstValues, Effect, MemoryFacts, Settings};
 use crate::text::lines::{Bom, LspLines, PositionEncoding};
 use crate::text::uri::UriMap;
 
@@ -180,6 +180,9 @@ impl CancelToken {
     }
 }
 
+/// The memory facts of packages, by root.
+pub(crate) type MemoryByRoot = BTreeMap<PathBuf, Arc<MemoryFacts>>;
+
 /// What every handler may read besides its target (A §3.3). Its fields
 /// come from values the main loop moved into the job, so a handler never
 /// reads the main loop's state.
@@ -200,6 +203,11 @@ pub(crate) struct RequestCx<'a> {
     /// mode, Windows (D-1414), `constants.evaluate` off, or a request on
     /// a std document.
     pub constants: Option<Arc<ConstValues>>,
+    /// The memory facts of the request's package, or of every package for a
+    /// workspace request, by package root (D-1422). A package with none has
+    /// no entry: before its first run, in single-file mode, in a std
+    /// checkout, or with `ownership.enabled` off.
+    pub memory: MemoryByRoot,
     /// The client's spelling of each open document, which an answer that
     /// names one echoes (A §6.1).
     pub uris: &'a UriMap,
@@ -310,11 +318,15 @@ impl DocText {
 /// query thread, so the main loop reads no file for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PackageName {
-    /// Known: `std` for a std checkout's file, `script` in single-file
-    /// mode, none for a std document or one that no session owns.
+    /// Known: `std` for a std checkout's file, none for a std document or
+    /// one that no session owns.
     Known(Option<String>),
     /// The name in the manifest of the package at this root.
     Manifest(PathBuf),
+    /// For this file in single-file mode, the name in the nearest manifest
+    /// above it, as `cheby fmt` reads it (D-1953, D-2434), or `script`
+    /// where there is none.
+    Enclosing(PathBuf),
 }
 
 impl PackageName {
@@ -323,6 +335,11 @@ impl PackageName {
         match self {
             Self::Known(name) => name.clone(),
             Self::Manifest(root) => cheby_driver::package_name(root),
+            Self::Enclosing(file) => file
+                .parent()
+                .and_then(cheby_driver::find_package_root)
+                .and_then(|root| cheby_driver::package_name(&root))
+                .or_else(|| Some(cheby_driver::SINGLE_PACKAGE.to_owned())),
         }
     }
 }

@@ -1,0 +1,38 @@
+== diagnostics
+{}
+
+== src/main.cheby:11:29 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub type Pool\n```\n\n---\n\nDefined in `sql`."
+  },
+  "range": {
+    "end": {
+      "character": 32,
+      "line": 10
+    },
+    "start": {
+      "character": 28,
+      "line": 10
+    }
+  }
+}
+
+== src/main.cheby:13:24 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub const in_memory: String = \"sqlite::memory:\"\n```\n\n---\n\nDefined in `sql`."
+  },
+  "range": {
+    "end": {
+      "character": 29,
+      "line": 12
+    },
+    "start": {
+      "character": 20,
+      "line": 12
+    }
+  }
+}

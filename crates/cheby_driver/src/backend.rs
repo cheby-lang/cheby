@@ -2504,6 +2504,74 @@ pub(crate) fn lower_whole(
     Ok(out)
 }
 
+/// The package's own code units for the language server's memory facts
+/// (D-1416), in build order: every module lowered whole, through borrowing
+/// inference, reference counting, reuse, fusion and the unwind pass, with
+/// the sites of its allocations and calls, and nothing compiled. It reads
+/// and writes no cache.
+///
+/// The other packages' modules and every local `main`'s entry are lowered
+/// too, for inference alone: they decide which parameters borrow, as in a
+/// `cheby run` build (D-779, D-1194). Only the package's own units are
+/// counted and given back. There is no tests unit (D-1417). It is no
+/// variant of [`Roots`], which picks what a build compiles (D-2375).
+///
+/// # Errors
+///
+/// An [`Ice`] if a module was not checked or a pass fails.
+pub(crate) fn lower_analysis(
+    front: &Frontend,
+    sources: &SourceMap,
+    mir: &MirOptions,
+) -> Result<Vec<MirModule>, Ice> {
+    let local = local_modules(front);
+    let modules: Vec<ModuleId> = front
+        .order
+        .iter()
+        .copied()
+        .filter(|&m| {
+            front
+                .modules
+                .get(m)
+                .is_some_and(|info| info.package != cheby_iface::PackageId::STD)
+        })
+        .collect();
+    let all = |_: DefId| true;
+    let lowered: Vec<Result<Option<MirModule>, Ice>> = modules
+        .par_iter()
+        .map(|&module| {
+            let sites = local.contains(&module);
+            let [code, _] = lower_module(front, sources, &all, module, true, None, sites, None)?;
+            code.transpose()
+        })
+        .collect();
+    let mut units = Vec::with_capacity(modules.len().saturating_add(1));
+    for unit in lowered {
+        units.extend(unit?);
+    }
+    let entries: Vec<EntryRequest<'_>> = local
+        .iter()
+        .filter_map(|&m| front.main_of(m))
+        .map(|main| EntryRequest {
+            kind: EntryKind::Main(main.def),
+            info: main.entry.as_ref(),
+        })
+        .collect();
+    if !entries.is_empty() {
+        units.push(lower_entry_unit(front, sources, &entries, Target::Native)?);
+    }
+    if mir.borrows() {
+        infer_units(front, &mut units)?;
+    }
+    units.retain(|unit| unit.module().is_some_and(|m| local.contains(&m)));
+    let counted: Vec<Result<(), Ice>> = units
+        .par_iter_mut()
+        .map(|unit| count_lowered_with(unit, mir))
+        .collect();
+    counted.into_iter().collect::<Result<(), Ice>>()?;
+    Ok(units)
+}
+
 /// The view of `deps` in `front`'s interfaces, recording into `log` if
 /// one is given (D-955).
 pub(crate) fn view_of<'a>(

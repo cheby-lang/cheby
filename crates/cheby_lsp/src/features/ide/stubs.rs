@@ -193,7 +193,7 @@ pub(crate) fn resolve_make_visible(
 
 /// The report's diagnostics whose range touches `range`, as the frame lists
 /// them.
-fn report_at<'a>(cx: &FixCx<'a>, range: TextRange) -> Vec<(usize, &'a PlainDiagnostic)> {
+pub(crate) fn report_at<'a>(cx: &FixCx<'a>, range: TextRange) -> Vec<(usize, &'a PlainDiagnostic)> {
     cx.report.map_or_else(Vec::new, |report| {
         report
             .diagnostics
@@ -490,7 +490,7 @@ fn satisfy(cx: &FixCx<'_>, path: &Path, range: TextRange) -> Vec<Action> {
 }
 
 /// The type whose declaration, in the request's module, holds `range`.
-fn type_decl_at(cx: &FixCx<'_>, range: TextRange) -> Option<DefId> {
+pub(crate) fn type_decl_at(cx: &FixCx<'_>, range: TextRange) -> Option<DefId> {
     let root = cx.view.tree()?.root();
     let token = token_at(root, range.start());
     let token = token.right().or_else(|| token.left())?;
@@ -781,7 +781,7 @@ impl StubWriter<'_> {
 /// The name of a stub's parameter of type `ty`, other than `Self` (X §6.6): the
 /// snake case of its type's name, with `_value` for a builtin type, `f` for
 /// a function.
-fn param_name(snapshot: &Snapshot, ty: Ty) -> String {
+pub(crate) fn param_name(snapshot: &Snapshot, ty: Ty) -> String {
     let names = &snapshot.globals().names;
     let item_name = |def: DefId| {
         snapshot
@@ -855,7 +855,7 @@ fn placement(
 
 /// The path, text and tree of `view`'s file, when it is a file of the
 /// session.
-fn file_of<'s>(
+pub(crate) fn file_of<'s>(
     snapshot: &'s Snapshot,
     view: ModuleView<'s>,
 ) -> Option<(&'s Path, &'s str, &'s cheby_syntax::SyntaxTree)> {
@@ -1008,7 +1008,7 @@ fn through_alias(snapshot: &Snapshot, alias: DefId, to: Vis) -> Option<DefId> {
 
 /// The first type or interface in `ty` less visible than `to`, as the
 /// checker's E0074 finds it.
-fn first_less_visible(snapshot: &Snapshot, ty: Ty, to: Vis) -> Option<DefId> {
+pub(crate) fn first_less_visible(snapshot: &Snapshot, ty: Ty, to: Vis) -> Option<DefId> {
     let types = &snapshot.globals().types;
     let (own, parts): (Option<DefId>, Vec<Ty>) = match types.kind(ty) {
         TyKind::Named { def, args } => (Some(*def), args.to_vec()),

@@ -1,0 +1,47 @@
+== diagnostics
+{}
+
+== src/main.cheby:9:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn both(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `app`."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 8
+    },
+    "start": {
+      "character": 3,
+      "line": 8
+    }
+  }
+}
+
+== src/main.cheby:15:6 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn pair(n: Int) -> (Int, Int)\n```\n\n---\n\nDefined in `app`.\n\nMemory: 1 allocation.\n\nThese memory facts are from the last save: the package has changed since.\n\n---\n\nTwo of one."
+  },
+  "range": {
+    "end": {
+      "character": 7,
+      "line": 14
+    },
+    "start": {
+      "character": 3,
+      "line": 14
+    }
+  }
+}
+
+== src/main.cheby inlayHint
+[
+  "17:9 - ` allocates` tooltip `Building a tuple of 2 allocates: no value of the same size dies before it. These memory facts are from the last save: the package has changed since.`",
+  "21:9 type `: Int`",
+  "21:12 type `: Int`",
+  "22:9 type `: Int`",
+  "22:12 type `: Int`"
+]

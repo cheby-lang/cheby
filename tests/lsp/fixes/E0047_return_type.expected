@@ -1,0 +1,890 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Int`, found `String`",
+      "range": {
+        "end": {
+          "character": 25,
+          "line": 14
+        },
+        "start": {
+          "character": 17,
+          "line": 14
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 24,
+                "line": 12
+              },
+              "start": {
+                "character": 21,
+                "line": 12
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Int`, found `String`",
+      "range": {
+        "end": {
+          "character": 25,
+          "line": 15
+        },
+        "start": {
+          "character": 17,
+          "line": 15
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 24,
+                "line": 12
+              },
+              "start": {
+                "character": 21,
+                "line": 12
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `String`, found `{integer}`",
+      "range": {
+        "end": {
+          "character": 5,
+          "line": 21
+        },
+        "start": {
+          "character": 4,
+          "line": 21
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 25,
+                "line": 19
+              },
+              "start": {
+                "character": 19,
+                "line": 19
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `String`, found `Int`",
+      "range": {
+        "end": {
+          "character": 7,
+          "line": 23
+        },
+        "start": {
+          "character": 2,
+          "line": 23
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 25,
+                "line": 19
+              },
+              "start": {
+                "character": 19,
+                "line": 19
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Int`, found `String`",
+      "range": {
+        "end": {
+          "character": 22,
+          "line": 29
+        },
+        "start": {
+          "character": 17,
+          "line": 29
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 25,
+                "line": 26
+              },
+              "start": {
+                "character": 22,
+                "line": 26
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Int`, found `Option<{integer}>`",
+      "range": {
+        "end": {
+          "character": 14,
+          "line": 34
+        },
+        "start": {
+          "character": 7,
+          "line": 34
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 6,
+                "line": 34
+              },
+              "start": {
+                "character": 2,
+                "line": 34
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "arguments to this function are incorrect"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Option<Int>`, found `String`",
+      "range": {
+        "end": {
+          "character": 7,
+          "line": 40
+        },
+        "start": {
+          "character": 2,
+          "line": 40
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Nil`, found `Int`",
+      "range": {
+        "end": {
+          "character": 7,
+          "line": 51
+        },
+        "start": {
+          "character": 2,
+          "line": 51
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 9,
+                "line": 50
+              },
+              "start": {
+                "character": 3,
+                "line": 50
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "the return type is omitted, so it is `Nil`"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Float`, found `Int`",
+      "range": {
+        "end": {
+          "character": 9,
+          "line": 56
+        },
+        "start": {
+          "character": 4,
+          "line": 56
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 27,
+                "line": 55
+              },
+              "start": {
+                "character": 22,
+                "line": 55
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `Bool`, found `(Int, String)`",
+      "range": {
+        "end": {
+          "character": 45,
+          "line": 58
+        },
+        "start": {
+          "character": 34,
+          "line": 58
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 31,
+                "line": 58
+              },
+              "start": {
+                "character": 27,
+                "line": 58
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this return type"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:15:18 action Change the return type to `String`
+{
+  "actions": [
+    "Change the return type to `String`",
+    "Explain E0047"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        508,
+        508
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0047",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+        },
+        "message": "mismatched types\nexpected `Int`, found `String`",
+        "range": {
+          "end": {
+            "character": 25,
+            "line": 14
+          },
+          "start": {
+            "character": 17,
+            "line": 14
+          }
+        },
+        "relatedInformation": [
+          {
+            "location": {
+              "range": {
+                "end": {
+                  "character": 24,
+                  "line": 12
+                },
+                "start": {
+                  "character": 21,
+                  "line": 12
+                }
+              },
+              "uri": "src/main.cheby"
+            },
+            "message": "expected because of this return type"
+          }
+        ],
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "String",
+              "range": {
+                "end": {
+                  "character": 24,
+                  "line": 12
+                },
+                "start": {
+                  "character": 21,
+                  "line": 12
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Change the return type to `String`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:22:5 action Change the return type to `Int`
+{
+  "actions": [
+    "Change the return type to `Int`",
+    "Explain E0047"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        603,
+        603
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0047",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+        },
+        "message": "mismatched types\nexpected `String`, found `{integer}`",
+        "range": {
+          "end": {
+            "character": 5,
+            "line": 21
+          },
+          "start": {
+            "character": 4,
+            "line": 21
+          }
+        },
+        "relatedInformation": [
+          {
+            "location": {
+              "range": {
+                "end": {
+                  "character": 25,
+                  "line": 19
+                },
+                "start": {
+                  "character": 19,
+                  "line": 19
+                }
+              },
+              "uri": "src/main.cheby"
+            },
+            "message": "expected because of this return type"
+          }
+        ],
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "Int",
+              "range": {
+                "end": {
+                  "character": 25,
+                  "line": 19
+                },
+                "start": {
+                  "character": 19,
+                  "line": 19
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Change the return type to `Int`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:24:3 action Change the return type to `Int`
+{
+  "actions": [
+    "Change the return type to `Int`",
+    "Explain E0047"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        611,
+        611
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0047",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+        },
+        "message": "mismatched types\nexpected `String`, found `Int`",
+        "range": {
+          "end": {
+            "character": 7,
+            "line": 23
+          },
+          "start": {
+            "character": 2,
+            "line": 23
+          }
+        },
+        "relatedInformation": [
+          {
+            "location": {
+              "range": {
+                "end": {
+                  "character": 25,
+                  "line": 19
+                },
+                "start": {
+                  "character": 19,
+                  "line": 19
+                }
+              },
+              "uri": "src/main.cheby"
+            },
+            "message": "expected because of this return type"
+          }
+        ],
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "Int",
+              "range": {
+                "end": {
+                  "character": 25,
+                  "line": 19
+                },
+                "start": {
+                  "character": 19,
+                  "line": 19
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 5
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Change the return type to `Int`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:30:18 noAction Change the return type to `String`
+{
+  "actions": [
+    "Explain E0047"
+  ]
+}
+
+== src/main.cheby:35:8 noAction Change the return type to `Option<Int>`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite as a pipeline",
+    "Explain E0047"
+  ]
+}
+
+== src/main.cheby:41:3 noAction Change the return type to `String`
+{
+  "actions": [
+    "Explain E0047"
+  ]
+}
+
+== src/main.cheby:52:3 action Change the return type to `Int`
+{
+  "actions": [
+    "Change the return type to `Int`",
+    "Explain E0047"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        983,
+        983
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0047",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+        },
+        "message": "mismatched types\nexpected `Nil`, found `Int`",
+        "range": {
+          "end": {
+            "character": 7,
+            "line": 51
+          },
+          "start": {
+            "character": 2,
+            "line": 51
+          }
+        },
+        "relatedInformation": [
+          {
+            "location": {
+              "range": {
+                "end": {
+                  "character": 9,
+                  "line": 50
+                },
+                "start": {
+                  "character": 3,
+                  "line": 50
+                }
+              },
+              "uri": "src/main.cheby"
+            },
+            "message": "the return type is omitted, so it is `Nil`"
+          }
+        ],
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": " -> Int",
+              "range": {
+                "end": {
+                  "character": 17,
+                  "line": 50
+                },
+                "start": {
+                  "character": 17,
+                  "line": 50
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 7
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Change the return type to `Int`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:57:5 action Change the return type to `Int`
+{
+  "actions": [
+    "Change the return type to `Int`",
+    "Explain E0047"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        1057,
+        1057
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0047",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+        },
+        "message": "mismatched types\nexpected `Float`, found `Int`",
+        "range": {
+          "end": {
+            "character": 9,
+            "line": 56
+          },
+          "start": {
+            "character": 4,
+            "line": 56
+          }
+        },
+        "relatedInformation": [
+          {
+            "location": {
+              "range": {
+                "end": {
+                  "character": 27,
+                  "line": 55
+                },
+                "start": {
+                  "character": 22,
+                  "line": 55
+                }
+              },
+              "uri": "src/main.cheby"
+            },
+            "message": "expected because of this return type"
+          }
+        ],
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "Int",
+              "range": {
+                "end": {
+                  "character": 27,
+                  "line": 55
+                },
+                "start": {
+                  "character": 22,
+                  "line": 55
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 9
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Change the return type to `Int`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:59:35 action Change the return type to `(Int, String)`
+{
+  "actions": [
+    "Change the return type to `(Int, String)`",
+    "Explain E0047"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        1101,
+        1101
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0047",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+        },
+        "message": "mismatched types\nexpected `Bool`, found `(Int, String)`",
+        "range": {
+          "end": {
+            "character": 45,
+            "line": 58
+          },
+          "start": {
+            "character": 34,
+            "line": 58
+          }
+        },
+        "relatedInformation": [
+          {
+            "location": {
+              "range": {
+                "end": {
+                  "character": 31,
+                  "line": 58
+                },
+                "start": {
+                  "character": 27,
+                  "line": 58
+                }
+              },
+              "uri": "src/main.cheby"
+            },
+            "message": "expected because of this return type"
+          }
+        ],
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "(Int, String)",
+              "range": {
+                "end": {
+                  "character": 31,
+                  "line": 58
+                },
+                "start": {
+                  "character": 27,
+                  "line": 58
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 11
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Change the return type to `(Int, String)`"
+  },
+  "showMessage": []
+}

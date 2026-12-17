@@ -13,6 +13,10 @@
 //! checkout, std's modules are the session's own, so their docs and their
 //! constants' initializers come from the checkout's text alone (D-1700).
 //!
+//! A `use`, a `guard` and a `|>` show the code they are short for, as
+//! `refactor::expand` writes it, and a `case` that misses values names
+//! them, from its `CaseFact` (D-1426, D-2408, D-2409).
+//!
 //! An item's own hover says how it takes part in satisfaction, read from
 //! [`satisfaction`] with D-2154's texts as D-2171 reads them, each interface named as the
 //! cursor's module writes it and left out when that module cannot name it
@@ -53,8 +57,11 @@ use cheby_syntax::ast::{AstNode, CallExpr, SourceFile, module_doc_text};
 use cheby_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 use crate::child::MAX_TEXT;
+use crate::features::ide::actions::FixCx;
 use crate::features::ide::cursor::{TokenAt, pick_ident, token_at};
+use crate::features::ide::fill_arms;
 use crate::features::ide::print::Printer;
+use crate::features::ide::refactor::expand::expansion;
 use crate::features::ide::satisfaction::{self, nameable, provided_by, reason_line, satisfiers};
 use crate::features::ide::scope;
 use crate::features::index::{
@@ -228,6 +235,8 @@ pub(crate) fn hover(
             K::LOWER_IDENT | K::UPPER_IDENT => return cx.name(token),
             K::UNDERSCORE => cx.hole(token),
             K::TODO_KW | K::PANIC_KW => cx.todo(token),
+            K::CASE_KW => cx.missing(token),
+            K::USE_KW | K::GUARD_KW | K::PIPE_GT => cx.short_for(token),
             kind if kind.is_keyword() => None,
             _ => cx.operator(token),
         };
@@ -836,7 +845,9 @@ impl<'s> Cx<'s> {
         hover.notes.extend(line);
     }
 
-    /// Where `def` is declared: its module, or a builtin's home module.
+    /// Where `def` is declared: its module as the package writes it in an
+    /// import, or a builtin's home module. A module of a package that the
+    /// manifest does not name shows under that package's identity.
     /// `None` for an item of a single-file document (D-1477).
     fn origin(&self, def: DefId) -> Option<String> {
         if super::is_synthetic(self.snapshot, def.module) {
@@ -846,7 +857,10 @@ impl<'s> Cx<'s> {
             let &(_, segment) = builtin::HOMES.iter().find(|(home, _)| *home == def)?;
             builtin::home_path(segment)
         } else {
-            self.snapshot.table().get(def.module)?.path.clone()
+            match self.snapshot.written_path(def.module) {
+                Some(path) => path,
+                None => self.snapshot.table().get(def.module)?.path.clone(),
+            }
         };
         Some(format!("Defined in `{path}`."))
     }
@@ -1085,6 +1099,51 @@ impl<'s> Cx<'s> {
         Some(HoverText::code(token.text_range(), shown))
     }
 
+    /// The `case` of a `case` that misses values (§6.4): the patterns it has
+    /// no arm for, at most [`MAX_MISSING`] of them (D-2409). Nothing for one
+    /// that misses none.
+    fn missing(&self, token: SyntaxToken<'s>) -> Option<HoverText> {
+        let case = token.parent().filter(|p| p.kind() == K::CASE_EXPR)?;
+        let (rows, more) = fill_arms::missing(self.snapshot, &self.printer, self.view, case)?;
+        let rows = rows.iter().map(|row| inline_code(row)).collect();
+        let note = match listed(rows, MAX_MISSING) {
+            Some(list) if more => format!("No arm for {list}, among others."),
+            Some(list) => format!("No arm for {list}."),
+            None => "Some values have no arm.".to_owned(),
+        };
+        Some(HoverText {
+            range: token.text_range(),
+            notes: vec![note],
+            ..HoverText::default()
+        })
+    }
+
+    /// `use`, `guard` and `|>`: the code they are short for (D-2408).
+    /// Nothing where the refactor that writes it refuses.
+    fn short_for(&self, token: SyntaxToken<'s>) -> Option<HoverText> {
+        let tree = self.view.tree()?;
+        let std = StdService::none();
+        let cancel = CancelToken::new();
+        let fix = FixCx {
+            analyzed: self.analyzed,
+            view: self.view,
+            report: None,
+            substituted: false,
+            context: &[],
+            text: tree.text(),
+            std: &std,
+            resolve_edits: false,
+            disabled_support: false,
+            cancel: &cancel,
+        };
+        let code = expansion(&fix, tree, token)?;
+        Some(HoverText {
+            range: token.text_range(),
+            notes: vec![format!("Short for:\n{}", fenced(&code))],
+            ..HoverText::default()
+        })
+    }
+
     /// `todo` and `panic`: the type their context expects (D-1426,
     /// `ExprFact.expected`), else their own.
     fn todo(&self, token: SyntaxToken<'s>) -> Option<HoverText> {
@@ -1135,6 +1194,10 @@ const MAX_SATISFIED: usize = 8;
 /// At most this many near-miss lines in a type's hover, then "And N
 /// more." (D-2154).
 const MAX_NEAR: usize = 5;
+
+/// At most this many missing patterns in a `case`'s hover, then "and N
+/// more" (D-2409).
+const MAX_MISSING: usize = 8;
 
 /// `items` as one list, `a`, `a and b`, `a, b and c`, the first `max`
 /// of them, then "N more" for the rest (D-2154). `None` for no item.

@@ -83,6 +83,7 @@
 {
   "actions": [
     "Write `let (a, b)`",
+    "Add the type `(Int, Int)`",
     "Explain W0008"
   ],
   "answer": {
@@ -152,6 +153,7 @@
   "actions": [
     "Drop the `else`",
     "Rewrite as `case`",
+    "Add the type `(Int, Int)`",
     "Explain W0008"
   ],
   "answer": {

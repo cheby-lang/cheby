@@ -49,6 +49,8 @@ use cheby_driver::analysis::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::ownership::OwnershipSection;
+
 /// The schema this build writes and reads: `--schema` and the document's
 /// `schema` (D-1410). It guards against a stale `current_exe` after an
 /// upgrade under a running server.
@@ -179,10 +181,9 @@ pub struct Sections {
     /// `--want constants`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub constants: Option<Section<ConstantsSection>>,
-    /// `--want ownership`: O §7.2's `files`. The W15 wave gives it its
-    /// type; until then it is read and written as raw JSON.
+    /// `--want ownership` (D-1416).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ownership: Option<serde_json::Value>,
+    pub ownership: Option<Section<OwnershipSection>>,
 }
 
 /// One section's outcome.
@@ -293,6 +294,9 @@ pub struct WireHelp {
     /// Its machine-applicable edits.
     #[serde(default)]
     pub edits: Vec<WireEdit>,
+    /// The edits are a sure fix (D-1945).
+    #[serde(default)]
+    pub fix: bool,
 }
 
 /// One replacement of a [`WireHelp`].
@@ -354,6 +358,7 @@ impl WireDiagnostic {
                 .iter()
                 .map(|help| WireHelp {
                     message: help.message.clone(),
+                    fix: help.fix,
                     edits: help
                         .edits
                         .iter()
@@ -399,6 +404,7 @@ impl WireDiagnostic {
                 .iter()
                 .map(|help| PlainHelp {
                     message: help.message.clone(),
+                    fix: help.fix,
                     edits: help
                         .edits
                         .iter()
@@ -594,6 +600,7 @@ mod tests {
                         }],
                         notes: vec!["a note".to_owned()],
                         helps: vec![WireHelp {
+                            fix: true,
                             message: "a help".to_owned(),
                             edits: vec![WireEdit {
                                 path: "src/main.cheby".to_owned(),
@@ -707,14 +714,14 @@ mod tests {
     }
 
     #[test]
-    fn reader_ignores_unknown_keys_and_takes_ownership_as_json() {
+    fn reader_ignores_unknown_keys_and_takes_an_empty_ownership_section() {
         let text = r#"{"schema":1,"status":"ok","front":"clean","later":true,
-            "sections":{"ownership":{"files":[]},"reuse":{"status":"skipped","reason":"x"}}}"#;
+            "sections":{"ownership":{"status":"ok","files":[]},"reuse":{"status":"skipped","reason":"x"}}}"#;
         let envelope = Envelope::parse(text.as_bytes()).expect("parses");
         assert_eq!(envelope.front, Some(Front::Clean));
         assert_eq!(
             envelope.sections.ownership,
-            Some(serde_json::json!({ "files": [] }))
+            Some(Section::Ok(OwnershipSection { files: Vec::new() }))
         );
     }
 
@@ -745,6 +752,7 @@ mod tests {
             }],
             notes: vec!["panicked at src/main.cheby:3:1: boom".to_owned()],
             helps: vec![PlainHelp {
+                fix: true,
                 message: "a help".to_owned(),
                 edits: vec![PlainEdit {
                     path: path_of("src/main.cheby"),

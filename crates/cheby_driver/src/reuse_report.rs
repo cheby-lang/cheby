@@ -176,7 +176,7 @@ pub(crate) fn function_lines(
 }
 
 /// The rvalue that defines each local assigned in `f`.
-fn definitions(f: &Function) -> BTreeMap<Local, &Rvalue> {
+pub(crate) fn definitions(f: &Function) -> BTreeMap<Local, &Rvalue> {
     let mut defs = BTreeMap::new();
     for block in &f.blocks {
         for stmt in &block.stmts {
@@ -238,7 +238,7 @@ fn decision_text(
 }
 
 /// What an allocation of `layout` builds: `` `Shape` `` or `a tuple of 2`.
-fn built_value(unit: &MirModule, layout: LayoutRef) -> String {
+pub(crate) fn built_value(unit: &MirModule, layout: LayoutRef) -> String {
     match layout {
         LayoutRef::Tuple(n) => format!("a tuple of {n}"),
         LayoutRef::Builtin(_)
@@ -256,7 +256,7 @@ fn built_value(unit: &MirModule, layout: LayoutRef) -> String {
 
 /// How the report names `local`: `` `name` `` for a source name, the
 /// constant's name for a constant's value, `a temporary value` otherwise.
-fn describe(
+pub(crate) fn describe(
     unit: &MirModule,
     f: &Function,
     defs: &BTreeMap<Local, &Rvalue>,
@@ -310,7 +310,7 @@ fn kernel_calls(
                 || call.others.contains(&first)
                 || flow.constants.contains(&first)
                 || used_after(f, id, call.point, first)?
-                || flow.held_elsewhere(id, call.point, first)?
+                || flow.held_elsewhere(id, call.point, first)? != Held::No
             {
                 continue;
             }
@@ -328,19 +328,19 @@ fn kernel_calls(
 
 /// A call of an in-place kernel before the report judges its first
 /// argument ([`in_place_call`]).
-struct InPlaceCall {
+pub(crate) struct InPlaceCall {
     /// The kernel's name as written in a program, `set::insert`.
-    name: String,
+    pub(crate) name: String,
     /// The first argument.
-    first: Local,
+    pub(crate) first: Local,
     /// The index of the statement that consumes `first` in the call's
     /// block.
-    point: usize,
+    pub(crate) point: usize,
     /// The other arguments.
-    others: Vec<Local>,
+    pub(crate) others: Vec<Local>,
     /// Whether the callee borrows the first argument (never for a `pub`
     /// std function, D-787).
-    borrowed: bool,
+    pub(crate) borrowed: bool,
 }
 
 /// `value`, statement `at` of its block after the statements `before`,
@@ -350,7 +350,7 @@ struct InPlaceCall {
 /// temporary that each counted argument is moved into, so the argument and
 /// the statement that consumes it are those of the move. A direct call of
 /// `list::set` is the helper `list_set`, which consumes the list itself.
-fn in_place_call(
+pub(crate) fn in_place_call(
     unit: &MirModule,
     value: &Rvalue,
     before: &[Stmt],
@@ -607,7 +607,7 @@ fn constants(f: &Function, incoming: &BTreeMap<Local, Vec<Option<Local>>>) -> BT
 
 /// By block index, whether the block is reached from the entry by normal
 /// edges, not only through unwind pads.
-fn normally_reachable(f: &Function) -> Vec<bool> {
+pub(crate) fn normally_reachable(f: &Function) -> Vec<bool> {
     let mut seen = vec![false; f.blocks.len()];
     let mut work = vec![BlockId::from_u32(0)];
     while let Some(b) = work.pop() {
@@ -625,9 +625,13 @@ fn normally_reachable(f: &Function) -> Vec<bool> {
 
 /// Whether `x` is read or released after statement `at` of block `id`: in
 /// the rest of the block, its terminator, or any block reached from it by
-/// normal edges.
-fn used_after(f: &Function, id: BlockId, at: usize, x: Local) -> Result<bool, Ice> {
+/// normal edges. Nothing runs after a terminator that is a tail call, which
+/// `at` names with the number of statements.
+pub(crate) fn used_after(f: &Function, id: BlockId, at: usize, x: Local) -> Result<bool, Ice> {
     let block = f.block(id)?;
+    if at >= block.stmts.len() {
+        return Ok(false);
+    }
     let rest = block.stmts.iter().skip(at.saturating_add(1));
     if rest.clone().any(|s| mentions(s, x)) || term_mentions(&block.term, x) {
         return Ok(true);
@@ -645,6 +649,18 @@ fn used_after(f: &Function, id: BlockId, at: usize, x: Local) -> Result<bool, Ic
         work.extend(next.term.successors());
     }
     Ok(false)
+}
+
+/// Whether a value other than the argument of a call is sure to hold the
+/// argument's object at the call ([`Flow::held_elsewhere`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Held {
+    /// No value of the function is.
+    No,
+    /// This local is.
+    By(Local),
+    /// The object is a constant's value, static and never unique.
+    Constant,
 }
 
 /// How a local of a function refers to the object that a kernel call's
@@ -703,7 +719,7 @@ fn join_into(holds: &mut BTreeMap<Local, Hold>, local: Local, hold: Hold) -> boo
 /// What [`Flow::held_elsewhere`] needs of one function: the normal
 /// predecessors of each reachable block, the values each block parameter
 /// receives, and the locals that hold a constant's value.
-struct Flow<'f> {
+pub(crate) struct Flow<'f> {
     f: &'f Function,
     types: &'f Types<'f>,
     preds: BTreeMap<BlockId, Vec<BlockId>>,
@@ -714,7 +730,7 @@ struct Flow<'f> {
     incoming: BTreeMap<Local, Vec<Option<Local>>>,
     /// The locals that hold a constant's value on every path: static,
     /// never unique ([`constants`]).
-    constants: BTreeSet<Local>,
+    pub(crate) constants: BTreeSet<Local>,
 }
 
 /// One kernel call that [`Flow::held_elsewhere`] judges.
@@ -734,7 +750,7 @@ struct KernelAt {
 }
 
 impl<'f> Flow<'f> {
-    fn of(f: &'f Function, types: &'f Types<'f>, reached: &[bool]) -> Self {
+    pub(crate) fn of(f: &'f Function, types: &'f Types<'f>, reached: &[bool]) -> Self {
         let mut preds: BTreeMap<BlockId, Vec<BlockId>> = BTreeMap::new();
         let mut param_block: BTreeMap<Local, BlockId> = BTreeMap::new();
         let mut incoming: BTreeMap<Local, Vec<Option<Local>>> = BTreeMap::new();
@@ -772,7 +788,8 @@ impl<'f> Flow<'f> {
 
     /// Whether another value of this function is sure to hold `x`'s object
     /// when statement `at` of block `id` consumes `x`, so that the kernel
-    /// there never finds it unique.
+    /// there never finds it unique, and which one. An `at` past the block's
+    /// statements is its terminator, a tail call.
     ///
     /// D-852: survey-perceus §4.2 (UQ-21 (a)) wants a
     /// kernel line's argument to be "a local consumed by the call with no
@@ -815,8 +832,16 @@ impl<'f> Flow<'f> {
     /// this function: a caller's holder, or one a callee keeps (a channel),
     /// is not seen, and the line, which says "when it is unique at run
     /// time", stays.
-    fn held_elsewhere(&self, id: BlockId, at: usize, x: Local) -> Result<bool, Ice> {
-        let operands = match self.f.block(id)?.stmts.get(at) {
+    pub(crate) fn held_elsewhere(&self, id: BlockId, at: usize, x: Local) -> Result<Held, Ice> {
+        let block = self.f.block(id)?;
+        let operands = match block.stmts.get(at) {
+            None => block
+                .term
+                .uses()
+                .into_iter()
+                .map(|(l, _)| l)
+                .filter(|&l| l != x)
+                .collect(),
             Some(Stmt::Assign { value, .. }) => value
                 .uses()
                 .into_iter()
@@ -834,7 +859,7 @@ impl<'f> Flow<'f> {
             ty: self.f.local(x)?.ty,
         };
         let mut open: BTreeSet<Local> = BTreeSet::new();
-        let mut done: BTreeMap<Local, bool> = BTreeMap::new();
+        let mut done: BTreeMap<Local, Held> = BTreeMap::new();
         self.held(&call, x, &mut open, &mut done)
     }
 
@@ -846,25 +871,29 @@ impl<'f> Flow<'f> {
         call: &KernelAt,
         seed: Local,
         open: &mut BTreeSet<Local>,
-        done: &mut BTreeMap<Local, bool>,
-    ) -> Result<bool, Ice> {
+        done: &mut BTreeMap<Local, Held>,
+    ) -> Result<Held, Ice> {
         if let Some(&answer) = done.get(&seed) {
             return Ok(answer);
         }
         if !open.insert(seed) {
-            return Ok(false);
+            return Ok(Held::No);
         }
         let holds = self.holders(call, seed)?;
-        let mut answer = false;
+        let mut answer = Held::No;
         for &l in holds.keys() {
             if l != call.x && self.alive(call, l)? {
-                answer = true;
+                answer = if self.constants.contains(&l) {
+                    Held::Constant
+                } else {
+                    Held::By(l)
+                };
                 break;
             }
         }
         // The object under a block parameter's name: held when what every
         // `goto` passes is held.
-        if !answer {
+        if answer == Held::No {
             for (p, hold) in &holds {
                 let Some(incoming) = self.incoming.get(p) else {
                     continue;
@@ -872,19 +901,23 @@ impl<'f> Flow<'f> {
                 if *hold != Hold::Same || incoming.is_empty() || !self.param_before(call, *p) {
                     continue;
                 }
-                let mut every = true;
+                let mut every = Held::Constant;
                 for arg in incoming {
                     let sure = match arg {
-                        None => true,
+                        None => Held::Constant,
                         Some(a) => self.held(call, *a, open, done)?,
                     };
-                    if !sure {
-                        every = false;
-                        break;
+                    match sure {
+                        Held::No => {
+                            every = Held::No;
+                            break;
+                        }
+                        Held::By(_) => every = sure,
+                        Held::Constant => {}
                     }
                 }
-                if every {
-                    answer = true;
+                if every != Held::No {
+                    answer = every;
                     break;
                 }
             }
@@ -1369,7 +1402,7 @@ const SCALARS: [DefId; 17] = [
 const CONTAINERS: [DefId; 3] = [builtin::LIST, builtin::MAP, builtin::SET];
 
 /// Whether `stmt` reads, consumes or releases `x`.
-fn mentions(stmt: &Stmt, x: Local) -> bool {
+pub(crate) fn mentions(stmt: &Stmt, x: Local) -> bool {
     if let Stmt::Assign { value, .. } | Stmt::Eval(value) = stmt {
         return value.uses().iter().any(|&(l, _)| l == x);
     }
@@ -1383,6 +1416,6 @@ fn mentions(stmt: &Stmt, x: Local) -> bool {
 }
 
 /// Whether the terminator reads or passes on `x`.
-fn term_mentions(term: &Terminator, x: Local) -> bool {
+pub(crate) fn term_mentions(term: &Terminator, x: Local) -> bool {
     term.uses().iter().any(|&(l, _)| l == x)
 }

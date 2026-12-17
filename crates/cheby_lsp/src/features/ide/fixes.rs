@@ -23,6 +23,9 @@
 //! - E0047 "Wrap in `Some(…)`": the mismatch's expected type is
 //!   `Option<F>`, `Result<F, E>` or `Result<T, F>` and the found type is
 //!   `F`, and the module does not hide the constructor (D-1678).
+//!   "Change the return type to `T`": the value is one the function
+//!   returns, and the function's other values fit `T` too (`return_type`,
+//!   D-2405).
 //! - E0048: a call written with an argument list, not the call of a
 //!   `use`, whose callee has a signature (`CallFact.params`).
 //! - E0052 "Write `dyn I`": an interface named where a type is expected,
@@ -41,6 +44,9 @@
 //!   with its doc comment and attributes (`removes`, D-1360).
 //! - W0006: an expression statement that is not its block's last.
 //! - W0008: the `let assert` or `let guard` whose pattern is the span.
+//! - W0009 "Fill with `x`": each local in scope at the `todo` whose type is
+//!   the one its context expects, the innermost first, at most
+//!   [`MAX_FILLS`] (D-2407).
 //! - W0010 "Remove the arm": the arm whose pattern is the span (D-1687),
 //!   on lines of its own.
 
@@ -59,7 +65,10 @@ use super::Refusal;
 use super::actions::{Action, ActionId, ActionKind, DiagRef, FixCx};
 use super::cursor::is_significant;
 use super::print::hides_prelude;
-use super::scope;
+use super::{return_type, scope};
+
+/// The most locals "Fill with `x`" offers for one `todo` (D-2407).
+const MAX_FILLS: usize = 8;
 
 /// One fix of a row, before it becomes an [`Action`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,7 +209,11 @@ impl<'s> Site<'s> {
             codes::UNCLOSED_DELIMITER => self.insert_closer(at, d).into_iter().collect(),
             codes::INVALID_ATTRIBUTE => self.remove_attribute(at).into_iter().collect(),
             codes::MISSING_BODY => self.add_body(at).into_iter().collect(),
-            codes::TYPE_MISMATCH => self.wrap(at),
+            codes::TYPE_MISMATCH => {
+                let mut fixes = self.wrap(at);
+                fixes.extend(self.change_return_type(at));
+                fixes
+            }
             codes::WRONG_ARGUMENT_COUNT => self.argument_count(at).into_iter().collect(),
             codes::NOT_A_TYPE => self.write_dyn(at).into_iter().collect(),
             codes::UNKNOWN_FIELD => self.closest_field(at).into_iter().collect(),
@@ -213,6 +226,7 @@ impl<'s> Site<'s> {
             }
             codes::DISCARDED_RESULT => self.discard(at).into_iter().collect(),
             codes::IRREFUTABLE_LET_ASSERT => self.plain_let(at).into_iter().collect(),
+            codes::TODO => self.fill_todo(at),
             codes::UNREACHABLE_ARM => self.remove_arm(at).into_iter().collect(),
             _ => Vec::new(),
         }
@@ -369,6 +383,60 @@ impl<'s> Site<'s> {
                         (TextRange::empty(at.start()), format!("{name}(")),
                         (TextRange::empty(at.end()), ")".to_owned()),
                     ],
+                    false,
+                )
+            })
+            .collect()
+    }
+
+    /// E0047: the found type as the result of the function that returns the
+    /// expression (`return_type`, D-2405).
+    fn change_return_type(&self, at: TextRange) -> Option<Fix> {
+        let found = self.body(at.start())?.mismatch_at(at)?.found;
+        let snapshot = &self.cx.analyzed.snapshot;
+        let value = self.node_at(at)?;
+        let change = return_type::change(snapshot, self.cx.view, value, found)?;
+        Some(Fix::new(
+            format!("Change the return type to `{}`", change.ty),
+            vec![(change.range, change.text)],
+            false,
+        ))
+    }
+
+    /// W0009: the `todo`, its message included, replaced by a local in scope
+    /// of exactly the type its context expects (D-2407). A name that starts
+    /// with `_` is left out, and so is a `todo` with no expected type, such
+    /// as a `let`'s value. The frame marks none preferred: what the code
+    /// should say is the user's to choose.
+    fn fill_todo(&self, at: TextRange) -> Vec<Fix> {
+        let Some(todo) = self
+            .node_at(at)
+            .and_then(|node| node.ancestors().find(|n| n.kind() == K::TODO_EXPR))
+        else {
+            return Vec::new();
+        };
+        let start = todo.text_range().start();
+        let Some(expected) = self
+            .body(start)
+            .and_then(|body| body.expr(todo.id())?.expected)
+            .filter(|&ty| ty != Ty::ERROR && ty != Ty::NEVER)
+        else {
+            return Vec::new();
+        };
+        let names = &self.cx.analyzed.snapshot.globals().names;
+        scope::locals_at(self.cx.view, start)
+            .into_iter()
+            .filter(|local| {
+                scope::local_fact(self.cx.view, local.item, local.slot)
+                    .is_some_and(|fact| !fact.synthetic && fact.ty == expected)
+            })
+            .map(|local| names.get(local.decl.name))
+            .filter(|name| !name.starts_with('_'))
+            .take(MAX_FILLS)
+            .map(|name| {
+                Fix::new(
+                    format!("Fill with `{name}`"),
+                    vec![(todo.text_range(), name.to_owned())],
                     false,
                 )
             })

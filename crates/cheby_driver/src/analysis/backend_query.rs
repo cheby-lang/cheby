@@ -4,8 +4,8 @@
 //! The server never runs generated code (D-1349). It starts `cheby
 //! __backend`, whose `cheby_lsp::child::main` calls [`backend_query`] once
 //! and prints the result as one JSON document (`cheby_lsp::child::wire`).
-//! One process runs one job (D-1410): [`BackendJob::Constants`] in W9, and
-//! `Ownership`, which the W15 wave adds as a variant with its own section.
+//! One process runs one job (D-1410): [`BackendJob::Constants`] or
+//! [`BackendJob::Ownership`], each with its own section.
 //!
 //! The steps of the constants job:
 //!
@@ -28,6 +28,11 @@
 //!    initializer holds its primary span, so the server marks that one
 //!    constant failed and keeps the others (D-1413, S-20).
 //!
+//! The ownership job has the same first two steps, and then reads the
+//! memory facts of every local function from its MIR
+//! ([`super::ownership`], D-1416). It compiles and runs nothing, so it runs
+//! on every platform (D-1411).
+//!
 //! Every range and every hash is over normalized text: a leading BOM
 //! removed and `\r\n` read as `\n` (D-1412, [`super::normalized_key`]).
 //! The driver reads the bytes on disk, so ranges in a file with a BOM or a
@@ -45,6 +50,7 @@ use cheby_diag::{Diagnostic, FileId, SourceMap, TextRange};
 use cheby_iface::{DefId, DefKind, ModuleId, PackageId};
 use cheby_package::{MANIFEST_FILE, Target};
 
+use super::ownership::{self, ItemFacts, MirText};
 use super::plain::{NormMap, Placed, PlainDiagnostic, normalized_key, plain};
 use super::symbol::{Symbol, SymbolNs};
 use crate::backend::{self, Roots};
@@ -64,13 +70,17 @@ pub struct BackendRequest {
     pub job: BackendJob,
     /// The cap on a constant's text, in characters (D-1413: 4,096).
     pub max_text: usize,
+    /// Which functions' MIR the ownership section holds.
+    pub mir: MirText,
 }
 
-/// The job of one child process (D-1410). W15 adds `Ownership`.
+/// The job of one child process (D-1410).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendJob {
     /// Evaluate every constant of the package, as `cheby check` does.
     Constants,
+    /// Read the memory facts of every local function (D-1416).
+    Ownership,
 }
 
 /// What [`backend_query`] found: plain data, ready for the wire.
@@ -84,6 +94,8 @@ pub struct BackendResult {
     pub front: FrontOutcome,
     /// The constants section, for [`BackendJob::Constants`].
     pub constants: Option<Section<ConstantsOut>>,
+    /// The ownership section, for [`BackendJob::Ownership`].
+    pub ownership: Option<Section<OwnershipOut>>,
 }
 
 /// One file the child read, with the hash its ranges belong to (D-1412).
@@ -126,6 +138,23 @@ pub struct ConstantsOut {
     /// The value of every evaluated local constant. Empty when evaluation
     /// failed, since `backend::build` gives no values on `Err` (D-1413).
     pub values: Vec<ConstValue>,
+}
+
+/// The ownership section (D-1416): the memory facts of the package's own
+/// functions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnershipOut {
+    /// Every module with a function, in path order.
+    pub modules: Vec<OwnedModule>,
+}
+
+/// The memory facts of one module file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedModule {
+    /// The file, relative to the root.
+    pub path: PathBuf,
+    /// Its functions, in file order.
+    pub items: Vec<ItemFacts>,
 }
 
 /// One back-end diagnostic, with its file and its constant.
@@ -174,6 +203,10 @@ pub enum BackendError {
 /// The reason a section gives when the front end reported an error.
 const FRONT_ERRORS: &str = "front-end errors";
 
+/// The reason the ownership section gives under naive reference counting,
+/// which reuses nothing (D-746).
+const REUSE_OFF: &str = "reuse is off (CHEBY_RC=naive)";
+
 /// Runs `request`'s job over the saved files at its root (module docs).
 /// Reads no build cache (D-1363) and prints nothing.
 ///
@@ -210,19 +243,28 @@ fn run(request: &BackendRequest) -> Result<BackendResult, BackendError> {
             manifest,
             files: listed,
             front: FrontOutcome::Errors,
-            constants: match request.job {
-                BackendJob::Constants => Some(Section::Skipped(FRONT_ERRORS.to_owned())),
-            },
+            constants: matches!(request.job, BackendJob::Constants)
+                .then(|| Section::Skipped(FRONT_ERRORS.to_owned())),
+            ownership: matches!(request.job, BackendJob::Ownership)
+                .then(|| Section::Skipped(FRONT_ERRORS.to_owned())),
         });
     };
-    let constants = match request.job {
-        BackendJob::Constants => Some(constants(&front, &out.sources, &files, request.max_text)),
+    let (constants, ownership) = match request.job {
+        BackendJob::Constants => (
+            Some(constants(&front, &out.sources, &files, request.max_text)),
+            None,
+        ),
+        BackendJob::Ownership => (
+            None,
+            Some(memory(&front, &out.sources, &files, request.mir.clone())),
+        ),
     };
     Ok(BackendResult {
         manifest,
         files: listed,
         front: FrontOutcome::Clean,
         constants,
+        ownership,
     })
 }
 
@@ -299,6 +341,36 @@ fn constants(
             })
         }
     }
+}
+
+/// The ownership section (D-1416).
+fn memory(
+    front: &Frontend,
+    sources: &SourceMap,
+    files: &Files,
+    text: MirText,
+) -> Section<OwnershipOut> {
+    let mir = match backend::mir_options_from_env() {
+        Ok(mir) => mir,
+        Err(e) => return Section::Failed(e.message().to_owned()),
+    };
+    let facts = match ownership::package_facts(front, sources, mir, text) {
+        Ok(Some(facts)) => facts,
+        Ok(None) => return Section::Skipped(REUSE_OFF.to_owned()),
+        Err(ice) => return Section::Failed(ice.message().to_owned()),
+    };
+    let mut modules: Vec<OwnedModule> = facts
+        .into_iter()
+        .filter(|module| !module.items.is_empty())
+        .filter_map(|module| {
+            Some(OwnedModule {
+                path: files.by_id.get(&module.file)?.path.clone(),
+                items: module.items,
+            })
+        })
+        .collect();
+    modules.sort_by(|a, b| a.path.cmp(&b.path));
+    Section::Ok(OwnershipOut { modules })
 }
 
 /// One constant of a local module: its handle, its name, and where it is
@@ -412,6 +484,11 @@ impl Files {
                 continue;
             }
             let is_manifest = file.path() == MANIFEST_FILE;
+            // A dependency's manifest, `geometry@0.1.0/cheby.toml`, is none
+            // of the package's files.
+            if !is_manifest && file.path().ends_with(MANIFEST_FILE) {
+                continue;
+            }
             if is_manifest {
                 manifest = Some(id);
             }

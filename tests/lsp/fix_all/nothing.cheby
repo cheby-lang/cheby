@@ -1,0 +1,8 @@
+// @decisions: D-1945, D-2397
+//! A file whose only help is a guess has no sure fix to apply.
+
+fn main() {
+  let length = 1
+  assert lengt == 1
+  //     ^ codeAction source.fixAll.cheby
+}

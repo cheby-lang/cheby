@@ -1,0 +1,19 @@
+// @decisions: D-1395, D-1405, D-1678, D-2395
+//! A field named like a function or an import of the module, or like the
+//! value being encoded, gets a binder with `_value`, and an import whose
+//! name is taken gets an alias.
+
+type Move {
+  // ^ action Generate JSON functions
+  Step { count: Int, decode: String, move: Int, kind: String, json: Bool },
+  Turn(Float),
+}
+
+fn count() -> Int {
+  let decode = 1
+  decode
+}
+
+fn main() {
+  assert count() == 1
+}

@@ -1,0 +1,13 @@
+// @decisions: D-224, D-1402, D-1408, D-2395
+//! Variants with no fields are strings.
+
+pub type Format {
+  //     ^ action Generate JSON functions
+  Hardcover,
+  PaperBack,
+  Ebook,
+}
+
+fn main() {
+  Nil
+}

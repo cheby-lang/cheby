@@ -191,6 +191,23 @@ fn full_capabilities() -> Value {
     })
 }
 
+/// `settings`, the `cheby` settings of a session, with the memory marks
+/// off (`ownership.enabled`) unless they name `ownership` (D-2383): every
+/// trial but those of the marks would otherwise wait for a second child run
+/// and show its hints and lenses. Settings that are no object stay as they
+/// are.
+fn no_marks_by_default(settings: Value) -> Value {
+    let mut settings = match settings {
+        Value::Null => json!({}),
+        given => given,
+    };
+    if let Some(map) = settings.as_object_mut() {
+        map.entry("ownership")
+            .or_insert_with(|| json!({ "enabled": false }));
+    }
+    settings
+}
+
 fn workspace_capabilities() -> Value {
     json!({
         "applyEdit": true,
@@ -439,6 +456,23 @@ impl Paths {
                 && let Some((_, below)) = rest.split_once('/')
             {
                 return format!("<std>/{below}");
+            }
+            // A view of the memory facts, below the package's own directory
+            // of either (D-2379).
+            for (base, shown) in [
+                ("/lsp/explain/", "<cache>/lsp/explain/memory"),
+                ("/cheby-memory", "<tmp>/cheby-memory"),
+            ] {
+                if let Some((_, rest)) = text.split_once(base)
+                    && let Some((before, below)) = rest.split_once('/')
+                    && let Some((_, name)) = match base {
+                        "/lsp/explain/" => below.strip_prefix("memory/"),
+                        _ => before.is_empty().then_some(below),
+                    }
+                    .and_then(|below| below.split_once('/'))
+                {
+                    return format!("{shown}/{name}");
+                }
             }
             // An explanation the server wrote, below the build's own
             // directory of the cache, or of the temporary one (D-1693).
@@ -692,7 +726,7 @@ impl Client {
             published: BTreeMap::new(),
             frames: Ok(()),
             ended: false,
-            configuration: Value::Null,
+            configuration: no_marks_by_default(Value::Null),
             versions: BTreeMap::new(),
             encoding: Encoding::Utf16,
             shown_documents: Vec::new(),
@@ -700,15 +734,16 @@ impl Client {
     }
 
     /// Sets the answer the client gives to `workspace/configuration` for
-    /// the `cheby` section; `null` until then, which means no opinion
-    /// (D-1376).
+    /// the `cheby` section, with the memory marks off unless `settings`
+    /// names them ([`no_marks_by_default`]); until then that alone.
     pub fn set_configuration(&mut self, settings: Value) {
-        self.configuration = settings;
+        self.configuration = no_marks_by_default(settings);
     }
 
     /// The params of `initialize` for a session whose only workspace
-    /// folder is the root, with `capabilities` and, if given,
-    /// `initializationOptions`.
+    /// folder is the root, with `capabilities` and `options` as
+    /// `initializationOptions`, with the memory marks off unless they name
+    /// them ([`no_marks_by_default`]).
     ///
     /// # Errors
     ///
@@ -719,17 +754,14 @@ impl Client {
         options: Option<Value>,
     ) -> Result<Value, String> {
         let root = uri::path_to_uri(&self.paths.root)?;
-        let mut params = json!({
+        Ok(json!({
             "processId": std::process::id(),
             "clientInfo": { "name": "cheby-lsp-harness" },
             "rootUri": root,
             "capabilities": capabilities,
             "workspaceFolders": [{ "uri": root, "name": "root" }],
-        });
-        if let (Some(options), Some(map)) = (options, params.as_object_mut()) {
-            map.insert("initializationOptions".to_owned(), options);
-        }
-        Ok(params)
+            "initializationOptions": no_marks_by_default(options.unwrap_or(Value::Null)),
+        }))
     }
 
     /// Sends `initialize` with `params`, then `initialized`, and returns
@@ -1449,6 +1481,16 @@ mod tests {
         assert_eq!(
             shown(&["x", "cheby-explain-0123abcd", "E0044.md"]),
             "<tmp>/cheby-explain/E0044.md"
+        );
+        assert_eq!(
+            shown(&[
+                "cache", "lsp", "explain", "0123abcd", "memory", "4567", "app.md"
+            ]),
+            "<cache>/lsp/explain/memory/app.md"
+        );
+        assert_eq!(
+            shown(&["x", "cheby-memory", "4567", "app.md"]),
+            "<tmp>/cheby-memory/app.md"
         );
         assert_eq!(shown(&["work", "p", "src", "main.cheby"]), "src/main.cheby");
     }

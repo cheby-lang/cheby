@@ -1,0 +1,19 @@
+== diagnostics
+{}
+
+== src/main.cheby inlayHint
+[
+  "15:12 type `: Int`",
+  "16:11 type `: Dot` edit 16:11-16:11 `: Dot`",
+  "16:24 - ` no reuse of dot (used later)` tooltip `Building `Dot` does not reuse `dot`: it is used again on line 17.`",
+  "17:14 - ` allocates` tooltip `Building a tuple of 2 allocates: no value of the same size dies before it.`",
+  "21:11 type `: List<Int>` edit 21:11-21:11 `: List<Int>`",
+  "21:38 - ` copies items (used later)` tooltip ``list::append` copies `items`: it is used again on line 22. Only the nodes on the way to the change are copied.`",
+  "22:16 - ` allocates` tooltip `Building a tuple of 2 allocates: no value of the same size dies before it.`",
+  "28:41 - ` not tail` tooltip `The call of `sum` is not a tail call: this frame stays on the stack until it returns.`",
+  "40:9 type `: List<Int>`",
+  "40:12 type `: List<Int>`",
+  "41:13 type `: Int`",
+  "41:21 type `: Int`",
+  "41:37 - ` allocates` tooltip `Building `Dot` allocates: no value of the same size dies before it.`"
+]

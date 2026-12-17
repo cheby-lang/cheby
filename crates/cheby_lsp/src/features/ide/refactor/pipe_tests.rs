@@ -14,7 +14,7 @@ use cheby_driver::analysis::{Globals, PlainEdit, StdBase, TextRange, TextSize};
 use super::super::{RefactorCx, RefactorOp, provide, resolve_checked};
 use super::{Statement, ToPipe, parenthesized, pipeline, to_calls};
 use crate::features::ide::Refusal;
-use crate::features::ide::actions::{ActionId, ESCAPE_UNIT_LIMIT, FixCx};
+use crate::features::ide::actions::{ActionId, ActionKind, ESCAPE_UNIT_LIMIT, FixCx};
 use crate::features::ide::habits::tests::case;
 use crate::features::ide::rewrite::Piece;
 use crate::features::stdlib::StdService;
@@ -246,10 +246,12 @@ fn selection(text: &str, anchor: &str, needle: &str) -> TextRange {
     TextRange::at(start, TextSize::try_from(needle.len()).unwrap())
 }
 
-/// The refactors listed at `range`: title, op and whether disabled.
+/// The rewrites listed at `range`, without those that move code (D-2417):
+/// title, op and whether disabled.
 fn listed(cx: &FixCx<'_>, range: TextRange) -> Vec<(String, RefactorOp, bool)> {
     provide(cx, range, &[])
         .into_iter()
+        .filter(|action| action.kind == ActionKind::RefactorRewrite)
         .filter_map(|action| match action.data {
             Some(ActionId::Refactor { op, .. }) => {
                 Some((action.title, op, action.disabled.is_some()))

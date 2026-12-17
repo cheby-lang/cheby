@@ -10,11 +10,11 @@
 //! D-2151). Both run only with `lenses.interfaces` (D-1376). The
 //! `provides` provider gives a function what it makes satisfy what, only
 //! with `lenses.provides`. The `run_lenses` provider gives a test and
-//! `main` a lens whose command the client runs (D-1397, D-2167). Lenses
-//! have no resolve: each is whole when listed (D-2149).
+//! `main` a lens whose command the client runs (D-1397, D-2167). The
+//! `memory` provider counts a function's memory facts, as
+//! `ownership.lens` says (D-1420, D-1421). Lenses have no resolve: each is whole when listed (D-2149).
 //!
-//! Every provider reads [`satisfaction`], memoized per type, and keeps
-//! only the interfaces that [`nameable`] lets the document's module name
+//! The first three read [`satisfaction`], memoized per type, and keep only the interfaces that [`nameable`] lets the document's module name
 //! (G2-Q4, D-2152). Names are written as that module writes them
 //! (D-1384), with no backticks, and lists are sorted by that text in
 //! byte order (D-2154, D-2171). Near misses come only for types of the
@@ -29,13 +29,15 @@
 use std::path::{Path, PathBuf};
 
 use cheby_driver::analysis::{
-    DefId, DefKind, ItemSig, ModuleView, ParamIdx, Reason, Snapshot, TextRange,
+    DefId, DefKind, FileLocation, ItemSig, ModuleView, ParamIdx, Reason, Snapshot, TextRange,
 };
 
 use crate::features::Analyzed;
+use crate::features::ide::memory;
 use crate::features::ide::print::Printer;
 use crate::features::ide::run_lenses;
 use crate::features::ide::satisfaction::{Near, NearKind, nameable, provided_by, satisfaction};
+use crate::server::{MemoryFacts, OwnershipLens};
 
 /// How many interfaces an interface lens names before "and N more"
 /// (D-2154).
@@ -61,6 +63,14 @@ pub(crate) struct Lens {
 pub(crate) enum LensCommand {
     /// `cheby.noop`: a lens that only shows a fact.
     Noop,
+    /// `cheby.showOwnership`: opens the memory facts of the function `item`
+    /// of the file at `path` (D-1378).
+    ShowOwnership {
+        /// The document's absolute path.
+        path: PathBuf,
+        /// The function's name.
+        item: String,
+    },
     /// A command the client runs (D-1378): `cheby.runTest` or
     /// `cheby.runMain`, with the command line `argv` to run in the folder
     /// `cwd` (D-1397, D-2167).
@@ -93,6 +103,8 @@ pub(crate) struct LensCx<'a> {
     /// The session's package root, `None` in a single-file session
     /// (D-1949), whose run lenses run in the file's folder (D-2167).
     pub root: Option<&'a Path>,
+    /// The memory facts of the document's package, and `ownership.lens`.
+    pub memory: Option<(&'a MemoryFacts, OwnershipLens)>,
 }
 
 /// A provider: the lenses of one kind in a document.
@@ -104,6 +116,7 @@ pub(crate) const PROVIDERS: &[(&str, LensProvide)] = &[
     ("near_misses", near_misses),
     ("provides", provides),
     ("run_lenses", run_lenses::provide),
+    ("memory", memory_lenses),
 ];
 
 /// Every provider's lenses, sorted by range start, then by provider order.
@@ -221,6 +234,34 @@ fn provides(cx: &LensCx<'_>) -> Vec<Lens> {
                 })
                 .collect();
             Some(fact(range, title.join(", ")))
+        })
+        .collect()
+}
+
+/// The memory lens of each function `ownership.lens` picks: `memory: 1
+/// copy, 2 in place` (D-1420). Its click opens every fact, which hover
+/// says too (D-1421).
+fn memory_lenses(cx: &LensCx<'_>) -> Vec<Lens> {
+    let snapshot = &*cx.analyzed.snapshot;
+    let Some((facts, which)) = cx.memory else {
+        return Vec::new();
+    };
+    let Some(FileLocation::Package(path)) = cx.view.file().and_then(|file| snapshot.location(file))
+    else {
+        return Vec::new();
+    };
+    let Some(marks) = memory::marks(snapshot, cx.view, facts) else {
+        return Vec::new();
+    };
+    memory::lenses(&marks, which)
+        .into_iter()
+        .map(|(range, title, item)| Lens {
+            range,
+            title,
+            command: LensCommand::ShowOwnership {
+                path: path.clone(),
+                item,
+            },
         })
         .collect()
 }

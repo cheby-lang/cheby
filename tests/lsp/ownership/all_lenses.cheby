@@ -1,0 +1,25 @@
+// @decisions: D-1376, D-1420
+// @requests: codeLens
+// @settings: {"ownership": {"lens": "all"}, "lenses": {"references": false, "implementations": false, "run": false}}
+// @steps: idle
+//! `ownership.lens` `"all"` adds the functions whose facts are all in
+//! place or plain allocations.
+
+import std::list
+
+fn add(items: List<Int>, item: Int) -> List<Int> {
+  list::append(items, [item])
+}
+
+fn pair(n: Int) -> (Int, Int) {
+  (n, n)
+}
+
+fn plain(n: Int) -> Int {
+  n + 1
+}
+
+fn main() {
+  let (a, b) = pair(plain(1))
+  assert add([a], b) != []
+}

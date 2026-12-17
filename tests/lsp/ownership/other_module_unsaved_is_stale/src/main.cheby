@@ -1,0 +1,19 @@
+// @decisions: D-1422, D-1510, D-2378
+// @settings: {"ownership": {}}
+// @steps: idle, edit dirty
+//! `store` is edited and left unsaved. The text of `twice` is the one
+//! the run read, so its facts still show, and hover says that they are
+//! from the last save, since they follow from `store` too (D-2378).
+
+import app::store
+
+fn twice(items: List<Int>) -> (List<Int>, List<Int>) {
+  let more = store::add(items, 1)
+  //                ^ hover
+  (more, items)
+}
+
+fn main() {
+  let (a, b) = twice([1])
+  assert a != b
+}

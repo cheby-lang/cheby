@@ -1,0 +1,34 @@
+== diagnostics
+{}
+
+== src/main.cheby:15:14 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nDot(Int)\nof type Dot\n```\n\n---\n\nDefined in `lsp_test`.\n\nBuilding `Dot` does not reuse `dot`: it is used again on line 17."
+  },
+  "range": {
+    "end": {
+      "character": 16,
+      "line": 14
+    },
+    "start": {
+      "character": 13,
+      "line": 14
+    }
+  }
+}
+
+== src/main.cheby inlayHint
+[
+  "14:12 type `: Int`",
+  "15:11 type `: Dot` edit 15:11-15:11 `: Dot`",
+  "21:11 type `: List<Int>` edit 21:11-21:11 `: List<Int>`",
+  "40:9 type `: List<Int>`",
+  "40:12 type `: List<Int>`",
+  "41:13 type `: Int`",
+  "41:21 type `: Int`"
+]
+
+== src/main.cheby codeLens
+[]

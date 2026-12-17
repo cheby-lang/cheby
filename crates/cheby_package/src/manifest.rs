@@ -65,6 +65,10 @@ pub struct Manifest {
     pub licences: Vec<String>,
     /// The valid dependencies, in manifest order.
     pub dependencies: Vec<Dependency>,
+    /// The paths of the dependencies with no package there, which is an
+    /// error and leaves them out of `dependencies`. The language server
+    /// waits for them to come back (D-2431).
+    pub missing: Vec<String>,
     /// `[overrides]`, in manifest order. Only the root package's apply
     /// (D-1860).
     pub overrides: Vec<Override>,
@@ -340,6 +344,7 @@ impl Manifest {
             file,
             root,
             diagnostics,
+            missing: Vec::new(),
         }
         .manifest(table.get_ref())
     }
@@ -648,6 +653,8 @@ struct Reader<'d> {
     /// sources of `[native]` are then checked on disk (D-940).
     root: Option<&'d Path>,
     diagnostics: &'d mut Vec<Diagnostic>,
+    /// [`Manifest::missing`].
+    missing: Vec<String>,
 }
 
 /// The units of `[const-eval] time-limit`, with their factors to
@@ -760,6 +767,7 @@ impl Reader<'_> {
             description,
             licences,
             dependencies,
+            missing: std::mem::take(&mut self.missing),
             overrides,
             const_eval_time_limit: time_limit,
             const_eval_memory_limit: memory_limit,
@@ -1497,6 +1505,7 @@ impl Reader<'_> {
                 "no `cheby.toml` in this directory",
             );
             self.push(diag);
+            self.missing.push(path);
             return None;
         }
         ok.then(|| Dependency {

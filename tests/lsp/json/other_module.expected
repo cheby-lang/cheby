@@ -1,0 +1,195 @@
+== diagnostics
+{
+  "src/isbn.cheby": [
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `to_json` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 10,
+          "line": 9
+        },
+        "start": {
+          "character": 3,
+          "line": 9
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `decoder` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 10,
+          "line": 13
+        },
+        "start": {
+          "character": 3,
+          "line": 13
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ],
+  "src/label.cheby": [
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `to_json` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 10,
+          "line": 14
+        },
+        "start": {
+          "character": 3,
+          "line": 14
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `decoder` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 10,
+          "line": 18
+        },
+        "start": {
+          "character": 3,
+          "line": 18
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ],
+  "src/main.cheby": [
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the type `Book` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the type\nhelp: remove the type, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 9,
+          "line": 10
+        },
+        "start": {
+          "character": 5,
+          "line": 10
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ],
+  "src/year.cheby": [
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the function `to_json` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the function\nhelp: remove the function, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 10,
+          "line": 8
+        },
+        "start": {
+          "character": 3,
+          "line": 8
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ]
+}
+
+== src/main.cheby:11:6 action Generate JSON functions
+{
+  "actions": [
+    "Make `Book` `pub`",
+    "Remove the unused `Book`",
+    "Generate JSON functions",
+    "Explain W0005"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "kind": "generateJson",
+        "ty": "Book"
+      },
+      "range": [
+        298,
+        298
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "std::json\nimport std::json::decode\n\nimport library::isbn\nimport library::label\nimport library::secret\nimport library::year\n\ntype Book {\n  // ^ action Generate JSON functions\n  isbn: isbn::Isbn,\n  year: Option<year::Year>,\n  label: label::Label<Int>,\n  secret: secret::Secret,\n  shelf: label::Shelf,\n}\n\n// Generated by the \"Generate JSON functions\" code action from the\n// declaration of `Book`. It is ordinary code, edited by hand. To\n// start over, delete the functions and run the action again.\n\n/// Encodes `book` as a JSON object.\nfn to_json(book: Book) -> json::Value {\n  // The field `label` is `todo`: `label::Label<Int>` has no JSON form here.\n  let label_value: json::Value = todo\n  // The field `secret` is `todo`: `secret::Secret` has no `to_json` that can be called here.\n  let secret_value: json::Value = todo\n  // The field `shelf` is `todo`: `label::Shelf` has no `to_json` that can be called here.\n  let shelf: json::Value = todo\n  json::Object([\n    (\"isbn\", isbn::to_json(book.isbn)),\n    (\"year\", json::nullable(book.year, year::to_json)),\n    (\"label\", label_value),\n    (\"secret\", secret_value),\n    (\"shelf\", shelf),\n  ])\n}\n\n/// Decodes the JSON that `to_json` writes.\nfn decoder() -> decode::Decoder<Book> {\n  use isbn_value <- decode::field(\"isbn\", isbn::decoder())\n  // The field `year` is `todo`: `year::Year` has no `decoder` that can be called here.\n  use year_value <- decode::field(\"year\", todo)\n  use label_value <- decode::field(\"label\", label::decoder(decode::int()))\n  // The field `secret` is `todo`: `secret::Secret` has no `decoder` that can be called here.\n  use secret_value <- decode::field(\"secret\", todo)\n  // The field `shelf` is `todo`: `label::Shelf` has no `decoder` that can be called here.\n  use shelf <- decode::field(\"shelf\", todo)\n  decode::success(Book {\n    isbn: isbn_value,\n    year: year_value,\n    label: label_value,\n    secret: secret_value,\n    shelf,\n  })",
+              "range": {
+                "end": {
+                  "character": 22,
+                  "line": 16
+                },
+                "start": {
+                  "character": 7,
+                  "line": 5
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "source",
+    "title": "Generate JSON functions"
+  },
+  "showMessage": []
+}

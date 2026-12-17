@@ -1,0 +1,119 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0047",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0047.md"
+      },
+      "message": "mismatched types\nexpected `String`, found `{integer}`",
+      "range": {
+        "end": {
+          "character": 23,
+          "line": 6
+        },
+        "start": {
+          "character": 22,
+          "line": 6
+        }
+      },
+      "relatedInformation": [
+        {
+          "location": {
+            "range": {
+              "end": {
+                "character": 19,
+                "line": 6
+              },
+              "start": {
+                "character": 13,
+                "line": 6
+              }
+            },
+            "uri": "src/main.cheby"
+          },
+          "message": "expected because of this annotation"
+        }
+      ],
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0042",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
+      },
+      "message": "cannot find value `missing` in this scope\nnot found",
+      "range": {
+        "end": {
+          "character": 20,
+          "line": 7
+        },
+        "start": {
+          "character": 13,
+          "line": 7
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:6:7 action Add the type `Int`
+{
+  "actions": [
+    "Add the type `Int`",
+    "Inline `n`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 192,
+        "kind": "refactor",
+        "op": {
+          "kind": "annotateBinding"
+        }
+      },
+      "range": [
+        196,
+        196
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": ": Int",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 5
+                },
+                "start": {
+                  "character": 7,
+                  "line": 5
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Add the type `Int`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:8:7 noAction Add the type `Int`
+{
+  "actions": []
+}

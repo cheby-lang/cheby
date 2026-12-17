@@ -17,12 +17,20 @@
 //! `constants`, off by default, turns on the value of each package
 //! constant that reads current, from `RequestCx::constants` (D-1679); the
 //! main loop asks the client for its hints again when those values change.
+//!
+//! The memory and tail rows (X §7.3) are `ide::memory`'s, from
+//! `RequestCx::memory`, as `ownership.inlays` and `ownership.tail` say
+//! (D-1376, D-1420, D-1423). They have no kind, and the fact in full as
+//! their tooltip. At one place they follow the other rows' hints.
 
-use cheby_driver::analysis::{FileId, FileLocation, Snapshot};
-use lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, InlayHintParams, Range, TextEdit};
+use cheby_driver::analysis::{FileId, FileLocation, Snapshot, TextSize};
+use lsp_types::{
+    InlayHint, InlayHintKind, InlayHintLabel, InlayHintParams, InlayHintTooltip, Range, TextEdit,
+};
 use serde_json::Value;
 
 use crate::features::ide::hints::{HintKind, Switches, hints};
+use crate::features::ide::memory;
 use crate::features::{Analyzed, HandlerOutput, RequestCx, RequestError, params};
 use crate::text::lines::{Bom, LspLines};
 use crate::text::uri::{normalize, uri_to_path};
@@ -83,11 +91,12 @@ pub(crate) fn inlay_hint(
         cx.constants.as_deref(),
         cx.cancel,
     )?;
-    let answer: Vec<InlayHint> = found
+    let mut answer: Vec<(TextSize, InlayHint)> = found
         .into_iter()
         .map(|hint| {
+            let offset = hint.offset;
             let position = lines.position(text, hint.offset, cx.encoding);
-            InlayHint {
+            let hint = InlayHint {
                 position,
                 label: InlayHintLabel::String(hint.label),
                 kind: match hint.kind {
@@ -105,9 +114,36 @@ pub(crate) fn inlay_hint(
                 padding_left: None,
                 padding_right: None,
                 data: None,
-            }
+            };
+            (offset, hint)
         })
         .collect();
+    let ownership = &cx.settings.ownership;
+    let marks = cx
+        .memory
+        .get(snapshot.root())
+        .and_then(|facts| memory::marks(snapshot, view, facts));
+    if let Some(marks) = marks {
+        let shown = memory::hints(&marks, text, ownership.inlays, ownership.tail)
+            .into_iter()
+            .filter(|hint| within.start() <= hint.offset && hint.offset <= within.end());
+        answer.extend(shown.map(|hint| {
+            let memory = InlayHint {
+                position: lines.position(text, hint.offset, cx.encoding),
+                label: InlayHintLabel::String(hint.label),
+                kind: None,
+                text_edits: None,
+                tooltip: Some(InlayHintTooltip::String(hint.tooltip)),
+                padding_left: None,
+                padding_right: None,
+                data: None,
+            };
+            (hint.offset, memory)
+        }));
+        // A stable sort keeps the memory rows after the others at a place.
+        answer.sort_by_key(|&(offset, _)| offset);
+    }
+    let answer: Vec<InlayHint> = answer.into_iter().map(|(_, hint)| hint).collect();
     cx.cancel.check()?;
     serde_json::to_value(answer)
         .map(HandlerOutput::value)

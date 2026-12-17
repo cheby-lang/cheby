@@ -1,0 +1,44 @@
+// @decisions: D-1387, D-1426, D-2409
+//! Hover on a `case` that misses values names the patterns it has no arm
+//! for, and says nothing on a `case` that misses none (D-2409).
+
+type Shape {
+  Circle { radius: Float },
+  Square(Float),
+  Empty,
+}
+
+fn area(s: Shape) -> Float {
+  case s {
+// ^ hover
+    Empty => 0.0
+  }
+}
+
+fn both(a: Bool, b: Option<Int>) -> Int {
+  case a, b {
+// ^ hover
+    True, Some(n) => n
+    False, None => 0
+  }
+}
+
+fn number(n: Int) -> Int {
+  case n {
+// ^ hover
+    0 => 1
+  }
+}
+
+fn complete(b: Bool) -> Int {
+  case b {
+// ^ hover
+    True => 1
+    False => 0
+  }
+}
+
+fn main() {
+  assert area(Empty) == 0.0 && both(True, None) == 0
+  assert number(0) == 1 && complete(True) == 1
+}

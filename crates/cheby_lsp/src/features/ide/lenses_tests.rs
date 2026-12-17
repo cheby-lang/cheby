@@ -60,6 +60,7 @@ impl Pkg {
             std: &crate::features::stdlib::StdService::none(),
             uris: &crate::text::uri::UriMap::new(),
             constants: None,
+            memory: crate::features::MemoryByRoot::new(),
             reports: None,
         };
         code_lens(&cx, &self.analyzed, params)
@@ -89,6 +90,7 @@ fn shown(
         provides,
         client_commands: &[],
         root: Some(analyzed.snapshot.root()),
+        memory: None,
     };
     lenses(&cx)
         .into_iter()
@@ -622,6 +624,7 @@ fn main() {
         provides: true,
         client_commands: &[],
         root: Some(snapshot.root()),
+        memory: None,
     };
     let starts: Vec<(u32, String)> = lenses(&cx)
         .into_iter()

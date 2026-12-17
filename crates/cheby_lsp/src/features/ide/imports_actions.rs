@@ -106,9 +106,11 @@ pub(crate) fn resolve(
         | ActionId::RemoveImport
         | ActionId::FillArms
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => {
             Err(Refusal("this action has nothing to resolve".to_owned()))
         }

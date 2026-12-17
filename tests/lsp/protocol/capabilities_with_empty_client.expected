@@ -5,8 +5,11 @@
     "codeActionProvider": {
       "codeActionKinds": [
         "quickfix",
+        "refactor.extract",
+        "refactor.inline",
         "refactor.rewrite",
         "source.organizeImports",
+        "source.fixAll.cheby",
         "source"
       ],
       "resolveProvider": true
@@ -35,7 +38,10 @@
     "executeCommandProvider": {
       "commands": [
         "cheby.explain",
-        "cheby.noop"
+        "cheby.noop",
+        "cheby.showOwnership",
+        "cheby.showOwnershipReport",
+        "cheby.refreshOwnership"
       ]
     },
     "foldingRangeProvider": true,

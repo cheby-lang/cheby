@@ -1836,3 +1836,64 @@ fn main() {
         .unwrap_or_else(|| panic!("{line}"));
     assert!(count.parse::<u32>().is_ok_and(|n| n > 1), "{line}");
 }
+
+/// What `use`, `guard` and `|>` show (D-2408), and where they show
+/// nothing, as for code whose strings break over lines.
+#[test]
+fn sugar_is_expanded() {
+    let text = "//! Sugar.
+
+fn with(n: Int, f: fn(Int) -> String) -> String {
+  f(n)
+}
+
+fn one(n: Int) -> String {
+  use x <- with(n)
+  \"{x}\"
+}
+
+fn two(n: Int) -> String {
+  guard n > 1 else {
+    \"small\"
+  }
+  \"first
+  second\"
+}
+
+fn three(n: Int) -> Int {
+  n
+  |> four
+}
+
+fn four(n: Int) -> Int {
+  guard n > 2 else {
+    0
+  }
+  n
+}
+";
+    let temp = Temp::package("sugar", &[("main.cheby", text)]);
+    let path = temp.src("main.cheby");
+    let analyzed = analyze(&temp.0, &[(path.clone(), text)]);
+    let note = |needle: &str| {
+        at(&analyzed, &path, text, needle, None).map(|hover| {
+            assert_eq!(hover.code, Vec::<String>::new());
+            hover.notes.join("\n")
+        })
+    };
+    assert_eq!(
+        note("u|se x").as_deref(),
+        Some("Short for:\n```cheby\nwith(n, fn(x) { \"{x}\" })\n```")
+    );
+    assert_eq!(note("g|uard n > 1"), None);
+    assert_eq!(
+        note("{\n  n\n  |").as_deref(),
+        Some("Short for:\n```cheby\nfour(n)\n```")
+    );
+    assert_eq!(
+        note("g|uard n > 2").as_deref(),
+        Some(
+            "Short for:\n```cheby\ncase n > 2 {\n  False => {\n    0\n  }\n  True => {\n    n\n  }\n}\n```"
+        )
+    );
+}

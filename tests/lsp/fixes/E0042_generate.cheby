@@ -1,0 +1,23 @@
+// @decisions: D-1426, D-2421
+//! "Generate function" (D-2421) on the E0042 of a called name: a parameter
+//! for each argument, the result its place expects, and the body `todo`,
+//! after the item. Not on a name that is no call.
+
+fn half(width: Int) -> Float {
+  area(width, 2, "m")
+}
+
+fn twice<T: Show>(value: T) -> String {
+  value
+    |> render(True, _)
+}
+
+fn main() {
+  let _ = half(1)
+  let _ = twice(2)
+  let _ = missing
+}
+//> 7:3 codeAction
+//> 7:3 action Generate function `area`
+//> 12:8 action Generate function `render`
+//> 18:11 noAction Generate function `missing`

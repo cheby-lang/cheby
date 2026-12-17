@@ -1,0 +1,7 @@
+//! The root of the package before the action runs.
+
+import round_trip::model
+
+fn main() {
+  assert model::Fiction == model::Fiction
+}

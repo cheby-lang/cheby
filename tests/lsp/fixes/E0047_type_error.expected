@@ -156,6 +156,7 @@
 {
   "actions": [
     "Wrap in `Some(…)`",
+    "Change the return type to `Int`",
     "Explain E0047"
   ],
   "answer": {
@@ -254,6 +255,7 @@
 {
   "actions": [
     "Wrap in `Err(…)`",
+    "Change the return type to `String`",
     "Explain E0047"
   ],
   "answer": {
@@ -352,6 +354,7 @@
 {
   "actions": [
     "Wrap in `Ok(…)`",
+    "Change the return type to `Int`",
     "Explain E0047"
   ],
   "answer": {

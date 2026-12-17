@@ -1,0 +1,66 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "arguments": [
+        "src/main.cheby",
+        "both"
+      ],
+      "command": "cheby.showOwnership",
+      "title": "memory: 1 missed reuse, 1 allocation"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 15
+      },
+      "start": {
+        "character": 3,
+        "line": 15
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        "src/main.cheby",
+        "twice"
+      ],
+      "command": "cheby.showOwnership",
+      "title": "memory: 1 copy, 1 allocation"
+    },
+    "range": {
+      "end": {
+        "character": 8,
+        "line": 21
+      },
+      "start": {
+        "character": 3,
+        "line": 21
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        "src/main.cheby",
+        "raise"
+      ],
+      "command": "cheby.showOwnership",
+      "title": "memory: 1 in place"
+    },
+    "range": {
+      "end": {
+        "character": 8,
+        "line": 38
+      },
+      "start": {
+        "character": 3,
+        "line": 38
+      }
+    }
+  }
+]

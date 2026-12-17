@@ -167,6 +167,7 @@ fn external_edit_of_closed_file_republishes() {
         Some(&json!([
             { "globPattern": "**/*.cheby", "kind": 7 },
             { "globPattern": "**/cheby.toml", "kind": 7 },
+            { "globPattern": "**/cheby.lock", "kind": 7 },
         ]))
     );
     let first = client.wait_publish(&b, |_| true);
@@ -226,6 +227,7 @@ fn package_outside_folders_gets_relative_watchers() {
         Some(&json!([
             { "globPattern": { "baseUri": base, "pattern": "**/*.cheby" }, "kind": 7 },
             { "globPattern": { "baseUri": base, "pattern": "**/cheby.toml" }, "kind": 7 },
+            { "globPattern": { "baseUri": base, "pattern": "**/cheby.lock" }, "kind": 7 },
         ]))
     );
     client.wait_publish(&main, |p| p["version"] == 1);
@@ -1263,5 +1265,91 @@ fn checkout_job_in_flight_reaches_no_new_session() {
         before + 1,
         "the package's own run only: {entry}"
     );
+    client.stop();
+}
+
+/// The manifest of a library, the dependency of [`dependent`].
+const LIBRARY: &str = "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n";
+
+/// The library's module: `area` takes an `Int`.
+const AREA: &str = "//! Areas.\n\npub fn area(side: Int) -> Int {\n  side * side\n}\n";
+
+/// The same module with an `area` that takes a `String`, which makes the
+/// dependent's call an error.
+const AREA_CHANGED: &str = "//! Areas.\n\npub fn area(side: String) -> String {\n  side\n}\n";
+
+/// The dependent's root module.
+const USES_AREA: &str =
+    "//! Uses a library.\n\nimport geometry\n\nfn main() {\n  let _ = geometry::area(2)\n}\n";
+
+/// A library, and a package that depends on it by its path.
+fn dependent(name: &str) -> (Temp, Temp) {
+    let library = Temp::package(&format!("{name}_library"), &[("src/main.cheby", AREA)]);
+    std::fs::write(library.at("cheby.toml"), LIBRARY).unwrap();
+    let app = Temp::package(&format!("{name}_app"), &[("src/main.cheby", USES_AREA)]);
+    let path = library.0.file_name().unwrap().to_str().unwrap();
+    let manifest = format!("{MANIFEST}\n[dependencies]\ngeometry = {{ path = \"../{path}\" }}\n");
+    std::fs::write(app.at("cheby.toml"), manifest).unwrap();
+    (library, app)
+}
+
+/// A change of a path dependency on disk runs the package again, from a
+/// sweep when no watcher covers the dependency (D-2431).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
+)]
+fn swept_dependency_reruns_its_dependents() {
+    let (library, app) = dependent("dep_sweep");
+    let main = app.at("src/main.cheby");
+    let (mut client, _) = Client::start(app.params(&watching()), Vec::new());
+    open(&client, &main, USES_AREA, 1);
+    let first = client.wait_publish(&main, |p| p["version"] == 1);
+    assert!(is_empty(&first), "{first}");
+    barrier(&mut client);
+    std::fs::write(library.at("src/main.cheby"), AREA_CHANGED).unwrap();
+    client.wait_publish(&main, has_error);
+    std::fs::write(library.at("src/main.cheby"), AREA).unwrap();
+    later(&mut client, &main, is_empty);
+    // A library whose manifest has an error does not load, and is swept
+    // all the same, so the repair is seen.
+    std::fs::write(library.at("cheby.toml"), "name = 1\n").unwrap();
+    later(&mut client, &main, has_error);
+    std::fs::write(library.at("cheby.toml"), LIBRARY).unwrap();
+    later(&mut client, &main, is_empty);
+    // So is one that is gone, until it comes back.
+    let away = app.at("away");
+    std::fs::rename(&library.0, &away).unwrap();
+    later(&mut client, &main, has_error);
+    std::fs::rename(&away, &library.0).unwrap();
+    later(&mut client, &main, is_empty);
+    client.stop();
+}
+
+/// So does a save of the dependency's open document, which belongs to a
+/// session of its own (D-2431).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
+)]
+fn saved_dependency_reruns_its_dependents() {
+    let (library, app) = dependent("dep_save");
+    let main = app.at("src/main.cheby");
+    let area = library.at("src/main.cheby");
+    let (mut client, _) = Client::start(app.params(&watching()), Vec::new());
+    open(&client, &main, USES_AREA, 1);
+    client.wait_publish(&main, |p| p["version"] == 1);
+    open(&client, &area, AREA, 1);
+    client.wait_publish(&area, |p| p["version"] == 1);
+    // Unsaved edits of a dependency reach no other package.
+    change(&client, &area, AREA_CHANGED, 2);
+    client.wait_publish(&area, |p| p["version"] == 2);
+    barrier(&mut client);
+    assert!(!client.publishes(&main).iter().any(has_error));
+    std::fs::write(&area, AREA_CHANGED).unwrap();
+    save(&client, &area);
+    client.wait_publish(&main, has_error);
     client.stop();
 }

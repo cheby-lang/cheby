@@ -1,0 +1,17 @@
+//! A type with both functions.
+
+import std::json
+import std::json::decode
+
+type Isbn {
+  digits: String,
+}
+
+fn to_json(isbn: Isbn) -> json::Value {
+  json::String(isbn.digits)
+}
+
+fn decoder() -> decode::Decoder<Isbn> {
+  use digits <- decode::then(decode::string())
+  decode::success(Isbn { digits })
+}

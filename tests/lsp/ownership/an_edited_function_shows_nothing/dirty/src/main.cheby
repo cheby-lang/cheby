@@ -1,0 +1,24 @@
+// @decisions: D-1422
+// @requests: inlayHint
+// @settings: {"ownership": {"inlays": "all"}}
+// @steps: idle, edit dirty
+//! An unsaved edit changes `both` and adds a comment above `pair`. The
+//! facts are kept by function and by its text, so `both` shows none until
+//! it is saved, and those of `pair` move with it.
+
+fn both(n: Int) -> (Int, Int) {
+  // ^ hover
+  (n, n + 1)
+}
+
+/// Two of one.
+fn pair(n: Int) -> (Int, Int) {
+  // ^ hover
+  (n, n)
+}
+
+fn main() {
+  let (a, b) = pair(1)
+  let (c, d) = both(1)
+  assert a + b + c + d > 0
+}

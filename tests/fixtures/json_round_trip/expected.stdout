@@ -1,0 +1,9 @@
+{"name":"North","open":true,"books":[{"title":"One","genre":"non_fiction","pages":3,"grid":[[1,2],[]],"replies":[{"title":"Two","genre":"non_fiction","pages":3,"grid":[[1,2],[]],"replies":[]}]}],"motto":null,"extra":[null,1],"genres":{"type":"node","left":{"type":"leaf","0":"fiction"},"label":"mid","right":{"type":"leaf","0":"non_fiction"}},"shape":{"type":"circle","0":1.5}}
+["empty",{"type":"circle","0":0.5},{"type":"line","0":1,"1":2},{"type":"box","width":3,"kind":"wide"}]
+ok "non_fiction"
+error unexpected JSON: expected Genre, found String
+error unexpected JSON: expected Shape, found Object
+error unexpected JSON: expected Shape, found String
+error unexpected JSON: expected Field, found Nothing at 1
+ok {"type":"leaf","0":"fiction"}
+error unexpected JSON: expected Tree, found Object

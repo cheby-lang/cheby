@@ -1,0 +1,20 @@
+== diagnostics
+{}
+
+== src/main.cheby:11:21 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub fn add(items: List<Int>, item: Int) -> List<Int>\n```\n\n---\n\nDefined in `app::store`.\n\n`add` updates its parameter `items` in place, so this call copies `items`: it is used again on line 13. Only the nodes on the way to the change are copied.\n\nThese memory facts are from the last save: the package has changed since."
+  },
+  "range": {
+    "end": {
+      "character": 23,
+      "line": 10
+    },
+    "start": {
+      "character": 20,
+      "line": 10
+    }
+  }
+}

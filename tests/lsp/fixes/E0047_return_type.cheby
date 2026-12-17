@@ -1,0 +1,81 @@
+// @decisions: D-1388, D-1393, D-1736, D-2405
+//! E0047 on a value that a function returns offers the found type as its
+//! result type: at the end of the body, of a `case` arm and of a guard's
+//! `else`, for a local function and a closure with a written result, and
+//! with no `->` too. Not where another value has another type, where the
+//! value is no result, or in a body with a `use` (D-2405).
+
+type Shape {
+  Circle(Float),
+  Square(Float),
+}
+
+fn name(s: Shape) -> Int {
+  case s {
+    Circle(_) => "circle"
+    Square(_) => "square"
+  }
+}
+
+fn half(n: Int) -> String {
+  guard n > 0 else {
+    0
+  }
+  n / 2
+}
+
+fn stays(s: Shape) -> Int {
+  case s {
+    Circle(_) => 1
+    Square(_) => "one"
+  }
+}
+
+fn argument() -> Int {
+  half(Some(1))
+  2
+}
+
+fn chained(n: Option<Int>) -> Option<Int> {
+  use x <- with_some(n)
+  "{x}"
+}
+
+fn with_some(n: Option<Int>, f: fn(Int) -> Option<Int>) -> Option<Int> {
+  case n {
+    Some(x) => f(x)
+    None => None
+  }
+}
+
+fn silent(n: Int) {
+  n + 1
+}
+
+pub fn locals(n: Int) -> Int {
+  fn twice(m: Int) -> Float {
+    m * 2
+  }
+  let pair = fn(m: Int) -> Bool { (m, "pair") }
+  let _ = pair(n)
+  let _ = twice(n)
+  n
+}
+
+fn main() {
+  let _ = name(Circle(1.0))
+  let _ = half(1)
+  let _ = stays(Square(1.0))
+  let _ = argument()
+  let _ = chained(None)
+  silent(1)
+}
+//> 15:18 action Change the return type to `String`
+//> 22:5 action Change the return type to `Int`
+//> 24:3 action Change the return type to `Int`
+//> 30:18 noAction Change the return type to `String`
+//> 35:8 noAction Change the return type to `Option<Int>`
+//> 41:3 noAction Change the return type to `String`
+//> 52:3 action Change the return type to `Int`
+//> 57:5 action Change the return type to `Int`
+//> 59:35 action Change the return type to `(Int, String)`

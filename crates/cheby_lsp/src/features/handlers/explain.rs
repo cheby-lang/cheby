@@ -1,9 +1,9 @@
 //! `workspace/executeCommand` and `cheby/explain` (X §8.3, D-1400, D-1693).
 //!
 //! Both are `Workspace` requests: they name no document and read no
-//! snapshot (D-1683). Of the server's commands (D-1378) two are served,
-//! [`EXPLAIN_COMMAND`] and [`NOOP_COMMAND`], so they are the ones `caps`
-//! advertises.
+//! snapshot (D-1683). Of the server's five commands (D-1378),
+//! [`EXPLAIN_COMMAND`] and [`NOOP_COMMAND`] are served here, and the three
+//! of the memory facts by `handlers::memory`.
 //!
 //! `cheby.noop`, the command of a lens that only shows a fact (D-1378,
 //! D-2149), is answered `null` with no effect, whatever its arguments.
@@ -30,6 +30,7 @@ use cheby_driver::analysis::codes::{self, Code, CodeInfo};
 use lsp_types::{ExecuteCommandParams, MessageType};
 use serde_json::{Value, json};
 
+use crate::features::handlers::memory;
 use crate::features::stdlib::StdService;
 use crate::features::{Analyzed, HandlerOutput, RequestCx, RequestError, params};
 use crate::server::Effect;
@@ -48,8 +49,7 @@ pub(crate) const NOOP_COMMAND: &str = "cheby.noop";
 /// server.
 const DIAGNOSTICS_URL: &str = "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/";
 
-/// `workspace/executeCommand`: `cheby.explain` and `cheby.noop` (module
-/// doc).
+/// `workspace/executeCommand`: the server's five commands (module doc).
 ///
 /// # Errors
 ///
@@ -57,12 +57,15 @@ const DIAGNOSTICS_URL: &str = "https://github.com/cheby-lang/cheby/blob/main/doc
 /// name another command, or `cheby.explain` names no registered code.
 pub(crate) fn execute_command(
     cx: &RequestCx<'_>,
-    _packages: &[&Analyzed],
+    packages: &[&Analyzed],
     params_value: Value,
 ) -> Result<HandlerOutput, RequestError> {
     let command: ExecuteCommandParams = params(params_value)?;
     if command.command == NOOP_COMMAND {
         return Ok(HandlerOutput::value(Value::Null));
+    }
+    if let Some(output) = memory::execute(cx, packages, &command.command, &command.arguments) {
+        return output;
     }
     if command.command != EXPLAIN_COMMAND {
         return Err(RequestError::InvalidParams(format!(
@@ -281,6 +284,7 @@ mod tests {
             cancel: &cancel,
             std: &std,
             constants: None,
+            memory: crate::features::MemoryByRoot::new(),
             uris: &uris,
             reports: None,
         };

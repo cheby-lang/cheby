@@ -622,6 +622,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2372    | The context work passes its cost gate, with the cost of an empty scope accepted                     |
 | D-2373    | M3's slower code generation against M2 is accepted                                                  |
 | D-2374    | M4 is done, read on Linux x86-64 and in CI; `tests/milestone` names M5                              |
+| D-2375    | The memory marks read their own analysis build, `backend::lower_analysis`, which compiles nothing   |
+| D-2378    | Memory facts older than the package say so; only those of an edited function hide                   |
+| D-2395    | "Generate JSON functions" is written on resolve and checked by `verify`                             |
+| D-2397    | "Apply all sure fixes" makes the edits of `cheby check --fix` in the open file                      |
+| D-2417    | Extract and inline move code only where it is evaluated as often and in the same order              |
+| D-2431    | A change of a dependency read in place reruns the packages that read it                             |
+| D-2432    | The LSP trials of example 030 run with its git dependency fetched                                   |
+| D-2436    | W14 to W19 reach `main` in one pull request, with checkpoint 3 after it                             |
 
 ## Open questions
 

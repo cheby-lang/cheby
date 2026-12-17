@@ -82,6 +82,8 @@
 {
   "actions": [
     "Rename `sum` to `sum_2`",
+    "Add the type `Int`",
+    "Inline `sum`",
     "Explain E0044"
   ],
   "answer": {

@@ -143,8 +143,10 @@ pub(crate) fn resolve(
         | ActionId::OrganizeImports
         | ActionId::FillArms
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Rename { .. }
+        | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => return Err(gone()),
     };
     let report: &[PlainDiagnostic] = cx

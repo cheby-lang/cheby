@@ -295,3 +295,31 @@ fn idle_generation_grows_across_a_session_that_ends() {
     assert!(shown >= after, "{status}");
     client.stop();
 }
+
+/// A file inside a package that is not one of its modules formats as
+/// `cheby fmt` formats it, with the enclosing package's imports in a block
+/// of their own, last (D-1953, D-2434).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
+)]
+fn stray_file_is_formatted_with_the_enclosing_package_name() {
+    let package = Temp::package("single_format", &[("src/main.cheby", MAIN)]);
+    let file = package.at("scripts/tool.cheby");
+    let text =
+        "//! A tool.\n\nimport std::io\n\nimport app::b\n\nfn main() {\n  io::println(b::g())\n}\n";
+    let (mut client, _) = Client::start(package.params(&json!({})), Vec::new());
+    open(&client, &file, text, 1);
+    let edits = client
+        .request(
+            "textDocument/formatting",
+            json!({
+                "textDocument": { "uri": uri(&file) },
+                "options": { "tabSize": 2, "insertSpaces": true },
+            }),
+        )
+        .unwrap();
+    assert_eq!(edits, json!([]));
+    client.stop();
+}

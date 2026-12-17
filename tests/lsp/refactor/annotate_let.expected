@@ -1,0 +1,280 @@
+== diagnostics
+{}
+
+== src/main.cheby:7:7 action Add the type `Int`
+{
+  "actions": [
+    "Add the type `Int`",
+    "Inline `doubled`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 278,
+        "kind": "refactor",
+        "op": {
+          "kind": "annotateBinding"
+        }
+      },
+      "range": [
+        282,
+        282
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": ": Int",
+              "range": {
+                "end": {
+                  "character": 13,
+                  "line": 6
+                },
+                "start": {
+                  "character": 13,
+                  "line": 6
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Add the type `Int`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:8:3 action Add the type `(Int, String)`
+{
+  "actions": [
+    "Add the type `(Int, String)`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 300,
+        "kind": "refactor",
+        "op": {
+          "kind": "annotateBinding"
+        }
+      },
+      "range": [
+        300,
+        300
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": ": (Int, String)",
+              "range": {
+                "end": {
+                  "character": 20,
+                  "line": 7
+                },
+                "start": {
+                  "character": 20,
+                  "line": 7
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Add the type `(Int, String)`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:9:19 action Add the type `Option<Int>`
+{
+  "actions": [
+    "Add the type `Option<Int>`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 340,
+        "kind": "refactor",
+        "op": {
+          "kind": "annotateBinding"
+        }
+      },
+      "range": [
+        356,
+        356
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": ": Option<Int>",
+              "range": {
+                "end": {
+                  "character": 23,
+                  "line": 8
+                },
+                "start": {
+                  "character": 23,
+                  "line": 8
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 5
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Add the type `Option<Int>`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:10:14 action Add the type `List<Int>`
+{
+  "actions": [
+    "Rewrite as `case`",
+    "Add the type `List<Int>`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 390,
+        "kind": "refactor",
+        "op": {
+          "kind": "annotateBinding"
+        }
+      },
+      "range": [
+        401,
+        401
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": ": List<Int>",
+              "range": {
+                "end": {
+                  "character": 23,
+                  "line": 9
+                },
+                "start": {
+                  "character": 23,
+                  "line": 9
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 7
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Add the type `List<Int>`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:10:3 action Add the type `List<Int>`
+{
+  "actions": [
+    "Rewrite as `case`",
+    "Add the type `List<Int>`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 390,
+        "kind": "refactor",
+        "op": {
+          "kind": "annotateBinding"
+        }
+      },
+      "range": [
+        390,
+        390
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": ": List<Int>",
+              "range": {
+                "end": {
+                  "character": 23,
+                  "line": 9
+                },
+                "start": {
+                  "character": 23,
+                  "line": 9
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 9
+          }
+        }
+      ]
+    },
+    "kind": "refactor.rewrite",
+    "title": "Add the type `List<Int>`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:13:7 noAction Add the type `Int`
+{
+  "actions": []
+}
+
+== src/main.cheby:14:7 noAction Add the type `Int`
+{
+  "actions": []
+}
+
+== src/main.cheby:15:7 noAction Add the type `Int`
+{
+  "actions": []
+}

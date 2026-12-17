@@ -1,0 +1,15 @@
+// @decisions: D-1378, D-1411
+// @settings: {"ownership": {}, "constants": {"evaluate": false}}
+// @steps: idle, execute cheby.refreshOwnership src/main.cheby, started, idle
+//! `cheby.refreshOwnership` starts a run over the same text. The facts
+//! are there with `constants.evaluate` off: the two jobs are apart.
+
+fn pair(n: Int) -> (Int, Int) {
+  // ^ hover
+  (n, n)
+}
+
+fn main() {
+  let (a, b) = pair(1)
+  assert a == b
+}

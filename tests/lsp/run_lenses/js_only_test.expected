@@ -9,6 +9,64 @@
         {
           "command": [
             "cheby",
+            "run",
+            "--target",
+            "js",
+            "lsp_test"
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runMain",
+      "title": "▶ Run"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 8
+      },
+      "start": {
+        "character": 3,
+        "line": 8
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "test",
+            "--target",
+            "js",
+            "--module",
+            "lsp_test",
+            "lsp_test \"only on js\""
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runTest",
+      "title": "▶ Run test"
+    },
+    "range": {
+      "end": {
+        "character": 17,
+        "line": 13
+      },
+      "start": {
+        "character": 5,
+        "line": 13
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
             "test",
             "--module",
             "lsp_test",

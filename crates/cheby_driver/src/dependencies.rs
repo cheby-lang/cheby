@@ -9,7 +9,7 @@
 //! cache keys alike, holds the identity. The separator is not the `@` of a
 //! location (D-1858), which ELF linkers read in a symbol as a version.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use cheby_diag::{Diagnostic, FileId, SourceMap, Span, codes};
@@ -49,6 +49,11 @@ pub struct Dependencies {
     pub packages: Vec<DependencyPackage>,
     /// The root package's dependencies: each key, and the identity it names.
     pub keys: BTreeMap<String, String>,
+    /// The directories of the packages read in place, path dependencies and
+    /// overrides, with symbolic links resolved, one whose manifest has an
+    /// error included. A package from the store is not here: its checksum
+    /// fixes its files (D-1878), so nothing in it changes.
+    pub local_roots: BTreeSet<PathBuf>,
 }
 
 /// Whether this platform stops the package at `dir` because it has a git
@@ -169,8 +174,43 @@ pub(crate) fn load(
     diagnostics: &mut Vec<Diagnostic>,
     skip: &Skip<'_>,
 ) -> Result<Dependencies, Error> {
+    let mut local_roots = BTreeSet::new();
+    let (packages, keys) = load_noting(
+        root,
+        manifest,
+        targets,
+        sources,
+        diagnostics,
+        skip,
+        &mut local_roots,
+    )?;
+    Ok(Dependencies {
+        packages,
+        keys,
+        local_roots,
+    })
+}
+
+/// The packages of [`load`] and the root package's keys. The directories
+/// of [`Dependencies::local_roots`] go to `local_roots`, also when the
+/// load fails, so the language server sees them come back (D-2431).
+fn load_noting(
+    root: &Path,
+    manifest: &Manifest,
+    targets: Targets,
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+    skip: &Skip<'_>,
+    local_roots: &mut BTreeSet<PathBuf>,
+) -> Result<(Vec<DependencyPackage>, BTreeMap<String, String>), Error> {
     if manifest.dependencies.is_empty() {
-        return Ok(Dependencies::default());
+        local_roots.extend(
+            manifest
+                .missing
+                .iter()
+                .map(|path| resolved(&root.join(path))),
+        );
+        return Ok((Vec::new(), BTreeMap::new()));
     }
     let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut loader = Loader {
@@ -182,14 +222,24 @@ pub(crate) fn load(
         sources,
         diagnostics,
         loaded: Vec::new(),
+        local_roots,
         stack: vec![(canonical, manifest.name.clone())],
     };
     loader.check_overrides()?;
     let keys = loader.keys(root, manifest, false)?;
-    Ok(Dependencies {
-        packages: loader.loaded,
-        keys,
-    })
+    Ok((loader.loaded, keys))
+}
+
+/// `dir` with its links resolved, as far as it exists: the directory of a
+/// missing package is the one it will have.
+fn resolved(dir: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(dir) {
+        return real;
+    }
+    match (dir.parent(), dir.file_name()) {
+        (Some(parent), Some(name)) => resolved(parent).join(name),
+        _ => dir.to_path_buf(),
+    }
 }
 
 /// [`load`] for the language server, with the package's own targets: a
@@ -203,10 +253,26 @@ pub(crate) fn load_tolerant(
     tool: &mut Vec<String>,
 ) -> Dependencies {
     let all = &|_: &ModulePath, _: Hash128| false;
-    load(root, manifest, manifest.targets, sources, diagnostics, all).unwrap_or_else(|e| {
+    let mut local_roots = BTreeSet::new();
+    let targets = manifest.targets;
+    let loaded = load_noting(
+        root,
+        manifest,
+        targets,
+        sources,
+        diagnostics,
+        all,
+        &mut local_roots,
+    );
+    let (packages, keys) = loaded.unwrap_or_else(|e| {
         tool.push(e.message().to_owned());
-        Dependencies::default()
-    })
+        Default::default()
+    });
+    Dependencies {
+        packages,
+        keys,
+        local_roots,
+    }
 }
 
 /// Keeps of `diagnostics` what the user of `dependencies` sees: not the
@@ -241,6 +307,8 @@ struct Loader<'a> {
     sources: &'a mut SourceMap,
     diagnostics: &'a mut Vec<Diagnostic>,
     loaded: Vec<DependencyPackage>,
+    /// [`Dependencies::local_roots`].
+    local_roots: &'a mut BTreeSet<PathBuf>,
     /// The directories being loaded, the root package's first, with their
     /// packages' names (D-1864).
     stack: Vec<(PathBuf, String)>,
@@ -286,6 +354,7 @@ impl Loader<'_> {
     fn check_overrides(&mut self) -> Result<(), Error> {
         for entry in self.overrides {
             let dir = self.root.join(&entry.path);
+            self.local_roots.insert(resolved(&dir));
             let Some((_, version)) = Manifest::peek_version(&dir) else {
                 self.error(
                     format!("there is no package at `{}`", entry.path),
@@ -321,6 +390,14 @@ impl Loader<'_> {
         fetched: bool,
     ) -> Result<BTreeMap<String, String>, Error> {
         let mut keys = BTreeMap::new();
+        if !fetched {
+            self.local_roots.extend(
+                manifest
+                    .missing
+                    .iter()
+                    .map(|path| resolved(&root.join(path))),
+            );
+        }
         for dependency in &manifest.dependencies {
             let place = match &dependency.source {
                 DependencySource::Path { .. } if fetched => {
@@ -334,12 +411,16 @@ impl Loader<'_> {
                     );
                     continue;
                 }
-                DependencySource::Path { path, .. } => Place {
-                    dir: std::fs::canonicalize(root.join(path))
-                        .map_err(|e| Error::new(format!("cannot read `{path}`: {e}")))?,
-                    url: None,
-                    fetched: false,
-                },
+                DependencySource::Path { path, .. } => {
+                    let dir = root.join(path);
+                    self.local_roots.insert(resolved(&dir));
+                    Place {
+                        dir: std::fs::canonicalize(dir)
+                            .map_err(|e| Error::new(format!("cannot read `{path}`: {e}")))?,
+                        url: None,
+                        fetched: false,
+                    }
+                }
                 DependencySource::Git { git, reference } => {
                     let Some(place) =
                         self.locked(&dependency.key, dependency.span, git, reference)?
@@ -428,6 +509,9 @@ impl Loader<'_> {
             .find(|d| d.root == dir && d.url == place.url)
         {
             return Ok(Some(found.identity.clone()));
+        }
+        if !place.fetched {
+            self.local_roots.insert(dir.to_path_buf());
         }
         let shown = match (Manifest::peek_version(dir), &place.url) {
             (Some((_, version)), Some(url)) => format!("{url}@{version}"),

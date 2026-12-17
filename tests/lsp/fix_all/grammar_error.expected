@@ -1,0 +1,101 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0003",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0003.md"
+      },
+      "message": "unexpected character `;`",
+      "range": {
+        "end": {
+          "character": 12,
+          "line": 5
+        },
+        "start": {
+          "character": 11,
+          "line": 5
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0003",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0003.md"
+      },
+      "message": "unexpected character `;`",
+      "range": {
+        "end": {
+          "character": 12,
+          "line": 6
+        },
+        "start": {
+          "character": 11,
+          "line": 6
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:7:7 action Apply all sure fixes
+{
+  "actions": [
+    "Apply all sure fixes"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        163,
+        163
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "",
+              "range": {
+                "end": {
+                  "character": 12,
+                  "line": 5
+                },
+                "start": {
+                  "character": 11,
+                  "line": 5
+                }
+              }
+            },
+            {
+              "newText": "",
+              "range": {
+                "end": {
+                  "character": 12,
+                  "line": 6
+                },
+                "start": {
+                  "character": 11,
+                  "line": 6
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "source.fixAll.cheby",
+    "title": "Apply all sure fixes"
+  },
+  "showMessage": []
+}

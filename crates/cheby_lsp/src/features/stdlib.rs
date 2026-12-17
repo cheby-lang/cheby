@@ -78,8 +78,8 @@ fn explain_dir_in(root: Option<PathBuf>, build: BuildId) -> PathBuf {
 /// toolchain's build.
 #[derive(Debug)]
 pub(crate) struct StdService {
-    /// The build whose sources are written. `None` in tests that read no
-    /// std.
+    /// The build whose sources are written. `None` where no std is
+    /// read.
     build: Option<BuildId>,
     /// The directory std's sources were written to, made on first need.
     dir: OnceLock<Result<PathBuf, String>>,
@@ -97,8 +97,8 @@ impl StdService {
         }
     }
 
-    /// No std at all: every request answers without it.
-    #[cfg(test)]
+    /// No std at all: every request answers without it. Hover's
+    /// expansions read none, and neither do some tests.
     pub(crate) const fn none() -> Self {
         Self {
             build: None,

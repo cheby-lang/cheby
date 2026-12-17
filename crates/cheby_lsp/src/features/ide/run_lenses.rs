@@ -23,11 +23,13 @@
 //! `app::webapp` for `app` (D-2183). A std checkout's session gets no run
 //! lens, since its tests run through `cargo xtask test-std` (D-2167).
 //!
-//! A test or a `main` that does not exist on `native`, by its own targets,
-//! its module's `@!target` and the package's targets, gets no lens:
-//! `cheby test` never runs such a test (D-597), and `cheby run` takes no
-//! such `main` (D-1333, D-2182). The targets are the run's, after
-//! `analysis.target`, so with `"js"` no lens shows (D-2183). A test whose
+//! The lens runs on `native` when the test or the `main` exists there, by
+//! its own targets, its module's `@!target` and the package's targets, and
+//! says no target, so its command is the one above. One that exists on
+//! `js` alone gets `--target js` after `run` or `test` (D-2261, D-2410):
+//! without it `cheby test` never runs such a test (D-597), and `cheby run`
+//! takes no such `main` (D-1333, D-2182). The targets are the run's, after
+//! `analysis.target`, so with `"js"` every lens runs on `js`. A test whose
 //! name has an interpolation, or whose string is not closed, has no name to
 //! filter by and gets no lens.
 
@@ -66,16 +68,19 @@ pub(crate) fn provide(cx: &LensCx<'_>) -> Vec<Lens> {
     let Some(place) = Place::of(cx) else {
         return Vec::new();
     };
-    // The package's targets with the module's `@!target` (D-597).
-    if !resolved.targets.contains(Target::Native) {
-        return Vec::new();
-    }
     let names = &snapshot.globals().names;
     resolved
         .items
         .iter()
-        .filter(|item| item.attrs.targets.contains(Target::Native))
-        .filter_map(|item| match item.kind {
+        .filter_map(|item| {
+            // The module's targets are the package's with its `@!target`
+            // (D-597).
+            let on =
+                |target| resolved.targets.contains(target) && item.attrs.targets.contains(target);
+            let target = [Target::Native, Target::Js].into_iter().find(|&t| on(t))?;
+            Some((item, target))
+        })
+        .filter_map(|(item, target)| match item.kind {
             DefKind::Test if tests => {
                 let name = tree
                     .node(item.node)
@@ -86,12 +91,13 @@ pub(crate) fn provide(cx: &LensCx<'_>) -> Vec<Lens> {
                     item,
                     RUN_TEST_TITLE,
                     RUN_TEST,
-                    place.test(module, &name),
+                    place.test(module, &name, target),
                 ))
             }
             // Only top-level items are in `items`, and a `Fn` has no parent.
             DefKind::Fn if main && names.get(item.name) == "main" => {
-                Some(lens(item, RUN_MAIN_TITLE, RUN_MAIN, place.run(module)))
+                let run = place.run(module, target);
+                Some(lens(item, RUN_MAIN_TITLE, RUN_MAIN, run))
             }
             DefKind::Test
             | DefKind::Fn
@@ -177,31 +183,31 @@ impl<'a> Place<'a> {
         })
     }
 
-    /// The command line of the test `name` of `module`.
-    fn test(&self, module: &ModulePath, name: &str) -> Run {
+    /// The command line of the test `name` of `module` on `target`.
+    fn test(&self, module: &ModulePath, name: &str, target: Target) -> Run {
         let filter = format!("{module} \"{name}\"");
         match *self {
             Self::Package { root } => Run {
-                argv: strings(&["cheby", "test", "--module", &module.to_string(), &filter]),
+                argv: command("test", target, &["--module", &module.to_string(), &filter]),
                 cwd: root.to_path_buf(),
             },
             Self::File { file, folder } => Run {
-                argv: strings(&["cheby", "test", file, &filter]),
+                argv: command("test", target, &[file, &filter]),
                 cwd: folder.to_path_buf(),
             },
         }
     }
 
-    /// The command line of `module`'s `main`: its module path, the root
-    /// module's included (D-2182).
-    fn run(&self, module: &ModulePath) -> Run {
+    /// The command line of `module`'s `main` on `target`: its module path,
+    /// the root module's included (D-2182).
+    fn run(&self, module: &ModulePath, target: Target) -> Run {
         match *self {
             Self::Package { root } => Run {
-                argv: strings(&["cheby", "run", &module.to_string()]),
+                argv: command("run", target, &[&module.to_string()]),
                 cwd: root.to_path_buf(),
             },
             Self::File { file, folder } => Run {
-                argv: strings(&["cheby", "run", file]),
+                argv: command("run", target, &[file]),
                 cwd: folder.to_path_buf(),
             },
         }
@@ -217,9 +223,20 @@ fn module_of_package(path: &Path) -> bool {
         .is_some_and(|root| path.starts_with(root.join("src")))
 }
 
-/// `words` as owned strings.
-fn strings(words: &[&str]) -> Vec<String> {
-    words.iter().map(|word| (*word).to_owned()).collect()
+/// `cheby sub rest`, with `--target js` after `sub` for `js`. `native` is
+/// what the CLI takes without the flag wherever it is there (D-2261), so
+/// its command says nothing.
+fn command(sub: &str, target: Target, rest: &[&str]) -> Vec<String> {
+    let flag: &[&str] = match target {
+        Target::Native => &[],
+        Target::Js => &["--target", "js"],
+    };
+    ["cheby", sub]
+        .iter()
+        .chain(flag)
+        .chain(rest)
+        .map(|word| (*word).to_owned())
+        .collect()
 }
 
 #[cfg(test)]

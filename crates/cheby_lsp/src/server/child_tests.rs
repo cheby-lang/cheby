@@ -10,7 +10,7 @@
 use cheby_driver::analysis::{ModulePath, SymbolNs, TextOrigin, exact_key};
 
 use super::*;
-use crate::child::wire::{FileHash, Sections, WireHash, WireRange, WireValue};
+use crate::child::wire::{FileHash, WireHash, WireRange, WireValue};
 
 /// A package session's kind, for `Children::status`.
 const PKG: &PackageKind = &PackageKind::Package;
@@ -109,6 +109,7 @@ fn env(analyzing: &BTreeSet<PathBuf>) -> ChildEnv<'_> {
     ChildEnv {
         exe: None,
         evaluate: true,
+        ownership: false,
         timeout: Duration::from_secs(60),
         target: None,
         progress: true,
@@ -2708,4 +2709,41 @@ fn a_package_with_no_constants_gets_no_mark() {
     assert_eq!(status["notEvaluated"], "the package has no constants");
     assert_eq!(status["constants"]["skippedForErrors"], false);
     assert!(!children.packages[&root].values.disk_errors);
+}
+
+/// Of two packages due at once, one whose run has nothing to do leaves the
+/// process free, so the same scheduling starts the other (D-1410).
+#[test]
+fn a_run_with_nothing_to_do_lets_the_next_one_start() {
+    let idle = package("due_idle");
+    let other = package("due_other");
+    let fixture = write_fixture(&idle, &[document(vec![panicked("boom")], vec![])]);
+    let mut children = with_fixture(fixture);
+    let none = BTreeSet::new();
+    let now = Instant::now();
+    children.on_report(
+        &idle,
+        ReportFacts::PACKAGE,
+        &report(&idle, true, 1),
+        &env(&none),
+        now,
+    );
+    // Its constants go while its run waits.
+    let facts = ReportFacts {
+        has_constants: false,
+        ..ReportFacts::PACKAGE
+    };
+    children.on_report(&idle, facts, &report(&idle, true, 2), &env(&none), now);
+    let later = now.checked_add(Duration::from_millis(1)).unwrap();
+    children.on_report(
+        &other,
+        ReportFacts::PACKAGE,
+        &report(&other, true, 1),
+        &env(&none),
+        later,
+    );
+    children.schedule(&env(&none), later, &mut Outbox::default());
+    assert!(!children.busy(&idle));
+    assert!(!children.busy(&other), "started by the same call");
+    assert_eq!(children.next_run, 1);
 }

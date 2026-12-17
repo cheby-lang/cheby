@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use cheby_driver::analysis::{FileReport, Hash128, PackageKind, Snapshot};
+use cheby_driver::analysis::{DependencyInputs, FileReport, Hash128, PackageKind, Snapshot};
 
 use super::schedule::{JobTexts, RunState};
 use super::sessions::DocRoute;
@@ -121,6 +121,9 @@ pub(crate) struct Package {
     pub idle_since: Option<Instant>,
     /// How the package learns of disk changes (A §8.1, §8.3).
     pub watch: Watched,
+    /// The dependencies its last Q run read in place, whose changes on disk
+    /// make it run again (D-2431).
+    pub dependencies: DependencyInputs,
     /// A std checkout's `std/` was not the binary's std when the session
     /// started (D-1705), for `cheby/status`. False for any other session.
     pub std_differs: bool,
@@ -163,6 +166,7 @@ impl Package {
             folder: false,
             idle_since: None,
             watch: Watched::Sweep,
+            dependencies: DependencyInputs::default(),
             std_differs: false,
         }
     }

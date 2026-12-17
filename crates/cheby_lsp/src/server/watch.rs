@@ -16,6 +16,12 @@
 //! another reaches only the session whose `std/` holds it (D-1704). A
 //! `cheby.toml` that came or went routes the open documents again.
 //!
+//! A change of `cheby.lock` reaches its package as a change of a module
+//! does, and a change of a dependency that a package reads in place, a
+//! path dependency or an override, reaches every such package, from a
+//! watcher, a save or a sweep (D-2431). The sweep covers a dependency
+//! outside the watched folders.
+//!
 //! A package with no watcher is swept every 2 s while it has an open
 //! document: the `cheby-sweep` thread stats its manifest and the files
 //! under `src/`, or for a checkout its root manifest and the files under
@@ -23,7 +29,7 @@
 //! length changed, came or went. Open, close and save sweep as well (`docs`), with or without a
 //! watcher.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -36,7 +42,7 @@ use super::effects::Effect;
 use super::schedule::Urgency;
 use super::sessions::STD_DIR;
 use super::state::Watched;
-use super::{MANIFEST, Server};
+use super::{LOCK_FILE, MANIFEST, Server};
 use crate::analysis_thread::Changed;
 use crate::text::uri::{normalize, path_to_uri, uri_to_path};
 
@@ -133,6 +139,7 @@ impl Server {
         let watchers = json!([
             { "globPattern": "**/*.cheby", "kind": ALL_KINDS },
             { "globPattern": "**/cheby.toml", "kind": ALL_KINDS },
+            { "globPattern": "**/cheby.lock", "kind": ALL_KINDS },
         ]);
         self.register_watchers(FOLDERS_ID, &watchers);
     }
@@ -168,7 +175,11 @@ impl Server {
                 pattern(MANIFEST),
             ])
         } else {
-            json!([pattern("**/*.cheby"), pattern("**/cheby.toml")])
+            json!([
+                pattern("**/*.cheby"),
+                pattern("**/cheby.toml"),
+                pattern("**/cheby.lock"),
+            ])
         };
         self.register_watchers(&id, &watchers);
         Watched::Own(id)
@@ -221,6 +232,7 @@ impl Server {
             };
             let manifest = path.file_name().is_some_and(|name| name == MANIFEST);
             manifests |= manifest && event.typ != FileChangeType::CHANGED;
+            self.dependency_changed(&path);
             for (root, path) in self.holders(&path) {
                 changed.entry(root).or_default().push(path);
             }
@@ -252,6 +264,46 @@ impl Server {
             .collect()
     }
 
+    /// `path` changed on disk: every package that reads it as a file of a
+    /// dependency in place runs after the debounce, and its constants child
+    /// takes it as a save (D-2431). A dependency's open document with
+    /// unsaved edits reaches no other package, as no other command reads
+    /// it.
+    pub(crate) fn dependency_changed(&mut self, path: &Path) {
+        // A dependency's directory has its links resolved. The file may be
+        // gone, so its directory is resolved, not the file.
+        let resolved = path
+            .parent()
+            .and_then(|dir| std::fs::canonicalize(dir).ok())
+            .zip(path.file_name())
+            .map(|(dir, name)| normalize(&dir.join(name)));
+        for named in [Some(path.to_path_buf()), resolved].into_iter().flatten() {
+            let dependents = self.dependents(&named);
+            for root in &dependents {
+                self.mark_dirty(root, Changed::default(), Urgency::Debounce);
+                self.children.note_dependency(root, &named);
+                self.child_on_save(root, std::slice::from_ref(&named));
+            }
+            if !dependents.is_empty() {
+                return;
+            }
+        }
+    }
+
+    /// The packages that read `path`, a manifest or a file under `src/`,
+    /// through a dependency in place.
+    fn dependents(&self, path: &Path) -> Vec<PathBuf> {
+        let reads = |dependency: &PathBuf| {
+            path.strip_prefix(dependency)
+                .is_ok_and(|rest| rest == Path::new(MANIFEST) || rest.starts_with("src"))
+        };
+        self.packages
+            .values()
+            .filter(|package| package.dependencies.roots.iter().any(reads))
+            .map(|package| package.root.clone())
+            .collect()
+    }
+
     /// A sweep found changes under `root`: its session forgets them and
     /// runs after the debounce, and the constants child treats them as a
     /// watched change, since the sweep stands in for watchers (D-1374,
@@ -260,6 +312,9 @@ impl Server {
     /// no file of the session's, as with a watcher (D-1704, D-1729).
     pub(crate) fn on_swept(&mut self, swept: Swept) {
         let Swept { root, paths } = swept;
+        for path in &paths {
+            self.dependency_changed(path);
+        }
         let Some(package) = self.packages.get(&root) else {
             return;
         };
@@ -284,24 +339,36 @@ impl Server {
         }
     }
 
-    /// Tells the sweep thread which packages to sweep: those with no
-    /// watcher and an open document (A §8.3).
+    /// Tells the sweep thread which directories to sweep: the packages with
+    /// no watcher and an open document (A §8.3), and the dependencies in
+    /// place of a package with an open document that no folder's watcher
+    /// covers (D-2431).
     pub(crate) fn sync_sweeps(&mut self) {
-        let roots: Vec<SweepRoot> = self
-            .packages
-            .values()
-            .filter(|package| package.watch == Watched::Sweep)
-            .filter(|package| {
-                self.docs
-                    .values()
-                    .any(|doc| doc.root.as_deref() == Some(package.root.as_path()))
-            })
-            .map(|package| SweepRoot {
-                root: package.root.clone(),
-                checkout: matches!(package.kind, PackageKind::StdCheckout { .. }),
-            })
-            .collect();
-        self.watch.sweeper.set(roots);
+        let open = |package: &&super::state::Package| {
+            self.docs
+                .values()
+                .any(|doc| doc.root.as_deref() == Some(package.root.as_path()))
+        };
+        let mut roots: BTreeSet<SweepRoot> = BTreeSet::new();
+        for package in self.packages.values().filter(open) {
+            if package.watch == Watched::Sweep {
+                roots.insert(SweepRoot {
+                    root: package.root.clone(),
+                    checkout: matches!(package.kind, PackageKind::StdCheckout { .. }),
+                });
+            }
+            for dependency in &package.dependencies.roots {
+                let watched =
+                    self.watch.folders && self.folders.iter().any(|f| dependency.starts_with(f));
+                if !watched {
+                    roots.insert(SweepRoot {
+                        root: dependency.clone(),
+                        checkout: false,
+                    });
+                }
+            }
+        }
+        self.watch.sweeper.set(roots.into_iter().collect());
     }
 }
 
@@ -398,7 +465,8 @@ fn sweep_loop(roots: &Receiver<SweepList>, found: &Sender<Swept>) {
                 let Ok(list) = list else {
                     return;
                 };
-                known.retain(|root, _| list.iter().any(|(listed, _)| listed == root));                for (root, first) in list {
+                known.retain(|root, _| list.iter().any(|(listed, _)| listed == root));
+                for (root, first) in list {
                     match first {
                         Some(first) => {
                             known.insert(root, first);
@@ -430,16 +498,18 @@ fn sweep_loop(roots: &Receiver<SweepList>, found: &Sender<Swept>) {
     }
 }
 
-/// The stamps of the package at `root`: its manifest, and every module and
-/// `cheby.toml` under `src/`, following symbolic links as discovery does,
+/// The stamps of the package at `root`: its manifest, its lockfile, and
+/// every module and `cheby.toml` under `src/`, following symbolic links as discovery does,
 /// to [`MAX_DEPTH`]. For a std checkout, every `.cheby` file and
 /// `cheby.toml` under `std/`, and the root `cheby.toml`, whose coming
 /// ends the checkout (D-1704, D-1729).
 fn stamps(root: &SweepRoot) -> Stamps {
     let mut found = Stamps::new();
-    let manifest = root.root.join(MANIFEST);
-    if let Ok(meta) = std::fs::metadata(&manifest) {
-        found.insert(manifest, (meta.modified().ok(), meta.len()));
+    for name in [MANIFEST, LOCK_FILE] {
+        let path = root.root.join(name);
+        if let Ok(meta) = std::fs::metadata(&path) {
+            found.insert(path, (meta.modified().ok(), meta.len()));
+        }
     }
     let files = if root.checkout { STD_DIR } else { "src" };
     walk(&root.root.join(files), 0, &mut found);

@@ -1,0 +1,63 @@
+== diagnostics
+{}
+
+== single_file_js.cheby codeLens
+[
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "run",
+            "--target",
+            "js",
+            "<root>/single_file_js.cheby"
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runMain",
+      "title": "▶ Run"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 8
+      },
+      "start": {
+        "character": 3,
+        "line": 8
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        {
+          "command": [
+            "cheby",
+            "test",
+            "--target",
+            "js",
+            "<root>/single_file_js.cheby",
+            "script \"alone\""
+          ],
+          "cwd": "<root>"
+        }
+      ],
+      "command": "cheby.runTest",
+      "title": "▶ Run test"
+    },
+    "range": {
+      "end": {
+        "character": 12,
+        "line": 13
+      },
+      "start": {
+        "character": 5,
+        "line": 13
+      }
+    }
+  }
+]

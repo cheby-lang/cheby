@@ -1,0 +1,46 @@
+== diagnostics
+{}
+
+== src/main.cheby codeLens
+[
+  {
+    "command": {
+      "arguments": [
+        "src/main.cheby",
+        "add"
+      ],
+      "command": "cheby.showOwnership",
+      "title": "memory: 1 in place"
+    },
+    "range": {
+      "end": {
+        "character": 6,
+        "line": 9
+      },
+      "start": {
+        "character": 3,
+        "line": 9
+      }
+    }
+  },
+  {
+    "command": {
+      "arguments": [
+        "src/main.cheby",
+        "pair"
+      ],
+      "command": "cheby.showOwnership",
+      "title": "memory: 1 allocation"
+    },
+    "range": {
+      "end": {
+        "character": 7,
+        "line": 13
+      },
+      "start": {
+        "character": 3,
+        "line": 13
+      }
+    }
+  }
+]

@@ -40,8 +40,8 @@ use cheby_package::{MANIFEST_FILE, Manifest, ModulePath, Targets};
 use super::super::inputs::{FileText, LoadedFile, Overlay, TextOrigin, load_module};
 use super::super::plain::InputsKey;
 use super::{
-    CheckoutStd, Live, Report, RunContext, RunFiles, Session, Source, StrictFile, StrictLoad,
-    StrictPlan, baseline, broken_paths, lost_anything, panic_message,
+    CheckoutStd, DependencyInputs, Live, Report, RunContext, RunFiles, Session, Source, StrictFile,
+    StrictLoad, StrictPlan, baseline, broken_paths, lost_anything, panic_message,
 };
 use crate::frontend::{CutCycles, Retain, RunExtras, run_analysis_checkout};
 use crate::session::{synthetic_manifest, synthetic_manifest_text};
@@ -454,6 +454,7 @@ impl Session {
             plan,
             files: paths,
             broken: broken_now,
+            dependencies: DependencyInputs::default(),
             failed,
         })
     }

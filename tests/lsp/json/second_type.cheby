@@ -1,0 +1,35 @@
+// @decisions: D-1404, D-1429
+//! A second type of a module gets the names `author_to_json` and
+//! `author_decoder`, and the comment says what they do not satisfy. A type
+//! that has both functions, or one of them, gets no action.
+
+import std::json
+import std::json::decode
+
+type Book {
+  // ^ noAction Generate JSON functions
+  title: String,
+}
+
+fn to_json(book: Book) -> json::Value {
+  json::Object([("title", json::String(book.title))])
+}
+
+type Author {
+  // ^ action Generate JSON functions
+  name: String,
+}
+
+fn publisher_decoder() -> decode::Decoder<Publisher> {
+  use city <- decode::field("city", decode::string())
+  decode::success(Publisher { city })
+}
+
+type Publisher {
+  //   ^ noAction Generate JSON functions
+  city: String,
+}
+
+fn main() {
+  Nil
+}

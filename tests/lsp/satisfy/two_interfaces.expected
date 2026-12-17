@@ -157,6 +157,22 @@
     },
     "kind": "source",
     "title": "Satisfy interface `Named`: add `tag`"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "kind": "generateJson",
+        "ty": "Cube"
+      },
+      "range": [
+        306,
+        306
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "source",
+    "title": "Generate JSON functions"
   }
 ]
 
@@ -164,7 +180,8 @@
 {
   "actions": [
     "Satisfy interface `Shape`: add `perimeter`",
-    "Satisfy interface `Named`: add `tag`"
+    "Satisfy interface `Named`: add `tag`",
+    "Generate JSON functions"
   ],
   "answer": {
     "data": {

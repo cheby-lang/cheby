@@ -9,7 +9,8 @@
 use std::cmp::Reverse;
 
 use cheby_driver::analysis::{
-    DefIndex, LocalDecl, ModuleView, Name, Namespace, Res, ScopeSource, Snapshot, TextSize, thir,
+    DefIndex, LocalDecl, LocalId, ModuleView, Name, Namespace, Res, ScopeSource, Snapshot,
+    TextSize, thir,
 };
 use cheby_syntax::SyntaxKind;
 use cheby_syntax::names::{NameCase, check_candidate};
@@ -146,6 +147,30 @@ pub(crate) fn is_free_in_module(snapshot: &Snapshot, view: ModuleView<'_>, name:
     !in_bodies && !in_module_scope(view, name)
 }
 
+/// Whether `name` would be free at every point of the module without the
+/// local `local` of the body of `item`, which has it: the name that a
+/// local function keeps when it moves to the module (D-2420). `view` is a
+/// module of `snapshot`.
+pub(crate) fn is_free_besides(
+    snapshot: &Snapshot,
+    view: ModuleView<'_>,
+    name: &str,
+    item: DefIndex,
+    local: LocalId,
+) -> bool {
+    let Some(name) = snapshot.globals().names.lookup(name) else {
+        return true;
+    };
+    let in_bodies = view.resolved().is_some_and(|resolved| {
+        resolved.bodies.iter().any(|(&body_item, body)| {
+            body.locals
+                .iter_enumerated()
+                .any(|(id, decl)| decl.name == name && (body_item, id) != (item, local))
+        })
+    });
+    !in_bodies && !in_module_scope(view, name)
+}
+
 /// A name for a new local at `offset`: `wanted`, else `wanted_value`, else
 /// `wanted_value_2`, `_3` and so on, the first that [`is_free`] accepts,
 /// that is a lower-case name E0006 accepts (X §3.3), and that is not in
@@ -169,6 +194,16 @@ pub(crate) fn fresh(
         .chain((2..=u32::MAX).map(|n| format!("{value}_{n}")))
         .take(1000)
         .find(|name| fits(name))
+}
+
+/// Whether an item or an import of the module `view` of `snapshot` has the
+/// value name `name`, so a parameter of a new function cannot (E0044).
+pub(crate) fn is_module_name(snapshot: &Snapshot, view: ModuleView<'_>, name: &str) -> bool {
+    snapshot
+        .globals()
+        .names
+        .lookup(name)
+        .is_some_and(|name| in_module_scope(view, name))
 }
 
 /// Whether the module scope binds `name` as a value from one of the

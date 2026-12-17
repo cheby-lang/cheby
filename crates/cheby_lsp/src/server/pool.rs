@@ -27,7 +27,7 @@ use super::{ClientCaps, ConstValues, Effect, Server, Settings, codes};
 use crate::features::handlers::file_ops::std_move_refused;
 use crate::features::stdlib::StdService;
 use crate::features::{
-    Analyzed, CancelToken, Class, FileReports, HandlerOutput, LiveText, PackageName,
+    Analyzed, CancelToken, Class, FileReports, HandlerOutput, LiveText, MemoryByRoot, PackageName,
     PublishedReport, RequestCx, RequestError, Route,
 };
 use crate::text::lines::PositionEncoding;
@@ -52,6 +52,9 @@ pub(crate) struct RequestEnv {
     /// The package's constant values, set when the request starts on a
     /// snapshot of its package, so it reads the newest ones (D-1413).
     pub constants: Option<Arc<ConstValues>>,
+    /// The memory facts of the package, set with `constants`, or of every
+    /// package for a workspace request (D-1422).
+    pub memory: MemoryByRoot,
     /// The client's spelling of each open document (A §6.1).
     pub uris: UriMap,
     /// The reports last published for the package's files, set when the
@@ -180,6 +183,7 @@ fn run(job: QueryJob) -> Result<HandlerOutput, QueryFailure> {
         cancel: &cancel,
         std: &env.std,
         constants: env.constants.clone(),
+        memory: env.memory.clone(),
         uris: &env.uris,
         reports: env.reports.clone(),
     };
@@ -241,6 +245,24 @@ fn run(job: QueryJob) -> Result<HandlerOutput, QueryFailure> {
 }
 
 impl Server {
+    /// Starts a request over every package's newest snapshot, with the
+    /// memory facts of each.
+    fn start_workspace_query(&mut self, id: RequestId, route: &'static Route, params: Value) {
+        let packages = self
+            .served
+            .values()
+            .map(|served| Arc::clone(&served.analyzed))
+            .collect();
+        let mut env = Arc::unwrap_or_clone(self.env());
+        env.memory = self
+            .packages
+            .keys()
+            .filter_map(|root| Some((root.clone(), self.children.memory(root)?)))
+            .collect();
+        let target = QueryTarget::Workspace(packages);
+        self.start_query(id, route, params, target, Arc::new(env));
+    }
+
     /// A request with a route off the main loop (A §3.3). A text request
     /// runs at once on the document's live text. A snapshot request runs
     /// when the package's newest snapshot holds the text it names, and
@@ -250,13 +272,7 @@ impl Server {
         // A workspace request names no document: it reads each package's
         // newest snapshot as it is, and waits for none (A §3.3).
         if matches!(route.class, Class::Workspace(_)) {
-            let packages = self
-                .served
-                .values()
-                .map(|served| Arc::clone(&served.analyzed))
-                .collect();
-            let env = self.env();
-            self.start_query(id, route, params, QueryTarget::Workspace(packages), env);
+            self.start_workspace_query(id, route, params);
             return;
         }
         let path = match document_path(&params) {
@@ -395,9 +411,7 @@ impl Server {
         let package = match &doc.route {
             DocRoute::Package(root) => PackageName::Manifest(root.clone()),
             DocRoute::StdCheckout { .. } => PackageName::Known(Some("std".to_owned())),
-            DocRoute::SingleFile { .. } => {
-                PackageName::Known(Some(cheby_driver::SINGLE_PACKAGE.to_owned()))
-            }
+            DocRoute::SingleFile { .. } => PackageName::Enclosing(path.to_path_buf()),
             DocRoute::Std | DocRoute::Unowned => PackageName::Known(None),
         };
         let live = Arc::new(LiveText::new(
@@ -419,15 +433,23 @@ impl Server {
             encoding: self.encoding,
             std: Arc::clone(&self.std),
             constants: None,
+            memory: MemoryByRoot::new(),
             uris: self.uris.clone(),
             reports: None,
         })
     }
 
-    /// `env` with the newest constant values of the package at `root`.
-    pub(crate) fn with_constants(&self, env: Arc<RequestEnv>, root: &Path) -> Arc<RequestEnv> {
+    /// `env` with the newest results of the children of the package at
+    /// `root`: its constant values and its memory facts.
+    pub(crate) fn with_results(&self, env: Arc<RequestEnv>, root: &Path) -> Arc<RequestEnv> {
         let mut env = Arc::unwrap_or_clone(env);
         env.constants = self.children.constants(root);
+        env.memory = self
+            .children
+            .memory(root)
+            .map(|facts| (root.to_path_buf(), facts))
+            .into_iter()
+            .collect();
         Arc::new(env)
     }
 

@@ -143,10 +143,12 @@ pub enum Step {
     /// at the end.
     Published,
     /// `execute COMMAND ARG …`: `workspace/executeCommand` with the
-    /// arguments as strings. Its block holds the answer, the
-    /// `window/showDocument` requests and the `window/showMessage` lines
-    /// the server sent before it, and an opened explanation is compared
-    /// with the one `cheby explain` prints (D-1693).
+    /// arguments as strings, a `.cheby` path below the package as its URI.
+    /// Its block holds the answer, the `window/showDocument` requests and
+    /// the `window/showMessage` lines the server sent before it. An opened
+    /// explanation is compared with the one `cheby explain` prints
+    /// (D-1693), and the lines of any other opened text are in the block
+    /// (D-2379).
     Execute(String, Vec<String>),
     /// `explain CODE`: `cheby/explain`. Its block holds the answer's
     /// `code` and `summary`, and its `markdown` is compared with the
@@ -949,6 +951,9 @@ pub fn position_method(name: &str) -> Option<&'static str> {
         "selectionRange" => "textDocument/selectionRange",
         "rangeFormatting" => "textDocument/rangeFormatting",
         "inlayHint" => "textDocument/inlayHint",
+        // The memory facts of the function at the marker (D-2379).
+        "viewOwnership" => "cheby/viewOwnership",
+        "viewMir" => "cheby/viewMir",
         _ => return None,
     })
 }
@@ -965,6 +970,8 @@ pub fn document_method(name: &str) -> Option<&'static str> {
         "semanticTokens" => "textDocument/semanticTokens/full",
         "semanticTokensRange" => "textDocument/semanticTokens/range",
         "inlayHint" => "textDocument/inlayHint",
+        "viewOwnership" => "cheby/viewOwnership",
+        "viewMir" => "cheby/viewMir",
         _ => return None,
     })
 }

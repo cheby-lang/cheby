@@ -1,0 +1,22 @@
+// @decisions: D-1402, D-1407, D-2395
+//! Types of other modules are written by those modules' functions, with
+//! their imports. One with none, or with functions the module cannot call,
+//! is a `todo`.
+
+import library::isbn
+import library::label
+import library::secret
+import library::year
+
+type Book {
+  // ^ action Generate JSON functions
+  isbn: isbn::Isbn,
+  year: Option<year::Year>,
+  label: label::Label<Int>,
+  secret: secret::Secret,
+  shelf: label::Shelf,
+}
+
+fn main() {
+  Nil
+}

@@ -57,8 +57,9 @@ pub(crate) struct Action {
     pub kind: ActionKind,
     /// The diagnostic the action fixes, if any.
     pub diagnostic: Option<DiagRef>,
-    /// The row marks it preferred (X §6.1); the frame also sets
-    /// `isPreferred` when a diagnostic has exactly one edit-bearing fix.
+    /// The row marks it preferred (X §6.1); the frame then sets
+    /// `isPreferred` when it is the diagnostic's only edit-bearing fix, or
+    /// its sure fix (D-2398).
     pub preferred: bool,
     /// It removes code for W0003, W0004 or W0005, or is organize imports'
     /// removal, which the frame drops while the report is substituted
@@ -85,11 +86,23 @@ pub(crate) struct Action {
 pub(crate) enum ActionKind {
     /// `quickfix`: a fix of a diagnostic, and Explain.
     QuickFix,
+    /// `refactor.extract`: code moved to a `let` or a function (D-1426).
+    RefactorExtract,
+    /// `refactor.inline`: a `let` written at its uses (D-1426).
+    RefactorInline,
     /// `refactor.rewrite`: a rewrite such as "Use a field path".
     RefactorRewrite,
     /// `source.organizeImports` (D-1691).
     SourceOrganizeImports,
-    /// `source`: "Satisfy interface…" (D-1696).
+    /// `source.fixAll.cheby`: "Apply all sure fixes" (D-2397).
+    SourceFixAll {
+        /// It applies more than one fix. The frame omits one that applies a
+        /// single fix, which is a quick fix on its own, from a listing with
+        /// no `only`.
+        several: bool,
+    },
+    /// `source`: "Satisfy interface…" (D-1696) and "Generate JSON
+    /// functions" (D-1402).
     Source,
 }
 
@@ -147,6 +160,14 @@ pub(crate) enum ActionId {
         /// The one function, or `None` for all of them.
         function: Option<String>,
     },
+    /// Generate the function that the unresolved path at the range calls
+    /// (`generate`, D-2421).
+    GenerateFn {
+        /// The module it goes into, as its path.
+        module: String,
+        /// Its name.
+        name: String,
+    },
     /// Raise `item` of `module` to the visibility a use needs (`stubs`,
     /// D-1706).
     MakeVisible {
@@ -169,6 +190,12 @@ pub(crate) enum ActionId {
         at: u32,
         /// The name the help writes.
         name: String,
+    },
+    /// Write `to_json` and the decoder of the type `ty`, whose declaration
+    /// holds the range (`json_code`, §13.11.1, D-2395).
+    GenerateJson {
+        /// The type's name.
+        ty: String,
     },
     /// A refactor (`refactor`, X §6.7, G2 plan §1.5): `op` at the
     /// construct whose node starts at `at`. For a pipe op that node is the
@@ -616,6 +643,10 @@ mod tests {
             RefactorOp::GuardToCase,
             RefactorOp::CaseToSubjectless,
             RefactorOp::SubjectlessToCase,
+            RefactorOp::ExtractLet { end: 4 },
+            RefactorOp::ExtractFunction { end: 4 },
+            RefactorOp::InlineLet,
+            RefactorOp::PromoteLocalFn,
         ];
         for op in ops {
             let id = ActionId::Refactor { op, at: 0 };

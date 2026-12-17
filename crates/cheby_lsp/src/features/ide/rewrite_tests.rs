@@ -399,6 +399,15 @@ fn check_draft_refuses_misplaced_pieces() {
         check_draft(&comment_tree, COMMENT, &[r], Shape::Any),
         refused("the rewrite would change a token")
     );
+    // A `>>` that closes two lists of a written type is the parser's two
+    // `>`, and is no change.
+    let join = tree(JOIN);
+    let end = TextRange::empty(join.root().text_range().end());
+    let r = Replacement {
+        range: end,
+        pieces: vec![wrote("\nfn g(xs: List<List<Int>>) -> Int {\n  1 >> 2\n}\n")],
+    };
+    assert!(check_draft(&join, JOIN, &[r], Shape::Any).is_ok());
     // Two tokens that join where the replacement writes nothing.
     let join = tree(JOIN);
     let r = Replacement {

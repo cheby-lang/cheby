@@ -41,6 +41,7 @@ fn request(root: &Path) -> BackendRequest {
         target: None,
         job: BackendJob::Constants,
         max_text: 4096,
+        mir: MirText::UpTo(0),
     }
 }
 
@@ -584,4 +585,37 @@ fn cut_counts_characters() {
     assert_eq!(cut_text("héllo".to_owned(), 2), ("hé".to_owned(), true));
     assert_eq!(cut_text("héllo".to_owned(), 5), ("héllo".to_owned(), false));
     assert_eq!(cut_text(String::new(), 0), (String::new(), false));
+}
+
+/// The files the run read are the package's own, whatever it depends on: a
+/// dependency's manifest is none of them, so the facts stay current.
+#[test]
+fn a_dependency_is_none_of_the_files() {
+    let main = "//! Uses a library.\n\nimport lib\n\nfn main() {\n  let _ = lib::f(1)\n}\n";
+    let dir = Temp::package("dependency", main);
+    let write = |path: &str, text: &str| {
+        let path = dir.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "cheby.toml",
+        "name = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"lib\" }\n",
+    );
+    write(
+        "lib/cheby.toml",
+        "name = \"lib\"\nversion = \"0.1.0\"\nkind = \"library\"\n",
+    );
+    write(
+        "lib/src/main.cheby",
+        "//! Lib.\n\npub fn f(n: Int) -> Int {\n  n\n}\n",
+    );
+    let result = backend_query(&BackendRequest {
+        job: BackendJob::Ownership,
+        ..request(&dir.0)
+    })
+    .unwrap();
+    assert_eq!(result.front, FrontOutcome::Clean);
+    let files: Vec<&Path> = result.files.iter().map(|file| &*file.path).collect();
+    assert_eq!(files, [Path::new("src/main.cheby")]);
 }
