@@ -11,6 +11,18 @@ import std::list
 // Chaining
 
 /// Calls `next` with the value of a `Some`, and returns `None` otherwise (D-383).
+///
+/// ```cheby
+/// import std::list
+///
+/// fn second_of_first(rows: List<List<Int>>) -> Option<Int> {
+///   use row <- option::then(list::get(rows, 0))
+///   list::get(row, 1)
+/// }
+/// assert second_of_first([[1, 2], [3]]) == Some(2)
+/// assert second_of_first([[1]]) == None
+/// assert second_of_first([]) == None
+/// ```
 pub fn then<T, U>(o: Option<T>, next: fn(T) -> Option<U>) -> Option<U> {
   case o {
     Some(value) => next(value)
@@ -18,17 +30,12 @@ pub fn then<T, U>(o: Option<T>, next: fn(T) -> Option<U>) -> Option<U> {
   }
 }
 
-test "then stops at the first None" {
-  fn second_of_first(rows: List<List<Int>>) -> Option<Int> {
-    use row <- then(list::get(rows, 0))
-    list::get(row, 1)
-  }
-  assert second_of_first([[1, 2], [3]]) == Some(2)
-  assert second_of_first([[1]]) == None
-  assert second_of_first([]) == None
-}
-
 /// Applies `f` to the value of a `Some`, and returns `None` unchanged.
+///
+/// ```cheby
+/// assert option::map(Some(2), fn(n) { n * 10 }) == Some(20)
+/// assert option::map(None, fn(n: Int) { n * 10 }) == None
+/// ```
 pub fn map<T, U>(o: Option<T>, f: fn(T) -> U) -> Option<U> {
   case o {
     Some(value) => Some(f(value))
@@ -36,12 +43,15 @@ pub fn map<T, U>(o: Option<T>, f: fn(T) -> U) -> Option<U> {
   }
 }
 
-test "map changes only a Some" {
-  assert map(Some(2), fn(n) { n * 10 }) == Some(20)
-  assert map(None, fn(n: Int) { n * 10 }) == None
-}
-
 /// Removes one level of nesting: `Some(inner)` becomes `inner`.
+///
+/// ```cheby
+/// let inner_none: Option<Option<Int>> = Some(None)
+/// let outer_none: Option<Option<Int>> = None
+/// assert option::flatten(Some(Some(1))) == Some(1)
+/// assert option::flatten(inner_none) == None
+/// assert option::flatten(outer_none) == None
+/// ```
 pub fn flatten<T>(o: Option<Option<T>>) -> Option<T> {
   case o {
     Some(inner) => inner
@@ -49,17 +59,16 @@ pub fn flatten<T>(o: Option<Option<T>>) -> Option<T> {
   }
 }
 
-test "flatten removes one level" {
-  let inner_none: Option<Option<Int>> = Some(None)
-  let outer_none: Option<Option<Int>> = None
-  assert flatten(Some(Some(1))) == Some(1)
-  assert flatten(inner_none) == None
-  assert flatten(outer_none) == None
-}
-
 // Defaults
 
 /// Returns the value of a `Some`, or `default` for `None`.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert option::unwrap_or(list::get([5], 0), 0) == 5
+/// assert option::unwrap_or(list::get([5], 3), 0) == 0
+/// ```
 pub fn unwrap_or<T>(o: Option<T>, default: T) -> T {
   case o {
     Some(value) => value
@@ -67,12 +76,14 @@ pub fn unwrap_or<T>(o: Option<T>, default: T) -> T {
   }
 }
 
-test "unwrap_or falls back on None" {
-  assert unwrap_or(list::get([5], 0), 0) == 5
-  assert unwrap_or(list::get([5], 3), 0) == 0
-}
-
 /// Returns the value of a `Some`, or calls `default` for `None`.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert option::lazy_unwrap_or(list::get([5], 0), fn() { panic as "not called" }) == 5
+/// assert option::lazy_unwrap_or(list::get([5], 3), fn() { 0 }) == 0
+/// ```
 pub fn lazy_unwrap_or<T>(o: Option<T>, default: fn() -> T) -> T {
   case o {
     Some(value) => value
@@ -80,15 +91,17 @@ pub fn lazy_unwrap_or<T>(o: Option<T>, default: fn() -> T) -> T {
   }
 }
 
-test "lazy_unwrap_or calls the default only for None" {
-  assert lazy_unwrap_or(list::get([5], 0), fn() { panic as "not called" }) == 5
-  assert lazy_unwrap_or(list::get([5], 3), fn() { 0 }) == 0
-}
-
 /// Returns the value of a `Some`, and panics with `message` on `None`
 /// (D-1646). Through `@std_call_site`, the compiler calls `expect_at` in
 /// its place with the place where it is named, so the panic reports the
 /// caller's location and no program reaches this body (D-1647, D-1630).
+///
+/// ```cheby
+/// import std::list
+///
+/// assert option::expect(list::get([5], 0), "no first element") == 5
+/// assert option::expect(Some("text"), "no text") == "text"
+/// ```
 @std_call_site(expect_at)
 pub fn expect<T>(o: Option<T>, message: String) -> T {
   let _ = (o, message)
@@ -103,11 +116,6 @@ fn expect_at<T>(o: Option<T>, message: String, path: String, line: Int, column: 
   }
 }
 
-test "expect returns the value of a Some" {
-  assert expect(list::get([5], 0), "no first element") == 5
-  assert expect(Some("text"), "no text") == "text"
-}
-
 /// Ends the calling fiber with a panic whose message is `message`, located
 /// at `path`:`line`:`column`, as a `panic` written there does (§11.6,
 /// D-1647). Package-visible: `result::expect_at` panics through it too.
@@ -116,6 +124,14 @@ test "expect returns the value of a Some" {
 fn panic_at(message: String, path: String, line: Int, column: Int) -> Never
 
 /// Returns `first` if it is `Some`, and `second` otherwise.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert option::or(list::get([1], 0), Some(2)) == Some(1)
+/// assert option::or(list::get([1], 5), Some(2)) == Some(2)
+/// assert option::or(list::get([1], 5), list::get([1], 6)) == None
+/// ```
 pub fn or<T>(first: Option<T>, second: Option<T>) -> Option<T> {
   case first {
     Some(_) => first
@@ -123,15 +139,16 @@ pub fn or<T>(first: Option<T>, second: Option<T>) -> Option<T> {
   }
 }
 
-test "or picks the first Some" {
-  assert or(list::get([1], 0), Some(2)) == Some(1)
-  assert or(list::get([1], 5), Some(2)) == Some(2)
-  assert or(list::get([1], 5), list::get([1], 6)) == None
-}
-
 // Tests
 
 /// Tells whether `o` is a `Some`.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert option::is_some(list::get([1], 0))
+/// assert !option::is_some(list::get([1], 1))
+/// ```
 pub fn is_some<T>(o: Option<T>) -> Bool {
   case o {
     Some(_) => True
@@ -139,12 +156,14 @@ pub fn is_some<T>(o: Option<T>) -> Bool {
   }
 }
 
-test "is_some tells Some from None" {
-  assert is_some(list::get([1], 0))
-  assert !is_some(list::get([1], 1))
-}
-
 /// Tells whether `o` is `None`.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert option::is_none(list::get([1], 1))
+/// assert !option::is_none(list::get([1], 0))
+/// ```
 pub fn is_none<T>(o: Option<T>) -> Bool {
   case o {
     Some(_) => False
@@ -152,14 +171,15 @@ pub fn is_none<T>(o: Option<T>) -> Bool {
   }
 }
 
-test "is_none tells None from Some" {
-  assert is_none(list::get([1], 1))
-  assert !is_none(list::get([1], 0))
-}
-
 // Lists of options
 
 /// Returns `Some` with every value, in order, when every element is `Some`.
+///
+/// ```cheby
+/// assert option::all([Some(1), Some(2)]) == Some([1, 2])
+/// assert option::all([Some(1), None]) == None
+/// assert option::all::<Int>([]) == Some([])
+/// ```
 pub fn all<T>(options: List<Option<T>>) -> Option<List<T>> {
   fn step(found: List<T>, rest: List<Option<T>>) -> Option<List<T>> {
     case rest {
@@ -171,24 +191,25 @@ pub fn all<T>(options: List<Option<T>>) -> Option<List<T>> {
   step([], options)
 }
 
-test "all needs every option to be Some" {
-  assert all([Some(1), Some(2)]) == Some([1, 2])
-  assert all([Some(1), None]) == None
-  assert all::<Int>([]) == Some([])
-}
-
 /// Returns the values of the `Some` elements, in order.
+///
+/// ```cheby
+/// assert option::values([Some(1), None, Some(3)]) == [1, 3]
+/// ```
 pub fn values<T>(options: List<Option<T>>) -> List<T> {
   list::filter_map(options, fn(item) { item })
-}
-
-test "values keeps the Somes" {
-  assert values([Some(1), None, Some(3)]) == [1, 3]
 }
 
 // Conversions
 
 /// Returns `Ok` with the value of a `Some`, and `Err(error)` for `None`.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert option::to_result(list::get([1], 0), "missing") == Ok(1)
+/// assert option::to_result(list::get([1], 4), "missing") == Err("missing")
+/// ```
 pub fn to_result<T, E>(o: Option<T>, error: E) -> Result<T, E> {
   case o {
     Some(value) => Ok(value)
@@ -196,23 +217,20 @@ pub fn to_result<T, E>(o: Option<T>, error: E) -> Result<T, E> {
   }
 }
 
-test "to_result supplies the error" {
-  assert to_result(list::get([1], 0), "missing") == Ok(1)
-  assert to_result(list::get([1], 4), "missing") == Err("missing")
-}
-
 /// Writes `Some(`, the `show` of the value and `)`, or `None` (D-355).
 /// It makes `Option<T>` satisfy `Show` when `T` does (D-064).
+///
+/// ```cheby
+/// import std::list
+///
+/// let found = list::get([3], 0)
+/// let missing = list::get([3], 1)
+/// assert "{found}" == "Some(3)"
+/// assert "{missing}" == "None"
+/// ```
 pub fn show<T: Show>(o: Option<T>) -> String {
   case o {
     Some(value) => "Some({value})"
     None => "None"
   }
-}
-
-test "an option shows its value" {
-  let found = list::get([3], 0)
-  let missing = list::get([3], 1)
-  assert "{found}" == "Some(3)"
-  assert "{missing}" == "None"
 }

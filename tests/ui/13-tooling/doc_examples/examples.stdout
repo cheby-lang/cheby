@@ -1,0 +1,13 @@
+test ui_test "a test beside them" ... ok
+test ui_test "doc" ... ok
+test ui_test "doc total" ... ok
+test ui_test "doc total 2" ... ok
+test ui_test "doc total 3" ... ok
+test ui_test "doc first" ... ok
+test ui_test "doc first 2" ... ok
+test ui_test "doc first 3" ... ok
+test ui_test "doc first 4" ... ok
+test ui_test "doc first 6: a test of its own" ... ok
+test ui_test "doc Shape::Square" ... ok
+
+test result: ok. 11 passed; 0 failed; 0 filtered out

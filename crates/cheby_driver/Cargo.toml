@@ -22,6 +22,7 @@ cheby_runtime.workspace = true
 cheby_link.workspace = true
 cheby_js.workspace = true
 cheby_consteval.workspace = true
+pulldown-cmark.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 serde_json.workspace = true

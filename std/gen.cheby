@@ -477,14 +477,16 @@ fn wide_between(start: U64, target: U64, end: U64) -> Generator<U64> {
 /// the list can be shorter than `count`, and a `count` of zero or less gives
 /// `[]`. The same generator, seed and count give the same list within one
 /// toolchain version (D-1808, D-1822, D-1850).
+///
+/// ```cheby
+/// import std::list
+///
+/// assert gen::sample(gen::int(), 7, 5) == gen::sample(gen::int(), 7, 5)
+/// assert list::length(gen::sample(gen::int(), 7, 5)) == 5
+/// assert gen::sample(gen::int(), 7, 0) == []
+/// ```
 pub fn sample<T>(generator: Generator<T>, seed: Int, count: Int) -> List<T> {
   sampled(generator, random::from_seed(seed), count, [])
-}
-
-test "sample draws the same values for the same seed" {
-  assert sample(int(), 7, 5) == sample(int(), 7, 5)
-  assert lists::length(sample(int(), 7, 5)) == 5
-  assert sample(int(), 7, 0) == []
 }
 
 /// The draws of `sample`: one `random::split` of `stream` per draw.
@@ -608,17 +610,24 @@ test "a draw of more than 10,000 choices is too large" {
 // Combinators
 
 /// A generator that always gives `value` and makes no choice (D-1822).
+///
+/// ```cheby
+/// assert gen::sample(gen::constant(7), 0, 3) == [7, 7, 7]
+/// ```
 pub fn constant<T>(value: T) -> Generator<T> {
   Generator { run: fn(source) { (Ok(value), source) } }
-}
-
-test "constant always gives its value" {
-  assert sample(constant(7), 0, 3) == [7, 7, 7]
 }
 
 /// Draws from `generator` and gives `f` of the value. It shrinks as `generator`
 /// does, and the value goes through `f` again after every shrink step (D-1803,
 /// D-1822).
+///
+/// ```cheby
+/// import std::list
+///
+/// let evens = gen::map(gen::int_between(0, 10), fn(n) { n * 2 })
+/// assert list::all(gen::sample(evens, 0, 50), fn(n) { n % 2 == 0 })
+/// ```
 pub fn map<T, U>(generator: Generator<T>, f: fn(T) -> U) -> Generator<U> {
   Generator {
     run: fn(source) {
@@ -628,14 +637,20 @@ pub fn map<T, U>(generator: Generator<T>, f: fn(T) -> U) -> Generator<U> {
   }
 }
 
-test "map applies its function to every value" {
-  let evens = map(int_between(0, 10), fn(n) { n * 2 })
-  assert lists::all(sample(evens, 0, 50), fn(n) { n % 2 == 0 })
-}
-
 /// Draws a value from `generator`, and then draws from the generator that
 /// `next` returns for it, so the parts of a value can depend on each other
 /// (D-1822).
+///
+/// ```cheby
+/// import std::list
+///
+/// fn ordered() -> gen::Generator<(Int, Int)> {
+///   use low <- gen::then(gen::int_between(0, 100))
+///   use high <- gen::map(gen::int_between(low, 100))
+///   (low, high)
+/// }
+/// assert list::all(gen::sample(ordered(), 0, 50), fn((low, high)) { low <= high })
+/// ```
 pub fn then<T, U>(generator: Generator<T>, next: fn(T) -> Generator<U>) -> Generator<U> {
   Generator {
     run: fn(source) {
@@ -645,25 +660,18 @@ pub fn then<T, U>(generator: Generator<T>, next: fn(T) -> Generator<U>) -> Gener
   }
 }
 
-test "then draws from a generator that depends on the first value" {
-  fn ordered() -> Generator<(Int, Int)> {
-    use low <- then(int_between(0, 100))
-    use high <- map(int_between(low, 100))
-    (low, high)
-  }
-  assert lists::all(sample(ordered(), 0, 50), fn((low, high)) { low <= high })
-}
-
 /// Draws from `generator` until `keep` returns `True` for a value, ten times at
 /// most, and gives that value. When no draw passes, the draw is rejected
 /// (D-1812, D-1850).
+///
+/// ```cheby
+/// import std::list
+///
+/// let odd = gen::filter(gen::int_between(0, 100), fn(n) { n % 2 == 1 })
+/// assert list::all(gen::sample(odd, 0, 50), fn(n) { n % 2 == 1 })
+/// ```
 pub fn filter<T>(generator: Generator<T>, keep: fn(T) -> Bool) -> Generator<T> {
   Generator { run: fn(source) { attempt(source, generator, keep, filter_tries) } }
-}
-
-test "filter keeps only what passes" {
-  let odd = filter(int_between(0, 100), fn(n) { n % 2 == 1 })
-  assert lists::all(sample(odd, 0, 50), fn(n) { n % 2 == 1 })
 }
 
 test "a filter that keeps nothing is rejected" {
@@ -695,6 +703,15 @@ fn attempt<T>(
 
 /// Draws from `first` or from one of `others`, each equally likely. Shrinking
 /// moves toward `first` (D-1822).
+///
+/// ```cheby
+/// import std::list
+///
+/// let small_or_large = gen::one_of(gen::int_between(0, 9), [gen::int_between(1000, 1009)])
+/// let values = gen::sample(small_or_large, 0, 50)
+/// assert list::all(values, fn(n) { n <= 9 || n >= 1000 })
+/// assert gen::sample(gen::one_of(gen::constant(1), []), 0, 2) == [1, 1]
+/// ```
 pub fn one_of<T>(first: Generator<T>, others: List<Generator<T>>) -> Generator<T> {
   let all = [first, ..others]
   let last = lists::length(others)
@@ -708,15 +725,15 @@ pub fn one_of<T>(first: Generator<T>, others: List<Generator<T>>) -> Generator<T
   }
 }
 
-test "one_of draws from one of its generators" {
-  let small_or_large = one_of(int_between(0, 9), [int_between(1000, 1009)])
-  let values = sample(small_or_large, 0, 50)
-  assert lists::all(values, fn(n) { n <= 9 || n >= 1000 })
-  assert sample(one_of(constant(1), []), 0, 2) == [1, 1]
-}
-
 /// Gives `first` or one of `others`, each equally likely. Shrinking moves toward
 /// `first` (D-1822).
+///
+/// ```cheby
+/// import std::list
+///
+/// let side = gen::element("heads", ["tails"])
+/// assert list::all(gen::sample(side, 0, 20), fn(s) { s == "heads" || s == "tails" })
+/// ```
 pub fn element<T>(first: T, others: List<T>) -> Generator<T> {
   let all = [first, ..others]
   let last = lists::length(others)
@@ -729,16 +746,19 @@ pub fn element<T>(first: T, others: List<T>) -> Generator<T> {
   }
 }
 
-test "element gives one of its values" {
-  let side = element("heads", ["tails"])
-  assert lists::all(sample(side, 0, 20), fn(s) { s == "heads" || s == "tails" })
-}
-
 /// Draws from one of the generators, each as likely as its weight is large
 /// among the weights. A weight of zero or less leaves its generator out, and
 /// when every weight is so, it draws from `first`'s generator. Weights whose sum
 /// passes `int::max_safe` are scaled down in proportion (D-1850, D-1985).
 /// Shrinking moves toward `first`.
+///
+/// ```cheby
+/// import std::list
+///
+/// let others = [(1, gen::constant(1)), (0, gen::constant(2))]
+/// let mostly_zero = gen::frequency((9, gen::constant(0)), others)
+/// assert list::all(gen::sample(mostly_zero, 0, 100), fn(n) { n == 0 || n == 1 })
+/// ```
 pub fn frequency<T>(first: (Int, Generator<T>), others: List<(Int, Generator<T>)>) -> Generator<T> {
   let kept = lists::filter([first, ..others], fn((weight, _)) { weight > 0 })
   let (_, fallback) = first
@@ -760,12 +780,6 @@ pub fn frequency<T>(first: (Int, Generator<T>), others: List<(Int, Generator<T>)
       }
     }
   }
-}
-
-test "frequency leaves out a generator whose weight is zero" {
-  let others = [(1, constant(1)), (0, constant(2))]
-  let mostly_zero = frequency((9, constant(0)), others)
-  assert lists::all(sample(mostly_zero, 0, 100), fn(n) { n == 0 || n == 1 })
 }
 
 test "frequency scales weights whose sum passes max_safe" {
@@ -821,6 +835,13 @@ fn index_of_roll(weights: List<Int>, roll: Int, index: Int) -> Int {
 }
 
 /// Draws from `first` and then from `second`, and gives both as a tuple (D-1822).
+///
+/// ```cheby
+/// import std::list
+///
+/// let cells = gen::pair(gen::int_between(0, 7), gen::bool())
+/// assert list::all(gen::sample(cells, 0, 20), fn((column, _)) { column >= 0 && column <= 7 })
+/// ```
 pub fn pair<A, B>(first: Generator<A>, second: Generator<B>) -> Generator<(A, B)> {
   Generator {
     run: fn(source) {
@@ -831,13 +852,15 @@ pub fn pair<A, B>(first: Generator<A>, second: Generator<B>) -> Generator<(A, B)
   }
 }
 
-test "pair draws a tuple" {
-  let cells = pair(int_between(0, 7), bool())
-  assert lists::all(sample(cells, 0, 20), fn((column, _)) { column >= 0 && column <= 7 })
-}
-
 /// Draws from `first`, `second` and `third` in that order, and gives the three
 /// values as a tuple (D-1822).
+///
+/// ```cheby
+/// import std::list
+///
+/// let colors = gen::triple(gen::u8(), gen::u8(), gen::u8())
+/// assert list::length(gen::sample(colors, 0, 4)) == 4
+/// ```
 pub fn triple<A, B, C>(
   first: Generator<A>,
   second: Generator<B>,
@@ -853,25 +876,22 @@ pub fn triple<A, B, C>(
   }
 }
 
-test "triple draws three values" {
-  let colors = triple(u8(), u8(), u8())
-  assert lists::length(sample(colors, 0, 4)) == 4
-}
-
 /// A generator that calls `make` each time it draws, and draws from the
 /// generator that `make` returns, so a generator can refer to itself. A
 /// recursion that does not stop by itself is ended by the limits on choices
 /// and on nesting, and the draw is rejected (D-1805, D-1822).
+///
+/// ```cheby
+/// import std::list
+///
+/// fn depth() -> gen::Generator<Int> {
+///   let deeper = gen::map(gen::lazy(depth), fn(d) { d + 1 })
+///   gen::one_of(gen::constant(0), [deeper])
+/// }
+/// assert list::all(gen::sample(depth(), 0, 50), fn(d) { d >= 0 })
+/// ```
 pub fn lazy<T>(make: fn() -> Generator<T>) -> Generator<T> {
   Generator { run: fn(source) { nested(source, make()) } }
-}
-
-test "lazy lets a generator refer to itself" {
-  fn depth() -> Generator<Int> {
-    let deeper = map(lazy(depth), fn(d) { d + 1 })
-    one_of(constant(0), [deeper])
-  }
-  assert lists::all(sample(depth(), 0, 50), fn(d) { d >= 0 })
 }
 
 test "generators nest at most 500 deep" {
@@ -897,6 +917,13 @@ test "a runaway lazy is rejected" {
 // Numbers and Bool
 
 /// Gives `False` or `True`, each equally likely. Shrinking moves toward `False`.
+///
+/// ```cheby
+/// import std::list
+///
+/// let flags = gen::sample(gen::bool(), 0, 100)
+/// assert list::contains(flags, True) && list::contains(flags, False)
+/// ```
 pub fn bool() -> Generator<Bool> {
   Generator {
     run: fn(source) {
@@ -906,15 +933,18 @@ pub fn bool() -> Generator<Bool> {
   }
 }
 
-test "bool gives both values" {
-  let flags = sample(bool(), 0, 100)
-  assert lists::contains(flags, True) && lists::contains(flags, False)
-}
-
 /// Gives an `Int` from `int::min_safe` to `int::max_safe`, on every target. It
 /// favors small numbers and the two bounds, and shrinks toward 0, to the
 /// positive number before the negative one of the same size (D-1819). It makes
 /// two choices, the size and then the sign, so no step of a draw leaves `Int`.
+///
+/// ```cheby
+/// import std::int
+/// import std::list
+///
+/// let numbers = gen::sample(gen::int(), 0, 100)
+/// assert list::all(numbers, fn(n) { n >= int::min_safe && n <= int::max_safe })
+/// ```
 pub fn int() -> Generator<Int> {
   let favored = [ints::max_safe]
   Generator {
@@ -930,17 +960,20 @@ pub fn int() -> Generator<Int> {
   }
 }
 
-test "int stays in the safe range" {
-  let numbers = sample(int(), 0, 100)
-  assert lists::all(numbers, fn(n) { n >= ints::min_safe && n <= ints::max_safe })
-}
-
 /// Gives an `Int` from `low` to `high`, both included, and swaps bounds given the
 /// wrong way round (D-654, D-1819). It favors the two bounds and the numbers
 /// near 0 in the range, and shrinks toward 0 when the range holds it, and
 /// otherwise toward the bound nearer to 0. A range wider than
 /// `int::max_safe` takes two choices (D-1803). On JS it panics when a drawn
 /// number is outside the safe range, which needs a bound outside it (D-037).
+///
+/// ```cheby
+/// import std::list
+///
+/// assert list::all(gen::sample(gen::int_between(1, 6), 0, 100), fn(n) { n >= 1 && n <= 6 })
+/// assert list::all(gen::sample(gen::int_between(6, 1), 0, 100), fn(n) { n >= 1 && n <= 6 })
+/// assert gen::sample(gen::int_between(3, 3), 0, 2) == [3, 3]
+/// ```
 pub fn int_between(low: Int, high: Int) -> Generator<Int> {
   let start = ints::min(low, high)
   let end = ints::max(low, high)
@@ -953,12 +986,6 @@ pub fn int_between(low: Int, high: Int) -> Generator<Int> {
     True => narrow_between(target, end - target, target - start)
     False => map(wide_between(start_bits, target_bits, end_bits), int_of)
   }
-}
-
-test "int_between includes both bounds and swaps them" {
-  assert lists::all(sample(int_between(1, 6), 0, 100), fn(n) { n >= 1 && n <= 6 })
-  assert lists::all(sample(int_between(6, 1), 0, 100), fn(n) { n >= 1 && n <= 6 })
-  assert sample(int_between(3, 3), 0, 2) == [3, 3]
 }
 
 @target(native)
@@ -988,6 +1015,15 @@ fn narrow_between(target: Int, up: Int, down: Int) -> Generator<Int> {
 /// and NaN (D-1820). It draws a kind, a sign, an exponent and a fraction, and
 /// shrinks toward `0.0`, to whole numbers before fractions and to finite values
 /// before the infinities and NaN.
+///
+/// ```cheby
+/// import std::float
+/// import std::list
+///
+/// let values = gen::sample(gen::float(), 0, 1000)
+/// assert list::any(values, fn(x) { !float::is_finite(x) })
+/// assert list::all(values, fn(x) { x == x })
+/// ```
 pub fn float() -> Generator<Float> {
   Generator {
     run: fn(source) {
@@ -1002,12 +1038,6 @@ pub fn float() -> Generator<Float> {
       (Ok(signed(value, negative)), after_size)
     },
   }
-}
-
-test "float also gives values that are not finite" {
-  let values = sample(float(), 0, 1000)
-  assert lists::any(values, fn(x) { !floats::is_finite(x) })
-  assert lists::all(values, fn(x) { x == x })
 }
 
 test "a float is never -0.0 at choice 0" {
@@ -1025,6 +1055,13 @@ test "a float is never -0.0 at choice 0" {
 
 /// Gives any finite `Float`, both zeros included, from a sign, an exponent and
 /// a fraction (D-1820).
+///
+/// ```cheby
+/// import std::float
+/// import std::list
+///
+/// assert list::all(gen::sample(gen::finite_float(), 0, 1000), float::is_finite)
+/// ```
 pub fn finite_float() -> Generator<Float> {
   Generator {
     run: fn(source) {
@@ -1035,15 +1072,18 @@ pub fn finite_float() -> Generator<Float> {
   }
 }
 
-test "finite_float gives finite values only" {
-  assert lists::all(sample(finite_float(), 0, 1000), floats::is_finite)
-}
-
 /// Gives a finite `Float` from `low` to `high`, both included, and swaps bounds
 /// given the wrong way round. An infinite bound stands for the largest finite
 /// value of its sign and a NaN bound for `0.0`. It shrinks toward `0.0` when the
 /// range holds it, and otherwise toward the bound nearer to it (D-1820,
 /// D-1850).
+///
+/// ```cheby
+/// import std::list
+///
+/// let shares = gen::sample(gen::float_between(0.0, 1.0), 0, 100)
+/// assert list::all(shares, fn(x) { x >= 0.0 && x <= 1.0 })
+/// ```
 pub fn float_between(low: Float, high: Float) -> Generator<Float> {
   let first = finite_bound(low)
   let second = finite_bound(high)
@@ -1090,11 +1130,6 @@ pub fn float_between(low: Float, high: Float) -> Generator<Float> {
       (Ok(floats::clamp(value, start, end)), after_parts)
     },
   }
-}
-
-test "float_between stays within its bounds" {
-  let shares = sample(float_between(0.0, 1.0), 0, 100)
-  assert lists::all(shares, fn(x) { x >= 0.0 && x <= 1.0 })
 }
 
 test "float_between of the infinities is finite" {
@@ -1299,6 +1334,12 @@ test "the sized integers cover their types" {
 /// Gives any `F32`, with the infinities and NaN, as `float` does for `Float`
 /// (D-1820). A finite one is m × 2^e with m below 2²⁴ and e from −149 to 104,
 /// which an `F32` holds exactly.
+///
+/// ```cheby
+/// import std::list
+///
+/// assert list::length(gen::sample(gen::f32(), 0, 10)) == 10
+/// ```
 pub fn f32() -> Generator<F32> {
   Generator {
     run: fn(source) {
@@ -1317,10 +1358,6 @@ pub fn f32() -> Generator<F32> {
       (Ok(drawn), after_size)
     },
   }
-}
-
-test "f32 draws values" {
-  assert lists::length(sample(f32(), 0, 10)) == 10
 }
 
 // Text and bytes
@@ -1375,30 +1412,47 @@ fn text_of(values: List<Int>) -> String {
 /// Gives a `String` of any Unicode scalar values, most of them ASCII, short on
 /// average and at most 100 code points long. Shrinking moves toward shorter
 /// strings and toward the letter `a` (D-1818, D-1850).
+///
+/// ```cheby
+/// import std::list
+/// import std::string
+///
+/// assert list::all(gen::sample(gen::string(), 0, 100), fn(text) { string::length(text) <= 100 })
+/// ```
 pub fn string() -> Generator<String> {
   map(list(scalar()), text_of)
 }
 
-test "string gives short strings" {
-  assert lists::all(sample(string(), 0, 100), fn(text) { strings::length(text) <= 100 })
-}
-
 /// Gives a `String` of printable ASCII characters, U+0020 to U+007E, with the
 /// lengths of `string`. Shrinking moves toward `a` (D-1850).
+///
+/// ```cheby
+/// import std::list
+/// import std::string
+///
+/// let texts = gen::sample(gen::ascii_string(), 0, 100)
+/// assert list::all(texts, fn(text) {
+///   list::all(string::to_code_point_values(text), fn(c) { c >= 32 && c <= 126 })
+/// })
+/// ```
 pub fn ascii_string() -> Generator<String> {
   map(list(printable()), text_of)
-}
-
-test "ascii_string gives printable ASCII only" {
-  let texts = sample(ascii_string(), 0, 100)
-  assert lists::all(texts, fn(text) {
-    lists::all(strings::to_code_point_values(text), fn(c) { c >= 32 && c <= 126 })
-  })
 }
 
 /// Gives a `String` whose code points all come from `alphabet`, with the lengths
 /// of `string`. An empty `alphabet` gives only `""`. Shrinking moves toward
 /// shorter strings and toward the first code point of `alphabet` (D-1850).
+///
+/// ```cheby
+/// import std::list
+/// import std::string
+///
+/// let texts = gen::sample(gen::string_of("ab"), 0, 100)
+/// assert list::all(texts, fn(text) {
+///   list::all(string::to_code_points(text), fn(c) { c == "a" || c == "b" })
+/// })
+/// assert gen::sample(gen::string_of(""), 0, 2) == ["", ""]
+/// ```
 pub fn string_of(alphabet: String) -> Generator<String> {
   case strings::to_code_points(alphabet) {
     [] => constant("")
@@ -1406,22 +1460,17 @@ pub fn string_of(alphabet: String) -> Generator<String> {
   }
 }
 
-test "string_of uses only its alphabet" {
-  let texts = sample(string_of("ab"), 0, 100)
-  assert lists::all(texts, fn(text) {
-    lists::all(strings::to_code_points(text), fn(c) { c == "a" || c == "b" })
-  })
-  assert sample(string_of(""), 0, 2) == ["", ""]
-}
-
 /// Gives a `Bytes` value of any bytes, short on average and at most 100 long.
 /// Shrinking moves toward shorter values and toward zero bytes (D-1818).
+///
+/// ```cheby
+/// import std::bytes
+/// import std::list
+///
+/// assert list::all(gen::sample(gen::bytes(), 0, 100), fn(data) { bytes::length(data) <= 100 })
+/// ```
 pub fn bytes() -> Generator<byte_strings::Bytes> {
   map(list(u8()), byte_strings::from_list)
-}
-
-test "bytes gives short values" {
-  assert lists::all(sample(bytes(), 0, 100), fn(data) { byte_strings::length(data) <= 100 })
 }
 
 // Collections
@@ -1430,31 +1479,42 @@ test "bytes gives short values" {
 /// empty and at most 100 long (D-1818). Each element follows a continue flag,
 /// and the two are a span, so shrinking removes elements and then makes the
 /// ones that stay simpler.
+///
+/// ```cheby
+/// import std::list
+///
+/// let rolls = gen::sample(gen::list(gen::int_between(1, 6)), 0, 100)
+/// assert list::all(rolls, fn(xs) {
+///   list::length(xs) <= 100 && list::all(xs, fn(n) { n >= 1 && n <= 6 })
+/// })
+/// ```
 pub fn list<T>(elements: Generator<T>) -> Generator<List<T>> {
   list_between(elements, 0, max_length)
 }
 
-test "list gives lists of drawn elements" {
-  let rolls = sample(list(int_between(1, 6)), 0, 100)
-  assert lists::all(rolls, fn(xs) {
-    lists::length(xs) <= 100 && lists::all(xs, fn(n) { n >= 1 && n <= 6 })
-  })
-}
-
 /// As `list`, with at least one element (D-1821).
+///
+/// ```cheby
+/// import std::list
+///
+/// let flags = gen::sample(gen::non_empty_list(gen::bool()), 0, 100)
+/// assert list::all(flags, fn(xs) { !list::is_empty(xs) })
+/// ```
 pub fn non_empty_list<T>(elements: Generator<T>) -> Generator<List<T>> {
   list_between(elements, 1, max_length)
-}
-
-test "non_empty_list never gives the empty list" {
-  let flags = sample(non_empty_list(bool()), 0, 100)
-  assert lists::all(flags, fn(xs) { !lists::is_empty(xs) })
 }
 
 /// Gives a list of `low` to `high` elements, both included. A bound below zero
 /// counts as zero, and the bounds swap when given the wrong way round
 /// (D-1850). The first `low` elements take no flag. Past `low` a list is short
 /// on average, and longer the wider the range is past 100 (D-1818).
+///
+/// ```cheby
+/// import std::list
+///
+/// let hands = gen::sample(gen::list_between(gen::int_between(1, 52), 5, 7), 0, 50)
+/// assert list::all(hands, fn(xs) { list::length(xs) >= 5 && list::length(xs) <= 7 })
+/// ```
 pub fn list_between<T>(elements: Generator<T>, low: Int, high: Int) -> Generator<List<T>> {
   let fewest = ints::max(ints::min(low, high), 0)
   let most = ints::max(ints::max(low, high), 0)
@@ -1464,11 +1524,6 @@ pub fn list_between<T>(elements: Generator<T>, low: Int, high: Int) -> Generator
       drawn_elements(planned, elements, flag_of(plan), fewest, most, 0, [])
     },
   }
-}
-
-test "list_between bounds the length" {
-  let hands = sample(list_between(int_between(1, 52), 5, 7), 0, 50)
-  assert lists::all(hands, fn(xs) { lists::length(xs) >= 5 && lists::length(xs) <= 7 })
 }
 
 test "list lengths follow their bounds" {
@@ -1709,47 +1764,57 @@ test "a mean plan is never a fixed plan" {
 
 /// Gives `None`, or `Some` of a value drawn from `value`. Shrinking moves toward
 /// `None`.
+///
+/// ```cheby
+/// import std::list
+///
+/// let values = gen::sample(gen::option(gen::constant(1)), 0, 100)
+/// assert list::contains(values, None) && list::contains(values, Some(1))
+/// ```
 pub fn option<T>(value: Generator<T>) -> Generator<Option<T>> {
   one_of(constant(None), [map(value, Some)])
 }
 
-test "option gives None and Some" {
-  let values = sample(option(constant(1)), 0, 100)
-  assert lists::contains(values, None) && lists::contains(values, Some(1))
-}
-
 /// Gives `Ok` of a value drawn from `ok`, or `Err` of a value drawn from `error`.
 /// Shrinking moves toward `Ok`.
+///
+/// ```cheby
+/// import std::list
+///
+/// let values = gen::sample(gen::result(gen::constant(1), gen::constant("no")), 0, 100)
+/// assert list::contains(values, Ok(1)) && list::contains(values, Err("no"))
+/// ```
 pub fn result<T, E>(ok: Generator<T>, error: Generator<E>) -> Generator<Result<T, E>> {
   one_of(map(ok, Ok), [map(error, Err)])
-}
-
-test "result gives Ok and Err" {
-  let values = sample(result(constant(1), constant("no")), 0, 100)
-  assert lists::contains(values, Ok(1)) && lists::contains(values, Err("no"))
 }
 
 /// Gives a `Map` built from a drawn list of pairs of a key from `keys` and a
 /// value from `values`, so a key drawn twice keeps its last value and the map
 /// can be smaller than the list (D-1821). Shrinking removes entries.
+///
+/// ```cheby
+/// import std::list
+/// import std::map
+///
+/// let stock = gen::sample(gen::map_of(gen::int_between(1, 9), gen::bool()), 0, 50)
+/// assert list::all(stock, fn(m) { list::all(map::keys(m), fn(k) { k >= 1 && k <= 9 }) })
+/// ```
 pub fn map_of<K, V>(keys: Generator<K>, values: Generator<V>) -> Generator<maps::Map<K, V>> {
   map(list(pair(keys, values)), maps::from_list)
 }
 
-test "map_of draws keys and values" {
-  let stock = sample(map_of(int_between(1, 9), bool()), 0, 50)
-  assert lists::all(stock, fn(m) { lists::all(maps::keys(m), fn(k) { k >= 1 && k <= 9 }) })
-}
-
 /// Gives a `Set` built from a drawn list of elements, so it can be smaller than
 /// that list (D-1821). Shrinking removes elements.
+///
+/// ```cheby
+/// import std::list
+/// import std::set
+///
+/// let hands = gen::sample(gen::set_of(gen::int_between(1, 6)), 0, 50)
+/// assert list::all(hands, fn(s) { set::size(s) <= 6 })
+/// ```
 pub fn set_of<T>(elements: Generator<T>) -> Generator<set::Set<T>> {
   map(list(elements), set::from_list)
-}
-
-test "set_of draws elements" {
-  let hands = sample(set_of(int_between(1, 6)), 0, 50)
-  assert lists::all(hands, fn(s) { set::size(s) <= 6 })
 }
 
 test "fixed seeds draw pinned values" {

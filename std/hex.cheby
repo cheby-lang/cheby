@@ -12,6 +12,16 @@ import std::bytes
 import std::string
 
 /// Encodes `data` as two lowercase hex digits per byte, in order.
+///
+/// ```cheby
+/// import std::bytes
+///
+/// let data = bytes::from_list([0x00, 0xAB, 0x10])
+/// assert hex::encode(data) == "00ab10"
+/// assert hex::decode("00AB10") == Ok(data)
+/// assert hex::decode("0ab") == Err(Nil)
+/// assert hex::decode("0x00") == Err(Nil)
+/// ```
 pub fn encode(data: bytes::Bytes) -> String {
   fn step(index, out) {
     case bytes::get(data, index) {
@@ -25,14 +35,6 @@ pub fn encode(data: bytes::Bytes) -> String {
     }
   }
   string::from_bytes_lossy(step(0, bytes::new()))
-}
-
-test "hex writes lowercase and reads either case" {
-  let data = bytes::from_list([0x00, 0xAB, 0x10])
-  assert encode(data) == "00ab10"
-  assert decode("00AB10") == Ok(data)
-  assert decode("0ab") == Err(Nil)
-  assert decode("0x00") == Err(Nil)
 }
 
 test "hex writes every byte value with two digits" {
@@ -64,6 +66,19 @@ priv fn digit(value: U8) -> U8 {
 /// Decodes text of two hex digits per byte, in either case. It needs an
 /// even number of digits, and rejects every other character, a prefix
 /// such as `0x` and whitespace included.
+///
+/// ```cheby
+/// import std::bytes
+///
+/// assert hex::decode("") == Ok(bytes::new())
+/// assert hex::decode("fF") == Ok(bytes::from_list([0xFF]))
+/// assert hex::decode("0") == Err(Nil)
+/// assert hex::decode("0g") == Err(Nil)
+/// assert hex::decode(" 00") == Err(Nil)
+/// assert hex::decode("00\n") == Err(Nil)
+/// assert hex::decode("00 11") == Err(Nil)
+/// assert hex::decode("é0") == Err(Nil)
+/// ```
 pub fn decode(text: String) -> Result<bytes::Bytes, Nil> {
   let data = bytes::from_string(text)
   fn step(index, out) {
@@ -77,17 +92,6 @@ pub fn decode(text: String) -> Result<bytes::Bytes, Nil> {
     }
   }
   step(0, bytes::new())
-}
-
-test "decode rejects what is not two hex digits per byte" {
-  assert decode("") == Ok(bytes::new())
-  assert decode("fF") == Ok(bytes::from_list([0xFF]))
-  assert decode("0") == Err(Nil)
-  assert decode("0g") == Err(Nil)
-  assert decode(" 00") == Err(Nil)
-  assert decode("00\n") == Err(Nil)
-  assert decode("00 11") == Err(Nil)
-  assert decode("é0") == Err(Nil)
 }
 
 /// The value of the hex digit with the ASCII code `code`, in either case,

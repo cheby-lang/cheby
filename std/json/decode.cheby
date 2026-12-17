@@ -149,6 +149,14 @@ priv fn then_errors<T>(errors: Errors, outcome: (T, Errors)) -> (T, Errors) {
 // Primitive decoders
 
 /// Decodes a JSON string. The placeholder is `""`.
+///
+/// ```cheby
+/// import std::json
+///
+/// assert json::parse(r#""Dune""#, decode::string()) == Ok("Dune")
+/// let problem = decode::Error { expected: "String", found: "Null", path: [] }
+/// assert json::parse("null", decode::string()) == Err(json::Decode([problem]))
+/// ```
 pub fn string() -> Decoder<String> {
   Leaf("String", "", is_string, take_string)
 }
@@ -169,6 +177,16 @@ priv fn take_string(value: tree::Tree) -> String {
 
 /// Decodes a JSON number read as an `Int`, never a `Float` (D-217, D-222).
 /// The placeholder is `0`.
+///
+/// ```cheby
+/// import std::json
+///
+/// assert json::parse("1965", decode::int()) == Ok(1965)
+/// let float_problem = decode::Error { expected: "Int", found: "Float", path: [] }
+/// assert json::parse("1965.0", decode::int()) == Err(json::Decode([float_problem]))
+/// assert json::parse("1e3", decode::int()) == Err(json::Decode([float_problem]))
+/// assert json::parse("9007199254740992", decode::int()) == Err(json::Decode([float_problem]))
+/// ```
 pub fn int() -> Decoder<Int> {
   Leaf("Int", 0, is_int, take_int)
 }
@@ -189,6 +207,15 @@ priv fn take_int(value: tree::Tree) -> Int {
 
 /// Decodes any JSON number as a `Float`, converting an `Int` to the nearest
 /// one (D-402). The placeholder is `0.0`.
+///
+/// ```cheby
+/// import std::json
+///
+/// assert json::parse("2.5", decode::float()) == Ok(2.5)
+/// assert json::parse("2", decode::float()) == Ok(2.0)
+/// let problem = decode::Error { expected: "Float", found: "String", path: [] }
+/// assert json::parse(r#""2.5""#, decode::float()) == Err(json::Decode([problem]))
+/// ```
 pub fn float() -> Decoder<Float> {
   Leaf("Float", 0.0, is_number, take_float)
 }
@@ -209,6 +236,14 @@ priv fn take_float(value: tree::Tree) -> Float {
 }
 
 /// Decodes `true` or `false`. The placeholder is `False`.
+///
+/// ```cheby
+/// import std::json
+///
+/// assert json::parse("true", decode::bool()) == Ok(True)
+/// let problem = decode::Error { expected: "Bool", found: "Int", path: [] }
+/// assert json::parse("1", decode::bool()) == Err(json::Decode([problem]))
+/// ```
 pub fn bool() -> Decoder<Bool> {
   Leaf("Bool", False, is_bool, take_bool)
 }
@@ -231,6 +266,18 @@ priv fn take_bool(value: tree::Tree) -> Bool {
 
 /// Decodes a JSON array, running `decoder` on each element in order, with
 /// the element's index added to its errors' paths. The placeholder is `[]`.
+///
+/// ```cheby
+/// import std::json
+///
+/// assert json::parse("[1, 2, 3]", decode::list(decode::int())) == Ok([1, 2, 3])
+/// let second = decode::Error { expected: "Int", found: "String", path: ["1"] }
+/// let fourth = decode::Error { expected: "Int", found: "Null", path: ["3"] }
+/// let text = r#"[1, "two", 3, null]"#
+/// assert json::parse(text, decode::list(decode::int())) == Err(json::Decode([second, fourth]))
+/// let not_array = decode::Error { expected: "Array", found: "Object", path: [] }
+/// assert json::parse(r"{}", decode::list(decode::int())) == Err(json::Decode([not_array]))
+/// ```
 pub fn list<T>(decoder: Decoder<T>) -> Decoder<List<T>> {
   Decoder(fn(value) {
     case value {
@@ -281,6 +328,15 @@ priv fn decode_items<T>(
 
 /// Decodes `null` as `None`, and any other value as `Some` of what `decoder`
 /// gives for it. Its placeholder is `Some` of `decoder`'s (D-401).
+///
+/// ```cheby
+/// import std::json
+///
+/// assert json::parse("null", decode::optional(decode::int())) == Ok(None)
+/// assert json::parse("5", decode::optional(decode::int())) == Ok(Some(5))
+/// let problem = decode::Error { expected: "Int", found: "String", path: [] }
+/// assert json::parse(r#""5""#, decode::optional(decode::int())) == Err(json::Decode([problem]))
+/// ```
 pub fn optional<T>(decoder: Decoder<T>) -> Decoder<Option<T>> {
   Decoder(fn(value) {
     case value {
@@ -296,6 +352,17 @@ pub fn optional<T>(decoder: Decoder<T>) -> Decoder<Option<T>> {
 /// Decodes a JSON object with any keys as its members in the order written,
 /// repeated keys included, with `decoder` run on each value (D-403). The
 /// placeholder is `[]`.
+///
+/// ```cheby
+/// import std::json
+///
+/// let text = r#"{"en": "one", "fr": "un", "en": "uno"}"#
+/// let words = [("en", "one"), ("fr", "un"), ("en", "uno")]
+/// assert json::parse(text, decode::pairs(decode::string())) == Ok(words)
+/// let problem = decode::Error { expected: "String", found: "Int", path: ["fr"] }
+/// let wrong = r#"{"en": "one", "fr": 1}"#
+/// assert json::parse(wrong, decode::pairs(decode::string())) == Err(json::Decode([problem]))
+/// ```
 pub fn pairs<T>(decoder: Decoder<T>) -> Decoder<List<(String, T)>> {
   Decoder(fn(value) {
     case value {
@@ -316,6 +383,44 @@ pub fn pairs<T>(decoder: Decoder<T>) -> Decoder<List<(String, T)>> {
 
 /// Decodes the last member `name` of a JSON object with `decoder` (D-223),
 /// then decodes the same object with the decoder `next` returns.
+///
+/// ```cheby
+/// import std::json
+///
+/// fn year() -> decode::Decoder<Int> {
+///   use found <- decode::field("year", decode::int())
+///   decode::success(found)
+/// }
+/// assert json::parse(r#"{"title": "Dune", "year": 1965}"#, year()) == Ok(1965)
+/// assert json::parse(r#"{"year": 1, "year": 2}"#, year()) == Ok(2)
+/// let missing = decode::Error { expected: "Field", found: "Nothing", path: ["year"] }
+/// assert json::parse(r#"{"title": "Dune"}"#, year()) == Err(json::Decode([missing]))
+/// ```
+///
+/// ```cheby
+/// import std::json
+///
+/// fn author_name() -> decode::Decoder<String> {
+///   use name <- decode::field("author", decode::field("name", decode::string(), decode::success))
+///   decode::success(name)
+/// }
+/// assert json::parse(r#"{"author": {"name": "Toni Morrison"}}"#, author_name()) ==
+///   Ok("Toni Morrison")
+/// let problem = decode::Error { expected: "String", found: "Int", path: ["author", "name"] }
+/// assert json::parse(r#"{"author": {"name": 42}}"#, author_name()) == Err(json::Decode([problem]))
+/// ```
+///
+/// ```cheby
+/// import std::json
+///
+/// fn point() -> decode::Decoder<(Int, Int)> {
+///   use x <- decode::field("x", decode::int())
+///   use y <- decode::field("y", decode::int())
+///   decode::success((x, y))
+/// }
+/// let problem = decode::Error { expected: "Object", found: "Array", path: [] }
+/// assert json::parse("[1, 2]", point()) == Err(json::Decode([problem]))
+/// ```
 pub fn field<T, U>(name: String, decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> {
   Decoder(fn(value) {
     case value {
@@ -386,6 +491,30 @@ priv fn missing_placeholder<T>(decoder: Decoder<T>) -> T {
 
 /// Like `field`, but a missing member `name` gives `default` and no error.
 /// A present member is decoded by `decoder`, even when it is `null`.
+///
+/// ```cheby
+/// import std::json
+///
+/// fn born() -> decode::Decoder<Option<Int>> {
+///   use year <- decode::optional_field("born", None, decode::optional(decode::int()))
+///   decode::success(year)
+/// }
+/// assert json::parse(r#"{"name": "Homer"}"#, born()) == Ok(None)
+/// assert json::parse(r#"{"name": "Homer", "born": null}"#, born()) == Ok(None)
+/// assert json::parse(r#"{"name": "Frank Herbert", "born": 1920}"#, born()) == Ok(Some(1920))
+/// ```
+///
+/// ```cheby
+/// import std::json
+///
+/// fn tags() -> decode::Decoder<List<String>> {
+///   use found <- decode::optional_field("tags", [], decode::list(decode::string()))
+///   decode::success(found)
+/// }
+/// assert json::parse(r"{}", tags()) == Ok([])
+/// let problem = decode::Error { expected: "Array", found: "Null", path: ["tags"] }
+/// assert json::parse(r#"{"tags": null}"#, tags()) == Err(json::Decode([problem]))
+/// ```
 pub fn optional_field<T, U>(
   name: String,
   default: T,
@@ -430,6 +559,24 @@ priv fn find_optional<T, U>(
 /// Decodes the value with `decoder`, then decodes the same value with the
 /// decoder `next` returns. When `decoder` fails, only its errors are
 /// reported (D-405).
+///
+/// ```cheby
+/// import std::json
+///
+/// fn shape() -> decode::Decoder<Float> {
+///   use kind <- decode::then(decode::field("type", decode::string(), decode::success))
+///   case kind {
+///     "circle" => decode::field("radius", decode::float(), decode::success)
+///     "square" => decode::field("side", decode::float(), decode::success)
+///     _ => decode::failure(0.0, "Shape")
+///   }
+/// }
+/// assert json::parse(r#"{"type": "circle", "radius": 1.5}"#, shape()) == Ok(1.5)
+/// let unknown = decode::Error { expected: "Shape", found: "Object", path: [] }
+/// assert json::parse(r#"{"type": "star"}"#, shape()) == Err(json::Decode([unknown]))
+/// let not_string = decode::Error { expected: "String", found: "Int", path: ["type"] }
+/// assert json::parse(r#"{"type": 3}"#, shape()) == Err(json::Decode([not_string]))
+/// ```
 pub fn then<T, U>(decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> {
   Decoder(fn(value) {
     let (decoded, errors) = apply(decoder, value)
@@ -443,6 +590,16 @@ pub fn then<T, U>(decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> 
 
 /// Decodes the value with `decoder` and applies `f` to the result, or to the
 /// placeholder when `decoder` fails (D-403).
+///
+/// ```cheby
+/// import std::json
+/// import std::string
+///
+/// let length = decode::map(decode::string(), string::length)
+/// assert json::parse(r#""Dune""#, length) == Ok(4)
+/// let problem = decode::Error { expected: "String", found: "Bool", path: [] }
+/// assert json::parse("false", length) == Err(json::Decode([problem]))
+/// ```
 pub fn map<T, U>(decoder: Decoder<T>, f: fn(T) -> U) -> Decoder<U> {
   Decoder(fn(value) {
     let (decoded, errors) = apply(decoder, value)
@@ -453,6 +610,17 @@ pub fn map<T, U>(decoder: Decoder<T>, f: fn(T) -> U) -> Decoder<U> {
 /// Runs `first` and then each decoder of `others`, in order, on the same
 /// value, and gives the result of the first one that records no errors.
 /// When every one fails, it gives `first`'s result and errors (D-1088).
+///
+/// ```cheby
+/// import std::int
+/// import std::json
+///
+/// let id = decode::one_of(decode::map(decode::int(), int::show), [decode::string()])
+/// assert json::parse("7", id) == Ok("7")
+/// assert json::parse(r#""a1""#, id) == Ok("a1")
+/// let problem = decode::Error { expected: "Int", found: "Bool", path: [] }
+/// assert json::parse("true", id) == Err(json::Decode([problem]))
+/// ```
 pub fn one_of<T>(first: Decoder<T>, others: List<Decoder<T>>) -> Decoder<T> {
   Decoder(fn(value) {
     let outcome = apply(first, value)
@@ -485,6 +653,15 @@ priv fn first_fit<T>(
 /// Decodes the member reached through the object keys of `path` with
 /// `decoder`, as nested `field` calls do, and `at([], decoder)` is
 /// `decoder` (D-1088).
+///
+/// ```cheby
+/// import std::json
+///
+/// let name = decode::at(["author", "name"], decode::string())
+/// assert json::parse(r#"{"author": {"name": "Toni Morrison"}}"#, name) == Ok("Toni Morrison")
+/// let missing = decode::Error { expected: "Field", found: "Nothing", path: ["author", "name"] }
+/// assert json::parse(r#"{"author": {}}"#, name) == Err(json::Decode([missing]))
+/// ```
 pub fn at<T>(path: List<String>, decoder: Decoder<T>) -> Decoder<T> {
   case path {
     [] => decoder
@@ -497,17 +674,68 @@ pub fn at<T>(path: List<String>, decoder: Decoder<T>) -> Decoder<T> {
 /// missing field and for a value that is not an object, it gives
 /// `placeholder` without calling `make`, so a decoder that refers to itself
 /// is built in O(1) and its placeholder never recurses (D-1086).
+///
+/// ```cheby
+/// import std::int
+/// import std::json
+/// import std::list
+///
+/// fn size() -> decode::Decoder<Int> {
+///   let children = decode::list(decode::lazy(0, size))
+///   decode::map(children, fn(sizes) { list::fold(sizes, 1, int::add) })
+/// }
+/// assert json::parse("[[], [[]]]", size()) == Ok(4)
+/// let problem = decode::Error { expected: "Array", found: "Int", path: ["1", "0"] }
+/// assert json::parse("[[], [3]]", size()) == Err(json::Decode([problem]))
+/// ```
+///
+/// ```cheby
+/// import std::json
+///
+/// fn depth() -> decode::Decoder<Int> {
+///   use kind <- decode::field("kind", decode::string())
+///   case kind {
+///     "leaf" => decode::success(0)
+///     _ => decode::field("child", decode::lazy(0, depth), fn(d) { decode::success(d + 1) })
+///   }
+/// }
+/// assert json::parse(r#"{"kind": "node", "child": {"kind": "leaf"}}"#, depth()) == Ok(1)
+/// let missing = decode::Error { expected: "Field", found: "Nothing", path: ["child"] }
+/// assert json::parse(r#"{"kind": "node"}"#, depth()) == Err(json::Decode([missing]))
+/// ```
 pub fn lazy<T>(placeholder: T, make: fn() -> Decoder<T>) -> Decoder<T> {
   Lazy(placeholder, make)
 }
 
 /// A decoder that ignores the value and gives `value`.
+///
+/// ```cheby
+/// import std::json
+///
+/// assert json::parse("null", decode::success(7)) == Ok(7)
+/// assert json::parse(r#"{"a": [1]}"#, decode::success("done")) == Ok("done")
+/// ```
 pub fn success<T>(value: T) -> Decoder<T> {
   Decoder(fn(_) { (value, NoErrors) })
 }
 
 /// A decoder that always fails with `expected` and goes on with
 /// `placeholder` (D-322).
+///
+/// ```cheby
+/// import std::json
+///
+/// fn even() -> decode::Decoder<Int> {
+///   use n <- decode::then(decode::int())
+///   case n % 2 {
+///     0 => decode::success(n)
+///     _ => decode::failure(0, "EvenInt")
+///   }
+/// }
+/// assert json::parse("[2, 4]", decode::list(even())) == Ok([2, 4])
+/// let problem = decode::Error { expected: "EvenInt", found: "Int", path: ["1"] }
+/// assert json::parse("[2, 3]", decode::list(even())) == Err(json::Decode([problem]))
+/// ```
 pub fn failure<T>(placeholder: T, expected: String) -> Decoder<T> {
   Decoder(fn(value) { (placeholder, mismatch(expected, value)) })
 }
@@ -517,6 +745,13 @@ pub fn failure<T>(placeholder: T, expected: String) -> Decoder<T> {
 /// Writes `expected E, found F`, then `at` and the path's elements separated
 /// by `.` when the path is not empty (D-400). It makes `Error` satisfy
 /// `Show`.
+///
+/// ```cheby
+/// let nested = decode::Error { expected: "Format", found: "String", path: ["books", "1", "format"] }
+/// assert decode::show(nested) == "expected Format, found String at books.1.format"
+/// let top = decode::Error { expected: "Array", found: "Null", path: [] }
+/// assert "{top}" == "expected Array, found Null"
+/// ```
 pub fn show(error: Error) -> String {
   let message = "expected {error.expected}, found {error.found}"
   case error.path {
@@ -526,13 +761,6 @@ pub fn show(error: Error) -> String {
       "{message} at {joined}"
     }
   }
-}
-
-test "a decode error shows what was expected, found and where" {
-  let nested = Error { expected: "Format", found: "String", path: ["books", "1", "format"] }
-  assert show(nested) == "expected Format, found String at books.1.format"
-  let top = Error { expected: "Array", found: "Null", path: [] }
-  assert "{top}" == "expected Array, found Null"
 }
 
 test "a decode error's path is joined with dots, empty keys included" {

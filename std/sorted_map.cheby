@@ -131,41 +131,46 @@ test "the helpers read the tree in key order" {
 // Building
 
 /// Returns an empty map.
+///
+/// ```cheby
+/// let empty = sorted_map::new::<String, Int>()
+/// assert sorted_map::is_empty(empty)
+/// assert sorted_map::to_list(empty) == []
+/// ```
 pub fn new<K: Compare, V>() -> SortedMap<K, V> {
   Tip
-}
-
-test "new is empty" {
-  let empty = new::<String, Int>()
-  assert is_empty(empty)
-  assert to_list(empty) == []
 }
 
 /// Returns a map with the given pairs, as if each pair were inserted in
 /// turn: the last value wins for a repeated key (D-329), and among keys
 /// that compare `Equal` the first one is kept (D-341).
+///
+/// ```cheby
+/// let fruit = sorted_map::from_list([("pear", 1), ("apple", 2), ("pear", 3)])
+/// assert sorted_map::to_list(fruit) == [("apple", 2), ("pear", 3)]
+/// ```
 pub fn from_list<K: Compare, V>(pairs: List<(K, V)>) -> SortedMap<K, V> {
   list::fold(pairs, Tip, fn(m, (key, value)) { insert(m, key, value) })
-}
-
-test "from_list sorts by key and keeps the last duplicate" {
-  let fruit = from_list([("pear", 1), ("apple", 2), ("pear", 3)])
-  assert to_list(fruit) == [("apple", 2), ("pear", 3)]
 }
 
 // Size
 
 /// Returns the number of keys, O(1).
+///
+/// ```cheby
+/// assert sorted_map::size(sorted_map::from_list([("a", 1), ("b", 2), ("a", 3)])) == 2
+/// assert sorted_map::size(sorted_map::new::<String, Int>()) == 0
+/// ```
 pub fn size<K: Compare, V>(m: SortedMap<K, V>) -> Int {
   count_entries(m)
 }
 
-test "size counts keys" {
-  assert size(from_list([("a", 1), ("b", 2), ("a", 3)])) == 2
-  assert size(new::<String, Int>()) == 0
-}
-
 /// Tells whether the map has no keys.
+///
+/// ```cheby
+/// assert sorted_map::is_empty(sorted_map::new::<String, Int>())
+/// assert !sorted_map::is_empty(sorted_map::from_list([("a", 1)]))
+/// ```
 pub fn is_empty<K: Compare, V>(m: SortedMap<K, V>) -> Bool {
   case m {
     Tip => True
@@ -173,14 +178,15 @@ pub fn is_empty<K: Compare, V>(m: SortedMap<K, V>) -> Bool {
   }
 }
 
-test "is_empty tells an empty map" {
-  assert is_empty(new::<String, Int>())
-  assert !is_empty(from_list([("a", 1)]))
-}
-
 // Lookup
 
 /// Returns the value stored under the key that compares `Equal` to `key`.
+///
+/// ```cheby
+/// let ages = sorted_map::from_list([("ada", 36), ("alan", 41)])
+/// assert sorted_map::get(ages, "ada") == Some(36)
+/// assert sorted_map::get(ages, "grace") == None
+/// ```
 pub fn get<K: Compare, V>(m: SortedMap<K, V>, key: K) -> Option<V> {
   case m {
     Tip => None
@@ -192,13 +198,13 @@ pub fn get<K: Compare, V>(m: SortedMap<K, V>, key: K) -> Option<V> {
   }
 }
 
-test "get looks a key up" {
-  let ages = from_list([("ada", 36), ("alan", 41)])
-  assert get(ages, "ada") == Some(36)
-  assert get(ages, "grace") == None
-}
-
 /// Tells whether some key compares `Equal` to `key`.
+///
+/// ```cheby
+/// let ages = sorted_map::from_list([("ada", 36)])
+/// assert sorted_map::has_key(ages, "ada")
+/// assert !sorted_map::has_key(ages, "alan")
+/// ```
 pub fn has_key<K: Compare, V>(m: SortedMap<K, V>, key: K) -> Bool {
   case m {
     Tip => False
@@ -210,13 +216,13 @@ pub fn has_key<K: Compare, V>(m: SortedMap<K, V>, key: K) -> Bool {
   }
 }
 
-test "has_key tells whether a key is present" {
-  let ages = from_list([("ada", 36)])
-  assert has_key(ages, "ada")
-  assert !has_key(ages, "alan")
-}
-
 /// Returns the entry with the smallest key, the leftmost node.
+///
+/// ```cheby
+/// let ages = sorted_map::from_list([("bob", 2), ("ada", 1), ("cy", 3)])
+/// assert sorted_map::first(ages) == Some(("ada", 1))
+/// assert sorted_map::first(sorted_map::new::<String, Int>()) == None
+/// ```
 pub fn first<K: Compare, V>(m: SortedMap<K, V>) -> Option<(K, V)> {
   case m {
     Tip => None
@@ -225,13 +231,13 @@ pub fn first<K: Compare, V>(m: SortedMap<K, V>) -> Option<(K, V)> {
   }
 }
 
-test "first is the smallest key" {
-  let ages = from_list([("bob", 2), ("ada", 1), ("cy", 3)])
-  assert first(ages) == Some(("ada", 1))
-  assert first(new::<String, Int>()) == None
-}
-
 /// Returns the entry with the largest key, the rightmost node.
+///
+/// ```cheby
+/// let ages = sorted_map::from_list([("bob", 2), ("ada", 1), ("cy", 3)])
+/// assert sorted_map::last(ages) == Some(("cy", 3))
+/// assert sorted_map::last(sorted_map::new::<String, Int>()) == None
+/// ```
 pub fn last<K: Compare, V>(m: SortedMap<K, V>) -> Option<(K, V)> {
   case m {
     Tip => None
@@ -240,15 +246,16 @@ pub fn last<K: Compare, V>(m: SortedMap<K, V>) -> Option<(K, V)> {
   }
 }
 
-test "last is the largest key" {
-  let ages = from_list([("bob", 2), ("ada", 1), ("cy", 3)])
-  assert last(ages) == Some(("cy", 3))
-  assert last(new::<String, Int>()) == None
-}
-
 /// Returns the entries whose keys are at least `start` and less than
 /// `end`, in key order (D-319). It visits only the subtrees that can hold
 /// such keys, so it takes O(log n + k) for k entries.
+///
+/// ```cheby
+/// let letters = sorted_map::from_list([(1, "a"), (3, "c"), (5, "e"), (7, "g")])
+/// assert sorted_map::range(letters, 3, 7) == [(3, "c"), (5, "e")]
+/// assert sorted_map::range(letters, 2, 4) == [(3, "c")]
+/// assert sorted_map::range(letters, 7, 3) == []
+/// ```
 pub fn range<K: Compare, V>(m: SortedMap<K, V>, start: K, end: K) -> List<(K, V)> {
   fn visit(tree: SortedMap<K, V>, found: List<(K, V)>) -> List<(K, V)> {
     case tree {
@@ -274,18 +281,22 @@ pub fn range<K: Compare, V>(m: SortedMap<K, V>, start: K, end: K) -> List<(K, V)
   visit(m, [])
 }
 
-test "range includes start and excludes end" {
-  let letters = from_list([(1, "a"), (3, "c"), (5, "e"), (7, "g")])
-  assert range(letters, 3, 7) == [(3, "c"), (5, "e")]
-  assert range(letters, 2, 4) == [(3, "c")]
-  assert range(letters, 7, 3) == []
-}
-
 /// Returns the map of the keys less than `key`, the value stored under the
 /// key that compares `Equal` to `key`, if any, and the map of the keys
 /// greater than `key` (D-1083). It descends one path and joins the cut
 /// subtrees with `link`, which never compares keys, so it takes O(log n)
 /// and calls `compare` O(log n) times.
+///
+/// ```cheby
+/// let letters = sorted_map::from_list([(1, "a"), (3, "c"), (5, "e")])
+/// let (below, here, above) = sorted_map::split(letters, 3)
+/// assert sorted_map::to_list(below) == [(1, "a")]
+/// assert here == Some("c")
+/// assert sorted_map::to_list(above) == [(5, "e")]
+/// let (smaller, missing, _) = sorted_map::split(letters, 4)
+/// assert sorted_map::last(smaller) == Some((3, "c"))
+/// assert missing == None
+/// ```
 pub fn split<K: Compare, V>(
   m: SortedMap<K, V>,
   key: K,
@@ -306,20 +317,17 @@ pub fn split<K: Compare, V>(
   }
 }
 
-test "split cuts the map at a key" {
-  let letters = from_list([(1, "a"), (3, "c"), (5, "e")])
-  let (below, here, above) = split(letters, 3)
-  assert to_list(below) == [(1, "a")]
-  assert here == Some("c")
-  assert to_list(above) == [(5, "e")]
-  let (smaller, missing, _) = split(letters, 4)
-  assert last(smaller) == Some((3, "c"))
-  assert missing == None
-}
-
 /// Returns the entry at `index` in key order, counting from 0, or `None`
 /// outside 0 to `size - 1` (D-318, D-1083). Each node stores the size of its
 /// subtree, so it descends one path: O(log n), and `compare` is not called.
+///
+/// ```cheby
+/// let letters = sorted_map::from_list([(5, "e"), (1, "a"), (3, "c")])
+/// assert sorted_map::at(letters, 0) == Some((1, "a"))
+/// assert sorted_map::at(letters, 2) == Some((5, "e"))
+/// assert sorted_map::at(letters, 3) == None
+/// assert sorted_map::at(letters, -1) == None
+/// ```
 pub fn at<K: Compare, V>(m: SortedMap<K, V>, index: Int) -> Option<(K, V)> {
   case m {
     Tip => None
@@ -334,19 +342,41 @@ pub fn at<K: Compare, V>(m: SortedMap<K, V>, index: Int) -> Option<(K, V)> {
   }
 }
 
-test "at counts from the smallest key" {
-  let letters = from_list([(5, "e"), (1, "a"), (3, "c")])
-  assert at(letters, 0) == Some((1, "a"))
-  assert at(letters, 2) == Some((5, "e"))
-  assert at(letters, 3) == None
-  assert at(letters, -1) == None
-}
-
 // Updating
 
 /// Returns the map with `value` stored under `key`. When a key that
 /// compares `Equal` to `key` is already present, the stored key stays and
 /// only its value is replaced (D-341).
+///
+/// ```cheby
+/// let start = sorted_map::from_list([("a", 1)])
+/// let added = sorted_map::insert(start, "b", 2)
+/// let replaced = sorted_map::insert(added, "a", 10)
+/// assert sorted_map::to_list(replaced) == [("a", 10), ("b", 2)]
+/// assert sorted_map::to_list(start) == [("a", 1)]
+/// ```
+///
+/// ```cheby
+/// import std::int
+///
+/// /// A key ordered by `id` alone. Two badges with the same `id` and
+/// /// different labels compare `Equal` without being `==`.
+/// type Badge {
+///   id: Int,
+///   label: String,
+/// }
+///
+/// fn compare(a: Badge, b: Badge) -> Order {
+///   int::compare(a.id, b.id)
+/// }
+///
+/// let stored = Badge { id: 1, label: "stored" }
+/// let later = Badge { id: 1, label: "later" }
+/// let badges = sorted_map::insert(sorted_map::insert(sorted_map::new(), stored, "a"), later, "b")
+/// assert sorted_map::size(badges) == 1
+/// assert sorted_map::to_list(badges) == [(stored, "b")]
+/// assert sorted_map::get(badges, Badge { id: 1, label: "other" }) == Some("b")
+/// ```
 pub fn insert<K: Compare, V>(m: SortedMap<K, V>, key: K, value: V) -> SortedMap<K, V> {
   case m {
     Tip => Bin(1, key, value, Tip, Tip)
@@ -374,14 +404,6 @@ pub fn insert<K: Compare, V>(m: SortedMap<K, V>, key: K, value: V) -> SortedMap<
   }
 }
 
-test "insert adds or replaces" {
-  let start = from_list([("a", 1)])
-  let added = insert(start, "b", 2)
-  let replaced = insert(added, "a", 10)
-  assert to_list(replaced) == [("a", 10), ("b", 2)]
-  assert to_list(start) == [("a", 1)]
-}
-
 /// A key ordered by `id` alone. Two badges with the same `id` and
 /// different labels compare `Equal` without being `==`.
 priv type Badge {
@@ -405,6 +427,12 @@ test "keys that compare Equal are the same key" {
 
 /// Returns the map without the key that compares `Equal` to `key`, or a
 /// map with the same entries when there is no such key.
+///
+/// ```cheby
+/// let pair = sorted_map::from_list([("a", 1), ("b", 2)])
+/// assert sorted_map::remove(pair, "a") == sorted_map::from_list([("b", 2)])
+/// assert sorted_map::remove(pair, "z") == pair
+/// ```
 pub fn remove<K: Compare, V>(m: SortedMap<K, V>, key: K) -> SortedMap<K, V> {
   case m {
     Tip => Tip
@@ -432,15 +460,15 @@ pub fn remove<K: Compare, V>(m: SortedMap<K, V>, key: K) -> SortedMap<K, V> {
   }
 }
 
-test "remove drops a key and ignores a missing one" {
-  let pair = from_list([("a", 1), ("b", 2)])
-  assert remove(pair, "a") == from_list([("b", 2)])
-  assert remove(pair, "z") == pair
-}
-
 /// Returns the value stored under the key that compares `Equal` to `key`
 /// and the map without that key, or `None` and a map with the same entries
 /// when there is no such key, in one descent (D-2146).
+///
+/// ```cheby
+/// let pair = sorted_map::from_list([("a", 1), ("b", 2)])
+/// assert sorted_map::pop(pair, "a") == (Some(1), sorted_map::from_list([("b", 2)]))
+/// assert sorted_map::pop(pair, "z") == (None, pair)
+/// ```
 pub fn pop<K: Compare, V>(m: SortedMap<K, V>, key: K) -> (Option<V>, SortedMap<K, V>) {
   case m {
     Tip => (None, Tip)
@@ -486,6 +514,18 @@ test "pop removes a key and returns its value" {
 /// Calls `update` once, with `Some` of the value stored under `key` or
 /// `None`, and stores its result under `key`, in one descent. A key
 /// already present stays (D-341).
+///
+/// ```cheby
+/// fn bump(previous: Option<Int>) -> Int {
+///   case previous {
+///     Some(n) => n + 1
+///     None => 1
+///   }
+/// }
+/// let once = sorted_map::upsert(sorted_map::from_list([("a", 1)]), "a", bump)
+/// let twice = sorted_map::upsert(once, "b", bump)
+/// assert sorted_map::to_list(twice) == [("a", 2), ("b", 1)]
+/// ```
 pub fn upsert<K: Compare, V>(
   m: SortedMap<K, V>,
   key: K,
@@ -517,79 +557,74 @@ pub fn upsert<K: Compare, V>(
   }
 }
 
-test "upsert updates or inserts through one function" {
-  fn bump(previous: Option<Int>) -> Int {
-    case previous {
-      Some(n) => n + 1
-      None => 1
-    }
-  }
-  let once = upsert(from_list([("a", 1)]), "a", bump)
-  let twice = upsert(once, "b", bump)
-  assert to_list(twice) == [("a", 2), ("b", 1)]
-}
-
 /// Returns the entries of both maps, as if each entry of `other` were
 /// inserted into `m`: on a shared key the value from `other` wins, and the
 /// key stored in `m` stays (D-341).
+///
+/// ```cheby
+/// let base = sorted_map::from_list([("a", 1), ("b", 2)])
+/// let changes = sorted_map::from_list([("b", 20), ("c", 30)])
+/// assert sorted_map::to_list(sorted_map::merge(base, changes)) == [("a", 1), ("b", 20), ("c", 30)]
+/// ```
 pub fn merge<K: Compare, V>(m: SortedMap<K, V>, other: SortedMap<K, V>) -> SortedMap<K, V> {
   fold_entries(other, m, fn(merged, key, value) { insert(merged, key, value) })
-}
-
-test "merge prefers the second map on shared keys" {
-  let base = from_list([("a", 1), ("b", 2)])
-  let changes = from_list([("b", 20), ("c", 30)])
-  assert to_list(merge(base, changes)) == [("a", 1), ("b", 20), ("c", 30)]
 }
 
 // Iterating
 
 /// Returns the keys in order, without calling `compare`.
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert sorted_map::keys(scores) == ["a", "b", "c"]
+/// ```
 pub fn keys<K: Compare, V>(m: SortedMap<K, V>) -> List<K> {
   fold_entries(m, [], fn(found, key, _) { list::push(found, key) })
 }
 
-test "keys come in key order" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert keys(scores) == ["a", "b", "c"]
-}
-
 /// Returns the values in the order of their keys, without calling
 /// `compare`.
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert sorted_map::values(scores) == [1, 2, 3]
+/// ```
 pub fn values<K: Compare, V>(m: SortedMap<K, V>) -> List<V> {
   fold_entries(m, [], fn(found, _, value) { list::push(found, value) })
 }
 
-test "values follow the order of their keys" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert values(scores) == [1, 2, 3]
-}
-
 /// Returns the entries as pairs, in key order, without calling `compare`.
 /// `from_list(to_list(m))` is `m`.
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("a", 1)])
+/// assert sorted_map::to_list(scores) == [("a", 1), ("b", 2)]
+/// ```
 pub fn to_list<K: Compare, V>(m: SortedMap<K, V>) -> List<(K, V)> {
   entries(m)
 }
 
-test "to_list gives the entries in key order" {
-  let scores = from_list([("b", 2), ("a", 1)])
-  assert to_list(scores) == [("a", 1), ("b", 2)]
-}
-
 /// Combines the entries in key order, starting from `initial` and calling
 /// `f` once per entry, without calling `compare`.
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert sorted_map::fold(scores, "", fn(text, key, _) { text + key }) == "abc"
+/// assert sorted_map::fold(scores, 0, fn(total, _, value) { total + value }) == 6
+/// ```
 pub fn fold<K: Compare, V, A>(m: SortedMap<K, V>, initial: A, f: fn(A, K, V) -> A) -> A {
   fold_entries(m, initial, f)
 }
 
-test "fold visits the keys in order" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert fold(scores, "", fn(text, key, _) { text + key }) == "abc"
-  assert fold(scores, 0, fn(total, _, value) { total + value }) == 6
-}
-
 /// Calls `f` once per entry, in key order, for its effects, without
 /// calling `compare`.
+///
+/// ```cheby
+/// import std::string
+///
+/// let lengths = sorted_map::from_list([("a", 1), ("bb", 2)])
+/// sorted_map::each(lengths, fn(key, value) { assert string::length(key) == value })
+/// ```
 pub fn each<K: Compare, V>(m: SortedMap<K, V>, f: fn(K, V)) {
   case m {
     Tip => Nil
@@ -601,14 +636,31 @@ pub fn each<K: Compare, V>(m: SortedMap<K, V>, f: fn(K, V)) {
   }
 }
 
-test "each calls the function once per entry" {
-  let lengths = from_list([("a", 1), ("bb", 2)])
-  each(lengths, fn(key, value) { assert string::length(key) == value })
-}
-
 /// Combines the entries in key order like `fold`, and stops at the first
 /// `Err` that `f` returns (D-1080, D-1082). It walks the tree, so a walk that
 /// stops after k entries takes O(log n + k), and it never calls `compare`.
+///
+/// ```cheby
+/// fn add_small(total: Int, key: String, value: Int) -> Result<Int, String> {
+///   case value < 10 {
+///     True => Ok(total + value)
+///     False => Err(key)
+///   }
+/// }
+/// let scores = sorted_map::from_list([("b", 20), ("c", 30), ("a", 1)])
+/// assert sorted_map::try_fold(scores, 0, add_small) == Err("b")
+/// let small = sorted_map::remove(sorted_map::remove(scores, "b"), "c")
+/// assert sorted_map::try_fold(small, 0, add_small) == Ok(1)
+/// assert sorted_map::try_fold(sorted_map::new(), 7, add_small) == Ok(7)
+/// let stops = sorted_map::try_fold(scores, 0, fn(total, key, value) {
+///   case key {
+///     "c" => panic as "not reached"
+///     "b" => Err(total)
+///     _ => Ok(total + value)
+///   }
+/// })
+/// assert stops == Err(1)
+/// ```
 pub fn try_fold<K: Compare, V, A, E>(
   m: SortedMap<K, V>,
   initial: A,
@@ -617,30 +669,20 @@ pub fn try_fold<K: Compare, V, A, E>(
   try_fold_entries(m, initial, f)
 }
 
-test "try_fold stops at the first error" {
-  fn add_small(total: Int, key: String, value: Int) -> Result<Int, String> {
-    case value < 10 {
-      True => Ok(total + value)
-      False => Err(key)
-    }
-  }
-  let scores = from_list([("b", 20), ("c", 30), ("a", 1)])
-  assert try_fold(scores, 0, add_small) == Err("b")
-  let small = remove(remove(scores, "b"), "c")
-  assert try_fold(small, 0, add_small) == Ok(1)
-  assert try_fold(new(), 7, add_small) == Ok(7)
-  let stops = try_fold(scores, 0, fn(total, key, value) {
-    case key {
-      "c" => panic as "not reached"
-      "b" => Err(total)
-      _ => Ok(total + value)
-    }
-  })
-  assert stops == Err(1)
-}
-
 /// Tells whether `predicate` returns `True` for some entry, in key order,
 /// stopping at the first such entry (D-1082).
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert sorted_map::any(scores, fn(key, value) {
+///   case key {
+///     "c" => panic as "not reached"
+///     _ => value == 2
+///   }
+/// })
+/// assert !sorted_map::any(scores, fn(_, value) { value > 3 })
+/// assert !sorted_map::any(sorted_map::new::<String, Int>(), fn(_, _) { True })
+/// ```
 pub fn any<K: Compare, V>(m: SortedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bool {
   case find(m, predicate) {
     Some(_) => True
@@ -648,20 +690,20 @@ pub fn any<K: Compare, V>(m: SortedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bo
   }
 }
 
-test "any stops at the first match" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert any(scores, fn(key, value) {
-    case key {
-      "c" => panic as "not reached"
-      _ => value == 2
-    }
-  })
-  assert !any(scores, fn(_, value) { value > 3 })
-  assert !any(new::<String, Int>(), fn(_, _) { True })
-}
-
 /// Tells whether `predicate` returns `True` for every entry, in key order,
 /// stopping at the first entry for which it returns `False` (D-1082).
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert sorted_map::all(scores, fn(_, value) { value > 0 })
+/// assert !sorted_map::all(scores, fn(key, value) {
+///   case key {
+///     "c" => panic as "not reached"
+///     _ => value < 2
+///   }
+/// })
+/// assert sorted_map::all(sorted_map::new::<String, Int>(), fn(_, _) { False })
+/// ```
 pub fn all<K: Compare, V>(m: SortedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bool {
   let walked = try_fold_entries(m, Nil, fn(_, key, value) {
     case predicate(key, value) {
@@ -672,20 +714,14 @@ pub fn all<K: Compare, V>(m: SortedMap<K, V>, predicate: fn(K, V) -> Bool) -> Bo
   walked == Ok(Nil)
 }
 
-test "all needs every entry to match" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert all(scores, fn(_, value) { value > 0 })
-  assert !all(scores, fn(key, value) {
-    case key {
-      "c" => panic as "not reached"
-      _ => value < 2
-    }
-  })
-  assert all(new::<String, Int>(), fn(_, _) { False })
-}
-
 /// Returns the entry with the smallest key for which `predicate` returns
 /// `True`, stopping there (D-1082).
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert sorted_map::find(scores, fn(_, value) { value > 1 }) == Some(("b", 2))
+/// assert sorted_map::find(scores, fn(_, value) { value > 3 }) == None
+/// ```
 pub fn find<K: Compare, V>(m: SortedMap<K, V>, predicate: fn(K, V) -> Bool) -> Option<(K, V)> {
   let walked = try_fold_entries(m, Nil, fn(_, key, value) {
     case predicate(key, value) {
@@ -697,12 +733,6 @@ pub fn find<K: Compare, V>(m: SortedMap<K, V>, predicate: fn(K, V) -> Bool) -> O
     Err(found) => Some(found)
     Ok(_) => None
   }
-}
-
-test "find returns the first match in key order" {
-  let scores = from_list([("b", 2), ("c", 3), ("a", 1)])
-  assert find(scores, fn(_, value) { value > 1 }) == Some(("b", 2))
-  assert find(scores, fn(_, value) { value > 3 }) == None
 }
 
 test "the early walks stop in a large map" {
@@ -724,6 +754,12 @@ test "the early walks stop in a large map" {
 /// Returns a map with the same keys, each value replaced by `f` of its key
 /// and value. `f` is called once per entry, in key order. The tree keeps
 /// its shape, so `compare` is not called.
+///
+/// ```cheby
+/// let counts = sorted_map::from_list([("a", 1), ("b", 2)])
+/// let labels = sorted_map::map_values(counts, fn(key, value) { "{key}={value}" })
+/// assert sorted_map::to_list(labels) == [("a", "a=1"), ("b", "b=2")]
+/// ```
 pub fn map_values<K: Compare, V, W>(m: SortedMap<K, V>, f: fn(K, V) -> W) -> SortedMap<K, W> {
   case m {
     Tip => Tip
@@ -736,15 +772,15 @@ pub fn map_values<K: Compare, V, W>(m: SortedMap<K, V>, f: fn(K, V) -> W) -> Sor
   }
 }
 
-test "map_values keeps the keys" {
-  let counts = from_list([("a", 1), ("b", 2)])
-  let labels = map_values(counts, fn(key, value) { "{key}={value}" })
-  assert to_list(labels) == [("a", "a=1"), ("b", "b=2")]
-}
-
 /// Returns the entries for which `keep` returns `True`. `keep` is called
 /// once per entry, in key order. The kept subtrees are joined with `link`
 /// and `concat`, which never compare keys, so `filter` takes O(n).
+///
+/// ```cheby
+/// let counts = sorted_map::from_list([("a", 1), ("b", 2), ("c", 3)])
+/// let odd = sorted_map::filter(counts, fn(_, value) { value % 2 == 1 })
+/// assert sorted_map::keys(odd) == ["a", "c"]
+/// ```
 pub fn filter<K: Compare, V>(m: SortedMap<K, V>, keep: fn(K, V) -> Bool) -> SortedMap<K, V> {
   case m {
     Tip => Tip
@@ -760,26 +796,20 @@ pub fn filter<K: Compare, V>(m: SortedMap<K, V>, keep: fn(K, V) -> Bool) -> Sort
   }
 }
 
-test "filter keeps the matching entries" {
-  let counts = from_list([("a", 1), ("b", 2), ("c", 3)])
-  let odd = filter(counts, fn(_, value) { value % 2 == 1 })
-  assert keys(odd) == ["a", "c"]
-}
-
 // Text
 
 /// Makes `SortedMap<K, V>` satisfy `Show` when `K` and `V` do (§8.8,
 /// D-064, D-344): `sorted_map::from_list([`, the entries in key order as
 /// pairs written with `show`, and `])` (D-355).
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("a", 1)])
+/// assert sorted_map::show(scores) == "sorted_map::from_list([(a, 1), (b, 2)])"
+/// assert "{scores}" == "sorted_map::from_list([(a, 1), (b, 2)])"
+/// ```
 pub fn show<K: Compare + Show, V: Show>(m: SortedMap<K, V>) -> String {
   let pairs = list::show(to_list(m))
   "sorted_map::from_list({pairs})"
-}
-
-test "a sorted map shows its entries in key order" {
-  let scores = from_list([("b", 2), ("a", 1)])
-  assert show(scores) == "sorted_map::from_list([(a, 1), (b, 2)])"
-  assert "{scores}" == "sorted_map::from_list([(a, 1), (b, 2)])"
 }
 
 // The tree
@@ -1080,6 +1110,12 @@ test "split and at work on a large map" {
 
 /// Returns the value stored under the key that compares `Equal` to `key`,
 /// or `default` when there is none (D-1648, D-1659).
+///
+/// ```cheby
+/// let ages = sorted_map::from_list([("ada", 36), ("alan", 41)])
+/// assert sorted_map::get_or(ages, "ada", 0) == 36
+/// assert sorted_map::get_or(ages, "grace", 0) == 0
+/// ```
 pub fn get_or<K: Compare, V>(m: SortedMap<K, V>, key: K, default: V) -> V {
   case get(m, key) {
     Some(value) => value
@@ -1096,6 +1132,12 @@ test "get_or falls back for a missing key" {
 
 /// Returns the number of entries for which `predicate` returns `True`,
 /// calling it once per entry from the smallest key to the largest (D-1659).
+///
+/// ```cheby
+/// let scores = sorted_map::from_list([("b", 2), ("c", 3), ("a", 1)])
+/// assert sorted_map::count(scores, fn(_, value) { value > 1 }) == 2
+/// assert sorted_map::count(sorted_map::new::<String, Int>(), fn(_, _) { True }) == 0
+/// ```
 pub fn count<K: Compare, V>(m: SortedMap<K, V>, predicate: fn(K, V) -> Bool) -> Int {
   fold_entries(m, 0, fn(found, key, value) {
     case predicate(key, value) {

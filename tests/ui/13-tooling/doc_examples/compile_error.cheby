@@ -1,0 +1,26 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @decisions: D-2437, D-2438
+//! A compile error in an example is one of `cheby test`, at its line in the
+//! doc comment.
+
+/// Twice `n`.
+///
+/// ```cheby
+/// let word = "two"
+/// assert ui_test::twice(word) == 4
+/// ```
+///
+/// A `priv` function is out of an example's reach:
+///
+/// ```cheby
+/// assert ui_test::hidden(1) == 1
+/// ```
+pub fn twice(n: Int) -> Int {
+  hidden(n) * 2
+}
+
+priv fn hidden(n: Int) -> Int {
+  n
+}

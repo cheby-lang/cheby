@@ -1,0 +1,19 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @decisions: D-2438
+//! An example's tag with an unknown word, or with two that contradict each
+//! other.
+
+/// Twice `n`.
+///
+/// ```cheby no-run
+/// assert ui_test::twice(1) == 2
+/// ```
+///
+/// ```cheby no_run should_panic
+/// assert ui_test::twice(1) == 2
+/// ```
+pub fn twice(n: Int) -> Int {
+  n * 2
+}

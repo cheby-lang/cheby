@@ -318,10 +318,10 @@ A number beyond `Float`'s range rounds to an infinity or a zero with its sign, a
 ### `decode_value`
 
 ```cheby
-pub fn decode_value<T>(value: Value, decoder: decode::Decoder<T>) -> Result<T, List<decode::Error>>
+pub fn decode_value<T>(document: Value, decoder: decode::Decoder<T>) -> Result<T, List<decode::Error>>
 ```
 
-Runs `decoder` on a value already parsed or built in the program, with paths starting at `value` itself. `parse` is `parse_value` followed by `decode_value`, with the errors wrapped in `Decode`.
+Runs `decoder` on a value already parsed or built in the program, with paths starting at `document` itself. `parse` is `parse_value` followed by `decode_value`, with the errors wrapped in `Decode`.
 
 - **Fails:** `Err(errors)` with every error the decoder reported, in the order it visited the values (D-322). The list is never empty.
 - **Cost:** the cost of running `decoder`. Informative.

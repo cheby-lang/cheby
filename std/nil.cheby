@@ -3,6 +3,12 @@
 //! `Nil` is a builtin item whose home module is this one (D-447, D-353).
 
 /// Returns `"Nil"`. It makes `Nil` satisfy `Show`.
+///
+/// ```cheby
+/// let done: Result<Nil, String> = Ok(Nil)
+/// assert nil::show(Nil) == "Nil"
+/// assert "{done}" == "Ok(Nil)"
+/// ```
 pub fn show(n: Nil) -> String {
   case n {
     Nil => "Nil"

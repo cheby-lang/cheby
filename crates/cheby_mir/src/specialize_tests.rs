@@ -36,6 +36,18 @@ fn calls_indirectly(text: &str) -> bool {
     })
 }
 
+/// Where `sorted_map::insert` starts in std's source, as its MIR names it,
+/// so that an edit of the module's doc comments moves it along.
+fn insert_place() -> String {
+    let source = include_str!("../../../std/sorted_map.cheby");
+    let line = source
+        .lines()
+        .position(|line| line.starts_with("pub fn insert<"))
+        .expect("sorted_map::insert")
+        .saturating_add(1);
+    format!("std/sorted_map.cheby:{line}:")
+}
+
 const SORTED_MAP: &str = "//! Inserts keys into a sorted map in a loop.
 
 import std::int
@@ -67,7 +79,7 @@ fn a_dictionary_clone_compares_directly() {
     let clones = clones_of(unit, "std::sorted_map::insert");
     let insert = clones
         .iter()
-        .find(|(_, text)| text.contains("std/sorted_map.cheby:350"))
+        .find(|(_, text)| text.contains(&insert_place()))
         .unwrap_or_else(|| panic!("no clone of insert:\n{}", lowered.dump()));
     assert!(!calls_indirectly(&insert.1), "{}", insert.1);
     assert!(!insert.1.contains("std::int::compare"), "{}", insert.1);
@@ -89,7 +101,7 @@ fn a_dictionary_clone_compares_directly() {
     let unit = counted.unit("app");
     let insert = clones_of(unit, "std::sorted_map::insert")
         .into_iter()
-        .find(|(_, text)| text.contains("std/sorted_map.cheby:350"))
+        .find(|(_, text)| text.contains(&insert_place()))
         .unwrap();
     assert!(insert.1.contains("alloc_reuse"), "{}", insert.1);
 }

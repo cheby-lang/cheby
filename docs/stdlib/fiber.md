@@ -742,3 +742,4 @@ test "a raised panic fails a scope like the original" {
   }
   assert outcome == Err(first)
 }
+```

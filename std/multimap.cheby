@@ -84,49 +84,49 @@ test "debug text sorts the keys by their text as bytes" {
 // Building
 
 /// Returns an empty multimap.
+///
+/// ```cheby
+/// let empty = multimap::new::<String, Int>()
+/// assert multimap::is_empty(empty)
+/// assert multimap::to_list(empty) == []
+/// ```
 pub fn new<K, V>() -> Multimap<K, V> {
   Multimap { entries: map::new(), total: 0 }
 }
 
-test "new is empty" {
-  let empty = new::<String, Int>()
-  assert is_empty(empty)
-  assert to_list(empty) == []
-}
-
 /// Returns a multimap with every pair, as if each were inserted in turn, so
 /// repeated pairs give repeated values.
+///
+/// ```cheby
+/// let tags = multimap::from_list([("b", 1), ("a", 2), ("b", 1)])
+/// assert multimap::to_sorted_list(tags) == [("a", [2]), ("b", [1, 1])]
+/// ```
 pub fn from_list<K, V>(pairs: List<(K, V)>) -> Multimap<K, V> {
   list::fold(pairs, new(), fn(found, (key, value)) { insert(found, key, value) })
-}
-
-test "from_list keeps every pair" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 1)])
-  assert to_sorted_list(tags) == [("a", [2]), ("b", [1, 1])]
 }
 
 // Size
 
 /// Returns the number of keys (D-301, D-363). `count` returns the number of
 /// values.
+///
+/// ```cheby
+/// let tags = multimap::from_list([("a", 1), ("a", 2), ("b", 3)])
+/// assert multimap::size(tags) == 2
+/// ```
 pub fn size<K, V>(m: Multimap<K, V>) -> Int {
   map::size(m.entries)
 }
 
-test "size counts keys" {
-  let tags = from_list([("a", 1), ("a", 2), ("b", 3)])
-  assert size(tags) == 2
-}
-
 /// Returns the total number of values, over every key (D-363), kept next to
 /// the map.
+///
+/// ```cheby
+/// let tags = multimap::from_list([("a", 1), ("a", 2), ("b", 3)])
+/// assert multimap::count(tags) == 3
+/// ```
 pub fn count<K, V>(m: Multimap<K, V>) -> Int {
   m.total
-}
-
-test "count counts values" {
-  let tags = from_list([("a", 1), ("a", 2), ("b", 3)])
-  assert count(tags) == 3
 }
 
 test "count follows inserts, removals and filters" {
@@ -139,19 +139,25 @@ test "count follows inserts, removals and filters" {
 }
 
 /// Tells whether the multimap has no keys, and so no values.
+///
+/// ```cheby
+/// assert multimap::is_empty(multimap::new::<String, Int>())
+/// assert !multimap::is_empty(multimap::from_list([("a", 1)]))
+/// ```
 pub fn is_empty<K, V>(m: Multimap<K, V>) -> Bool {
   map::is_empty(m.entries)
-}
-
-test "is_empty tells an empty multimap" {
-  assert is_empty(new::<String, Int>())
-  assert !is_empty(from_list([("a", 1)]))
 }
 
 // Lookup
 
 /// Returns the values stored under `key`, in insertion order, or `[]` when
 /// `key` is not in the multimap (D-364).
+///
+/// ```cheby
+/// let tags = multimap::from_list([("a", 1), ("b", 3), ("a", 2)])
+/// assert multimap::get(tags, "a") == [1, 2]
+/// assert multimap::get(tags, "z") == []
+/// ```
 pub fn get<K, V>(m: Multimap<K, V>, key: K) -> List<V> {
   case map::get(m.entries, key) {
     Some(values) => values
@@ -159,21 +165,15 @@ pub fn get<K, V>(m: Multimap<K, V>, key: K) -> List<V> {
   }
 }
 
-test "get returns every value of a key" {
-  let tags = from_list([("a", 1), ("b", 3), ("a", 2)])
-  assert get(tags, "a") == [1, 2]
-  assert get(tags, "z") == []
-}
-
 /// Tells whether `key` is in the multimap.
+///
+/// ```cheby
+/// let tags = multimap::from_list([("a", 1)])
+/// assert multimap::has_key(tags, "a")
+/// assert !multimap::has_key(tags, "b")
+/// ```
 pub fn has_key<K, V>(m: Multimap<K, V>, key: K) -> Bool {
   map::has_key(m.entries, key)
-}
-
-test "has_key tells whether a key is present" {
-  let tags = from_list([("a", 1)])
-  assert has_key(tags, "a")
-  assert !has_key(tags, "b")
 }
 
 // Updating
@@ -181,6 +181,13 @@ test "has_key tells whether a key is present" {
 /// Returns the multimap with `value` appended to the values of `key`. A key
 /// that was not present gets the list `[value]`. One `upsert` and one
 /// `list::push`: O(log n + log m), where m is the number of values of `key`.
+///
+/// ```cheby
+/// let start = multimap::from_list([("a", 1)])
+/// let again = multimap::insert(multimap::insert(start, "a", 1), "b", 2)
+/// assert multimap::to_sorted_list(again) == [("a", [1, 1]), ("b", [2])]
+/// assert multimap::get(start, "a") == [1]
+/// ```
 pub fn insert<K, V>(m: Multimap<K, V>, key: K, value: V) -> Multimap<K, V> {
   // Taking the record apart first ends `m` before the map changes, so a
   // multimap held only here reaches `upsert` unshared and can be updated
@@ -195,15 +202,14 @@ pub fn insert<K, V>(m: Multimap<K, V>, key: K, value: V) -> Multimap<K, V> {
   Multimap { entries: grown, total: total + 1 }
 }
 
-test "insert appends a value" {
-  let start = from_list([("a", 1)])
-  let again = insert(insert(start, "a", 1), "b", 2)
-  assert to_sorted_list(again) == [("a", [1, 1]), ("b", [2])]
-  assert get(start, "a") == [1]
-}
-
 /// Returns the multimap without `key` and without all of its values, or
 /// unchanged when `key` is not in it.
+///
+/// ```cheby
+/// let tags = multimap::from_list([("a", 1), ("a", 2), ("b", 3)])
+/// assert multimap::remove(tags, "a") == multimap::from_list([("b", 3)])
+/// assert multimap::remove(tags, "z") == tags
+/// ```
 pub fn remove<K, V>(m: Multimap<K, V>, key: K) -> Multimap<K, V> {
   case map::get(m.entries, key) {
     Some(values) => {
@@ -215,87 +221,111 @@ pub fn remove<K, V>(m: Multimap<K, V>, key: K) -> Multimap<K, V> {
   }
 }
 
-test "remove drops a key with all its values" {
-  let tags = from_list([("a", 1), ("a", 2), ("b", 3)])
-  assert remove(tags, "a") == from_list([("b", 3)])
-  assert remove(tags, "z") == tags
-}
-
 // Iterating
 
 /// Returns the keys, each once, in the multimap's per-process order (D-093).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert list::sort(multimap::keys(tags)) == ["a", "b"]
+/// ```
 pub fn keys<K, V>(m: Multimap<K, V>) -> List<K> {
   map::keys(m.entries)
 }
 
-test "keys lists every key once" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert list::sort(keys(tags)) == ["a", "b"]
-}
-
 /// Returns each key with its values, in the multimap's per-process order of
 /// keys (D-093).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert list::sort(multimap::to_list(tags)) == [("a", [2]), ("b", [1, 3])]
+/// ```
 pub fn to_list<K, V>(m: Multimap<K, V>) -> List<(K, List<V>)> {
   map::to_list(m.entries)
 }
 
-test "to_list groups the values by key" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert list::sort(to_list(tags)) == [("a", [2]), ("b", [1, 3])]
-}
-
 /// Returns each key with its values, sorted by key, the same on every run
 /// (D-093, D-344). The values of each key stay in insertion order.
+///
+/// ```cheby
+/// let tags = multimap::from_list([("b", 3), ("a", 2), ("b", 1)])
+/// assert multimap::to_sorted_list(tags) == [("a", [2]), ("b", [3, 1])]
+/// ```
 pub fn to_sorted_list<K: Compare, V>(m: Multimap<K, V>) -> List<(K, List<V>)> {
   map::to_sorted_list(m.entries)
 }
 
-test "to_sorted_list orders by key" {
-  let tags = from_list([("b", 3), ("a", 2), ("b", 1)])
-  assert to_sorted_list(tags) == [("a", [2]), ("b", [3, 1])]
-}
-
 /// Returns one pair per value: the keys in the multimap's per-process order
 /// (D-093), and the values of each key in insertion order.
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert list::sort(multimap::to_pairs(tags)) == [("a", 2), ("b", 1), ("b", 3)]
+/// assert multimap::from_list(multimap::to_pairs(tags)) == tags
+/// ```
 pub fn to_pairs<K, V>(m: Multimap<K, V>) -> List<(K, V)> {
   map::fold(m.entries, [], fn(found, key, values) {
     list::fold(values, found, fn(pairs, value) { list::push(pairs, (key, value)) })
   })
 }
 
-test "to_pairs gives one pair per value" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert list::sort(to_pairs(tags)) == [("a", 2), ("b", 1), ("b", 3)]
-  assert from_list(to_pairs(tags)) == tags
-}
-
 /// Combines the keys, starting from `initial` and calling `f` once per key
 /// with all of its values, in the multimap's per-process order (D-093).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert multimap::fold(tags, 0, fn(total, _, values) { total + list::length(values) }) == 3
+/// assert multimap::fold(tags, 0, fn(seen, _, _) { seen + 1 }) == 2
+/// ```
 pub fn fold<K, V, A>(m: Multimap<K, V>, initial: A, f: fn(A, K, List<V>) -> A) -> A {
   map::fold(m.entries, initial, f)
 }
 
-test "fold visits each key once" {
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert fold(tags, 0, fn(total, _, values) { total + list::length(values) }) == 3
-  assert fold(tags, 0, fn(seen, _, _) { seen + 1 }) == 2
-}
-
 /// Calls `f` once per key, with all of its values, in the multimap's
 /// per-process order (D-093), for its effects.
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("a", 1), ("b", 2), ("b", 3)])
+/// multimap::each(tags, fn(_, values) { assert !list::is_empty(values) })
+/// ```
 pub fn each<K, V>(m: Multimap<K, V>, f: fn(K, List<V>)) {
   map::each(m.entries, f)
-}
-
-test "each sees every key with its values" {
-  let tags = from_list([("a", 1), ("b", 2), ("b", 3)])
-  each(tags, fn(_, values) { assert !list::is_empty(values) })
 }
 
 /// Combines the keys like `fold`, each with all of its values, in the
 /// multimap's per-process order (D-093), and stops at the first `Err` that
 /// `f` returns (D-1080, D-1082). It walks the map's `to_list`, so the list is
 /// built before the first call.
+///
+/// ```cheby
+/// fn add_single(total: Int, key: String, values: List<Int>) -> Result<Int, String> {
+///   case values {
+///     [n] => Ok(total + n)
+///     _ => Err(key)
+///   }
+/// }
+/// let tags = multimap::from_list([("b", 1), ("a", 2), ("b", 3)])
+/// assert multimap::try_fold(tags, 0, add_single) == Err("b")
+/// assert multimap::try_fold(multimap::remove(tags, "b"), 0, add_single) == Ok(2)
+/// assert multimap::try_fold(multimap::new(), 7, add_single) == Ok(7)
+/// let stops = multimap::try_fold(tags, 0, fn(calls, _, _) {
+///   case calls {
+///     0 => Err("stopped")
+///     _ => panic as "not reached"
+///   }
+/// })
+/// assert stops == Err("stopped")
+/// ```
 pub fn try_fold<K, V, A, E>(
   m: Multimap<K, V>,
   initial: A,
@@ -304,77 +334,65 @@ pub fn try_fold<K, V, A, E>(
   map::try_fold(m.entries, initial, f)
 }
 
-test "try_fold stops at the first error" {
-  fn add_single(total: Int, key: String, values: List<Int>) -> Result<Int, String> {
-    case values {
-      [n] => Ok(total + n)
-      _ => Err(key)
-    }
-  }
-  let tags = from_list([("b", 1), ("a", 2), ("b", 3)])
-  assert try_fold(tags, 0, add_single) == Err("b")
-  assert try_fold(remove(tags, "b"), 0, add_single) == Ok(2)
-  assert try_fold(new(), 7, add_single) == Ok(7)
-  let stops = try_fold(tags, 0, fn(calls, _, _) {
-    case calls {
-      0 => Err("stopped")
-      _ => panic as "not reached"
-    }
-  })
-  assert stops == Err("stopped")
-}
-
 /// Tells whether `predicate` returns `True` for some key with its values,
 /// stopping at the first such key (D-1082).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("a", 1), ("b", 2), ("b", 3)])
+/// assert multimap::any(tags, fn(_, values) { list::length(values) > 1 })
+/// assert !multimap::any(tags, fn(key, _) { key == "c" })
+/// assert !multimap::any(multimap::new::<String, Int>(), fn(_, _) { True })
+/// ```
 pub fn any<K, V>(m: Multimap<K, V>, predicate: fn(K, List<V>) -> Bool) -> Bool {
   map::any(m.entries, predicate)
 }
 
-test "any looks for a matching key" {
-  let tags = from_list([("a", 1), ("b", 2), ("b", 3)])
-  assert any(tags, fn(_, values) { list::length(values) > 1 })
-  assert !any(tags, fn(key, _) { key == "c" })
-  assert !any(new::<String, Int>(), fn(_, _) { True })
-}
-
 /// Tells whether `predicate` returns `True` for every key with its values,
 /// stopping at the first key for which it returns `False` (D-1082).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("a", 1), ("b", 2), ("b", 3)])
+/// assert multimap::all(tags, fn(_, values) { !list::is_empty(values) })
+/// assert !multimap::all(tags, fn(_, values) { list::length(values) > 1 })
+/// assert multimap::all(multimap::new::<String, Int>(), fn(_, _) { False })
+/// ```
 pub fn all<K, V>(m: Multimap<K, V>, predicate: fn(K, List<V>) -> Bool) -> Bool {
   map::all(m.entries, predicate)
-}
-
-test "all needs every key to match" {
-  let tags = from_list([("a", 1), ("b", 2), ("b", 3)])
-  assert all(tags, fn(_, values) { !list::is_empty(values) })
-  assert !all(tags, fn(_, values) { list::length(values) > 1 })
-  assert all(new::<String, Int>(), fn(_, _) { False })
 }
 
 /// Returns a key with its values for which `predicate` returns `True`, the
 /// first in the multimap's per-process order (D-093), so which of several
 /// matches it returns can change between runs (D-1082).
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("a", 1), ("b", 2), ("b", 3)])
+/// assert multimap::find(tags, fn(_, values) { list::length(values) > 1 }) == Some(("b", [2, 3]))
+/// assert multimap::find(tags, fn(key, _) { key == "c" }) == None
+/// ```
 pub fn find<K, V>(m: Multimap<K, V>, predicate: fn(K, List<V>) -> Bool) -> Option<(K, List<V>)> {
   map::find(m.entries, predicate)
-}
-
-test "find returns a matching key with its values" {
-  let tags = from_list([("a", 1), ("b", 2), ("b", 3)])
-  assert find(tags, fn(_, values) { list::length(values) > 1 }) == Some(("b", [2, 3]))
-  assert find(tags, fn(key, _) { key == "c" }) == None
 }
 
 // Transforming
 
 /// Returns the keys, with all their values, for which `keep` returns `True`.
 /// `keep` is called once per key.
+///
+/// ```cheby
+/// import std::list
+///
+/// let tags = multimap::from_list([("a", 1), ("b", 2), ("b", 3)])
+/// let repeated = multimap::filter(tags, fn(_, values) { list::length(values) > 1 })
+/// assert repeated == multimap::from_list([("b", 2), ("b", 3)])
+/// ```
 pub fn filter<K, V>(m: Multimap<K, V>, keep: fn(K, List<V>) -> Bool) -> Multimap<K, V> {
   let entries = map::filter(m.entries, keep)
   let total = map::fold(entries, 0, fn(found, _, values) { found + list::length(values) })
   Multimap { entries, total }
-}
-
-test "filter keeps whole keys" {
-  let tags = from_list([("a", 1), ("b", 2), ("b", 3)])
-  let repeated = filter(tags, fn(_, values) { list::length(values) > 1 })
-  assert repeated == from_list([("b", 2), ("b", 3)])
 }

@@ -1,0 +1,19 @@
+error[E0043]: `hidden` is private to module `ui_test`
+  --> tests/ui/13-tooling/doc_examples/compile_error.cheby:18:21
+   |
+18 | assert ui_test::hidden(1) == 1
+   |                 ^^^^^^
+   |
+  ::: tests/ui/13-tooling/doc_examples/compile_error.cheby:24:9
+   |
+24 | priv fn hidden(n: Int) -> Int {
+   |         ------ declared here
+
+error[E0047]: mismatched types
+  --> tests/ui/13-tooling/doc_examples/compile_error.cheby:12:27
+   |
+12 | assert ui_test::twice(word) == 4
+   |        -------------- ^^^^ expected `Int`, found `String`
+   |        |
+   |        arguments to this function are incorrect
+

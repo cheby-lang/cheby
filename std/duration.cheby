@@ -26,13 +26,13 @@ const billion: Int = 1_000_000_000
 // Building
 
 /// The span of length zero, `seconds(0)`.
+///
+/// ```cheby
+/// assert duration::zero == duration::seconds(0)
+/// assert duration::zero == duration::nanoseconds(0)
+/// assert duration::show(duration::zero) == "0s"
+/// ```
 pub const zero: Duration = seconds(0)
-
-test "zero is no time at all" {
-  assert zero == seconds(0)
-  assert zero == nanoseconds(0)
-  assert show(zero) == "0s"
-}
 
 /// The span of `whole` seconds plus `nanos` nanoseconds, where `nanos`
 /// may be any `Int`: it is carried into the seconds with floor division,
@@ -47,71 +47,71 @@ fn normalized(whole: Int, nanos: Int) -> Duration {
 }
 
 /// Returns the span of `n` nanoseconds. `n` may be negative.
+///
+/// ```cheby
+/// assert duration::nanoseconds(1_500_000_000) == duration::milliseconds(1_500)
+/// assert duration::nanoseconds(-1) < duration::zero
+/// assert duration::to_nanoseconds(duration::nanoseconds(-7)) == -7
+/// ```
 pub fn nanoseconds(n: Int) -> Duration {
   normalized(0, n)
 }
 
-test "nanoseconds build exact spans" {
-  assert nanoseconds(1_500_000_000) == milliseconds(1_500)
-  assert nanoseconds(-1) < zero
-  assert to_nanoseconds(nanoseconds(-7)) == -7
-}
-
 /// Returns the span of `n` microseconds. `n` may be negative. It never
 /// panics: the whole seconds are split off before the rest is scaled.
+///
+/// ```cheby
+/// assert duration::microseconds(3) == duration::nanoseconds(3_000)
+/// assert duration::microseconds(-2_000_000) == duration::seconds(-2)
+/// ```
 pub fn microseconds(n: Int) -> Duration {
   normalized(n / 1_000_000, n % 1_000_000 * 1_000)
 }
 
-test "microseconds are a thousand nanoseconds" {
-  assert microseconds(3) == nanoseconds(3_000)
-  assert microseconds(-2_000_000) == seconds(-2)
-}
-
 /// Returns the span of `n` milliseconds. `n` may be negative. It never
 /// panics: the whole seconds are split off before the rest is scaled.
+///
+/// ```cheby
+/// assert duration::milliseconds(250) == duration::microseconds(250_000)
+/// assert duration::milliseconds(1_000) == duration::seconds(1)
+/// assert duration::milliseconds(-500) + duration::milliseconds(500) == duration::zero
+/// ```
 pub fn milliseconds(n: Int) -> Duration {
   normalized(n / 1_000, n % 1_000 * 1_000_000)
 }
 
-test "milliseconds are a thousand microseconds" {
-  assert milliseconds(250) == microseconds(250_000)
-  assert milliseconds(1_000) == seconds(1)
-  assert milliseconds(-500) + milliseconds(500) == zero
-}
-
 /// Returns the span of `n` seconds. `n` may be negative. It never panics,
 /// because the seconds of a span are any `Int`.
+///
+/// ```cheby
+/// assert duration::seconds(60) == duration::minutes(1)
+/// assert duration::to_milliseconds(duration::seconds(2)) == 2_000
+/// ```
 pub fn seconds(n: Int) -> Duration {
   Duration { seconds: n, nanoseconds: 0 }
 }
 
-test "seconds build whole spans" {
-  assert seconds(60) == minutes(1)
-  assert to_milliseconds(seconds(2)) == 2_000
-}
-
 /// Returns the span of `n` minutes of 60 seconds. `n` may be negative. It
 /// panics when `n * 60` overflows `Int` (D-025, D-037).
+///
+/// ```cheby
+/// assert duration::minutes(2) == duration::seconds(120)
+/// assert duration::minutes(-1) == -duration::seconds(60)
+/// ```
 pub fn minutes(n: Int) -> Duration {
   seconds(n * 60)
-}
-
-test "minutes are sixty seconds" {
-  assert minutes(2) == seconds(120)
-  assert minutes(-1) == -seconds(60)
 }
 
 /// Returns the span of `n` hours of 3600 seconds. `n` may be negative.
 /// There is no `days`: a calendar day is not always 24 hours (D-651). It
 /// panics when `n * 3600` overflows `Int` (D-025, D-037).
+///
+/// ```cheby
+/// assert duration::hours(1) == duration::minutes(60)
+/// assert duration::to_seconds(duration::hours(24)) == 86_400
+/// ```
 pub fn hours(n: Int) -> Duration {
   seconds(n * 3_600)
-}
-
-test "hours are sixty minutes" {
-  assert hours(1) == minutes(60)
-  assert to_seconds(hours(24)) == 86_400
 }
 
 // Reading
@@ -130,48 +130,48 @@ fn truncated(d: Duration, per_second: Int, unit: Int) -> Int {
 
 /// Returns `d` in nanoseconds. It panics when the result overflows `Int`
 /// (D-025, D-037).
+///
+/// ```cheby
+/// assert duration::to_nanoseconds(duration::milliseconds(3)) == 3_000_000
+/// assert duration::to_nanoseconds(duration::milliseconds(-1)) == -1_000_000
+/// ```
 pub fn to_nanoseconds(d: Duration) -> Int {
   truncated(d, billion, 1)
 }
 
-test "to_nanoseconds is exact" {
-  assert to_nanoseconds(milliseconds(3)) == 3_000_000
-  assert to_nanoseconds(milliseconds(-1)) == -1_000_000
-}
-
 /// Returns `d` in whole microseconds, truncated toward zero. It panics
 /// when the result overflows `Int` (D-025, D-037).
+///
+/// ```cheby
+/// assert duration::to_microseconds(duration::nanoseconds(1_999)) == 1
+/// assert duration::to_microseconds(duration::nanoseconds(-1_999)) == -1
+/// ```
 pub fn to_microseconds(d: Duration) -> Int {
   truncated(d, 1_000_000, 1_000)
 }
 
-test "to_microseconds truncates toward zero" {
-  assert to_microseconds(nanoseconds(1_999)) == 1
-  assert to_microseconds(nanoseconds(-1_999)) == -1
-}
-
 /// Returns `d` in whole milliseconds, truncated toward zero. It panics
 /// when the result overflows `Int` (D-025, D-037).
+///
+/// ```cheby
+/// assert duration::to_milliseconds(duration::seconds(5)) == 5_000
+/// assert duration::to_milliseconds(duration::microseconds(1_500)) == 1
+/// assert duration::to_milliseconds(duration::microseconds(-1_500)) == -1
+/// assert duration::to_milliseconds(duration::microseconds(-500)) == 0
+/// ```
 pub fn to_milliseconds(d: Duration) -> Int {
   truncated(d, 1_000, 1_000_000)
 }
 
-test "to_milliseconds truncates toward zero" {
-  assert to_milliseconds(seconds(5)) == 5_000
-  assert to_milliseconds(microseconds(1_500)) == 1
-  assert to_milliseconds(microseconds(-1_500)) == -1
-  assert to_milliseconds(microseconds(-500)) == 0
-}
-
 /// Returns `d` in whole seconds, truncated toward zero. It never panics.
+///
+/// ```cheby
+/// assert duration::to_seconds(duration::milliseconds(2_999)) == 2
+/// assert duration::to_seconds(duration::milliseconds(-2_999)) == -2
+/// assert duration::to_seconds(duration::minutes(3)) == 180
+/// ```
 pub fn to_seconds(d: Duration) -> Int {
   truncated(d, 1, billion)
-}
-
-test "to_seconds truncates toward zero" {
-  assert to_seconds(milliseconds(2_999)) == 2
-  assert to_seconds(milliseconds(-2_999)) == -2
-  assert to_seconds(minutes(3)) == 180
 }
 
 // Arithmetic
@@ -195,6 +195,12 @@ fn difference_less_one(a: Int, b: Int) -> Int {
 /// Returns the sum of two spans. It makes `Duration` satisfy `Add`, so
 /// `a + b` calls it (§8.7). It panics when the seconds of the result
 /// overflow `Int` (D-025, D-037).
+///
+/// ```cheby
+/// assert duration::add(duration::milliseconds(700), duration::milliseconds(800)) ==
+///   duration::milliseconds(1_500)
+/// assert duration::seconds(1) + duration::milliseconds(-250) == duration::milliseconds(750)
+/// ```
 pub fn add(a: Duration, b: Duration) -> Duration {
   let total = a.nanoseconds + b.nanoseconds
   case total >= billion {
@@ -203,14 +209,15 @@ pub fn add(a: Duration, b: Duration) -> Duration {
   }
 }
 
-test "add sums spans" {
-  assert add(milliseconds(700), milliseconds(800)) == milliseconds(1_500)
-  assert seconds(1) + milliseconds(-250) == milliseconds(750)
-}
-
 /// Returns `a` minus `b`, which is negative when `b` is the longer span.
 /// It makes `Duration` satisfy `Sub` (§8.7). It panics when the seconds of
 /// the result overflow `Int` (D-025, D-037).
+///
+/// ```cheby
+/// assert duration::sub(duration::seconds(2), duration::milliseconds(500)) ==
+///   duration::milliseconds(1_500)
+/// assert duration::seconds(1) - duration::seconds(3) == duration::seconds(-2)
+/// ```
 pub fn sub(a: Duration, b: Duration) -> Duration {
   let total = a.nanoseconds - b.nanoseconds
   case total < 0 {
@@ -222,25 +229,20 @@ pub fn sub(a: Duration, b: Duration) -> Duration {
   }
 }
 
-test "sub may go below zero" {
-  assert sub(seconds(2), milliseconds(500)) == milliseconds(1_500)
-  assert seconds(1) - seconds(3) == seconds(-2)
-}
-
 /// Returns the span of the same length with the other sign. It makes
 /// `Duration` satisfy `Neg`, so `-d` calls it (§8.7). It panics only for
 /// the most negative span, whose negation overflows `Int` (D-025).
+///
+/// ```cheby
+/// assert duration::neg(duration::milliseconds(1_500)) == duration::milliseconds(-1_500)
+/// assert -duration::zero == duration::zero
+/// ```
 pub fn neg(d: Duration) -> Duration {
   case d.nanoseconds, d.seconds < 0 {
     0, _ => Duration { seconds: -d.seconds, nanoseconds: 0 }
     _, True => Duration { seconds: -(d.seconds + 1), nanoseconds: billion - d.nanoseconds }
     _, False => Duration { seconds: -d.seconds - 1, nanoseconds: billion - d.nanoseconds }
   }
-}
-
-test "neg flips the sign" {
-  assert neg(milliseconds(1_500)) == milliseconds(-1_500)
-  assert -zero == zero
 }
 
 /// Returns `d` times `factor`, exactly (D-1101). `d` is split into `a`
@@ -252,6 +254,72 @@ test "neg flips the sign" {
 /// which is exact on JS too, and every other partial result has the sign
 /// of the result or is 0, so it panics only when the seconds of the
 /// result overflow `Int` (D-025, D-037, D-650).
+///
+/// ```cheby
+/// assert duration::scale(duration::milliseconds(1_500), 3) == duration::milliseconds(4_500)
+/// assert duration::scale(duration::nanoseconds(1), 1_000_000_007) ==
+///   duration::nanoseconds(1_000_000_007)
+/// assert duration::scale(duration::seconds(2), 1) == duration::seconds(2)
+/// ```
+///
+/// ```cheby
+/// assert duration::scale(duration::milliseconds(-1_500), 3) == duration::milliseconds(-4_500)
+/// assert duration::scale(duration::milliseconds(1_500), -3) == duration::milliseconds(-4_500)
+/// assert duration::scale(duration::milliseconds(-1_500), -3) == duration::milliseconds(4_500)
+/// assert duration::scale(duration::milliseconds(-500), 3) == duration::milliseconds(-1_500)
+/// assert duration::scale(duration::nanoseconds(-1), 1) == duration::nanoseconds(-1)
+/// let almost_a_second = duration::nanoseconds(999_999_999)
+/// assert duration::scale(almost_a_second, -1_000_000_001) ==
+///   -(duration::seconds(999_999_999) + almost_a_second)
+/// ```
+///
+/// ```cheby
+/// assert duration::scale(duration::seconds(5), 0) == duration::zero
+/// assert duration::scale(duration::milliseconds(-250), 0) == duration::zero
+/// assert duration::scale(duration::zero, -7) == duration::zero
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// let outcome = {
+///   use _scope <- fiber::scope()
+///   duration::scale(duration::hours(1), 2_562_047_788_015_216)
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "integer overflow"
+/// ```
+///
+/// ```cheby native
+/// import std::int
+///
+/// // 1.5 s times this is 2⁶³ − 0.5 s.
+/// let factor = int::max_value / 3 * 2 + 1
+/// let half = duration::milliseconds(500)
+/// let one_and_a_half = duration::milliseconds(1_500)
+/// assert duration::scale(one_and_a_half, factor) == duration::seconds(int::max_value) + half
+/// assert duration::scale(-one_and_a_half, factor) == duration::seconds(int::min_value) + half
+/// let one = duration::nanoseconds(1)
+/// assert duration::scale(one, int::max_value) == duration::nanoseconds(int::max_value)
+/// assert duration::scale(-one, int::min_value) == duration::nanoseconds(int::max_value) + one
+/// assert duration::scale(-half, int::min_value) == duration::seconds(-(int::min_value / 2))
+/// ```
+///
+/// ```cheby native
+/// import std::fiber
+/// import std::int
+///
+/// // 1.5 s times this is 2⁶³ + 1 s, past the largest span.
+/// let factor = int::max_value / 3 * 2 + 2
+/// let fits = duration::scale(duration::milliseconds(1_500), factor - 1)
+/// assert fits == duration::seconds(int::max_value) + duration::milliseconds(500)
+/// let outcome = {
+///   use _scope <- fiber::scope()
+///   duration::scale(duration::milliseconds(1_500), factor)
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "integer overflow"
+/// ```
 pub fn scale(d: Duration, factor: Int) -> Duration {
   let (a, b) = case d.seconds < 0 && d.nanoseconds > 0 {
     True => (d.seconds + 1, d.nanoseconds - billion)
@@ -263,42 +331,6 @@ pub fn scale(d: Duration, factor: Int) -> Duration {
   let assert Ok(carried) = int::from_i64(product / 1_000_000_000)
   let assert Ok(left_over) = int::from_i64(product % 1_000_000_000)
   normalized(a * factor + b * q + carried, left_over)
-}
-
-test "scale multiplies a span" {
-  assert scale(milliseconds(1_500), 3) == milliseconds(4_500)
-  assert scale(nanoseconds(1), 1_000_000_007) == nanoseconds(1_000_000_007)
-  assert scale(seconds(2), 1) == seconds(2)
-}
-
-test "scale keeps the sign rules of multiplication" {
-  assert scale(milliseconds(-1_500), 3) == milliseconds(-4_500)
-  assert scale(milliseconds(1_500), -3) == milliseconds(-4_500)
-  assert scale(milliseconds(-1_500), -3) == milliseconds(4_500)
-  assert scale(milliseconds(-500), 3) == milliseconds(-1_500)
-  assert scale(nanoseconds(-1), 1) == nanoseconds(-1)
-  let almost_a_second = nanoseconds(999_999_999)
-  assert scale(almost_a_second, -1_000_000_001) == -(seconds(999_999_999) + almost_a_second)
-}
-
-test "scale by 0 is zero" {
-  assert scale(seconds(5), 0) == zero
-  assert scale(milliseconds(-250), 0) == zero
-  assert scale(zero, -7) == zero
-}
-
-@target(native)
-test "scale is exact up to the ends of Int" {
-  // 1.5 s times this is 2⁶³ − 0.5 s.
-  let factor = int::max_value / 3 * 2 + 1
-  let half = milliseconds(500)
-  let one_and_a_half = milliseconds(1_500)
-  assert scale(one_and_a_half, factor) == seconds(int::max_value) + half
-  assert scale(-one_and_a_half, factor) == seconds(int::min_value) + half
-  let one = nanoseconds(1)
-  assert scale(one, int::max_value) == nanoseconds(int::max_value)
-  assert scale(-one, int::min_value) == nanoseconds(int::max_value) + one
-  assert scale(-half, int::min_value) == seconds(-(int::min_value / 2))
 }
 
 @target(native)
@@ -318,6 +350,12 @@ test "arithmetic and reading stay exact at the ends of Int" {
 /// Orders spans by length, negative spans first. It makes `Duration`
 /// satisfy `Compare`, so `<`, `<=`, `>` and `>=` work on spans (§8.7). It
 /// returns `Equal` exactly when `a == b`.
+///
+/// ```cheby
+/// assert duration::compare(duration::milliseconds(999), duration::seconds(1)) == Less
+/// assert duration::compare(duration::seconds(1), duration::milliseconds(1_000)) == Equal
+/// assert duration::milliseconds(-1) < duration::nanoseconds(1)
+/// ```
 pub fn compare(a: Duration, b: Duration) -> Order {
   case {
     a.seconds < b.seconds => Less
@@ -328,13 +366,12 @@ pub fn compare(a: Duration, b: Duration) -> Order {
   }
 }
 
-test "compare orders by length" {
-  assert compare(milliseconds(999), seconds(1)) == Less
-  assert compare(seconds(1), milliseconds(1_000)) == Equal
-  assert milliseconds(-1) < nanoseconds(1)
-}
-
 /// Returns the shorter of `a` and `b`, and `a` when they are equal.
+///
+/// ```cheby
+/// assert duration::min(duration::seconds(3), duration::milliseconds(10)) ==
+///   duration::milliseconds(10)
+/// ```
 pub fn min(a: Duration, b: Duration) -> Duration {
   case compare(a, b) {
     Greater => b
@@ -342,20 +379,16 @@ pub fn min(a: Duration, b: Duration) -> Duration {
   }
 }
 
-test "min picks the shorter" {
-  assert min(seconds(3), milliseconds(10)) == milliseconds(10)
-}
-
 /// Returns the longer of `a` and `b`, and `a` when they are equal.
+///
+/// ```cheby
+/// assert duration::max(duration::seconds(3), duration::milliseconds(10)) == duration::seconds(3)
+/// ```
 pub fn max(a: Duration, b: Duration) -> Duration {
   case compare(a, b) {
     Less => b
     _ => a
   }
-}
-
-test "max picks the longer" {
-  assert max(seconds(3), milliseconds(10)) == seconds(3)
 }
 
 // Text
@@ -399,6 +432,16 @@ fn unsigned_text(whole: String, nanos: Int) -> String {
 /// makes `Duration` satisfy `Show` (§8.8, D-651). The micro sign is
 /// U+00B5. It never panics: the most negative span's length is written
 /// from its last digit and the rest, which both fit in an `Int`.
+///
+/// ```cheby
+/// assert duration::show(duration::seconds(90)) == "90s"
+/// assert duration::show(duration::milliseconds(1_500)) == "1.5s"
+/// assert duration::show(duration::milliseconds(100)) == "100ms"
+/// assert duration::show(duration::nanoseconds(1_001)) == "1.001µs"
+/// assert duration::show(duration::nanoseconds(7)) == "7ns"
+/// assert duration::show(duration::milliseconds(-250)) == "-250ms"
+/// assert duration::show(duration::nanoseconds(1_000_000_001)) == "1.000000001s"
+/// ```
 pub fn show(d: Duration) -> String {
   case d.seconds < 0, d.nanoseconds {
     False, 0 => case d.seconds {
@@ -422,16 +465,6 @@ pub fn show(d: Duration) -> String {
       "-{text}"
     }
   }
-}
-
-test "show picks the largest whole unit" {
-  assert show(seconds(90)) == "90s"
-  assert show(milliseconds(1_500)) == "1.5s"
-  assert show(milliseconds(100)) == "100ms"
-  assert show(nanoseconds(1_001)) == "1.001µs"
-  assert show(nanoseconds(7)) == "7ns"
-  assert show(milliseconds(-250)) == "-250ms"
-  assert show(nanoseconds(1_000_000_001)) == "1.000000001s"
 }
 
 @target(native)

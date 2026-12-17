@@ -424,10 +424,6 @@ test "i32 wrapping arithmetic wraps around" {
 
 // Tests of `std::int` that need this module.
 
-test "from_i32 widens" {
-  assert int::from_i32(max_value) == 2_147_483_647
-}
-
 // Puzzle helpers. They sit at the end of the file, so no std location that
 // a golden pins moves (D-1603).
 

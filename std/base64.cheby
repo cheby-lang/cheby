@@ -20,16 +20,18 @@ import std::string
 /// Encodes `data` with the standard alphabet, `A` to `Z`, `a` to `z`, `0`
 /// to `9`, `+` and `/`, padded with `=` to a multiple of four characters
 /// (RFC 4648 §4).
+///
+/// ```cheby
+/// import std::bytes
+///
+/// assert base64::encode(bytes::from_string("hello")) == "aGVsbG8="
+/// assert base64::decode("aGVsbG8=") == Ok(bytes::from_string("hello"))
+/// assert base64::decode("aGVsbG8") == Err(Nil)
+/// assert base64::decode("aGVsbG9=") == Err(Nil)
+/// assert base64::encode(bytes::new()) == ""
+/// ```
 pub fn encode(data: bytes::Bytes) -> String {
   encode_with(data, False)
-}
-
-test "base64 pads its output and decodes strictly" {
-  assert encode(bytes::from_string("hello")) == "aGVsbG8="
-  assert decode("aGVsbG8=") == Ok(bytes::from_string("hello"))
-  assert decode("aGVsbG8") == Err(Nil)
-  assert decode("aGVsbG9=") == Err(Nil)
-  assert encode(bytes::new()) == ""
 }
 
 test "encode follows RFC 4648's test vectors" {
@@ -48,16 +50,18 @@ test "encode follows RFC 4648's test vectors" {
 
 /// Encodes `data` with the URL-safe alphabet, where `-` and `_` stand for
 /// `+` and `/`, and with no padding (RFC 4648 §5).
+///
+/// ```cheby
+/// import std::bytes
+///
+/// let data = bytes::from_list([0xFB, 0xFF])
+/// assert base64::encode(data) == "+/8="
+/// assert base64::url_encode(data) == "-_8"
+/// assert base64::url_decode("-_8") == Ok(data)
+/// assert base64::url_decode("-_8=") == Ok(data)
+/// ```
 pub fn url_encode(data: bytes::Bytes) -> String {
   encode_with(data, True)
-}
-
-test "url_encode uses the URL alphabet without padding" {
-  let data = bytes::from_list([0xFB, 0xFF])
-  assert encode(data) == "+/8="
-  assert url_encode(data) == "-_8"
-  assert url_decode("-_8") == Ok(data)
-  assert url_decode("-_8=") == Ok(data)
 }
 
 test "url_encode follows RFC 4648's test vectors without padding" {
@@ -141,6 +145,22 @@ priv fn digit(value: U8, url: Bool) -> U8 {
 /// padding, and rejects any character outside the alphabet, whitespace
 /// included, a length that is not a multiple of four, and a last digit
 /// whose unused bits are not zero.
+///
+/// ```cheby
+/// import std::bytes
+///
+/// assert base64::decode("Zm9vYg==") == Ok(bytes::from_string("foob"))
+/// assert base64::decode("Zm9v YmFy") == Err(Nil)
+/// assert base64::decode("Zm9vYmFy\n") == Err(Nil)
+/// assert base64::decode("Zm9vYg") == Err(Nil)
+/// assert base64::decode("Zm9vY===") == Err(Nil)
+/// assert base64::decode("====") == Err(Nil)
+/// assert base64::decode("Zg=a") == Err(Nil)
+/// assert base64::decode("Zh==") == Err(Nil)
+/// assert base64::decode("Zm9-") == Err(Nil)
+/// assert base64::decode("Zm9é") == Err(Nil)
+/// assert base64::decode("") == Ok(bytes::new())
+/// ```
 pub fn decode(text: String) -> Result<bytes::Bytes, Nil> {
   let data = bytes::from_string(text)
   let size = bytes::length(data)
@@ -148,20 +168,6 @@ pub fn decode(text: String) -> Result<bytes::Bytes, Nil> {
     0 => decode_digits(data, unpadded(data, size), False)
     _ => Err(Nil)
   }
-}
-
-test "decode rejects what no encoding gives" {
-  assert decode("Zm9vYg==") == Ok(bytes::from_string("foob"))
-  assert decode("Zm9v YmFy") == Err(Nil)
-  assert decode("Zm9vYmFy\n") == Err(Nil)
-  assert decode("Zm9vYg") == Err(Nil)
-  assert decode("Zm9vY===") == Err(Nil)
-  assert decode("====") == Err(Nil)
-  assert decode("Zg=a") == Err(Nil)
-  assert decode("Zh==") == Err(Nil)
-  assert decode("Zm9-") == Err(Nil)
-  assert decode("Zm9é") == Err(Nil)
-  assert decode("") == Ok(bytes::new())
 }
 
 test "decode reads every byte value back" {
@@ -182,6 +188,18 @@ test "decode reads every byte value back" {
 /// Decodes URL-safe Base64 (RFC 4648 §5). It accepts the padding or its
 /// absence, and otherwise rejects what `decode` rejects, `+` and `/`
 /// included.
+///
+/// ```cheby
+/// import std::bytes
+///
+/// assert base64::url_decode("Zm9vYg") == Ok(bytes::from_string("foob"))
+/// assert base64::url_decode("Zm9vYg==") == Ok(bytes::from_string("foob"))
+/// assert base64::url_decode("Zm9vYg=") == Err(Nil)
+/// assert base64::url_decode("Zm9vY") == Err(Nil)
+/// assert base64::url_decode("Zm9vYmE") == Ok(bytes::from_string("fooba"))
+/// assert base64::url_decode("+/8=") == Err(Nil)
+/// assert base64::url_decode("-_9") == Err(Nil)
+/// ```
 pub fn url_decode(text: String) -> Result<bytes::Bytes, Nil> {
   let data = bytes::from_string(text)
   let size = bytes::length(data)
@@ -192,16 +210,6 @@ pub fn url_decode(text: String) -> Result<bytes::Bytes, Nil> {
     }
     _ => decode_digits(data, size, True)
   }
-}
-
-test "url_decode accepts the padding or its absence, never half of it" {
-  assert url_decode("Zm9vYg") == Ok(bytes::from_string("foob"))
-  assert url_decode("Zm9vYg==") == Ok(bytes::from_string("foob"))
-  assert url_decode("Zm9vYg=") == Err(Nil)
-  assert url_decode("Zm9vY") == Err(Nil)
-  assert url_decode("Zm9vYmE") == Ok(bytes::from_string("fooba"))
-  assert url_decode("+/8=") == Err(Nil)
-  assert url_decode("-_9") == Err(Nil)
 }
 
 /// The number of characters of `data`, `size` bytes long, before its

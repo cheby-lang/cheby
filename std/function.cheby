@@ -5,6 +5,12 @@
 
 /// Applies `f` to `x` `n` times, so `iterate(x, 0, f)` is `x`. It panics
 /// when `n` is negative (D-1611).
+///
+/// ```cheby
+/// assert function::iterate(1, 10, fn(n) { n * 2 }) == 1024
+/// assert function::iterate("a", 0, fn(_) { "b" }) == "a"
+/// assert function::iterate([1], 2, fn(xs) { [0, ..xs] }) == [0, 0, 1]
+/// ```
 pub fn iterate<T>(x: T, n: Int, f: fn(T) -> T) -> T {
   guard n >= 0 else {
     panic as "function::iterate needs a count of at least 0"
@@ -18,31 +24,25 @@ pub fn iterate<T>(x: T, n: Int, f: fn(T) -> T) -> T {
   step(x, n)
 }
 
-test "iterate applies a function n times" {
-  assert iterate(1, 10, fn(n) { n * 2 }) == 1024
-  assert iterate("a", 0, fn(_) { "b" }) == "a"
-  assert iterate([1], 2, fn(xs) { [0, ..xs] }) == [0, 0, 1]
-}
-
 /// Applies `f`, starting from `x`, until a result is `==` to the value it
 /// came from, and returns that value. It does not stop when no fixed point
 /// is reached (D-1611).
+///
+/// ```cheby
+/// assert function::fixpoint(100, fn(n) { n / 2 }) == 0
+/// assert function::fixpoint(7, fn(n) { n }) == 7
+/// let halve_evens = fn(n) {
+///   case n % 2 {
+///     0 => n / 2
+///     _ => n
+///   }
+/// }
+/// assert function::fixpoint(96, halve_evens) == 3
+/// ```
 pub fn fixpoint<T>(x: T, f: fn(T) -> T) -> T {
   let next = f(x)
   case next == x {
     True => x
     False => fixpoint(next, f)
   }
-}
-
-test "fixpoint stops when the value stops changing" {
-  assert fixpoint(100, fn(n) { n / 2 }) == 0
-  assert fixpoint(7, fn(n) { n }) == 7
-  let halve_evens = fn(n) {
-    case n % 2 {
-      0 => n / 2
-      _ => n
-    }
-  }
-  assert fixpoint(96, halve_evens) == 3
 }

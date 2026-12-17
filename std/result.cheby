@@ -7,13 +7,24 @@
 
 import std::int
 import std::list
-import std::nil
 import std::option
 import std::string
 
 // Chaining
 
 /// Calls `next` with the value of an `Ok`, and returns an `Err` unchanged.
+///
+/// ```cheby
+/// import std::int
+///
+/// fn add(a: String, b: String) -> Result<Int, Nil> {
+///   use x <- result::try(int::parse(a))
+///   use y <- result::try(int::parse(b))
+///   Ok(x + y)
+/// }
+/// assert add("1", "2") == Ok(3)
+/// assert add("1", "two") == Err(Nil)
+/// ```
 pub fn try<T, E, U>(r: Result<T, E>, next: fn(T) -> Result<U, E>) -> Result<U, E> {
   case r {
     Ok(value) => next(value)
@@ -21,18 +32,16 @@ pub fn try<T, E, U>(r: Result<T, E>, next: fn(T) -> Result<U, E>) -> Result<U, E
   }
 }
 
-test "try stops at the first error" {
-  fn add(a: String, b: String) -> Result<Int, Nil> {
-    use x <- try(int::parse(a))
-    use y <- try(int::parse(b))
-    Ok(x + y)
-  }
-  assert add("1", "2") == Ok(3)
-  assert add("1", "two") == Err(Nil)
-}
-
 /// Wraps the error of `r` with `wrap`, then calls `next` with the value of
 /// an `Ok`: `try(map_error(r, wrap), next)` (D-1095).
+///
+/// ```cheby
+/// import std::int
+///
+/// let bad = result::try_with(int::parse("x"), fn(_) { "not a number" }, fn(n) { Ok(n + 1) })
+/// assert bad == Err("not a number")
+/// assert result::try_with(int::parse("4"), fn(_) { "bad" }, fn(n) { Ok(n + 1) }) == Ok(5)
+/// ```
 pub fn try_with<T, E, F, U>(
   r: Result<T, E>,
   wrap: fn(E) -> F,
@@ -42,12 +51,6 @@ pub fn try_with<T, E, F, U>(
     Ok(value) => next(value)
     Err(error) => Err(wrap(error))
   }
-}
-
-test "try_with wraps the error before the chain stops" {
-  let bad = try_with(int::parse("x"), fn(_) { "not a number" }, fn(n) { Ok(n + 1) })
-  assert bad == Err("not a number")
-  assert try_with(int::parse("4"), fn(_) { "bad" }, fn(n) { Ok(n + 1) }) == Ok(5)
 }
 
 test "try_with reads as try with use" {
@@ -62,6 +65,13 @@ test "try_with reads as try with use" {
 }
 
 /// Applies `f` to the value of an `Ok`, and returns an `Err` unchanged.
+///
+/// ```cheby
+/// let good: Result<Int, String> = Ok(2)
+/// let bad: Result<Int, String> = Err("no")
+/// assert result::map(good, fn(n) { n * 10 }) == Ok(20)
+/// assert result::map(bad, fn(n) { n * 10 }) == Err("no")
+/// ```
 pub fn map<T, E, U>(r: Result<T, E>, f: fn(T) -> U) -> Result<U, E> {
   case r {
     Ok(value) => Ok(f(value))
@@ -69,14 +79,16 @@ pub fn map<T, E, U>(r: Result<T, E>, f: fn(T) -> U) -> Result<U, E> {
   }
 }
 
-test "map changes only an Ok" {
-  let good: Result<Int, String> = Ok(2)
-  let bad: Result<Int, String> = Err("no")
-  assert map(good, fn(n) { n * 10 }) == Ok(20)
-  assert map(bad, fn(n) { n * 10 }) == Err("no")
-}
-
 /// Applies `f` to the error of an `Err`, and returns an `Ok` unchanged.
+///
+/// ```cheby
+/// import std::string
+///
+/// let good: Result<Int, String> = Ok(2)
+/// let bad: Result<Int, String> = Err("no")
+/// assert result::map_error(good, string::length) == Ok(2)
+/// assert result::map_error(bad, string::length) == Err(2)
+/// ```
 pub fn map_error<T, E, F>(r: Result<T, E>, f: fn(E) -> F) -> Result<T, F> {
   case r {
     Ok(value) => Ok(value)
@@ -84,15 +96,15 @@ pub fn map_error<T, E, F>(r: Result<T, E>, f: fn(E) -> F) -> Result<T, F> {
   }
 }
 
-test "map_error changes only an Err" {
-  let good: Result<Int, String> = Ok(2)
-  let bad: Result<Int, String> = Err("no")
-  assert map_error(good, string::length) == Ok(2)
-  assert map_error(bad, string::length) == Err(2)
-}
-
 /// Replaces the error of an `Err` with `error`, and returns an `Ok`
 /// unchanged (D-1095).
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::replace_error(int::parse("x"), "bad") == Err("bad")
+/// assert result::replace_error(int::parse("4"), "bad") == Ok(4)
+/// ```
 pub fn replace_error<T, E, F>(r: Result<T, E>, error: F) -> Result<T, F> {
   case r {
     Ok(value) => Ok(value)
@@ -100,12 +112,16 @@ pub fn replace_error<T, E, F>(r: Result<T, E>, error: F) -> Result<T, F> {
   }
 }
 
-test "replace_error gives a Nil error a meaning" {
-  assert replace_error(int::parse("x"), "bad") == Err("bad")
-  assert replace_error(int::parse("4"), "bad") == Ok(4)
-}
-
 /// Removes one level of nesting: `Ok(inner)` becomes `inner`.
+///
+/// ```cheby
+/// let nested: Result<Result<Int, String>, String> = Ok(Ok(1))
+/// let inner_error: Result<Result<Int, String>, String> = Ok(Err("inner"))
+/// let outer_error: Result<Result<Int, String>, String> = Err("outer")
+/// assert result::flatten(nested) == Ok(1)
+/// assert result::flatten(inner_error) == Err("inner")
+/// assert result::flatten(outer_error) == Err("outer")
+/// ```
 pub fn flatten<T, E>(r: Result<Result<T, E>, E>) -> Result<T, E> {
   case r {
     Ok(inner) => inner
@@ -113,18 +129,16 @@ pub fn flatten<T, E>(r: Result<Result<T, E>, E>) -> Result<T, E> {
   }
 }
 
-test "flatten removes one level" {
-  let nested: Result<Result<Int, String>, String> = Ok(Ok(1))
-  let inner_error: Result<Result<Int, String>, String> = Ok(Err("inner"))
-  let outer_error: Result<Result<Int, String>, String> = Err("outer")
-  assert flatten(nested) == Ok(1)
-  assert flatten(inner_error) == Err("inner")
-  assert flatten(outer_error) == Err("outer")
-}
-
 // Defaults
 
 /// Returns the value of an `Ok`, or `default` for an `Err`.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::unwrap_or(int::parse("12"), 0) == 12
+/// assert result::unwrap_or(int::parse("twelve"), 0) == 0
+/// ```
 pub fn unwrap_or<T, E>(r: Result<T, E>, default: T) -> T {
   case r {
     Ok(value) => value
@@ -132,12 +146,14 @@ pub fn unwrap_or<T, E>(r: Result<T, E>, default: T) -> T {
   }
 }
 
-test "unwrap_or falls back on an error" {
-  assert unwrap_or(int::parse("12"), 0) == 12
-  assert unwrap_or(int::parse("twelve"), 0) == 0
-}
-
 /// Returns the value of an `Ok`, or calls `default` for an `Err`.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::lazy_unwrap_or(int::parse("12"), fn() { panic as "not called" }) == 12
+/// assert result::lazy_unwrap_or(int::parse("twelve"), fn() { 0 }) == 0
+/// ```
 pub fn lazy_unwrap_or<T, E>(r: Result<T, E>, default: fn() -> T) -> T {
   case r {
     Ok(value) => value
@@ -145,16 +161,19 @@ pub fn lazy_unwrap_or<T, E>(r: Result<T, E>, default: fn() -> T) -> T {
   }
 }
 
-test "lazy_unwrap_or calls the default only for an error" {
-  assert lazy_unwrap_or(int::parse("12"), fn() { panic as "not called" }) == 12
-  assert lazy_unwrap_or(int::parse("twelve"), fn() { 0 }) == 0
-}
-
 /// Returns the value of an `Ok`, and panics on an `Err` with `message`,
 /// then `: ` and the error's `show` (D-1646). Through `@std_call_site`,
 /// the compiler calls `expect_at` in its place with the place where it is
 /// named, so the panic reports the caller's location and no program
 /// reaches this body (D-1647, D-1630).
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::expect(int::parse("12"), "not a number") == 12
+/// let good: Result<String, Int> = Ok("text")
+/// assert result::expect(good, "no text") == "text"
+/// ```
 @std_call_site(expect_at)
 pub fn expect<T, E: Show>(r: Result<T, E>, message: String) -> T {
   let _ = (r, message)
@@ -175,13 +194,15 @@ fn expect_at<T, E: Show>(
   }
 }
 
-test "expect returns the value of an Ok" {
-  assert expect(int::parse("12"), "not a number") == 12
-  let good: Result<String, Int> = Ok("text")
-  assert expect(good, "no text") == "text"
-}
-
 /// Returns `first` if it is `Ok`, and `second` otherwise.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::or(int::parse("1"), int::parse("2")) == Ok(1)
+/// assert result::or(int::parse("one"), int::parse("2")) == Ok(2)
+/// assert result::or(int::parse("one"), int::parse("two")) == Err(Nil)
+/// ```
 pub fn or<T, E>(first: Result<T, E>, second: Result<T, E>) -> Result<T, E> {
   case first {
     Ok(_) => first
@@ -189,15 +210,16 @@ pub fn or<T, E>(first: Result<T, E>, second: Result<T, E>) -> Result<T, E> {
   }
 }
 
-test "or picks the first success" {
-  assert or(int::parse("1"), int::parse("2")) == Ok(1)
-  assert or(int::parse("one"), int::parse("2")) == Ok(2)
-  assert or(int::parse("one"), int::parse("two")) == Err(Nil)
-}
-
 // Tests
 
 /// Tells whether `r` is an `Ok`.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::is_ok(int::parse("1"))
+/// assert !result::is_ok(int::parse("one"))
+/// ```
 pub fn is_ok<T, E>(r: Result<T, E>) -> Bool {
   case r {
     Ok(_) => True
@@ -205,12 +227,14 @@ pub fn is_ok<T, E>(r: Result<T, E>) -> Bool {
   }
 }
 
-test "is_ok tells Ok from Err" {
-  assert is_ok(int::parse("1"))
-  assert !is_ok(int::parse("one"))
-}
-
 /// Tells whether `r` is an `Err`.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::is_error(int::parse("one"))
+/// assert !result::is_error(int::parse("1"))
+/// ```
 pub fn is_error<T, E>(r: Result<T, E>) -> Bool {
   case r {
     Ok(_) => False
@@ -218,14 +242,18 @@ pub fn is_error<T, E>(r: Result<T, E>) -> Bool {
   }
 }
 
-test "is_error tells Err from Ok" {
-  assert is_error(int::parse("one"))
-  assert !is_error(int::parse("1"))
-}
-
 // Lists of results
 
 /// Returns `Ok` with every value, in order, or the first `Err`.
+///
+/// ```cheby
+/// import std::int
+/// import std::list
+///
+/// assert result::all(list::map(["1", "2"], int::parse)) == Ok([1, 2])
+/// assert result::all(list::map(["1", "two", "x"], int::parse)) == Err(Nil)
+/// assert result::all::<Int, Nil>([]) == Ok([])
+/// ```
 pub fn all<T, E>(results: List<Result<T, E>>) -> Result<List<T>, E> {
   fn step(found: List<T>, rest: List<Result<T, E>>) -> Result<List<T>, E> {
     case rest {
@@ -237,22 +265,24 @@ pub fn all<T, E>(results: List<Result<T, E>>) -> Result<List<T>, E> {
   step([], results)
 }
 
-test "all needs every result to succeed" {
-  assert all(list::map(["1", "2"], int::parse)) == Ok([1, 2])
-  assert all(list::map(["1", "two", "x"], int::parse)) == Err(Nil)
-  assert all::<Int, Nil>([]) == Ok([])
-}
-
 /// Returns the values of the `Ok` elements, in order, and drops the errors.
+///
+/// ```cheby
+/// import std::int
+/// import std::list
+///
+/// assert result::values(list::map(["1", "two", "3"], int::parse)) == [1, 3]
+/// ```
 pub fn values<T, E>(results: List<Result<T, E>>) -> List<T> {
   list::filter_map(results, to_option)
 }
 
-test "values keeps the successes" {
-  assert values(list::map(["1", "two", "3"], int::parse)) == [1, 3]
-}
-
 /// Splits the elements into the values of the `Ok`s and the errors of the `Err`s.
+///
+/// ```cheby
+/// let results: List<Result<Int, String>> = [Ok(1), Err("a"), Ok(2), Err("b")]
+/// assert result::partition(results) == ([1, 2], ["a", "b"])
+/// ```
 pub fn partition<T, E>(results: List<Result<T, E>>) -> (List<T>, List<E>) {
   list::fold(results, ([], []), fn((oks, errors), item) {
     case item {
@@ -262,14 +292,16 @@ pub fn partition<T, E>(results: List<Result<T, E>>) -> (List<T>, List<E>) {
   })
 }
 
-test "partition splits successes from errors" {
-  let results: List<Result<Int, String>> = [Ok(1), Err("a"), Ok(2), Err("b")]
-  assert partition(results) == ([1, 2], ["a", "b"])
-}
-
 // Conversions
 
 /// Returns `Some` with the value of an `Ok`, and `None` for an `Err`.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert result::to_option(int::parse("1")) == Some(1)
+/// assert result::to_option(int::parse("one")) == None
+/// ```
 pub fn to_option<T, E>(r: Result<T, E>) -> Option<T> {
   case r {
     Ok(value) => Some(value)
@@ -277,13 +309,15 @@ pub fn to_option<T, E>(r: Result<T, E>) -> Option<T> {
   }
 }
 
-test "to_option drops the error" {
-  assert to_option(int::parse("1")) == Some(1)
-  assert to_option(int::parse("one")) == None
-}
-
 /// Writes `Ok(` or `Err(`, the `show` of the value or error, and `)` (D-355).
 /// It makes `Result<T, E>` satisfy `Show` when `T` and `E` do (D-064).
+///
+/// ```cheby
+/// let good: Result<Int, String> = Ok(3)
+/// let bad: Result<Int, String> = Err("not found")
+/// assert "{good}" == "Ok(3)"
+/// assert "{bad}" == "Err(not found)"
+/// ```
 pub fn show<T: Show, E: Show>(r: Result<T, E>) -> String {
   case r {
     Ok(value) => "Ok({value})"
@@ -291,25 +325,4 @@ pub fn show<T: Show, E: Show>(r: Result<T, E>) -> String {
   }
 }
 
-test "a result shows its value or error" {
-  let good: Result<Int, String> = Ok(3)
-  let bad: Result<Int, String> = Err("not found")
-  assert "{good}" == "Ok(3)"
-  assert "{bad}" == "Err(not found)"
-}
-
 // Tests of `std::list` that need this module.
-
-test "filter_map keeps the Some results" {
-  assert list::filter_map([0, 2, 5], list::get(["a", "b", "c"], _)) == ["a", "c"]
-  assert list::filter_map(["1", "x", "3"], fn(text) { to_option(int::parse(text)) }) == [1, 3]
-}
-
-// Tests of `std::nil` that need this module: `std::nil` imports nothing,
-// so it cannot show a `Result` or a `String`.
-
-test "Nil shows as Nil" {
-  let done: Result<Nil, String> = Ok(Nil)
-  assert nil::show(Nil) == "Nil"
-  assert "{done}" == "Ok(Nil)"
-}

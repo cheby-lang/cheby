@@ -178,63 +178,83 @@ pub fn read_line() -> Result<Option<String>, Error> {
 // Files
 
 /// Reads the whole file at `path` as UTF-8 text (D-311, D-366).
+///
+/// ```cheby
+/// let assert Err(reason) = io::read_file("no/such/directory/file.txt")
+/// assert io::is_not_found(reason)
+/// ```
+///
+/// ```cheby
+/// import std::bytes
+/// import std::file
+/// import std::filepath
+/// import std::result
+///
+/// use dir <- file::with_temp_dir()
+/// let path = filepath::join(dir, "notes.txt")
+/// let stored = bytes::from_list([0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A])
+/// use _ <- result::try(io::write_file_bytes(path, stored))
+/// assert io::read_file(path) == Ok("\u{FEFF}a\r\n")
+/// use _ <- result::try(io::write_file(path, "one two"))
+/// assert io::read_file(path) == Ok("one two")
+/// Ok(Nil)
+/// ```
 pub fn read_file(path: String) -> Result<String, Error> {
   lift(sys_read_file(path))
 }
 
-test "read_file reports a missing file" {
-  let assert Err(reason) = read_file("no/such/directory/file.txt")
-  assert is_not_found(reason)
-}
-
 /// Reads the whole file at `path` as raw bytes (D-311).
+///
+/// ```cheby
+/// let assert Err(reason) = io::read_file_bytes("no/such/directory/file.bin")
+/// assert io::is_not_found(reason)
+/// ```
 pub fn read_file_bytes(path: String) -> Result<bytes::Bytes, Error> {
   lift(sys_read_file_bytes(path))
 }
 
-test "read_file_bytes reports a missing file" {
-  let assert Err(reason) = read_file_bytes("no/such/directory/file.bin")
-  assert is_not_found(reason)
-}
-
 /// Writes `text` as UTF-8 to the file at `path`, creating or replacing it
 /// (D-328).
+///
+/// ```cheby
+/// let assert Err(reason) = io::write_file("no/such/directory/out.txt", "hello")
+/// assert io::is_not_found(reason)
+/// ```
 pub fn write_file(path: String, text: String) -> Result<Nil, Error> {
   lift(sys_write_file(path, text))
 }
 
-test "write_file needs the directory to exist" {
-  let assert Err(reason) = write_file("no/such/directory/out.txt", "hello")
-  assert is_not_found(reason)
-}
-
 /// Writes `data` to the file at `path` unchanged, creating or replacing it
 /// (D-328).
+///
+/// ```cheby
+/// import std::bytes
+///
+/// let assert Err(reason) = io::write_file_bytes("no/such/directory/out.bin", bytes::from_list([
+///   0x00,
+/// ]))
+/// assert io::is_not_found(reason)
+/// ```
 pub fn write_file_bytes(path: String, data: bytes::Bytes) -> Result<Nil, Error> {
   lift(sys_write_file_bytes(path, data))
-}
-
-test "write_file_bytes needs the directory to exist" {
-  let assert Err(reason) = write_file_bytes("no/such/directory/out.bin", bytes::from_list([0x00]))
-  assert is_not_found(reason)
 }
 
 // Errors
 
 /// Tells whether `error` means that a file or a directory on its path does
 /// not exist.
+///
+/// ```cheby
+/// let assert Err(reason) = io::read_file("no/such/directory/file.txt")
+/// assert io::is_not_found(reason)
+/// assert !io::is_permission_denied(reason)
+/// assert !io::is_invalid_data(reason)
+/// ```
 pub fn is_not_found(error: Error) -> Bool {
   case error.kind {
     NotFound => True
     _ => False
   }
-}
-
-test "a missing file is not found" {
-  let assert Err(reason) = read_file("no/such/directory/file.txt")
-  assert is_not_found(reason)
-  assert !is_permission_denied(reason)
-  assert !is_invalid_data(reason)
 }
 
 /// Tells whether `error` means that the operating system refused the
@@ -248,6 +268,21 @@ pub fn is_permission_denied(error: Error) -> Bool {
 
 /// Tells whether `error` means that text read from the operating system
 /// was not valid UTF-8 (D-311).
+///
+/// ```cheby
+/// import std::bytes
+/// import std::file
+/// import std::filepath
+/// import std::result
+///
+/// use dir <- file::with_temp_dir()
+/// let path = filepath::join(dir, "latin1.txt")
+/// use _ <- result::try(io::write_file_bytes(path, bytes::from_list([0x66, 0xFF])))
+/// let assert Err(reason) = io::read_file(path)
+/// assert io::is_invalid_data(reason)
+/// assert "{reason}" == "invalid UTF-8"
+/// Ok(Nil)
+/// ```
 pub fn is_invalid_data(error: Error) -> Bool {
   case error.kind {
     InvalidData => True
@@ -258,6 +293,30 @@ pub fn is_invalid_data(error: Error) -> Bool {
 /// Tells whether `error` means that something already exists at a path
 /// where a directory, or a file opened with `file::create_new`, was to be
 /// created (D-981, D-1066).
+///
+/// ```cheby
+/// import std::file
+/// import std::filepath
+/// import std::result
+///
+/// fn ensure_dir(path: String) -> Result<Nil, io::Error> {
+///   case file::create_dir(path) {
+///     Ok(Nil) => Ok(Nil)
+///     Err(reason) => case io::is_already_exists(reason) {
+///       True => Ok(Nil)
+///       False => Err(reason)
+///     }
+///   }
+/// }
+/// use dir <- file::with_temp_dir()
+/// let path = filepath::join(dir, "cache")
+/// use _ <- result::try(file::create_dir(path))
+/// let assert Err(reason) = file::create_dir(path)
+/// assert io::is_already_exists(reason)
+/// assert "{reason}" == "already exists"
+/// assert ensure_dir(path) == Ok(Nil)
+/// Ok(Nil)
+/// ```
 pub fn is_already_exists(error: Error) -> Bool {
   case error.kind {
     AlreadyExists => True
@@ -267,6 +326,16 @@ pub fn is_already_exists(error: Error) -> Bool {
 
 /// Tells whether `error` means that a path names a directory where a file
 /// was expected (D-981).
+///
+/// ```cheby
+/// import std::file
+///
+/// use dir <- file::with_temp_dir()
+/// let assert Err(reason) = file::open(dir)
+/// assert io::is_a_directory(reason)
+/// assert "{reason}" == "is a directory"
+/// Ok(Nil)
+/// ```
 pub fn is_a_directory(error: Error) -> Bool {
   case error.kind {
     IsADirectory => True
@@ -277,6 +346,20 @@ pub fn is_a_directory(error: Error) -> Bool {
 /// Tells whether `error` means that a path names something other than a
 /// directory where a directory was expected, including a path that goes
 /// through a file (D-981).
+///
+/// ```cheby
+/// import std::file
+/// import std::filepath
+/// import std::result
+///
+/// use dir <- file::with_temp_dir()
+/// let path = filepath::join(dir, "plain.txt")
+/// use _ <- result::try(io::write_file(path, "plain"))
+/// let assert Err(reason) = file::list_dir(path)
+/// assert io::is_not_a_directory(reason)
+/// assert "{reason}" == "not a directory"
+/// Ok(Nil)
+/// ```
 pub fn is_not_a_directory(error: Error) -> Bool {
   case error.kind {
     NotADirectory => True
@@ -286,6 +369,21 @@ pub fn is_not_a_directory(error: Error) -> Bool {
 
 /// Tells whether `error` means that a directory could not be removed
 /// because it has entries (D-981).
+///
+/// ```cheby
+/// import std::file
+/// import std::filepath
+/// import std::result
+///
+/// use dir <- file::with_temp_dir()
+/// let full = filepath::join(dir, "full")
+/// use _ <- result::try(file::create_dir(full))
+/// use _ <- result::try(io::write_file(filepath::join(full, "entry.txt"), "entry"))
+/// let assert Err(reason) = file::remove_dir(full)
+/// assert io::is_directory_not_empty(reason)
+/// assert "{reason}" == "directory not empty"
+/// Ok(Nil)
+/// ```
 pub fn is_directory_not_empty(error: Error) -> Bool {
   case error.kind {
     DirectoryNotEmpty => True
@@ -360,6 +458,22 @@ pub fn is_host_not_found(error: Error) -> Bool {
 
 /// Tells whether `error` means that a handle was used after it was
 /// closed, or was closed while a fiber waited on it (D-981, D-1063).
+///
+/// ```cheby
+/// import std::file
+/// import std::filepath
+/// import std::result
+///
+/// use dir <- file::with_temp_dir()
+/// let path = filepath::join(dir, "notes.txt")
+/// use _ <- result::try(io::write_file(path, "notes"))
+/// use source <- result::try(file::open(path))
+/// use _ <- result::try(file::close(source))
+/// let assert Err(reason) = file::close(source)
+/// assert io::is_closed(reason)
+/// assert "{reason}" == "closed"
+/// Ok(Nil)
+/// ```
 pub fn is_closed(error: Error) -> Bool {
   case error.kind {
     Closed => True
@@ -379,6 +493,19 @@ pub fn is_invalid_input(error: Error) -> Bool {
 
 /// Tells whether `error` means that a write went to a pipe whose reading end is closed: a child
 /// that closed its standard input or exited (D-1915).
+///
+/// ```cheby
+/// import std::process
+/// import std::result
+///
+/// use child <- process::with_child(process::command("true", []))
+/// use _ <- result::try(process::wait(child))
+/// let assert Err(reason) = process::write(process::stdin(child), "late")
+/// assert io::is_broken_pipe(reason)
+/// assert !io::is_closed(reason)
+/// assert "{reason}" == "broken pipe"
+/// Ok(Nil)
+/// ```
 pub fn is_broken_pipe(error: Error) -> Bool {
   case error.kind {
     BrokenPipe => True
@@ -453,6 +580,13 @@ test "the network kinds have their predicates and fixed texts" {
 /// Returns the text of `error`: a fixed message for each kind with a
 /// predicate, and the operating system's message otherwise (D-345,
 /// D-981). It makes `Error` satisfy `Show`.
+///
+/// ```cheby
+/// let assert Err(reason) = io::read_file("no/such/directory/file.txt")
+/// assert io::show(reason) == "not found"
+/// assert "{reason}" == "not found"
+/// assert "{reason:?}" == "not found"
+/// ```
 pub fn show(error: Error) -> String {
   case error.kind {
     NotFound => "not found"
@@ -472,13 +606,6 @@ pub fn show(error: Error) -> String {
     Unsupported => "unsupported"
     Other => error.message
   }
-}
-
-test "an io error shows a fixed message" {
-  let assert Err(reason) = read_file("no/such/directory/file.txt")
-  assert show(reason) == "not found"
-  assert "{reason}" == "not found"
-  assert "{reason:?}" == "not found"
 }
 
 // Streams (D-1072, ADR-0070). D-1297: they sit after `show` so that no std location before
@@ -501,6 +628,24 @@ pub interface Sink {
 /// Reads blocks of at most 64 KiB from `source` until its end, writes each one to `sink`, and
 /// returns the number of bytes copied (D-1072). It stops at the first `Err` of either side and
 /// returns it; what was written before stays written.
+///
+/// ```cheby
+/// import std::bytes
+/// import std::file
+/// import std::filepath
+/// import std::result
+/// import std::string
+///
+/// use dir <- file::with_temp_dir()
+/// let data = bytes::from_string(string::repeat("block ", 20_000))
+/// use _ <- result::try(io::write_file_bytes(filepath::join(dir, "from.bin"), data))
+/// use copied <- result::try(file::with_open(filepath::join(dir, "from.bin"), fn(source) {
+///   file::with_create(filepath::join(dir, "to.bin"), fn(sink) { io::copy(source, sink) })
+/// }))
+/// assert copied == bytes::length(data)
+/// assert io::read_file_bytes(filepath::join(dir, "to.bin")) == Ok(data)
+/// Ok(Nil)
+/// ```
 pub fn copy<S: Source, K: Sink>(source: S, sink: K) -> Result<Int, Error> {
   copy_from(source, sink, 0)
 }
@@ -520,15 +665,15 @@ fn copy_from<S: Source, K: Sink>(source: S, sink: K, copied: Int) -> Result<Int,
 
 /// Returns an `Error` whose text is `message`, of the kind that the operating system's other
 /// failures have, so no predicate holds for it (D-342, D-981, D-1072).
+///
+/// ```cheby
+/// let reason = io::other("upstream closed")
+/// assert "{reason}" == "upstream closed"
+/// assert !io::is_not_found(reason)
+/// assert reason == io::other("upstream closed")
+/// ```
 pub fn other(message: String) -> Error {
   Error { kind: Other, message }
-}
-
-test "other builds an error with its own text" {
-  let reason = other("upstream closed")
-  assert "{reason}" == "upstream closed"
-  assert !is_not_found(reason)
-  assert reason == other("upstream closed")
 }
 
 // Kernels: each reports a failure as a kind code and the operating

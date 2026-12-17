@@ -224,6 +224,8 @@ codes! {
     // Context keys (§10.11, D-1565, D-1578, D-1589).
     E0080 Error 80 KEY_OUTSIDE_CONSTANT "mention of `context::key` or `context::key_without_default` that is not the call that is a constant's whole initializer";
     E0081 Error 81 KEY_DEFAULT_NOT_STATIC "constant that holds a key whose default value holds a function, a `dyn` value or a handle";
+    // Documentation (chapter 13).
+    E0082 Error 82 INVALID_EXAMPLE_TAG "example in a doc comment whose tag has an unknown word or contradicts itself";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";

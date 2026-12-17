@@ -176,7 +176,7 @@ fn render_into(out: &mut Painter, diag: &Diagnostic, sources: &SourceMap) {
     let sections = sections(diag, sources);
     let max_line = sections
         .iter()
-        .filter_map(|s| s.lines.last().copied())
+        .flat_map(|s| s.lines.iter().map(|&line| s.file.shown_line(line)))
         .max()
         .unwrap_or(1);
     let width = digits(max_line);
@@ -467,7 +467,8 @@ impl<'a> Section<'a> {
             let content = line_content(self.file, line);
             let mut source = self.rails_row(&active);
             source.put_str(text_start, &display_text(content), Tag::Plain);
-            emit(out, &format!("{line:<width$}"), &source);
+            let shown = self.file.shown_line(line);
+            emit(out, &format!("{shown:<width$}"), &source);
 
             self.single_line_rows(out, &pad, line, &active, text_start);
 

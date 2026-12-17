@@ -73,6 +73,7 @@ pub mod cache;
 mod code_cache;
 pub mod completion;
 pub mod dependencies;
+pub mod examples;
 mod failures;
 mod fix;
 mod frontend;
@@ -406,6 +407,9 @@ pub struct CheckOutput {
     /// `--deny-warnings` (D-549): every warning counts and is rendered as
     /// an error.
     pub deny_warnings: bool,
+    /// The examples in the package's doc comments, when `cheby test` asked
+    /// for them (D-197).
+    pub(crate) examples: examples::Examples,
 }
 
 /// The note on the first warning that `--deny-warnings` turns into an
@@ -825,10 +829,12 @@ fn front_end_family<'a>(
         }
         _ => None,
     };
+    let examples = out.examples.wanted;
     for lazy in [true, false] {
         let attempt = phases::attempt();
         *out = CheckOutput {
             deny_warnings,
+            examples: examples::Examples::wanting(examples),
             ..CheckOutput::default()
         };
         let use_ = cache
@@ -848,6 +854,21 @@ fn front_end_family<'a>(
         }
     }
     Err(Ice::new("a front end started again twice").into())
+}
+
+/// The `compile_fail` examples of the package, by generated module, that
+/// compile for `target` after all (D-197). They are checked in a run of their
+/// own, since their errors must not stop the package's.
+pub(crate) fn compiling_examples(
+    origin: Origin<'_>,
+    target: Target,
+) -> Result<std::collections::BTreeSet<ModulePath>, Error> {
+    let mut out = CheckOutput {
+        examples: examples::Examples::wanting(examples::Wanted::Failing),
+        ..CheckOutput::default()
+    };
+    front_end_once(origin, frontend::Mode::Build, Some(target), &mut out, None)?;
+    Ok(out.examples.compiling(&out.diagnostics))
 }
 
 /// How one run of a front end ended.
@@ -920,7 +941,13 @@ fn front_end_once(
         &mut out.diagnostics,
         &|path, hash| dependencies::are_cached() && skip(path, hash),
     )?;
-    let dependency_files = package.dependencies.file_set();
+    let mut dependency_files = package.dependencies.file_set();
+    // The examples in doc comments, for `cheby test` (D-197). A warning in
+    // one is not the package's, as one in a dependency is not.
+    let mut examples = std::mem::take(&mut out.examples);
+    examples.add_to(&mut package, &mut out.sources, &mut out.diagnostics, &skip)?;
+    dependency_files.extend(examples.file_set());
+    out.examples = examples;
     // Only phase-A errors stop the front end (D-452); a phase-A warning
     // denied by `--deny-warnings` does not, so the later phases still
     // report theirs, and the command fails after them (D-621).
@@ -1024,6 +1051,7 @@ fn check_clean_modules(mut package: Package, mode: frontend::Mode, out: &mut Che
         }
     };
     let held = front.importers_of(&stubs);
+    let example_files = out.examples.file_set();
     dependencies::drop_warnings(&dependency_files, &mut later);
     later.retain(|d| {
         d.code != codes::UNUSED_PACKAGE_ITEM
@@ -1034,7 +1062,11 @@ fn check_clean_modules(mut package: Package, mode: frontend::Mode, out: &mut Che
     let mut unchecked: Vec<String> = front
         .modules
         .iter()
-        .filter(|(_, info)| info.file.is_some_and(|file| held.contains(&file)))
+        .filter(|(_, info)| {
+            // The modules of doc examples are not the user's.
+            info.file
+                .is_some_and(|file| held.contains(&file) && !example_files.contains(&file))
+        })
         .map(|(_, info)| info.path.to_string())
         .collect();
     unchecked.sort();
@@ -1660,6 +1692,16 @@ pub fn parse_file(
     let file = sources
         .add_file(path, Arc::clone(&text))
         .map_err(too_large)?;
+    Ok(parse_text(file, text, diagnostics))
+}
+
+/// Parses and validates `text`, the contents of `file`, as [`parse_file`]
+/// says.
+pub(crate) fn parse_text(
+    file: FileId,
+    text: Arc<str>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> ParsedFile {
     let parse = cheby_syntax::parse(file, text);
     let (tree, errors) = parse.into_parts();
     let has_syntax_errors = errors.iter().any(Diagnostic::is_error);
@@ -1675,11 +1717,11 @@ pub fn parse_file(
     } else {
         diagnostics.extend(cheby_syntax::validate(&tree));
     }
-    Ok(ParsedFile {
+    ParsedFile {
         file,
         syntax: Some(tree),
         has_syntax_errors,
-    })
+    }
 }
 
 #[cfg(test)]

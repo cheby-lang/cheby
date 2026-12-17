@@ -19,6 +19,17 @@ import std::url as urls
 /// separated by `/`, with short names, some with extensions, and now and then
 /// `.`, `..`, an empty component or a trailing `/`. Shrinking moves toward the
 /// empty path.
+///
+/// ```cheby
+/// import std::filepath
+/// import std::gen
+/// import std::list
+///
+/// let paths = gen::sample(text::filepath(), 0, 50)
+/// assert list::all(paths, fn(p) {
+///   filepath::normalize(filepath::normalize(p)) == filepath::normalize(p)
+/// })
+/// ```
 pub fn filepath() -> gen::Generator<String> {
   let root = gen::element("", ["/"])
   let parts = gen::list_between(filepath_component(), 0, 5)
@@ -65,13 +76,6 @@ priv fn concatenation(parts: List<String>) -> String {
   string::join(parts, "")
 }
 
-test "filepath gives paths that normalize once" {
-  let paths = gen::sample(filepath(), 0, 50)
-  assert list::all(paths, fn(p) {
-    filepaths::normalize(filepaths::normalize(p)) == filepaths::normalize(p)
-  })
-}
-
 test "filepath gives relative and absolute paths with dots and extensions" {
   let paths = gen::sample(filepath(), 6, 300)
   assert list::length(paths) == 300
@@ -100,6 +104,15 @@ const json_length: Int = 8
 /// they were written (D-222, D-321). An object can hold a key more than once,
 /// as `std::json` keeps repeated keys (D-223, D-2012). Shrinking moves toward
 /// `Null` and toward shallower values.
+///
+/// ```cheby
+/// import std::gen
+/// import std::json
+/// import std::list
+///
+/// let values = gen::sample(text::json_value(), 0, 50)
+/// assert list::all(values, fn(v) { json::parse(json::to_string(v), json::value()) == Ok(v) })
+/// ```
 pub fn json_value() -> gen::Generator<json::Value> {
   json_value_at(json_depth)
 }
@@ -124,11 +137,6 @@ priv fn json_value_at(depth: Int) -> gen::Generator<json::Value> {
       gen::one_of(null, [flag, whole, real, text, arrays, objects])
     }
   }
-}
-
-test "json_value gives values that print and parse back" {
-  let values = gen::sample(json_value(), 0, 50)
-  assert list::all(values, fn(v) { json::parse(json::to_string(v), json::value()) == Ok(v) })
 }
 
 /// Whether `document` is an object that holds a key more than once, for the
@@ -209,6 +217,17 @@ test "json_value gives every variant, nested at most a few levels deep" {
 /// ASCII host name, sometimes a port, a path of segments encoded as
 /// `url::encode_segment` writes them, and sometimes a query written by
 /// `url::encode_query`. Shrinking moves toward `http://a`.
+///
+/// ```cheby
+/// import std::gen
+/// import std::list
+/// import std::string
+///
+/// let urls = gen::sample(text::url(), 0, 50)
+/// assert list::all(urls, fn(u) {
+///   string::starts_with(u, "http://") || string::starts_with(u, "https://")
+/// })
+/// ```
 pub fn url() -> gen::Generator<String> {
   let scheme = gen::element("http", ["https"])
   let port = gen::option(gen::int_between(1, 65_535))

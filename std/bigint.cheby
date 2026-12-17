@@ -88,6 +88,12 @@ fn debug(n: BigInt) -> String {
 // Conversions
 
 /// Returns `n` as a `BigInt` (D-2106).
+///
+/// ```cheby
+/// assert bigint::show(bigint::from_int(42)) == "42"
+/// assert bigint::show(bigint::from_int(-7)) == "-7"
+/// assert bigint::from_int(0) == bigint::from_int(0)
+/// ```
 pub fn from_int(n: Int) -> BigInt {
   case {
     n >= -max_small && n <= max_small => Small(n)
@@ -95,13 +101,18 @@ pub fn from_int(n: Int) -> BigInt {
   }
 }
 
-test "from_int keeps the value" {
-  assert show(from_int(42)) == "42"
-  assert show(from_int(-7)) == "-7"
-  assert from_int(0) == from_int(0)
-}
-
 /// Returns `n` as a `BigInt` (D-2106).
+///
+/// ```cheby
+/// assert bigint::show(bigint::from_i8(-128)) == "-128"
+/// assert bigint::show(bigint::from_i16(-32_768)) == "-32768"
+/// assert bigint::show(bigint::from_i32(-2_147_483_648)) == "-2147483648"
+/// assert bigint::show(bigint::from_i64(-9_223_372_036_854_775_808)) == "-9223372036854775808"
+/// assert bigint::show(bigint::from_u8(255)) == "255"
+/// assert bigint::show(bigint::from_u16(65_535)) == "65535"
+/// assert bigint::show(bigint::from_u32(4_294_967_295)) == "4294967295"
+/// assert bigint::show(bigint::from_u64(18_446_744_073_709_551_615)) == "18446744073709551615"
+/// ```
 pub fn from_i8(n: I8) -> BigInt {
   Small(sys_from_i8(n))
 }
@@ -141,17 +152,6 @@ pub fn from_u64(n: U64) -> BigInt {
   from_kernel(sys_from_u64(n))
 }
 
-test "the sized types convert exactly" {
-  assert show(from_i8(-128)) == "-128"
-  assert show(from_i16(-32_768)) == "-32768"
-  assert show(from_i32(-2_147_483_648)) == "-2147483648"
-  assert show(from_i64(-9_223_372_036_854_775_808)) == "-9223372036854775808"
-  assert show(from_u8(255)) == "255"
-  assert show(from_u16(65_535)) == "65535"
-  assert show(from_u32(4_294_967_295)) == "4294967295"
-  assert show(from_u64(18_446_744_073_709_551_615)) == "18446744073709551615"
-}
-
 /// `int::from_bigint`'s work: `Err(Nil)` when `n` does not fit an `Int`
 /// (D-2106).
 fn to_int(n: BigInt) -> Result<Int, Nil> {
@@ -180,19 +180,19 @@ fn to_float(n: BigInt) -> Float {
 
 /// Reads a `BigInt` written as an optional `-` and ASCII decimal digits
 /// (D-2109).
+///
+/// ```cheby
+/// assert bigint::parse("-007") == Ok(bigint::from_int(-7))
+/// assert bigint::parse("+42") == Err(Nil)
+/// assert bigint::parse(" 42") == Err(Nil)
+/// assert bigint::parse("1_000") == Err(Nil)
+/// assert bigint::parse("-") == Err(Nil)
+/// assert bigint::parse("") == Err(Nil)
+/// let assert Ok(big) = bigint::parse("123456789012345678901234567890")
+/// assert bigint::show(big) == "123456789012345678901234567890"
+/// ```
 pub fn parse(text: String) -> Result<BigInt, Nil> {
   parse_base(text, 10)
-}
-
-test "parse reads an optional minus and decimal digits" {
-  assert parse("-007") == Ok(from_int(-7))
-  assert parse("+42") == Err(Nil)
-  assert parse(" 42") == Err(Nil)
-  assert parse("1_000") == Err(Nil)
-  assert parse("-") == Err(Nil)
-  assert parse("") == Err(Nil)
-  let assert Ok(big) = parse("123456789012345678901234567890")
-  assert show(big) == "123456789012345678901234567890"
 }
 
 /// Reads a `BigInt` written in `base`, from 2 to 36, as an optional `-` and
@@ -211,23 +211,31 @@ pub fn show(n: BigInt) -> String {
 
 /// Returns `n` written in `base`, from 2 to 36, in lowercase digits
 /// (D-2109).
+///
+/// ```cheby
+/// let assert Ok(big) = bigint::parse_base("ffffffffffffffffffff", 16)
+/// assert bigint::to_base(big, 16) == Ok("ffffffffffffffffffff")
+/// assert bigint::to_base(big, 10) == Ok("1208925819614629174706175")
+/// assert bigint::to_base(bigint::from_int(-5), 2) == Ok("-101")
+/// assert bigint::to_base(bigint::from_int(10), 1) == Err(Nil)
+/// assert bigint::parse_base("z", 36) == Ok(bigint::from_int(35))
+/// assert bigint::parse_base("12", 2) == Err(Nil)
+/// ```
 pub fn to_base(n: BigInt, base: Int) -> Result<String, Nil> {
   sys_to_base(small_of(n), big_of(n), base)
-}
-
-test "to_base and parse_base use bases 2 to 36" {
-  let assert Ok(big) = parse_base("ffffffffffffffffffff", 16)
-  assert to_base(big, 16) == Ok("ffffffffffffffffffff")
-  assert to_base(big, 10) == Ok("1208925819614629174706175")
-  assert to_base(from_int(-5), 2) == Ok("-101")
-  assert to_base(from_int(10), 1) == Err(Nil)
-  assert parse_base("z", 36) == Ok(from_int(35))
-  assert parse_base("12", 2) == Err(Nil)
 }
 
 /// Returns every integer written in `text`, in order, by `int::find_all`'s
 /// rules: a run of the ASCII digits, negative after a `-` that does not
 /// follow a digit (D-1605, D-2109). Every run fits, so it never panics.
+///
+/// ```cheby
+/// import std::list
+///
+/// let found = bigint::find_all("a=-3, b=99999999999999999999999 2-4")
+/// assert list::map(found, bigint::show) == ["-3", "99999999999999999999999", "2", "4"]
+/// assert bigint::find_all("none") == []
+/// ```
 pub fn find_all(text: String) -> List<BigInt> {
   from_kernels(sys_find_all(text), [])
 }
@@ -256,15 +264,15 @@ priv fn list_text(values: List<BigInt>) -> List<String> {
 
 /// Returns the decimal digits of `n`'s absolute value, from the most
 /// significant, so `to_digits(from_int(0))` is `[0]` (D-1654, D-2109).
+///
+/// ```cheby
+/// assert bigint::to_digits(bigint::from_int(-120)) == [1, 2, 0]
+/// assert bigint::to_digits(bigint::from_int(0)) == [0]
+/// let big = bigint::pow(bigint::from_int(10), 20) + bigint::from_int(123)
+/// assert bigint::to_digits(big) == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3]
+/// ```
 pub fn to_digits(n: BigInt) -> List<Int> {
   sys_to_digits(small_of(n), big_of(n))
-}
-
-test "to_digits writes the digits of the absolute value" {
-  assert to_digits(from_int(-120)) == [1, 2, 0]
-  assert to_digits(from_int(0)) == [0]
-  let big = pow(from_int(10), 20) + from_int(123)
-  assert to_digits(big) == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3]
 }
 
 test "debug text is the digits" {
@@ -278,6 +286,15 @@ test "debug text is the digits" {
 // Comparison
 
 /// Orders two values. It makes `BigInt` satisfy `Compare`.
+///
+/// ```cheby
+/// let big = bigint::pow(bigint::from_int(10), 30)
+/// assert bigint::compare(big, bigint::from_int(1)) == Greater
+/// assert bigint::compare(-big, bigint::from_int(1)) == Less
+/// assert bigint::compare(big, bigint::pow(bigint::from_int(10), 30)) == Equal
+/// assert bigint::from_int(-2) < bigint::from_int(3)
+/// assert big >= big
+/// ```
 pub fn compare(a: BigInt, b: BigInt) -> Order {
   case a, b {
     Small(x), Small(y) => compare_ints(x, y)
@@ -294,16 +311,17 @@ priv fn compare_ints(x: Int, y: Int) -> Order {
   }
 }
 
-test "compare orders by value" {
-  let big = pow(from_int(10), 30)
-  assert compare(big, from_int(1)) == Greater
-  assert compare(-big, from_int(1)) == Less
-  assert compare(big, pow(from_int(10), 30)) == Equal
-  assert from_int(-2) < from_int(3)
-  assert big >= big
-}
-
 /// Returns the smaller of `a` and `b`, and `a` when they are `Equal`.
+///
+/// ```cheby
+/// let big = bigint::pow(bigint::from_int(2), 80)
+/// let one = bigint::from_int(1)
+/// let ten = bigint::from_int(10)
+/// assert bigint::min(big, one) == one
+/// assert bigint::max(big, one) == big
+/// assert bigint::clamp(big, bigint::from_int(0), ten) == ten
+/// assert bigint::clamp(bigint::from_int(4), ten, bigint::from_int(0)) == ten
+/// ```
 pub fn min(a: BigInt, b: BigInt) -> BigInt {
   case {
     b < a => b
@@ -346,6 +364,30 @@ priv fn multiplies_small(n: Int) -> Bool {
 }
 
 /// Returns `a + b`. It makes `BigInt` satisfy `Add`.
+///
+/// ```cheby
+/// import std::int
+///
+/// let limit = bigint::from_int(int::max_safe)
+/// let past = limit + limit + bigint::from_int(2)
+/// assert bigint::show(past) == "18014398509481984"
+/// assert past - limit - limit == bigint::from_int(2)
+/// let square = past * past
+/// assert bigint::show(square) == "324518553658426726783156020576256"
+/// assert square / past == past
+/// assert bigint::from_int(3) * bigint::from_int(-4) == bigint::from_int(-12)
+/// ```
+///
+/// ```cheby
+/// let a = bigint::from_int(17)
+/// let b = bigint::from_int(5)
+/// assert a + b == bigint::from_int(22)
+/// assert a - b == bigint::from_int(12)
+/// assert a * b == bigint::from_int(85)
+/// assert a / b == bigint::from_int(3)
+/// assert a % b == bigint::from_int(2)
+/// assert -a == bigint::from_int(-17)
+/// ```
 pub fn add(a: BigInt, b: BigInt) -> BigInt {
   case a, b {
     Small(x), Small(y) when adds_small(x) && adds_small(y) => Small(x + y)
@@ -380,17 +422,6 @@ test "arithmetic goes past 64 bits and comes back" {
   assert from_int(3) * from_int(-4) == from_int(-12)
 }
 
-test "operators work on BigInt" {
-  let a = from_int(17)
-  let b = from_int(5)
-  assert a + b == from_int(22)
-  assert a - b == from_int(12)
-  assert a * b == from_int(85)
-  assert a / b == from_int(3)
-  assert a % b == from_int(2)
-  assert -a == from_int(-17)
-}
-
 /// The four divisions, with the number `sys_divide` takes for each.
 priv fn divide(a: BigInt, b: BigInt, mode: Int) -> BigInt {
   case a, b {
@@ -418,6 +449,17 @@ priv fn divide_ints(x: Int, y: Int, mode: Int) -> Int {
 
 /// Returns `a / b` toward zero, and panics on a zero divisor, like `/` on
 /// `Int`. It makes `BigInt` satisfy `Div` (D-2108).
+///
+/// ```cheby
+/// let big = bigint::pow(bigint::from_int(10), 25)
+/// let seven = bigint::from_int(7)
+/// assert bigint::show(big / seven) == "1428571428571428571428571"
+/// assert big % seven == bigint::from_int(3)
+/// assert -big / seven == -(big / seven)
+/// assert -big % seven == bigint::from_int(-3)
+/// assert big % -seven == bigint::from_int(3)
+/// assert bigint::from_int(-7) / bigint::from_int(2) == bigint::from_int(-3)
+/// ```
 pub fn div(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 0)
 }
@@ -428,19 +470,18 @@ pub fn rem(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 1)
 }
 
-test "div truncates and rem keeps the dividend's sign" {
-  let big = pow(from_int(10), 25)
-  let seven = from_int(7)
-  assert show(big / seven) == "1428571428571428571428571"
-  assert big % seven == from_int(3)
-  assert -big / seven == -(big / seven)
-  assert -big % seven == from_int(-3)
-  assert big % -seven == from_int(3)
-  assert from_int(-7) / from_int(2) == from_int(-3)
-}
-
 /// Returns `a / b` rounded toward negative infinity, panicking like `/`
 /// (D-1056, D-2108).
+///
+/// ```cheby
+/// let big = bigint::pow(bigint::from_int(10), 25)
+/// let seven = bigint::from_int(7)
+/// assert bigint::floor_div(-big, seven) == -(big / seven) - bigint::from_int(1)
+/// assert bigint::modulo(-big, seven) == bigint::from_int(4)
+/// assert bigint::floor_div(bigint::from_int(-7), bigint::from_int(2)) == bigint::from_int(-4)
+/// assert bigint::modulo(bigint::from_int(7), bigint::from_int(-2)) == bigint::from_int(-1)
+/// assert bigint::floor_div(-big, seven) * seven + bigint::modulo(-big, seven) == -big
+/// ```
 pub fn floor_div(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 2)
 }
@@ -451,17 +492,17 @@ pub fn modulo(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 3)
 }
 
-test "floor_div and modulo round toward negative infinity" {
-  let big = pow(from_int(10), 25)
-  let seven = from_int(7)
-  assert floor_div(-big, seven) == -(big / seven) - from_int(1)
-  assert modulo(-big, seven) == from_int(4)
-  assert floor_div(from_int(-7), from_int(2)) == from_int(-4)
-  assert modulo(from_int(7), from_int(-2)) == from_int(-1)
-  assert floor_div(-big, seven) * seven + modulo(-big, seven) == -big
-}
-
 /// Returns `Ok(a / b)`, or `Err(Nil)` for a zero divisor (D-2108).
+///
+/// ```cheby
+/// let zero = bigint::from_int(0)
+/// let big = bigint::pow(bigint::from_int(3), 50)
+/// assert bigint::checked_div(big, zero) == Err(Nil)
+/// assert bigint::checked_rem(big, zero) == Err(Nil)
+/// assert bigint::checked_floor_div(big, zero) == Err(Nil)
+/// assert bigint::checked_modulo(big, zero) == Err(Nil)
+/// assert bigint::checked_div(big, big) == Ok(bigint::from_int(1))
+/// ```
 pub fn checked_div(a: BigInt, b: BigInt) -> Result<BigInt, Nil> {
   case b {
     Small(0) => Err(Nil)
@@ -494,17 +535,15 @@ pub fn checked_modulo(a: BigInt, b: BigInt) -> Result<BigInt, Nil> {
   }
 }
 
-test "checked division reports a zero divisor" {
-  let zero = from_int(0)
-  let big = pow(from_int(3), 50)
-  assert checked_div(big, zero) == Err(Nil)
-  assert checked_rem(big, zero) == Err(Nil)
-  assert checked_floor_div(big, zero) == Err(Nil)
-  assert checked_modulo(big, zero) == Err(Nil)
-  assert checked_div(big, big) == Ok(from_int(1))
-}
-
 /// Returns `-n`. It makes `BigInt` satisfy `Neg`.
+///
+/// ```cheby
+/// let big = bigint::pow(bigint::from_int(2), 64)
+/// assert bigint::neg(bigint::neg(big)) == big
+/// assert bigint::abs(bigint::neg(big)) == big
+/// assert bigint::abs(bigint::from_int(-5)) == bigint::from_int(5)
+/// assert bigint::neg(bigint::from_int(0)) == bigint::from_int(0)
+/// ```
 pub fn neg(n: BigInt) -> BigInt {
   case n {
     Small(value) => Small(-value)
@@ -521,31 +560,33 @@ pub fn abs(n: BigInt) -> BigInt {
   }
 }
 
-test "neg and abs flip and drop the sign" {
-  let big = pow(from_int(2), 64)
-  assert neg(neg(big)) == big
-  assert abs(neg(big)) == big
-  assert abs(from_int(-5)) == from_int(5)
-  assert neg(from_int(0)) == from_int(0)
-}
-
 /// Returns `n` to the power `exponent`, and `1` for a negative `exponent`
 /// (D-298, D-2108).
+///
+/// ```cheby
+/// let below_zero = -2
+/// assert bigint::show(bigint::pow(bigint::from_int(2), 100)) == "1267650600228229401496703205376"
+/// assert bigint::pow(bigint::from_int(-3), 3) == bigint::from_int(-27)
+/// assert bigint::pow(bigint::from_int(0), 0) == bigint::from_int(1)
+/// assert bigint::pow(bigint::from_int(10), below_zero) == bigint::from_int(1)
+/// ```
 @std_clamped(exponent)
 pub fn pow(n: BigInt, exponent: Int) -> BigInt {
   from_kernel(sys_pow(small_of(n), big_of(n), exponent))
 }
 
-test "pow multiplies repeatedly" {
-  let below_zero = -2
-  assert show(pow(from_int(2), 100)) == "1267650600228229401496703205376"
-  assert pow(from_int(-3), 3) == from_int(-27)
-  assert pow(from_int(0), 0) == from_int(1)
-  assert pow(from_int(10), below_zero) == from_int(1)
-}
-
 /// Returns the greatest common divisor of `a` and `b`, which is never
 /// negative, and `0` for `gcd(0, 0)` (D-1606, D-2108).
+///
+/// ```cheby
+/// let big = bigint::pow(bigint::from_int(6), 40)
+/// let both = bigint::pow(bigint::from_int(2), 40)
+/// assert bigint::gcd(big, bigint::pow(bigint::from_int(4), 30)) == both
+/// assert bigint::gcd(bigint::from_int(-12), bigint::from_int(18)) == bigint::from_int(6)
+/// assert bigint::gcd(bigint::from_int(0), bigint::from_int(0)) == bigint::from_int(0)
+/// assert bigint::lcm(bigint::from_int(-4), bigint::from_int(6)) == bigint::from_int(12)
+/// assert bigint::lcm(big, bigint::from_int(0)) == bigint::from_int(0)
+/// ```
 pub fn gcd(a: BigInt, b: BigInt) -> BigInt {
   from_kernel(sys_gcd(small_of(a), big_of(a), small_of(b), big_of(b)))
 }

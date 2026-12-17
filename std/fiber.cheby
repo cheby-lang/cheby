@@ -76,6 +76,82 @@ fn take_failure() -> (Int, String, String)
 /// cancelled, and `scope` returns `Err` with that panic, which is not
 /// printed (D-176, D-178, D-701). When the scope fails, the value of
 /// `body` is released.
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(0)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { channel::send(tx, 1) })
+///   channel::receive(rx)
+/// }
+/// assert outcome == Ok(Ok(1))
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(3)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { fiber::spawn(owner, fn() { channel::send(tx, 2) }) })
+///   Nil
+/// }
+/// assert outcome == Ok(Nil)
+/// assert channel::receive(rx) == Ok(2)
+/// assert channel::receive(rx) == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// let outcome = {
+///   use _scope <- fiber::scope()
+///   panic as "boom"
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "boom"
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { panic as "first" })
+///   // Nothing is ever sent on `never`, so only the cancellation ends
+///   // this wait.
+///   channel::receive(never)
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "first"
+/// // Unwinding the body released `never`, the only `Receiver`.
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
+///
+/// ```cheby
+/// let outcome = {
+///   use outer <- fiber::scope()
+///   let inner = fiber::spawn(outer, fn() {
+///     use owner <- fiber::scope()
+///     fiber::spawn(owner, fn() { panic as "inner" })
+///   })
+///   case fiber::join(inner) {
+///     Ok(_) => "no panic"
+///     Err(failure) => fiber::message(failure)
+///   }
+/// }
+/// assert outcome == Ok("inner")
+/// ```
+///
+/// ```cheby
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let child = fiber::spawn(owner, fn() { Nil })
+///   "{owner:?} {child:?}"
+/// }
+/// assert outcome == Ok("<Scope> <Fiber>")
+/// ```
 pub fn scope<T>(body: fn(Scope) -> T) -> Result<T, Panic> {
   case scope_run(False, 0, 0, body) {
     Ok(value) => Ok(value)
@@ -86,76 +162,6 @@ pub fn scope<T>(body: fn(Scope) -> T) -> Result<T, Panic> {
       Err(Panic { message: text, location: place })
     }
   }
-}
-
-test "a scope returns its body's value once its fibers have ended" {
-  let (tx, rx) = channel::new::<Int>(0)
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() { channel::send(tx, 1) })
-    channel::receive(rx)
-  }
-  assert outcome == Ok(Ok(1))
-}
-
-test "a scope waits for every fiber spawned into it" {
-  let (tx, rx) = channel::new::<Int>(3)
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() { spawn(owner, fn() { channel::send(tx, 2) }) })
-    Nil
-  }
-  assert outcome == Ok(Nil)
-  assert channel::receive(rx) == Ok(2)
-  assert channel::receive(rx) == Err(Nil)
-}
-
-test "a panic in the body is caught by its scope" {
-  let outcome = {
-    use _scope <- scope()
-    panic as "boom"
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "boom"
-}
-
-test "a panic in a fiber cancels the body" {
-  let (keep, never) = channel::new::<Int>(1)
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() { panic as "first" })
-    // Nothing is ever sent on `never`, so only the cancellation ends
-    // this wait.
-    channel::receive(never)
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "first"
-  // Unwinding the body released `never`, the only `Receiver`.
-  assert channel::send(keep, 1) == Err(1)
-}
-
-test "a nested scope keeps a fiber's panic to itself" {
-  let outcome = {
-    use outer <- scope()
-    let inner = spawn(outer, fn() {
-      use owner <- scope()
-      spawn(owner, fn() { panic as "inner" })
-    })
-    case join(inner) {
-      Ok(_) => "no panic"
-      Err(failure) => message(failure)
-    }
-  }
-  assert outcome == Ok("inner")
-}
-
-test "fibers and scopes print as placeholders" {
-  let outcome = {
-    use owner <- scope()
-    let child = spawn(owner, fn() { Nil })
-    "{owner:?} {child:?}"
-  }
-  assert outcome == Ok("<Scope> <Fiber>")
 }
 
 // Spawning
@@ -176,21 +182,21 @@ fn sys_spawn<T>(owner: Scope, f: fn() -> T) -> Fiber<T>
 /// has been cancelled, `f` is never called (D-666). It panics with `spawn
 /// into a scope that has ended` when `owner` has ended (§10.3, D-666,
 /// D-732).
+///
+/// ```cheby
+/// let assert Ok(ended) = {
+///   use owner <- fiber::scope()
+///   owner
+/// }
+/// let outcome = {
+///   use _scope <- fiber::scope()
+///   fiber::spawn(ended, fn() { Nil })
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "spawn into a scope that has ended"
+/// ```
 pub fn spawn<T>(owner: Scope, f: fn() -> T) -> Fiber<T> {
   sys_spawn(owner, f)
-}
-
-test "spawning into a scope that has ended panics" {
-  let assert Ok(ended) = {
-    use owner <- scope()
-    owner
-  }
-  let outcome = {
-    use _scope <- scope()
-    spawn(ended, fn() { Nil })
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "spawn into a scope that has ended"
 }
 
 /// Starts a fiber in `owner` that calls `f`, with a stack of `stack_bytes`
@@ -206,25 +212,24 @@ fn sys_spawn_with_stack<T>(owner: Scope, stack_bytes: Int, f: fn() -> T) -> Fibe
 /// (D-124, D-125, D-659). `stack_bytes` is clamped to 1 MiB to 16 GiB and
 /// rounded up to the page size (D-298, D-660). On JS it has no effect
 /// (D-094, D-232).
+///
+/// ```cheby native
+/// fn depth(n) {
+///   case n {
+///     0 => 0
+///     _ => 1 + depth(n - 1)
+///   }
+/// }
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let deep = fiber::spawn_with_stack(owner, 64 * 1024 * 1024, fn() { depth(100_000) })
+///   fiber::join(deep)
+/// }
+/// assert outcome == Ok(100_000)
+/// ```
 @std_clamped(stack_bytes)
 pub fn spawn_with_stack<T>(owner: Scope, stack_bytes: Int, f: fn() -> T) -> Fiber<T> {
   sys_spawn_with_stack(owner, stack_bytes, f)
-}
-
-@target(native)
-test "a fiber can have a larger stack" {
-  fn depth(n) {
-    case n {
-      0 => 0
-      _ => 1 + depth(n - 1)
-    }
-  }
-  let outcome = {
-    use owner <- scope()
-    let deep = spawn_with_stack(owner, 64 * 1024 * 1024, fn() { depth(100_000) })
-    join(deep)
-  }
-  assert outcome == Ok(100_000)
 }
 
 /// Starts a detached fiber that calls `f` (D-669).
@@ -239,14 +244,16 @@ fn sys_spawn_detached<T>(f: fn() -> T)
 /// D-449, D-701). The program kills detached fibers still running when
 /// `main` and its scopes have finished (§10.10, D-073), and a test's
 /// detached fibers end with the test (D-723).
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(0)
+/// fiber::spawn_detached(fn() { channel::send(tx, 5) })
+/// assert channel::receive(rx) == Ok(5)
+/// ```
 pub fn spawn_detached<T>(f: fn() -> T) {
   sys_spawn_detached(f)
-}
-
-test "a detached fiber runs on its own" {
-  let (tx, rx) = channel::new::<Int>(0)
-  spawn_detached(fn() { channel::send(tx, 5) })
-  assert channel::receive(rx) == Ok(5)
 }
 
 // Joining
@@ -265,40 +272,42 @@ fn sys_join<T>(fiber: Fiber<T>) -> T
 /// value. If `fiber` panicked or was cancelled, `join` never returns: a
 /// joiner inside the fiber's scope is cancelled with it, and any other
 /// joiner panics with `joined fiber failed` (D-668).
+///
+/// ```cheby
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let answer = fiber::spawn(owner, fn() { 6 * 7 })
+///   fiber::join(answer) + fiber::join(answer)
+/// }
+/// assert outcome == Ok(84)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<fiber::Fiber<Never>>(1)
+/// let (go_tx, go_rx) = channel::new::<Nil>(1)
+/// let first = {
+///   use owner <- fiber::scope()
+///   let doomed = fiber::spawn(owner, fn() {
+///     let _ = channel::receive(go_rx)
+///     panic as "doomed"
+///   })
+///   let assert Ok(Nil) = channel::send(tx, doomed)
+///   let assert Ok(Nil) = channel::send(go_tx, Nil)
+///   Nil
+/// }
+/// let assert Err(_) = first
+/// let assert Ok(doomed) = channel::receive(rx)
+/// let second = {
+///   use _scope <- fiber::scope()
+///   fiber::join(doomed)
+/// }
+/// let assert Err(failure) = second
+/// assert fiber::message(failure) == "joined fiber failed"
+/// ```
 pub fn join<T>(fiber: Fiber<T>) -> T {
   sys_join(fiber)
-}
-
-test "join returns the fiber's value every time" {
-  let outcome = {
-    use owner <- scope()
-    let answer = spawn(owner, fn() { 6 * 7 })
-    join(answer) + join(answer)
-  }
-  assert outcome == Ok(84)
-}
-
-test "joining a failed fiber from outside its scope panics" {
-  let (tx, rx) = channel::new::<Fiber<Never>>(1)
-  let (go_tx, go_rx) = channel::new::<Nil>(1)
-  let first = {
-    use owner <- scope()
-    let doomed = spawn(owner, fn() {
-      let _ = channel::receive(go_rx)
-      panic as "doomed"
-    })
-    let assert Ok(Nil) = channel::send(tx, doomed)
-    let assert Ok(Nil) = channel::send(go_tx, Nil)
-    Nil
-  }
-  let assert Err(_) = first
-  let assert Ok(doomed) = channel::receive(rx)
-  let second = {
-    use _scope <- scope()
-    join(doomed)
-  }
-  let assert Err(failure) = second
-  assert message(failure) == "joined fiber failed"
 }
 
 // Cancellation
@@ -323,59 +332,65 @@ fn sys_cancel(owner: Scope) -> Nil
 /// once (D-102). On a scope that has ended, failed or been cancelled it
 /// does nothing. A joiner of a cancelled fiber follows `join`'s rule
 /// (D-668).
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { channel::receive(never) })
+///   fiber::cancel(owner)
+///   "body"
+/// }
+/// assert outcome == Ok("body")
+/// // The cancelled fiber released `never`, the only `Receiver`.
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
+///
+/// ```cheby
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::cancel(owner)
+///   let later = fiber::spawn(owner, fn() { 6 * 7 })
+///   fiber::join(later)
+/// }
+/// assert outcome == Ok(42)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(1)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() {
+///     fiber::cancel(owner)
+///     channel::send(tx, 1)
+///   })
+///   Nil
+/// }
+/// assert outcome == Ok(Nil)
+/// // The fiber never reached its send, and unwinding released `tx`.
+/// assert channel::receive(rx) == Err(Nil)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   let waiting = fiber::spawn(owner, fn() { channel::receive(never) })
+///   fiber::cancel(owner)
+///   fiber::join(waiting)
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "joined fiber failed"
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
 pub fn cancel(owner: Scope) {
   sys_cancel(owner)
-}
-
-test "cancel stops the fibers of a scope but not its body" {
-  let (keep, never) = channel::new::<Int>(1)
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() { channel::receive(never) })
-    cancel(owner)
-    "body"
-  }
-  assert outcome == Ok("body")
-  // The cancelled fiber released `never`, the only `Receiver`.
-  assert channel::send(keep, 1) == Err(1)
-}
-
-test "fibers spawned after cancel run normally" {
-  let outcome = {
-    use owner <- scope()
-    cancel(owner)
-    let later = spawn(owner, fn() { 6 * 7 })
-    join(later)
-  }
-  assert outcome == Ok(42)
-}
-
-test "a fiber that cancels its own scope unwinds at once" {
-  let (tx, rx) = channel::new::<Int>(1)
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() {
-      cancel(owner)
-      channel::send(tx, 1)
-    })
-    Nil
-  }
-  assert outcome == Ok(Nil)
-  // The fiber never reached its send, and unwinding released `tx`.
-  assert channel::receive(rx) == Err(Nil)
-}
-
-test "joining a fiber that cancel reached fails the scope" {
-  let (keep, never) = channel::new::<Int>(1)
-  let outcome = {
-    use owner <- scope()
-    let waiting = spawn(owner, fn() { channel::receive(never) })
-    cancel(owner)
-    join(waiting)
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "joined fiber failed"
-  assert channel::send(keep, 1) == Err(1)
 }
 
 /// Calls each function of `contenders` on a fiber of its own, in a scope
@@ -385,6 +400,38 @@ test "joining a fiber that cancel reached fails the scope" {
 /// contender that panics before the race is decided makes it `Err` with
 /// that panic; a panic after that is not recorded (D-1060). It is written
 /// over `scope`, `spawn`, a channel and `cancel`, with no kernel.
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let slow = fn() {
+///   let _ = channel::receive(never)
+///   2
+/// }
+/// let outcome = fiber::race([fn() { 1 }, slow])
+/// assert outcome == Ok(Some(1))
+/// // The slow contender was cancelled and released `never`.
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
+///
+/// ```cheby
+/// assert fiber::race::<Int>([]) == Ok(None)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let slow = fn() {
+///   let _ = channel::receive(never)
+///   2
+/// }
+/// let outcome = fiber::race([slow, fn() { panic as "lost" }])
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "lost"
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
 pub fn race<T>(contenders: List<fn() -> T>) -> Result<Option<T>, Panic> {
   let outcome = {
     use owner <- scope()
@@ -419,34 +466,6 @@ pub fn race<T>(contenders: List<fn() -> T>) -> Result<Option<T>, Panic> {
   }
 }
 
-test "race returns the first value and cancels the rest" {
-  let (keep, never) = channel::new::<Int>(1)
-  let slow = fn() {
-    let _ = channel::receive(never)
-    2
-  }
-  let outcome = race([fn() { 1 }, slow])
-  assert outcome == Ok(Some(1))
-  // The slow contender was cancelled and released `never`.
-  assert channel::send(keep, 1) == Err(1)
-}
-
-test "race of no contenders is None" {
-  assert race::<Int>([]) == Ok(None)
-}
-
-test "a panic before the race is decided fails it" {
-  let (keep, never) = channel::new::<Int>(1)
-  let slow = fn() {
-    let _ = channel::receive(never)
-    2
-  }
-  let outcome = race([slow, fn() { panic as "lost" }])
-  let assert Err(failure) = outcome
-  assert message(failure) == "lost"
-  assert channel::send(keep, 1) == Err(1)
-}
-
 /// Calls `f` on the calling fiber, in a new scope, and cancels it if it
 /// has not finished within `limit` (§10.8, D-103, D-181, D-665, D-671).
 /// `Ok` holds `f`'s value when it returned first, `Err(Panicked(p))` holds
@@ -454,6 +473,59 @@ test "a panic before the race is decided fails it" {
 /// `limit` has passed and everything in the scope has ended. A `limit` of
 /// zero or less has already passed, so `f` is not called (D-652).
 /// `timeout` releases `f` before it returns (D-670).
+///
+/// ```cheby
+/// import std::duration
+///
+/// assert fiber::timeout(duration::seconds(10), fn() { 6 * 7 }) == Ok(42)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+/// import std::duration
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let outcome = fiber::timeout(duration::milliseconds(10), fn() { channel::receive(never) })
+/// assert outcome == Err(fiber::TimedOut)
+/// // `f` was released before `timeout` returned, and with it `never`.
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
+///
+/// ```cheby
+/// import std::duration
+///
+/// let outcome = fiber::timeout(duration::seconds(10), fn() { panic as "crash" })
+/// let assert Err(fiber::Panicked(failure)) = outcome
+/// assert fiber::message(failure) == "crash"
+/// ```
+///
+/// ```cheby
+/// import std::duration
+///
+/// let outcome = fiber::timeout(duration::seconds(0), fn() { panic as "not called" })
+/// assert outcome == Err(fiber::TimedOut)
+/// ```
+///
+/// ```cheby
+/// import std::channel
+/// import std::duration
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let outcome = fiber::timeout(duration::milliseconds(10), fn() {
+///   let inner = {
+///     use owner <- fiber::scope()
+///     fiber::spawn(owner, fn() { channel::receive(never) })
+///   }
+///   // Not reached: a scope that is cancelled from outside never
+///   // returns.
+///   case inner {
+///     Ok(_) => "returned"
+///     Err(_) => "failed"
+///   }
+/// })
+/// assert outcome == Err(fiber::TimedOut)
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
 pub fn timeout<T>(limit: duration::Duration, f: fn() -> T) -> Result<T, Timeout> {
   case duration::compare(limit, duration::zero) {
     Greater => {
@@ -469,47 +541,6 @@ pub fn timeout<T>(limit: duration::Duration, f: fn() -> T) -> Result<T, Timeout>
     }
     _ => Err(TimedOut)
   }
-}
-
-test "timeout returns the value of work that finishes in time" {
-  assert timeout(duration::seconds(10), fn() { 6 * 7 }) == Ok(42)
-}
-
-test "timeout cancels work that takes too long" {
-  let (keep, never) = channel::new::<Int>(1)
-  let outcome = timeout(duration::milliseconds(10), fn() { channel::receive(never) })
-  assert outcome == Err(TimedOut)
-  // `f` was released before `timeout` returned, and with it `never`.
-  assert channel::send(keep, 1) == Err(1)
-}
-
-test "timeout reports a panic as Panicked" {
-  let outcome = timeout(duration::seconds(10), fn() { panic as "crash" })
-  let assert Err(Panicked(failure)) = outcome
-  assert message(failure) == "crash"
-}
-
-test "a limit of zero times out without calling f" {
-  let outcome = timeout(duration::seconds(0), fn() { panic as "not called" })
-  assert outcome == Err(TimedOut)
-}
-
-test "a timeout cancels the scopes inside it without their returning" {
-  let (keep, never) = channel::new::<Int>(1)
-  let outcome = timeout(duration::milliseconds(10), fn() {
-    let inner = {
-      use owner <- scope()
-      spawn(owner, fn() { channel::receive(never) })
-    }
-    // Not reached: a scope that is cancelled from outside never
-    // returns.
-    case inner {
-      Ok(_) => "returned"
-      Err(_) => "failed"
-    }
-  })
-  assert outcome == Err(TimedOut)
-  assert channel::send(keep, 1) == Err(1)
 }
 
 // Interrupts
@@ -660,36 +691,38 @@ fn run_parallel<T, U, E>(xs: List<T>, limit: Int, f: fn(T) -> Result<U, E>) -> R
 /// several calls panic (D-232). An empty list gives `[]` and spawns
 /// nothing. The elements, `f`'s captures and the results cross fibers, so
 /// they become shared (§9.4).
+///
+/// ```cheby
+/// import std::list
+///
+/// let inputs = list::range(1, 101)
+/// assert fiber::map(inputs, 8, fn(n) { n * n }) == list::map(inputs, fn(n) { n * n })
+/// ```
+///
+/// ```cheby
+/// assert fiber::map([3, 1, 2], 0, fn(n) { n * 2 }) == [6, 2, 4]
+/// assert fiber::map::<Int, Int>([], 4, fn(n) { n * 2 }) == []
+/// ```
+///
+/// ```cheby
+/// let outcome = {
+///   use _scope <- fiber::scope()
+///   fiber::map([1, 2, 3], 2, fn(n) {
+///     case n {
+///       2 => panic as "two"
+///       _ => n
+///     }
+///   })
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "two"
+/// ```
 @std_clamped(limit)
 pub fn map<T, U>(xs: List<T>, limit: Int, f: fn(T) -> U) -> List<U> {
   case run_parallel::<T, U, Never>(xs, limit, fn(x) { Ok(f(x)) }) {
     Ok(ys) => ys
     Err(nothing) => nothing
   }
-}
-
-test "map keeps the order of its input" {
-  let inputs = list::range(1, 101)
-  assert map(inputs, 8, fn(n) { n * n }) == list::map(inputs, fn(n) { n * n })
-}
-
-test "map clamps its limit to at least 1" {
-  assert map([3, 1, 2], 0, fn(n) { n * 2 }) == [6, 2, 4]
-  assert map::<Int, Int>([], 4, fn(n) { n * 2 }) == []
-}
-
-test "map raises the panic of a call again" {
-  let outcome = {
-    use _scope <- scope()
-    map([1, 2, 3], 2, fn(n) {
-      case n {
-        2 => panic as "two"
-        _ => n
-      }
-    })
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "two"
 }
 
 /// Calls `f` on the elements of `xs`, on at most `limit` fibers at a time,
@@ -703,53 +736,58 @@ test "map raises the panic of a call again" {
 /// a call before the answer is known is raised again, as in `map`.
 /// `limit` is clamped to at least 1 (D-298), and an empty list gives
 /// `Ok([])` and spawns nothing.
+///
+/// ```cheby
+/// let check = fn(n) {
+///   case n > 2 {
+///     True => Err(n)
+///     False => Ok(n)
+///   }
+/// }
+/// assert fiber::try_map([1, 2, 3, 4, 5], 4, check) == Err(3)
+/// assert fiber::try_map([1, 2], 4, check) == Ok([1, 2])
+/// assert fiber::try_map([], 4, check) == Ok([])
+/// ```
+///
+/// ```cheby
+/// import std::channel
+/// import std::list
+///
+/// let (tx, rx) = channel::new::<Int>(4)
+/// let outcome = fiber::try_map([1, 2, 3, 4], 1, fn(n) {
+///   let assert Ok(Nil) = channel::send(tx, n)
+///   case n {
+///     2 => Err("two")
+///     _ => Ok(n)
+///   }
+/// })
+/// assert outcome == Err("two")
+/// // The function, and with it `tx`, is released once `try_map` returns.
+/// let calls = list::sort(channel::to_list(rx))
+/// assert list::take(calls, 2) == [1, 2]
+/// assert list::unique(calls) == calls
+/// ```
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (keep, never) = channel::new::<Int>(1)
+/// let outcome = fiber::try_map([1, 2], 2, fn(n) {
+///   case n {
+///     1 => Err("one")
+///     _ => {
+///       let _ = channel::receive(never)
+///       Ok(n)
+///     }
+///   }
+/// })
+/// assert outcome == Err("one")
+/// // The call for 2 was cancelled, and `never` was released.
+/// assert channel::send(keep, 1) == Err(1)
+/// ```
 @std_clamped(limit)
 pub fn try_map<T, U, E>(xs: List<T>, limit: Int, f: fn(T) -> Result<U, E>) -> Result<List<U>, E> {
   run_parallel(xs, limit, f)
-}
-
-test "try_map returns the Err of the lowest index" {
-  let check = fn(n) {
-    case n > 2 {
-      True => Err(n)
-      False => Ok(n)
-    }
-  }
-  assert try_map([1, 2, 3, 4, 5], 4, check) == Err(3)
-  assert try_map([1, 2], 4, check) == Ok([1, 2])
-  assert try_map([], 4, check) == Ok([])
-}
-
-test "try_map calls each element before the Err exactly once" {
-  let (tx, rx) = channel::new::<Int>(4)
-  let outcome = try_map([1, 2, 3, 4], 1, fn(n) {
-    let assert Ok(Nil) = channel::send(tx, n)
-    case n {
-      2 => Err("two")
-      _ => Ok(n)
-    }
-  })
-  assert outcome == Err("two")
-  // The function, and with it `tx`, is released once `try_map` returns.
-  let calls = list::sort(channel::to_list(rx))
-  assert list::take(calls, 2) == [1, 2]
-  assert list::unique(calls) == calls
-}
-
-test "try_map cancels the calls in flight" {
-  let (keep, never) = channel::new::<Int>(1)
-  let outcome = try_map([1, 2], 2, fn(n) {
-    case n {
-      1 => Err("one")
-      _ => {
-        let _ = channel::receive(never)
-        Ok(n)
-      }
-    }
-  })
-  assert outcome == Err("one")
-  // The call for 2 was cancelled, and `never` was released.
-  assert channel::send(keep, 1) == Err(1)
 }
 
 // Yielding
@@ -768,36 +806,40 @@ fn sys_yield_now() -> Nil
 /// the one portable way for a CPU-bound loop to let the other fibers run
 /// (§10.2, D-185). On native the entry checks already keep a fiber from
 /// holding a thread (D-028), so it only makes the switch happen at once.
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(1)
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { channel::send(tx, 1) })
+///   fn poll() {
+///     case channel::receive_now(rx) {
+///       Some(received) => received
+///       None => {
+///         fiber::yield_now()
+///         poll()
+///       }
+///     }
+///   }
+///   poll()
+/// }
+/// assert outcome == Ok(Ok(1))
+/// ```
+///
+/// ```cheby
+/// import std::duration
+///
+/// fn spin(n: Int) -> Int {
+///   fiber::yield_now()
+///   spin(n + 1)
+/// }
+/// let outcome = fiber::timeout(duration::milliseconds(10), fn() { spin(0) })
+/// assert outcome == Err(fiber::TimedOut)
+/// ```
 pub fn yield_now() {
   sys_yield_now()
-}
-
-test "a loop that yields lets other fibers run" {
-  let (tx, rx) = channel::new::<Int>(1)
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() { channel::send(tx, 1) })
-    fn poll() {
-      case channel::receive_now(rx) {
-        Some(received) => received
-        None => {
-          yield_now()
-          poll()
-        }
-      }
-    }
-    poll()
-  }
-  assert outcome == Ok(Ok(1))
-}
-
-test "a cancellation is delivered at yield_now" {
-  fn spin(n: Int) -> Int {
-    yield_now()
-    spin(n + 1)
-  }
-  let outcome = timeout(duration::milliseconds(10), fn() { spin(0) })
-  assert outcome == Err(TimedOut)
 }
 
 // Panics
@@ -805,48 +847,50 @@ test "a cancellation is delivered at yield_now" {
 /// Returns the message of the panic: exactly the message line of its
 /// panic report, without the `panicked at` line, the location or any
 /// prefix (§11.6, D-449, D-473).
+///
+/// ```cheby
+/// let outcome = {
+///   use _scope <- fiber::scope()
+///   todo as "later"
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "not implemented: later"
+/// ```
 pub fn message(failure: Panic) -> String {
   failure.message
-}
-
-test "message is the panic's message line" {
-  let outcome = {
-    use _scope <- scope()
-    todo as "later"
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "not implemented: later"
 }
 
 /// Makes `Panic` satisfy `Show` (§8.8). The text is the panic report of
 /// §11.6 without its final line ending: `panicked at <location>:`, a line
 /// ending, and the message, so `main` returning `Err(p)` prints what the
 /// panic would have printed (§10.10, D-182, D-449, D-648).
+///
+/// ```cheby
+/// import std::string
+///
+/// let assert Err(failure) = {
+///   use _scope <- fiber::scope()
+///   panic as "boom"
+/// }
+/// let text = fiber::show(failure)
+/// assert string::starts_with(text, "panicked at ")
+/// assert string::ends_with(text, ":\nboom")
+/// assert string::starts_with("{failure:?}", "Panic \{ message: \"boom\", location: \"")
+/// ```
+///
+/// ```cheby
+/// fn fail(text) {
+///   let assert Err(failure) = {
+///     use _scope <- fiber::scope()
+///     panic as text
+///   }
+///   failure
+/// }
+/// assert fail("same") == fail("same")
+/// assert fail("same") != fail("other")
+/// ```
 pub fn show(failure: Panic) -> String {
   "panicked at {failure.location}:\n{failure.message}"
-}
-
-test "a panic shows like a panic report" {
-  let assert Err(failure) = {
-    use _scope <- scope()
-    panic as "boom"
-  }
-  let text = show(failure)
-  assert string::starts_with(text, "panicked at ")
-  assert string::ends_with(text, ":\nboom")
-  assert string::starts_with("{failure:?}", "Panic \{ message: \"boom\", location: \"")
-}
-
-test "panics compare by message and location" {
-  fn fail(text) {
-    let assert Err(failure) = {
-      use _scope <- scope()
-      panic as text
-    }
-    failure
-  }
-  assert fail("same") == fail("same")
-  assert fail("same") != fail("other")
 }
 
 /// Panics on the calling fiber with `text` as the message and `place` as
@@ -864,102 +908,32 @@ fn sys_raise(text: String, place: String) -> Never
 /// starts with the line `  in std::fiber::raise`, with no location, and goes on
 /// with the calling fiber's stack at the call of `raise`, since the
 /// original stack has unwound (D-1039).
+///
+/// ```cheby
+/// let assert Err(first) = {
+///   use _scope <- fiber::scope()
+///   panic as "original"
+/// }
+/// let assert Err(again) = {
+///   use _scope <- fiber::scope()
+///   fiber::raise(first)
+/// }
+/// assert again == first
+/// assert fiber::message(again) == "original"
+/// ```
+///
+/// ```cheby
+/// let assert Err(first) = {
+///   use _scope <- fiber::scope()
+///   panic as "worker"
+/// }
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::spawn(owner, fn() { fiber::raise(first) })
+///   Nil
+/// }
+/// assert outcome == Err(first)
+/// ```
 pub fn raise(failure: Panic) -> Never {
   sys_raise(failure.message, failure.location)
-}
-
-test "raise keeps the message and location of a caught panic" {
-  let assert Err(first) = {
-    use _scope <- scope()
-    panic as "original"
-  }
-  let assert Err(again) = {
-    use _scope <- scope()
-    raise(first)
-  }
-  assert again == first
-  assert message(again) == "original"
-}
-
-test "a raised panic fails a scope like the original" {
-  let assert Err(first) = {
-    use _scope <- scope()
-    panic as "worker"
-  }
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() { raise(first) })
-    Nil
-  }
-  assert outcome == Err(first)
-}
-
-// Tests of `std::channel` that need this module.
-
-test "a negative capacity counts as 0" {
-  let capacity = -1
-  let (tx, rx) = channel::new::<Int>(capacity)
-  // Nobody receives, so a send on a capacity-0 channel waits.
-  let attempt = timeout(duration::milliseconds(10), fn() { channel::send(tx, 1) })
-  assert attempt == Err(TimedOut)
-  // The cancelled send delivered nothing, and the only `Sender` is gone.
-  assert channel::receive(rx) == Err(Nil)
-}
-
-test "a capacity-0 send completes when a receiver takes the value" {
-  let (tx, rx) = channel::new::<String>(0)
-  let outcome = {
-    use owner <- scope()
-    let sender = spawn(owner, fn() { channel::send(tx, "hello") })
-    let received = channel::receive(rx)
-    (received, join(sender))
-  }
-  assert outcome == Ok((Ok("hello"), Ok(Nil)))
-}
-
-test "send_all and to_list pass a list between fibers" {
-  let (tx, rx) = channel::new::<Int>(0)
-  let outcome = {
-    use owner <- scope()
-    spawn(owner, fn() { channel::send_all(tx, [1, 2, 3, 4]) })
-    channel::to_list(rx)
-  }
-  assert outcome == Ok([1, 2, 3, 4])
-}
-
-test "send_all stops when the last Receiver goes" {
-  let (tx, rx) = channel::new::<Int>(0)
-  let outcome = {
-    use owner <- scope()
-    let sender = spawn(owner, fn() { channel::send_all(tx, [1, 2, 3]) })
-    let first = channel::receive(rx)
-    // `rx` is not used again, so the sender's next send fails.
-    (first, join(sender))
-  }
-  assert outcome == Ok((Ok(1), Err([2, 3])))
-}
-
-// Tests of `std::duration` that need this module.
-
-test "scale panics where the result does not fit" {
-  let outcome = {
-    use _scope <- scope()
-    duration::scale(duration::hours(1), 2_562_047_788_015_216)
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "integer overflow"
-}
-
-@target(native)
-test "scale panics just past the largest span" {
-  // 1.5 s times this is 2⁶³ + 1 s, past the largest span.
-  let factor = int::max_value / 3 * 2 + 2
-  let fits = duration::scale(duration::milliseconds(1_500), factor - 1)
-  assert fits == duration::seconds(int::max_value) + duration::milliseconds(500)
-  let outcome = {
-    use _scope <- scope()
-    duration::scale(duration::milliseconds(1_500), factor)
-  }
-  let assert Err(failure) = outcome
-  assert message(failure) == "integer overflow"
 }

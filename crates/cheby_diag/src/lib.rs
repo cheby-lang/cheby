@@ -28,5 +28,7 @@ pub use render::{
     Colors, render, render_all, render_all_with, render_tool_error, render_tool_help, render_with,
     strip_colors,
 };
-pub use source::{FileTooLarge, LineCol, LineIndex, Location, SourceFile, SourceMap, display_path};
+pub use source::{
+    FileTooLarge, LineCol, LineIndex, LineOrigin, Location, SourceFile, SourceMap, display_path,
+};
 pub use text::{FileId, Span, TextRange, TextSize};

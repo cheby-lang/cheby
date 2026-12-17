@@ -821,8 +821,8 @@ mod tests {
     }
 
     /// `std::gen` imports exactly the modules of D-1823, and through them
-    /// only `std::bigint`, which `std::int` imports (D-2106), `std::bool`,
-    /// `std::ops` and `std::order` besides. Nothing it
+    /// only `std::bigint`, which `std::int` imports (D-2106), and `std::ops`
+    /// besides. Nothing it
     /// reaches imports `std::fiber`, `std::channel`, `std::context` or
     /// `std::duration`, nor `std::gen`, an area module or `std::property`,
     /// so a program that imports it loads no more (D-1823, D-2018). And
@@ -839,11 +839,7 @@ mod tests {
         direct.sort_unstable();
         assert_eq!(direct, pinned);
         let closure = std_closure("gen");
-        let mut expected: Vec<&str> = pinned
-            .iter()
-            .chain(&["bigint", "bool", "ops", "order"])
-            .copied()
-            .collect();
+        let mut expected: Vec<&str> = pinned.iter().chain(&["bigint", "ops"]).copied().collect();
         expected.sort_unstable();
         assert_eq!(closure, expected);
         for banned in ["fiber", "channel", "context", "duration", "gen", "property"] {
@@ -992,7 +988,6 @@ mod tests {
         let pinned = [
             "base64",
             "bigint",
-            "bool",
             "bytes",
             "channel",
             "context",
@@ -1018,7 +1013,6 @@ mod tests {
             "list",
             "map",
             "net",
-            "nil",
             "ops",
             "option",
             "order",
@@ -1116,10 +1110,9 @@ mod tests {
     fn property_imports_are_pinned() {
         let closure = std_closure("property");
         let pinned = [
-            "base64", "bigint", "bool", "bytes", "channel", "context", "duration", "f32", "fiber",
-            "float", "gen", "hex", "i16", "i32", "i64", "i8", "int", "io", "list", "map", "nil",
-            "ops", "option", "order", "random", "result", "set", "string", "u16", "u32", "u64",
-            "u8",
+            "base64", "bigint", "bytes", "channel", "context", "duration", "f32", "fiber", "float",
+            "gen", "hex", "i16", "i32", "i64", "i8", "int", "io", "list", "map", "ops", "option",
+            "order", "random", "result", "set", "string", "u16", "u32", "u64", "u8",
         ];
         assert_eq!(closure, pinned);
         assert!(!closure.contains(&"property"), "{closure:?}");
@@ -1331,13 +1324,215 @@ mod tests {
         problems
     }
 
+    /// A `test` block of a page of the stdlib spec.
+    struct PageTest<'a> {
+        /// The names in backticks of the heading it stands under.
+        heading: Vec<String>,
+        name: &'a str,
+        /// The lines of its body, without the block's indentation.
+        body: Vec<&'a str>,
+    }
+
+    /// The `test` blocks of a page.
+    fn page_tests(page: &str) -> Vec<PageTest<'_>> {
+        let mut out = Vec::new();
+        let mut heading: Vec<String> = Vec::new();
+        let mut in_code = false;
+        let mut lines = page.lines();
+        while let Some(line) = lines.next() {
+            if line.starts_with("```") {
+                in_code = !in_code;
+            } else if !in_code && line.starts_with('#') {
+                heading = line
+                    .split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .map(str::to_owned)
+                    .collect();
+            } else if in_code && let [name] = test_names(line).as_slice() {
+                out.push(PageTest {
+                    heading: heading.clone(),
+                    name,
+                    body: lines
+                        .by_ref()
+                        .take_while(|line| *line != "}")
+                        .map(|line| line.strip_prefix("  ").unwrap_or(line))
+                        .collect(),
+                });
+            }
+        }
+        out
+    }
+
+    /// The names of a module's `pub` items.
+    fn public_names(source: &str) -> Vec<String> {
+        use cheby_syntax::ast::{AstNode as _, AstToken as _, Visibility};
+        let parse = cheby_syntax::parse(cheby_diag::FileId::new(0), source.into());
+        let file = cheby_syntax::ast::SourceFile::cast(parse.tree().root()).unwrap();
+        file.items()
+            .filter(|item| item.visibility().is_some_and(Visibility::is_pub))
+            .filter_map(|item| item.name().map(|name| name.text().to_owned()))
+            .collect()
+    }
+
+    /// The examples in a module's doc comments: what each documents, and
+    /// its lines.
+    fn doc_examples(source: &str) -> Vec<(String, Vec<String>)> {
+        let parse = cheby_syntax::parse(cheby_diag::FileId::new(0), source.into());
+        let mut diagnostics = Vec::new();
+        let found = crate::examples::code_of(parse.tree(), &mut diagnostics);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        found
+    }
+
+    /// Whether the last lines of `code` are `body`. Before them are the
+    /// example's imports and the items it needs.
+    fn ends_with_lines(code: &[String], body: &[&str]) -> bool {
+        code.len() >= body.len()
+            && code
+                .iter()
+                .rev()
+                .zip(body.iter().rev())
+                .all(|(a, b)| a == b)
+    }
+
+    /// The declarations of a page: each item's name and its declaration,
+    /// from the code blocks and, on the pages of the sized numbers, from the
+    /// table of the functions.
+    fn page_signatures(page: &str) -> Vec<(String, String)> {
+        let mut declared: Vec<String> = Vec::new();
+        let mut in_code = false;
+        let mut open = false;
+        for line in page.lines() {
+            if line.starts_with("```") {
+                in_code = !in_code;
+                open = false;
+            } else if in_code {
+                if line.starts_with("pub ") {
+                    declared.push(line.to_owned());
+                    open = true;
+                } else if line.is_empty()
+                    || line.starts_with(['@', '/'])
+                    || line.starts_with("test ")
+                {
+                    open = false;
+                } else if open && let Some(last) = declared.last_mut() {
+                    last.push(' ');
+                    last.push_str(line);
+                }
+            } else if let Some((_, rest)) = line.split_once("| `pub ")
+                && let Some((declaration, _)) = rest.split_once('`')
+            {
+                declared.push(format!("pub {declaration}"));
+            }
+        }
+        declared
+            .into_iter()
+            .filter_map(|declaration| {
+                let name = declaration
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .find(|word| {
+                        !matches!(
+                            *word,
+                            "pub" | "exposed" | "fn" | "type" | "const" | "interface" | "alias"
+                        )
+                    })?
+                    .to_owned();
+                Some((name, declaration))
+            })
+            .collect()
+    }
+
+    /// A declaration without what a page and `cheby doc` may write in two
+    /// ways: white space and trailing commas, the module before a type's
+    /// name, which depends on the reader's imports, `-> Nil` in a function
+    /// type, a constant's value, and the `pub` of a builtin type.
+    fn bare_signature(declaration: &str) -> String {
+        use cheby_syntax::SyntaxKind;
+        let declaration = declaration
+            .strip_prefix("pub ")
+            .filter(|rest| rest.starts_with("type ") || rest.starts_with("exposed "))
+            .unwrap_or(declaration);
+        let lexed = cheby_syntax::lexer::lex(cheby_diag::FileId::new(0), declaration);
+        let tokens: Vec<(SyntaxKind, &str)> = (0..lexed.len())
+            .map(|at| (lexed.kind(at), lexed.text(declaration, at)))
+            .filter(|(kind, _)| !kind.is_trivia() && *kind != SyntaxKind::NEWLINE)
+            .collect();
+        let is_const = declaration.starts_with("pub const ");
+        let mut out: Vec<&str> = Vec::new();
+        for (at, &(kind, text)) in tokens.iter().enumerate() {
+            let next = tokens.get(at.saturating_add(1)).map(|&(_, text)| text);
+            let after = tokens.get(at.saturating_add(2)).map(|&(_, text)| text);
+            let is_type = after.is_some_and(|name| name.starts_with(char::is_uppercase));
+            if is_const && text == "=" {
+                break;
+            }
+            if text == "," && matches!(next, Some(")" | "}" | "]" | ">"))
+                || text == "::"
+                || kind == SyntaxKind::LOWER_IDENT && next == Some("::") && is_type
+            {
+                continue;
+            }
+            out.push(text);
+        }
+        let mut text = out.join(" ");
+        // The result of the function itself is written; those of its
+        // parameters may be left out.
+        for end in [" )", " ,", " >"] {
+            text = text.replace(&format!(" -> Nil{end}"), end);
+        }
+        text
+    }
+
+    /// The pages of `docs/stdlib` declare what `cheby doc` shows of each
+    /// shipped module: the same items, with the same signatures (D-220,
+    /// D-349, D-2445).
+    #[test]
+    fn stdlib_pages_declare_what_cheby_doc_shows() {
+        use cheby_iface::{DefKind, Globals};
+        let base = crate::analysis::StdBase::build(std::sync::Arc::new(Globals::new())).unwrap();
+        let mut pages = Vec::new();
+        module_files(&repo().join("docs/stdlib"), "", ".md", &mut pages);
+        let mut problems = Vec::new();
+        let mut compared = 0_usize;
+        for module in pages.iter().filter(|module| find(module).is_some()) {
+            let file = format!("docs/stdlib/{}.md", module.replace("::", "/"));
+            let page = page_signatures(&std::fs::read_to_string(repo().join(&file)).unwrap());
+            let path = format!("std::{module}");
+            let items = base.index().items.iter().filter(|item| {
+                item.module == path
+                    && !matches!(
+                        item.kind,
+                        DefKind::Ctor | DefKind::InterfaceFn | DefKind::Test
+                    )
+            });
+            for item in items {
+                compared += 1;
+                let name = item.key.text();
+                let shown = bare_signature(&item.signature);
+                let written: Vec<String> = page
+                    .iter()
+                    .filter(|(declared, _)| declared == name)
+                    .map(|(_, declaration)| bare_signature(declaration))
+                    .collect();
+                if !written.contains(&shown) {
+                    problems.push(format!(
+                        "{file}: {path}::{name} is {shown}, not {written:?}"
+                    ));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+        assert!(compared > 1_300, "{compared} items");
+    }
+
     /// Every test of the stdlib spec for a shipped module is in `std/`
     /// (H3, D-479), unless [`PENDING_SPEC_TESTS`] lists it for the
-    /// milestone in effect (D-728). The check is per module: a page's test
-    /// counts only in the page's module, or in a module that imports it,
-    /// where a test that needs that module lives (D-145, D-630). Two of
-    /// those are renamed there, because `std::list` holds both and test
-    /// names are unique in a module.
+    /// milestone in effect (D-728). One under a heading that names items of
+    /// the module is an example in the doc comment of one of them, with the
+    /// same text (D-2439). Any other is a `test` block of the same name in
+    /// the page's module, or in a module that imports it, where a test that
+    /// needs that module lives (D-145, D-630).
     #[test]
     fn stdlib_spec_tests_are_in_std() {
         const RENAMED: &[(&str, &str, &str)] = &[
@@ -1367,20 +1562,38 @@ mod tests {
             })
             .collect();
         let mut tests = Vec::new();
+        let mut of_items = 0_usize;
         for (module, page) in &pages {
-            for name in test_names(page) {
-                let wanted = RENAMED
+            let shipped = find(module).unwrap();
+            let items = public_names(shipped.source);
+            let examples = doc_examples(shipped.source);
+            for test in page_tests(page) {
+                let documented: Vec<&str> = test
+                    .heading
                     .iter()
-                    .find(|(m, n, _)| *m == module.as_str() && *n == name)
-                    .map_or(name, |(_, _, renamed)| *renamed);
-                let present = spec_test_present(STD_MODULES, module, wanted);
+                    .map(String::as_str)
+                    .filter(|name| items.iter().any(|item| item == name))
+                    .collect();
+                let present = if documented.is_empty() {
+                    let wanted = RENAMED
+                        .iter()
+                        .find(|(m, n, _)| *m == module.as_str() && *n == test.name)
+                        .map_or(test.name, |(_, _, renamed)| *renamed);
+                    spec_test_present(STD_MODULES, module, wanted)
+                } else {
+                    of_items += 1;
+                    examples.iter().any(|(item, code)| {
+                        documented.contains(&item.as_str()) && ends_with_lines(code, &test.body)
+                    })
+                };
                 tests.push(SpecTest {
                     module,
-                    name,
+                    name: test.name,
                     present,
                 });
             }
         }
+        assert!(of_items > 900, "{of_items} examples of items");
         let problems = spec_test_problems(&tests, PENDING_SPEC_TESTS, milestone_in_effect());
         assert!(problems.is_empty(), "{problems:#?}");
         assert!(tests.len() > 300, "{} spec tests", tests.len());

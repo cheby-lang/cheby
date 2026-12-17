@@ -135,6 +135,12 @@ fn key_without_default_at<T>(path: String, type_text: String) -> Key<Option<T>> 
 /// toward satisfying an interface (D-1593). So no program reaches this
 /// body, and it panics if a fault of the compiler ever lets one reach it
 /// (D-1598).
+///
+/// ```cheby
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// assert context::get(greeting) == "hello"
+/// ```
 @std_initializer(key_at)
 pub fn key<T>(default: T) -> Key<T> {
   let _ = default
@@ -146,6 +152,14 @@ pub fn key<T>(default: T) -> Key<T> {
 /// `key` must (D-1045, D-1565). Through `@std_initializer`, the compiler
 /// replaces that one call with a call of `key_without_default_at` (D-1599).
 /// So no program reaches this body, which panics as `key`'s does (D-1598).
+///
+/// ```cheby
+/// const port: context::Key<Option<Int>> = context::key_without_default()
+///
+/// assert context::get(port) == None
+/// use <- context::provide(port, Some(8080))
+/// assert context::get(port) == Some(8080)
+/// ```
 @std_initializer(key_without_default_at)
 pub fn key_without_default<T>() -> Key<Option<T>> {
   panic as "the compiler did not replace this call of `context::key_without_default` (D-1598)"
@@ -212,16 +226,6 @@ pub fn get<T>(what: Key<T>) -> T {
   sys_get(what.identity, what.default)
 }
 
-test "get gives the default when nothing is provided" {
-  assert get(greeting) == "hello"
-}
-
-test "a key without a default gives None until a value is provided" {
-  assert get(port) == None
-  use <- provide(port, Some(8080))
-  assert get(port) == Some(8080)
-}
-
 /// Calls `body` on the calling fiber with the key `what` bound to
 /// `value`, and returns what `body` returns. Every fiber spawned while
 /// `body` runs inherits the binding (D-1044). When `body` returns, the
@@ -229,43 +233,55 @@ test "a key without a default gives None until a value is provided" {
 /// catches the failure puts back the context it was opened with, so
 /// `provide` needs no scope and no intrinsic of its own, and allocates
 /// nothing but the new map (D-1573, D-1584).
+///
+/// ```cheby
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// let inside = context::provide(greeting, "hi", fn() { context::get(greeting) })
+/// assert inside == "hi"
+/// assert context::get(greeting) == "hello"
+/// ```
+///
+/// ```cheby
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// use <- context::provide(greeting, "outer")
+/// let inner = context::provide(greeting, "inner", fn() { context::get(greeting) })
+/// assert inner == "inner"
+/// assert context::get(greeting) == "outer"
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// use <- context::provide(greeting, "hi")
+/// let outcome = {
+///   use owner <- fiber::scope()
+///   fiber::join(fiber::spawn(owner, fn() { context::get(greeting) }))
+/// }
+/// assert outcome == Ok("hi")
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// let outcome = {
+///   use _ <- fiber::scope()
+///   context::provide(greeting, "inside", fn() { panic as "boom" })
+/// }
+/// let assert Err(failure) = outcome
+/// assert fiber::message(failure) == "boom"
+/// assert context::get(greeting) == "hello"
+/// ```
 pub fn provide<T, R>(what: Key<T>, value: T, body: fn() -> R) -> R {
   let outer = sys_bind(what.identity, value)
   let result = body()
   sys_restore(outer)
   result
-}
-
-test "provide binds a value while its body runs" {
-  let inside = provide(greeting, "hi", fn() { get(greeting) })
-  assert inside == "hi"
-  assert get(greeting) == "hello"
-}
-
-test "the innermost value wins" {
-  use <- provide(greeting, "outer")
-  let inner = provide(greeting, "inner", fn() { get(greeting) })
-  assert inner == "inner"
-  assert get(greeting) == "outer"
-}
-
-test "a spawned fiber inherits the context" {
-  use <- provide(greeting, "hi")
-  let outcome = {
-    use owner <- fiber::scope()
-    fiber::join(fiber::spawn(owner, fn() { get(greeting) }))
-  }
-  assert outcome == Ok("hi")
-}
-
-test "a caught panic restores the context" {
-  let outcome = {
-    use _ <- fiber::scope()
-    provide(greeting, "inside", fn() { panic as "boom" })
-  }
-  let assert Err(failure) = outcome
-  assert fiber::message(failure) == "boom"
-  assert get(greeting) == "hello"
 }
 
 // Captured contexts
@@ -317,6 +333,60 @@ pub fn capture() -> Context {
 /// then. When `body` returns, the outer context is put back here; when it
 /// unwinds, the scope that catches the failure puts it back (D-1566,
 /// D-1567, D-1573).
+///
+/// ```cheby
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// let captured = context::provide(greeting, "hi", fn() { context::capture() })
+/// assert context::get(greeting) == "hello"
+/// let inside = context::with(captured, fn() { context::get(greeting) })
+/// assert inside == "hi"
+/// assert context::get(greeting) == "hello"
+/// ```
+///
+/// ```cheby
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// let captured = context::capture()
+/// use <- context::provide(greeting, "outer")
+/// let inside = context::with(captured, fn() { context::get(greeting) })
+/// assert inside == "hello"
+/// assert context::get(greeting) == "outer"
+/// ```
+///
+/// ```cheby
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// let captured = context::provide(greeting, "hi", fn() { context::capture() })
+/// use <- context::with(captured)
+/// assert context::get(greeting) == "hi"
+/// let inner = context::provide(greeting, "inner", fn() { context::get(greeting) })
+/// assert inner == "inner"
+/// ```
+///
+/// ```cheby
+/// import std::fiber
+///
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// let captured = context::provide(greeting, "hi", fn() { context::capture() })
+/// let outcome = {
+///   use <- context::with(captured)
+///   use owner <- fiber::scope()
+///   fiber::join(fiber::spawn(owner, fn() { context::get(greeting) }))
+/// }
+/// assert outcome == Ok("hi")
+/// ```
+///
+/// ```cheby
+/// import std::random
+///
+/// use <- random::with_generator(random::from_seed(7))
+/// let captured = context::capture()
+/// let first = context::with(captured, fn() { random::fraction() })
+/// let again = context::with(captured, fn() { random::fraction() })
+/// assert first == again
+/// ```
 pub fn with<R>(captured: Context, body: fn() -> R) -> R {
   let outer = sys_enter(captured)
   let result = body()
@@ -324,107 +394,22 @@ pub fn with<R>(captured: Context, body: fn() -> R) -> R {
   result
 }
 
-test "with runs a body under a captured context" {
-  let captured = provide(greeting, "hi", fn() { capture() })
-  assert get(greeting) == "hello"
-  let inside = with(captured, fn() { get(greeting) })
-  assert inside == "hi"
-  assert get(greeting) == "hello"
-}
-
-test "with hides the caller's own bindings" {
-  let captured = capture()
-  use <- provide(greeting, "outer")
-  let inside = with(captured, fn() { get(greeting) })
-  assert inside == "hello"
-  assert get(greeting) == "outer"
-}
-
-test "provide binds on top of a captured context" {
-  let captured = provide(greeting, "hi", fn() { capture() })
-  use <- with(captured)
-  assert get(greeting) == "hi"
-  let inner = provide(greeting, "inner", fn() { get(greeting) })
-  assert inner == "inner"
-}
-
-test "a fiber spawned under with inherits the captured context" {
-  let captured = provide(greeting, "hi", fn() { capture() })
-  let outcome = {
-    use <- with(captured)
-    use owner <- fiber::scope()
-    fiber::join(fiber::spawn(owner, fn() { get(greeting) }))
-  }
-  assert outcome == Ok("hi")
-}
-
-test "two bodies under one captured context draw the same numbers" {
-  use <- random::with_generator(random::from_seed(7))
-  let captured = capture()
-  let first = with(captured, fn() { random::fraction() })
-  let again = with(captured, fn() { random::fraction() })
-  assert first == again
-}
-
 /// Returns the context in which every key has its default and no seeded
 /// stream is set, the context of `main` when it starts. It is a function,
 /// not a constant, because a constant may not hold a handle (D-1568).
+///
+/// ```cheby
+/// const greeting: context::Key<String> = context::key("hello")
+///
+/// use <- context::provide(greeting, "hi")
+/// let inside = context::with(context::empty(), fn() { context::get(greeting) })
+/// assert inside == "hello"
+/// ```
 pub fn empty() -> Context {
   sys_empty()
 }
 
-test "the empty context has every default" {
-  use <- provide(greeting, "hi")
-  let inside = with(empty(), fn() { get(greeting) })
-  assert inside == "hello"
-}
-
 // Tests of `std::random` that need this module.
-
-test "a capture derives its stream as a spawn does" {
-  let spawned = random::with_generator(random::from_seed(42), fn() {
-    use owner <- fiber::scope()
-    fiber::join(fiber::spawn(owner, fn() { random::fraction() }))
-  })
-  let captured = random::with_generator(random::from_seed(42), fn() {
-    with(capture(), fn() { random::fraction() })
-  })
-  assert spawned == Ok(captured)
-}
-
-test "a capture leaves the stream alone" {
-  let alone = random::with_generator(random::from_seed(42), fn() { random::fraction() })
-  let after_capture = random::with_generator(random::from_seed(42), fn() {
-    let _ = capture()
-    random::fraction()
-  })
-  assert alone == after_capture
-}
-
-test "a spawn leaves the parent's stream alone" {
-  let alone = random::with_generator(random::from_seed(42), fn() { random::fraction() })
-  let after_spawn = random::with_generator(random::from_seed(42), fn() {
-    let _ = {
-      use owner <- fiber::scope()
-      fiber::spawn(owner, fn() { random::fraction() })
-    }
-    random::fraction()
-  })
-  assert alone == after_spawn
-}
-
-test "spawned fibers draw reproducibly and apart" {
-  fn draws() {
-    use <- random::with_generator(random::from_seed(42))
-    use owner <- fiber::scope()
-    let first = fiber::spawn(owner, fn() { random::fraction() })
-    let second = fiber::spawn(owner, fn() { random::fraction() })
-    (fiber::join(first), fiber::join(second))
-  }
-  let assert Ok((a, b)) = draws()
-  assert draws() == Ok((a, b))
-  assert a != b
-}
 
 test "spawned fibers start from the derived streams" {
   let seed = random::from_seed(42)

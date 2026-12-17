@@ -1,0 +1,16 @@
+error[E0082]: unknown word `no-run` in the tag of an example
+  --> tests/ui/13-tooling/doc_examples/invalid_tag.cheby:10:5
+   |
+10 | /// ```cheby no-run
+   |     ^^^^^^^^^^^^^^^
+   |
+   = help: after `cheby` come `no_run`, `should_panic`, `compile_fail`, `ignore`, `native`, `js`; tag a block that is no example with its language, such as `text`
+
+error[E0082]: an example cannot be both `no_run` and `should_panic`
+  --> tests/ui/13-tooling/doc_examples/invalid_tag.cheby:14:5
+   |
+14 | /// ```cheby no_run should_panic
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: after `cheby` come `no_run`, `should_panic`, `compile_fail`, `ignore`, `native`, `js`; tag a block that is no example with its language, such as `text`
+

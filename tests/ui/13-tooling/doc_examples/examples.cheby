@@ -1,0 +1,101 @@
+// @mode: run-pass
+// @command: test
+// @decisions: D-197, D-2437, D-2438
+//! Examples in doc comments run as tests, each as a module of its own.
+//!
+//! ```cheby
+//! assert ui_test::total([1, 2]) == 3
+//! ```
+
+/// Adds up the prices. The first example has no tag.
+///
+/// ```
+/// assert ui_test::total([]) == 0
+/// ```
+///
+/// An example has its own imports, types and functions:
+///
+/// ```cheby
+/// import std::int
+/// import std::list
+///
+/// type Item {
+///   Item(String, Int),
+/// }
+///
+/// fn price(item: Item) -> Int {
+///   let Item(_, cost) = item
+///   cost
+/// }
+///
+/// let items = [Item("tea", 3), Item("jam", 4)]
+/// assert ui_test::total(list::map(items, price)) == 7
+/// assert int::show(ui_test::total([])) == "0"
+/// ```
+///
+/// - In a list, as deep as it stands:
+///
+///   ```cheby
+///   let prices = [5]
+///   assert ui_test::total(prices) == 5
+///   ```
+///
+/// Not Cheby code, so nothing reads it:
+///
+/// ```text
+/// total(
+/// ```
+pub fn total(prices: List<Int>) -> Int {
+  case prices {
+    [] => 0
+    [price, ..rest] => price + total(rest)
+  }
+}
+
+/// The first price.
+///
+/// ```cheby should_panic
+/// let _ = ui_test::first([])
+/// ```
+///
+/// ```cheby compile_fail
+/// ui_test::first("tea")
+/// ```
+///
+/// ```cheby compile_fail
+/// let = 1
+/// ```
+///
+/// ```cheby no_run
+/// panic as "never runs"
+/// ```
+///
+/// ```cheby ignore
+/// not Cheby at all
+/// ```
+///
+/// ```cheby
+/// test "a test of its own" {
+///   assert ui_test::first([1, 2]) == 1
+/// }
+/// ```
+fn first(prices: List<Int>) -> Int {
+  case prices {
+    [] => panic as "no prices"
+    [price, ..] => price
+  }
+}
+
+/// A shape.
+pub exposed type Shape {
+  /// A square.
+  ///
+  /// ```cheby
+  /// assert ui_test::Square(2) != ui_test::Square(3)
+  /// ```
+  Square(Int),
+}
+
+test "a test beside them" {
+  assert total([1]) == 1
+}

@@ -1,0 +1,23 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @decisions: D-197, D-2438
+//! A failing example is shown at its line in the doc comment.
+
+/// Twice `n`.
+///
+/// ```cheby
+/// let three = 3
+/// assert ui_test::twice(three) == 7
+/// ```
+///
+/// ```cheby should_panic
+/// let _ = ui_test::twice(1)
+/// ```
+///
+/// ```cheby compile_fail
+/// assert ui_test::twice(2) == 4
+/// ```
+pub fn twice(n: Int) -> Int {
+  n * 2
+}

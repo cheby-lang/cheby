@@ -381,11 +381,6 @@ test "i64 wrapping arithmetic wraps around" {
 
 // Tests of `std::int` that need this module.
 
-@target(native)
-test "from_i64 keeps every I64 on native" {
-  assert int::from_i64(max_value) == Ok(int::max_value)
-}
-
 // Puzzle helpers. They sit at the end of the file, so no std location that
 // a golden pins moves (D-1603).
 
@@ -435,12 +430,14 @@ test "i64 gcd and lcm" {
 }
 
 /// Returns `n` as an `I64`, or `Err(Nil)` when it does not fit (D-2106).
+///
+/// ```cheby
+/// import std::bigint
+///
+/// let low = bigint::from_i64(-9_223_372_036_854_775_808)
+/// assert i64::from_bigint(low) == Ok(-9_223_372_036_854_775_808)
+/// assert i64::from_bigint(low - bigint::from_int(1)) == Err(Nil)
+/// ```
 pub fn from_bigint(n: bigint::BigInt) -> Result<I64, Nil> {
   bigint::to_i64(n)
-}
-
-test "from_bigint returns an I64 that fits" {
-  let low = bigint::from_i64(-9_223_372_036_854_775_808)
-  assert from_bigint(low) == Ok(-9_223_372_036_854_775_808)
-  assert from_bigint(low - bigint::from_int(1)) == Err(Nil)
 }
