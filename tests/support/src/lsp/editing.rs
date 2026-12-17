@@ -2409,7 +2409,7 @@ pub const REFACTOR_KIND: &str = "refactor.rewrite";
 /// The kinds of refactor, `RefactorOp`'s `kind` on the wire, in the
 /// order of its declaration, which the sweeps' round robin follows
 /// ([`sample_by_kind`], D-2168).
-pub const REFACTOR_OPS: [&str; 10] = [
+pub const REFACTOR_OPS: [&str; 12] = [
     "callToPipe",
     "callsToPipeline",
     "stageToCall",
@@ -2420,6 +2420,8 @@ pub const REFACTOR_OPS: [&str; 10] = [
     "guardToCase",
     "caseToSubjectless",
     "subjectlessToCase",
+    "annotateBinding",
+    "annotateResult",
 ];
 
 /// How many points one listing of [`refactor_offers`] sends at once.
@@ -2440,7 +2442,8 @@ pub const REFACTOR_WARNINGS: [&str; 2] = ["W0015", "W0007"];
 /// side of the pipe that remains for stage to call (D-2162), or, where
 /// what they wrote is one call with no call nested in it, with call to
 /// pipe at the same start. The `use`, guard and subjectless pairs each go
-/// back with the other. Empty for a kind the harness does not know.
+/// back with the other. Empty for the two that write a type, which nothing
+/// takes back (D-2406), and for a kind the harness does not know.
 #[must_use]
 pub fn reverses_of(op: &str) -> &'static [&'static str] {
     match op {

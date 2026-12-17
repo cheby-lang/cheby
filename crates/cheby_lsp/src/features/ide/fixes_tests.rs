@@ -283,33 +283,38 @@ fn e0046_adds_a_body() {
 /// offers nothing when no payload is.
 #[test]
 fn e0047_wraps_the_value() {
+    // The wraps alone: a function's result also gets D-2405's fix.
+    let wraps = |text: &str| -> Vec<(String, String)> {
+        fixes(text, codes::TYPE_MISMATCH)
+            .into_iter()
+            .filter(|(title, _)| title.starts_with("Wrap in"))
+            .collect()
+    };
     let text = "//! P.\n\nfn first(n: Int) -> Option<Int> {\n  n\n}\n";
-    let (title, fixed) = one(text, codes::TYPE_MISMATCH);
-    assert_eq!(title, "Wrap in `Some(…)`");
     assert_eq!(
-        fixed,
-        "//! P.\n\nfn first(n: Int) -> Option<Int> {\n  Some(n)\n}\n"
+        wraps(text),
+        [(
+            "Wrap in `Some(…)`".to_owned(),
+            "//! P.\n\nfn first(n: Int) -> Option<Int> {\n  Some(n)\n}\n".to_owned()
+        )]
     );
     let text = "//! P.\n\nfn parse(s: String) -> Result<Int, String> {\n  s\n}\n";
     assert_eq!(
-        one(text, codes::TYPE_MISMATCH),
-        (
+        wraps(text),
+        [(
             "Wrap in `Err(…)`".to_owned(),
             "//! P.\n\nfn parse(s: String) -> Result<Int, String> {\n  Err(s)\n}\n".to_owned()
-        )
+        )]
     );
     let text = "//! P.\n\nfn same(n: Int) -> Result<Int, Int> {\n  n\n}\n";
-    let titles: Vec<String> = fixes(text, codes::TYPE_MISMATCH)
-        .into_iter()
-        .map(|(t, _)| t)
-        .collect();
+    let titles: Vec<String> = wraps(text).into_iter().map(|(t, _)| t).collect();
     assert_eq!(titles, ["Wrap in `Ok(…)`", "Wrap in `Err(…)`"]);
     let text = "//! P.\n\nfn first(s: String) -> Option<Int> {\n  s\n}\n";
-    assert_eq!(fixes(text, codes::TYPE_MISMATCH), []);
+    assert_eq!(wraps(text), []);
     // A module whose own `Some` hides the prelude's gets no wrap (D-1678).
     let text =
         "//! P.\n\ntype Maybe {\n  Some(Int),\n}\n\nfn first(n: Int) -> Option<Int> {\n  n\n}\n";
-    assert_eq!(fixes(text, codes::TYPE_MISMATCH), []);
+    assert_eq!(wraps(text), []);
 }
 
 /// E0048 adds `todo` for the missing arguments or removes the extra ones.
@@ -574,20 +579,20 @@ fn a_resolve_gives_the_listed_edits() {
     let text = "//! P.\n\nfn first(n: Int) -> Option<Int> {\n  n\n}\n";
     let run = run(text);
     let listed = run.actions();
-    let [action] = listed.as_slice() else {
-        panic!("{listed:?}");
-    };
-    let id = ActionId::Fix {
-        code: codes::TYPE_MISMATCH,
-        index: 0,
-    };
-    let resolved = run
-        .with(|cx, range, _| resolve(cx, range, &id))
-        .expect("the edits");
-    assert_eq!(Some(resolved), action.edit);
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    for (action, index) in listed.iter().zip(0..) {
+        let id = ActionId::Fix {
+            code: codes::TYPE_MISMATCH,
+            index,
+        };
+        let resolved = run
+            .with(|cx, range, _| resolve(cx, range, &id))
+            .expect("the edits");
+        assert_eq!(Some(resolved), action.edit);
+    }
     let gone = ActionId::Fix {
         code: codes::TYPE_MISMATCH,
-        index: 1,
+        index: 2,
     };
     assert!(run.with(|cx, range, _| resolve(cx, range, &gone)).is_err());
     let other = ActionId::FillArms;
@@ -602,4 +607,65 @@ fn closest_names() {
     assert_eq!(closest_name("weight", ["size", "origin"]), None);
     assert_eq!(closest_name("ab", ["ac", "ad"]), Some("ac"));
     assert_eq!(closest_name("x", ["x"]), None);
+}
+
+/// The titles offered for `text`, which has a diagnostic of `code`.
+fn titles(text: &str, code: Code) -> Vec<String> {
+    fixes(text, code)
+        .into_iter()
+        .map(|(title, _)| title)
+        .collect()
+}
+
+/// E0047 at a function's result: the type is written in place of the old
+/// one, or after the parameters of a function with none (D-2405).
+#[test]
+fn return_type_is_changed() {
+    let text = "//! P.\n\npub fn size(n: Int) -> String {\n  n\n}\n";
+    assert_eq!(
+        one(text, codes::TYPE_MISMATCH),
+        (
+            "Change the return type to `Int`".to_owned(),
+            text.replace("-> String", "-> Int")
+        )
+    );
+}
+
+/// No change of `main`'s result, for a type less visible than the
+/// function (E0074), for one of a module the file does not import, or when
+/// another value has another type (D-2405).
+#[test]
+fn return_type_stays() {
+    for text in [
+        "//! P.\n\nfn main() -> Nil {\n  1\n}\n",
+        "//! P.\n\ntype Own {\n  One\n}\n\npub fn own() -> Int {\n  One\n}\n",
+        "//! P.\n\npub fn f(b: Bool) -> Int {\n  case b {\n    True => 1.0\n    False => \"a\"\n  }\n}\n",
+    ] {
+        assert_eq!(
+            titles(text, codes::TYPE_MISMATCH),
+            Vec::<String>::new(),
+            "{text}"
+        );
+    }
+}
+
+/// `todo` is filled with the locals of its type, the innermost first and at
+/// most eight, its message replaced with it (D-2407).
+#[test]
+fn todo_is_filled() {
+    let params: Vec<String> = (0..10).map(|n| format!("p{n}: Int")).collect();
+    let text = format!(
+        "//! P.\n\npub fn f({}, s: String) -> Int {{\n  let last = p0 + 1\n  \
+         let _ = (last, s)\n  todo as \"later\"\n}}\n",
+        params.join(", ")
+    );
+    let all = fixes(&text, codes::TODO);
+    let names: Vec<&str> = all.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(names.len(), 8, "{names:?}");
+    assert_eq!(names.first(), Some(&"Fill with `last`"));
+    assert!(!names.contains(&"Fill with `s`"), "{names:?}");
+    assert_eq!(
+        all.first().map(|(_, new)| new.as_str()),
+        Some(text.replace("todo as \"later\"", "last").as_str())
+    );
 }

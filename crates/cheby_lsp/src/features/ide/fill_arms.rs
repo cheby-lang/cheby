@@ -26,15 +26,15 @@
 
 use cheby_driver::analysis::codes;
 use cheby_driver::analysis::{
-    CtorFields, DefId, ItemSig, MissingPat, Namespace, PlainDiagnostic, PlainEdit, Res, TextRange,
-    TextSize, builtin,
+    CtorFields, DefId, ItemSig, MissingPat, ModuleView, Namespace, PlainDiagnostic, PlainEdit, Res,
+    Snapshot, TextRange, TextSize, builtin,
 };
 use cheby_syntax::{SyntaxKind as K, SyntaxNode};
 
 use super::Refusal;
 use super::actions::{Action, ActionId, ActionKind, DiagRef, FixCx};
 use super::cursor::token_at;
-use super::print::hides_prelude;
+use super::print::{Printer, hides_prelude};
 use super::scope;
 
 /// The title of the fix on E0061 and of the refactor (D-1736).
@@ -176,7 +176,12 @@ fn rows(cx: &FixCx<'_>, case: SyntaxNode<'_>) -> Option<Vec<String>> {
     let mut rest = fact.more || fact.too_complex;
     if !rest {
         for row in &fact.missing {
-            let written: Option<Vec<String>> = row.iter().map(|pat| pattern(cx, pat)).collect();
+            let name = |ctor| ctor_name(cx, ctor);
+            let snapshot = &cx.analyzed.snapshot;
+            let written: Option<Vec<String>> = row
+                .iter()
+                .map(|pat| pattern(snapshot, &name, pat))
+                .collect();
             match written {
                 Some(pats) if pats.iter().any(|p| p != "_") => {
                     let text = pats.join(", ");
@@ -193,6 +198,43 @@ fn rows(cx: &FixCx<'_>, case: SyntaxNode<'_>) -> Option<Vec<String>> {
         named.push(vec!["_"; subjects].join(", "));
     }
     Some(named)
+}
+
+/// What a `case` misses, for a reader (D-2409): one text per missing value,
+/// as [`rows`] writes it, a constructor the module cannot name by its
+/// display name, and whether there are values that no text names. `None`
+/// when the `case` misses nothing, or when its check ran out of budget,
+/// which knows no value that is missing.
+pub(crate) fn missing(
+    snapshot: &Snapshot,
+    printer: &Printer<'_>,
+    view: ModuleView<'_>,
+    case: SyntaxNode<'_>,
+) -> Option<(Vec<String>, bool)> {
+    let item = scope::body_at(view, case.text_range().start())?;
+    let fact = view.facts()?.body(item)?.case(case.id())?;
+    if fact.too_complex || (fact.missing.is_empty() && !fact.more) {
+        return None;
+    }
+    let name = |ctor| Some(printer.def_name(ctor));
+    let mut named: Vec<String> = Vec::new();
+    let mut rest = fact.more;
+    for row in &fact.missing {
+        let written: Option<Vec<String>> = row
+            .iter()
+            .map(|pat| pattern(snapshot, &name, pat))
+            .collect();
+        match written {
+            Some(pats) if pats.iter().any(|p| p != "_") => {
+                let text = pats.join(", ");
+                if !named.contains(&text) {
+                    named.push(text);
+                }
+            }
+            Some(_) | None => rest = true,
+        }
+    }
+    Some((named, rest))
 }
 
 /// Whether `case` has missing rows.
@@ -267,21 +309,26 @@ fn fill(cx: &FixCx<'_>, case: SyntaxNode<'_>) -> Option<Vec<PlainEdit>> {
     }])
 }
 
-/// `pat` as the module writes it, `None` when it names a constructor the
-/// module cannot name (module doc).
-fn pattern(cx: &FixCx<'_>, pat: &MissingPat) -> Option<String> {
+/// `pat` as the module writes it, each constructor by `name`, `None` when
+/// it has none for one (module doc).
+fn pattern(
+    snapshot: &Snapshot,
+    name: &dyn Fn(DefId) -> Option<String>,
+    pat: &MissingPat,
+) -> Option<String> {
     Some(match pat {
         MissingPat::Wild => "_".to_owned(),
         MissingPat::Int(n) => n.to_string(),
         MissingPat::Str(s) => string_literal(s),
         MissingPat::Tuple(items) => {
-            let items: Option<Vec<String>> = items.iter().map(|p| pattern(cx, p)).collect();
+            let items: Option<Vec<String>> =
+                items.iter().map(|p| pattern(snapshot, name, p)).collect();
             format!("({})", items?.join(", "))
         }
         MissingPat::List { items, rest_at } => {
             let mut parts: Vec<String> = items
                 .iter()
-                .map(|p| pattern(cx, p))
+                .map(|p| pattern(snapshot, name, p))
                 .collect::<Option<_>>()?;
             if let Some(at) = rest_at {
                 let at = usize::try_from(*at).ok()?.min(parts.len());
@@ -290,19 +337,18 @@ fn pattern(cx: &FixCx<'_>, pat: &MissingPat) -> Option<String> {
             format!("[{}]", parts.join(", "))
         }
         MissingPat::Ctor { ctor, fields } => {
-            let name = ctor_name(cx, *ctor)?;
-            let snapshot = &cx.analyzed.snapshot;
+            let written = name(*ctor)?;
             let item = snapshot.interfaces().get(ctor.module)?.item(ctor.index)?;
             let ItemSig::Ctor(sig) = &item.sig else {
                 return None;
             };
             match &sig.fields {
-                CtorFields::Unit => name,
-                CtorFields::Named(_) => format!("{name} {{ .. }}"),
+                CtorFields::Unit => written,
+                CtorFields::Named(_) => format!("{written} {{ .. }}"),
                 CtorFields::Positional(_) => {
                     let fields: Option<Vec<String>> =
-                        fields.iter().map(|p| pattern(cx, p)).collect();
-                    format!("{name}({})", fields?.join(", "))
+                        fields.iter().map(|p| pattern(snapshot, name, p)).collect();
+                    format!("{written}({})", fields?.join(", "))
                 }
             }
         }

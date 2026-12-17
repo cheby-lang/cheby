@@ -107,6 +107,25 @@
     },
     "kind": "refactor.rewrite",
     "title": "Rewrite as `case`"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 900,
+        "kind": "refactor",
+        "op": {
+          "kind": "annotateBinding"
+        }
+      },
+      "range": [
+        901,
+        901
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.rewrite",
+    "title": "Add the type `Option<Int>`"
   }
 ]
 

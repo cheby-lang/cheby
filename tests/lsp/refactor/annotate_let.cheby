@@ -1,0 +1,29 @@
+// @decisions: D-1389, D-1401, D-1426, D-2406
+//! The type of a `let`, `let assert` or `let guard` is written after its
+//! pattern, on the pattern or the `let` (D-2406). An annotated one, `_`,
+//! and a name that starts with `_` get none.
+
+fn pair(n: Int) -> (Int, String) {
+  let doubled = n * 2
+  let (count, label) = (doubled, "{n}")
+  let assert Some(head) = Some(count) as "a head"
+  let guard [first, ..] = [head] else {
+    (0, label)
+  }
+  let typed: Int = first
+  let _ = typed
+  let _later = typed
+  (typed, label)
+}
+
+fn main() {
+  assert pair(1) == (2, "1")
+}
+//> 7:7 action Add the type `Int`
+//> 8:3 action Add the type `(Int, String)`
+//> 9:19 action Add the type `Option<Int>`
+//> 10:14 action Add the type `List<Int>`
+//> 10:3 action Add the type `List<Int>`
+//> 13:7 noAction Add the type `Int`
+//> 14:7 noAction Add the type `Int`
+//> 15:7 noAction Add the type `Int`

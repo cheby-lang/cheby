@@ -67,6 +67,7 @@
 {
   "actions": [
     "if this is intentional, start the name with an underscore: `_total`",
+    "Add the type `Int`",
     "Explain W0002"
   ],
   "answer": {

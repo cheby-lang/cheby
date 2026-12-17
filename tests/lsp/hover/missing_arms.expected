@@ -1,0 +1,119 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0061",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0061.md"
+      },
+      "message": "`case` does not cover every value\n`Circle { .. }` and `Square(_)` not covered\nhelp: add an arm for each missing value, or a `_` arm",
+      "range": {
+        "end": {
+          "character": 8,
+          "line": 11
+        },
+        "start": {
+          "character": 7,
+          "line": 11
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0061",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0061.md"
+      },
+      "message": "`case` does not cover every value\n`False, Some(_)` and `True, None` not covered\nhelp: add an arm for each missing value, or a `_, _` arm",
+      "range": {
+        "end": {
+          "character": 11,
+          "line": 18
+        },
+        "start": {
+          "character": 7,
+          "line": 18
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    },
+    {
+      "code": "E0061",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0061.md"
+      },
+      "message": "`case` does not cover every value\n`_` not covered\nhelp: add a `_` arm",
+      "range": {
+        "end": {
+          "character": 8,
+          "line": 26
+        },
+        "start": {
+          "character": 7,
+          "line": 26
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:12:4 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "No arm for `Circle { .. }` and `Square(_)`."
+  },
+  "range": {
+    "end": {
+      "character": 6,
+      "line": 11
+    },
+    "start": {
+      "character": 2,
+      "line": 11
+    }
+  }
+}
+
+== src/main.cheby:19:4 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "No arm for `False, Some(_)` and `True, None`."
+  },
+  "range": {
+    "end": {
+      "character": 6,
+      "line": 18
+    },
+    "start": {
+      "character": 2,
+      "line": 18
+    }
+  }
+}
+
+== src/main.cheby:27:4 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "Some values have no arm."
+  },
+  "range": {
+    "end": {
+      "character": 6,
+      "line": 26
+    },
+    "start": {
+      "character": 2,
+      "line": 26
+    }
+  }
+}
+
+== src/main.cheby:34:4 hover
+null

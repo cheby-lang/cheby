@@ -65,6 +65,7 @@
   "actions": [
     "Use `let assert`",
     "Use `let guard … else { todo }`",
+    "Add the type `Option<Int>`",
     "Explain E0060"
   ],
   "answer": {
@@ -133,6 +134,7 @@
   "actions": [
     "Use `let assert`",
     "Use `let guard … else { todo }`",
+    "Add the type `Option<Int>`",
     "Explain E0060"
   ],
   "answer": {

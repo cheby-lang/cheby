@@ -1,0 +1,339 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "W0009",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+      },
+      "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+      "range": {
+        "end": {
+          "character": 29,
+          "line": 12
+        },
+        "start": {
+          "character": 25,
+          "line": 12
+        }
+      },
+      "severity": 2,
+      "source": "cheby"
+    },
+    {
+      "code": "W0009",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+      },
+      "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+      "range": {
+        "end": {
+          "character": 18,
+          "line": 13
+        },
+        "start": {
+          "character": 14,
+          "line": 13
+        }
+      },
+      "severity": 2,
+      "source": "cheby"
+    },
+    {
+      "code": "W0009",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+      },
+      "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+      "range": {
+        "end": {
+          "character": 36,
+          "line": 14
+        },
+        "start": {
+          "character": 20,
+          "line": 14
+        }
+      },
+      "severity": 2,
+      "source": "cheby"
+    },
+    {
+      "code": "W0002",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0002.md"
+      },
+      "message": "unused parameter `xs`\nnever used",
+      "range": {
+        "end": {
+          "character": 11,
+          "line": 19
+        },
+        "start": {
+          "character": 9,
+          "line": 19
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0009",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+      },
+      "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+      "range": {
+        "end": {
+          "character": 35,
+          "line": 21
+        },
+        "start": {
+          "character": 31,
+          "line": 21
+        }
+      },
+      "severity": 2,
+      "source": "cheby"
+    },
+    {
+      "code": "W0009",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+      },
+      "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+      "range": {
+        "end": {
+          "character": 20,
+          "line": 22
+        },
+        "start": {
+          "character": 2,
+          "line": 22
+        }
+      },
+      "severity": 2,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:13:26 action Fill with `second`
+{
+  "actions": [
+    "Fill with `second`",
+    "Fill with `first`",
+    "Explain W0009"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        418,
+        418
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "W0009",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+        },
+        "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+        "range": {
+          "end": {
+            "character": 29,
+            "line": 12
+          },
+          "start": {
+            "character": 25,
+            "line": 12
+          }
+        },
+        "severity": 2,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "second",
+              "range": {
+                "end": {
+                  "character": 29,
+                  "line": 12
+                },
+                "start": {
+                  "character": 25,
+                  "line": 12
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Fill with `second`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:14:15 noAction Fill with `first`
+{
+  "actions": [
+    "Explain W0009"
+  ]
+}
+
+== src/main.cheby:15:21 noAction Fill with `first`
+{
+  "actions": [
+    "Explain W0009"
+  ]
+}
+
+== src/main.cheby:22:32 action Fill with `n`
+{
+  "actions": [
+    "Fill with `n`",
+    "Fill with `start`",
+    "Explain W0009"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        681,
+        681
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "W0009",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+        },
+        "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+        "range": {
+          "end": {
+            "character": 35,
+            "line": 21
+          },
+          "start": {
+            "character": 31,
+            "line": 21
+          }
+        },
+        "severity": 2,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "n",
+              "range": {
+                "end": {
+                  "character": 35,
+                  "line": 21
+                },
+                "start": {
+                  "character": 31,
+                  "line": 21
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Fill with `n`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:23:3 action Fill with `xs`
+{
+  "actions": [
+    "Fill with `xs`",
+    "Explain W0009"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        691,
+        691
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "W0009",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0009.md"
+        },
+        "message": "`todo` left in the code\nthis panics when it is reached\nhelp: write the missing code in place of the `todo`",
+        "range": {
+          "end": {
+            "character": 20,
+            "line": 22
+          },
+          "start": {
+            "character": 2,
+            "line": 22
+          }
+        },
+        "severity": 2,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "xs",
+              "range": {
+                "end": {
+                  "character": 20,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 22
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 5
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "Fill with `xs`"
+  },
+  "showMessage": []
+}

@@ -93,7 +93,9 @@ pub(crate) fn write(
         | RefactorOp::CaseToGuard
         | RefactorOp::GuardToCase
         | RefactorOp::CaseToSubjectless
-        | RefactorOp::SubjectlessToCase => None,
+        | RefactorOp::SubjectlessToCase
+        | RefactorOp::AnnotateBinding
+        | RefactorOp::AnnotateResult => None,
     };
     replacement.map(|r| vec![r]).ok_or_else(gone)
 }

@@ -1,0 +1,16 @@
+// @decisions: D-1949, D-2167, D-2261, D-2410
+// @package: none
+// @settings: {"clientCommands": ["cheby.runTest", "cheby.runMain"]}
+// @requests: codeLens
+//! A file outside every package takes `--target js` before its path, for
+//! what exists on `js` alone (D-2410).
+
+@target(js)
+fn main() {
+  Nil
+}
+
+@target(js)
+test "alone" {
+  assert True
+}

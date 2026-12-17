@@ -22,6 +22,7 @@ pub(crate) mod near_miss;
 pub(crate) mod print;
 pub(crate) mod refactor;
 pub(crate) mod rename;
+pub(crate) mod return_type;
 pub(crate) mod rewrite;
 pub(crate) mod run_lenses;
 pub(crate) mod satisfaction;

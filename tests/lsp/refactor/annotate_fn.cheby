@@ -1,0 +1,37 @@
+// @decisions: D-1389, D-1401, D-1426, D-2406
+//! The parameters of a closure and of a `use`, and the result of a
+//! closure and a local function, get their types written (D-2406). A
+//! type parameter of the function around them is written by its name.
+
+fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
+  case xs {
+    [] => []
+    [x, ..rest] => [f(x), ..map(rest, f)]
+  }
+}
+
+fn pairs<T>(xs: List<T>, size: Int) -> List<(T, Int)> {
+  let tag = fn(x) { (x, size) }
+  map(xs, tag)
+}
+
+fn with(n: Int, f: fn(Int) -> String) -> String {
+  f(n)
+}
+
+fn label(n: Int) -> String {
+  fn decorate(text: String) {
+    "<{text}>"
+  }
+  use inner <- with(n)
+  decorate("{inner}")
+}
+
+fn main() {
+  assert pairs([1], 2) == [(1, 2)]
+  assert label(1) == "<1>"
+}
+//> 14:16 action Add the type `T`
+//> 14:13 action Add the result type `(T, Int)`
+//> 23:6 action Add the result type `String`
+//> 26:7 action Add the type `Int`

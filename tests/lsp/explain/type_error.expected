@@ -44,6 +44,7 @@
 == src/main.cheby:7:3 action Explain E0047
 {
   "actions": [
+    "Change the return type to `String`",
     "Explain E0047"
   ],
   "answer": null,

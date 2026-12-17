@@ -87,6 +87,7 @@
   "actions": [
     "write `max_value`",
     "if this is intentional, start the name with an underscore: `_maxValue`",
+    "Add the type `Int`",
     "Explain E0006",
     "Explain W0002"
   ],

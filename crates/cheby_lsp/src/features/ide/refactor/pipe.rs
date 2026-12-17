@@ -240,7 +240,9 @@ pub(crate) fn write(
         | RefactorOp::CaseToGuard
         | RefactorOp::GuardToCase
         | RefactorOp::CaseToSubjectless
-        | RefactorOp::SubjectlessToCase => return Err(gone()),
+        | RefactorOp::SubjectlessToCase
+        | RefactorOp::AnnotateBinding
+        | RefactorOp::AnnotateResult => return Err(gone()),
     };
     Ok(vec![replacement])
 }
