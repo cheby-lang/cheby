@@ -91,6 +91,9 @@ impl Server {
                     }
                     package.snapshot = Some(Arc::clone(snapshot));
                 }
+                if let Some(package) = self.packages.get_mut(root) {
+                    package.dependencies.clone_from(&live.dependencies);
+                }
                 if let Some(message) = &live.failed {
                     self.run_failed(root, message);
                 }

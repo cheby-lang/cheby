@@ -287,7 +287,13 @@ impl Server {
                 .collect()
         };
         let disk_unclean = !report.clean && (!report.tool.is_empty() || !saved_errors.is_empty());
+        let dependencies = self
+            .packages
+            .get(root)
+            .map(|package| package.dependencies.files.clone())
+            .unwrap_or_default();
         let facts = ReportFacts {
+            dependencies,
             is_package,
             has_constants,
             disk_unclean,

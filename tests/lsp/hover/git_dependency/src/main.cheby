@@ -1,0 +1,19 @@
+// @decisions: D-1491, D-1889, D-2432
+//! Hover across a git dependency, the library of example 030: a constant of
+//! it shows its written initializer, since the server evaluates the
+//! package's own constants only. The harness downloads the library from its
+//! fixture repository, and no `cheby.lock` is kept here: it would name the
+//! commit of the library's files.
+
+import sql
+
+/// Connects to a database in memory.
+fn connect() -> Result<sql::Pool, sql::Error> {
+//                          ^ hover
+  sql::connect(sql::in_memory, 1)
+//                     ^ hover
+}
+
+fn main() {
+  let _ = connect()
+}

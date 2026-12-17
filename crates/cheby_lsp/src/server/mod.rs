@@ -100,6 +100,9 @@ pub(crate) mod codes {
 /// The manifest's file name.
 const MANIFEST: &str = "cheby.toml";
 
+/// The file beside it that names the git dependencies' commits (D-1881).
+const LOCK_FILE: &str = "cheby.lock";
+
 /// The request whose answers `workspace/codeLens/refresh` renews (D-2149).
 const CODE_LENS: &str = "textDocument/codeLens";
 

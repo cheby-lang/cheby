@@ -91,7 +91,9 @@ pub use plain::{
     InputsKey, NormMap, Placed, PlainDiagnostic, PlainEdit, PlainHelp, PlainLabel, exact_key,
     normalize, normalized_key, plain,
 };
-pub use session::{FileReport, Live, PackageKind, Report, Session, SessionConfig, StrictPlan};
+pub use session::{
+    DependencyInputs, FileReport, Live, PackageKind, Report, Session, SessionConfig, StrictPlan,
+};
 pub use snapshot::{
     AnalysisStatus, BaselineEntry, FileLocation, ModuleView, Snapshot, SnapshotId, SymbolTarget,
 };

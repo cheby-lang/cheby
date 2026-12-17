@@ -836,7 +836,9 @@ impl<'s> Cx<'s> {
         hover.notes.extend(line);
     }
 
-    /// Where `def` is declared: its module, or a builtin's home module.
+    /// Where `def` is declared: its module as the package writes it in an
+    /// import, or a builtin's home module. A module of a package that the
+    /// manifest does not name shows under that package's identity.
     /// `None` for an item of a single-file document (D-1477).
     fn origin(&self, def: DefId) -> Option<String> {
         if super::is_synthetic(self.snapshot, def.module) {
@@ -846,7 +848,10 @@ impl<'s> Cx<'s> {
             let &(_, segment) = builtin::HOMES.iter().find(|(home, _)| *home == def)?;
             builtin::home_path(segment)
         } else {
-            self.snapshot.table().get(def.module)?.path.clone()
+            match self.snapshot.written_path(def.module) {
+                Some(path) => path,
+                None => self.snapshot.table().get(def.module)?.path.clone(),
+            }
         };
         Some(format!("Defined in `{path}`."))
     }

@@ -140,6 +140,7 @@ use std::time::Duration;
 
 use cheby_test_support::cache::HarnessCache;
 use cheby_test_support::example::{self, Example};
+use cheby_test_support::git_fixture::Repositories;
 use cheby_test_support::lsp::case::{self, Advertised, Layout, LspTest, Step};
 use cheby_test_support::lsp::client::{self, codes};
 use cheby_test_support::lsp::editing;
@@ -309,6 +310,35 @@ fn example_trials(
         ));
     }
     trials
+}
+
+/// Whether the package at `dir` has a git dependency.
+fn has_git_dependencies(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("cheby.toml"))
+        .is_ok_and(|manifest| manifest.lines().any(|line| line.contains("{ git = ")))
+}
+
+/// `env` for the package at `dir`, with its git dependencies downloaded
+/// from the fixture repositories (D-1889) into a cache of its own, as the
+/// conformance harness does: what `cheby.lock` names, or with no lockfile
+/// what the manifest asks for. A package without any keeps `env`, and so
+/// does every package where git dependencies wait for M6 (D-1878).
+fn with_dependencies(env: &Arc<Env>, dir: &Path) -> Result<Arc<Env>, String> {
+    if platform::runs_skipped() || !has_git_dependencies(dir) {
+        return Ok(Arc::clone(env));
+    }
+    let cache = HarnessCache::create_with("lsp-dependencies", None)?;
+    let command = if dir.join("cheby.lock").is_file() {
+        "fetch"
+    } else {
+        "update"
+    };
+    Repositories::create()?.cheby(Path::new(CHEBY), command, dir, cache.path())?;
+    Ok(Arc::new(Env {
+        root: env.root.clone(),
+        cache,
+        timeout: env.timeout,
+    }))
 }
 
 /// Wraps `body` as a trial judged against the milestone.
@@ -1534,6 +1564,7 @@ fn example_trial(
     trial(name, milestone, expectation, verdicts, bless, move || {
         let scratch = Scratch::new(&trial_name)?;
         copy_dir(&ex.dir, scratch.path())?;
+        let env = with_dependencies(&env, scratch.path())?;
         sweep_example(&env, scratch.path(), &trial_name)
     })
 }
@@ -1984,12 +2015,13 @@ fn rename_sweep_trial(
     let milestone = ex.config.milestone;
     let env = Arc::clone(env);
     let trial_name = name.clone();
-    // Only 030 is not run, since its `cheby check` fails before any
-    // rename (see [`rename_run_trial`]).
-    let checks = !ex.config.skip_run;
+    // Where git dependencies wait for M6 (D-1878), 030's `cheby check`
+    // fails before any rename.
+    let checks = !(ex.has_git_dependencies() && platform::runs_skipped());
     trial(name, milestone, expectation, verdicts, bless, move || {
         let scratch = Scratch::new(&trial_name)?;
         copy_dir(&ex.dir, scratch.path())?;
+        let env = with_dependencies(&env, scratch.path())?;
         sweep_renames(&env, scratch.path(), &trial_name, checks)
     })
 }
@@ -2585,6 +2617,7 @@ fn refactor_sweep_trial(
     trial(name, milestone, expectation, verdicts, bless, move || {
         let scratch = Scratch::new(&trial_name)?;
         copy_dir(&ex.dir, scratch.path())?;
+        let env = with_dependencies(&env, scratch.path())?;
         sweep_refactors(&env, scratch.path(), &trial_name)
     })
 }
@@ -3550,6 +3583,7 @@ fn example_parity_trial(
     trial(name, milestone, expectation, verdicts, ignored, move || {
         let scratch = Scratch::new(&trial_name)?;
         copy_dir(&ex.dir, scratch.path())?;
+        let env = with_dependencies(&env, scratch.path())?;
         let printed = run_check(&env, scratch.path())?;
         let package = scratch.path().to_string_lossy().replace('\\', "/");
         let shown = |file: &str| {
@@ -3845,7 +3879,8 @@ fn golden_trial(
     let ignored = test
         .header
         .as_ref()
-        .is_ok_and(|header| header.ignored_on(platform::runs_skipped()));
+        .is_ok_and(|header| header.ignored_on(platform::runs_skipped()))
+        || (platform::runs_skipped() && has_git_dependencies(&test.path));
     let env = Arc::clone(env);
     let trial_name = name.clone();
     trial(name, milestone, expectation, verdicts, ignored, move || {
@@ -3884,6 +3919,7 @@ fn golden_trial(
                 std::fs::write(&path, rewritten).map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }
+        let env = with_dependencies(&env, scratch.path())?;
         let answers = golden_answers(&env, scratch.path(), &header, &unsaved)?;
         if bless {
             return golden::write(&test.golden(), &answers, false);

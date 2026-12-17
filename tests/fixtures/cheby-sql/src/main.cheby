@@ -12,6 +12,9 @@ import std::string
 
 import sql::decode
 
+/// The URL of a database in memory, which each connection has for itself.
+pub const in_memory: String = "sqlite::memory:"
+
 /// A set of open connections. It closes when the last reference to it and to
 /// its connections goes away.
 @external(native, "cheby_sql_pool_close")

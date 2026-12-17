@@ -9,7 +9,7 @@
 //! cache keys alike, holds the identity. The separator is not the `@` of a
 //! location (D-1858), which ELF linkers read in a symbol as a version.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use cheby_diag::{Diagnostic, FileId, SourceMap, Span, codes};
@@ -49,6 +49,11 @@ pub struct Dependencies {
     pub packages: Vec<DependencyPackage>,
     /// The root package's dependencies: each key, and the identity it names.
     pub keys: BTreeMap<String, String>,
+    /// The directories of the packages read in place, path dependencies and
+    /// overrides, with symbolic links resolved, one whose manifest has an
+    /// error included. A package from the store is not here: its checksum
+    /// fixes its files (D-1878), so nothing in it changes.
+    pub local_roots: BTreeSet<PathBuf>,
 }
 
 /// Whether this platform stops the package at `dir` because it has a git
@@ -182,6 +187,7 @@ pub(crate) fn load(
         sources,
         diagnostics,
         loaded: Vec::new(),
+        local_roots: BTreeSet::new(),
         stack: vec![(canonical, manifest.name.clone())],
     };
     loader.check_overrides()?;
@@ -189,6 +195,7 @@ pub(crate) fn load(
     Ok(Dependencies {
         packages: loader.loaded,
         keys,
+        local_roots: loader.local_roots,
     })
 }
 
@@ -241,6 +248,8 @@ struct Loader<'a> {
     sources: &'a mut SourceMap,
     diagnostics: &'a mut Vec<Diagnostic>,
     loaded: Vec<DependencyPackage>,
+    /// [`Dependencies::local_roots`].
+    local_roots: BTreeSet<PathBuf>,
     /// The directories being loaded, the root package's first, with their
     /// packages' names (D-1864).
     stack: Vec<(PathBuf, String)>,
@@ -428,6 +437,9 @@ impl Loader<'_> {
             .find(|d| d.root == dir && d.url == place.url)
         {
             return Ok(Some(found.identity.clone()));
+        }
+        if !place.fetched {
+            self.local_roots.insert(dir.to_path_buf());
         }
         let shown = match (Manifest::peek_version(dir), &place.url) {
             (Some((_, version)), Some(url)) => format!("{url}@{version}"),

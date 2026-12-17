@@ -231,6 +231,9 @@ pub(crate) struct Cut {
 /// What the server knows of a published report beyond [`Report`] itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReportFacts {
+    /// The files of the dependencies that the package reads in place, which
+    /// the child reads too (D-2431).
+    pub dependencies: BTreeSet<PathBuf>,
     /// A package, not a single file (D-1371).
     pub is_package: bool,
     /// Some local module declares a constant (A §11.4). True when unknown.
@@ -250,6 +253,7 @@ impl ReportFacts {
     /// buffers.
     #[cfg(test)]
     pub(crate) const PACKAGE: Self = Self {
+        dependencies: BTreeSet::new(),
         is_package: true,
         has_constants: true,
         disk_unclean: false,
@@ -259,6 +263,7 @@ impl ReportFacts {
     /// A single-file session (D-1371).
     #[cfg(test)]
     pub(crate) const SINGLE_FILE: Self = Self {
+        dependencies: BTreeSet::new(),
         is_package: false,
         has_constants: true,
         disk_unclean: false,
@@ -642,8 +647,9 @@ impl Children {
             .files
             .keys()
             .chain(&report.held)
+            .chain(&facts.dependencies)
             .cloned()
-            .chain([root.join(super::MANIFEST)])
+            .chain([root.join(super::MANIFEST), root.join(super::LOCK_FILE)])
             .collect();
         package.files = report
             .files
@@ -1355,10 +1361,12 @@ fn file_key(path: &Path) -> Option<Hash128> {
 }
 
 /// Whether a constants child of the package at `root` reads `path`: its
-/// manifest, or a module file of §7.2 (D-162). `module_file`'s answer is
+/// manifest, its lockfile, or a module file of §7.2 (D-162). `module_file`'s answer is
 /// lexical, so the package's name does not change it.
 fn reads(root: &Path, path: &Path) -> bool {
-    path == root.join(super::MANIFEST) || cheby_driver::module_file(root, "app", path).is_some()
+    path == root.join(super::MANIFEST)
+        || path == root.join(super::LOCK_FILE)
+        || cheby_driver::module_file(root, "app", path).is_some()
 }
 
 /// `d` in whole milliseconds, cut at `u64::MAX`.

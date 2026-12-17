@@ -160,10 +160,41 @@ pub struct Live {
     /// a file that turns broken plans no D run when its last good text is
     /// the text just run (A §2.3), so no new report follows (D-1359).
     pub broken: BTreeSet<PathBuf>,
+    /// What the run read outside the package, for a server that hears of
+    /// changes there.
+    pub dependencies: DependencyInputs,
     /// The run ended in an internal error that containment does not hold,
     /// or a panic: `snapshot` is `None`, `phase_a` is good, and `plan` is
     /// made as for any other run.
     pub failed: Option<String>,
+}
+
+/// The dependencies of a package that are read in place, so that a change
+/// of their files changes the package's diagnostics (D-2431). Absolute
+/// paths with symbolic links resolved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DependencyInputs {
+    /// The directory of each, one whose manifest has an error included.
+    pub roots: BTreeSet<PathBuf>,
+    /// The manifest and the module files of each that loaded.
+    pub files: BTreeSet<PathBuf>,
+}
+
+impl DependencyInputs {
+    /// What `dependencies` read in place.
+    fn of(dependencies: &crate::dependencies::Dependencies) -> Self {
+        let roots = dependencies.local_roots.clone();
+        let files = dependencies
+            .packages
+            .iter()
+            .filter(|package| roots.contains(&package.root))
+            .flat_map(|package| {
+                let modules = package.files.iter().map(|(_, path)| path.clone());
+                modules.chain([package.root.join(MANIFEST_FILE)])
+            })
+            .collect();
+        Self { roots, files }
+    }
 }
 
 /// What to publish for a package. All of it is free of generation handles.
@@ -608,6 +639,7 @@ impl Session {
                 broken: &broken,
                 phase: &phase,
                 tool: &tool,
+                dependencies: &package.dependencies,
             },
         );
         let extras = RunExtras {
@@ -619,6 +651,7 @@ impl Session {
         };
         let mut diags = phase.clone();
         let dependency_files = package.dependencies.file_set();
+        let dependencies = DependencyInputs::of(&package.dependencies);
         let ran = catch_unwind(AssertUnwindSafe(|| {
             run_analysis(package, &mut sources, &mut diags, extras)
         }));
@@ -667,6 +700,7 @@ impl Session {
             plan,
             files: paths,
             broken: broken_now,
+            dependencies,
             failed,
         })
     }
@@ -949,6 +983,15 @@ impl Session {
         for message in inputs.tool {
             key.str(message);
         }
+        // A dependency's text changes what the strict run reports, and the
+        // plan holds no text of it (D-2431).
+        for package in &inputs.dependencies.packages {
+            key.str(&package.shown);
+            for module in &package.modules {
+                key.str(&module.path.to_string())
+                    .bytes(&module.hashes.sip128.0);
+            }
+        }
         Some(StrictPlan {
             session: self.id,
             key: key.finish(),
@@ -1017,6 +1060,7 @@ impl Session {
             plan: None,
             files: paths,
             broken,
+            dependencies: DependencyInputs::default(),
             failed: None,
         })
     }
@@ -1029,6 +1073,7 @@ struct Inputs<'a> {
     broken: &'a BTreeSet<FileId>,
     phase: &'a [Diagnostic],
     tool: &'a [String],
+    dependencies: &'a crate::dependencies::Dependencies,
 }
 
 /// The state of the manifest that `loaded` read: an error of its own is
