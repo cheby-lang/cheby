@@ -290,8 +290,7 @@ impl Server {
         let dependencies = self
             .packages
             .get(root)
-            .map(|package| package.dependencies.files.clone())
-            .unwrap_or_default();
+            .map_or_default(|package| package.dependencies.files.clone());
         let facts = ReportFacts {
             dependencies,
             is_package,

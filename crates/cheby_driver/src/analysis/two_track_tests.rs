@@ -1072,6 +1072,6 @@ fn a_changed_dependency_plans_a_strict_run() {
     .unwrap();
     let mut live = session.analyze_live(&broken).unwrap();
     let report = session.analyze_strict(live.plan.take().unwrap()).unwrap();
-    let main = report.files.get(&root.at("src/main.cheby")).unwrap();
+    let main = &report.files[&root.at("src/main.cheby")];
     assert_eq!(codes_of(main), ["E0047"]);
 }

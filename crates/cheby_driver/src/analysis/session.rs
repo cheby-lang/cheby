@@ -652,15 +652,8 @@ impl Session {
         let mut diags = phase.clone();
         let dependency_files = package.dependencies.file_set();
         let dependencies = DependencyInputs::of(&package.dependencies);
-        let ran = catch_unwind(AssertUnwindSafe(|| {
-            run_analysis(package, &mut sources, &mut diags, extras)
-        }));
+        let front = run_contained(package, &mut sources, &mut diags, extras);
         crate::dependencies::drop_warnings(&dependency_files, &mut diags);
-        let front = match ran {
-            Ok(Ok(front)) => Ok(front),
-            Ok(Err(error)) => Err(error.message().to_owned()),
-            Err(payload) => Err(panic_message(payload.as_ref())),
-        };
         sources.sort(&mut diags);
         let run = RunFiles::new(&self.root, &sources, &files);
         let single = state == ManifestState::Clean
@@ -1074,6 +1067,22 @@ struct Inputs<'a> {
     phase: &'a [Diagnostic],
     tool: &'a [String],
     dependencies: &'a crate::dependencies::Dependencies,
+}
+
+/// [`run_analysis`] with a panic as its error, and either as its message.
+fn run_contained(
+    package: Package,
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+    extras: RunExtras,
+) -> Result<Frontend, String> {
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        run_analysis(package, sources, diagnostics, extras)
+    }));
+    match ran {
+        Ok(ran) => ran.map_err(|error| error.message().to_owned()),
+        Err(payload) => Err(panic_message(payload.as_ref())),
+    }
 }
 
 /// The state of the manifest that `loaded` read: an error of its own is
