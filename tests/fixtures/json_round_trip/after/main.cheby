@@ -1,0 +1,57 @@
+//! Encodes and decodes a value of each shape with the generated functions.
+
+import std::io
+import std::json
+import std::json::decode
+
+import round_trip::model
+
+fn book(title: String, replies: List<model::Book>) -> model::Book {
+  model::Book { title, genre: model::NonFiction, pages: 3, grid: [[1, 2], []], replies }
+}
+
+fn report<T>(text: String, decoder: decode::Decoder<T>, encode: fn(T) -> json::Value) -> Nil {
+  case json::parse(text, decoder) {
+    Ok(value) => {
+      let written = json::to_string(encode(value))
+      io::println("ok {written}")
+    }
+    Err(error) => io::println("error {error}")
+  }
+}
+
+fn main() {
+  let library = model::Library {
+    name: "North",
+    open: True,
+    books: [book("One", [book("Two", [])])],
+    motto: None,
+    extra: json::Array([json::Null, json::Int(1)]),
+    genres: model::Node {
+      left: model::Leaf(model::Fiction),
+      label: "mid",
+      right: model::Leaf(model::NonFiction),
+    },
+    shape: Some(model::Circle(1.5)),
+  }
+  let text = json::to_string(model::library_to_json(library))
+  io::println(text)
+  assert json::parse(text, model::library_decoder()) == Ok(library)
+  let shapes = [
+    model::Empty,
+    model::Circle(0.5),
+    model::Line(1, 2),
+    model::Box { width: 3, kind: "wide" },
+  ]
+  let drawn = json::to_string(json::array(shapes, model::shape_to_json))
+  io::println(drawn)
+  assert json::parse(drawn, decode::list(model::shape_decoder())) == Ok(shapes)
+  report(r#""non_fiction""#, model::decoder(), model::to_json)
+  report(r#""poetry""#, model::decoder(), model::to_json)
+  report(r#"{"type": "star"}"#, model::shape_decoder(), model::shape_to_json)
+  report(r#""full""#, model::shape_decoder(), model::shape_to_json)
+  report(r#"{"type": "line", "0": 1}"#, model::shape_decoder(), model::shape_to_json)
+  let tree = model::tree_decoder(model::decoder())
+  report(r#"{"type": "leaf", "0": "fiction"}"#, tree, model::tree_to_json)
+  report(r#"{"type": "branch"}"#, tree, model::tree_to_json)
+}

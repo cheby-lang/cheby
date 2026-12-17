@@ -1,0 +1,24 @@
+// @decisions: D-1408, D-2396
+//! A type that holds itself, directly or through another type of the
+//! module, decodes it through `decode::lazy`.
+
+type Comment {
+  //  ^ action Generate JSON functions
+  body: String,
+  replies: List<Comment>,
+}
+
+type Expr {
+  // ^ action Generate JSON functions
+  Number(Int),
+  Sum(List<Term>),
+}
+
+type Term {
+  sign: Bool,
+  expr: Expr,
+}
+
+fn main() {
+  Nil
+}

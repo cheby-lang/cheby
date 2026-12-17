@@ -64,6 +64,9 @@ pub struct PlainHelp {
     pub message: String,
     /// The machine-applicable edits, empty for a help with none.
     pub edits: Vec<PlainEdit>,
+    /// The edits are a sure fix, which `cheby check --fix` applies
+    /// (D-1945).
+    pub fix: bool,
 }
 
 /// One text replacement of a [`PlainHelp`].
@@ -156,6 +159,7 @@ pub fn plain<'a>(
                 .unwrap_or_default();
             PlainHelp {
                 message: help.message.clone(),
+                fix: help.fix && !edits.is_empty(),
                 edits,
             }
         })

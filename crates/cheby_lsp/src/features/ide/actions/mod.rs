@@ -57,8 +57,9 @@ pub(crate) struct Action {
     pub kind: ActionKind,
     /// The diagnostic the action fixes, if any.
     pub diagnostic: Option<DiagRef>,
-    /// The row marks it preferred (X §6.1); the frame also sets
-    /// `isPreferred` when a diagnostic has exactly one edit-bearing fix.
+    /// The row marks it preferred (X §6.1); the frame then sets
+    /// `isPreferred` when it is the diagnostic's only edit-bearing fix, or
+    /// its sure fix (D-2398).
     pub preferred: bool,
     /// It removes code for W0003, W0004 or W0005, or is organize imports'
     /// removal, which the frame drops while the report is substituted
@@ -89,7 +90,15 @@ pub(crate) enum ActionKind {
     RefactorRewrite,
     /// `source.organizeImports` (D-1691).
     SourceOrganizeImports,
-    /// `source`: "Satisfy interface…" (D-1696).
+    /// `source.fixAll.cheby`: "Apply all sure fixes" (D-2397).
+    SourceFixAll {
+        /// It applies more than one fix. The frame omits one that applies a
+        /// single fix, which is a quick fix on its own, from a listing with
+        /// no `only`.
+        several: bool,
+    },
+    /// `source`: "Satisfy interface…" (D-1696) and "Generate JSON
+    /// functions" (D-1402).
     Source,
 }
 
@@ -169,6 +178,12 @@ pub(crate) enum ActionId {
         at: u32,
         /// The name the help writes.
         name: String,
+    },
+    /// Write `to_json` and the decoder of the type `ty`, whose declaration
+    /// holds the range (`json_code`, §13.11.1, D-2395).
+    GenerateJson {
+        /// The type's name.
+        ty: String,
     },
     /// A refactor (`refactor`, X §6.7, G2 plan §1.5): `op` at the
     /// construct whose node starts at `at`. For a pipe op that node is the

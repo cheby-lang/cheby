@@ -1,0 +1,12 @@
+// @decisions: D-1402, D-1736
+//! A type error elsewhere does not stop the action.
+
+type Book {
+  // ^ action Generate JSON functions
+  title: String,
+}
+
+fn main() {
+  let wrong: Int = "text"
+  assert wrong == 1
+}

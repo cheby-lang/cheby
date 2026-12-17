@@ -116,6 +116,7 @@ pub(crate) fn resolve(
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => return Err(refuse()),
     }
     let tree = cx.view.tree().ok_or_else(refuse)?;

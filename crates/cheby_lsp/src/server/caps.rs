@@ -28,6 +28,7 @@ use lsp_types::{
 };
 use serde_json::Value;
 
+use crate::features::handlers::code_action::FIX_ALL_KIND;
 use crate::features::handlers::completion::CompletionCaps;
 use crate::features::handlers::edit::EditCaps;
 use crate::features::handlers::explain::{EXPLAIN_COMMAND, NOOP_COMMAND};
@@ -283,6 +284,7 @@ pub(crate) fn server_capabilities(encoding: PositionEncoding) -> ServerCapabilit
                 CodeActionKind::QUICKFIX,
                 CodeActionKind::REFACTOR_REWRITE,
                 CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
+                CodeActionKind::from(FIX_ALL_KIND),
                 CodeActionKind::SOURCE,
             ]),
             work_done_progress_options: WorkDoneProgressOptions::default(),
@@ -467,7 +469,7 @@ mod tests {
         assert_eq!(
             caps["codeActionProvider"],
             serde_json::json!({
-                "codeActionKinds": ["quickfix", "refactor.rewrite", "source.organizeImports", "source"],
+                "codeActionKinds": ["quickfix", "refactor.rewrite", "source.organizeImports", "source.fixAll.cheby", "source"],
                 "resolveProvider": true,
             })
         );

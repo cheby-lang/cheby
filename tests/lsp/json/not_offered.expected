@@ -1,0 +1,122 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the type alias `Name` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the type alias\nhelp: remove the type alias, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 9,
+          "line": 4
+        },
+        "start": {
+          "character": 5,
+          "line": 4
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the type `Endless` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the type\nhelp: remove the type, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 12,
+          "line": 7
+        },
+        "start": {
+          "character": 5,
+          "line": 7
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "W0005",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0005.md"
+      },
+      "message": "the type `Same` is never used in this package\nno module of the package uses it\nnote: without `pub`, only modules of this package can use the type\nhelp: remove the type, use it, or make it `pub` if other packages should use it",
+      "range": {
+        "end": {
+          "character": 9,
+          "line": 12
+        },
+        "start": {
+          "character": 5,
+          "line": 12
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    },
+    {
+      "code": "E0006",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0006.md"
+      },
+      "message": "type name `A_b` is not in PascalCase",
+      "range": {
+        "end": {
+          "character": 5,
+          "line": 16
+        },
+        "start": {
+          "character": 2,
+          "line": 16
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:5:6 noAction Generate JSON functions
+{
+  "actions": [
+    "Make `Name` `pub`",
+    "Remove the unused `Name`",
+    "Explain W0005"
+  ]
+}
+
+== src/main.cheby:8:7 noAction Generate JSON functions
+{
+  "actions": [
+    "Make `Endless` `pub`",
+    "Remove the unused `Endless`",
+    "Explain W0005"
+  ]
+}
+
+== src/main.cheby:13:6 noAction Generate JSON functions
+{
+  "actions": [
+    "Make `Same` `pub`",
+    "Remove the unused `Same`",
+    "Explain W0005"
+  ]
+}
+
+== src/main.cheby:20:6 noAction Generate JSON functions
+{
+  "actions": []
+}

@@ -27,6 +27,7 @@ fn edits_of(fixture: &Fixture, file: &str, needle: &str, action: &Action) -> Vec
         | ActionId::Stub { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => resolve(&cx, range, id),
     }
     .unwrap_or_else(|refusal| panic!("{}", refusal.0))

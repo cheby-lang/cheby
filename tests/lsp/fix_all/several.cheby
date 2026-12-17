@@ -1,0 +1,21 @@
+// @decisions: D-1945, D-2397
+//! "Apply all sure fixes" makes every sure fix of the file in one edit, as
+//! `cheby check --fix` does: habits of other languages and the order of
+//! the imports. E0040's other name has only a guess, which stays.
+
+import std::list
+import std::io
+
+fn count(items: List<Int>) -> Int {
+  list::length(items)
+}
+
+fn main() {
+  let ready = true
+  //  ^ codeAction
+  //  ^ codeAction source.fixAll
+  //  ^ action Apply all sure fixes
+  let done = false
+  io::println("{ready} {done}")
+  assert cuont([1]) == 1
+}

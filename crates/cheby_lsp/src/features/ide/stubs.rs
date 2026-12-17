@@ -490,7 +490,7 @@ fn satisfy(cx: &FixCx<'_>, path: &Path, range: TextRange) -> Vec<Action> {
 }
 
 /// The type whose declaration, in the request's module, holds `range`.
-fn type_decl_at(cx: &FixCx<'_>, range: TextRange) -> Option<DefId> {
+pub(crate) fn type_decl_at(cx: &FixCx<'_>, range: TextRange) -> Option<DefId> {
     let root = cx.view.tree()?.root();
     let token = token_at(root, range.start());
     let token = token.right().or_else(|| token.left())?;

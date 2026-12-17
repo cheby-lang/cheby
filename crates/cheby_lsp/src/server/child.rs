@@ -1848,6 +1848,7 @@ fn plain_of(root: &Path, d: &WireDiagnostic) -> Option<PlainDiagnostic> {
             .iter()
             .map(|help| PlainHelp {
                 message: help.message.clone(),
+                fix: help.fix,
                 edits: help
                     .edits
                     .iter()

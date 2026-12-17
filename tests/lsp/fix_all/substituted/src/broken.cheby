@@ -1,0 +1,3 @@
+//! Never parsed, so the package's report is substituted (D-1357).
+
+fn broken( {

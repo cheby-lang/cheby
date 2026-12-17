@@ -6,7 +6,9 @@
 //! by X §6.2's order.
 
 use super::{ActionId, Provide, Resolve, generic};
-use crate::features::ide::{explain, fill_arms, fixes, habits, imports_actions, refactor, stubs};
+use crate::features::ide::{
+    explain, fill_arms, fixes, habits, imports_actions, json_code, refactor, stubs,
+};
 
 /// Each provider, by the name of the file that fills it.
 pub(crate) const PROVIDERS: &[(&str, Provide)] = &[
@@ -15,6 +17,8 @@ pub(crate) const PROVIDERS: &[(&str, Provide)] = &[
     ("imports_actions", imports_actions::provide),
     ("fill_arms", fill_arms::provide),
     ("stubs", stubs::provide),
+    ("json_code", json_code::provide),
+    ("fix_all", generic::fix_all),
     ("habits", habits::provide),
     ("refactor", refactor::provide),
     ("explain", explain::provide),
@@ -38,5 +42,7 @@ pub(crate) const fn resolver(id: &ActionId) -> Resolve {
         // and `verify` (G2 plan §1.5); this arm keeps the match exhaustive
         // and serves tests that set `TEST_RESOLVERS`.
         ActionId::Refactor { .. } => refactor::resolve,
+        // Through `json_code::resolve_checked` and `verify`, as a refactor.
+        ActionId::GenerateJson { .. } => json_code::resolve,
     }
 }

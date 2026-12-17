@@ -7,6 +7,7 @@
         "quickfix",
         "refactor.rewrite",
         "source.organizeImports",
+        "source.fixAll.cheby",
         "source"
       ],
       "resolveProvider": true

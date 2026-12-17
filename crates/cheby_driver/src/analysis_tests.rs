@@ -242,6 +242,7 @@ fn check_lists(
                 Some(PlainHelp {
                     message: help.message.clone(),
                     edits,
+                    fix: help.fix,
                 })
             })
             .collect();
