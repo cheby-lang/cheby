@@ -57,10 +57,11 @@ type Error {
 fn main() {
   let many = [(1, \"a long enough tuple\", 2.0, True, [1, 2])]
   let failed = Failed
+  let nested = [[Some(1)]]
   let tree = list::map([1], fn(n) { n + 1 })
   let typed = fn(n: Int) -> Int { n }
   let stopped = panic
-  let _ = (many, failed, tree, typed, stopped)
+  let _ = (many, failed, nested, tree, typed, stopped)
 }
 ";
 
@@ -76,6 +77,14 @@ fn places_and_titles() {
                 "Add the type `List<(Int, String, Float, Bool…`",
                 "let many: List<(Int, String, Float, Bool, List<Int>)> = \
                  [(1, \"a long enough tuple\", 2.0, True, [1, 2])]"
+            )
+        );
+        // Its `>>>` is three tokens, which the draft's check reads so.
+        assert_eq!(
+            offered(cx, "let nes|ted"),
+            one(
+                "Add the type `List<List<Option<Int>>>`",
+                "let nested: List<List<Option<Int>>> = [[Some(1)]]"
             )
         );
         let result = one(

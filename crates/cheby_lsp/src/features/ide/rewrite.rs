@@ -241,6 +241,24 @@ pub(crate) enum Piece {
     Written(String),
 }
 
+/// `text`, which holds a type, as written pieces that the token check can
+/// lex alone: a `>>` that closes two lists of type arguments is two tokens
+/// in a type and one alone, so each `>` after a `>` starts a piece.
+pub(crate) fn written_type(text: &str) -> Vec<Piece> {
+    let mut pieces: Vec<String> = vec![String::new()];
+    let mut closed = false;
+    for c in text.chars() {
+        if closed && c == '>' {
+            pieces.push(String::new());
+        }
+        closed = c == '>';
+        if let Some(piece) = pieces.last_mut() {
+            piece.push(c);
+        }
+    }
+    pieces.into_iter().map(Piece::Written).collect()
+}
+
 /// One replacement of a draft: `range` of the text becomes its pieces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Replacement {

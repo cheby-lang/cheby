@@ -30,7 +30,7 @@ use super::guard::cut;
 use super::{Candidates, Offer, RefactorCx, RefactorOp, gone};
 use crate::features::ide::cursor::is_significant;
 use crate::features::ide::print::Printer;
-use crate::features::ide::rewrite::{Piece, Replacement};
+use crate::features::ide::rewrite::{Replacement, written_type};
 use crate::features::ide::{Refusal, scope};
 
 /// The offers at `at`: the binding's, then the function's.
@@ -66,7 +66,7 @@ pub(crate) fn write(
     let plan = plan(cx, op, node).ok_or_else(gone)?;
     Ok(vec![Replacement {
         range: TextRange::empty(plan.at),
-        pieces: vec![Piece::Written(format!("{}{}", plan.mark.text(), plan.ty))],
+        pieces: written_type(&format!("{}{}", plan.mark.text(), plan.ty)),
     }])
 }
 

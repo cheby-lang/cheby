@@ -3883,12 +3883,13 @@ mod tests {
         // none three, and the two of a kind are 0 and 50, not 0 and 34.
         let many: Vec<(String, (usize, usize))> = REFACTOR_OPS
             .iter()
+            .take(10)
             .enumerate()
             .flat_map(|(k, op)| (0..100).map(move |n| ((*op).to_owned(), (k, n))))
             .collect();
         let sample = sample_by_kind(&many, 3, 20, 0);
         assert_eq!(sample.len(), 20);
-        for k in 0..REFACTOR_OPS.len() {
+        for k in 0..10 {
             let of_kind: Vec<usize> = sample
                 .iter()
                 .filter(|(kind, _)| *kind == k)
@@ -3917,7 +3918,7 @@ mod tests {
             .iter()
             .map(|op| (*op, reverses_of(op)))
             .collect();
-        let expected: [(&str, &[&str]); 10] = [
+        let expected: &[(&str, &[&str])] = &[
             ("callToPipe", &["pipelineToCalls"]),
             ("callsToPipeline", &["pipelineToCalls"]),
             ("stageToCall", &["callsToPipeline", "callToPipe"]),
@@ -3928,6 +3929,8 @@ mod tests {
             ("guardToCase", &["caseToGuard"]),
             ("caseToSubjectless", &["subjectlessToCase"]),
             ("subjectlessToCase", &["caseToSubjectless"]),
+            ("annotateBinding", &[]),
+            ("annotateResult", &[]),
         ];
         assert_eq!(table, expected);
         let no_reverse: &[&str] = &[];
