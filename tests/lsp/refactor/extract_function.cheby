@@ -1,0 +1,46 @@
+// @decisions: D-1426, D-2418, D-1401
+//! "Extract to a function" (D-2418): an expression or statements become a
+//! function after the item. The locals they read are its parameters, the
+//! names the rest reads come back, a `guard` goes with the rest of its
+//! block, and type parameters keep their bounds. It is not offered on
+//! statements that end before the rest a `guard` takes, or on a call that
+//! fills a list in constant stack space (§5.15.4).
+
+fn area(width: Int, height: Int) -> Int {
+  // the corrected sides
+  let w = width + 1
+  let h = height + 1
+  w * h
+}
+
+fn checked(width: Int, height: Int) -> Int {
+  guard width > 0 else {
+    0
+  }
+  let n = area(width, height)
+  n + 1
+}
+
+fn label<T: Show>(value: T) -> String {
+  let text = "{value}"
+  "{value}: {text}"
+}
+
+fn doubled(xs: List<Int>) -> List<Int> {
+  case xs {
+    [] => []
+    [x, ..rest] => [x * 2, ..doubled(rest)]
+  }
+}
+
+fn main() {
+  assert checked(1, 2) == 7
+  assert label(1) == "1: 1"
+  assert doubled([1]) == [2]
+}
+//> 10:3-12:21 codeAction refactor.extract
+//> 10:3-12:21 action Extract to a function
+//> 17:3-21:8 action Extract to a function
+//> 17:3-20:30 noAction Extract to a function
+//> 26:3-26:20 action Extract to a function
+//> 32:30-32:43 noAction Extract to a function

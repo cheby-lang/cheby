@@ -143,6 +143,7 @@ pub(crate) fn resolve(
         | ActionId::OrganizeImports
         | ActionId::FillArms
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Rename { .. }
         | ActionId::Refactor { .. } => return Err(gone()),

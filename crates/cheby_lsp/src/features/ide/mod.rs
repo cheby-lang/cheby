@@ -9,6 +9,7 @@ pub(crate) mod field_path;
 pub(crate) mod file_ops;
 pub(crate) mod fill_arms;
 pub(crate) mod fixes;
+pub(crate) mod generate;
 pub(crate) mod habits;
 pub(crate) mod hierarchy;
 pub(crate) mod hints;

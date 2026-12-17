@@ -2403,13 +2403,14 @@ pub fn same_explanation(code: &str, text: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------
 // Refactors (G2 plan §1.10, D-2168)
 
-/// The code action kind of every refactor (X §6.1), sent as `only`.
-pub const REFACTOR_KIND: &str = "refactor.rewrite";
+/// The code action kind above every refactor's (X §6.1), `refactor.extract`,
+/// `refactor.inline` and `refactor.rewrite`, sent as `only`.
+pub const REFACTOR_KIND: &str = "refactor";
 
 /// The kinds of refactor, `RefactorOp`'s `kind` on the wire, in the
 /// order of its declaration, which the sweeps' round robin follows
 /// ([`sample_by_kind`], D-2168).
-pub const REFACTOR_OPS: [&str; 10] = [
+pub const REFACTOR_OPS: [&str; 14] = [
     "callToPipe",
     "callsToPipeline",
     "stageToCall",
@@ -2420,6 +2421,10 @@ pub const REFACTOR_OPS: [&str; 10] = [
     "guardToCase",
     "caseToSubjectless",
     "subjectlessToCase",
+    "extractLet",
+    "extractFunction",
+    "inlineLet",
+    "promoteLocalFn",
 ];
 
 /// How many points one listing of [`refactor_offers`] sends at once.
@@ -2440,7 +2445,9 @@ pub const REFACTOR_WARNINGS: [&str; 2] = ["W0015", "W0007"];
 /// side of the pipe that remains for stage to call (D-2162), or, where
 /// what they wrote is one call with no call nested in it, with call to
 /// pipe at the same start. The `use`, guard and subjectless pairs each go
-/// back with the other. Empty for a kind the harness does not know.
+/// back with the other. Empty for the kinds that move code (D-2417), whose
+/// way back starts at another construct than the one they were offered on,
+/// and for a kind the harness does not know.
 #[must_use]
 pub fn reverses_of(op: &str) -> &'static [&'static str] {
     match op {
@@ -2527,6 +2534,61 @@ pub fn refactor_points(text: &str) -> Vec<usize> {
         .filter_map(|i| usize::try_from(lexed.range(i).start()).ok())
         .collect()
 }
+
+/// The ranges that the refactor sweeps select in `text`, which the
+/// extractions are offered on (D-2422): every expression of a block that is
+/// more than a name, a literal or a block, every two statements in a row of a block,
+/// and every statement with all that follow it there. At most
+/// [`SELECTION_LIMIT`], spread over the text.
+#[must_use]
+pub fn refactor_selections(text: &str) -> Vec<(usize, usize)> {
+    use cheby_syntax::SyntaxKind;
+    use cheby_syntax::ast::{AstNode, Expr};
+    let parsed = cheby_syntax::parse(cheby_diag::FileId::new(0), std::sync::Arc::from(text));
+    let mut ranges = BTreeSet::new();
+    let mut select = |start: u32, end: u32| {
+        if let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) {
+            ranges.insert((start, end));
+        }
+    };
+    for node in parsed.tree().root().descendants() {
+        let range = node.text_range();
+        let plain = matches!(
+            node.kind(),
+            SyntaxKind::PATH_EXPR | SyntaxKind::LITERAL | SyntaxKind::BLOCK
+        );
+        if Expr::cast(node).is_some()
+            && !plain
+            && node.ancestors().any(|n| n.kind() == SyntaxKind::BLOCK)
+        {
+            select(range.start(), range.end());
+        }
+        if node.kind() == SyntaxKind::BLOCK {
+            let statements: Vec<_> = node
+                .children()
+                .map(cheby_syntax::SyntaxNode::text_range)
+                .collect();
+            for pair in statements.windows(2) {
+                if let [first, second] = pair {
+                    select(first.start(), second.end());
+                }
+            }
+            if let Some(last) = statements.last() {
+                for statement in &statements {
+                    select(statement.start(), last.end());
+                }
+            }
+        }
+    }
+    let ranges: Vec<(usize, usize)> = ranges.into_iter().collect();
+    by_stride(&ranges, SELECTION_LIMIT)
+        .into_iter()
+        .take(SELECTION_LIMIT)
+        .collect()
+}
+
+/// The most selections [`refactor_selections`] gives for one file.
+pub const SELECTION_LIMIT: usize = 512;
 
 /// The starts of the tokens of `text` that are neither trivia nor a line
 /// break, in order.
@@ -2714,8 +2776,11 @@ pub fn refactor_kept(
 pub struct Offer {
     /// The document it was listed for.
     pub uri: String,
-    /// The point of the listing that offered it first.
+    /// The point of the listing that offered it first, or the start of its
+    /// selection.
     pub at: Position,
+    /// The end of the listing's range, `at` for a point.
+    pub end: Position,
     /// Its kind, as [`refactor_op`] reads it.
     pub op: String,
     /// The listed action.
@@ -2733,8 +2798,12 @@ impl Offer {
     }
 }
 
+/// Where a refactor is listed: a document's URI, and a range in it, empty
+/// for a cursor.
+pub type Place = (String, Position, Position);
+
 /// What the refactor sweeps ask of a session: a wait for `cheby/idle`, and
-/// a listing of `refactor.rewrite` actions at points. A trait, so that the
+/// a listing of `refactor` actions at points and selections. A trait, so that the
 /// order of the two is tested without a server.
 pub trait Listing {
     /// Waits until the server has caught up with every input.
@@ -2745,13 +2814,12 @@ pub trait Listing {
     /// catch up in time.
     fn wait(&mut self) -> Result<(), String>;
 
-    /// The `textDocument/codeAction` answers at `points`, each a URI and
-    /// a position, in order.
+    /// The `textDocument/codeAction` answers at `points`, in order.
     ///
     /// # Errors
     ///
     /// Returns a message for an error answer or a broken stream.
-    fn list(&mut self, points: &[(String, Position)]) -> Result<Vec<Value>, String>;
+    fn list(&mut self, points: &[Place]) -> Result<Vec<Value>, String>;
 }
 
 /// [`Listing`] through a server: [`Settle::wait`], and `codeAction` with
@@ -2770,25 +2838,30 @@ impl Listing for Live<'_> {
         self.settle.wait(self.client)
     }
 
-    fn list(&mut self, points: &[(String, Position)]) -> Result<Vec<Value>, String> {
+    fn list(&mut self, points: &[Place]) -> Result<Vec<Value>, String> {
         let only = [REFACTOR_KIND.to_owned()];
         let mut calls = Vec::with_capacity(points.len());
         // Each file's published list, read once per listing.
         let mut published: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-        for (uri, at) in points {
+        for (uri, at, end) in points {
             let diagnostics = published.entry(uri.as_str()).or_insert_with(|| {
                 self.client
                     .published()
                     .get(uri)
                     .map_or_default(client::diagnostics_of)
             });
-            let (method, params) =
-                super::case::position_params("codeAction", uri, *at, None, &only, diagnostics)?;
-            calls.push((method, params));
+            calls.push(super::case::position_params(
+                "codeAction",
+                uri,
+                *at,
+                Some(*end),
+                &only,
+                diagnostics,
+            )?);
         }
         let answers = self.client.batch(calls)?;
         let mut lists = Vec::with_capacity(answers.len());
-        for ((uri, at), answer) in points.iter().zip(answers) {
+        for ((uri, at, _), answer) in points.iter().zip(answers) {
             match answer {
                 Ok(list) => lists.push(list),
                 Err(e) => {
@@ -2816,16 +2889,13 @@ impl Listing for Live<'_> {
 /// # Errors
 ///
 /// As [`Listing`]'s.
-pub fn refactor_offers(
-    listing: &mut impl Listing,
-    points: &[(String, Position)],
-) -> Result<Vec<Offer>, String> {
+pub fn refactor_offers(listing: &mut impl Listing, points: &[Place]) -> Result<Vec<Offer>, String> {
     let mut seen = BTreeSet::new();
     let mut offers = Vec::new();
     for chunk in points.chunks(LISTING_BATCH) {
         listing.wait()?;
         let lists = listing.list(chunk)?;
-        for ((uri, at), list) in chunk.iter().zip(lists) {
+        for ((uri, at, end), list) in chunk.iter().zip(lists) {
             for action in list.as_array().map_or_default(Vec::as_slice) {
                 let Some(op) = refactor_op(action) else {
                     continue;
@@ -2833,6 +2903,7 @@ pub fn refactor_offers(
                 let offer = Offer {
                     uri: uri.clone(),
                     at: *at,
+                    end: *end,
                     op: op.to_owned(),
                     action: action.clone(),
                 };
@@ -2998,7 +3069,7 @@ pub fn sweep_refactor(
     );
     let again = refactor_offers(
         &mut Live { client, settle },
-        &[(offer.uri.clone(), offer.at)],
+        &[(offer.uri.clone(), offer.at, offer.end)],
     )?;
     let key = offer.key();
     let Some(listed) = again.into_iter().find(|o| o.key() == key) else {
@@ -3059,9 +3130,10 @@ fn find_reverse(
 ) -> Result<Option<Offer>, String> {
     let lines = Lines::new(text, Bom::Counted);
     let encoding = client.encoding();
-    let points: Vec<(String, Position)> = points
+    let points: Vec<Place> = points
         .iter()
-        .map(|&at| (uri.to_owned(), lines.position(at, encoding)))
+        .map(|&at| lines.position(at, encoding))
+        .map(|at| (uri.to_owned(), at, at))
         .collect();
     let offers = refactor_offers(&mut Live { client, settle }, &points)?;
     Ok(reverses_of(op).iter().find_map(|kind| {
@@ -3769,7 +3841,7 @@ mod tests {
             Ok(())
         }
 
-        fn list(&mut self, points: &[(String, Position)]) -> Result<Vec<Value>, String> {
+        fn list(&mut self, points: &[Place]) -> Result<Vec<Value>, String> {
             self.calls.push(format!("list {}", points.len()));
             Ok(points.iter().map(|_| self.answer.clone()).collect())
         }
@@ -3791,8 +3863,8 @@ mod tests {
             calls: Vec::new(),
             answer: json!([guard, habit, { "title": "Explain E0001" }, pipe]),
         };
-        let points: Vec<(String, Position)> = (0..300_u32)
-            .map(|line| ("file:///a.cheby".to_owned(), at(line, 0)))
+        let points: Vec<Place> = (0..300_u32)
+            .map(|line| ("file:///a.cheby".to_owned(), at(line, 0), at(line, 0)))
             .collect();
         let offers = refactor_offers(&mut listing, &points).unwrap();
         assert_eq!(
@@ -3813,8 +3885,8 @@ mod tests {
         assert_eq!(one.len(), 2);
         // The same id in two documents is two offers.
         let two_files = [
-            ("file:///a.cheby".to_owned(), at(0, 0)),
-            ("file:///b.cheby".to_owned(), at(0, 0)),
+            ("file:///a.cheby".to_owned(), at(0, 0), at(0, 0)),
+            ("file:///b.cheby".to_owned(), at(0, 0), at(0, 0)),
         ];
         let both = refactor_offers(&mut listing, &two_files).unwrap();
         let uris: Vec<&str> = both.iter().map(|o| o.uri.as_str()).collect();
@@ -3876,15 +3948,15 @@ mod tests {
         let from_second = ["u0", "g0", "z0", "p0", "u2", "g1", "p5", "u4"];
         assert_eq!(sample_by_kind(&items, 8, 8, 1), from_second);
         assert_eq!(sample_by_kind(&items, 8, 8, 5), from_second);
-        // Ten kinds of a hundred each: the cap of 20 gives every kind two,
+        // Fourteen kinds of a hundred each: the cap of 28 gives every kind two,
         // none three, and the two of a kind are 0 and 50, not 0 and 34.
         let many: Vec<(String, (usize, usize))> = REFACTOR_OPS
             .iter()
             .enumerate()
             .flat_map(|(k, op)| (0..100).map(move |n| ((*op).to_owned(), (k, n))))
             .collect();
-        let sample = sample_by_kind(&many, 3, 20, 0);
-        assert_eq!(sample.len(), 20);
+        let sample = sample_by_kind(&many, 3, 28, 0);
+        assert_eq!(sample.len(), 28);
         for k in 0..REFACTOR_OPS.len() {
             let of_kind: Vec<usize> = sample
                 .iter()
@@ -3893,8 +3965,8 @@ mod tests {
                 .collect();
             assert_eq!(of_kind, [0, 50], "kind {k}");
         }
-        // Eight picks over ten kinds: the first eight from kind 0, and the
-        // last two kinds reached from kind 8.
+        // Eight picks over fourteen kinds: the first eight from kind 0, and the
+        // last six reached from kind 8.
         let kinds_of = |first: usize| -> Vec<usize> {
             sample_by_kind(&many, 8, 8, first)
                 .into_iter()
@@ -3902,7 +3974,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(kinds_of(0), [0, 1, 2, 3, 4, 5, 6, 7]);
-        assert_eq!(kinds_of(8), [8, 9, 0, 1, 2, 3, 4, 5]);
+        assert_eq!(kinds_of(8), [8, 9, 10, 11, 12, 13, 0, 1]);
         assert_eq!(sample_by_kind::<u8>(&[], 3, 20, 0), Vec::<u8>::new());
     }
 
@@ -3914,7 +3986,7 @@ mod tests {
             .iter()
             .map(|op| (*op, reverses_of(op)))
             .collect();
-        let expected: [(&str, &[&str]); 10] = [
+        let expected: [(&str, &[&str]); 14] = [
             ("callToPipe", &["pipelineToCalls"]),
             ("callsToPipeline", &["pipelineToCalls"]),
             ("stageToCall", &["callsToPipeline", "callToPipe"]),
@@ -3925,6 +3997,10 @@ mod tests {
             ("guardToCase", &["caseToGuard"]),
             ("caseToSubjectless", &["subjectlessToCase"]),
             ("subjectlessToCase", &["caseToSubjectless"]),
+            ("extractLet", &[]),
+            ("extractFunction", &[]),
+            ("inlineLet", &[]),
+            ("promoteLocalFn", &[]),
         ];
         assert_eq!(table, expected);
         let no_reverse: &[&str] = &[];
@@ -3950,6 +4026,29 @@ mod tests {
             points,
             [
                 "f", "(", "u", "x", "g", "(", "a", "|", "h", "c", "S", "(", "b", "g", "c"
+            ]
+        );
+    }
+
+    /// D-2422: what the sweeps select for the extractions: the expressions
+    /// of a block but names and literals, two statements in a row, and each
+    /// statement with all that follow it.
+    #[test]
+    fn refactor_selections_in_a_block() {
+        let text = "const n: Int = 1 + 2\n\nfn f() {\n  let a = g(1, b)\n  h(a)\n  a\n}\n";
+        let selected: Vec<&str> = refactor_selections(text)
+            .into_iter()
+            .map(|(start, end)| text.get(start..end).unwrap())
+            .collect();
+        assert_eq!(
+            selected,
+            [
+                "let a = g(1, b)\n  h(a)",
+                "let a = g(1, b)\n  h(a)\n  a",
+                "g(1, b)",
+                "h(a)",
+                "h(a)\n  a",
+                "a"
             ]
         );
     }

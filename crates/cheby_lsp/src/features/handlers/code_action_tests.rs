@@ -578,6 +578,7 @@ fn cross_file(id: &ActionId) -> Resolve {
         | ActionId::OrganizeImports
         | ActionId::FillArms
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
         | ActionId::Refactor { .. } => change_body,
@@ -956,6 +957,7 @@ fn a_client_without_resolve_gets_edits_at_listing() {
             | ActionId::OrganizeImports
             | ActionId::FillArms
             | ActionId::Stub { .. }
+            | ActionId::GenerateFn { .. }
             | ActionId::MakeVisible { .. }
             | ActionId::Rename { .. }
             | ActionId::Refactor { .. } => rename_helper,

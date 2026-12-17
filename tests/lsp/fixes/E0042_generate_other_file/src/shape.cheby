@@ -1,0 +1,6 @@
+//! Shapes, with no `area` yet.
+
+pub type Shape {
+  Square(Int),
+  Dot,
+}

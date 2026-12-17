@@ -6,7 +6,9 @@
 //! by X §6.2's order.
 
 use super::{ActionId, Provide, Resolve, generic};
-use crate::features::ide::{explain, fill_arms, fixes, habits, imports_actions, refactor, stubs};
+use crate::features::ide::{
+    explain, fill_arms, fixes, generate, habits, imports_actions, refactor, stubs,
+};
 
 /// Each provider, by the name of the file that fills it.
 pub(crate) const PROVIDERS: &[(&str, Provide)] = &[
@@ -15,6 +17,7 @@ pub(crate) const PROVIDERS: &[(&str, Provide)] = &[
     ("imports_actions", imports_actions::provide),
     ("fill_arms", fill_arms::provide),
     ("stubs", stubs::provide),
+    ("generate", generate::provide),
     ("habits", habits::provide),
     ("refactor", refactor::provide),
     ("explain", explain::provide),
@@ -31,6 +34,7 @@ pub(crate) const fn resolver(id: &ActionId) -> Resolve {
         }
         ActionId::FillArms => fill_arms::resolve,
         ActionId::Stub { .. } => stubs::resolve,
+        ActionId::GenerateFn { .. } => generate::resolve,
         ActionId::MakeVisible { .. } => stubs::resolve_make_visible,
         ActionId::Habit { .. } => habits::resolve,
         ActionId::Rename { .. } => generic::resolve_rename,

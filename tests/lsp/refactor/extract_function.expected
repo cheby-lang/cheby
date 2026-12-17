@@ -1,0 +1,227 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "W0002",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0002.md"
+      },
+      "message": "unused parameter `count`\nnever used",
+      "range": {
+        "end": {
+          "character": 33,
+          "line": 23
+        },
+        "start": {
+          "character": 28,
+          "line": 23
+        }
+      },
+      "severity": 2,
+      "source": "cheby",
+      "tags": [
+        1
+      ]
+    }
+  ]
+}
+
+== src/main.cheby:10:3 codeAction refactor.extract
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 528,
+        "kind": "refactor",
+        "op": {
+          "end": 566,
+          "kind": "extractFunction"
+        }
+      },
+      "range": [
+        503,
+        566
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to a function"
+  }
+]
+
+== src/main.cheby:10:3 action Extract to a function
+{
+  "actions": [
+    "Extract to a function"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 528,
+        "kind": "refactor",
+        "op": {
+          "end": 566,
+          "kind": "extractFunction"
+        }
+      },
+      "range": [
+        503,
+        566
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "(w, h) = extracted(width, height)\n  w * h\n}\n\nfn extracted(width: Int, height: Int) -> (Int, Int) {\n  let w = width + 1\n  let h = height + 1\n  (w, h)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 12
+                },
+                "start": {
+                  "character": 6,
+                  "line": 10
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to a function"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:17:3 action Extract to a function
+{
+  "actions": [
+    "Rewrite as `case`",
+    "Extract to a function",
+    "Rewrite as a pipe"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 625,
+        "kind": "refactor",
+        "op": {
+          "end": 695,
+          "kind": "extractFunction"
+        }
+      },
+      "range": [
+        625,
+        695
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "extracted(width, height)\n}\n\nfn extracted(width: Int, height: Int) -> Int {\n  ",
+              "range": {
+                "end": {
+                  "character": 2,
+                  "line": 16
+                },
+                "start": {
+                  "character": 2,
+                  "line": 16
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to a function"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:17:3 noAction Extract to a function
+{
+  "actions": [
+    "Rewrite as `case`",
+    "Rewrite as a pipe"
+  ]
+}
+
+== src/main.cheby:26:3 action Extract to a function
+{
+  "actions": [
+    "Extract to a function"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 776,
+        "kind": "refactor",
+        "op": {
+          "end": 793,
+          "kind": "extractFunction"
+        }
+      },
+      "range": [
+        776,
+        793
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "extracted(value, text)\n}\n\nfn extracted<T: Show>(value: T, text: String) -> String {\n  ",
+              "range": {
+                "end": {
+                  "character": 2,
+                  "line": 25
+                },
+                "start": {
+                  "character": 2,
+                  "line": 25
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 5
+          }
+        }
+      ]
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to a function"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:32:30 noAction Extract to a function
+{
+  "actions": [
+    "Rewrite as a pipe"
+  ]
+}

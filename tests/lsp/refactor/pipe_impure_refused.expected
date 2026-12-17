@@ -3,13 +3,16 @@
 
 == src/main.cheby:15:25 noAction Rewrite as a pipe
 {
-  "actions": []
+  "actions": [
+    "Extract to a function"
+  ]
 }
 
 == src/main.cheby:16:25 action Rewrite as a pipe
 {
   "actions": [
-    "Rewrite as a pipe"
+    "Rewrite as a pipe",
+    "Extract to `let`"
   ],
   "answer": {
     "data": {

@@ -25,6 +25,7 @@ fn edits_of(fixture: &Fixture, file: &str, needle: &str, action: &Action) -> Vec
         | ActionId::OrganizeImports
         | ActionId::FillArms
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
         | ActionId::Refactor { .. } => resolve(&cx, range, id),

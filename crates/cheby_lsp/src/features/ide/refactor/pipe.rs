@@ -240,7 +240,11 @@ pub(crate) fn write(
         | RefactorOp::CaseToGuard
         | RefactorOp::GuardToCase
         | RefactorOp::CaseToSubjectless
-        | RefactorOp::SubjectlessToCase => return Err(gone()),
+        | RefactorOp::SubjectlessToCase
+        | RefactorOp::ExtractLet { .. }
+        | RefactorOp::ExtractFunction { .. }
+        | RefactorOp::InlineLet
+        | RefactorOp::PromoteLocalFn => return Err(gone()),
     };
     Ok(vec![replacement])
 }

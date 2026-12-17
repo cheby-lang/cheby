@@ -1,0 +1,289 @@
+== diagnostics
+{}
+
+== src/main.cheby:20:14 codeAction refactor.extract
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 495,
+        "kind": "refactor",
+        "op": {
+          "end": 503,
+          "kind": "extractLet"
+        }
+      },
+      "range": [
+        495,
+        503
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to `let`"
+  },
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 495,
+        "kind": "refactor",
+        "op": {
+          "end": 503,
+          "kind": "extractFunction"
+        }
+      },
+      "range": [
+        495,
+        503
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to a function"
+  }
+]
+
+== src/main.cheby:20:14 action Extract to `let`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Rewrite as a pipeline",
+    "Extract to `let`",
+    "Extract to a function"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 495,
+        "kind": "refactor",
+        "op": {
+          "end": 503,
+          "kind": "extractLet"
+        }
+      },
+      "range": [
+        495,
+        503
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "{\n      let twice_value = twice(m)\n      add(twice_value, twice(1))\n    }",
+              "range": {
+                "end": {
+                  "character": 32,
+                  "line": 19
+                },
+                "start": {
+                  "character": 9,
+                  "line": 19
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to `let`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:25:30 action Extract to `let`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Extract to `let`",
+    "Extract to a function"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 563,
+        "kind": "refactor",
+        "op": {
+          "end": 578,
+          "kind": "extractLet"
+        }
+      },
+      "range": [
+        563,
+        578
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "value: fn(Int) -> Int = fn(x) { x + 1 }\n  let xs = list::map([1, 2], value",
+              "range": {
+                "end": {
+                  "character": 44,
+                  "line": 24
+                },
+                "start": {
+                  "character": 6,
+                  "line": 24
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to `let`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:26:14 action Extract to `let`
+{
+  "actions": [
+    "Extract to `let`",
+    "Extract to a function"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 593,
+        "kind": "refactor",
+        "op": {
+          "end": 604,
+          "kind": "extractLet"
+        }
+      },
+      "range": [
+        593,
+        604
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "value = pick(1) + 2\n  let sum = value",
+              "range": {
+                "end": {
+                  "character": 25,
+                  "line": 25
+                },
+                "start": {
+                  "character": 6,
+                  "line": 25
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 5
+          }
+        }
+      ]
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to `let`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:28:10 action Extract to `let`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Extract to `let`",
+    "Extract to a function"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 646,
+        "kind": "refactor",
+        "op": {
+          "end": 662,
+          "kind": "extractLet"
+        }
+      },
+      "range": [
+        646,
+        662
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "let length_value = list::length(xs)\n  assert length_value",
+              "range": {
+                "end": {
+                  "character": 25,
+                  "line": 27
+                },
+                "start": {
+                  "character": 2,
+                  "line": 27
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 7
+          }
+        }
+      ]
+    },
+    "kind": "refactor.extract",
+    "title": "Extract to `let`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:20:24 noAction Extract to `let`
+{
+  "actions": [
+    "Extract to a function"
+  ]
+}
+
+== src/main.cheby:27:14 noAction Extract to `let`
+{
+  "actions": [
+    "Inline `sum`",
+    "Rewrite as a pipe"
+  ]
+}
+
+== src/main.cheby:29:3 noAction Extract to `let`
+{
+  "actions": [
+    "Rewrite as a pipe",
+    "Extract to a function"
+  ]
+}

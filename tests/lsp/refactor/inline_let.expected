@@ -1,0 +1,139 @@
+== diagnostics
+{}
+
+== src/main.cheby:18:7 codeAction refactor.inline
+[
+  {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 432,
+        "kind": "refactor",
+        "op": {
+          "kind": "inlineLet"
+        }
+      },
+      "range": [
+        436,
+        436
+      ],
+      "uri": "src/main.cheby"
+    },
+    "kind": "refactor.inline",
+    "title": "Inline `side`"
+  }
+]
+
+== src/main.cheby:18:7 action Inline `side`
+{
+  "actions": [
+    "Inline `side`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 432,
+        "kind": "refactor",
+        "op": {
+          "kind": "inlineLet"
+        }
+      },
+      "range": [
+        436,
+        436
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "let total = point.x + point.y\n  let scaled = total * 3\n  let late = twice(scaled)\n  let once = twice(1)\n  let text = \"{point.x",
+              "range": {
+                "end": {
+                  "character": 19,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 17
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "refactor.inline",
+    "title": "Inline `side`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:19:7 action Inline `total`
+{
+  "actions": [
+    "Inline `total`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "at": 453,
+        "kind": "refactor",
+        "op": {
+          "kind": "inlineLet"
+        }
+      },
+      "range": [
+        457,
+        457
+      ],
+      "uri": "src/main.cheby"
+    },
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "let scaled = (side + point.y)",
+              "range": {
+                "end": {
+                  "character": 20,
+                  "line": 19
+                },
+                "start": {
+                  "character": 2,
+                  "line": 18
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "src/main.cheby",
+            "version": 3
+          }
+        }
+      ]
+    },
+    "kind": "refactor.inline",
+    "title": "Inline `total`"
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:21:7 noAction Inline `late`
+{
+  "actions": []
+}
+
+== src/main.cheby:24:10 noAction Inline `once`
+{
+  "actions": []
+}

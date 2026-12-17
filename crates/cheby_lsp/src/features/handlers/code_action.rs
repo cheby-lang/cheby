@@ -373,6 +373,8 @@ fn wanted(a: &Action, only: Option<&[CodeActionKind]>) -> bool {
 fn kind_of(kind: ActionKind) -> CodeActionKind {
     match kind {
         ActionKind::QuickFix => CodeActionKind::QUICKFIX,
+        ActionKind::RefactorExtract => CodeActionKind::REFACTOR_EXTRACT,
+        ActionKind::RefactorInline => CodeActionKind::REFACTOR_INLINE,
         ActionKind::RefactorRewrite => CodeActionKind::REFACTOR_REWRITE,
         ActionKind::SourceOrganizeImports => CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
         ActionKind::Source => CodeActionKind::SOURCE,
@@ -397,7 +399,10 @@ fn order(a: &Action, start: impl Fn(DiagRef) -> Option<TextSize>) -> (u8, TextSi
     match (a.kind, a.command) {
         (ActionKind::QuickFix, None) => (0, a.diagnostic.and_then(&start).unwrap_or(last)),
         (ActionKind::QuickFix, Some(_)) => (4, a.diagnostic.and_then(&start).unwrap_or(last)),
-        (ActionKind::RefactorRewrite, _) => (
+        (
+            ActionKind::RefactorExtract | ActionKind::RefactorInline | ActionKind::RefactorRewrite,
+            _,
+        ) => (
             1,
             a.edit
                 .as_ref()
@@ -625,9 +630,10 @@ fn resolve_with(
     cx.cancel.check()?;
     let renames = renames(&id);
     let edits = if within(&edits, &frame.doc.path) {
-        // The `for` rewrite, the one habit resolved through `data`, must
-        // check where it wrote, through `verify` (D-1753).
-        if matches!(id, ActionId::Habit { .. }) {
+        // The `for` rewrite, the one habit resolved through `data`, and a
+        // generated function must check where they wrote, through `verify`
+        // (D-1753, D-2421).
+        if matches!(id, ActionId::Habit { .. } | ActionId::GenerateFn { .. }) {
             match habits::check_rewrite(analyzed, &edits) {
                 Ok(()) => {}
                 Err(RenameError::Refused(refusal)) => return Err(RequestError::Failed(refusal.0)),
@@ -685,6 +691,7 @@ fn renames(id: &ActionId) -> bool {
         | ActionId::OrganizeImports
         | ActionId::FillArms
         | ActionId::Stub { .. }
+        | ActionId::GenerateFn { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }

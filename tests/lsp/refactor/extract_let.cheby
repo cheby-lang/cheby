@@ -1,0 +1,39 @@
+// @decisions: D-1426, D-2417, D-498
+//! "Extract to `let`" (D-2417): the selected expression moves before its
+//! statement, or into a block in its `case` arm, named after what it calls,
+//! with its type where the place gave it. It is not offered where another
+//! call runs first (D-498), or on a name, a whole statement or a stage.
+
+import std::list
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn twice(n: Int) -> Int {
+  n * 2
+}
+
+fn pick(n: Int) -> Int {
+  case n {
+    0 => 1
+    m => add(twice(m), twice(1))
+  }
+}
+
+fn main() {
+  let xs = list::map([1, 2], fn(x) { x + 1 })
+  let sum = (pick(1) + 2) * 3
+  assert add(sum, 1) == 13
+  assert list::length(xs) == 2
+  add(1, 2)
+  Nil
+}
+//> 20:14-20:22 codeAction refactor.extract
+//> 20:14-20:22 action Extract to `let`
+//> 25:30-25:45 action Extract to `let`
+//> 26:14-26:25 action Extract to `let`
+//> 28:10-28:26 action Extract to `let`
+//> 20:24-20:32 noAction Extract to `let`
+//> 27:14-27:17 noAction Extract to `let`
+//> 29:3-29:12 noAction Extract to `let`
