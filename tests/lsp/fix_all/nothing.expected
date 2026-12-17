@@ -6,10 +6,10 @@
       "codeDescription": {
         "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/W0002.md"
       },
-      "message": "unused binding `total`\nnever used",
+      "message": "unused binding `length`\nnever used",
       "range": {
         "end": {
-          "character": 11,
+          "character": 12,
           "line": 4
         },
         "start": {
@@ -28,7 +28,7 @@
       "codeDescription": {
         "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0042.md"
       },
-      "message": "cannot find value `totla` in this scope\nnot found",
+      "message": "cannot find value `lengt` in this scope\nnot found",
       "range": {
         "end": {
           "character": 14,

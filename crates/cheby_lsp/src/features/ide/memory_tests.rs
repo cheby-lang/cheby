@@ -216,11 +216,11 @@ fn hover_says_the_facts_of_what_a_token_heads() {
     let package = Package::new(MAIN, STORE);
     for (needle, note) in [
         (
-            "D|ot(n + 1)\n}",
+            "Do|t(n + 1)\n}",
             "Building `Dot` reuses `dot` when it is unique.",
         ),
         (
-            "let twin = D|ot(n + 1)",
+            "let twin = Do|t(n + 1)",
             "Building `Dot` does not reuse `dot`: it is used again on line 19.",
         ),
         (
