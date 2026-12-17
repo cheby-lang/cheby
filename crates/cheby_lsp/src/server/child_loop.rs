@@ -275,10 +275,14 @@ impl Server {
     fn recheck_memory(&mut self) -> bool {
         let packages = &self.packages;
         let mut changed: Vec<PathBuf> = Vec::new();
+        // A hint's tooltip also says when its facts are old (D-2378), so it
+        // follows the text the run read too; a lens does not.
+        let mut hints = false;
         self.shown_memory
             .retain(|root, _| packages.contains_key(root));
         for root in packages.keys() {
             let facts = self.children.memory(root);
+            hints |= self.shown_memory.get(root) != facts.as_ref();
             let same = match (self.shown_memory.get(root), &facts) {
                 (Some(shown), Some(facts)) => Arc::ptr_eq(shown, facts) || shown.same_marks(facts),
                 (None, None) => true,
@@ -303,7 +307,7 @@ impl Server {
         {
             self.refresh_lenses_of(root);
         }
-        !changed.is_empty() && self.memory_hints_on()
+        hints && self.memory_hints_on()
     }
 
     /// Whether the memory or tail inlay rows are on and the client takes
@@ -348,8 +352,11 @@ impl Server {
             .retain(|root, _| packages.contains_key(root));
         let mut notices = Vec::new();
         for root in packages.keys() {
-            let Some((state, last)) = self.children.ownership_notice(root) else {
-                continue;
+            let (state, last) = match self.children.ownership_notice(root) {
+                Some(notice) => notice,
+                // Turned off after the client was told of a run.
+                None if self.ownership_sent.contains_key(root) => ("idle", None),
+                None => continue,
             };
             let Ok(uri) = path_to_uri(root) else {
                 continue;

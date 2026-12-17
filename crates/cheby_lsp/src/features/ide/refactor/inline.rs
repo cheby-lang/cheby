@@ -26,7 +26,7 @@ use cheby_syntax::{SyntaxKind as K, SyntaxNode};
 
 use super::flow::{
     Anchor, BodyCx, CALL_DEPTH, Use, UseSite, calls_above, calls_within, inside_parens, next_code,
-    takes_more,
+    splits, takes_more,
 };
 use super::{Offer, RefactorCx, RefactorOp, gone, pointed, significant};
 use crate::features::ide::Refusal;
@@ -291,7 +291,11 @@ fn needs_parens(used: SyntaxNode<'_>, value: SyntaxNode<'_>) -> bool {
             | K::SPREAD
     );
     if in_argument {
-        return false;
+        // A line break that a bracket made harmless ends a statement here.
+        return matches!(parent.kind(), K::FIELD_INIT | K::BLOCK | K::LET_STMT) && splits(value);
+    }
+    if splits(value) {
+        return true;
     }
     match value.kind() {
         K::LITERAL

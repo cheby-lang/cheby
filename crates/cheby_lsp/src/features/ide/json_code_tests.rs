@@ -95,3 +95,15 @@ fn deep_decoders_are_bound_first() {
     let text = generated(&fixture("json_deep", source), "type |Grid");
     assert!(text.contains("let cells_decoder = "), "{text}");
 }
+
+/// A comment after the type stays on its line, and an `Option` of a
+/// `json::Value` has no form, since `null` reads back as `None` (D-2395).
+#[test]
+fn comments_stay_and_optional_values_have_no_form() {
+    let source = "//! M.\n\nimport std::json\n\npub type Entry {\n  extra: Option<json::Value>,\n} // in step with the API\n";
+    let fixture = fixture("json_trailing", source);
+    let text = generated(&fixture, "type |Entry");
+    assert!(text.contains("has no JSON form here"), "{text}");
+    assert!(!text.contains("nullable"), "{text}");
+    assert!(text.contains("\n} // in step with the API\n"), "{text}");
+}

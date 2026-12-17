@@ -484,6 +484,11 @@ impl Files {
                 continue;
             }
             let is_manifest = file.path() == MANIFEST_FILE;
+            // A dependency's manifest, `geometry@0.1.0/cheby.toml`, is none
+            // of the package's files.
+            if !is_manifest && file.path().ends_with(MANIFEST_FILE) {
+                continue;
+            }
             if is_manifest {
                 manifest = Some(id);
             }

@@ -38,6 +38,7 @@ use cheby_syntax::names::to_snake_case;
 use cheby_syntax::{SyntaxKind as K, SyntaxTree};
 
 use super::actions::{Action, ActionId, ActionKind, FixCx, writes_word};
+use super::fill_arms::line_end;
 use super::imports::{import_plan, parse_path, path_text};
 use super::print::Printer;
 use super::refactor::{Resolved, editable, writes_prelude_ok};
@@ -359,7 +360,11 @@ impl<'a> Writer<'a> {
         // Writing a type can plan another one.
         while let Some(planned) = self.planned.get(next).cloned() {
             next = next.checked_add(1)?;
-            let end = self.declaration(planned.ty)?.text_range().end();
+            // A comment after the type stays on its line.
+            let end = line_end(
+                self.cx.text,
+                self.declaration(planned.ty)?.text_range().end(),
+            );
             blocks.push((end, self.functions_text(&planned)?));
         }
         let words: Vec<&str> = self.prelude.iter().copied().collect();
@@ -873,8 +878,9 @@ impl<'a> Writer<'a> {
                 let &[inner] = &*args else {
                     return Err(self.no_form(ty, owner));
                 };
-                // `null` could not tell `None` from `Some(None)` (D-2395).
-                if self.is_option(inner) {
+                // `null` could not tell `None` from `Some(None)`, nor from
+                // `Some(json::Null)` (D-2395).
+                if self.is_option(inner) || self.is_value(inner) {
                     return Err(self.no_form(ty, owner));
                 }
                 let encode = self.encode_fn(inner, owner, taken)?;
@@ -951,7 +957,7 @@ impl<'a> Writer<'a> {
                     let &[inner] = &*args else {
                         return Err(self.no_form(ty, owner));
                     };
-                    if def == builtin::OPTION && self.is_option(inner) {
+                    if def == builtin::OPTION && (self.is_option(inner) || self.is_value(inner)) {
                         return Err(self.no_form(ty, owner));
                     }
                     let inner = self.decode(inner, owner, wanted, body)?;

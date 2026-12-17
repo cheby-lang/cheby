@@ -6,10 +6,12 @@
 //! **Quiet** code has no effect and cannot panic, so nobody can tell when
 //! it runs, or whether: literals, closures, names of locals, functions,
 //! constants and constructors, strings with no interpolation, fields,
-//! tuples, lists, records and constructor calls of quiet parts, `==` and
-//! `!=` of them, which are built in (spec §3.13), `&&`, `||` and `!`, and
-//! comparisons and `Float` arithmetic of builtin types. `Int` arithmetic
-//! is not quiet, since it panics on overflow (D-025).
+//! tuples, lists, records and constructor calls of quiet parts, `&&`, `||`
+//! and `!`, `==` and `!=` of scalars and of options, lists and tuples of
+//! them, and comparisons and `Float` arithmetic of builtin types. `==` of
+//! any other type is not quiet, since it panics where it reaches a function
+//! or a handle (spec §3.13), and neither is `Int` arithmetic, which panics
+//! on overflow (D-025).
 //!
 //! **Hoisting** moves code to just before the statement, or to the start
 //! of the `case` arm's body, that holds it ([`BodyCx::anchor`]). Quiet
@@ -28,7 +30,7 @@ use cheby_syntax::ast::{
 use cheby_syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::{RefactorCx, is_pipe, is_pure};
-use crate::features::ide::scope;
+use crate::features::ide::{rewrite, scope};
 
 /// The body of a function or a test that holds a construct, with what the
 /// resolver and the checker know of it.
@@ -255,7 +257,10 @@ impl<'a> BodyCx<'a> {
             )
         };
         let silent = match op {
-            BinOp::Or | BinOp::And | BinOp::Eq | BinOp::Ne => true,
+            BinOp::Or | BinOp::And => true,
+            BinOp::Eq | BinOp::Ne => self
+                .ty(lhs.syntax())
+                .is_some_and(|ty| self.compares_quietly(ty)),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 of(&[builtin::INT, builtin::FLOAT, builtin::STRING])
             }
@@ -269,6 +274,31 @@ impl<'a> BodyCx<'a> {
             | BinOp::Rem => false,
         };
         silent && self.quiet(lhs.syntax()) && self.quiet(rhs.syntax())
+    }
+
+    /// Whether `==` on two values of type `ty` reaches neither a function
+    /// nor a handle, whatever they are (spec §3.13).
+    fn compares_quietly(&self, ty: Ty) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Named { def, args } => {
+                [
+                    builtin::INT,
+                    builtin::FLOAT,
+                    builtin::STRING,
+                    builtin::BOOL,
+                    builtin::NIL,
+                ]
+                .contains(def)
+                    || ([builtin::LIST, builtin::OPTION].contains(def)
+                        && args.iter().all(|&arg| self.compares_quietly(arg)))
+            }
+            TyKind::Tuple(parts) => parts.iter().all(|&part| self.compares_quietly(part)),
+            TyKind::Error
+            | TyKind::Never
+            | TyKind::Param(_)
+            | TyKind::Dyn { .. }
+            | TyKind::Fn { .. } => false,
+        }
     }
 
     /// Where code at `from` may move to: before the statement, or into the
@@ -844,4 +874,41 @@ fn is_function_call(node: SyntaxNode<'_>) -> bool {
                     .rfind(|token| super::significant(token.kind()))
             })
             .is_none_or(|last| last.kind() != K::UPPER_IDENT)
+}
+
+/// Whether `value` is read as more than one statement where no bracket is
+/// open around it: it has a line break outside its own brackets, as it may
+/// inside `(` or `[`, that continues no line there (spec §2.8). A writer
+/// that moves it out of brackets puts it in parentheses.
+pub(crate) fn splits(value: SyntaxNode<'_>) -> bool {
+    let mut depth = 0_usize;
+    let mut broke = false;
+    let mut after_operator = true;
+    for token in value.tokens() {
+        let kind = token.kind();
+        if token.text().contains('\n') && !rewrite::significant(kind) {
+            broke = true;
+        }
+        if !rewrite::significant(kind) {
+            continue;
+        }
+        let closes = matches!(kind, K::R_PAREN | K::R_BRACK | K::R_BRACE);
+        if broke
+            && depth == 0
+            && !after_operator
+            && !matches!(kind, K::PIPE_GT | K::AMP2 | K::PIPE2)
+        {
+            return true;
+        }
+        if closes {
+            depth = depth.saturating_sub(1);
+        } else if matches!(kind, K::L_PAREN | K::L_BRACK | K::L_BRACE) {
+            depth = depth.saturating_add(1);
+        }
+        broke = false;
+        after_operator = token
+            .parent()
+            .is_some_and(|parent| parent.kind() == K::BIN_EXPR);
+    }
+    false
 }

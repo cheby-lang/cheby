@@ -1318,6 +1318,12 @@ fn swept_dependency_reruns_its_dependents() {
     later(&mut client, &main, has_error);
     std::fs::write(library.at("cheby.toml"), LIBRARY).unwrap();
     later(&mut client, &main, is_empty);
+    // So is one that is gone, until it comes back.
+    let away = app.at("away");
+    std::fs::rename(&library.0, &away).unwrap();
+    later(&mut client, &main, has_error);
+    std::fs::rename(&away, &library.0).unwrap();
+    later(&mut client, &main, is_empty);
     client.stop();
 }
 

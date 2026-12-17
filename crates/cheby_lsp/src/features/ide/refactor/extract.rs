@@ -37,7 +37,7 @@ use cheby_syntax::{SyntaxKind as K, SyntaxNode};
 
 use super::flow::{
     Anchor, BodyCx, CALL_DEPTH, calls_above, calls_within, expr_at, inside_parens, outside_parens,
-    statements_at, takes_more, trimmed,
+    splits, statements_at, takes_more, trimmed,
 };
 use super::new_fn::{TypeWriter, type_params};
 use super::{Offer, RefactorCx, RefactorOp, gone, is_pipe, writes_prelude_ok};
@@ -176,10 +176,11 @@ fn to_let(cx: RefactorCx<'_>, picked: TextRange) -> Option<Plan> {
         Anchor::Statement(_) => ("", "", TextRange::new(held.start(), place.end()), None),
         Anchor::ArmBody(_) => ("{\n", "\n}", held, Some(after)),
     };
+    let (left, right) = if splits(value) { ("(", ")") } else { ("", "") };
     let mut pieces = vec![
-        Piece::Written(format!("{open}let {name}{annotation} = ")),
+        Piece::Written(format!("{open}let {name}{annotation} = {left}")),
         Piece::Kept(value.text_range()),
-        Piece::Written("\n".to_owned()),
+        Piece::Written(format!("{right}\n")),
         Piece::Kept(before),
         Piece::Written(name),
     ];
@@ -305,6 +306,11 @@ fn to_function(cx: RefactorCx<'_>, picked: TextRange) -> Option<Plan> {
             (format!("let {tuple} = {call}"), format!("\n{tuple}"))
         }
     };
+    // A run of statements stood in a block, so only an expression can split.
+    let (left, right) = match moved.nodes.as_slice() {
+        &[value] if value.text_range() == moved.kept && splits(value) => ("(", ")"),
+        _ => ("", ""),
+    };
     let end = line_end(cx.fix.text, body.decl.text_range().end());
     let range = TextRange::new(moved.range.start(), end);
     let tail = TextRange::new(moved.range.end(), end);
@@ -315,11 +321,11 @@ fn to_function(cx: RefactorCx<'_>, picked: TextRange) -> Option<Plan> {
             Piece::Written(call),
             Piece::Kept(tail),
             Piece::Written(format!(
-                "\n\n{vis}fn {name}{type_params}({}){ret} {{\n",
+                "\n\n{vis}fn {name}{type_params}({}){ret} {{\n{left}",
                 params.join(", ")
             )),
             Piece::Kept(moved.kept),
-            Piece::Written(format!("{result}\n}}")),
+            Piece::Written(format!("{right}{result}\n}}")),
         ],
     });
     Some(Plan {

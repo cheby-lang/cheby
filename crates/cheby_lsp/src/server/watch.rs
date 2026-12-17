@@ -281,6 +281,7 @@ impl Server {
             let dependents = self.dependents(&named);
             for root in &dependents {
                 self.mark_dirty(root, Changed::default(), Urgency::Debounce);
+                self.children.note_dependency(root, &named);
                 self.child_on_save(root, std::slice::from_ref(&named));
             }
             if !dependents.is_empty() {
@@ -464,7 +465,8 @@ fn sweep_loop(roots: &Receiver<SweepList>, found: &Sender<Swept>) {
                 let Ok(list) = list else {
                     return;
                 };
-                known.retain(|root, _| list.iter().any(|(listed, _)| listed == root));                for (root, first) in list {
+                known.retain(|root, _| list.iter().any(|(listed, _)| listed == root));
+                for (root, first) in list {
                     match first {
                         Some(first) => {
                             known.insert(root, first);
@@ -496,8 +498,8 @@ fn sweep_loop(roots: &Receiver<SweepList>, found: &Sender<Swept>) {
     }
 }
 
-/// The stamps of the package at `root`: its manifest, its lockfile, and every module and
-/// `cheby.toml` under `src/`, following symbolic links as discovery does,
+/// The stamps of the package at `root`: its manifest, its lockfile, and
+/// every module and `cheby.toml` under `src/`, following symbolic links as discovery does,
 /// to [`MAX_DEPTH`]. For a std checkout, every `.cheby` file and
 /// `cheby.toml` under `std/`, and the root `cheby.toml`, whose coming
 /// ends the checkout (D-1704, D-1729).

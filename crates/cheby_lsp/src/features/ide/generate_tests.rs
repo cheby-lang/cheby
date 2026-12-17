@@ -192,3 +192,35 @@ fn not_offered_for() {
         );
     }
 }
+
+/// A passed name that is the function's own gets another one (E0044).
+#[test]
+fn a_parameter_is_not_named_as_the_function() {
+    adds(
+        "generate_own_name",
+        "fn f(shape: (Int, Int)) -> Int {
+  let (area_of, _) = shape
+  area(area_of) + area_of
+}
+",
+        "fn area(area_of: Int) -> Int {
+  todo
+}
+",
+    );
+    adds(
+        "generate_own_name_field",
+        "type Shape {
+  area: Int,
+}
+
+fn f(shape: Shape) -> Int {
+  area(shape.area)
+}
+",
+        "fn area(area_value: Int) -> Int {
+  todo
+}
+",
+    );
+}

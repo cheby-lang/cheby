@@ -123,6 +123,9 @@ pub struct Session {
     /// The strict key of the last D run, or of the last run that served
     /// as one.
     last_strict: Option<Hash128>,
+    /// The manifest's list in the last D run's report. It also holds what a
+    /// dependency's files report, which the phase-A list lacks.
+    strict_manifest: Option<Arc<FileReport>>,
     /// The broken files of the last run, by absolute path.
     last_broken: BTreeSet<PathBuf>,
     /// Files that left the broken set since the last run that published
@@ -483,6 +486,7 @@ impl Session {
             last_good: BTreeMap::new(),
             last_good_manifest: None,
             last_strict: None,
+            strict_manifest: None,
             last_broken: BTreeSet::new(),
             fixed: BTreeSet::new(),
             std_walk: None,
@@ -528,8 +532,26 @@ impl Session {
 
     /// A D run was skipped or failed: the next [`Session::analyze_live`]
     /// plans one whatever its strict key.
-    pub const fn forget_strict_key(&mut self) {
+    pub fn forget_strict_key(&mut self) {
         self.last_strict = None;
+        self.strict_manifest = None;
+    }
+
+    /// Gives `now`, the manifest's phase-A report of a run that plans no D
+    /// run, the list of the last D run over the same text: no D run comes
+    /// to put back what that one said.
+    fn keep_manifest_list(&self, now: &mut Arc<FileReport>) {
+        if let Some(last) = &self.strict_manifest
+            && last.hash == now.hash
+        {
+            *now = Arc::new(FileReport {
+                text: Arc::clone(&now.text),
+                origin: now.origin,
+                version: now.version,
+                hash: now.hash,
+                diagnostics: last.diagnostics.clone(),
+            });
+        }
     }
 
     /// Phase A on the live text of `overlay` and disk, then the Q run
@@ -609,13 +631,7 @@ impl Session {
             tool,
         } = loaded;
         let paths: BTreeSet<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
-        let broken: BTreeSet<FileId> = phase
-            .iter()
-            .filter(|d| d.is_error())
-            .filter_map(Diagnostic::primary_span)
-            .map(|span| span.file)
-            .filter(|&file| files.iter().skip(1).any(|f| f.file == file))
-            .collect();
+        let broken = broken_files(&phase, &files);
         let Some(package) = package else {
             return Err(Error::new("the package has no manifest".to_owned()));
         };
@@ -670,13 +686,23 @@ impl Session {
                 tool,
                 substituted: false,
             };
+            self.strict_manifest = files
+                .first()
+                .and_then(|manifest| report.files.get(&manifest.path).cloned());
             (Some(report), BTreeMap::new(), None)
         } else {
             let mut phase_a = phase_a(&run, phase, &broken);
-            if let (Some(report), Some(manifest)) = (live_manifest, files.first()) {
-                phase_a.insert(manifest.path.clone(), report);
+            let plan = self.due(strict);
+            if let Some(manifest) = files.first() {
+                if let Some(report) = live_manifest {
+                    phase_a.insert(manifest.path.clone(), report);
+                } else if plan.is_none()
+                    && let Some(now) = phase_a.get_mut(&manifest.path)
+                {
+                    self.keep_manifest_list(now);
+                }
             }
-            (None, phase_a, self.due(strict))
+            (None, phase_a, plan)
         };
         let baseline = baseline(&run, &diags);
         let (snapshot, failed) = match front {
@@ -845,6 +871,7 @@ impl Session {
         });
         report_files.extend(run.reports(&[], |f| fixed_held.contains(&f.file)));
         self.last_strict = Some(plan.key);
+        self.strict_manifest = report_files.get(&plan.manifest.path).cloned();
         self.fixed.retain(|path| !plan.fixed.contains(path));
         Ok(Report {
             files: report_files,
@@ -1031,13 +1058,7 @@ impl Session {
             });
         }
         sources.sort(&mut phase);
-        let broken: BTreeSet<FileId> = phase
-            .iter()
-            .filter(|d| d.is_error())
-            .filter_map(Diagnostic::primary_span)
-            .map(|span| span.file)
-            .filter(|&file| files.iter().skip(1).any(|f| f.file == file))
-            .collect();
+        let broken = broken_files(&phase, &files);
         let broken = broken_paths(&files, &broken);
         let paths: BTreeSet<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
         self.track_broken(&paths, &broken);
@@ -1223,6 +1244,18 @@ fn phase_a(
     run.reports(&phase, |f| {
         Some(f.file) == manifest || broken.contains(&f.file)
     })
+}
+
+/// The modules among `files` with an error in `phase`, phase A's list. The
+/// manifest, the first file, is none of them.
+fn broken_files(phase: &[Diagnostic], files: &[LoadedFile]) -> BTreeSet<FileId> {
+    phase
+        .iter()
+        .filter(|d| d.is_error())
+        .filter_map(Diagnostic::primary_span)
+        .map(|span| span.file)
+        .filter(|&file| files.iter().skip(1).any(|f| f.file == file))
+        .collect()
 }
 
 /// The paths of the files of `set`.

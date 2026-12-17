@@ -1631,5 +1631,13 @@ fn memory_facts_refresh_the_marks_and_notify_their_status() {
     assert_eq!(hint["label"], " allocates", "{answer}");
     let end = json!({ "line": 4, "character": 8 });
     assert_eq!(hint["position"], end, "{answer}");
+    // Turned off, the job has no state, which the client hears as idle.
+    let off = json!({ "ownership": { "enabled": false } });
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": { "cheby": off } }),
+    );
+    client.settings();
+    assert_eq!(last(&client), Some((json!("idle"), Value::Null)));
     client.stop();
 }

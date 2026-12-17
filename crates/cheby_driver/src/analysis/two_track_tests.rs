@@ -1075,3 +1075,51 @@ fn a_changed_dependency_plans_a_strict_run() {
     let main = &report.files[&root.at("src/main.cheby")];
     assert_eq!(codes_of(main), ["E0047"]);
 }
+
+/// An error of a path dependency is one in `cheby.toml`, and stays while a
+/// module is broken and no strict run is due. The directory of a dependency
+/// that is missing is named, so the language server sees it come back
+/// (D-2431).
+#[test]
+fn a_dependency_with_errors_stays_reported_and_named() {
+    let root = package(
+        "dependency_errors",
+        &[
+            (
+                "cheby.toml",
+                "name = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"lib\" }\n",
+            ),
+            (
+                "src/main.cheby",
+                "//! Root.\n\nimport lib\n\nfn main() {\n  let _ = lib::f()\n}\n",
+            ),
+            ("src/b.cheby", B),
+            (
+                "lib/cheby.toml",
+                "name = \"lib\"\nversion = \"0.1.0\"\nkind = \"library\"\n",
+            ),
+            (
+                "lib/src/main.cheby",
+                "//! Lib.\n\npub fn f() -> Int {\n  \"x\"\n}\n",
+            ),
+        ],
+    );
+    let manifest = root.at("cheby.toml");
+    let lib = BTreeSet::from([std::fs::canonicalize(root.at("lib")).unwrap()]);
+    let mut session = session(&root);
+    let broken = open(&root, &[("src/b.cheby", B_BROKEN, 1)]);
+    let mut live = session.analyze_live(&broken).unwrap();
+    let report = session.analyze_strict(live.plan.take().unwrap()).unwrap();
+    let said = codes_of(&report.files[&manifest]);
+    assert_eq!(said, ["E0047"]);
+    // Another edit of the broken module changes no strict input.
+    let more = open(&root, &[("src/b.cheby", B_BROKEN_2, 2)]);
+    let live = session.analyze_live(&more).unwrap();
+    assert!(live.plan.is_none());
+    assert_eq!(codes_of(&live.phase_a[&manifest]), said);
+
+    std::fs::remove_dir_all(root.at("lib")).unwrap();
+    let live = session.analyze_live(&broken).unwrap();
+    assert_eq!(live.dependencies.roots, lib);
+    assert_eq!(codes_of(&live.phase_a[&manifest]), ["E0036"]);
+}

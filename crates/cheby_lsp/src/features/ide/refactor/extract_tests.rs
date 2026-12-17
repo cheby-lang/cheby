@@ -532,3 +532,39 @@ fn nothing_at_a_cursor() {
     );
     refused("extract_const", TO_LET, "const three: Int = «1 + 2» + 3\n");
 }
+
+/// A line that starts with `-` goes on only inside a bracket (§2.8), so the
+/// moved code gets parentheses, which the formatter keeps or not.
+#[test]
+fn a_line_break_inside_brackets() {
+    let marked = "fn f(a: Int, b: Int) -> Int {\n  twice(\n    «a\n      - b»\n  )\n}\n";
+    gives(
+        "extract_let_split",
+        TO_LET,
+        marked,
+        "fn f(a: Int, b: Int) -> Int {\n  let value = (a - b)\n  twice(value)\n}\n",
+    );
+    gives(
+        "extract_fn_split",
+        TO_FUNCTION,
+        marked,
+        "fn f(a: Int, b: Int) -> Int {\n  twice(extracted(a, b))\n}\n\nfn extracted(a: Int, b: Int) -> Int {\n  (a - b)\n}\n",
+    );
+}
+
+/// `==` panics where it reaches a function or a handle (§3.13), so one of a
+/// type parameter moves past no `&&`, while one of scalars does.
+#[test]
+fn equality_that_can_panic() {
+    refused(
+        "extract_eq_param",
+        TO_LET,
+        "fn f<T>(check: Bool, a: T, b: T) -> Bool {\n  check && «a == b»\n}\n",
+    );
+    gives(
+        "extract_eq_scalars",
+        TO_LET,
+        "fn f(check: Bool, a: List<Int>, b: List<Int>) -> Bool {\n  check && «a == b»\n}\n",
+        "fn f(check: Bool, a: List<Int>, b: List<Int>) -> Bool {\n  let value = a == b\n  check && value\n}\n",
+    );
+}

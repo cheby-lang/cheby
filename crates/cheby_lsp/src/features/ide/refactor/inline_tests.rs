@@ -246,3 +246,22 @@ fn comments() {
         Came::Disabled(DROPS_A_COMMENT.to_owned())
     );
 }
+
+/// A value that only its parentheses hold together keeps them (§2.8).
+#[test]
+fn a_value_split_over_lines() {
+    gives(
+        "inline_split",
+        "fn f(a: Int, b: Int) -> Int {\n  let ‸v = (a\n    - b)\n  v\n}\n",
+        "fn f(a: Int, b: Int) -> Int {\n  (a - b)\n}\n",
+    );
+}
+
+/// `==` of a type parameter may panic, so it does not move into an arm.
+#[test]
+fn equality_that_can_panic() {
+    refused(
+        "inline_eq_param",
+        "fn f<T>(check: Bool, a: T, b: T) -> Bool {\n  let ‸v = a == b\n  check && v\n}\n",
+    );
+}

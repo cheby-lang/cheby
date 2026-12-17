@@ -574,6 +574,15 @@ impl Children {
             .min()
     }
 
+    /// `path`, a file of a dependency that the package at `root` reads in
+    /// place, changed. A new module is in no report yet, so the keys of the
+    /// next runs count it from now on (D-2431).
+    pub(crate) fn note_dependency(&mut self, root: &Path, path: &Path) {
+        if let Some(package) = self.packages.get_mut(root) {
+            package.read.insert(path.to_path_buf());
+        }
+    }
+
     /// Whether a child of `root` is running or due, so `cheby/idle` waits
     /// for it (D-1415).
     pub(crate) fn busy(&self, root: &Path) -> bool {
@@ -901,7 +910,7 @@ impl Children {
         if running {
             return;
         }
-        let due = self
+        let mut due: Vec<(Instant, PathBuf)> = self
             .packages
             .iter()
             .filter(|(root, _)| !env.analyzing.contains(*root))
@@ -909,9 +918,19 @@ impl Children {
                 ChildState::Waiting { due } if due <= now => Some((due, root.clone())),
                 ChildState::Idle | ChildState::Waiting { .. } | ChildState::Running(_) => None,
             })
-            .min();
-        if let Some((_, root)) = due {
+            .collect();
+        due.sort();
+        for (_, root) in due {
             self.start(&root, env, now, out);
+            // A start that had nothing to run leaves the process free for
+            // the next package, which no later event would start.
+            if self
+                .packages
+                .get(&root)
+                .is_some_and(|package| matches!(package.constants, ChildState::Running(_)))
+            {
+                return;
+            }
         }
     }
 

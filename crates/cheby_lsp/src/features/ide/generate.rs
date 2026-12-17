@@ -137,7 +137,8 @@ fn plan(cx: &FixCx<'_>, diagnostic: &PlainDiagnostic) -> Option<Plan> {
     let end = line_end(text, end);
     let generics = body.sig().map(|sig| &sig.generics);
     let mut writer = TypeWriter::new(cx, home, generics);
-    let mut taken = Vec::new();
+    // A parameter with the function's own name would hide it (E0044).
+    let mut taken = vec![name.clone()];
     let mut params = Vec::new();
     for arg in &site.args {
         let ty = body.ty(*arg).filter(|&ty| body.is_value_type(ty))?;
