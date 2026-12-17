@@ -36,14 +36,16 @@
 //! - On Windows, `--want constants` evaluates nothing and its section is
 //!   `skipped`, so tests can run the argument path there (A §11.7,
 //!   D-1414).
-//! - `--want ownership` belongs to the W15 wave. Until then the document is
-//!   `ok` with no front end run and an ownership section
-//!   `{"status": "skipped", "reason": …}`.
+//! - `--want ownership` does the same with `BackendJob::Ownership`, on
+//!   every platform (D-1411): it runs no generated code. Its items carry
+//!   their MIR text for `cheby/viewMir`, up to [`MAX_MIR`] bytes in all
+//!   (D-2377), or with `--mir` only the item named.
 //! - Nothing but the one document goes to stdout, written at once at the
 //!   end; the back end prints nothing, and generated code that would print
 //!   is E0077 (A §11.8). The status is 0 whenever the document was written
 //!   whole, whatever it says, and 1 when stdout failed.
 
+pub mod ownership;
 pub mod wire;
 
 use std::io::{Read, Write as _};
@@ -53,9 +55,10 @@ use std::process::ExitCode;
 
 use cheby_driver::analysis::{
     self, BackendError, BackendJob, BackendRequest, BackendResult, ConstantsOut, FrontOutcome,
-    Target, backend_query,
+    MirText, OwnershipOut, Target, backend_query,
 };
 
+use self::ownership::OwnershipSection;
 use self::wire::{
     ConstantsSection, Envelope, FileHash, Front, Section, Sections, Status, SymbolData,
     WireDiagnostic, WireHash, WireValue,
@@ -64,6 +67,12 @@ use self::wire::{
 /// The default of `--max-text`: the cap on a constant's text, in
 /// characters (D-1413).
 pub const MAX_TEXT: usize = 4096;
+
+/// The most MIR text the ownership section holds, in bytes (D-2377). An
+/// item past it has none, so the document stays far below the server's
+/// limit on a child's stdout (D-1411). MIR is about ten times its source,
+/// so this is the MIR of a package of about 800 KB.
+pub const MAX_MIR: usize = 8 << 20;
 
 /// The arguments of `cheby __backend`, as `cheby_cli` parsed them (A §11.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,8 +89,9 @@ pub struct Args {
     pub want: String,
     /// `--max-text`, [`MAX_TEXT`] by default.
     pub max_text: usize,
-    /// `--mir MODULE ITEM`: the item whose MIR the ownership view shows
-    /// (W15). `None` for the constants job.
+    /// `--mir MODULE ITEM`: the one item whose MIR text the ownership
+    /// section holds. `None` is every item, up to [`MAX_MIR`]. The
+    /// constants job ignores it.
     pub mir: Option<(String, String)>,
 }
 
@@ -91,9 +101,6 @@ pub const WATCHDOG_EXIT: u8 = 3;
 
 /// The reason of the constants section on Windows (D-1414).
 const WINDOWS: &str = "constants are not evaluated on Windows until M6 (D-1414)";
-
-/// The reason of the ownership section until the W15 wave gives it a body.
-const OWNERSHIP_LATER: &str = "the ownership job is not implemented yet";
 
 /// Runs the child: one JSON document on stdout (module docs).
 pub fn main(args: Args) -> ExitCode {
@@ -137,7 +144,7 @@ fn server_gone() -> ! {
 }
 
 /// The document for `args` (module docs).
-fn answer(args: Args) -> Envelope {
+pub(crate) fn answer(args: Args) -> Envelope {
     if args.schema != wire::SCHEMA {
         return refusal(Status::InternalError {
             message: format!(
@@ -154,27 +161,25 @@ fn answer(args: Args) -> Envelope {
             }),
             ownership: None,
         }),
-        "constants" => constants(args),
-        "ownership" => ok_with(Sections {
-            constants: None,
-            ownership: Some(serde_json::json!({
-                "status": "skipped",
-                "reason": OWNERSHIP_LATER,
-            })),
-        }),
+        "constants" => job(args, BackendJob::Constants),
+        "ownership" => job(args, BackendJob::Ownership),
         other => refusal(Status::InternalError {
             message: format!("unknown job `{other}`: expected `constants` or `ownership`"),
         }),
     }
 }
 
-/// The constants job (D-1410, D-1413).
-fn constants(args: Args) -> Envelope {
+/// One job (D-1410).
+fn job(args: Args, job: BackendJob) -> Envelope {
     let request = BackendRequest {
         root: args.root,
         target: args.target,
-        job: BackendJob::Constants,
+        job,
         max_text: args.max_text,
+        mir: match args.mir {
+            Some((module, item)) => MirText::Item { module, item },
+            None => MirText::UpTo(MAX_MIR),
+        },
     };
     match catch_unwind(AssertUnwindSafe(|| backend_query(&request))) {
         Ok(Ok(result)) => envelope(&result),
@@ -214,7 +219,20 @@ fn envelope(result: &BackendResult) -> Envelope {
         }),
         sections: Sections {
             constants: result.constants.as_ref().map(constants_section),
-            ownership: None,
+            ownership: result.ownership.as_ref().map(ownership_section),
+        },
+    }
+}
+
+/// The ownership section on the wire.
+fn ownership_section(section: &analysis::Section<OwnershipOut>) -> Section<OwnershipSection> {
+    match section {
+        analysis::Section::Ok(out) => Section::Ok(out.into()),
+        analysis::Section::Skipped(reason) => Section::Skipped {
+            reason: reason.clone(),
+        },
+        analysis::Section::Failed(message) => Section::Failed {
+            message: message.clone(),
         },
     }
 }
@@ -335,19 +353,12 @@ mod tests {
         );
     }
 
+    /// The ownership job runs like the constants job, on Windows too: here
+    /// it finds no package.
     #[test]
-    fn ownership_is_skipped_until_its_wave() {
+    fn ownership_runs_on_every_platform() {
         let envelope = answer(args(wire::SCHEMA, "ownership"));
-        assert_eq!(envelope.status, Status::Ok);
-        assert_eq!(envelope.sections.constants, None);
-        assert_eq!(
-            envelope
-                .sections
-                .ownership
-                .as_ref()
-                .and_then(|o| o.get("status")),
-            Some(&serde_json::json!("skipped"))
-        );
+        assert_eq!(envelope.status, Status::NoPackage);
     }
 
     /// D-1414: on Windows the child evaluates nothing.
@@ -395,6 +406,7 @@ mod tests {
                     modules: Some(vec![path]),
                 }],
             })),
+            ownership: None,
         };
         let document = envelope(&result);
         let back =
@@ -432,6 +444,7 @@ mod tests {
             files: Vec::new(),
             front: FrontOutcome::Errors,
             constants: Some(analysis::Section::Skipped("front-end errors".to_owned())),
+            ownership: None,
         };
         let document = envelope(&result);
         assert_eq!(document.front, Some(Front::Errors));

@@ -41,6 +41,7 @@ fn request(root: &Path) -> BackendRequest {
         target: None,
         job: BackendJob::Constants,
         max_text: 4096,
+        mir: MirText::UpTo(0),
     }
 }
 

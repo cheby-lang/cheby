@@ -254,6 +254,60 @@ fn values_name_the_modules_they_reach() {
     );
 }
 
+/// D-1410, D-1416, D-1422, D-2377: the ownership job, on every platform.
+/// Its section holds each function with a body by file and name, with the
+/// MIR text of all, or with `--mir` of the one named. The other job's
+/// section is not there.
+#[test]
+fn ownership_gives_the_facts_of_each_function() {
+    let root = package(
+        "owned",
+        "//! Two functions.\n\nfn pair(n: Int) -> (Int, Int) {\n  (n, n)\n}\n\n\
+         fn main() {\n  let _ = pair(1)\n}\n",
+        "",
+    );
+    let root = root.to_str().expect("a UTF-8 path");
+    let want = ["--schema", "1", "--root", root, "--want", "ownership"];
+    let read = |args: &[&str]| {
+        let document = answer(args);
+        assert_eq!(document.front, Some(Front::Clean), "{document:?}");
+        assert_eq!(document.sections.constants, None, "{document:?}");
+        let Some(Section::Ok(section)) = document.sections.ownership else {
+            panic!("an ok section: {:?}", document.sections.ownership);
+        };
+        let [file] = section.files.as_slice() else {
+            panic!("one file: {section:?}");
+        };
+        assert_eq!(file.path, "src/main.cheby");
+        file.items
+            .iter()
+            .map(|item| (item.name.clone(), item.facts.len(), item.mir.is_some()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(&want),
+        [("pair".to_owned(), 1, true), ("main".to_owned(), 0, true)]
+    );
+    let one = [&want[..], &["--mir", "owned", "main"]].concat();
+    assert_eq!(
+        read(&one),
+        [("pair".to_owned(), 1, false), ("main".to_owned(), 0, true)]
+    );
+}
+
+/// D-1411: saved files with errors give the ownership job nothing to read.
+#[test]
+fn ownership_is_skipped_for_errors() {
+    let root = package("unowned", "//! Broken.\n\nfn main( {\n}\n", "");
+    let root = root.to_str().expect("a UTF-8 path");
+    let document = answer(&["--schema", "1", "--root", root, "--want", "ownership"]);
+    assert_eq!(document.front, Some(Front::Errors), "{document:?}");
+    assert!(
+        matches!(document.sections.ownership, Some(Section::Skipped { .. })),
+        "{document:?}"
+    );
+}
+
 /// D-1410, A §11.5: a child busy in a constant exits soon after its stdin
 /// closes, with the watchdog's status and nothing on stdout, so a child
 /// whose server died does not linger.
