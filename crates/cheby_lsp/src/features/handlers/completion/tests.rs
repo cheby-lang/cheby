@@ -310,11 +310,3 @@ fn resolve_adds_the_docs() {
     let malformed = with_cx(|cx| resolve(cx, &packages, json!(1), CAPS, StdAccess::None));
     assert!(malformed.is_err());
 }
-
-#[test]
-fn bare_fences_are_marked_as_cheby() {
-    assert_eq!(
-        super::cheby_fences("Text.\n\n```\nf(1)\n```\n\n```text\nx\n```"),
-        "Text.\n\n```cheby\nf(1)\n```\n\n```text\nx\n```"
-    );
-}

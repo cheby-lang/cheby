@@ -36,7 +36,7 @@
       "detail": "pub fn to_seconds(d: duration::Duration) -> Int",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns `d` in whole seconds, truncated toward zero. It never panics."
+        "value": "Returns `d` in whole seconds, truncated toward zero. It never panics.\n\n```cheby\nassert duration::to_seconds(duration::milliseconds(2_999)) == 2\nassert duration::to_seconds(duration::milliseconds(-2_999)) == -2\nassert duration::to_seconds(duration::minutes(3)) == 180\n```"
       },
       "filterText": ".to_seconds",
       "kind": 3,

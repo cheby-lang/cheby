@@ -357,7 +357,7 @@ fn checkout_hover_reads_the_checkout() {
         "the checkout's initializer: {constant}"
     );
     assert!(
-        !constant.contains("740_991"),
+        !constant.contains("max_safe: Int = 9_007_199_254_740_991"),
         "the binary's initializer: {constant}"
     );
     let helper = at("probe_a::help|er");

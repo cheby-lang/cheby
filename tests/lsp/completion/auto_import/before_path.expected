@@ -228,7 +228,7 @@
       "detail": "pub fn starts_with(text: String, prefix: String) -> Bool",
       "documentation": {
         "kind": "markdown",
-        "value": "Tells whether `text` begins with `prefix`."
+        "value": "Tells whether `text` begins with `prefix`.\n\n```cheby\nassert string::starts_with(\"https://example.com\", \"https://\")\nassert !string::starts_with(\"http\", \"https\")\nassert string::starts_with(\"text\", \"\")\n```"
       },
       "filterText": "starts_with",
       "insertTextFormat": 2,

@@ -62,7 +62,7 @@
     "detail": "pub fn reverse<T>(xs: List<T>) -> List<T>",
     "documentation": {
       "kind": "markdown",
-      "value": "Returns the elements of `xs` in the opposite order."
+      "value": "Returns the elements of `xs` in the opposite order.\n\n```cheby\nassert list::reverse([1, 2, 3]) == [3, 2, 1]\nassert list::reverse(list::new::<Int>()) == []\n```"
     },
     "filterText": ".reverse",
     "kind": 3,

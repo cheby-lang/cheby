@@ -10,7 +10,7 @@
       "detail": "pub fn length<T>(xs: List<T>) -> Int",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the number of elements in `xs` (D-301)."
+        "value": "Returns the number of elements in `xs` (D-301).\n\n```cheby\nassert list::length([7, 8, 9]) == 3\nassert list::length(list::new::<Int>()) == 0\n```"
       },
       "kind": 3,
       "label": "length",

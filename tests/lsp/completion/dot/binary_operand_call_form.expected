@@ -50,7 +50,7 @@
       "detail": "pub fn fold<T, A>(xs: List<T>, initial: A, f: fn(A, T) -> A) -> A",
       "documentation": {
         "kind": "markdown",
-        "value": "Combines the elements from front to back, starting from `initial`."
+        "value": "Combines the elements from front to back, starting from `initial`.\n\n```cheby\nimport std::int\n\nassert list::fold([1, 2, 3], 0, int::add) == 6\nassert list::fold([\"a\", \"b\", \"c\"], \"\", fn(text, s) { text + s }) == \"abc\"\n```"
       },
       "filterText": "xs.fold",
       "insertTextFormat": 2,
@@ -79,7 +79,7 @@
       "detail": "pub fn length<T>(xs: List<T>) -> Int",
       "documentation": {
         "kind": "markdown",
-        "value": "Returns the number of elements in `xs` (D-301)."
+        "value": "Returns the number of elements in `xs` (D-301).\n\n```cheby\nassert list::length([7, 8, 9]) == 3\nassert list::length(list::new::<Int>()) == 0\n```"
       },
       "filterText": "xs.length",
       "kind": 3,
@@ -112,7 +112,7 @@
     "detail": "pub fn length<T>(xs: List<T>) -> Int",
     "documentation": {
       "kind": "markdown",
-      "value": "Returns the number of elements in `xs` (D-301)."
+      "value": "Returns the number of elements in `xs` (D-301).\n\n```cheby\nassert list::length([7, 8, 9]) == 3\nassert list::length(list::new::<Int>()) == 0\n```"
     },
     "filterText": "xs.length",
     "kind": 3,

@@ -229,7 +229,7 @@ fn clean_text_shows_each_kind_of_callee() {
     let analyzed = analyze(&temp.0, &[(path.clone(), CLEAN)]);
     let get = |needle: &str| at(&analyzed, &path, CLEAN, needle).expect(needle);
 
-    // A function, with its docs, fences marked as Cheby.
+    // A function, with its docs and without their example (D-2444).
     let plain = get("add(1, |add(2, 3))");
     assert_eq!(
         shape(&plain),
@@ -240,10 +240,7 @@ fn clean_text_shows_each_kind_of_callee() {
         )
     );
     assert_eq!(plain.code, None);
-    assert_eq!(
-        plain.docs.as_deref(),
-        Some("Adds two numbers.\n\n```cheby\nassert add(1, 2) == 3\n```")
-    );
+    assert_eq!(plain.docs.as_deref(), Some("Adds two numbers."));
     // Nested: the inner call.
     assert_eq!(shape(&get("add(2|, 3)")).2, Some(0));
 
