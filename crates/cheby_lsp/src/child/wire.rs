@@ -293,6 +293,9 @@ pub struct WireHelp {
     /// Its machine-applicable edits.
     #[serde(default)]
     pub edits: Vec<WireEdit>,
+    /// The edits are a sure fix (D-1945).
+    #[serde(default)]
+    pub fix: bool,
 }
 
 /// One replacement of a [`WireHelp`].
@@ -354,6 +357,7 @@ impl WireDiagnostic {
                 .iter()
                 .map(|help| WireHelp {
                     message: help.message.clone(),
+                    fix: help.fix,
                     edits: help
                         .edits
                         .iter()
@@ -399,6 +403,7 @@ impl WireDiagnostic {
                 .iter()
                 .map(|help| PlainHelp {
                     message: help.message.clone(),
+                    fix: help.fix,
                     edits: help
                         .edits
                         .iter()
@@ -594,6 +599,7 @@ mod tests {
                         }],
                         notes: vec!["a note".to_owned()],
                         helps: vec![WireHelp {
+                            fix: true,
                             message: "a help".to_owned(),
                             edits: vec![WireEdit {
                                 path: "src/main.cheby".to_owned(),
@@ -745,6 +751,7 @@ mod tests {
             }],
             notes: vec!["panicked at src/main.cheby:3:1: boom".to_owned()],
             helps: vec![PlainHelp {
+                fix: true,
                 message: "a help".to_owned(),
                 edits: vec![PlainEdit {
                     path: path_of("src/main.cheby"),

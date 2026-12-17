@@ -1,0 +1,23 @@
+// @decisions: D-1407, D-2395
+//! A field with no JSON form is a `todo` in both functions, with a comment.
+
+import std::map
+
+type Handler {
+  //  ^ action Generate JSON functions
+  name: String,
+  run: fn(Int) -> Int,
+  place: (Int, Int),
+  maybe: Option<Option<Int>>,
+  by_name: map::Map<String, Int>,
+}
+
+type Event {
+  // ^ action Generate JSON functions
+  Tick(fn() -> Nil),
+  Move { to: (Int, Int), name: String },
+}
+
+fn main() {
+  Nil
+}

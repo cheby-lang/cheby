@@ -1,0 +1,23 @@
+//! A generic type with functions, and a type with none.
+
+import std::json
+import std::json::decode
+
+type Label<T> {
+  text: String,
+  value: T,
+}
+
+type Shelf {
+  number: Int,
+}
+
+fn to_json<T: json::ToJson>(label: Label<T>) -> json::Value {
+  json::Object([("text", json::String(label.text)), ("value", json::ToJson::to_json(label.value))])
+}
+
+fn decoder<T>(t_decoder: decode::Decoder<T>) -> decode::Decoder<Label<T>> {
+  use text <- decode::field("text", decode::string())
+  use value <- decode::field("value", t_decoder)
+  decode::success(Label { text, value })
+}

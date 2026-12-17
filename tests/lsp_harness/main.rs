@@ -2,7 +2,7 @@
 //! stdio, one process per trial (D-1352, docs/plan/testing.md,
 //! `tests/lsp/README.md`). The client is `cheby_test_support::lsp`.
 //!
-//! Thirteen groups of trials:
+//! Fourteen groups of trials:
 //!
 //! - `protocol/<name>`: the handshake, `shutdown` and `exit` and their exit
 //!   codes, the end of input, a frame that is not JSON-RPC (D-1430), error
@@ -49,6 +49,11 @@
 //!   or in a run with `CHEBY_PENDING=require`. The second applies 8, round
 //!   robin over the kinds, each in a copy of the example, which must pass
 //!   `cheby check` and print its `expected.stdout`.
+//! - `json_run/round_trip`: the types of `tests/fixtures/json_round_trip`
+//!   each get "Generate JSON functions", the edits put through the
+//!   applied-edit check as `refactor_sweep/*` does, and the package they
+//!   leave must have no W0015, pass `cheby check`, and encode and decode values of every
+//!   shape (§13.11.1, D-2395).
 //! - `navigation/<name>`: an answer followed into another file. In
 //!   `std_round_trip`, definition on `io::println` leads into std's
 //!   materialized sources, that file is opened, and hover in it answers
@@ -124,8 +129,8 @@
 //! (`UiTest::builds_a_jit`). The server never evaluates constants there
 //! (D-1414), so a golden test whose `@steps` wait for the child is ignored
 //! too, except in a std checkout, whose session never starts it (D-1700),
-//! and so are `rename_run/*` and `refactor_run/*`, which run `cheby
-//! check` and `cheby run`. The server process never runs generated code
+//! and so are `rename_run/*`, `refactor_run/*` and `json_run/*`, which run
+//! `cheby check` and `cheby run`. The server process never runs generated code
 //! (D-1349), so every other trial runs there.
 #![expect(
     clippy::wildcard_enum_match_arm,
@@ -244,6 +249,7 @@ fn main() -> ExitCode {
             bless,
         ));
     }
+    trials.push(json_run_trial(&env, current, &verdicts, bless));
     trials.push(quality_trial(&examples, &env, current, &verdicts, bless));
     trials.push(std_checkout_sweep_trial(&env, current, &verdicts, bless));
     for test in golden_tests {
@@ -2903,6 +2909,126 @@ fn run_refactored(env: &Env, ex: &Example, trial_name: &str) -> Result<(), Strin
         offers.len()
     );
     client.shutdown()?.expect(0)
+}
+
+// ---------------------------------------------------------------------
+// json_run/round_trip
+
+/// The title of the action that writes a type's JSON functions (D-1402).
+const GENERATE_JSON: &str = "Generate JSON functions";
+
+/// The trial `json_run/round_trip` ([`run_generated_json`]). Ignored on
+/// Windows, where `cheby check` and `cheby run` build a JIT (D-545, D-641).
+fn json_run_trial(env: &Arc<Env>, current: Setting, verdicts: &Verdicts, bless: bool) -> Trial {
+    let name = "json_run/round_trip".to_owned();
+    let milestone = Milestone::M1;
+    let env = Arc::clone(env);
+    let trial_name = name.clone();
+    trial(
+        name,
+        milestone,
+        current.expectation(milestone),
+        verdicts,
+        platform::runs_skipped() || bless,
+        move || run_generated_json(&env, &trial_name),
+    )
+}
+
+/// Applies "Generate JSON functions" to each type of
+/// `tests/fixtures/json_round_trip` that follows a line `// generate`, in
+/// order, each edit through the applied-edit check
+/// (`editing::check_applied`), then puts `after/main.cheby` in place of
+/// the root module. The package must pass `cheby check`, and `cheby run`
+/// must print `expected.stdout`: values of every shape encoded, and decoded
+/// to the same values, and the errors of bad documents (§13.11.1, D-2395,
+/// D-2396).
+fn run_generated_json(env: &Env, trial_name: &str) -> Result<(), String> {
+    const MODEL: &str = "src/model.cheby";
+    let fixture = env.root.join("tests/fixtures/json_round_trip");
+    let read = |path: PathBuf| {
+        std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let scratch = Scratch::new(trial_name)?;
+    copy_dir(&fixture, scratch.path())?;
+    let (mut client, opened) = refactor_session(env, scratch.path())?;
+    let mut settle = editing::Settle::new("", true, &client);
+    let mut texts: BTreeMap<String, String> = opened
+        .into_iter()
+        .map(|(file, _, text)| (file, text))
+        .collect();
+    let model = read(fixture.join(MODEL))?;
+    let types: Vec<&str> = model
+        .split("// generate\n")
+        .skip(1)
+        .filter_map(|rest| rest.lines().next())
+        .collect();
+    if types.is_empty() {
+        return Err("the fixture names no type".to_owned());
+    }
+    for declaration in types {
+        settle.wait(&mut client)?;
+        let text = texts.get(MODEL).map_or("", String::as_str);
+        let at = text
+            .find(declaration)
+            .and_then(|start| start.checked_add(declaration.len())?.checked_sub(2))
+            .ok_or_else(|| format!("no `{declaration}` in {MODEL}"))?;
+        let lines = Lines::new(text, Bom::Counted);
+        let position = lines.position(at, client.encoding()).to_json();
+        let uri = client.uri(Path::new(MODEL))?;
+        let params = json!({
+            "textDocument": { "uri": uri },
+            "range": { "start": position, "end": position },
+            "context": { "diagnostics": [] },
+        });
+        let listing = client
+            .call("textDocument/codeAction", params)?
+            .map_err(|e| format!("{declaration}: the listing answered {e}"))?;
+        let action = listing
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|action| action.get("title").and_then(Value::as_str) == Some(GENERATE_JSON))
+            .cloned()
+            .ok_or_else(|| client.fail(&format!("{declaration}: no {GENERATE_JSON:?}")))?;
+        let resolved = client
+            .call("codeAction/resolve", action)?
+            .map_err(|e| format!("{declaration}: the resolve answered {e}"))?;
+        let edit = resolved
+            .get("edit")
+            .filter(|edit| !edit.is_null())
+            .ok_or_else(|| client.fail(&format!("{declaration}: the resolve gave no edit")))?;
+        let rules = editing::EditRules {
+            new_errors: &[],
+            fixed_point: editing::FixedPoint::Strict,
+        };
+        editing::check_applied(&mut client, &mut texts, &mut settle, edit, &[], rules)
+            .map_err(|e| format!("{declaration}: {e}"))?;
+    }
+    settle.wait(&mut client)?;
+    // The generated calls nest no deeper than W0015 allows (D-1954).
+    let nested = client
+        .published()
+        .values()
+        .any(|list| has_code(&client::diagnostics_of(list), "W0015"));
+    if nested {
+        return Err(client.fail("the generated code has a W0015"));
+    }
+    client.shutdown()?.expect(0)?;
+    for (file, text) in &texts {
+        let path = scratch.path().join(file);
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let main = scratch.path().join("src/main.cheby");
+    std::fs::write(&main, read(fixture.join("after/main.cheby"))?)
+        .map_err(|e| format!("{}: {e}", main.display()))?;
+    let expected = read(fixture.join("expected.stdout"))?;
+    check_and_run(
+        env,
+        scratch.path(),
+        &example::Goldens::default(),
+        &example::RunArgs::default(),
+        &expected,
+    )
 }
 
 // ---------------------------------------------------------------------

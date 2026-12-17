@@ -16,6 +16,7 @@ pub(crate) mod hover;
 pub(crate) mod implementation;
 pub(crate) mod imports;
 pub(crate) mod imports_actions;
+pub(crate) mod json_code;
 pub(crate) mod lenses;
 pub(crate) mod nav;
 pub(crate) mod near_miss;

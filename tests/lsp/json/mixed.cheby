@@ -1,0 +1,13 @@
+// @decisions: D-224, D-1403, D-2396
+//! A type with both kinds of variant reads a string or an object.
+
+type Paint {
+  // ^ action Generate JSON functions
+  Clear,
+  Solid(String),
+  Blend { from: Paint, to: Paint },
+}
+
+fn main() {
+  Nil
+}

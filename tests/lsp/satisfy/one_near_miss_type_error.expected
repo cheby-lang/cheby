@@ -44,7 +44,8 @@
 == src/main.cheby:19:8 action Satisfy interface `Shape`: add `perimeter`
 {
   "actions": [
-    "Satisfy interface `Shape`: add `perimeter`"
+    "Satisfy interface `Shape`: add `perimeter`",
+    "Generate JSON functions"
   ],
   "answer": {
     "data": {

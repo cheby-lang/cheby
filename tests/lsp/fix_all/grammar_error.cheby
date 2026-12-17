@@ -1,0 +1,10 @@
+// @decisions: D-1945, D-2397
+//! Sure fixes of a file that does not parse are applied too, and leave it
+//! as raw text (D-1735).
+
+fn main() {
+  let a = 1;
+  let b = 2;
+  //  ^ action Apply all sure fixes
+  assert a + b == 3
+}

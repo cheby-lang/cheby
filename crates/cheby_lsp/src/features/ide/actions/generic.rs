@@ -107,6 +107,84 @@ pub(crate) fn provide(
         .collect()
 }
 
+/// The title of [`fix_all`] (D-2397).
+pub(crate) const FIX_ALL: &str = "Apply all sure fixes";
+
+/// "Apply all sure fixes" (D-2397): the `source.fixAll.cheby` action with
+/// the edits that `cheby check --fix` would make in the file (D-1945). As
+/// there, each diagnostic gives its first sure fix, and one whose edits
+/// overlap a fix taken before it waits for the next request. A fix that is
+/// no quick fix here ([`offers_fix`]) is left out. Nothing is listed for a
+/// file with none.
+///
+/// A sure fix corrects a form and removes no item, so it is offered from a
+/// substituted report too, as its quick fix is (D-1360, D-2398).
+pub(crate) fn fix_all(
+    cx: &FixCx<'_>,
+    _range: TextRange,
+    _diagnostics: &[(usize, &PlainDiagnostic)],
+) -> Vec<Action> {
+    let (Some(path), Some(report)) = (cx.path(), cx.report) else {
+        return Vec::new();
+    };
+    let snapshot = &*cx.analyzed.snapshot;
+    let mut edits: Vec<PlainEdit> = Vec::new();
+    let mut count = 0_usize;
+    for diagnostic in &report.diagnostics {
+        let Some(help) = sure_fix(diagnostic) else {
+            continue;
+        };
+        let fits = help.edits.iter().enumerate().all(|(index, edit)| {
+            edits
+                .iter()
+                .chain(help.edits.iter().take(index))
+                .all(|taken| !clash(taken.range, edit.range))
+        });
+        if fits
+            && offers_fix(
+                snapshot,
+                cx.view,
+                diagnostic.code,
+                help,
+                path,
+                cx.resolve_edits,
+            )
+        {
+            edits.extend(help.edits.iter().cloned());
+            count = count.saturating_add(1);
+        }
+    }
+    if count == 0 {
+        return Vec::new();
+    }
+    vec![Action {
+        title: FIX_ALL.to_owned(),
+        kind: ActionKind::SourceFixAll { several: count > 1 },
+        diagnostic: None,
+        preferred: false,
+        removes: false,
+        edit: Some(edits),
+        data: None,
+        disabled: None,
+        command: None,
+    }]
+}
+
+/// The sure fix of `diagnostic` that `cheby check --fix` applies, its first
+/// (D-1945).
+pub(crate) fn sure_fix(diagnostic: &PlainDiagnostic) -> Option<&PlainHelp> {
+    diagnostic
+        .helps
+        .iter()
+        .find(|help| help.fix && !help.edits.is_empty())
+}
+
+/// Whether two edits touch the same text, as `cheby check --fix` reads it:
+/// they share a byte or start at one place.
+fn clash(a: TextRange, b: TextRange) -> bool {
+    a.start() == b.start() || (a.start() < b.end() && b.start() < a.end())
+}
+
 /// The rename that E0006's `help` becomes when it renames a name that is
 /// used (D-1741): its one edit replaces the diagnostic's span, the name of
 /// a declaration, and the index places some other occurrence of that
@@ -246,6 +324,7 @@ mod tests {
     fn help(message: &str, start: u32, end: u32, replacement: &str) -> PlainHelp {
         PlainHelp {
             message: message.to_owned(),
+            fix: false,
             edits: vec![PlainEdit {
                 path: PathBuf::from("/p/src/main.cheby"),
                 range: TextRange::new(start, end),

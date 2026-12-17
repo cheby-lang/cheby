@@ -1,0 +1,11 @@
+//! A type with an encoder only.
+
+import std::json
+
+type Year {
+  number: Int,
+}
+
+fn to_json(year: Year) -> json::Value {
+  json::Int(year.number)
+}

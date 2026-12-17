@@ -1,0 +1,14 @@
+// @decisions: D-224, D-1403, D-1408, D-2395
+//! Named fields keep their names and positional ones are keyed by place,
+//! and `"type"` names the variant.
+
+type Shape {
+  // ^ action Generate JSON functions
+  Circle(Float),
+  Rectangle { width: Float, height: Float },
+  Line(Int, Int),
+}
+
+fn main() {
+  Nil
+}

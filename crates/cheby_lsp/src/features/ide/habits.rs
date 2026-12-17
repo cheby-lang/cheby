@@ -145,6 +145,7 @@ pub(crate) fn resolve(
         | ActionId::Stub { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Rename { .. }
+        | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => return Err(gone()),
     };
     let report: &[PlainDiagnostic] = cx

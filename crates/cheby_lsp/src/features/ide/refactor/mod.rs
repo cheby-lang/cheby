@@ -142,7 +142,7 @@ pub(crate) fn provide(
 /// the snapshot's text. The run checks a broken file's last good text
 /// (D-1357), so its resolution and facts are not of the text the client
 /// shows.
-fn editable<'a>(cx: &FixCx<'a>) -> Option<&'a SyntaxTree> {
+pub(crate) fn editable<'a>(cx: &FixCx<'a>) -> Option<&'a SyntaxTree> {
     if !cx.view.is_own() || cx.view.is_broken() || cx.path().is_none() {
         return None;
     }

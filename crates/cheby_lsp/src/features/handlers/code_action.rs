@@ -20,7 +20,9 @@
 //!    what that run did not see (D-1360, D-1739), a `disabled` one
 //!    for a client that cannot show it (D-1690), and the rest are filtered
 //!    by `only`; organize imports with nothing to do is kept only when
-//!    `only` names `source` or `source.organizeImports` (D-1691). A
+//!    `only` names `source` or `source.organizeImports` (D-1691), and
+//!    "Apply all sure fixes" for a single fix only when `only` names its
+//!    kind (D-2397). A
 //!    `disabled` action goes out with no `edit` and nothing to resolve.
 //! 4. A client that cannot resolve an action's `edit` gets every edit in
 //!    the listing, and no fix whose edit touches another file (D-1684) or
@@ -30,7 +32,8 @@
 //!    source order, a refactor at its construct's start (R-19), then
 //!    source actions, then Explain (X §8.3). A fix is
 //!    `isPreferred` when its row says so and its diagnostic has no other
-//!    fix with an edit (X §6.1).
+//!    fix with an edit (X §6.1), or when it is the diagnostic's sure fix,
+//!    which `cheby check --fix` applies (D-1945, D-2398).
 //! 6. Each edit within the file is formatted on the lines it touches, as
 //!    `cheby fmt` would write them, and kept raw when the file has a
 //!    grammar error; E0044's and E0006's, which rename, are never formatted
@@ -82,10 +85,10 @@ use crate::features::handlers::edit;
 use crate::features::handlers::explain::EXPLAIN_COMMAND;
 use crate::features::ide::actions::{
     Action, ActionCommand, ActionId, ActionKind, DiagRef, FixCx, Provide, Resolve, formatted,
-    registry,
+    generic, registry,
 };
 use crate::features::ide::rename::{self, RenameError};
-use crate::features::ide::{habits, package_name, refactor};
+use crate::features::ide::{habits, json_code, package_name, refactor};
 use crate::features::{Analyzed, HandlerOutput, PublishedReport, RequestCx, RequestError, params};
 use crate::server::Effect;
 
@@ -305,11 +308,12 @@ fn list(
             a.preferred
                 && a.diagnostic.is_some()
                 && has_edit(a)
-                && actions
-                    .iter()
-                    .filter(|b| b.diagnostic == a.diagnostic && has_edit(b))
-                    .count()
-                    == 1
+                && (is_sure(a, all)
+                    || actions
+                        .iter()
+                        .filter(|b| b.diagnostic == a.diagnostic && has_edit(b))
+                        .count()
+                        == 1)
         })
         .collect();
     let mut out: Vec<CodeAction> = Vec::with_capacity(actions.len());
@@ -354,7 +358,13 @@ fn wanted(a: &Action, only: Option<&[CodeActionKind]>) -> bool {
     let nothing = a.edit.as_ref().is_some_and(Vec::is_empty);
     match only {
         // Organize imports with nothing to do would show on every line.
-        None => !(a.kind == ActionKind::SourceOrganizeImports && nothing),
+        // Neither does "Apply all sure fixes" for one fix, which its quick
+        // fix already is (D-2397).
+        None => match a.kind {
+            ActionKind::SourceOrganizeImports => !nothing,
+            ActionKind::SourceFixAll { several } => several,
+            ActionKind::QuickFix | ActionKind::RefactorRewrite | ActionKind::Source => true,
+        },
         Some(only) => {
             let named = only.iter().any(|k| {
                 let k = k.as_str();
@@ -369,12 +379,17 @@ fn wanted(a: &Action, only: Option<&[CodeActionKind]>) -> bool {
     }
 }
 
+/// The kind of "Apply all sure fixes", below LSP's `source.fixAll`, so a
+/// client can run the server's fixes alone on save (D-2397).
+pub(crate) const FIX_ALL_KIND: &str = "source.fixAll.cheby";
+
 /// The protocol kind of `kind`.
 fn kind_of(kind: ActionKind) -> CodeActionKind {
     match kind {
         ActionKind::QuickFix => CodeActionKind::QUICKFIX,
         ActionKind::RefactorRewrite => CodeActionKind::REFACTOR_REWRITE,
         ActionKind::SourceOrganizeImports => CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
+        ActionKind::SourceFixAll { .. } => CodeActionKind::from(FIX_ALL_KIND),
         ActionKind::Source => CodeActionKind::SOURCE,
     }
 }
@@ -386,6 +401,17 @@ fn has_edit(a: &Action) -> bool {
         && a.command.is_none()
         && a.disabled.is_none()
         && (a.data.is_some() || a.edit.as_ref().is_some_and(|e| !e.is_empty()))
+}
+
+/// Whether `a` makes the edits of its diagnostic's sure fix, one of the
+/// report's diagnostics `all` (D-2398).
+fn is_sure(a: &Action, all: &[PlainDiagnostic]) -> bool {
+    let Some(DiagRef::Report(index)) = a.diagnostic else {
+        return false;
+    };
+    all.get(index)
+        .and_then(generic::sure_fix)
+        .is_some_and(|help| a.edit.as_ref() == Some(&help.edits))
 }
 
 /// Where `a` goes in the listing (X §6.1): fixes by their diagnostic's
@@ -405,7 +431,12 @@ fn order(a: &Action, start: impl Fn(DiagRef) -> Option<TextSize>) -> (u8, TextSi
                 .or_else(|| refactor_at(a))
                 .unwrap_or(last),
         ),
-        (ActionKind::SourceOrganizeImports | ActionKind::Source, _) => (2, 0),
+        (
+            ActionKind::SourceOrganizeImports
+            | ActionKind::SourceFixAll { .. }
+            | ActionKind::Source,
+            _,
+        ) => (2, 0),
     }
 }
 
@@ -436,7 +467,10 @@ fn at_listing(
     let mut kept = Vec::with_capacity(actions.len());
     for mut action in actions {
         fcx.cancel.check()?;
-        if matches!(action.data, Some(ActionId::Refactor { .. })) {
+        if matches!(
+            action.data,
+            Some(ActionId::Refactor { .. } | ActionId::GenerateJson { .. })
+        ) {
             continue;
         }
         if action.edit.is_none()
@@ -616,7 +650,10 @@ fn resolve_with(
     if let ActionId::Rename { at, name } = &id {
         return renamed(cx, analyzed, &frame, action, *at, name);
     }
-    if matches!(id, ActionId::Refactor { .. }) {
+    if matches!(
+        id,
+        ActionId::Refactor { .. } | ActionId::GenerateJson { .. }
+    ) {
         return refactored(cx, analyzed, &frame, action, range, &id);
     }
     let fcx = frame.fix_cx(cx, analyzed, &[]);
@@ -688,11 +725,13 @@ fn renames(id: &ActionId) -> bool {
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => false,
     }
 }
 
-/// The resolve of a refactor (G2 plan §1.5, P-1): `refactor::resolve_checked`
+/// The resolve of a refactor (G2 plan §1.5, P-1), or of "Generate JSON
+/// functions", which `json_code::resolve_checked` writes (D-2395): `refactor::resolve_checked`
 /// writes it and checks its draft, `refactor::check_refactor` runs `verify`
 /// with the ranges it wrote (D-1389), and a refusal answers as a refused fix
 /// does (D-1731): `RequestFailed`, or the action with no `edit`, a warning
@@ -708,8 +747,12 @@ fn refactored(
     id: &ActionId,
 ) -> Result<HandlerOutput, RequestError> {
     let fcx = frame.fix_cx(cx, analyzed, &[]);
-    let resolved = refactor::resolve_checked(&fcx, range, id)
-        .map_err(|refusal| RequestError::Failed(refusal.0))?;
+    let resolved = if matches!(id, ActionId::GenerateJson { .. }) {
+        json_code::resolve_checked(&fcx, range, id)
+    } else {
+        refactor::resolve_checked(&fcx, range, id)
+    }
+    .map_err(|refusal| RequestError::Failed(refusal.0))?;
     cx.cancel.check()?;
     match refactor::check_refactor(analyzed, &resolved) {
         Ok(()) => {}

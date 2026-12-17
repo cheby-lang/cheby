@@ -1,0 +1,13 @@
+// @decisions: D-1945, D-2397
+//! One sure fix is a quick fix on its own, so "Apply all sure fixes" is
+//! listed only when `only` names its kind, as on save.
+
+fn main() {
+  let ready = true
+  //  ^ noAction Apply all sure fixes
+  //          ^ action `Bool`'s constructors are `True` and `False`; write `True`
+  //  ^ codeAction source.fixAll.cheby
+  //  ^ codeAction source.fixAll
+  //  ^ codeAction source.organizeImports
+  assert ready
+}

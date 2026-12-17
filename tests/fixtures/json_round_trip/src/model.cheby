@@ -1,0 +1,44 @@
+//! Types of every shape that "Generate JSON functions" writes. The trial
+//! `json_run/round_trip` runs the action on each type that a line names
+//! with a comment `generate`, in order.
+
+import std::json
+
+// generate
+type Genre {
+  Fiction,
+  NonFiction,
+}
+
+// generate
+type Shape {
+  Empty,
+  Circle(Float),
+  Line(Int, Int),
+  Box { width: Int, kind: String },
+}
+
+// generate
+type Tree<T> {
+  Leaf(T),
+  Node { left: Tree<T>, label: String, right: Tree<T> },
+}
+
+// generate
+type Library {
+  name: String,
+  open: Bool,
+  books: List<Book>,
+  motto: Option<String>,
+  extra: json::Value,
+  genres: Tree<Genre>,
+  shape: Option<Shape>,
+}
+
+type Book {
+  title: String,
+  genre: Genre,
+  pages: Int,
+  grid: List<List<Int>>,
+  replies: List<Book>,
+}

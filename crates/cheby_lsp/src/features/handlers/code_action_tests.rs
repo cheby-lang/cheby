@@ -451,6 +451,48 @@ fn two_fixes_share_no_preference() {
     );
 }
 
+/// The sure fix of a diagnostic, the edits `cheby check --fix` makes
+/// (D-1945), is preferred beside another fix, which is not (D-2398). A row
+/// that is not preferred stays so.
+#[test]
+fn the_sure_fix_is_preferred_among_several() {
+    const SOURCE: &str = "//! Root.\n\nfn main() {\n  let total = true\n  assert total\n}\n";
+    fn two(_: &FixCx<'_>, _: TextRange, diags: &[(usize, &PlainDiagnostic)]) -> Vec<Action> {
+        let Some(&(index, diagnostic)) = diags.first() else {
+            return Vec::new();
+        };
+        let sure = diagnostic.helps[0].edits.clone();
+        let mut other = sure.clone();
+        other[0].replacement = "False".to_owned();
+        [("Other", other), ("Sure", sure)]
+            .into_iter()
+            .map(|(name, edit)| Action {
+                edit: Some(edit),
+                diagnostic: Some(DiagRef::Report(index)),
+                preferred: true,
+                ..action(name, ActionKind::QuickFix)
+            })
+            .collect()
+    }
+    let temp = Temp::package("sure_fix", &[("main.cheby", SOURCE)]);
+    let live = temp
+        .session()
+        .analyze_live(&temp.open(&[("main.cheby", SOURCE)]))
+        .unwrap();
+    let (analyzed, files) = checked(live);
+    let p = params(&temp.uri("main.cheby"), SOURCE, "true", &json!([]), None);
+    let actions = listed(
+        &Env::zed(false),
+        &analyzed,
+        Some(files),
+        &p,
+        &[("two", two)],
+    );
+    assert_eq!(titles(&actions), ["Other", "Sure"]);
+    assert_eq!(actions[0].get("isPreferred"), None);
+    assert_eq!(actions[1]["isPreferred"], json!(true));
+}
+
 /// `only` filters by kind prefix; organize imports with nothing to do is
 /// kept only when `only` names `source` or `source.organizeImports`
 /// (D-1691), and with an edit whenever its kind passes.
@@ -580,6 +622,7 @@ fn cross_file(id: &ActionId) -> Resolve {
         | ActionId::Stub { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => change_body,
     }
 }
@@ -958,6 +1001,7 @@ fn a_client_without_resolve_gets_edits_at_listing() {
             | ActionId::Stub { .. }
             | ActionId::MakeVisible { .. }
             | ActionId::Rename { .. }
+            | ActionId::GenerateJson { .. }
             | ActionId::Refactor { .. } => rename_helper,
         }
     }
