@@ -2,10 +2,11 @@
 //!
 //! A unit holds a module's functions that exist on `js`. A constant's
 //! initializer is in none: constants are evaluated on the host and printed
-//! (D-2284, [`super::consts`]).
+//! (D-2284, [`super::consts`]), unless the compiler evaluates them through
+//! the JS back end ([`Part::Initializers`], D-2448).
 
 use cheby_diag::SourceMap;
-use cheby_iface::{DepView, Ice, ModuleId};
+use cheby_iface::{DefId, DefKind, DepView, Ice, ModuleId};
 use cheby_mir::{Defs, LowerCx, MirModule, MirOptions, Target};
 use cheby_types::thir;
 use rayon::prelude::*;
@@ -19,6 +20,10 @@ pub(crate) enum Part<'a> {
     Code,
     /// These `test` blocks of it.
     Tests(&'a [&'a thir::TestDef]),
+    /// Its functions and types, and the initializers of its constants that
+    /// exist on `js`, which a compiler that cannot run native code evaluates
+    /// (D-2448).
+    Initializers,
 }
 
 /// The unit of `part` of `module`, counted with `mir`.
@@ -79,8 +84,19 @@ fn lower_uncounted(
         target: Target::Js,
     };
     let unit = match part {
-        Part::Code => {
-            let mut unit = cheby_mir::lower_items(&checked.thir, &|_| true, &cx)?;
+        Part::Code | Part::Initializers => {
+            let mut unit = if matches!(part, Part::Initializers) {
+                // A constant that exists only on native has no initializer
+                // here: its code may call what `js` lacks.
+                let on_js = |def: DefId| {
+                    own.item(def.index).is_none_or(|item| {
+                        item.kind != DefKind::Const || item.targets.contains(Target::Js)
+                    })
+                };
+                cheby_mir::lower_items_with_initializers(&checked.thir, &on_js, &cx)?
+            } else {
+                cheby_mir::lower_items(&checked.thir, &|_| true, &cx)?
+            };
             for external in &mut unit.externals {
                 external.js_drop = checked
                     .js_drops

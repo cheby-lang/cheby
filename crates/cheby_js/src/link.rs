@@ -52,6 +52,12 @@ pub enum Entry<'a> {
     /// Tests, each with its id, for the test runner: [`TESTS`] exports
     /// `tests`, an array of pairs of an id and a function value.
     Tests(&'a [(String, String)]),
+    /// Constants to evaluate through the JS back end, in order, each with
+    /// its path, the item [`crate::emit::initializer_name`] of its
+    /// initializer and its hash seed (D-2448, D-538): [`PROGRAM`] exports
+    /// `run`, which evaluates them and gives their values as JSON
+    /// (`runtime-js/consteval.mjs`).
+    Constants(&'a [(String, String, u64)]),
 }
 
 /// The source maps of a directory build (D-2259).
@@ -131,6 +137,7 @@ pub fn link<'a>(records: &[&'a Record], entry: &Entry<'_>, maps: bool) -> Result
     let names: Vec<&str> = match entry {
         Entry::Main { item, .. } => vec![item],
         Entry::Tests(tests) => tests.iter().map(|(_, item)| item.as_str()).collect(),
+        Entry::Constants(constants) => constants.iter().map(|(_, item, _)| item.as_str()).collect(),
     };
     let mut roots = Vec::with_capacity(names.len());
     for name in names {
@@ -201,6 +208,24 @@ fn ending(entry: &Entry<'_>, defs: Vec<Def>, names: &[String]) -> (Tail, &'stati
             };
             (tail, TESTS)
         }
+        Entry::Constants(constants) => {
+            let rows: Vec<String> = constants
+                .iter()
+                .zip(names)
+                .map(|((path, _, seed), name)| format!("  [{}, {name}, {seed}n],\n", quoted(path)))
+                .collect();
+            let evaluate = Use::Runtime {
+                file: "consteval.mjs",
+                name: "$evaluate".to_owned(),
+                local: "$evaluate".to_owned(),
+            };
+            let tail = Tail {
+                text: format!("const run = () => $evaluate([\n{}]);\n", rows.concat()),
+                uses: vec![evaluate],
+                defs,
+            };
+            (tail, PROGRAM)
+        }
     }
 }
 
@@ -238,7 +263,14 @@ impl Linked<'_> {
     }
 
     fn uses(&self) -> impl Iterator<Item = &Use<'_>> {
-        self.rendered.codes.iter().flat_map(|code| &code.uses)
+        // The ending's own, such as `consteval.mjs` of an evaluation of
+        // constants, which no code of the program may use.
+        let ending = &self.tail.uses;
+        self.rendered
+            .codes
+            .iter()
+            .flat_map(|code| &code.uses)
+            .chain(ending)
     }
 
     /// Adds the hand-written files that the program uses to `files`.

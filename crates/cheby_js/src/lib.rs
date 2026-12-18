@@ -17,5 +17,5 @@ mod test_support;
 pub mod types;
 pub mod values;
 
-pub use emit::{constant_name, emit, entry_name};
+pub use emit::{constant_name, emit, emit_evaluating, entry_name, initializer_name};
 pub use names::package_dir;

@@ -7,6 +7,7 @@
 //! where D-2255 says ([`output`]), and `cheby run` into the cache, where a
 //! host loads them ([`host`]).
 
+mod consteval;
 mod consts;
 mod embedded;
 mod host;
@@ -35,6 +36,7 @@ use cheby_mir::{EntryKind, EntryRequest, MirOptions, Profile, Target};
 use cheby_package::{Kind, ModulePath};
 use rayon::prelude::*;
 
+pub use consteval::{JsEvaluator, evaluate_constants_with};
 pub use host::Host;
 pub(crate) use output::CACHE_DIR;
 
@@ -410,8 +412,10 @@ impl Build<'_> {
         let entries = records::emit(front, None, &loaded, &unit)?;
         let modules = self.closure(&[module]);
         // A release build folds the values of its constants into their
-        // readers, so it evaluates them first, as on native.
-        let first = match self.mir.release {
+        // readers, so it evaluates them first, as on native. One that
+        // evaluates through the JS back end folds none yet (D-2448).
+        let natively = consteval::evaluator().is_none();
+        let first = match self.mir.release.filter(|_| natively) {
             Some(levers) if levers.inline && levers.consts => {
                 Some(self.evaluate(&[Start::Main(main)])?)
             }
@@ -486,9 +490,7 @@ impl Build<'_> {
             .into_iter()
             .map(|module| Ok(front.modules.try_get(module)?.path.to_string()))
             .collect::<Result<Vec<String>, Ice>>()?;
-        let cache = self.cache.map(|cache| (cache.store.share(), cache.reads));
-        let cache = cache.as_ref().map(|(share, reads)| (share, *reads));
-        let std = records::of_std(&std, cache, &self.mir)?;
+        let std = self.std(&std)?;
         let mut all = std.records;
         if let Some(levers) = self.mir.release.filter(|levers| levers.inline) {
             let mut units = units::lower_all(front, sources, modules)?;
@@ -533,6 +535,24 @@ impl Build<'_> {
         Ok(all)
     }
 
+    /// The records of the std modules `paths`, from the cache when it has
+    /// them.
+    fn std(&self, paths: &[String]) -> Result<records::Std, Ice> {
+        let cache = self.cache.map(|cache| (cache.store.share(), cache.reads));
+        let cache = cache.as_ref().map(|(share, reads)| (share, *reads));
+        records::of_std(paths, cache, &self.mir)
+    }
+
+    /// The records of the std modules that the package loads.
+    fn std_records(&self) -> Result<Vec<Record>, Ice> {
+        let front = self.front;
+        let paths = crate::std_cache::std_modules(front)
+            .into_iter()
+            .map(|module| Ok(front.modules.try_get(module)?.path.to_string()))
+            .collect::<Result<Vec<String>, Ice>>()?;
+        Ok(self.std(&paths)?.records)
+    }
+
     /// The constants of the package whose JS names are in `names`.
     fn constants_named(&self, names: &BTreeSet<&str>) -> Result<Vec<DefId>, Ice> {
         let mut found: BTreeMap<String, DefId> = BTreeMap::new();
@@ -574,7 +594,10 @@ impl Build<'_> {
     ) -> Result<Vec<Record>, Failure> {
         let evaluated = match first.filter(|first| first.has_all(wanted)) {
             Some(first) => first,
-            None => self.evaluate(&consts::starts(wanted))?,
+            None => match consteval::evaluator() {
+                Some(evaluator) => consteval::evaluate(self, wanted, evaluator)?,
+                None => self.evaluate(&consts::starts(wanted))?,
+            },
         };
         let is_std = |module| crate::backend::is_std(self.front, module);
         let memo = Memo::new(self.front, self.cache, self.mir);

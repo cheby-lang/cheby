@@ -5,7 +5,7 @@
 //! another module by its path. So std's records are made once, from std's own
 //! front end and with its constants, and serve every program.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use cheby_diag::SourceMap;
@@ -58,6 +58,33 @@ pub(crate) fn emit(
         globals: &front.globals,
     };
     cheby_js::emit(unit, &names)
+}
+
+/// The record of `module` in the program that evaluates constants through
+/// the JS back end (D-2448): its code with the initializers of its
+/// constants, which reads the constants of `lazy`'s modules through their
+/// slots.
+///
+/// # Errors
+///
+/// An [`Ice`] if the module was not checked or does not lower.
+pub(crate) fn evaluating_record(
+    front: &Frontend,
+    sources: &SourceMap,
+    module: ModuleId,
+    lazy: &BTreeSet<ModuleId>,
+    mir: &MirOptions,
+) -> Result<Record, Ice> {
+    let unit = units::lower(front, sources, module, &Part::Initializers, mir)?;
+    let reads = &checked(front, module)?.deps;
+    let deps = view_of(front, reads, None);
+    let names = Defs {
+        own: front.set.get(module),
+        deps: &deps,
+        modules: &front.modules,
+        globals: &front.globals,
+    };
+    cheby_js::emit_evaluating(&unit, &names, lazy)
 }
 
 /// The constants of `module` that exist on `js`.
@@ -123,7 +150,10 @@ pub(crate) fn of_std(
     cache: Option<(&StoreShare, bool)>,
     mir: &MirOptions,
 ) -> Result<Std, Ice> {
-    let settings = crate::borrowing::settings(BuildKind::Std, *mir);
+    let mut settings = crate::borrowing::settings(BuildKind::Std, *mir);
+    // A JS record is the same on every host that makes it, so a browser
+    // reads the records that a native `cheby` stored (the playground spike).
+    "js".clone_into(&mut settings.target);
     let key = |build: BuildId, part: &str, path: &str| {
         Key::builder(KeyKind::Code, build)
             .str(part)

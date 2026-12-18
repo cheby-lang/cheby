@@ -28,7 +28,15 @@ use crate::load_set::{Start, Summaries};
 pub(crate) struct Evaluated {
     /// In an order in which each comes after those that it reads.
     infos: Vec<ConstInfo>,
-    images: Vec<ConstImage>,
+    values: Found,
+}
+
+/// The values of the constants of an [`Evaluated`].
+enum Found {
+    /// The images of a native evaluation.
+    Images(Vec<ConstImage>),
+    /// The graphs of an evaluation through the JS back end (D-2448).
+    Graphs(Vec<ConstGraph>),
 }
 
 /// The walk that reaches the constants `wanted`.
@@ -51,15 +59,47 @@ pub(crate) fn evaluate(
     if starts.is_empty() {
         return Ok(Ok(Evaluated {
             infos: Vec::new(),
-            images: Vec::new(),
+            values: Found::Images(Vec::new()),
         }));
     }
     let reach = Summaries::new(front)?.reach(starts)?;
     let (infos, images) = crate::backend::evaluated_constants(front, sources, &reach, mir)?;
-    Ok(images.map(|images| Evaluated { infos, images }))
+    Ok(images.map(|images| Evaluated {
+        infos,
+        values: Found::Images(images),
+    }))
 }
 
 impl Evaluated {
+    /// The value of each constant by its path.
+    fn graphs(&self) -> Result<BTreeMap<Box<str>, ConstGraph>, Ice> {
+        let mut graphs: BTreeMap<Box<str>, ConstGraph> = BTreeMap::new();
+        match &self.values {
+            Found::Images(images) => {
+                for image in images {
+                    let graph = const_graph(&image.bytes)
+                        .ok_or_else(|| Ice::new("the image of a constant does not decode"))?;
+                    graphs.insert(graph.path.clone(), graph);
+                }
+            }
+            Found::Graphs(found) => {
+                for graph in found {
+                    graphs.insert(graph.path.clone(), graph.clone());
+                }
+            }
+        }
+        Ok(graphs)
+    }
+
+    /// The values that an evaluation through the JS back end gave, a graph
+    /// for each of `infos`, in their order (D-2448).
+    pub(crate) const fn of_graphs(infos: Vec<ConstInfo>, graphs: Vec<ConstGraph>) -> Self {
+        Self {
+            infos,
+            values: Found::Graphs(graphs),
+        }
+    }
+
     /// Whether it has a value of each of `wanted`.
     pub(crate) fn has_all(&self, wanted: &[DefId]) -> bool {
         wanted
@@ -70,7 +110,14 @@ impl Evaluated {
     /// The values that a release build folds into the readers of its
     /// constants, with `std`, std's literal ones.
     pub(crate) fn folded(&self, front: &Frontend, std: &[(String, Const)]) -> ConstValues {
-        crate::cache::consts::folded_values(front, &self.infos, &self.images, std)
+        match &self.values {
+            Found::Images(images) => {
+                crate::cache::consts::folded_values(front, &self.infos, images, std)
+            }
+            // A build that evaluates through the JS back end folds nothing
+            // yet (D-2448).
+            Found::Graphs(_) => ConstValues::new(),
+        }
     }
 }
 
@@ -89,12 +136,7 @@ pub(crate) fn records(
     defined: &dyn Fn(ModuleId) -> bool,
     memo: Option<&Memo<'_>>,
 ) -> Result<Vec<Record>, Ice> {
-    let mut graphs: BTreeMap<Box<str>, ConstGraph> = BTreeMap::new();
-    for image in &evaluated.images {
-        let graph = const_graph(&image.bytes)
-            .ok_or_else(|| Ice::new("the image of a constant does not decode"))?;
-        graphs.insert(graph.path.clone(), graph);
-    }
+    let graphs = evaluated.graphs()?;
     let by_path: BTreeMap<&str, &ConstInfo> = evaluated
         .infos
         .iter()
