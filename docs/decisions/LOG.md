@@ -4363,8 +4363,8 @@ Goal: settle what is left of the language server in M5: the memory marks, the JS
 
 Open:
 
-- Checkpoint 3: the user's Zed session on the memory marks, the refactors and the run buttons (D-1354, D-2436).
-- The submission of `zed-cheby` to Zed's extension registry, which the user makes (D-1518, D-2435).
+- ~~Checkpoint 3: the user's Zed session on the memory marks, the refactors and the run buttons (D-1354, D-2436).~~ → D-2464
+- ~~The submission of `zed-cheby` to Zed's extension registry, which the user makes (D-1518, D-2435).~~ → D-2465
 - Keeping an offered refactor or JSON action from being refused on resolve where a dependency does not resolve: the import plan does not see the name that a failed import binds (D-2395).
 - "Change the return type to `T`" does not look at the callers (D-2405). It may list those the new type breaks, if users ask.
 - A dependency outside every watched folder that changes while the package's first run reads it can go unseen until its next change: the sweep's first stamps are taken when that run ends (D-2431).
@@ -4440,3 +4440,17 @@ Open:
 
 - ~~The language server of the browser's compiler evaluates no constant, since it evaluates in a child process (D-1349).~~ → D-2463
 - Folding constants that are evaluated through JS into a release build (D-2455).
+
+## 2026-12-18: M5 exit
+
+Goal: close M5: checkpoint 3, the Zed extension's submission and the exit criteria.
+
+- **D-2464 Checkpoint 3 passes**: The user's Zed session on the memory marks, the refactors and the run buttons found nothing to fix. Why: it is the last of the three reviews that D-1354 plans, and it reviewed W14 to W19 as a whole (D-2436). Applies D-1354 and D-2436.
+- **D-2465 `zed-cheby` goes to Zed's extension registry after 1.0**: Until then it stays a dev extension, installed from its repository as the top-level README says. The user submits it, since that publishes it in the user's name (D-2435). Why: the user chose it. Before 1.0 the language and the server may change in breaking ways (D-075), and each release of the extension would wait for the registry's review, while a dev extension follows `main`. Rejected: a submission in M6, and an open item with no date. Refines D-1518 and D-2435.
+- **D-2466 M5 is done**: M5's exit criteria are met, and `tests/milestone` names M6 (D-288). The exit was read on Linux x86-64 with `CHEBY_MILESTONE=M6 CHEBY_PENDING=require` and no allow list: all 11,261 tests that run there, with none pending and the `@js` trials on Node 26 among them, std's own tests, 1,637 on native and 1,595 on Node 26 and on Bun 1.5, the JavaScript runtime's 206 tests on both, the determinism check, `cheby fmt --check` over std and the examples, and `cheby check` in every example. The other platforms, Node 24 and the three browser engines are read from CI: run 50395901757 on `main` at `bdf40d4c`, which this session's changes start from. Each criterion has its test: `fmt_corpus_formats_idempotently_and_keeps_meaning` and the `fmt --check` of CI, the `lsp` harness, `git_dependencies` for two majors and checksums, 030's conformance trials and the LSP golden `hover/git_dependency` (D-2432), `stdlib_pages_declare_what_cheby_doc_shows` (D-2445), and std's doc examples under `cargo xtask test-std` (D-2439). The open items of the language server's and the documentation's sessions are not exit criteria, and they stay open. Why: the user asked for M5 to be closed once checkpoint 3 passed. Applies D-288 and D-544.
+
+Open:
+
+- The first CI run of this session's changes.
+
+Spec: no change. No new diagnostic code. Tree-sitter: no change. The plan: the `Status` section of `docs/plan/m5-tooling.md`.

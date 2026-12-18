@@ -649,6 +649,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2461    | The site: Learn, a track of exercises whose tests run on the page, Playground and Docs              |
 | D-2462    | The site highlights with tree-sitter-cheby's queries through `web-tree-sitter`                      |
 | D-2463    | The page checks its constants beside the browser's language server                                  |
+| D-2464    | Checkpoint 3 passes with nothing to fix                                                             |
+| D-2465    | `zed-cheby` goes to Zed's extension registry after 1.0, a dev extension until then                  |
+| D-2466    | M5 is done, read on Linux x86-64 and in CI; `tests/milestone` names M6                              |
 
 ## Open questions
 
