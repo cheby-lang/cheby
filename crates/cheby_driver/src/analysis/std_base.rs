@@ -857,6 +857,7 @@ fn write_read_only(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Sets or clears the read-only flag of `path`.
+#[cfg(not(target_os = "wasi"))]
 fn set_read_only(path: &Path, read_only: bool) -> std::io::Result<()> {
     let mut permissions = std::fs::metadata(path)?.permissions();
     #[cfg(unix)]
@@ -867,6 +868,17 @@ fn set_read_only(path: &Path, read_only: bool) -> std::io::Result<()> {
     #[cfg(not(unix))]
     permissions.set_readonly(read_only);
     std::fs::set_permissions(path, permissions)
+}
+
+/// WASI preview 1 has no permissions, so the files stay writable there: the
+/// playground's in-memory file system, which only the page's server reads.
+#[cfg(target_os = "wasi")]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on the other targets"
+)]
+fn set_read_only(_path: &Path, _read_only: bool) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Creates `dir` and its missing parents, owner-only on Unix, as the
