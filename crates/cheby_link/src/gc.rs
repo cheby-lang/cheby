@@ -74,6 +74,7 @@ const ENTRY_LEN: usize = offset_of!(FunctionEntry, len);
 const ENTRY_NAME: usize = offset_of!(FunctionEntry, name);
 const ENTRY_SITES: usize = offset_of!(FunctionEntry, sites);
 
+#[cfg(not(target_family = "wasm"))]
 const _: () = {
     assert!(HEADER == 112);
     assert!(ENTRY == 40);

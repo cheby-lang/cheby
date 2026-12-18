@@ -526,6 +526,47 @@ mod os {
     }
 }
 
+/// WASI has no virtual memory API, and the browser build of the compiler
+/// starts no JIT (the playground spike): every call fails.
+#[cfg(target_os = "wasi")]
+mod os {
+    use std::io;
+
+    use cranelift_jit::BranchProtection;
+
+    fn unsupported() -> io::Error {
+        io::ErrorKind::Unsupported.into()
+    }
+
+    pub(super) fn page_size() -> io::Result<usize> {
+        Err(unsupported())
+    }
+
+    pub(super) fn reserve(_size: usize) -> io::Result<*mut u8> {
+        Err(unsupported())
+    }
+
+    pub(super) unsafe fn commit(_address: *mut u8, _len: usize) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    pub(super) unsafe fn protect_executable(
+        _address: *mut u8,
+        _len: usize,
+        _branch_protection: BranchProtection,
+    ) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    pub(super) unsafe fn protect_read_only(_address: *mut u8, _len: usize) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    pub(super) unsafe fn release(_address: *mut u8, _size: usize) -> io::Result<()> {
+        Err(unsupported())
+    }
+}
+
 #[cfg(windows)]
 mod os {
     use std::io;

@@ -169,6 +169,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+#[cfg(not(target_family = "wasm"))]
 use std::mem::offset_of;
 use std::ptr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -703,7 +704,9 @@ pub struct CallSiteEntry {
 }
 
 // The layout is the cross-wave contract: every offset the module
-// documentation gives.
+// documentation gives. The browser build of the compiler compiles the
+// runtime for `wasm32` but never runs it (the playground spike).
+#[cfg(not(target_family = "wasm"))]
 const _: () = {
     assert!(size_of::<usize>() == 8);
     assert!(size_of::<Table<u8>>() == 16);

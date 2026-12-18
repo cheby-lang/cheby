@@ -571,7 +571,7 @@ fn create_dir(dir: &Path) -> Result<(), Error> {
 fn write_atomically(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!(".tmp-{}-{n}", std::process::id()));
+    let tmp = dir.join(format!(".tmp-{}-{n}", crate::process_id()));
     let io = |what: &str, p: &Path, e: std::io::Error| {
         Error::new(format!("cannot {what} `{}`: {e}", p.display()))
     };

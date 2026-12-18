@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::abi::{self, LayoutId, Word, layout};
 
+// The browser build of the compiler compiles the runtime for `wasm32` but
+// never runs it (the playground spike).
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(usize::BITS == 64, "the runtime supports 64-bit hosts only");
 const _: () = assert!(
     cfg!(target_endian = "little"),

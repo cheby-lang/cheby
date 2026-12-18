@@ -26,7 +26,6 @@ mio = { workspace = true, features = ["net", "os-ext"] }
 parking_lot.workspace = true
 ryu.workspace = true
 siphasher.workspace = true
-socket2.workspace = true
 unicode-segmentation.workspace = true
 
 # TLS for `std::http`'s client (D-1011): not on Windows until M6, where
@@ -35,6 +34,9 @@ unicode-segmentation.workspace = true
 ring.workspace = true
 rustls.workspace = true
 webpki-roots.workspace = true
+
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+socket2.workspace = true
 
 [build-dependencies]
 siphasher.workspace = true

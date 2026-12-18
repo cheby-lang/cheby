@@ -781,7 +781,7 @@ pub fn materialize_std(build: BuildId) -> Result<PathBuf, Error> {
         Ok(None) => why.push("no cache root is set".to_owned()),
         Err(error) => why.push(error.to_string()),
     }
-    let dir = std::env::temp_dir().join(format!("cheby-std-{hex}"));
+    let dir = crate::temp_dir().join(format!("cheby-std-{hex}"));
     match materialize_std_at(&dir) {
         Ok(()) => Ok(dir),
         Err(error) => {
@@ -815,7 +815,7 @@ pub(crate) fn materialize_std_at(dir: &Path) -> Result<(), Error> {
         let mut name = path.file_name().unwrap_or_default().to_owned();
         name.push(format!(
             ".{}.{}.tmp",
-            std::process::id(),
+            crate::process_id(),
             TEMPS.fetch_add(1, Ordering::Relaxed)
         ));
         let tmp = path.with_file_name(name);

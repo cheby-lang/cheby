@@ -56,6 +56,7 @@ use cranelift_object::ObjectModule;
 use cheby_codegen_clif::mangle;
 use cheby_codegen_clif::record::{CodeRecord, SymbolKind, SymbolLinkage};
 use cheby_runtime::abi;
+#[cfg(not(target_family = "wasm"))]
 use cheby_runtime::image::ProgramImage;
 
 use crate::LinkError;
@@ -100,8 +101,11 @@ const FUNCTIONS_PTR: u32 = 112;
 const BOUNDS_SIZE: u32 = 24;
 const BOUNDS_TAG: u32 = 16;
 
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(size_of::<ProgramImage>() == 120);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(size_of::<cheby_runtime::image::FunctionBounds>() == 24);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(std::mem::offset_of!(cheby_runtime::image::FunctionBounds, tag) == 16);
 const _: () = assert!(BOUNDS_TAG == 16);
 
