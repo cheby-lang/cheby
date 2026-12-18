@@ -81,9 +81,10 @@ use cheby_jit::{Jit, JitError};
 use cheby_mir::EntryKind;
 use cheby_package::{Target, Targets};
 use cheby_runtime::abi::PanicKind;
-use cheby_runtime::consteval::{Abandoned, ConstTable, Limit, UNRESOLVED_MESSAGE, image};
+use cheby_runtime::consteval::{Abandoned, ConstTable, UNRESOLVED_MESSAGE, image};
 use cheby_runtime::{ConstEvalLimits, EntryConfig, EntryMode, EntryOutcome, PanicReport};
 
+pub use cheby_runtime::consteval::Limit;
 pub use cheby_runtime::consteval::image::ConstImage;
 pub use graph::{ConstField, ConstGraph, ConstObject, ConstRef, const_graph};
 pub use range::ConstTypes;
@@ -662,8 +663,26 @@ fn over_limit(
     by_slot: &BTreeMap<usize, &ConstInfo>,
     config: &ConstEvalConfig,
 ) -> Diagnostic {
+    let inner = abandoned
+        .stack
+        .last()
+        .and_then(|slot| by_slot.get(&slot.addr()))
+        .copied();
+    limit_diagnostic(limit, top, inner, config.limits_of(top.def))
+}
+
+/// E0076 for a top-level evaluation of `top` that ran past `limit` of
+/// `limits`, its time and memory limits, while it computed `inner`: what
+/// [`evaluate`] reports, and evaluation through the JS back end too
+/// (D-2448, D-2458).
+#[must_use]
+pub fn limit_diagnostic(
+    limit: Limit,
+    top: &ConstInfo,
+    inner: Option<&ConstInfo>,
+    (time_limit, memory_limit): (Duration, u64),
+) -> Diagnostic {
     let name = &top.name;
-    let (time_limit, memory_limit) = config.limits_of(top.def);
     let (message, note, help) = match limit {
         Limit::Time => (
             format!(
@@ -687,12 +706,7 @@ fn over_limit(
     let mut diagnostic = Diagnostic::new(codes::CONSTANT_LIMIT, message)
         .with_primary(top.name_span, "this constant is computed at compile time")
         .with_note(note);
-    let inner = abandoned
-        .stack
-        .last()
-        .and_then(|slot| by_slot.get(&slot.addr()))
-        .filter(|inner| inner.def != top.def);
-    if let Some(inner) = inner {
+    if let Some(inner) = inner.filter(|inner| inner.def != top.def) {
         diagnostic = diagnostic.with_note(format!(
             "it was computing the constant `{}`, which it reads",
             inner.name

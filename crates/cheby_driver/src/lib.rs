@@ -101,8 +101,9 @@ pub use js::{
 };
 pub use test::prepare_test_file_cached;
 pub use test::{
-    ModuleTests, PreparedTests, ReportStyle, TestCounts, TestOptions, TestOutcome, TestProgram,
-    TestReport, TestResult, prepare_test, prepare_test_cached, test_std, test_std_in,
+    ModuleTests, PageTest, PageTests, PreparedTests, ReportStyle, TestCounts, TestOptions,
+    TestOutcome, TestProgram, TestReport, TestResult, prepare_test, prepare_test_cached,
+    prepare_test_page_cached, test_std, test_std_in,
 };
 
 /// What a command reads and writes in the build cache (D-956 to D-965):
@@ -737,14 +738,16 @@ fn check_inner(
     // when the front end reported no error, so constant evaluation never
     // sees an ill-typed program. Unresolved native symbols are not
     // reported (D-532); a constant that calls one is E0077.
-    // The browser build of the compiler has no JIT, so it evaluates no
-    // constant yet (the playground spike).
-    #[cfg(target_family = "wasm")]
-    let front = front.filter(|_| false);
-    if let Some((front, _)) = front.filter(|_| !out.has_errors())
-        && let Err(diagnostics) =
-            backend::build(&front, &out.sources, backend::Roots::Constants, false)?
-    {
+    // A compiler without native code evaluates them through the JS back end
+    // (D-2448, D-2458).
+    let Some((front, _)) = front.filter(|_| !out.has_errors()) else {
+        return Ok(out);
+    };
+    let failed = match js::consteval::evaluator() {
+        Some(evaluator) => js::check_constants(origin.root(), &front, &out, cache, evaluator)?,
+        None => backend::build(&front, &out.sources, backend::Roots::Constants, false)?.map(drop),
+    };
+    if let Err(diagnostics) = failed {
         report_back_end(&mut out, diagnostics);
     }
     Ok(out)

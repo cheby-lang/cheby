@@ -5,7 +5,8 @@
 //! the constants of a JS build in a JS program of their own. `cheby` does so
 //! on Node when `CHEBY_CONST_EVAL=js` is set. Each package here is built for
 //! `js` and run both ways, each with a cache of its own, and standard output,
-//! standard error and the exit status must be equal. The packages are some
+//! standard error and the exit status must be equal. So must what `cheby
+//! check` prints, which evaluates every constant (D-534, D-2458). The packages are some
 //! examples with constants and small ones that hold each kind of value and
 //! each failure of evaluation.
 //!
@@ -35,13 +36,67 @@ const EXAMPLES: [&str; 8] = [
 ];
 
 /// A package of one module, by its name and source.
-const PACKAGES: [(&str, &str); 5] = [
+const PACKAGES: [(&str, &str); 7] = [
     ("values", VALUES),
     ("panic", PANIC),
     ("cycle", CYCLE),
     ("overflow", OVERFLOW),
     ("modules", MODULES),
+    ("timeout", TIMEOUT),
+    ("failures", FAILURES),
 ];
+
+/// Constants that never end, by a loop and by tail calls that bounce
+/// between two functions, under a short `time-limit` (D-2458), and one
+/// that reads a constant that ran out of time.
+const TIMEOUT: &str = r#"//! Constants that never end.
+
+import std::io
+
+const steps: Int = spin(0)
+
+const both: Int = ping(0)
+
+const reads: Int = steps + 1
+
+fn spin(n: Int) -> Int {
+  spin(n + 1)
+}
+
+fn ping(n: Int) -> Int {
+  pong(n + 1)
+}
+
+fn pong(n: Int) -> Int {
+  ping(n - 1)
+}
+
+fn main() {
+  io::println("${reads} ${both}")
+}
+"#;
+
+/// Several constants that fail, each reported (D-2458).
+const FAILURES: &str = r#"//! Constants that fail in different ways.
+
+import std::io
+
+const first: Int = 1 / zero()
+
+const second: Int = later + 1
+
+const later: Int = 2
+
+const third: Int = panic as "the third"
+
+fn zero() -> Int {
+  0
+}
+
+fn main() {
+  io::println("${first} ${second} ${third}")
+}
+"#;
 
 const VALUES: &str = r#"//! Constants of many kinds.
 
@@ -184,8 +239,16 @@ pub const names: List<String> = ["x", "y"]
 /// `cheby run --target js` in `dir`, evaluating constants natively or
 /// through JS, with the cache `cache`.
 fn run(dir: &Path, js: bool, cache: &Path) -> Result<String, String> {
+    let check = cheby(dir, js, cache, &["check"])?;
+    let run = cheby(dir, js, cache, &["run", "--target", "js"])?;
+    Ok(format!("[check]\n{check}\n[run]\n{run}"))
+}
+
+/// What `cheby args…` prints in `dir`, with the constants evaluated through
+/// the JS back end when `js`.
+fn cheby(dir: &Path, js: bool, cache: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new(CHEBY);
-    cmd.args(["run", "--target", "js"])
+    cmd.args(args)
         .current_dir(dir)
         .env("NO_COLOR", "1")
         .env("CHEBY_CACHE", cache)
@@ -224,9 +287,14 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 fn write(root: &Path, name: &str, main: &str) -> io::Result<PathBuf> {
     let dir = root.join(name);
     std::fs::create_dir_all(dir.join("src"))?;
+    let limits = if name == "timeout" {
+        "\n[const-eval]\ntime-limit = \"300ms\"\n"
+    } else {
+        ""
+    };
     std::fs::write(
         dir.join("cheby.toml"),
-        format!("name = \"{name}\"\nversion = \"0.1.0\"\n"),
+        format!("name = \"{name}\"\nversion = \"0.1.0\"\n{limits}"),
     )?;
     std::fs::write(dir.join("src/main.cheby"), main)?;
     if name == "modules" {

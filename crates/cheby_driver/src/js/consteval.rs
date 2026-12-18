@@ -133,10 +133,12 @@ pub(super) fn evaluate(
     let rows = infos
         .iter()
         .map(|info| {
+            let (time, _) = limits(front, info);
             Ok((
                 info.path.to_string(),
                 initializer(build, info.def)?,
                 info.seed,
+                u64::try_from(time.as_millis()).unwrap_or(u64::MAX),
             ))
         })
         .collect::<Result<Vec<_>, Ice>>()?;
@@ -153,6 +155,14 @@ pub(super) fn evaluate(
             Err(Failure::Diagnostics(diagnostics))
         }
     }
+}
+
+/// The `[const-eval]` limits of a top-level evaluation of `info`: its
+/// package's (D-536, D-1869).
+fn limits(front: &crate::frontend::Frontend, info: &ConstInfo) -> (std::time::Duration, u64) {
+    front
+        .dependency_limits(info.def.module)
+        .unwrap_or((front.const_eval_time_limit, front.const_eval_memory_limit))
 }
 
 /// The name of the initializer of the constant `def`.
@@ -193,7 +203,7 @@ fn slots(build: &Build<'_>, module: ModuleId, seeds: &BTreeMap<DefId, u64>) -> R
 fn program(
     build: &Build<'_>,
     all: &[Record],
-    rows: &[(String, String, u64)],
+    rows: &[(String, String, u64, u64)],
 ) -> Result<String, Failure> {
     let all: Vec<&Record> = all.iter().collect();
     let linked = link::link(&all, &link::Entry::Constants(rows), false)?;
@@ -311,27 +321,47 @@ fn read(
 ) -> Result<Result<Vec<ConstGraph>, Vec<Diagnostic>>, Ice> {
     let bad = |what: &str| Ice::new(format!("evaluating constants through JS gave {what}"));
     let json: Value = serde_json::from_str(output).map_err(|e| bad(&format!("no JSON: {e}")))?;
-    if let Some(failed) = json.get("failed") {
-        let text = |key: &str| failed.get(key).and_then(Value::as_str).unwrap_or_default();
-        let culprit = infos
-            .iter()
-            .find(|info| *info.path == *text("at"))
-            .or_else(|| infos.first())
-            .ok_or_else(|| bad("a failure without a constant"))?;
-        let diagnostic = match text("kind") {
-            "panic" => {
-                cheby_consteval::panic_diagnostic(culprit, text("location"), text("message"))
-            }
-            // A JS host does not say where its stack overflowed.
-            "overflow" => {
-                cheby_consteval::panic_diagnostic(culprit, "<unknown location>", "stack overflow")
-            }
-            "cycle" => cheby_consteval::cycle_diagnostic(culprit),
-            "effect" => cheby_consteval::effect_diagnostic(culprit, text("message")),
-            "undescribed" => cheby_consteval::undescribed_diagnostic(culprit, text("message")),
-            other => return Err(bad(&format!("the failure {other}: {}", text("message")))),
-        };
-        return Ok(Err(vec![diagnostic]));
+    if let Some(failed) = json.get("failed").and_then(Value::as_array) {
+        let mut diagnostics = Vec::with_capacity(failed.len());
+        for failed in failed {
+            let text = |key: &str| failed.get(key).and_then(Value::as_str).unwrap_or_default();
+            let culprit = infos
+                .iter()
+                .find(|info| *info.path == *text("at"))
+                .or_else(|| infos.first())
+                .ok_or_else(|| bad("a failure without a constant"))?;
+            let diagnostic = match text("kind") {
+                "panic" => {
+                    cheby_consteval::panic_diagnostic(culprit, text("location"), text("message"))
+                }
+                // A JS host does not say where its stack overflowed.
+                "overflow" => cheby_consteval::panic_diagnostic(
+                    culprit,
+                    "<unknown location>",
+                    "stack overflow",
+                ),
+                "cycle" => cheby_consteval::cycle_diagnostic(culprit),
+                "effect" => cheby_consteval::effect_diagnostic(culprit, text("message")),
+                "undescribed" => cheby_consteval::undescribed_diagnostic(culprit, text("message")),
+                // The limit is the top-level evaluation's, which may have
+                // forced `culprit` (D-618).
+                "time" => {
+                    let top = infos
+                        .iter()
+                        .find(|info| *info.path == *text("top"))
+                        .unwrap_or(culprit);
+                    cheby_consteval::limit_diagnostic(
+                        cheby_consteval::Limit::Time,
+                        top,
+                        Some(culprit),
+                        limits(build.front, top),
+                    )
+                }
+                other => return Err(bad(&format!("the failure {other}: {}", text("message")))),
+            };
+            diagnostics.push(diagnostic);
+        }
+        return Ok(Err(diagnostics));
     }
     let values = json
         .get("values")

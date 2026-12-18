@@ -54,10 +54,16 @@ pub enum Entry<'a> {
     Tests(&'a [(String, String)]),
     /// Constants to evaluate through the JS back end, in order, each with
     /// its path, the item [`crate::emit::initializer_name`] of its
-    /// initializer and its hash seed (D-2448, D-538): [`PROGRAM`] exports
+    /// initializer, its hash seed and the time limit of its top-level
+    /// evaluation in milliseconds (D-2448, D-538, D-2458): [`PROGRAM`] exports
     /// `run`, which evaluates them and gives their values as JSON
     /// (`runtime-js/consteval.mjs`).
-    Constants(&'a [(String, String, u64)]),
+    Constants(&'a [(String, String, u64, u64)]),
+    /// Tests for a host that has no test process of its own, such as a
+    /// browser page, each with its id, its item and the JSON of its session
+    /// (D-2457): [`PROGRAM`] exports `run`, which runs them one at a time
+    /// through `runtime-js/testpage.mjs`.
+    PageTests(&'a [(String, String, String)]),
 }
 
 /// The source maps of a directory build (D-2259).
@@ -137,7 +143,11 @@ pub fn link<'a>(records: &[&'a Record], entry: &Entry<'_>, maps: bool) -> Result
     let names: Vec<&str> = match entry {
         Entry::Main { item, .. } => vec![item],
         Entry::Tests(tests) => tests.iter().map(|(_, item)| item.as_str()).collect(),
-        Entry::Constants(constants) => constants.iter().map(|(_, item, _)| item.as_str()).collect(),
+        Entry::Constants(constants) => constants
+            .iter()
+            .map(|(_, item, _, _)| item.as_str())
+            .collect(),
+        Entry::PageTests(tests) => tests.iter().map(|(_, item, _)| item.as_str()).collect(),
     };
     let mut roots = Vec::with_capacity(names.len());
     for name in names {
@@ -212,7 +222,9 @@ fn ending(entry: &Entry<'_>, defs: Vec<Def>, names: &[String]) -> (Tail, &'stati
             let rows: Vec<String> = constants
                 .iter()
                 .zip(names)
-                .map(|((path, _, seed), name)| format!("  [{}, {name}, {seed}n],\n", quoted(path)))
+                .map(|((path, _, seed, limit), name)| {
+                    format!("  [{}, {name}, {seed}n, {limit}],\n", quoted(path))
+                })
                 .collect();
             let evaluate = Use::Runtime {
                 file: "consteval.mjs",
@@ -222,6 +234,27 @@ fn ending(entry: &Entry<'_>, defs: Vec<Def>, names: &[String]) -> (Tail, &'stati
             let tail = Tail {
                 text: format!("const run = () => $evaluate([\n{}]);\n", rows.concat()),
                 uses: vec![evaluate],
+                defs,
+            };
+            (tail, PROGRAM)
+        }
+        Entry::PageTests(tests) => {
+            let rows: Vec<String> = tests
+                .iter()
+                .zip(names)
+                .map(|((id, _, session), name)| format!("  [{}, {name}, {session}],\n", quoted(id)))
+                .collect();
+            let run_tests = Use::Runtime {
+                file: "testpage.mjs",
+                name: "$runTests".to_owned(),
+                local: "$runTests".to_owned(),
+            };
+            let tail = Tail {
+                text: format!(
+                    "const run = (options) => $runTests([\n{}], options);\n",
+                    rows.concat()
+                ),
+                uses: vec![run_tests],
                 defs,
             };
             (tail, PROGRAM)

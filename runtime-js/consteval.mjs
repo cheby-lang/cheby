@@ -91,6 +91,21 @@ export const $cv = (slot) => {
   }
 };
 
+/** When the top-level evaluation under way must end, from `Date.now()`. */
+let deadline = Infinity;
+let ticks = 0;
+
+/**
+ * Ends an evaluation past its deadline (D-2458). The code of the package calls
+ * it at each function entry and each turn of a loop, and it reads the clock
+ * once in 1024 calls.
+ */
+export const $tick = () => {
+  if (++ticks < 1024) return;
+  ticks = 0;
+  if (Date.now() > deadline) throw new Failure("time", null);
+};
+
 /** Ends an evaluation that reached a kernel with an effect, `name`. */
 export const $effect = (name) => {
   throw new Failure("effect", null, name);
@@ -125,16 +140,29 @@ const failureOf = (e, path) => {
 };
 
 /**
- * Evaluates the constants of `list`, each `[path, init, seed]`, in order, and
- * gives JSON: `{ values }`, a graph per constant, or `{ failed }`.
+ * Evaluates the constants of `list`, each `[path, init, seed, limit]`, in
+ * order, and gives JSON: `{ values }`, a graph per constant, or `{ failed }`,
+ * every failure, as native evaluation reports them (D-2458). A top-level
+ * evaluation, which includes the constants it forces, has `limit`
+ * milliseconds (D-536): `top` names the one that ran out of time. One that
+ * reads a constant that failed before fails without a failure of its own.
  */
 export const $evaluate = (list) => {
-  try {
-    for (const [path, init, seed] of list) $cv($slot(init, path, seed));
-  } catch (e) {
-    const { kind, at, message, location } = failureOf(e, null);
-    return JSON.stringify({ failed: { kind, at, message, location } });
+  const failed = [];
+  for (const [path, init, seed, limit] of list) {
+    const slot = $slot(init, path, seed);
+    if (slot.state !== PENDING) continue;
+    deadline = Date.now() + limit;
+    try {
+      $cv(slot);
+    } catch (e) {
+      const { kind, at, message, location } = failureOf(e, null);
+      if (kind !== "failed") failed.push({ kind, at, top: path, message, location });
+    } finally {
+      deadline = Infinity;
+    }
   }
+  if (failed.length > 0) return JSON.stringify({ failed });
   const values = list.map(([path]) => graph(slots.get(path).value));
   const opaque = values.findIndex((value) => value.opaque !== undefined);
   if (opaque !== -1) {

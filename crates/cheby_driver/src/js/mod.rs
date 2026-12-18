@@ -7,7 +7,7 @@
 //! where D-2255 says ([`output`]), and `cheby run` into the cache, where a
 //! host loads them ([`host`]).
 
-mod consteval;
+pub(crate) mod consteval;
 mod consts;
 mod embedded;
 mod host;
@@ -378,6 +378,43 @@ impl From<Ice> for Failure {
 }
 
 /// One build of a checked package.
+/// Evaluates every constant of the package at `root` that exists on `js`
+/// through the JS back end with `evaluator`, as `cheby check` does
+/// (D-459, D-534, D-2458): the diagnostics of those that fail.
+///
+/// # Errors
+///
+/// An [`Error`] if the program cannot be built or the host cannot run it.
+pub(crate) fn check_constants(
+    root: &Path,
+    front: &Frontend,
+    out: &CheckOutput,
+    cache: Option<&Cache>,
+    evaluator: JsEvaluator,
+) -> Result<Result<(), Vec<Diagnostic>>, Error> {
+    let build = Build {
+        root,
+        front,
+        out,
+        mir: crate::backend::mir_options_for(Profile::Debug)?,
+        wanted: Wanted {
+            library: false,
+            js: JsOutput::default(),
+            maps: link::Maps::None,
+        },
+        cache,
+    };
+    let mut wanted = Vec::new();
+    for module in build.package_modules(|_| true) {
+        wanted.extend(records::constants(front, module)?);
+    }
+    match consteval::evaluate(&build, &wanted, evaluator) {
+        Ok(_) => Ok(Ok(())),
+        Err(Failure::Diagnostics(diagnostics)) => Ok(Err(diagnostics)),
+        Err(Failure::Error(error)) => Err(error),
+    }
+}
+
 struct Build<'a> {
     root: &'a Path,
     front: &'a Frontend,

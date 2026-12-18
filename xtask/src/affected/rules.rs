@@ -47,6 +47,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("js_build", TOOLCHAIN),
     ("js_consteval", TOOLCHAIN),
     ("js_differential", TOOLCHAIN),
+    ("js_page_tests", TOOLCHAIN),
     ("js_test", TOOLCHAIN),
     ("later_phases", TOOLCHAIN),
     ("lsp", &["cheby_lsp"]),

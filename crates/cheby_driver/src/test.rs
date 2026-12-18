@@ -278,6 +278,40 @@ enum Code {
     Native(Box<Jit>),
     /// A program for a JS host (D-2262).
     Js(js::test::Program),
+    /// The bundle of a page's tests (D-2457), which only the page runs.
+    Page(String),
+}
+
+/// The tests of a page (D-2457): what [`TestProgram::into_page`] gives.
+#[derive(Debug)]
+pub struct PageTests {
+    /// The check's output, with its warnings.
+    pub output: CheckOutput,
+    /// The ES module whose `run(options)` runs the tests, in the order of
+    /// [`PageTests::tests`], or `None` when no test is selected.
+    pub program: Option<String>,
+    pub tests: Vec<PageTest>,
+    /// The examples that the check alone judged (D-197), with the number
+    /// of tests that come before each in the report.
+    pub judged: Vec<(usize, PageTest, Option<String>)>,
+    /// How many tests the filter and `--module` left out.
+    pub filtered_out: usize,
+}
+
+/// One test of a page.
+#[derive(Clone, Debug)]
+pub struct PageTest {
+    pub module: String,
+    pub name: String,
+    /// It passes when its failure is a panic (D-197): the failure starts
+    /// with `panicked at `, and a run without one fails with
+    /// [`PageTest::NO_PANIC`].
+    pub should_panic: bool,
+}
+
+impl PageTest {
+    /// The failure of a `should_panic` example that did not panic.
+    pub const NO_PANIC: &'static str = NO_PANIC;
 }
 
 /// How `cheby test` writes its results (D-1946).
@@ -607,7 +641,7 @@ pub(crate) fn exists_on(front: &Frontend, test: &thir::TestDef, target: Target) 
 /// the package (D-597), and an [`Error`] for internal
 /// failures.
 pub fn prepare_test(root: &Path, options: &TestOptions) -> Result<PreparedTests, Error> {
-    prepare_test_inner(crate::Origin::Package(root), options, None)
+    prepare_test_inner(crate::Origin::Package(root), options, None, false)
 }
 
 /// [`prepare_test`] through the build cache, as `cheby test` runs it
@@ -622,7 +656,29 @@ pub fn prepare_test_cached(
     options: &TestOptions,
     cache: &crate::Cache,
 ) -> Result<PreparedTests, Error> {
-    prepare_test_inner(crate::Origin::Package(root), options, Some(cache))
+    prepare_test_inner(crate::Origin::Package(root), options, Some(cache), false)
+}
+
+/// [`prepare_test_cached`] for a host without a test process, such as a
+/// browser page (D-2457): the tests are compiled for `js` into one ES
+/// module, which [`TestProgram::into_page`] gives. `options.js` is not
+/// read, and the failure file is neither read nor written.
+///
+/// # Errors
+///
+/// As [`prepare_test`].
+pub fn prepare_test_page_cached(
+    root: &Path,
+    options: &TestOptions,
+    cache: &crate::Cache,
+) -> Result<PreparedTests, Error> {
+    let options = TestOptions {
+        js: Some(Host::Node),
+        no_failure_file: true,
+        prune_failures: false,
+        ..options.clone()
+    };
+    prepare_test_inner(crate::Origin::Package(root), &options, Some(cache), true)
 }
 
 /// [`prepare_test_cached`] for a single file (D-1949): the file's own
@@ -636,13 +692,15 @@ pub fn prepare_test_file_cached(
     options: &TestOptions,
     cache: &crate::Cache,
 ) -> Result<PreparedTests, Error> {
-    prepare_test_inner(crate::Origin::File(file), options, Some(cache))
+    prepare_test_inner(crate::Origin::File(file), options, Some(cache), false)
 }
 
+/// `page`: the tests are built as [`prepare_test_page_cached`] builds them.
 fn prepare_test_inner(
     origin: crate::Origin<'_>,
     options: &TestOptions,
     cache: Option<&crate::Cache>,
+    page: bool,
 ) -> Result<PreparedTests, Error> {
     // D-1828, D-1975, D-1976: the root package's `cheby.failures` is read
     // before any compile, so a file that does not parse stops the command
@@ -656,11 +714,17 @@ fn prepare_test_inner(
     let failures = failures.as_ref().map(|(root, file)| (*root, file));
     // D-1250: a warm `cheby test` checks only what its build needs; a build
     // that then wants a hit's body starts again with every module checked.
-    match prepare_test_once(origin, options, cache, Some(options.reuse_report), failures) {
+    let once = Once {
+        origin,
+        options,
+        cache,
+        failures,
+        page,
+    };
+    match once.prepare(Some(options.reuse_report)) {
         Err(crate::Restart::Again(mark)) => {
             crate::rollback_log(cache, mark);
-            prepare_test_once(origin, options, cache, None, failures)
-                .map_err(crate::Restart::into_error)
+            once.prepare(None).map_err(crate::Restart::into_error)
         }
         other => other.map_err(crate::Restart::into_error),
     }
@@ -683,15 +747,34 @@ fn read_failures(root: &Path) -> Result<FailureFile, Error> {
     }
 }
 
+/// What [`prepare_test_inner`] prepares, and how.
+#[derive(Clone, Copy)]
+struct Once<'a> {
+    origin: crate::Origin<'a>,
+    options: &'a TestOptions,
+    cache: Option<&'a crate::Cache>,
+    failures: Option<(&'a Path, &'a FailureFile)>,
+    /// Built for a page (D-2457).
+    page: bool,
+}
+
+impl Once<'_> {
+    /// One attempt, `warm` as `crate::front_end_family`'s.
+    fn prepare(self, warm: Option<bool>) -> Result<PreparedTests, crate::Restart> {
+        prepare_test_once(self, warm)
+    }
+}
+
 /// One attempt of [`prepare_test_inner`], `warm` as
 /// `crate::front_end_family`'s.
-fn prepare_test_once(
-    origin: crate::Origin<'_>,
-    options: &TestOptions,
-    cache: Option<&crate::Cache>,
-    warm: Option<bool>,
-    failures: Option<(&Path, &FailureFile)>,
-) -> Result<PreparedTests, crate::Restart> {
+fn prepare_test_once(once: Once<'_>, warm: Option<bool>) -> Result<PreparedTests, crate::Restart> {
+    let Once {
+        origin,
+        options,
+        cache,
+        failures,
+        page,
+    } = once;
     let mark = crate::log_mark(cache);
     let mut out = CheckOutput {
         deny_warnings: options.deny_warnings,
@@ -739,40 +822,22 @@ fn prepare_test_once(
     let failures = failures
         .map(|(root, file)| failure_state(root, file, &mut tests, &every, scope.as_ref(), options));
     let mut reuse_report = String::new();
-    let code = if roots.is_empty() {
-        Code::None
-    } else if let Some(host) = options.js {
-        let root = origin.root();
-        match js::test_build::build(root, &front, &out, &roots, options.profile, cache)? {
-            Ok(files) => Code::Js(js::test::Program::new(host, files, cache)?),
-            Err(diagnostics) => {
-                crate::report_back_end(&mut out, diagnostics);
-                return Ok(PreparedTests::CompileFailed(out));
-            }
-        }
+    let built = if roots.is_empty() {
+        Ok(Code::None)
+    } else if page || options.js.is_some() {
+        js_code(once, (&front, &out), &roots, &tests)?
     } else {
-        let built = match backend::build_reporting(
-            &front,
-            &out.sources,
-            Roots::Tests(roots),
-            false,
-            options.reuse_report,
-            options.profile,
-        ) {
-            Err(_) if warm.is_some() && front.wanted_body() => {
-                return Err(crate::Restart::Again(mark));
-            }
-            built => built?,
-        };
-        match built {
-            Ok(built) => {
-                reuse_report = built.reuse_report.unwrap_or_default();
-                Code::Native(Box::new(built.jit))
-            }
-            Err(diagnostics) => {
-                crate::report_back_end(&mut out, diagnostics);
-                return Ok(PreparedTests::CompileFailed(out));
-            }
+        let again = warm.map(|_| crate::Restart::Again(mark));
+        native_code(&front, &out, roots, options, again)?.map(|(code, report)| {
+            reuse_report = report;
+            code
+        })
+    };
+    let code = match built {
+        Ok(code) => code,
+        Err(diagnostics) => {
+            crate::report_back_end(&mut out, diagnostics);
+            return Ok(PreparedTests::CompileFailed(out));
         }
     };
     Ok(PreparedTests::Ready(Box::new(TestProgram {
@@ -794,6 +859,69 @@ fn prepare_test_once(
         cases: options.default_cases(),
         failures,
     })))
+}
+
+/// The code of a native test build and its reuse report. A failed build
+/// of a warm run is `again`, which runs it cold.
+fn native_code(
+    front: &Frontend,
+    out: &CheckOutput,
+    roots: Vec<TestRoot<'_>>,
+    options: &TestOptions,
+    again: Option<crate::Restart>,
+) -> Result<Result<(Code, String), Vec<Diagnostic>>, crate::Restart> {
+    let built = backend::build_reporting(
+        front,
+        &out.sources,
+        Roots::Tests(roots),
+        false,
+        options.reuse_report,
+        options.profile,
+    );
+    let built = match (built, again) {
+        (Err(_), Some(again)) if front.wanted_body() => return Err(again),
+        (built, _) => built?,
+    };
+    Ok(built.map(|built| {
+        (
+            Code::Native(Box::new(built.jit)),
+            built.reuse_report.unwrap_or_default(),
+        )
+    }))
+}
+
+/// The code of a test build on js: one module for a page (D-2457), else
+/// the files that `options.js` runs.
+fn js_code(
+    once: Once<'_>,
+    (front, out): (&Frontend, &CheckOutput),
+    roots: &[TestRoot<'_>],
+    tests: &[Selected],
+) -> Result<Result<Code, Vec<Diagnostic>>, Error> {
+    let Once {
+        origin,
+        options,
+        cache,
+        page,
+        ..
+    } = once;
+    let root = origin.root();
+    if page {
+        let sessions: Vec<String> = tests
+            .iter()
+            .map(|test| {
+                js::test::session(&test.session(options.seed, options.default_cases())).to_string()
+            })
+            .collect();
+        let built =
+            js::test_build::build_page(root, front, out, roots, &sessions, options.profile, cache)?;
+        return Ok(built.map(Code::Page));
+    }
+    let host = options.js.unwrap_or(Host::Node);
+    match js::test_build::build(root, front, out, roots, options.profile, cache)? {
+        Ok(files) => Ok(Ok(Code::Js(js::test::Program::new(host, files, cache)?))),
+        Err(diagnostics) => Ok(Err(diagnostics)),
+    }
 }
 
 /// The `compile_fail` examples among `examples` that compile after all, as
@@ -1062,6 +1190,43 @@ impl TestProgram {
         self.report = report;
     }
 
+    /// The tests of a program that [`prepare_test_page_cached`] built,
+    /// for the page to run (D-2457). Another program gives no bundle.
+    #[must_use]
+    pub fn into_page(self) -> PageTests {
+        let page = |module: &str, name: &str, should_panic| PageTest {
+            module: module.to_owned(),
+            name: name.to_owned(),
+            should_panic,
+        };
+        PageTests {
+            program: match self.code {
+                Code::Page(bundle) => Some(bundle),
+                Code::None | Code::Native(_) | Code::Js(_) => None,
+            },
+            tests: self
+                .tests
+                .iter()
+                .map(|test| page(&test.module, &test.name, test.should_panic))
+                .collect(),
+            judged: self
+                .judged
+                .iter()
+                .map(|one| {
+                    let failure = match &one.outcome {
+                        TestOutcome::Passed => None,
+                        TestOutcome::Failed(text) | TestOutcome::NotBuilt(text) => {
+                            Some(text.clone())
+                        }
+                    };
+                    (one.after, page(&one.module, &one.name, false), failure)
+                })
+                .collect(),
+            filtered_out: self.filtered_out,
+            output: self.output,
+        }
+    }
+
     /// Runs the tests, several at once (D-723), and writes the report of
     /// D-541 in source order as they finish: each test's captured output,
     /// standard output's chunks to `out` and standard error's to `err`, in
@@ -1150,6 +1315,9 @@ impl TestProgram {
                 self.run_native(None, sessions, hooks, &mut sink)?
             }
             Code::Native(jit) => self.run_native(Some(jit), sessions, hooks, &mut sink)?,
+            Code::Page(_) => {
+                return Err(Error::new("the tests of a page run on the page".to_owned()));
+            }
             Code::Js(program) => {
                 let modules = module_sizes(self.tests.iter().map(|test| test.module.as_str()));
                 let job = js::test::Job {
