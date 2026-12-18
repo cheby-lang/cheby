@@ -634,6 +634,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2439    | The examples of `docs/stdlib` are std's doc examples, and a test compares them                      |
 | D-2440    | `cheby doc` writes pages for the `pub` items of one package                                         |
 | D-2443    | `cheby new` sets up `docs/` for GitHub Pages                                                        |
+| D-2447    | The playground compiles in the browser: the compiler and `cheby lsp` as `wasm32-wasip1` in a worker |
+| D-2449    | The site's editor is CodeMirror 6 with `@codemirror/lsp-client`                                     |
+| D-2450    | The site ships std's records, made by a native build; JS records of std are keyed by `js`           |
+| D-2452    | The playground is built outside the workspace, with WASI stubs for `region` and `cranelift-jit`     |
+| D-2453    | The playground's build ID is `cheby_cli`'s with fixed settings and the playground's own inputs      |
+| D-2454    | The site ships the records of std that a run of the module opens, found by `trim.mjs`               |
+| D-2455    | A compiler without native code evaluates constants with a JS program that its host runs             |
+| D-2456    | The playground edits packages of several modules, with arguments, environment and input             |
 
 ## Open questions
 

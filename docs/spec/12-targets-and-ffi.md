@@ -82,7 +82,7 @@ The rules of this section hold on every JS host unless they name one.
 - **The host's version.** The runtime checks once, at start, that the host has what it needs. A host that is too old ends the program with an error on standard error and status 1 (D-2285).
 - **Settings without effect.** The stack sizes of the manifest's `[runtime]` table and of `fiber::spawn_with_stack` have no effect on JS (D-2278).
 
-_Note:_ the reference implementation hashes with HalfSipHash-1-3 on JS, under a key of 64 bits per process, where native uses SipHash-1-3 (D-281, D-2283). A constant is evaluated on the native host at compile time and written into the output as code that builds its value when its module loads, and a map or a set is built there with the process's key (D-2284). Case mapping, grapheme clusters and the classes of characters come from tables of the toolchain, the native runtime's, and not from the host, whose version of Unicode differs (D-2301).
+_Note:_ the reference implementation hashes with HalfSipHash-1-3 on JS, under a key of 64 bits per process, where native uses SipHash-1-3 (D-281, D-2283). A constant is evaluated at compile time and written into the output as code that builds its value when its module loads, and a map or a set is built there with the process's key (D-2284). The compiler evaluates it on the native host, and a compiler that cannot run native code, such as the playground's in a browser, through the JS back end on its JS host (D-2448). Case mapping, grapheme clusters and the classes of characters come from tables of the toolchain, the native runtime's, and not from the host, whose version of Unicode differs (D-2301).
 
 ## 12.4 Semantic differences between targets
 
