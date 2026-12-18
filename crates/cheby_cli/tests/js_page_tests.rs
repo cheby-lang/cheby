@@ -8,7 +8,10 @@
 //! property's report, the failure blocks and the summary, with the examples
 //! that the check alone judges among them.
 //!
-//! A machine that has no `node` skips the test with a note.
+//! A machine that has no `node` skips the test with a note. Windows runs
+//! none of it until M6, as `js_test` does: there, `std::digest` ends the
+//! program that the comparison runs (D-2130).
+#![cfg(not(windows))]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
