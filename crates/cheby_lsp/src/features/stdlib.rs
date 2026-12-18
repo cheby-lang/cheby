@@ -70,7 +70,7 @@ fn explain_dir_in(root: Option<PathBuf>, build: BuildId) -> PathBuf {
     let hex = build.to_hex();
     match root {
         Some(root) => root.join("lsp").join("explain").join(hex),
-        None => std::env::temp_dir().join(format!("cheby-explain-{hex}")),
+        None => cheby_driver::temp_dir().join(format!("cheby-explain-{hex}")),
     }
 }
 

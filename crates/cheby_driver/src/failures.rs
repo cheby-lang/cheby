@@ -684,7 +684,7 @@ pub(crate) fn write_with(
         return Ok(false);
     }
     let path = root.join(FILE_NAME);
-    let temp = root.join(format!("{FILE_NAME}.tmp-{}", std::process::id()));
+    let temp = root.join(format!("{FILE_NAME}.tmp-{}", crate::process_id()));
     let written = fs::write(&temp, render(&merged)).and_then(|()| rename(&temp, &path));
     if let Err(error) = written {
         let _ = fs::remove_file(&temp);

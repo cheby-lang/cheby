@@ -87,6 +87,7 @@ use std::net::{IpAddr, Shutdown, SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
+#[cfg(not(target_family = "wasm"))]
 use socket2::{Domain, Protocol, Socket, Type};
 
 use crate::abi::Word;
@@ -137,6 +138,7 @@ const KIND_TLS: i64 = 100;
 
 /// The listen backlog (D-1183): Rust's `std` and `mio`'s
 /// `TcpListener::bind` use 128.
+#[cfg(not(target_family = "wasm"))]
 const BACKLOG: i32 = 128;
 
 /// The most a read takes at once: the kernel's block (D-1062). `limit`
@@ -569,6 +571,7 @@ fn resolve(
 }
 
 /// A listening socket on `address` (D-1183).
+#[cfg(not(target_family = "wasm"))]
 fn bind_listener(runtime: &Shared, address: SocketAddr) -> Result<OsListener, NetError> {
     let other = |error: io::Error| NetError::of(&error, Op::Other);
     let socket = Socket::new(
@@ -591,6 +594,13 @@ fn bind_listener(runtime: &Shared, address: SocketAddr) -> Result<OsListener, Ne
     let port = listener.local_addr().map_err(other)?.port();
     let socket = NetSocket::new(runtime, listener).map_err(other)?;
     Ok(OsListener { socket, port })
+}
+
+/// The browser build of the compiler never runs the runtime, and WASI has
+/// no sockets to listen on (the playground spike).
+#[cfg(target_family = "wasm")]
+fn bind_listener(_runtime: &Shared, _address: SocketAddr) -> Result<OsListener, NetError> {
+    Err(NetError::of(&io::ErrorKind::Unsupported.into(), Op::Other))
 }
 
 /// `listen`'s work: the first address `host` gives (`net.md` §`listen`).
@@ -648,7 +658,14 @@ fn connect_one(
     // A cancelled fiber sends no connection request (D-816's rule for
     // kernels that would wait).
     crate::fiber_ops::cancel::check(me)?;
-    let stream = match mio::net::TcpStream::connect(address) {
+    #[cfg(target_family = "wasm")]
+    let stream: io::Result<mio::net::TcpStream> = {
+        let _ = address;
+        Err(io::ErrorKind::Unsupported.into())
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let stream = mio::net::TcpStream::connect(address);
+    let stream = match stream {
         Ok(stream) => stream,
         Err(error) => return Ok(Err(NetError::of(&error, Op::Other))),
     };

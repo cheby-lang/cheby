@@ -81,9 +81,10 @@ use cheby_jit::{Jit, JitError};
 use cheby_mir::EntryKind;
 use cheby_package::{Target, Targets};
 use cheby_runtime::abi::PanicKind;
-use cheby_runtime::consteval::{Abandoned, ConstTable, Limit, UNRESOLVED_MESSAGE, image};
+use cheby_runtime::consteval::{Abandoned, ConstTable, UNRESOLVED_MESSAGE, image};
 use cheby_runtime::{ConstEvalLimits, EntryConfig, EntryMode, EntryOutcome, PanicReport};
 
+pub use cheby_runtime::consteval::Limit;
 pub use cheby_runtime::consteval::image::ConstImage;
 pub use graph::{ConstField, ConstGraph, ConstObject, ConstRef, const_graph};
 pub use range::ConstTypes;
@@ -569,23 +570,29 @@ fn undescribed(info: &ConstInfo, slot: *mut u64) -> Option<Diagnostic> {
     // SAFETY: the slot of an evaluated constant holds its live value, which
     // no entry changes meanwhile.
     let what = unsafe { cheby_runtime::consteval::find_undescribed(slot.read()) }?;
-    Some(
-        Diagnostic::new(
-            codes::KEY_DEFAULT_NOT_STATIC,
-            format!(
-                "the constant `{}` holds a key whose default value holds {what}",
-                info.name
-            ),
-        )
-        .with_primary(info.name_span, "this constant is computed at compile time")
-        .with_note(format!(
-            "its value holds {what}, which a program cannot embed; a key's value type may \
-             hold functions, `dyn` values and handles, but its default may not"
-        ))
-        .with_help(
-            "make the key with `context::key_without_default()` and provide the value at run \
-             time, or give it a default that holds no function, `dyn` value or handle",
+    Some(undescribed_diagnostic(info, &what))
+}
+
+/// E0081 for `info`, whose value holds `what`, such as `a function`: what
+/// [`evaluate`] reports, and evaluation through the JS back end too
+/// (D-2448).
+#[must_use]
+pub fn undescribed_diagnostic(info: &ConstInfo, what: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::KEY_DEFAULT_NOT_STATIC,
+        format!(
+            "the constant `{}` holds a key whose default value holds {what}",
+            info.name
         ),
+    )
+    .with_primary(info.name_span, "this constant is computed at compile time")
+    .with_note(format!(
+        "its value holds {what}, which a program cannot embed; a key's value type may \
+         hold functions, `dyn` values and handles, but its default may not"
+    ))
+    .with_help(
+        "make the key with `context::key_without_default()` and provide the value at run \
+         time, or give it a default that holds no function, `dyn` value or handle",
     )
 }
 
@@ -656,8 +663,26 @@ fn over_limit(
     by_slot: &BTreeMap<usize, &ConstInfo>,
     config: &ConstEvalConfig,
 ) -> Diagnostic {
+    let inner = abandoned
+        .stack
+        .last()
+        .and_then(|slot| by_slot.get(&slot.addr()))
+        .copied();
+    limit_diagnostic(limit, top, inner, config.limits_of(top.def))
+}
+
+/// E0076 for a top-level evaluation of `top` that ran past `limit` of
+/// `limits`, its time and memory limits, while it computed `inner`: what
+/// [`evaluate`] reports, and evaluation through the JS back end too
+/// (D-2448, D-2458).
+#[must_use]
+pub fn limit_diagnostic(
+    limit: Limit,
+    top: &ConstInfo,
+    inner: Option<&ConstInfo>,
+    (time_limit, memory_limit): (Duration, u64),
+) -> Diagnostic {
     let name = &top.name;
-    let (time_limit, memory_limit) = config.limits_of(top.def);
     let (message, note, help) = match limit {
         Limit::Time => (
             format!(
@@ -681,12 +706,7 @@ fn over_limit(
     let mut diagnostic = Diagnostic::new(codes::CONSTANT_LIMIT, message)
         .with_primary(top.name_span, "this constant is computed at compile time")
         .with_note(note);
-    let inner = abandoned
-        .stack
-        .last()
-        .and_then(|slot| by_slot.get(&slot.addr()))
-        .filter(|inner| inner.def != top.def);
-    if let Some(inner) = inner {
+    if let Some(inner) = inner.filter(|inner| inner.def != top.def) {
         diagnostic = diagnostic.with_note(format!(
             "it was computing the constant `{}`, which it reads",
             inner.name
@@ -763,16 +783,7 @@ fn failure(
             return None;
         }
         let met = abandoned.cycle.and_then(find).unwrap_or(top);
-        let label = format!("`{}` needs its own value while it is computed", met.name);
-        return Some(
-            Diagnostic::new(
-                codes::CONSTANT_CYCLE,
-                format!("the constant `{}` depends on itself", met.name),
-            )
-            .with_primary(met.name_span, label)
-            .with_note("its initializer reaches its own value through a function call")
-            .with_help("give it a value that does not depend on itself"),
-        );
+        return Some(cycle_diagnostic(met));
     }
     // The constant whose initializer panicked: the innermost one in
     // progress, which may be a constant the top-level one forced
@@ -783,38 +794,67 @@ fn failure(
         .copied()
         .and_then(find)
         .unwrap_or(top);
-    let name = &culprit.name;
     Some(if report.kind == PanicKind::ForbiddenEffect {
-        let note = if report.message == UNRESOLVED_MESSAGE {
-            "it called a native function that nothing in this build defines".to_owned()
-        } else {
-            format!(
-                "it reached the external function `{}`; only the kernels of `std::list`, \
-                 `std::map`, `std::set`, `std::string`, `std::bytes` and the numeric modules \
-                 run at compile time",
-                report.message
-            )
-        };
-        Diagnostic::new(
-            codes::CONSTANT_EFFECT,
-            format!("evaluating the constant `{name}` reached an effect"),
-        )
-        .with_primary(
-            culprit.name_span,
-            "this constant is computed at compile time",
-        )
-        .with_note(note)
+        effect_diagnostic(culprit, &report.message)
     } else {
-        Diagnostic::new(
-            codes::CONSTANT_PANICKED,
-            format!("evaluating the constant `{name}` panicked"),
-        )
-        .with_primary(culprit.name_span, "its initializer panicked")
-        .with_note(format!(
-            "panicked at {}: {}",
-            report.location, report.message
-        ))
+        panic_diagnostic(culprit, &report.location, &report.message)
     })
+}
+
+/// E0069 for `met`, a constant whose initializer needs its own value: what
+/// [`evaluate`] reports, and evaluation through the JS back end too
+/// (D-2448).
+#[must_use]
+pub fn cycle_diagnostic(met: &ConstInfo) -> Diagnostic {
+    let label = format!("`{}` needs its own value while it is computed", met.name);
+    Diagnostic::new(
+        codes::CONSTANT_CYCLE,
+        format!("the constant `{}` depends on itself", met.name),
+    )
+    .with_primary(met.name_span, label)
+    .with_note("its initializer reaches its own value through a function call")
+    .with_help("give it a value that does not depend on itself")
+}
+
+/// E0077 for `culprit`, whose initializer reached the external function
+/// `symbol`, or a native function that nothing defines: what [`evaluate`]
+/// reports, and evaluation through the JS back end too (D-2448).
+#[must_use]
+pub fn effect_diagnostic(culprit: &ConstInfo, symbol: &str) -> Diagnostic {
+    let note = if symbol == UNRESOLVED_MESSAGE {
+        "it called a native function that nothing in this build defines".to_owned()
+    } else {
+        format!(
+            "it reached the external function `{symbol}`; only the kernels of `std::list`, \
+             `std::map`, `std::set`, `std::string`, `std::bytes` and the numeric modules \
+             run at compile time"
+        )
+    };
+    Diagnostic::new(
+        codes::CONSTANT_EFFECT,
+        format!(
+            "evaluating the constant `{}` reached an effect",
+            culprit.name
+        ),
+    )
+    .with_primary(
+        culprit.name_span,
+        "this constant is computed at compile time",
+    )
+    .with_note(note)
+}
+
+/// E0075 for `culprit`, whose initializer panicked at `location` with
+/// `message`: what [`evaluate`] reports, and evaluation through the JS back
+/// end too (D-2448).
+#[must_use]
+pub fn panic_diagnostic(culprit: &ConstInfo, location: &str, message: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::CONSTANT_PANICKED,
+        format!("evaluating the constant `{}` panicked", culprit.name),
+    )
+    .with_primary(culprit.name_span, "its initializer panicked")
+    .with_note(format!("panicked at {location}: {message}"))
 }
 
 #[expect(

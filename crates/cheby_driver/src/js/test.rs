@@ -223,7 +223,7 @@ impl Drop for Place {
 }
 
 /// A session, as `std/property.mjs` reads it.
-fn session(init: &SessionInit) -> Value {
+pub(crate) fn session(init: &SessionInit) -> Value {
     let entries: Vec<Value> = init
         .entries
         .iter()

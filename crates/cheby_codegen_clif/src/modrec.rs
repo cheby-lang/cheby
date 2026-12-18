@@ -62,6 +62,9 @@
 //! (D-920).
 
 use std::collections::BTreeMap;
+// The layout checks below hold on 64-bit hosts only, and the browser build of
+// the compiler (the playground spike) is 32-bit and never emits code.
+#[cfg(not(target_family = "wasm"))]
 use std::mem::offset_of;
 
 use cranelift_codegen::ir::GlobalValue;
@@ -70,9 +73,11 @@ use cranelift_module::{DataDescription, DataId, Linkage, Module};
 use cheby_iface::DefId;
 use cheby_mir::layout::ExternalDesc;
 use cheby_mir::{DefName, FnKey, Function, LayoutDesc, LayoutRef, MirModule, Repr, UnitKind};
+use cheby_runtime::image::{CallSiteEntry, FIELD_KINDS, FN_CHEBY_ABI, FN_LARGE_BODY, NO_STRING};
+#[cfg(not(target_family = "wasm"))]
 use cheby_runtime::image::{
-    CallSiteEntry, ConstEntry, CtorEntry, ExternalEntry, FIELD_KINDS, FN_CHEBY_ABI, FN_LARGE_BODY,
-    FieldEntry, FunctionEntry, HookEntry, ModuleRecord, NO_STRING, TypeEntry,
+    ConstEntry, CtorEntry, ExternalEntry, FieldEntry, FunctionEntry, HookEntry, ModuleRecord,
+    TypeEntry,
 };
 use cheby_runtime::layout::{FieldKind, LayoutInfo, free_shape_word};
 
@@ -90,6 +95,7 @@ const FREE_SHAPES: u32 = 64;
 const FUNCTIONS: u32 = 80;
 /// Every table of the header: strings, types, externals, hooks, free
 /// shapes, functions, constants.
+#[cfg(not(target_family = "wasm"))]
 const TABLES: [u32; 7] = [0, 16, 32, 48, 64, 80, 96];
 /// The header's size.
 const HEADER: u32 = 112;
@@ -138,7 +144,9 @@ const CONST_ENTRY: u32 = 16;
 const CONST_PATH: u32 = 0;
 const CONST_SLOT: u32 = 8;
 
-// The layout written here is `image.rs`'s, checked against its structs.
+// The layout written here is `image.rs`'s, checked against its structs. The
+// browser build of the compiler runs no native code (the playground spike).
+#[cfg(not(target_family = "wasm"))]
 #[expect(
     clippy::as_conversions,
     reason = "widening `u32` offsets in a const context, where `From` is not available"

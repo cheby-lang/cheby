@@ -39,6 +39,8 @@ mod entry;
 mod equality;
 mod expr;
 mod external;
+
+pub use external::CONST_SAFE_MODULES;
 mod interp;
 #[cfg(test)]
 mod interp_tests;
@@ -397,7 +399,22 @@ pub fn lower_items(
     wanted: &dyn Fn(DefId) -> bool,
     cx: &LowerCx<'_>,
 ) -> Result<MirModule, Ice> {
-    lower_items_with(module, wanted, cx, Pending::default(), true)
+    lower_items_with(module, wanted, cx, Pending::default(), true, false)
+}
+
+/// [`lower_items`] with the initializers of the constants on `js` too: the
+/// code that a compiler which cannot run native code evaluates its
+/// constants with (D-2448). On native it is [`lower_items`].
+///
+/// # Errors
+///
+/// As [`lower_module`].
+pub fn lower_items_with_initializers(
+    module: &thir::Module,
+    wanted: &dyn Fn(DefId) -> bool,
+    cx: &LowerCx<'_>,
+) -> Result<MirModule, Ice> {
+    lower_items_with(module, wanted, cx, Pending::default(), true, true)
 }
 
 /// [`lower_items`] for a REPL session: every constant is read from its
@@ -413,7 +430,7 @@ pub fn lower_items_late_bound(
     wanted: &dyn Fn(DefId) -> bool,
     cx: &LowerCx<'_>,
 ) -> Result<MirModule, Ice> {
-    lower_items_with(module, wanted, cx, Pending::default(), false)
+    lower_items_with(module, wanted, cx, Pending::default(), false, false)
 }
 
 /// [`lower_items`] that, with `record_sites`, records in each body the
@@ -436,7 +453,7 @@ pub fn lower_items_recording(
         record_sites,
         ..Pending::default()
     };
-    lower_items_with(module, wanted, cx, pending, true)
+    lower_items_with(module, wanted, cx, pending, true, false)
 }
 
 /// [`lower_items`] with large literals cut at `split` (D-780), or at
@@ -452,7 +469,7 @@ pub(crate) fn lower_items_split(
         split,
         ..Pending::default()
     };
-    lower_items_with(module, wanted, cx, pending, true)
+    lower_items_with(module, wanted, cx, pending, true, false)
 }
 
 /// [`lower_tests`] with large literals cut at `split`, as
@@ -478,6 +495,7 @@ fn lower_items_with(
     cx: &LowerCx<'_>,
     pending: Pending,
     fold_consts: bool,
+    initializers: bool,
 ) -> Result<MirModule, Ice> {
     let mut pending = pending.for_module(module.module, false, cx)?;
     if fold_consts {
@@ -492,6 +510,9 @@ fn lower_items_with(
     fns.sort_by_key(|f| f.def);
     let mut consts: Vec<&thir::ConstDef> = match cx.target {
         Target::Native => module.consts.iter().filter(|c| wanted(c.def)).collect(),
+        // A compiler that cannot run native code evaluates constants through
+        // the JS back end, from their initializers (D-2448).
+        Target::Js if initializers => module.consts.iter().filter(|c| wanted(c.def)).collect(),
         // Constants are evaluated on the native host, and the link writes
         // their values, so no initializer reaches `js`.
         Target::Js => Vec::new(),

@@ -613,7 +613,7 @@ impl Shared {
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         self.v1
             .join(TMP_DIR)
-            .join(format!("{}-{n}", std::process::id()))
+            .join(format!("{}-{n}", crate::process_id()))
     }
 
     /// Creates a new file in `tmp/` under a fresh name. A name that exists

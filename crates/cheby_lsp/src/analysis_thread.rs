@@ -27,6 +27,7 @@ use crossbeam_channel::{Receiver, Sender};
 
 /// The analysis thread's stack. The compiler recurses over trees, so it
 /// gets the size of the command thread and the worker pool (D-601).
+#[cfg(not(target_family = "wasm"))]
 const STACK_SIZE: usize = 256 << 20;
 
 /// What changed on disk since a package's last job.
@@ -129,14 +130,67 @@ pub(crate) enum Event {
 /// # Errors
 ///
 /// The error of a thread that cannot be started.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn spawn(globals: Arc<Globals>) -> std::io::Result<(Sender<Work>, Receiver<Event>)> {
     let (job_tx, job_rx) = crossbeam_channel::unbounded::<Work>();
     let (event_tx, event_rx) = crossbeam_channel::unbounded::<Event>();
     std::thread::Builder::new()
         .name("cheby-analysis".to_owned())
         .stack_size(STACK_SIZE)
-        .spawn(move || run(&job_rx, &event_tx, &globals))?;
+        .spawn(move || run(&job_rx, &event_tx, &globals, &mut BTreeMap::new()))?;
     Ok((job_tx, event_rx))
+}
+
+/// The analysis "thread" of a host with no threads, such as a browser (the
+/// playground spike): [`pump`] runs the jobs queued so far on the caller's
+/// thread.
+#[cfg(target_family = "wasm")]
+pub(crate) fn spawn(globals: Arc<Globals>) -> std::io::Result<(Sender<Work>, Receiver<Event>)> {
+    let (job_tx, job_rx) = crossbeam_channel::unbounded::<Work>();
+    let (event_tx, event_rx) = crossbeam_channel::unbounded::<Event>();
+    INLINE.with_borrow_mut(|inline| {
+        *inline = Some(Inline {
+            work: job_rx,
+            events: event_tx,
+            globals,
+            sessions: BTreeMap::new(),
+        });
+    });
+    Ok((job_tx, event_rx))
+}
+
+/// What the analysis thread holds, where there is no thread.
+#[cfg(target_family = "wasm")]
+struct Inline {
+    work: Receiver<Work>,
+    events: Sender<Event>,
+    globals: Arc<Globals>,
+    sessions: BTreeMap<PathBuf, Entry>,
+}
+
+#[cfg(target_family = "wasm")]
+thread_local! {
+    static INLINE: std::cell::RefCell<Option<Inline>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the jobs queued so far. True when there was one.
+#[cfg(target_family = "wasm")]
+pub(crate) fn pump() -> bool {
+    INLINE.with_borrow_mut(|inline| {
+        let Some(Inline {
+            work,
+            events,
+            globals,
+            sessions,
+        }) = inline.as_mut()
+        else {
+            return false;
+        };
+        let queued: Vec<Work> = work.try_iter().collect();
+        let any = !queued.is_empty();
+        run(queued, events, globals, sessions);
+        any
+    })
 }
 
 /// A session with the kind and the target it was made for.
@@ -146,9 +200,13 @@ struct Entry {
     target: Option<Target>,
 }
 
-/// The job loop.
-fn run(work: &Receiver<Work>, events: &Sender<Event>, globals: &Arc<Globals>) {
-    let mut sessions: BTreeMap<PathBuf, Entry> = BTreeMap::new();
+/// The job loop, over the sessions it keeps between jobs.
+fn run(
+    work: impl IntoIterator<Item = Work>,
+    events: &Sender<Event>,
+    globals: &Arc<Globals>,
+    sessions: &mut BTreeMap<PathBuf, Entry>,
+) {
     for item in work {
         let job = match item {
             Work::Run(job) => job,

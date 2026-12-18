@@ -28,6 +28,7 @@
 
 use std::alloc::Layout;
 use std::cell::Cell;
+#[cfg(not(target_family = "wasm"))]
 use std::mem::offset_of;
 use std::ptr;
 
@@ -99,13 +100,21 @@ pub(crate) struct BlockCache {
     stacks: [Cell<*mut *mut u8>; CACHE_CLASSES],
 }
 
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(BlockCache, classes) == 0);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ClassStack, top) == 0 && cache_abi::TOP_OFFSET == 0);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ClassStack, limit) == 8 && cache_abi::LIMIT_OFFSET == 8);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(size_of::<ClassStack>() == 16 && cache_abi::CLASS_SIZE == 16);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(BlockCache, shard) == 512 && cache_abi::SHARD_OFFSET == 512);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(Shard, objects) == 0 && cache_abi::SHARD_OBJECTS_OFFSET == 0);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(Shard, bytes) == 8 && cache_abi::SHARD_BYTES_OFFSET == 8);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(Shard, high) == 16 && cache_abi::SHARD_HIGH_OFFSET == 16);
 
 /// The layout of a class's stack: the 0 slot, then [`CACHE_BLOCKS`] slots.

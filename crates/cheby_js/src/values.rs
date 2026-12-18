@@ -42,6 +42,11 @@ impl Code {
     pub fn name(&mut self, id: SymbolId) {
         self.0.sym(id);
     }
+
+    /// Adds the function `id` as a function value.
+    pub fn fn_value(&mut self, id: SymbolId) {
+        self.0.fn_value(id);
+    }
 }
 
 impl Values {

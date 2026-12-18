@@ -23,7 +23,7 @@ pub(crate) use types::object_class;
 
 use std::collections::BTreeSet;
 
-use cheby_iface::{DefId, Ice, Idx, builtin};
+use cheby_iface::{DefId, Ice, Idx, ModuleId, builtin};
 use cheby_mir::{
     BuiltinDesc, Const, Defs, EntryKind, FnKey, Function, LayoutRef, MirModule, Repr, StaticKind,
     StaticObject, UnitKind,
@@ -44,7 +44,32 @@ use crate::record::{
 /// An [`Ice`] if the unit holds something that lowering for `js` does not
 /// make, or is inconsistent.
 pub fn emit(unit: &MirModule, defs: &Defs<'_>) -> Result<Record, Ice> {
+    emit_with(unit, defs, None)
+}
+
+/// The record of `unit` in the code that evaluates constants through the JS
+/// back end (D-2448): the unit holds the initializers of its constants, and
+/// code reads the constants of `lazy`'s modules through their slots
+/// (`runtime-js/consteval.mjs`), which evaluate them when first read.
+///
+/// # Errors
+///
+/// As [`emit`].
+pub fn emit_evaluating(
+    unit: &MirModule,
+    defs: &Defs<'_>,
+    lazy: &BTreeSet<ModuleId>,
+) -> Result<Record, Ice> {
+    emit_with(unit, defs, Some(lazy))
+}
+
+fn emit_with(
+    unit: &MirModule,
+    defs: &Defs<'_>,
+    lazy: Option<&BTreeSet<ModuleId>>,
+) -> Result<Record, Ice> {
     let mut cx = Unit::new(unit, defs);
+    cx.lazy = lazy;
     let mut items = Vec::new();
     types::emit(&mut cx, &mut items)?;
     for f in &unit.functions {
@@ -79,6 +104,14 @@ pub fn entry_name(kind: EntryKind, module: &str) -> String {
         EntryKind::Const(def) => names::made(module, &format!("const${}", def.index.index())),
         EntryKind::Repl(n) => names::made("", &format!("repl${n}")),
     }
+}
+
+/// The name of the item that is the initializer of the constant `def` of
+/// `module`, in the code that evaluates constants through the JS back end
+/// (D-2448).
+#[must_use]
+pub fn initializer_name(module: &str, def: DefId) -> String {
+    names::made(module, &format!("init${}", def.index.index()))
 }
 
 /// The name of the item that holds the constant `item` of `module`. The link
@@ -124,6 +157,10 @@ struct Unit<'a> {
     /// The name of each static object.
     statics: Vec<Box<str>>,
     symbols: Symbols,
+    /// The modules whose constants code reads through their slots, which
+    /// evaluate them when first read: the code that evaluates constants
+    /// through the JS back end (D-2448). `None` in a program.
+    lazy: Option<&'a BTreeSet<ModuleId>>,
 }
 
 /// What is collected while one item is built.
@@ -206,6 +243,7 @@ impl<'a> Unit<'a> {
             functions: mir.function_index(),
             statics,
             symbols: Symbols::default(),
+            lazy: None,
         }
     }
 
@@ -276,12 +314,12 @@ impl<'a> Unit<'a> {
                 let origin = &self.mir.name(origin)?.item;
                 names::made(&self.mir.path, &format!("{infix}{origin}$for{index}"))
             }
+            FnKey::ConstInit(def) => initializer_name(&self.mir.name(def)?.module, def),
             FnKey::ValueShim(_)
             | FnKey::Closure { .. }
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
             | FnKey::ModCons { .. }
-            | FnKey::ConstInit(_)
             | FnKey::Trampoline(_) => return Ok(None),
         }))
     }

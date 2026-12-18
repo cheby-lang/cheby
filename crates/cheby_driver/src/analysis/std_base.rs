@@ -781,7 +781,7 @@ pub fn materialize_std(build: BuildId) -> Result<PathBuf, Error> {
         Ok(None) => why.push("no cache root is set".to_owned()),
         Err(error) => why.push(error.to_string()),
     }
-    let dir = std::env::temp_dir().join(format!("cheby-std-{hex}"));
+    let dir = crate::temp_dir().join(format!("cheby-std-{hex}"));
     match materialize_std_at(&dir) {
         Ok(()) => Ok(dir),
         Err(error) => {
@@ -815,7 +815,7 @@ pub(crate) fn materialize_std_at(dir: &Path) -> Result<(), Error> {
         let mut name = path.file_name().unwrap_or_default().to_owned();
         name.push(format!(
             ".{}.{}.tmp",
-            std::process::id(),
+            crate::process_id(),
             TEMPS.fetch_add(1, Ordering::Relaxed)
         ));
         let tmp = path.with_file_name(name);
@@ -857,6 +857,7 @@ fn write_read_only(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Sets or clears the read-only flag of `path`.
+#[cfg(not(target_os = "wasi"))]
 fn set_read_only(path: &Path, read_only: bool) -> std::io::Result<()> {
     let mut permissions = std::fs::metadata(path)?.permissions();
     #[cfg(unix)]
@@ -867,6 +868,17 @@ fn set_read_only(path: &Path, read_only: bool) -> std::io::Result<()> {
     #[cfg(not(unix))]
     permissions.set_readonly(read_only);
     std::fs::set_permissions(path, permissions)
+}
+
+/// WASI preview 1 has no permissions, so the files stay writable there: the
+/// playground's in-memory file system, which only the page's server reads.
+#[cfg(target_os = "wasi")]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on the other targets"
+)]
+fn set_read_only(_path: &Path, _read_only: bool) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Creates `dir` and its missing parents, owner-only on Unix, as the

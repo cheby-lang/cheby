@@ -221,7 +221,7 @@ fn beside(dir: &Path, what: &str) -> PathBuf {
     let name = dir
         .file_name()
         .map_or_default(|name| name.to_string_lossy().into_owned());
-    dir.with_file_name(format!(".{name}.{what}-{}-{n}", std::process::id()))
+    dir.with_file_name(format!(".{name}.{what}-{}-{n}", crate::process_id()))
 }
 
 fn failed(what: &str, path: &Path, e: &std::io::Error) -> Error {

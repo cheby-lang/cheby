@@ -95,11 +95,15 @@ pub use cheby_mir::Profile;
 pub use cheby_package::{EXTENSION, is_valid_name, module_file, suggest_name};
 pub use cheby_package::{Kind, Target};
 pub use fix::{AppliedFix, apply_fixes};
-pub use js::{Host, JsOutput, JsProgram, PreparedJs, build_js, prepare_run_js};
+pub use js::{
+    Host, JsEvaluator, JsOutput, JsProgram, PreparedJs, build_js, evaluate_constants_with,
+    prepare_run_js,
+};
 pub use test::prepare_test_file_cached;
 pub use test::{
-    ModuleTests, PreparedTests, ReportStyle, TestCounts, TestOptions, TestOutcome, TestProgram,
-    TestReport, TestResult, prepare_test, prepare_test_cached, test_std, test_std_in,
+    ModuleTests, PageTest, PageTests, PreparedTests, ReportStyle, TestCounts, TestOptions,
+    TestOutcome, TestProgram, TestReport, TestResult, prepare_test, prepare_test_cached,
+    prepare_test_page_cached, test_std, test_std_in,
 };
 
 /// What a command reads and writes in the build cache (D-956 to D-965):
@@ -603,6 +607,27 @@ pub fn configure_jobs(jobs: Option<NonZeroUsize>) -> Result<(), Error> {
     }
 }
 
+/// This process's ID, which names temporary files. WASI has none, and the
+/// browser build of the compiler is the only process that uses its files
+/// (the playground spike), so it is 0 there.
+/// The directory for temporary files: `std::env::temp_dir`, which WASI
+/// lacks, so there `TMPDIR`, else `/tmp`, which the host provides (the
+/// playground spike).
+#[must_use]
+pub fn temp_dir() -> PathBuf {
+    #[cfg(target_family = "wasm")]
+    return std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    #[cfg(not(target_family = "wasm"))]
+    std::env::temp_dir()
+}
+
+pub(crate) fn process_id() -> u32 {
+    #[cfg(target_family = "wasm")]
+    return 0;
+    #[cfg(not(target_family = "wasm"))]
+    std::process::id()
+}
+
 /// The number of threads the system can run in parallel, 1 if unknown.
 fn available_parallelism() -> usize {
     std::thread::available_parallelism().map_or(1, NonZeroUsize::get)
@@ -713,10 +738,16 @@ fn check_inner(
     // when the front end reported no error, so constant evaluation never
     // sees an ill-typed program. Unresolved native symbols are not
     // reported (D-532); a constant that calls one is E0077.
-    if let Some((front, _)) = front.filter(|_| !out.has_errors())
-        && let Err(diagnostics) =
-            backend::build(&front, &out.sources, backend::Roots::Constants, false)?
-    {
+    // A compiler without native code evaluates them through the JS back end
+    // (D-2448, D-2458).
+    let Some((front, _)) = front.filter(|_| !out.has_errors()) else {
+        return Ok(out);
+    };
+    let failed = match js::consteval::evaluator() {
+        Some(evaluator) => js::check_constants(origin.root(), &front, &out, cache, evaluator)?,
+        None => backend::build(&front, &out.sources, backend::Roots::Constants, false)?.map(drop),
+    };
+    if let Err(diagnostics) = failed {
         report_back_end(&mut out, diagnostics);
     }
     Ok(out)

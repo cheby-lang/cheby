@@ -570,7 +570,7 @@ impl BodyCx<'_, '_> {
 /// constant is E0075 at its caller (D-1660). `bigint`'s results have one
 /// form on every target (D-2104, D-2110). `digest`'s hashes are the same
 /// bytes on every target (D-2136).
-const CONST_SAFE_MODULES: [&str; 19] = [
+pub const CONST_SAFE_MODULES: [&str; 19] = [
     "list", "map", "set", "string", "bytes", "int", "float", "f32", "i8", "i16", "i32", "i64",
     "u8", "u16", "u32", "u64", "option", "bigint", "digest",
 ];

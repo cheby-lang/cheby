@@ -1213,6 +1213,12 @@ const messageOf = (e) => {
  * tells the `Promise`.
  */
 export const $await = (promise, name, location) => {
+  // Constant evaluation runs no fiber, and its host wants the value at once
+  // (D-2459).
+  if (running === null) {
+    Promise.resolve(promise).catch(() => {});
+    throw new $Panic(`${name} waits for the host, and a constant cannot wait on this host`, location);
+  }
   const w = current();
   Promise.resolve(promise).then(
     (value) => wake(w, value),

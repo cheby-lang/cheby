@@ -245,6 +245,13 @@ impl<'a> Builder<'_, 'a> {
         if is_function {
             self.know(l, vec![Atom::Item(symbol)]);
         }
+        if self.cx.lazy.is_some_and(|lazy| lazy.contains(&def.module)) {
+            // The constant's slot, which evaluates it when first read
+            // (D-2448).
+            let read = self.cx.runtime("consteval.mjs", "$cv")?;
+            let value = Expr::Call(Box::new(Expr::Sym(read)), vec![Expr::Sym(symbol)]);
+            return self.boxed(value, repr);
+        }
         self.boxed(Expr::Sym(symbol), repr)
     }
 

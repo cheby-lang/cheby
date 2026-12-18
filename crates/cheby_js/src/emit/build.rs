@@ -264,6 +264,7 @@ impl<'c, 'a> Builder<'c, 'a> {
     /// The statements of the function, and whether they read the function
     /// value that runs.
     fn run(mut self) -> Result<(Block, bool), Ice> {
+        self.tick()?;
         self.tree(self.cfg.entry)?;
         self.flush()?;
         let body = std::mem::take(&mut self.out);
@@ -624,9 +625,25 @@ impl<'c, 'a> Builder<'c, 'a> {
         }
         let body = self.capture(|b| {
             b.owned.written = None;
+            b.tick()?;
             b.body(n)
         })?;
         self.emit(StmtKind::Loop(label, body))
+    }
+
+    /// In code that evaluates constants (D-2448), a call of `$tick`, which
+    /// ends an evaluation that runs past its time limit (D-2458). Every
+    /// function entry and every turn of a loop has one, as on native, whose
+    /// watchdog interrupts at function entries and tail calls.
+    fn tick(&mut self) -> Result<(), Ice> {
+        if self.cx.lazy.is_none() {
+            return Ok(());
+        }
+        let tick = self.cx.runtime("consteval.mjs", "$tick")?;
+        self.emit(StmtKind::Expr(Expr::Call(
+            Box::new(Expr::Sym(tick)),
+            Vec::new(),
+        )))
     }
 
     fn body(&mut self, n: usize) -> Result<(), Ice> {

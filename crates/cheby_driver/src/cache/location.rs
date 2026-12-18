@@ -175,7 +175,7 @@ impl Store {
                 },
             },
         };
-        let store = Self::temporary(&std::env::temp_dir(), build)?;
+        let store = Self::temporary(&crate::temp_dir(), build)?;
         Ok((store, Some(fallback)))
     }
 
@@ -189,7 +189,7 @@ impl Store {
         let mut last = None;
         for _ in 0..64 {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = base.join(format!("cheby-cache-{}-{n}", std::process::id()));
+            let dir = base.join(format!("cheby-cache-{}-{n}", crate::process_id()));
             let mut builder = fs::DirBuilder::new();
             set_private(&mut builder);
             match builder.create(&dir) {
@@ -226,7 +226,7 @@ fn sweep_dead_temporaries(base: &Path) {
     // SAFETY: `geteuid` takes no arguments, cannot fail and touches no
     // memory of ours.
     let euid = unsafe { libc::geteuid() };
-    let own = std::process::id();
+    let own = crate::process_id();
     for entry in entries.flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(temporary_pid) else {
             continue;

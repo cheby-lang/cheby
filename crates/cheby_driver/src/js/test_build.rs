@@ -51,15 +51,62 @@ pub(crate) fn build(
         },
         cache,
     };
-    match build.tests(roots) {
-        Ok(tree) => Ok(Ok(tree)),
+    match build.tests(roots, None) {
+        Ok(Made::Directory { files, .. }) => Ok(Ok(files)),
+        Ok(Made::Nothing | Made::Bundle { .. }) => {
+            Err(Ice::new("a test build gave no directory").into())
+        }
+        Err(Failure::Diagnostics(diagnostics)) => Ok(Err(diagnostics)),
+        Err(Failure::Error(error)) => Err(error),
+    }
+}
+
+/// [`build`] for a host without a test process, such as a browser page
+/// (D-2457): one ES module whose `run` runs the tests through
+/// `runtime-js/testpage.mjs`. `sessions` holds the JSON of each test's
+/// session, as `std/property.mjs` reads it.
+///
+/// # Errors
+///
+/// As [`build`].
+pub(crate) fn build_page(
+    root: &std::path::Path,
+    front: &Frontend,
+    out: &CheckOutput,
+    roots: &[TestRoot<'_>],
+    sessions: &[String],
+    profile: Profile,
+    cache: Option<&Cache>,
+) -> Result<Result<String, Vec<cheby_diag::Diagnostic>>, crate::Error> {
+    let build = Build {
+        root,
+        front,
+        out,
+        mir: crate::backend::mir_options_for(profile)?,
+        wanted: Wanted {
+            library: false,
+            js: JsOutput {
+                bundle: true,
+                ..JsOutput::default()
+            },
+            maps: link::Maps::None,
+        },
+        cache,
+    };
+    match build.tests(roots, Some(sessions)) {
+        Ok(Made::Bundle { text, .. }) => Ok(Ok(text)),
+        Ok(Made::Nothing | Made::Directory { .. }) => {
+            Err(Ice::new("a page's test build gave no bundle").into())
+        }
         Err(Failure::Diagnostics(diagnostics)) => Ok(Err(diagnostics)),
         Err(Failure::Error(error)) => Err(error),
     }
 }
 
 impl Build<'_> {
-    fn tests(&self, roots: &[TestRoot<'_>]) -> Result<Tree, Failure> {
+    /// The program of the tests `roots`: a directory for a test host, or
+    /// with `sessions` a page's bundle.
+    fn tests(&self, roots: &[TestRoot<'_>], sessions: Option<&[String]>) -> Result<Made, Failure> {
         let front = self.front;
         let requests: Vec<EntryRequest<'_>> = roots
             .iter()
@@ -111,6 +158,14 @@ impl Build<'_> {
         all.extend(self.constants(&wanted, first)?);
         let embedded = |place: &str| embedded::find(place).map(str::to_owned);
         let mut files = self.files(&embedded)?;
+        if let Some(sessions) = sessions {
+            let rows: Vec<(String, String, String)> = items
+                .into_iter()
+                .zip(sessions)
+                .map(|((id, item), session)| (id, item, session.clone()))
+                .collect();
+            return self.link(&all, &link::Entry::PageTests(&rows), &mut files);
+        }
         for place in [HOST, WATCH] {
             files
                 .add_embedded(place)
@@ -127,7 +182,10 @@ impl Build<'_> {
                         link::TESTS
                     ),
                 );
-                Ok(files)
+                Ok(Made::Directory {
+                    files,
+                    maps: Tree::new(),
+                })
             }
             Made::Nothing | Made::Bundle { .. } => {
                 Err(Ice::new("a test build gave no directory").into())

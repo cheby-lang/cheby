@@ -65,6 +65,7 @@
 //! reported (D-677). The lowest soft limit is the watermark the slot is
 //! given back with. An isolated entry's soft limit is its hard limit.
 
+#[cfg(not(target_family = "wasm"))]
 use std::mem::offset_of;
 use std::ptr;
 use std::sync::Arc;
@@ -204,14 +205,22 @@ pub struct ExecCtx {
     pub(crate) context: FiberContext,
 }
 
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, stack_limit) == 0 && abi::CTX_STACK_LIMIT == 0);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, mode) == 8 && abi::CTX_MODE == 8);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, unwind) == 12 && abi::CTX_UNWIND == 12);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, wait_frame) == 16 && abi::CTX_WAIT_FRAME == 16);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, alloc_cache) == 24 && abi::CTX_ALLOC_CACHE == 24);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, alloc_result) == 32 && abi::CTX_ALLOC_RESULT == 32);
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, frame_size) == 40 && abi::CTX_FRAME_SIZE == 40);
 // The generated-code view ends at 48: the Rust part starts there.
+#[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, reasons) == 48);
 
 /// What a new fiber control block starts with.

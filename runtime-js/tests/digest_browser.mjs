@@ -13,8 +13,9 @@ const show = (data) => {
   console.log(Array.from($u8(data), (byte) => byte.toString(16).padStart(2, "0")).join(""));
 };
 
+const data = bytes.from_string("hello, world");
+
 const main = function* () {
-  const data = bytes.from_string("hello, world");
   const inPieces = (hasher) => {
     const started = digest.sys_update(hasher, bytes.slice(data, 0, 5));
     return digest.sys_finish(digest.sys_update(started, bytes.slice(data, 5, 12)));
@@ -31,3 +32,11 @@ const main = function* () {
 
 const outcome = await startRun(fn(main));
 if (outcome.kind !== "value") console.error(outcome);
+
+// Outside a run, as when a constant is evaluated, nothing can wait (D-2459).
+try {
+  digest.sys_hash(256, data);
+  console.log("no panic");
+} catch (error) {
+  console.log(error.message);
+}

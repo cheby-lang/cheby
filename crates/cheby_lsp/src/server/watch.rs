@@ -31,10 +31,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+#[cfg(not(target_family = "wasm"))]
+use std::time::Duration;
+use std::time::SystemTime;
 
 use cheby_driver::analysis::PackageKind;
-use crossbeam_channel::{Receiver, Sender, select, tick};
+use crossbeam_channel::{Receiver, Sender};
+#[cfg(not(target_family = "wasm"))]
+use crossbeam_channel::{select, tick};
 use lsp_types::{DidChangeWatchedFilesParams, FileChangeType};
 use serde_json::{Value, json};
 
@@ -47,6 +51,7 @@ use crate::analysis_thread::Changed;
 use crate::text::uri::{normalize, path_to_uri, uri_to_path};
 
 /// How often a package with no watcher is swept (D-1374).
+#[cfg(not(target_family = "wasm"))]
 const SWEEP_EVERY: Duration = Duration::from_secs(2);
 
 /// The deepest `src/` nesting a sweep walks, as package discovery does.
@@ -412,12 +417,30 @@ struct Sweeper {
 impl Sweeper {
     /// Starts the `cheby-sweep` thread. It ends when the sweeper is
     /// dropped.
+    #[cfg(not(target_family = "wasm"))]
     fn spawn() -> std::io::Result<Self> {
         let (roots_tx, roots_rx) = crossbeam_channel::unbounded::<SweepList>();
         let (found_tx, found_rx) = crossbeam_channel::unbounded::<Swept>();
         std::thread::Builder::new()
             .name("cheby-sweep".to_owned())
             .spawn(move || sweep_loop(&roots_rx, &found_tx))?;
+        Ok(Self {
+            roots: roots_tx,
+            found: found_rx,
+            sent: Vec::new(),
+        })
+    }
+
+    /// A sweeper with no thread, which never finds a change, for a host
+    /// whose files change only through the client (the playground spike).
+    #[cfg(target_family = "wasm")]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the signature of the thread's version"
+    )]
+    fn spawn() -> std::io::Result<Self> {
+        let (roots_tx, _) = crossbeam_channel::unbounded::<SweepList>();
+        let (_, found_rx) = crossbeam_channel::unbounded::<Swept>();
         Ok(Self {
             roots: roots_tx,
             found: found_rx,
@@ -456,6 +479,7 @@ type Stamps = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
 /// The sweep thread's loop. A root's first stamps come with it, taken when
 /// it was added ([`Sweeper::set`]), so a change is one against what the
 /// session's run at that open read.
+#[cfg(not(target_family = "wasm"))]
 fn sweep_loop(roots: &Receiver<SweepList>, found: &Sender<Swept>) {
     let mut known: BTreeMap<SweepRoot, Stamps> = BTreeMap::new();
     let ticks = tick(SWEEP_EVERY);
@@ -543,6 +567,7 @@ fn walk(dir: &Path, depth: usize, found: &mut Stamps) {
 
 /// Every path whose stamp differs between `old` and `new`, or that is in
 /// one of them only.
+#[cfg(not(target_family = "wasm"))]
 fn differences(old: &Stamps, new: &Stamps) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = new
         .iter()

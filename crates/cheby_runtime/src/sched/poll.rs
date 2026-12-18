@@ -99,8 +99,10 @@ impl Poller for MioPoller {
 }
 
 /// The `mio` waker.
+#[cfg(not(target_family = "wasm"))]
 struct MioWake(mio::Waker);
 
+#[cfg(not(target_family = "wasm"))]
 impl PollWake for MioWake {
     fn wake(&self) -> io::Result<()> {
         self.0.wake()
@@ -145,6 +147,14 @@ impl Driver {
     ///
     /// The system's error if the poller, the waker or the registry's clone
     /// cannot be made.
+    #[cfg(target_family = "wasm")]
+    pub(super) fn new() -> io::Result<Self> {
+        // WASI's poller has no waker; the browser build of the compiler never
+        // runs the runtime (the playground spike).
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn new() -> io::Result<Self> {
         let poll = mio::Poll::new()?;
         let waker = mio::Waker::new(poll.registry(), WAKE_TOKEN)?;
