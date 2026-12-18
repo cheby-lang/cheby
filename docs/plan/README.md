@@ -642,6 +642,13 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2454    | The site ships the records of std that a run of the module opens, found by `trim.mjs`               |
 | D-2455    | A compiler without native code evaluates constants with a JS program that its host runs             |
 | D-2456    | The playground edits packages of several modules, with arguments, environment and input             |
+| D-2457    | Tests built for a page: one ES module whose `run` runs them                                         |
+| D-2458    | Constants evaluated through JS: the time limit, every failure, `cheby check`                        |
+| D-2459    | A constant cannot wait for the host: such a kernel panics in constant evaluation                    |
+| D-2460    | The playground has its own repository, with cheby and tree-sitter-cheby as submodules               |
+| D-2461    | The site: Learn, a track of exercises whose tests run on the page, Playground and Docs              |
+| D-2462    | The site highlights with tree-sitter-cheby's queries through `web-tree-sitter`                      |
+| D-2463    | The page checks its constants beside the browser's language server                                  |
 
 ## Open questions
 
