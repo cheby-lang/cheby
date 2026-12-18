@@ -330,7 +330,7 @@ pub(crate) fn std_dirs(build: BuildId) -> Vec<PathBuf> {
     if let Ok(Some(root)) = cache_root(&CacheEnv::from_process()) {
         dirs.push(root.join("lsp").join("std-src").join(&hex));
     }
-    dirs.push(std::env::temp_dir().join(format!("cheby-std-{hex}")));
+    dirs.push(cheby_driver::temp_dir().join(format!("cheby-std-{hex}")));
     let mut all = Vec::new();
     for dir in dirs {
         let dir = normalize(&std::path::absolute(&dir).unwrap_or(dir));

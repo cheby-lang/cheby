@@ -266,11 +266,27 @@ impl std::fmt::Debug for Server {
 ///
 /// The analysis thread could not be started.
 pub(crate) fn serve(connection: Connection, options: ServerOptions) -> Result<Ended, String> {
-    let Some((id, params)) = handshake_start(&connection) else {
-        return Ok(Ended {
+    Ok(match start(connection, options)? {
+        Some(server) => server.main_loop(),
+        None => Ended {
             code: 1,
             joinable: true,
-        });
+        },
+    })
+}
+
+/// The server after `initialize`, answered, or `None` when the client
+/// sends `exit` or ends its input first.
+///
+/// # Errors
+///
+/// The analysis thread could not be started.
+pub(crate) fn start(
+    connection: Connection,
+    options: ServerOptions,
+) -> Result<Option<Server>, String> {
+    let Some((id, params)) = handshake_start(&connection) else {
+        return Ok(None);
     };
     let (jobs, events) = analysis_thread::spawn(Arc::new(Globals::new()))
         .map_err(|e| format!("cannot start the analysis thread: {e}"))?;
@@ -328,7 +344,7 @@ pub(crate) fn serve(connection: Connection, options: ServerOptions) -> Result<En
         test: TestSwitches::default(),
     };
     server.initialize(id);
-    Ok(server.main_loop())
+    Ok(Some(server))
 }
 
 /// Waits for `initialize`. A request before it is answered
@@ -471,13 +487,64 @@ impl Server {
                 }
                 recv(timer) -> _ => {}
             }
-            self.expire_parked();
-            self.schedule();
-            self.end_idle_sessions();
-            self.sync_sweeps();
-            self.schedule_children();
-            self.send_ownership_status();
-            self.send_idle();
+            self.after_turn();
+        }
+    }
+
+    /// The work of the loop after each message, event or deadline.
+    fn after_turn(&mut self) {
+        self.expire_parked();
+        self.schedule();
+        self.end_idle_sessions();
+        self.sync_sweeps();
+        self.schedule_children();
+        self.send_ownership_status();
+        self.send_idle();
+    }
+
+    /// The loop of a host with no threads, such as a browser (the
+    /// playground spike): handles everything that has arrived, and runs the
+    /// analysis and the queries it queues, until nothing is left. `Ok`
+    /// gives the time until the next deadline, when the host calls it
+    /// again; `Err` that the server has ended.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn turn(&mut self) -> Result<Option<std::time::Duration>, Ended> {
+        loop {
+            if self.closed {
+                return Err(self.ended(false));
+            }
+            let mut any = false;
+            while let Ok(message) = self.connection.receiver.try_recv() {
+                any = true;
+                if self.on_message(message) {
+                    return Err(self.ended(true));
+                }
+                self.after_turn();
+            }
+            while let Ok(event) = self.events.try_recv() {
+                any = true;
+                self.on_event(event);
+                self.after_turn();
+            }
+            while let Ok(done) = self.query_done.try_recv() {
+                any = true;
+                self.on_query_done(done);
+                self.after_turn();
+            }
+            self.after_turn();
+            // What the loop's work queued, such as a job when a debounce
+            // ends, runs before the turn ends.
+            any |= analysis_thread::pump();
+            any |= pool::pump();
+            if !any {
+                let next = self
+                    .next_deadline()
+                    .into_iter()
+                    .chain(self.session_deadline())
+                    .chain(self.children.deadline())
+                    .min();
+                return Ok(next.map(|at| at.saturating_duration_since(std::time::Instant::now())));
+            }
         }
     }
 

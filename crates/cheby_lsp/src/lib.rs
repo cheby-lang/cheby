@@ -94,6 +94,82 @@ pub fn run(options: ServerOptions) -> ExitCode {
     }
 }
 
+/// The server in a host with no threads, such as a browser (the playground
+/// spike). The host hands it the client's messages with [`Inline::send`]
+/// and calls [`Inline::turn`], which runs the analysis and the queries on
+/// the caller's thread and gives what the server sent.
+#[cfg(target_family = "wasm")]
+pub struct Inline {
+    server: Option<server::Server>,
+    client: Connection,
+}
+
+/// What one [`Inline::turn`] gave.
+#[cfg(target_family = "wasm")]
+#[derive(Debug)]
+pub struct Turn {
+    /// What the server sent, in order.
+    pub sent: Vec<lsp_server::Message>,
+    /// The time until the server next wants a turn, when it has a
+    /// deadline.
+    pub wake: Option<std::time::Duration>,
+    /// The server has ended, with this status.
+    pub ended: Option<u8>,
+}
+
+#[cfg(target_family = "wasm")]
+impl std::fmt::Debug for Inline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inline")
+            .field("running", &self.server.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Inline {
+    /// Starts the server on `initialize`, the client's first message.
+    ///
+    /// # Errors
+    ///
+    /// A message when the server cannot start, or when `initialize` is
+    /// some other message.
+    pub fn start(initialize: lsp_server::Message, options: ServerOptions) -> Result<Self, String> {
+        if !matches!(&initialize, lsp_server::Message::Request(r) if r.method == "initialize") {
+            return Err("the first message must be `initialize`".to_owned());
+        }
+        let (server_side, client) = Connection::memory();
+        client
+            .sender
+            .send(initialize)
+            .map_err(|e| format!("cannot send `initialize`: {e}"))?;
+        let server = server::start(server_side, options)?;
+        Ok(Self { server, client })
+    }
+
+    /// Hands the server one message of the client's.
+    pub fn send(&self, message: lsp_server::Message) {
+        let _ = self.client.sender.send(message);
+    }
+
+    /// Handles everything sent so far.
+    pub fn turn(&mut self) -> Turn {
+        let (wake, ended) = match self.server.as_mut().map(server::Server::turn) {
+            Some(Ok(wake)) => (wake, None),
+            Some(Err(ended)) => {
+                self.server = None;
+                (None, Some(ended.code))
+            }
+            None => (None, Some(1)),
+        };
+        Turn {
+            sent: self.client.receiver.try_iter().collect(),
+            wake,
+            ended,
+        }
+    }
+}
+
 /// The server over any connection, for tests in process.
 ///
 /// # Errors

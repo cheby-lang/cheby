@@ -35,6 +35,7 @@ use crate::text::uri::{UriMap, normalize, uri_to_path};
 
 /// A query thread's stack: handlers recurse over trees and THIR, as the
 /// compiler does (D-601). It reserves address space only.
+#[cfg(not(target_family = "wasm"))]
 const STACK_SIZE: usize = 256 << 20;
 
 /// What a request reads besides its target, as the main loop had it when
@@ -129,6 +130,7 @@ impl QueryPool {
     /// # Errors
     ///
     /// The error of a thread that cannot be started.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn spawn() -> std::io::Result<(Self, Receiver<QueryDone>)> {
         let (job_tx, job_rx) = crossbeam_channel::unbounded::<QueryJob>();
         let (done_tx, done_rx) = crossbeam_channel::unbounded::<QueryDone>();
@@ -145,6 +147,17 @@ impl QueryPool {
         Ok((Self { jobs: job_tx }, done_rx))
     }
 
+    /// The pool of a host with no threads, such as a browser (the
+    /// playground spike): [`pump`] runs the jobs queued so far on the
+    /// caller's thread.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn spawn() -> std::io::Result<(Self, Receiver<QueryDone>)> {
+        let (job_tx, job_rx) = crossbeam_channel::unbounded::<QueryJob>();
+        let (done_tx, done_rx) = crossbeam_channel::unbounded::<QueryDone>();
+        INLINE.with_borrow_mut(|inline| *inline = Some((job_rx, done_tx)));
+        Ok((Self { jobs: job_tx }, done_rx))
+    }
+
     /// Queues `job`. `Err` gives it back when every thread has gone, which
     /// a contained panic never causes.
     pub(crate) fn send(&self, job: QueryJob) -> Result<(), Box<QueryJob>> {
@@ -152,8 +165,28 @@ impl QueryPool {
     }
 }
 
+#[cfg(target_family = "wasm")]
+thread_local! {
+    static INLINE: std::cell::RefCell<Option<(Receiver<QueryJob>, Sender<QueryDone>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the queries queued so far. True when there was one.
+#[cfg(target_family = "wasm")]
+pub(crate) fn pump() -> bool {
+    INLINE.with_borrow(|inline| {
+        let Some((jobs, done)) = inline.as_ref() else {
+            return false;
+        };
+        let queued: Vec<QueryJob> = jobs.try_iter().collect();
+        let any = !queued.is_empty();
+        serve(queued, done);
+        any
+    })
+}
+
 /// One thread's loop.
-fn serve(jobs: &Receiver<QueryJob>, done: &Sender<QueryDone>) {
+fn serve(jobs: impl IntoIterator<Item = QueryJob>, done: &Sender<QueryDone>) {
     for job in jobs {
         let id = job.id.clone();
         let method = job.route.method;
