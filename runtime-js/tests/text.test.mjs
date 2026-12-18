@@ -196,6 +196,7 @@ test("an HMAC in pieces is that of the whole", () => {
   }
 });
 
+// A hash outside a run panics there (D-2459).
 test("a browser gives the same digests", () => {
   const script = fileURLToPath(new URL("digest_browser.mjs", import.meta.url));
   const { stdout, stderr } = spawnSync(process.execPath, [script], { encoding: "utf8" });
@@ -205,6 +206,7 @@ test("a browser gives the same digests", () => {
     const keyed = (key) => hex(digest.sys_hmac(code, bytes.from_string(key), data));
     return [hash, hash, keyed("key"), keyed("key"), keyed("")];
   });
+  expected.push("digest::hash waits for the host, and a constant cannot wait on this host");
   assert.deepEqual(stdout.trim().split("\n"), expected, stderr);
 });
 
