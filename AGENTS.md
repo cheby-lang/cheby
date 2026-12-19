@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## What this repository is
 
-The home of the Cheby programming language and its reference implementation, in the phase before 1.0. Milestones M1, the single-fiber core, M2, the runtime, M3, AOT output and the build cache, M4, the JavaScript backend, and M5, the tooling, are done (see the `Status` sections of `docs/plan/m1-core.md`, `docs/plan/m2-runtime.md`, `docs/plan/m3-aot-and-cache.md`, `docs/plan/m4-js.md` and `docs/plan/m5-tooling.md`). M6, v1 readiness, is in progress, and `tests/milestone` names it: `docs/plan/m6-v1.md` lists its workstreams.
+The home of the Cheby programming language and its reference implementation, in the phase before 1.0. Milestones M1, the single-fiber core, M2, the runtime, M3, AOT output and the build cache, M4, the JavaScript backend, and M5, the tooling, are done (see the `Status` sections of `docs/plan/m1-core.md`, `docs/plan/m2-runtime.md`, `docs/plan/m3-aot-and-cache.md`, `docs/plan/m4-js.md` and `docs/plan/m5-tooling.md`). M6, the 1.0 candidate, is in progress, and `tests/milestone` names it: `docs/plan/m6-v1.md` lists its lanes and packages. M7, the 1.0 release, follows it: `docs/plan/m7-release.md`.
 
 Design documents:
 
@@ -12,7 +12,7 @@ Design documents:
 - `docs/adr/`: ADRs for the significant decisions, `NNNN-kebab-slug.md`.
 - `docs/spec/`: the language specification, one chapter per file, with the grammar in Appendix A.
 - `docs/stdlib/`: the standard-library specification, one file per module (D-220).
-- `docs/plan/`: the implementation plan, milestones M0-M6. Each milestone file has a `Status` section.
+- `docs/plan/`: the implementation plan, milestones M0-M7. Each milestone file has a `Status` section.
 - `docs/examples/`: 37 example programs with their goldens, the conformance suite (D-275).
 - `docs/diagnostics/`: one explanation per diagnostic code, `E0001.md` and `W0001.md` onward (D-420).
 - `docs/guide/agents.md`: the guide for coding agents that `cheby guide` prints and `cheby new` writes as `AGENTS.md` (D-1952).
@@ -108,7 +108,7 @@ Follow `docs/plan/`, especially `architecture.md`, `testing.md` and the file of 
 - The locality rule (D-246): type-checking a module may use only the interfaces of its dependencies, never their bodies.
 - The parser is hand-written over a lossless CST (D-272, D-280).
 - Gaps found while implementing go into the decision log and the spec before the code relies on an answer. Never resolve them with ad-hoc compiler behavior.
-- Plan-level open questions in `docs/plan/README.md` (OQ-P12 and OQ-P14) need a decision before the tasks that depend on them start.
+- Plan-level open questions in `docs/plan/README.md` need a decision before the tasks that depend on them start. OQ-P12 is the one left, and D-2483 says how it closes.
 
 ### Building and testing
 
