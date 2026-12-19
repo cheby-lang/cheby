@@ -8,6 +8,7 @@ A **package** is the unit of distribution and versioning. It is a directory with
 - A package name is a `LOWER` identifier. The name `std` is reserved for the standard library (D-058).
 - Inside a package, the first segment of its module paths is its own `name` from the manifest (D-111, D-142). Another package imports those modules with the key it gave the package in its own manifest ([§13.3](13-tooling.md#133-manifest)), so a dependency's own name need not be unique in a build (D-238), except that two path dependencies of one major must differ in name (D-1857).
 - A package depends on other packages through its manifest ([§13.3](13-tooling.md#133-manifest)). Dependency cycles between packages are a compile error.
+- A package has a set of **capabilities**, which its manifest declares and which says what its own code may reach outside the program ([§7.8](#78-capabilities)) (D-2496).
 - The package is the **opacity boundary**: every module of a package can see the constructors and fields of the package's types that are not `priv`, while other packages can see those of a `pub` type only if it is `exposed` (D-048, D-151, [§4.3.4](04-declarations.md#434-opacity-and-exposed)).
 
 A git dependency is identified by its git URL together with its major version (D-238). URLs are compared in their canonical form ([§13.4](13-tooling.md#134-dependencies-and-lockfile)), and two URLs are one URL exactly when their canonical forms are equal (D-468). So the same repository written in different ways, for example with or without a trailing `.git` or `/`, with the host name in a different case, or over `https://` and as an scp-style `git@host:path`, is one URL, while different repositories, including forks, are different packages. Different major versions of one URL are different packages, and a build may contain several of them under different dependency keys ([§13.4](13-tooling.md#134-dependencies-and-lockfile)). The major version is the first non-zero part of the version, so `0.1` and `0.2` are different majors (D-239). The package being built is identified by itself, and `std` by being the standard library (D-058).
@@ -201,3 +202,50 @@ Because the no-shadowing rule forbids a name from being bound twice in overlappi
 An unqualified name in a type resolves to a type parameter in scope, a type of the current module, an imported type, or a prelude type, in that order. In the home module of `Map`, `Set` or `Bytes`, that type is found like a type of the current module ([§7.6](#76-prelude)) (D-481).
 
 A qualified name `m::x` resolves `m` to an imported module and `x` to an item of it that is visible to the current module ([§7.3](#73-visibility)): a package-visible or `pub` item if `m` is in the same package, only a `pub` item otherwise, and never a `priv` item. A qualified constructor or type uses the same form: `shape::Circle`, `map::Map<K, V>`.
+
+## 7.8 Capabilities
+
+A package declares the **capabilities** that its own code uses, in the `capabilities` key of its manifest ([§13.3](13-tooling.md#133-manifest)) (D-2496, D-2497):
+
+| Capability    | What the package's code may do on its own                         |
+| ------------- | ----------------------------------------------------------------- |
+| `net-connect` | open a connection to another host                                 |
+| `net-listen`  | listen for connections                                            |
+| `file-read`   | open a file for reading, list a directory, read what a path names |
+| `file-write`  | create, change, rename or remove files and directories            |
+| `process`     | start another program                                             |
+| `env`         | read an environment variable                                      |
+| `foreign`     | declare foreign functions and carry native code                   |
+
+Some functions of the standard library are **gated**: each needs one capability. The standard library's specification lists them ([conventions](../stdlib/README.md#capabilities)) (D-2502).
+
+- A name in a package's source that resolves to a gated function must be in a package whose set has the function's capability. Otherwise it is a compile error (D-2496).
+- Every such name counts: in a call, a pipe stage, a capture, a function used as a value, and an item of an import. Importing the function's module does not count (D-2505).
+- Only functions that acquire are gated: those that reach outside the program from plain data, as `file::open` does from a path. A function that works on a handle, such as `file::read_line`, is not, whoever opened the handle. Nor is a function that only describes, such as `process::command` (D-2501).
+- The standard streams, the clock, randomness, the command-line arguments and the working directory need no capability (D-2497).
+- A name inside a `test` block or inside an example of a doc comment ([§13.10.1](13-tooling.md#13101-examples-in-doc-comments)) needs no capability. A function outside them that only tests call is the package's code (D-2506).
+- A package with an `@external` declaration for any target ([§12.5](12-targets-and-ffi.md#125-foreign-functions)), or with a `[native]` table ([§12.5.4](12-targets-and-ffi.md#1254-native-code-in-packages)), must declare `foreign`. The name implies no other: such a package still declares what its Cheby code names. Foreign code can do anything, so the rest of the list is no bound on such a package (D-2507).
+- The check reads the source and not one target's build. A name in an item marked `@target` ([§12.6](12-targets-and-ffi.md#126-target-specific-code)) counts on every target, so a package has one set (D-2505).
+- A declared capability that no name of the package needs is a warning, and so is `foreign` in a package without foreign code (D-2512).
+
+A declaration covers the package's own code. A package does not declare what its dependencies use, and calling a function of a dependency needs no capability, whatever that function does (D-2498). The package being built grants each of its git dependencies, direct or not, the capabilities that the dependency declares ([§13.4](13-tooling.md#134-dependencies-and-lockfile)) (D-2499).
+
+Every package declares its capabilities, a program as a library. A single file taken in place of a package ([§13.1](13-tooling.md#131-the-cheby-command)) and a REPL session have every capability. The standard library has every capability (D-2500).
+
+Capabilities are not part of any type: a function's type says nothing about them, and effects stay untracked. A handle, a function value or a closure that a package receives can be used there without a capability (D-016, D-2515).
+
+_Example:_ in a package whose manifest declares no capability, the first function is accepted and the second is not.
+
+```cheby
+import std::file
+import std::io
+
+pub fn first_line(source: file::File) -> Result<Option<String>, io::Error> {
+  file::read_line(source)
+}
+
+pub fn first_line_at(path: String) -> Result<Option<String>, io::Error> {
+  use source <- file::with_open(path) // error: `file::with_open` needs `file-read`
+  file::read_line(source)
+}
+```

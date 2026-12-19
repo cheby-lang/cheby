@@ -55,6 +55,7 @@ A type `T` **satisfies** an interface `I` when, for every function `fn f(P1, …
 - **Function types** are not declared in any module and satisfy no interface, apart from empty interfaces (D-166).
 - **Key functions.** `std::context::key` and `std::context::key_without_default` never count toward an interface, whatever their signature. A key is made only by the call that is a constant's whole initializer ([§10.11](10-concurrency.md#1011-context-values)), so a type of `std::context` whose only fitting function is one of them does not satisfy the interface (D-1593).
 - **Call-site functions.** A function of the standard library that carries `@std_call_site` ([§4.8](04-declarations.md#48-attributes)), as the log functions of `std::log` and `option::expect` do, never counts toward an interface, whatever its signature. The compiler passes such a function the place of its call, and a call through an interface has no place to pass (D-1630).
+- **Gated functions.** A function of the standard library that carries `@std_capability` ([§4.8](04-declarations.md#48-attributes)), as `process::run` and `http::send` do, never counts toward an interface, whatever its signature. A call through an interface would otherwise reach the function from a package that does not name it, and so without its capability ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2504).
 
 _Example:_ a `pub` type whose `show` is only package-visible does not satisfy `Show`, anywhere.
 

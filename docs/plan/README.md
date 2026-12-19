@@ -683,6 +683,27 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2493    | Each lane of M6 has its own branch, merged at its part of a checkpoint                              |
 | D-2494    | M6's size, about 80 packages against M3's 53, is accepted; nothing moves to M7                      |
 | D-2495    | M7's file is `m7-release.md`; `cheby verify`'s questions are M7's; other features stay aside        |
+| D-2496    | A package declares capabilities, and naming a gated std function without one is an error (ADR-0104) |
+| D-2497    | Seven names: `net-connect`, `net-listen`, `file-read`, `file-write`, `process`, `env`, `foreign`    |
+| D-2498    | A declaration covers the package's own code, not what its dependencies use                          |
+| D-2499    | The root manifest's `[grants]` grants each git package its set; a missing grant is a compile error  |
+| D-2500    | Programs declare as libraries do; a single file and the REPL have every capability                  |
+| D-2501    | Only std functions that acquire from plain data are gated; functions over handles are free          |
+| D-2502    | The 36 gated functions of `file`, `io`, `net`, `http`, `process` and `env`                          |
+| D-2503    | Std marks a gated function with the std-only attribute `@std_capability("name")`                    |
+| D-2504    | A gated function never counts toward satisfying an interface                                        |
+| D-2505    | Every name that resolves to a gated function counts, on every target; a module import is free       |
+| D-2506    | `test` blocks and doc examples need no capability                                                   |
+| D-2507    | `@external` or a `[native]` table needs `foreign`, which implies no other name                      |
+| D-2508    | `capabilities` is a list beside `targets`; `[grants]` is keyed by git URL as `[overrides]` is       |
+| D-2509    | Path dependencies declare and are listed, but need no grant                                         |
+| D-2510    | `cheby add` writes grants for packages new to the build; `cheby update` prints and writes none      |
+| D-2511    | `cheby capabilities` lists a build's packages with their sets and grants; a listing, status 0       |
+| D-2512    | Warnings for an unused capability, a wide grant and a grant of a package not in the build           |
+| D-2513    | Adding a capability needs no new major                                                              |
+| D-2514    | A missing capability is reported at the name, a missing grant at the root manifest with its chain   |
+| D-2515    | Capabilities are not effects: types are unchanged, and the Lean model gets no rule                  |
+| D-2516    | M6's F2 is seven packages, F2.1 to F2.7, about 9.5 of M3's size                                     |
 
 ## Open questions
 

@@ -4,23 +4,24 @@ Cheby ships as one `cheby` binary that contains the compiler, runtime, REPL, tes
 
 ## 13.1 The cheby command
 
-| Command                                    | Purpose                                                            | Decisions           |
-| ------------------------------------------ | ------------------------------------------------------------------ | ------------------- |
-| `cheby new <name>`                         | create a package                                                   | D-097, D-1032       |
-| `cheby check`                              | type-check the package without producing artifacts                 | D-282, D-459, D-550 |
-| `cheby build [module_path]`                | compile a module's `main`, for `native` (AOT) or `js`              | D-006, D-007, D-937 |
-| `cheby run [module_path]`                  | compile with the JIT and run a module's `main`                     | D-007, D-019, D-137 |
-| `cheby repl`                               | interactive session ([§13.5](#135-repl))                           | D-008, D-043, D-098 |
-| `cheby test`                               | run `test` blocks ([§13.6](#136-tests))                            | D-055, D-541        |
-| `cheby fmt`                                | format source files ([§13.7](#137-formatter))                      | D-079, D-1031       |
-| `cheby lsp`                                | language server over stdio ([§13.11](#1311-language-server))       | D-031               |
-| `cheby doc [path]`                         | look an API up, or generate HTML ([§13.10](#1310-documentation))   | D-078, D-1947       |
-| `cheby verify`                             | prove a package's contracts ([§13.14](#1314-verification))         | D-2344, D-2345      |
-| `cheby add`, `cheby update`, `cheby fetch` | manage dependencies ([§13.4](#134-dependencies-and-lockfile))      | D-044, D-097        |
-| `cheby explain <code>`                     | explain a diagnostic code ([§13.8](#138-diagnostics-and-warnings)) | D-420               |
-| `cheby guide`                              | print the guide for coding agents                                  | D-1952              |
-| `cheby completions <shell>`                | print the script that turns completion on in a shell               | D-1958, D-1959      |
-| `cheby self update`                        | replace the toolchain with a newer release                         | D-2122              |
+| Command                                    | Purpose                                                                               | Decisions           |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- | ------------------- |
+| `cheby new <name>`                         | create a package                                                                      | D-097, D-1032       |
+| `cheby check`                              | type-check the package without producing artifacts                                    | D-282, D-459, D-550 |
+| `cheby build [module_path]`                | compile a module's `main`, for `native` (AOT) or `js`                                 | D-006, D-007, D-937 |
+| `cheby run [module_path]`                  | compile with the JIT and run a module's `main`                                        | D-007, D-019, D-137 |
+| `cheby repl`                               | interactive session ([§13.5](#135-repl))                                              | D-008, D-043, D-098 |
+| `cheby test`                               | run `test` blocks ([§13.6](#136-tests))                                               | D-055, D-541        |
+| `cheby fmt`                                | format source files ([§13.7](#137-formatter))                                         | D-079, D-1031       |
+| `cheby lsp`                                | language server over stdio ([§13.11](#1311-language-server))                          | D-031               |
+| `cheby doc [path]`                         | look an API up, or generate HTML ([§13.10](#1310-documentation))                      | D-078, D-1947       |
+| `cheby verify`                             | prove a package's contracts ([§13.14](#1314-verification))                            | D-2344, D-2345      |
+| `cheby add`, `cheby update`, `cheby fetch` | manage dependencies ([§13.4](#134-dependencies-and-lockfile))                         | D-044, D-097        |
+| `cheby capabilities`                       | list the capabilities of a build's packages ([§13.4](#134-dependencies-and-lockfile)) | D-2511              |
+| `cheby explain <code>`                     | explain a diagnostic code ([§13.8](#138-diagnostics-and-warnings))                    | D-420               |
+| `cheby guide`                              | print the guide for coding agents                                                     | D-1952              |
+| `cheby completions <shell>`                | print the script that turns completion on in a shell                                  | D-1958, D-1959      |
+| `cheby self update`                        | replace the toolchain with a newer release                                            | D-2122              |
 
 `cheby build --target native` produces an executable. Object files from Cranelift are linked by a linker that the `cheby` binary carries, against link-time files that the toolchain carries too, so a package without native code is built with no C compiler, linker or SDK installed (D-088, D-2471, D-2472). `cheby build --target js` produces a directory of ES modules, or one ES module with `--bundle` (D-074, D-2255, D-2256).
 
@@ -55,7 +56,7 @@ _Note:_ the reference implementation links with the `cc` found on `PATH` and ign
 
 `cheby check --fix` applies the sure fixes of the diagnostics to the package's own files and checks again ([§13.8.2](#1382-sure-fixes-and-cheby-check---fix)) (D-1945).
 
-`cheby check`, `cheby run` and `cheby test` take a single file in place of a package: `cheby check FILE`, `cheby run FILE [-- args]` and `cheby test FILE [FILTER]`, where `FILE` is a path that ends in `.cheby` (D-1949). The file is the only module of a package that has no `cheby.toml`. The package and the module are named `script`, the version is `0.0.0`, the targets are the default ones, and there are no dependencies, so the file imports the standard library alone. No `cheby.toml` is read, also when one is above the file. `cheby run FILE` runs the file's `main`, and `cheby test FILE` its `test` blocks, whose full names start with `script`. A diagnostic names the file by the path as it was given, and `cheby check --fix FILE` writes to the file. The warning for an unused package-visible item ([§13.8](#138-diagnostics-and-warnings)) is not reported, since a single file has no other module that could use one.
+`cheby check`, `cheby run` and `cheby test` take a single file in place of a package: `cheby check FILE`, `cheby run FILE [-- args]` and `cheby test FILE [FILTER]`, where `FILE` is a path that ends in `.cheby` (D-1949). The file is the only module of a package that has no `cheby.toml`. The package and the module are named `script`, the version is `0.0.0`, the targets are the default ones, and there are no dependencies, so the file imports the standard library alone. No `cheby.toml` is read, also when one is above the file. `cheby run FILE` runs the file's `main`, and `cheby test FILE` its `test` blocks, whose full names start with `script`. A diagnostic names the file by the path as it was given, and `cheby check --fix FILE` writes to the file. The warning for an unused package-visible item ([§13.8](#138-diagnostics-and-warnings)) is not reported, since a single file has no other module that could use one. Such a file has every capability ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500).
 
 A file under the `src/` directory of a package is a module of that package and is not taken alone, since its imports of the package's modules would not resolve: naming it is a tool error that names the package (D-1949).
 
@@ -136,6 +137,7 @@ licences = ["MIT", "Apache-2.0"]
 
 kind = "program"
 targets = ["native", "js"]
+capabilities = ["net-connect", "file-read"]
 
 [dependencies]
 json = { git = "https://github.com/example/cheby-json", tag = "v1.2.0" }
@@ -143,6 +145,9 @@ json_next = { git = "https://github.com/example/cheby-json", tag = "v2.0.0" }
 other_json = { git = "https://github.com/other/cheby-json", tag = "v1.0.0" }
 http = { git = "https://github.com/example/cheby-http", rev = "4f2a9c1" }
 geometry = { path = "../geometry" }
+
+[grants]
+"https://github.com/example/cheby-http" = ["net-connect"]
 
 [const-eval]
 time-limit = "10s"
@@ -167,6 +172,7 @@ Here `json` and `json_next` are majors 1 and 2 of one repository, which are two 
 - `description` is a string, and `licences` is a list of strings.
 - `kind` is optional and is `"program"` or `"library"`. It defaults to `"program"` (D-1851).
 - `targets` is optional and lists the targets the package supports, `"native"` and/or `"js"`. It defaults to both. When present it must not be empty or name a target twice. Cross-target checks ([§12.6](12-targets-and-ffi.md#126-target-specific-code)) cover only the declared targets (D-190, D-444).
+- `capabilities` is optional and lists the capabilities that the package's own code uses ([§7.8](07-modules-and-packages.md#78-capabilities)): any of `"net-connect"`, `"net-listen"`, `"file-read"`, `"file-write"`, `"process"`, `"env"` and `"foreign"`, none of them twice. It defaults to none (D-2496, D-2508).
 - Each dependency is keyed by the name used in import paths: the key is the first segment of the dependency's module paths in this package, as in `import json_next::decode` (D-238). In v1 a dependency is a git URL plus a `tag` or a commit `rev` (D-044, D-097), or a `path`, the directory of another package (D-1856).
 - A `path` is relative to the directory of the manifest that names it and uses `/` on every platform. An absolute path, a `path` beside `git`, `tag` or `rev`, and a path that names no directory with a `cheby.toml` are compile errors (D-1862).
 - A dependency must be a library (D-1854). Its `targets` must include every target that the package naming it is checked or built for (D-1867). A package fetched from git must not have path dependencies (D-1859), but a local directory that overrides a git package may (D-1866).
@@ -176,7 +182,8 @@ Here `json` and `json_next` are majors 1 and 2 of one repository, which are two 
 - The optional `[runtime]` table sets the stack reservations of fibers on native targets ([§10.1](10-concurrency.md#101-fibers)) (D-125, D-660). `fiber-stack` is the reservation of every fiber that does not set its own, 8 MiB by default. `main-stack` is the reservation of the root fiber running `main`, of each test and of each REPL entry, 64 MiB by default in the reference implementation. A value has the form of `memory-limit`, must be from 1 MiB to 16 GiB, and is rounded up to whole pages. Only the table of the package being run, tested or built applies. In a dependency it is checked and has no effect. It has no effect on JS (D-660). An executable takes the table as it was when the executable was built, and does not read `cheby.toml` when it runs (D-927).
 - The optional `[native]` table lists the package's C sources, `sources`, and the system libraries it links, `libraries`, as [§12.5.4](12-targets-and-ffi.md#1254-native-code-in-packages) describes. It is allowed only when `targets` includes `native` (D-940).
 - The optional `[doc]` table has `output`, the directory where `cheby doc` writes its pages ([§13.10](#1310-documentation)), such as `"docs"`. It is relative to the package and must be inside it, other than the package's own directory and `src` (D-2441). In a dependency it has no effect.
-- The top-level keys are exactly `name`, `version`, `description`, `licences`, `kind`, `targets`, `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`, a dependency has only `git`, `tag` and `rev`, or only `path`, an override has only `path`, `[const-eval]` has only `time-limit` and `memory-limit`, `[doc]` has only `output`, `[runtime]` has only `fiber-stack` and `main-stack`, and `[native]` has only `sources` and `libraries`. Any other key is a compile error, so a misspelled key such as `verison` is never ignored silently (D-444, D-536, D-660, D-940, D-1851, D-1856). A value of the wrong form in `[const-eval]` or `[runtime]`, or a `[runtime]` value outside its range, is a compile error too (D-536, D-660).
+- The optional `[grants]` table maps a git URL, in a form that a dependency's `git` takes ([§13.4](#134-dependencies-and-lockfile)), to a list of capabilities in the form of `capabilities`. It grants the packages of that URL what they may declare ([§13.4](#134-dependencies-and-lockfile)). Two keys that are one URL are a compile error. Only the table of the package being checked, built, run or tested applies. In a dependency it is checked and has no effect (D-2499, D-2508).
+- The top-level keys are exactly `name`, `version`, `description`, `licences`, `kind`, `targets`, `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`, a dependency has only `git`, `tag` and `rev`, or only `path`, an override has only `path`, `[const-eval]` has only `time-limit` and `memory-limit`, `[doc]` has only `output`, `[runtime]` has only `fiber-stack` and `main-stack`, and `[native]` has only `sources` and `libraries`. Any other key is a compile error, so a misspelled key such as `verison` is never ignored silently (D-444, D-536, D-660, D-940, D-1851, D-1856, D-2508). A value of the wrong form in `[const-eval]` or `[runtime]`, or a `[runtime]` value outside its range, is a compile error too (D-536, D-660).
 
 ## 13.4 Dependencies and lockfile
 
@@ -194,6 +201,12 @@ Git dependencies are fetched directly from their URLs, and path dependencies are
 - The version of a dependency is the `version` in its `cheby.toml` at the fetched tag or commit, and it is authoritative. A tag should spell the same version, such as `v1.2.0`. For a `rev`, the version at that commit is used for version selection. Two required commits of one identity that claim the same version, or a `rev` chosen by version selection while another `rev` names a different commit, are an error reported by `cheby update` (D-238, D-1885).
 - The root manifest's table `[overrides]` maps a git URL to a local directory that replaces that package in the whole build, as in `"https://github.com/example/cheby-json" = { path = "../json" }` (D-1860). The directory's `version` must be in the major it replaces, and its `name` is free. Its locations show the git URL, and the lockfile keeps the git entry unused (D-1865).
 - The errors of a dependency's modules are reported and their warnings are not, and `--deny-warnings` is about the package itself (D-1868).
+- Every git package of a build whose set of capabilities ([§7.8](07-modules-and-packages.md#78-capabilities)) is not empty must have a grant in the `[grants]` table of the root manifest ([§13.3](#133-manifest)) that covers its set. A missing grant, or one that leaves a declared capability out, is a compile error at the root manifest, which names the package, the chain of dependencies that brings it into the build, and the line to add (D-2499, D-2514).
+- A grant covers every major of its URL in the build. A directory that overrides a git package takes that package's grant. A path dependency needs no grant (D-2499, D-2509).
+- A grant that names a capability its package does not declare, and a grant for a URL that no package of the build has, are warnings (D-2512).
+- `cheby add` writes a grant, with exactly the declared set, for each git package that it brings into the build for the first time and whose set is not empty, and prints those lines. It writes none for a package that was locked before and that it raises to a higher version. `cheby update` prints each package whose set changed, with the capabilities added and removed, and writes no grant, so a dependency that gains a capability in an update stops the build until the root grants it (D-2510).
+- A release that adds a capability need not be a new major (D-2513).
+- `cheby capabilities` lists every package of the build, the root, the path dependencies and the git packages, each with its version and its set, and for a git package whether its grant covers the set, is missing, or is wider. It uses no network, and `--format json` writes the list as JSON. It is a listing and not a check, so its status is 0 whatever the grants are (D-2511).
 - Applications should commit `cheby.lock`.
 - The standard library is not a dependency. It is part of the toolchain and versioned with it (D-058).
 - A package's URL has a canonical form: without the scheme or a user name, with the host in lower case, without a trailing `.git` or `/`, and with an scp-style `git@host:path` written as `host/path`, as in `github.com/example/cheby-json`. Two URLs are one URL exactly when their canonical forms are equal ([§7.1](07-modules-and-packages.md#71-packages)), and a package identity is displayed, for example in diagnostics, by its canonical URL (D-468).
@@ -202,7 +215,7 @@ A central registry may be added later. Its introduction must not break git depen
 
 ## 13.5 REPL
 
-`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts and invariants as `cheby test` does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2330).
+`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts and invariants as `cheby test` does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2330). A session has every capability, inside a package too ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500).
 
 ### 13.5.1 Inputs
 
@@ -459,22 +472,24 @@ _Note:_ in the language server, the rule that diagnostics never come from a brok
 
 The following are warnings (D-080 and the cited decisions):
 
-| Warning                                                                 | Decision             |
-| ----------------------------------------------------------------------- | -------------------- |
-| unused local binding, parameter or import                               | D-080, D-515         |
-| unused `priv` item                                                      | D-080, D-152, D-516  |
-| unused package-visible item, when nothing in the package uses it        | D-080, D-152, D-516  |
-| discarding a `Result` in statement position (silenced with `let _ = …`) | D-153                |
-| a local declaration or import that hides a prelude name                 | D-146, D-487         |
-| `let assert` or `let guard` with an irrefutable pattern                 | D-159, D-509, D-1341 |
-| `todo` in compiled code                                                 | D-068                |
-| unreachable `case` arm                                                  | D-022                |
-| `==` on a type statically known to contain a function or handle type    | D-070, D-233, D-518  |
-| use of a `@deprecated` item                                             | D-200, D-517         |
-| a written tuple type with a tuple element or with four or more elements | D-243, D-440         |
-| a negative integer literal passed as a standard-library count argument  | D-298, D-303, D-518  |
-| imports out of the order of [§13.7](#137-formatter)                     | D-1953               |
-| function calls nested more than three deep                              | D-1954               |
+| Warning                                                                                                | Decision             |
+| ------------------------------------------------------------------------------------------------------ | -------------------- |
+| unused local binding, parameter or import                                                              | D-080, D-515         |
+| unused `priv` item                                                                                     | D-080, D-152, D-516  |
+| unused package-visible item, when nothing in the package uses it                                       | D-080, D-152, D-516  |
+| discarding a `Result` in statement position (silenced with `let _ = …`)                                | D-153                |
+| a local declaration or import that hides a prelude name                                                | D-146, D-487         |
+| `let assert` or `let guard` with an irrefutable pattern                                                | D-159, D-509, D-1341 |
+| `todo` in compiled code                                                                                | D-068                |
+| unreachable `case` arm                                                                                 | D-022                |
+| `==` on a type statically known to contain a function or handle type                                   | D-070, D-233, D-518  |
+| use of a `@deprecated` item                                                                            | D-200, D-517         |
+| a written tuple type with a tuple element or with four or more elements                                | D-243, D-440         |
+| a negative integer literal passed as a standard-library count argument                                 | D-298, D-303, D-518  |
+| imports out of the order of [§13.7](#137-formatter)                                                    | D-1953               |
+| function calls nested more than three deep                                                             | D-1954               |
+| a declared capability that the package never uses ([§7.8](07-modules-and-packages.md#78-capabilities)) | D-2512               |
+| a grant wider than its package's capabilities, or for a package that is not in the build               | D-2512               |
 
 Function calls may nest three deep, as in `f(g(h(x)))`. The depth of a function call is one more than the depth of the deepest function call in its arguments. A constructor call adds no level, though the calls in its arguments count. A block, a closure, a local function and a `case` expression start the count again, and the stages of a pipeline are not nested in each other. A call of the fourth level is a warning, one for each outermost call, with no sure fix: moving a call out of an argument can change the order in which calls run (D-1954).
 
@@ -684,6 +699,8 @@ pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U>
   assert list::map(["a", "bc"], string::length) == [1, 2]
   ```
 ```
+
+The entry of a gated function of the standard library names the capability that it needs ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2503).
 
 ## 13.11 Language server
 

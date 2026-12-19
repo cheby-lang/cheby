@@ -43,6 +43,7 @@ This chapter is informative. It summarizes the language and points to the normat
 | Proofs that no panic is reachable, with `cheby verify`                        | [13](13-tooling.md)                                    | D-2344, D-2345             |
 | Per-target FFI through `@external` and `@target`                              | [12](12-targets-and-ffi.md)                            | D-030, D-056               |
 | C sources and system libraries in a package, through the manifest             | [12](12-targets-and-ffi.md), [13](13-tooling.md)       | D-940, D-941               |
+| Capabilities that a package declares and the root grants                      | [7](07-modules-and-packages.md), [13](13-tooling.md)   | D-2496, D-2499             |
 
 ## 1.3 What Cheby deliberately does not have
 

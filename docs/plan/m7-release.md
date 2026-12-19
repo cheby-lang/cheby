@@ -2,7 +2,7 @@
 
 Goal: the three proofs about the Lean model complete, `cheby verify` built, the spec out of draft and 1.0 released, after which the compatibility promise applies (D-075, D-2467).
 
-Prerequisites: M6 done, with `v1.0.0-rc.1` cut. Lane P, the proofs, starts earlier: when M6's design sessions on capabilities and on `std::json` are in the log (D-2489).
+Prerequisites: M6 done, with `v1.0.0-rc.1` cut. Lane P, the proofs, starts earlier: when M6's design sessions on capabilities and on `std::json` are in the log (D-2489). The first is, as D-2496 to D-2516.
 
 Detail level: workstreams with outcomes. This file is refined into packages by M7's own design session.
 
@@ -12,7 +12,7 @@ Detail level: workstreams with outcomes. This file is refined into packages by M
 
 - A Lean 4 model in `formal/`, outside the Cargo workspace, with a CI job of its own: an interpreter that runs, and proofs about it (D-2360).
 - Three parts, in this order: the sequential core with type soundness, reference counting with the theorem that an accepted function neither leaks nor uses a released object, and fibers and channels with the two theorems of D-2363 or their fallback (D-2361, D-2362, ADR-0100).
-- The model follows the spec (D-2364). Contracts add rules to the sequential core, and capabilities are read against the model when their session is logged.
+- The model follows the spec (D-2364). Contracts add rules to the sequential core. Capabilities add none, since their check is over names and manifests (D-2515).
 - A differential fuzz target runs generated programs on the model, on native and on JS (D-2365).
 
 ### 7.2 Kani on the kernels
