@@ -1,0 +1,16 @@
+error[E0075]: evaluating the constant `quotient` panicked
+  --> tests/ui/04-declarations/constants/eval/bigint_division_in_constant.cheby:13:7
+   |
+13 | const quotient: bigint::BigInt = big / zero
+   |       ^^^^^^^^ its initializer panicked
+   |
+   = note: panicked at tests/ui/04-declarations/constants/eval/bigint_division_in_constant.cheby:13:34: division by zero
+
+error[E0075]: evaluating the constant `remainder` panicked
+  --> tests/ui/04-declarations/constants/eval/bigint_division_in_constant.cheby:15:7
+   |
+15 | const remainder: bigint::BigInt = bigint::rem(big, zero)
+   |       ^^^^^^^^^ its initializer panicked
+   |
+   = note: panicked at tests/ui/04-declarations/constants/eval/bigint_division_in_constant.cheby:15:35: division by zero
+

@@ -204,10 +204,10 @@ pub enum Reason {
         /// The interface function, if any.
         func: Option<DefId>,
     },
-    /// `found` is a function that carries `@std_call_site`, as the log
-    /// functions of `std::log` do, which never counts: the compiler passes
-    /// it the place of its call, and a call through an interface has no
-    /// place to pass (D-1630).
+    /// `found` is a function that carries `@std_call_site` without
+    /// `counts`, as the log functions of `std::log` do, which never counts:
+    /// the compiler passes it the place of its call, and a call through an
+    /// interface has no place to pass (D-1630, D-2519).
     CallSiteFunction {
         /// The call-site function of that name.
         found: DefId,

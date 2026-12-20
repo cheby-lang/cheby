@@ -425,6 +425,7 @@ enum RawSig<'a> {
         clamped: Vec<u32>,
         initializer: Option<&'a str>,
         call_site: Option<&'a str>,
+        call_site_counts: bool,
         kernel: Option<&'a str>,
         /// The file, the name and whether it is `@async`.
         js_kernel: Option<(&'a str, &'a str, bool)>,
@@ -757,6 +758,7 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let call_site_counts = self.bool()?;
         let kernel = if self.bool()? {
             Some(self.str()?)
         } else {
@@ -774,6 +776,7 @@ impl<'a> Reader<'a> {
             clamped,
             initializer,
             call_site,
+            call_site_counts,
             kernel,
             js_kernel,
         })
@@ -1125,6 +1128,7 @@ impl Resolver<'_, '_> {
                 clamped,
                 initializer,
                 call_site,
+                call_site_counts,
                 kernel,
                 js_kernel,
             } => ItemSig::Fn(FnSig {
@@ -1142,6 +1146,7 @@ impl Resolver<'_, '_> {
                 clamped: clamped.as_slice().into(),
                 initializer: initializer.map(|constructor| self.name(constructor)),
                 call_site: call_site.map(|constructor| self.name(constructor)),
+                call_site_counts: *call_site_counts,
                 kernel: kernel.map(Into::into),
                 js_kernel: js_kernel.map(|(file, name, is_async)| {
                     Box::new(JsKernel {

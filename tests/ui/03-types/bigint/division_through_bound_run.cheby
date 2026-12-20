@@ -1,0 +1,17 @@
+// @mode: run-fail
+// @decisions: D-2519, D-2520
+//! Through a `Div` bound, `bigint::div` runs itself, with no place to
+//! pass, so its panic on a zero divisor is located in the standard library.
+
+import std::bigint
+import std::ops::{Div}
+
+fn halve<T: Div>(a: T, b: T) -> T {
+  a / b
+}
+
+fn main() {
+  let big = bigint::pow(bigint::from_int(2), 100)
+  assert halve(big, bigint::from_int(2)) == bigint::pow(bigint::from_int(2), 99)
+  let _ = halve(big, bigint::from_int(0))
+}

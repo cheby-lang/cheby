@@ -1,0 +1,15 @@
+// @mode: run-fail
+// @decisions: D-2520, D-570
+//! `%` on small `BigInt` values panics on a zero divisor at the start of
+//! the operator expression, as `%` on `Int` does.
+
+import std::bigint
+import std::io
+
+fn main() {
+  let seven = bigint::from_int(7)
+  let zero = bigint::from_int(0)
+  io::println("before")
+  let rest = seven % zero
+  io::println("never printed: {rest}")
+}

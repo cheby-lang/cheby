@@ -7,9 +7,15 @@
 //!   Karatsuba's above, splitting an operand at least twice as long as
 //!   the other into pieces of the shorter one's length.
 //! - Division is Knuth's algorithm D (TAOCP 4.3.1), with a one-limb
-//!   divisor handled by [`div_rem_small`].
+//!   divisor handled by [`div_rem_small`], and Burnikel and Ziegler's
+//!   recursive division when both the divisor and the quotient have at
+//!   least [`BURNIKEL_ZIEGLER`] limbs, which is O(M(n) log n) for a
+//!   product of cost M(n).
 //! - Text in a base goes through the largest power of the base that fits
-//!   a limb, so both directions are quadratic in the number of digits.
+//!   a limb, chunk by chunk for short values and by divide and conquer from
+//!   [`TEXT`] limbs when writing and [`PARSE`] limbs when reading: writing
+//!   divides by the squares of that power and reading multiplies by them,
+//!   so both directions cost O(M(n) log n).
 //!
 //! Every vector whose size the inputs decide is allocated through
 //! [`zeros`] or [`with_capacity`], which report a failed allocation as
@@ -22,6 +28,19 @@ use crate::alloc;
 /// The number of limbs from which both operands of a multiplication use
 /// Karatsuba's method (D-2111).
 pub(super) const KARATSUBA: usize = 32;
+
+/// The number of limbs from which both the divisor and the quotient of a
+/// division use Burnikel and Ziegler's method. Below it, Knuth's algorithm
+/// was as fast or faster on an x86-64 machine (D-2517).
+pub(super) const BURNIKEL_ZIEGLER: usize = 128;
+
+/// The number of limbs from which text is written by divide and conquer.
+pub(super) const TEXT: usize = 16;
+
+/// The number of limbs, as chunks of digits, from which text is read by
+/// divide and conquer. Multiplying a limb at a time is fast enough that the
+/// split gains only above about this size.
+pub(super) const PARSE: usize = 1024;
 
 /// A vector with room for `len` limbs, or `out of memory`.
 pub(super) fn with_capacity(len: usize) -> Vec<u64> {
@@ -326,19 +345,143 @@ fn shr_limbs(a: &[u64], bits: u32) -> Vec<u64> {
 
 /// The quotient and remainder of `a / b`, for `b` not zero.
 pub(super) fn div_rem(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    div_rem_from(a, b, BURNIKEL_ZIEGLER)
+}
+
+/// [`div_rem`] with Burnikel and Ziegler's method from `threshold` limbs
+/// (at least 2) of the divisor and of the quotient, which the tests lower
+/// to reach its recursion with small operands.
+pub(super) fn div_rem_from(a: &[u64], b: &[u64], threshold: usize) -> (Vec<u64>, Vec<u64>) {
     let a = trim(a);
     let b = trim(b);
     if cmp(a, b) == Ordering::Less {
         return (Vec::new(), a.to_vec());
     }
+    let threshold = threshold.max(2);
     match b {
         [] => (Vec::new(), Vec::new()),
         [divisor] => {
             let (quotient, rest) = div_rem_small(a, *divisor);
             (quotient, from_u64(rest))
         }
+        _ if b.len() >= threshold && a.len().saturating_sub(b.len()) >= threshold => {
+            burnikel_ziegler(a, b, threshold)
+        }
         _ => knuth(a, b),
     }
+}
+
+/// `a` times `β^k`, where β is 2⁶⁴: `k` zero limbs below `a`.
+fn shifted(a: &[u64], k: usize) -> Vec<u64> {
+    let a = trim(a);
+    if a.is_empty() {
+        return Vec::new();
+    }
+    let mut out = zeros(k);
+    if out.try_reserve_exact(a.len()).is_err() {
+        alloc::out_of_memory(u64::try_from(a.len()).unwrap_or(u64::MAX).saturating_mul(8));
+    }
+    out.extend_from_slice(a);
+    out
+}
+
+/// `a mod β^k`.
+fn low(a: &[u64], k: usize) -> &[u64] {
+    trim(a.get(..k.min(a.len())).unwrap_or_default())
+}
+
+/// `a div β^k`.
+fn high(a: &[u64], k: usize) -> &[u64] {
+    trim(a.get(k..).unwrap_or_default())
+}
+
+/// Burnikel and Ziegler's division (MPI-I-98-1-022, as Brent and
+/// Zimmermann's `RecursiveDivRem` states it), for `a >= b` and `b` of at
+/// least two limbs, both normalized. The divisor is shifted so its top bit
+/// is set, and the dividend is divided in blocks of the divisor's length
+/// from the top, so that each step divides at most twice the divisor's
+/// length by it.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names of the method's statement: `a = q b + r`, with `n` limbs in `b`"
+)]
+fn burnikel_ziegler(a: &[u64], b: &[u64], threshold: usize) -> (Vec<u64>, Vec<u64>) {
+    let shift = b.last().map_or(0, |top| top.leading_zeros());
+    let mut divisor = shl_limbs(b, shift);
+    normalize(&mut divisor);
+    let mut dividend = shl_limbs(a, shift);
+    normalize(&mut dividend);
+    let n = divisor.len();
+    let mut quotient = zeros(dividend.len());
+    let mut rest: Vec<u64> = Vec::new();
+    let blocks = dividend.len().div_ceil(n);
+    for block in (0..blocks).rev() {
+        let start = block.saturating_mul(n);
+        let end = start.saturating_add(n).min(dividend.len());
+        let digits = dividend.get(start..end).unwrap_or_default();
+        let current = add(&shifted(&rest, digits.len()), trim(digits));
+        let (q, r) = recursive_div_rem(&current, &divisor, threshold);
+        if let Some(dst) = quotient.get_mut(start..) {
+            add_into(dst, &q);
+        }
+        rest = r;
+    }
+    normalize(&mut quotient);
+    (quotient, shr_limbs(&rest, shift))
+}
+
+/// The quotient and remainder of `a / b` for `b` with its top bit set
+/// and `a` of at most twice `b`'s length. Above `threshold` limbs of the
+/// quotient, with `k` half of them and `b = b1 β^k + b0`, the top of `a`
+/// is divided by `b1` twice, and each estimated quotient, which is never
+/// below the true one, is lowered while the remainder it leaves is
+/// negative. The steps keep `a = q b + r` with `0 <= r < b` whatever the
+/// sizes, so the lengths decide only the speed.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names of `RecursiveDivRem`: `a = q b + r`, `n` and `m` the lengths of `b` \
+              and the quotient, `k` the split, `x` and `y` the two sides of a remainder"
+)]
+fn recursive_div_rem(a: &[u64], b: &[u64], threshold: usize) -> (Vec<u64>, Vec<u64>) {
+    let a = trim(a);
+    let n = b.len();
+    let m = a.len().saturating_sub(n);
+    if m < threshold || n < threshold || cmp(a, b) == Ordering::Less {
+        return match b {
+            [divisor] => {
+                let (quotient, rest) = div_rem_small(a, *divisor);
+                (quotient, from_u64(rest))
+            }
+            _ if cmp(a, b) == Ordering::Less => (Vec::new(), a.to_vec()),
+            _ => knuth(a, b),
+        };
+    }
+    let k = m / 2;
+    let (b0, b1) = b.split_at(k);
+    let b0 = trim(b0);
+    let one = [1];
+    // The top: a div β^(2k) by b1, then the rest of a at β^k.
+    let (mut q1, r1) = recursive_div_rem(high(a, k.saturating_mul(2)), b1, threshold);
+    let mut x = add(
+        &shifted(&r1, k.saturating_mul(2)),
+        low(a, k.saturating_mul(2)),
+    );
+    let y = shifted(&mul(&q1, b0), k);
+    let scaled = shifted(b, k);
+    while cmp(&x, &y) == Ordering::Less {
+        q1 = sub(&q1, &one);
+        x = add(&x, &scaled);
+    }
+    let middle = sub(&x, &y);
+    // The bottom: that remainder div β^k by b1, then its last k limbs.
+    let (mut q0, r0) = recursive_div_rem(high(&middle, k), b1, threshold);
+    let mut x = add(&shifted(&r0, k), low(&middle, k));
+    let y = mul(&q0, b0);
+    while cmp(&x, &y) == Ordering::Less {
+        q0 = sub(&q0, &one);
+        x = add(&x, b);
+    }
+    (add(&shifted(&q1, k), &q0), sub(&x, &y))
 }
 
 /// Knuth's algorithm D, for `a >= b` and `b` of at least two limbs, both
@@ -466,6 +609,103 @@ fn chunk(base: u64) -> (u64, usize) {
 /// The digits of `a` in `base` (2 to 36), lowercase, most significant
 /// first, and `0` for zero.
 pub(super) fn to_text(a: &[u64], base: u64) -> Vec<u8> {
+    to_text_from(a, base, TEXT)
+}
+
+/// [`to_text`] by divide and conquer from `threshold` limbs (at least 2),
+/// which the tests lower to reach the recursion with small values.
+pub(super) fn to_text_from(a: &[u64], base: u64, threshold: usize) -> Vec<u8> {
+    let a = trim(a);
+    let threshold = threshold.max(2);
+    let (power, width) = chunk(base);
+    let mut out = Vec::new();
+    if a.len() < threshold {
+        chunk_text(a, base, None, &mut out);
+        return out;
+    }
+    // The next level has about twice the last one's limbs, and the largest
+    // that splits `a` has at most half of its limbs.
+    let powers = Powers::up_to(power, width, |last, _| {
+        last.len().saturating_mul(4) <= a.len().saturating_add(1)
+    });
+    // A digit holds at least `ilog2(base)` bits.
+    let digits = u64::try_from(a.len())
+        .unwrap_or(u64::MAX)
+        .saturating_mul(64)
+        .checked_div(u64::from(base.checked_ilog2().unwrap_or(1)))
+        .unwrap_or(0);
+    if out
+        .try_reserve(usize::try_from(digits).unwrap_or(usize::MAX))
+        .is_err()
+    {
+        alloc::out_of_memory(digits);
+    }
+    split_text(a, base, &powers, None, threshold, &mut out);
+    out
+}
+
+/// The squares of a base's chunk: level `i` is `power^(2^i)`, which has
+/// `width * 2^i` digits in the base.
+struct Powers {
+    /// Each level's value and its number of digits.
+    levels: Vec<(Vec<u64>, usize)>,
+}
+
+impl Powers {
+    /// The levels from `power`, which has `width` digits, while `wanted`
+    /// accepts the last level's value and the next one's number of digits.
+    fn up_to(power: u64, width: usize, wanted: impl Fn(&[u64], usize) -> bool) -> Self {
+        let mut levels = vec![(from_u64(power), width)];
+        while let Some((last, digits)) = levels.last() {
+            let digits = digits.saturating_mul(2);
+            if !wanted(last, digits) {
+                break;
+            }
+            let next = mul(last, last);
+            levels.push((next, digits));
+        }
+        Self { levels }
+    }
+}
+
+/// Appends the digits of `a`, padded with zeros to `pad` digits when it
+/// is given: below `threshold` limbs by chunks, else as the digits of
+/// `a div p` and then the digits of `a mod p` padded to `p`'s, for the
+/// largest level `p` of `powers` of at most half `a`'s length.
+fn split_text(
+    a: &[u64],
+    base: u64,
+    powers: &Powers,
+    pad: Option<usize>,
+    threshold: usize,
+    out: &mut Vec<u8>,
+) {
+    let a = trim(a);
+    let level = powers
+        .levels
+        .iter()
+        .rev()
+        .find(|(value, _)| value.len().saturating_mul(2) <= a.len().saturating_add(1));
+    let Some((divisor, low_digits)) = level.filter(|_| a.len() >= threshold) else {
+        chunk_text(a, base, pad, out);
+        return;
+    };
+    let (q, r) = div_rem(a, divisor);
+    split_text(
+        &q,
+        base,
+        powers,
+        pad.map(|pad| pad.saturating_sub(*low_digits)),
+        threshold,
+        out,
+    );
+    split_text(&r, base, powers, Some(*low_digits), threshold, out);
+}
+
+/// Appends the digits of `a` chunk by chunk, which is quadratic in its
+/// length, padded with zeros to `pad` digits when it is given, else `0`
+/// for zero.
+fn chunk_text(a: &[u64], base: u64, pad: Option<usize>, out: &mut Vec<u8>) {
     const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     let (power, width) = chunk(base);
     let mut pieces = Vec::new();
@@ -475,11 +715,7 @@ pub(super) fn to_text(a: &[u64], base: u64) -> Vec<u8> {
         pieces.push(r);
         rest = q;
     }
-    let mut out = Vec::with_capacity(pieces.len().saturating_mul(width).max(1));
-    let Some((&top, lower)) = pieces.split_last() else {
-        out.push(b'0');
-        return out;
-    };
+    let start = out.len();
     // A chunk's digits, from the least significant, padded with zeros to
     // `width` below the top chunk.
     let mut push_piece = |piece: u64, pad: bool| {
@@ -500,11 +736,21 @@ pub(super) fn to_text(a: &[u64], base: u64) -> Vec<u8> {
         }
         out.extend_from_slice(buffer.get(at..).unwrap_or_default());
     };
-    push_piece(top, false);
-    for &piece in lower.iter().rev() {
-        push_piece(piece, true);
+    if let Some((&top, lower)) = pieces.split_last() {
+        push_piece(top, false);
+        for &piece in lower.iter().rev() {
+            push_piece(piece, true);
+        }
     }
-    out
+    let written = out.len().saturating_sub(start);
+    match pad {
+        Some(pad) if written < pad => {
+            let zeros = pad.saturating_sub(written);
+            out.splice(start..start, std::iter::repeat_n(b'0', zeros));
+        }
+        None if written == 0 => out.push(b'0'),
+        Some(_) | None => {}
+    }
 }
 
 /// The value of one ASCII digit in `base`, if it is one.
@@ -522,9 +768,49 @@ fn digit_value(byte: u8, base: u64) -> Option<u64> {
 /// The magnitude written by `digits` in `base` (2 to 36), or `None` when
 /// it is empty or holds anything but digits of the base.
 pub(super) fn parse(digits: &[u8], base: u64) -> Option<Vec<u64>> {
+    parse_from(digits, base, PARSE)
+}
+
+/// [`parse`] by divide and conquer from about `threshold` limbs (at least
+/// 2), which the tests lower to reach the recursion with short texts.
+pub(super) fn parse_from(digits: &[u8], base: u64, threshold: usize) -> Option<Vec<u64>> {
     if digits.is_empty() {
         return None;
     }
+    let (power, width) = chunk(base);
+    let limit = threshold.max(2).saturating_mul(width);
+    if digits.len() <= limit {
+        return chunk_parse(digits, base);
+    }
+    // Levels of fewer digits than the text, the largest of which splits it.
+    let powers = Powers::up_to(power, width, |_, count| count < digits.len());
+    split_parse(digits, base, &powers, limit)
+}
+
+/// The magnitude of `digits`: below `limit` digits by chunks, else the
+/// high part times the largest level of `powers` with fewer digits than
+/// `digits`, plus the low part of that level's digits.
+fn split_parse(digits: &[u8], base: u64, powers: &Powers, limit: usize) -> Option<Vec<u64>> {
+    let level = powers
+        .levels
+        .iter()
+        .rev()
+        .find(|(_, count)| *count < digits.len());
+    let Some((scale, count)) = level.filter(|_| digits.len() > limit) else {
+        return chunk_parse(digits, base);
+    };
+    let (top, bottom) = digits.split_at(digits.len().saturating_sub(*count));
+    let high = split_parse(top, base, powers, limit)?;
+    let low = split_parse(bottom, base, powers, limit)?;
+    let mut out = mul(&high, scale);
+    out = add(&out, &low);
+    normalize(&mut out);
+    Some(out)
+}
+
+/// The magnitude of `digits` chunk by chunk, which is quadratic in their
+/// number, or `None` for a character that is not a digit of `base`.
+fn chunk_parse(digits: &[u8], base: u64) -> Option<Vec<u64>> {
     let (_, width) = chunk(base);
     let mut out = Vec::new();
     for piece in digits.chunks(width) {

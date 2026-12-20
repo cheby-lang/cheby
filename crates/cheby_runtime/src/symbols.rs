@@ -1008,6 +1008,11 @@ mod tests {
         let mut declared = BTreeMap::new();
         for (symbol, context, signature) in kernel_declarations(&source) {
             assert!(!context, "{symbol} is `@std_context`");
+            // `std::bigint` binds `option::panic_at`'s kernel again for its
+            // divisions, since it cannot import `std::option` (D-2520).
+            if symbol == "cheby_option_panic_at" {
+                continue;
+            }
             assert!(
                 declared.insert(symbol.clone(), signature).is_none(),
                 "{symbol} is declared twice"
