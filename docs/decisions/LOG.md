@@ -3076,7 +3076,7 @@ Open:
 - ~~On x86-64 the releasing slow path of the entry check takes its seventh argument on the stack, so a function that calls it reserves 16 bytes and never has an empty frame. Six register arguments would avoid that; it changes the helper's signature.~~ → D-1786
 - A backtrace of release code has no frame for an inlined call (D-1771).
 - ~~A program that frees a large structure and then idles keeps the memory: mimalloc purges only inside its own calls, and the block cache serves small allocations without calling it, so a process that built 100 MB still holds 99 MB after three idle seconds (D-1790). Releasing a worker's block cache and collecting when the worker has had nothing to run for a while would return it; it needs a hook where a worker parks.~~ → D-2141
-- `std::json` decodes through a tree of values and a field lookup that scans an object's members for every field, and encodes through a second tree: 13.7 million allocations for 50,000 records in the comparison's `json_roundtrip`. Decoders that list their fields and are decoded in one pass, and encoders that write text, would remove both; they add standard-library names, so they wait for a design session (D-1788).
+- ~~`std::json` decodes through a tree of values and a field lookup that scans an object's members for every field, and encodes through a second tree: 13.7 million allocations for 50,000 records in the comparison's `json_roundtrip`. Decoders that list their fields and are decoded in one pass, and encoders that write text, would remove both; they add standard-library names, so they wait for a design session (D-1788).~~ → D-2559 to D-2568
 
 ## 2026-11-22: Property testing
 
@@ -4496,7 +4496,7 @@ Open:
 - The start code of Linux executables: our own or glibc's (D-2473).
 - Where packs are published and how a development build gets one (D-2476).
 - OQ-13-13: `--platform` with `--target js`. OQ-13-14: where a build for another platform is written.
-- The three design sessions: capabilities, `std::json`, and the pool of D-1321.
+- The three design sessions: capabilities, `std::json`, and the pool of D-1321. Capabilities → D-2496 to D-2516, `std::json` → D-2559 to D-2568.
 - Example 036 on Windows (D-1920). Proposed: it starts itself as a child in place of `sh`.
 - How a debugger finds the formatters, and the debugger that the Windows test drives (D-2481).
 - The first reading of D-267's ratio on the runner, which settles OQ-P12 (D-2483).
@@ -4609,3 +4609,27 @@ Open:
 - M6's packages for this session, in lane F.
 
 Spec: §1.2, §2.4, §3.11, §4.1.3, §4.2.2, §4.3.5, §4.4, §4.5, §5.2, §5.7, §5.8, §5.15.3, §8.2, §8.4, §8.5, §11.8, §11.9, §13.1, §13.2, §13.3, §13.5, §13.6, §13.7, §13.12.3, §13.14 and Appendix A. Tree-sitter: `../tree-sitter-cheby` and `tests/tree-sitter-cheby.rev` follow when the parser accepts `where` on aliases and the clauses of contracts. The plan: `docs/plan/m6-v1.md`, `docs/plan/m7-release.md`, `docs/plan/feature-ideas.md` and the decision table of `docs/plan/README.md`. The compiler does not implement this session yet.
+
+## 2026-12-20: The `std::json` redesign
+
+Goal: design the redesign of `std::json` that D-2468 names, decoders in one pass and encoders that write text, so that F4 can build it (D-2469 as D-2535 restates it). The user answered each question of the session.
+
+- **D-2559 Encoders write text**: An encoder gives a `json::Json`, an opaque value that already holds the JSON text of what it encodes. `json::object`, `json::array` and the other encoders build it from the `Json` of their parts, and `json::to_string` gives its text. Every `Json` is valid JSON by construction. Why: today `to_json` builds a `json::Value` tree that `to_string` then walks, a second tree and a second pass for every document (D-1788's open item). Rejected: one buffer threaded through `begin_object`, `key` and `end_object`, which allocates least but can write invalid JSON; and a faster `to_string` over `Value`, which keeps the tree. Gleam's `gleam_json` works this way. Refines D-210. → [ADR-0108](../adr/0108-json-encoders-write-text.md)
+- **D-2560 The encoders' names**: The encoders stay in `std::json`: `null()`, `bool(b)`, `int(n)`, `float(x)`, `string(s)`, `object(members: List<(String, Json)>)`, `array(items, encode)`, `nullable(option, encode)`, `list(items)` for elements that satisfy `ToJson`, `from_value(value: Value) -> Json` and `to_string(document: Json) -> String`. `ToJson` stays, as `{ fn to_json(Self) -> Json }`. A `NaN` or infinite `Float` writes `null` (D-325), and control characters are escaped as before (D-398). Why: the names read as the JSON they write, and `json::value` is already the decoder of D-1087. Rejected: a module `std::json::encode` beside `std::json::decode`, symmetric but longer at every call. Refines D-320.
+- **D-2561 Pretty printing re-indents text**: `json::to_pretty_string(document: Json) -> String` reads the compact text once and writes it with the indentation of D-327, without building a tree. Why: a `Json` keeps no structure, and the output stays what D-327 gives. Rejected: pretty printing only through `json::Value`, which loses it for typed encoders. Refines D-327.
+- **D-2562 `json::Value` is for documents of unknown shape**: `json::Value` stays, as D-321 has it, for what has no type of its own: `json::parse_value` (D-399), the decoder `json::value()` (D-1087), and a field kept raw. `json::from_value` encodes one. Why: a document of unknown shape still needs a type, and typed code no longer builds one. Rejected: dropping `Value`. Refines D-321.
+- **D-2563 The old API is replaced**: The encoders that build a `Value` give way to those of D-2560, and the decoders to those that F3.2 chooses (D-2566). F4 migrates example 011 and its modules, the "Generate JSON functions" code action and its LSP goldens (D-2395), std's own `to_json` functions, such as `uuid::to_json` (D-2129), and `std::log` where it uses `std::json` (D-1622). The playground's track and `../cheby-compare`'s `json_roundtrip` follow in their repositories. Example 008 stays, since it is the hand-written parser (D-230). Why: one API freezes at 1.0 (D-075), and breaking changes are still allowed. Rejected: keeping both, which freezes two.
+- **D-2564 Decoding still reports every error**: The new decoders report every value that does not fit, with placeholders, as D-322 and D-401 have it. Why: a user sees every problem of a document at once. Rejected: stopping at the first error, which is simpler and faster.
+- **D-2565 Duplicate keys in one pass**: When an object repeats a key that a decoder reads, the last occurrence wins, and the errors of an occurrence that a later one replaces are dropped. Why: a document reads as in JS and Go (D-223), and a replaced value's errors are about a value nobody gets. Rejected: a duplicate key as a decode error. Refines D-223.
+- **D-2566 A spike chooses the decoders**: Package F3.1 builds two decoders on `json_roundtrip`: A keeps today's `use` chain and runs it once with placeholders to learn which fields it reads, then reads each object once, falling back to a tree when a field depends on an earlier value; B lists an object's fields before it is read, as `decode::object1` to `decode::objectN` with a function that builds the value. It also times `json::decode_value` through text and over a tree. It reports time, allocations and peak memory as an executable on the reference runner (D-1035), against Rust. In F3.2, a short session, the user chooses the decoders and the fate of `decode_value` from the numbers. Why: only A keeps every decoder written today, and nobody can say what its probe costs without measuring. Rejected: choosing A, B, or both now.
+- **D-2567 A goal of three times Rust**: The redesign aims at `json_roundtrip` in at most three times Rust's time, as an executable on the reference runner. It is a goal, not a gate: F4 reports how close it got, and the user decides whether that is enough. Why: the user chose the ambitious goal, and a gate could hold up the candidate, whose exit criterion 5 needs F4. Today it is about ten times.
+- **D-2568 F3.1 and F3.2 in M6's plan**: Lane F gains F3.1, the spike, and F3.2, the session that chooses the decoders, between F3 and F4. The spike adds about one package of M3's size. F4 depends on F3.2. Why: the user accepted the plan with its size. Refines D-2494.
+
+Open:
+
+- The decoders, and whether `json::decode_value` stays and how, in F3.2 (D-2566).
+- If F3.2 chooses B: the largest `objectN`, and how a larger record is decoded.
+- Whether `json::Json` satisfies `Show`, and what `==` on two `Json` values compares.
+- What "Generate JSON functions" writes for decoders, after F3.2.
+
+Stdlib: `json.md` and `json/decode.md` change with F4, since a test compares each page's declarations with std (D-2445). Until then `json.md` carries OQ-json-1. Spec: §13.11.1 changes with F4. No new diagnostic code. Tree-sitter: no change. The plan: `docs/plan/m6-v1.md`, `docs/plan/feature-ideas.md` and the decision table of `docs/plan/README.md`. The compiler and std do not implement this session yet.
