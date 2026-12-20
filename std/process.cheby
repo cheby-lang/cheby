@@ -584,6 +584,7 @@ type Plan {
 /// let spec = process::command("sh", ["-c", "kill -9 $$"])
 /// assert process::run(spec) == Ok(process::Signaled(9))
 /// ```
+@std_capability("process")
 pub fn run(spec: Command) -> Result<Status, io::Error> {
   use plan <- result::try(plan_of_run(spec))
   use child <- result::try(start(spec, plan, in_run))
@@ -629,6 +630,7 @@ fn plan_of_run(spec: Command) -> Result<Plan, io::Error> {
 /// assert !process::is_success(captured.status)
 /// Ok(Nil)
 /// ```
+@std_capability("process")
 pub fn output(spec: Command) -> Result<Output, io::Error> {
   use plan <- result::try(plan_of_output(spec))
   use child <- result::try(start(spec, plan, in_output))
@@ -701,6 +703,7 @@ fn plan_of_output(spec: Command) -> Result<Plan, io::Error> {
 /// let assert Err(reason) = process::with_child(spec, fn(_) { Ok(Nil) })
 /// assert io::is_invalid_input(reason)
 /// ```
+@std_capability("process")
 pub fn with_child<T>(
   spec: Command,
   body: fn(Child) -> Result<T, io::Error>,

@@ -451,6 +451,7 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
         })
     }
 

@@ -199,6 +199,7 @@ pub fn read_line() -> Result<Option<String>, Error> {
 /// assert io::read_file(path) == Ok("one two")
 /// Ok(Nil)
 /// ```
+@std_capability("file-read")
 pub fn read_file(path: String) -> Result<String, Error> {
   lift(sys_read_file(path))
 }
@@ -209,6 +210,7 @@ pub fn read_file(path: String) -> Result<String, Error> {
 /// let assert Err(reason) = io::read_file_bytes("no/such/directory/file.bin")
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-read")
 pub fn read_file_bytes(path: String) -> Result<bytes::Bytes, Error> {
   lift(sys_read_file_bytes(path))
 }
@@ -220,6 +222,7 @@ pub fn read_file_bytes(path: String) -> Result<bytes::Bytes, Error> {
 /// let assert Err(reason) = io::write_file("no/such/directory/out.txt", "hello")
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-write")
 pub fn write_file(path: String, text: String) -> Result<Nil, Error> {
   lift(sys_write_file(path, text))
 }
@@ -235,6 +238,7 @@ pub fn write_file(path: String, text: String) -> Result<Nil, Error> {
 /// ]))
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-write")
 pub fn write_file_bytes(path: String, data: bytes::Bytes) -> Result<Nil, Error> {
   lift(sys_write_file_bytes(path, data))
 }

@@ -1568,6 +1568,7 @@ fn make_body(
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
         }),
     )?;
     Ok(MadeBody {
@@ -2341,6 +2342,7 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
         };
         let span = Span::new(FileId::new(1), TextRange::empty(0));
         let target = show.defines[0].def;

@@ -34,7 +34,7 @@
 use std::fmt;
 
 use cheby_diag::{FileId, Span, TextRange, TextSize};
-use cheby_package::{ModulePath, Target, Targets};
+use cheby_package::{Capability, ModulePath, Target, Targets};
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -429,6 +429,7 @@ enum RawSig<'a> {
         kernel: Option<&'a str>,
         /// The file, the name and whether it is `@async`.
         js_kernel: Option<(&'a str, &'a str, bool)>,
+        capability: Option<Capability>,
     },
     Type {
         generics: RawGenerics<'a>,
@@ -769,6 +770,14 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let capability = if self.bool()? {
+            Some(
+                Capability::parse(self.str()?)
+                    .ok_or(DecodeError::Malformed("an unknown capability"))?,
+            )
+        } else {
+            None
+        };
         Ok(RawSig::Fn {
             generics,
             params,
@@ -779,6 +788,7 @@ impl<'a> Reader<'a> {
             call_site_counts,
             kernel,
             js_kernel,
+            capability,
         })
     }
 
@@ -1131,6 +1141,7 @@ impl Resolver<'_, '_> {
                 call_site_counts,
                 kernel,
                 js_kernel,
+                capability,
             } => ItemSig::Fn(FnSig {
                 generics: self.generics(generics)?,
                 params: params
@@ -1155,6 +1166,7 @@ impl Resolver<'_, '_> {
                         is_async,
                     })
                 }),
+                capability: *capability,
             }),
             RawSig::Type {
                 generics,

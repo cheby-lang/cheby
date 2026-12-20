@@ -34,6 +34,7 @@ pub fn listen(host: String, port: Int) -> Result<Listener, io::Error>
 
 Starts listening for TCP connections on `host` and `port`. `host` is the address of one interface, such as `127.0.0.1` for this machine only, `0.0.0.0` for every IPv4 interface or `::` for every interface. A name is resolved, and the first address it gives is used. A `port` of 0 lets the operating system choose a free port. The operating system may queue connections that arrive before the first [`accept`](#accept).
 
+- **Capability:** `net-listen`.
 - **Fails:** `Err` for which `io::is_invalid_input` holds when `port` is outside 0 to 65535 or `host` is empty or contains U+0000, `io::is_host_not_found` when `host` cannot be resolved, `io::is_address_in_use` when another socket already listens there, and `io::is_permission_denied` when the program may not use the port. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system calls, and a name lookup when `host` is a name. Informative.
 
@@ -90,6 +91,7 @@ pub fn connect(host: String, port: Int) -> Result<Connection, io::Error>
 
 Opens a TCP connection to `host` and `port`. A name is resolved on the blocking pool, and its addresses are tried in the order the operating system gives them, until one connects. Each connection is made with Nagle's algorithm off, so small writes leave at once (D-1002). A cancelled `connect` leaves no connection (D-1000).
 
+- **Capability:** `net-connect`.
 - **Fails:** `Err` for which `io::is_invalid_input` holds when `port` is outside 0 to 65535 or `host` is empty or contains U+0000, `io::is_host_not_found` when `host` cannot be resolved, and `io::is_connection_refused` when nothing listens at the address. `Err` for every other failure of the operating system, such as an unreachable network. When every address fails, the error is the last address's.
 - **Cost:** O(1), plus the name lookup and the wait. Informative.
 

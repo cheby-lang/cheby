@@ -285,6 +285,7 @@ fn short_reason(cx: &LensCx<'_>, near: &Near) -> String {
                 | Reason::LessVisible { .. }
                 | Reason::KeyFunction { .. }
                 | Reason::CallSiteFunction { .. }
+                | Reason::GatedFunction { .. }
                 | Reason::Signature { .. }
                 | Reason::HomeNotInDeps { .. }
                 | Reason::NoModule
@@ -307,6 +308,7 @@ fn found_fn(reason: &Reason) -> Option<DefId> {
         Reason::LessVisible { found, .. }
         | Reason::KeyFunction { found, .. }
         | Reason::CallSiteFunction { found, .. }
+        | Reason::GatedFunction { found, .. }
         | Reason::Signature { found, .. }
         | Reason::Undetermined { found, .. }
         | Reason::Bound { found, .. } => Some(*found),

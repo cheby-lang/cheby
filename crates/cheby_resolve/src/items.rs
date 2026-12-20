@@ -15,8 +15,8 @@
 //! an interface function are the parser's E0045, so they never reach this
 //! pass (D-514).
 //!
-//! The standard library may also write five attributes of its own
-//! (§4.8, D-298, D-303, D-342, D-482, D-692, D-1599, D-1628):
+//! The standard library may also write six attributes of its own
+//! (§4.8, D-298, D-303, D-342, D-482, D-692, D-1599, D-1628, D-2503):
 //! `@std_clamped(param, …)` on a function names the count parameters it
 //! clamps,
 //! `@std_hooks(equal_fn, hash_fn, debug_fn)` on a type names the functions
@@ -27,7 +27,9 @@
 //! module that the compiler calls in its place where it is a constant's
 //! whole initializer, and `@std_call_site(constructor)` on a function
 //! names the function of its module that the compiler calls in its place
-//! with the place of each call. In any other package they are unknown
+//! with the place of each call, and `@std_capability("name")` on a
+//! function marks it as gated by one capability other than `foreign`
+//! (D-2503). In any other package they are unknown
 //! attributes. `@std_context` on a `@blocking` function is E0045, since a
 //! blocking kernel runs on a pool thread, which never receives the context
 //! (D-191, D-819), and so is `@std_call_site` on a function without a body
@@ -36,7 +38,7 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{DefIndex, DefKind, Ice, IndexVec, Name, Namespace, PackageId, Vis};
-use cheby_package::{Target, Targets};
+use cheby_package::{Capability, Target, Targets};
 use cheby_syntax::NodeId;
 use cheby_syntax::ast::{
     AstChildren, AstNode, AstToken, Attr, AttrArg, FnDecl, InnerAttr, Item, SourceFile, TypeBody,
@@ -126,13 +128,14 @@ const ATTRIBUTE_LIST: &str =
 const ATTRIBUTES: [&str; 5] = ["external", "target", "blocking", "async", "deprecated"];
 
 /// The attributes only the standard library may write (D-482, D-692,
-/// D-1599, D-1628).
-const STD_ATTRIBUTES: [&str; 5] = [
+/// D-1599, D-1628, D-2503).
+const STD_ATTRIBUTES: [&str; 6] = [
     "std_clamped",
     "std_hooks",
     "std_context",
     "std_initializer",
     "std_call_site",
+    "std_capability",
 ];
 
 /// Why a function without a body can end up on no target.
@@ -595,6 +598,13 @@ impl Cx<'_, '_> {
                     out.call_site = self.constructor(known, args, span);
                     out.call_site_counts = counts && out.call_site.is_some();
                 }
+                "std_capability" => {
+                    if !matches!(placement, Placement::Fn { .. }) {
+                        self.misplaced(span, known, placement, None);
+                        continue;
+                    }
+                    out.capability = self.capability(&args, span);
+                }
                 _ => {}
             }
         }
@@ -961,6 +971,58 @@ impl Cx<'_, '_> {
             out.push((name, arg_span));
         }
         out
+    }
+
+    /// `@std_capability("name")` (D-2503): one string, a capability other
+    /// than `foreign`, which a package declares for its foreign code and
+    /// no function of std needs (D-2507).
+    fn capability(&mut self, args: &[AttrArg<'_>], span: Span) -> Option<(Capability, Span)> {
+        let text = match args {
+            [AttrArg::String(s)] => s.plain_value().map(|text| (text, s.significant_span())),
+            _ => None,
+        };
+        let Some((text, at)) = text else {
+            self.diags.push(
+                Diagnostic::new(
+                    codes::INVALID_ATTRIBUTE,
+                    "malformed `@std_capability` attribute",
+                )
+                .with_primary(span, "")
+                .with_help("write `@std_capability(\"file-read\")` with the capability's name"),
+            );
+            return None;
+        };
+        match Capability::parse(&text) {
+            Some(Capability::Foreign) => {
+                self.diags.push(
+                    Diagnostic::new(
+                        codes::INVALID_ATTRIBUTE,
+                        "`@std_capability` cannot name `foreign`",
+                    )
+                    .with_primary(at, "")
+                    .with_note(
+                        "`foreign` is declared by a package for its own foreign code, and no \
+                         function of the standard library needs it",
+                    ),
+                );
+                None
+            }
+            Some(capability) => Some((capability, span)),
+            None => {
+                self.diags.push(
+                    Diagnostic::new(
+                        codes::INVALID_ATTRIBUTE,
+                        format!("unknown capability `{text}`"),
+                    )
+                    .with_primary(at, "")
+                    .with_help(
+                        "the capabilities are `net-connect`, `net-listen`, `file-read`, \
+                         `file-write`, `process` and `env`",
+                    ),
+                );
+                None
+            }
+        }
     }
 
     /// `@std_hooks(equal_fn, hash_fn, debug_fn)`: exactly three function
@@ -1527,6 +1589,98 @@ mod tests {
             ["E0045: unknown attribute `@std_initializer`"; 10]
         );
         assert!(r.module.items.iter().all(|i| i.attrs.initializer.is_none()));
+    }
+
+    /// `@std_capability("name")` takes one string, a capability other than
+    /// `foreign`, on a function, once, and only in the standard library;
+    /// elsewhere it is an unknown attribute (D-2503, D-2635).
+    #[test]
+    fn std_capability_names_one_capability() {
+        let source = "@std_capability(\"file-read\")
+pub fn open(path: String) {
+  Nil
+}
+
+@std_capability(\"env\")
+fn private_get() {
+  Nil
+}
+
+@std_capability(file_read)
+pub fn bare_name() {
+  Nil
+}
+
+@std_capability(\"file-read\", \"env\")
+pub fn two() {
+  Nil
+}
+
+@std_capability
+pub fn none() {
+  Nil
+}
+
+@std_capability(\"net\")
+pub fn unknown() {
+  Nil
+}
+
+@std_capability(\"foreign\")
+pub fn foreign() {
+  Nil
+}
+
+@std_capability(\"env\")
+@std_capability(\"env\")
+pub fn twice() {
+  Nil
+}
+
+@std_capability(\"env\")
+pub type T {
+  T,
+}
+
+@std_capability(\"env\")
+const c: Int = 1
+";
+        let r = resolve_in(PackageId::STD, Targets::ALL, source);
+        assert_eq!(
+            r.messages(),
+            [
+                "E0045: `@std_capability` cannot name `foreign`",
+                "E0045: `@std_capability` is not allowed on a constant",
+                "E0045: `@std_capability` is not allowed on a type",
+                "E0045: duplicate `@std_capability` attribute",
+                "E0045: malformed `@std_capability` attribute",
+                "E0045: malformed `@std_capability` attribute",
+                "E0045: malformed `@std_capability` attribute",
+                "E0045: unknown capability `net`",
+            ]
+        );
+        let capability = |name: &str| {
+            r.module
+                .items
+                .iter()
+                .find(|i| r.globals.names.get(i.name) == name)
+                .unwrap()
+                .attrs
+                .capability
+                .map(|(c, _)| c)
+        };
+        assert_eq!(capability("open"), Some(Capability::FileRead));
+        assert_eq!(capability("private_get"), Some(Capability::Env));
+        assert_eq!(capability("twice"), Some(Capability::Env));
+        for name in ["bare_name", "two", "none", "unknown", "foreign", "T", "c"] {
+            assert_eq!(capability(name), None, "{name}");
+        }
+        let r = resolve(source);
+        assert_eq!(
+            r.messages(),
+            ["E0045: unknown attribute `@std_capability`"; 11]
+        );
+        assert!(r.module.items.iter().all(|i| i.attrs.capability.is_none()));
     }
 
     /// `@std_call_site(constructor, counts)` records that the function counts

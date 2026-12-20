@@ -207,6 +207,7 @@ fn missing_bound(input: &TypesInput<'_>, err: &Unsatisfied) -> Option<(ParamIdx,
         | Reason::LessVisible { .. }
         | Reason::KeyFunction { .. }
         | Reason::CallSiteFunction { .. }
+        | Reason::GatedFunction { .. }
         | Reason::Signature { .. }
         | Reason::HomeNotInDeps { .. }
         | Reason::NoModule

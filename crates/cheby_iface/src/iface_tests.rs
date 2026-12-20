@@ -172,6 +172,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
             }),
         ),
         // 1: a test, left out.
@@ -279,6 +280,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     call_site_counts: false,
                     kernel: None,
                     js_kernel: None,
+                    capability: None,
                 }),
             )
         },
@@ -329,6 +331,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: true,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
             }),
         ),
         // 11: a function whose signature had an error.

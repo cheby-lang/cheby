@@ -27,9 +27,9 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
-    ConstSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics, Ice,
-    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, Name,
-    PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin,
+    Capability, ConstSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics,
+    Ice, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, JsKernel, ModuleInterface,
+    Name, PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin,
     interface_hash, sym,
 };
 use cheby_resolve::ItemDef;
@@ -181,6 +181,7 @@ impl<'a> SigCx<'a> {
             call_site,
             kernel: self.kernel(item),
             js_kernel: self.js_kernel(item),
+            capability: self.capability(item),
         }))
     }
 
@@ -211,6 +212,15 @@ impl<'a> SigCx<'a> {
                 is_async: item.attrs.is_async,
             })
         })
+    }
+
+    /// The capability of a std function's `@std_capability` (D-2503),
+    /// which the resolver accepts only in std ([`FnSig::capability`]).
+    fn capability(&self, item: &ItemDef) -> Option<Capability> {
+        if self.input.package != PackageId::STD {
+            return None;
+        }
+        item.attrs.capability.map(|(capability, _)| capability)
     }
 
     /// The constructor named by `@std_initializer(constructor)` (D-1599)

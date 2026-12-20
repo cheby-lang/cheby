@@ -16,8 +16,9 @@ use std::hash::Hasher as _;
 use siphasher::sip128::{Hasher128, SipHasher13};
 
 use crate::{
-    BuiltinType, CtorFields, DefId, DefIndex, DefKind, DepView, Generics, Globals, Ice, IfaceItem,
-    ItemSig, ModuleInterface, ModuleTable, Namespace, Ty, TyKind, TypeDef, TypeDefKind, Vis,
+    BuiltinType, CtorFields, DefId, DefIndex, DefKind, DepView, FnSig, Generics, Globals, Ice,
+    IfaceItem, ItemSig, ModuleInterface, ModuleTable, Namespace, Ty, TyKind, TypeDef, TypeDefKind,
+    Vis,
 };
 
 /// The format tag and version, first in every encoding. Version 1 can be
@@ -334,48 +335,59 @@ impl Encoder<'_> {
         Ok(())
     }
 
+    /// A function's signature in [`Self::sig`], from its tag 0.
+    fn fn_sig(&self, out: &mut Out, f: &FnSig) -> Result<(), Ice> {
+        out.byte(0);
+        self.generics(out, &f.generics)?;
+        out.len(f.params.len())?;
+        for param in &f.params {
+            self.name(out, param.name)?;
+            self.ty(out, param.ty)?;
+        }
+        self.ty(out, f.ret)?;
+        out.len(f.clamped.len())?;
+        for &index in &f.clamped {
+            out.u32(index);
+        }
+        for constructor in [f.initializer, f.call_site] {
+            match constructor {
+                Some(constructor) => {
+                    out.byte(1);
+                    self.name(out, constructor)?;
+                }
+                None => out.byte(0),
+            }
+        }
+        out.byte(u8::from(f.call_site_counts));
+        match &f.kernel {
+            Some(symbol) => {
+                out.byte(1);
+                out.str(symbol)?;
+            }
+            None => out.byte(0),
+        }
+        match &f.js_kernel {
+            Some(js) => {
+                out.byte(1);
+                out.str(&js.file)?;
+                out.str(&js.name)?;
+                out.byte(u8::from(js.is_async));
+            }
+            None => out.byte(0),
+        }
+        match f.capability {
+            Some(capability) => {
+                out.byte(1);
+                out.str(capability.as_str())?;
+            }
+            None => out.byte(0),
+        }
+        Ok(())
+    }
+
     fn sig(&self, out: &mut Out, sig: &ItemSig) -> Result<(), Ice> {
         match sig {
-            ItemSig::Fn(f) => {
-                out.byte(0);
-                self.generics(out, &f.generics)?;
-                out.len(f.params.len())?;
-                for param in &f.params {
-                    self.name(out, param.name)?;
-                    self.ty(out, param.ty)?;
-                }
-                self.ty(out, f.ret)?;
-                out.len(f.clamped.len())?;
-                for &index in &f.clamped {
-                    out.u32(index);
-                }
-                for constructor in [f.initializer, f.call_site] {
-                    match constructor {
-                        Some(constructor) => {
-                            out.byte(1);
-                            self.name(out, constructor)?;
-                        }
-                        None => out.byte(0),
-                    }
-                }
-                out.byte(u8::from(f.call_site_counts));
-                match &f.kernel {
-                    Some(symbol) => {
-                        out.byte(1);
-                        out.str(symbol)?;
-                    }
-                    None => out.byte(0),
-                }
-                match &f.js_kernel {
-                    Some(js) => {
-                        out.byte(1);
-                        out.str(&js.file)?;
-                        out.str(&js.name)?;
-                        out.byte(u8::from(js.is_async));
-                    }
-                    None => out.byte(0),
-                }
-            }
+            ItemSig::Fn(f) => self.fn_sig(out, f)?,
             ItemSig::Type(t) => {
                 out.byte(1);
                 self.type_def(out, t)?;
@@ -494,8 +506,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        FnSig, IndexVec, InterfaceSet, ModuleId, ModuleInfo, PackageId, ParamSig, TypeHooks,
-        builtin,
+        IndexVec, InterfaceSet, ModuleId, ModuleInfo, PackageId, ParamSig, TypeHooks, builtin,
     };
 
     struct Setup {
@@ -550,6 +561,7 @@ mod tests {
                 call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
             }),
         }
     }

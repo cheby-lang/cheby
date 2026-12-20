@@ -56,6 +56,7 @@ fn descriptor_leaf(err: &Unsatisfied) -> Option<(&Unsatisfied, ParamIdx)> {
         | Reason::LessVisible { .. }
         | Reason::KeyFunction { .. }
         | Reason::CallSiteFunction { .. }
+        | Reason::GatedFunction { .. }
         | Reason::Signature { .. }
         | Reason::HomeNotInDeps { .. }
         | Reason::NoModule
@@ -241,6 +242,17 @@ impl Writer<'_, '_> {
                 );
                 self.embedded_note(diag.with_note(note), err.want, *func)
             }
+            Reason::GatedFunction {
+                found,
+                func,
+                capability,
+            } => {
+                let note = format!(
+                    "`{}` exists but does not count, because it needs the capability `{capability}`, which a call through an interface would use without naming the function (§8.2, D-2504)",
+                    self.func(*found)
+                );
+                self.embedded_note(diag.with_note(note), err.want, *func)
+            }
             Reason::Signature {
                 found,
                 func,
@@ -345,6 +357,12 @@ impl Writer<'_, '_> {
             ),
             Reason::CallSiteFunction { found, .. } => format!(
                 "`{}` does not count, because the compiler passes it the place of its call",
+                self.func(*found)
+            ),
+            Reason::GatedFunction {
+                found, capability, ..
+            } => format!(
+                "`{}` does not count, because it needs the capability `{capability}`",
                 self.func(*found)
             ),
             Reason::Signature {
@@ -690,6 +708,7 @@ impl Writer<'_, '_> {
             | Reason::LessVisible { .. }
             | Reason::KeyFunction { .. }
             | Reason::CallSiteFunction { .. }
+            | Reason::GatedFunction { .. }
             | Reason::Signature { .. }
             | Reason::HomeNotInDeps { .. }
             | Reason::NoModule

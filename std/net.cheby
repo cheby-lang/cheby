@@ -59,6 +59,7 @@ pub type Connection
 /// assert port > 0 && port <= 65_535
 /// assert "{listener:?}" == "<Listener>"
 /// ```
+@std_capability("net-listen")
 pub fn listen(host: String, port: Int) -> Result<Listener, io::Error> {
   io::lift(sys_listen(host, port))
 }
@@ -154,6 +155,7 @@ test "a cancelled accept takes no connection" {
 /// let assert Err(reason) = net::connect("127.0.0.1", 65_536)
 /// assert io::is_invalid_input(reason)
 /// ```
+@std_capability("net-connect")
 pub fn connect(host: String, port: Int) -> Result<Connection, io::Error> {
   io::lift(sys_connect(host, port))
 }

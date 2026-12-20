@@ -36,6 +36,9 @@ mod sigprint;
 mod ty;
 
 pub use artifact::{Artifact, read_artifact, write_artifact};
+/// The capability of [`FnSig::capability`], for the crates that read
+/// interfaces without depending on `cheby_package` (D-2503).
+pub use cheby_package::Capability;
 pub use decode::{DecodeError, Placement, apply_spans, decode_interface, decode_placed};
 pub use def::{DefKind, Namespace, Vis};
 pub use hash::{InterfaceHash, encode, encoded_order, hash_encoding, interface_hash};

@@ -577,6 +577,7 @@ pub fn run(spec: Command) -> Result<Status, io::Error>
 
 Starts `spec` and waits for the child to end, then returns its status. By default the child inherits all three streams. A cancellation of `run` kills the child and reaps it (D-1078, D-1911).
 
+- **Capability:** `process`.
 - **Fails:** the cases above, and `Err` when the child cannot be waited for.
 - **Cost:** O(1), plus starting the program and the wait. Informative.
 
@@ -601,6 +602,7 @@ pub fn output(spec: Command) -> Result<Output, io::Error>
 
 Starts `spec`, reads its standard output and standard error to their ends, and waits for the child to end. It returns once both ends and the exit have come, so a grandchild that keeps a pipe open keeps `output` waiting, and no output is lost. By default the child's standard input is empty. A stream that the command sends elsewhere is empty in the result. [`piped`](#piped) for standard output or standard error is the capture that `output` makes anyway, and for standard input it fails with `io::is_invalid_input` (D-1924). A cancellation of `output` kills the child and reaps it (D-1078, D-1911).
 
+- **Capability:** `process`.
 - **Fails:** the cases above, and `Err` when a stream cannot be read or the child cannot be waited for.
 - **Cost:** O(n) in the bytes captured, plus starting the program and the wait. Informative.
 
@@ -624,6 +626,7 @@ pub fn with_child<T>(spec: Command, body: fn(Child) -> Result<T, io::Error>) -> 
 
 Starts `spec`, calls `body` with the child on the calling fiber, and returns what `body` returns, or the `Err` of the start. By default the child's standard input and output are piped and its standard error is inherited ([Streams](#streams)). When `body` returns, a child that is still running is killed, waited for and reaped before `with_child` returns. When the system refuses that SIGKILL, as for a child that changed its user, `with_child` does not wait: it hands the child to the reaper and returns what `body` returned, so the child may outlive `with_child` (D-1928). When `body` unwinds, the child is killed at once, and the runtime reaps it soon after, since an unwinding fiber cannot wait. A `Child` that `body` let escape, for example into a channel or a closure that outlives it, is then killed when its last reference is released or the program ends, as an escaped `File` of `file::with_open` closes (D-993). Every later operation on the `Child` or its pipes fails with `io::is_closed` (D-1912, ADR-0086).
 
+- **Capability:** `process`.
 - **Fails:** the cases above, and whatever `body` returns. `Err` for which `io::is_invalid_input` holds when `spec` has [`with_input`](#with_input) (D-1912).
 - **Cost:** O(1), plus starting the program, the cost of `body`, and the wait for a child it kills. Informative.
 

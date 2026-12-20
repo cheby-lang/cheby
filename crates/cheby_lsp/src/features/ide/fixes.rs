@@ -1244,6 +1244,7 @@ fn descriptor_leaf(err: &Unsatisfied) -> Option<(&Unsatisfied, ParamIdx)> {
         | Reason::LessVisible { .. }
         | Reason::KeyFunction { .. }
         | Reason::CallSiteFunction { .. }
+        | Reason::GatedFunction { .. }
         | Reason::Signature { .. }
         | Reason::HomeNotInDeps { .. }
         | Reason::NoModule

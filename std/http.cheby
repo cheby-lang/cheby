@@ -216,6 +216,7 @@ fn debug(error: Error) -> String {
 /// let assert Ok(response) = http::get("http://127.0.0.1:{port}/a b/./x/%2e%2E/y/c%2Fd")
 /// assert response.body == "/a%20b/y/c%2Fd"
 /// ```
+@std_capability("net-connect")
 pub fn get(url: String) -> Result<Response, Error> {
   send(Get, url, [], "")
 }
@@ -298,6 +299,7 @@ test "the client sends the path and query as fetch does" {
 /// let assert Ok(response) = http::send(http::Post, url, [("x-token", "abc")], "one tea")
 /// assert response.body == "POST abc one tea"
 /// ```
+@std_capability("net-connect")
 pub fn send(
   method: Method,
   url: String,
@@ -365,6 +367,7 @@ test "send writes the method, the headers, the body and its length" {
 
 /// Sends a `HEAD` request for `url` and returns the final response, after
 /// following redirects: `send(Head, url, [], "")` (D-1604).
+@std_capability("net-connect")
 pub fn head(url: String) -> Result<Response, Error> {
   send(Head, url, [], "")
 }
@@ -372,6 +375,7 @@ pub fn head(url: String) -> Result<Response, Error> {
 /// Sends a `POST` request with `headers` and `body` to `url` and returns the
 /// final response, after following redirects: `send(Post, url, headers,
 /// body)` (D-1604).
+@std_capability("net-connect")
 pub fn post(url: String, headers: List<(String, String)>, body: String) -> Result<Response, Error> {
   send(Post, url, headers, body)
 }
@@ -379,6 +383,7 @@ pub fn post(url: String, headers: List<(String, String)>, body: String) -> Resul
 /// Sends a `PUT` request with `headers` and `body` to `url` and returns the
 /// final response, after following redirects: `send(Put, url, headers,
 /// body)` (D-1604).
+@std_capability("net-connect")
 pub fn put(url: String, headers: List<(String, String)>, body: String) -> Result<Response, Error> {
   send(Put, url, headers, body)
 }
@@ -429,6 +434,7 @@ pub fn put(url: String, headers: List<(String, String)>, body: String) -> Result
 /// assert headed.body == ""
 /// assert http::header(headed, "content-length") == Some("10")
 /// ```
+@std_capability("net-connect")
 pub fn patch(
   url: String,
   headers: List<(String, String)>,
@@ -439,12 +445,14 @@ pub fn patch(
 
 /// Sends a `DELETE` request for `url` and returns the final response, after
 /// following redirects: `send(Delete, url, [], "")` (D-1604).
+@std_capability("net-connect")
 pub fn delete(url: String) -> Result<Response, Error> {
   send(Delete, url, [], "")
 }
 
 /// Sends an `OPTIONS` request for `url` and returns the final response,
 /// after following redirects: `send(Options, url, [], "")` (D-1604).
+@std_capability("net-connect")
 pub fn options(url: String) -> Result<Response, Error> {
   send(Options, url, [], "")
 }
@@ -1727,6 +1735,7 @@ priv fn has_scheme(input: String) -> Bool {
 /// let assert Some(cause) = http::io_error(reason)
 /// assert io::is_invalid_input(cause)
 /// ```
+@std_capability("net-listen")
 pub fn serve(port: Int, handler: fn(Request) -> Response) -> Result<Nil, Error> {
   case listen_everywhere(port) {
     Ok(listener) => serve_on(listener, handler)
