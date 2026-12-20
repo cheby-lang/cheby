@@ -17,33 +17,33 @@ This chapter is informative. It summarizes the language and points to the normat
 
 ## 1.2 What Cheby has
 
-| Feature                                                                       | Chapter                                                | Decisions                  |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------- |
-| Algebraic data types as the only user-defined data type                       | [3](03-types.md), [4](04-declarations.md)              | D-022, D-035, D-082        |
-| Types opaque by default, `exposed` to publish constructors                    | [4](04-declarations.md)                                | D-035, D-048               |
-| Exhaustive `case` with guards, multiple subjects and a subjectless form       | [5](05-expressions.md), [6](06-patterns.md)            | D-052, D-109               |
-| Guaranteed tail calls, including mutual and indirect calls                    | [5](05-expressions.md), [12](12-targets-and-ffi.md)    | D-015, D-120, D-861        |
-| Guaranteed tail calls modulo cons, for self calls that build a value          | [5](05-expressions.md), [12](12-targets-and-ffi.md)    | D-2244, D-2245             |
-| Gleam-style `use` for callbacks, errors and resources                         | [5](05-expressions.md), [11](11-errors-and-panics.md)  | D-018, D-023               |
-| `guard` and `let guard` for early exit without a callback                     | [5](05-expressions.md)                                 | D-1340                     |
-| Pipe operator `\|>` and function capture `f(a, _)`                            | [5](05-expressions.md)                                 | D-050, D-244, D-245        |
-| Structural interfaces, satisfied implicitly by module functions               | [8](08-interfaces.md)                                  | D-020, D-061, D-063        |
-| Operator overloading through interfaces                                       | [8](08-interfaces.md)                                  | D-034, D-047, D-118        |
-| Reference counting with in-place reuse (Perceus), no tracing GC               | [9](09-memory-model.md)                                | D-005, D-017, D-716        |
-| Persistent collections: RRB-tree `List`, HAMT `Map` and `Set`                 | [3](03-types.md), [9](09-memory-model.md)              | D-039                      |
-| Sorted and insertion-ordered maps, sets and multimaps in the standard library | [3](03-types.md)                                       | D-331, D-332, D-336, D-337 |
-| Fibers on an M:N scheduler, structured concurrency, channels, selectors       | [10](10-concurrency.md)                                | D-003, D-012, D-040, D-054 |
-| Scope bodies and timeouts on the calling fiber, nested cancellation           | [10](10-concurrency.md)                                | D-665, D-667, D-1060       |
-| Context values that every spawned fiber inherits                              | [10](10-concurrency.md)                                | D-1044, D-1566             |
-| Deadlocks detected in every build, exit status 103                            | [10](10-concurrency.md), [13](13-tooling.md)           | D-724, D-856 to D-859      |
-| Compile-time evaluated constants                                              | [4](04-declarations.md)                                | D-090                      |
-| Inline `test` blocks                                                          | [4](04-declarations.md), [13](13-tooling.md)           | D-055                      |
-| Property tests with recorded choices and controlled schedules                 | [10](10-concurrency.md), [13](13-tooling.md)           | D-1800, D-1803, D-1832     |
-| Contracts, invariants and refined aliases, checked in every build             | [4](04-declarations.md), [11](11-errors-and-panics.md) | D-2328, D-2521, D-2531     |
-| Proofs with `cheby verify` that no panic is reachable, used by every build    | [13](13-tooling.md)                                    | D-2344, D-2345, D-2536     |
-| Per-target FFI through `@external` and `@target`                              | [12](12-targets-and-ffi.md)                            | D-030, D-056               |
-| C sources and system libraries in a package, through the manifest             | [12](12-targets-and-ffi.md), [13](13-tooling.md)       | D-940, D-941               |
-| Capabilities that a package declares and the root grants                      | [7](07-modules-and-packages.md), [13](13-tooling.md)   | D-2496, D-2499             |
+| Feature                                                                                        | Chapter                                                | Decisions                      |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------ |
+| Algebraic data types as the only user-defined data type                                        | [3](03-types.md), [4](04-declarations.md)              | D-022, D-035, D-082            |
+| Types opaque by default, `exposed` to publish constructors                                     | [4](04-declarations.md)                                | D-035, D-048                   |
+| Exhaustive `case` with guards, multiple subjects and a subjectless form                        | [5](05-expressions.md), [6](06-patterns.md)            | D-052, D-109                   |
+| Guaranteed tail calls, including mutual and indirect calls                                     | [5](05-expressions.md), [12](12-targets-and-ffi.md)    | D-015, D-120, D-861            |
+| Guaranteed tail calls modulo cons, for self calls that build a value                           | [5](05-expressions.md), [12](12-targets-and-ffi.md)    | D-2244, D-2245                 |
+| Gleam-style `use` for callbacks, errors and resources                                          | [5](05-expressions.md), [11](11-errors-and-panics.md)  | D-018, D-023                   |
+| `guard` and `let guard` for early exit without a callback                                      | [5](05-expressions.md)                                 | D-1340                         |
+| Pipe operator `\|>` and function capture `f(a, _)`                                             | [5](05-expressions.md)                                 | D-050, D-244, D-245            |
+| Structural interfaces, satisfied implicitly by module functions                                | [8](08-interfaces.md)                                  | D-020, D-061, D-063            |
+| Operator overloading through interfaces                                                        | [8](08-interfaces.md)                                  | D-034, D-047, D-118            |
+| Reference counting with in-place reuse (Perceus), no tracing GC                                | [9](09-memory-model.md)                                | D-005, D-017, D-716            |
+| Persistent collections: RRB-tree `List`, HAMT `Map` and `Set`                                  | [3](03-types.md), [9](09-memory-model.md)              | D-039                          |
+| Sorted and insertion-ordered maps, sets and multimaps in the standard library                  | [3](03-types.md)                                       | D-331, D-332, D-336, D-337     |
+| Fibers on an M:N scheduler, structured concurrency, channels, selectors                        | [10](10-concurrency.md)                                | D-003, D-012, D-040, D-054     |
+| Scope bodies and timeouts on the calling fiber, nested cancellation                            | [10](10-concurrency.md)                                | D-665, D-667, D-1060           |
+| Context values that every spawned fiber inherits                                               | [10](10-concurrency.md)                                | D-1044, D-1566                 |
+| Deadlocks detected in every build, exit status 103                                             | [10](10-concurrency.md), [13](13-tooling.md)           | D-724, D-856 to D-859          |
+| Compile-time evaluated constants                                                               | [4](04-declarations.md)                                | D-090                          |
+| Inline `test` blocks                                                                           | [4](04-declarations.md), [13](13-tooling.md)           | D-055                          |
+| Property tests with recorded choices and controlled schedules                                  | [10](10-concurrency.md), [13](13-tooling.md)           | D-1800, D-1803, D-1832         |
+| Contracts, invariants and refined aliases, on functions and interfaces, checked in every build | [4](04-declarations.md), [11](11-errors-and-panics.md) | D-2328, D-2521, D-2531, D-2573 |
+| Proofs with `cheby verify` that no panic is reachable, used by every build                     | [13](13-tooling.md)                                    | D-2344, D-2345, D-2536         |
+| Per-target FFI through `@external` and `@target`                                               | [12](12-targets-and-ffi.md)                            | D-030, D-056                   |
+| C sources and system libraries in a package, through the manifest                              | [12](12-targets-and-ffi.md), [13](13-tooling.md)       | D-940, D-941                   |
+| Capabilities that a package declares and the root grants                                       | [7](07-modules-and-packages.md), [13](13-tooling.md)   | D-2496, D-2499                 |
 
 ## 1.3 What Cheby deliberately does not have
 

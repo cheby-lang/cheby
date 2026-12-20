@@ -6,7 +6,7 @@ Interfaces provide ad-hoc polymorphism. They are **structural**: a type satisfie
 
 ```ebnf
 interface_decl = [ visibility ] "interface" UPPER [ ":" bound ] [ "{" [ NL ] [ interface_fn { NL interface_fn } ] [ NL ] "}" ] ;   (* D-427 *)
-interface_fn   = { doc_comment NL } "fn" LOWER "(" [ type { "," type } [ "," ] ] ")" [ "->" type ] ;   (* doc comments: D-227 *)
+interface_fn   = { doc_comment NL } "fn" LOWER "(" [ params ] ")" [ "->" type ] [ contracts ] ;   (* doc comments: D-227; names and contracts: D-2572, D-2573 *)
 bound          = interface_ref { "+" interface_ref } ;
 interface_ref  = [ LOWER "::" ] UPPER ;
 ```
@@ -15,23 +15,25 @@ An interface lists function signatures in terms of `Self`, the type that satisfi
 
 ```cheby
 pub interface Show {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
 }
 
 pub interface Shape {
-  fn area(Self) -> Float
-  fn scale(Self, Float) -> Self
+  fn area(shape: Self) -> Float
+  fn scale(shape: Self, factor: Float) -> Self
+    requires factor > 0.0
 }
 ```
 
-- Each function has a name and parameter types. Parameter names are not written.
+- Each function has a name and parameters written as a function's are, `name: type` ([§4.2](04-declarations.md#42-functions)). The form without names is a compile error. A function that satisfies the interface need not use the same names, and documentation shows the interface's (D-2572).
+- A function may carry `requires` and `ensures` clauses ([§4.2.2](04-declarations.md#422-contracts)), but no `decreases` clause. They follow the rules of a function's clauses (D-2573, D-2574). In a clause, a call of the interface's own functions on `Self`, such as `Compare::compare(b, a)`, reaches the function of the type that satisfies the interface ([§8.5](#85-calling-interface-functions)). Where that function can reach a foreign function that a constant may not use ([§11.9](11-errors-and-panics.md#119-contracts)), the clause is left out of the checks for that type, and `cheby verify` reports the pair as unchecked (D-2574).
 - A missing return type means `Nil` (D-083).
 - `Self` may appear anywhere in parameter and return types, including nested (`List<Self>`, `fn(Self) -> Bool`), subject to the `dyn` restriction in [§8.6](#86-dyn-values). Outside an interface declaration, `Self` is not a type, and writing it is a compile error (D-462).
-- Every function must mention `Self` in at least one parameter, so that the satisfying type can be found from the arguments. A function with `Self` only in its return type, such as `fn default() -> Self` or `fn from_json(json::Value) -> Result<Self, E>`, is a compile error in v1 (D-209, ADR-0037). Constructing values of an unknown type is done with ordinary values instead, such as a decoder value (`std::json`).
+- Every function must mention `Self` in at least one parameter, so that the satisfying type can be found from the arguments. A function with `Self` only in its return type, such as `fn default() -> Self` or `fn from_json(json: json::Value) -> Result<Self, E>`, is a compile error in v1 (D-209, ADR-0037). Constructing values of an unknown type is done with ordinary values instead, such as a decoder value (`std::json`).
 - Each function may have `///` doc comments (D-227).
 - Function names must be distinct within the interface, including functions inherited by embedding ([§8.3](#83-embedding)). An own function with the name of an inherited one is an error even when the two signatures are identical (D-505).
 - There are no default implementations (D-117).
-- Interfaces have no type parameters, and interface functions are not generic: an interface function has no type parameter list of its own, and `interface Into<T> { fn into(Self) -> T }` is a compile error (D-165).
+- Interfaces have no type parameters, and interface functions are not generic: an interface function has no type parameter list of its own, and `interface Into<T> { fn into(value: Self) -> T }` is a compile error (D-165).
 - An interface may have no functions, written `interface Any` or `interface Any {}`. Such an interface is satisfied by every type, including tuples and function types, and `dyn` of it is a universal box that can hold any value, except that a type parameter in the value's type needs a bound ([§8.6.1](#861-type-descriptors)) (D-166, D-237). The requirement that every function mention `Self` is vacuously met.
 
 An interface's visibility (package-visible by default, `pub` or `priv`) controls where it can be named, in bounds and in `dyn`, like any other item ([§7.3](07-modules-and-packages.md#73-visibility)) (D-162).
@@ -106,7 +108,7 @@ pub fn show<T: Show>(xs: List<T>) -> String { … }
 
 `List<Int>` satisfies `Show` because `Int` does. `List<fn() -> Nil>` does not, because function types do not.
 
-The function's signature must still match the interface after substituting `Self` with the generic type applied to the function's own type parameters: `show(List<T>) -> String` matches `fn show(Self) -> String` with `Self = List<T>`.
+The function's signature must still match the interface after substituting `Self` with the generic type applied to the function's own type parameters: `show(List<T>) -> String` matches `fn show(value: Self) -> String` with `Self = List<T>`.
 
 Precisely, a function counts toward an interface for a type when matching its `Self` parameter one way against the type determines every type parameter of the function, and every parameter and the result then equal those the interface requires (D-504). A type parameter that this leaves undetermined makes the function not count, because nothing could supply its type or function packages. A function `show(b: Box<Int>) -> String` without type parameters makes only `Box<Int>` satisfy `Show`, not `Box<String>`.
 
@@ -166,11 +168,13 @@ pub fn total_area<T: Shape>(shapes: List<T>) -> Float {
 
 For a concrete type, the type's module function can always be called directly, for example `point::show(p)`.
 
-A call through a bound or a `dyn` value checks the refined aliases of the interface function's signature ([§4.4.1](04-declarations.md#441-refined-aliases)): its arguments before the call, with the message `precondition failed`, and its result after the call, with the message `postcondition failed` ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2526, D-2530). The caller knows the interface's signature, so it makes the check. A function that satisfies the interface need not repeat the aliases in its own signature ([§8.2](#82-satisfaction)).
+A call through a bound or a `dyn` value checks the interface function's `requires` clauses and the refined aliases of its parameters before the call, with the message `precondition failed`, and its `ensures` clauses and the refined alias of its return type after the call, with the message `postcondition failed` ([§4.4.1](04-declarations.md#441-refined-aliases), [§11.9](11-errors-and-panics.md#119-contracts)) (D-2526, D-2530, D-2573). A function that satisfies the interface need not repeat the clauses or the aliases in its own signature ([§8.2](#82-satisfaction)). A call that resolves through a concrete type's module checks only the clauses of that module's function.
+
+The checks are made by the entry of the function package that is built where the type meets the interface ([§8.5.1](#851-implementation-informative)), so the generic function that calls through the bound makes none itself. For a type and an interface that `cheby verify` proved to agree, the entry is the type's function, and the call checks nothing ([§13.14.2](13-tooling.md#13142-verified-modules-and-assumptions)) (D-2576, D-2577). Until then, every call through a bound or a `dyn` value is checked, for the types of a program as for those of std, and nothing turns the check off (D-2580).
 
 ### 8.5.1 Implementation (informative)
 
-Bounds are resolved by dictionary passing: a generic function with bounds receives, for each bound, a record of the satisfying type's functions (D-046). Each such function package also carries the type descriptor of the type it was built for, which `dyn` conversions inside the function use ([§8.6](#86-dyn-values)) (D-236). A type parameter's descriptor comes from the package of its first bound (D-499). A type parameter without bounds receives nothing. With the uniform representation (D-021), each generic function is compiled once. An implementation may specialize generic functions for known types as an optimization. Debug builds do not specialize across modules, and release builds may do so only within a size budget ([§13.12.5](13-tooling.md#13125-build-profiles)) (D-251).
+Bounds are resolved by dictionary passing: a generic function with bounds receives, for each bound, a record of the satisfying type's functions (D-046). Each such function package also carries the type descriptor of the type it was built for, which `dyn` conversions inside the function use ([§8.6](#86-dyn-values)) (D-236). A type parameter's descriptor comes from the package of its first bound (D-499). A type parameter without bounds receives nothing. When the interface function has clauses or refined aliases, the package holds a wrapper that checks them around the type's function, and a second wrapper without the checks of the result, for tail calls ([§5.15.3](05-expressions.md#5153-guaranteed-tail-calls)). A pair that `cheby verify` proved gets the type's function in both places (D-2576). With the uniform representation (D-021), each generic function is compiled once. An implementation may specialize generic functions for known types as an optimization. Debug builds do not specialize across modules, and release builds may do so only within a size budget ([§13.12.5](13-tooling.md#13125-build-profiles)) (D-251).
 
 Descriptors of generic types such as `List<T>` are built at run time from the descriptors of their type arguments. An implementation may cache or intern them. The reference implementation makes a function package or descriptor that depends on no package passed for a bound a static object, so it costs nothing at run time, and builds the others at run time (D-524).
 
@@ -241,15 +245,17 @@ Descriptors are observable only through `==` and hashing. Through them, a bound 
 
 Operators on non-built-in types are overloaded through interfaces (D-034, D-047, D-118, D-2105):
 
-| Interface | Function                          | Operators                            |
-| --------- | --------------------------------- | ------------------------------------ |
-| `Add`     | `fn add(Self, Self) -> Self`      | `a + b`                              |
-| `Sub`     | `fn sub(Self, Self) -> Self`      | `a - b`                              |
-| `Mul`     | `fn mul(Self, Self) -> Self`      | `a * b`                              |
-| `Div`     | `fn div(Self, Self) -> Self`      | `a / b`                              |
-| `Rem`     | `fn rem(Self, Self) -> Self`      | `a % b`                              |
-| `Neg`     | `fn neg(Self) -> Self`            | `-a`                                 |
-| `Compare` | `fn compare(Self, Self) -> Order` | `a < b`, `a <= b`, `a > b`, `a >= b` |
+| Interface | Function                                | Operators                            |
+| --------- | --------------------------------------- | ------------------------------------ |
+| `Add`     | `fn add(a: Self, b: Self) -> Self`      | `a + b`                              |
+| `Sub`     | `fn sub(a: Self, b: Self) -> Self`      | `a - b`                              |
+| `Mul`     | `fn mul(a: Self, b: Self) -> Self`      | `a * b`                              |
+| `Div`     | `fn div(a: Self, b: Self) -> Self`      | `a / b`                              |
+| `Rem`     | `fn rem(a: Self, b: Self) -> Self`      | `a % b`                              |
+| `Neg`     | `fn neg(a: Self) -> Self`               | `-a`                                 |
+| `Compare` | `fn compare(a: Self, b: Self) -> Order` | `a < b`, `a <= b`, `a > b`, `a >= b` |
+
+`Compare` states one law as a clause: `compare(a, b)` ensures that its result is `order::reverse` of `compare(b, a)`. Its other laws, such as transitivity, need more than one call, and stay in the prose of `std::ops`. The other operator interfaces state no clause (D-2578). An operator on a known type calls the type's function, so it checks no law. The law is checked at a call through a bound or a `dyn` value, such as one that `list::sort` makes, unless the pair is proved, as std's own types are (D-2576, D-2579).
 
 These interfaces live in `std::ops`, not in the prelude (D-112, D-169). Operators work without importing `std::ops`, because an operator is resolved through the operand type's module. Only naming one of these interfaces, in a bound or in `dyn`, requires the import (D-169).
 
@@ -281,7 +287,7 @@ For built-in numeric types, the compiler uses the built-in operations directly (
 
 ```cheby
 pub interface Show {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
 }
 ```
 

@@ -636,7 +636,7 @@ Every build checks an `ensures` clause after a call returns ([§11.9](11-errors-
 
 The same holds for the `ensures` clause that a refined return type adds ([§4.4.2](04-declarations.md#442-where-a-refined-alias-is-checked)) (D-2523). A `requires` clause is checked before the call, so it never stands in the way of a tail call, and the wrapper of a function value tail-calls the value ([§4.4.3](04-declarations.md#443-inside-data-and-function-types)) (D-2525).
 
-A tail call through a bound or a `dyn` value to an interface function whose return type is a refined alias does not check the result on that return either, in any build, and `cheby verify` still proves it ([§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2552).
+A tail call through a bound or a `dyn` value to an interface function with `ensures` clauses, or whose return type is a refined alias, does not check the result on that return either, in any build, and `cheby verify` still proves it. It calls the entry of the function package that leaves the result's checks out ([§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2552, D-2574, D-2576).
 
 A call modulo cons ([§5.15.4](#5154-tail-calls-modulo-cons)) is guaranteed in the same way, and the tail calls that continue one are made as [§5.15.4](#5154-tail-calls-modulo-cons) says (D-2244, D-2247).
 

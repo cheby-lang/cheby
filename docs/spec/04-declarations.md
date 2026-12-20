@@ -142,7 +142,7 @@ decreases_clause = "decreases" expr ;
 - The expression after `as` has type `String`. It is the message of a failed check, in place of the condition's source text ([§11.9](11-errors-and-panics.md#119-contracts)).
 - A function may have any number of `requires` and `ensures` clauses. Those of each kind are checked in the order written.
 - A `decreases` clause holds a measure: an expression of type `Int`, or a tuple of them compared lexicographically ([§3.14](03-types.md#314-ordering)) (D-2543). It is read only by `cheby verify` ([§13.14.4](13-tooling.md#13144-functions-in-contracts)) (D-2351).
-- A top-level function, an `@external` function and a local named function ([§5.8](05-expressions.md#58-local-named-functions)) may carry clauses. A closure cannot (D-2336). A refined alias among a function's parameter and return types adds a `requires` or an `ensures` clause to it ([§4.4.2](#442-where-a-refined-alias-is-checked)) (D-2523).
+- A top-level function, an `@external` function, a local named function ([§5.8](05-expressions.md#58-local-named-functions)) and an interface function ([§8.1](08-interfaces.md#81-declaration)) may carry clauses, though an interface function has no `decreases` clause. A closure cannot (D-2336, D-2573). A refined alias among a function's parameter and return types adds a `requires` or an `ensures` clause to it ([§4.4.2](#442-where-a-refined-alias-is-checked)) (D-2523).
 - A `requires` clause sees the parameters, and an `ensures` clause also the bindings of its pattern. A contract may name only items that are visible wherever its function is, so the contract of a `pub` function names `pub` items only (D-2337). The caller evaluates a `requires` clause, and documentation shows the contract to every user.
 - A contract must not reach a foreign function other than those a constant may use, directly or through the functions it calls. The compiler checks this from the call graph ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2534).
 - A contract is type-checked in every build, and it is part of its function's signature in the module's interface ([§13.12.3](13-tooling.md#13123-interface-artifacts-and-recompilation)) (D-2340).
@@ -165,9 +165,7 @@ pub fn clamp(value: Int, low: Int, high: Int) -> Int
 
 Each clause starts a line of its own, so a clause never stands on the line of the signature, and after clauses the body's `{` starts a line too. This keeps a condition apart from the `{` that follows it (D-2549).
 
-A refined alias in the signature of an interface function is checked at each call through the interface ([§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2526).
-
-> **Open (OQ-04-8):** Contracts on the functions of an interface, beyond the refined aliases of their signatures. _Proposed:_ none, until there is a rule for how a module that satisfies an interface structurally (D-020) honours them.
+An interface function may carry `requires` and `ensures` clauses too. They and the refined aliases of its signature are checked at each call through a bound or a `dyn` value ([§8.1](08-interfaces.md#81-declaration), [§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2526, D-2573).
 
 ## 4.3 Type declarations
 
