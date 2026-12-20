@@ -121,8 +121,16 @@
 #   summary. A failing property's report ends with its seed and token, so
 #   a finding is replayed with `cheby test --seed N` or `cargo xtask
 #   test-std --seed N` and the test's name as the filter.
+# - `TLA+ models`: `cargo xtask tla` checks the TLA+ model of the
+#   scheduler, docs/models/scheduler (D-2367, D-2614), with TLC from
+#   tla2tools.jar at the version and SHA-256 that xtask/src/tla.rs pins
+#   (D-2616), on the runner's Java. Every .cfg file is one check: the
+#   scenarios must pass, and the mutations and the variants that reproduce
+#   D-1321's limits must find the counterexample their first line names
+#   (D-2617). TLC's output uploads on failure.
 # - The `rc_differential` fuzz jobs, the `other seeds` job and both
-#   sanitizer jobs build `cheby_cli`, whose mimalloc libmimalloc-sys
+#   sanitizer jobs build `cheby_cli`, and the `TLA+ models` job builds
+#   xtask, which links the same mimalloc. Its libmimalloc-sys
 #   compiles from C, so they first run `.github/actions/c-compiler`, which
 #   checks the image's C compiler and installs nothing (D-890).
 #
@@ -316,3 +324,26 @@ jobs:
           echo "cargo xtask test-std --seed $seed"
           echo "Std: \`cargo xtask test-std --seed $seed\`" >> "$GITHUB_STEP_SUMMARY"
           cargo xtask test-std --seed "$seed"
+
+  tla:
+    name: TLA+ models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tla
+      - uses: ./.github/actions/c-compiler
+      - name: Java
+        run: java -version
+      - name: cargo xtask tla
+        run: cargo xtask tla --workers 4
+      - name: Upload TLC's output
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tla-logs
+          path: target/tla/*.log
+          if-no-files-found: ignore
