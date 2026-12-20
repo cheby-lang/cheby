@@ -2740,10 +2740,10 @@ fn main() {
 }
 ";
 
-/// D-1771: in release the callback is inlined into the clone of
-/// `list::fold`, and a backtrace names the clone as `std::list::fold`, at the
-/// panic's location, which the inlined callback keeps. The panic's message
-/// and location are the debug run's.
+/// D-1771, D-2606: in release the callback is inlined into the clone of
+/// `list::fold`, and a backtrace still shows the callback's frame at the
+/// panic's location, then the clone as `std::list::fold`, without one: the
+/// whole report is the debug run's.
 #[test]
 fn a_backtrace_names_a_clone_as_its_function() {
     let dir = package(
@@ -2785,16 +2785,14 @@ fn a_backtrace_names_a_clone_as_its_function() {
         "{}",
         release.stderr
     );
-    for frame in [
-        "  in std::list::fold at src/main.cheby:10:15\n",
-        "  in app::main at src/main.cheby:8:15\n",
-    ] {
-        assert!(
-            release.stderr.contains(frame),
-            "{frame}:\n{}",
-            release.stderr
-        );
-    }
+    assert!(
+        release.stderr.contains(
+            "  in app::main::{fn#0} at src/main.cheby:10:15\n  in std::list::fold\n  in app::main at src/main.cheby:8:15\n"
+        ),
+        "{}",
+        release.stderr
+    );
+    assert_eq!(release.stderr, debug.stderr);
 }
 
 /// A fold that carries a `Float`: in release its clone takes and returns
