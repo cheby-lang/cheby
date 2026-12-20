@@ -83,6 +83,11 @@ pub struct BuildOptions {
     /// `--release`: the executable is compiled in the release profile;
     /// debug by default. Both write the same output path.
     pub profile: crate::Profile,
+    /// `--debug-info`: the objects of the link carry full debug info, the
+    /// inlined calls and, in the debug profile, the variables with their
+    /// types (D-2481, D-2644); line tables only by default (D-259). The
+    /// records are the same either way, so it is in no cache key.
+    pub debug_info: bool,
 }
 
 /// The outcome of [`build_cached`].
@@ -484,6 +489,11 @@ fn build_once(
         fiber_stack: front.fiber_stack,
         unwind_edges: mir.unwind_edges,
         opt_level: build_codegen(mir).opt_level,
+        debug: if options.debug_info {
+            cheby_link::object::DebugInfo::Full
+        } else {
+            cheby_link::object::DebugInfo::Lines
+        },
     };
     let objects = write_objects(
         &compiled,
@@ -799,6 +809,8 @@ struct Stacks {
     unwind_edges: bool,
     /// The build's Cranelift level, which every object is written with.
     opt_level: cheby_codegen_clif::OptLevel,
+    /// The DWARF each replayed record gets (D-2644, D-2645).
+    debug: cheby_link::object::DebugInfo,
 }
 
 /// The objects of the link: each record replayed under its module path,
@@ -830,7 +842,8 @@ fn write_objects(
     let mut module_records = Vec::with_capacity(compiled.records.len());
     for (unit, record) in compiled.code.iter().zip(&compiled.records) {
         let isa = host_isa()?;
-        let object = cheby_link::object::replay(record, isa, unit.path).map_err(link_error)?;
+        let object = cheby_link::object::replay_with(record, isa, unit.path, stacks.debug)
+            .map_err(link_error)?;
         objects.push((unit.path.to_owned(), object));
         module_records.push(mangle::module_record(unit.path));
     }

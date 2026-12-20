@@ -37,6 +37,8 @@ pub mod archive;
 pub mod cc;
 mod dwarf;
 #[cfg(test)]
+mod dwarf_full_tests;
+#[cfg(test)]
 mod dwarf_tests;
 pub mod gc;
 pub mod link;

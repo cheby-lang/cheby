@@ -247,6 +247,10 @@ enum Command {
         /// path does not change
         #[arg(long)]
         release: bool,
+        /// For `native`: write full debug info, the inlined calls and, without `--release`, the
+        /// parameters and locals with their types; line tables are always written (D-2644)
+        #[arg(long)]
+        debug_info: bool,
     },
     /// Compile with the JIT, or for `js` start a JavaScript host, and run a module's `main` (D-137)
     Run {
@@ -623,6 +627,7 @@ fn run_command() -> ExitCode {
             source_maps,
             deny_warnings,
             release,
+            debug_info,
         } => build(
             out,
             BuildArgs {
@@ -636,6 +641,7 @@ fn run_command() -> ExitCode {
                 },
                 deny_warnings,
                 profile: profile(release),
+                debug_info,
             },
         ),
         Command::Run {
@@ -1770,6 +1776,8 @@ struct BuildArgs {
     js: cheby_driver::JsOutput,
     deny_warnings: bool,
     profile: cheby_driver::Profile,
+    /// `--debug-info`, for `native` only (D-2644).
+    debug_info: bool,
 }
 
 /// `cheby build [module_path] [--target native|js] [-o PATH]
@@ -1806,6 +1814,10 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
     if let Some((flag, _)) = js_flags.iter().find(|(_, given)| *given && !is_js) {
         return out.error(&format!("`{flag}` needs `--target js`"));
     }
+    // D-2644: full debug info is DWARF, which only native code has.
+    if args.debug_info && is_js {
+        return out.error("`--debug-info` needs `--target native`");
+    }
     if cfg!(windows) && !is_js {
         return out.error(
             "`cheby build --target native` is not available yet on Windows (planned for M6)",
@@ -1827,6 +1839,7 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
         output,
         deny_warnings: args.deny_warnings,
         profile: args.profile,
+        debug_info: args.debug_info,
     };
     // The warnings are printed once the build has passed every check, before
     // the link, which may still fail.
@@ -2068,13 +2081,14 @@ mod tests {
             source_maps,
             deny_warnings,
             release,
+            debug_info,
         } = cli.command
         else {
             panic!("not build");
         };
         assert_eq!(module_path, None);
         assert!(target.is_none() && output.is_none() && !deny_warnings && !release);
-        assert!(!bundle && !minify && !source_maps);
+        assert!(!bundle && !minify && !source_maps && !debug_info);
         let cli = Cli::try_parse_from([
             "cheby",
             "-j",
@@ -2086,6 +2100,7 @@ mod tests {
             "-o",
             "out/app",
             "--deny-warnings",
+            "--debug-info",
         ])
         .unwrap();
         assert_eq!(cli.jobs.map(std::num::NonZeroUsize::get), Some(2));
@@ -2094,6 +2109,7 @@ mod tests {
             target,
             output,
             deny_warnings,
+            debug_info,
             ..
         } = cli.command
         else {
@@ -2102,7 +2118,9 @@ mod tests {
         assert_eq!(module_path.as_deref(), Some("app::tools"));
         assert!(matches!(target, Some(Target::Native)));
         assert_eq!(output, Some(std::path::PathBuf::from("out/app")));
-        assert!(deny_warnings);
+        assert!(deny_warnings && debug_info);
+        // D-2644: `--debug-info` is a flag of `build` only.
+        assert!(Cli::try_parse_from(["cheby", "run", "--debug-info"]).is_err());
         assert!(Cli::try_parse_from(["cheby", "build", "--target", "wasm"]).is_err());
     }
 

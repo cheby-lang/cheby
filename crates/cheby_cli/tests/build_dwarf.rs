@@ -9,6 +9,14 @@
 //! executable is linked with `-Wl,-S` and carries no debug map until M6
 //! (D-938, D-1112): no `__DWARF` segment.
 //!
+//! Full debug info (D-2644): on Linux, `cheby build --debug-info` of a
+//! probe package gives a debug executable whose DWARF holds its `Int` and
+//! `Float` parameters and locals with their types and locations (D-2646),
+//! and a release executable whose DWARF holds the call the inliner
+//! replaced (D-2647). `llvm-dwarfdump --verify` passes on both, and gdb
+//! and lldb print the probe's variables, when the machine has them
+//! (D-2650).
+//!
 //! Every test links against the runtime archive next to `cheby`
 //! (`cargo build -p cheby_rt_exe` first, D-929); every `cheby` gets a
 //! fresh `CHEBY_CACHE` (D-1128) and writes with `-o` into a temporary
@@ -53,10 +61,27 @@ fn copy_dir(from: &Path, to: &Path) {
 /// `cheby build -o <exe>` in the package `root` with the fresh cache
 /// `cache`.
 fn build(root: &Path, exe: &Path, cache: &HarnessCache) -> RunOutput {
+    build_with(root, exe, cache, &[], None)
+}
+
+/// `cheby build <flags> -o <exe>` in the package `root` with the fresh
+/// cache `cache`, linking `archive` when there is one.
+fn build_with(
+    root: &Path,
+    exe: &Path,
+    cache: &HarnessCache,
+    flags: &[&str],
+    archive: Option<&Path>,
+) -> RunOutput {
     let mut cmd = Command::new(CHEBY);
-    cmd.args(["build", "-o", exe.to_str().unwrap()])
+    cmd.arg("build")
+        .args(flags)
+        .args(["-o", exe.to_str().unwrap()])
         .current_dir(root)
         .env("NO_COLOR", "1");
+    if let Some(archive) = archive {
+        cmd.env("CHEBY_RT_ARCHIVE", archive);
+    }
     cache.apply(&mut cmd);
     let out = process::run(cmd, None, TIMEOUT).unwrap();
     assert_eq!(out.status, Some(0), "{}", out.stderr);
@@ -223,6 +248,324 @@ fn build_dwarf_linux_line_tables() {
         for bad in &forbidden {
             assert!(!path.contains(bad.as_str()), "`{path}` names `{bad}`");
         }
+    }
+}
+
+/// The probe of full debug info: `scaled`'s parameters and locals are an
+/// `Int` and a `Float` each, live at line 12 and line 14, and the release
+/// inliner replaces the call of `twice` at line 12, column 17.
+#[cfg(target_os = "linux")]
+const PROBE: &str = "//! A probe for full debug info.
+
+import std::io
+
+fn main() {
+  let total = scaled(21, 1.5)
+  io::println(\"{total}\")
+}
+
+/// Returns `count` times `factor`, as text.
+fn scaled(count: Int, factor: Float) -> String {
+  let doubled = twice(count)
+  let product = factor * 4.0
+  io::println(\"{doubled} {product}\")
+  \"{doubled}:{product}\"
+}
+
+/// Returns `n` doubled.
+fn twice(n: Int) -> Int {
+  n * 2
+}
+";
+
+/// A debugging entry of a Cheby compile unit, read with `gimli`.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+struct DebugEntry {
+    /// The compile unit's name.
+    unit: String,
+    /// The tag, as `DW_TAG_variable`.
+    tag: String,
+    /// The entry's name, or its abstract origin's.
+    name: String,
+    /// The name of its type, if it has one.
+    ty: Option<String>,
+    /// Whether it has a location.
+    located: bool,
+    /// Its call line, if it has one.
+    call_line: Option<u64>,
+}
+
+/// The variables, parameters and inlined subroutines of every Cheby
+/// compile unit of the executable `bytes`.
+#[cfg(target_os = "linux")]
+fn debug_entries(bytes: &[u8]) -> Vec<DebugEntry> {
+    use object::{Object as _, ObjectSection as _};
+    let file = object::File::parse(bytes).unwrap();
+    let load = |id: gimli::SectionId| -> Result<std::borrow::Cow<'_, [u8]>, gimli::Error> {
+        Ok(file
+            .section_by_name(id.name())
+            .and_then(|s| s.uncompressed_data().ok())
+            .unwrap_or(std::borrow::Cow::Borrowed(&[][..])))
+    };
+    let owned = gimli::DwarfSections::load(load).unwrap();
+    let dwarf = owned.borrow(|s| gimli::EndianSlice::new(s, gimli::LittleEndian));
+    let mut out = Vec::new();
+    let mut headers = dwarf.units();
+    while let Some(header) = headers.next().unwrap() {
+        let unit = dwarf.unit(header).unwrap();
+        let name_of = |entry: &gimli::DebuggingInformationEntry<_>| {
+            entry
+                .attr_value(gimli::DW_AT_name)
+                .and_then(|value| dwarf.attr_string(&unit, value).ok())
+                .map(|s| s.to_string_lossy().into_owned())
+        };
+        let refer = |value: Option<gimli::AttributeValue<_>>| match value {
+            Some(gimli::AttributeValue::UnitRef(offset)) => name_of(&unit.entry(offset).unwrap()),
+            _ => None,
+        };
+        let mut entries = unit.entries();
+        let Some(root) = entries.next_dfs().unwrap() else {
+            continue;
+        };
+        let unit_name = name_of(root).unwrap_or_default();
+        if Path::new(&unit_name)
+            .extension()
+            .is_none_or(|extension| extension != "cheby")
+        {
+            continue;
+        }
+        while let Some(entry) = entries.next_dfs().unwrap() {
+            let tag = entry.tag();
+            if ![
+                gimli::DW_TAG_variable,
+                gimli::DW_TAG_formal_parameter,
+                gimli::DW_TAG_inlined_subroutine,
+            ]
+            .contains(&tag)
+            {
+                continue;
+            }
+            out.push(DebugEntry {
+                unit: unit_name.clone(),
+                tag: tag.to_string(),
+                name: name_of(entry)
+                    .or_else(|| refer(entry.attr_value(gimli::DW_AT_abstract_origin)))
+                    .unwrap_or_default(),
+                ty: refer(entry.attr_value(gimli::DW_AT_type)),
+                located: entry.attr_value(gimli::DW_AT_location).is_some(),
+                call_line: entry
+                    .attr_value(gimli::DW_AT_call_line)
+                    .and_then(|value| value.udata_value()),
+            });
+        }
+    }
+    out
+}
+
+/// The tool `name` on `PATH`, or, when `versioned`, in the newest
+/// `/usr/lib/llvm-<n>/bin`, as Debian and Ubuntu install LLVM.
+#[cfg(target_os = "linux")]
+fn find_tool(name: &str, versioned: bool) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> =
+        std::env::var_os("PATH").map_or_default(|path| std::env::split_paths(&path).collect());
+    if versioned {
+        let mut llvm: Vec<(u32, PathBuf)> = std::fs::read_dir("/usr/lib")
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let name = entry.file_name().into_string().ok()?;
+                let version = name.strip_prefix("llvm-")?.parse().ok()?;
+                Some((version, entry.path().join("bin")))
+            })
+            .collect();
+        llvm.sort();
+        dirs.extend(llvm.into_iter().rev().map(|(_, dir)| dir));
+    }
+    dirs.into_iter()
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+}
+
+/// `tool args…`, which must succeed; its output.
+#[cfg(target_os = "linux")]
+fn run_tool(tool: &Path, args: &[&str]) -> RunOutput {
+    let mut cmd = Command::new(tool);
+    cmd.args(args);
+    let out = process::run(cmd, None, TIMEOUT).unwrap();
+    assert_eq!(
+        out.status,
+        Some(0),
+        "{} {args:?}: {}\n{}",
+        tool.display(),
+        out.stdout,
+        out.stderr
+    );
+    out
+}
+
+/// D2's done-when on Linux (D-2644, D-2646, D-2647, D-2650): with
+/// `--debug-info`, the debug executable's DWARF has the probe's parameters
+/// and locals, typed `Int` and `Float`, with locations, and the release
+/// executable's has the inlined call of `twice` and no variable;
+/// `llvm-dwarfdump --verify` passes on both, and gdb and lldb print the
+/// variables, each when the machine has it. The executables link the
+/// runtime archive without its own debug info when `llvm-dwarfdump` is
+/// there, which would take minutes to verify Rust's.
+#[test]
+#[cfg(target_os = "linux")]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn build_dwarf_linux_full_debug_info() {
+    let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
+    let root = tmp.path().join("probe");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("cheby.toml"),
+        "name = \"probe\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/main.cheby"), PROBE).unwrap();
+    let dwarfdump = find_tool("llvm-dwarfdump", true);
+    let archive = Path::new(CHEBY).with_file_name("libcheby_rt_exe.a");
+    let stripped = dwarfdump
+        .as_ref()
+        .filter(|_| archive.is_file())
+        .map(|dwarfdump| {
+            let stripped = tmp.path().join("libcheby_rt_exe.a");
+            let objcopy = dwarfdump.with_file_name("llvm-objcopy");
+            run_tool(
+                &objcopy,
+                &[
+                    "--strip-debug",
+                    archive.to_str().unwrap(),
+                    stripped.to_str().unwrap(),
+                ],
+            );
+            stripped
+        });
+    let cache = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
+    let (debug, release) = (tmp.path().join("x/debug"), tmp.path().join("x/release"));
+    build_with(
+        &root,
+        &debug,
+        &cache,
+        &["--debug-info"],
+        stripped.as_deref(),
+    );
+    build_with(
+        &root,
+        &release,
+        &cache,
+        &["--release", "--debug-info"],
+        stripped.as_deref(),
+    );
+
+    let entries = debug_entries(&std::fs::read(&debug).unwrap());
+    for (tag, name, ty) in [
+        ("DW_TAG_formal_parameter", "count", "Int"),
+        ("DW_TAG_formal_parameter", "factor", "Float"),
+        ("DW_TAG_variable", "doubled", "Int"),
+        ("DW_TAG_variable", "product", "Float"),
+    ] {
+        let want = DebugEntry {
+            unit: "src/main.cheby".to_owned(),
+            tag: tag.to_owned(),
+            name: name.to_owned(),
+            ty: Some(ty.to_owned()),
+            located: true,
+            call_line: None,
+        };
+        assert!(entries.contains(&want), "no {want:?} in {entries:#?}");
+    }
+    let entries = debug_entries(&std::fs::read(&release).unwrap());
+    let inlined = DebugEntry {
+        unit: "src/main.cheby".to_owned(),
+        tag: "DW_TAG_inlined_subroutine".to_owned(),
+        name: "probe::twice".to_owned(),
+        ty: None,
+        located: false,
+        call_line: Some(12),
+    };
+    assert!(entries.contains(&inlined), "no {inlined:?} in {entries:#?}");
+    assert!(
+        entries.iter().all(|e| e.tag == "DW_TAG_inlined_subroutine"),
+        "variables in a release build: {entries:#?}"
+    );
+
+    let Some(dwarfdump) = dwarfdump else {
+        eprintln!("no llvm-dwarfdump: the DWARF is not verified");
+        return;
+    };
+    for exe in [&debug, &release] {
+        let out = run_tool(&dwarfdump, &["--verify", exe.to_str().unwrap()]);
+        assert!(out.stdout.contains("No errors."), "{}", out.stdout);
+    }
+    debuggers_print_variables(debug.to_str().unwrap());
+}
+
+/// gdb and lldb, each when it is on `PATH`, stop the probe's debug
+/// executable `exe` at lines 12 and 14 and print its parameters and its
+/// locals (D-2650).
+#[cfg(target_os = "linux")]
+fn debuggers_print_variables(exe: &str) {
+    if let Some(gdb) = find_tool("gdb", false) {
+        let out = run_tool(
+            &gdb,
+            &[
+                "-batch",
+                "-nx",
+                "-ex",
+                "break main.cheby:12",
+                "-ex",
+                "break main.cheby:14",
+                "-ex",
+                "run",
+                "-ex",
+                "info args",
+                "-ex",
+                "continue",
+                "-ex",
+                "info locals",
+                exe,
+            ],
+        );
+        for want in ["count = 21", "factor = 1.5", "doubled = 42", "product = 6"] {
+            assert!(out.stdout.contains(want), "no {want}: {}", out.stdout);
+        }
+    } else {
+        eprintln!("no gdb: gdb does not read the variables");
+    }
+    if let Some(lldb) = find_tool("lldb", false) {
+        let out = run_tool(
+            &lldb,
+            &[
+                "--batch",
+                "-o",
+                "breakpoint set --file main.cheby --line 12",
+                "-o",
+                "breakpoint set --file main.cheby --line 14",
+                "-o",
+                "run",
+                "-o",
+                "frame variable count factor",
+                "-o",
+                "continue",
+                "-o",
+                "frame variable doubled product",
+                exe,
+            ],
+        );
+        for want in [
+            "(Int) count = 21",
+            "(Float) factor = 1.5",
+            "(Int) doubled = 42",
+            "(Float) product = 6",
+        ] {
+            assert!(out.stdout.contains(want), "no {want}: {}", out.stdout);
+        }
+    } else {
+        eprintln!("no lldb: lldb does not read the variables");
     }
 }
 

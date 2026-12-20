@@ -23,7 +23,8 @@
 //! A record with positions (D-938) also gets its DWARF line tables,
 //! `.debug_line` and a minimal `.debug_info` with their sections
 //! (`crate::dwarf`); a record without them and the program object get
-//! none.
+//! none. [`replay_with`] at [`DebugInfo::Full`] adds full debug info, the
+//! inlined calls and the variables the record keeps (D-2645).
 //!
 //! D-1253: replay moves the module record's function table out of the
 //! record, each entry into a part of the object tied to its function, so
@@ -40,6 +41,7 @@ use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{CodeRecord, RecordContents, RecordError, SymbolKind};
 
 use crate::LinkError;
+pub use crate::dwarf::DebugInfo;
 
 /// Replays `record` into one relocatable object for `isa`'s format (ELF
 /// on Linux targets, Mach-O on macOS), every symbol with its recorded name
@@ -58,6 +60,23 @@ use crate::LinkError;
 /// target's format is neither ELF nor Mach-O or `cranelift-object`
 /// refuses a declaration, a definition or the emission.
 pub fn replay(record: &CodeRecord, isa: OwnedTargetIsa, name: &str) -> Result<Vec<u8>, LinkError> {
+    replay_with(record, isa, name, DebugInfo::Lines)
+}
+
+/// [`replay`], with the DWARF that `debug` asks for: line tables, or
+/// full debug info, which adds the inlined calls of release code and the
+/// variables of debug code with their types and locations (D-2481,
+/// D-2645, D-2646).
+///
+/// # Errors
+///
+/// As [`replay`].
+pub fn replay_with(
+    record: &CodeRecord,
+    isa: OwnedTargetIsa,
+    name: &str,
+    debug: DebugInfo,
+) -> Result<Vec<u8>, LinkError> {
     check_record(record, &isa)?;
     // D-1253: the module record's function table leaves the record for
     // sections the linker drops with their functions (`crate::gc`).
@@ -70,7 +89,7 @@ pub fn replay(record: &CodeRecord, isa: OwnedTargetIsa, name: &str) -> Result<Ve
         }
         let funcs = function_ids(&module, record)?;
         let mut product = module.finish();
-        crate::dwarf::write(&mut product, record, &funcs)?;
+        crate::dwarf::write(&mut product, record, &funcs, debug)?;
         return product.emit().map_err(|e| LinkError::Object(e.to_string()));
     };
     let elf = isa.triple().binary_format.to_string() == "elf";
@@ -102,7 +121,7 @@ pub fn replay(record: &CodeRecord, isa: OwnedTargetIsa, name: &str) -> Result<Ve
     // D-938: a record with positions gets its line tables; the split moved
     // no function.
     if record.source.is_some() {
-        crate::dwarf::write(&mut product, record, &funcs)?;
+        crate::dwarf::write(&mut product, record, &funcs, debug)?;
     }
     let mut bytes = product
         .emit()
