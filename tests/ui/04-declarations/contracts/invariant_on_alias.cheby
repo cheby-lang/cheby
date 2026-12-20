@@ -1,0 +1,10 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2335, D-2521, D-2583
+//! A type alias has no invariant; a refined alias states its condition with
+//! `where` (§4.4.1).
+
+type Port = Int
+  invariant port => port > 0
+
+fn main() {}

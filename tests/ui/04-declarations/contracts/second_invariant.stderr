@@ -1,0 +1,9 @@
+error[E0013]: a type declaration has one invariant
+  --> tests/ui/04-declarations/contracts/second_invariant.cheby:11:3
+   |
+11 |   invariant Digit(n) => n <= 9
+   |   ^^^^^^^^^
+   |
+   = note: the invariant ends the declaration (D-2335)
+   = help: join the conditions with `&&` in one invariant
+

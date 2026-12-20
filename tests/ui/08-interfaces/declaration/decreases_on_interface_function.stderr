@@ -1,0 +1,9 @@
+error[E0013]: an interface function has no `decreases` clause
+  --> tests/ui/08-interfaces/declaration/decreases_on_interface_function.cheby:10:5
+   |
+10 |     decreases 0
+   |     ^^^^^^^^^
+   |
+   = note: a measure belongs to a body, and an interface function has none (D-2573)
+   = help: remove the clause
+

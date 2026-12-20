@@ -1,0 +1,13 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2328, D-2582
+//! A function's clauses come before its body, not after it (§4.2.2).
+
+fn half(n: Int) -> Int {
+  n / 2
+}
+  requires n % 2 == 0
+
+fn main() {
+  assert half(4) == 2
+}

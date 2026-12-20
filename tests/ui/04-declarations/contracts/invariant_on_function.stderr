@@ -1,0 +1,9 @@
+error[E0013]: only a type declaration has an invariant
+ --> tests/ui/04-declarations/contracts/invariant_on_function.cheby:8:3
+  |
+8 |   invariant result => result >= 0
+  |   ^^^^^^^^^
+  |
+  = note: a function's contract is its `requires` and `ensures` clauses (D-2328, D-2335)
+  = help: write the condition as a `requires` or an `ensures` clause
+

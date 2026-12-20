@@ -1,0 +1,14 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2328, D-2582
+//! A contract clause stands between the signature and the body, not as the
+//! body's first statement (§4.2.2).
+
+fn half(n: Int) -> Int {
+  requires n % 2 == 0
+  n / 2
+}
+
+fn main() {
+  assert half(4) == 2
+}

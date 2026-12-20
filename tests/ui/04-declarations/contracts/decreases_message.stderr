@@ -1,0 +1,9 @@
+error[E0013]: a `decreases` clause has no message
+ --> tests/ui/04-declarations/contracts/decreases_message.cheby:9:15
+  |
+9 |   decreases n as "n must shrink"
+  |               ^^
+  |
+  = note: only `cheby verify` reads a measure, and it never fails at run time
+  = help: remove the `as` and its message
+

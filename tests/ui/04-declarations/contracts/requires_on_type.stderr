@@ -1,0 +1,9 @@
+error[E0013]: a type declaration takes only an invariant
+  --> tests/ui/04-declarations/contracts/requires_on_type.cheby:10:3
+   |
+10 |   requires True
+   |   ^^^^^^^^
+   |
+   = note: `requires`, `ensures` and `decreases` clauses belong to functions (D-2328, D-2335)
+   = help: state what holds for every value as `invariant <pattern> => <condition>`
+

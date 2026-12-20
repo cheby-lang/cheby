@@ -1,0 +1,10 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2335, D-2583
+//! Only a type declaration with a body has an invariant; an external type
+//! has none (§4.3.5, §12.5.3).
+
+type Handle
+  invariant handle => True
+
+fn main() {}

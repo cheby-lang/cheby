@@ -1,0 +1,9 @@
+error[E0013]: after contract clauses, the body's `{` starts a line of its own
+ --> tests/ui/04-declarations/contracts/body_on_clause_line.cheby:8:23
+  |
+8 |   requires n % 2 == 0 {
+  |                       ^
+  |
+  = note: a condition never shares its line with the `{` after it (D-2549)
+  = help: break the line before `{`
+

@@ -1,0 +1,8 @@
+error[E0013]: expected an item, found `requires`
+ --> tests/ui/04-declarations/contracts/clause_after_body.cheby:9:3
+  |
+9 |   requires n % 2 == 0
+  |   ^^^^^^^^
+  |
+  = help: a contract clause stands on a line of its own between a declaration's signature and its body
+

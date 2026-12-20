@@ -1,0 +1,8 @@
+error[E0013]: a contract clause starts a line of its own
+ --> tests/ui/04-declarations/contracts/clause_on_signature_line.cheby:7:24
+  |
+7 | fn half(n: Int) -> Int requires n % 2 == 0
+  |                        ^^^^^^^^
+  |
+  = help: break the line before `requires`
+
