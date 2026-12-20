@@ -15,6 +15,21 @@ The pinned build, `cargo xtask lld` at LLVM 23.1.8 (D-2598), had not finished on
 
 The estimate takes the 46.3 MB of the release binary's symbols that belong to the other targets out of its 145 MB, and divides by the release binary's ratio at level 19, 4.1. The release workflow's job `lld` measures it on every host: `cargo xtask lld` prints the size it built.
 
+## L1's check: a `cheby` with the feature
+
+With the pinned build still running, L1 checked the feature with LLVM's release `lld` in its place, 145 MB stripped, built into a development `cheby` with `CHEBY_BUNDLE_LLD` (D-2599):
+
+| What                                      | Measured                                                |
+| ----------------------------------------- | ------------------------------------------------------- |
+| The frame the build script wrote          | 35,173,662 bytes, zstd level 19                         |
+| `cheby` without and with `bundled-linker` | 250,435,672 and 284,500,632 bytes (dev)                 |
+| First `cheby build` of 001 on a cache     | writes `v1/linker/<hash>/ld.lld`, mode 0755             |
+| The executable's `.comment`               | `Linker: LLD 23.1.8`                                    |
+| `cc`'s child, from `strace`               | `lld/ld`, the link to the cache's file                  |
+| Second build                              | nothing written under `v1/linker/`, the same executable |
+
+`cheby` grows by about the frame's size: the two binaries come from two development builds. The first build after a fresh cache took 13.5 s and the next 1.1 s, on a machine with a load average of 95 on 8 cores, where `zstd -d` alone took 5 s for the same frame: `ruzstd` at the development profile's `opt-level` 1 decodes at roughly a third of C zstd's speed there. A release `cheby` decodes it once per cache.
+
 ## Candidates
 
 Measured on Linux x86-64 (Ubuntu, glibc 2.42) on 2026-12-20. "Stripped" is `strip` with its defaults. A zstd column is one frame of `zstd -<level>`, single-threaded. Sizes are in bytes, and MB is 10^6 bytes.

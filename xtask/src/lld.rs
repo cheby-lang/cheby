@@ -6,7 +6,7 @@
 //!    [`LLVM_SHA256`] with `cmake -E sha256sum`. `--source` names a copy
 //!    that is already on disk.
 //! 2. Only the trees an `lld` build reads are unpacked, with `tar`.
-//! 3. CMake configures LLVM with `lld` as its only project, the x86-64 and
+//! 3. `cmake` configures LLVM with `lld` as its only project, the x86-64 and
 //!    aarch64 targets only, in the `Release` configuration, with every
 //!    optional library off, so the executable needs nothing beside the
 //!    platform's C library (and, on Linux, glibc's versions of the build
@@ -15,7 +15,7 @@
 //!    runtime is static too (D-2479); macOS links Apple's `libc++`, which
 //!    every macOS has. The checkout's path is mapped to `/llvm-project`,
 //!    and symbols are stripped at the link. It uses Ninja when `ninja` is
-//!    on `PATH`, and CMake's default generator otherwise.
+//!    on `PATH`, and `cmake`'s default generator otherwise.
 //! 4. The executable goes to `target/lld/<target>/lld` (`lld.exe`), or
 //!    `--out`, beside `LICENSE.TXT`, lld's licence, which `cargo xtask
 //!    dist` adds to the archive's notices.
@@ -34,9 +34,9 @@ pub(crate) const LLVM_VERSION: &str = "23.1.8";
 pub(crate) const LLVM_SHA256: &str =
     "3c29e3e3f31b01df916fabbbf3590bb1901e6e88f96daa1891f9722a33916433";
 
-/// The source trees an `lld` build reads: LLVM, lld, the shared CMake
+/// The source trees an `lld` build reads: LLVM, lld, the shared `cmake`
 /// modules, the vendored third-party code, libunwind's headers, which
-/// lld's Mach-O port includes, and libc's, which LLVM's CMake requires.
+/// lld's Mach-O port includes, and libc's, which LLVM's `cmake` requires.
 const TREES: [&str; 6] = ["llvm", "lld", "cmake", "third-party", "libunwind", "libc"];
 
 #[derive(Debug, clap::Args)]
@@ -47,12 +47,12 @@ pub(crate) struct Args {
     /// The source tarball, already downloaded; its SHA-256 is still checked
     #[arg(long)]
     source: Option<PathBuf>,
-    /// Parallel jobs of the build [default: CMake's]
+    /// Parallel jobs of the build [default: `cmake`'s]
     #[arg(long, short)]
     jobs: Option<u32>,
 }
 
-/// The CMake cache entries of the pinned build for `target` (module
+/// The `cmake` cache entries of the pinned build for `target` (module
 /// documentation), without the generator and the paths.
 pub(crate) fn cmake_options(target: &str) -> Vec<String> {
     let mut options: Vec<String> = [
@@ -110,15 +110,14 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let work = root.join("target").join("lld-build");
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let tarball_name = format!("llvm-project-{LLVM_VERSION}.src.tar.xz");
-    let tarball = match &args.source {
-        Some(path) => path.clone(),
-        None => {
-            let path = work.join(&tarball_name);
-            if !path.is_file() {
-                download(&tarball_name, &path)?;
-            }
-            path
+    let tarball = if let Some(path) = &args.source {
+        std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?
+    } else {
+        let path = work.join(&tarball_name);
+        if !path.is_file() {
+            download(&tarball_name, &path)?;
         }
+        path
     };
     check_sha256(&tarball)?;
 
@@ -130,7 +129,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         let name = if tarball.parent() == Some(work.as_path()) {
             PathBuf::from(&tarball_name)
         } else {
-            tarball.clone()
+            tarball
         };
         let mut tar = Command::new("tar");
         tar.current_dir(&work).arg("-xf").arg(name);
@@ -167,7 +166,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     status(&mut make, "cmake --build")?;
 
     let exe = format!("lld{}", std::env::consts::EXE_SUFFIX);
-    let built = [
+    let executable = [
         build.join("bin").join(&exe),
         build.join("Release").join("bin").join(&exe),
     ]
@@ -180,7 +179,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         .unwrap_or_else(|| root.join("target").join("lld").join(&target));
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let lld = out.join(&exe);
-    std::fs::copy(&built, &lld).map_err(|e| format!("{}: {e}", lld.display()))?;
+    std::fs::copy(&executable, &lld).map_err(|e| format!("{}: {e}", lld.display()))?;
     let licence = out.join("LICENSE.TXT");
     std::fs::copy(src.join("lld").join("LICENSE.TXT"), &licence)
         .map_err(|e| format!("{}: {e}", licence.display()))?;

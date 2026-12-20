@@ -117,20 +117,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     ));
     cheby_env.push(("CHEBY_DIST_COMMIT".to_owned(), context.commit.clone()));
     cheby_env.push(("CHEBY_DIST_DATE".to_owned(), context.date.clone()));
-    let lld = match &args.lld {
-        Some(path) => {
-            let path = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            cheby_env.push(("CHEBY_BUNDLE_LLD".to_owned(), path_text(&path)?));
-            Some(path)
-        }
-        None => {
-            eprintln!(
-                "note: no --lld, so this `cheby` embeds no linker; `cargo xtask lld` builds it \
-                 (D-2603)"
-            );
-            None
-        }
-    };
+    let lld = bundled_lld(args, &mut cheby_env)?;
     let features = if lld.is_some() {
         "bundled-runtime,bundled-linker"
     } else {
@@ -414,6 +401,21 @@ fn third_party_notices(root: &Path, context: &Context, path: &Path) -> Result<()
              `cargo install cargo-about --locked`"
         ))
     }
+}
+
+/// The `lld` that `--lld` names, made absolute and passed to the build
+/// script in `CHEBY_BUNDLE_LLD` (D-2599, D-2603); without it, `cheby`
+/// embeds no linker.
+fn bundled_lld(args: &Args, env: &mut Vec<(String, String)>) -> Result<Option<PathBuf>, String> {
+    let Some(path) = &args.lld else {
+        eprintln!(
+            "note: no --lld, so this `cheby` embeds no linker; `cargo xtask lld` builds it (D-2603)"
+        );
+        return Ok(None);
+    };
+    let path = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    env.push(("CHEBY_BUNDLE_LLD".to_owned(), path_text(&path)?));
+    Ok(Some(path))
 }
 
 /// Appends lld's licence, `LICENSE.TXT` beside `lld`, to the notices:
