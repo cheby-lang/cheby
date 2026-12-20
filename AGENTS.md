@@ -15,6 +15,7 @@ Design documents:
 - `docs/plan/`: the implementation plan, milestones M0-M7. Each milestone file has a `Status` section.
 - `docs/examples/`: 37 example programs with their goldens, the conformance suite (D-275).
 - `docs/diagnostics/`: one explanation per diagnostic code, `E0001.md` and `W0001.md` onward (D-420).
+- `docs/models/`: TLA+ models of the runtime's protocols, which `cargo xtask tla` checks in the nightly workflow (D-2614, D-2616).
 - `docs/guide/agents.md`: the guide for coding agents that `cheby guide` prints and `cheby new` writes as `AGENTS.md` (D-1952).
 
 Implementation:
