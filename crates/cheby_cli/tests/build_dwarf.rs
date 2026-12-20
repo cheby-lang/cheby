@@ -410,9 +410,10 @@ fn run_tool(tool: &Path, args: &[&str]) -> RunOutput {
 /// and locals, typed `Int` and `Float`, with locations, and the release
 /// executable's has the inlined call of `twice` and no variable;
 /// `llvm-dwarfdump --verify` passes on both, and gdb and lldb print the
-/// variables, each when the machine has it. The executables link the
-/// runtime archive without its own debug info when `llvm-dwarfdump` is
-/// there, which would take minutes to verify Rust's.
+/// variables, each when the machine has it. The executables link a copy
+/// of the runtime archive without its own debug info when `llvm-dwarfdump`
+/// and an `objcopy` are there, since verifying Rust's would take minutes,
+/// and are not verified otherwise.
 #[test]
 #[cfg(target_os = "linux")]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
@@ -428,12 +429,16 @@ fn build_dwarf_linux_full_debug_info() {
     std::fs::write(root.join("src/main.cheby"), PROBE).unwrap();
     let dwarfdump = find_tool("llvm-dwarfdump", true);
     let archive = Path::new(CHEBY).with_file_name("libcheby_rt_exe.a");
-    let stripped = dwarfdump
+    let objcopy = dwarfdump
         .as_ref()
-        .filter(|_| archive.is_file())
-        .map(|dwarfdump| {
+        .map(|dwarfdump| dwarfdump.with_file_name("llvm-objcopy"))
+        .filter(|objcopy| objcopy.is_file())
+        .or_else(|| find_tool("llvm-objcopy", true))
+        .or_else(|| find_tool("objcopy", false));
+    let stripped = objcopy
+        .filter(|_| dwarfdump.is_some() && archive.is_file())
+        .map(|objcopy| {
             let stripped = tmp.path().join("libcheby_rt_exe.a");
-            let objcopy = dwarfdump.with_file_name("llvm-objcopy");
             run_tool(
                 &objcopy,
                 &[
@@ -493,13 +498,13 @@ fn build_dwarf_linux_full_debug_info() {
         "variables in a release build: {entries:#?}"
     );
 
-    let Some(dwarfdump) = dwarfdump else {
-        eprintln!("no llvm-dwarfdump: the DWARF is not verified");
-        return;
-    };
-    for exe in [&debug, &release] {
-        let out = run_tool(&dwarfdump, &["--verify", exe.to_str().unwrap()]);
-        assert!(out.stdout.contains("No errors."), "{}", out.stdout);
+    if let (Some(dwarfdump), Some(_)) = (&dwarfdump, &stripped) {
+        for exe in [&debug, &release] {
+            let out = run_tool(dwarfdump, &["--verify", exe.to_str().unwrap()]);
+            assert!(out.stdout.contains("No errors."), "{}", out.stdout);
+        }
+    } else {
+        eprintln!("no llvm-dwarfdump, objcopy or archive: the DWARF is not verified");
     }
     debuggers_print_variables(debug.to_str().unwrap());
 }
