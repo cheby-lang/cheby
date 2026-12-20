@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 7,
-          "line": 14
+          "line": 15
         },
         "start": {
           "character": 6,
-          "line": 14
+          "line": 15
         }
       },
       "severity": 1,
@@ -23,12 +23,12 @@
   ]
 }
 
-== src/main.cheby:11:11 noAction Add `@target(js)`
+== src/main.cheby:12:11 noAction Add `@target(js)`
 {
   "actions": []
 }
 
-== src/main.cheby:11:11 noAction Add `@!target(js)`
+== src/main.cheby:12:11 noAction Add `@!target(js)`
 {
   "actions": []
 }

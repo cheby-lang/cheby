@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1921, D-823
+// @capabilities: process
 //! A child that inherits standard input gets back the bytes that the program's reader read ahead
 //! only where the descriptor can seek. The harness feeds a pipe, so the two lines that the first
 //! `read_line` read ahead stay with the program, and `cat` reads the end at once (§10.9).

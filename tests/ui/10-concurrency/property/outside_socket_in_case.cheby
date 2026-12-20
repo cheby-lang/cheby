@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1840, D-2032, D-2055
+// @capabilities: net-connect, net-listen
 //! A `Listener` and a `Connection` made outside a case panic where the case uses them, each with
 //! its bare type's name and at the call in the program: `local_port` and `accept` on the listener,
 //! `write_bytes` and `close` on the connection (§10.12).

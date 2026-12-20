@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1912, D-1913, D-1914
+// @capabilities: process
 //! A child lives inside `with_child`. When the body returns, the child is killed, waited for and
 //! reaped, and every later operation on it or its pipes is closed. When the body unwinds, here by
 //! a panic that a scope catches, the child is killed at once (§10.9, ADR-0086).

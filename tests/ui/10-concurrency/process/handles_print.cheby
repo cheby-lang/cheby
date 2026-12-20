@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1919, D-647
+// @capabilities: process
 //! A child and its pipes are handles: they debug-print as `<Child>`, `<Reader>` and `<Writer>`,
 //! alone and inside other values, and never show what they hold (§9.5, §12.5.3).
 

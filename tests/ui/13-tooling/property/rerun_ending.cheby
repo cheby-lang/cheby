@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1968, D-1989, D-1998, D-2061
+// @capabilities: file-read, file-write
 //! A token whose first run fails and whose confirming run does not fail the
 //! same way is not deterministic. The report ends as the rerun did when the
 //! rerun panicked or returned `Err`, and as the first run did when the rerun

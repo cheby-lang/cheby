@@ -1,24 +1,24 @@
 error[E0045]: duplicate `@target` attribute
- --> tests/ui/04-declarations/attributes/duplicates.cheby:7:1
+ --> tests/ui/04-declarations/attributes/duplicates.cheby:8:1
   |
-6 | @target(native)
-  | --------------- first written here
 7 | @target(native)
+  | --------------- first written here
+8 | @target(native)
   | ^^^^^^^^^^^^^^^
 
 error[E0045]: duplicate `@async` attribute
-  --> tests/ui/04-declarations/attributes/duplicates.cheby:14:1
+  --> tests/ui/04-declarations/attributes/duplicates.cheby:15:1
    |
-13 | @async
-   | ------ first written here
 14 | @async
+   | ------ first written here
+15 | @async
    | ^^^^^^
 
 error[E0045]: duplicate `@deprecated` attribute
-  --> tests/ui/04-declarations/attributes/duplicates.cheby:18:1
+  --> tests/ui/04-declarations/attributes/duplicates.cheby:19:1
    |
-17 | @deprecated("old")
+18 | @deprecated("old")
    | ------------------ first written here
-18 | @deprecated("older")
+19 | @deprecated("older")
    | ^^^^^^^^^^^^^^^^^^^^
 

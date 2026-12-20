@@ -1,6 +1,7 @@
 // @mode: check-fail
 // @decisions: D-692, D-482
 // @milestone: M2
+// @capabilities: foreign
 //! Outside the standard library, `@std_context` is unknown whatever its
 //! arguments, so no rule of std's own attribute shows through (§4.8).
 

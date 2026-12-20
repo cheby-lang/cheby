@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1186, D-1842, D-2215, D-2225
+// @capabilities: net-connect, net-listen
 //! The network of a case is closed: a connect reaches only a listener of the same case, so one to a
 //! name with no listener, or to a port that no listener of the case holds, fails with an error for
 //! which `io::is_connection_refused` holds, and nothing is looked up. Port 0 takes 49152, the first

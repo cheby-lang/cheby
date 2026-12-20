@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1985, D-2025, D-2061
+// @capabilities: file-read, file-write
 //! The count of the first line of a failure leaves the skipped cases out. A
 //! counter in a file made outside the property skips the first three cases,
 //! passes the next two and fails the one after them, so the property failed

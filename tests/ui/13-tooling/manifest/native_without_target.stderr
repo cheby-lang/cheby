@@ -1,7 +1,7 @@
 error[E0036]: `[native]` is not allowed in a package that does not target `native`
- --> tests/ui/13-tooling/manifest/native_without_target/cheby.toml:5:2
+ --> tests/ui/13-tooling/manifest/native_without_target/cheby.toml:6:2
   |
-5 | [native]
+6 | [native]
   |  ^^^^^^
   |
   = help: add `"native"` to `targets`, or remove `[native]`

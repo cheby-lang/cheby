@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-042, D-188, D-461
+// @capabilities: foreign
 //! `@blocking` needs an `@external` on the same function, and `@async` an
 //! `@external(js, …)`. Neither takes arguments.
 

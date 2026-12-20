@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1838, D-1845, D-2198, D-2215, D-2223
+// @capabilities: net-connect, net-listen
 //! `run_parallel` drives a key-value server of the case through `net::connect`. A command moves
 //! one unit from one key to another: it holds the first key on one connection and then the second
 //! on another, and the server keeps a key held until its connection writes the key's new value.

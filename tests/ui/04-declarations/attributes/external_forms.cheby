@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-030, D-461
+// @capabilities: foreign
 //! `@external` takes `native` and one symbol, or `js`, a module and an
 //! export, none of them empty.
 

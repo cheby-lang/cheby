@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @flags: --release
 // @decisions: D-2099, D-2218, D-2219, D-1838
+// @capabilities: net-connect, net-listen
 //! Under the release profile, the inliner copies `dial` into its caller, and the call of
 //! `net::connect` copied from it keeps its own location. `net::connect` itself stays a call: its
 //! body names `sys_connect`, a `priv` kernel, and a body that names a `priv` item is not exported

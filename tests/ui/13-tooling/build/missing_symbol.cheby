@@ -3,6 +3,7 @@
 // @exit: 1
 // @milestone: M3
 // @decisions: D-943, D-1026
+// @capabilities: foreign
 //! `cheby build` reports E0053 for a native symbol that a reached
 //! `@external` names and nothing defines, before anything is linked, just
 //! as `cheby run` does (§12.5.1).

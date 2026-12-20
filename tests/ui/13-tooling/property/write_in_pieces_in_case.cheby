@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1843, D-2041, D-2216, D-2217, D-2218, D-2224, D-2231
+// @capabilities: net-connect, net-listen
 //! A reader that hangs up after its first read, as if one read gave the whole message. Inside a
 //! case the data of one write may arrive in pieces, with a decision before each piece after the
 //! first, so the reader can act between two pieces; it closes, and the rest of the write is a

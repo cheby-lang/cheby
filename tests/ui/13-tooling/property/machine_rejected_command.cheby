@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1969, D-2061, D-2197, D-2207
+// @capabilities: file-read, file-write
 //! A command that its generator rejects, through `gen::filter`, skips the case
 //! with a panic located at the call of `run_sequential`, so a scope in the body
 //! that catches it sees the line of the body. The body panics after it catches

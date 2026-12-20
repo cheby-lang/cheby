@@ -1,6 +1,7 @@
 // @mode: check-pass
 // @flags: --target js
 // @decisions: D-030, D-056, D-550
+// @capabilities: foreign
 //! `cheby check --target js` checks the code as it runs on JS only, so a
 //! call of a function that exists only on JS is accepted, although the
 //! package targets both.

@@ -1,5 +1,6 @@
 // @mode: check-pass
 // @decisions: D-455, D-532
+// @capabilities: foreign
 //! `cheby check` runs no code except constants, so a native symbol that
 //! nothing defines is not an error there (§12.5.1). Only a build that
 //! runs code reports it (E0053).

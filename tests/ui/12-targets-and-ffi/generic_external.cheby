@@ -1,5 +1,6 @@
 // @mode: check-pass
 // @decisions: D-186
+// @capabilities: foreign
 //! A foreign function may be generic. Its values cross the boundary in
 //! the uniform representation, so it needs no bound (§12.5).
 

@@ -1,5 +1,6 @@
 // @mode: check-pass
 // @decisions: D-030, D-101, D-461
+// @capabilities: foreign
 //! An external type has no body (§12.5.3). Its `@external` names a drop
 //! function and does not restrict where the type exists, so functions on
 //! both targets may mention it.

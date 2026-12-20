@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1916, D-1923
+// @capabilities: file-write, process
 //! A child gets descriptors 0 to 2 and no others, also while the program holds a file open and
 //! when the process that started `cheby` passed it descriptors without close-on-exec, as cargo's
 //! job server does (§10.9). The shell tries to write to each of 3 to 9 and exits with the first

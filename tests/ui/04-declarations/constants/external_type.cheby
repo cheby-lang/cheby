@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-139
+// @capabilities: foreign
 //! A constant's value must not contain values of external types, which
 //! are foreign handles.
 

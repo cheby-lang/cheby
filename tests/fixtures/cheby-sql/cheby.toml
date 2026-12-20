@@ -4,6 +4,7 @@ description = "SQL databases through SQLite, a fixture for example 030"
 licences = ["MIT", "Apache-2.0"]
 kind = "library"
 targets = ["native"]
+capabilities = ["foreign"]
 
 [native]
 sources = ["src/sqlite_ffi.c"]

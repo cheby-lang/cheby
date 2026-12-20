@@ -1,6 +1,7 @@
 // @mode: run-pass
 // @decisions: D-683, D-684, D-692
 // @milestone: M2
+// @capabilities: file-read, file-write
 //! Fibers of one scope write and read back their own files at once. Each
 //! file call suspends only its own fiber while a thread of the blocking
 //! pool runs it, and the result is made on the fiber once it runs again

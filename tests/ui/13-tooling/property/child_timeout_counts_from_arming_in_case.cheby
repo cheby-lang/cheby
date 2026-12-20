@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2082, D-2031
+// @capabilities: process
 //! The real time that a timer of a case waits counts only from the timer's arming. A case first
 //! waits two seconds for a child with no timer armed, and then a `fiber::timeout` of 1500 ms around
 //! a child that ends at once returns the child's status: the two seconds of idle time before it was

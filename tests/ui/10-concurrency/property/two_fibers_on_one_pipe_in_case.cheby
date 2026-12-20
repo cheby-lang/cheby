@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2065, D-1971, D-2044
+// @capabilities: process
 //! Two fibers of a case read lines from one child's standard output. The first waits on the
 //! system for the child's line and holds the pipe while it waits; the second waits for the pipe,
 //! an ordinary wait, so the case's turn passes on and the case neither stalls nor deadlocks. The

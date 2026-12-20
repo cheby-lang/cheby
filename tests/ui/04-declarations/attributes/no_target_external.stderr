@@ -1,7 +1,7 @@
 error[E0045]: `now` exists on no target
- --> tests/ui/04-declarations/attributes/no_target_external.cheby:6:1
+ --> tests/ui/04-declarations/attributes/no_target_external.cheby:7:1
   |
-6 | @target(js)
+7 | @target(js)
   | ^^^^^^^^^^^ only on `js` here
   |
   = note: a function without a body exists only on the targets of its `@external` attributes, and `now` has no `@external` for `js`

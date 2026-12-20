@@ -1,6 +1,7 @@
 // @mode: run-pass
 // @decisions: D-1012, D-669
 // @milestone: M3
+// @capabilities: net-connect, net-listen
 //! A handler that panics in `http::serve_on` gives its request `500`, and
 //! its panic report is printed to standard error as a detached fiber's is,
 //! with the panic's message and location only (D-669, D-1012). Nothing

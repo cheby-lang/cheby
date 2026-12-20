@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-328, D-366
+// @capabilities: file-read, file-write
 //! `io::write_file` creates a file in the working directory, and
 //! `io::read_file` gives back exactly the text written, line endings and
 //! a byte-order mark included.

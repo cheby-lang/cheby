@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1843, D-2216, D-2220
+// @capabilities: net-connect, net-listen
 //! A client that assumes its connect succeeds. Inside `property::with_network_faults` a connect
 //! that finds a listener may be refused, so the property fails, and the shrunk report shows one
 //! `refused` line at the call of `net::connect` (§10.12).

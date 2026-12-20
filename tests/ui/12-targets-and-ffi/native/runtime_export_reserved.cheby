@@ -1,6 +1,7 @@
 // @mode: check-fail
 // @milestone: M3
 // @decisions: D-944, D-455
+// @capabilities: foreign
 //! Every name the runtime exports is reserved for the standard library,
 //! not only the `cheby_rt_` and `cb$` prefixes: a std kernel such as
 //! `cheby_list_length` and a math kernel such as `cheby_float_sin` are
