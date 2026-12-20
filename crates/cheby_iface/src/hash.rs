@@ -358,6 +358,7 @@ impl Encoder<'_> {
                         None => out.byte(0),
                     }
                 }
+                out.byte(u8::from(f.call_site_counts));
                 match &f.kernel {
                     Some(symbol) => {
                         out.byte(1);
@@ -546,6 +547,7 @@ mod tests {
                 clamped: Box::new([]),
                 initializer: None,
                 call_site: None,
+                call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
             }),
@@ -722,6 +724,15 @@ mod tests {
         assert_ne!(call_site("take_at"), call_site("take_here"));
         // The two attributes name their constructors in different places.
         assert_ne!(initializer("take_at"), call_site("take_at"));
+        // `counts` changes what a dependent may do with the function
+        // (D-2519).
+        let counted = with(&|item| {
+            if let ItemSig::Fn(f) = &mut item.sig {
+                f.call_site = Some(s.globals.names.intern("take_at"));
+                f.call_site_counts = true;
+            }
+        });
+        assert_ne!(call_site("take_at"), counted);
         let kernel = |symbol: &str| {
             with(&|item| {
                 if let ItemSig::Fn(f) = &mut item.sig {

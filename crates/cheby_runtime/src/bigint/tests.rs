@@ -116,6 +116,44 @@ proptest! {
     }
 
     #[test]
+    fn burnikel_ziegler_matches_knuth(
+        a in magnitude(90),
+        b in magnitude(40),
+        threshold in 2_usize..6,
+    ) {
+        prop_assume!(!b.is_empty());
+        let (q, r) = limbs::div_rem_from(&a, &b, threshold);
+        prop_assert_eq!(limbs::cmp(&r, &b), Ordering::Less);
+        prop_assert_eq!(&limbs::add(&limbs::mul(&q, &b), &r), &a);
+        prop_assert_eq!((q, r), limbs::div_rem_from(&a, &b, usize::MAX));
+    }
+
+    #[test]
+    fn divide_and_conquer_text_matches_chunks(
+        a in magnitude(40),
+        base in 2_u64..=36,
+        threshold in 2_usize..5,
+    ) {
+        let written = limbs::to_text_from(&a, base, threshold);
+        prop_assert_eq!(&written, &limbs::to_text_from(&a, base, usize::MAX));
+        prop_assert_eq!(limbs::parse_from(&written, base, threshold), Some(a));
+    }
+
+    #[test]
+    fn divide_and_conquer_parse_keeps_leading_zeros_and_rejects(
+        a in magnitude(20),
+        zeros in 0_usize..80,
+        base in 2_u64..=36,
+    ) {
+        let mut written = vec![b'0'; zeros];
+        written.extend(limbs::to_text(&a, base));
+        prop_assert_eq!(limbs::parse_from(&written, base, 2), Some(a));
+        let at = written.len() / 2;
+        written.insert(at, b'_');
+        prop_assert_eq!(limbs::parse_from(&written, base, 2), None);
+    }
+
+    #[test]
     fn karatsuba_matches_schoolbook(a in magnitude(140), b in magnitude(100)) {
         prop_assert_eq!(limbs::mul(&a, &b), reference_mul(&a, &b));
     }
@@ -150,6 +188,26 @@ proptest! {
         let v = Value::new(negative, a);
         prop_assert_eq!(Value::decode(&v.encode()), v);
     }
+}
+
+/// A value of thousands of limbs takes the divide-and-conquer paths with
+/// their real thresholds: `7^40000` has 1755 limbs and 33,804 decimal
+/// digits.
+#[test]
+fn large_values_round_trip_through_text_and_division() {
+    let big = limbs::pow(&[7], 40_000);
+    assert!(big.len() > limbs::PARSE && big.len() > 4 * limbs::BURNIKEL_ZIEGLER);
+    let decimal = limbs::to_text(&big, 10);
+    assert_eq!(decimal.len(), 33_804);
+    assert_eq!(decimal, limbs::to_text_from(&big, 10, usize::MAX));
+    assert_eq!(limbs::parse(&decimal, 10), Some(big.clone()));
+    let divisor = limbs::pow(&[3], 30_000);
+    let (q, r) = limbs::div_rem(&big, &divisor);
+    assert_eq!(
+        (q.clone(), r.clone()),
+        limbs::div_rem_from(&big, &divisor, usize::MAX)
+    );
+    assert_eq!(limbs::add(&limbs::mul(&q, &divisor), &r), big);
 }
 
 #[test]

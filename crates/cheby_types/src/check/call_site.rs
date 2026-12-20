@@ -24,7 +24,13 @@
 //! - Such a function never counts toward satisfying an interface, so no
 //!   interface call, bound or `dyn` conversion reaches it: `ifaces::solve`
 //!   asks [`call_site_fn`] where it picks a type's module function
-//!   (D-1630).
+//!   (D-1630). One whose attribute says `counts` does, and what reaches
+//!   it through an interface runs it itself (D-2519).
+//! - An arithmetic operator or a negation that a function with `counts`
+//!   implements becomes a call of the constructor with the operands and
+//!   the place of the operator expression, its start, where a built-in
+//!   operator's panic is located (D-570, D-2519). A comparison keeps the
+//!   function, since it tests the `Order` the function returns.
 
 use cheby_diag::Span;
 use cheby_iface::{
@@ -35,7 +41,9 @@ use super::BodyCx;
 use crate::TypesInput;
 use crate::decl::call_site::fits;
 use crate::infer::InferTy;
-use crate::thir::{self, Body, CallSitePart, Callee, ExprId, ExprKind, ParamOrigin, PatKind};
+use crate::thir::{
+    self, Body, CallSitePart, Callee, ExprId, ExprKind, OpImpl, ParamOrigin, PatKind,
+};
 
 /// A function that carries `@std_call_site(constructor)` (D-1628).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +53,8 @@ pub(crate) struct CallSiteFn {
     /// The name of the constructor called in its place, a function of the
     /// same module.
     ctor: Name,
+    /// Whether it counts toward satisfying an interface (D-2519).
+    pub(crate) counts: bool,
 }
 
 /// The function `def` with its call-site constructor, when its signature
@@ -66,7 +76,11 @@ pub(crate) fn call_site_fn(
     let ItemSig::Fn(sig) = &item.sig else {
         return Ok(None);
     };
-    Ok(sig.call_site.map(|ctor| CallSiteFn { def, ctor }))
+    Ok(sig.call_site.map(|ctor| CallSiteFn {
+        def,
+        ctor,
+        counts: sig.call_site_counts,
+    }))
 }
 
 /// The constructor that stands for `which` (D-1630): from `own` when this
@@ -168,10 +182,18 @@ impl BodyCx<'_> {
                 callee: Callee::Fn { def, .. },
                 ..
             }
-            | ExprKind::FnRef { def, .. }) = &expr.kind
+            | ExprKind::FnRef { def, .. }
+            | ExprKind::Binary {
+                imp: OpImpl::Call(Callee::Fn { def, .. }),
+                ..
+            }
+            | ExprKind::Neg {
+                imp: OpImpl::Call(Callee::Fn { def, .. }),
+                ..
+            }) = &expr.kind
             else {
                 return Err(Ice::new(
-                    "a call site that is neither a call nor a function",
+                    "a call site that is neither a call, a function nor an operator",
                 ));
             };
             let (def, ty) = (*def, expr.ty);
@@ -184,11 +206,13 @@ impl BodyCx<'_> {
                 return Ok(false);
             };
             let parts = site_parts(body, site)?;
-            if matches!(
-                body.exprs.try_get(id, "expression")?.kind,
-                ExprKind::FnRef { .. }
-            ) {
+            let kind = &body.exprs.try_get(id, "expression")?.kind;
+            if matches!(kind, ExprKind::FnRef { .. }) {
                 self.value_closure(body, id, ctor, ty, site, parts)?;
+                continue;
+            }
+            if matches!(kind, ExprKind::Binary { .. } | ExprKind::Neg { .. }) {
+                operator_call(body, id, ctor, parts)?;
                 continue;
             }
             let call = body
@@ -281,6 +305,50 @@ impl BodyCx<'_> {
         };
         Ok(())
     }
+}
+
+/// Turns the operator `id`, implemented by a call of a call-site function
+/// with `counts`, into the call of its constructor `ctor` with the
+/// operands followed by `parts`, the place of the operator (D-2519). The
+/// call has the operator's type, and the operator's type arguments and
+/// dictionaries become the call's.
+fn operator_call(body: &mut Body, id: ExprId, ctor: DefId, parts: [ExprId; 3]) -> Result<(), Ice> {
+    let expr = body
+        .exprs
+        .get_mut(id)
+        .ok_or_else(|| Ice::new("a call-site operator disappeared"))?;
+    let (operands, callee) = if let ExprKind::Binary {
+        lhs,
+        rhs,
+        imp: OpImpl::Call(callee),
+        ..
+    } = &expr.kind
+    {
+        (vec![*lhs, *rhs], callee)
+    } else if let ExprKind::Neg {
+        operand,
+        imp: OpImpl::Call(callee),
+    } = &expr.kind
+    {
+        (vec![*operand], callee)
+    } else {
+        return Err(Ice::new("a call-site operator changed its kind"));
+    };
+    let Callee::Fn { ty_args, dicts, .. } = callee else {
+        return Err(Ice::new("a call-site operator without a function callee"));
+    };
+    let callee = Callee::Fn {
+        def: ctor,
+        ty_args: ty_args.clone(),
+        dicts: dicts.clone(),
+    };
+    let mut args = operands;
+    args.extend(parts);
+    expr.kind = ExprKind::Call {
+        callee,
+        args: args.into(),
+    };
+    Ok(())
 }
 
 /// The three parts of the place `site`, as expressions of `body`.

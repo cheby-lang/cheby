@@ -1,2 +1,2 @@
-panicked at std/bigint.cheby:429:38:
+panicked at tests/ui/03-types/bigint/division_by_zero_run.cheby:11:10:
 division by zero

@@ -704,6 +704,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2514    | A missing capability is reported at the name, a missing grant at the root manifest with its chain   |
 | D-2515    | Capabilities are not effects: types are unchanged, and the Lean model gets no rule                  |
 | D-2516    | M6's F2 is seven packages, F2.1 to F2.7, about 9.5 of M3's size                                     |
+| D-2517    | `BigInt` divides by Burnikel and Ziegler's method from 128 limbs                                    |
+| D-2518    | `BigInt` text by divide and conquer, from 16 limbs written and 1024 read                            |
+| D-2519    | `@std_call_site(constructor, counts)`: a call-site function that counts toward interfaces           |
+| D-2520    | `BigInt`'s divisions panic at the caller, through `div_at` and its three siblings                   |
 | D-2521    | Refinement types are refined aliases, `type Port = Int where p => …`, transparent (ADR-0105)        |
 | D-2522    | `where` becomes a keyword                                                                           |
 | D-2523    | A refined alias checks parameters, returns, fields, annotated lets, closure parameters, constants   |

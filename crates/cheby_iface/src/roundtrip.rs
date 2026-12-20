@@ -189,6 +189,7 @@ impl Compare<'_> {
                     && a.clamped == b.clamped
                     && a.initializer == b.initializer
                     && a.call_site == b.call_site
+                    && a.call_site_counts == b.call_site_counts
                     && a.kernel == b.kernel
                     && a.js_kernel == b.js_kernel
             }

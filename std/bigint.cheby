@@ -11,6 +11,11 @@
 //! `std::int`, `std::i64`, `std::u64` and `std::float` import this
 //! module for their `from_bigint`, so it imports no numeric module itself,
 //! and `std::bytes` imports nothing (D-2106, D-2107).
+//!
+//! `div`, `rem`, `floor_div` and `modulo` carry `@std_call_site` with
+//! `counts`: a call, `/` and `%` reach their `_at` constructors, which
+//! panic on a zero divisor at the caller's place, and a `Div` or `Rem`
+//! bound reaches the functions themselves (D-2519, D-2520).
 
 import std::bytes
 
@@ -422,12 +427,24 @@ test "arithmetic goes past 64 bits and comes back" {
   assert from_int(3) * from_int(-4) == from_int(-12)
 }
 
-/// The four divisions, with the number `sys_divide` takes for each.
+/// The four divisions, with the number `sys_divide` takes for each. A
+/// zero divisor panics here, in `/` or `%` on `Int`, only when the
+/// division is reached through a `Div` or `Rem` bound: every other use
+/// calls `divide_at` first (D-2520).
 priv fn divide(a: BigInt, b: BigInt, mode: Int) -> BigInt {
   case a, b {
     Small(x), Small(y) => Small(divide_ints(x, y, mode))
     _, Small(y) when y == 0 => Small(1 / y)
     _, _ => from_kernel(sys_divide(small_of(a), big_of(a), small_of(b), big_of(b), mode))
+  }
+}
+
+/// `divide`, which panics with `division by zero` at the place of the
+/// call for a zero divisor, as `/` and `%` do on `Int` (D-570, D-2520).
+priv fn divide_at(a: BigInt, b: BigInt, mode: Int, path: String, line: Int, column: Int) -> BigInt {
+  case b {
+    Small(0) => sys_panic_at("division by zero", path, line, column)
+    _ => divide(a, b, mode)
   }
 }
 
@@ -448,7 +465,9 @@ priv fn divide_ints(x: Int, y: Int, mode: Int) -> Int {
 }
 
 /// Returns `a / b` toward zero, and panics on a zero divisor, like `/` on
-/// `Int`. It makes `BigInt` satisfy `Div` (D-2108).
+/// `Int`. It makes `BigInt` satisfy `Div` (D-2108). Through
+/// `@std_call_site`, the compiler calls `div_at` in its place, also for
+/// `/`, so the panic names the caller's place (D-2520).
 ///
 /// ```cheby
 /// let big = bigint::pow(bigint::from_int(10), 25)
@@ -460,14 +479,27 @@ priv fn divide_ints(x: Int, y: Int, mode: Int) -> Int {
 /// assert big % -seven == bigint::from_int(3)
 /// assert bigint::from_int(-7) / bigint::from_int(2) == bigint::from_int(-3)
 /// ```
+@std_call_site(div_at, counts)
 pub fn div(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 0)
 }
 
+/// `div` with the place of its call or of its `/` (D-2520).
+fn div_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> BigInt {
+  divide_at(a, b, 0, path, line, column)
+}
+
 /// Returns `a % b`, with the sign of `a`, and panics on a zero divisor. It
-/// makes `BigInt` satisfy `Rem` (D-2105, D-2108).
+/// makes `BigInt` satisfy `Rem` (D-2105, D-2108). The compiler calls
+/// `rem_at` in its place, also for `%` (D-2520).
+@std_call_site(rem_at, counts)
 pub fn rem(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 1)
+}
+
+/// `rem` with the place of its call or of its `%` (D-2520).
+fn rem_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> BigInt {
+  divide_at(a, b, 1, path, line, column)
 }
 
 /// Returns `a / b` rounded toward negative infinity, panicking like `/`
@@ -482,14 +514,26 @@ pub fn rem(a: BigInt, b: BigInt) -> BigInt {
 /// assert bigint::modulo(bigint::from_int(7), bigint::from_int(-2)) == bigint::from_int(-1)
 /// assert bigint::floor_div(-big, seven) * seven + bigint::modulo(-big, seven) == -big
 /// ```
+@std_call_site(floor_div_at, counts)
 pub fn floor_div(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 2)
 }
 
+/// `floor_div` with the place of its call (D-2520).
+fn floor_div_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> BigInt {
+  divide_at(a, b, 2, path, line, column)
+}
+
 /// Returns the remainder of `floor_div`, with the sign of `b`, panicking
 /// like `%` (D-1056, D-2108).
+@std_call_site(modulo_at, counts)
 pub fn modulo(a: BigInt, b: BigInt) -> BigInt {
   divide(a, b, 3)
+}
+
+/// `modulo` with the place of its call (D-2520).
+fn modulo_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> BigInt {
+  divide_at(a, b, 3, path, line, column)
 }
 
 /// Returns `Ok(a / b)`, or `Err(Nil)` for a zero divisor (D-2108).
@@ -738,6 +782,14 @@ priv fn sys_divide(
   b_data: bytes::Bytes,
   mode: Int,
 ) -> Result<Int, bytes::Bytes>
+
+/// Panics with `message` at the place `path:line:column`, for
+/// `divide_at`. It binds `std::option`'s kernel `panic_at` again
+/// (D-1647), since `std::option` reaches this module through `std::list`
+/// and `std::int` and cannot be imported here (D-2107, D-2520).
+@external(native, "cheby_option_panic_at")
+@external(js, "./option.mjs", "panic_at")
+priv fn sys_panic_at(message: String, path: String, line: Int, column: Int) -> Never
 
 @external(native, "cheby_bigint_negate")
 @external(js, "./bigint.mjs", "negate")

@@ -186,6 +186,10 @@ pub struct ItemDef {
 
 /// The attributes of an item (§4.8), checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one attribute of §4.8 or its argument, independent of the others"
+)]
 pub struct ItemAttrs {
     /// At most one per target (E0045).
     pub externals: Vec<ExternalAttr>,
@@ -217,6 +221,10 @@ pub struct ItemAttrs {
     /// compiler calls `constructor`, a function of the same module, in its
     /// place, with the place of the call (D-1628, D-482).
     pub call_site: Option<(Name, Span)>,
+    /// `@std_call_site(constructor, counts)`: the function counts toward
+    /// satisfying an interface, and an operator it implements calls the
+    /// constructor too (D-2519). Only with [`Self::call_site`].
+    pub call_site_counts: bool,
 }
 
 impl Default for ItemAttrs {
@@ -232,6 +240,7 @@ impl Default for ItemAttrs {
             std_context: false,
             initializer: None,
             call_site: None,
+            call_site_counts: false,
         }
     }
 }

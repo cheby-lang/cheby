@@ -584,7 +584,16 @@ impl Cx<'_, '_> {
                         continue;
                     }
                     call_site = Some(span);
-                    out.call_site = self.constructor(known, &args, span);
+                    // A second argument `counts` lets the function count
+                    // toward interfaces (D-2519).
+                    let (args, counts) = match args.as_slice() {
+                        [first, AttrArg::Name(word)] if word.text() == "counts" => {
+                            (std::slice::from_ref(first), true)
+                        }
+                        all => (all, false),
+                    };
+                    out.call_site = self.constructor(known, args, span);
+                    out.call_site_counts = counts && out.call_site.is_some();
                 }
                 _ => {}
             }
@@ -1040,6 +1049,7 @@ impl Cx<'_, '_> {
             (None, _) => return,
         };
         out.call_site = None;
+        out.call_site_counts = false;
         self.diags.push(
             Diagnostic::new(codes::INVALID_ATTRIBUTE, message)
                 .with_primary(span, "")
@@ -1517,6 +1527,68 @@ mod tests {
             ["E0045: unknown attribute `@std_initializer`"; 10]
         );
         assert!(r.module.items.iter().all(|i| i.attrs.initializer.is_none()));
+    }
+
+    /// `@std_call_site(constructor, counts)` records that the function counts
+    /// toward interfaces; any other second argument is malformed, and a
+    /// function whose attribute is refused records neither (D-2519).
+    #[test]
+    fn std_call_site_takes_counts_second() {
+        let source = "@std_call_site(info_at, counts)
+pub fn info(m: String) {
+  Nil
+}
+
+                      fn info_at(m: String, path: String, line: Int, column: Int) {
+  Nil
+}
+
+                      @std_call_site(info_at)
+pub fn plain(m: String) {
+  Nil
+}
+
+                      @std_call_site(info_at, always)
+pub fn other(m: String) {
+  Nil
+}
+
+                      @std_call_site(info_at, counts, counts)
+pub fn three(m: String) {
+  Nil
+}
+
+                      @std_call_site(info_at, counts)
+pub fn bodiless(m: String)
+";
+        let r = resolve_in(PackageId::STD, Targets::ALL, source);
+        assert_eq!(
+            r.messages(),
+            [
+                "E0045: `@std_call_site` is not allowed on a function without a body",
+                "E0045: malformed `@std_call_site` attribute",
+                "E0045: malformed `@std_call_site` attribute",
+                "E0046: the function `bodiless` has no body",
+            ]
+        );
+        let attrs = |name: &str| {
+            let attrs = &r
+                .module
+                .items
+                .iter()
+                .find(|i| r.globals.names.get(i.name) == name)
+                .unwrap()
+                .attrs;
+            (
+                attrs.call_site.map(|(n, _)| r.globals.names.get(n)),
+                attrs.call_site_counts,
+            )
+        };
+        assert_eq!(attrs("info"), (Some("info_at"), true));
+        assert_eq!(attrs("plain"), (Some("info_at"), false));
+        for name in ["other", "three", "bodiless"] {
+            assert_eq!(attrs(name), (None, false), "{name}");
+        }
     }
 
     /// `@std_call_site(constructor)` names one function of the module, on

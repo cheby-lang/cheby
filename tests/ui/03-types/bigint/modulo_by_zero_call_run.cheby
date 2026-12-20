@@ -1,0 +1,13 @@
+// @mode: run-fail
+// @decisions: D-2519, D-2520, D-1629
+//! A call of `bigint::modulo` with a zero divisor panics at the place of
+//! the call, the start of the path that names the function, which in a
+//! pipe stage is the stage's path.
+
+import std::bigint
+
+fn main() {
+  let big = bigint::pow(bigint::from_int(3), 90)
+  let zero = bigint::from_int(0)
+  let _ = big |> bigint::modulo(_, zero)
+}
