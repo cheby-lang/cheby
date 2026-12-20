@@ -656,7 +656,9 @@ Inside a position modulo cons, the rules of [§5.15.2](#5152-tail-position) appl
 
 A **self call** is a call, by its path and with any type arguments, of the top-level function whose body holds it, or, by its name, of the local function whose body holds it ([§5.8](#58-local-named-functions)). A call of a function value, a call through `dyn` and a call of another function are not self calls (D-2246).
 
-A self call in a position modulo cons is a **call modulo cons** and must not grow the stack (D-2244). Like a tail call, it is found without an annotation:
+A self call in a position modulo cons is a **call modulo cons** and must not grow the stack (D-2244). Like a tail call, it is found without an annotation.
+
+A construction of a value of a type that has an invariant ([§4.3.5](04-declarations.md#435-invariants)) is not one of the expressions above: the invariant is checked on the new value when it is built, before a call in it could return, so a self call among its arguments is an ordinary call (D-2626). A function with `ensures` clauses keeps its calls modulo cons, and checks the clauses once, on the value the outermost call returns, against that call's arguments, as a self tail call does (D-2625).
 
 ```cheby
 type Chain {

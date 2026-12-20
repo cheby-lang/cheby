@@ -775,6 +775,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2614    | The scheduler's TLA+ model in `docs/models/scheduler`, one model of the four parts                  |
 | D-2616    | TLC 1.8.0 pinned by hash, run by `cargo xtask tla` in the nightly workflow                          |
 | D-2617    | Mutations and D-1321's limits are model checks that must fail                                       |
+| D-2622    | Contract checks are compiler-made `Check` items that the caller or the construction calls           |
+| D-2623    | D-2575's level of checks is a word of each fiber, at byte 48 of `ExecCtx`                           |
 
 ## Open questions
 
