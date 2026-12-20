@@ -289,6 +289,10 @@ pub struct CodegenOptions {
 /// size must fit in the stack headroom together with the slow path.
 pub const LARGE_FRAME_THRESHOLD: u32 = 64 << 10;
 
+/// The location tag of a call in an inline scope that has no location
+/// (D-2607): the first of its two debug tags, before the scope.
+pub(crate) const NO_CALL_LOC: u32 = u32::MAX;
+
 impl Default for CodegenOptions {
     fn default() -> Self {
         Self {
@@ -373,9 +377,12 @@ pub struct DefinedCode {
     pub len: u32,
     /// Whether it has the Cheby ABI ([`CompiledFunction::cheby_abi`]).
     pub cheby_abi: bool,
-    /// Its calls with a location, by return offset, sorted
-    /// ([`CompiledFunction::call_sites`]).
+    /// Its calls with a location, and its calls in an inline scope, by
+    /// return offset, sorted ([`CompiledFunction::call_sites`]).
     pub sites: Vec<CallSiteDesc>,
+    /// The inline scopes its sites name (D-2607): site scope `n` is entry
+    /// `n - 1`; empty without release inlining.
+    pub inlined: Vec<cheby_mir::InlineScope>,
     /// The function's source rows (D-938): each a code offset and the line
     /// and column (D-421) of the statement whose code starts there, sorted
     /// by offset, a row only where the line or column changes; empty for
@@ -691,15 +698,27 @@ fn defined_code<M: Module>(
     let len = u32::try_from(code.bytes.len())
         .map_err(|_| CodegenError::ice("a function's code is longer than 4 GiB"))?;
     let mut sites = Vec::with_capacity(code.call_sites.len());
-    for &(ret_offset, loc) in &code.call_sites {
-        let location = function
-            .and_then(|f| f.call_loc_strings.get(loc))
-            .ok_or_else(|| {
-                CodegenError::ice(format!("a call's location str#{} is unknown", loc.as_u32()))
-            })?;
+    let inlined = function.map_or_else(Vec::new, |f| f.positions.scopes.clone());
+    for &(ret_offset, loc, scope) in &code.call_sites {
+        let location = match loc {
+            Some(loc) => function
+                .and_then(|f| f.call_loc_strings.get(loc))
+                .ok_or_else(|| {
+                    CodegenError::ice(format!("a call's location str#{} is unknown", loc.as_u32()))
+                })?
+                .to_string(),
+            None => String::new(),
+        };
+        if scope.index().is_some_and(|index| index >= inlined.len()) {
+            return Err(CodegenError::ice(format!(
+                "a call's inline scope {} is unknown",
+                scope.bits()
+            )));
+        }
         sites.push(CallSiteDesc {
             ret_offset,
-            location: location.to_string(),
+            location,
+            scope: scope.bits(),
         });
     }
     let positions = function.map_or_else(Vec::new, |f| {
@@ -717,6 +736,7 @@ fn defined_code<M: Module>(
         len,
         cheby_abi: code.cheby_abi,
         sites,
+        inlined,
         positions,
         name: None,
     })
@@ -834,9 +854,11 @@ pub struct CompiledFunction {
     /// has a large frame (D-679).
     pub frame_size: u32,
     /// The return offset of each call with a location (D-856), with the
-    /// location's id in [`cheby_mir::Function::call_loc_strings`], sorted
-    /// by offset: each call's debug tag paired with its return address.
-    pub call_sites: Vec<(u32, StrId)>,
+    /// location's id in [`cheby_mir::Function::call_loc_strings`], and of
+    /// each call in an inline scope, with its location's id if it has one
+    /// and its scope (D-2607), sorted by offset: each call's debug tags
+    /// paired with its return address.
+    pub call_sites: Vec<(u32, Option<StrId>, cheby_mir::ScopeRef)>,
     /// Whether the function has the Cheby ABI (Cranelift's `tail`
     /// convention): a deadlock report's walk passes through such a frame,
     /// and stops at a C-ABI one (entry thunks, trampolines, `@blocking`
@@ -863,21 +885,24 @@ impl std::fmt::Debug for CompiledFunction {
     }
 }
 
-/// Pairs each call's `Post` debug tag at its offset in `tags` with the
+/// Pairs each call's `Post` debug tags at their offset in `tags` with the
 /// call's return offset, the greatest of `returns` (sorted, as Cranelift
 /// records them) at or below it: the instructions that reclaim stack
 /// arguments or load stack results may sit between the return address and
 /// the tag (survey-locations §1.7). `Pre` tags, which Cranelift copies to
-/// a call's argument moves, are ignored. The result is sorted by return
-/// offset, each call once.
+/// a call's argument moves, are ignored. A call's tags are its location
+/// and, in an inline scope, the scope after it, with [`NO_CALL_LOC`] for
+/// no location (D-2607). The result is sorted by return offset, each call
+/// once.
 ///
 /// # Errors
 ///
-/// An ICE if a tag has no call at or before it.
+/// An ICE if a tag has no call at or before it, or a call has no tag or
+/// more than two.
 fn pair_call_sites(
     returns: &[u32],
-    tags: impl Iterator<Item = (u32, bool, u32)>,
-) -> Result<Vec<(u32, StrId)>, CodegenError> {
+    tags: impl Iterator<Item = (u32, bool, Vec<u32>)>,
+) -> Result<Vec<(u32, Option<StrId>, cheby_mir::ScopeRef)>, CodegenError> {
     let mut sites = Vec::new();
     for (offset, post, tag) in tags {
         if !post {
@@ -890,9 +915,20 @@ fn pair_call_sites(
             .ok_or_else(|| {
                 CodegenError::ice(format!("a call's location tag at {offset} follows no call"))
             })?;
-        sites.push((*ret, StrId::from_u32(tag)));
+        let (loc, scope) = match *tag.as_slice() {
+            [loc] => (loc, 0),
+            [loc, scope] => (loc, scope),
+            _ => {
+                return Err(CodegenError::ice(format!(
+                    "a call at {offset} has {} location tags",
+                    tag.len()
+                )));
+            }
+        };
+        let loc = (loc != NO_CALL_LOC).then(|| StrId::from_u32(loc));
+        sites.push((*ret, loc, cheby_mir::ScopeRef::from_bits(scope)));
     }
-    sites.sort_by_key(|&(ret, _)| ret);
+    sites.sort_by_key(|&(ret, _, _)| ret);
     sites.dedup();
     Ok(sites)
 }
@@ -938,12 +974,17 @@ pub fn compile_function(
         Vec::new()
     } else {
         let returns: Vec<u32> = compiled.buffer.call_sites().map(|s| s.ret_addr).collect();
-        let tags = compiled.buffer.debug_tags().flat_map(|list| {
+        let tags = compiled.buffer.debug_tags().filter_map(|list| {
             let post = list.pos == cranelift_codegen::MachDebugTagPos::Post;
-            list.tags.iter().filter_map(move |tag| match tag {
-                ir::DebugTag::User(id) => Some((list.offset, post, *id)),
-                ir::DebugTag::StackSlot(_) => None,
-            })
+            let ids: Vec<u32> = list
+                .tags
+                .iter()
+                .filter_map(|tag| match tag {
+                    ir::DebugTag::User(id) => Some(*id),
+                    ir::DebugTag::StackSlot(_) => None,
+                })
+                .collect();
+            (!ids.is_empty()).then_some((list.offset, post, ids))
         });
         pair_call_sites(&returns, tags)?
     };

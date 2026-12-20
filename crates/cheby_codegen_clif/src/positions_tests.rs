@@ -41,7 +41,11 @@ fn with_positions(mut unit: MirModule) -> MirModule {
             column: 4,
         });
         let entry = PosRef::from_bits(table.len() as u32);
-        f.positions = Positions { table, entry };
+        f.positions = Positions {
+            table,
+            entry,
+            ..Positions::default()
+        };
     }
     unit
 }

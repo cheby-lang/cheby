@@ -48,6 +48,7 @@ fn record(
         free_shapes: Table::empty(),
         functions: table(functions),
         constants: Table::empty(),
+        inlined: Table::empty(),
     };
     with(&mut parts);
     // SAFETY: the tables are leaked slices, and the tests put no pointer
@@ -91,6 +92,8 @@ fn site(ret_offset: u32, path: u32, line: u32, column: u32) -> CallSiteEntry {
         path,
         line,
         column,
+        scope: 0,
+        pad: 0,
     }
 }
 
@@ -1277,6 +1280,109 @@ fn image_register_records_names_ranges() {
             module: Some(0),
             what: "unknown function flags"
         })
+    );
+}
+
+/// D-2607: a record's `inlined` table gives every range of the record its
+/// scopes, names read in place and calls with their locations, and each
+/// site its scope; a scope before its parent, a site's scope past the
+/// table, a name outside the string table and unknown flags are refused
+/// before anything is registered.
+#[test]
+fn image_register_records_reads_inline_scopes() {
+    use crate::image::{INLINED_LOCATED, INLINED_TAIL, InlinedEntry};
+    let (texts, offsets) = strings(&[
+        "src/main.cheby",
+        "demo::main",
+        "demo::helper",
+        "std::list::fold",
+    ]);
+    let scope = |name, parent, path, flags| InlinedEntry {
+        name,
+        parent,
+        path,
+        line: 9,
+        column: 3,
+        flags,
+    };
+    let scopes = vec![
+        scope(offsets[2], 0, offsets[0], INLINED_LOCATED),
+        scope(offsets[3], 1, NO_STRING, INLINED_TAIL),
+    ];
+    let in_scope = |ret_offset, path, scope| CallSiteEntry {
+        scope,
+        ..site(ret_offset, path, 4, 5)
+    };
+    let body = code(0x40);
+    let main = FunctionEntry {
+        flags: FN_CHEBY_ABI,
+        name: offsets[1],
+        ..function(
+            body,
+            vec![in_scope(0x10, offsets[0], 1), in_scope(0x20, NO_STRING, 2)],
+        )
+    };
+    let r = record(texts, vec![main], |parts| {
+        parts.inlined = table(scopes.clone());
+    });
+    let owner = register(&[r]).unwrap();
+    let ranges = locate::owner_ranges(owner);
+    locate::unregister_code(owner);
+    let [range] = &*ranges else {
+        panic!("{ranges:?}")
+    };
+    let sites: Vec<(&str, u32)> = range
+        .sites
+        .iter()
+        .map(|site| (site.location.as_str(), site.scope))
+        .collect();
+    assert_eq!(sites, [("src/main.cheby:4:5", 1), ("", 2)]);
+    let read: Vec<(Option<&str>, u32, &str, bool, bool)> = range
+        .inlined
+        .iter()
+        .map(|s| {
+            (
+                s.name.as_ref().map(locate::FunctionName::as_str),
+                s.parent,
+                s.call.as_str(),
+                s.tail,
+                s.located,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (Some("demo::helper"), 0, "src/main.cheby:9:3", false, true),
+            (Some("std::list::fold"), 1, "", true, false),
+        ]
+    );
+
+    let refused = |scopes: Vec<InlinedEntry>, site_scope: u32| {
+        let (texts, offsets) = strings(&["demo::main"]);
+        let f = FunctionEntry {
+            flags: FN_CHEBY_ABI,
+            name: offsets[0],
+            ..function(code(0x40), vec![in_scope(0x10, NO_STRING, site_scope)])
+        };
+        let r = record(texts, vec![f], |parts| {
+            parts.inlined = table(scopes);
+        });
+        match register(&[r]) {
+            Err(ImageError::Malformed { what, .. }) => what,
+            other => panic!("{other:?}"),
+        }
+    };
+    let own = |parent, flags| scope(0, parent, NO_STRING, flags);
+    assert_eq!(
+        refused(vec![own(1, 0)], 1),
+        "an inline scope before its parent"
+    );
+    assert_eq!(refused(vec![own(0, 0)], 2), "a call site's inline scope");
+    assert_eq!(refused(vec![own(0, 4)], 1), "unknown inline scope flags");
+    assert_eq!(
+        refused(vec![scope(999, 0, NO_STRING, 0)], 1),
+        "an inline scope's name"
     );
 }
 

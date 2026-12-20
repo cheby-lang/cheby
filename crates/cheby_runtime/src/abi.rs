@@ -661,8 +661,9 @@ pub use crate::runtime_id::{RUNTIME_ID, RUNTIME_ID_HEX};
 /// by field. It goes up with every change of that layout: 2 since the
 /// module records' `constants` tables name each constant beside its slot
 /// (K5a, D-1189), 3 since the function entries name their functions (N7b,
-/// D-1041).
-pub const IMAGE_VERSION: u32 = 3;
+/// D-1041), 4 since the call sites name their inline scopes and the
+/// records list them (D-2607).
+pub const IMAGE_VERSION: u32 = 4;
 
 /// Names of the C-ABI symbols generated code imports.
 /// Runtime internals are `cheby_rt_*`; kernels are

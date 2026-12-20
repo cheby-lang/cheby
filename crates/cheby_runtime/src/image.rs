@@ -59,7 +59,7 @@
 //! stay read-only (D-919), and the program image, built and read by one
 //! toolchain, keeps [`abi::IMAGE_VERSION`] (D-1253).
 //!
-//! # `cb$mod$<path>`: [`ModuleRecord`], 112 bytes
+//! # `cb$mod$<path>`: [`ModuleRecord`], 128 bytes
 //!
 //! | Offset | Field         | Table of                            | Contents                                                                    |
 //! | ------ | ------------- | ----------------------------------- | --------------------------------------------------------------------------- |
@@ -70,6 +70,7 @@
 //! | 64     | `free_shapes` | `u64` words                         | the free-shape word of each user layout, in the order of `types` (D-907)    |
 //! | 80     | `functions`   | [`FunctionEntry`], 40 bytes each    | the call-site table (D-856, D-867), with each function's name (D-1041)      |
 //! | 96     | `constants`   | [`ConstEntry`], 16 bytes each       | the module's constants with their slots `cb$const$…`, `DefIndex` order      |
+//! | 112    | `inlined`     | [`InlinedEntry`], 24 bytes each     | the inline scopes the call sites name (D-2607)                              |
 //!
 //! [`ConstEntry`] (16 bytes, D-1189): `path` (`u32`
 //! string, the constant's path `module::name`, which names its image) at
@@ -120,10 +121,28 @@
 //! entry its name (D-1234); version 2's entry was 32
 //! bytes, without `name` and `pad`.
 //!
-//! [`CallSiteEntry`] (16 bytes, D-867's record): `ret_offset` (`u32`, the
+//! [`CallSiteEntry`] (24 bytes, D-867's record): `ret_offset` (`u32`, the
 //! return address's offset from the function's start) at 0, `path`
 //! (`u32` string, or [`NO_STRING`] for a site without a printable
-//! location) at 4, `line` (`u32`) at 8, `column` (`u32`) at 12.
+//! location) at 4, `line` (`u32`) at 8, `column` (`u32`) at 12, `scope`
+//! (`u32`: 0 for the function's own code, `n` for the `n`-th entry of the
+//! record's `inlined` table) at 16, `pad` (`u32`) at 20. Version 4 of the
+//! layout gave the site its scope (D-2607); version 3's site was 16 bytes.
+//! A site in an inline scope is listed whether or not it has a location,
+//! and so is a call of `cheby_rt_panic` there, so a panic's backtrace
+//! starts in the scope's frames (D-2606).
+//!
+//! [`InlinedEntry`] (24 bytes, D-2607): a call that release inlining
+//! replaced with the callee's body, the frame it would have made: `name`
+//! (`u32` string, the callee's display name, D-1041, or [`NO_STRING`]) at
+//! 0, `parent` (`u32`: 0 when the call was in the function's own code, `n`
+//! for the `n`-th entry of the same table, which comes before this one) at
+//! 4, `path` (`u32` string or [`NO_STRING`]), `line` and `column` (`u32`s)
+//! of the call's location at 8, 12 and 16, and `flags` (`u32`:
+//! [`INLINED_TAIL`] when the call was a tail call, [`INLINED_LOCATED`] when
+//! the callee's own calls are located, no other bit) at 20. The table is
+//! the record's, not a function's, so the linker's split of the function
+//! table (D-1253) leaves it in the record.
 //!
 //! # Registering
 //!
@@ -185,7 +204,7 @@ use crate::entry::{
     Tramp4,
 };
 use crate::layout::{self, FieldKind, LayoutInfo};
-use crate::locate::{self, CallSiteDesc, CodeRangeDesc};
+use crate::locate::{self, CallSiteDesc, CodeRangeDesc, InlinedDesc};
 
 /// The string offset that names no string.
 pub const NO_STRING: u32 = u32::MAX;
@@ -200,6 +219,15 @@ pub const FN_CHEBY_ABI: u32 = 1;
 /// backtrace does not show the outer frame when its inner body is the next
 /// frame inward (D-1039). D-1234.
 pub const FN_LARGE_BODY: u32 = 2;
+
+/// [`InlinedEntry::flags`]: the inlined call was a tail call, so the
+/// frame of the scope it was made in is not shown (D-015, D-2606).
+pub const INLINED_TAIL: u32 = 1;
+
+/// [`InlinedEntry::flags`]: the inlined function's own calls are located
+/// (D-856, D-870), so its frame's line shows the position of the call it
+/// makes (D-2606).
+pub const INLINED_LOCATED: u32 = 2;
 
 /// The field kinds a [`FieldEntry::kind`] names, by index.
 pub const FIELD_KINDS: [FieldKind; 13] = [
@@ -532,6 +560,7 @@ pub struct ModuleRecord {
     free_shapes: Table<u64>,
     functions: Table<FunctionEntry>,
     constants: Table<ConstEntry>,
+    inlined: Table<InlinedEntry>,
 }
 
 /// The parts of a [`ModuleRecord`] built in Rust ([`ModuleRecord::new`]).
@@ -551,6 +580,8 @@ pub struct ModuleParts {
     pub functions: Table<FunctionEntry>,
     /// The constants with their slots.
     pub constants: Table<ConstEntry>,
+    /// The inline scopes of the call sites (D-2607).
+    pub inlined: Table<InlinedEntry>,
 }
 
 impl ModuleRecord {
@@ -574,6 +605,7 @@ impl ModuleRecord {
             free_shapes: parts.free_shapes,
             functions: parts.functions,
             constants: parts.constants,
+            inlined: parts.inlined,
         }
     }
 }
@@ -701,6 +733,32 @@ pub struct CallSiteEntry {
     pub line: u32,
     /// The column, from 1.
     pub column: u32,
+    /// D-2607: the inline scope of the call, 0 for the function's own code,
+    /// `n` for the `n`-th entry of the record's `inlined` table.
+    pub scope: u32,
+    /// 0.
+    pub pad: u32,
+}
+
+/// An inline scope of a module record (D-2607): a call that release
+/// inlining replaced with its callee's body.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InlinedEntry {
+    /// The callee's display name (a string, D-1041), or [`NO_STRING`].
+    pub name: u32,
+    /// The scope the call was made in: 0 for the function's own code, `n`
+    /// for the table's `n`-th entry, which comes before this one.
+    pub parent: u32,
+    /// The path of the call's location (a string), or [`NO_STRING`] for a
+    /// call without one.
+    pub path: u32,
+    /// The line, from 1.
+    pub line: u32,
+    /// The column, from 1.
+    pub column: u32,
+    /// [`INLINED_TAIL`], [`INLINED_LOCATED`], both or 0.
+    pub flags: u32,
 }
 
 // The layout is the cross-wave contract: every offset the module
@@ -734,7 +792,7 @@ const _: () = {
     assert!(offset_of!(FunctionBounds, tag) == 16);
     assert!(offset_of!(FunctionBounds, pad) == 20);
 
-    assert!(size_of::<ModuleRecord>() == 112);
+    assert!(size_of::<ModuleRecord>() == 128);
     assert!(offset_of!(ModuleRecord, strings) == 0);
     assert!(offset_of!(ModuleRecord, types) == 16);
     assert!(offset_of!(ModuleRecord, externals) == 32);
@@ -742,6 +800,7 @@ const _: () = {
     assert!(offset_of!(ModuleRecord, free_shapes) == 64);
     assert!(offset_of!(ModuleRecord, functions) == 80);
     assert!(offset_of!(ModuleRecord, constants) == 96);
+    assert!(offset_of!(ModuleRecord, inlined) == 112);
 
     assert!(size_of::<TypeEntry>() == 32);
     assert!(offset_of!(TypeEntry, name) == 0);
@@ -784,11 +843,21 @@ const _: () = {
     assert!(offset_of!(ConstEntry, path) == 0);
     assert!(offset_of!(ConstEntry, slot) == 8);
 
-    assert!(size_of::<CallSiteEntry>() == 16);
+    assert!(size_of::<CallSiteEntry>() == 24);
     assert!(offset_of!(CallSiteEntry, ret_offset) == 0);
     assert!(offset_of!(CallSiteEntry, path) == 4);
     assert!(offset_of!(CallSiteEntry, line) == 8);
     assert!(offset_of!(CallSiteEntry, column) == 12);
+    assert!(offset_of!(CallSiteEntry, scope) == 16);
+    assert!(offset_of!(CallSiteEntry, pad) == 20);
+
+    assert!(size_of::<InlinedEntry>() == 24);
+    assert!(offset_of!(InlinedEntry, name) == 0);
+    assert!(offset_of!(InlinedEntry, parent) == 4);
+    assert!(offset_of!(InlinedEntry, path) == 8);
+    assert!(offset_of!(InlinedEntry, line) == 12);
+    assert!(offset_of!(InlinedEntry, column) == 16);
+    assert!(offset_of!(InlinedEntry, flags) == 20);
 };
 
 /// Why an image cannot be installed.
@@ -1147,7 +1216,8 @@ unsafe fn register_records_with(
                 ImageError::malformed(index, "a record without its function table")
             })?),
         };
-        code_ranges(index, record, table, &mut ranges)?;
+        let inlined = inlined_scopes(index, record)?;
+        code_ranges(index, record, table, &inlined, &mut ranges)?;
         checked.push(CheckedRecord {
             types,
             externals,
@@ -1446,6 +1516,7 @@ fn code_ranges(
     index: usize,
     record: &ModuleRecord,
     linked: Option<&[FunctionEntry]>,
+    inlined: &Arc<[InlinedDesc]>,
     out: &mut Vec<CodeRangeDesc>,
 ) -> Result<(), ImageError> {
     let strings = record
@@ -1491,18 +1562,15 @@ fn code_ranges(
             .ok_or_else(|| ImageError::malformed(index, "a function's call sites"))?;
         let mut descs = Vec::with_capacity(sites.len());
         for site in sites {
-            let location = if site.path == NO_STRING {
-                // No `path:line:column`: the map records the site without
-                // a printable location.
-                String::new()
-            } else {
-                let path = string(strings, site.path)
-                    .ok_or_else(|| ImageError::malformed(index, "a call site's path"))?;
-                format!("{path}:{}:{}", site.line, site.column)
-            };
+            let location = located(strings, site.path, site.line, site.column)
+                .ok_or_else(|| ImageError::malformed(index, "a call site's path"))?;
+            if usize::try_from(site.scope).map_or(true, |scope| scope > inlined.len()) {
+                return Err(ImageError::malformed(index, "a call site's inline scope"));
+            }
             descs.push(CallSiteDesc {
                 ret_offset: site.ret_offset,
                 location,
+                scope: site.scope,
             });
         }
         out.push(CodeRangeDesc {
@@ -1512,9 +1580,73 @@ fn code_ranges(
             sites: descs,
             name,
             large_body: function.flags & FN_LARGE_BODY != 0,
+            inlined: Arc::clone(inlined),
         });
     }
     Ok(())
+}
+
+/// The location `path:line:column` of a site or a scope, empty for a path
+/// [`NO_STRING`] (no printable location); `None` for a path outside the
+/// string table.
+fn located(strings: &[u8], path: u32, line: u32, column: u32) -> Option<String> {
+    if path == NO_STRING {
+        return Some(String::new());
+    }
+    let path = string(strings, path)?;
+    Some(format!("{path}:{line}:{column}"))
+}
+
+/// The inline scopes of `record` (D-2607), checked: each name and path in
+/// the string table or [`NO_STRING`], each parent before its child, no
+/// unknown flag. The names point into the record ([`FunctionName`]), as
+/// its functions' do.
+fn inlined_scopes(index: usize, record: &ModuleRecord) -> Result<Arc<[InlinedDesc]>, ImageError> {
+    let entries = record
+        .inlined
+        .items()
+        .ok_or_else(|| ImageError::malformed(index, "the inline scopes"))?;
+    if entries.is_empty() {
+        return Ok(Arc::from([]));
+    }
+    let strings = record
+        .strings
+        .items()
+        .ok_or_else(|| ImageError::malformed(index, "the string table"))?;
+    let mut out = Vec::with_capacity(entries.len());
+    for (at, entry) in entries.iter().enumerate() {
+        if entry.flags & !(INLINED_TAIL | INLINED_LOCATED) != 0 {
+            return Err(ImageError::malformed(index, "unknown inline scope flags"));
+        }
+        if usize::try_from(entry.parent).map_or(true, |parent| parent > at) {
+            return Err(ImageError::malformed(
+                index,
+                "an inline scope before its parent",
+            ));
+        }
+        let name = if entry.name == NO_STRING {
+            None
+        } else {
+            let text = string(strings, entry.name)
+                .ok_or_else(|| ImageError::malformed(index, "an inline scope's name"))?;
+            // SAFETY: as for a function's name in `code_ranges`: `text`
+            // lies in the record's string table, which the caller keeps
+            // valid and unchanged while anything registered may be used,
+            // and the map reads it only while it holds a range of the
+            // record.
+            Some(unsafe { locate::FunctionName::in_record(text) })
+        };
+        let call = located(strings, entry.path, entry.line, entry.column)
+            .ok_or_else(|| ImageError::malformed(index, "an inline scope's path"))?;
+        out.push(InlinedDesc {
+            name,
+            parent: entry.parent,
+            call,
+            tail: entry.flags & INLINED_TAIL != 0,
+            located: entry.flags & INLINED_LOCATED != 0,
+        });
+    }
+    Ok(out.into())
 }
 
 /// The string at `offset` of a string table (module documentation), or
