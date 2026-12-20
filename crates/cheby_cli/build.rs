@@ -24,8 +24,10 @@
 //! which `cargo xtask dist` sets, and with the feature `bundled-runtime`
 //! writes `$OUT_DIR/runtime_archive.rs`, the runtime archive embedded in
 //! `cheby` (D-2115): the file `CHEBY_BUNDLE_RT_ARCHIVE` names, or one a
-//! nested `cargo build -p cheby_rt_exe` builds. None of this enters the
-//! build ID.
+//! nested `cargo build -p cheby_rt_exe` builds. With the feature
+//! `bundled-linker` it writes `$OUT_DIR/linker.rs`, the `lld` that
+//! `CHEBY_BUNDLE_LLD` names, compressed with zstd, with its length and
+//! hash (D-2472, D-2599). None of this enters the build ID.
 
 use std::env;
 use std::error::Error;
@@ -172,6 +174,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::write(out_dir.join("build_id.rs"), array_literal(&id))?;
     version_stamp()?;
     runtime_archive(&workspace, &out_dir, &settings)?;
+    bundled_linker(&out_dir, &settings.target)?;
     Ok(())
 }
 
@@ -376,4 +379,157 @@ fn nested_runtime_build(
         .join(&settings.target)
         .join(if release { "release" } else { "debug" })
         .join("libcheby_rt_exe.a"))
+}
+
+/// The variable that names the `lld` the feature `bundled-linker` embeds
+/// (D-2599).
+const BUNDLE_LLD_VAR: &str = "CHEBY_BUNDLE_LLD";
+
+/// Writes `$OUT_DIR/linker.rs`: `None` without the feature
+/// `bundled-linker`, and otherwise `Some(cheby_driver::EmbeddedLinker
+/// {…})` with the `lld` that `CHEBY_BUNDLE_LLD` names, an executable for
+/// `target`, as one zstd frame with a checksum, and the hash and length
+/// of its bytes (D-2599). The frame is kept in `OUT_DIR` beside the hash
+/// it was made from, so a rerun of this script for another reason does
+/// not compress again.
+fn bundled_linker(out_dir: &Path, target: &str) -> Result<(), Box<dyn Error>> {
+    println!("cargo::rerun-if-env-changed={BUNDLE_LLD_VAR}");
+    let code = if env::var_os("CARGO_FEATURE_BUNDLED_LINKER").is_some() {
+        let path = env::var_os(BUNDLE_LLD_VAR)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                format!(
+                    "the feature `bundled-linker` embeds the `lld` that {BUNDLE_LLD_VAR} names, \
+                     and it is not set; `cargo xtask lld` builds the pinned one (D-2599)"
+                )
+            })?;
+        if !path.is_absolute() {
+            return Err(format!(
+                "{BUNDLE_LLD_VAR} must be an absolute path, but it is `{}`",
+                path.display()
+            )
+            .into());
+        }
+        println!("cargo::rerun-if-changed={}", path.display());
+        let bytes = fs::read(&path)
+            .map_err(|e| format!("cannot read the `lld` `{}`: {e}", path.display()))?;
+        check_executable(&bytes, target)
+            .map_err(|e| format!("{BUNDLE_LLD_VAR} names `{}`, which {e}", path.display()))?;
+        let hash = lld_hash(&bytes);
+        let frame = out_dir.join("lld.zst");
+        let stamp = out_dir.join("lld.zst.hash");
+        let current = fs::read_to_string(&stamp).is_ok_and(|s| s == hash) && frame.is_file();
+        if !current {
+            fs::write(&frame, compress_lld(&bytes)?)?;
+            fs::write(&stamp, &hash)?;
+        }
+        let frame = frame
+            .to_str()
+            .ok_or("OUT_DIR is not valid UTF-8, so include_bytes! cannot name the `lld`")?;
+        format!(
+            "Some(cheby_driver::EmbeddedLinker {{ hash: {hash:?}, len: {}, zstd: \
+             include_bytes!({frame:?}) }})",
+            bytes.len()
+        )
+    } else {
+        "None".to_owned()
+    };
+    fs::write(out_dir.join("linker.rs"), code)?;
+    Ok(())
+}
+
+/// SipHash-1-3 128 with zero keys of `bytes`, as 32 lowercase hex digits:
+/// the name of the embedded `lld`'s directory in the cache (D-2600).
+pub(crate) fn lld_hash(bytes: &[u8]) -> String {
+    let mut h = SipHasher13::new_with_keys(0, 0);
+    std::hash::Hasher::write(&mut h, bytes);
+    h.finish128()
+        .as_bytes()
+        .iter()
+        .fold(String::with_capacity(32), |mut hex, b| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
+}
+
+/// Whether `bytes` is an executable for `target`'s format and
+/// architecture: ELF, Mach-O or PE, by its header (D-2599). The message
+/// says what it is instead.
+pub(crate) fn check_executable(bytes: &[u8], target: &str) -> Result<(), String> {
+    let arch = target.split('-').next().unwrap_or("");
+    let read = |at: usize, len: usize| bytes.get(at..at.checked_add(len)?);
+    let u16_le = |at: usize| {
+        read(at, 2)
+            .and_then(|b| b.try_into().ok())
+            .map(u16::from_le_bytes)
+    };
+    let u32_le = |at: usize| {
+        read(at, 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let (format, machine) = if target.contains("-apple-") {
+        // MH_MAGIC_64, then CPU_TYPE_X86_64 or CPU_TYPE_ARM64.
+        let machine = match arch {
+            "x86_64" => 0x0100_0007,
+            "aarch64" => 0x0100_000c,
+            _ => return Err(format!("is for no architecture of `{target}`")),
+        };
+        (
+            "Mach-O",
+            u32_le(0) == Some(0xfeed_facf) && u32_le(4) == Some(machine),
+        )
+    } else if target.contains("-windows-") {
+        // `MZ`, then at the offset in 0x3c `PE\0\0` and IMAGE_FILE_MACHINE_*.
+        let machine = match arch {
+            "x86_64" => 0x8664,
+            "aarch64" => 0xaa64,
+            _ => return Err(format!("is for no architecture of `{target}`")),
+        };
+        let pe = u32_le(0x3c).and_then(|at| usize::try_from(at).ok());
+        let ok = read(0, 2) == Some(b"MZ")
+            && pe.is_some_and(|at| {
+                read(at, 4) == Some(b"PE\0\0")
+                    && at.checked_add(4).and_then(u16_le) == Some(machine)
+            });
+        ("PE", ok)
+    } else {
+        // ELFCLASS64, ELFDATA2LSB, then EM_X86_64 or EM_AARCH64 in e_machine.
+        let machine = match arch {
+            "x86_64" => 62,
+            "aarch64" => 183,
+            _ => return Err(format!("is for no architecture of `{target}`")),
+        };
+        let ok = read(0, 6) == Some(b"\x7fELF\x02\x01") && u16_le(18) == Some(machine);
+        ("ELF", ok)
+    };
+    if machine {
+        Ok(())
+    } else {
+        Err(format!("is not a {format} executable for `{target}`"))
+    }
+}
+
+/// `bytes` as one zstd frame at level 19 with a content checksum, which
+/// the decoder checks (D-2599).
+#[cfg(all(feature = "bundled-linker", not(test)))]
+fn compress_lld(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    use std::io::Write as _;
+    /// zstd's level for the embedded `lld` (D-2599).
+    const LEVEL: i32 = 19;
+    let mut encoder = zstd::stream::Encoder::new(Vec::new(), LEVEL)?;
+    encoder.include_checksum(true)?;
+    encoder.include_contentsize(true)?;
+    encoder.set_pledged_src_size(Some(u64::try_from(bytes.len())?))?;
+    encoder.write_all(bytes)?;
+    Ok(encoder.finish()?)
+}
+
+/// Without the feature, and in the tests that include this script, there
+/// is nothing to compress: `zstd` is the script's dependency only.
+#[cfg(not(all(feature = "bundled-linker", not(test))))]
+fn compress_lld(_bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    Err("compressing the `lld` needs the feature `bundled-linker`".into())
 }

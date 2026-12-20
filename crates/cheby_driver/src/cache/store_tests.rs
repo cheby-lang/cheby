@@ -463,3 +463,27 @@ fn cache_store_runtime_archive_is_written_under_its_id() {
         .unwrap();
     assert_ne!(other, path);
 }
+
+/// The embedded `lld` is found under its hash only with its length, and
+/// written as an executable through `tmp/` (D-2600).
+#[test]
+fn cache_store_linker_is_written_under_its_hash() {
+    let dir = TestDir::new("linker");
+    let store = Store::open(dir.path(), BUILD).unwrap();
+    let bytes = b"\x7fELF an lld".as_slice();
+    let len = u64::try_from(bytes.len()).unwrap();
+    assert_eq!(store.linker("abcd", "ld.lld", len), None);
+    let path = store.write_linker("abcd", "ld.lld", bytes).unwrap();
+    assert_eq!(path, dir.path().join("v1/linker/abcd/ld.lld"));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(store.linker("abcd", "ld.lld", len), Some(path.clone()));
+    assert_eq!(store.linker("abcd", "ld.lld", len + 1), None);
+    assert_eq!(store.linker("ef01", "ld.lld", len), None);
+    assert_eq!(fs::read_dir(dir.path().join("v1/tmp")).unwrap().count(), 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
+}

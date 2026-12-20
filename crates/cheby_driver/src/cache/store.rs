@@ -65,6 +65,9 @@ pub(crate) const TMP_DIR: &str = "tmp";
 /// Where the runtime archive embedded in `cheby` is written, one
 /// directory per runtime ID (D-2116). Trimming never enters it (D-1119).
 pub(crate) const RUNTIME_DIR: &str = "runtime";
+/// Where the `lld` embedded in `cheby` is written, one directory per hash
+/// of its bytes (D-2600). Trimming never enters it, as `runtime/`.
+pub(crate) const LINKER_DIR: &str = cheby_link::linker::CACHE_DIR;
 
 /// A read touches an entry older than this (D-961).
 const TOUCH_AFTER: Duration = Duration::from_hours(1);
@@ -242,6 +245,38 @@ impl Store {
         }
         fs::create_dir_all(&dir).map_err(|error| StoreError::io(&dir, error))?;
         self.shared.write_atomically(&path, bytes)?;
+        Ok(path)
+    }
+
+    /// The `lld` embedded in `cheby` as an executable file,
+    /// `v1/linker/<hash>/<file>`, when it is there with the length `len`
+    /// (D-2600). A build that finds it writes and decompresses nothing.
+    #[must_use]
+    pub(crate) fn linker(&self, hash: &str, file: &str, len: u64) -> Option<PathBuf> {
+        let path = self.v1.join(LINKER_DIR).join(hash).join(file);
+        fs::metadata(&path)
+            .is_ok_and(|meta| meta.is_file() && meta.len() == len)
+            .then_some(path)
+    }
+
+    /// Writes the `lld` embedded in `cheby`, decompressed, as
+    /// `v1/linker/<hash>/<file>` through `tmp/` and a rename, with the mode
+    /// 0755 on Unix (D-2600): the first time a build needs it, and whenever
+    /// [`Store::linker`] finds no file of its length.
+    ///
+    /// # Errors
+    ///
+    /// When the directory or the file cannot be written.
+    pub(crate) fn write_linker(
+        &self,
+        hash: &str,
+        file: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf, StoreError> {
+        let dir = self.v1.join(LINKER_DIR).join(hash);
+        let path = dir.join(file);
+        fs::create_dir_all(&dir).map_err(|error| StoreError::io(&dir, error))?;
+        self.shared.write_executable(&path, bytes)?;
         Ok(path)
     }
 
@@ -645,8 +680,24 @@ impl Shared {
     /// rename fails but `path` exists, another writer won, which is as
     /// good: it wrote the same bytes (D-960).
     fn write_atomically(&self, path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+        self.write_file(path, bytes, false)
+    }
+
+    /// [`Shared::write_atomically`] for an executable: the file gets the
+    /// mode 0755 on Unix before it is renamed into place (D-2600).
+    fn write_executable(&self, path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+        self.write_file(path, bytes, true)
+    }
+
+    fn write_file(&self, path: &Path, bytes: &[u8], executable: bool) -> Result<(), StoreError> {
         let (tmp, mut file) = self.create_tmp()?;
-        let written = file.write_all(bytes);
+        let written = file.write_all(bytes).and_then(|()| {
+            if executable {
+                make_executable(&file)
+            } else {
+                Ok(())
+            }
+        });
         drop(file);
         if let Err(error) = written {
             let _ = fs::remove_file(&tmp);
@@ -734,6 +785,19 @@ pub(crate) fn touch_if_old(path: &Path, now: SystemTime) {
 /// Sets `path`'s modification time to `now` when `modified`, its time as
 /// the caller read it, is more than an hour before `now` (D-961).
 /// Failures are ignored.
+/// Gives `file` the mode 0755 (D-2600).
+#[cfg(unix)]
+fn make_executable(file: &File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    file.set_permissions(fs::Permissions::from_mode(0o755))
+}
+
+/// Windows runs any file whose name ends in `.exe`.
+#[cfg(not(unix))]
+fn make_executable(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
 fn touch_if_older(path: &Path, modified: SystemTime, now: SystemTime) {
     if now
         .duration_since(modified)

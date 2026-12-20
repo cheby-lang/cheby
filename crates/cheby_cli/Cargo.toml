@@ -12,9 +12,11 @@ name = "cheby"
 path = "src/main.rs"
 
 # Embeds the runtime archive in `cheby` (D-2115): `cargo xtask dist` and
-# `cargo install --features bundled-runtime` turn it on.
+# `cargo install --features bundled-runtime` turn it on. `bundled-linker`
+# embeds the `lld` that `CHEBY_BUNDLE_LLD` names (D-2472, D-2599).
 [features]
 bundled-runtime = []
+bundled-linker = ["dep:zstd"]
 
 [dependencies]
 clap.workspace = true
@@ -47,9 +49,11 @@ siphasher.workspace = true
 [target.'cfg(not(windows))'.dev-dependencies]
 rustls.workspace = true
 
-# `build.rs` computes the build ID (D-957).
+# `build.rs` computes the build ID (D-957), and with `bundled-linker`
+# compresses the `lld` it embeds (D-2599).
 [build-dependencies]
 siphasher.workspace = true
+zstd = { workspace = true, optional = true }
 
 # The harnesses live under tests/ at the repository root (docs/plan/testing.md),
 # but are test targets of this crate so that nextest builds `cheby` first.

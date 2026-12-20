@@ -21,7 +21,7 @@ cheby/
     cheby_mir/            MIR, lowering from typed bodies, RC and Perceus passes
     cheby_codegen_clif/   MIR to Cranelift IR, shared by JIT and AOT
     cheby_jit/            JIT module, indirection table, loading of code records
-    cheby_link/           objects replayed from code records, program object, C compiles, linking (M3)
+    cheby_link/           objects replayed from code records, program object, C compiles, linking (M3), lld (M6)
     cheby_js/             JS emitter, linker with the suspension analysis, the bundle's joiner and minifier (M4)
     cheby_runtime/        native runtime, an rlib
     cheby_rt_exe/         runtime archive of executables: mimalloc and cheby_runtime, a staticlib (M3)

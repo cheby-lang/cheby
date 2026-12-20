@@ -579,6 +579,17 @@ pub fn embed_runtime_archive(bytes: &'static [u8]) {
     cheby_link::archive::set_embedded(bytes);
 }
 
+/// The `lld` embedded in `cheby` with the feature `bundled-linker`
+/// (D-2599).
+pub use cheby_link::linker::Embedded as EmbeddedLinker;
+
+/// Registers the `lld` embedded in `cheby` (D-2599), which `cheby build`
+/// writes into the cache under its hash and links with when `CHEBY_LLD`
+/// names none (D-2600, D-2601).
+pub fn embed_linker(lld: EmbeddedLinker) {
+    cheby_link::linker::set_embedded(lld);
+}
+
 /// Builds the worker pool that the build graph and code generation run on
 /// (rayon's global pool, D-263), with `jobs` threads, or the available
 /// parallelism when `None` (`-j`/`--jobs`, D-551). Called once per
@@ -1777,6 +1788,8 @@ mod dropped_tests;
 mod failures_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+mod linker_tests;
 #[cfg(test)]
 mod load_set_tests;
 #[cfg(test)]

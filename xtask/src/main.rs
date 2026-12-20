@@ -7,6 +7,8 @@
 //!   machine, and changes nothing (D-1950; [`doctor`]).
 //! - `dist`: builds the release archive of the host's target into
 //!   `target/dist/` (D-2118; [`dist`]).
+//! - `lld`: builds the pinned `lld` that `dist` embeds in `cheby` with
+//!   the feature `bundled-linker` (D-2598, D-2603; [`lld`]).
 //! - `affected`: prints the checks of CI that the changed files can fail,
 //!   as commands, and runs them with `--run` (D-1948; [`affected`]).
 //! - `bless`: rewrites the goldens of examples, UI tests and the language
@@ -80,6 +82,7 @@ mod dist;
 mod doctor;
 mod examples;
 mod junit;
+mod lld;
 mod native_libs;
 mod sanitize;
 mod test;
@@ -187,6 +190,8 @@ enum Cmd {
     Doctor,
     /// Build the release archive of the host's target into `target/dist/` (D-2118)
     Dist(dist::Args),
+    /// Build the pinned `lld` for the host into `target/lld/<target>/` (D-2598, D-2603)
+    Lld(lld::Args),
     /// Parse examples and UI tests with tree-sitter-cheby at the pinned
     /// commit and with the compiler parser, and compare
     CrossCheck(cross_check::Args),
@@ -263,6 +268,7 @@ fn main() -> ExitCode {
         Cmd::Decisions(args) => decisions::run(&root, &args),
         Cmd::Doctor => doctor::run(&root),
         Cmd::Dist(args) => dist::run(&root, &args),
+        Cmd::Lld(args) => lld::run(&root, &args),
         Cmd::CrossCheck(args) => cross_check::run(&root, &args),
         Cmd::TestStd {
             filter,

@@ -50,6 +50,17 @@
 //!   show the linker's output, which is never parsed (D-933).
 //! - A `--cfg cheby_sanitize` build adds its sanitizer's runtime to the
 //!   line ([`sanitizer_args`], D-1337). Every other build adds nothing.
+//! - With an `lld` ([`LinkJob::lld`], D-2601), the line also has
+//!   `-B lld/`, and the objects' directory holds symbolic links to that
+//!   `lld` under the names `cc` looks for there first, so `cc` runs it
+//!   whatever its file is named, and the line holds no path of the cache
+//!   (D-2602). On Linux they are `lld/ld`, the linker GCC and Clang run by
+//!   default, and `lld/ld.lld`, Clang's when it is built to default to
+//!   lld; GCC 8, RHEL 8's, has no `-fuse-ld=lld`, and GCC has no
+//!   `--ld-path`. On macOS lld run as `ld` would take the ELF driver, so
+//!   the line adds `-fuse-ld=lld` and the link is `lld/ld64.lld`. Without
+//!   an `lld`, `cc` links with its own linker until the lane's later
+//!   packages delete this line (D-2474).
 //!
 //! [`check_copies`] is D-918's check over the copies of a link, which
 //! `cheby build` runs in debug toolchains before linking.
@@ -97,6 +108,35 @@ pub struct LinkJob<'a> {
     pub archive: &'a Path,
     /// The executable to write: an absolute path whose directory exists.
     pub output: &'a Path,
+    /// The `lld` that `cc` links with, of any file name, or `None` for
+    /// `cc`'s own linker (D-2601, D-2602).
+    pub lld: Option<&'a Path>,
+}
+
+/// The directory in the objects' directory that holds the link to
+/// [`LinkJob::lld`] under its flavor's name (D-2602).
+pub const LLD_DIR: &str = "lld";
+
+/// What the link line for `host` takes to link with `lld` (D-2602):
+/// `cc` looks for its linker in the `-B` directory first, which [`link`]
+/// fills with [`lld_names`].
+#[must_use]
+pub fn lld_args(host: LinkHost) -> Vec<String> {
+    let mut args = vec![format!("-B{LLD_DIR}/")];
+    if host == LinkHost::MacOs {
+        args.push("-fuse-ld=lld".to_owned());
+    }
+    args
+}
+
+/// The names under which [`link`] links `lld` into the `-B` directory
+/// for `host` (D-2602): lld reads its driver from the name.
+#[must_use]
+pub const fn lld_names(host: LinkHost) -> &'static [&'static str] {
+    match host {
+        LinkHost::Linux => &["ld", "ld.lld"],
+        LinkHost::MacOs => &["ld64.lld"],
+    }
 }
 
 /// The kind of host a link line is for (module documentation).
@@ -220,6 +260,7 @@ pub fn command(
     }
     cmd.current_dir(objects)
         .args(flags_for(host))
+        .args(job.lld.map(|_| lld_args(host)).into_iter().flatten())
         .args(sanitizer_args(host, SANITIZER_RUNTIME))
         .arg("-o")
         .arg(staged)
@@ -282,6 +323,9 @@ pub fn link(job: &LinkJob<'_>) -> Result<(), LinkError> {
         std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
         names.push(file);
     }
+    if let Some(lld) = job.lld {
+        link_lld(&objects.path, lld)?;
+    }
     sweep_dead(out_dir, STAGING_PREFIX);
     let staging = PrivateDir::create(out_dir, STAGING_PREFIX)?;
     let staged = staging.path.join(name);
@@ -297,6 +341,40 @@ pub fn link(job: &LinkJob<'_>) -> Result<(), LinkError> {
     }
     std::fs::rename(&staged, job.output).map_err(|e| io("write", job.output, e))?;
     Ok(())
+}
+
+/// Creates `<objects>/lld/` with symbolic links to `lld` under
+/// [`lld_names`], which `-B lld/` makes `cc` run (D-2602). lld reads its
+/// driver from the link's name, and the dynamic loader resolves `$ORIGIN`
+/// through the link, so an `lld` beside its libraries, as rustup's
+/// `rust-lld`, runs too.
+fn link_lld(objects: &Path, lld: &Path) -> Result<(), LinkError> {
+    let dir = objects.join(LLD_DIR);
+    std::fs::create_dir(&dir)
+        .map_err(|e| LinkError::Io(format!("cannot create `{}`: {e}", dir.display())))?;
+    for name in lld_names(LinkHost::current()) {
+        let program = dir.join(name);
+        symlink(lld, &program).map_err(|e| {
+            LinkError::Io(format!(
+                "cannot link `{}` to `{}`: {e}",
+                program.display(),
+                lld.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// Windows links no executables through `cc` (D-935), and its `lld` line
+/// comes with the lane's later packages (D-2474).
+#[cfg(not(unix))]
+fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::fs::copy(target, link).map(|_| ())
 }
 
 /// A fresh directory only its owner can read, removed with everything in
