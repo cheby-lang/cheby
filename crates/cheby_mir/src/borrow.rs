@@ -408,7 +408,7 @@ impl FactName {
 /// # Errors
 ///
 /// An [`Ice`] if `defs` cannot see `def`.
-pub(crate) fn def_text(def: DefId, defs: &Defs<'_>) -> Result<(Box<str>, Box<str>), Ice> {
+pub fn def_text(def: DefId, defs: &Defs<'_>) -> Result<(Box<str>, Box<str>), Ice> {
     let name = FactName::of(def, defs)?;
     Ok((name.module, name.item))
 }

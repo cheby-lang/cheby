@@ -67,13 +67,16 @@
 //! which sets [`MirOptions::release`] from `CHEBY_RELEASE_OFF`'s levers;
 //! [`in_profile`] turns them into direct calls and Cranelift's `speed`.
 //! Every other build, the dumps for goldens and every evaluation module
-//! ([`kind_options`]) is debug. A release build reads and writes no package
-//! record ([`Reading::records`]) and takes std's release code from std's
-//! records, whose settings hold the profile, with or without a cache. With
-//! the `inline` lever, its package units are inlined, across units and
-//! with std's bodies too, and cleaned up right after lowering, before
-//! borrowing is inferred ([`optimize_release`]); std's release masks join
-//! the masks written into them.
+//! ([`kind_options`]) is debug. A release build takes std's release code
+//! from std's records, whose settings hold the profile, with or without a
+//! cache. With the `inline` lever, its package units are inlined, across
+//! units and with std's bodies too, and cleaned up right after lowering,
+//! before borrowing is inferred; std's release masks join the masks
+//! written into them. Its package units have release records of their own,
+//! keyed by the bodies they copied from other units and the constant
+//! values they fold, so it lowers, optimizes and compiles only the units
+//! whose code changed ([`release`], D-2590). A build without std's one
+//! code optimizes its units together ([`optimize_release`]).
 //!
 //! **The reuse report** (D-717): [`build_reporting`] with `reuse_report`
 //! lowers the package's own modules with [`MirOptions::record_sites`], so
@@ -104,6 +107,8 @@ use rayon::prelude::*;
 
 use crate::Error;
 use crate::cache::code_keys::UnitPart;
+
+mod release;
 use crate::frontend::{Frontend, hidden_reads};
 use crate::load_set::{Start, Summaries};
 
@@ -397,7 +402,7 @@ pub(crate) fn build_scoped(
         jit: true,
         resolves: program.then_some(resolves),
         reuse: reuse_report && mir.record_sites,
-        records: mir.release.is_none(),
+        records: true,
     };
     // K5b: `cheby check` looks its constants up first (D-977), over the
     // reach its lowering computes. When every one hits or is a scalar
@@ -1704,10 +1709,9 @@ pub(crate) struct Reading<'a> {
     /// Whether the package units' records (lowering hints, facts, masks,
     /// code and tests records, and their `key` and lookup lines) are read
     /// and written at all; std's records do not depend on it. A release
-    /// build has none: its MIR will differ from debug MIR once release
-    /// passes run before borrowing, and facts and masks records are not
-    /// keyed by profile, so it compiles the package's units fresh every
-    /// time and takes only std's code from the cache.
+    /// build's records are keyed by its release identities, never by the
+    /// code identities of debug records, since its facts and masks
+    /// describe optimized code ([`release`], D-2590).
     pub records: bool,
 }
 
@@ -1820,30 +1824,6 @@ fn lower_through_cache(
     for &at in &parts {
         keyed.push((at.1, cx.module(at)?));
     }
-    // A release build reads and writes no package record (`Reading::records`).
-    let plan = if reading.records {
-        records::plan(front, &keyed, reading.code)
-    } else {
-        crate::borrowing::Plan::new()
-    };
-    let planned = |at: At| -> Option<&Planned> { plan.get(&(at.1, cx.module(at).ok()?)) };
-    // 1-2: every unit whose facts the cache does not hold is lowered.
-    let mut skipped: BTreeSet<At> = parts
-        .iter()
-        .copied()
-        .filter(|&at| planned(at).is_some_and(|p| p.facts.is_some()))
-        .collect();
-    let first: BTreeSet<At> = parts
-        .iter()
-        .copied()
-        .filter(|at| !skipped.contains(at) && !std.cached.contains_key(at))
-        .collect();
-    let mut tags: Vec<Option<At>> = Vec::new();
-    let mut units: Vec<MirModule> = Vec::new();
-    for (at, unit) in cx.lower(&first)? {
-        tags.push(Some(at));
-        units.push(unit);
-    }
     // Design T15: what a release build takes from std besides std's code,
     // its exports and release masks, read once from std's export record.
     let std_release = if std.whole && crate::std_cache::is_release(std.mir) {
@@ -1868,27 +1848,110 @@ fn lower_through_cache(
         ),
         Some((_, Err(_))) | None => cheby_mir::fold_consts::ConstValues::new(),
     };
-    for unit in &mut units {
-        let package = match unit.unit {
-            UnitKind::Code(module) | UnitKind::Tests(module) => !is_std(front, module),
-            UnitKind::Entries => false,
-        };
-        if package {
-            cheby_mir::fold_consts::fold_unit(unit, &values);
+    // D-2590: a release build with std's one code keeps release records of
+    // its package units. It resolves them step by step, lowering, folding
+    // and optimizing the ones whose records miss (`release.rs`), and every
+    // later lowering of a package unit goes through it too.
+    let all_modules: Vec<ModuleId> = front.modules.iter().map(|(id, _)| id).collect();
+    let build_view = DepView::new(&front.set, &all_modules);
+    let build_defs = Defs {
+        own: None,
+        deps: &build_view,
+        modules: &front.modules,
+        globals: &front.globals,
+    };
+    let mut release = match (mir.release, std_release.as_deref()) {
+        (Some(levers), Some(exports)) => {
+            let paths = consts.map_or_else(BTreeMap::new, |(infos, _)| {
+                infos.iter().map(|info| (info.def, &*info.path)).collect()
+            });
+            let jobs: Vec<ModuleId> = cx.jobs.iter().map(|&(m, _)| m).collect();
+            Some(release::Release::new(
+                &release::ReleaseInputs {
+                    front,
+                    defs: &build_defs,
+                    levers,
+                    consts: &values,
+                    paths,
+                    std: exports.bodies(),
+                    sink: records::sink(front).filter(|_| reading.records),
+                    read: reading.code,
+                },
+                &jobs,
+            )?)
         }
+        _ => None,
+    };
+    let mut tags: Vec<Option<At>> = Vec::new();
+    let mut units: Vec<MirModule> = Vec::new();
+    let plan = if let Some(release) = &mut release {
+        let hinted = if reading.records {
+            records::plan(front, &keyed, false, true)
+        } else {
+            crate::borrowing::Plan::new()
+        };
+        let package: Vec<At> = parts
+            .iter()
+            .copied()
+            .filter(|at| !std.cached.contains_key(at))
+            .collect();
+        let (plan, lowered) = release.resolve(cx, &package, &hinted)?;
+        for (at, unit) in lowered {
+            tags.push(Some(at));
+            units.push(unit);
+        }
+        plan
+    } else if reading.records {
+        records::plan(front, &keyed, reading.code, false)
+    } else {
+        crate::borrowing::Plan::new()
+    };
+    let planned = |at: At| -> Option<&Planned> { plan.get(&(at.1, cx.module(at).ok()?)) };
+    // 1-2: every unit whose facts the cache does not hold is lowered.
+    let mut skipped: BTreeSet<At> = parts
+        .iter()
+        .copied()
+        .filter(|&at| planned(at).is_some_and(|p| p.facts.is_some()))
+        .collect();
+    let done: BTreeSet<At> = tags.iter().flatten().copied().collect();
+    let first: BTreeSet<At> = parts
+        .iter()
+        .copied()
+        .filter(|at| !skipped.contains(at) && !std.cached.contains_key(at) && !done.contains(at))
+        .collect();
+    let lowered = match &mut release {
+        Some(release) => release.lower_late(cx, &first)?,
+        None => cx.lower(&first)?,
+    };
+    for (at, unit) in lowered {
+        tags.push(Some(at));
+        units.push(unit);
     }
-    // The release passes run before borrowing is inferred over the units,
-    // so the masks describe the optimized code. A release build lowers
-    // every package unit here: it reads no package record.
-    if let Some(levers) = mir.release.filter(|levers| levers.inline) {
-        optimize_release(
-            front,
-            &mut units,
-            std.whole,
-            std_release.as_deref(),
-            (levers, Target::Native),
-            &values,
-        )?;
+    if release.is_none() {
+        for unit in &mut units {
+            let package = match unit.unit {
+                UnitKind::Code(module) | UnitKind::Tests(module) => !is_std(front, module),
+                UnitKind::Entries => false,
+            };
+            if package {
+                cheby_mir::fold_consts::fold_unit(unit, &values);
+            }
+        }
+        // The release passes run before borrowing is inferred over the
+        // units, so the masks describe the optimized code. A build without
+        // std's one code (a dump for goldens, std's self-test, the
+        // code-generation benchmark) optimizes its units here, std's among
+        // them.
+        if let Some(levers) = mir.release.filter(|levers| levers.inline) {
+            optimize_release(
+                front,
+                &mut units,
+                std.whole,
+                std_release.as_deref(),
+                (levers, Target::Native),
+                &values,
+            )?;
+        }
     }
     if let Some(unit) = entries {
         tags.push(None);
@@ -1918,7 +1981,11 @@ fn lower_through_cache(
             }
             Ok(())
         })?;
-        for (at, unit) in cx.lower(&second)? {
+        let lowered = match &mut release {
+            Some(release) => release.lower_late(cx, &second)?,
+            None => cx.lower(&second)?,
+        };
+        for (at, unit) in lowered {
             skipped.remove(&at);
             tags.push(Some(at));
             units.push(unit);
@@ -1947,6 +2014,13 @@ fn lower_through_cache(
     let lowered: BTreeSet<At> = tags.iter().flatten().copied().collect();
     let mut reads = unit_reads(front, cx.jobs, &lowered, cx.logs)?;
     let refs: Vec<&MirModule> = units.iter().collect();
+    let identity = |part: UnitPart, module: ModuleId, code: crate::cache::Key| {
+        release
+            .as_ref()
+            .map_or(code, |release| release.identity(part, module, code))
+    };
+    let identity: Option<&crate::borrowing::ReleaseIdentity<'_>> =
+        release.is_some().then_some(&identity);
     let mut fresh = if reading.records {
         records::write_fresh(
             front,
@@ -1957,10 +2031,14 @@ fn lower_through_cache(
             borrows,
             &plan,
             reading.code,
+            identity,
         )?
     } else {
         BTreeMap::new()
     };
+    if let Some(release) = &release {
+        release.write(&fresh)?;
+    }
     let mut keys = keys_of(
         cx, &parts, &plan, &skipped, &stored, &fresh, &inferred, kind, mir,
     )?;
@@ -1996,7 +2074,11 @@ fn lower_through_cache(
     if !third.is_empty() {
         let mut more: Vec<MirModule> = Vec::new();
         let mut more_tags: Vec<At> = Vec::new();
-        for (at, unit) in cx.lower(&third)? {
+        let lowered = match &mut release {
+            Some(release) => release.lower_late(cx, &third)?,
+            None => cx.lower(&third)?,
+        };
+        for (at, unit) in lowered {
             skipped.remove(&at);
             more_tags.push(at);
             more.push(unit);
@@ -2033,7 +2115,14 @@ fn lower_through_cache(
             }
         }
         let refs: Vec<&MirModule> = more.iter().collect();
-        fresh.extend(records::write_fresh(
+        let identity = |part: UnitPart, module: ModuleId, code: crate::cache::Key| {
+            release
+                .as_ref()
+                .map_or(code, |release| release.identity(part, module, code))
+        };
+        let identity: Option<&crate::borrowing::ReleaseIdentity<'_>> =
+            release.is_some().then_some(&identity);
+        let late = records::write_fresh(
             front,
             &refs,
             &reads,
@@ -2042,7 +2131,12 @@ fn lower_through_cache(
             borrows,
             &plan,
             reading.code,
-        )?);
+            identity,
+        )?;
+        if let Some(release) = &release {
+            release.write(&late)?;
+        }
+        fresh.extend(late);
         // A key that moved (the hint named other reads) is looked up once
         // more under the fresh identity.
         let again = keys_of(

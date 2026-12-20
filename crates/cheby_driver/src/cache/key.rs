@@ -43,6 +43,12 @@ pub enum KeyKind {
     /// std besides its code, under the build ID and std's release
     /// settings.
     Export,
+    /// A package unit's release hint (D-2590): its reads of other units'
+    /// exports, under its release base.
+    RHint,
+    /// A package unit's release exports (D-2590), under its release
+    /// identity.
+    RExport,
 }
 
 impl KeyKind {
@@ -62,6 +68,8 @@ impl KeyKind {
             Self::NativeLib => "nlib",
             Self::Index => "index",
             Self::Export => "export",
+            Self::RHint => "rhint",
+            Self::RExport => "rexport",
         }
     }
 }

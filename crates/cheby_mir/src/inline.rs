@@ -1226,6 +1226,14 @@ pub trait Bodies: Sync {
     /// of the reading unit's build; `None` when it has none.
     fn body(&self, def: DefId) -> Option<Arc<Exported>>;
 
+    /// The export of `def` when the inliner may copy it
+    /// ([`Exported::inline`]): what the inliner asks, so a build that
+    /// records what its units read of other units learns that only the
+    /// flag of an export it may not copy was read, not its body (D-2591).
+    fn inline_body(&self, def: DefId) -> Option<Arc<Exported>> {
+        self.body(def).filter(|e| e.inline)
+    }
+
     /// The values of the constants whose reads the clean-up folds
     /// ([`crate::fold_consts`], the release profile's `consts` lever):
     /// none unless the build gives them.
@@ -1962,7 +1970,7 @@ fn next_site(
             return (!other_only && cx.callable.get(at) == Some(&true)).then_some(Target::Own(at));
         }
         let (bodies, _) = cx.across?;
-        bodies.body(*def).filter(|e| e.inline).map(Target::Other)
+        bodies.inline_body(*def).map(Target::Other)
     };
     for (i, s) in block.stmts.iter().enumerate().skip(from) {
         if let Stmt::Assign {
