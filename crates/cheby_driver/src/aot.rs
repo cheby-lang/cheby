@@ -42,9 +42,9 @@
 //!   D-930).
 //!
 //! With `--release` ([`BuildOptions::profile`]) the units are compiled in
-//! the release profile, fresh, since a release build reads and writes no
-//! package record, with std's release records; every record and the
-//! entries unit are release code, which [`cheby_link::link::check_profiles`]
+//! the release profile, through `cheby run --release`'s release records
+//! (D-2590) and with std's release records; every record and the entries
+//! unit are release code, which [`cheby_link::link::check_profiles`]
 //! checks before anything links, and the executable goes to the same path.
 //!
 //! On Windows `cheby build --target native` is a "not available yet (M6)"
@@ -416,7 +416,7 @@ fn build_once(
         jit: true,
         resolves: Some(&found),
         reuse: false,
-        records: mir.release.is_none(),
+        records: true,
     };
     // A release build that folds its constants evaluates them before it
     // optimizes, in the module and with the options of `constant_images`

@@ -96,6 +96,16 @@ pub fn encode_bodies(bodies: &PortableBodies) -> Vec<u8> {
     w.0
 }
 
+/// The bytes of one body as [`encode_bodies`] writes it among the others:
+/// what a build that keeps release records of its units hashes to tell
+/// whether a unit read the same body (D-2592).
+#[must_use]
+pub fn encode_body(body: &PortableBody) -> Vec<u8> {
+    let mut one = Writer::default();
+    one.portable(body);
+    one.0
+}
+
 /// The bodies [`encode_bodies`] wrote, each under its function's name,
 /// all decoded.
 ///
@@ -165,6 +175,20 @@ impl EncodedBodies {
             .filter(|body| body.name() == Some((&*name.0, &*name.1)))
             .ok_or_else(|| Ice::new("malformed body in the std export record"))?;
         Ok(Some(body))
+    }
+
+    /// The bytes of the body of `name`'s function as [`encode_body`] wrote
+    /// them, not decoded; `None` when there is none.
+    #[must_use]
+    pub fn body_bytes(&self, name: &(Box<str>, Box<str>)) -> Option<&[u8]> {
+        self.index
+            .get(name)
+            .and_then(|range| self.bytes.get(range.clone()))
+    }
+
+    /// The names of the bodies, sorted.
+    pub fn names(&self) -> impl Iterator<Item = &(Box<str>, Box<str>)> {
+        self.index.keys()
     }
 
     /// Every body, decoded.

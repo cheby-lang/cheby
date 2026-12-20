@@ -220,22 +220,29 @@ fn const_cache_warm_run_parses_no_constant_module() {
 
 /// The profile changes every code key and no constant key (`--release`):
 /// a release run after a debug run of one package hits every constant,
-/// reads and writes no package record (no `code.run`, `facts`, `masks` or
-/// package `key` line), and compiles std for itself (`parse.std`). A second
-/// release run hits std's release records and parses no std module, a
-/// release run with a lever off compiles std again, and a debug run after
-/// them still hits its own records. Every run prints what the first
-/// printed.
+/// misses every package record, whose keys hold the profile and the
+/// release identity (D-2590), and compiles std for itself (`parse.std`).
+/// A second release run hits std's release records and every package
+/// record and parses no std module, a release run with a lever off
+/// compiles std and the package again, and a debug run after them still
+/// hits its own records. Every run prints what the first printed.
 #[test]
 #[cfg_attr(
     windows,
     ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
 )]
-fn const_cache_release_shares_constants_and_no_code() {
+fn const_cache_release_shares_constants_and_not_code() {
     let scratch = Scratch::new("release");
     let dir = package(&scratch.path().join("app"), MAIN);
     let cache = scratch.path().join("cache");
     let log = |n: u32| scratch.path().join(format!("log-{n}"));
+    let all = |ran: &Ran, prefix: &str, verdict: &str| {
+        let lines = ran.lines(prefix);
+        assert!(
+            !lines.is_empty() && lines.iter().all(|l| l.ends_with(verdict)),
+            "{prefix}{verdict}: {lines:?}"
+        );
+    };
     let debug = cheby(&dir, &["run"], &cache, &log(1), &[]);
     assert_eq!(debug.out.status, Some(0), "{}", debug.out.stderr);
     assert_eq!(
@@ -244,29 +251,22 @@ fn const_cache_release_shares_constants_and_no_code() {
 "
     );
     assert!(!debug.lines("code.run ").is_empty(), "{:?}", debug.log);
+    assert_eq!(debug.lines("release "), Vec::<String>::new());
     let release = cheby(&dir, &["run", "--release"], &cache, &log(2), &[]);
     same_output(&debug, &release);
     assert_eq!(release.lines("const "), every(&LINES, "hit"));
-    for prefix in ["code.run ", "code.plain ", "facts ", "masks ", "key "] {
-        // Std's export record is std's, not the package's (design T15).
-        let lines: Vec<String> = release
-            .lines(prefix)
-            .into_iter()
-            .filter(|l| !l.starts_with("key export.std "))
-            .collect();
-        assert_eq!(lines, Vec::<String>::new(), "{prefix}");
+    for prefix in ["code.run ", "facts ", "masks ", "release "] {
+        all(&release, prefix, " miss");
     }
     assert!(!release.lines("parse.std ").is_empty(), "{:?}", release.log);
     let again = cheby(&dir, &["run", "--release"], &cache, &log(3), &[]);
     same_output(&debug, &again);
     assert_eq!(again.lines("parse.std "), Vec::<String>::new());
-    let std_lines = again.lines("code.std ");
-    assert!(
-        !std_lines.is_empty() && std_lines.iter().all(|l| l.ends_with(" hit")),
-        "{std_lines:?}"
-    );
+    for prefix in ["code.std ", "code.run ", "facts ", "masks ", "release "] {
+        all(&again, prefix, " hit");
+    }
     // `CHEBY_RELEASE_OFF` is in the settings: std's code without a lever is
-    // other code.
+    // other code, and so is the package's.
     let lever = cheby(
         &dir,
         &["run", "--release"],
@@ -276,13 +276,10 @@ fn const_cache_release_shares_constants_and_no_code() {
     );
     same_output(&debug, &lever);
     assert!(!lever.lines("parse.std ").is_empty(), "{:?}", lever.log);
+    all(&lever, "code.run ", " miss");
     let warm = cheby(&dir, &["run"], &cache, &log(5), &[]);
     same_output(&debug, &warm);
-    let code = warm.lines("code.run ");
-    assert!(
-        !code.is_empty() && code.iter().all(|l| l.ends_with(" hit")),
-        "{code:?}"
-    );
+    all(&warm, "code.run ", " hit");
     assert_eq!(warm.lines("parse.std "), Vec::<String>::new());
 }
 

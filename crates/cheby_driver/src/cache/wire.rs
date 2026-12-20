@@ -104,6 +104,11 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(self.take(n)?).ok()
     }
 
+    /// How many bytes are left.
+    pub(crate) const fn rest_len(&self) -> usize {
+        self.rest.len()
+    }
+
     /// Whether every byte was read.
     pub(crate) const fn is_done(&self) -> bool {
         self.rest.is_empty()
