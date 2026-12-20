@@ -10,21 +10,23 @@
 use cheby_diag::{Diagnostic, TextRange, codes};
 
 use super::exprs::{expr, string_lit};
-use super::stmts::{block, line_body};
+use super::stmts::{block, line_body, message};
 use super::types::{bound_list, type_, type_list};
 use super::{List, attrs, comma_list, name};
 use crate::SyntaxKind::{
-    self, ALIAS_DECL, AS_KW, AT, COLON, COLON2, CONST_DECL, CONST_KW, EOF, EQ, ERROR, EXPOSED_KW,
-    FN_DECL, FN_KW, IMPORT_DECL, IMPORT_ITEM, IMPORT_KW, IMPORT_LIST, INTERFACE_BODY,
-    INTERFACE_DECL, INTERFACE_FN, INTERFACE_KW, L_BRACE, L_PAREN, LOWER_IDENT, LT, MODULE_PATH,
+    self, ALIAS_DECL, AS_KW, AT, COLON, COLON2, CONST_DECL, CONST_KW, DECREASES_CLAUSE,
+    DECREASES_KW, ENSURES_CLAUSE, ENSURES_KW, EOF, EQ, ERROR, EXPOSED_KW, FAT_ARROW, FN_DECL,
+    FN_KW, IMPORT_DECL, IMPORT_ITEM, IMPORT_KW, IMPORT_LIST, INTERFACE_BODY, INTERFACE_DECL,
+    INTERFACE_FN, INTERFACE_KW, INVARIANT_CLAUSE, L_BRACE, L_PAREN, LOWER_IDENT, LT, MODULE_PATH,
     NEWLINE, PARAM, PARAM_LIST, POS_FIELD_LIST, PRIV_KW, PUB_KW, R_PAREN, RAW_STRING, RECORD_FIELD,
-    RECORD_FIELD_LIST, RENAME, RET_TYPE, STRING_START, TEST_DECL, TEST_KW, THIN_ARROW, TYPE_DECL,
-    TYPE_KW, TYPE_PARAM, TYPE_PARAM_LIST, UPPER_IDENT, VARIANT, VARIANT_LIST, VISIBILITY,
+    RECORD_FIELD_LIST, RENAME, REQUIRES_CLAUSE, REQUIRES_KW, RET_TYPE, STRING_START, TEST_DECL,
+    TEST_KW, THIN_ARROW, TYPE_DECL, TYPE_KW, TYPE_PARAM, TYPE_PARAM_LIST, UPPER_IDENT, VARIANT,
+    VARIANT_LIST, VISIBILITY,
 };
 use crate::TokenSet;
 use crate::parser::Parser;
 use crate::parser::grammar::patterns::pattern;
-use crate::parser::recovery::{ITEM_BODY_FIRST, PAT_FIRST, TYPE_FIRST};
+use crate::parser::recovery::{CLAUSE_KEYWORDS, ITEM_BODY_FIRST, PAT_FIRST, TYPE_FIRST};
 
 /// An item with its attributes (App. A.2). Attributes that no item follows
 /// become an `ERROR` node without a diagnostic: `tree-sitter-cheby` accepts
@@ -135,8 +137,10 @@ pub(super) fn visibility(p: &mut Parser<'_>) {
     m.complete(p, VISIBILITY);
 }
 
-/// A function after its visibility: `fn name<T>(params) -> T { … }`. Also
-/// used for local functions, which `tree-sitter-cheby` parses the same way.
+/// A function after its visibility: `fn name<T>(params) -> T { … }`, with
+/// its contract clauses between the signature and the body (§4.2.2,
+/// D-2328). Also used for local functions, which `tree-sitter-cheby`
+/// parses the same way.
 pub(super) fn fn_rest(p: &mut Parser<'_>) {
     p.bump(FN_KW);
     name(p, LOWER_IDENT, "a function name");
@@ -155,6 +159,174 @@ pub(super) fn fn_rest(p: &mut Parser<'_>) {
     }
     if p.at(L_BRACE) {
         block(p);
+        return;
+    }
+    if !contracts(p, Host::Function) {
+        return;
+    }
+    // After clauses, the body starts a line of its own (D-2549).
+    if p.at(NEWLINE) && p.nth_at(1, L_BRACE) {
+        p.bump(NEWLINE);
+        block(p);
+    } else if p.at(L_BRACE) {
+        let diag = Diagnostic::new(
+            codes::SYNTAX_ERROR,
+            "after contract clauses, the body's `{` starts a line of its own",
+        )
+        .with_primary(p.current_span(), "")
+        .with_note("a condition never shares its line with the `{` after it (D-2549)")
+        .with_help("break the line before `{`");
+        p.report(diag);
+        block(p);
+    }
+}
+
+/// A declaration that may carry clauses, which tells the clauses it takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Host {
+    /// A top-level, `@external` or local function: `requires`, `ensures`
+    /// and `decreases` (§4.2.2, D-2336).
+    Function,
+    /// An interface function: `requires` and `ensures` (§8.1, D-2573).
+    InterfaceFn,
+    /// A type declaration with a body: one `invariant` (§4.3.5, D-2335).
+    TypeBody,
+    /// A type declaration without a body, an external type (§12.5.3).
+    ExternalType,
+    /// A type alias, whose condition is a refinement (§4.4.1, D-2521).
+    Alias,
+}
+
+/// Whether a contract clause starts here: a clause keyword on the next
+/// line, or one on this line, which is an error (D-2549).
+fn at_clause(p: &Parser<'_>) -> bool {
+    p.at_ts(CLAUSE_KEYWORDS) || (p.at(NEWLINE) && CLAUSE_KEYWORDS.contains(p.nth(1)))
+}
+
+/// The contract clauses of `host`, each on a line of its own (App. A.2,
+/// D-2328, D-2335, D-2549). Every clause keyword is parsed wherever it
+/// stands after a declaration, so that a clause of the wrong kind, or one
+/// on the line before it, is one targeted error and the rest still
+/// parses (D-2582, D-2583). Returns whether there was a clause.
+fn contracts(p: &mut Parser<'_>, host: Host) -> bool {
+    let mut any = false;
+    let mut invariants = 0_usize;
+    while at_clause(p) {
+        if !p.eat(NEWLINE) {
+            // D-2582: a clause on the line of the signature, of the type's
+            // `}` or of the clause before it.
+            let diag = Diagnostic::new(
+                codes::SYNTAX_ERROR,
+                "a contract clause starts a line of its own",
+            )
+            .with_primary(p.current_span(), "")
+            .with_help(format!("break the line before {}", p.current().describe()));
+            p.report(diag);
+        }
+        clause(p, host, &mut invariants);
+        any = true;
+    }
+    any
+}
+
+/// One clause: `requires expr`, `ensures pattern => expr`, `decreases
+/// expr` or `invariant pattern => expr`, the first, second and last with
+/// an optional `as` message. A clause that `host` does not take is
+/// reported, and parsed all the same (D-2583).
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a match on syntax kinds names only the kinds it handles"
+)]
+fn clause(p: &mut Parser<'_>, host: Host, invariants: &mut usize) {
+    let keyword = p.current();
+    let range = p.current_range();
+    let m = p.start();
+    p.bump_any();
+    let kind = match keyword {
+        REQUIRES_KW => {
+            expr(p);
+            REQUIRES_CLAUSE
+        }
+        DECREASES_KW => {
+            expr(p);
+            DECREASES_CLAUSE
+        }
+        _ => {
+            pattern(p);
+            if p.expect(FAT_ARROW) {
+                expr(p);
+            }
+            if keyword == ENSURES_KW {
+                ENSURES_CLAUSE
+            } else {
+                INVARIANT_CLAUSE
+            }
+        }
+    };
+    let message_range = p.at(AS_KW).then(|| p.current_range());
+    if message_range.is_some() {
+        message(p);
+    }
+    m.complete(p, kind);
+    if kind == INVARIANT_CLAUSE {
+        *invariants = invariants.saturating_add(1);
+    }
+    if let Some(diag) = misplaced(host, kind, *invariants) {
+        p.report(diag.with_primary(p.span(range), ""));
+    } else if kind == DECREASES_CLAUSE
+        && let Some(range) = message_range
+    {
+        let diag = Diagnostic::new(codes::SYNTAX_ERROR, "a `decreases` clause has no message")
+            .with_primary(p.span(range), "")
+            .with_note("only `cheby verify` reads a measure, and it never fails at run time")
+            .with_help("remove the `as` and its message");
+        p.report(diag);
+    }
+}
+
+/// The error for a clause of kind `kind` on `host`, without its primary
+/// span; `None` when `host` takes it. `invariants` counts the
+/// invariants so far, this one included (D-2583).
+fn misplaced(host: Host, kind: SyntaxKind, invariants: usize) -> Option<Diagnostic> {
+    let error = |message: &str, note: &str, help: &str| {
+        Some(
+            Diagnostic::new(codes::SYNTAX_ERROR, message)
+                .with_note(note)
+                .with_help(help),
+        )
+    };
+    match (host, kind) {
+        (Host::Function | Host::InterfaceFn, INVARIANT_CLAUSE) => error(
+            "only a type declaration has an invariant",
+            "a function's contract is its `requires` and `ensures` clauses (D-2328, D-2335)",
+            "write the condition as a `requires` or an `ensures` clause",
+        ),
+        (Host::InterfaceFn, DECREASES_CLAUSE) => error(
+            "an interface function has no `decreases` clause",
+            "a measure belongs to a body, and an interface function has none (D-2573)",
+            "remove the clause",
+        ),
+        (Host::TypeBody, INVARIANT_CLAUSE) if invariants > 1 => error(
+            "a type declaration has one invariant",
+            "the invariant ends the declaration (D-2335)",
+            "join the conditions with `&&` in one invariant",
+        ),
+        (Host::Function | Host::InterfaceFn, _) | (Host::TypeBody, INVARIANT_CLAUSE) => None,
+        (Host::TypeBody, _) => error(
+            "a type declaration takes only an invariant",
+            "`requires`, `ensures` and `decreases` clauses belong to functions (D-2328, D-2335)",
+            "state what holds for every value as `invariant <pattern> => <condition>`",
+        ),
+        (Host::ExternalType, _) => error(
+            "an external type has no contract",
+            "only a type declaration with a body has an invariant (D-2335)",
+            "remove the clause",
+        ),
+        (Host::Alias, _) => error(
+            "a type alias has no contract",
+            "a refined alias states its condition with `where` (D-2521)",
+            "write `where <pattern> => <condition>` after the aliased type",
+        ),
     }
 }
 
@@ -226,9 +398,12 @@ fn type_rest(p: &mut Parser<'_>) -> SyntaxKind {
     }
     if p.eat(EQ) {
         type_(p);
+        contracts(p, Host::Alias);
         return ALIAS_DECL;
     }
+    let mut host = Host::ExternalType;
     if p.at(L_BRACE) {
+        host = Host::TypeBody;
         // After the doc comments, a type name starts the variants and
         // anything else the record shorthand (App. A.2 notes). Attributes
         // before the first member are skipped to decide (E0045 later).
@@ -238,6 +413,7 @@ fn type_rest(p: &mut Parser<'_>) -> SyntaxKind {
             record_field_list(p);
         }
     }
+    contracts(p, host);
     TYPE_DECL
 }
 
@@ -371,7 +547,8 @@ fn interface_rest(p: &mut Parser<'_>) {
     }
 }
 
-/// `fn name(Type, …) -> Type` in an interface body.
+/// `fn name(Type, …) -> Type` in an interface body, with its `requires`
+/// and `ensures` clauses on the lines after it (D-2573).
 fn interface_fn(p: &mut Parser<'_>) {
     if p.at(AT) {
         member_attrs(p, "an interface function");
@@ -390,6 +567,7 @@ fn interface_fn(p: &mut Parser<'_>) {
     if p.at(THIN_ARROW) {
         ret_type(p);
     }
+    contracts(p, Host::InterfaceFn);
     m.complete(p, INTERFACE_FN);
 }
 

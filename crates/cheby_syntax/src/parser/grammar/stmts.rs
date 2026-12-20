@@ -17,7 +17,7 @@ use crate::SyntaxKind::{
     MESSAGE, NEWLINE, PRIV_KW, PUB_KW, R_BRACE, USE_BINDER, USE_KW, USE_STMT,
 };
 use crate::TokenSet;
-use crate::parser::recovery::{BLOCK_BREAK, EXPR_FIRST, STMT_STOP};
+use crate::parser::recovery::{BLOCK_BREAK, CLAUSE_KEYWORDS, EXPR_FIRST, STMT_STOP};
 use crate::parser::{CompletedMarker, Parser};
 
 /// The keywords that start a statement.
@@ -97,6 +97,9 @@ pub(super) fn line_body(
                 nested = nested.saturating_add(1);
             }
         } else {
+            if p.at_ts(CLAUSE_KEYWORDS) {
+                p.help_at_current(crate::parser::habits::CLAUSE_PLACE_HELP);
+            }
             p.expected(what);
             p.skip_until(STMT_STOP, true);
         }

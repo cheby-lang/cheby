@@ -13,7 +13,7 @@ mod types;
 
 use cheby_diag::codes;
 
-use super::recovery::{ITEM_BODY_FIRST, LIST_STOP};
+use super::recovery::{CLAUSE_KEYWORDS, ITEM_BODY_FIRST, LIST_STOP};
 use super::{CompletedMarker, Delim, Parser};
 use crate::SyntaxKind::{
     self, AT, AT_BANG, COLON2, COMMA, EOF, IMPORT_KW, L_BRACE, LOWER_IDENT, NEWLINE, PATH,
@@ -51,6 +51,9 @@ pub(super) fn source_file(p: &mut Parser<'_>) {
             }
             kind if kind == AT || ITEM_BODY_FIRST.contains(kind) => items::item(p),
             _ => {
+                if p.at_ts(CLAUSE_KEYWORDS) {
+                    p.help_at_current(super::habits::CLAUSE_PLACE_HELP);
+                }
                 p.expected("an item");
                 p.skip_until(TokenSet::EMPTY, true);
                 false

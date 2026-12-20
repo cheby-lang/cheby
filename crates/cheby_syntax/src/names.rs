@@ -44,6 +44,10 @@ pub fn reserved_word_help(word: &str) -> Option<String> {
         "async" | "await" | "macro" | "self" | "super" | "where" | "yield" => {
             "this word is reserved for future use".to_owned()
         }
+        // D-2338: kept for later additions to contracts and proofs.
+        "pure" | "ghost" | "lemma" | "forall" => {
+            "this word is reserved for contracts and proofs".to_owned()
+        }
         _ => return None,
     };
     Some(help)

@@ -46,6 +46,11 @@ pub(super) const ARM_COMMA_HELP: &str = "arms are separated by line breaks, not 
 /// (D-2185).
 pub(super) const ARM_LINE_HELP: &str = "each arm of a `case` starts on its own line";
 
+/// The help of a contract clause where an item or a statement belongs,
+/// such as inside the body (D-2582).
+pub(super) const CLAUSE_PLACE_HELP: &str = "a contract clause stands on a line of its own between a \
+                                           declaration's signature and its body";
+
 /// The help of `:` before a function's return type.
 pub(super) const RETURN_TYPE_HELP: &str = "a return type follows `->`; write `->`";
 

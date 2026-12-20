@@ -12,7 +12,7 @@ macro_rules! syntax_kinds {
     ) => {
         /// The kind of a token or node.
         ///
-        /// Trivia, names, literals, the 18 keywords of §2.4, and the operators
+        /// Trivia, names, literals, the 24 keywords of §2.4, and the operators
         /// and punctuation of §2.6 are tokens. Reserved words (D-128, D-240)
         /// are lexed as [`SyntaxKind::LOWER_IDENT`] and reported by
         /// validation.
@@ -72,17 +72,21 @@ syntax_kinds! {
         ASSERT_KW,
         CASE_KW,
         CONST_KW,
+        DECREASES_KW,
         DYN_KW,
         ELSE_KW,
+        ENSURES_KW,
         EXPOSED_KW,
         FN_KW,
         GUARD_KW,
         IMPORT_KW,
         INTERFACE_KW,
+        INVARIANT_KW,
         LET_KW,
         PANIC_KW,
         PRIV_KW,
         PUB_KW,
+        REQUIRES_KW,
         TEST_KW,
         TODO_KW,
         TYPE_KW,
@@ -164,6 +168,11 @@ syntax_kinds! {
         INTERFACE_BODY,
         INTERFACE_FN,
         TYPE_LIST,
+        // Contracts (§4.2.2, §4.3.5).
+        REQUIRES_CLAUSE,
+        ENSURES_CLAUSE,
+        DECREASES_CLAUSE,
+        INVARIANT_CLAUSE,
         // Paths.
         PATH,
         // Types.
@@ -269,14 +278,14 @@ impl SyntaxKind {
         )
     }
 
-    /// Whether this kind is one of the 20 keywords of §2.4.
+    /// Whether this kind is one of the 24 keywords of §2.4.
     #[must_use]
     pub const fn is_keyword(self) -> bool {
         let raw = self.to_u16();
         Self::AS_KW.to_u16() <= raw && raw <= Self::WHEN_KW.to_u16()
     }
 
-    /// The keyword spelled `text`, if `text` is one of the 20 keywords.
+    /// The keyword spelled `text`, if `text` is one of the 24 keywords.
     /// Reserved words (D-128, D-240) are not keywords and give `None`.
     #[must_use]
     pub fn from_keyword(text: &str) -> Option<Self> {
@@ -285,17 +294,21 @@ impl SyntaxKind {
             "assert" => Self::ASSERT_KW,
             "case" => Self::CASE_KW,
             "const" => Self::CONST_KW,
+            "decreases" => Self::DECREASES_KW,
             "dyn" => Self::DYN_KW,
             "else" => Self::ELSE_KW,
+            "ensures" => Self::ENSURES_KW,
             "exposed" => Self::EXPOSED_KW,
             "fn" => Self::FN_KW,
             "guard" => Self::GUARD_KW,
             "import" => Self::IMPORT_KW,
             "interface" => Self::INTERFACE_KW,
+            "invariant" => Self::INVARIANT_KW,
             "let" => Self::LET_KW,
             "panic" => Self::PANIC_KW,
             "priv" => Self::PRIV_KW,
             "pub" => Self::PUB_KW,
+            "requires" => Self::REQUIRES_KW,
             "test" => Self::TEST_KW,
             "todo" => Self::TODO_KW,
             "type" => Self::TYPE_KW,
@@ -320,17 +333,21 @@ impl SyntaxKind {
             Self::ASSERT_KW => "assert",
             Self::CASE_KW => "case",
             Self::CONST_KW => "const",
+            Self::DECREASES_KW => "decreases",
             Self::DYN_KW => "dyn",
             Self::ELSE_KW => "else",
+            Self::ENSURES_KW => "ensures",
             Self::EXPOSED_KW => "exposed",
             Self::FN_KW => "fn",
             Self::GUARD_KW => "guard",
             Self::IMPORT_KW => "import",
             Self::INTERFACE_KW => "interface",
+            Self::INVARIANT_KW => "invariant",
             Self::LET_KW => "let",
             Self::PANIC_KW => "panic",
             Self::PRIV_KW => "priv",
             Self::PUB_KW => "pub",
+            Self::REQUIRES_KW => "requires",
             Self::TEST_KW => "test",
             Self::TODO_KW => "todo",
             Self::TYPE_KW => "type",
@@ -407,17 +424,21 @@ impl SyntaxKind {
             Self::ASSERT_KW => "`assert`",
             Self::CASE_KW => "`case`",
             Self::CONST_KW => "`const`",
+            Self::DECREASES_KW => "`decreases`",
             Self::DYN_KW => "`dyn`",
             Self::ELSE_KW => "`else`",
+            Self::ENSURES_KW => "`ensures`",
             Self::EXPOSED_KW => "`exposed`",
             Self::FN_KW => "`fn`",
             Self::GUARD_KW => "`guard`",
             Self::IMPORT_KW => "`import`",
             Self::INTERFACE_KW => "`interface`",
+            Self::INVARIANT_KW => "`invariant`",
             Self::LET_KW => "`let`",
             Self::PANIC_KW => "`panic`",
             Self::PRIV_KW => "`priv`",
             Self::PUB_KW => "`pub`",
+            Self::REQUIRES_KW => "`requires`",
             Self::TEST_KW => "`test`",
             Self::TODO_KW => "`todo`",
             Self::TYPE_KW => "`type`",
@@ -493,6 +514,10 @@ impl SyntaxKind {
             Self::INTERFACE_BODY => "interface body",
             Self::INTERFACE_FN => "interface function",
             Self::TYPE_LIST => "parameter types",
+            Self::REQUIRES_CLAUSE => "`requires` clause",
+            Self::ENSURES_CLAUSE => "`ensures` clause",
+            Self::DECREASES_CLAUSE => "`decreases` clause",
+            Self::INVARIANT_CLAUSE => "invariant",
             Self::PATH => "path",
             Self::PATH_TYPE => "named type",
             Self::TYPE_ARG_LIST => "type arguments",
@@ -565,19 +590,19 @@ mod tests {
 
     #[test]
     fn tokens_before_nodes() {
-        assert_eq!(SyntaxKind::EOF.to_u16(), 76);
+        assert_eq!(SyntaxKind::EOF.to_u16(), 80);
         assert!(SyntaxKind::EOF.is_token());
         assert!(SyntaxKind::R_BRACE.is_token());
         assert!(SyntaxKind::SOURCE_FILE.is_node());
         assert!(SyntaxKind::ERROR.is_node());
         let tokens = SyntaxKind::ALL.iter().filter(|k| k.is_token()).count();
-        assert_eq!(tokens, 77);
+        assert_eq!(tokens, 81);
     }
 
     #[test]
     fn keywords() {
         let keywords: Vec<_> = SyntaxKind::ALL.iter().filter(|k| k.is_keyword()).collect();
-        assert_eq!(keywords.len(), 20);
+        assert_eq!(keywords.len(), 24);
         for kind in keywords {
             let text = kind.fixed_text().unwrap();
             assert_eq!(SyntaxKind::from_keyword(text), Some(*kind));
