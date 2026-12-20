@@ -2,7 +2,8 @@
 //! against its header and goldens (D-275, docs/plan/testing.md §2).
 //!
 //! A single-file test is copied into a temporary package as
-//! `src/main.cheby`, with a generated `cheby.toml`. A package test, a
+//! `src/main.cheby`, with a generated `cheby.toml` that declares the
+//! capabilities of its `@capabilities` (D-2637). A package test, a
 //! directory with its own `cheby.toml`, is copied as it is. Either way the
 //! real `cheby check` and `cheby run` are exercised. Paths in the output
 //! are rewritten to the test's own files, so goldens show
@@ -491,11 +492,8 @@ fn make_package(test: &UiTest, js: Option<JsHost>) -> Result<(PathBuf, Vec<Shown
         Layout::File => {
             let src = dir.join("src");
             std::fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-            std::fs::write(
-                dir.join("cheby.toml"),
-                "name = \"ui_test\"\nversion = \"0.0.0\"\n",
-            )
-            .map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("cheby.toml"), test.header.manifest())
+                .map_err(|e| e.to_string())?;
             std::fs::copy(&test.path, src.join("main.cheby"))
                 .map_err(|e| format!("{}: {e}", test.path.display()))?;
             vec![(

@@ -73,21 +73,22 @@ The files here are test input, not examples. They need not be valid Cheby, need 
 
 The file, or a package's `src/main.cheby`, starts with `// @key: value` lines:
 
-| Key           | Value                                                                           | Default             |
-| ------------- | ------------------------------------------------------------------------------- | ------------------- |
-| `@decisions`  | the decisions the test pins, `D-NNN, …`                                         | none                |
-| `@milestone`  | the milestone in which the test must pass                                       | `M1`                |
-| `@client`     | `empty`, `standard` or `full` capabilities                                      | `standard`          |
-| `@encoding`   | the only position encoding the client offers                                    | none                |
-| `@settings`   | the `cheby` settings object, as JSON (D-1376)                                   | none                |
-| `@requests`   | document requests sent for every source file                                    | none                |
-| `@package`    | `none`: the file is opened outside a package; `std-checkout`: in a std checkout | `lsp_test`          |
-| `@probes`     | `open`, `disk` or `none`: how a std checkout places its probes                  | none                |
-| `@open`       | the documents a std checkout opens, in order                                    | none                |
-| `@clientInfo` | the `clientInfo.name` of `initialize`                                           | `cheby-lsp-harness` |
-| `@steps`      | what runs after the opens, in order                                             | none                |
-| `@rewrite`    | `bom`, `crlf` or both: the form of the copy                                     | none                |
-| `@newErrors`  | the error codes an applied edit may add                                         | none                |
+| Key             | Value                                                                           | Default             |
+| --------------- | ------------------------------------------------------------------------------- | ------------------- |
+| `@decisions`    | the decisions the test pins, `D-NNN, …`                                         | none                |
+| `@milestone`    | the milestone in which the test must pass                                       | `M1`                |
+| `@client`       | `empty`, `standard` or `full` capabilities                                      | `standard`          |
+| `@encoding`     | the only position encoding the client offers                                    | none                |
+| `@settings`     | the `cheby` settings object, as JSON (D-1376)                                   | none                |
+| `@requests`     | document requests sent for every source file                                    | none                |
+| `@package`      | `none`: the file is opened outside a package; `std-checkout`: in a std checkout | `lsp_test`          |
+| `@probes`       | `open`, `disk` or `none`: how a std checkout places its probes                  | none                |
+| `@open`         | the documents a std checkout opens, in order                                    | none                |
+| `@clientInfo`   | the `clientInfo.name` of `initialize`                                           | `cheby-lsp-harness` |
+| `@steps`        | what runs after the opens, in order                                             | none                |
+| `@rewrite`      | `bom`, `crlf` or both: the form of the copy                                     | none                |
+| `@newErrors`    | the error codes an applied edit may add                                         | none                |
+| `@capabilities` | the capabilities a single-file test's generated `cheby.toml` declares (D-2637)  | none                |
 
 The `standard` client announces every capability the server reads but no position encodings, so it runs on UTF-16 (D-1368). It announces `insertTextModeSupport` with `asIs` and `adjustIndentation`, so a completion item whose text spans lines shows `insertTextMode: 2` (D-1506). `full` adds all three encodings and `textDocument.rename.honorsChangeAnnotations`. Both take change annotations, so a rename's note is a `window/showMessage` with `standard` and only an annotation with `full` (D-1391). `@clientInfo: Zed` makes the client name itself as Zed does, for the one answer that depends on the name, `filterText` after `xs.` (`features.md` §4.2). `@settings` is sent as `initializationOptions` and as the answer to `workspace/configuration`. A session sends `ownership.enabled` `false` unless `@settings`, or a `settings` step's file, names `ownership`, so only the tests of the memory marks show them and wait for their child (D-2383). `{"ownership": {}}` gives the defaults. The keys of a `settings` step lie over those of the start, so one that turns the marks on says `"enabled": true`.
 

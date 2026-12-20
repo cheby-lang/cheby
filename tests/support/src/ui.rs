@@ -33,6 +33,11 @@
 //!   same goldens, so the release profile cannot drift from the debug one
 //!   where the test says they agree, such as in a backtrace (D-2608).
 //!   `debug` alone is the default.
+//! - `@capabilities`: the capabilities that a single-file test's code
+//!   names (§7.8), written into its generated `cheby.toml` as
+//!   `capabilities`, such as `file-read, env`. None by default. A package
+//!   test declares them in its own manifest, so the directive is an error
+//!   there (D-2500, D-2637).
 //!
 //! A directory `tests/ui/<chapter>/<name>/` that holds a `cheby.toml` is
 //! one package test ([`Layout::Package`]). Its `cheby.toml` and `src/**`
@@ -158,6 +163,9 @@ pub struct Header {
     /// Whether a run test also has a trial under the release profile
     /// against the same goldens (`@profiles: debug, release`, D-2608).
     pub release: bool,
+    /// The capabilities of a single-file test's generated manifest
+    /// (`@capabilities`, D-2637), in the order written.
+    pub capabilities: Vec<String>,
 }
 
 impl Header {
@@ -179,6 +187,7 @@ impl Header {
         let mut flags = Vec::new();
         let mut native_only = None;
         let mut release = false;
+        let mut capabilities: Vec<String> = Vec::new();
         for line in source.lines() {
             let Some(directive) = line.strip_prefix("// @") else {
                 break;
@@ -214,6 +223,7 @@ impl Header {
                         }
                     };
                 }
+                "capabilities" => capabilities = parse_capabilities(value)?,
                 other => return Err(format!("unknown directive `@{other}`")),
             }
         }
@@ -248,9 +258,68 @@ impl Header {
             flags,
             native_only,
             release,
+            capabilities,
         })
     }
+
+    /// The `cheby.toml` of a single-file test: the package `ui_test`, with
+    /// the capabilities of `@capabilities` (D-2637).
+    #[must_use]
+    pub fn manifest(&self) -> String {
+        manifest_text("ui_test", &self.capabilities)
+    }
 }
+
+/// The value of an `@capabilities` directive (D-2637): capabilities of
+/// §7.8, separated by commas, each once.
+///
+/// # Errors
+///
+/// Returns a message for a name that is no capability or one named twice.
+pub fn parse_capabilities(value: &str) -> Result<Vec<String>, String> {
+    let mut capabilities: Vec<String> = Vec::new();
+    for name in value.split(',').map(str::trim) {
+        if !CAPABILITIES.contains(&name) {
+            return Err(format!(
+                "`@capabilities`: `{name}` is no capability; the capabilities are {}",
+                CAPABILITIES.join(", ")
+            ));
+        }
+        if capabilities.iter().any(|c| c == name) {
+            return Err(format!("`@capabilities` names `{name}` twice"));
+        }
+        capabilities.push(name.to_owned());
+    }
+    Ok(capabilities)
+}
+
+/// The `cheby.toml` that a harness writes for a test of one file: the
+/// package `name` at version `0.0.0`, declaring `capabilities` (D-2637).
+#[must_use]
+pub fn manifest_text(name: &str, capabilities: &[String]) -> String {
+    let mut text = format!("name = \"{name}\"\nversion = \"0.0.0\"\n");
+    if !capabilities.is_empty() {
+        let names: Vec<String> = capabilities
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect();
+        text.push_str("capabilities = [");
+        text.push_str(&names.join(", "));
+        text.push_str("]\n");
+    }
+    text
+}
+
+/// The capabilities of §7.8 (D-2497), which `@capabilities` takes.
+const CAPABILITIES: [&str; 7] = [
+    "net-connect",
+    "net-listen",
+    "file-read",
+    "file-write",
+    "process",
+    "env",
+    "foreign",
+];
 
 /// How a UI test is laid out on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -567,6 +636,13 @@ fn read_test(root: &Path, dir: &Path, path: PathBuf, layout: Layout) -> Result<U
         }
     }
     if layout == Layout::Package {
+        if !test.header.capabilities.is_empty() {
+            return Err(format!(
+                "{}: a package test declares its capabilities in its own `cheby.toml`, not \
+                 with `@capabilities`",
+                shown(&header_file)
+            ));
+        }
         if test.header.mode == Mode::ParseFail {
             return Err(format!(
                 "{}: a package test cannot be `parse-fail`, since every file of it must \
@@ -627,6 +703,24 @@ mod tests {
         assert!(Header::parse("// @mode: check-pass\n// @profiles: debug, release\n").is_err());
         let both = "// @mode: run-fail\n// @flags: --release\n// @profiles: debug, release\n";
         assert!(Header::parse(both).is_err());
+    }
+
+    /// `@capabilities` lists capabilities, each once, and writes them into
+    /// the generated manifest (D-2637).
+    #[test]
+    fn parses_capabilities() {
+        let h = Header::parse("// @mode: check-pass\n").unwrap();
+        assert_eq!(h.capabilities, Vec::<String>::new());
+        assert_eq!(h.manifest(), "name = \"ui_test\"\nversion = \"0.0.0\"\n");
+        let h = Header::parse("// @mode: run-pass\n// @capabilities: file-read, env\n").unwrap();
+        assert_eq!(h.capabilities, ["file-read", "env"]);
+        assert_eq!(
+            h.manifest(),
+            "name = \"ui_test\"\nversion = \"0.0.0\"\ncapabilities = [\"file-read\", \"env\"]\n"
+        );
+        assert!(Header::parse("// @mode: run-pass\n// @capabilities: net\n").is_err());
+        assert!(Header::parse("// @mode: run-pass\n// @capabilities: env, env\n").is_err());
+        assert!(Header::parse("// @mode: run-pass\n// @capabilities:\n").is_err());
     }
 
     #[test]
