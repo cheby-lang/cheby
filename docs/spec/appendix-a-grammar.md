@@ -72,7 +72,7 @@ const_decl      = [ visibility ] "const" LOWER ":" type "=" expr ;
 
 interface_decl  = [ visibility ] "interface" UPPER [ ":" bound ]
                   [ "{" [ NL ] [ interface_fn { NL interface_fn } ] [ NL ] "}" ] ;   (* D-427 *)
-interface_fn    = { doc_comment NL } "fn" LOWER "(" [ type { "," type } [ "," ] ] ")" [ "->" type ] ;   (* doc comments: D-227 *)
+interface_fn    = { doc_comment NL } "fn" LOWER "(" [ params ] ")" [ "->" type ] [ contracts ] ;   (* doc comments: D-227; names and contracts: D-2572, D-2573 *)
 
 test_decl       = "test" STRING block ;                   (* no visibility *)
 ```

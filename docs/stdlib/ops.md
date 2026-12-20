@@ -32,6 +32,8 @@ pub interface Compare {
 }
 ```
 
+_Note:_ D-2572 names the parameters of these functions, such as `fn add(a: Self, b: Self) -> Self`, and D-2578 gives `compare` the clause `ensures order => order == order::reverse(Compare::compare(b, a))`. The declarations above change with std in F17 and F20, since a test compares them with std (D-2445).
+
 | Interface | Operators                            | Built-in types that satisfy it                                                                               |
 | --------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `Add`     | `a + b`                              | the numeric types, `String` (D-067)                                                                          |

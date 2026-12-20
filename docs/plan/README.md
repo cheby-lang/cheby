@@ -756,6 +756,19 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2566    | Spike F3.1 measures two decoder designs; F3.2 chooses, and settles `decode_value`                   |
 | D-2567    | `json_roundtrip` aims at three times Rust, a goal and not a gate                                    |
 | D-2568    | Lane F gains F3.1 and F3.2, about one package more                                                  |
+| D-2569    | `--platform` builds native; with `--target js` it is a tool error                                   |
+| D-2570    | A build with `--platform P` writes to `build/P/`, with `.exe` for Windows                           |
+| D-2571    | `[verify]`: opt-in, `level` defaults to first; `cheby verify` takes modules, `--check`              |
+| D-2572    | Interface functions name their parameters; F17 migrates about 130 files                             |
+| D-2573    | Interface functions carry `requires` and `ensures`, checked through bounds (ADR-0109)               |
+| D-2574    | An interface's clauses follow the rules of a function's                                             |
+| D-2575    | One level of checks inside a check                                                                  |
+| D-2576    | An interface's checks sit in its dictionary entries; a proved pair has none                         |
+| D-2577    | `cheby verify` proves a type against an interface where the two meet                                |
+| D-2578    | Std states two laws: `io::Source` block sizes and `Compare` antisymmetry                            |
+| D-2579    | Std ships the proofs of its own pairs, and CI runs the prover on std                                |
+| D-2580    | A user type's interface checks stay until it is verified                                            |
+| D-2581    | Lane F gains F17 to F20, about 4.75 packages                                                        |
 
 ## Open questions
 

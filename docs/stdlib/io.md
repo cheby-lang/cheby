@@ -322,6 +322,8 @@ pub interface Source {
 
 A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the stream, at most `limit` of them, or `Ok(None)` at its end, as `file::read_bytes` and `net::read_bytes` do (D-1072).
 
+_Note:_ D-2572 and D-2578 make this `fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>`, with `requires limit > 0` and an `ensures` clause that a block holds from 1 to `limit` bytes. The declaration above changes with std in F17 and F20, since a test compares it with std (D-2445).
+
 A generic function names the interface with its module ([§8.5](../spec/08-interfaces.md#85-calling-interface-functions)):
 
 ```cheby
