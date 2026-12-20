@@ -5,7 +5,7 @@
 Run every check, or the ones whose name contains a filter:
 
 ```sh
-cargo xtask tla                     # all checks, about 15 minutes on 4 cores
+cargo xtask tla                     # all checks, 20 to 40 minutes on 3 cores
 cargo xtask tla scheduler/limit     # the variants of D-1321's limits
 cargo xtask tla --list              # the checks and what each expects
 ```
