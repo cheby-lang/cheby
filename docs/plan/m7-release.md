@@ -1,6 +1,6 @@
 # M7: 1.0
 
-Goal: the three proofs about the Lean model complete, `cheby verify` built, the spec out of draft and 1.0 released, after which the compatibility promise applies (D-075, D-2467).
+Goal: the three proofs about the Lean model complete, the spec out of draft and 1.0 released, after which the compatibility promise applies (D-075, D-2467).
 
 Prerequisites: M6 done, with `v1.0.0-rc.1` cut. Lane P, the proofs, starts earlier: when M6's design sessions on capabilities and on `std::json` are in the log (D-2489). The first is, as D-2496 to D-2516.
 
@@ -21,8 +21,7 @@ Detail level: workstreams with outcomes. This file is refined into packages by M
 
 ### 7.3 `cheby verify`
 
-- The command of D-2344 to D-2355, with the pinned solver fetched on first use (D-2348, ADR-0099).
-- Its open questions are settled first, in M7's design: OQ-13-9 to OQ-13-12 and the open list of the session on verification (D-2495).
+- Moved to M6 (D-2535), with its open questions settled by D-2539 to D-2548.
 
 ### 7.4 The candidates
 
@@ -37,11 +36,10 @@ Detail level: workstreams with outcomes. This file is refined into packages by M
 ## Exit criteria
 
 - The proofs about the Lean model are complete: type soundness of the sequential core, the reference-counting theorem, and the two theorems of the fibers part or their fallback (D-2361, D-2362, D-2363, ADR-0100).
-- `cheby verify` is built, and §13.14 holds no open question (D-2469).
 - The Kani harnesses run nightly without findings (D-2366).
 - The spec is no longer a draft.
 - Every exit criterion of M6 still holds on the tree that is released.
 
 ## Status
 
-Not started. D-2467 to D-2495 place its work, and its own design session is to come.
+Not started. D-2467 to D-2495 and D-2535 place its work, and its own design session is to come.

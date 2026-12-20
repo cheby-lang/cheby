@@ -15,7 +15,7 @@ Cheby ships as one `cheby` binary that contains the compiler, runtime, REPL, tes
 | `cheby fmt`                                | format source files ([§13.7](#137-formatter))                                         | D-079, D-1031       |
 | `cheby lsp`                                | language server over stdio ([§13.11](#1311-language-server))                          | D-031               |
 | `cheby doc [path]`                         | look an API up, or generate HTML ([§13.10](#1310-documentation))                      | D-078, D-1947       |
-| `cheby verify`                             | prove a package's contracts ([§13.14](#1314-verification))                            | D-2344, D-2345      |
+| `cheby verify`                             | prove a package's contracts and write `cheby.proofs` ([§13.14](#1314-verification))   | D-2344, D-2537      |
 | `cheby add`, `cheby update`, `cheby fetch` | manage dependencies ([§13.4](#134-dependencies-and-lockfile))                         | D-044, D-097        |
 | `cheby capabilities`                       | list the capabilities of a build's packages ([§13.4](#134-dependencies-and-lockfile)) | D-2511              |
 | `cheby explain <code>`                     | explain a diagnostic code ([§13.8](#138-diagnostics-and-warnings))                    | D-420               |
@@ -111,6 +111,7 @@ my_app/
   cheby.toml      manifest (D-097)
   cheby.lock      lockfile (D-097)
   cheby.failures  failing cases of property tests, kept by cheby test (D-1828)
+  cheby.proofs    proved checks, written by cheby verify (D-2537)
   src/            modules (D-162)
     main.cheby    root module, path my_app (D-142)
     web.cheby     my_app::web
@@ -123,7 +124,7 @@ my_app/
       my_app/     the ES modules of a JS build (D-2255)
 ```
 
-Module paths follow from file paths ([§7.2](07-modules-and-packages.md#72-modules-and-files)). The root module, whose path is just the package name, is `src/main.cheby`, and it cannot also be imported as `my_app::main` (D-142). There are no `internal` directories. Visibility is controlled only by `pub` and `priv` (D-162). Tests live inside the modules they test, so there is no separate test directory (D-055). `cheby.failures` is the one file that `cheby test` writes into a package ([§13.6.1](#1361-property-tests)), and a project may commit it or ignore it (D-1828).
+Module paths follow from file paths ([§7.2](07-modules-and-packages.md#72-modules-and-files)). The root module, whose path is just the package name, is `src/main.cheby`, and it cannot also be imported as `my_app::main` (D-142). There are no `internal` directories. Visibility is controlled only by `pub` and `priv` (D-162). Tests live inside the modules they test, so there is no separate test directory (D-055). `cheby.failures` is the one file that `cheby test` writes into a package ([§13.6.1](#1361-property-tests)), and a project may commit it or ignore it (D-1828). `cheby verify` writes `cheby.proofs`, which the package commits, since every build reads it ([§13.14.7](#13147-the-proof-file)) (D-2537).
 
 ## 13.3 Manifest
 
@@ -163,6 +164,11 @@ main-stack = "256MiB"
 [native]
 sources = ["src/sqlite_ffi.c"]
 libraries = ["sqlite3"]
+
+[verify]
+modules = ["my_app::billing"]
+level = "strict"
+target = "native"
 ```
 
 Here `json` and `json_next` are majors 1 and 2 of one repository, which are two different packages, and `other_json` is a different repository and so a different package, whatever its own name is ([§7.1](07-modules-and-packages.md#71-packages), D-238).
@@ -183,7 +189,8 @@ Here `json` and `json_next` are majors 1 and 2 of one repository, which are two 
 - The optional `[native]` table lists the package's C sources, `sources`, and the system libraries it links, `libraries`, as [§12.5.4](12-targets-and-ffi.md#1254-native-code-in-packages) describes. It is allowed only when `targets` includes `native` (D-940).
 - The optional `[doc]` table has `output`, the directory where `cheby doc` writes its pages ([§13.10](#1310-documentation)), such as `"docs"`. It is relative to the package and must be inside it, other than the package's own directory and `src` (D-2441). In a dependency it has no effect.
 - The optional `[grants]` table maps a git URL, in a form that a dependency's `git` takes ([§13.4](#134-dependencies-and-lockfile)), to a list of capabilities in the form of `capabilities`. It grants the packages of that URL what they may declare ([§13.4](#134-dependencies-and-lockfile)). Two keys that are one URL are a compile error. Only the table of the package being checked, built, run or tested applies. In a dependency it is checked and has no effect (D-2499, D-2508).
-- The top-level keys are exactly `name`, `version`, `description`, `licences`, `kind`, `targets`, `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`, a dependency has only `git`, `tag` and `rev`, or only `path`, an override has only `path`, `[const-eval]` has only `time-limit` and `memory-limit`, `[doc]` has only `output`, `[runtime]` has only `fiber-stack` and `main-stack`, and `[native]` has only `sources` and `libraries`. Any other key is a compile error, so a misspelled key such as `verison` is never ignored silently (D-444, D-536, D-660, D-940, D-1851, D-1856, D-2508). A value of the wrong form in `[const-eval]` or `[runtime]`, or a `[runtime]` value outside its range, is a compile error too (D-536, D-660).
+- The optional `[verify]` table says what `cheby verify` proves ([§13.14](#1314-verification)) (D-2541). `modules` lists the module paths that must verify (D-2349). `level` is `"first"` or `"strict"`, and for the strict level `target` is `"native"` or `"js"`, the target against whose integer range overflow is proved (D-2347). Their defaults are open ([§13.14.2](#13142-verified-modules-and-assumptions)).
+- The top-level keys are exactly `name`, `version`, `description`, `licences`, `kind`, `targets`, `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, `[runtime]`, `[native]` and `[verify]`, a dependency has only `git`, `tag` and `rev`, or only `path`, an override has only `path`, `[const-eval]` has only `time-limit` and `memory-limit`, `[doc]` has only `output`, `[runtime]` has only `fiber-stack` and `main-stack`, `[native]` has only `sources` and `libraries`, and `[verify]` has only `modules`, `level` and `target`. Any other key is a compile error, so a misspelled key such as `verison` is never ignored silently (D-444, D-536, D-660, D-940, D-1851, D-1856, D-2508, D-2541). A value of the wrong form in `[const-eval]` or `[runtime]`, or a `[runtime]` value outside its range, is a compile error too (D-536, D-660).
 
 ## 13.4 Dependencies and lockfile
 
@@ -215,7 +222,7 @@ A central registry may be added later. Its introduction must not break git depen
 
 ## 13.5 REPL
 
-`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts and invariants as `cheby test` does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2330). A session has every capability, inside a package too ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500).
+`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts, invariants and refined aliases as every build does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531). A session has every capability, inside a package too ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500).
 
 ### 13.5.1 Inputs
 
@@ -372,7 +379,7 @@ _Note:_ the reference implementation tests the REPL with transcripts in `tests/r
 - A child that a test starts with `std::process` ends with the test's fibers, which unwind, so its `process::with_child` stops it ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-1294, D-1917). An inherited standard output or standard error of such a child goes to a temporary file, whose bytes join the test's captured output when the child is reaped, so they stay with their test in source order (D-723). The order between the child's output and the test's own writes while the child runs is not kept, nor the order between the child's two streams. When an unwinding body kills such a child and leaves it to the reaper, the test's capture keeps the file and joins its bytes when the test ends, after the test's other output (D-1922). An inherited standard input is the process's, as `io::read_line` has it in a test (D-1918).
 - No signal reaches a `process::until_interrupted` scope in a test: Ctrl-C keeps the host's behavior, and the scope's body runs as in any scope ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-1073).
 - `cheby test` creates one directory per run under the host's temporary directory and removes it, with everything in it, when the run ends, after failed tests too. Every `file::with_temp_dir` of the run creates its directory under it, so a test that panics or is cancelled, which leaves its own directory in place, leaves nothing behind once the run ends. The paths under it differ from run to run, so they are never part of a golden (D-1066, D-1067). If the directory cannot be created, the run's directories go under the host's temporary directory, where a failing test's directory stays (D-1206). Inside a case of a property, `file::with_temp_dir` creates its directory under a directory of the case, which is removed when the case ends (D-1841).
-- A test run checks contracts ([§11.9](11-errors-and-panics.md#119-contracts)): the `requires` clauses of every function that the package calls by name, and the `ensures` clauses and the invariants of the package itself. No other build evaluates them, and the standard library and dependencies are compiled as for `cheby run` (D-2330, D-2331, D-2332).
+- A test run checks contracts, invariants and refined aliases as every other build does ([§11.9](11-errors-and-panics.md#119-contracts)), so the standard library and dependencies are compiled the same for `cheby test` and `cheby run` (D-2531, D-2532).
 - Test output reports each failure with its panic message, which for `assert` includes both sides of a failing comparison (D-096). A test whose body returns `Err(e)` shows `e` as `main` prints it ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-529).
 - Tests can be filtered by name and by module: `cheby test [FILTER] [--module PATH]`. A test's full name is `<module path> "<test name>"`. `FILTER` selects the tests whose full name contains it, and `--module` selects the tests of that module and its submodules (D-541). `PATH` must be a well-formed module path that is a module of the package or the prefix of one. Otherwise the command stops with status 1 before any test is compiled, with the tool error "`x` is not a module path" or "there is no module `x` in this package", as `cheby run` does ([§13.1](#131-the-cheby-command)) (D-464, D-597).
 - `cheby test` selects only the tests that exist on its target ([§13.1](#131-the-cheby-command)): a test's targets, including its module's `@!target`, and for a local test the package's `targets` too, must contain that target. A test that exists only on the other target is neither run nor counted as filtered out ([§12.6](12-targets-and-ffi.md#126-target-specific-code)) (D-597, D-2261).
@@ -437,7 +444,8 @@ _Note:_ the reference implementation gives each test a session record with the r
 
 - The output does not depend on the input's layout beyond what the style keeps (such as blank lines between statements and comments).
 - Formatting never changes the meaning of a program.
-- The clauses of a function's contract ([§4.2.2](04-declarations.md#422-contracts)) are each on a line of their own after the signature, indented by two spaces, and the body's `{` is then on a line of its own (D-2343).
+- The clauses of a function's contract ([§4.2.2](04-declarations.md#422-contracts)) are each on a line of their own after the signature, indented by two spaces, and the body's `{` is then on a line of its own (D-2343, D-2549).
+- An invariant ([§4.3.5](04-declarations.md#435-invariants)) is on the line after the type body's `}`, indented by two spaces. A refined alias ([§4.4.1](04-declarations.md#441-refined-aliases)) stays on one line when it fits in 100 columns, and otherwise `where` starts the next line, indented by two spaces (D-2549).
 - Without arguments, `cheby fmt` formats every `.cheby` file under the package's `src/`. It follows symbolic links but visits each directory and file once (D-1151). With paths, it formats those files, and `-` reads a source from standard input and writes it formatted to standard output. A file with a syntax error is reported and left as it is, and the command then exits with status 1 (D-1031). So is a read-only file, and a symbolic link stays a link while its target is formatted (D-1154).
 - `cheby fmt --check` writes nothing. It lists each file that would change on standard output, one per line, and exits with status 1 if any would, for CI (D-1031). A file named on the command line is listed as given, in command-line order. Without arguments, files are listed relative to the package root, in sorted order, and standard input is listed as `-` (D-1146).
 - The formatter is part of the compatibility promise: after 1.0, rule changes to the canonical style are allowed, but `cheby fmt` must be able to migrate code when a language change needs it (D-075).
@@ -749,13 +757,13 @@ The module, one source file, is the unit of compilation, caching and parallelism
 
 Compiling a module produces an **interface artifact** with its signatures, types, interfaces, constant types and, in release builds, small inlinable bodies, together with its compiled code (D-249, ADR-0044). A module is recompiled when its source changes or when the hash of an interface it uses changes. Editing a function body leaves the interface unchanged, so only that module is recompiled, together with the modules of its package that call a package-visible function whose borrow mask the edit changed (D-787, D-812).
 
-Nothing that depends on function bodies is part of an interface in debug builds:
+Nothing that depends on function bodies is part of an interface in debug builds, apart from the reach of foreign functions described below:
 
 - Borrow masks are not part of an interface. Borrowing is inferred over the units of a build that [§13.12.2](#13122-units-of-compilation) names (D-779, D-968). A `pub` function, and so every call across a package boundary, uses a fixed owned convention (D-250, ADR-0045, D-812). Inside a package, a package-visible function may be borrowed (D-787). The package's modules that call it are compiled against its mask and depend on it, so they are recompiled when a body edit changes it (D-812).
 - Constant values are linked in as data. Only their declared types are in the interface. Release builds may also export the values of small scalar constants (D-257).
 - Whether a function suspends on JS, which of its two variants a call takes and whether a call goes through a trampoline is computed at link time from small per-module summaries, not stored in interfaces. A module's compiled JS leaves those places open, so it does not depend on them ([§12.3.1](12-targets-and-ffi.md#1231-fibers-on-js)) (D-258, D-2281, D-2288, ADR-0048, ADR-0096).
 
-A function's contract and a type's invariant are part of the interface, since they are written outside the body. Changing one recompiles the modules that use the item (D-2340).
+A function's contract, a type's invariant and the condition of a refined alias are part of the interface, since they are written outside the body. Changing one recompiles the modules that use the item (D-2340, D-2528). The interface also records, for each function, whether it can reach a foreign function other than those a constant may use, directly or through the functions it calls. The check that a contract reaches none reads this fact, so it needs only interfaces ([§11.9](11-errors-and-panics.md#119-contracts)) (D-246, D-2534). A body edit that changes the fact changes the interface.
 
 When a module needs a fact about a type from a module it does not import, for example whether a `geometry::Point` received through another module's signature satisfies `Show`, it reads that module's interface directly, and the dependency is recorded for recompilation (D-260). Such reads are recorded in every per-module phase that makes them, checking, code generation and borrowing inference alike, and a cached result is used only while every interface it read is unchanged (D-955). The passes over a whole build that read interfaces, such as the package-wide warnings, record nothing, because each is replayed from or keyed by cache entries of its own (D-1123). Interface artifacts do not copy facts about other modules' types.
 
@@ -830,7 +838,7 @@ All tools ship in v1, but the reference implementation is built in this order (D
 
 ## 13.14 Verification
 
-`cheby verify` proves properties of a package's code (D-2344). It is a command of its own. `cheby check`, `cheby build`, `cheby run` and `cheby test` prove nothing and need no proof, so verification costs nothing to a build.
+`cheby verify` proves properties of a package's code (D-2344). It is a command of its own: `cheby check`, `cheby build`, `cheby run` and `cheby test` prove nothing and never run the solver. Every build reads the proof file that `cheby verify` writes, and leaves out each check that the file lists as proved, of a contract, a refined alias or a wrapper ([§13.14.7](#13147-the-proof-file)) (D-2536, ADR-0106). A build needs no proof: without one, it makes every check ([§11.9](11-errors-and-panics.md#119-contracts)). `cheby test` and the REPL leave proved checks out too, so a test run checks what the program checks (D-2551).
 
 ### 13.14.1 What is proved
 
@@ -838,61 +846,100 @@ For every function of a verified module ([§13.14.2](#13142-verified-modules-and
 
 - that no panic of [§11.8](11-errors-and-panics.md#118-runtime-panics) that a value causes is reachable, which includes that every `assert` and `let assert` holds and that no `panic` or `todo` is reached,
 - that every `requires` clause holds at every call that names a function,
-- that every `ensures` clause holds wherever the function returns,
-- that every invariant holds at every construction of a value of its type.
+- that every `ensures` clause holds wherever the function returns, also on a return through a tail call that builds do not check ([§5.15.3](05-expressions.md#5153-guaranteed-tail-calls)) (D-2533),
+- that every invariant holds at every construction of a value of its type,
+- that every check that a refined alias adds holds, as the clause, invariant, assertion or wrapper it stands for ([§4.4.2](04-declarations.md#442-where-a-refined-alias-is-checked)) (D-2528).
 
 It proves nothing about stack overflow, running out of memory, termination, deadlock or what foreign code does.
 
-A proof reads a call as an unknown value that meets the callee's `ensures` clauses. A call cannot change a value that its caller holds (D-017), so this holds whether or not the callee has effects, and code that reads files or talks to fibers is verified like any other (D-2346).
+The panics that a value causes are these (D-2548):
 
-> **Open (OQ-13-9):** Which rows of §11.8's table count as caused by a value. _Proposed:_ integer overflow and the JS integer range (at the strict level, [§13.14.3](#13143-integers)), division by zero, shifts out of range, `==` or hashing that reaches a function or a handle, a failed `let assert` or `assert`, `panic` and `todo`, and an index out of range. Not the rows about scopes and joined fibers, nor those about foreign functions.
+- integer overflow and an `Int` leaving the safe-integer range on JS, at the strict level only ([§13.14.3](#13143-integers)),
+- integer division or remainder by zero, and a shift out of range,
+- `==` or hashing that reaches a function value or a handle,
+- a failed `assert` or `let assert`, and reaching `panic` or `todo`,
+- an index out of range,
+- a failed contract or refinement check.
+
+The panics about scopes, joined fibers and foreign functions are not among them.
+
+A proof reads a call as an unknown value that meets the callee's `ensures` clauses. A call cannot change a value that its caller holds (D-017), so this holds whether or not the callee has effects, and code that reads files or talks to fibers is verified like any other (D-2346).
 
 ### 13.14.2 Verified modules and assumptions
 
-The manifest names the modules that must verify (D-2349). A function outside them, and every `@external` function, is **assumed** to keep its contract. The report of `cheby verify` lists each assumed contract that a proof used.
+The key `modules` of the manifest's table `[verify]` names the modules that must verify ([§13.3](#133-manifest)) (D-2349, D-2541). A function outside them, and every `@external` function, is **assumed** to keep its contract. The report of `cheby verify` lists each assumed contract that a proof used.
 
 There is no statement that states a fact without proof. A fact that the prover cannot derive is the contract of a function in a module that is not verified, where the report shows it (D-2353).
 
-In a verified module (D-2350):
+In a verified module:
 
-- The body of a closure is proved for every argument of its parameter types, together with what it captured.
-- A function with a `requires` clause cannot be used as a value. A call through a function value therefore has nothing to prove.
+- The body of a closure is proved for every argument of its parameter types, together with what it captured (D-2350). A closure that crosses a written function type with a refined alias among its parameter types is proved for the arguments that meet the alias (D-2546).
+- A call through a function value whose written type has a refined alias among its parameter types must prove that its arguments meet the alias. Any other call through a function value has nothing to prove (D-2350, D-2546).
+- A function with a `requires` clause cannot be used as a value (D-2350, D-2546). A function whose only `requires` clauses come from refined aliases of its parameters may be used as a value where it crosses a written function type with the same refined aliases, or where it is passed to a function of std whose model proves its arguments ([§13.14.5](#13145-the-standard-library)) (D-2553).
 
-So a proof that needs a fact about the arguments that a library function passes to a closure, such as the elements that `list::map` passes, cannot be made. Such code is written as a recursive function, whose contract says what holds at every step ([§5.8](05-expressions.md#58-local-named-functions)).
+The prover knows which values the higher-order functions of `std::list`, `std::map`, `std::set`, `std::option` and `std::result` pass to their closures ([§13.14.5](#13145-the-standard-library)). So the check of a closure's refined parameter can be proved where the closure is passed to one of them, as in `list::map(ports, fn(port: Port) { … })` (D-2545). A proof that needs a fact about the arguments that another library function passes to a closure cannot be made. Such code is written as a recursive function, whose contract says what holds at every step ([§5.8](05-expressions.md#58-local-named-functions)).
 
-> **Open (OQ-13-10):** The manifest key that names the verified modules, the options of `cheby verify` and its exit statuses.
+`cheby verify` exits with status 0 when every obligation is proved, and with 1 otherwise: when an obligation is disproved or not proved within the limit, on a compile error and on a tool error alike. The report tells a disproof from a reached limit (D-2542).
+
+> **Open (OQ-13-10):** The defaults of the keys of `[verify]` ([§13.3](#133-manifest)), and the options of `cheby verify`. The key itself is settled by D-2541, and the exit statuses by D-2542.
 
 ### 13.14.3 Integers
 
-`cheby verify` has two levels (D-2347, ADR-0098):
+`cheby verify` has two levels, which the key `level` of `[verify]` chooses (D-2347, D-2541, ADR-0098):
 
-- At the first level `Int` is the mathematical integers, and integer overflow is not something a proof must rule out.
-- At the strict level overflow is proved impossible against the range of a chosen target ([§3.3](03-types.md#33-numeric-types), [§12.4](12-targets-and-ffi.md#124-semantic-differences-between-targets)).
+- At the first level, `"first"`, `Int` is the mathematical integers, and integer overflow is not something a proof must rule out.
+- At the strict level, `"strict"`, overflow is proved impossible against the range of the target that the key `target` names, `"native"` or `"js"` ([§3.3](03-types.md#33-numeric-types), [§12.4](12-targets-and-ffi.md#124-semantic-differences-between-targets)).
 
-A report names the level of its proofs. A function proved at the first level can still panic with `integer overflow`.
+A report names the level of its proofs. A function proved at the first level can still panic with `integer overflow`. At the strict level the prover knows where the arithmetic of the standard library overflows ([§13.14.5](#13145-the-standard-library)) (D-2544).
 
 ### 13.14.4 Functions in contracts
 
-A function that a contract or an invariant calls is a definition in the prover's logic. It must be free of effects, and it must be shown to terminate (D-2351):
+A function that a contract, an invariant or the condition of a refined alias calls is a definition in the prover's logic. It must be free of effects, and it must be shown to terminate (D-2351, D-2528):
 
 - A function whose recursive calls each take a smaller part of a list or of a constructor's fields is accepted as it is.
 - Any other recursive function needs a `decreases` clause ([§4.2.2](04-declarations.md#422-contracts)).
 
 No other function needs to terminate, so a server's loop is verified without a measure.
 
-> **Open (OQ-13-11):** The form of a `decreases` measure, and mutual recursion. _Proposed:_ one expression of type `Int` that is at least 0 when the function is entered and smaller at each recursive call.
+The measure of a `decreases` clause is an expression of type `Int`, or a tuple of them, which compare lexicographically ([§3.14](03-types.md#314-ordering)). Each `Int` must be at least 0 where the measure is compared. In a group of mutually recursive functions, each function writes a measure, and each call inside the group must decrease it (D-2543). A tuple serves a function whose arguments do not all shrink at each call, as Ackermann's function shows:
+
+```cheby
+fn ackermann(m: Int, n: Int) -> Int
+  requires m >= 0 && n >= 0
+  decreases (m, n)
+{
+  case {
+    m == 0 => n + 1
+    n == 0 => ackermann(m - 1, 1)
+    _ => ackermann(m - 1, ackermann(m, n - 1))
+  }
+}
+```
 
 ### 13.14.5 The standard library
 
 The prover knows the meaning of numbers, `Bool`, user-defined types, tuples, `Option`, `Result`, `List`, `Map`, `Set` and `String` (D-2352). Every other function of the standard library is unknown to it and keeps its contract. The order in which a `Map` or a `Set` gives its entries is not part of what the prover knows.
 
+Two parts of the standard library have models in the prover's logic. A differential test keeps each model equal to its kernel (D-2544, D-2545, ADR-0107):
+
+- At the strict level, the functions that the prover understands carry the points where they overflow. Any other function of the standard library is assumed not to overflow, and the report lists it as an assumption. The standard library writes no condition on overflow in its contracts (D-2544).
+- The higher-order functions of `std::list`, `std::map`, `std::set`, `std::option` and `std::result` carry which values they pass to their closures: the elements of their collection, or their contents (D-2545).
+
 ### 13.14.6 The prover and its results
 
-`cheby verify` proves with an SMT solver at a version that the toolchain pins. The solver is not part of the `cheby` binary and is fetched on first use. It runs with a fixed seed and a limit on steps, not on time, so a proof passes or fails the same on every machine (D-2348, ADR-0099).
+`cheby verify` proves with the SMT solver Z3, at a version that the toolchain pins (D-2348, D-2539, ADR-0099). The solver is not part of the `cheby` binary and is fetched on first use. The release workflow builds or copies Z3 for each of the five platforms of [§13.1](#131-the-cheby-command), attests it and publishes it with the toolchain's releases. `cheby` holds the SHA-256 sum of each, fetches it with the `curl` on `PATH`, as `cheby self update` does, and checks the sum before it runs the solver (D-2540). The solver runs with a fixed seed and a limit on steps, not on time, so a proof passes or fails the same on every machine (D-2348).
 
-- A proof that fails reports the values that break it when the solver gives them.
+- A proof that fails reports the values that break it when the solver gives them (D-2354). When Cheby literals can write those values, the report also prints a `test` block that calls the function with them and fails the same way, so a counterexample becomes a regression test (D-2547).
 - "Not proved within the limit" is a result of its own. It does not say that the code is wrong.
 - Results are cached per function. A function is proved again when its body, a contract it relies on, the level or the solver's version changes (D-2354).
-- `cheby test` checks a contract whether or not it was proved (D-2355).
 
-> **Open (OQ-13-12):** Which solver is used, where it is fetched from and how the download is checked.
+### 13.14.7 The proof file
+
+`cheby verify` writes `cheby.proofs` at the package root, beside `cheby.toml` (D-2537):
+
+- It is plain text, with one line for each proved obligation, sorted. A line holds a hash of the obligation and a readable place, such as `geometry::area requires #1`.
+- The hash covers the function's body, the contracts it relies on, the level and an encoding version, but not the solver's version. A proof that one version of the solver found stays a proof under the next. The toolchain bumps the encoding version only when a change to how `cheby verify` states obligations changes what a proof means, such as the fix of a soundness bug (D-2558).
+- A line whose hash matches no obligation is stale and is ignored. So an edit, or a new encoding version, brings its checks back until the package is verified again. A build of a package warns when its own proof file has stale lines, with their number and `cheby verify` as the fix (D-2558).
+- The file is committed with the package. A reviewer sees the proofs change with the code.
+
+Every build reads the proof file and leaves out the checks it lists, and never runs the solver. So builds stay the same on every machine ([§13.12.6](#13126-deterministic-builds)), work offline and stay fast (D-264, D-2536, D-2537). A build reads the proof file of each dependency as it reads the package's own. A line of a dependency's file can leave out only checks in the dependency's own code, since the checks of `requires` clauses at a call belong to the caller. A wrong line does no more than an edit of the dependency's source, which a build trusts already (D-2538).

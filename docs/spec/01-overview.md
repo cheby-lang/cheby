@@ -39,8 +39,8 @@ This chapter is informative. It summarizes the language and points to the normat
 | Compile-time evaluated constants                                              | [4](04-declarations.md)                                | D-090                      |
 | Inline `test` blocks                                                          | [4](04-declarations.md), [13](13-tooling.md)           | D-055                      |
 | Property tests with recorded choices and controlled schedules                 | [10](10-concurrency.md), [13](13-tooling.md)           | D-1800, D-1803, D-1832     |
-| Contracts on functions and invariants on types, checked by `cheby test`       | [4](04-declarations.md), [11](11-errors-and-panics.md) | D-2328, D-2330, D-2335     |
-| Proofs that no panic is reachable, with `cheby verify`                        | [13](13-tooling.md)                                    | D-2344, D-2345             |
+| Contracts, invariants and refined aliases, checked in every build             | [4](04-declarations.md), [11](11-errors-and-panics.md) | D-2328, D-2521, D-2531     |
+| Proofs with `cheby verify` that no panic is reachable, used by every build    | [13](13-tooling.md)                                    | D-2344, D-2345, D-2536     |
 | Per-target FFI through `@external` and `@target`                              | [12](12-targets-and-ffi.md)                            | D-030, D-056               |
 | C sources and system libraries in a package, through the manifest             | [12](12-targets-and-ffi.md), [13](13-tooling.md)       | D-940, D-941               |
 | Capabilities that a package declares and the root grants                      | [7](07-modules-and-packages.md), [13](13-tooling.md)   | D-2496, D-2499             |

@@ -49,6 +49,7 @@ A type `T` **satisfies** an interface `I` when, for every function `fn f(P1, …
   Whether `T` satisfies `I` therefore has one answer wherever `T` can be named, independent of the module or package doing the check. A function that is less visible than its type is simply ignored for satisfaction. It can still be called directly where it is visible.
 
 - **Aliases.** For a type alias, the aliased type's module counts ([§4.4](04-declarations.md#44-type-aliases)).
+- **Refined aliases.** A refined alias is the type it stands for, so it changes nothing here: a function that takes `Int` satisfies an interface function that takes `Port`, where `type Port = Int where p => p > 0 && p < 65_536`. A call through the interface checks the alias instead ([§8.5](#85-calling-interface-functions)) (D-2526).
 - **Built-in types** are treated as declared in their standard-library module: `Int` in `std::int`, `Float` in `std::float`, `String` in `std::string`, `List` in `std::list`, `U8` in `std::u8`, `Map` in `std::map`, and so on (D-105, D-447, D-481). A module of the standard library depends only on the modules it imports, so there a built-in type gets its functions from its home module only when the module imports it (D-447, D-489).
 - **`Never`** is declared in no module and satisfies no interface, apart from empty interfaces (D-492).
 - **Tuples** are not declared in any module. By a built-in rule, a tuple type satisfies `Show` when all of its element types satisfy `Show`, and `Compare` when all of its element types satisfy `Compare` (comparison is lexicographic, D-136) (D-167). Tuples satisfy no other interface, apart from empty interfaces (D-166).
@@ -139,7 +140,7 @@ pub fn sum_and_show<T: Add + Show>(xs: List<T>, zero: T) -> String { … }
 - A bound also supplies the type's descriptor for conversions to `dyn` ([§8.6](#86-dyn-values)), so a type parameter that appears in the type of a value converted to `dyn` needs a bound. An empty interface suffices (D-236).
 - For the same reason, a type that mentions a type parameter without a bound cannot satisfy an interface where a function package is built for a bound, since the package carries the type's descriptor. Calling `list::compare` on a `List<Box<T>>` in a function whose `T` has no bound is therefore a compile error. An operator, interpolation or interface call applied to such a value directly needs no package and is allowed (D-502).
 - Type parameters of type declarations have no bounds ([§4.3](04-declarations.md#43-type-declarations)).
-- A type parameter may be bounded only in the function's type parameter list. There is no `where` clause.
+- A type parameter may be bounded only in the function's type parameter list. There is no `where` clause for bounds, and the keyword `where` belongs to refined aliases ([§4.4.1](04-declarations.md#441-refined-aliases)).
 
 ## 8.5 Calling interface functions
 
@@ -164,6 +165,8 @@ pub fn total_area<T: Shape>(shapes: List<T>) -> Float {
 ```
 
 For a concrete type, the type's module function can always be called directly, for example `point::show(p)`.
+
+A call through a bound or a `dyn` value checks the refined aliases of the interface function's signature ([§4.4.1](04-declarations.md#441-refined-aliases)): its arguments before the call, with the message `precondition failed`, and its result after the call, with the message `postcondition failed` ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2526, D-2530). The caller knows the interface's signature, so it makes the check. A function that satisfies the interface need not repeat the aliases in its own signature ([§8.2](#82-satisfaction)).
 
 ### 8.5.1 Implementation (informative)
 

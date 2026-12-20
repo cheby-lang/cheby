@@ -45,7 +45,7 @@ Package visibility is the default, like Rust's `pub(package)`. `pub` makes an it
 
 `pub` and `priv` may appear on functions, types, aliases, constants and interfaces. Tests can be neither `pub` nor `priv` ([§4.7](#47-tests)).
 
-An item's signature must not mention a type less visible than the item itself (D-148, D-149), because code that can see the item could not name the type. So a `pub` item must not mention a type that is not `pub` (for example `pub fn make() -> Secret` where `Secret` is package-visible), and a package-visible item must not mention a `priv` type. Either is a compile error. The signature of a function is its parameter and return types and bounds, the signature of an alias is its definition, the signature of a constant is its declared type, and the signature of an interface is its embedded interfaces and its functions. Interfaces named in a signature, in bounds, `dyn` types and embeddings, count like types (D-488). An alias is transparent ([§4.4](#44-type-aliases)), so a signature that names an alias mentions the types the alias stands for, and the alias's own visibility does not matter: a `pub` function may use a `priv` alias of `Int` (D-488). The fields of a type count as its signature only where they are visible ([§4.3.4](#434-opacity-and-exposed)): a `pub exposed` type's fields must mention only `pub` types, a package-visible type's fields must not mention `priv` types, and a `pub` type without `exposed` may have fields of package-visible types, since its representation is hidden outside the package (D-198). Making such a type `exposed` later requires those field types to become `pub`.
+An item's signature must not mention a type less visible than the item itself (D-148, D-149), because code that can see the item could not name the type. So a `pub` item must not mention a type that is not `pub` (for example `pub fn make() -> Secret` where `Secret` is package-visible), and a package-visible item must not mention a `priv` type. Either is a compile error. The signature of a function is its parameter and return types and bounds, the signature of an alias is its definition, the signature of a constant is its declared type, and the signature of an interface is its embedded interfaces and its functions. Interfaces named in a signature, in bounds, `dyn` types and embeddings, count like types (D-488). An alias is transparent ([§4.4](#44-type-aliases)), so a signature that names an alias mentions the types the alias stands for, and the alias's own visibility does not matter: a `pub` function may use a `priv` alias of `Int` (D-488). A refined alias is the exception. A signature may name one only if the alias is at least as visible as the item, because the caller evaluates its condition and documentation shows it, so a `pub` function cannot take a `priv` refined alias ([§4.4.1](#441-refined-aliases)) (D-2529). The fields of a type count as its signature only where they are visible ([§4.3.4](#434-opacity-and-exposed)): a `pub exposed` type's fields must mention only `pub` types, a package-visible type's fields must not mention `priv` types, and a `pub` type without `exposed` may have fields of package-visible types, since its representation is hidden outside the package (D-198). Making such a type `exposed` later requires those field types to become `pub`.
 
 Unused items warn according to their visibility (D-152, D-080): an unused `priv` item always warns, an unused package-visible item warns when nothing in the package uses it, and a `pub` item never warns. What counts as a use is defined in [§13.8](13-tooling.md#138-diagnostics-and-warnings) (D-516).
 
@@ -141,13 +141,14 @@ decreases_clause = "decreases" expr ;
 - An `ensures` clause holds an irrefutable pattern, which binds the value the function returns as the pattern of a `case` arm binds its subject, and a condition of type `Bool` over the parameters and the pattern's bindings (D-2329). The function must make it hold. No form names an earlier value of a parameter, since no value changes (D-017).
 - The expression after `as` has type `String`. It is the message of a failed check, in place of the condition's source text ([§11.9](11-errors-and-panics.md#119-contracts)).
 - A function may have any number of `requires` and `ensures` clauses. Those of each kind are checked in the order written.
-- A `decreases` clause is read only by `cheby verify` ([§13.14.4](13-tooling.md#13144-functions-in-contracts)) (D-2351).
-- A top-level function, an `@external` function and a local named function ([§5.8](05-expressions.md#58-local-named-functions)) may carry clauses. A closure cannot (D-2336).
+- A `decreases` clause holds a measure: an expression of type `Int`, or a tuple of them compared lexicographically ([§3.14](03-types.md#314-ordering)) (D-2543). It is read only by `cheby verify` ([§13.14.4](13-tooling.md#13144-functions-in-contracts)) (D-2351).
+- A top-level function, an `@external` function and a local named function ([§5.8](05-expressions.md#58-local-named-functions)) may carry clauses. A closure cannot (D-2336). A refined alias among a function's parameter and return types adds a `requires` or an `ensures` clause to it ([§4.4.2](#442-where-a-refined-alias-is-checked)) (D-2523).
 - A `requires` clause sees the parameters, and an `ensures` clause also the bindings of its pattern. A contract may name only items that are visible wherever its function is, so the contract of a `pub` function names `pub` items only (D-2337). The caller evaluates a `requires` clause, and documentation shows the contract to every user.
+- A contract must not reach a foreign function other than those a constant may use, directly or through the functions it calls. The compiler checks this from the call graph ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2534).
 - A contract is type-checked in every build, and it is part of its function's signature in the module's interface ([§13.12.3](13-tooling.md#13123-interface-artifacts-and-recompilation)) (D-2340).
 - An `ensures` clause on a function that returns `Never` is a compile error, and so is any clause on `main`, which nothing calls (D-2340).
 
-A program does not evaluate contracts. `cheby test` and the REPL check them, and `cheby verify` proves them ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)) (D-2330, ADR-0097).
+Every build evaluates contracts: `cheby run`, `cheby build`, an executable, `cheby test` and the REPL, and a violated clause is a panic ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531, ADR-0106). `cheby verify` proves them, and a build leaves out each check that it proved ([§13.14](13-tooling.md#1314-verification)) (D-2536).
 
 ```cheby
 pub fn clamp(value: Int, low: Int, high: Int) -> Int
@@ -162,9 +163,11 @@ pub fn clamp(value: Int, low: Int, high: Int) -> Int
 }
 ```
 
-> **Open (OQ-04-7):** Whether a clause may stand on the line of the signature, and the body's `{` on the line of a clause. _Proposed:_ no. Each clause starts a line, and so does the body after clauses, which is the form `cheby fmt` gives (D-2343) and keeps a condition apart from the `{` that follows it.
+Each clause starts a line of its own, so a clause never stands on the line of the signature, and after clauses the body's `{` starts a line too. This keeps a condition apart from the `{` that follows it (D-2549).
 
-> **Open (OQ-04-8):** Contracts on the functions of an interface. _Proposed:_ none, until there is a rule for how a module that satisfies an interface structurally (D-020) honours them.
+A refined alias in the signature of an interface function is checked at each call through the interface ([§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2526).
+
+> **Open (OQ-04-8):** Contracts on the functions of an interface, beyond the refined aliases of their signatures. _Proposed:_ none, until there is a rule for how a module that satisfies an interface structurally (D-020) honours them.
 
 ## 4.3 Type declarations
 
@@ -267,7 +270,9 @@ invariant_clause = "invariant" pattern "=>" expr [ "as" expr ] ;
 
 - The pattern is irrefutable and binds a value of the type. A type with several variants takes a name. The condition has type `Bool`, and the expression after `as` has type `String`, as in a contract ([§4.2.2](#422-contracts)).
 - The invariant of a type that is opaque outside its package is private to the package and may use the type's constructors and fields. The invariant of an `exposed` type may name only `pub` items, as the contract of a `pub` function does (D-2337).
-- An invariant is type-checked in every build (D-2340). A program does not evaluate it. `cheby test` and the REPL check it at every construction of a value of the type, and `cheby verify` proves it there ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)).
+- An invariant is type-checked in every build (D-2340). Every build checks it at each construction of a value of the type, by a constructor or a record update, and `cheby verify` proves it there ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)) (D-2531).
+- An invariant must not reach a foreign function, as a contract must not ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2534).
+- A field whose type is a refined alias adds a check at each construction too ([§4.4.2](#442-where-a-refined-alias-is-checked)) (D-2523).
 
 A value never changes (D-017), so an invariant that held when a value was built holds as long as the value lives.
 
@@ -279,12 +284,12 @@ pub type Limit {
   invariant Limit(seconds) => seconds >= 0
 ```
 
-> **Open (OQ-04-9):** The line an invariant stands on, and the form `cheby fmt` gives it. _Proposed:_ the line after the body's `}`, indented by two spaces, as a function's clauses are.
+An invariant stands on the line after the type body's `}`, which `cheby fmt` indents by two spaces, as it indents a function's clauses (D-2549).
 
 ## 4.4 Type aliases
 
 ```ebnf
-alias_decl  = [ visibility ] "type" UPPER [ plain_params ] "=" type ;
+alias_decl  = [ visibility ] "type" UPPER [ plain_params ] "=" type [ [ NL ] refinement ] ;   (* refinement: §4.4.1 *)
 ```
 
 A type alias gives another name to an existing type (D-081). The alias is transparent: it is the same type as its definition, interchangeable everywhere, and it satisfies the same interfaces. An alias may have type parameters, which must all be used in the definition. An alias must not refer to itself, directly or indirectly.
@@ -304,6 +309,86 @@ pub type UserId {
 
 `exposed` is not allowed on aliases.
 
+### 4.4.1 Refined aliases
+
+```ebnf
+refinement  = "where" pattern "=>" expr [ "as" expr ] ;
+```
+
+An alias whose definition is followed by `where` is a **refined alias**. Its condition says which values of the aliased type the alias stands for (D-2521).
+
+```cheby
+import std::list
+
+/// A port that a server can listen on.
+pub type Port = Int where p => p > 0 && p < 65_536
+
+/// A list with at least one item.
+pub type NonEmpty<T> = List<T> where items => !list::is_empty(items)
+
+/// A port that needs no privileges.
+pub type UserPort = Port where p => p >= 1024 as "a port below 1024 needs privileges"
+
+/// A share of a whole.
+pub type Fraction = Float
+  where f => f >= 0.0 && f <= 1.0 as "a fraction lies between 0 and 1, both included"
+```
+
+- The pattern is irrefutable and binds a value of the aliased type. The condition has type `Bool`, and the expression after `as` has type `String`. The message replaces the condition's source text in a failed check, as in a contract ([§4.2.2](#422-contracts)) (D-2521).
+- The `where` stands on the alias's line, or starts the next one ([§13.7](13-tooling.md#137-formatter)) (D-2549).
+- A refined alias is transparent, as every alias is. `Port` and `Int` are one type, and a value of either fits where the other is expected. Inference has no subtyping (D-235), so a condition never changes what type-checks (D-2521). It adds checks at the places where a program writes the alias ([§4.4.2](#442-where-a-refined-alias-is-checked)), and nowhere else: a value that passes through a binding without a written type is not checked there.
+- A refined alias may have type parameters, as any alias may (D-081, D-2527).
+- A refined alias whose definition is a refined alias checks both conditions, the inner one first. So a `UserPort` is checked against the condition of `Port`, then against its own (D-2527).
+- The condition may name only items that are visible wherever the alias is visible, so the condition of a `pub` alias names `pub` items only. A signature may name a refined alias only if the alias is at least as visible as the item ([§4.1.3](#413-visibility)) (D-2529). The caller evaluates the check, as it evaluates a `requires` clause, and documentation shows the condition to every user.
+- The condition must not reach a foreign function, as a contract must not ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2534).
+- The condition is type-checked in every build, and it is part of the alias's definition in the module's interface ([§13.12.3](13-tooling.md#13123-interface-artifacts-and-recompilation)) (D-2340, D-2528).
+
+What a refined alias checks is defined by its translation into `requires` and `ensures` clauses, invariants, assertions and wrappers, which the next sections give. No rule of the type system changes (D-2528). Every build makes these checks and leaves out those that `cheby verify` proved ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)) (D-2531, D-2536).
+
+### 4.4.2 Where a refined alias is checked
+
+A refined alias is checked where a value crosses a type that the program writes (D-2523):
+
+| The alias is written as                                                              | What it adds                                                                          |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| the type of a parameter of a top-level, `@external` or local named function          | a `requires` clause of the function                                                   |
+| the return type of such a function                                                   | an `ensures` clause of the function                                                   |
+| the type of a field                                                                  | a check at every construction, as an invariant is checked ([§4.3.5](#435-invariants)) |
+| the type annotation of a `let` ([§5.2](05-expressions.md#52-let-bindings))           | an `assert` of the bound value                                                        |
+| the type of a closure's parameter ([§5.7](05-expressions.md#57-anonymous-functions)) | a check when the closure is entered                                                   |
+| the declared type of a constant ([§4.5](#45-constants))                              | a check when the constant is evaluated, whose failure is a compile error              |
+
+The functions in the first two rows are those that may carry contracts (D-2336). A closure carries none, so its parameters are checked when it is entered instead.
+
+A refined alias in the signature of an interface function is checked at each call through the interface, through a bound or a `dyn` value: the arguments before the call and the result after it ([§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2526). It does not change which types satisfy the interface ([§8.2](08-interfaces.md#82-satisfaction)).
+
+A failed check panics with the message of the check it stands for: `precondition failed` for a parameter or a wrapper's argument, `postcondition failed` for a return type or the result of a call through an interface, `invariant failed` for a field, and `assertion failed` for a `let` or a closure's parameter. The message names the alias and its condition ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2530).
+
+```cheby
+/// A port that a server can listen on.
+pub type Port = Int where p => p > 0 && p < 65_536
+
+/// The port after `port`.
+pub fn next_port(port: Port) -> Port {
+  port + 1
+}
+```
+
+_Example:_ `next_port(0)` panics at the call with `precondition failed: Port: p > 0 && p < 65_536`. `next_port(65_535)` computes `65_536` and panics with `postcondition failed` and the same text.
+
+### 4.4.3 Inside data and function types
+
+A refined alias inside another type, at one of the places of [§4.4.2](#442-where-a-refined-alias-is-checked), is checked by walking the value (D-2524): the elements of a `List` or a `Set`, the keys and values of a `Map`, the fields of a tuple, and the fields of a named type that hold its type arguments, such as the value in a `Some` or an `Ok`. So a parameter of type `List<Port>` checks every element of its argument, and a failure names the element, such as `element 3 of ports` ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2530).
+
+The walk runs in every build and takes time in proportion to the size of the value. A function that recurs on the tail of a `List<Port>` parameter therefore checks the rest of the list at every step, and its time grows with the square of the list's length, unless `cheby verify` proved the check ([§13.14](13-tooling.md#1314-verification)) (D-2524, D-2536).
+
+A function value that crosses a written function type with a refined alias among its parameter types is wrapped in a closure that checks the arguments and then tail-calls the value (D-2525):
+
+- The wrapper checks only the arguments, so a call through the value stays a tail call ([§5.15.3](05-expressions.md#5153-guaranteed-tail-calls)). A refined result type is not checked by the wrapper. The result is checked where it next crosses a written type.
+- A value already wrapped for the same function type is not wrapped again. So a callback that a recursion passes down is checked once per call, not once per level.
+- A crossing that `cheby verify` proved is not wrapped (D-2536). The release profile may fold a wrapper into a closure that it knows ([§13.12.5](13-tooling.md#13125-build-profiles)) (D-1770).
+- A function value inside data, such as in a `List<fn(Port) -> Nil>`, is wrapped by building the data again around the wrapped values.
+
 ## 4.5 Constants
 
 ```ebnf
@@ -317,6 +402,7 @@ The initializer is an ordinary expression, evaluated **at compile time** (D-090)
 - It may call ordinary Cheby functions, including functions from other modules and packages.
 - The compiler runs it with the JIT and embeds the resulting value in the program. It is never evaluated at run time.
 - If evaluation panics, it is a compile error that shows the panic.
+- When the declared type is a refined alias, or holds one where [§4.4.3](#443-inside-data-and-function-types) walks a value, the value is checked when the constant is evaluated, and a failed check is a compile error in every build (D-2523, D-2524).
 - If evaluation reaches an IO operation, a fiber or channel operation, or an `@external` function, it is a compile error (D-090). Effects are untracked (D-016), so this is detected during evaluation, not by the type checker. The exception is the effect-free kernels of `std::list`, `std::map`, `std::set`, `std::string` and `std::bytes` (D-360), and of the numeric modules `std::int`, `std::float`, `std::f32` and the sized integer modules, so `const label: String = "{n}"` works (D-537), and the one kernel of `std::option`, which only panics, so a failing `option::expect` or `result::expect` in an initializer panics there as a failing `let assert` does (D-1660). The compiler runs them itself.
 - Implementations must limit the time and memory that evaluation may use and report a compile error when a limit is exceeded ([§13.9](13-tooling.md#139-compile-time-evaluation)).
 - A constant that exists on JS, meaning that its targets intersected with the package's targets ([§12.6](12-targets-and-ffi.md#126-target-specific-code)) contain `js`, must not hold an `Int` outside the JS safe-integer range anywhere in its value. Such a value is a compile error (D-037, D-540, ADR-0027). Constants restricted to native, such as `int::max_value`, are never checked, because they never reach JS (D-540). The initializer's own `Int` literals are not checked against that range, because it runs on the host (D-511). _Note:_ the reference implementation walks a graph of the constant's type with at most 65,536 nodes. Only a type that grows as it unfolds, through polymorphic recursion, can reach that bound, and an `Int` inside the types past it is not checked (D-619).

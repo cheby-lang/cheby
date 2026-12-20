@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0106
 date: 2026-12-16
 log: D-2330
 ---

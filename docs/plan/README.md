@@ -656,7 +656,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2466    | M5 is done, read on Linux x86-64 and in CI; `tests/milestone` names M6                              |
 | D-2467    | M6 ends at the candidate `v1.0.0-rc.1`; a new M7 holds the proofs, `cheby verify` and 1.0           |
 | D-2468    | Contracts, `cheby verify`, the `std::json` redesign and capabilities gate 1.0                       |
-| D-2469    | Contracts, capabilities and the JSON redesign are built in M6, `cheby verify` in M7                 |
+| D-2469    | ~~Contracts, capabilities and the JSON redesign in M6, `cheby verify` in M7~~ Superseded by D-2535  |
 | D-2470    | Windows is built on the user's x86-64 machine, a Rex host; aarch64 is read from CI                  |
 | D-2471    | `cheby build` needs no C compiler, linker or SDK installed, on all five platforms (ADR-0102)        |
 | D-2472    | lld is one pinned executable embedded in `cheby`, written to the cache; a stop above 20 MB          |
@@ -704,6 +704,44 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2514    | A missing capability is reported at the name, a missing grant at the root manifest with its chain   |
 | D-2515    | Capabilities are not effects: types are unchanged, and the Lean model gets no rule                  |
 | D-2516    | M6's F2 is seven packages, F2.1 to F2.7, about 9.5 of M3's size                                     |
+| D-2521    | Refinement types are refined aliases, `type Port = Int where p => …`, transparent (ADR-0105)        |
+| D-2522    | `where` becomes a keyword                                                                           |
+| D-2523    | A refined alias checks parameters, returns, fields, annotated lets, closure parameters, constants   |
+| D-2524    | Refinements inside data are checked by walking the value, in every build                            |
+| D-2525    | Function values crossing a refined function type are wrapped; arguments only, never twice           |
+| D-2526    | A call through an interface checks the refined aliases of its signature; satisfaction unchanged     |
+| D-2527    | Refined aliases may be generic, and a refined alias of one checks both conditions                   |
+| D-2528    | Refined aliases are defined by translation into contracts and wrappers; no new type rule            |
+| D-2529    | A refined alias is as visible as the signatures that use it, and so is its condition                |
+| D-2530    | Refinement checks fail with the contract messages of D-2339, with the alias and a path              |
+| D-2531    | Contracts are checked in every build; proved checks are left out (ADR-0106)                         |
+| D-2532    | `requires` is checked by the caller and `ensures` at the return, in every package                   |
+| D-2533    | A non-self tail call out of a function with `ensures` skips the check                               |
+| D-2534    | A contract must not reach an external, checked statically through interfaces                        |
+| D-2535    | `cheby verify` is built in M6 with contracts, refined aliases, capabilities and `std::json`         |
+| D-2536    | Builds leave out the checks that `cheby verify` proved, and never run the solver                    |
+| D-2537    | `cheby.proofs`: sorted text, one hashed line per proved obligation, committed                       |
+| D-2538    | Dependencies' proof files are trusted like their code                                               |
+| D-2539    | The solver is Z3                                                                                    |
+| D-2540    | Z3 comes from a mirror in `cheby-lang`'s releases, SHA-256 pinned in `cheby`                        |
+| D-2541    | `[verify]` holds `modules`, `level` and, for the strict level, `target`                             |
+| D-2542    | `cheby verify` exits with 0 when everything is proved and 1 otherwise                               |
+| D-2543    | A `decreases` measure is an `Int` or a tuple of them; mutual recursion needs one per function       |
+| D-2544    | The prover models std's arithmetic for the strict level; std writes no overflow clauses             |
+| D-2545    | The prover models the higher-order functions of std's collections (ADR-0107)                        |
+| D-2546    | In a verified module, a refined function type is assumed by the closure and proved at calls         |
+| D-2547    | A failed proof with literal values is printed as a `test` block                                     |
+| D-2548    | The panics `cheby verify` rules out, OQ-13-9 as proposed with contract checks                       |
+| D-2549    | `cheby fmt` forms of clauses, invariants and refined aliases; OQ-04-7 and OQ-04-9 settled           |
+| D-2550    | M6 grows by about 14 to 20 packages of M3's size for this session                                   |
+| D-2551    | Proved checks are left out of `cheby test` and the REPL too. Supersedes D-2355                      |
+| D-2552    | A tail call through an interface skips the check of a refined result                                |
+| D-2553    | In verified modules, functions with refined parameters are values only where covered                |
+| D-2554    | Wrapper and interface checks fail at the call; others at the written type                           |
+| D-2555    | Refined parameters and fields are checked before written clauses and invariants                     |
+| D-2556    | Annotations in `let assert`, `let guard` and `use` are checked as in `let`                          |
+| D-2557    | A call through a value inside a contract counts as reaching an external                             |
+| D-2558    | `cheby.proofs` hashes an encoding version, not Z3's; builds warn on their own stale lines           |
 
 ## Open questions
 

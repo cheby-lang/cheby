@@ -232,7 +232,7 @@ A `Never` operand of a binary operator converts to the other operand's type, lik
 
 User-defined types are declared with `type` ([§4.3](04-declarations.md#43-type-declarations)). Each declaration introduces a new nominal type: two declarations with the same shape are different types.
 
-A type alias `type UserId = Int` gives another name to an existing type (D-081). The alias and the aliased type are the same type and are interchangeable everywhere ([§4.4](04-declarations.md#44-type-aliases)).
+A type alias `type UserId = Int` gives another name to an existing type (D-081). The alias and the aliased type are the same type and are interchangeable everywhere ([§4.4](04-declarations.md#44-type-aliases)). A refined alias, `type Port = Int where p => p > 0 && p < 65_536`, is still the same type as its definition. Its condition adds checks at the places where a program writes the alias, and changes nothing that type-checks ([§4.4.1](04-declarations.md#441-refined-aliases)) (D-2521).
 
 ## 3.12 Generics and type inference
 

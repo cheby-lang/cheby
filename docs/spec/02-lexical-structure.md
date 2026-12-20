@@ -50,13 +50,13 @@ Identifiers are ASCII only (D-127). A non-ASCII letter in an identifier is a com
 
 ## 2.4 Keywords
 
-The following words are keywords and cannot be used as `LOWER` identifiers (D-1342, D-2338):
+The following words are keywords and cannot be used as `LOWER` identifiers (D-1342, D-2338, D-2522):
 
 ```
 as        assert    case      const     decreases dyn       else
 ensures   exposed   fn        guard     import    interface invariant
 let       panic     priv      pub       requires  test      todo
-type      use       when
+type      use       when      where
 ```
 
 The following words are also reserved, although Cheby gives them no meaning (D-128, D-240, D-2338):
@@ -64,7 +64,7 @@ The following words are also reserved, although Cheby gives them no meaning (D-1
 ```
 if        for       while     loop      break     continue  return
 mut       impl      trait     struct    enum      match     async
-await     macro     self      super     where     yield     go
+await     macro     self      super     yield     go
 pure      ghost     lemma     forall
 ```
 
