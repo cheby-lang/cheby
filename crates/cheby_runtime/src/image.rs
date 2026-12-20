@@ -1599,8 +1599,8 @@ fn located(strings: &[u8], path: u32, line: u32, column: u32) -> Option<String> 
 
 /// The inline scopes of `record` (D-2607), checked: each name and path in
 /// the string table or [`NO_STRING`], each parent before its child, no
-/// unknown flag. The names point into the record ([`FunctionName`]), as
-/// its functions' do.
+/// unknown flag. The names point into the record, as its functions' do
+/// ([`FunctionName`](locate::FunctionName)).
 fn inlined_scopes(index: usize, record: &ModuleRecord) -> Result<Arc<[InlinedDesc]>, ImageError> {
     let entries = record
         .inlined
