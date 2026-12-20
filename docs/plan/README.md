@@ -775,6 +775,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2614    | The scheduler's TLA+ model in `docs/models/scheduler`, one model of the four parts                  |
 | D-2616    | TLC 1.8.0 pinned by hash, run by `cargo xtask tla` in the nightly workflow                          |
 | D-2617    | Mutations and D-1321's limits are model checks that must fail                                       |
+| D-2636    | A `cheby_driver` test holds std's `@std_capability` marks to D-2502's table and pages               |
+| D-2637    | Tests name their capabilities: `// @capabilities:` in single-file UI and LSP tests                  |
+| D-2638    | `cheby new` writes `capabilities = []`                                                              |
 
 ## Open questions
 
