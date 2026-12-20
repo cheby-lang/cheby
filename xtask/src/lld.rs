@@ -125,8 +125,15 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let top = format!("llvm-project-{LLVM_VERSION}.src");
     let src = work.join(&top);
     if !src.join("llvm").join("CMakeLists.txt").is_file() {
+        // `tar` runs in the work directory with a relative name where it
+        // can: GNU tar reads `D:\…` as a remote host's file.
+        let name = if tarball.parent() == Some(work.as_path()) {
+            PathBuf::from(&tarball_name)
+        } else {
+            tarball.clone()
+        };
         let mut tar = Command::new("tar");
-        tar.arg("-xf").arg(&tarball).arg("-C").arg(&work);
+        tar.current_dir(&work).arg("-xf").arg(name);
         tar.args(TREES.map(|tree| format!("{top}/{tree}")));
         status(&mut tar, "tar")?;
     }
