@@ -52,7 +52,9 @@ pub fn translate(
     opts: &CodegenOptions,
 ) -> Result<ir::Function, CodegenError> {
     let id = decls.func(func.key)?.id;
-    build(unit, func, decls, opts, id, |t| t.run(EntryCheck::Frame))
+    build(unit, func, decls, opts, id, true, |t| {
+        t.run(EntryCheck::Frame)
+    })
 }
 
 /// Translates `func` as the unchecked inner body `inner` of a function
@@ -70,7 +72,9 @@ pub(crate) fn translate_large_frame_body(
     opts: &CodegenOptions,
     inner: FuncId,
 ) -> Result<ir::Function, CodegenError> {
-    build(unit, func, decls, opts, inner, |t| t.run(EntryCheck::None))
+    build(unit, func, decls, opts, inner, true, |t| {
+        t.run(EntryCheck::None)
+    })
 }
 
 /// Translates the small outer function of `func`, whose body `inner` has a
@@ -90,7 +94,7 @@ pub(crate) fn translate_large_frame_outer(
     frame_size: u32,
 ) -> Result<ir::Function, CodegenError> {
     let id = decls.func(func.key)?.id;
-    build(unit, func, decls, opts, id, |t| {
+    build(unit, func, decls, opts, id, false, |t| {
         t.outer_entry(frame_size, inner)
     })
 }
@@ -138,18 +142,36 @@ fn tag_scopes(clif: &mut ir::Function, func: &Function) {
 }
 
 /// A CLIF function named `id` with `func`'s signature, its body made by
-/// `body`.
+/// `body`. With `vars`, the values of `func`'s source bindings carry value
+/// labels in debug code (D-2646), so compiling records where each lives.
 fn build(
     unit: &MirModule,
     func: &Function,
     decls: &Decls,
     opts: &CodegenOptions,
     id: FuncId,
+    vars: bool,
     body: impl FnOnce(&mut Translator<'_, '_>) -> Result<(), CodegenError>,
 ) -> Result<ir::Function, CodegenError> {
     let decl = decls.func(func.key)?;
     let mut clif =
         ir::Function::with_name_signature(ir::UserFuncName::user(0, id.as_u32()), decl.sig.clone());
+    let labeled = if vars && labels_vars(func, opts) {
+        // D-2646: value labels change no code, only what compiling records.
+        clif.collect_debug_info();
+        let mut labeled = vec![false; func.locals.len()];
+        for var in &func.positions.vars {
+            if let Some(slot) = usize::try_from(var.local.as_u32())
+                .ok()
+                .and_then(|n| labeled.get_mut(n))
+            {
+                *slot = true;
+            }
+        }
+        labeled
+    } else {
+        Vec::new()
+    };
     let mut fctx = FunctionBuilderContext::new();
     let builder = FunctionBuilder::new(&mut clif, &mut fctx);
     let mut t = Translator {
@@ -177,6 +199,7 @@ fn build(
         next_scalar_head: None,
         uncons_scalar: None,
         self_loop: None,
+        labeled,
     };
     body(&mut t)?;
     t.b.seal_all_blocks();
@@ -273,6 +296,16 @@ pub(crate) struct Translator<'a, 'f> {
     /// ([`Translator::self_call`]): the block after the entry block that
     /// takes the parameters after `ctx` and makes the entry check.
     self_loop: Option<ir::Block>,
+    /// Whether each MIR local, by index, holds a source binding whose value
+    /// takes a value label (D-2646); empty when none does.
+    labeled: Vec<bool>,
+}
+
+/// Whether the values of `func`'s source bindings take value labels
+/// (D-2646): in debug code only, where nothing is optimized, and only
+/// when the function has any.
+fn labels_vars(func: &Function, opts: &CodegenOptions) -> bool {
+    opts.profile == cheby_mir::Profile::Debug && !func.positions.vars.is_empty()
 }
 
 /// Where a Cheby-ABI call goes: a known function, or an address with a
@@ -1007,6 +1040,16 @@ impl Translator<'_, '_> {
             return Err(CodegenError::ice(format!(
                 "MIR local {local:?} is defined more than once"
             )));
+        }
+        // D-2646: a source binding's value is labeled by its local.
+        if usize::try_from(local.as_u32())
+            .ok()
+            .and_then(|n| self.labeled.get(n))
+            .copied()
+            .unwrap_or(false)
+        {
+            self.b
+                .set_val_label(value, ir::ValueLabel::from_u32(local.as_u32()));
         }
         Ok(())
     }

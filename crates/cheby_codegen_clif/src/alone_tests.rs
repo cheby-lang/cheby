@@ -1110,6 +1110,7 @@ fn alone_check_accepts_only_generated_imports() {
         call_sites: Vec::new(),
         cheby_abi: true,
         srclocs: Vec::new(),
+        value_labels: None,
     };
     let pc = text_kinds()[0];
     let imported = ModuleRelocTarget::user(1, slot.as_u32());
