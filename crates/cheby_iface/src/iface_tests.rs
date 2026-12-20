@@ -57,6 +57,7 @@ fn type_sig(ctors: &[u32], exposed: bool) -> ItemSig {
         exposed,
         home: None,
         hooks: None,
+        invariant: None,
     })
 }
 
@@ -172,6 +173,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
+                contract: None,
             }),
         ),
         // 1: a test, left out.
@@ -210,6 +212,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                         hash: g.names.intern("hash_handle"),
                         debug: g.names.intern("debug_handle"),
                     }),
+                    invariant: None,
                 }),
             )
         },
@@ -279,6 +282,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     call_site_counts: false,
                     kernel: None,
                     js_kernel: None,
+                    contract: None,
                 }),
             )
         },
@@ -329,6 +333,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: true,
                 kernel: None,
                 js_kernel: None,
+                contract: None,
             }),
         ),
         // 11: a function whose signature had an error.

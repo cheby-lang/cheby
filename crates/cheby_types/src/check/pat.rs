@@ -38,6 +38,10 @@ pub(crate) enum PatSite {
     Param,
     /// A `use` binder (§5.10).
     UseBinder,
+    /// The pattern of an `ensures` clause (D-2329).
+    Ensures,
+    /// The pattern of a type's invariant (D-2335).
+    Invariant,
 }
 
 impl PatSite {
@@ -49,6 +53,8 @@ impl PatSite {
             Self::CaseArm => "its subject",
             Self::Param => "the parameter",
             Self::UseBinder => "the value the function passes to the rest of the block",
+            Self::Ensures => "the function's result",
+            Self::Invariant => "a value of the type",
         }
     }
 }

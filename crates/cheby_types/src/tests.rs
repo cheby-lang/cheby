@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use cheby_diag::{Diagnostic, SourceMap};
 use cheby_iface::{
-    DefId, DepView, Globals, InterfaceSet, ItemSig, ModuleInfo, ModuleTable, PackageId, Ty, TyKind,
-    builtin,
+    DefId, DepView, Globals, InterfaceSet, ItemSig, ModuleInfo, ModuleTable, Namespace, PackageId,
+    Ty, TyKind, builtin,
 };
 use cheby_package::ModulePath;
 use cheby_resolve::{ResolveInput, StdCatalog, resolve_module};
@@ -558,6 +558,52 @@ fn interface_hash_ignores_bodies_and_private_items() {
     assert_eq!(ha, hd);
     // Byte-stable across two builds.
     assert_eq!(ha, build(&[("", a)]).iface("app").hash);
+}
+
+/// A contract is part of its function's interface, and an invariant of
+/// its type's: their text, each line trimmed and joined by one space, and
+/// the name of the check that callers call, so editing a clause changes the
+/// interface hash and re-indenting one does not (D-2340, D-2622, D-2630).
+#[test]
+fn contracts_are_in_the_interface() {
+    let src = |requires: &str| {
+        format!(
+            "//! Test.\n\npub fn half(n: Int) -> Int\n  requires {requires}\n  ensures h => h * 2 == n as \"odd\"\n{{\n  n / 2\n}}\n\npub type Even {{\n  Even(Int),\n}}\n  invariant Even(n) => n % 2 == 0\n"
+        )
+    };
+    let b = build(&[("", &src("n % 2 == 0"))]);
+    assert!(b.diags.is_empty(), "{:?}", b.messages());
+    let ItemSig::Fn(sig) = b.fn_sig("app", "half") else {
+        panic!("not a function");
+    };
+    let contract = sig.contract.as_ref().expect("a contract");
+    assert_eq!(&*contract.requires, [Box::<str>::from("n % 2 == 0")]);
+    assert_eq!(
+        &*contract.ensures,
+        [Box::<str>::from("h => h * 2 == n as \"odd\"")]
+    );
+    assert!(contract.decreases.is_none());
+    let check = contract.check.expect("a requires check");
+    assert_eq!(b.globals.names.get(check), "half$requires");
+    let even = b.def_in("app", Namespace::Type, "Even");
+    let ItemSig::Type(even) = &b
+        .set
+        .get(even.module)
+        .unwrap()
+        .item(even.index)
+        .unwrap()
+        .sig
+    else {
+        panic!("not a type");
+    };
+    let invariant = even.invariant.as_ref().expect("an invariant");
+    assert_eq!(&*invariant.text, "Even(n) => n % 2 == 0");
+    let hash = b.iface("app").hash;
+    assert_eq!(
+        hash,
+        build(&[("", &src("n % 2\n    == 0"))]).iface("app").hash
+    );
+    assert_ne!(hash, build(&[("", &src("n % 2 == 1"))]).iface("app").hash);
 }
 
 /// An error in a body is a body matter: the function's interface, its
@@ -1165,7 +1211,7 @@ fn values_convert_to_dyn_where_dyn_is_expected() {
     let ExprKind::DynCoerce { iface, dict, .. } = &coerced[0].kind else {
         panic!()
     };
-    let shape = b.def_in("app", cheby_iface::Namespace::Type, "Shape");
+    let shape = b.def_in("app", Namespace::Type, "Shape");
     assert_eq!(*iface, shape);
     assert!(matches!(dict, Dict::Impl { .. }), "{dict:?}");
     assert!(matches!(

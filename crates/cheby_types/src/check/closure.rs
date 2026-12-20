@@ -156,17 +156,29 @@ impl BodyCx<'_> {
             local,
             InferTy::Fn {
                 params: tys.into(),
-                ret: Box::new(ret),
+                ret: Box::new(ret.clone()),
             },
         )?;
         let Some(block) = f.body() else {
             self.errored = true;
             return Ok(None);
         };
+        // The clauses see the parameters and the bindings around the
+        // function (D-2337), and the function itself, as its body does.
         self.local_fns.push(local);
-        let body = self.block(block, ret_expected.as_ref());
+        let contract = self.contract(f.contract(), &ret);
+        let body = match contract {
+            Ok(contract) => self
+                .block(block, ret_expected.as_ref())
+                .map(|body| (body, contract)),
+            Err(ice) => Err(ice),
+        };
         self.local_fns.pop();
-        let body = body?;
+        let (body, contract) = body?;
+        let body = match contract {
+            Some(contract) => self.contracted(body, contract)?,
+            None => body,
+        };
         let id = self.push(
             ExprKind::LocalFn {
                 local,

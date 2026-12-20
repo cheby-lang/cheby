@@ -43,9 +43,9 @@ pub use ids::{
     BUILTIN_MODULE_NAME, DefId, DefIndex, ModuleId, ModuleInfo, ModuleTable, PackageId, ParamIdx,
 };
 pub use iface::{
-    AliasDef, BuiltinType, ConstSig, CtorFields, CtorSig, FnSig, IfaceItem, InterfaceDef,
-    InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, ParamSig, TypeDef, TypeDefKind, TypeHooks,
-    interface_fns, structure_visible,
+    AliasDef, BuiltinType, ConstSig, ContractSig, CtorFields, CtorSig, FnSig, IfaceItem,
+    InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleInterface, ParamSig,
+    TypeDef, TypeDefKind, TypeHooks, interface_fns, structure_visible,
 };
 pub use index::{Idx, IndexVec};
 pub use name::{Interner, Name, sym};

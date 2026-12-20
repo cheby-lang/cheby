@@ -221,6 +221,7 @@ fn implicit_uses(body: &thir::Body, out: &mut UseSink) {
             | ExprKind::List { .. }
             | ExprKind::Not(_)
             | ExprKind::Panic { .. }
+            | ExprKind::Contracted { .. }
             | ExprKind::Error => {}
         }
     }

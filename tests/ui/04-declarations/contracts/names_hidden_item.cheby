@@ -1,0 +1,45 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2337, D-2624
+//! A contract may name only items visible wherever its function is: the
+//! contract of a `pub` function names `pub` items only, and the
+//! invariant of an `exposed` type follows the same rule (§4.2.2, §4.3.5).
+
+fn limit() -> Int {
+  10
+}
+
+priv fn small(n: Int) -> Bool {
+  n < 100
+}
+
+pub fn within(n: Int) -> Int
+  requires n <= limit()
+  ensures result => small(result)
+{
+  n
+}
+
+/// A package function may name the package's own items.
+fn inside(n: Int) -> Int
+  requires n <= limit()
+{
+  n
+}
+
+pub exposed type Score {
+  Score(Int),
+}
+  invariant Score(points) => points <= limit()
+
+/// An opaque type's invariant is private to the package.
+pub type Level {
+  Level(Int),
+}
+  invariant Level(n) => small(n)
+
+fn main() {
+  let _ = within(1) + inside(2)
+  let _ = Score(3)
+  let _ = Level(4)
+}

@@ -1039,6 +1039,7 @@ impl BodyCx<'_> {
             | ExprKind::Interpolate { .. }
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
+            | ExprKind::Contracted { .. }
             | ExprKind::Error => None,
         };
         let mut diag = Diagnostic::new(codes::TYPE_ANNOTATION_NEEDED, "type annotation needed");

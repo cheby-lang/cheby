@@ -129,7 +129,7 @@ pub(crate) fn implementation(
             };
             nameable_interfaces(analyzed, view, head, cancel)?
         }
-        DefKind::Fn | DefKind::Const | DefKind::Test => return Ok(None),
+        DefKind::Fn | DefKind::Const | DefKind::Test | DefKind::Check => return Ok(None),
     };
     let mut out: Vec<NavTarget> = Vec::new();
     for def in found {

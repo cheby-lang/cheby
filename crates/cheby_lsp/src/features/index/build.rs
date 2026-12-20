@@ -197,7 +197,7 @@ const fn item_kind(kind: DefKind) -> NameKind {
         DefKind::Interface => NameKind::Interface,
         DefKind::InterfaceFn => NameKind::InterfaceFn,
         DefKind::Ctor => NameKind::Constructor,
-        DefKind::Test => NameKind::Test,
+        DefKind::Test | DefKind::Check => NameKind::Test,
     }
 }
 
@@ -886,7 +886,8 @@ impl<'s> Cx<'s> {
             | DefKind::Const
             | DefKind::Interface
             | DefKind::InterfaceFn
-            | DefKind::Test => index,
+            | DefKind::Test
+            | DefKind::Check => index,
         };
         let name = self.lookup(token.text()).ok_or(Unknown::NotRecorded)?;
         self.field_of(resolved.def_id(ty), name)

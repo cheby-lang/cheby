@@ -149,6 +149,7 @@ impl BodyCx<'_, '_> {
                 | ExprKind::Interpolate { .. }
                 | ExprKind::Panic { .. }
                 | ExprKind::DynCoerce { .. }
+                | ExprKind::Contracted { .. }
                 | ExprKind::Error => {}
             }
         }

@@ -95,7 +95,7 @@ fn index_holds_every_pub_item() {
                         assert_eq!(snapshot.find(&found.key), Some(SymbolTarget::Item(def)));
                     }
                 }
-                DefKind::Test => assert!(found.is_none(), "a test of {path}"),
+                DefKind::Test | DefKind::Check => assert!(found.is_none(), "a test of {path}"),
                 DefKind::Ctor | DefKind::InterfaceFn => {
                     let name = names.get(item.name);
                     if !public {

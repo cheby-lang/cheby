@@ -1,0 +1,24 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2329, D-2335
+//! The pattern of an `ensures` clause and of an invariant is irrefutable
+//! (§4.2.2, §4.3.5).
+
+import std::list
+
+fn first(items: List<Int>) -> Option<Int>
+  ensures Some(n) => n > 0
+{
+  list::first(items)
+}
+
+type Shape {
+  Circle(Float),
+  Square(Float),
+}
+  invariant Circle(r) => r >= 0.0
+
+fn main() {
+  let _ = first([1])
+  let _ = Square(1.0)
+}

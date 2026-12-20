@@ -601,6 +601,8 @@ impl Snapshot {
                 Symbol::item(module, SymbolNs::Type, name)
             }
             DefKind::Test => Symbol::item(module, SymbolNs::Test, name),
+            // A contract's check has no name in the source (D-2622).
+            DefKind::Check => return None,
             DefKind::InterfaceFn => {
                 let parent = iface.item(item.parent?)?;
                 Symbol::interface_fn(module, names.get(parent.name), name)

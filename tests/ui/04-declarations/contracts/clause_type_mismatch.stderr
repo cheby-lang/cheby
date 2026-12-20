@@ -1,0 +1,12 @@
+error[E0047]: mismatched types
+ --> tests/ui/04-declarations/contracts/clause_type_mismatch.cheby:8:12
+  |
+8 |   requires n
+  |            ^ expected `Bool`, found `Int`
+
+error[E0047]: mismatched types
+ --> tests/ui/04-declarations/contracts/clause_type_mismatch.cheby:9:40
+  |
+9 |   ensures result => result * 2 == n as 404
+  |                                        ^^^ expected `String`, found `{integer}`
+

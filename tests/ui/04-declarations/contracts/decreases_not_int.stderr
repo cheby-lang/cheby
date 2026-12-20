@@ -1,0 +1,16 @@
+error[E0047]: a `decreases` measure must be an `Int` or a tuple of `Int`s, found `List<Int>`
+ --> tests/ui/04-declarations/contracts/decreases_not_int.cheby:7:13
+  |
+7 |   decreases items
+  |             ^^^^^ this has type `List<Int>`
+  |
+  = help: measure the recursion with an `Int` that each call makes smaller, or a tuple of them compared in order (D-2543)
+
+error[E0047]: a `decreases` measure must be an `Int` or a tuple of `Int`s, found `(String, Int)`
+  --> tests/ui/04-declarations/contracts/decreases_not_int.cheby:16:13
+   |
+16 |   decreases (text, at)
+   |             ^^^^^^^^^^ this has type `(String, Int)`
+   |
+   = help: measure the recursion with an `Int` that each call makes smaller, or a tuple of them compared in order (D-2543)
+

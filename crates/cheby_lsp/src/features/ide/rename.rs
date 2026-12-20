@@ -696,7 +696,8 @@ fn std_api(
         | DefKind::Interface
         | DefKind::InterfaceFn
         | DefKind::Ctor
-        | DefKind::Test => Ok(()),
+        | DefKind::Test
+        | DefKind::Check => Ok(()),
     }
 }
 
@@ -1074,7 +1075,8 @@ fn coupling(
             | DefKind::Const
             | DefKind::Interface
             | DefKind::Ctor
-            | DefKind::Test,
+            | DefKind::Test
+            | DefKind::Check,
         )
         | None => {}
     }
@@ -1167,7 +1169,8 @@ fn record_twin(snapshot: &Snapshot, def: DefId) -> Option<DefId> {
         | DefKind::Const
         | DefKind::Interface
         | DefKind::InterfaceFn
-        | DefKind::Test => None,
+        | DefKind::Test
+        | DefKind::Check => None,
     }
 }
 
@@ -1303,12 +1306,16 @@ fn namesake(snapshot: &Snapshot, def: DefId) -> Option<Namesakes> {
     let is_type = match item.kind {
         DefKind::Type | DefKind::Alias | DefKind::Interface => true,
         DefKind::Ctor => false,
-        DefKind::Fn | DefKind::Const | DefKind::InterfaceFn | DefKind::Test => return None,
+        DefKind::Fn | DefKind::Const | DefKind::InterfaceFn | DefKind::Test | DefKind::Check => {
+            return None;
+        }
     };
     let other = |kind: DefKind| match kind {
         DefKind::Type | DefKind::Alias | DefKind::Interface => !is_type,
         DefKind::Ctor => is_type,
-        DefKind::Fn | DefKind::Const | DefKind::InterfaceFn | DefKind::Test => false,
+        DefKind::Fn | DefKind::Const | DefKind::InterfaceFn | DefKind::Test | DefKind::Check => {
+            false
+        }
     };
     // A type's own constructor first, which D-1718's text names.
     let (found, _) = iface
@@ -1385,7 +1392,8 @@ fn shared_import(index: Index<'_>, entry: &SymbolEntry, old: &str) -> Result<(),
             | DefKind::Fn
             | DefKind::Const
             | DefKind::InterfaceFn
-            | DefKind::Test,
+            | DefKind::Test
+            | DefKind::Check,
         )
         | None => "type",
     };

@@ -218,7 +218,8 @@ impl<'s> Printer<'s> {
             | DefKind::Const
             | DefKind::Interface
             | DefKind::InterfaceFn
-            | DefKind::Test => None,
+            | DefKind::Test
+            | DefKind::Check => None,
         };
         let structure = match type_item {
             Some(ty) if matches!(ty.sig, ItemSig::Type(_)) => {
@@ -269,7 +270,7 @@ pub(crate) fn hides_prelude(
     let ns = match item.kind {
         DefKind::Type | DefKind::Alias | DefKind::Interface => Namespace::Type,
         DefKind::Ctor | DefKind::Fn | DefKind::Const | DefKind::InterfaceFn => Namespace::Value,
-        DefKind::Test => return false,
+        DefKind::Test | DefKind::Check => return false,
     };
     if ns == Namespace::Type
         && generics.is_some_and(|g| g.params.iter().any(|param| param.name == item.name))

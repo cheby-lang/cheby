@@ -410,7 +410,7 @@ const fn kind_name(kind: DefKind) -> &'static str {
         DefKind::Interface => "interface",
         DefKind::InterfaceFn => "interface_fn",
         DefKind::Ctor => "constructor",
-        DefKind::Test => "test",
+        DefKind::Test | DefKind::Check => "test",
     }
 }
 

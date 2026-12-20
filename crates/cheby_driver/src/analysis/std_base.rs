@@ -494,7 +494,8 @@ impl Reader<'_> {
             | DefKind::Interface
             | DefKind::InterfaceFn
             | DefKind::Ctor
-            | DefKind::Test => Vec::new(),
+            | DefKind::Test
+            | DefKind::Check => Vec::new(),
         };
         let initializer = match (item.kind, source) {
             (DefKind::Const, Some((tree, item_def))) => initializer(tree, item_def),

@@ -376,6 +376,7 @@ impl<'a> Locator<'a> {
                 DefKind::Fn
                 | DefKind::InterfaceFn
                 | DefKind::Test
+                | DefKind::Check
                 | DefKind::Type
                 | DefKind::Alias
                 | DefKind::Interface

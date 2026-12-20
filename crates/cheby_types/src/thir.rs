@@ -88,6 +88,23 @@ pub struct FnDef {
     /// entry, D-137, D-448): what the entry thunk needs that only the
     /// checker can resolve.
     pub entry: Option<EntryInfo>,
+    /// The check of the function's `requires` clauses (D-2622), which
+    /// [`crate::check_bodies`] moves into [`Module::fns`]: always `None`
+    /// there.
+    pub requires_check: Option<Box<FnDef>>,
+    /// For the check of a contract or an invariant, what it checks, so
+    /// reachability follows the calls and constructions that call it.
+    pub check_of: Option<CheckOf>,
+}
+
+/// What a contract's check checks (D-2622).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckOf {
+    /// The `requires` clauses of this function, which its callers call.
+    Requires(DefId),
+    /// The invariant of the type of these constructors, which each
+    /// construction calls.
+    Invariant(Box<[DefId]>),
 }
 
 /// A module constant (C13).
@@ -334,6 +351,16 @@ pub enum ExprKind {
         iface: DefId,
         dict: Dict,
     },
+    /// A body with its contract (§4.2.2, §4.3.5, D-2622): the value of a
+    /// top-level or local function's body that has `requires` or
+    /// `ensures` clauses, or of the check of a type's invariant, whose
+    /// clause is its one `ensures` clause. Its value and type are
+    /// `body`'s; MIR lowering checks the clauses where the function is
+    /// called and where it returns (§11.9).
+    Contracted {
+        body: ExprId,
+        contract: Box<Contract>,
+    },
     /// One part of the place of a call site, the start of the
     /// expression's span: the path as a `String`, or the line or the
     /// column as an `Int`, the values a panic report at that place writes
@@ -396,6 +423,18 @@ impl ExprKind {
                 out.extend(*tail);
             }
             Self::Closure { body, .. } | Self::LocalFn { body, .. } => out.push(*body),
+            Self::Contracted { body, contract } => {
+                for clause in &contract.requires {
+                    out.push(clause.cond);
+                    out.extend(clause.message);
+                }
+                out.extend(contract.decreases);
+                out.push(*body);
+                for clause in &contract.ensures {
+                    out.push(clause.cond);
+                    out.extend(clause.message);
+                }
+            }
             Self::Case { subjects, arms, .. } => {
                 out.extend(subjects.iter().copied());
                 for arm in arms {
@@ -452,6 +491,11 @@ impl ExprKind {
                 .iter()
                 .map(|param| (PatOrigin::Param(param.origin), &param.pat))
                 .collect(),
+            Self::Contracted { contract, .. } => contract
+                .ensures
+                .iter()
+                .map(|clause| (PatOrigin::Clause, &clause.pat))
+                .collect(),
             Self::Lit(_)
             | Self::Local(_)
             | Self::Ctor { .. }
@@ -494,6 +538,11 @@ impl ExprKind {
                 .iter_mut()
                 .map(|param| (PatOrigin::Param(param.origin), &mut param.pat))
                 .collect(),
+            Self::Contracted { contract, .. } => contract
+                .ensures
+                .iter_mut()
+                .map(|clause| (PatOrigin::Clause, &mut clause.pat))
+                .collect(),
             Self::Lit(_)
             | Self::Local(_)
             | Self::Ctor { .. }
@@ -530,6 +579,40 @@ pub enum PatOrigin {
     /// A closure, local-function, `use`, capture or pipe parameter: must be
     /// irrefutable (D-242).
     Param(ParamOrigin),
+    /// The pattern of an `ensures` clause or an invariant: must be
+    /// irrefutable (D-2329, D-2335).
+    Clause,
+}
+
+/// The clauses of a function's contract, or the invariant of a type as the
+/// one `ensures` clause of its check ([`ExprKind::Contracted`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contract {
+    /// The `requires` clauses, in written order (D-2328).
+    pub requires: Box<[Clause]>,
+    /// The `ensures` clauses, in written order (D-2329).
+    pub ensures: Box<[Ensures]>,
+    /// The measure of a `decreases` clause, which only `cheby verify`
+    /// reads (D-2351): checked, never evaluated.
+    pub decreases: Option<ExprId>,
+}
+
+/// A `requires` clause: a `Bool` condition and an optional `String`
+/// message (§4.2.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clause {
+    pub cond: ExprId,
+    pub message: Option<ExprId>,
+}
+
+/// An `ensures` clause or an invariant: an irrefutable pattern that binds
+/// the value, a `Bool` condition and an optional `String` message
+/// (§4.2.2, §4.3.5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ensures {
+    pub pat: Pat,
+    pub cond: ExprId,
+    pub message: Option<ExprId>,
 }
 
 /// A field's index in every constructor of its type (D-071).

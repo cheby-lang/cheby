@@ -1,0 +1,23 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2543, D-2628
+//! A `decreases` measure is an `Int` or a tuple of them (§4.2.2).
+
+fn length(items: List<Int>) -> Int
+  decreases items
+{
+  case items {
+    [] => 0
+    [_, ..rest] => 1 + length(rest)
+  }
+}
+
+fn walk(text: String, at: Int) -> Int
+  decreases (text, at)
+{
+  at
+}
+
+fn main() {
+  let _ = length([1]) + walk("a", 0)
+}

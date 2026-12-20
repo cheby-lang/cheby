@@ -28,6 +28,7 @@ mod case;
 mod closure;
 mod coerce;
 mod constraints;
+mod contract;
 mod desugar;
 mod expr;
 mod facts;
@@ -48,7 +49,7 @@ use cheby_iface::{
     PackageId, Ty, TyKind, builtin, sym,
 };
 use cheby_resolve::{BodyRes, ItemDef, LocalId, Res};
-use cheby_syntax::ast::{AstNode, Block, ConstDecl, FnDecl, RetType, TestDecl, Type};
+use cheby_syntax::ast::{AstNode, ConstDecl, FnDecl, RetType, TestDecl, Type};
 use rayon::prelude::*;
 
 use crate::facts::{BodyFacts, FactLog, ModuleFacts};
@@ -161,7 +162,10 @@ fn check_bodies_inner(
         .iter_enumerated()
         .filter(|(_, item)| {
             item.parent.is_none()
-                && matches!(item.kind, DefKind::Fn | DefKind::Const | DefKind::Test)
+                && matches!(
+                    item.kind,
+                    DefKind::Fn | DefKind::Const | DefKind::Test | DefKind::Check
+                )
                 && !(skip_tests && item.kind == DefKind::Test)
         })
         .map(|(index, _)| index)
@@ -174,6 +178,10 @@ fn check_bodies_inner(
         .map(|&index| (index, check_item_inner(input, own, index, tests, record)))
         .collect();
     let mut facts = ModuleFacts::default();
+    // The checks of functions' `requires` clauses, added after the
+    // module-wide passes, which see their clauses in the functions'
+    // bodies (D-2622).
+    let mut requires_checks = Vec::new();
     for (index, result) in checked_items {
         let (checked, found, body_facts) = match result {
             Ok(done) => done,
@@ -186,7 +194,10 @@ fn check_bodies_inner(
         diags.extend(found);
         facts.bodies.extend(body_facts);
         match checked {
-            Some(thir::Item::Fn(f)) => module.fns.push(f),
+            Some(thir::Item::Fn(mut f)) => {
+                requires_checks.extend(f.requires_check.take().map(|check| *check));
+                module.fns.push(f);
+            }
             Some(thir::Item::Const(c)) => module.consts.push(c),
             Some(thir::Item::Test(t)) => module.tests.push(t),
             None => {}
@@ -210,6 +221,10 @@ fn check_bodies_inner(
     pass(targets::check_module(input, own, &module))?;
     pass(consts::check_module(input, own, &module))?;
     pass(warnings::module_warnings(input, own, &module))?;
+    if !requires_checks.is_empty() {
+        module.fns.extend(requires_checks);
+        module.fns.sort_by_key(|f| f.def.index);
+    }
     Ok((module, diags, facts))
 }
 
@@ -301,6 +316,9 @@ fn check_item_inner(
         DefKind::Fn => check_fn(input, own, def, item, iface_item, record)?,
         DefKind::Const => check_const(input, own, def, item, iface_item, record)?,
         DefKind::Test => check_test(input, own, def, item, tests, record)?,
+        // A type's invariant has a body of its own; the check of a
+        // function's `requires` clauses comes with the function (D-2622).
+        DefKind::Check => contract::check_invariant(input, own, def, item, record)?,
         // Other kinds have no body.
         DefKind::Type
         | DefKind::Alias
@@ -437,27 +455,39 @@ fn check_fn(
     } else {
         None
     };
-    let body = match decl.body() {
-        None => None,
-        Some(block) => {
-            let res = body_res(input, index)?;
-            let origin = match ret_span(decl) {
-                Some(span) => (span, "expected because of this return type".to_owned()),
-                None => (
-                    item.name_span,
-                    "the return type is omitted, so it is `Nil`".to_owned(),
-                ),
-            };
-            let mut cx = BodyCx::new(input, own, res, index, generics.clone(), record)?;
-            let body = cx.check_fn_body(block, &params, ret, origin)?;
-            diags.append(&mut cx.diags);
-            facts = cx.facts_out.take();
-            match body {
-                Some(body) => Some(body),
-                None => return Ok((None, diags, facts)),
-            }
+    diags.extend(contract::misplaced_clauses(input, decl, item, ret));
+    let has_contract = decl.contract().next().is_some();
+    let body = if decl.body().is_some() || has_contract {
+        let res = body_res(input, index)?;
+        let origin = match ret_span(decl) {
+            Some(span) => (span, "expected because of this return type".to_owned()),
+            None => (
+                item.name_span,
+                "the return type is omitted, so it is `Nil`".to_owned(),
+            ),
+        };
+        let audience = contract::Audience {
+            vis: item.vis,
+            own_type: None,
+            owner: item.name_span,
+            what: "function",
+        };
+        let mut cx = BodyCx::new(input, own, res, index, generics.clone(), record)?;
+        let body = cx.check_fn_body(decl, &params, ret, origin, audience)?;
+        diags.append(&mut cx.diags);
+        facts = cx.facts_out.take();
+        match body {
+            Some(body) => Some(body),
+            None => return Ok((None, diags, facts)),
         }
+    } else {
+        None
     };
+    // The check of the `requires` clauses, a function over the same
+    // parameters (D-2622), and the body of a function without one, an
+    // `@external` function with clauses, which has only them.
+    let requires_check = contract::requires_check(input, index, item, body.as_ref())?;
+    let body = if decl.body().is_some() { body } else { None };
     // A function with only `@external(js, …)` stays in THIR with neither a
     // body nor a native external: native code never runs it (the
     // cross-target check rejects such uses), but a constant's initializer,
@@ -488,6 +518,8 @@ fn check_fn(
             js_external,
             body,
             entry,
+            requires_check,
+            check_of: None,
         })),
         diags,
         facts,
@@ -812,12 +844,16 @@ impl<'a> BodyCx<'a> {
         })
     }
 
+    /// The body of the function `decl`, inside its contract when it has
+    /// one (D-2622); for a function without a body, its clauses around
+    /// `""`. `audience` is who sees the contract (D-2337).
     fn check_fn_body(
         &mut self,
-        block: Block<'_>,
+        decl: FnDecl<'_>,
         params: &[Ty],
         ret: Ty,
         origin: (Span, String),
+        audience: contract::Audience,
     ) -> Result<Option<Body>, Ice> {
         if self.res.params.len() != params.len() {
             return Err(Ice::new(
@@ -827,8 +863,24 @@ impl<'a> BodyCx<'a> {
         for (&local, &ty) in self.res.params.iter().zip(params) {
             self.set_local(local, InferTy::Known(ty))?;
         }
+        let contract = self.contract(decl.contract(), &InferTy::Known(ret))?;
         let expected = Expected::new(InferTy::Known(ret), Some(origin));
-        let value = self.block(block, Some(&expected))?;
+        let value = match decl.body() {
+            Some(block) => self.block(block, Some(&expected))?,
+            None => self.push(
+                ExprKind::Lit(Lit::Str("".into())),
+                InferTy::STRING,
+                decl.significant_span(),
+            )?,
+        };
+        let value = match contract {
+            Some(contract) => {
+                let exprs = contract::clause_exprs(&contract);
+                self.check_contract_names(decl.contract().map(AstNode::syntax), &exprs, audience)?;
+                self.contracted(value, contract)?
+            }
+            None => value,
+        };
         self.finish(value, ret)
     }
 
@@ -907,6 +959,7 @@ impl<'a> BodyCx<'a> {
             | ExprKind::Interpolate { .. }
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
+            | ExprKind::Contracted { .. }
             | ExprKind::Error => Ok(expr.span),
         }
     }
@@ -1430,7 +1483,8 @@ fn set_ty_args(kind: &mut ExprKind, args: Box<[Ty]>) -> Result<(), Ice> {
         | ExprKind::Neg { .. }
         | ExprKind::Interpolate { .. }
         | ExprKind::Panic { .. }
-        | ExprKind::DynCoerce { .. } => {
+        | ExprKind::DynCoerce { .. }
+        | ExprKind::Contracted { .. } => {
             Err(Ice::new("type arguments for an expression that takes none"))
         }
     }

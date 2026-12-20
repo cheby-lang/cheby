@@ -554,7 +554,11 @@ impl<'s> Cx<'s> {
             }
             DefKind::Fn => hover.notes.extend(self.provides(def)),
             DefKind::Interface => hover.notes.extend(self.satisfied_by(def)),
-            DefKind::Const | DefKind::InterfaceFn | DefKind::Ctor | DefKind::Test => {}
+            DefKind::Const
+            | DefKind::InterfaceFn
+            | DefKind::Ctor
+            | DefKind::Test
+            | DefKind::Check => {}
         }
     }
 
