@@ -83,7 +83,8 @@ Notes:
 
 - A `type_decl` without a body is an external type ([§12.5.3](12-targets-and-ffi.md#1253-external-types)). It may have an `@external` attribute, which names its drop function, and needs none (D-491).
 - An `fn_decl` without a block requires an `@external` attribute ([§12.5](12-targets-and-ffi.md#125-foreign-functions)).
-- A contract clause starts a line of its own, so it never stands on the line of the signature, and the body after clauses starts a line too. An `invariant_clause` starts the line after the type body's `}` (D-2549).
+- A contract clause starts a line of its own, so it never stands on the line of the signature, and the body after clauses starts a line too. An `invariant_clause` starts the line after the type body's `}` (D-2549). A clause on the line before it, and a body on a clause's line, are each one compile error, and the rest of the declaration still parses (D-2582).
+- A clause that its declaration does not take is one compile error, and the rest of the declaration still parses: an `invariant_clause` after a function, a `requires_clause`, `ensures_clause` or `decreases_clause` after a type body, a second `invariant_clause`, a `decreases_clause` on an `interface_fn` (D-2573), and any clause after a `type_decl` without a body or an `alias_decl`. So is an `as` message after a `decreases_clause` (D-2583).
 - The `refinement` of an `alias_decl` stands on the alias's line or starts the next one (D-2549). An alias with a `refinement` is a refined alias ([§4.4.1](04-declarations.md#441-refined-aliases)).
 - The two `type_body` forms are told apart by the first token after any doc comments: `UPPER` starts variants, `LOWER ":"` starts fields.
 - Newlines inside `{ … }` of type bodies are allowed only where the rules show `[ NL ]`, so variants and fields may be written one per line with commas.
