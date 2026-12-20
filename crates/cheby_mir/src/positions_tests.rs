@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 
 use crate::ir::{Callee, Function, MirModule, Rvalue, Stmt, Terminator};
-use crate::positions::{self, Pos};
+use crate::positions::{self, InlineScope, Pos, ScopeRef};
 use crate::test_support::{
     lower_package_options, lower_source, lower_source_split, lower_source_uncounted,
 };
@@ -336,4 +336,37 @@ fn positions_change_no_dump() {
         }
         assert_eq!(lowered.dump(), with);
     }
+}
+
+/// D-2607: the check holds a function's inline scopes to their form: one
+/// scope per position, each in the table, each parent before its child.
+#[test]
+fn the_check_holds_inline_scopes_to_their_form() {
+    let lowered = lower_source_uncounted(&[("", CALLS)]);
+    let app = lowered.unit("app");
+    let mut f = app
+        .functions
+        .iter()
+        .find(|f| !f.positions.is_empty())
+        .unwrap()
+        .clone();
+    positions::check(&f).unwrap();
+    let scope = |parent: u32| InlineScope {
+        parent: ScopeRef::from_bits(parent),
+        name: "app::f".into(),
+        call: None,
+        tail: false,
+        located: true,
+    };
+    let len = f.positions.table.len();
+    f.positions.scopes = vec![scope(0), scope(1)];
+    f.positions.scope_of = vec![ScopeRef::from_bits(2); len];
+    positions::check(&f).unwrap();
+    f.positions.scope_of.pop();
+    assert!(positions::check(&f).is_err());
+    f.positions.scope_of = vec![ScopeRef::from_bits(3); len];
+    assert!(positions::check(&f).is_err());
+    f.positions.scope_of = vec![ScopeRef::OWN; len];
+    f.positions.scopes = vec![scope(1)];
+    assert!(positions::check(&f).is_err());
 }

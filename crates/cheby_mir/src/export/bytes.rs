@@ -34,7 +34,7 @@ use crate::ir::{
     LocalDecl, Operand, PanicKind, RuntimeFn, Rvalue, StaticId, StaticKind, StaticObject, Stmt,
     StrId, TagType, Terminator,
 };
-use crate::positions::{Pos, PosRef, Positions};
+use crate::positions::{InlineScope, Pos, PosRef, Positions, ScopeRef};
 use crate::repr::{CType, ForeignSig, Repr};
 
 /// The first bytes of [`encode_bodies`].
@@ -44,8 +44,8 @@ const MAGIC: &[u8; 4] = b"CBXB";
 /// (`crate::specialize`): an export's `inline` flag, its helpers and the
 /// clone key; 4 a function's [`Function::copied_from`]; 5 the hole of a
 /// call modulo cons and its clone's key (D-2248); 6 the calls of JS
-/// functions.
-const VERSION: u8 = 6;
+/// functions; 7 the inline scopes of a function's positions (D-2607).
+const VERSION: u8 = 7;
 
 /// The tag of a [`Rvalue::CallJs`].
 const JS_CALL: u8 = 26;
@@ -434,6 +434,18 @@ impl Writer {
             self.u32(pos.column);
         }
         self.u32(f.positions.entry.bits());
+        self.len(f.positions.scope_of.len());
+        for scope in &f.positions.scope_of {
+            self.u32(scope.bits());
+        }
+        self.len(f.positions.scopes.len());
+        for scope in &f.positions.scopes {
+            self.u32(scope.parent.bits());
+            self.str(&scope.name);
+            self.opt_str(scope.call.as_deref());
+            self.bool(scope.tail);
+            self.bool(scope.located);
+        }
         match f.copied_from {
             Some((owner, index)) => {
                 self.u8(1);
@@ -1345,6 +1357,16 @@ impl<'a> Reader<'a> {
             })
         })?;
         let entry = PosRef::from_bits(self.u32()?);
+        let scope_of = self.list(|r| r.u32().map(ScopeRef::from_bits))?;
+        let scopes = self.list(|r| {
+            Some(InlineScope {
+                parent: ScopeRef::from_bits(r.u32()?),
+                name: r.str()?,
+                call: r.opt_str()?,
+                tail: r.bool()?,
+                located: r.bool()?,
+            })
+        })?;
         let copied_from = match self.u8()? {
             0 => None,
             1 => Some((self.def()?, self.u32()?)),
@@ -1366,7 +1388,12 @@ impl<'a> Reader<'a> {
             sites: Vec::new(),
             call_locs,
             call_loc_strings,
-            positions: Positions { table, entry },
+            positions: Positions {
+                table,
+                entry,
+                scope_of,
+                scopes,
+            },
             copied_from,
         })
     }

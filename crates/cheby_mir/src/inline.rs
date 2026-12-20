@@ -66,9 +66,19 @@
 //! the call came from. The selection never inlines a function in a cycle,
 //! so here no body calls its caller.
 //!
-//! Backtraces lose the inlined frames. Panic messages and their locations
-//! stay exact. A closure copied from another unit's body keeps the name
-//! of the function it was written in ([`Function::copied_from`], D-2019,
+//! A splice in [`optimize`] makes the copied code an inline scope of the
+//! host ([`crate::positions::InlineScope`], D-2607): the callee's display
+//! name (D-1041), the call's location, whether the call was a tail call and
+//! whether the callee's calls are located ([`Frame`]). Every copied
+//! statement's position names that scope, or the copy of one of the
+//! callee's own scopes inside it, so a body keeps the frames of what was
+//! inlined into it before. A callee tail call that the splice makes a call
+//! belongs to the call's scope instead, since in the callee it replaced the
+//! callee's frame (D-015). Code generation records each call's scope in the
+//! call-site map, and a backtrace shows the frames of the scopes as the
+//! calls would have made them (D-2606). Panic messages and their locations
+//! stay exact. A closure copied from another unit's body keeps the name of
+//! the function it was written in ([`Function::copied_from`], D-2019,
 //! refining D-1234), though its key is the host's.
 //!
 //! # The selection ([`optimize`])
@@ -134,7 +144,7 @@ use crate::ir::{
     Abi, Block, BlockId, Callee, Const, FnKey, Function, Local, LocalDecl, MirModule, Operand,
     Rvalue, StaticId, StaticObject, Stmt, StrId, Terminator, UnitKind,
 };
-use crate::positions::{Pos, PosRef};
+use crate::positions::{InlineScope, Pos, PosRef, ScopeRef};
 use crate::repr::Repr;
 
 /// Where a call to inline sits in its block.
@@ -198,9 +208,21 @@ pub enum CopiedLocs {
     AtCall,
 }
 
+/// The frame of an inlined call that a backtrace shows (D-2606): what the
+/// splice records as the copied body's inline scope (D-2607,
+/// [`InlineScope`]), beside what it knows of the call.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Frame {
+    /// The callee's display name (D-1041).
+    pub name: Box<str>,
+    /// Whether the callee's own calls are located (D-856, D-870).
+    pub located: bool,
+}
+
 /// Copies `callee`'s body into `host` at the direct call `site`, as the
 /// module docs say, each copied call keeping its own location
-/// ([`CopiedLocs::Own`]); [`splice_with`] chooses.
+/// ([`CopiedLocs::Own`]) and the body recording no frame of its own;
+/// [`splice_with`] chooses.
 ///
 /// # Errors
 ///
@@ -211,14 +233,17 @@ pub fn splice(
     callee: &Function,
     positions: CopiedPositions,
 ) -> Result<Spliced, Ice> {
-    splice_with(host, site, callee, positions, CopiedLocs::Own)
+    splice_with(host, site, callee, positions, CopiedLocs::Own, None)
 }
 
 /// Copies `callee`'s body into `host` at the direct call `site`, as the
 /// module docs say, the copied calls taking their locations as `locs`
-/// says. `callee` must name the defs, statics and functions of
-/// `host`'s unit. It is lowered MIR without counts or unwind edges, of
-/// the Cheby convention, and takes as many parameters as the call passes.
+/// says. With `frame`, the copied code is an inline scope of its own
+/// (D-2607), inside the scope of the call; without, it joins the call's
+/// scope. The body's own scopes come with it either way. `callee` must
+/// name the defs, statics and functions of `host`'s unit. It is lowered
+/// MIR without counts or unwind edges, of the Cheby convention, and takes
+/// as many parameters as the call passes.
 ///
 /// # Errors
 ///
@@ -234,6 +259,7 @@ pub fn splice_with(
     callee: &Function,
     positions: CopiedPositions,
     locs: CopiedLocs,
+    frame: Option<&Frame>,
 ) -> Result<Spliced, Ice> {
     check_body(callee)?;
     if host.abi != Abi::Cheby || host.precounted {
@@ -285,7 +311,15 @@ pub fn splice_with(
         first
     };
     let host_loc = dst.and_then(|d| call_loc(host, d));
-    let mut cx = Copier::new(host, callee, &args, base, positions, call_pos, host_has_pos)?;
+    let scopes = ScopeMap::new(host, callee, call_pos, host_loc, site.at, frame)?;
+    let mut cx = Copier::new(
+        host,
+        callee,
+        &args,
+        base,
+        (positions, call_pos, host_has_pos),
+        scopes,
+    )?;
     let mut blocks = Vec::with_capacity(callee.blocks.len());
     let mut copied_locs: Vec<(Local, StrId)> = Vec::new();
     for b in &callee.blocks {
@@ -528,11 +562,92 @@ struct Copier<'c> {
     /// The host block of the callee's first block.
     base: usize,
     positions: CopiedPositions,
-    /// The host's positions, for interning.
-    pos_ids: FxHashMap<Pos, PosRef>,
+    /// The host's positions with their scopes, for interning.
+    pos_ids: FxHashMap<(Pos, ScopeRef), PosRef>,
     call_pos: PosRef,
     /// Whether the call's block keeps positions.
     host_has_pos: bool,
+    /// Where the callee's inline scopes go in the host (D-2607).
+    scopes: ScopeMap,
+}
+
+/// Where a splice puts the callee's inline scopes in the host (D-2607):
+/// the callee's own code goes to `own`, a scope of its own (the call's
+/// frame) or the call's scope, and its scope `n` to the host's scope
+/// `base + n`.
+#[derive(Clone, Copy, Debug)]
+struct ScopeMap {
+    /// The scope of the call in the host: what a tail call of the body,
+    /// which the splice makes a call, belongs to, since that call
+    /// replaced the callee's frame (D-015).
+    parent: ScopeRef,
+    own: ScopeRef,
+    base: u32,
+    /// Whether any copied code is in a scope other than the host's own
+    /// code: the copied blocks then keep positions, which carry the
+    /// scopes.
+    any: bool,
+}
+
+impl ScopeMap {
+    /// Appends to `host` the scope of the call (with `frame`) and the
+    /// callee's scopes, each with its parent in the host.
+    fn new(
+        host: &mut Function,
+        callee: &Function,
+        call_pos: PosRef,
+        host_loc: Option<StrId>,
+        at: SiteAt,
+        frame: Option<&Frame>,
+    ) -> Result<Self, Ice> {
+        let parent = host.positions.scope(call_pos);
+        let own = match frame {
+            Some(frame) => {
+                let call = host_loc
+                    .and_then(|loc| host.call_loc_strings.get(loc))
+                    .cloned();
+                host.positions.push_scope(InlineScope {
+                    parent,
+                    name: frame.name.clone(),
+                    call,
+                    tail: at == SiteAt::Tail,
+                    located: frame.located,
+                })?
+            }
+            None => parent,
+        };
+        let base = u32::try_from(host.positions.scopes.len())
+            .map_err(|_| Ice::new("too many inline scopes in one function"))?;
+        for scope in &callee.positions.scopes {
+            let mut copy = scope.clone();
+            copy.parent = match scope.parent.bits() {
+                0 => own,
+                n => ScopeRef::from_bits(
+                    base.checked_add(n)
+                        .ok_or_else(|| Ice::new("too many inline scopes in one function"))?,
+                ),
+            };
+            host.positions.push_scope(copy)?;
+        }
+        Ok(Self {
+            parent,
+            own,
+            base,
+            any: !own.is_own() || !callee.positions.scopes.is_empty(),
+        })
+    }
+
+    /// The host scope of the callee's scope `s`.
+    fn map(&self, s: ScopeRef) -> Result<ScopeRef, Ice> {
+        match s.bits() {
+            0 => Ok(self.own),
+            n => self
+                .base
+                .checked_add(n)
+                .map(ScopeRef::from_bits)
+                .ok_or_else(|| Ice::new("too many inline scopes in one function")),
+        }
+    }
 }
 
 impl<'c> Copier<'c> {
@@ -541,9 +656,8 @@ impl<'c> Copier<'c> {
         callee: &'c Function,
         args: &[Operand],
         base: usize,
-        positions: CopiedPositions,
-        call_pos: PosRef,
-        host_has_pos: bool,
+        (positions, call_pos, host_has_pos): (CopiedPositions, PosRef, bool),
+        scopes: ScopeMap,
     ) -> Result<Self, Ice> {
         let n = callee.locals.len();
         let mut operands: Vec<Option<Operand>> = vec![None; n];
@@ -599,14 +713,10 @@ impl<'c> Copier<'c> {
         let every = vec![true; callee.call_loc_strings.len()];
         let loc_strings =
             intern_used(&mut host.call_loc_strings, &callee.call_loc_strings, &every)?;
-        let pos_ids = host
-            .positions
-            .table
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &pos)| {
-                let bits = u32::try_from(i.checked_add(1)?).ok()?;
-                Some((pos, PosRef::from_bits(bits)))
+        let pos_ids = (1..=host.positions.table.len())
+            .filter_map(|bits| {
+                let r = PosRef::from_bits(u32::try_from(bits).ok()?);
+                Some((host.positions.entry_at(r)?, r))
             })
             .collect();
         Ok(Self {
@@ -621,6 +731,7 @@ impl<'c> Copier<'c> {
             pos_ids,
             call_pos,
             host_has_pos,
+            scopes,
         })
     }
 
@@ -883,40 +994,81 @@ impl<'c> Copier<'c> {
         })
     }
 
-    /// The host position of callee position `r`.
-    fn pos(&mut self, host: &mut Function, r: PosRef) -> Result<PosRef, Ice> {
-        match self.positions {
-            CopiedPositions::AtCall => Ok(self.call_pos),
-            CopiedPositions::Own => {
-                let Some(pos) = self.callee.positions.get(r) else {
-                    return Ok(PosRef::NONE);
-                };
-                if let Some(&id) = self.pos_ids.get(&pos) {
-                    return Ok(id);
-                }
-                let bits = u32::try_from(host.positions.table.len())
-                    .ok()
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or_else(|| Ice::new("too many source positions in one function"))?;
-                host.positions.table.push(pos);
-                let id = PosRef::from_bits(bits);
-                self.pos_ids.insert(pos, id);
-                Ok(id)
-            }
+    /// The host's entry for the position `pos` in `scope`, added on first
+    /// use; none for no position in the host's own code.
+    fn intern(&mut self, host: &mut Function, pos: Pos, scope: ScopeRef) -> Result<PosRef, Ice> {
+        if pos == Pos::NO_LINE && scope.is_own() {
+            return Ok(PosRef::NONE);
         }
+        if let Some(&id) = self.pos_ids.get(&(pos, scope)) {
+            return Ok(id);
+        }
+        let id = host.positions.push(pos, scope)?;
+        self.pos_ids.insert((pos, scope), id);
+        Ok(id)
+    }
+
+    /// The host position of callee position `r`, in the scope its code
+    /// goes to (D-2607): its own line, or the call's line when the body
+    /// is from another file (D-1172).
+    fn pos(&mut self, host: &mut Function, r: PosRef) -> Result<PosRef, Ice> {
+        let (own, scope) = self
+            .callee
+            .positions
+            .entry_at(r)
+            .unwrap_or((Pos::NO_LINE, ScopeRef::OWN));
+        let scope = self.scopes.map(scope)?;
+        let pos = match self.positions {
+            CopiedPositions::Own => own,
+            CopiedPositions::AtCall => {
+                if self.call_pos.is_none() && scope.is_own() {
+                    return Ok(PosRef::NONE);
+                }
+                host.positions
+                    .entry_at(self.call_pos)
+                    .map_or(Pos::NO_LINE, |(pos, _)| pos)
+            }
+        };
+        self.intern(host, pos, scope)
     }
 
     /// The positions of a copied block: the callee block's own, or the
     /// call's for each statement and the terminator when the call's block
-    /// keeps positions.
+    /// keeps positions, each in its scope; with no position of the callee
+    /// block's, its code's scope (D-2607). None when nothing would carry a
+    /// line or a scope.
     fn block_pos(&mut self, host: &mut Function, b: &Block) -> Result<Vec<PosRef>, Ice> {
+        let n = b.stmts.len().saturating_add(1);
         match self.positions {
-            CopiedPositions::Own => b.pos.iter().map(|&r| self.pos(host, r)).collect(),
-            CopiedPositions::AtCall if self.host_has_pos => {
-                Ok(vec![self.call_pos; b.stmts.len().saturating_add(1)])
+            CopiedPositions::Own if b.has_positions() => {
+                b.pos.iter().map(|&r| self.pos(host, r)).collect()
             }
-            CopiedPositions::AtCall => Ok(Vec::new()),
+            CopiedPositions::AtCall if self.host_has_pos || self.scopes.any => {
+                if b.has_positions() {
+                    b.pos.iter().map(|&r| self.pos(host, r)).collect()
+                } else {
+                    let r = self.pos(host, PosRef::NONE)?;
+                    Ok(vec![r; n])
+                }
+            }
+            CopiedPositions::Own if self.scopes.any => {
+                let r = self.pos(host, PosRef::NONE)?;
+                Ok(vec![r; n])
+            }
+            CopiedPositions::Own | CopiedPositions::AtCall => Ok(Vec::new()),
         }
+    }
+
+    /// The position of a callee tail call that the splice makes a call,
+    /// at the terminator's position `term`: the same line, in the scope of
+    /// the inlined call, since the tail call replaced the callee's frame
+    /// (D-015, D-2606).
+    fn tail_call_pos(&mut self, host: &mut Function, term: PosRef) -> Result<PosRef, Ice> {
+        let (pos, _) = host
+            .positions
+            .entry_at(term)
+            .unwrap_or((Pos::NO_LINE, ScopeRef::OWN));
+        self.intern(host, pos, self.scopes.parent)
     }
 
     /// The copy of callee block `b`. With `cont` (a call in a statement),
@@ -982,7 +1134,9 @@ impl<'c> Copier<'c> {
                     },
                 });
                 if let Some(&term_pos) = pos.last() {
-                    pos.push(term_pos);
+                    let call_pos = self.tail_call_pos(host, term_pos)?;
+                    let at = pos.len().saturating_sub(1);
+                    pos.insert(at, call_pos);
                 }
                 if let Some(loc) = host_loc {
                     locs.push((result, loc));
@@ -2153,17 +2307,19 @@ fn inline_into(
             if matches!(target, Target::Other(_)) {
                 cx.imported = true;
             }
-            let locs = match (&target, cx.across) {
-                (Target::Other(export), Some((_, defs))) if locates_at_call(unit, export, defs) => {
-                    CopiedLocs::AtCall
-                }
-                (Target::Own(_) | Target::Other(_), _) => CopiedLocs::Own,
-            };
+            let (locs, frame) = copied_how(unit, &target, &body, cx)?;
             let f = unit
                 .functions
                 .get_mut(host)
                 .ok_or_else(|| Ice::new("inline: the host"))?;
-            let spliced = splice_with(f, CallSite { block: id, at }, &body, positions, locs)?;
+            let spliced = splice_with(
+                f,
+                CallSite { block: id, at },
+                &body,
+                positions,
+                locs,
+                frame.as_ref(),
+            )?;
             pairs_now = None;
             if !tiny {
                 cx.unit_left = cx.unit_left.saturating_sub(grows);
@@ -2178,6 +2334,95 @@ fn inline_into(
         b = b.saturating_add(1);
     }
     Ok(())
+}
+
+/// How the calls of `body`, the body of `target`, are located once copied
+/// into a function of `unit` (D-2099), and the frame of the inlined call
+/// ([`frame_of`]).
+///
+/// # Errors
+///
+/// As [`frame_of`].
+fn copied_how(
+    unit: &MirModule,
+    target: &Target,
+    body: &Function,
+    cx: &Inlining<'_, '_>,
+) -> Result<(CopiedLocs, Option<Frame>), Ice> {
+    let defs = cx.across.map(|(_, defs)| defs);
+    Ok(match (target, defs) {
+        (Target::Other(export), Some(defs)) if locates_at_call(unit, export, defs) => (
+            CopiedLocs::AtCall,
+            frame_of(unit, body, Some(export), Some(defs))?,
+        ),
+        (Target::Other(export), _) => (CopiedLocs::Own, frame_of(unit, body, Some(export), defs)?),
+        (Target::Own(_), _) => (CopiedLocs::Own, frame_of(unit, body, None, defs)?),
+    })
+}
+
+/// The frame of an inlined call of `body` in `unit` (D-2606, D-2607):
+/// the display name its frame would have (D-1041), which is `export`'s
+/// function for a body from another unit, and whether its own calls are
+/// located, as lowering decides for the unit that wrote it (D-856, D-870):
+/// a body of package `std`, a closure copied from one and a clone of one
+/// are not, the code and the tests of any other module are, and so are
+/// std's tests. `None` for code without a name, which a backtrace never
+/// shows. Without `defs` (a unit inlined on its own, in tests), names are
+/// the unit's and every function is located.
+///
+/// # Errors
+///
+/// An [`Ice`] if no name is known for a def the name needs.
+fn frame_of(
+    unit: &MirModule,
+    body: &Function,
+    export: Option<&Exported>,
+    defs: Option<&Defs<'_>>,
+) -> Result<Option<Frame>, Ice> {
+    let in_std = |module| {
+        defs.is_some_and(|defs| {
+            defs.modules
+                .try_get(module)
+                .is_ok_and(|info| info.package == PackageId::STD)
+        })
+    };
+    let name_of = |def| match defs {
+        Some(defs) => defs.name(def),
+        None => unit.name(def).cloned(),
+    };
+    let tests = matches!(unit.unit, UnitKind::Tests(_));
+    let (name, located) = if let Some(export) = export {
+        (
+            crate::display::display_name(FnKey::Item(export.def), None, false, name_of)?,
+            !in_std(export.def.module),
+        )
+    } else {
+        let origin = match body.key {
+            FnKey::Specialized { origin, .. } => Some(origin),
+            FnKey::Closure { .. } => body.copied_from.map(|(def, _)| def),
+            FnKey::Item(_)
+            | FnKey::Test(_)
+            | FnKey::ConstInit(_)
+            | FnKey::Continuation { .. }
+            | FnKey::ModCons { .. }
+            | FnKey::ValueShim(_)
+            | FnKey::TupleDictFn { .. }
+            | FnKey::DynForward { .. }
+            | FnKey::Trampoline(_)
+            | FnKey::Entry(_) => None,
+        };
+        let located = match (origin, unit.unit) {
+            (Some(def), _) => !in_std(def.module),
+            (None, UnitKind::Code(module)) => !in_std(module),
+            (None, UnitKind::Tests(_) | UnitKind::Entries) => true,
+        };
+        let name = crate::display::display_name(body.key, body.copied_from, tests, name_of)?;
+        (name, located)
+    };
+    Ok(name.map(|name| Frame {
+        name: name.into(),
+        located,
+    }))
 }
 
 /// Whether the calls copied from `export`'s body into a function of `unit`
@@ -2470,6 +2715,12 @@ pub(crate) fn import(
 /// entry's too, or none when `pos` is `None`: a function copied from
 /// another file, whose line table names one file (D-1172).
 fn at_position(f: &mut Function, pos: Option<Pos>) {
+    if !f.positions.scopes.is_empty() {
+        // The inline scopes stay, with every entry at the call's line
+        // (D-2607).
+        f.positions.relocate(pos);
+        return;
+    }
     let Some(pos) = pos else {
         clear_positions(f);
         return;
@@ -2478,14 +2729,20 @@ fn at_position(f: &mut Function, pos: Option<Pos>) {
     f.positions = crate::positions::Positions {
         table: vec![pos],
         entry,
+        ..crate::positions::Positions::default()
     };
     for b in &mut f.blocks {
         b.pos = vec![entry; b.stmts.len().saturating_add(1)];
     }
 }
 
-/// Removes every source position of `f`.
+/// Removes every source position of `f`, or with inline scopes, every
+/// line, keeping the scopes (D-2607).
 pub(crate) fn clear_positions(f: &mut Function) {
+    if !f.positions.scopes.is_empty() {
+        f.positions.relocate(None);
+        return;
+    }
     f.positions = crate::positions::Positions::default();
     for b in &mut f.blocks {
         b.pos.clear();
