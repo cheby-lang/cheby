@@ -292,9 +292,12 @@ impl<'t> Formatter<'t> {
             SyntaxKind::CASE_BODY => self.braced(node, false),
             SyntaxKind::LET_STMT | SyntaxKind::GUARD_STMT => self.seq(node, Some(SyntaxKind::EQ)),
             SyntaxKind::USE_STMT => self.seq(node, Some(SyntaxKind::LEFT_ARROW)),
-            SyntaxKind::CASE_ARM | SyntaxKind::COND_ARM => {
-                self.seq(node, Some(SyntaxKind::FAT_ARROW))
-            }
+            // D-2585: a clause's parts on its line, the condition after
+            // `=>` laid out as an arm's body or the value after `=` is.
+            SyntaxKind::CASE_ARM
+            | SyntaxKind::COND_ARM
+            | SyntaxKind::ENSURES_CLAUSE
+            | SyntaxKind::INVARIANT_CLAUSE => self.seq(node, Some(SyntaxKind::FAT_ARROW)),
             SyntaxKind::CALL_EXPR
             | SyntaxKind::FIELD_EXPR
             | SyntaxKind::PATH_EXPR
@@ -321,7 +324,9 @@ impl<'t> Formatter<'t> {
             | SyntaxKind::AS_PAT
             | SyntaxKind::PATH_TYPE
             | SyntaxKind::FN_TYPE
-            | SyntaxKind::DYN_TYPE => self.seq(node, None),
+            | SyntaxKind::DYN_TYPE
+            | SyntaxKind::REQUIRES_CLAUSE
+            | SyntaxKind::DECREASES_CLAUSE => self.seq(node, None),
             _ => None,
         }
     }

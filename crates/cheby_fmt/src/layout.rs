@@ -184,6 +184,17 @@ const fn tight_after(kind: SyntaxKind) -> bool {
     )
 }
 
+/// Whether `kind` is a contract clause (§4.2.2, §4.3.5).
+pub(crate) const fn is_clause(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::REQUIRES_CLAUSE
+            | SyntaxKind::ENSURES_CLAUSE
+            | SyntaxKind::DECREASES_CLAUSE
+            | SyntaxKind::INVARIANT_CLAUSE
+    )
+}
+
 /// The nodes whose children the header walk lays out.
 const fn is_header(kind: SyntaxKind) -> bool {
     matches!(
@@ -391,7 +402,8 @@ impl<'t> Formatter<'t> {
         let mut any = false;
         let mut started = false;
         let mut prev: Option<SyntaxKind> = None;
-        for child in node.children_with_tokens() {
+        let children: Vec<SyntaxElement<'t>> = node.children_with_tokens().collect();
+        for (i, &child) in children.iter().enumerate() {
             let kind = child.kind();
             if started && gap.take_trivia(child) {
                 continue;
@@ -403,6 +415,12 @@ impl<'t> Formatter<'t> {
                     continue;
                 }
                 _ => {}
+            }
+            if started && is_clause(kind) {
+                // The signature, then its clauses on lines of their own.
+                let signature = std::mem::take(&mut parts).finish(INDENT);
+                let contract = self.contract(gap, children.get(i..)?)?;
+                return Some(Doc::concat(vec![signature, contract]));
             }
             if !started && (is_comment(kind) || kind == SyntaxKind::ATTR) {
                 // A leading line. A comment on the line of the one before
@@ -481,6 +499,56 @@ impl<'t> Formatter<'t> {
             return None;
         }
         Some(parts.finish(INDENT))
+    }
+
+    /// The clauses of a declaration's contract and the body after them,
+    /// from `rest`, the children from its first clause on, and `gap`, what
+    /// lies between the signature and that clause (D-2343, D-2549,
+    /// D-2585). Each clause starts a line of its own one level deeper than
+    /// the declaration, and the body's `{` starts a line at the
+    /// declaration's own level. A comment keeps its place, on the line of
+    /// the part before it or on a line of its own at the clauses' level.
+    /// A single blank line between two clauses is kept; none stands before
+    /// the first clause or before the body. `None` for a shape the grammar
+    /// does not produce.
+    fn contract(&mut self, mut gap: Gap<'t>, rest: &[SyntaxElement<'t>]) -> Option<Doc> {
+        let mut clauses = Vec::new();
+        let mut body = Vec::new();
+        let mut first = true;
+        for &child in rest {
+            if gap.take_trivia(child) {
+                continue;
+            }
+            let before = std::mem::take(&mut gap);
+            let SyntaxElement::Node(part) = child else {
+                return None;
+            };
+            if !body.is_empty() {
+                return None;
+            }
+            if is_clause(part.kind()) {
+                clauses.push(before.comments(!first));
+                clauses.push(Doc::hardline());
+                if !first && before.blank_after() {
+                    clauses.push(Doc::hardline());
+                }
+                clauses.push(self.node(part));
+                first = false;
+            } else if part.kind() == SyntaxKind::BLOCK {
+                clauses.push(before.comments(false));
+                body.push(Doc::hardline());
+                body.push(self.body_block(part));
+            } else {
+                return None;
+            }
+        }
+        // A node never ends with a comment (see [`Self::header`]).
+        if gap.has_comment() {
+            return None;
+        }
+        let mut docs = vec![Doc::nest(INDENT, Doc::concat(clauses))];
+        docs.extend(body);
+        Some(Doc::concat(docs))
     }
 
     /// A node inside a header: a list, a nested header, an interface body,
