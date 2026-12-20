@@ -1,0 +1,23 @@
+// @mode: run-pass
+// @decisions: D-2519
+//! `bigint::div` and `bigint::rem` carry `@std_call_site` with
+//! `counts`, so `BigInt` still satisfies a user's interface that asks for
+//! them, and a call through the bound runs them.
+
+import std::bigint
+import std::io
+
+interface Divides {
+  fn div(Self, Self) -> Self
+  fn rem(Self, Self) -> Self
+}
+
+fn split<T: Divides>(a: T, b: T) -> (T, T) {
+  (Divides::div(a, b), Divides::rem(a, b))
+}
+
+fn main() {
+  let big = bigint::pow(bigint::from_int(10), 30)
+  let (q, r) = split(big + bigint::from_int(5), bigint::from_int(7))
+  io::println("{q} {r}")
+}

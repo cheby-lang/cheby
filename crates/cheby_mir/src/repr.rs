@@ -357,6 +357,7 @@ mod tests {
             clamped: Box::new([]),
             initializer: None,
             call_site: None,
+            call_site_counts: false,
             kernel: None,
             js_kernel: None,
         };
@@ -378,6 +379,7 @@ mod tests {
             clamped: Box::new([]),
             initializer: None,
             call_site: None,
+            call_site_counts: false,
             kernel: None,
             js_kernel: None,
         };

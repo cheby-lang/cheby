@@ -106,6 +106,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         clamped: Box::new([]),
         initializer: None,
         call_site: None,
+        call_site_counts: false,
         kernel: None,
         js_kernel: None,
     };
@@ -116,6 +117,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         clamped: Box::new([]),
         initializer: None,
         call_site: None,
+        call_site_counts: false,
         kernel: None,
         js_kernel: None,
     };
@@ -126,6 +128,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         clamped: Box::new([]),
         initializer: None,
         call_site: None,
+        call_site_counts: false,
         kernel: None,
         js_kernel: None,
     };
@@ -139,6 +142,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         clamped: Box::new([]),
         initializer: None,
         call_site: None,
+        call_site_counts: false,
         kernel: None,
         js_kernel: None,
     };

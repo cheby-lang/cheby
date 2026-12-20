@@ -652,6 +652,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2464    | Checkpoint 3 passes with nothing to fix                                                             |
 | D-2465    | `zed-cheby` goes to Zed's extension registry after 1.0, a dev extension until then                  |
 | D-2466    | M5 is done, read on Linux x86-64 and in CI; `tests/milestone` names M6                              |
+| D-2517    | `BigInt` divides by Burnikel and Ziegler's method from 128 limbs                                    |
+| D-2518    | `BigInt` text by divide and conquer, from 16 limbs written and 1024 read                            |
+| D-2519    | `@std_call_site(constructor, counts)`: a call-site function that counts toward interfaces           |
+| D-2520    | `BigInt`'s divisions panic at the caller, through `div_at` and its three siblings                   |
 
 ## Open questions
 

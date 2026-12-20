@@ -229,11 +229,11 @@ impl<'a> IfaceCx<'a> {
     /// `@std_initializer`, as the key functions of `std::context` do
     /// (D-1593, D-1599), or `@std_call_site`, as the log functions of
     /// `std::log` do, since a dictionary holds a function with no place to
-    /// pass it (D-1630).
+    /// pass it (D-1630), unless its attribute says `counts` (D-2519).
     fn never_counts(&self, found: DefId, func: Option<DefId>) -> Result<Option<Reason>, Ice> {
         Ok(if key_fn(self.input, self.own, found)?.is_some() {
             Some(Reason::KeyFunction { found, func })
-        } else if call_site_fn(self.input, self.own, found)?.is_some() {
+        } else if call_site_fn(self.input, self.own, found)?.is_some_and(|which| !which.counts) {
             Some(Reason::CallSiteFunction { found, func })
         } else {
             None

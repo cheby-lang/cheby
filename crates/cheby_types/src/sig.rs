@@ -177,6 +177,7 @@ impl<'a> SigCx<'a> {
             ret: sig.ret,
             clamped,
             initializer,
+            call_site_counts: call_site.is_some() && item.attrs.call_site_counts,
             call_site,
             kernel: self.kernel(item),
             js_kernel: self.js_kernel(item),

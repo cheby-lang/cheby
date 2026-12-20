@@ -1,7 +1,7 @@
 // @mode: run-fail
-// @decisions: D-2108
+// @decisions: D-2108, D-2520, D-570
 //! Dividing a `BigInt` by zero panics with `division by zero`, as `/`
-//! does on `Int`.
+//! does on `Int`, at the start of the operator expression.
 
 import std::bigint
 

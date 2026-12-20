@@ -1,0 +1,19 @@
+// @mode: check-fail
+// @decisions: D-2520, D-1660, D-2110
+//! A `BigInt` division by zero in a constant is E0075, and its note gives
+//! the place of the `/` or of the call in the caller's file (§4.5, §11.6).
+
+import std::bigint
+import std::io
+
+const zero: bigint::BigInt = bigint::from_int(0)
+
+const big: bigint::BigInt = bigint::pow(bigint::from_int(10), 40)
+
+const quotient: bigint::BigInt = big / zero
+
+const remainder: bigint::BigInt = bigint::rem(big, zero)
+
+fn main() {
+  io::println("{quotient} {remainder}")
+}

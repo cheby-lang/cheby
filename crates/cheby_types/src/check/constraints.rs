@@ -183,6 +183,14 @@ impl BodyCx<'_> {
                 }
             }
         };
+        // An arithmetic operator that a call-site function implements calls
+        // its constructor with the operator's place; a comparison tests the
+        // `Order` the function returns and keeps it (D-2519).
+        if let OpImpl::Call(Callee::Fn { def, .. }) = &imp
+            && order_free(op)
+        {
+            self.note_call_site(expr, *def, span)?;
+        }
         let ExprKind::Binary { imp: slot, .. } = &mut expr_mut(exprs, expr, "operator")?.kind
         else {
             return Err(Ice::new("an operator constraint on a non-operator"));
@@ -220,6 +228,9 @@ impl BodyCx<'_> {
                 }
             }
         };
+        if let OpImpl::Call(Callee::Fn { def, .. }) = &imp {
+            self.note_call_site(expr, *def, span)?;
+        }
         let ExprKind::Neg { imp: slot, .. } = &mut expr_mut(exprs, expr, "negation")?.kind else {
             return Err(Ice::new("a negation constraint on a non-negation"));
         };
@@ -466,5 +477,27 @@ pub(super) const fn op_text(op: BinOpKind) -> &'static str {
         BinOpKind::Mul => "*",
         BinOpKind::Div => "/",
         BinOpKind::Rem => "%",
+    }
+}
+
+/// Whether `op`, when a function implements it, gives that function's
+/// result as it is: the arithmetic operators, not the comparisons, which
+/// test the `Order` that `compare` returns (§5.4.3, §5.4.4).
+fn order_free(op: BinOpKind) -> bool {
+    match op {
+        BinOpKind::Add | BinOpKind::Sub | BinOpKind::Mul | BinOpKind::Div | BinOpKind::Rem => true,
+        BinOpKind::Or
+        | BinOpKind::And
+        | BinOpKind::Eq
+        | BinOpKind::Ne
+        | BinOpKind::Lt
+        | BinOpKind::Le
+        | BinOpKind::Gt
+        | BinOpKind::Ge
+        | BinOpKind::BitOr
+        | BinOpKind::BitXor
+        | BinOpKind::BitAnd
+        | BinOpKind::Shl
+        | BinOpKind::Shr => false,
     }
 }

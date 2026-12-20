@@ -15,7 +15,7 @@ pub type BigInt
 - **Representation.** _Informative:_ a value within ±(2⁵³−1) holds an `Int`, on every target, and arithmetic on such values whose result surely fits uses the built-in operators. Any other value holds its magnitude in 64-bit limbs, and the runtime's kernels do the work (D-2104, D-2111).
 - **Constants.** Every function of the module runs in constants, and a constant may hold a `BigInt` (D-2110).
 - **Targets.** The kernels are in the runtime on native, and in `./bigint.mjs` over JS's `BigInt` on JS (D-2103).
-- **Cost.** _Informative:_ addition, subtraction and comparison are O(n) in the number of limbs. Multiplication is O(n²) below 32 limbs per operand and O(n^1.59) above, by Karatsuba's method. Division is O(n m). `show`, `to_base`, `parse` and `parse_base` are O(n²) in the number of digits (D-2111).
+- **Cost.** _Informative:_ addition, subtraction and comparison are O(n) in the number of limbs. Multiplication is O(n²) below 32 limbs per operand and O(n^1.59) above, by Karatsuba's method: call that M(n). Division is O(n m), and O(M(n) log n) by Burnikel and Ziegler's method when both the divisor and the quotient have at least 128 limbs (D-2111, D-2517). `show`, `to_base` and `to_digits` are O(M(n) log n) in the number of digits from 16 limbs, and `parse`, `parse_base` and `find_all` from 1024 limbs, by divide and conquer, and O(n²) below (D-2518). On JS the host's `BigInt` does the work.
 
 ```cheby
 test "debug text is the digits" {
@@ -278,7 +278,7 @@ pub fn rem(a: BigInt, b: BigInt) -> BigInt
 Return `a / b` rounded toward zero and its remainder, which has the sign of `a`, as `/` and `%` do on `Int`. They make `BigInt` satisfy `Div` and `Rem` (D-069, D-092, D-2105, D-2108).
 
 - **Requires:** `b` is not zero (D-2341).
-- **Panics:** `division by zero` when `b` is zero, as `/` and `%` do on `Int`.
+- **Panics:** `division by zero` when `b` is zero, as `/` and `%` do on `Int`. The panic is located where `/` or `%` on `Int` would be, at the start of the operator expression, or at the place of a call of `div` or `rem`. Through a `Div` or `Rem` bound it is located in the standard library (§11.6, D-2520).
 
 ```cheby
 test "div truncates and rem keeps the dividend's sign" {
@@ -303,7 +303,7 @@ pub fn modulo(a: BigInt, b: BigInt) -> BigInt
 Return `a / b` rounded toward negative infinity and its remainder, which has the sign of `b`, as in `std::int` (D-1056, D-2108).
 
 - **Requires:** `b` is not zero (D-2341).
-- **Panics:** `division by zero` when `b` is zero.
+- **Panics:** `division by zero` when `b` is zero, located at the place of the call (D-2520).
 
 ```cheby
 test "floor_div and modulo round toward negative infinity" {

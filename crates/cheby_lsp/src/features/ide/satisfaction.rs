@@ -482,14 +482,14 @@ fn only_missing(
 /// Whether a function of `ty`'s home module with the signature `sig` can
 /// count for `ty` as the interface function `func` (D-2169): it is not
 /// for another type of the module ([`for_other_type`], D-045), and it is
-/// no key function (D-1593) and no call-site function (D-1630), which
-/// never count. A signature with an error, which its own module reports,
-/// is left to the solver.
+/// no key function (D-1593) and no call-site function without `counts`
+/// (D-1630, D-2519), which never count. A signature with an error, which
+/// its own module reports, is left to the solver.
 fn can_count(snapshot: &Snapshot, ty: DefId, func: DefId, sig: &ItemSig) -> bool {
     let ItemSig::Fn(sig) = sig else {
         return true;
     };
-    if sig.initializer.is_some() || sig.call_site.is_some() {
+    if sig.initializer.is_some() || (sig.call_site.is_some() && !sig.call_site_counts) {
         return false;
     }
     let found: Box<[Ty]> = sig.params.iter().map(|p| p.ty).collect();

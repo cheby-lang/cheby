@@ -3,7 +3,8 @@
 //! three parts of the call site, which is the start of the path that names
 //! the function, the closure of a mention as a value, the facts that keep
 //! the written function, and that such a function never satisfies an
-//! interface (D-1628, D-1629, D-1630, D-1631).
+//! interface (D-1628, D-1629, D-1630, D-1631), unless its attribute says
+//! `counts`, when operators reach its constructor too (D-2519).
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "a test matches only the variants it checks"
@@ -462,4 +463,132 @@ fn std_replaces_its_own_calls() {
             format!("std/site.cheby:{}:3", line.saturating_add(1)),
         ]
     );
+}
+
+/// A module whose call-site functions count toward interfaces (D-2519):
+/// `add`, `neg` and `compare` make `Amount` satisfy `Add`, `Neg` and
+/// `Compare`. Given to [`build_with_std`] as `("counted", STD_COUNTED)`.
+const STD_COUNTED: &str = "//! Call-site functions that count, for the checker's tests.
+
+/// An amount.
+pub exposed type Amount {
+  Amount(Int),
+}
+
+/// Adds two amounts.
+@std_call_site(add_at, counts)
+pub fn add(a: Amount, b: Amount) -> Amount {
+  let (Amount(x), Amount(y)) = (a, b)
+  Amount(x + y)
+}
+
+fn add_at(a: Amount, b: Amount, path: String, line: Int, column: Int) -> Amount {
+  let _ = (path, line, column)
+  let (Amount(x), Amount(y)) = (a, b)
+  Amount(x + y)
+}
+
+/// Negates an amount.
+@std_call_site(neg_at, counts)
+pub fn neg(a: Amount) -> Amount {
+  let Amount(x) = a
+  Amount(-x)
+}
+
+fn neg_at(a: Amount, path: String, line: Int, column: Int) -> Amount {
+  let _ = (path, line, column)
+  let Amount(x) = a
+  Amount(-x)
+}
+
+/// Orders two amounts.
+@std_call_site(compare_at, counts)
+pub fn compare(a: Amount, b: Amount) -> Order {
+  let (Amount(x), Amount(y)) = (a, b)
+  case {
+    x < y => Less
+    x > y => Greater
+    _ => Equal
+  }
+}
+
+fn compare_at(a: Amount, b: Amount, path: String, line: Int, column: Int) -> Order {
+  let _ = (path, line, column)
+  let (Amount(x), Amount(y)) = (a, b)
+  case {
+    x < y => Less
+    x > y => Greater
+    _ => Equal
+  }
+}
+";
+
+const COUNTED: &str = "//! Operators, a bound and a call of counting call-site functions.
+
+import std::counted
+
+pub interface Plus {
+  fn add(Self, Self) -> Self
+}
+
+fn sum(a: counted::Amount, b: counted::Amount) -> counted::Amount {
+  a + b
+}
+
+fn flip(a: counted::Amount) -> counted::Amount {
+  -a
+}
+
+fn less(a: counted::Amount, b: counted::Amount) -> Bool {
+  a < b
+}
+
+fn through<T: Plus>(a: T, b: T) -> T {
+  Plus::add(a, b)
+}
+
+fn bounded(a: counted::Amount) -> counted::Amount {
+  through(a, a)
+}
+";
+
+#[test]
+fn a_counting_call_site_function_satisfies_interfaces_and_operators_pass_their_place() {
+    let b = build_with_std(&[("counted", STD_COUNTED)], &[("", COUNTED)]);
+    let rendered = b.rendered();
+    assert!(errors(&b).is_empty(), "{rendered}");
+    let add_at = b.def("std::counted", "add_at");
+    let neg_at = b.def("std::counted", "neg_at");
+    let one = |name: &str| {
+        let found = sites(&b, body(&b, name));
+        let [site] =
+            <[Site; 1]>::try_from(found).unwrap_or_else(|found| panic!("{name}: {found:?}"));
+        site
+    };
+    // `+` and `-` call the constructors with the operator's start.
+    assert_eq!(
+        one("sum"),
+        Site {
+            ctor: add_at,
+            ty_args: 0,
+            args: 5,
+            at: "src/main.cheby:10:3".to_owned(),
+        }
+    );
+    assert_eq!(
+        one("flip"),
+        Site {
+            ctor: neg_at,
+            ty_args: 0,
+            args: 4,
+            at: "src/main.cheby:14:3".to_owned(),
+        }
+    );
+    // A comparison keeps `compare`, whose `Order` it tests.
+    assert_eq!(sites(&b, body(&b, "less")), []);
+    assert!(thir_names(&b, b.def("std::counted", "compare")));
+    assert!(!thir_names(&b, b.def("std::counted", "compare_at")));
+    // A bound's dictionary holds `add` itself.
+    assert_eq!(sites(&b, body(&b, "bounded")), []);
+    assert!(thir_names(&b, b.def("std::counted", "add")));
 }
