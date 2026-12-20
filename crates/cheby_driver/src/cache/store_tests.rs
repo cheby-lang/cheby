@@ -476,7 +476,10 @@ fn cache_store_linker_is_written_under_its_hash() {
     let path = store.write_linker("abcd", "ld.lld", bytes).unwrap();
     assert_eq!(path, dir.path().join("v1/linker/abcd/ld.lld"));
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(store.linker("abcd", "ld.lld", len), Some(path.clone()));
+    assert_eq!(
+        store.linker("abcd", "ld.lld", len).as_deref(),
+        Some(path.as_path())
+    );
     assert_eq!(store.linker("abcd", "ld.lld", len + 1), None);
     assert_eq!(store.linker("ef01", "ld.lld", len), None);
     assert_eq!(fs::read_dir(dir.path().join("v1/tmp")).unwrap().count(), 0);

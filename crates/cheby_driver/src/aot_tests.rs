@@ -303,7 +303,7 @@ fn lowered_and_compiled(root: &Path) -> (Vec<MirModule>, Vec<(String, CodeRecord
 /// A unit that defines no user layout or external type writes the module
 /// record it wrote before the records carried types (d13dbbf): 001's
 /// `hello_world` code record, encoded, is pinned on macOS arm64 by its
-/// size and digest (4436 bytes since `main`'s tail call of `io::println`
+/// size and digest (4460 bytes since the table of inlined scopes, D-2607; 4436 since `main`'s tail call of `io::println`
 /// became a call and a return, D-2081; 4382 at version 4 since the releasing
 /// slow path takes no count; 4390 since it is called with `preserve_all` and tested
 /// through the flag; 4398 before, at version 4 with the profile byte; 4397
@@ -335,7 +335,9 @@ fn aot_001_hello_world_record_unchanged() {
         // and the releasing slow path lost its count, 8 bytes more.
         // A tail call to a print keeps the caller's frame (D-2081), so
         // `main` calls `io::println` and returns: 54 bytes more.
-        assert_eq!(sizes["hello_world"], (4436, 0xeb1f_a203_e1f6_58e6));
+        // The table of inlined scopes made the header 128 bytes and each
+        // call-site entry 24 (D-2607): 24 bytes more.
+        assert_eq!(sizes["hello_world"], (4460, 0x031f_da7b_65c3_b0ce));
     }
     let (_, hello) = &records[1];
     let (bytes, _) = record_object(hello, "cb$mod$hello_world");

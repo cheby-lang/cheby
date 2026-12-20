@@ -1439,9 +1439,54 @@ fn where_they_differ(a: &[u8], b: &[u8]) -> String {
                 da.len(),
                 db.len()
             );
+            let (ia, ib) = (sa.index(), sb.index());
+            let (na, nb) = (symbols_in(&fa, ia), symbols_in(&fb, ib));
+            for (symbol, bytes) in &na {
+                match nb.iter().find(|(other, _)| other == symbol) {
+                    None => {
+                        let _ = write!(out, "; {symbol} only in the first");
+                    }
+                    Some((_, other)) if other != bytes => {
+                        let _ =
+                            write!(out, "; {symbol}: {} and {} bytes", bytes.len(), other.len());
+                    }
+                    Some(_) => {}
+                }
+            }
+            for (symbol, _) in nb.iter().filter(|(s, _)| !na.iter().any(|(o, _)| o == s)) {
+                let _ = write!(out, "; {symbol} only in the second");
+            }
         }
     }
     out
+}
+
+/// The named symbols of section `index`, each with the bytes from its
+/// address to the next symbol's or the section's end.
+fn symbols_in(file: &object::File<'_>, index: object::SectionIndex) -> Vec<(String, Vec<u8>)> {
+    use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
+    let Ok(section) = file.section_by_index(index) else {
+        return Vec::new();
+    };
+    let (Ok(data), start) = (section.data(), section.address()) else {
+        return Vec::new();
+    };
+    let mut symbols: Vec<(u64, String)> = file
+        .symbols()
+        .filter(|s| s.section_index() == Some(index))
+        .filter_map(|s| Some((s.address(), s.name().ok()?.to_owned())))
+        .collect();
+    symbols.sort();
+    let end = start.saturating_add(u64::try_from(data.len()).unwrap_or(0));
+    (0..symbols.len())
+        .filter_map(|i| {
+            let (address, name) = symbols.get(i)?;
+            let next = symbols.get(i.saturating_add(1)).map_or(end, |(a, _)| *a);
+            let from = usize::try_from(address.checked_sub(start)?).ok()?;
+            let to = usize::try_from(next.checked_sub(start)?).ok()?;
+            Some((name.clone(), data.get(from..to)?.to_vec()))
+        })
+        .collect()
 }
 
 fn misses(log: &[String], prefix: &str) -> Vec<String> {

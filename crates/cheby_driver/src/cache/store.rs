@@ -782,9 +782,6 @@ pub(crate) fn touch_if_old(path: &Path, now: SystemTime) {
     }
 }
 
-/// Sets `path`'s modification time to `now` when `modified`, its time as
-/// the caller read it, is more than an hour before `now` (D-961).
-/// Failures are ignored.
 /// Gives `file` the mode 0755 (D-2600).
 #[cfg(unix)]
 fn make_executable(file: &File) -> io::Result<()> {
@@ -794,10 +791,17 @@ fn make_executable(file: &File) -> io::Result<()> {
 
 /// Windows runs any file whose name ends in `.exe`.
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix version can fail, and both have one signature"
+)]
 fn make_executable(_file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// Sets `path`'s modification time to `now` when `modified`, its time as
+/// the caller read it, is more than an hour before `now` (D-961).
+/// Failures are ignored.
 fn touch_if_older(path: &Path, modified: SystemTime, now: SystemTime) {
     if now
         .duration_since(modified)
