@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/requires_as.cheby:19:14:
+precondition failed: no whole of 3
+  left: 0
+ right: 0

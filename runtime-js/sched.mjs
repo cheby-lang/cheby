@@ -606,6 +606,7 @@ const forget = (fiber) => {
 
 /** Ends `fiber`, whose code threw `e`. */
 const fail = (fiber, e) => {
+  $contractReset();
   if (e instanceof $Exit) {
     endRun(fiber.run, { kind: "exit", status: e.status });
     return;
@@ -1347,4 +1348,26 @@ const idle = () => {
   else endRun(run, { kind: "deadlock", report });
   // Bun may run no microtask after `beforeExit` unless something waits.
   setTimeout(() => {}, 0);
+};
+
+// The level of checks of contracts (D-2575, D-2623): a check made inside a
+// check makes none of its own. A contract reaches no effect (D-2534), so a
+// check never waits, and one level serves every fiber: it is 0 whenever a
+// fiber switches. A fiber that fails inside a check leaves it raised, so
+// `fail` clears it.
+let contractLevel = 0;
+
+export const $contractEnter = () => {
+  if (contractLevel >= 2) return false;
+  contractLevel += 1;
+  return true;
+};
+
+export const $contractExit = () => {
+  contractLevel -= 1;
+};
+
+/** Clears the level, after a panic inside a check (D-2623). */
+export const $contractReset = () => {
+  contractLevel = 0;
 };

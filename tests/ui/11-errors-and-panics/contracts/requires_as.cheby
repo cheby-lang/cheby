@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2328, D-2339
+//! A `requires` clause with `as` panics with its message, evaluated only
+//! when the clause fails, in place of the condition's text (§11.9).
+
+import std::io
+
+fn ratio(part: Int, whole: Int) -> Int
+  requires part >= 0 as "a negative part"
+  requires whole > 0 as "no whole of {part}"
+{
+  part * 100 / whole
+}
+
+fn main() {
+  let half = ratio(1, 2)
+  io::println("{half}")
+  let none = ratio(3, 0)
+  io::println("{none}")
+}

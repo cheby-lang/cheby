@@ -570,6 +570,10 @@ impl RuntimeFunc {
             RuntimeFn::LoopCheck => (Self::StackSlow, true),
             RuntimeFn::SplitNext => (Self::SplitNext, false),
             RuntimeFn::SplitPart => (Self::SplitPart, true),
+            // The level of checks is a word of `ctx` that generated code
+            // reads and writes itself (D-2623): no call, and `list_length`
+            // is always declared.
+            RuntimeFn::ContractEnter | RuntimeFn::ContractExit => (Self::ListLength, false),
         }
     }
 }

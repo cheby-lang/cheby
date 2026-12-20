@@ -1,0 +1,36 @@
+// @decisions: D-2531, D-2622, D-2629
+// @milestone: M6
+> fn half(n: Int) -> Int
+.   requires n % 2 == 0
+.   ensures h => h * 2 == n
+. {
+.   n / 2
+. }
+> half(4)
+2 : Int
+> half(3)
+panicked at <repl:3>:1:1:
+precondition failed: n % 2 == 0
+  left: 1
+ right: 0
+> type Pos {
+.   Pos(Int),
+. }
+>   invariant Pos(n) => n > 0
+> Pos(1)
+Pos(1) : Pos
+> Pos(0)
+panicked at <repl:7>:1:1:
+invariant failed: n > 0
+  left: 0
+ right: 0
+> let local = {
+.   fn twice(n: Int) -> Int
+.     ensures result => result == n + n
+.   {
+.     n * 2
+.   }
+.   twice(21)
+. }
+> local
+42 : Int

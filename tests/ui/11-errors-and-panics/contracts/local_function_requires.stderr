@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/local_function_requires.cheby:15:12:
+precondition failed: step 2 reached
+  left: 2
+ right: 2

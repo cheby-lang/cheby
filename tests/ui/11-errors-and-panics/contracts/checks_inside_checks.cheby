@@ -1,0 +1,31 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2575, D-2623
+//! The calls a clause makes check their own contracts, and the calls
+//! inside those checks check nothing, so a check ends after one level
+//! (§11.9).
+
+import std::io
+
+fn never(n: Int) -> Bool
+  requires n < 0
+{
+  n >= 0
+}
+
+fn level_two(n: Int) -> Bool
+  requires never(n)
+{
+  True
+}
+
+fn level_one(n: Int) -> Int
+  requires level_two(n)
+{
+  n + 1
+}
+
+fn main() {
+  let n = level_one(1)
+  io::println("{n}")
+}

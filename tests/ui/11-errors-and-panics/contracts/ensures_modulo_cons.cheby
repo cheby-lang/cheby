@@ -1,0 +1,57 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2245, D-2532, D-2625, D-2626
+//! A function whose self call is modulo cons checks its `ensures` clause
+//! once, on the finished value, and keeps its constant stack. A
+//! constructor of a type with an invariant is no container of such a
+//! call, so each new value is checked (§5.15.4, §11.9).
+
+import std::io
+import std::list
+
+fn upto(n: Int) -> List<Int>
+  requires n >= 0
+  ensures items => list::length(items) == n
+{
+  case n {
+    0 => []
+    _ => [n, ..upto(n - 1)]
+  }
+}
+
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+  invariant chain => case chain {
+    Link(n, _) => n > 0
+    End => True
+  }
+
+fn links(n: Int) -> Chain {
+  case n {
+    0 => End
+    _ => Link(n, links(n - 1))
+  }
+}
+
+fn short(n: Int) -> List<Int>
+  ensures items => list::length(items) < 3 as "{n} items"
+{
+  case n {
+    0 => []
+    _ => [n, ..short(n - 1)]
+  }
+}
+
+fn main() {
+  let length = list::length(upto(100_000))
+  io::println("{length}")
+  let assert Link(top, _) = links(3)
+  io::println("{top}")
+  let few = short(2)
+  io::println("{few:?}")
+  let many = short(5)
+  io::println("{many:?}")
+}

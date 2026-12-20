@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2335, D-2339, D-2531
+//! Each construction of a value of a type with an invariant evaluates the
+//! invariant on the new value, and a failure panics at the constructor
+//! call (§11.9).
+
+import std::io
+
+/// A time limit in whole seconds, never negative.
+pub type Limit {
+  Limit(Int),
+}
+  invariant Limit(seconds) => seconds >= 0
+
+fn main() {
+  let Limit(ok) = Limit(30)
+  io::println("{ok}")
+  let Limit(bad) = Limit(ok - 40)
+  io::println("{bad}")
+}

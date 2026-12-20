@@ -81,6 +81,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        contract: None,
     };
     let here_ty = globals.types.func([Ty::STRING], Ty::NIL);
     let mut items = IndexVec::new();
@@ -145,6 +146,8 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         js_external: None,
         body: Some(body),
         entry: None,
+        requires_check: None,
+        check_of: None,
     };
     let call = body(
         vec![thir::Expr {

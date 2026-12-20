@@ -350,9 +350,14 @@ pub const CTX_ALLOC_RESULT: i32 = 32;
 /// [`sym::STACK_SLOW_FRAME_UNWIND`], which reads it there. Passed as an
 /// argument, it would be the helper's seventh, which System V x86-64
 /// passes on the stack, and the caller's frame would never be empty.
-/// Generated code only writes it. The Rust part of the block starts after
-/// it, at byte 48.
+/// Generated code only writes it.
 pub const CTX_FRAME_SIZE: i32 = 40;
+
+/// Byte offset of the fiber's level of checks of contracts, a `u32`
+/// (D-2575, D-2623): generated code loads it when it enters a check, and
+/// stores it one higher while it is below 2, and one lower when it leaves.
+/// The Rust part of the block starts after it, at byte 52.
+pub const CTX_CONTRACT_LEVEL: i32 = 48;
 
 /// The block cache as generated code reads and writes it
 /// (`crate::alloc::BlockCache`, at [`CTX_ALLOC_CACHE`]): for each of its

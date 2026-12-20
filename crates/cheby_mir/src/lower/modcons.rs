@@ -77,8 +77,13 @@ pub(super) struct Sites {
 ///
 /// An [`Ice`] for an expression missing from `body`, or for a function
 /// whose containers build both lists and objects, which types rule out.
-pub(super) fn scan(body: &thir::Body, value: ExprId, target: Target) -> Result<Option<Sites>, Ice> {
-    let (found, order) = walk(body, value, target)?;
+pub(super) fn scan(
+    body: &thir::Body,
+    value: ExprId,
+    target: Target,
+    has_invariant: &dyn Fn(Ty) -> bool,
+) -> Result<Option<Sites>, Ice> {
+    let (found, order) = walk(body, value, target, has_invariant)?;
     if found.is_empty() {
         return Ok(None);
     }
@@ -121,10 +126,13 @@ type Met = (ExprId, ExprId, Kind);
 /// Walks the tail positions of `value` and the holes of the containers
 /// there: the self calls of `target` in a hole, and the containers, each
 /// after the containers around it.
+/// A construction of a type with an invariant is no container: the
+/// invariant is checked on the finished value (D-2626).
 fn walk(
     body: &thir::Body,
     value: ExprId,
     target: Target,
+    has_invariant: &dyn Fn(Ty) -> bool,
 ) -> Result<(FxHashSet<ExprId>, Vec<Met>), Ice> {
     // Each entry: an expression and whether it is in a hole.
     let mut work: Vec<(ExprId, bool)> = vec![(value, false)];
@@ -134,8 +142,22 @@ fn walk(
         let e = body
             .expr(id)
             .ok_or_else(|| Ice::new(format!("no THIR expression {id:?}")))?;
+        if has_invariant(e.ty)
+            && matches!(
+                e.kind,
+                ExprKind::Call {
+                    callee: ThirCallee::Ctor { .. },
+                    ..
+                } | ExprKind::Record { .. }
+                    | ExprKind::RecordUpdate { .. }
+            )
+        {
+            continue;
+        }
         match &e.kind {
             ExprKind::Block { tail: Some(t), .. } => work.push((*t, in_hole)),
+            // A body's contract: its value is the body's (D-2622).
+            ExprKind::Contracted { body: inner, .. } => work.push((*inner, in_hole)),
             ExprKind::Case { arms, .. } => {
                 for arm in arms {
                     work.push((arm.body, in_hole));
@@ -214,6 +236,7 @@ fn reaches(body: &thir::Body, id: ExprId, leads: &FxHashSet<ExprId>) -> Result<b
             .ok_or_else(|| Ice::new(format!("no THIR expression {id:?}")))?;
         match &e.kind {
             ExprKind::Block { tail: Some(t), .. } => work.push(*t),
+            ExprKind::Contracted { body: inner, .. } => work.push(*inner),
             ExprKind::Case { arms, .. } => work.extend(arms.iter().map(|a| a.body)),
             ExprKind::Block { tail: None, .. }
             | ExprKind::Lit(_)
@@ -406,6 +429,9 @@ impl<'a> BodyCx<'a, '_> {
             }
             None => self.list_op(RuntimeFn::ListAppend, Operand::Local(params.root), value)?,
         };
+        // The value is finished: the clone of a function with `ensures`
+        // clauses checks it once (D-2625).
+        self.check_ensures_word(&result)?;
         self.terminate(Terminator::Return(result))?;
         Ok(true)
     }
@@ -522,6 +548,10 @@ impl<'a> BodyCx<'a, '_> {
         }
         lead.extend(this);
         lead.extend(args);
+        // A function with `ensures` clauses hands the clone the outermost
+        // call's arguments, which the clone checks the finished value
+        // against (D-2625).
+        lead.extend(self.carried_args());
         self.terminate(Terminator::TailCall {
             callee: Callee::Code(key),
             args: lead,

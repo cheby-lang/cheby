@@ -109,6 +109,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        contract: None,
     };
     let kernel_sig = FnSig {
         generics: Generics::empty(),
@@ -120,6 +121,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        contract: None,
     };
     let nullary_sig = FnSig {
         generics: Generics::empty(),
@@ -131,6 +133,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        contract: None,
     };
     let spawn_sig = FnSig {
         generics: Generics::empty(),
@@ -145,6 +148,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        contract: None,
     };
     let mut items = IndexVec::new();
     for (n, name, sig) in [
@@ -181,6 +185,8 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         js_external: None,
         body: None,
         entry: None,
+        requires_check: None,
+        check_of: None,
     };
     let fns = vec![
         external(SCOPE_RUN, "cheby_rt_scope_run", false),

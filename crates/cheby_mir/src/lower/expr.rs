@@ -82,6 +82,7 @@ impl<'a> BodyCx<'a, '_> {
                 self.dyn_coerce(*value, *iface, dict, span)
             }
             ExprKind::CallSite(part) => self.call_site(*part, ty, span),
+            ExprKind::Contracted { body, contract } => self.contracted(*body, contract, tail),
             ExprKind::Error => Err(Ice::new(format!(
                 "an expression with an error reached MIR lowering at {span:?}"
             ))),
@@ -144,6 +145,13 @@ impl<'a> BodyCx<'a, '_> {
                         return Ok(None);
                     };
                     ops.push(op);
+                }
+                // The callee's `requires` clauses, at the call (D-2331).
+                self.check_requires(*def, &dict_ops, &ops, span)?;
+                if self.is_self_jump(callee, tail)? {
+                    // A self tail call of a function with `ensures`
+                    // clauses (D-2333).
+                    return self.self_jump(ops);
                 }
                 if self.mod_cons_item_call(*def, tail) {
                     // A self call modulo cons, or a self jump in the clone

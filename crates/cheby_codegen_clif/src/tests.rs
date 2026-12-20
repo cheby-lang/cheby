@@ -177,6 +177,8 @@ fn runtime_helper_signatures() {
                 | RuntimeFn::LoopCheck
                 | RuntimeFn::BytesInRange
                 | RuntimeFn::BytesByte
+                | RuntimeFn::ContractEnter
+                | RuntimeFn::ContractExit
         ) {
             continue;
         }
