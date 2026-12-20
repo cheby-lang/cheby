@@ -373,6 +373,65 @@ test "a channel of three slots is a queue of three slots" {
 }
 ```
 
+## Leaks
+
+Data is immutable and counted, not traced, so ordinary values cannot form a cycle and are freed as
+soon as their last use is past. Two things can still leak:
+
+- A cycle through a channel, a fiber, a selector or a context. A channel whose buffer holds one of
+  its own `Receiver`s keeps itself alive, and so does a fiber whose result holds its own `Fiber`.
+  Never send a channel's own ends through it. Sending another channel's `Sender`, for a reply, is
+  fine.
+- A fiber that waits for ever, such as a detached fiber whose channel nobody sends to again. It
+  keeps what it holds until the program ends, and nothing reports it while other fibers run. Spawn
+  into a scope, and end a loop over a channel when `channel::receive` returns `Err(Nil)`, which it
+  does once every `Sender` is gone, as below.
+
+A toolchain built with debug assertions checks at exit. A program that ends with values still alive
+prints these lines and exits with status 102, and `cheby test` fails the test that leaked with them:
+
+```text
+error: leak check failed: 2 objects are still live at exit
+note: leaked 1 <Receiver>, and 1 object of other kinds
+```
+
+The second line names the channel ends, fibers and other handles behind the leak. The toolchain of
+the release archives does not check, and on JavaScript the host frees cycles itself.
+
+```cheby
+//! A worker that ends when every sender is gone.
+
+import std::channel
+import std::fiber
+import std::list
+
+/// Adds up what arrives until every `Sender` is gone.
+fn total(rx: channel::Receiver<Int>, sum: Int) -> Int {
+  case channel::receive(rx) {
+    Ok(n) => total(rx, sum + n)
+    Err(Nil) => sum
+  }
+}
+
+/// Sends each number. `tx` is released when this returns.
+fn send_all(tx: channel::Sender<Int>, numbers: List<Int>) {
+  list::each(numbers, fn(n) {
+    let _ = channel::send(tx, n)
+    Nil
+  })
+}
+
+test "the worker ends once its sender is gone" {
+  let result = fiber::scope(fn(s) {
+    let (tx, rx) = channel::new::<Int>(4)
+    let worker = fiber::spawn(s, fn() { total(rx, 0) })
+    send_all(tx, [1, 2, 3])
+    fiber::join(worker)
+  })
+  assert result == Ok(6)
+}
+```
+
 ## The JavaScript target
 
 A package builds for native code and for JavaScript: Node 24 and later, Bun and browsers.

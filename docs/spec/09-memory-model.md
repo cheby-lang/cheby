@@ -105,13 +105,25 @@ _Note:_ the drop functions of the standard library's handles never block, suspen
 
 ## 9.6 Reference cycles
 
-Mutable runtime objects, such as channels and fibers, can form reference cycles, for example a channel whose buffered message contains a `Sender` for that same channel. Reference counting cannot free such cycles (D-029, ADR-0014).
+Mutable runtime objects, such as channels and fibers, can form reference cycles. Reference counting cannot free such cycles (D-029, ADR-0014).
 
 - In v1, memory reachable only through such cycles leaks. Implementations must document this (D-029).
-- In debug builds, the runtime should report leaked runtime objects at program exit (D-029). _Note:_ debug builds of the reference implementation follow the leak check's line ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) with one more line that names the kinds of the leaked runtime objects, such as `<Sender>` and `<Fiber>` (D-711). The line is printed only when a runtime object leaked, and names the counts in the order `<Sender>`, `<Receiver>`, `<Fiber>`, `<Scope>`, `<Selector>`, `<File>`, `<Listener>`, `<Connection>`, `<Context>`, followed by the count of the other leaked objects if there are any, as in `note: leaked 1 <Receiver>, and 1 object of other kinds` (D-784, D-1208, D-1583).
+- In debug builds, the runtime should report leaked runtime objects at program exit (D-029).
 - A cycle collector limited to runtime objects may be added later without changing the language (D-029).
 
-Structured concurrency ([§10.3](10-concurrency.md#103-scopes)) prevents the most common source of leaks, fibers that are never joined (D-040).
+A cycle runs through a runtime object that holds other values (D-2658):
+
+- A channel holds the values in its buffer. A channel whose buffer holds one of its own `Receiver`s, directly or inside another value, is a cycle. A buffer that holds one of the channel's own `Sender`s is a cycle only while a `Receiver` exists, since the buffer is released with the last `Receiver` ([§10.5.3](10-concurrency.md#1053-closing)) (D-670).
+- A fiber holds its result while a `Fiber` value for it exists ([§10.3](10-concurrency.md#103-scopes)), so a fiber whose result holds its own `Fiber` is a cycle (D-670).
+- A selector holds its receivers and mapping functions, and a captured context holds its values ([§10.6](10-concurrency.md#106-selectors), [§10.11](10-concurrency.md#1011-context-values)).
+
+Ordinary values and closures can sit anywhere on a cycle, as a closure that captures a `Sender` and is sent on that `Sender`'s channel does.
+
+A fiber that waits for ever also keeps what it holds until the program ends, on every target. This is not a cycle, and nothing reports it while another fiber can still act ([§10.4](10-concurrency.md#104-detached-fibers)) (D-029, D-724). Structured concurrency ([§10.3](10-concurrency.md#103-scopes)) prevents the most common case, fibers that are never joined (D-040): what is left is detached fibers, and fibers that wait for a channel nobody will use again.
+
+On the JS target, the garbage collector frees the memory of a cycle. The handles on it are still counted there ([§9.8](#98-memory-on-the-js-target)), so their drop functions never run and a channel on it never closes (D-100, D-2658).
+
+_Note:_ in the reference implementation, only a toolchain built with debug assertions, and the executables that it builds, check for leaks, in both profiles. The toolchain of the release archives is built without them and checks nothing (D-458, D-926, D-2658). When `main` returns with status `0` or `1`, or the root fiber panics, the check finds the objects still live and prints `error: leak check failed: N objects are still live at exit`, and the program exits with status `102` ([§10.10](10-concurrency.md#1010-program-entry-and-exit)) (D-458, D-710). A second line names the leaked runtime objects by kind, as in `note: leaked 1 <Receiver>, and 1 object of other kinds`. It counts `<Sender>`, `<Receiver>`, `<Fiber>`, `<Scope>`, `<Selector>`, `<File>`, `<Listener>`, `<Connection>`, `<Context>`, `<Child>`, `<Reader>`, `<Writer>` and `<Hasher>` in that order, then the other leaked objects if there are any, and it is printed only when a runtime object leaked (D-711, D-784, D-1208, D-1583, D-1919, D-2133). `cheby test` checks each test after its teardown and fails a test that leaks, with the same two lines (D-833). The REPL does not check (D-458). The check is skipped and counted when a fiber could not be stopped because it was blocked in input or output, or when the system refused a request for memory (D-710, D-771). A fiber that waits for ever is stopped before the check, so it leaves no leak to report (D-710).
 
 ## 9.7 Constants
 

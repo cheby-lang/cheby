@@ -1,0 +1,20 @@
+// @mode: run-pass
+// @milestone: M2
+// @decisions: D-029, D-670, D-2658
+//! A channel whose buffer holds one of its own `Sender`s is a cycle only
+//! while a `Receiver` exists: the last `Receiver` releases the buffer, so
+//! nothing leaks (§9.6, §10.5.3).
+
+import std::channel
+import std::io
+
+type Box {
+  Box(channel::Sender<Box>),
+}
+
+fn main() {
+  let (tx, rx) = channel::new::<Box>(1)
+  let _ = channel::send(tx, Box(tx))
+  let _ = rx
+  io::println("nothing leaked")
+}
