@@ -45,7 +45,8 @@
 //! - `cheby --version` prints the version that the build script stamped:
 //!   with the commit and its date in a release, `(dev)` otherwise
 //!   (D-2117). With the feature `bundled-runtime`, the runtime archive is
-//!   embedded and registered as the command starts (D-2115).
+//!   embedded and registered as the command starts (D-2115), and with
+//!   `bundled-linker` so is `lld` (D-2472, D-2599).
 //!
 //! Diagnostics go to stderr in the layout of D-418. Errors that are not
 //! about the program, such as a missing `cheby.toml`, are `error:` lines
@@ -522,6 +523,11 @@ const COMMAND_STACK_SIZE: usize = 256 << 20;
 /// (D-2115), from the build script.
 const RUNTIME_ARCHIVE: Option<&[u8]> = include!(concat!(env!("OUT_DIR"), "/runtime_archive.rs"));
 
+/// The `lld` embedded with the feature `bundled-linker` (D-2472, D-2599),
+/// from the build script.
+const LINKER: Option<cheby_driver::EmbeddedLinker> =
+    include!(concat!(env!("OUT_DIR"), "/linker.rs"));
+
 fn main() -> ExitCode {
     // Idle workers of the programs this process runs give memory back
     // through mimalloc's collect (D-2141).
@@ -552,6 +558,9 @@ fn run_command() -> ExitCode {
     complete::answer(Cli::command);
     if let Some(archive) = RUNTIME_ARCHIVE {
         cheby_driver::embed_runtime_archive(archive);
+    }
+    if let Some(lld) = LINKER {
+        cheby_driver::embed_linker(lld);
     }
     let env = |name: &str| std::env::var_os(name);
     // clap prints help and usage errors while it parses, so its color is

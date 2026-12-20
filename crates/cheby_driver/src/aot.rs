@@ -184,6 +184,9 @@ pub fn build_cached_with(
         cheby_link::archive::check_runtime_id(&archive).map_err(link_error)?;
         Some(archive)
     };
+    // The linker too: writing the embedded one is part of the build's
+    // setting (D-2601).
+    let lld = if cfg!(windows) { None } else { linker(cache)? };
     let (output, built) = match build_objects(root, options, Some(cache))? {
         Objects::CompileFailed(output) => return Ok(BuildOutcome::CompileFailed(output)),
         Objects::Ready { output, built } => (output, built),
@@ -202,6 +205,7 @@ pub fn build_cached_with(
         libraries: &built.libraries,
         archive: &archive,
         output: &built.executable,
+        lld: lld.as_deref(),
     })
     .map_err(link_error)?;
     Ok(BuildOutcome::Linked {
@@ -237,6 +241,35 @@ fn runtime_archive(cache: &Cache) -> Result<PathBuf, Error> {
     let exe = std::env::current_exe()
         .map_err(|e| Error::new(format!("cannot find the running `cheby`: {e}")))?;
     cheby_link::archive::find_archive(None, &exe).map_err(link_error)
+}
+
+/// The `lld` a build links with (D-2601): the one `CHEBY_LLD` names, else
+/// the one embedded in `cheby` (D-2599), written into the cache under its
+/// hash (D-2600), else the host flavor's program in `PATH` (`ld.lld`,
+/// `ld64.lld`), else none, and `cc` links with its own linker until the
+/// lane's later packages make `lld` the only one (D-2474).
+fn linker(cache: &Cache) -> Result<Option<PathBuf>, Error> {
+    let named = std::env::var_os(cheby_link::linker::LLD_VAR);
+    if let Some(path) = cheby_link::linker::named_lld(named.as_deref()).map_err(link_error)? {
+        return Ok(Some(path));
+    }
+    let flavor = cheby_link::linker::Flavor::host();
+    if let Some(lld) = cheby_link::linker::embedded() {
+        let file = flavor.file_name();
+        if let Some(path) = cache.store.linker(lld.hash, &file, lld.len) {
+            return Ok(Some(path));
+        }
+        let bytes = lld.decompress().map_err(link_error)?;
+        return cache
+            .store
+            .write_linker(lld.hash, &file, &bytes)
+            .map(Some)
+            .map_err(|e| Error::new(format!("cannot write the linker into the cache: {e}")));
+    }
+    Ok(cheby_link::linker::lld_on_path(
+        std::env::var_os("PATH").as_deref(),
+        flavor,
+    ))
 }
 
 /// The name of the package at `root` if it is a library (D-1851). A manifest

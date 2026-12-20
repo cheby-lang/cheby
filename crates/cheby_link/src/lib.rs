@@ -18,6 +18,9 @@
 //! - [`link::link`] runs `cc` with the fixed flags and input order of
 //!   D-933, and [`native_libs`] holds the archive's system libraries and
 //!   the build resolver of E0053 (D-943).
+//! - [`linker`] finds `lld`: the one `CHEBY_LLD` names, the one embedded
+//!   in `cheby` with the feature `bundled-linker`, or one in `PATH`;
+//!   `cc` then links with it (D-2472, D-2601, D-2602).
 //! - A package's `[native]` code (D-940): [`cc`] compiles each C source
 //!   with D-942's fixed flags and reports the files it read, with
 //!   `cheby.h` embedded ([`cc::HEADER`], D-945); [`shlib`] links the
@@ -40,6 +43,9 @@ mod dwarf;
 mod dwarf_tests;
 pub mod gc;
 pub mod link;
+pub mod linker;
+#[cfg(test)]
+mod linker_tests;
 pub mod native_libs;
 pub mod object;
 pub mod program;
@@ -78,6 +84,13 @@ pub enum LinkError {
     BadArchive { path: PathBuf, message: String },
     /// The runtime archive lacks this compiler's runtime ID (D-930).
     StaleArchive { path: PathBuf, symbol: String },
+    /// `CHEBY_LLD` names a relative path (D-2601).
+    RelativeLldVar(PathBuf),
+    /// `CHEBY_LLD` names no file (D-2601).
+    MissingLld(PathBuf),
+    /// The `lld` embedded in `cheby` does not decompress to what its
+    /// build recorded (D-2599).
+    BadEmbeddedLld(String),
     /// `cc` could not be started (D-933).
     NoCc(String),
     /// The link failed: `cc`'s status and its output, unparsed (D-933).
@@ -133,6 +146,20 @@ impl fmt::Display for LinkError {
                  (it does not define `{symbol}`); {BUILD_ARCHIVE}",
                 path.display()
             ),
+            Self::RelativeLldVar(path) => write!(
+                f,
+                "CHEBY_LLD must be an absolute path, but it is `{}`",
+                path.display()
+            ),
+            Self::MissingLld(path) => write!(
+                f,
+                "CHEBY_LLD names `{}`, which does not exist; it names the `lld` that                  `cheby build` links with",
+                path.display()
+            ),
+            Self::BadEmbeddedLld(message) => write!(
+                f,
+                "the `lld` embedded in this `cheby` is damaged ({message}); reinstall `cheby`"
+            ),
             Self::NoCc(message) => write!(
                 f,
                 "`cheby build --target native` needs a C compiler and linker, but `cc` could not \
@@ -161,6 +188,9 @@ impl std::error::Error for LinkError {
             | Self::RelativeArchiveVar(_)
             | Self::BadArchive { .. }
             | Self::StaleArchive { .. }
+            | Self::RelativeLldVar(_)
+            | Self::MissingLld(_)
+            | Self::BadEmbeddedLld(_)
             | Self::NoCc(_)
             | Self::LinkFailed { .. }
             | Self::Io(_) => None,

@@ -3,7 +3,8 @@
 //! D-306, D-1025), user types among them, which the module records carry
 //! and the executable's start registers (D-919, D-920), and constants,
 //! which the program object carries as images and the start installs
-//! (D-979); the runtime archive's tool errors (D-929, D-930);
+//! (D-979); the runtime archive's tool errors (D-929, D-930); the `lld`
+//! that `CHEBY_LLD` names (D-2601);
 //! determinism (D-934); and the code of controlled cases, which only an
 //! executable that uses `std::property` links (D-2092).
 //!
@@ -299,6 +300,61 @@ fn build_missing_archive() {
     );
     assert_eq!(out.status, Some(1));
     assert!(out.stderr.contains("absolute"), "{}", out.stderr);
+}
+
+/// `CHEBY_LLD` names the `lld` a build links with (D-2601): a relative
+/// path and a missing file are tool errors before anything links, and an
+/// `lld` of any name links an executable that names LLD as its linker
+/// (D-2602). The toolchain's `rust-lld` stands in for the bundled one.
+#[test]
+#[cfg(target_os = "linux")]
+fn build_with_cheby_lld() {
+    let tmp = FreshDir::create("cheby-build-lld").unwrap();
+    let root = tmp.path().join("hello_world");
+    copy_dir(&example_001(), &root);
+    let exe = tmp.path().join("hello_world.exe");
+    let cache = fresh_cache();
+    let build = |lld: &str| {
+        cheby(
+            &root,
+            &["build", "-o", exe.to_str().unwrap()],
+            &cache,
+            &[("CHEBY_LLD", lld)],
+        )
+    };
+    let out = build("ld.lld");
+    assert_eq!(out.status, Some(1));
+    assert!(
+        out.stderr
+            .starts_with("error: CHEBY_LLD must be an absolute path"),
+        "{}",
+        out.stderr
+    );
+    let missing = tmp.path().join("nowhere/ld.lld");
+    let out = build(missing.to_str().unwrap());
+    assert_eq!(out.status, Some(1));
+    assert!(
+        out.stderr.contains(missing.to_str().unwrap()),
+        "{}",
+        out.stderr
+    );
+    assert!(!exe.exists());
+
+    let libdir = Command::new("rustc")
+        .args(["--print", "target-libdir"])
+        .output()
+        .unwrap();
+    let libdir = PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
+    let rust_lld = libdir.parent().unwrap().join("bin/rust-lld");
+    let out = build(rust_lld.to_str().unwrap());
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let run = Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8(run.stdout).unwrap(), "Hello, world!\n");
+    let bytes = std::fs::read(&exe).unwrap();
+    assert!(
+        bytes.windows(11).any(|w| w == b"Linker: LLD"),
+        "the executable names no LLD"
+    );
 }
 
 /// An archive without this `cheby`'s runtime ID's symbol is the stale

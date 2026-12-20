@@ -26,6 +26,8 @@ gimli.workspace = true
 # sections and their relocations in a replayed object (D-938), the feature
 # cranelift-object already turns on.
 object = { workspace = true, features = ["write"] }
+# The `lld` embedded in `cheby` is a zstd frame (D-2599).
+ruzstd.workspace = true
 
 # The build resolver of E0053 opens the archive's system libraries (D-943).
 [target.'cfg(unix)'.dependencies]

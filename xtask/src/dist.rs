@@ -6,8 +6,11 @@
 //!    the symbols `cc` links against.
 //! 2. `cheby_cli` with the feature `bundled-runtime`, which embeds that
 //!    archive (D-2115), and the stamp of D-2117: the channel, `HEAD` and the
-//!    date of `HEAD` in UTC.
-//! 3. `THIRD-PARTY-LICENSES` from `cargo about` and `dist/about.toml`.
+//!    date of `HEAD` in UTC. With `--lld <file>`, the `lld` that `cargo
+//!    xtask lld` built, also with `bundled-linker`, which embeds it
+//!    (D-2472, D-2599, D-2603); the release workflow always passes it.
+//! 3. `THIRD-PARTY-LICENSES` from `cargo about` and `dist/about.toml`,
+//!    and, with `--lld`, lld's licence after them.
 //! 4. `cheby-<target>.tar.gz`, holding `cheby-<version>-<target>/` with
 //!    `bin/cheby`, the licences, the notices and the README: sorted
 //!    entries, owned by user and group 0, dated by the commit, and a gzip
@@ -56,6 +59,10 @@ pub(crate) struct Args {
     /// The channel the release is stamped with
     #[arg(long, value_enum, default_value_t = Channel::Stable)]
     channel: Channel,
+    /// The `lld` to embed, as `cargo xtask lld` writes it, with its
+    /// `LICENSE.TXT` beside it (D-2599, D-2603)
+    #[arg(long)]
+    lld: Option<PathBuf>,
 }
 
 /// What the build needs to know about the toolchain and the commit.
@@ -110,11 +117,17 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     ));
     cheby_env.push(("CHEBY_DIST_COMMIT".to_owned(), context.commit.clone()));
     cheby_env.push(("CHEBY_DIST_DATE".to_owned(), context.date.clone()));
+    let lld = bundled_lld(args, &mut cheby_env)?;
+    let features = if lld.is_some() {
+        "bundled-runtime,bundled-linker"
+    } else {
+        "bundled-runtime"
+    };
     cargo_build(
         root,
         &context,
         &cheby_env,
-        &["--package", "cheby_cli", "--features", "bundled-runtime"],
+        &["--package", "cheby_cli", "--features", features],
     )?;
     let cheby = root
         .join("target")
@@ -134,6 +147,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     // 3. The notices.
     let notices = out.join("THIRD-PARTY-LICENSES");
     third_party_notices(root, &context, &notices)?;
+    if let Some(lld) = &lld {
+        append_lld_licence(lld, &notices)?;
+    }
 
     // 4. The archive.
     let top = format!(
@@ -385,6 +401,44 @@ fn third_party_notices(root: &Path, context: &Context, path: &Path) -> Result<()
              `cargo install cargo-about --locked`"
         ))
     }
+}
+
+/// The `lld` that `--lld` names, made absolute and passed to the build
+/// script in `CHEBY_BUNDLE_LLD` (D-2599, D-2603); without it, `cheby`
+/// embeds no linker.
+fn bundled_lld(args: &Args, env: &mut Vec<(String, String)>) -> Result<Option<PathBuf>, String> {
+    let Some(path) = &args.lld else {
+        eprintln!(
+            "note: no --lld, so this `cheby` embeds no linker; `cargo xtask lld` builds it (D-2603)"
+        );
+        return Ok(None);
+    };
+    let path = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    env.push(("CHEBY_BUNDLE_LLD".to_owned(), path_text(&path)?));
+    Ok(Some(path))
+}
+
+/// Appends lld's licence, `LICENSE.TXT` beside `lld`, to the notices:
+/// `cheby` holds the executable (D-2599, D-2603).
+fn append_lld_licence(lld: &Path, notices: &Path) -> Result<(), String> {
+    let licence = lld.with_file_name("LICENSE.TXT");
+    let text = fs::read_to_string(&licence).map_err(|e| {
+        format!(
+            "{}: {e}; `cargo xtask lld` writes it beside `lld`",
+            licence.display()
+        )
+    })?;
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(notices)
+        .map_err(|e| format!("{}: {e}", notices.display()))?;
+    write!(
+        file,
+        "{rule}\nlld {version}, from LLVM {version}, embedded in `cheby` as its linker\n\n{text}\n",
+        rule = "=".repeat(80),
+        version = crate::lld::LLVM_VERSION,
+    )
+    .map_err(|e| format!("{}: {e}", notices.display()))
 }
 
 /// The first line `cheby --version` prints.

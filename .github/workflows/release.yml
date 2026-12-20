@@ -8,8 +8,14 @@
 # has not passed on it; it replaces the assets of the prerelease
 # `nightly` and moves its tag.
 #
-# - `build`: `cargo xtask dist` on each platform (D-2118). Linux builds run
-#   in `manylinux_2_28`, so the release needs glibc 2.28 (D-2119).
+# - `lld`: `cargo xtask lld` on each of the five hosts, the pinned `lld`
+#   that `cheby` embeds (D-2598, D-2603), kept in GitHub's cache under the
+#   hash of `xtask/src/lld.rs`, so that LLVM is built again only when the
+#   pin or its options change. Linux builds run in `manylinux_2_28`. The
+#   Windows builds wait for Windows archives (D-2114).
+# - `build`: `cargo xtask dist --lld` on each platform (D-2118). Linux
+#   builds run in `manylinux_2_28`, so the release needs glibc 2.28
+#   (D-2119).
 # - `smoke`: each archive installed by dist/install.sh from the run's own
 #   files on a system with no Rust, Rocky Linux 8 on both architectures,
 #   with glibc 2.28, and macOS (D-2123), where `cheby new`, `run`, `test`
@@ -102,9 +108,60 @@ jobs:
             echo "skip=$skip"
           } >> "$GITHUB_OUTPUT"
 
+  lld:
+    name: lld (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            container: ""
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            container: ""
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            container: ""
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 300
+    steps:
+      - name: Git in the container
+        if: matrix.container != ''
+        run: dnf install -y git-core
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Trust the checkout
+        if: matrix.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: target/lld/${{ matrix.target }}
+          key: lld-${{ matrix.target }}-${{ hashFiles('xtask/src/lld.rs') }}
+      - uses: ./.github/actions/rust-toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Build lld
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo xtask lld
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lld-${{ matrix.target }}
+          path: target/lld/${{ matrix.target }}
+          if-no-files-found: error
+
   build:
     name: build (${{ matrix.target }})
-    needs: plan
+    needs: [plan, lld]
     if: needs.plan.outputs.skip != 'true'
     strategy:
       matrix:
@@ -134,10 +191,17 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about@0.9.3
+      - uses: actions/download-artifact@v7
+        with:
+          name: lld-${{ matrix.target }}
+          path: target/lld/${{ matrix.target }}
       - name: Release archive
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
-        run: cargo xtask dist --channel "$CHANNEL"
+          TARGET: ${{ matrix.target }}
+        run: |
+          chmod +x "target/lld/$TARGET/lld"
+          cargo xtask dist --channel "$CHANNEL" --lld "target/lld/$TARGET/lld"
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
@@ -210,6 +274,14 @@ jobs:
           cheby test
           cheby build
           ./build/native/smoke
+      - name: Linked by the embedded lld
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          # D-2599: the first build wrote the embedded lld into the cache,
+          # and cc ran it (D-2602).
+          ls "${XDG_CACHE_HOME:-$HOME/.cache}"/cheby/v1/linker/*/ld.lld
+          LC_ALL=C grep -a -q 'Linker: LLD' "$RUNNER_TEMP/smoke/build/native/smoke"
       - name: No path of a build machine in the executable
         run: |
           set -euo pipefail

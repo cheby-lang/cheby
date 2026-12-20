@@ -37,6 +37,8 @@ siphasher.workspace = true
 [dev-dependencies]
 cheby_bench_gen.workspace = true
 object.workspace = true
+# `linker_tests` compresses a stand-in for the embedded `lld` (D-2599).
+ruzstd.workspace = true
 
 # The cache root's owner check (D-959).
 [target.'cfg(unix)'.dependencies]

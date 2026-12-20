@@ -97,6 +97,9 @@ roxmltree = "0.21"
 rustc-hash = "2.1"
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
 rustyline = { version = "19.0", default-features = false }
+# Decodes the `lld` that the feature `bundled-linker` embeds in `cheby`
+# (D-2599); `hash` checks the frame's checksum.
+ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"] }
 ryu = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -112,6 +115,8 @@ unicode-width = "0.2"
 wasmtime-internal-jit-icache-coherence = "51"
 webpki-roots = "1.0.12"
 windows-sys = "0.101"
+# `cheby_cli`'s build script compresses the embedded `lld` (D-2599).
+zstd = { version = "0.14", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -263,6 +268,15 @@ opt-level = 2
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# `cheby_cli`'s build script compresses the embedded `lld` at zstd's level
+# 19 with the feature `bundled-linker` (D-2599). zstd-sys is a build
+# dependency there, which cargo builds unoptimized unless it is named.
+[profile.dev.package.zstd-sys]
+opt-level = 3
+
+[profile.release.package.zstd-sys]
+opt-level = 3
 
 # The profile of `cargo xtask dist` (D-2118): release with debug info
 # stripped and symbols kept, so a panic in `cheby` still names its

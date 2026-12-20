@@ -85,7 +85,7 @@ fn ret() -> Vec<u8> {
 
 /// An entries record by hand: `main`'s entry thunk and the trampolines of
 /// `arities`, each a function that returns, all local.
-fn entries(arities: &[u32]) -> CodeRecord {
+pub(crate) fn entries(arities: &[u32]) -> CodeRecord {
     let mut names = vec![ENTRY.to_owned()];
     names.extend(arities.iter().map(|n| format!("cb$tramp${n}")));
     let symbols = names
@@ -119,7 +119,7 @@ fn records() -> Vec<String> {
     RECORDS.map(str::to_owned).to_vec()
 }
 
-fn spec(records: &[String]) -> ProgramSpec<'_> {
+pub(crate) fn spec(records: &[String]) -> ProgramSpec<'_> {
     ProgramSpec {
         module_records: records,
         entry: ENTRY,
@@ -519,6 +519,7 @@ fn link_program_imports_runtime_id() {
         libraries: &[],
         archive: &stale,
         output: &output,
+        lld: None,
     })
     .unwrap_err();
     let LinkError::LinkFailed { output: text, .. } = &err else {
@@ -534,6 +535,7 @@ fn link_program_imports_runtime_id() {
         libraries: &[],
         archive: &good,
         output: &output,
+        lld: None,
     })
     .unwrap();
     let status = std::process::Command::new(&output).status().unwrap();
@@ -922,6 +924,7 @@ fn program_stubs_link_and_reach_unresolved() {
         libraries: &[],
         archive: &dir.join("libstub.a"),
         output: &output,
+        lld: None,
     })
     .unwrap();
     let status = std::process::Command::new(&output).status().unwrap();
