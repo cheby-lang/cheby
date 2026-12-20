@@ -41,7 +41,7 @@ const TREES: [&str; 6] = ["llvm", "lld", "cmake", "third-party", "libunwind", "l
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
-    /// Where the executable and its licence go [default: target/lld/<target>]
+    /// Where the executable and its licence go [default: target/lld/TARGET]
     #[arg(long)]
     out: Option<PathBuf>,
     /// The source tarball, already downloaded; its SHA-256 is still checked
