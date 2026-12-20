@@ -172,6 +172,7 @@ impl<'a> BodyCx<'a, '_> {
                 .ok_or_else(|| Ice::new("a parameter without its local"))?;
             let repr = self.repr_of(decl.ty);
             let local = self.b.add_param(repr, Some(decl.name), Some(decl.ty))?;
+            self.record_var(local, decl.name, decl.ty);
             self.bind(p, local)?;
         }
         let value = self.expr(body.value, true)?;
@@ -343,7 +344,19 @@ impl<'a> BodyCx<'a, '_> {
                 l
             }
         };
+        self.record_var(local, name, ty);
         self.bind(id, local)
+    }
+
+    /// Records that `local` holds the binding `name` of type `ty`, a
+    /// variable of full debug info (D-2646), when the function keeps
+    /// positions.
+    fn record_var(&mut self, local: Local, name: Name, ty: Ty) {
+        if self.b.records_positions() {
+            let text = self.cx.defs.globals.names.get(name);
+            let shown = self.show(ty);
+            self.b.record_var(local, text, shown);
+        }
     }
 
     /// Lowers one statement of a block whose span is `block_span`.
