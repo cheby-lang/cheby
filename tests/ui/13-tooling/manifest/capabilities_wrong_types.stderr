@@ -1,0 +1,12 @@
+error[E0036]: `capabilities` must be a list of capabilities
+ --> tests/ui/13-tooling/manifest/capabilities_wrong_types/cheby.toml:3:16
+  |
+3 | capabilities = "env"
+  |                ^^^^^ this is a string
+
+error[E0036]: `grants` must be a table
+ --> tests/ui/13-tooling/manifest/capabilities_wrong_types/cheby.toml:4:10
+  |
+4 | grants = ["env"]
+  |          ^^^^^^^ this is an array
+
