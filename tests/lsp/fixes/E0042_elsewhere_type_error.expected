@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 22,
-          "line": 10
+          "line": 11
         },
         "start": {
           "character": 13,
-          "line": 10
+          "line": 11
         }
       },
       "relatedInformation": [
@@ -23,11 +23,11 @@
             "range": {
               "end": {
                 "character": 11,
-                "line": 10
+                "line": 11
               },
               "start": {
                 "character": 7,
-                "line": 10
+                "line": 11
               }
             },
             "uri": "src/main.cheby"
@@ -47,11 +47,11 @@
       "range": {
         "end": {
           "character": 13,
-          "line": 21
+          "line": 22
         },
         "start": {
           "character": 2,
-          "line": 21
+          "line": 22
         }
       },
       "relatedInformation": [
@@ -60,11 +60,11 @@
             "range": {
               "end": {
                 "character": 18,
-                "line": 20
+                "line": 21
               },
               "start": {
                 "character": 15,
-                "line": 20
+                "line": 21
               }
             },
             "uri": "src/main.cheby"
@@ -78,7 +78,7 @@
   ]
 }
 
-== src/main.cheby:11:14 action Use `io::read_file` and import `std::io`
+== src/main.cheby:12:14 action Use `io::read_file` and import `std::io`
 {
   "actions": [
     "Use `io::read_file` and import `std::io`",
@@ -89,8 +89,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        326,
-        326
+        354,
+        354
       ],
       "uri": "src/main.cheby"
     },
@@ -104,11 +104,11 @@
         "range": {
           "end": {
             "character": 22,
-            "line": 10
+            "line": 11
           },
           "start": {
             "character": 13,
-            "line": 10
+            "line": 11
           }
         },
         "relatedInformation": [
@@ -117,11 +117,11 @@
               "range": {
                 "end": {
                   "character": 11,
-                  "line": 10
+                  "line": 11
                 },
                 "start": {
                   "character": 7,
-                  "line": 10
+                  "line": 11
                 }
               },
               "uri": "src/main.cheby"
@@ -142,11 +142,11 @@
               "range": {
                 "end": {
                   "character": 0,
-                  "line": 7
+                  "line": 8
                 },
                 "start": {
                   "character": 0,
-                  "line": 7
+                  "line": 8
                 }
               }
             },
@@ -155,11 +155,11 @@
               "range": {
                 "end": {
                   "character": 22,
-                  "line": 10
+                  "line": 11
                 },
                 "start": {
                   "character": 7,
-                  "line": 10
+                  "line": 11
                 }
               }
             }

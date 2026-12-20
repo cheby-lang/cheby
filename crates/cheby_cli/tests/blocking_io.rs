@@ -52,14 +52,24 @@ fn cheby() -> PathBuf {
         .map_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_cheby")), PathBuf::from)
 }
 
+/// The manifest of a package named `app` whose code needs
+/// `capabilities` (D-2637).
+fn manifest(capabilities: &[&str]) -> String {
+    let names: Vec<String> = capabilities.iter().map(|c| format!("\"{c}\"")).collect();
+    format!(
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [{}]\n",
+        names.join(", ")
+    )
+}
+
 /// A package `name` in this test binary's scratch directory, with `main`
-/// as its root module. The process id keeps two runs of the binary at once
-/// apart.
+/// as its root module and the `capabilities` it needs. The process id
+/// keeps two runs of the binary at once apart.
 #[expect(
     clippy::unwrap_used,
     reason = "a test helper: failing to write the package fails the test"
 )]
-fn package(name: &str, main: &str) -> PathBuf {
+fn package(name: &str, capabilities: &[&str], main: &str) -> PathBuf {
     let dir = Path::new(TMP)
         .join("blocking_io")
         .join(format!("{name}-{}", std::process::id()));
@@ -67,11 +77,7 @@ fn package(name: &str, main: &str) -> PathBuf {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(
-        dir.join("cheby.toml"),
-        "name = \"app\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("cheby.toml"), manifest(capabilities)).unwrap();
     std::fs::write(dir.join("src/main.cheby"), main).unwrap();
     dir
 }
@@ -359,7 +365,7 @@ fn main() {
 /// read, and the program exits with 0.
 #[test]
 fn blocking_io_a_reader_on_open_stdin_leaves_the_other_fibers_running() {
-    let dir = package("reader_and_ping_pong", READER_AND_PING_PONG);
+    let dir = package("reader_and_ping_pong", &[], READER_AND_PING_PONG);
     for threads in THREADS {
         let mut child = Running::start(&dir, threads);
         assert_eq!(
@@ -414,7 +420,7 @@ fn main() {
 /// on the fiber) or had to be waited for (on the blocking pool).
 #[test]
 fn blocking_io_a_reader_gets_every_piped_line_in_order() {
-    let dir = package("read_in_order", READ_IN_ORDER);
+    let dir = package("read_in_order", &[], READ_IN_ORDER);
     let mut input = (1..=20000).fold(String::new(), |mut text, n| {
         let _ = writeln!(text, "line {n}");
         text
@@ -496,7 +502,7 @@ fn assert_timed_out(line: &str, threads: &str) {
 /// `io::read_line` returns it: no line is lost.
 #[test]
 fn blocking_io_a_timeout_around_read_line_abandons_the_refill() {
-    let dir = package("timed_read", TIMED_READ);
+    let dir = package("timed_read", &[], TIMED_READ);
     for threads in THREADS {
         let mut child = Running::start(&dir, threads);
         assert_eq!(child.next_line("first line"), "waiting");
@@ -549,7 +555,11 @@ fn main() {
 /// that other fiber.
 #[test]
 fn blocking_io_another_fiber_reads_an_abandoned_line() {
-    let dir = package("timed_read_then_other_fiber", TIMED_READ_THEN_OTHER_FIBER);
+    let dir = package(
+        "timed_read_then_other_fiber",
+        &[],
+        TIMED_READ_THEN_OTHER_FIBER,
+    );
     for threads in THREADS {
         let mut child = Running::start(&dir, threads);
         assert_eq!(child.next_line("first line"), "waiting");
@@ -603,7 +613,7 @@ const EXIT_LIMIT: Duration = Duration::from_secs(10);
 /// without waiting for the refill.
 #[test]
 fn blocking_io_an_abandoned_refill_does_not_hold_the_exit() {
-    let dir = package("timed_read_then_exit", TIMED_READ_THEN_EXIT);
+    let dir = package("timed_read_then_exit", &[], TIMED_READ_THEN_EXIT);
     for threads in THREADS {
         let mut child = Running::start(&dir, threads);
         assert_eq!(child.next_line("first line"), "waiting");
@@ -645,7 +655,7 @@ fn main() {
 /// once the test has opened the FIFO and read the whole text.
 #[test]
 fn blocking_io_a_timeout_around_a_file_write_waits() {
-    let dir = package("timed_write", TIMED_WRITE);
+    let dir = package("timed_write", &["file-write"], TIMED_WRITE);
     let fifo = dir.join("fifo");
     for threads in THREADS {
         if fifo.exists() {
@@ -718,7 +728,7 @@ fn main() {
 /// of the lines is not checked.
 #[test]
 fn blocking_io_printed_lines_stay_whole_under_concurrency() {
-    let dir = package("eight_printers", EIGHT_PRINTERS);
+    let dir = package("eight_printers", &[], EIGHT_PRINTERS);
     let expected: BTreeMap<char, usize> = ('a'..='h').map(|letter| (letter, 200)).collect();
     for threads in THREADS {
         let out = run(&dir, threads);
@@ -794,7 +804,7 @@ fn main() {
 /// fixed.
 #[test]
 fn blocking_io_fibers_write_and_read_back_their_own_files() {
-    let dir = package("sixteen_files", SIXTEEN_FILES);
+    let dir = package("sixteen_files", &["file-read", "file-write"], SIXTEEN_FILES);
     let expected = (1..=16).fold(String::new(), |mut text, n| {
         let _ = writeln!(text, "file {n}: ok");
         text
@@ -863,7 +873,7 @@ fn main() {
 /// order it was written.
 #[test]
 fn stdin_mix_handle_and_io_reads_keep_the_input_order() {
-    let dir = package("stdin_mix", STDIN_MIX);
+    let dir = package("stdin_mix", &[], STDIN_MIX);
     for threads in THREADS {
         let out = run_with_input(&dir, threads, Some(b"one\ntwo\r\nthree\nfour\nfive\nsix"));
         assert_eq!(out.stderr, "", "CHEBY_THREADS={threads}");
@@ -918,7 +928,7 @@ fn main() {
 /// reaches the next read, made through `io::read_line`.
 #[test]
 fn stdin_mix_a_cancelled_handle_refill_loses_no_line() {
-    let dir = package("timed_handle_read", TIMED_HANDLE_READ);
+    let dir = package("timed_handle_read", &[], TIMED_HANDLE_READ);
     for threads in THREADS {
         let mut child = Running::start(&dir, threads);
         assert_eq!(child.next_line("first line"), "waiting");
@@ -1017,7 +1027,7 @@ const SLOW_LINE_GAP: Duration = Duration::from_millis(3);
 /// Runs a timed loop at every thread count, writing [`SLOW_LINES`] lines
 /// slowly, and checks that every line arrived once and in order.
 fn every_line_arrives_once(name: &str, program: &str) {
-    let dir = package(name, program);
+    let dir = package(name, &[], program);
     for threads in THREADS {
         let mut child = Running::start(&dir, threads);
         for index in 1..=SLOW_LINES {

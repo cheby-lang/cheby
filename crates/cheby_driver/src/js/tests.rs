@@ -287,7 +287,7 @@ fn the_flags_choose_the_files() {
 fn a_library_is_checked_whole_and_writes_nothing() {
     const ROOT: &str = "//! Root.\n\n@external(js, \"./area.mjs\", \"area\")\n\
         pub fn area(side: Float) -> Float\n";
-    let manifest = "kind = \"library\"\ntargets = [\"js\"]\n";
+    let manifest = "kind = \"library\"\ntargets = [\"js\"]\ncapabilities = [\"foreign\"]\n";
     let fixture = Fixture::new("library", manifest, &[("src/lib.cheby", ROOT)]);
     let build = || fixture.build(&BuildOptions::default(), JsOutput::default(), "cache");
     for _ in 0..2 {

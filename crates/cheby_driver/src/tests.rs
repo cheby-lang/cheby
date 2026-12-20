@@ -991,7 +991,7 @@ fn every_missing_native_symbol_is_reported() {
         &[
             (
                 "cheby.toml",
-                b"name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
+                b"name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
             ),
             ("src/main.cheby", main),
         ],
@@ -1681,7 +1681,13 @@ fn main() {\n  let _ = js_now()\n  io::println(\"done\")\n}\n";
 fn check_target_narrows_the_cross_target_check() {
     let dir = package(
         "check_target",
-        &[MANIFEST, ("src/main.cheby", JS_ONLY_MAIN)],
+        &[
+            (
+                "cheby.toml",
+                b"name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+            ),
+            ("src/main.cheby", JS_ONLY_MAIN),
+        ],
     );
     let codes = |target| {
         let options = CheckOptions {

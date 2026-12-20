@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 22,
-          "line": 9
+          "line": 10
         },
         "start": {
           "character": 13,
-          "line": 9
+          "line": 10
         }
       },
       "relatedInformation": [
@@ -23,11 +23,11 @@
             "range": {
               "end": {
                 "character": 11,
-                "line": 9
+                "line": 10
               },
               "start": {
                 "character": 7,
-                "line": 9
+                "line": 10
               }
             },
             "uri": "src/main.cheby"
@@ -41,7 +41,7 @@
   ]
 }
 
-== src/main.cheby:10:14 action Use `io::read_file` and import `std::io`
+== src/main.cheby:11:14 action Use `io::read_file` and import `std::io`
 {
   "actions": [
     "Use `io::read_file` and import `std::io`",
@@ -52,8 +52,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        283,
-        283
+        311,
+        311
       ],
       "uri": "src/main.cheby"
     },
@@ -67,11 +67,11 @@
         "range": {
           "end": {
             "character": 22,
-            "line": 9
+            "line": 10
           },
           "start": {
             "character": 13,
-            "line": 9
+            "line": 10
           }
         },
         "relatedInformation": [
@@ -80,11 +80,11 @@
               "range": {
                 "end": {
                   "character": 11,
-                  "line": 9
+                  "line": 10
                 },
                 "start": {
                   "character": 7,
-                  "line": 9
+                  "line": 10
                 }
               },
               "uri": "src/main.cheby"
@@ -105,11 +105,11 @@
               "range": {
                 "end": {
                   "character": 0,
-                  "line": 6
+                  "line": 7
                 },
                 "start": {
                   "character": 0,
-                  "line": 6
+                  "line": 7
                 }
               }
             },
@@ -118,11 +118,11 @@
               "range": {
                 "end": {
                   "character": 22,
-                  "line": 9
+                  "line": 10
                 },
                 "start": {
                   "character": 7,
-                  "line": 9
+                  "line": 10
                 }
               }
             }

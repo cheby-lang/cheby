@@ -123,10 +123,30 @@ fn ui_package(case: &Path, tag: &str) -> (PathBuf, Option<Temp>) {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join(MANIFEST_FILE), UI_MANIFEST).unwrap();
+    std::fs::write(dir.join(MANIFEST_FILE), ui_manifest(&text)).unwrap();
     std::fs::write(dir.join("src/main.cheby"), text).unwrap();
     let dir = std::path::absolute(dir).unwrap();
     (dir.clone(), Some(Temp(dir)))
+}
+
+/// [`UI_MANIFEST`] with the capabilities of the test's `// @capabilities:`
+/// line, as the UI harness writes it (D-2637).
+fn ui_manifest(text: &[u8]) -> String {
+    let text = String::from_utf8_lossy(text);
+    let capabilities = text
+        .lines()
+        .take_while(|line| line.starts_with("// @"))
+        .find_map(|line| line.strip_prefix("// @capabilities:"));
+    match capabilities {
+        Some(names) => {
+            let names: Vec<String> = names
+                .split(',')
+                .map(|name| format!("\"{}\"", name.trim()))
+                .collect();
+            format!("{UI_MANIFEST}capabilities = [{}]\n", names.join(", "))
+        }
+        None => UI_MANIFEST.to_owned(),
+    }
 }
 
 /// A session over `root` with fresh `Globals`.

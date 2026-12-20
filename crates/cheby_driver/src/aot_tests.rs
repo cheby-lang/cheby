@@ -905,7 +905,7 @@ fn facts_package(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("cheby.toml"),
-        "name = \"facts\"\nversion = \"0.1.0\"\n",
+        "name = \"facts\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
     )
     .unwrap();
     std::fs::write(

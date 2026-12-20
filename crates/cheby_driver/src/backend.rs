@@ -3724,7 +3724,7 @@ fn main() {
         for (call, check_codes) in [("False", Vec::<&str>::new()), ("True", vec!["E0077"])] {
             let dir = package(
                 &format!("missing_{call}"),
-                "targets = [\"native\"]\n",
+                "targets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
                 &MISSING.replace("CALL", call),
             );
             let checked = crate::check(&dir).unwrap();
