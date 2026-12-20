@@ -62,6 +62,7 @@ fn parse_with_fuel(file: FileId, lexed: &Lexed, text: &str) -> (Vec<Event>, Vec<
     let mut errors = p.errors;
     errors.sort_by_key(|d| d.primary_span().map(|s| s.range.start()));
     explain_reserved_words(lexed, text, &mut errors);
+    explain_contract_keywords(lexed, text, &mut errors);
     habits::explain_habits(lexed, text, &mut errors);
     (p.events, errors, out_of_fuel)
 }
@@ -120,6 +121,36 @@ fn explain_reserved_words(lexed: &Lexed, text: &str, errors: &mut [Diagnostic]) 
                 fix: false,
             });
         }
+    }
+}
+
+/// Adds a help to a grammar error (E0013) at a keyword of contracts,
+/// `requires`, `ensures`, `decreases` or `invariant`, that has none: the
+/// word is most likely a name from before it was a keyword (D-2338). A
+/// clause in the wrong place has a help of its own (D-2582).
+fn explain_contract_keywords(lexed: &Lexed, text: &str, errors: &mut [Diagnostic]) {
+    let tokens = lexed.tokens();
+    for diag in errors {
+        if diag.code != codes::SYNTAX_ERROR || !diag.helps.is_empty() {
+            continue;
+        }
+        let Some(span) = diag.primary_span() else {
+            continue;
+        };
+        let at = span.range.start();
+        let next = tokens.partition_point(|t| t.start < at);
+        if !recovery::CLAUSE_KEYWORDS.contains(lexed.kind(next)) || lexed.range(next).start() != at
+        {
+            continue;
+        }
+        diag.helps.push(cheby_diag::Help {
+            message: format!(
+                "`{}` is a keyword of contracts and cannot be a name; choose another name",
+                lexed.text(text, next)
+            ),
+            edits: Vec::new(),
+            fix: false,
+        });
     }
 }
 

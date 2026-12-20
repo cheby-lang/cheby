@@ -1,0 +1,14 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2549, D-2582
+//! A contract clause starts a line of its own, so it never stands on the
+//! line of the signature (§4.2.2).
+
+fn half(n: Int) -> Int requires n % 2 == 0
+{
+  n / 2
+}
+
+fn main() {
+  assert half(4) == 2
+}

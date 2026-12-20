@@ -1,0 +1,15 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2335, D-2583
+//! A type declaration takes only an invariant, not the clauses of a
+//! function (§4.3.5).
+
+type Even {
+  Even(Int),
+}
+  requires True
+
+fn main() {
+  let Even(n) = Even(2)
+  assert n == 2
+}

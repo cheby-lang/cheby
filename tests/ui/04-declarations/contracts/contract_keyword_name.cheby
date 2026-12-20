@@ -1,0 +1,10 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2338
+//! `requires`, `ensures`, `invariant` and `decreases` are keywords, so
+//! none of them can be a name (§2.4).
+
+fn main() {
+  let requires = 1
+  assert requires == 1
+}

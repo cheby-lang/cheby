@@ -216,6 +216,13 @@ impl<'t> LocalFn<'t> {
     pub fn body(self) -> Option<Block<'t>> {
         child(self.0)
     }
+
+    /// The contract clauses after the signature, in the order written
+    /// (§4.2.2, D-2336). Empty if there are none.
+    #[must_use]
+    pub fn contract(self) -> AstChildren<'t, super::ContractClause<'t>> {
+        children(self.0)
+    }
 }
 
 impl<'t> Message<'t> {

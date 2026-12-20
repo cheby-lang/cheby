@@ -1,0 +1,19 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2351, D-2583
+//! A `decreases` clause has no message: only `cheby verify` reads it
+//! (§4.2.2).
+
+fn count_down(n: Int) -> Int
+  requires n >= 0
+  decreases n as "n must shrink"
+{
+  case n {
+    0 => 0
+    _ => count_down(n - 1)
+  }
+}
+
+fn main() {
+  assert count_down(3) == 0
+}

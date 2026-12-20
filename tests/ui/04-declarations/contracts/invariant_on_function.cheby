@@ -1,0 +1,15 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2328, D-2335, D-2583
+//! Only a type declaration has an invariant. A function states its
+//! contract with `requires` and `ensures` (§4.2.2, §4.3.5).
+
+fn half(n: Int) -> Int
+  invariant result => result >= 0
+{
+  n / 2
+}
+
+fn main() {
+  assert half(4) == 2
+}

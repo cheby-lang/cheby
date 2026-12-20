@@ -1,0 +1,16 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2335, D-2583
+//! A type declaration has one invariant, which ends the declaration
+//! (§4.3.5).
+
+type Digit {
+  Digit(Int),
+}
+  invariant Digit(n) => n >= 0
+  invariant Digit(n) => n <= 9
+
+fn main() {
+  let Digit(n) = Digit(7)
+  assert n == 7
+}

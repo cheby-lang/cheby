@@ -1,0 +1,521 @@
+SOURCE_FILE@0..551
+  FN_DECL@0..50
+    FN_KW@0..2 "fn"
+    WHITESPACE@2..3 " "
+    LOWER_IDENT@3..12 "same_line"
+    PARAM_LIST@12..20
+      L_PAREN@12..13 "("
+      PARAM@13..19
+        IDENT_PAT@13..14
+          LOWER_IDENT@13..14 "x"
+        COLON@14..15 ":"
+        WHITESPACE@15..16 " "
+        PATH_TYPE@16..19
+          PATH@16..19
+            UPPER_IDENT@16..19 "Int"
+      R_PAREN@19..20 ")"
+    WHITESPACE@20..21 " "
+    RET_TYPE@21..27
+      THIN_ARROW@21..23 "->"
+      WHITESPACE@23..24 " "
+      PATH_TYPE@24..27
+        PATH@24..27
+          UPPER_IDENT@24..27 "Int"
+    WHITESPACE@27..28 " "
+    REQUIRES_CLAUSE@28..42
+      REQUIRES_KW@28..36 "requires"
+      WHITESPACE@36..37 " "
+      BIN_EXPR@37..42
+        PATH_EXPR@37..38
+          PATH@37..38
+            LOWER_IDENT@37..38 "x"
+        WHITESPACE@38..39 " "
+        GT@39..40 ">"
+        WHITESPACE@40..41 " "
+        LITERAL@41..42
+          INT_NUMBER@41..42 "0"
+    NEWLINE@42..43 "\n"
+    BLOCK@43..50
+      L_BRACE@43..44 "{"
+      NEWLINE@44..45 "\n"
+      WHITESPACE@45..47 "  "
+      PATH_EXPR@47..48
+        PATH@47..48
+          LOWER_IDENT@47..48 "x"
+      NEWLINE@48..49 "\n"
+      R_BRACE@49..50 "}"
+  NEWLINE@50..51 "\n"
+  NEWLINE@51..52 "\n"
+  FN_DECL@52..109
+    FN_KW@52..54 "fn"
+    WHITESPACE@54..55 " "
+    LOWER_IDENT@55..69 "body_on_clause"
+    PARAM_LIST@69..77
+      L_PAREN@69..70 "("
+      PARAM@70..76
+        IDENT_PAT@70..71
+          LOWER_IDENT@70..71 "x"
+        COLON@71..72 ":"
+        WHITESPACE@72..73 " "
+        PATH_TYPE@73..76
+          PATH@73..76
+            UPPER_IDENT@73..76 "Int"
+      R_PAREN@76..77 ")"
+    WHITESPACE@77..78 " "
+    RET_TYPE@78..84
+      THIN_ARROW@78..80 "->"
+      WHITESPACE@80..81 " "
+      PATH_TYPE@81..84
+        PATH@81..84
+          UPPER_IDENT@81..84 "Int"
+    NEWLINE@84..85 "\n"
+    WHITESPACE@85..87 "  "
+    REQUIRES_CLAUSE@87..101
+      REQUIRES_KW@87..95 "requires"
+      WHITESPACE@95..96 " "
+      BIN_EXPR@96..101
+        PATH_EXPR@96..97
+          PATH@96..97
+            LOWER_IDENT@96..97 "x"
+        WHITESPACE@97..98 " "
+        GT@98..99 ">"
+        WHITESPACE@99..100 " "
+        LITERAL@100..101
+          INT_NUMBER@100..101 "0"
+    WHITESPACE@101..102 " "
+    BLOCK@102..109
+      L_BRACE@102..103 "{"
+      NEWLINE@103..104 "\n"
+      WHITESPACE@104..106 "  "
+      PATH_EXPR@106..107
+        PATH@106..107
+          LOWER_IDENT@106..107 "x"
+      NEWLINE@107..108 "\n"
+      R_BRACE@108..109 "}"
+  NEWLINE@109..110 "\n"
+  NEWLINE@110..111 "\n"
+  FN_DECL@111..190
+    FN_KW@111..113 "fn"
+    WHITESPACE@113..114 " "
+    LOWER_IDENT@114..129 "invariant_on_fn"
+    PARAM_LIST@129..137
+      L_PAREN@129..130 "("
+      PARAM@130..136
+        IDENT_PAT@130..131
+          LOWER_IDENT@130..131 "x"
+        COLON@131..132 ":"
+        WHITESPACE@132..133 " "
+        PATH_TYPE@133..136
+          PATH@133..136
+            UPPER_IDENT@133..136 "Int"
+      R_PAREN@136..137 ")"
+    WHITESPACE@137..138 " "
+    RET_TYPE@138..144
+      THIN_ARROW@138..140 "->"
+      WHITESPACE@140..141 " "
+      PATH_TYPE@141..144
+        PATH@141..144
+          UPPER_IDENT@141..144 "Int"
+    NEWLINE@144..145 "\n"
+    WHITESPACE@145..147 "  "
+    INVARIANT_CLAUSE@147..167
+      INVARIANT_KW@147..156 "invariant"
+      WHITESPACE@156..157 " "
+      IDENT_PAT@157..158
+        LOWER_IDENT@157..158 "y"
+      WHITESPACE@158..159 " "
+      FAT_ARROW@159..161 "=>"
+      WHITESPACE@161..162 " "
+      BIN_EXPR@162..167
+        PATH_EXPR@162..163
+          PATH@162..163
+            LOWER_IDENT@162..163 "y"
+        WHITESPACE@163..164 " "
+        GT@164..165 ">"
+        WHITESPACE@165..166 " "
+        LITERAL@166..167
+          INT_NUMBER@166..167 "0"
+    WHITESPACE@167..168 " "
+    REQUIRES_CLAUSE@168..182
+      REQUIRES_KW@168..176 "requires"
+      WHITESPACE@176..177 " "
+      BIN_EXPR@177..182
+        PATH_EXPR@177..178
+          PATH@177..178
+            LOWER_IDENT@177..178 "x"
+        WHITESPACE@178..179 " "
+        GT@179..180 ">"
+        WHITESPACE@180..181 " "
+        LITERAL@181..182
+          INT_NUMBER@181..182 "0"
+    NEWLINE@182..183 "\n"
+    BLOCK@183..190
+      L_BRACE@183..184 "{"
+      NEWLINE@184..185 "\n"
+      WHITESPACE@185..187 "  "
+      PATH_EXPR@187..188
+        PATH@187..188
+          LOWER_IDENT@187..188 "x"
+      NEWLINE@188..189 "\n"
+      R_BRACE@189..190 "}"
+  NEWLINE@190..191 "\n"
+  NEWLINE@191..192 "\n"
+  FN_DECL@192..242
+    FN_KW@192..194 "fn"
+    WHITESPACE@194..195 " "
+    LOWER_IDENT@195..202 "in_body"
+    PARAM_LIST@202..210
+      L_PAREN@202..203 "("
+      PARAM@203..209
+        IDENT_PAT@203..204
+          LOWER_IDENT@203..204 "x"
+        COLON@204..205 ":"
+        WHITESPACE@205..206 " "
+        PATH_TYPE@206..209
+          PATH@206..209
+            UPPER_IDENT@206..209 "Int"
+      R_PAREN@209..210 ")"
+    WHITESPACE@210..211 " "
+    RET_TYPE@211..217
+      THIN_ARROW@211..213 "->"
+      WHITESPACE@213..214 " "
+      PATH_TYPE@214..217
+        PATH@214..217
+          UPPER_IDENT@214..217 "Int"
+    WHITESPACE@217..218 " "
+    BLOCK@218..242
+      L_BRACE@218..219 "{"
+      NEWLINE@219..220 "\n"
+      WHITESPACE@220..222 "  "
+      ERROR@222..236
+        REQUIRES_KW@222..230 "requires"
+        WHITESPACE@230..231 " "
+        LOWER_IDENT@231..232 "x"
+        WHITESPACE@232..233 " "
+        GT@233..234 ">"
+        WHITESPACE@234..235 " "
+        INT_NUMBER@235..236 "0"
+      NEWLINE@236..237 "\n"
+      WHITESPACE@237..239 "  "
+      PATH_EXPR@239..240
+        PATH@239..240
+          LOWER_IDENT@239..240 "x"
+      NEWLINE@240..241 "\n"
+      R_BRACE@241..242 "}"
+  NEWLINE@242..243 "\n"
+  NEWLINE@243..244 "\n"
+  TYPE_DECL@244..320
+    TYPE_KW@244..248 "type"
+    WHITESPACE@248..249 " "
+    UPPER_IDENT@249..250 "T"
+    WHITESPACE@250..251 " "
+    VARIANT_LIST@251..259
+      L_BRACE@251..252 "{"
+      NEWLINE@252..253 "\n"
+      WHITESPACE@253..255 "  "
+      VARIANT@255..256
+        UPPER_IDENT@255..256 "A"
+      COMMA@256..257 ","
+      NEWLINE@257..258 "\n"
+      R_BRACE@258..259 "}"
+    NEWLINE@259..260 "\n"
+    WHITESPACE@260..262 "  "
+    REQUIRES_CLAUSE@262..275
+      REQUIRES_KW@262..270 "requires"
+      WHITESPACE@270..271 " "
+      PATH_EXPR@271..275
+        PATH@271..275
+          UPPER_IDENT@271..275 "True"
+    NEWLINE@275..276 "\n"
+    WHITESPACE@276..278 "  "
+    INVARIANT_CLAUSE@278..297
+      INVARIANT_KW@278..287 "invariant"
+      WHITESPACE@287..288 " "
+      IDENT_PAT@288..289
+        LOWER_IDENT@288..289 "t"
+      WHITESPACE@289..290 " "
+      FAT_ARROW@290..292 "=>"
+      WHITESPACE@292..293 " "
+      PATH_EXPR@293..297
+        PATH@293..297
+          UPPER_IDENT@293..297 "True"
+    NEWLINE@297..298 "\n"
+    WHITESPACE@298..300 "  "
+    INVARIANT_CLAUSE@300..320
+      INVARIANT_KW@300..309 "invariant"
+      WHITESPACE@309..310 " "
+      IDENT_PAT@310..311
+        LOWER_IDENT@310..311 "t"
+      WHITESPACE@311..312 " "
+      FAT_ARROW@312..314 "=>"
+      WHITESPACE@314..315 " "
+      PATH_EXPR@315..320
+        PATH@315..320
+          UPPER_IDENT@315..320 "False"
+  NEWLINE@320..321 "\n"
+  NEWLINE@321..322 "\n"
+  TYPE_DECL@322..357
+    TYPE_KW@322..326 "type"
+    WHITESPACE@326..327 " "
+    UPPER_IDENT@327..335 "External"
+    NEWLINE@335..336 "\n"
+    WHITESPACE@336..338 "  "
+    INVARIANT_CLAUSE@338..357
+      INVARIANT_KW@338..347 "invariant"
+      WHITESPACE@347..348 " "
+      IDENT_PAT@348..349
+        LOWER_IDENT@348..349 "e"
+      WHITESPACE@349..350 " "
+      FAT_ARROW@350..352 "=>"
+      WHITESPACE@352..353 " "
+      PATH_EXPR@353..357
+        PATH@353..357
+          UPPER_IDENT@353..357 "True"
+  NEWLINE@357..358 "\n"
+  NEWLINE@358..359 "\n"
+  ALIAS_DECL@359..395
+    TYPE_KW@359..363 "type"
+    WHITESPACE@363..364 " "
+    UPPER_IDENT@364..369 "Alias"
+    WHITESPACE@369..370 " "
+    EQ@370..371 "="
+    WHITESPACE@371..372 " "
+    PATH_TYPE@372..375
+      PATH@372..375
+        UPPER_IDENT@372..375 "Int"
+    NEWLINE@375..376 "\n"
+    WHITESPACE@376..378 "  "
+    ENSURES_CLAUSE@378..395
+      ENSURES_KW@378..385 "ensures"
+      WHITESPACE@385..386 " "
+      IDENT_PAT@386..387
+        LOWER_IDENT@386..387 "a"
+      WHITESPACE@387..388 " "
+      FAT_ARROW@388..390 "=>"
+      WHITESPACE@390..391 " "
+      PATH_EXPR@391..395
+        PATH@391..395
+          UPPER_IDENT@391..395 "True"
+  NEWLINE@395..396 "\n"
+  NEWLINE@396..397 "\n"
+  INTERFACE_DECL@397..472
+    INTERFACE_KW@397..406 "interface"
+    WHITESPACE@406..407 " "
+    UPPER_IDENT@407..408 "I"
+    WHITESPACE@408..409 " "
+    INTERFACE_BODY@409..472
+      L_BRACE@409..410 "{"
+      NEWLINE@410..411 "\n"
+      WHITESPACE@411..413 "  "
+      INTERFACE_FN@413..470
+        FN_KW@413..415 "fn"
+        WHITESPACE@415..416 " "
+        LOWER_IDENT@416..417 "f"
+        TYPE_LIST@417..423
+          L_PAREN@417..418 "("
+          PATH_TYPE@418..422
+            PATH@418..422
+              UPPER_IDENT@418..422 "Self"
+          R_PAREN@422..423 ")"
+        WHITESPACE@423..424 " "
+        RET_TYPE@424..430
+          THIN_ARROW@424..426 "->"
+          WHITESPACE@426..427 " "
+          PATH_TYPE@427..430
+            PATH@427..430
+              UPPER_IDENT@427..430 "Int"
+        NEWLINE@430..431 "\n"
+        WHITESPACE@431..435 "    "
+        DECREASES_CLAUSE@435..446
+          DECREASES_KW@435..444 "decreases"
+          WHITESPACE@444..445 " "
+          LITERAL@445..446
+            INT_NUMBER@445..446 "1"
+        NEWLINE@446..447 "\n"
+        WHITESPACE@447..451 "    "
+        INVARIANT_CLAUSE@451..470
+          INVARIANT_KW@451..460 "invariant"
+          WHITESPACE@460..461 " "
+          IDENT_PAT@461..462
+            LOWER_IDENT@461..462 "i"
+          WHITESPACE@462..463 " "
+          FAT_ARROW@463..465 "=>"
+          WHITESPACE@465..466 " "
+          PATH_EXPR@466..470
+            PATH@466..470
+              UPPER_IDENT@466..470 "True"
+      NEWLINE@470..471 "\n"
+      R_BRACE@471..472 "}"
+  NEWLINE@472..473 "\n"
+  NEWLINE@473..474 "\n"
+  FN_DECL@474..534
+    FN_KW@474..476 "fn"
+    WHITESPACE@476..477 " "
+    LOWER_IDENT@477..484 "measure"
+    PARAM_LIST@484..492
+      L_PAREN@484..485 "("
+      PARAM@485..491
+        IDENT_PAT@485..486
+          LOWER_IDENT@485..486 "n"
+        COLON@486..487 ":"
+        WHITESPACE@487..488 " "
+        PATH_TYPE@488..491
+          PATH@488..491
+            UPPER_IDENT@488..491 "Int"
+      R_PAREN@491..492 ")"
+    WHITESPACE@492..493 " "
+    RET_TYPE@493..499
+      THIN_ARROW@493..495 "->"
+      WHITESPACE@495..496 " "
+      PATH_TYPE@496..499
+        PATH@496..499
+          UPPER_IDENT@496..499 "Int"
+    NEWLINE@499..500 "\n"
+    WHITESPACE@500..502 "  "
+    DECREASES_CLAUSE@502..526
+      DECREASES_KW@502..511 "decreases"
+      WHITESPACE@511..512 " "
+      PATH_EXPR@512..513
+        PATH@512..513
+          LOWER_IDENT@512..513 "n"
+      WHITESPACE@513..514 " "
+      MESSAGE@514..526
+        AS_KW@514..516 "as"
+        WHITESPACE@516..517 " "
+        STRING_LIT@517..526
+          STRING_START@517..518 "\""
+          STRING_TEXT@518..525 "message"
+          STRING_END@525..526 "\""
+    NEWLINE@526..527 "\n"
+    BLOCK@527..534
+      L_BRACE@527..528 "{"
+      NEWLINE@528..529 "\n"
+      WHITESPACE@529..531 "  "
+      PATH_EXPR@531..532
+        PATH@531..532
+          LOWER_IDENT@531..532 "n"
+      NEWLINE@532..533 "\n"
+      R_BRACE@533..534 "}"
+  NEWLINE@534..535 "\n"
+  WHITESPACE@535..537 "  "
+  ERROR@537..550
+    REQUIRES_KW@537..545 "requires"
+    WHITESPACE@545..546 " "
+    UPPER_IDENT@546..550 "True"
+  NEWLINE@550..551 "\n"
+
+// errors
+
+error[E0013]: a contract clause starts a line of its own
+ --> err/contracts.cheby:1:29
+  |
+1 | fn same_line(x: Int) -> Int requires x > 0
+  |                             ^^^^^^^^
+  |
+  = help: break the line before `requires`
+
+error[E0013]: after contract clauses, the body's `{` starts a line of its own
+ --> err/contracts.cheby:7:18
+  |
+7 |   requires x > 0 {
+  |                  ^
+  |
+  = note: a condition never shares its line with the `{` after it (D-2549)
+  = help: break the line before `{`
+
+error[E0013]: only a type declaration has an invariant
+  --> err/contracts.cheby:12:3
+   |
+12 |   invariant y => y > 0 requires x > 0
+   |   ^^^^^^^^^
+   |
+   = note: a function's contract is its `requires` and `ensures` clauses (D-2328, D-2335)
+   = help: write the condition as a `requires` or an `ensures` clause
+
+error[E0013]: a contract clause starts a line of its own
+  --> err/contracts.cheby:12:24
+   |
+12 |   invariant y => y > 0 requires x > 0
+   |                        ^^^^^^^^
+   |
+   = help: break the line before `requires`
+
+error[E0013]: expected a statement, found `requires`
+  --> err/contracts.cheby:18:3
+   |
+18 |   requires x > 0
+   |   ^^^^^^^^
+   |
+   = help: a contract clause stands on a line of its own between a declaration's signature and its body
+
+error[E0013]: a type declaration takes only an invariant
+  --> err/contracts.cheby:25:3
+   |
+25 |   requires True
+   |   ^^^^^^^^
+   |
+   = note: `requires`, `ensures` and `decreases` clauses belong to functions (D-2328, D-2335)
+   = help: state what holds for every value as `invariant <pattern> => <condition>`
+
+error[E0013]: a type declaration has one invariant
+  --> err/contracts.cheby:27:3
+   |
+27 |   invariant t => False
+   |   ^^^^^^^^^
+   |
+   = note: the invariant ends the declaration (D-2335)
+   = help: join the conditions with `&&` in one invariant
+
+error[E0013]: an external type has no contract
+  --> err/contracts.cheby:30:3
+   |
+30 |   invariant e => True
+   |   ^^^^^^^^^
+   |
+   = note: only a type declaration with a body has an invariant (D-2335)
+   = help: remove the clause
+
+error[E0013]: a type alias has no contract
+  --> err/contracts.cheby:33:3
+   |
+33 |   ensures a => True
+   |   ^^^^^^^
+   |
+   = note: a refined alias states its condition with `where` (D-2521)
+   = help: write `where <pattern> => <condition>` after the aliased type
+
+error[E0013]: an interface function has no `decreases` clause
+  --> err/contracts.cheby:37:5
+   |
+37 |     decreases 1
+   |     ^^^^^^^^^
+   |
+   = note: a measure belongs to a body, and an interface function has none (D-2573)
+   = help: remove the clause
+
+error[E0013]: only a type declaration has an invariant
+  --> err/contracts.cheby:38:5
+   |
+38 |     invariant i => True
+   |     ^^^^^^^^^
+   |
+   = note: a function's contract is its `requires` and `ensures` clauses (D-2328, D-2335)
+   = help: write the condition as a `requires` or an `ensures` clause
+
+error[E0013]: a `decreases` clause has no message
+  --> err/contracts.cheby:42:15
+   |
+42 |   decreases n as "message"
+   |               ^^
+   |
+   = note: only `cheby verify` reads a measure, and it never fails at run time
+   = help: remove the `as` and its message
+
+error[E0013]: expected an item, found `requires`
+  --> err/contracts.cheby:46:3
+   |
+46 |   requires True
+   |   ^^^^^^^^
+   |
+   = help: a contract clause stands on a line of its own between a declaration's signature and its body
+

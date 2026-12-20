@@ -1,24 +1,28 @@
 //! Names of packages, modules and dependency keys: `LOWER` identifiers
 //! that are neither keywords nor reserved words (§2.3, §2.4, §7.1, §7.2).
 
-/// The 20 keywords of §2.4. `cheby_syntax` lexes exactly these as keyword
-/// tokens; a unit test checks that the two lists agree.
-pub(crate) const KEYWORDS: [&str; 20] = [
+/// The 24 keywords of §2.4 (D-2338). `cheby_syntax` lexes exactly these as
+/// keyword tokens; a unit test checks that the two lists agree.
+pub(crate) const KEYWORDS: [&str; 24] = [
     "as",
     "assert",
     "case",
     "const",
+    "decreases",
     "dyn",
     "else",
+    "ensures",
     "exposed",
     "fn",
     "guard",
     "import",
     "interface",
+    "invariant",
     "let",
     "panic",
     "priv",
     "pub",
+    "requires",
     "test",
     "todo",
     "type",
@@ -26,10 +30,11 @@ pub(crate) const KEYWORDS: [&str; 20] = [
     "when",
 ];
 
-/// The reserved words of §2.4 that have no meaning (D-128, D-240).
-pub(crate) const RESERVED: [&str; 21] = [
+/// The reserved words of §2.4 that have no meaning (D-128, D-240, D-2338).
+pub(crate) const RESERVED: [&str; 25] = [
     "if", "for", "while", "loop", "break", "continue", "return", "mut", "impl", "trait", "struct",
-    "enum", "match", "async", "await", "macro", "self", "super", "where", "yield", "go",
+    "enum", "match", "async", "await", "macro", "self", "super", "where", "yield", "go", "pure",
+    "ghost", "lemma", "forall",
 ];
 
 /// Whether `name` is a `LOWER` identifier (§2.3) that is not `_`, a
