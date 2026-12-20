@@ -1412,6 +1412,38 @@ fn rel_package(dir: &Path, numbers: &str) -> PathBuf {
 }
 
 /// The lines of a log that start with `prefix` and end with ` miss`.
+/// Where two executables differ: their lengths, and each section whose
+/// bytes differ, with the first offset inside it, so that a failure on a
+/// platform no developer has at hand says what to look at.
+fn where_they_differ(a: &[u8], b: &[u8]) -> String {
+    use object::{Object as _, ObjectSection as _};
+    use std::fmt::Write as _;
+    let mut out = format!("{} and {} bytes", a.len(), b.len());
+    let (Ok(fa), Ok(fb)) = (object::File::parse(a), object::File::parse(b)) else {
+        return out;
+    };
+    for sa in fa.sections() {
+        let name = sa.name().unwrap_or("?");
+        let Some(sb) = fb.sections().find(|s| s.name().is_ok_and(|n| n == name)) else {
+            let _ = write!(out, "; {name} only in the first");
+            continue;
+        };
+        let (Ok(da), Ok(db)) = (sa.data(), sb.data()) else {
+            continue;
+        };
+        if da != db {
+            let first = da.iter().zip(db).position(|(x, y)| x != y);
+            let _ = write!(
+                out,
+                "; {name} differs ({} and {} bytes, first at {first:?})",
+                da.len(),
+                db.len()
+            );
+        }
+    }
+    out
+}
+
 fn misses(log: &[String], prefix: &str) -> Vec<String> {
     log.iter()
         .filter(|l| l.starts_with(prefix) && l.ends_with(" miss"))
@@ -1563,9 +1595,14 @@ fn release_records_build_the_same_executable() {
     );
     let fresh = build(&exe("fresh"), &scratch.path().join("cache-fresh"));
     assert_eq!(fresh.out.status, Some(0), "{}", fresh.out.stderr);
+    let (warm_bytes, fresh_bytes) = (
+        std::fs::read(exe("warm")).unwrap(),
+        std::fs::read(exe("fresh")).unwrap(),
+    );
     assert!(
-        std::fs::read(exe("warm")).unwrap() == std::fs::read(exe("fresh")).unwrap(),
-        "the warm executable differs from the fresh one"
+        warm_bytes == fresh_bytes,
+        "the warm executable differs from the fresh one: {}",
+        where_they_differ(&warm_bytes, &fresh_bytes)
     );
     let ran = process::run(Command::new(exe("warm")), None, TIMEOUT).unwrap();
     assert_eq!(ran.stdout, "3 55 hello\n");
