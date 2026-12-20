@@ -51,6 +51,8 @@ pub interface ToJson {
 
 A type satisfies `ToJson` when its module has a `to_json` function with this signature that is at least as visible as the type (§8.2), as the generated code is (§13.11.1). There is no decoding interface, because an interface function cannot mention `Self` only in its return type (D-209, ADR-0037). Decoding uses decoder values instead (§8.8).
 
+> **Open (OQ-json-1):** The redesign of D-2559 to D-2568 replaces this page's encoders with ones that write text, of type `json::Json`, and its decoders with ones that F3.2 chooses. The page changes with the code in F4, since a test compares its declarations with std (D-2445). _Proposed:_ the encoders of D-2560.
+
 ## Encoding
 
 ### `array`

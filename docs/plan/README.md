@@ -746,6 +746,16 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2556    | Annotations in `let assert`, `let guard` and `use` are checked as in `let`                          |
 | D-2557    | A call through a value inside a contract counts as reaching an external                             |
 | D-2558    | `cheby.proofs` hashes an encoding version, not Z3's; builds warn on their own stale lines           |
+| D-2559    | JSON encoders give `json::Json`, opaque text that is valid by construction (ADR-0108)               |
+| D-2560    | JSON encoders: `null`, `bool`, `int`, `float`, `string`, `object`, `array`, `list` and more         |
+| D-2561    | `json::to_pretty_string` re-indents a `Json` in one scan                                            |
+| D-2562    | `json::Value` stays for documents of unknown shape                                                  |
+| D-2563    | The old JSON API is replaced; F4 migrates example 011, the code action, std and the log line        |
+| D-2564    | The new decoders still report every error, with placeholders                                        |
+| D-2565    | A repeated key: the last occurrence wins, and a replaced one's errors are dropped                   |
+| D-2566    | Spike F3.1 measures two decoder designs; F3.2 chooses, and settles `decode_value`                   |
+| D-2567    | `json_roundtrip` aims at three times Rust, a goal and not a gate                                    |
+| D-2568    | Lane F gains F3.1 and F3.2, about one package more                                                  |
 
 ## Open questions
 
