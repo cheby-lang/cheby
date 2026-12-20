@@ -17,7 +17,8 @@ The plan is a living document. When a milestone starts, its file is refined into
 | [m3-aot-and-cache.md](m3-aot-and-cache.md) | M3: AOT output, linking, build cache, cached code, tier 3        |
 | [m4-js.md](m4-js.md)                       | M4: JavaScript backend                                           |
 | [m5-tooling.md](m5-tooling.md)             | M5: formatter, language server, docs, package manager            |
-| [m6-v1.md](m6-v1.md)                       | M6: release profile, bundled linker, platforms, v1 readiness     |
+| [m6-v1.md](m6-v1.md)                       | M6: linker, platforms, debug info, features, the 1.0 candidate   |
+| [m7-release.md](m7-release.md)             | M7: the proofs, `cheby verify`, the spec out of draft, 1.0       |
 
 ## Goals
 
@@ -30,21 +31,22 @@ The plan is a living document. When a milestone starts, its file is refined into
 ## Milestones
 
 ```
-M0 foundation ─► M1 single-fiber core ─► M2 runtime ─► M3 AOT + cache ─► M4 JS ─► M6 v1
+M0 foundation ─► M1 single-fiber core ─► M2 runtime ─► M3 AOT + cache ─► M4 JS ─► M6 candidate ─► M7 1.0
                      │                                                          ▲
                      └──────────── M5 tooling, grown alongside (D-099) ─────────┘
 stdlib workstream: tier 1 before M1 ─► tier 2 before M2 ─► tier 3 before M3 / M4
 ```
 
-| Milestone            | Delivers                                                                                                                                                                                            | Examples that must pass at exit                                                           |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| M0 Foundation        | Workspace, CI, test and bench harnesses, golden files for all examples, tier-1 stdlib specs                                                                                                         | none (harnesses run, examples are marked expected-fail)                                   |
-| M1 Single-fiber core | Parser, resolver, type checker, MIR with naive RC, Cranelift JIT, runtime kernels, `cheby check`, `run`, `test`, `repl`                                                                             | 001-004, 006-008, 010, 012, 014-017, 021, 023-027, 029, 032 (011 if `std::json` is ready) |
-| M2 Runtime           | Perceus (borrowing, reuse), shared marking, fiber stacks, M:N scheduler, scopes, channels, selectors, unwinding, IO poller                                                                          | adds 005, 009, 013, 018, 019, 022, 028                                                    |
-| M3 AOT and cache     | Object output, linking, DWARF line tables, foreign code from packages, interface artifacts on disk, global cache, cached code for `cheby run`, std compiled into the cache, tier-3 stdlib on native | all of the above through `cheby build --target native`, plus 020 and 031                  |
-| M4 JS                | JS emitter, link-time suspension analysis, JS runtime, handle RC on JS, source maps                                                                                                                 | every example on Node with the same goldens as native                                     |
-| M5 Tooling           | `cheby fmt`, `cheby lsp`, `cheby doc`, `cheby new/add/update/fetch`                                                                                                                                 | every example is a `cheby fmt` fixed point, doc examples run as tests, 030 passes (D-446) |
-| M6 v1                | Release profile, bundled lld, Windows, full platform matrix, budgets met                                                                                                                            | every example on every platform of D-074 and D-892, in both profiles                      |
+| Milestone            | Delivers                                                                                                                                                                                            | Examples that must pass at exit                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| M0 Foundation        | Workspace, CI, test and bench harnesses, golden files for all examples, tier-1 stdlib specs                                                                                                         | none (harnesses run, examples are marked expected-fail)                                              |
+| M1 Single-fiber core | Parser, resolver, type checker, MIR with naive RC, Cranelift JIT, runtime kernels, `cheby check`, `run`, `test`, `repl`                                                                             | 001-004, 006-008, 010, 012, 014-017, 021, 023-027, 029, 032 (011 if `std::json` is ready)            |
+| M2 Runtime           | Perceus (borrowing, reuse), shared marking, fiber stacks, M:N scheduler, scopes, channels, selectors, unwinding, IO poller                                                                          | adds 005, 009, 013, 018, 019, 022, 028                                                               |
+| M3 AOT and cache     | Object output, linking, DWARF line tables, foreign code from packages, interface artifacts on disk, global cache, cached code for `cheby run`, std compiled into the cache, tier-3 stdlib on native | all of the above through `cheby build --target native`, plus 020 and 031                             |
+| M4 JS                | JS emitter, link-time suspension analysis, JS runtime, handle RC on JS, source maps                                                                                                                 | every example on Node with the same goldens as native                                                |
+| M5 Tooling           | `cheby fmt`, `cheby lsp`, `cheby doc`, `cheby new/add/update/fetch`                                                                                                                                 | every example is a `cheby fmt` fixed point, doc examples run as tests, 030 passes (D-446)            |
+| M6 Candidate         | Bundled lld, builds with nothing installed and for other platforms, Windows, full debug info, the release profile complete, contracts, capabilities, the `std::json` redesign, budgets enforced     | every example on every platform of D-074 and D-892, in both profiles, the same bytes from every host |
+| M7 1.0               | The proofs about the Lean model, Kani, `cheby verify`, the spec out of draft, the 1.0 release                                                                                                       | the candidate's suite, on the tree that is released                                                  |
 
 M5 is listed as a milestone so it has exit criteria, but its work starts as soon as M1's parser exists and runs in parallel with M2-M4 (D-099). [m5-tooling.md](m5-tooling.md) says which slice of it lands next to which milestone. The formatter core and `cheby new`, planned with M2, run beside M3, and the LSP core lands with M4 (D-1029).
 
@@ -52,7 +54,7 @@ M5 is listed as a milestone so it has exit criteria, but its work starts as soon
 
 - **Standard library** ([stdlib.md](stdlib.md)): the stdlib spec in `docs/stdlib/` (D-204, D-220) is written tier by tier, each tier before the milestone that needs it (D-276). Data-structure kernels live in the runtime and combinators in Cheby (D-274).
 - **Conformance** ([testing.md](testing.md)): goldens next to every example and `tests/ui/` for compile-time rules (D-275).
-- **Performance**: the bench harness exists from M0, and the D-247/D-267 budgets are reported from M1 and enforced from M6.
+- **Performance**: the bench harness exists from M0, and the D-247/D-267 budgets are reported from M1 and enforced from M6, by a nightly job (D-2483).
 - **Spec feedback**: every gap found while implementing becomes a decision-log entry, and the spec is updated before the implementation relies on the answer.
 
 ## Plan decisions
@@ -652,10 +654,98 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2464    | Checkpoint 3 passes with nothing to fix                                                             |
 | D-2465    | `zed-cheby` goes to Zed's extension registry after 1.0, a dev extension until then                  |
 | D-2466    | M5 is done, read on Linux x86-64 and in CI; `tests/milestone` names M6                              |
+| D-2467    | M6 ends at the candidate `v1.0.0-rc.1`; a new M7 holds the proofs, `cheby verify` and 1.0           |
+| D-2468    | Contracts, `cheby verify`, the `std::json` redesign and capabilities gate 1.0                       |
+| D-2469    | ~~Contracts, capabilities and the JSON redesign in M6, `cheby verify` in M7~~ Superseded by D-2535  |
+| D-2470    | Windows is built on the user's x86-64 machine, a Rex host; aarch64 is read from CI                  |
+| D-2471    | `cheby build` needs no C compiler, linker or SDK installed, on all five platforms (ADR-0102)        |
+| D-2472    | lld is one pinned executable embedded in `cheby`, written to the cache; a stop above 20 MB          |
+| D-2473    | Stub libraries from the archive's imports: glibc 2.28 with start code, and `libSystem`              |
+| D-2474    | The `cc` link line is deleted once lld links five platforms                                         |
+| D-2475    | `cheby build --platform <os>-<arch>` builds for any of the five platforms                           |
+| D-2476    | The host's pack is embedded; another platform's is fetched on first use, SHA-256 pinned             |
+| D-2477    | `[native]` C code: the host's compiler, host builds only; `clang-cl` or `cl` on Windows             |
+| D-2478    | Std is compiled on first use on every platform; no compiled std ships. Supersedes D-256             |
+| D-2479    | Windows uses the MSVC ABI with Microsoft's libraries fetched and a static CRT (ADR-0103)            |
+| D-2480    | Debug info on Windows is CodeView in a PDB, with no DWARF there                                     |
+| D-2481    | Full debug info: inlined calls, variables in debug builds, formatters for three debuggers           |
+| D-2482    | `cheby` writes a macOS executable's `.dSYM` itself                                                  |
+| D-2483    | D-267 stands at three; a nightly job enforces the budgets, and its first reading settles OQ-P12     |
+| D-2484    | Release records for a package's modules in M6; D-252 only at 5% or more on map-heavy programs       |
+| D-2485    | D-1321's limits get a session and a fix in M6, with the TLA+ model; Kani is M7's                    |
+| D-2486    | The full kernel review of D-274 is in M6                                                            |
+| D-2487    | Each decision the spec cites gets a test or a listed reason; `xtask coverage` then fails CI         |
+| D-2488    | Thirty consecutive green nights of fuzzing, sanitizers and Miri before the candidate                |
+| D-2489    | The Lean lane starts when the sessions on capabilities and `std::json` are logged                   |
+| D-2490    | `v0.1.0` is cut when five platforms install, at CP2; M6's exit cuts `v1.0.0-rc.1`                   |
+| D-2491    | An executable without `[native]` code is the same bytes from every host; an exit criterion          |
+| D-2492    | M6 has lanes L, W, D, R, F and H, checkpoints CP1 to CP3 and eleven exit criteria                   |
+| D-2493    | Each lane of M6 has its own branch, merged at its part of a checkpoint                              |
+| D-2494    | M6's size, about 80 packages against M3's 53, is accepted; nothing moves to M7                      |
+| D-2495    | M7's file is `m7-release.md`; `cheby verify`'s questions are M7's; other features stay aside        |
+| D-2496    | A package declares capabilities, and naming a gated std function without one is an error (ADR-0104) |
+| D-2497    | Seven names: `net-connect`, `net-listen`, `file-read`, `file-write`, `process`, `env`, `foreign`    |
+| D-2498    | A declaration covers the package's own code, not what its dependencies use                          |
+| D-2499    | The root manifest's `[grants]` grants each git package its set; a missing grant is a compile error  |
+| D-2500    | Programs declare as libraries do; a single file and the REPL have every capability                  |
+| D-2501    | Only std functions that acquire from plain data are gated; functions over handles are free          |
+| D-2502    | The 36 gated functions of `file`, `io`, `net`, `http`, `process` and `env`                          |
+| D-2503    | Std marks a gated function with the std-only attribute `@std_capability("name")`                    |
+| D-2504    | A gated function never counts toward satisfying an interface                                        |
+| D-2505    | Every name that resolves to a gated function counts, on every target; a module import is free       |
+| D-2506    | `test` blocks and doc examples need no capability                                                   |
+| D-2507    | `@external` or a `[native]` table needs `foreign`, which implies no other name                      |
+| D-2508    | `capabilities` is a list beside `targets`; `[grants]` is keyed by git URL as `[overrides]` is       |
+| D-2509    | Path dependencies declare and are listed, but need no grant                                         |
+| D-2510    | `cheby add` writes grants for packages new to the build; `cheby update` prints and writes none      |
+| D-2511    | `cheby capabilities` lists a build's packages with their sets and grants; a listing, status 0       |
+| D-2512    | Warnings for an unused capability, a wide grant and a grant of a package not in the build           |
+| D-2513    | Adding a capability needs no new major                                                              |
+| D-2514    | A missing capability is reported at the name, a missing grant at the root manifest with its chain   |
+| D-2515    | Capabilities are not effects: types are unchanged, and the Lean model gets no rule                  |
+| D-2516    | M6's F2 is seven packages, F2.1 to F2.7, about 9.5 of M3's size                                     |
 | D-2517    | `BigInt` divides by Burnikel and Ziegler's method from 128 limbs                                    |
 | D-2518    | `BigInt` text by divide and conquer, from 16 limbs written and 1024 read                            |
 | D-2519    | `@std_call_site(constructor, counts)`: a call-site function that counts toward interfaces           |
 | D-2520    | `BigInt`'s divisions panic at the caller, through `div_at` and its three siblings                   |
+| D-2521    | Refinement types are refined aliases, `type Port = Int where p => …`, transparent (ADR-0105)        |
+| D-2522    | `where` becomes a keyword                                                                           |
+| D-2523    | A refined alias checks parameters, returns, fields, annotated lets, closure parameters, constants   |
+| D-2524    | Refinements inside data are checked by walking the value, in every build                            |
+| D-2525    | Function values crossing a refined function type are wrapped; arguments only, never twice           |
+| D-2526    | A call through an interface checks the refined aliases of its signature; satisfaction unchanged     |
+| D-2527    | Refined aliases may be generic, and a refined alias of one checks both conditions                   |
+| D-2528    | Refined aliases are defined by translation into contracts and wrappers; no new type rule            |
+| D-2529    | A refined alias is as visible as the signatures that use it, and so is its condition                |
+| D-2530    | Refinement checks fail with the contract messages of D-2339, with the alias and a path              |
+| D-2531    | Contracts are checked in every build; proved checks are left out (ADR-0106)                         |
+| D-2532    | `requires` is checked by the caller and `ensures` at the return, in every package                   |
+| D-2533    | A non-self tail call out of a function with `ensures` skips the check                               |
+| D-2534    | A contract must not reach an external, checked statically through interfaces                        |
+| D-2535    | `cheby verify` is built in M6 with contracts, refined aliases, capabilities and `std::json`         |
+| D-2536    | Builds leave out the checks that `cheby verify` proved, and never run the solver                    |
+| D-2537    | `cheby.proofs`: sorted text, one hashed line per proved obligation, committed                       |
+| D-2538    | Dependencies' proof files are trusted like their code                                               |
+| D-2539    | The solver is Z3                                                                                    |
+| D-2540    | Z3 comes from a mirror in `cheby-lang`'s releases, SHA-256 pinned in `cheby`                        |
+| D-2541    | `[verify]` holds `modules`, `level` and, for the strict level, `target`                             |
+| D-2542    | `cheby verify` exits with 0 when everything is proved and 1 otherwise                               |
+| D-2543    | A `decreases` measure is an `Int` or a tuple of them; mutual recursion needs one per function       |
+| D-2544    | The prover models std's arithmetic for the strict level; std writes no overflow clauses             |
+| D-2545    | The prover models the higher-order functions of std's collections (ADR-0107)                        |
+| D-2546    | In a verified module, a refined function type is assumed by the closure and proved at calls         |
+| D-2547    | A failed proof with literal values is printed as a `test` block                                     |
+| D-2548    | The panics `cheby verify` rules out, OQ-13-9 as proposed with contract checks                       |
+| D-2549    | `cheby fmt` forms of clauses, invariants and refined aliases; OQ-04-7 and OQ-04-9 settled           |
+| D-2550    | M6 grows by about 14 to 20 packages of M3's size for this session                                   |
+| D-2551    | Proved checks are left out of `cheby test` and the REPL too. Supersedes D-2355                      |
+| D-2552    | A tail call through an interface skips the check of a refined result                                |
+| D-2553    | In verified modules, functions with refined parameters are values only where covered                |
+| D-2554    | Wrapper and interface checks fail at the call; others at the written type                           |
+| D-2555    | Refined parameters and fields are checked before written clauses and invariants                     |
+| D-2556    | Annotations in `let assert`, `let guard` and `use` are checked as in `let`                          |
+| D-2557    | A call through a value inside a contract counts as reaching an external                             |
+| D-2558    | `cheby.proofs` hashes an encoding version, not Z3's; builds warn on their own stale lines           |
 
 ## Open questions
 
@@ -674,7 +764,7 @@ Each open question is answered through a decision-log entry before the task that
 | OQ-P9  | How a package supplies native foreign code (C sources, static libraries, build scripts) to be linked, needed by example 020. Spec gap. | M3        | D-940                      |
 | OQ-P10 | Whether the D-247 throughput budget holds, checked against M1 measurements                                                             | M1 exit   | D-644                      |
 | OQ-P11 | Whether the D-247 latency budget, from a one-function edit to `main` running, holds with the M3 cache                                  | M3 exit   | D-1315                     |
-| OQ-P12 | Whether the release-to-debug ratio of D-267 holds                                                                                      | M6        | open                       |
+| OQ-P12 | Whether the release-to-debug ratio of D-267 holds                                                                                      | M6        | open, by D-2483's reading  |
 | OQ-P13 | The factor by which a Cheby collection may be slower than a Rust kernel before it moves (D-274, D-336)                                 | M2 exit   | D-854, D-855               |
 | OQ-P14 | File IO, standard input and `std::env` on JS hosts, including hosts without a process such as browsers (OQ-io-3, OQ-env-1)             | M4 start  | D-2273, D-2274, D-2275     |
 | OQ-P15 | How tests run on JS: a JS form of `cheby test`, its flags and the failure file there (D-1846)                                          | M4, 4.3   | D-2260, D-2262, D-2263     |

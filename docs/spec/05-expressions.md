@@ -53,7 +53,7 @@ let_stmt    = "let" pattern [ ":" type ] "=" expr ;
 
 `let` evaluates the expression and matches it against the pattern, binding the pattern's names for the rest of the block. The pattern must be **irrefutable**: it must match every value of the type ([§6.1](06-patterns.md#61-pattern-syntax)). Refutable patterns need `let assert` ([§11.4](11-errors-and-panics.md#114-let-assert)) or `let guard` ([§5.18](#518-guard-statements)).
 
-The optional type annotation constrains the expression's type.
+The optional type annotation constrains the expression's type. When it is a refined alias ([§4.4.1](04-declarations.md#441-refined-aliases)), or holds one where [§4.4.3](04-declarations.md#443-inside-data-and-function-types) walks a value, every build checks the value as an `assert` would, with the message `assertion failed` (D-2523, D-2530). An annotation in `let assert`, `let guard` or a binder of `use` is checked the same way (D-2556).
 
 ```cheby
 let count = 10
@@ -277,6 +277,7 @@ An anonymous function (closure) uses the Gleam form `fn(x) { … }` (D-036). Par
 - A closure is monomorphic: it has exactly one function type, fixed by inference within the enclosing body (D-123, [§3.12.3](03-types.md#3123-inference-inside-bodies)).
 - A closure passed as an argument takes its parameter types from the callee's signature, and is checked after the call's other arguments ([§3.12.4](03-types.md#3124-order-of-inference)) (D-234).
 - A tail call inside a closure's body is guaranteed like any other tail call (D-015).
+- A closure carries no contract (D-2336). A parameter whose type annotation is a refined alias ([§4.4.1](04-declarations.md#441-refined-aliases)) is checked when the closure is entered, before its body, as an `assert` would check it (D-2523).
 
 ```cheby
 let double = fn(x) { x * 2 }
@@ -299,7 +300,7 @@ A statement of the form `fn name(…) { … }` inside a block declares a local n
 - Its name is a binding and follows the no-shadowing rule ([§5.2.3](#523-no-shadowing)).
 - Parameters are irrefutable patterns, as for closures ([§5.7](#57-anonymous-functions)) (D-242). Parameter and return types are optional and inferred. It is monomorphic (D-123).
 - Tail calls to itself, and all other tail calls in its body, are guaranteed (D-015).
-- It may carry contract clauses ([§4.2.2](04-declarations.md#422-contracts)), which may also name the bindings in scope before it (D-2336, D-2337). The contract of a local function that carries a loop's state says what holds at every step of the loop.
+- It may carry contract clauses ([§4.2.2](04-declarations.md#422-contracts)), which may also name the bindings in scope before it (D-2336, D-2337). The contract of a local function that carries a loop's state says what holds at every step of the loop. A refined alias among its parameter and return types adds a clause, as on a top-level function ([§4.4.2](04-declarations.md#442-where-a-refined-alias-is-checked)) (D-2523).
 
 Local functions are the usual way to write loops that carry state (ADR-0001):
 
@@ -628,7 +629,14 @@ Every call in tail position is a **tail call** and must not grow the stack (D-01
 
 Calls to `@external` functions are not covered by the guarantee ([§12.8](12-targets-and-ffi.md#128-tail-calls)).
 
-Under `cheby test` and in the REPL an `ensures` clause is checked after a call returns ([§11.9](11-errors-and-panics.md#119-contracts)). There a function with an `ensures` clause still makes a tail call when it calls itself in tail position, and the clause is checked once, when the outermost call returns. Every other call in tail position in such a function is an ordinary call there and uses the stack (D-2333). A program checks no contract, so the guarantee holds in it without exception.
+Every build checks an `ensures` clause after a call returns ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531), and the guarantee holds for a function with such a clause too:
+
+- When the function calls itself in tail position, the call is a tail call, and the clause is checked once, when the outermost call returns, against that call's arguments (D-2333).
+- When the function returns through a tail call to another function or to a function value, its `ensures` clause is not checked on that return, in any build. `cheby verify` still proves the clause there ([§13.14](13-tooling.md#1314-verification)) (D-2533).
+
+The same holds for the `ensures` clause that a refined return type adds ([§4.4.2](04-declarations.md#442-where-a-refined-alias-is-checked)) (D-2523). A `requires` clause is checked before the call, so it never stands in the way of a tail call, and the wrapper of a function value tail-calls the value ([§4.4.3](04-declarations.md#443-inside-data-and-function-types)) (D-2525).
+
+A tail call through a bound or a `dyn` value to an interface function whose return type is a refined alias does not check the result on that return either, in any build, and `cheby verify` still proves it ([§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2552).
 
 A call modulo cons ([§5.15.4](#5154-tail-calls-modulo-cons)) is guaranteed in the same way, and the tail calls that continue one are made as [§5.15.4](#5154-tail-calls-modulo-cons) says (D-2244, D-2247).
 

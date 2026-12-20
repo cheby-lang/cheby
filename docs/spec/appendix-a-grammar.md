@@ -65,7 +65,8 @@ variant_body    = UPPER
                 | UPPER "{" [ NL ] field { "," [ NL ] field } [ "," ] [ NL ] "}" ;
 field           = { doc_comment NL } LOWER ":" type ;           (* D-211 *)
 
-alias_decl      = [ visibility ] "type" UPPER [ plain_params ] "=" type ;
+alias_decl      = [ visibility ] "type" UPPER [ plain_params ] "=" type [ [ NL ] refinement ] ;   (* refined alias, D-2521 *)
+refinement      = "where" pattern "=>" expr [ "as" expr ] ;                      (* irrefutable pattern, D-2521 *)
 
 const_decl      = [ visibility ] "const" LOWER ":" type "=" expr ;
 
@@ -82,6 +83,8 @@ Notes:
 
 - A `type_decl` without a body is an external type ([§12.5.3](12-targets-and-ffi.md#1253-external-types)). It may have an `@external` attribute, which names its drop function, and needs none (D-491).
 - An `fn_decl` without a block requires an `@external` attribute ([§12.5](12-targets-and-ffi.md#125-foreign-functions)).
+- A contract clause starts a line of its own, so it never stands on the line of the signature, and the body after clauses starts a line too. An `invariant_clause` starts the line after the type body's `}` (D-2549).
+- The `refinement` of an `alias_decl` stands on the alias's line or starts the next one (D-2549). An alias with a `refinement` is a refined alias ([§4.4.1](04-declarations.md#441-refined-aliases)).
 - The two `type_body` forms are told apart by the first token after any doc comments: `UPPER` starts variants, `LOWER ":"` starts fields.
 - Newlines inside `{ … }` of type bodies are allowed only where the rules show `[ NL ]`, so variants and fields may be written one per line with commas.
 - A positional variant has at least one type and a named-field variant at least one field. `Foo()` and `Foo {}` are compile errors, and a variant without fields is written `Foo` (D-437).
@@ -272,14 +275,14 @@ Keywords ([§2.4](02-lexical-structure.md#24-keywords)):
 ```
 as  assert  case  const  decreases  dyn  else  ensures  exposed  fn  guard
 import  interface  invariant  let  panic  priv  pub  requires  test  todo
-type  use  when
+type  use  when  where
 ```
 
 Reserved words, which have no meaning but cannot be used as identifiers (D-128, D-240, D-2338):
 
 ```
 if  for  while  loop  break  continue  return  mut  impl
-trait  struct  enum  match  async  await  macro  self  super  where  yield
+trait  struct  enum  match  async  await  macro  self  super  yield
 go  pure  ghost  lemma  forall
 ```
 

@@ -197,6 +197,21 @@ The generators of std's data types for property tests are not in the modules of 
 
 A package keeps the convention of D-1821 for its own types: the module of a type ships a function named `generator` that returns a [`gen::Generator`](gen.md), with one parameter for each type parameter, and a module with several data types names each, as `method_generator`. A library ships its generators as ordinary code, which brings `std::gen`, and every module that the generator's module imports, area modules included, into its users' programs (D-1982, D-2016).
 
+### Capabilities
+
+A function that reaches outside the program from plain data is **gated**: a package names it only with the capability it needs (§7.8, D-2501). Its entry says so in a line ``- **Capability:** `file-read`.`` (D-2503). These are the gated functions (D-2502):
+
+| Capability    | Functions                                                                                                                                                                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `file-read`   | `file::open`, `file::with_open`, `file::list_dir`, `file::info`, `io::read_file`, `io::read_file_bytes`                                                                                                                                                                                                             |
+| `file-write`  | `file::create`, `file::append`, `file::create_new`, `file::with_create`, `file::with_append`, `file::with_create_new`, `file::create_dir`, `file::create_dir_all`, `file::remove_file`, `file::remove_dir`, `file::remove_dir_all`, `file::rename`, `file::with_temp_dir`, `io::write_file`, `io::write_file_bytes` |
+| `net-connect` | `net::connect`, `http::get`, `http::send`, `http::head`, `http::post`, `http::put`, `http::patch`, `http::delete`, `http::options`                                                                                                                                                                                  |
+| `net-listen`  | `net::listen`, `http::serve`                                                                                                                                                                                                                                                                                        |
+| `process`     | `process::run`, `process::output`, `process::with_child`                                                                                                                                                                                                                                                            |
+| `env`         | `env::get`                                                                                                                                                                                                                                                                                                          |
+
+Every other function is free. That includes the functions that take a handle, such as `file::read_line`, `net::accept` and `http::serve_on`, the builders of `std::process`, `process::exit` and `process::until_interrupted`, `env::args`, `env::program_name` and `env::current_dir`, the standard streams, the clock and randomness (D-2497, D-2501). A gated function never counts toward an interface (§8.2, D-2504). The examples of a gated function's entry need no capability, since examples are tests (D-2506).
+
 ## Numeric modules
 
 `std::int`, `std::float` and the sized modules `std::i8`, `std::i16`, `std::i32`, `std::i64`, `std::u8`, `std::u16`, `std::u32`, `std::u64` and `std::f32` share the families of functions below. [`int.md`](int.md) and [`float.md`](float.md) are written in full. Each sized file gives its type's range and a table of its functions, with one example per family (D-350).

@@ -229,23 +229,23 @@ fn handle_request(req: Request) -> Response {
 
 The following are panics, not undefined behavior or silent results:
 
-| Condition                                                              | Decision            |
-| ---------------------------------------------------------------------- | ------------------- |
-| integer overflow in arithmetic, negation or shifts                     | D-025, D-092        |
-| integer division or remainder by zero                                  | D-069               |
-| shift by a negative amount or by the type's width or more              | D-092               |
-| an `Int` leaving the safe-integer range on JS                          | D-037               |
-| `==` or hashing reaching a function value or a handle                  | D-070, D-189, D-233 |
-| a failed `let assert` or `assert`                                      | D-068, D-096        |
-| a violated contract or invariant, under `cheby test` and in the REPL   | D-2330, D-2339      |
-| reaching `panic` or `todo`                                             | D-068               |
-| list index out of range, in the standard library's panicking accessors | D-039               |
-| spawning into a scope that has ended                                   | D-666               |
-| joining a failed fiber, by a joiner that is not being cancelled        | D-668               |
-| a NULL result of a foreign function whose type is not external         | D-947               |
-| a JS foreign function that throws, or whose `Promise` rejects          | D-188, D-2267       |
-| stack overflow                                                         | see below           |
-| an allocation that cannot be served, on native targets                 | D-642, see below    |
+| Condition                                                              | Decision               |
+| ---------------------------------------------------------------------- | ---------------------- |
+| integer overflow in arithmetic, negation or shifts                     | D-025, D-092           |
+| integer division or remainder by zero                                  | D-069                  |
+| shift by a negative amount or by the type's width or more              | D-092                  |
+| an `Int` leaving the safe-integer range on JS                          | D-037                  |
+| `==` or hashing reaching a function value or a handle                  | D-070, D-189, D-233    |
+| a failed `let assert` or `assert`                                      | D-068, D-096           |
+| a violated contract, invariant or refined alias                        | D-2339, D-2530, D-2531 |
+| reaching `panic` or `todo`                                             | D-068                  |
+| list index out of range, in the standard library's panicking accessors | D-039                  |
+| spawning into a scope that has ended                                   | D-666                  |
+| joining a failed fiber, by a joiner that is not being cancelled        | D-668                  |
+| a NULL result of a foreign function whose type is not external         | D-947                  |
+| a JS foreign function that throws, or whose `Promise` rejects          | D-188, D-2267          |
+| stack overflow                                                         | see below              |
+| an allocation that cannot be served, on native targets                 | D-642, see below       |
 
 ### 11.8.1 Stack overflow
 
@@ -274,14 +274,16 @@ _Note:_ the reference implementation sets aside a 4 MiB reserve per process and 
 
 ## 11.9 Contracts
 
-A contract ([§4.2.2](04-declarations.md#422-contracts)) and an invariant ([§4.3.5](04-declarations.md#435-invariants)) are specifications. A program never evaluates one: `cheby run`, `cheby build` and an executable behave as if the clauses were not written. `cheby test` and the REPL check them, and there a violated one is a panic (D-2330, ADR-0097).
+A contract ([§4.2.2](04-declarations.md#422-contracts)), an invariant ([§4.3.5](04-declarations.md#435-invariants)) and a refined alias ([§4.4.1](04-declarations.md#441-refined-aliases)) are checked in every build. `cheby run`, `cheby build`, an executable, `cheby test` and the REPL evaluate them, those of the standard library and of dependencies included, and a violated one is a panic (D-2531, ADR-0106). A build leaves out each check that `cheby verify` proved ([§13.14.7](13-tooling.md#13147-the-proof-file)) (D-2536).
 
-Under `cheby test` and in the REPL:
+- **`requires`.** A call that names a function evaluates the function's `requires` clauses in order, after the arguments and before the call. The caller evaluates them, in every package, so a failure is located at the call. A call through a function value checks no `requires` clause, though the wrapper of a refined function type checks its arguments ([§4.4.3](04-declarations.md#443-inside-data-and-function-types)) (D-2331, D-2532).
+- **`ensures`.** When a call of a function returns, the function's `ensures` clauses are evaluated in order, with the arguments of that call, in every package (D-2532). A function that calls itself in tail position checks once, when the outermost call returns, against that call's arguments (D-2333). A function that returns through a tail call to another function or to a function value does not check its `ensures` clauses on that return ([§5.15.3](05-expressions.md#5153-guaranteed-tail-calls)) (D-2533).
+- **Invariants.** Each construction of a value of a type that has an invariant, by a constructor or a record update, evaluates the invariant on the new value, in every package (D-2335, D-2531).
+- **Refined aliases.** A refined alias adds the checks of [§4.4.2](04-declarations.md#442-where-a-refined-alias-is-checked) and [§4.4.3](04-declarations.md#443-inside-data-and-function-types), each with the rules of the check it stands for (D-2523 to D-2528).
+- **Order.** A function checks the refined aliases of its parameters, in the order of the parameters, before its written `requires` clauses, and its written `ensures` clauses after the refined alias of its return type. A construction checks the refined aliases of its fields, in the order of the fields, before the type's invariant. A written clause may then rely on a refinement (D-2555).
+- **Effects.** A contract, an invariant and the condition of a refined alias must not reach a foreign function other than those a constant may use ([§13.9](13-tooling.md#139-compile-time-evaluation)), directly or through the functions they call. Such a reach is a compile error. The compiler finds it from the call graph, and a module's interface records, for each function, whether it can reach such a foreign function, so the check reads only interfaces ([§13.12.3](13-tooling.md#13123-interface-artifacts-and-recompilation)) (D-2534). A panic raised while a condition is evaluated, such as an overflow, is that panic.
 
-- **`requires`.** A call that names a function evaluates the function's `requires` clauses in order, after the arguments and before the call. This holds for every function that the package under test calls, those of the standard library and of dependencies included. A call through a function value checks nothing (D-2331).
-- **`ensures`.** When a call of a function of the package under test returns, the function's `ensures` clauses are evaluated in order, with the arguments of that call. The clauses of the standard library and of dependencies are not checked, since their own test runs check them (D-2332). A function that calls itself in tail position checks once, when the outermost call returns, against that call's arguments ([§5.15.3](05-expressions.md#5153-guaranteed-tail-calls)) (D-2333).
-- **Invariants.** Each construction of a value of a type that has an invariant, by a constructor or a record update in the package under test, evaluates the invariant on the new value (D-2335).
-- **Effects.** A condition must be free of effects. When its evaluation reaches a foreign function other than those a constant may use ([§13.9](13-tooling.md#139-compile-time-evaluation)), it panics, and the message names the function (D-2334). A panic of another kind raised while a condition is evaluated, such as an overflow, is that panic.
+A call through a function value or a `dyn` value inside a contract, an invariant or the condition of a refined alias counts as reaching such a foreign function, since the compiler cannot know which function the value holds. A contract that needs the call can name the function instead (D-2557).
 
 | Clause      | First line of the message      | Located at                            |
 | ----------- | ------------------------------ | ------------------------------------- |
@@ -289,9 +291,22 @@ Under `cheby test` and in the REPL:
 | `ensures`   | `postcondition failed: <text>` | the start of the clause's condition   |
 | `invariant` | `invariant failed: <text>`     | the constructor call or record update |
 
-`<text>` is the source text of the condition, or the message after `as`, which is evaluated only when the check fails. When the condition is a comparison, the `left:` and `right:` lines of [§11.5](#115-assert) follow (D-2339).
+A failed check of a refined alias has the message of the check it stands for (D-2530):
 
-_Example:_ with the `clamp` of [§4.2.2](04-declarations.md#422-contracts), a test that calls `clamp(5, 10, 0)` panics with:
+| Where the refined alias is written                                         | First line of the message      |
+| -------------------------------------------------------------------------- | ------------------------------ |
+| a parameter type, a wrapper's parameter, an interface function's parameter | `precondition failed: <text>`  |
+| a return type, an interface function's return type                         | `postcondition failed: <text>` |
+| a field type                                                               | `invariant failed: <text>`     |
+| the type of a `let` or of a closure's parameter                            | `assertion failed: <text>`     |
+
+A failed check of a parameter is located at the call, and one of a field at the constructor call or record update, as the clauses they stand for are (D-2528).
+
+A failed check of a wrapper's argument, and of a call through an interface, is located at the call. Every other failed check is located at the type that the program wrote: the return type, or the type annotation of the binding or of the closure's parameter (D-2554).
+
+For a clause, `<text>` is the source text of the condition, or the message after `as`, which is evaluated only when the check fails. For a refined alias, it is the alias's name, `: ` and the source text of its condition, as in `Port: p > 0 && p < 65_536`, or the message after `as`. A check inside data adds the path to the value that failed, such as `element 3 of ports` (D-2530). When the condition is a comparison, the `left:` and `right:` lines of [§11.5](#115-assert) follow (D-2339).
+
+_Example:_ with the `clamp` of [§4.2.2](04-declarations.md#422-contracts), a call `clamp(5, 10, 0)` panics with:
 
 ```
 precondition failed: low <= high
@@ -301,4 +316,4 @@ precondition failed: low <= high
 
 Inside a case of a property a violated `requires` fails the case. `property::assume` is the way to skip a case (D-2342).
 
-A function of the standard library that panics for an argument states the condition as a `requires` clause, which its page shows as **Requires** (D-2341). In a program such a call panics as its page says. Under `cheby test` it is reported at the call as a failed precondition.
+A function of the standard library that panics for an argument states the condition as a `requires` clause, which its page shows as **Requires** (D-2341). Every build reports such a call at the call, as a failed precondition (D-2531). The standard library states no condition on overflow, which stays a rule of the language ([§13.14.5](13-tooling.md#13145-the-standard-library)) (D-2544).
