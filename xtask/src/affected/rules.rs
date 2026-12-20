@@ -540,6 +540,9 @@ impl Rules<'_> {
         } else if path.starts_with("dist/") {
             // `cargo-about`'s configuration, which only `cargo xtask dist`
             // reads (D-2118).
+        } else if path.starts_with("docs/models/") {
+            // The TLA+ models, which `cargo xtask tla` checks in the nightly
+            // workflow, outside CI's list (D-2616).
         } else if WHOLE.contains(&path) {
             Self::everything(path, plan);
         } else if path == "deny.toml" {
@@ -1158,7 +1161,11 @@ mod tests {
 
     #[test]
     fn a_path_without_a_rule_is_listed() {
-        let plan = planned(&["fuzz/fuzz_targets/parse.rs", "docs/notes.md"]);
+        let plan = planned(&[
+            "fuzz/fuzz_targets/parse.rs",
+            "docs/notes.md",
+            "docs/models/scheduler/Scheduler.tla",
+        ]);
         assert_eq!(plan.unmatched, ["fuzz/fuzz_targets/parse.rs"]);
         assert_eq!(plan.filter(), None);
         assert!(!plan.why.contains_key(&Check::Tests));

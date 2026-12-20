@@ -57,6 +57,9 @@
 //! - `sanitize`: the thread-sanitizer and address-sanitizer jobs of
 //!   `nightly.yml` and the jobs of `miri.yml`, step by step, for the workflows
 //!   and for local runs (D-721, D-862, D-1322, D-1663).
+//! - `tla`: checks the TLA+ models under `docs/models` with TLC at the
+//!   pinned version, each check against the outcome its `.cfg` file expects
+//!   (D-2367, D-2616, D-2617; [`tla`]).
 //! - `bench-build` (hidden): checks and compiles every function of a
 //!   package on `--jobs` threads and prints the times, the bytes of code
 //!   and the RC operations; `bench-compile` and `check-determinism` run it
@@ -83,6 +86,7 @@ mod junit;
 mod native_libs;
 mod sanitize;
 mod test;
+mod tla;
 
 // The allocator of `cheby`, the same code (D-890): `bench-compile` checks and
 // compiles in this process, so it reads what ships (D-2371).
@@ -226,6 +230,9 @@ enum Cmd {
     /// Run a sanitizer job of nightly.yml or the jobs of miri.yml, or some of
     /// its steps, on the pinned nightly (D-721, D-862, D-1322)
     Sanitize(sanitize::Args),
+    /// Check the TLA+ models under `docs/models` with TLC, each against the
+    /// outcome its `.cfg` file expects (D-2367, D-2616, D-2617)
+    Tla(tla::Args),
     /// Check and compile every function of a package and print the front
     /// end's and the back end's times in nanoseconds, the bytes of machine
     /// code and the RC operations of the MIR
@@ -277,6 +284,7 @@ fn main() -> ExitCode {
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),
         Cmd::Sanitize(args) => sanitize::run(&root, &args),
+        Cmd::Tla(args) => tla::run(&root, &args),
         Cmd::BenchBuild { jobs, dir } => bench_build(jobs, &dir),
     };
     cache::finish();
