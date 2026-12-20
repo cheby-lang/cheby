@@ -15,6 +15,10 @@
 (* code orders two operations because a reader depends on the order (a    *)
 (* count that falls after a wake, a state stored before a node is          *)
 (* published), they are separate steps, and a mutation swaps them.         *)
+(*                                                                         *)
+(* The constant Fix turns on H2's fix of D-1321's limits (D-2652 to        *)
+(* D-2656), which the code does not have yet: no pins, the monitor's move  *)
+(* of a blocked worker's runnext fiber, and a pool without a cap.          *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
@@ -30,12 +34,14 @@ CONSTANTS
     PoolCap,    \* the blocking pool's thread cap (D-683's 512)
     MayRefuse,  \* whether the system may refuse a pool thread (D-817)
     Timed,      \* whether S is a fiber::timeout scope with a timer (D-671)
-    Mutation    \* "none", or a reordering that must break a property
+    Mutation,   \* "none", or a reordering that must break a property
+    Fix         \* whether the protocol is H2's fix of D-1321's limits (D-2656)
 
 ASSUME Root \in Fibers /\ Scoped \subseteq Fibers /\ Detached \subseteq Fibers
 ASSUME Root \notin Scoped \cup Detached /\ Scoped \cap Detached = {}
 ASSUME Fibers = {Root} \cup Scoped \cup Detached
 ASSUME Cap \in Nat /\ PoolCap \in Nat \ {0}
+ASSUME Fix \in BOOLEAN
 
 None == "none"
 NoWorker == 0   \* "not on a worker": workers are numbered from 1
@@ -342,6 +348,23 @@ WAfter2(w) ==
                /\ Placed(Place(f, fib[f].pin, w, w, "local", q, idl, K1, host))
     /\ UNCHANGED <<ch, sc, tm, pool, cnt, evs, mon>>
 
+\* D-2653, with the fix: the monitor's look at a worker that has run one
+\* fiber since its previous look, with another fiber waiting (D-737), also
+\* moves the fiber in that worker's runnext slot to the global queue, and
+\* wakes a parked worker if nobody searches (the monitor's rescue), so a
+\* worker blocked in a call does not hold it. Time is not modelled: the look
+\* may come at any step of a run, which allows more than the code's 10 ms
+\* and leaves every property that holds here to hold there. The monitor
+\* ends when a stop begins.
+MRetake(w) ==
+    /\ Fix
+    /\ ~host.stopping
+    /\ wk[w].pc = "run"
+    /\ q.next[w] # None
+    /\ Placed(Place(q.next[w], FALSE, w, NoWorker, "global",
+                    [q EXCEPT !.next[w] = None], idl, wk, host))
+    /\ UNCHANGED <<fib, ch, sc, tm, pool, cnt, evs, mon>>
+
 -----------------------------------------------------------------------------
 (***************************************************************************)
 (* Fibers: the kernels a fiber runs on its worker.                         *)
@@ -464,9 +487,16 @@ PoolSubmit(f, w) ==
     /\ LET j == [fib |-> f, kind |-> Op(f).kind, ev |-> Op(f).ev]
            Q1 == Append(pool.q, j)
            idle == Cardinality({t \in Threads : pool.thread[t] = "idle"})
-       IN IF Len(Q1) <= idle \/ pool.threads >= PoolCap
+       IN IF Len(Q1) <= idle \/ (~Fix /\ pool.threads >= PoolCap)
           THEN /\ pool' = [pool EXCEPT !.q = Q1]
                /\ fib' = [fib EXCEPT ![f].step = "p_park"]
+          ELSE IF Fix
+          THEN \* D-2654: no cap, and a job that finds no idle thread starts
+               \* one of its own, which it is handed to, never queued for.
+               \* PoolCap is only the room the model has for threads.
+               /\ Assert(pool.threads < PoolCap, "the model has no room for another pool thread")
+               /\ pool' = [pool EXCEPT !.threads = @ + 1]
+               /\ fib' = [fib EXCEPT ![f].step = "p_start", ![f].jobs = <<j>>]
           ELSE /\ pool' = [pool EXCEPT !.q = Q1, !.threads = @ + 1]
                /\ fib' = [fib EXCEPT ![f].step = "p_start"]
     /\ UNCHANGED <<ch, sc, tm, q, idl, wk, cnt, evs, mon, host>>
@@ -474,15 +504,24 @@ PoolSubmit(f, w) ==
 \* Pool::start_thread, outside the lock: a thread starts, or the system
 \* refuses it (D-817); with no thread running, every queued job comes back,
 \* cancel_park stores RUNNING, hand_off_before_blocking, and the jobs run
-\* inline on this worker.
+\* inline on this worker. With the fix the new thread starts with the job,
+\* and a refusal hands that job back alone, whatever else runs (D-2655).
 PoolStartThread(f, w) ==
     /\ fib[f].step = "p_start"
     /\ \/ /\ \E t \in Threads :
                 /\ pool.thread[t] = "off"
-                /\ pool' = [pool EXCEPT !.thread[t] = "idle"]
-          /\ fib' = [fib EXCEPT ![f].step = "p_park"]
+                /\ pool' = IF Fix
+                           THEN [pool EXCEPT !.thread[t] = "busy", !.job[t] = Head(fib[f].jobs)]
+                           ELSE [pool EXCEPT !.thread[t] = "idle"]
+          /\ fib' = [fib EXCEPT ![f].step = "p_park", ![f].jobs = <<>>]
           /\ UNCHANGED <<q, idl, wk>>
        \/ /\ MayRefuse
+          /\ Fix
+          /\ pool' = [pool EXCEPT !.threads = @ - 1]
+          /\ fib' = [fib EXCEPT ![f].state = "running", ![f].step = "p_inline"]
+          /\ LET h == HandOff(w, q, idl, wk) IN q' = h.q /\ idl' = h.idl /\ wk' = h.wk
+       \/ /\ MayRefuse
+          /\ ~Fix
           /\ IF pool.threads - 1 > 0
              THEN /\ pool' = [pool EXCEPT !.threads = @ - 1]
                   /\ fib' = [fib EXCEPT ![f].step = "p_park"]
@@ -561,7 +600,8 @@ OpStart(f, w) ==
                     /\ fib' = [fib EXCEPT ![f] = Next1(@)]
                     /\ UNCHANGED <<ch, sc, tm, q, idl, wk, pool, cnt, mon, host>>
               [] Op(f).op = "pin" ->
-                    /\ fib' = [fib EXCEPT ![f] = Next1([@ EXCEPT !.pin = TRUE, !.wk = w])]
+                    \* With the fix a kernel callback pins nothing (D-2652).
+                    /\ fib' = [fib EXCEPT ![f] = Next1([@ EXCEPT !.pin = ~Fix, !.wk = w])]
                     /\ UNCHANGED <<ch, sc, tm, q, idl, wk, pool, cnt, evs, mon, host>>
               [] Op(f).op = "unpin" ->
                     /\ fib' = [fib EXCEPT ![f] = Next1([@ EXCEPT !.pin = FALSE])]
@@ -932,6 +972,7 @@ Host == HWait \/ HReach \/ HWake \/ HPush \/ HTeardown \/ HStop \/ HJoin
 -----------------------------------------------------------------------------
 Next ==
     \/ \E w \in Workers : Worker(w)
+    \/ \E w \in Workers : MRetake(w)
     \/ Timer
     \/ \E t \in Threads : Thread(t)
     \/ Monitor
@@ -939,6 +980,7 @@ Next ==
 
 Fairness ==
     /\ \A w \in Workers : WF_vars(Worker(w))
+    /\ \A w \in Workers : WF_vars(MRetake(w))
     /\ WF_vars(Timer)
     /\ \A t \in Threads : WF_vars(Thread(t))
     /\ WF_vars(Monitor)
