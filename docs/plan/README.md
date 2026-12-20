@@ -775,6 +775,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2614    | The scheduler's TLA+ model in `docs/models/scheduler`, one model of the four parts                  |
 | D-2616    | TLC 1.8.0 pinned by hash, run by `cargo xtask tla` in the nightly workflow                          |
 | D-2617    | Mutations and D-1321's limits are model checks that must fail                                       |
+| D-2644    | `cheby build --debug-info` asks for full debug info, in both profiles                               |
+| D-2645    | Code records keep the debug info; the linker writes it only when asked                              |
+| D-2650    | Full debug info is verified by `llvm-dwarfdump`, gdb and lldb where installed                       |
 
 ## Open questions
 
