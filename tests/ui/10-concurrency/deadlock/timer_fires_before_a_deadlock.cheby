@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-857, D-858, D-860
+// @decisions: D-724, D-856, D-857, D-858, D-860, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! `main` first waits on a selector whose only arm is a timer. That is no
 //! deadlock, since the timer is pending until it fires and wakes `main`.
 //! Then `main` waits on a channel whose `Sender` it holds, a real deadlock:

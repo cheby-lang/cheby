@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2020, D-2196, D-2199
+// @decisions: D-2020, D-2196, D-2199, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a `run_sequential` in the tail position of a
 //! `property::check` body whose machine gives a result the model does not
 //! expect panics at its call. The tail call replaced the body's frame, so the

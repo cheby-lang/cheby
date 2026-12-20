@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @milestone: M3
-// @decisions: D-1039, D-1040, D-1235, D-697, D-1765
+// @decisions: D-697, D-1039, D-1040, D-1235, D-1765, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic in the callback of a std kernel lists
 //! the callback's frame and ends where the kernel called it, outside Cheby
 //! code (§11.6). `map::upsert` called as a value is its kernel, which

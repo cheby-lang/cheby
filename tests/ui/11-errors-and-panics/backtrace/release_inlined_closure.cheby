@@ -1,10 +1,10 @@
 // @mode: run-fail
-// @flags: --release
-// @decisions: D-1041, D-1234, D-2019
-//! With `CHEBY_BACKTRACE=1` under the release profile, a closure that the inliner copied from a
-//! std function into the user's code keeps the name of the function it was written in, such as
-//! `std::gen::map::{fn#0}`, not a name under the user's function. The inlined functions' own
-//! frames are gone (§11.6).
+// @decisions: D-1041, D-1234, D-2019, D-2606, D-2608
+// @profiles: debug, release
+//! With `CHEBY_BACKTRACE=1`, a closure that the release inliner copied from a std function into the
+//! user's code keeps the name of the function it was written in, such as `std::gen::map::{fn#1}`,
+//! not a name under the user's function, and the functions inlined around it keep their frames, as
+//! their calls would have made them: the backtrace is the debug build's (§11.6).
 
 import std::gen
 import std::io

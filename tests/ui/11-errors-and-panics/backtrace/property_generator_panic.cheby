@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-1979, D-1999, D-2009
+// @decisions: D-1979, D-1999, D-2009, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic in a function given to a generator, raised while `for_all`
 //! draws, keeps that function's frames and those of `std::gen` that called it, and none of the
 //! frames of `std::property`, `std::random` and `std::fiber` that run the case (§11.6).

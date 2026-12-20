@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 1
 // @command: test
-// @decisions: D-1979, D-1990, D-1999, D-2009
+// @decisions: D-1979, D-1990, D-1999, D-2009, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1` the failure block of a failing property is its
 //! report, then the backtrace of the panic that ended the reported run, with the body's frames
 //! only.

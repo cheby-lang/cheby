@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-858
+// @decisions: D-724, D-856, D-858, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! `main` calls a helper in a `let`, so the helper's frame stays on the
 //! stack while its receive waits. The report names the receive's call in
 //! the helper: the innermost call outside `std` on the fiber's stack.

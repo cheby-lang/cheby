@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2213, D-2208, D-2209, D-2020
+// @decisions: D-2020, D-2208, D-2209, D-2213, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a `perform` of `run_parallel` that catches the
 //! panic of a fiber it spawned in a scope of its own and raises it again with
 //! `fiber::raise` in tail position leaves the fiber of its list only the

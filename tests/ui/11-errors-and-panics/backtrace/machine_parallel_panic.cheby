@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-1845, D-2199, D-2053, D-2009, D-1097
+// @decisions: D-1097, D-1845, D-2009, D-2053, D-2199, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic of `perform` on the fiber of one of
 //! `run_parallel`'s lists is raised again on the calling fiber, and the case
 //! keeps the backtrace of the list's fiber, where the panic was first raised:

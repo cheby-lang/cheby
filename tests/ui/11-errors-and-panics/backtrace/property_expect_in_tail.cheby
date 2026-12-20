@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-1999, D-2009, D-2020
+// @decisions: D-1999, D-2009, D-2020, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a `for_all` body whose last call, `result::expect`, panics leaves
 //! no frame of its own: the tail call replaced it, so only the runner's frames are inward of the
 //! case's scope, the innermost of `std::property`. No function of `std::property` is shown, so

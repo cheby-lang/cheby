@@ -54,6 +54,13 @@
 //! has no other trial. The trials are never blessed, and they are
 //! ignored where the host is missing.
 //!
+//! A run test with `// @profiles: debug, release` is also a trial
+//! `<name>@release` that adds `--release` after its flags, for `cheby run`,
+//! `cheby test` or `cheby build` alike, and compares the same goldens
+//! (D-2608): what the test pins, such as a backtrace (D-2606), is the same
+//! in both profiles. Its milestone is the test's or M6, whichever is
+//! later. The trials are never blessed.
+//!
 //! Every child, `cheby` or an executable, gets `CHEBY_CACHE` set to one
 //! fresh owner-only directory in the system's temporary directory that
 //! the harness creates when it starts and deletes when the run ends, also
@@ -147,6 +154,16 @@ fn main() -> ExitCode {
         eprintln!("UI harness: the `@js` trials are ignored: {reason}");
     }
 
+    let release_trials: Vec<Trial> = tests
+        .iter()
+        .filter(|test| test.header.release)
+        .map(|test| {
+            let skipped = (platform::runs_skipped() && test.builds_a_jit())
+                || (test.builds_an_executable() && platform::executables_skipped());
+            release_trial(test.clone(), current, &verdicts, &cache, timeout)
+                .with_ignored_flag(bless || skipped)
+        })
+        .collect();
     let js_trials: Vec<Trial> = tests
         .iter()
         .filter(|test| test.runs_on_js())
@@ -178,6 +195,7 @@ fn main() -> ExitCode {
             .with_kind(expectation.kind())
             .with_ignored_flag(skipped)
         })
+        .chain(release_trials)
         .chain(js_trials)
         .collect();
 
@@ -186,6 +204,30 @@ fn main() -> ExitCode {
     let _ = std::fs::remove_dir(packages_dir());
     verdicts.report("UI tests");
     conclusion.exit_code()
+}
+
+/// The trial `<name>@release` (D-2608): `test` with `--release` after its
+/// flags, against its goldens, in a package of its own.
+fn release_trial(
+    test: UiTest,
+    current: Setting,
+    verdicts: &Verdicts,
+    cache: &Arc<HarnessCache>,
+    timeout: Duration,
+) -> Trial {
+    let milestone = test.header.milestone.max(ui::RELEASE_MILESTONE);
+    let expectation = current.expectation(milestone);
+    let name = ui::release_trial_name(&test.name);
+    let mut release = test;
+    release.header.flags.push(ui::RELEASE_FLAG.to_owned());
+    let verdicts = verdicts.clone();
+    let cache = Arc::clone(cache);
+    Trial::test(name.clone(), move || {
+        let result = run_test(&release, None, false, &cache, timeout);
+        verdicts.judge(&name, milestone, expectation, result)?;
+        Ok(())
+    })
+    .with_kind(expectation.kind())
 }
 
 /// The trial `<name>@js` (D-2286), on `host` when the machine has it.
@@ -427,8 +469,20 @@ type ShownFile = (String, String);
 /// Writes the test's package into a fresh temporary directory and returns
 /// the directory, with the files whose paths are rewritten in the output.
 fn make_package(test: &UiTest, js: Option<JsHost>) -> Result<(PathBuf, Vec<ShownFile>), String> {
-    // A test and its `@js` trial may run at once.
-    let suffix = js.map_or("", |_| js::SUFFIX);
+    // A test and its `@js` and `@release` trials may run at once. A test
+    // with `@profiles: debug, release` has `--release` in its flags only in
+    // its `@release` trial, since the header refuses the flag beside it.
+    let release = test.header.release
+        && test
+            .header
+            .flags
+            .iter()
+            .any(|flag| flag == ui::RELEASE_FLAG);
+    let suffix = match (js, release) {
+        (Some(_), _) => js::SUFFIX,
+        (None, true) => "@release",
+        (None, false) => "",
+    };
     let dir = packages_dir().join(format!("{}{suffix}", test.name.replace('/', "__")));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;

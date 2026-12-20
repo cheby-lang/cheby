@@ -1,6 +1,6 @@
 // @mode: run-fail
 // @flags: --release
-// @decisions: D-2099, D-2032, D-2076
+// @decisions: D-2032, D-2076, D-2099, D-2606
 //! Under the release profile, `channel::receive_now` is inlined into the helper that tail-calls it,
 //! and the calls copied from its body take that call as their location: a `Receiver` made outside
 //! a case panics at the helper's call, as it does when the frame is kept (§10.12).

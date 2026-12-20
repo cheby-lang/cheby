@@ -769,6 +769,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2579    | Std ships the proofs of its own pairs, and CI runs the prover on std                                |
 | D-2580    | A user type's interface checks stay until it is verified                                            |
 | D-2581    | Lane F gains F17 to F20, about 4.75 packages                                                        |
+| D-2606    | Release backtraces show the frames of inlined calls, as debug ones do                               |
+| D-2607    | Inline scopes in MIR positions and an `inlined` table in module records                             |
+| D-2608    | UI tests may run in both profiles with `@profiles: debug, release`                                  |
 
 ## Open questions
 

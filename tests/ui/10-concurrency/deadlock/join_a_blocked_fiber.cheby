@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-858, D-861
+// @decisions: D-724, D-856, D-858, D-861, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! The body of `main`'s scope ends with a tail call to `fiber::join` on a
 //! child that waits for a value only `main` would send after the scope.
 //! The join keeps the body's frame, so the report names it, and the

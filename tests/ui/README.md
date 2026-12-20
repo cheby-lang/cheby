@@ -11,6 +11,7 @@ One test per rule, grouped by spec chapter (D-275, [testing.md](../../docs/plan/
 | `@command`     | `test` makes a run test use `cheby test` (D-543), `build` makes it use `cheby build` and run the executable (D-1026); `run` is the default  |
 | `@flags`       | words added after the subcommand in every mode, split at whitespace, such as `--deny-warnings` or `--target js`                             |
 | `@native-only` | why a run test has no trial on JS, such as `the value is past 2^53`: what it pins is a difference of §12.4 or a part that only `native` has |
+| `@profiles`    | `debug, release` adds the trial `<name>@release`, the same goldens under `--release` (D-2608); `debug` is the default                       |
 
 Goldens sit next to the test: `.stderr` for diagnostics (required for `check-fail` and `parse-fail`) and `.stdout` for program output. `parse-fail` files must also be rejected by `tree-sitter-cheby` (`cargo xtask cross-check`). Record goldens with `cargo xtask bless`.
 
@@ -34,6 +35,14 @@ Every run test also runs on a JS host, as the trial `<name>@js`, with the same g
 ```sh
 CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@js$/)'
 CHEBY_JS_HOST=bun CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@js$/)'
+```
+
+## Run tests in both profiles
+
+A run test with `// @profiles: debug, release` also runs as the trial `<name>@release`, which adds `--release` after its `@flags` and compares the same goldens (D-2608). It holds the release profile to what the test pins, such as the frames of a backtrace, which inlining must not change (D-2606). It works for `cheby run`, `cheby test` and `cheby build` alike. Its milestone is the test's own, or M6 when that is later. `cargo xtask bless` ignores the trial, and a test may not name `--release` in its flags beside the directive.
+
+```sh
+CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@release$/)'
 ```
 
 ## Input of run tests
