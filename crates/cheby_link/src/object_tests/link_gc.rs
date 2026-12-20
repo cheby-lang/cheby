@@ -61,17 +61,17 @@ fn link_gc_split_moves_every_entry_and_keeps_names() {
         assert_eq!(split.key, gc::key(&mangle::module_record(&unit.path)));
         let mut sites = 0;
         for (index, chunk) in split.chunks.iter().enumerate() {
-            let at = 112 + index * 40;
+            let at = 128 + index * 40;
             assert_eq!(chunk.entry[8..24], before[at + 8..at + 24], "{format:?}");
             assert_eq!(chunk.entry[24..32], before[at + 24..at + 32], "{format:?}");
             assert_eq!(chunk.entry[..8], [0; 8]);
             assert_eq!(chunk.entry[32..], [0; 8]);
             let n = usize::try_from(word(&chunk.entry, 24)).unwrap();
-            assert_eq!(chunk.sites.len(), n * 16, "{format:?}");
+            assert_eq!(chunk.sites.len(), n * 24, "{format:?}");
             sites += n;
         }
         let (after, after_relocs) = module_record(&split.record, &unit.path);
-        let removed = count * 40 + sites * 16;
+        let removed = count * 40 + sites * 24;
         assert_eq!(after.len() + removed, before.len(), "{format:?}");
         assert_eq!(word(&after, 80), 0, "{format:?}: an empty function table");
         assert_eq!(word(&after, 88), 0, "{format:?}");
@@ -79,11 +79,11 @@ fn link_gc_split_moves_every_entry_and_keeps_names() {
         // Every relocation outside the table and its sites stays, shifted.
         let kept = before_relocs
             .iter()
-            .filter(|&&o| o != 88 && !(112..112 + u32::try_from(removed).unwrap()).contains(&o))
+            .filter(|&&o| o != 88 && !(128..128 + u32::try_from(removed).unwrap()).contains(&o))
             .count();
         assert_eq!(after_relocs.len(), kept, "{format:?}");
         // The tail (types, constants, strings) is the same bytes.
-        assert_eq!(after[112..], before[112 + removed..], "{format:?}");
+        assert_eq!(after[128..], before[128 + removed..], "{format:?}");
         let symbol = split
             .record
             .symbols

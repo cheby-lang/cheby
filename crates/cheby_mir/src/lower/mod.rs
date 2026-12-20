@@ -908,6 +908,7 @@ fn give_entry_position(f: &mut Function, pos: Pos) {
     f.positions = Positions {
         table: vec![pos],
         entry,
+        ..Positions::default()
     };
     for block in &mut f.blocks {
         block.pos = vec![entry; block.stmts.len().saturating_add(1)];

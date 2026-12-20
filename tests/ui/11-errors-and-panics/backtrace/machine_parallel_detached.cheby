@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2210, D-2209, D-2028, D-2077, D-2204
+// @decisions: D-2028, D-2077, D-2204, D-2209, D-2210, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, `run_parallel` called on a detached fiber of the
 //! case raises a list's panic again on that fiber, whose panic ends the case.
 //! The report of that ending keeps the backtrace of the list's fiber, as the

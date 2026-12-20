@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-1039, D-2026
+// @decisions: D-1039, D-2026, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, four equal lines in a row print three and the
 //! line `(repeated 1 more time)`, whose count of one takes the singular
 //! (§11.6).

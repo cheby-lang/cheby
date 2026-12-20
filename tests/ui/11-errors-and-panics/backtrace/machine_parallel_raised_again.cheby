@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2209, D-2199, D-1097
+// @decisions: D-1097, D-2199, D-2209, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a body that catches the panic of `run_parallel`
 //! in a scope of its own and raises it again with `fiber::raise` keeps the
 //! backtrace of the list's fiber where the panic was first raised: a raise of

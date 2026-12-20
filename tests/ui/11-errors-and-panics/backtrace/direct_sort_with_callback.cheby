@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @milestone: M3
-// @decisions: D-1039, D-1040, D-1448
+// @decisions: D-1039, D-1040, D-1448, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic in the comparison of a direct call of
 //! `list::sort_with`, which `sort_with`'s own code calls between the
 //! runtime's steps, lists the comparison's frame and every frame below it,

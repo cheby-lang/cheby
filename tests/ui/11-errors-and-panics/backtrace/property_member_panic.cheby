@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2053, D-2009
+// @decisions: D-2009, D-2053, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a case whose spawned fiber panics keeps the
 //! backtrace of the panic that ends the body's fiber, not the member's: here
 //! the body re-raises the member's panic that its scope caught, so the report

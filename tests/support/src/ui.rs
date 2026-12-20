@@ -28,6 +28,11 @@
 //!   whitespace, such as `--module app::util` (D-543).
 //! - `@native-only`: the reason why a run test has no trial on JS, a
 //!   documented difference between the targets (D-2286, [`crate::js`]).
+//! - `@profiles`: `debug, release` gives a run test a second trial,
+//!   `<name>@release`, that adds `--release` to its flags and compares the
+//!   same goldens, so the release profile cannot drift from the debug one
+//!   where the test says they agree, such as in a backtrace (D-2608).
+//!   `debug` alone is the default.
 //!
 //! A directory `tests/ui/<chapter>/<name>/` that holds a `cheby.toml` is
 //! one package test ([`Layout::Package`]). Its `cheby.toml` and `src/**`
@@ -150,6 +155,9 @@ pub struct Header {
     pub flags: Vec<String>,
     /// Why a run test runs only on native (D-2286).
     pub native_only: Option<String>,
+    /// Whether a run test also has a trial under the release profile
+    /// against the same goldens (`@profiles: debug, release`, D-2608).
+    pub release: bool,
 }
 
 impl Header {
@@ -159,7 +167,9 @@ impl Header {
     ///
     /// Returns a message for a malformed or unknown directive, a missing
     /// `@mode`, `@exit` without `@mode: run-fail`, `@command` or
-    /// `@native-only` without a run mode, or `@native-only` without a reason.
+    /// `@native-only` without a run mode, or `@native-only` without a reason,
+    /// and `@profiles` other than `debug` or `debug, release`, without a
+    /// run mode, or beside the flag `--release`.
     pub fn parse(source: &str) -> Result<Self, String> {
         let mut mode = None;
         let mut decisions = BTreeSet::new();
@@ -168,6 +178,7 @@ impl Header {
         let mut command = None;
         let mut flags = Vec::new();
         let mut native_only = None;
+        let mut release = false;
         for line in source.lines() {
             let Some(directive) = line.strip_prefix("// @") else {
                 break;
@@ -191,6 +202,18 @@ impl Header {
                     return Err("`@native-only` needs a reason".to_owned());
                 }
                 "native-only" => native_only = Some(value.to_owned()),
+                "profiles" => {
+                    let profiles: Vec<&str> = value.split(',').map(str::trim).collect();
+                    release = match profiles.as_slice() {
+                        ["debug"] => false,
+                        ["debug", "release"] => true,
+                        _ => {
+                            return Err(format!(
+                                "`@profiles: {value}`: expected `debug` or `debug, release`"
+                            ));
+                        }
+                    };
+                }
                 other => return Err(format!("unknown directive `@{other}`")),
             }
         }
@@ -208,6 +231,14 @@ impl Header {
                 "`@native-only` is only allowed with `@mode: run-pass` or `run-fail`".to_owned(),
             );
         }
+        if release && !mode.runs() {
+            return Err(
+                "`@profiles` is only allowed with `@mode: run-pass` or `run-fail`".to_owned(),
+            );
+        }
+        if release && flags.iter().any(|flag| flag == RELEASE_FLAG) {
+            return Err("`@profiles: debug, release` with the flag `--release`".to_owned());
+        }
         Ok(Self {
             mode,
             decisions,
@@ -216,6 +247,7 @@ impl Header {
             command: command.unwrap_or_default(),
             flags,
             native_only,
+            release,
         })
     }
 }
@@ -395,6 +427,20 @@ impl UiTest {
     }
 }
 
+/// The flag of the release profile (D-1771), which a test's `@release`
+/// trial adds (`@profiles`, D-2608).
+pub const RELEASE_FLAG: &str = "--release";
+
+/// The first milestone of the `@release` trials (D-2608): a release
+/// backtrace shows the inlined frames since M6 (D-2606).
+pub const RELEASE_MILESTONE: Milestone = Milestone::M6;
+
+/// The name of the release trial of the test `name` (D-2608).
+#[must_use]
+pub fn release_trial_name(name: &str) -> String {
+    format!("{name}@release")
+}
+
 /// The flag whose tests always run on native under Perceus counting (D-717).
 pub const REUSE_REPORT_FLAG: &str = "--reuse-report";
 
@@ -568,6 +614,19 @@ mod tests {
         assert!(Header::parse("// @mode: check-pass\n// @exit: 1\n").is_err());
         assert!(Header::parse("// @mode: check-pass\n// @command: test\n").is_err());
         assert!(Header::parse("// @mode: run-pass\n// @command: bench\n").is_err());
+    }
+
+    #[test]
+    fn parses_profiles() {
+        let h = Header::parse("// @mode: run-fail\n// @profiles: debug, release\n").unwrap();
+        assert!(h.release);
+        let h = Header::parse("// @mode: run-fail\n// @profiles: debug\n").unwrap();
+        assert!(!h.release);
+        assert!(!Header::parse("// @mode: run-fail\n").unwrap().release);
+        assert!(Header::parse("// @mode: run-fail\n// @profiles: release\n").is_err());
+        assert!(Header::parse("// @mode: check-pass\n// @profiles: debug, release\n").is_err());
+        let both = "// @mode: run-fail\n// @flags: --release\n// @profiles: debug, release\n";
+        assert!(Header::parse(both).is_err());
     }
 
     #[test]

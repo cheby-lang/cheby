@@ -11,9 +11,9 @@
 //!
 //! | Offset              | Contents                                                      |
 //! | ------------------- | ------------------------------------------------------------- |
-//! | 0                   | the seven tables of `ModuleRecord`, 16 bytes each             |
-//! | 112                 | one `FunctionEntry` (40 bytes) per function, definition order |
-//! | after them          | each function's `CallSiteEntry`s (16 bytes), in its order     |
+//! | 0                   | the eight tables of `ModuleRecord`, 16 bytes each             |
+//! | 128                 | one `FunctionEntry` (40 bytes) per function, definition order |
+//! | after them          | each function's `CallSiteEntry`s (24 bytes), in its order     |
 //! | after the sites     | one `TypeEntry` (32 bytes) per user type, in [`RecordType`]   |
 //! |                     | order                                                         |
 //! | after the types     | every type's `CtorEntry`s (48 bytes), types in order, each    |
@@ -27,10 +27,13 @@
 //! |                     | of the `CtorEntry`s                                           |
 //! | after the shapes    | one `ConstEntry` (16 bytes) per constant the unit initializes |
 //! |                     | (a unit alone only), in function (`DefIndex`) order           |
-//! | after the constants | the string table: each string once, `u32` length then UTF-8:  |
+//! | after the constants | one `InlinedEntry` (24 bytes) per inline scope, each          |
+//! |                     | function's scopes in its order, functions in order (D-2607)   |
+//! | after the scopes    | the string table: each string once, `u32` length then UTF-8:  |
 //! |                     | the call sites' paths first, then the types' strings, then    |
 //! |                     | the external types' names, then the constants' paths, then    |
-//! |                     | the functions' display names (D-1041)                         |
+//! |                     | the functions' display names (D-1041), then the inline        |
+//! |                     | scopes' names and paths (D-2607)                              |
 //!
 //! Its table pointers are relocations to the record itself with the
 //! table's offset as addend; each function's code pointer is a relocation
@@ -72,8 +75,11 @@ use cranelift_module::{DataDescription, DataId, Linkage, Module};
 
 use cheby_iface::DefId;
 use cheby_mir::layout::ExternalDesc;
-use cheby_mir::{DefName, FnKey, Function, LayoutDesc, LayoutRef, MirModule, Repr, UnitKind};
-use cheby_runtime::image::{CallSiteEntry, FIELD_KINDS, FN_CHEBY_ABI, FN_LARGE_BODY, NO_STRING};
+use cheby_mir::{FnKey, Function, LayoutDesc, LayoutRef, MirModule, Repr, UnitKind};
+use cheby_runtime::image::{
+    CallSiteEntry, FIELD_KINDS, FN_CHEBY_ABI, FN_LARGE_BODY, INLINED_LOCATED, INLINED_TAIL,
+    InlinedEntry, NO_STRING,
+};
 #[cfg(not(target_family = "wasm"))]
 use cheby_runtime::image::{
     ConstEntry, CtorEntry, ExternalEntry, FieldEntry, FunctionEntry, HookEntry, ModuleRecord,
@@ -94,18 +100,18 @@ const HOOKS: u32 = 48;
 const FREE_SHAPES: u32 = 64;
 const FUNCTIONS: u32 = 80;
 /// Every table of the header: strings, types, externals, hooks, free
-/// shapes, functions, constants.
+/// shapes, functions, constants, inline scopes.
 #[cfg(not(target_family = "wasm"))]
-const TABLES: [u32; 7] = [0, 16, 32, 48, 64, 80, 96];
+const TABLES: [u32; 8] = [0, 16, 32, 48, 64, 80, 96, 112];
 /// The header's size.
-const HEADER: u32 = 112;
+const HEADER: u32 = 128;
 /// A table's count, then its pointer.
 const TABLE_PTR: u32 = 8;
 /// The alignment of the record and of every entry in it.
 const ALIGN: u64 = 8;
 
 const FUNCTION_ENTRY: u32 = 40;
-const SITE_ENTRY: u32 = 16;
+const SITE_ENTRY: u32 = 24;
 const FN_CODE: u32 = 0;
 const FN_LEN: u32 = 8;
 const FN_FLAGS: u32 = 12;
@@ -143,6 +149,15 @@ const CONSTANTS: u32 = 96;
 const CONST_ENTRY: u32 = 16;
 const CONST_PATH: u32 = 0;
 const CONST_SLOT: u32 = 8;
+const INLINED: u32 = 112;
+const INLINED_ENTRY: u32 = 24;
+const INLINED_NAME: u32 = 0;
+const INLINED_PARENT: u32 = 4;
+const INLINED_PATH: u32 = 8;
+const INLINED_LINE: u32 = 12;
+const INLINED_COLUMN: u32 = 16;
+const INLINED_FLAGS: u32 = 20;
+const SITE_SCOPE: u32 = 16;
 
 // The layout written here is `image.rs`'s, checked against its structs. The
 // browser build of the compiler runs no native code (the playground spike).
@@ -152,7 +167,7 @@ const CONST_SLOT: u32 = 8;
     reason = "widening `u32` offsets in a const context, where `From` is not available"
 )]
 const _: () = {
-    assert!(size_of::<ModuleRecord>() == 112);
+    assert!(size_of::<ModuleRecord>() == 128);
     assert!(HEADER as usize == size_of::<ModuleRecord>());
     assert!(STRINGS == TABLES[0] && FUNCTIONS == TABLES[5]);
     assert!(FUNCTION_ENTRY as usize == size_of::<FunctionEntry>());
@@ -166,6 +181,7 @@ const _: () = {
     assert!(SITE_PATH as usize == offset_of!(CallSiteEntry, path));
     assert!(SITE_LINE as usize == offset_of!(CallSiteEntry, line));
     assert!(SITE_COLUMN as usize == offset_of!(CallSiteEntry, column));
+    assert!(SITE_SCOPE as usize == offset_of!(CallSiteEntry, scope));
     assert!(TYPES == TABLES[1] && HOOKS == TABLES[3]);
     assert!(TYPE_ENTRY as usize == size_of::<TypeEntry>());
     assert!(TYPE_NAME as usize == offset_of!(TypeEntry, name));
@@ -197,6 +213,14 @@ const _: () = {
     assert!(CONST_ENTRY as usize == size_of::<ConstEntry>());
     assert!(CONST_PATH as usize == offset_of!(ConstEntry, path));
     assert!(CONST_SLOT as usize == offset_of!(ConstEntry, slot));
+    assert!(INLINED == TABLES[7]);
+    assert!(INLINED_ENTRY as usize == size_of::<InlinedEntry>());
+    assert!(INLINED_NAME as usize == offset_of!(InlinedEntry, name));
+    assert!(INLINED_PARENT as usize == offset_of!(InlinedEntry, parent));
+    assert!(INLINED_PATH as usize == offset_of!(InlinedEntry, path));
+    assert!(INLINED_LINE as usize == offset_of!(InlinedEntry, line));
+    assert!(INLINED_COLUMN as usize == offset_of!(InlinedEntry, column));
+    assert!(INLINED_FLAGS as usize == offset_of!(InlinedEntry, flags));
 };
 
 /// One user type of the unit, as its record lists it (D-919, D-522).
@@ -379,28 +403,8 @@ pub struct DisplayName {
 }
 
 /// The display name of the function `key` of `unit` (D-1041), or `None`
-/// for code without one: value shims, `dyn` forwarders, trampolines and
-/// entry thunks (a `@blocking` shim has no key). D-1234:
-///
-/// - a top-level function or a constant's initializer: its module path and
-///   name joined by `::`, as source code names it (`demo::check`,
-///   `std::list::fold`); a std function a user unit instantiates keeps its
-///   std path, and a definition made in the REPL is its item path in its
-///   entry's module (`<repl:2>::f`), as MIR names it;
-/// - a test: as `cheby test` prints it, `demo "adds"`; a REPL entry's body,
-///   the `test` item of its entry's module, is `<repl:N>`;
-/// - a closure: its owner's name and `::{fn#<n>}`, `n` from 0 as in D-456's
-///   symbol (`demo::double_all::{fn#0}`, `demo "adds"::{fn#0}`); a closure
-///   the release inliner copied from another unit's body, `copied_from`
-///   ([`Function::copied_from`]), by the owner and index it had
-///   there (D-2019, refines D-1234), so `std::gen::in_span::{fn#0}` keeps its name
-///   in the user's unit;
-/// - a continuation (D-780): its owner's name;
-/// - a clone (design T12): the name of the function it was made from;
-/// - a built-in tuple function (D-560, D-583): `<builtin>`.
-///
-/// Every module path is the one source code names ([`source_module`]), so
-/// a function keeps its name after a REPL `:reload` or a re-check.
+/// for code without one ([`cheby_mir::display::display_name`], which the
+/// release inliner's scopes share, D-2607).
 ///
 /// # Errors
 ///
@@ -411,98 +415,12 @@ pub(crate) fn display_name(
     key: FnKey,
     copied_from: Option<(DefId, u32)>,
 ) -> Result<Option<String>, CodegenError> {
-    let owner = |def| -> Result<String, CodegenError> {
-        let name = unit.name(def)?;
-        Ok(if matches!(unit.unit, UnitKind::Tests(_)) {
-            test_name(name)
-        } else {
-            source_path(name)
-        })
-    };
-    Ok(match key {
-        FnKey::Item(def) | FnKey::ConstInit(def) => Some(source_path(unit.name(def)?)),
-        FnKey::Test(def) => Some(test_name(unit.name(def)?)),
-        // A copy is named as the function it was written in names it,
-        // which is never a test: only a module's functions travel.
-        FnKey::Closure { .. } if let Some((def, index)) = copied_from => {
-            Some(format!("{}::{{fn#{index}}}", source_path(unit.name(def)?)))
-        }
-        // The clone of a call modulo cons is named as the function it
-        // continues (D-2248).
-        FnKey::Closure { owner: def, index }
-        | FnKey::ModCons {
-            owner: def,
-            closure: Some(index),
-        } => Some(format!("{}::{{fn#{index}}}", owner(def)?)),
-        FnKey::Continuation { owner: def, .. }
-        | FnKey::ModCons {
-            owner: def,
-            closure: None,
-        } => Some(owner(def)?),
-        // A clone is named as the function it was made from (design T12).
-        FnKey::Specialized { origin, .. } => Some(source_path(unit.name(origin)?)),
-        FnKey::TupleDictFn { .. } => Some(BUILTIN_NAME.to_owned()),
-        FnKey::ValueShim(_) | FnKey::DynForward { .. } | FnKey::Entry(_) | FnKey::Trampoline(_) => {
-            None
-        }
-    })
-}
-
-/// The name of built-in code without a source (D-583).
-const BUILTIN_NAME: &str = "<builtin>";
-
-/// The module path of every REPL entry starts with this (`<repl:N>`).
-const REPL_MODULE_PREFIX: &str = "<repl:";
-
-/// A test's display name, `module "name"`, as `cheby test` prints it; a
-/// REPL entry's body, its entry's module path `<repl:N>`.
-fn test_name(name: &DefName) -> String {
-    let module = source_module(&name.module);
-    if module.starts_with(REPL_MODULE_PREFIX) {
-        module
-    } else {
-        format!("{module} \"{}\"", name.item)
-    }
-}
-
-/// `name`'s item path, `module::item`, with the module path that source
-/// code names ([`source_module`]); the item alone for a builtin def.
-fn source_path(name: &DefName) -> String {
-    if name.module.is_empty() {
-        name.item.to_string()
-    } else {
-        format!("{}::{}", source_module(&name.module), name.item)
-    }
-}
-
-/// `module` as source code names it (D-1041): a REPL `:reload` loads each
-/// reloaded module under a path whose last segment carries a generation
-/// mark, `fib<r1>`, and a REPL entry checked again is lowered as the
-/// module `<repl:N:G>`; a backtrace names them `fib` and `<repl:N>`, as
-/// before the reload. D-1234.
-fn source_module(module: &str) -> String {
-    if let Some(inner) = module
-        .strip_prefix(REPL_MODULE_PREFIX)
-        .and_then(|rest| rest.strip_suffix('>'))
-    {
-        let number = inner.split(':').next().unwrap_or(inner);
-        return format!("{REPL_MODULE_PREFIX}{number}>");
-    }
-    module
-        .split("::")
-        .map(without_reload_mark)
-        .collect::<Vec<_>>()
-        .join("::")
-}
-
-/// A module path's `segment` without the generation mark `<r<n>>` that a
-/// REPL `:reload` gives it; no identifier contains `<`.
-fn without_reload_mark(segment: &str) -> &str {
-    segment
-        .strip_suffix('>')
-        .and_then(|rest| rest.rsplit_once("<r"))
-        .filter(|(_, digits)| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-        .map_or(segment, |(name, _)| name)
+    Ok(cheby_mir::display::display_name(
+        key,
+        copied_from,
+        matches!(unit.unit, UnitKind::Tests(_)),
+        |def| unit.name(def).cloned(),
+    )?)
 }
 
 /// Gives each function of `defined`, which [`crate::define_with_stats`]
@@ -796,9 +714,26 @@ fn define_record<M: Module>(
             bytes.u32(add(site_at, SITE_PATH)?, site.path)?;
             bytes.u32(add(site_at, SITE_LINE)?, site.line)?;
             bytes.u32(add(site_at, SITE_COLUMN)?, site.column)?;
+            bytes.u32(add(site_at, SITE_SCOPE)?, site.scope)?;
             site_at = add(site_at, SITE_ENTRY)?;
         }
         entry = add(entry, FUNCTION_ENTRY)?;
+    }
+    // D-2607: the inline scopes the sites name.
+    let scope_count = u64::try_from(layout.inlined.len()).map_err(|_| too_large())?;
+    bytes.u64(INLINED, scope_count)?;
+    if scope_count > 0 {
+        desc.write_data_addr(add(INLINED, TABLE_PTR)?, this, i64::from(layout.inlined_at));
+    }
+    let mut scope_at = layout.inlined_at;
+    for scope in &layout.inlined {
+        bytes.u32(add(scope_at, INLINED_NAME)?, scope.name)?;
+        bytes.u32(add(scope_at, INLINED_PARENT)?, scope.parent)?;
+        bytes.u32(add(scope_at, INLINED_PATH)?, scope.path)?;
+        bytes.u32(add(scope_at, INLINED_LINE)?, scope.line)?;
+        bytes.u32(add(scope_at, INLINED_COLUMN)?, scope.column)?;
+        bytes.u32(add(scope_at, INLINED_FLAGS)?, scope.flags)?;
+        scope_at = add(scope_at, INLINED_ENTRY)?;
     }
     write_types(module, &mut desc, this, &mut bytes, &layout, types)?;
     write_externals(&mut desc, this, &mut bytes, &layout, externals)?;
@@ -1093,6 +1028,9 @@ struct Layout {
     function_names: Vec<u32>,
     /// The free-shape words ([`free_shapes`]).
     shapes: Vec<u64>,
+    /// The inline scopes (D-2607) and the offset of the first.
+    inlined: Vec<InlinedEntry>,
+    inlined_at: u32,
     /// The string table's bytes.
     strings: Vec<u8>,
     /// The string table's offset.
@@ -1109,28 +1047,7 @@ impl Layout {
         consts: &[(String, DataId)],
     ) -> Result<Self, RecordError> {
         let mut table = Strings::default();
-        let mut sites = Vec::with_capacity(defined.len());
-        let mut site_count: u32 = 0;
-        for code in defined {
-            let mut entries = Vec::with_capacity(code.sites.len());
-            for site in &code.sites {
-                // As `cheby_runtime::locate` reads a location: split from
-                // the right, so a path may hold colons (`<repl:3>:1:16`);
-                // one without that form has no printable location.
-                let (path, line, column) = match split_location(&site.location) {
-                    Some((path, line, column)) => (table.intern(path)?, line, column),
-                    None => (NO_STRING, 0, 0),
-                };
-                entries.push(CallSiteEntry {
-                    ret_offset: site.ret_offset,
-                    path,
-                    line,
-                    column,
-                });
-                site_count = site_count.checked_add(1).ok_or_else(too_large)?;
-            }
-            sites.push(entries);
-        }
+        let (sites, site_count) = site_entries(&mut table, defined)?;
         // The types' strings after the paths, so a unit without types
         // keeps the string table it had before records carried types.
         let mut type_strings = Vec::with_capacity(types.len());
@@ -1175,6 +1092,7 @@ impl Layout {
             .map(|(path, _)| table.intern(path))
             .collect::<Result<Vec<_>, _>>()?;
         let function_names = function_names(&mut table, defined)?;
+        let inlined = inlined_entries(&mut table, defined)?;
         let shapes = free_shapes(types)?;
         let functions = u32::try_from(defined.len()).map_err(|_| too_large())?;
         let type_count = u32::try_from(types.len()).map_err(|_| too_large())?;
@@ -1189,7 +1107,9 @@ impl Layout {
         let externals_at = add(hooks_at, mul(hook_count, HOOK_ENTRY)?)?;
         let shapes_at = add(externals_at, mul(external_count, EXTERNAL_ENTRY)?)?;
         let consts_at = add(shapes_at, mul(shape_count, SHAPE_WORD)?)?;
-        let strings_at = add(consts_at, mul(const_count, CONST_ENTRY)?)?;
+        let inlined_at = add(consts_at, mul(const_count, CONST_ENTRY)?)?;
+        let inlined_count = u32::try_from(inlined.len()).map_err(|_| too_large())?;
+        let strings_at = add(inlined_at, mul(inlined_count, INLINED_ENTRY)?)?;
         let strings = table.bytes;
         let size = add(
             strings_at,
@@ -1210,11 +1130,98 @@ impl Layout {
             const_paths,
             function_names,
             shapes,
+            inlined,
+            inlined_at,
             strings,
             strings_at,
             size,
         })
     }
+}
+
+/// Each function's call sites, their paths interned in `table` first, as
+/// `cheby_runtime::locate` reads a location, and their scopes moved by
+/// the scopes of the functions before (D-2607); and how many there are.
+fn site_entries<'a>(
+    table: &mut Strings<'a>,
+    defined: &'a [DefinedCode],
+) -> Result<(Vec<Vec<CallSiteEntry>>, u32), RecordError> {
+    let mut sites = Vec::with_capacity(defined.len());
+    let mut site_count: u32 = 0;
+    // D-2607: a function's scope `n` is the record's `base + n`.
+    let mut scope_base: u32 = 0;
+    for code in defined {
+        let base = scope_base;
+        scope_base = add(
+            scope_base,
+            u32::try_from(code.inlined.len()).map_err(|_| too_large())?,
+        )?;
+        let mut entries = Vec::with_capacity(code.sites.len());
+        for site in &code.sites {
+            // As `cheby_runtime::locate` reads a location: split from
+            // the right, so a path may hold colons (`<repl:3>:1:16`);
+            // one without that form has no printable location.
+            let (path, line, column) = match split_location(&site.location) {
+                Some((path, line, column)) => (table.intern(path)?, line, column),
+                None => (NO_STRING, 0, 0),
+            };
+            let scope = if site.scope == 0 {
+                0
+            } else {
+                add(base, site.scope)?
+            };
+            entries.push(CallSiteEntry {
+                ret_offset: site.ret_offset,
+                path,
+                line,
+                column,
+                scope,
+                pad: 0,
+            });
+            site_count = site_count.checked_add(1).ok_or_else(too_large)?;
+        }
+        sites.push(entries);
+    }
+    Ok((sites, site_count))
+}
+
+/// The record's inline scopes (D-2607): each function's, in definition
+/// order, their parents moved by the scopes of the functions before, their
+/// names and their calls' paths interned in `table`.
+fn inlined_entries<'a>(
+    table: &mut Strings<'a>,
+    defined: &'a [DefinedCode],
+) -> Result<Vec<InlinedEntry>, RecordError> {
+    let mut out = Vec::new();
+    for code in defined {
+        let base = u32::try_from(out.len()).map_err(|_| too_large())?;
+        for scope in &code.inlined {
+            let (path, line, column) = match scope.call.as_deref().and_then(split_location) {
+                Some((path, line, column)) => (table.intern(path)?, line, column),
+                None => (NO_STRING, 0, 0),
+            };
+            let parent = match scope.parent.bits() {
+                0 => 0,
+                n => add(base, n)?,
+            };
+            let mut flags = 0;
+            if scope.tail {
+                flags |= INLINED_TAIL;
+            }
+            if scope.located {
+                flags |= INLINED_LOCATED;
+            }
+            out.push(InlinedEntry {
+                name: table.intern(&scope.name)?,
+                parent,
+                path,
+                line,
+                column,
+                flags,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Splits `path:line:column` from the right, as `cheby_runtime::locate`

@@ -45,6 +45,16 @@
 //! frame (`crate::backtrace::render`), through [`CodeMap::frame_at`] and
 //! each range's display name (D-1041), read in place from its module
 //! record ([`FunctionName`]) under the map's read lock ([`with_map`]).
+//!
+//! # Inline scopes (D-2607)
+//!
+//! A site may lie in an inline scope: the body of a call that release
+//! inlining replaced ([`InlinedDesc`]). Each range shares its module
+//! record's scopes, and each site names its scope, so a backtrace shows
+//! the frames those calls would have made (D-2606). A site in a scope is
+//! recorded whether or not it has a location; one without a location is,
+//! for D-856's walk, a site of code without one, which the walk passes,
+//! as it passes a std frame that made the call.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -60,8 +70,30 @@ pub struct CallSiteDesc {
     pub ret_offset: u32,
     /// The call's location, `path:line:column`; the path may itself hold a
     /// colon (`<repl:3>:1:16`), so the line and the column are split off
-    /// from the right.
+    /// from the right. Empty for a call without one.
     pub location: String,
+    /// D-2607: the call's inline scope, 0 for the function's own code, `n`
+    /// for the `n`-th entry of [`CodeRangeDesc::inlined`].
+    pub scope: u32,
+}
+
+/// An inline scope (D-2607): a call that release inlining replaced with
+/// its callee's body, the frame it would have made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlinedDesc {
+    /// The callee's display name (D-1041), read in place as a range's is.
+    pub name: Option<FunctionName>,
+    /// The scope the call was made in: 0 for the function's own code, `n`
+    /// for the `n`-th scope, which comes before this one.
+    pub parent: u32,
+    /// The call's location, `path:line:column`, or empty.
+    pub call: String,
+    /// Whether the call was a tail call: the line of `parent` is not
+    /// shown (D-015).
+    pub tail: bool,
+    /// Whether the callee's own calls are located (D-856, D-870): its line
+    /// shows the position of the call it makes.
+    pub located: bool,
 }
 
 /// One function of a JIT batch, as the JIT registers it after
@@ -87,6 +119,9 @@ pub struct CodeRangeDesc {
     /// a large frame (D-679), whose outer frame a backtrace does not show
     /// when the inner body is the next frame inward (D-1039).
     pub large_body: bool,
+    /// The inline scopes its sites name (D-2607): its module record's,
+    /// shared by every function of the record; empty without inlining.
+    pub inlined: Arc<[InlinedDesc]>,
 }
 
 /// A display name inside a registered module record: no copy (D-1041).
@@ -192,7 +227,7 @@ pub(crate) const RECORD: usize = size_of::<[usize; 2]>();
 /// found but has no printable location.
 const NO_PATH: u32 = u32::MAX;
 
-/// A call site in the map: 16 bytes.
+/// A call site in the map: 20 bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 struct CallSite {
@@ -201,9 +236,32 @@ struct CallSite {
     path: u32,
     line: u32,
     column: u32,
+    /// D-2607: 0 for the function's own code, `n` for its range's `n`-th
+    /// scope.
+    scope: u32,
 }
 
-const _: () = assert!(size_of::<CallSite>() == 16);
+const _: () = assert!(size_of::<CallSite>() == 20);
+
+/// A record's scopes as registered and as the map holds them, so the
+/// functions of one record convert them once.
+type ScopesSeen = (Arc<[InlinedDesc]>, Arc<[MapScope]>);
+
+/// An inline scope in the map (D-2607, [`InlinedDesc`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MapScope {
+    /// The callee's display name.
+    pub(crate) name: Option<FunctionName>,
+    /// 0 for the function's own code, `n` for the `n`-th scope.
+    pub(crate) parent: u32,
+    /// The call's location as a [`CallSite`] holds it: path index (or
+    /// [`NO_PATH`]), line and column.
+    call: (u32, u32, u32),
+    /// The call was a tail call.
+    pub(crate) tail: bool,
+    /// The callee's calls are located.
+    pub(crate) located: bool,
+}
 
 /// What a return address inside a function says.
 #[derive(Debug)]
@@ -231,6 +289,11 @@ pub(crate) struct MapFrame {
     /// The call's location when the address is a recorded call site with
     /// one; `None` for std code, shims and unrecorded calls.
     pub(crate) site: Option<Location>,
+    /// D-2607: the inline scope of the call or the raise at the address, 0
+    /// for the function's own code, `n` for the `n`-th of `scopes`.
+    pub(crate) scope: u32,
+    /// The scopes of the function's module record.
+    pub(crate) scopes: Arc<[MapScope]>,
 }
 
 /// A registered function.
@@ -247,6 +310,8 @@ struct CodeRange {
     name: Option<FunctionName>,
     /// A large function's inner body (D-679).
     large_body: bool,
+    /// The inline scopes of its module record (D-2607).
+    scopes: Arc<[MapScope]>,
 }
 
 /// The map from code addresses to functions and call sites (module
@@ -277,7 +342,19 @@ impl CodeMap {
     /// overlaps is removed.
     pub(crate) fn register(&mut self, owner: u64, descs: Vec<CodeRangeDesc>) {
         let mut batch: Vec<CodeRange> = Vec::with_capacity(descs.len());
+        // The scopes of the last record seen: a record's functions share
+        // its table, so it is converted once.
+        let mut last: Option<ScopesSeen> = None;
         for desc in descs {
+            let scopes = match &last {
+                Some((from, to)) if Arc::ptr_eq(from, &desc.inlined) => Arc::clone(to),
+                Some(_) | None => {
+                    let to: Arc<[MapScope]> =
+                        desc.inlined.iter().map(|scope| self.scope(scope)).collect();
+                    last = Some((Arc::clone(&desc.inlined), Arc::clone(&to)));
+                    to
+                }
+            };
             let Some(len) = usize::try_from(desc.len).ok().filter(|&len| len > 0) else {
                 continue;
             };
@@ -288,7 +365,7 @@ impl CodeMap {
                 .sites
                 .iter()
                 .filter(|site| site.ret_offset <= desc.len)
-                .map(|site| self.site(site))
+                .map(|site| self.site(site, scopes.len()))
                 .collect();
             sites.sort_by_key(|site| site.ret_offset);
             sites.dedup_by_key(|site| site.ret_offset);
@@ -300,6 +377,7 @@ impl CodeMap {
                 sites: sites.into_boxed_slice(),
                 name: desc.name,
                 large_body: desc.large_body,
+                scopes,
             });
         }
         batch.sort_by_key(|range| range.start);
@@ -326,17 +404,58 @@ impl CodeMap {
     }
 
     /// A site's record, its path interned: [`NO_PATH`] when its location
-    /// has no `path:line:column` form.
-    fn site(&mut self, desc: &CallSiteDesc) -> CallSite {
-        let parsed = split_location(&desc.location)
-            .and_then(|(path, line, column)| Some((self.intern(path)?, line, column)));
-        let (path, line, column) = parsed.unwrap_or((NO_PATH, 0, 0));
+    /// has no `path:line:column` form. A scope past the `scopes` the
+    /// range has is the function's own code.
+    fn site(&mut self, desc: &CallSiteDesc, scopes: usize) -> CallSite {
+        let (path, line, column) = self.location(&desc.location);
+        let scope = if usize::try_from(desc.scope).is_ok_and(|scope| scope <= scopes) {
+            desc.scope
+        } else {
+            0
+        };
         CallSite {
             ret_offset: desc.ret_offset,
             path,
             line,
             column,
+            scope,
         }
+    }
+
+    /// A location's path index, line and column: [`NO_PATH`] when it has no
+    /// `path:line:column` form.
+    fn location(&mut self, location: &str) -> (u32, u32, u32) {
+        split_location(location)
+            .and_then(|(path, line, column)| Some((self.intern(path)?, line, column)))
+            .unwrap_or((NO_PATH, 0, 0))
+    }
+
+    /// A scope's record, its call's path interned (D-2607).
+    fn scope(&mut self, desc: &InlinedDesc) -> MapScope {
+        MapScope {
+            name: desc.name,
+            parent: desc.parent,
+            call: self.location(&desc.call),
+            tail: desc.tail,
+            located: desc.located,
+        }
+    }
+
+    /// The location of a site's or a scope's path index, line and column;
+    /// `None` for [`NO_PATH`].
+    fn located(&self, (path, line, column): (u32, u32, u32)) -> Option<Location> {
+        let path = self.paths.get(usize::try_from(path).ok()?)?;
+        Some(Location {
+            path: Arc::clone(path),
+            line,
+            column,
+        })
+    }
+
+    /// The location of the inlined call of `scope` (D-2607), when it has
+    /// one.
+    pub(crate) fn scope_call(&self, scope: &MapScope) -> Option<Location> {
+        self.located(scope.call)
     }
 
     /// The index of `path`, added the first time it is seen.
@@ -360,30 +479,26 @@ impl CodeMap {
         (address < range.end).then_some(range)
     }
 
-    /// What the return address `ra` inside `range` says.
+    /// The recorded site at the return address `ra` inside `range`.
+    fn site_record(range: &CodeRange, ra: usize) -> Option<&CallSite> {
+        let offset = u32::try_from(ra.checked_sub(range.start)?).ok()?;
+        let index = range
+            .sites
+            .binary_search_by_key(&offset, |site| site.ret_offset)
+            .ok()?;
+        range.sites.get(index)
+    }
+
+    /// What the return address `ra` inside `range` says. A site of an
+    /// inline scope without a location is no site for the walk (D-2607):
+    /// the call was made by code without a location, such as std's.
     fn site_at(&self, range: &CodeRange, ra: usize) -> SiteAt {
-        let Some(site) = ra
-            .checked_sub(range.start)
-            .and_then(|offset| u32::try_from(offset).ok())
-            .and_then(|offset| {
-                let index = range
-                    .sites
-                    .binary_search_by_key(&offset, |site| site.ret_offset)
-                    .ok()?;
-                range.sites.get(index)
-            })
-        else {
+        let Some(site) = Self::site_record(range, ra) else {
             return SiteAt::NoSite;
         };
-        let path = usize::try_from(site.path)
-            .ok()
-            .and_then(|path| self.paths.get(path));
-        match path {
-            Some(path) => SiteAt::Known(Location {
-                path: Arc::clone(path),
-                line: site.line,
-                column: site.column,
-            }),
+        match self.located((site.path, site.line, site.column)) {
+            Some(location) => SiteAt::Known(location),
+            None if site.scope != 0 => SiteAt::NoSite,
             None => SiteAt::Unknown,
         }
     }
@@ -399,11 +514,14 @@ impl CodeMap {
             SiteAt::Known(location) => Some(location),
             SiteAt::Unknown | SiteAt::NoSite => None,
         };
+        let scope = Self::site_record(range, ra).map_or(0, |site| site.scope);
         Some(MapFrame {
             name: range.name,
             cheby_abi: range.cheby_abi,
             large_body: range.large_body,
             site,
+            scope,
+            scopes: Arc::clone(&range.scopes),
         })
     }
 
@@ -422,7 +540,21 @@ impl CodeMap {
                     location: path.map_or_else(String::new, |path| {
                         format!("{path}:{}:{}", site.line, site.column)
                     }),
+                    scope: site.scope,
                 }
+            })
+            .collect();
+        let inlined = range
+            .scopes
+            .iter()
+            .map(|scope| InlinedDesc {
+                name: scope.name.map(|name| FunctionName::interned(name.as_str())),
+                parent: scope.parent,
+                call: self
+                    .scope_call(scope)
+                    .map_or_else(String::new, |at| at.to_string()),
+                tail: scope.tail,
+                located: scope.located,
             })
             .collect();
         CodeRangeDesc {
@@ -434,6 +566,7 @@ impl CodeMap {
             // after the range is gone.
             name: range.name.map(|name| FunctionName::interned(name.as_str())),
             large_body: range.large_body,
+            inlined,
         }
     }
 

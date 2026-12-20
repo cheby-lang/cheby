@@ -1,12 +1,12 @@
-panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:38:10:
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:39:10:
 property failed after 1 case, shrunk in 62 runs
-  command 1 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:43:5, list 1: Nil
-  command 2 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:43:5, list 2: Nil
-  switch at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:31:22 in channel::send: fiber 4 acts (spawned at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:43:5)
-panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:24:3:
+  command 1 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:44:5, list 1: Nil
+  command 2 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:44:5, list 2: Nil
+  switch at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:32:22 in channel::send: fiber 4 acts (spawned at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:44:5)
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:25:3:
 two commands at once
 seed: 0  replay: AQEH7JDp5tzZkw7J-efxtdafBwABAAEABgAAAAAAAQ
 backtrace:
-  in ui_test::fails at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:24:3
-  in ui_test::main::{fn#2} at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:46:11
+  in ui_test::fails at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:25:3
+  in ui_test::main::{fn#2} at tests/ui/11-errors-and-panics/backtrace/machine_parallel_detached.cheby:47:11
   <called from outside Cheby code>

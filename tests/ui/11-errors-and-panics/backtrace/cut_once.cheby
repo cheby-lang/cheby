@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-1039, D-1235, D-2026
+// @decisions: D-1039, D-1235, D-2026, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a backtrace of 101 frame lines prints the first
 //! 100 and the line `(1 more frame)`, whose count of one takes the singular.
 //! The two functions call each other, so no two lines in a row are equal and

@@ -14,13 +14,13 @@ use crate::abi::AbiSig;
 use crate::builder::FunctionBuilder;
 use crate::golden_tests::check_golden;
 use crate::inline::{
-    CallSite, CopiedLocs, CopiedPositions, SiteAt, cost, optimize, splice, splice_with,
+    CallSite, CopiedLocs, CopiedPositions, Frame, SiteAt, cost, optimize, splice, splice_with,
 };
 use crate::ir::{
     Abi, BlockId, Callee, CalleeDecl, CmpOp, Const, FnKey, Function, LayoutRef, Local, MirModule,
     Operand, PanicKind, Rvalue, Stmt, Terminator,
 };
-use crate::positions::Pos;
+use crate::positions::{InlineScope, Pos, ScopeRef};
 use crate::repr::{CType, ForeignSig, Repr};
 use crate::test_support::{Lowered, lower_source, lower_source_release};
 use crate::unwind_ir_tests::{builder, def, module};
@@ -478,6 +478,7 @@ fn a_std_body_copied_into_user_code_takes_the_calls_location() {
             &callee,
             CopiedPositions::AtCall,
             locs,
+            None,
         )
         .unwrap();
         host.call_locs
@@ -502,6 +503,208 @@ fn a_std_body_copied_into_user_code_takes_the_calls_location() {
             "src/main.cheby:9:5"
         ]
     );
+}
+
+/// D-2607: a splice with a frame gives the copied statements the scope of
+/// the inlined call, which names the callee, the call's location and
+/// whether the call was a tail call; a callee's tail call made a call
+/// belongs to the scope the call was in, and a second splice moves the
+/// callee's own scopes under the new one.
+#[test]
+#[expect(
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    reason = "three hand-built functions and three splices"
+)]
+fn a_splice_with_a_frame_records_its_inline_scope() {
+    let at = |line, column| Pos { line, column };
+    let frame = |name: &str| Frame {
+        name: name.into(),
+        located: true,
+    };
+    // `app::f`: a call at 2:3, then a tail call at 3:3.
+    let mut b = builder(1);
+    b.set_record_positions();
+    b.set_record_call_locs(true);
+    let a = b.add_param(Repr::Value, None, None).unwrap();
+    b.set_position(at(2, 3)).unwrap();
+    let first = b
+        .assign(
+            Repr::Value,
+            Rvalue::Call {
+                callee: Callee::Direct(def(2)),
+                args: vec![local(a)],
+            },
+        )
+        .unwrap();
+    b.record_call_loc(first, "src/main.cheby:2:3").unwrap();
+    b.set_position(at(3, 3)).unwrap();
+    b.terminate(Terminator::TailCall {
+        callee: Callee::Direct(def(2)),
+        args: vec![local(first)],
+    })
+    .unwrap();
+    let f = b.finish().unwrap();
+    // `app::main` calls `f` at 9:5, and tail-calls it at 10:5.
+    let host_of = |tail: bool| {
+        let mut b = builder(0);
+        b.set_record_positions();
+        b.set_record_call_locs(true);
+        let x = b.add_param(Repr::Value, None, None).unwrap();
+        b.set_position(at(9, 5)).unwrap();
+        if tail {
+            b.terminate(Terminator::TailCall {
+                callee: Callee::Direct(def(1)),
+                args: vec![local(x)],
+            })
+            .unwrap();
+        } else {
+            let r = b
+                .assign(
+                    Repr::Value,
+                    Rvalue::Call {
+                        callee: Callee::Direct(def(1)),
+                        args: vec![local(x)],
+                    },
+                )
+                .unwrap();
+            b.record_call_loc(r, "src/main.cheby:9:5").unwrap();
+            b.set_position(at(10, 5)).unwrap();
+            b.terminate(Terminator::Return(local(r))).unwrap();
+        }
+        b.finish().unwrap()
+    };
+    let mut host = host_of(false);
+    let site = CallSite {
+        block: BlockId::from_u32(0),
+        at: SiteAt::Stmt(0),
+    };
+    let named_f = frame("app::f");
+    splice_with(
+        &mut host,
+        site,
+        &f,
+        CopiedPositions::Own,
+        CopiedLocs::Own,
+        Some(&named_f),
+    )
+    .unwrap();
+    assert_eq!(
+        host.positions.scopes,
+        [InlineScope {
+            parent: ScopeRef::OWN,
+            name: "app::f".into(),
+            call: Some("src/main.cheby:9:5".into()),
+            tail: false,
+            located: true,
+        }]
+    );
+    crate::positions::check(&host).unwrap();
+    let body = host.blocks.get(BlockId::from_u32(2)).unwrap();
+    let scopes: Vec<(u32, u32)> = body
+        .pos
+        .iter()
+        .map(|&p| {
+            let (pos, scope) = host.positions.entry_at(p).unwrap();
+            (pos.line, scope.bits())
+        })
+        .collect();
+    // The copied call in `f`'s scope; the tail call made a call in the
+    // host's own code, since it replaced `f`'s frame; the jump back, which
+    // calls nothing, in `f`'s.
+    assert_eq!(scopes, [(2, 1), (3, 0), (3, 1)]);
+    // At a tail call, the scope says so.
+    let mut tail = host_of(true);
+    splice_with(
+        &mut tail,
+        CallSite {
+            block: BlockId::from_u32(0),
+            at: SiteAt::Tail,
+        },
+        &f,
+        CopiedPositions::Own,
+        CopiedLocs::Own,
+        Some(&named_f),
+    )
+    .unwrap();
+    let [scope] = &*tail.positions.scopes else {
+        panic!("{:?}", tail.positions.scopes)
+    };
+    assert!(scope.tail && scope.call.is_none(), "{scope:?}");
+    // The host spliced into another function: its scope goes under the
+    // new one.
+    let mut b = builder(3);
+    b.set_record_positions();
+    b.set_record_call_locs(true);
+    let y = b.add_param(Repr::Value, None, None).unwrap();
+    b.set_position(at(20, 1)).unwrap();
+    let r = b
+        .assign(
+            Repr::Value,
+            Rvalue::Call {
+                callee: Callee::Direct(def(0)),
+                args: vec![local(y)],
+            },
+        )
+        .unwrap();
+    b.record_call_loc(r, "src/main.cheby:20:1").unwrap();
+    b.terminate(Terminator::Return(local(r))).unwrap();
+    let mut outer = b.finish().unwrap();
+    splice_with(
+        &mut outer,
+        site,
+        &host,
+        CopiedPositions::Own,
+        CopiedLocs::Own,
+        Some(&frame("app::main")),
+    )
+    .unwrap();
+    crate::positions::check(&outer).unwrap();
+    let chain: Vec<(&str, u32, Option<&str>)> = outer
+        .positions
+        .scopes
+        .iter()
+        .map(|s| (&*s.name, s.parent.bits(), s.call.as_deref()))
+        .collect();
+    assert_eq!(
+        chain,
+        [
+            ("app::main", 0, Some("src/main.cheby:20:1")),
+            ("app::f", 1, Some("src/main.cheby:9:5")),
+        ]
+    );
+}
+
+/// D-2606: release lowering gives a function the scopes of the calls it
+/// inlined, nested as the calls were, named as their frames would be.
+#[test]
+fn release_lowering_records_the_inlined_calls() {
+    let lowered = program(false);
+    let unit = lowered.unit("app");
+    let main = named(unit, "main");
+    let scopes = &main.positions.scopes;
+    let describe = scopes
+        .iter()
+        .position(|s| &*s.name == "app::describe")
+        .unwrap_or_else(|| panic!("{scopes:?}"));
+    let order_of = scopes
+        .iter()
+        .find(|s| &*s.name == "app::order_of")
+        .unwrap_or_else(|| panic!("{scopes:?}"));
+    let outer = &scopes[describe];
+    assert_eq!(outer.parent, ScopeRef::OWN);
+    assert!(outer.located && !outer.tail, "{outer:?}");
+    let line = PROGRAM
+        .lines()
+        .position(|l| l.contains("describe(1, 2)"))
+        .unwrap()
+        + 1;
+    let at = format!(":{line}:11");
+    assert!(
+        outer.call.as_deref().is_some_and(|c| c.ends_with(&at)),
+        "{outer:?}"
+    );
+    assert_eq!(order_of.parent.index(), Some(describe), "{scopes:?}");
 }
 
 /// The selection leaves a call whose callee has the shape of an

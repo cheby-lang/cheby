@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-1999, D-2009
+// @decisions: D-1999, D-2009, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a body that calls `random::with_generator` keeps that frame of
 //! `std::random` between its own frames: the cut of the runner's frames stops at the body's frame,
 //! the first frame of other code (§11.6).

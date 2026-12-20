@@ -1,6 +1,7 @@
 // @mode: run-pass
-// @decisions: D-724, D-857, D-683, D-692
+// @decisions: D-683, D-692, D-724, D-857, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! `main` receives the lines that a detached reader of standard input
 //! sends it. While the reader waits on the blocking pool for a line, every
 //! fiber is parked, which is no deadlock: the read is pending (§10.9).

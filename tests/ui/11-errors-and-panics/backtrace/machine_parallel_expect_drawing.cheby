@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2211, D-2208, D-2202
+// @decisions: D-2202, D-2208, D-2211, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic of `expect` while `run_parallel` draws
 //! its lists, on the calling fiber before any list runs, keeps the frames of
 //! `expect` and the frame of the body that called the machine, and leaves out

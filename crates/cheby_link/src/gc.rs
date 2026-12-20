@@ -63,7 +63,7 @@ use crate::LinkError;
 /// The offset of `ModuleRecord`'s `functions` table (`image.rs`'s
 /// documentation): its count, then its pointer at 8.
 const FUNCTIONS: usize = 80;
-/// The record's header: its seven tables.
+/// The record's header: its eight tables.
 const HEADER: usize = size_of::<ModuleRecord>();
 /// A `FunctionEntry`.
 const ENTRY: usize = size_of::<FunctionEntry>();
@@ -76,9 +76,9 @@ const ENTRY_SITES: usize = offset_of!(FunctionEntry, sites);
 
 #[cfg(not(target_family = "wasm"))]
 const _: () = {
-    assert!(HEADER == 112);
+    assert!(HEADER == 128);
     assert!(ENTRY == 40);
-    assert!(SITE == 16);
+    assert!(SITE == 24);
     assert!(offset_of!(FunctionEntry, code) == 0);
     assert!(ENTRY_LEN == 8);
     assert!(offset_of!(FunctionEntry, flags) == 12);

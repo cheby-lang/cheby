@@ -1,6 +1,7 @@
 // @mode: run-pass
-// @decisions: D-724, D-857, D-073, D-669
+// @decisions: D-073, D-669, D-724, D-857, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! Detached fibers blocked for good when `main` returns are no deadlock:
 //! the root has finished, so the program exits with status 0 (§10.4). One
 //! waits on a channel whose `Sender` it holds, the other at the end of a

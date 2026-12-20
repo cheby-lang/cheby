@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-858
+// @decisions: D-724, D-856, D-858, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! Two nested scopes wait at their ends for members that cannot finish:
 //! `main`'s scope waits for a fiber whose own scope, in a helper, waits for
 //! a fiber blocked in a receive. Each scope's line names its `use`.

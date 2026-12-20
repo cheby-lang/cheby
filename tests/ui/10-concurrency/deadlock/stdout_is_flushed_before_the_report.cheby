@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-858, D-859
+// @decisions: D-724, D-856, D-858, D-859, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! Text printed without a newline before a deadlock still reaches standard
 //! output: `cheby run` flushes it before it writes the report.
 
