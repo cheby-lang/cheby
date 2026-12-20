@@ -775,6 +775,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2614    | The scheduler's TLA+ model in `docs/models/scheduler`, one model of the four parts                  |
 | D-2616    | TLC 1.8.0 pinned by hash, run by `cargo xtask tla` in the nightly workflow                          |
 | D-2617    | Mutations and D-1321's limits are model checks that must fail                                       |
+| D-2662    | `cargo xtask bench-budgets` reads the budgets as medians of five rounds and fails on a miss         |
+| D-2663    | D-267's ratio: release over debug `cheby build` of `deep` at 100k lines, std's records cached       |
+| D-2664    | The nightly job `compile-speed budgets` runs `bench-budgets` on the reference runner                |
 
 ## Open questions
 

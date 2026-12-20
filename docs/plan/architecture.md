@@ -44,7 +44,7 @@ cheby/
     support/              cheby_test_support: shared harness code, and from M2 the program generator (D-809)
   bench/                  synthetic project generator and runtime benchmarks
   fuzz/                   cargo-fuzz targets: lex, parse, check, the server's analysis, and naive-versus-Perceus RC (M2)
-  xtask/                  developer commands: bless, gen-bench, check-determinism, test-std, bench-compile, bench-run (M2)
+  xtask/                  developer commands: bless, gen-bench, check-determinism, test-std, bench-compile, bench-budgets, bench-run (M2)
   docs/                   spec, ADRs, decision log, examples, plan, stdlib spec
 ```
 
