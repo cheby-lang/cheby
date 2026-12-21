@@ -231,7 +231,7 @@ Some functions of the standard library are **gated**: each needs one capability.
 
 A declaration covers the package's own code. A package does not declare what its dependencies use, and calling a function of a dependency needs no capability, whatever that function does (D-2498). The package being built grants each of its git dependencies, direct or not, the capabilities that the dependency declares ([§13.4](13-tooling.md#134-dependencies-and-lockfile)) (D-2499).
 
-Every package declares its capabilities, a program as a library. A single file taken in place of a package ([§13.1](13-tooling.md#131-the-cheby-command)) and a REPL session have every capability. In a session inside a package, the package's own modules have every capability too, while its dependencies keep their own sets (D-2689). The standard library has every capability (D-2500).
+Every package declares its capabilities, a program as a library. A single file taken in place of a package ([§13.1](13-tooling.md#131-the-cheby-command)) and a REPL session have every capability. In a session inside a package, the package's own modules have every capability too, while its dependencies keep their own sets and need the package's grants (D-2689, D-2740). The standard library has every capability (D-2500).
 
 Capabilities are not part of any type: a function's type says nothing about them, and effects stay untracked. A handle, a function value or a closure that a package receives can be used there without a capability (D-016, D-2515).
 
