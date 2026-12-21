@@ -2,7 +2,7 @@
 //! D-2523, D-2524, D-2718).
 //!
 //! A refined alias is transparent: its type is the aliased type (D-2528),
-//! so a lowered [`Ty`] does not say where one was written. The places
+//! so a lowered [`cheby_iface::Ty`] does not say where one was written. The places
 //! that check one, a parameter, a return type, a field, an annotated
 //! binding, a closure's parameter and a constant, read the written type
 //! here instead, as a [`Refine`]: what to check, and where inside the
