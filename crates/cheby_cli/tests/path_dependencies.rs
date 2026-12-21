@@ -436,6 +436,76 @@ fn the_tests_of_a_dependency_are_its_own() {
     packages.check_fails("app", "error[E0047]");
 }
 
+/// Each package of a build is checked against its own manifest (D-2498,
+/// D-2686): a dependency's name of a gated function that its set lacks is
+/// an error of every command, at the name in the dependency, and its user
+/// needs no capability to call it. A dependency's unused capability is not
+/// its user's warning (D-1868, D-2688), and its test blocks need none
+/// (D-2506).
+#[test]
+fn a_dependency_declares_its_own_capabilities() {
+    let packages = with_app("capabilities", "");
+    let shape = format!(
+        "{}
+/// The home directory.
+pub fn home() -> Option<String> {{
+  env::get(\"HOME\")
+}}
+
+test \"reads a file\" {{
+  case io::read_file(\"cheby-no-such-file.txt\") {{
+    Ok(_) => panic as \"read\"
+    Err(_) => Nil
+  }}
+}}
+",
+        GEOMETRY[2].1.replace(
+            "import u\n",
+            "import std::env\nimport std::io\n\nimport u\n"
+        )
+    );
+    packages.write("geometry/src/shape.cheby", &shape);
+    for args in [["check"].as_slice(), &["run"], &["test"], &["build"]] {
+        let out = packages.cheby("app", args);
+        assert_eq!(out.status, Some(1), "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.starts_with(
+                "error[E0086]: `env::get` needs the capability `env`, which the package does \
+                 not declare\n"
+            ),
+            "{args:?}: {}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.contains("geometry@0.1.0/src/shape.cheby:")
+                && out
+                    .stderr
+                    .contains("help: declare it in `cheby.toml`: `capabilities = [\"env\"]`"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    // Declared, with a capability it does not use: the user's build is
+    // clean, and the dependency's own check warns.
+    packages.write(
+        "geometry/cheby.toml",
+        &GEOMETRY[0].1.replace(
+            "kind = \"library\"\n",
+            "kind = \"library\"\ncapabilities = [\"env\", \"process\"]\n",
+        ),
+    );
+    packages.prints("app", &["check", "--deny-warnings"], "");
+    packages.prints("app", &["run"], "12 3 7\n");
+    let own = packages.cheby("geometry", &["check"]);
+    assert_eq!(own.status, Some(0), "{}", own.stderr);
+    assert!(
+        own.stderr
+            .contains("warning[W0016]: unused capability `process`"),
+        "{}",
+        own.stderr
+    );
+}
+
 /// What a dependency must be, each an error in a manifest (D-1854, D-1857,
 /// D-1864, D-1867, D-1873).
 #[test]

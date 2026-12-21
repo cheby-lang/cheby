@@ -922,6 +922,35 @@ fn capabilities_are_read() {
     assert_eq!(manifest.capability_spans.len(), 2);
 }
 
+/// The manifest keeps the span of `capabilities`'s list and of the key
+/// `native`, where the capability check's help and the language server's
+/// action point (D-2687).
+#[test]
+fn capability_and_native_spans_are_kept() {
+    let of = |text: &str| parse(&format!("name = \"p\"\nversion = \"0.1.0\"\n{text}"));
+    let (manifest, _) = of("");
+    let manifest = manifest.unwrap();
+    assert_eq!(manifest.capabilities_span, None);
+    assert_eq!(manifest.native_span, None);
+    let text =
+        "name = \"p\"\nversion = \"0.1.0\"\ncapabilities = [\"env\"]\n\n[native]\nsources = []\n";
+    let (manifest, _) = parse(text);
+    let manifest = manifest.unwrap();
+    let at = |span: Option<cheby_diag::Span>| {
+        let range = span.unwrap().range;
+        let start = usize::try_from(range.start()).unwrap();
+        text.get(start..usize::try_from(range.end()).unwrap())
+            .unwrap()
+    };
+    assert_eq!(at(manifest.capabilities_span), "[\"env\"]");
+    assert_eq!(at(manifest.native_span), "native");
+    // A table with an error is no table, but still foreign code.
+    let (manifest, _) = of("[native]\nsources = 3\n");
+    let manifest = manifest.unwrap();
+    assert_eq!(manifest.native, None);
+    assert!(manifest.native_span.is_some());
+}
+
 /// `[grants]` maps a git URL to a list of capabilities, each URL once by
 /// its canonical form (D-468, D-2499, D-2508, D-2634).
 #[test]

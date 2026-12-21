@@ -27,8 +27,9 @@ use super::{BuildId, Hash128, Key, KeyKind};
 /// The first bytes of an index's payload, which tell an index from a
 /// read-set hint in `v1/hint/` (both are hints, D-956).
 const MAGIC: &[u8; 4] = b"CBIX";
-/// The version of the index's encoding.
-const VERSION: u8 = 1;
+/// The version of the index's encoding: 2 since its records hold the
+/// sites that need a capability (D-2686).
+const VERSION: u8 = 2;
 
 /// The command families that keep separate indexes (D-962).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

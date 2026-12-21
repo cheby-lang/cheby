@@ -1,0 +1,16 @@
+// @mode: run-pass
+// @decisions: D-2496, D-2637, D-2686
+// @milestone: M6
+// @capabilities: env
+//! A package that declares a gated function's capability names it freely
+//! (§7.8).
+
+import std::env
+import std::io
+
+fn main() {
+  case env::get("CHEBY_NO_SUCH_VARIABLE") {
+    Some(_) => io::println("set")
+    None => io::println("unset")
+  }
+}

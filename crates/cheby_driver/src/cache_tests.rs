@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 use crate::cache::front::{
-    External, FrontKey, FrontRecord, ImportKey, ItemRef, MentionerKind, ReferenceSummary,
+    External, FrontKey, FrontRecord, ImportKey, ItemRef, MentionerKind, ReferenceSummary, Site,
     UnusedCandidate, UseSummary, decode_hint, encode_hint, front_identity, reads_key,
 };
 use crate::cache::index::{CommandFamily, PackageIndex};
@@ -694,6 +694,20 @@ fn front_record_round_trip() {
                 span: (3, 6),
             }],
         },
+        sites: vec![
+            Site {
+                capability: "env".to_owned(),
+                what: "env::get".to_owned(),
+                kind: None,
+                span: (20, 8),
+            },
+            Site {
+                capability: "foreign".to_owned(),
+                what: "now".to_owned(),
+                kind: Some("function".to_owned()),
+                span: (0, 30),
+            },
+        ],
     };
     let bytes = record.encode();
     assert_eq!(FrontRecord::decode(&bytes), Some(record));
@@ -1005,6 +1019,7 @@ fn summary_record() -> FrontRecord {
                 span: (40, 4),
             }],
         },
+        sites: Vec::new(),
     }
 }
 
@@ -1024,13 +1039,14 @@ fn front_summary_round_trip() {
 }
 
 /// The record's encoding with summaries is fixed: this constant changes
-/// only with the encoding (version 2), never with the process (D-264).
+/// only with the encoding (version 3, D-2686), never with the process
+/// (D-264).
 #[test]
 fn front_summary_stability() {
     let bytes = summary_record().encode();
     assert_eq!(
         Hash128::of(&bytes).to_hex(),
-        "44f7e2de65392dc92ed288a925b511fb"
+        "ffbe69f46b81602f2dd465eba195ddeb"
     );
 }
 

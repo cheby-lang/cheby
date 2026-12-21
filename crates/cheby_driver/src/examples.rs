@@ -868,6 +868,7 @@ impl Generated {
             hashes,
             parsed,
             syntax_diagnostics,
+            example: true,
         })
     }
 }

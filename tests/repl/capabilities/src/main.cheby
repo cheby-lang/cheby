@@ -1,0 +1,8 @@
+//! A package for the `capabilities` transcript, which declares no
+//! capability while a module of it names `env::get`.
+
+import std::io
+
+fn main() {
+  io::println("hello")
+}

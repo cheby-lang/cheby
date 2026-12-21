@@ -23,9 +23,10 @@ fn package(name: &str, files: &[(&str, &str)]) -> PathBuf {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(dir.join("src")).unwrap();
+    // Some modules are UI tests of foreign code (D-2507).
     std::fs::write(
         dir.join("cheby.toml"),
-        "name = \"app\"\nversion = \"0.1.0\"\n",
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
     )
     .unwrap();
     for (path, text) in files {

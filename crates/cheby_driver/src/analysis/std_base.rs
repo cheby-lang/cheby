@@ -744,6 +744,7 @@ fn base_package(
             hashes,
             parsed: true,
             syntax_diagnostics: Vec::new(),
+            example: false,
         }],
     })
 }

@@ -93,6 +93,10 @@ pub struct Manifest {
     /// string in `cheby.toml`, in manifest order, a repeated one once, for
     /// the warning on a capability that the code never uses (D-2512).
     pub capability_spans: Vec<(Capability, Span)>,
+    /// The span of the value of `capabilities`, the list, when the key is
+    /// there: where a missing capability's help and the language server's
+    /// action add a name (D-2514, D-2687).
+    pub capabilities_span: Option<Span>,
     /// `[grants]`, in manifest order, without the entries that have an
     /// error. Only the root package's apply (D-2499).
     pub grants: Vec<Grant>,
@@ -116,6 +120,10 @@ pub struct Manifest {
     /// `[native]` (D-940), validated; `None` without the table, or when
     /// the table has an error.
     pub native: Option<NativeTable>,
+    /// The span of the key `native` when the manifest has the table, valid
+    /// or not: the package then has foreign code and must declare
+    /// `foreign` (D-2507, D-2687).
+    pub native_span: Option<Span>,
     /// `[doc] output`: the directory, relative to the package, where
     /// `cheby doc` writes its pages (D-2441); `None` when not given.
     pub doc_output: Option<String>,
@@ -800,6 +808,7 @@ impl Reader<'_> {
         let mut dependency_keys = Vec::new();
         let mut overrides = Vec::new();
         let mut capabilities = (Capabilities::NONE, Vec::new());
+        let mut capabilities_span = None;
         let mut grants = Vec::new();
         let mut time_limit = Manifest::DEFAULT_TIME_LIMIT;
         let mut memory_limit = Manifest::DEFAULT_MEMORY_LIMIT;
@@ -821,7 +830,10 @@ impl Reader<'_> {
                 "doc" => doc_output = self.doc(value),
                 "const-eval" => self.const_eval(value, &mut time_limit, &mut memory_limit),
                 "overrides" => overrides = self.overrides(value),
-                "capabilities" => capabilities = self.capabilities(value, "`capabilities`"),
+                "capabilities" => {
+                    capabilities_span = Some(span(self.file, value.span()));
+                    capabilities = self.capabilities(value, "`capabilities`");
+                }
                 "grants" => grants = self.grants(value),
                 "runtime" => self.runtime(value, &mut fiber_stack, &mut main_stack),
                 "dependencies" => {
@@ -856,6 +868,7 @@ impl Reader<'_> {
         if let Some(name) = &name {
             self.dependency_keys(name, &dependency_keys);
         }
+        let native_span = native.as_ref().map(|(at, _)| span(self.file, at.clone()));
         let native = self.native_for(native, targets);
         let verify = verify.and_then(|raw| self.verify_table(raw, name.as_deref(), targets));
         Some(Manifest {
@@ -870,12 +883,14 @@ impl Reader<'_> {
             overrides,
             capabilities: capabilities.0,
             capability_spans: capabilities.1,
+            capabilities_span,
             grants,
             const_eval_time_limit: time_limit,
             const_eval_memory_limit: memory_limit,
             fiber_stack,
             main_stack,
             native,
+            native_span,
             doc_output,
             verify,
             file: self.file,

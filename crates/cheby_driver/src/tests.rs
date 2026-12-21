@@ -227,7 +227,7 @@ fn run_never_fails_internally_on_ui_tests() {
             package(
                 &format!("ui_{n}"),
                 &[
-                    ("cheby.toml", b"name = \"ui_test\"\nversion = \"0.1.0\"\n"),
+                    ("cheby.toml", ui_manifest(&source).as_bytes()),
                     ("src/main.cheby", &source),
                 ],
             )
@@ -347,7 +347,7 @@ fn lowering_reports_no_e0038() {
             package(
                 &format!("lower_ui_{n}"),
                 &[
-                    ("cheby.toml", b"name = \"ui_test\"\nversion = \"0.1.0\"\n"),
+                    ("cheby.toml", ui_manifest(&source).as_bytes()),
                     ("src/main.cheby", &source),
                 ],
             )
@@ -367,6 +367,25 @@ fn lowering_reports_no_e0038() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(runs > 190, "lowered only {runs} run UI tests");
+}
+
+/// The manifest that the UI harness writes for the single-file test
+/// `source`: the capabilities of its `@capabilities` directive (D-2637),
+/// which the capability check needs (D-2496).
+fn ui_manifest(source: &[u8]) -> String {
+    let header = String::from_utf8_lossy(source);
+    let capabilities = header
+        .lines()
+        .take_while(|l| l.starts_with("// @"))
+        .find_map(|l| l.strip_prefix("// @capabilities:"))
+        .map_or_else(String::new, |value| {
+            value
+                .split(',')
+                .map(|name| format!("\"{}\"", name.trim()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+    format!("name = \"ui_test\"\nversion = \"0.1.0\"\ncapabilities = [{capabilities}]\n")
 }
 
 /// Single-file and package UI tests under `dir`, sorted.

@@ -703,7 +703,7 @@ fn a_package_from_git_has_native_code() {
     let manifest = library(
         "half",
         "1.0.0",
-        "targets = [\"native\"]\n\n[native]\nsources = [\"src/half.c\"]\nlibraries = [\"m\"]\n",
+        "targets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/half.c\"]\nlibraries = [\"m\"]\n",
     );
     world.commit(
         "half",

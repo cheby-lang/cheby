@@ -87,7 +87,7 @@ use cheby_diag::{Diagnostic, SourceMap};
 use cheby_iface::{DefId, Ice, ModuleId, PackageId};
 use cheby_jit::{Entry, Jit, JitError};
 use cheby_mir::EntryKind;
-use cheby_package::{Manifest, ModulePath, Target};
+use cheby_package::{Capabilities, Manifest, ModulePath, Target};
 use cheby_runtime::alloc::{Domain, RUNTIME_KINDS};
 use cheby_runtime::capture::{Capture, Chunk, Stream};
 use cheby_runtime::entry::{
@@ -2749,8 +2749,10 @@ fn self_test_package(
     let manifest_file = sources
         .add_file("cheby.toml", manifest_text.clone())
         .map_err(|_| Error::new("internal compiler error: the std test manifest".to_owned()))?;
-    let manifest = Manifest::parse(manifest_file, &manifest_text, diagnostics)
+    let mut manifest = Manifest::parse(manifest_file, &manifest_text, diagnostics)
         .ok_or_else(|| Error::from(Ice::new("the std self-test's manifest does not parse")))?;
+    // The package stands for std, which has every capability (D-2500).
+    manifest.capabilities = Capabilities::ALL;
     let hashes = crate::SourceHashes::of(text.as_bytes());
     let source = parse_file(sources, "src/main.cheby", text.into_bytes(), diagnostics)?;
     if source.has_syntax_errors {
@@ -2767,6 +2769,7 @@ fn self_test_package(
             parsed: true,
             // `test_std` uses no cache, the only reader of these.
             syntax_diagnostics: Vec::new(),
+            example: false,
         }],
     })
 }
@@ -3032,6 +3035,17 @@ mod runner_tests {
     /// holds [`HELPERS`], then `body`, compiled with every test selected,
     /// to run on `threads` workers.
     fn program(name: &str, imports: &str, body: &str, threads: usize) -> (PathBuf, TestProgram) {
+        program_declaring(name, "", imports, body, threads)
+    }
+
+    /// [`program`], whose manifest declares `capabilities` (D-2496).
+    fn program_declaring(
+        name: &str,
+        capabilities: &str,
+        imports: &str,
+        body: &str,
+        threads: usize,
+    ) -> (PathBuf, TestProgram) {
         let dir = std::env::temp_dir().join(format!("cheby_runner_{}_{name}", std::process::id()));
         if dir.exists() {
             std::fs::remove_dir_all(&dir).unwrap();
@@ -3039,7 +3053,7 @@ mod runner_tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("cheby.toml"),
-            "name = \"app\"\nversion = \"0.1.0\"\n",
+            format!("name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [{capabilities}]\n"),
         )
         .unwrap();
         let source = format!(
@@ -3323,8 +3337,9 @@ mod runner_tests {
              test \"b runs until a has ended\" {{\n  assert wait_for_marker(12000)\n}}\n",
             marker = marker.display(),
         );
-        let (dir, program) = program(
+        let (dir, program) = program_declaring(
             "deadlock",
+            "\"file-read\"",
             "import std::channel\nimport std::io\n",
             &body,
             2,
@@ -3950,6 +3965,11 @@ mod failure_file_tests {
              Nil\n    }}\n    False => Nil\n  }}\n  assert n < 100\n}}\n",
             marker = marker.to_str().unwrap()
         );
+        std::fs::write(
+            dir.join("cheby.toml"),
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"file-read\"]\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("src/main.cheby"), source).unwrap();
         let (report, out) = run(&dir);
         assert_eq!(report.exit_status(), 1, "{out}");

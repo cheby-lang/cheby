@@ -1,0 +1,32 @@
+error[E0086]: `env::get` needs the capability `env`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/missing.cheby:15:3
+   |
+15 |   env::get("HOME")
+   |   ^^^^^^^^ needs `env`
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["file-read", "file-write", "env"]`
+
+error[E0086]: `file::list_dir` needs the capability `file-read`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/missing.cheby:20:6
+   |
+20 |   |> file::list_dir
+   |      ^^^^^^^^^^^^^^ needs `file-read`
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["file-read", "file-write", "env"]`
+
+error[E0086]: `file::open` needs the capability `file-read`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/missing.cheby:24:3
+   |
+24 |   file::open
+   |   ^^^^^^^^^^ needs `file-read`
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["file-read", "file-write", "env"]`
+
+error[E0086]: `io::write_file` needs the capability `file-write`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/missing.cheby:28:3
+   |
+28 |   io::write_file(_, "")
+   |   ^^^^^^^^^^^^^^ needs `file-write`
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["file-read", "file-write", "env"]`
+

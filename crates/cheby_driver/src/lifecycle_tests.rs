@@ -325,6 +325,11 @@ fn lifecycle_program_run_keeps_the_code_of_a_worker_blocked_in_file_io() {
         .unwrap();
     assert!(made.success(), "mkfifo failed");
     std::fs::write(
+        dir.join("cheby.toml"),
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"file-read\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
         dir.join("src/main.cheby"),
         format!(
             "//! A detached fiber blocks inline opening a FIFO while `main` returns.\n\n\

@@ -1,0 +1,8 @@
+// @decisions: D-2500, D-2689
+// @milestone: M6
+> import app::settings
+> settings::variable_or("CHEBY_NO_SUCH_VARIABLE", "none")
+"none" : String
+> import std::env
+> env::get("CHEBY_NO_SUCH_VARIABLE")
+None : Option<String>

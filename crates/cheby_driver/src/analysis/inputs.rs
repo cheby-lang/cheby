@@ -408,5 +408,6 @@ pub(super) fn load_module(
         hashes: SourceHashes::of(&text.bytes),
         parsed: true,
         syntax_diagnostics: own,
+        example: false,
     })
 }

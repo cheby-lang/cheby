@@ -14,6 +14,8 @@
 //! - [`package_warnings`] (C14) is the whole-package warning pass, which
 //!   the driver runs after every local module is checked, for
 //!   `cheby check` only (D-266).
+//! - [`capabilities`] finds the sites of a module that need a capability,
+//!   and checks a package's sites against its manifest (§7.8, D-2686).
 //! - [`repl::ReplSession`] checks REPL entries against their session and
 //!   keeps the session's names, redefinitions and stale types (§13.5).
 //!
@@ -29,6 +31,7 @@
 //! The front end checks every construct; what the back end cannot lower
 //! yet is reported by MIR lowering (E0038, D-480, D-510).
 
+pub mod capabilities;
 mod check;
 mod consts;
 mod decl;

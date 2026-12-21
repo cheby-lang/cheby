@@ -138,6 +138,7 @@ pub(crate) fn checkout_root(
                 hashes,
                 parsed: true,
                 syntax_diagnostics: Vec::new(),
+                example: false,
             }],
         },
         file,
@@ -573,6 +574,7 @@ impl Session {
                     hashes: SourceHashes::of(m.text.as_bytes()),
                     parsed: true,
                     syntax_diagnostics: own,
+                    example: false,
                 },
             );
             paths.push(path.clone());

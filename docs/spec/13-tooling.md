@@ -220,7 +220,7 @@ A central registry may be added later. Its introduction must not break git depen
 
 ## 13.5 REPL
 
-`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts, invariants and refined aliases as every build does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531). A session has every capability, inside a package too ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500).
+`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts, invariants and refined aliases as every build does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531). A session has every capability, inside a package too, where the package's own modules are checked with every capability and its dependencies with their own sets ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500, D-2689).
 
 ### 13.5.1 Inputs
 
@@ -495,7 +495,7 @@ The following are warnings (D-080 and the cited decisions):
 | a negative integer literal passed as a standard-library count argument                                 | D-298, D-303, D-518  |
 | imports out of the order of [§13.7](#137-formatter)                                                    | D-1953               |
 | function calls nested more than three deep                                                             | D-1954               |
-| a declared capability that the package never uses ([§7.8](07-modules-and-packages.md#78-capabilities)) | D-2512               |
+| a declared capability that the package never uses ([§7.8](07-modules-and-packages.md#78-capabilities)) | D-2512, D-2688       |
 | a grant wider than its package's capabilities, or for a package that is not in the build               | D-2512               |
 
 Function calls may nest three deep, as in `f(g(h(x)))`. The depth of a function call is one more than the depth of the deepest function call in its arguments. A constructor call adds no level, though the calls in its arguments count. A block, a closure, a local function and a `case` expression start the count again, and the stages of a pipeline are not nested in each other. A call of the fourth level is a warning, one for each outermost call, with no sure fix: moving a call out of an argument can change the order in which calls run (D-1954).

@@ -230,6 +230,9 @@ codes! {
     E0083 Error 83 CONTRACT_NAMES_HIDDEN_ITEM "contract that names an item less visible than its function or type";
     E0084 Error 84 ENSURES_ON_NEVER "`ensures` clause on a function that returns `Never`";
     E0085 Error 85 CONTRACT_ON_MAIN "contract clause on `main`";
+    // Capabilities (§7.8, D-2496, D-2507).
+    E0086 Error 86 MISSING_CAPABILITY "name of a gated standard-library function in a package that does not declare its capability";
+    E0087 Error 87 UNDECLARED_FOREIGN "foreign code in a package that does not declare `foreign`";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";
@@ -246,6 +249,7 @@ codes! {
     W0013 Warning 13 NEGATIVE_COUNT "negative integer literal passed as a standard-library count argument";
     W0014 Warning 14 IMPORT_ORDER "imports that are not in `cheby fmt`'s blocks and order";
     W0015 Warning 15 NESTED_CALLS "function calls nested more than three deep";
+    W0016 Warning 16 UNUSED_CAPABILITY "declared capability that the package never uses";
 }
 
 #[cfg(test)]
