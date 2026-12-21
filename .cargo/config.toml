@@ -12,3 +12,11 @@ xtask = "run --quiet --package xtask --"
 # does.
 [target.'cfg(target_os = "macos")']
 rustflags = ["-Csplit-debuginfo=off"]
+
+# macOS 13.3 is the oldest macOS that `cheby`, its runtime archive and the
+# executables it links run on (D-2766). rustc reads the variable for every
+# crate it builds for macOS; `force` keeps a developer's own value from
+# changing the archive. `cheby_link::native_libs` records the same version,
+# and `cargo xtask check-native-libs` checks that they agree.
+[env]
+MACOSX_DEPLOYMENT_TARGET = { value = "13.3", force = true }

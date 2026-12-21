@@ -74,9 +74,9 @@ const LINUX_GNU: &[NativeLib] = &[
     },
 ];
 
-/// The macOS minimum version of the archive: Rust's default deployment
-/// target for `aarch64-apple-darwin`.
-const MACOS_MIN_VERSION: &str = "11.0";
+/// The macOS minimum version of the archive, which `.cargo/config.toml`
+/// sets for every build of the workspace (D-1113, D-2766).
+const MACOS_MIN_VERSION: &str = "13.3";
 
 /// The host target's list, in the order the linker takes it; empty on a
 /// target without executables in M3 (D-935).

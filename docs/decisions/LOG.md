@@ -4980,10 +4980,22 @@ Plan: F13 in `docs/plan/m6-v1.md`. Spec: no change. Tree-sitter: no change. No n
 
 Goal: build the mirror on macOS, where Z3 5.5.0 does not compile for macOS 11.
 
-- **D-2765 The mirrored Z3 needs macOS 13.3**: `cargo xtask z3` builds Z3 on macOS for macOS 13.3 and later, not 11. `cheby` itself keeps macOS 11 (D-2119), and on an older macOS `cheby verify` runs the Z3 that `CHEBY_Z3` names (D-2707). Why: Z3 5.5.0 calls `std::format`, whose libc++ code needs `std::to_chars` for floating-point values, which macOS's libc++ has only from 13.3, so the first run of the mirror failed to compile for 11. Rejected: turning off libc++'s availability check, which builds an executable that fails to start on macOS before 13.3; an older Z3 on macOS alone, which gives one platform other answers (D-2704); and a static libc++, which Apple's toolchain does not ship. Apple supports neither macOS 11 nor 12. Refines D-2704.
+- ~~**D-2765 The mirrored Z3 needs macOS 13.3**: `cargo xtask z3` builds Z3 on macOS for macOS 13.3 and later, not 11. `cheby` itself keeps macOS 11 (D-2119), and on an older macOS `cheby verify` runs the Z3 that `CHEBY_Z3` names (D-2707). Why: Z3 5.5.0 calls `std::format`, whose libc++ code needs `std::to_chars` for floating-point values, which macOS's libc++ has only from 13.3, so the first run of the mirror failed to compile for 11. Rejected: turning off libc++'s availability check, which builds an executable that fails to start on macOS before 13.3; an older Z3 on macOS alone, which gives one platform other answers (D-2704); and a static libc++, which Apple's toolchain does not ship. Apple supports neither macOS 11 nor 12. Refines D-2704.~~ Superseded by D-2766.
 
 Open:
 
 - None.
 
 Plan: F13 in `docs/plan/m6-v1.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.
+
+## 2026-12-21: Cheby needs macOS 13.3
+
+Goal: one minimum macOS for `cheby`, the executables it links and the Z3 it fetches, as the user chose.
+
+- **D-2766 macOS 13.3 is the oldest macOS Cheby supports**: `cheby`, its runtime archive, the executables it links and the mirrored Z3 all need macOS 13.3 or later. `.cargo/config.toml` sets `MACOSX_DEPLOYMENT_TARGET` to 13.3 for every build of the workspace, with `force`, so no developer's value changes the archive; `cheby_link::native_libs` records 13.3, which the link line passes as `-mmacosx-version-min`; `cargo xtask check-native-libs` checks that the two agree and that rustc takes the version; and `cargo xtask z3` builds Z3 for 13.3. The bundled `lld` stays built for 11.0, which runs on 13.3, so that LLVM is not built again for a version it does not need. Why: Z3 5.5.0 calls `std::format`, whose libc++ code needs `std::to_chars` for floating-point values, which macOS's libc++ has only from 13.3, so the mirrored Z3 cannot run on older macOS. One minimum lets `cheby verify` work wherever `cheby` does, with no `CHEBY_Z3` to set, and Apple supports neither macOS 11 nor 12. The user chose this over a Z3 that needs 13.3 under a `cheby` that needs 11 (D-2765), over a static libc++ inside Z3, and over a patch of Z3's source. Supersedes D-2765. Refines D-1113, D-2119 and D-2704.
+
+Open:
+
+- None.
+
+Plan: L3's row in `docs/plan/m6-v1.md` names 13.3, and F13. Spec: no change, since the spec names no macOS version. Tree-sitter: no change. No new diagnostic code.

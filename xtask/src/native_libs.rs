@@ -6,8 +6,9 @@
 //!
 //! 1. `cargo rustc -p cheby_rt_exe --lib -- --print native-static-libs`:
 //!    the libraries of the note, in order, must be the list's names.
-//! 2. On macOS, `rustc --print deployment-target` for the host, without
-//!    `MACOSX_DEPLOYMENT_TARGET`, must be the recorded minimum version.
+//! 2. On macOS, the `MACOSX_DEPLOYMENT_TARGET` that `.cargo/config.toml`
+//!    sets for the workspace's builds must be the recorded minimum
+//!    version, and `rustc --print deployment-target` must take it (D-2766).
 //! 3. Each recorded file opens with `dlopen`.
 //!
 //! On Windows it prints that executables are M6's (D-935) and passes.
@@ -39,7 +40,7 @@ pub(crate) fn run(root: &Path) -> Result<(), String> {
         );
     }
     if cfg!(target_os = "macos") {
-        let min = deployment_target()?;
+        let min = deployment_target(root)?;
         if native_libs::macos_min_version() == Some(min.as_str()) {
             println!("ok    deployment target: {min}");
         } else {
@@ -110,17 +111,33 @@ fn printed_libs(root: &Path) -> Result<Vec<String>, String> {
     Ok(libs)
 }
 
-/// `rustc --print deployment-target`'s version for the host, without
-/// `MACOSX_DEPLOYMENT_TARGET`, as the archive is built in a clean
-/// environment.
-fn deployment_target() -> Result<String, String> {
+/// The deployment target the workspace's builds use: the
+/// `MACOSX_DEPLOYMENT_TARGET` of `.cargo/config.toml`'s `[env]`, as
+/// `rustc --print deployment-target` reads it back (D-2766).
+fn deployment_target(root: &Path) -> Result<String, String> {
+    let path = root.join(".cargo/config.toml");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let config: toml::Table =
+        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let set = config
+        .get("env")
+        .and_then(|env| env.get("MACOSX_DEPLOYMENT_TARGET"))
+        .and_then(|var| var.get("value").or(Some(var)))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| {
+            format!(
+                "{} sets no MACOSX_DEPLOYMENT_TARGET in [env]",
+                path.display()
+            )
+        })?;
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
     let out = Command::new(rustc)
         .args(["--print", "deployment-target"])
-        .env_remove("MACOSX_DEPLOYMENT_TARGET")
+        .env("MACOSX_DEPLOYMENT_TARGET", set)
         .output()
         .map_err(|e| format!("cannot run rustc: {e}"))?;
-    // `<VARIABLE>=<version>`: `MACOSX_DEPLOYMENT_TARGET=11.0` on macOS.
+    // `<VARIABLE>=<version>`: `MACOSX_DEPLOYMENT_TARGET=13.3` on macOS.
     let text = String::from_utf8_lossy(&out.stdout);
     text.trim()
         .split_once('=')

@@ -10,7 +10,7 @@
 //!    examples, tests, documentation, GMP or git hash ([`cmake_options`]).
 //!    The C++ runtime is linked statically on Linux and Windows, where the C
 //!    runtime is static too, as for `lld` (D-2598); macOS links Apple's
-//!    `libc++` and needs macOS 11 (D-2119). Linux builds it in
+//!    `libc++` and needs macOS 13.3, as `cheby` does (D-2766). Linux builds it in
 //!    `manylinux_2_28` in the release workflow, so it needs glibc 2.28. Z3's
 //!    own build runs Python 3 at configure time. Ninja is used when it is on
 //!    `PATH`.
@@ -118,7 +118,7 @@ pub(crate) fn cmake_options(target: &str) -> Vec<String> {
             .map(str::to_owned),
         );
     } else if target.contains("-apple-") {
-        // Z3 calls `std::format`, whose libc++ needs macOS 13.3 (D-2765).
+        // Z3 calls `std::format`, whose libc++ needs macOS 13.3 (D-2766).
         options.extend(
             [
                 "CMAKE_OSX_DEPLOYMENT_TARGET=13.3",

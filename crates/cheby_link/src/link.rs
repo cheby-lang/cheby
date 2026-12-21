@@ -18,7 +18,7 @@
 //!   (`-z start-stop-gc` since D-1253, so the program object's
 //!   `__start_`/`__stop_` references keep no record entries alive,
 //!   `crate::gc`); on macOS `-arch arm64 -mmacosx-version-min=<the
-//!   archive's minimum> -Wl,-dead_strip -Wl,-S` (the minimum is 11.0; no
+//!   archive's minimum> -Wl,-dead_strip -Wl,-S` (the minimum is 13.3; no
 //!   debug map).
 //! - The objects are written into a fresh private temporary directory,
 //!   each named after its module path (`hello_world.o`, `std::io.o`; the
