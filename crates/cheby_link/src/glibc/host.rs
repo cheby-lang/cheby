@@ -235,8 +235,10 @@ pub fn foreign(name: &str) -> Option<Foreign> {
 ///
 /// What does not hold.
 pub fn check_row(row: &StubSymbol, arch: Arch) -> Result<(), String> {
+    let Some(version) = row.version(arch) else {
+        return Ok(());
+    };
     let libraries = host_libraries();
-    let version = row.version(arch);
     let soname = row.library.soname(arch);
     let library = libraries
         .get(&row.library)

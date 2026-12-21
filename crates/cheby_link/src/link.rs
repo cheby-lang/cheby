@@ -359,10 +359,12 @@ pub fn stub_libraries(
             let entries: Vec<StubEntry> = glibc::STUB_SYMBOLS
                 .iter()
                 .filter(|row| row.library == library)
-                .map(|row| StubEntry {
-                    name: row.name.to_owned(),
-                    version: Some(row.version(arch).to_owned()),
-                    object_size: row.object_size,
+                .filter_map(|row| {
+                    Some(StubEntry {
+                        name: row.name.to_owned(),
+                        version: Some(row.version(arch)?.to_owned()),
+                        object_size: row.object_size,
+                    })
                 })
                 .chain(
                     foreign

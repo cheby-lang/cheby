@@ -150,17 +150,25 @@ pub struct StubSymbol {
     pub library: Library,
     /// The size of a data object, or `None` for a function.
     pub object_size: Option<u64>,
-    /// Its default version at glibc 2.28 on x86-64 and on aarch64.
+    /// Its default version at glibc 2.28 on x86-64 and on aarch64, empty
+    /// on an architecture whose glibc lacks the name.
     versions: [&'static str; 2],
 }
 
 impl StubSymbol {
-    /// Its version on `arch`.
+    /// Its version on `arch`, or `None` when glibc lacks the name there,
+    /// as x86-64's lacks `__stack_chk_guard`, which it keeps in the
+    /// thread's control block instead.
     #[must_use]
-    pub const fn version(&self, arch: Arch) -> &'static str {
-        match arch {
+    pub const fn version(&self, arch: Arch) -> Option<&'static str> {
+        let version = match arch {
             Arch::X86_64 => self.versions[0],
             Arch::Aarch64 => self.versions[1],
+        };
+        if version.is_empty() {
+            None
+        } else {
+            Some(version)
         }
     }
 }
@@ -233,6 +241,9 @@ pub const STUB_SYMBOLS: &[StubSymbol] = &[
     func("__realpath_chk", C, "GLIBC_2.4", "GLIBC_2.17"),
     func("__res_init", C, "GLIBC_2.2.5", "GLIBC_2.17"),
     func("__stack_chk_fail", C, "GLIBC_2.4", "GLIBC_2.17"),
+    // Only aarch64's loader defines it: C code built with a stack
+    // protector, such as mimalloc's on Ubuntu, reads the guard from it.
+    object("__stack_chk_guard", LOADER, 8, "", "GLIBC_2.17"),
     func("__tls_get_addr", LOADER, "GLIBC_2.3", "GLIBC_2.17"),
     func("__xpg_strerror_r", C, "GLIBC_2.3.4", "GLIBC_2.17"),
     func("__xstat64", C, "GLIBC_2.2.5", "GLIBC_2.17"),

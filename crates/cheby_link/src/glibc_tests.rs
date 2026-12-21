@@ -34,14 +34,18 @@ fn glibc_table_is_sorted_and_at_glibc_2_28() {
     for row in STUB_SYMBOLS {
         assert_eq!(stub_symbol(row.name), Some(row));
         for arch in ARCHES {
-            let version = row.version(arch);
+            let Some(version) = row.version(arch) else {
+                continue;
+            };
             assert!(at_floor(version), "{}@{version}", row.name);
             let gcc = version.starts_with("GCC_");
             assert_eq!(gcc, row.library == Library::GccS, "{}@{version}", row.name);
         }
         // aarch64 starts at glibc 2.17.
-        let aarch64 = glibc::version_numbers(row.version(Arch::Aarch64)).unwrap();
-        if aarch64.0 == "GLIBC" {
+        let aarch64 = row
+            .version(Arch::Aarch64)
+            .map(|v| glibc::version_numbers(v).unwrap());
+        if let Some(aarch64) = aarch64.filter(|v| v.0 == "GLIBC") {
             assert!(aarch64.1 >= vec![2, 17], "{}", row.name);
         }
     }
@@ -158,10 +162,12 @@ fn stubs_read_back() {
         let entries: Vec<StubEntry> = STUB_SYMBOLS
             .iter()
             .filter(|row| row.library == Library::C)
-            .map(|row| StubEntry {
-                name: row.name.to_owned(),
-                version: Some(row.version(arch).to_owned()),
-                object_size: row.object_size,
+            .filter_map(|row| {
+                Some(StubEntry {
+                    name: row.name.to_owned(),
+                    version: Some(row.version(arch)?.to_owned()),
+                    object_size: row.object_size,
+                })
             })
             .chain([StubEntry {
                 name: "arc4random_uniform".to_owned(),
