@@ -715,8 +715,9 @@ fn a_package_from_git_has_native_code() {
             ("src/main.cheby", "//! Half.\n\n/// Half of a number, rounded down.\n@external(native, \"half_of\")\npub fn half(x: Float) -> Float\n"),
         ],
     );
+    // The root grants `half` its foreign code before it adds it (D-2499).
     world.app(
-        "targets = [\"native\"]\n",
+        "targets = [\"native\"]\n\n[grants]\n\"https://packages.example/half\" = [\"foreign\"]\n",
         "//! App.\n\nimport std::io\n\nimport half\n\nfn main() {\n  let n = half::half(7.0)\n  io::println(\"{n}\")\n}\n\ntest \"half of 9\" {\n  assert half::half(9.0) == 4.0\n}\n",
     );
     world.prints(
