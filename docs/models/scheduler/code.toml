@@ -137,10 +137,9 @@ note = "A foreign call without @blocking, or a write to a stalled standard strea
 actions = ["OpStart"]
 code = [
   "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::enter_callback",
-  "crates/cheby_runtime/src/sched/fiber.rs: leave_callback",
-  "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::unpin_callback",
+  "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::leave_callback",
 ]
-note = "The dispatch of a fiber's next operation, whose own code the other groups list; its pin and unpin are a kernel callback's (D-687, D-2652)."
+note = "The dispatch of a fiber's next operation, whose own code the other groups list. A kernel callback only counts its depth on the fiber's stack and pins nothing, as `Pin` and `Unpin` do with `Fix` (D-2652, D-2697)."
 
 [[group]]
 actions = ["RootClose", "RootCloseResumed", "RootEnd", "MemberLeave", "DetachedEnd"]
