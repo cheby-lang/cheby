@@ -1,0 +1,11 @@
+// @mode: check-pass
+// @decisions: D-2512, D-2737, D-2739
+// @milestone: M6
+//! A grant for a URL that no package of the build comes from is a warning
+//! at its key in `cheby.toml`, an empty one too (§13.4).
+
+import std::io
+
+fn main() {
+  io::println("no dependency")
+}

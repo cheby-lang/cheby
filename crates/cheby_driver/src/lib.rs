@@ -77,6 +77,7 @@ pub mod examples;
 mod failures;
 mod fix;
 mod frontend;
+pub mod grants;
 mod js;
 mod load_set;
 mod native;
@@ -997,6 +998,11 @@ fn front_end_once(
         &mut out.diagnostics,
         &|path, hash| dependencies::are_cached() && skip(path, hash),
     )?;
+    // The root's grants against what its git packages declare (D-2499).
+    // They read manifests only, so they are reported after the front end,
+    // whose errors they neither stop nor hide (D-2736).
+    let warn = grants::warns(&package.manifest, &package.dependencies, &out.diagnostics);
+    let grant_diagnostics = grants::check(&package.manifest, &package.dependencies, warn);
     let mut dependency_files = package.dependencies.file_set();
     // The examples in doc comments, for `cheby test` (D-197). A warning in
     // one is not the package's, as one in a dependency is not.
@@ -1021,6 +1027,7 @@ fn front_end_once(
             return Ok(Attempt::Again);
         }
         check_clean_modules(package, mode, out);
+        out.diagnostics.extend(grant_diagnostics);
         return Ok(Attempt::Done(None));
     }
     let name = package.manifest.name.clone();
@@ -1031,6 +1038,7 @@ fn front_end_once(
     };
     // A dependency's warnings are not its user's (D-1868).
     dependencies::drop_warnings(&dependency_files, &mut out.diagnostics);
+    out.diagnostics.extend(grant_diagnostics);
     if !front.complete {
         return Ok(Attempt::Done(None));
     }

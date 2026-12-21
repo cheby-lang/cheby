@@ -1,0 +1,16 @@
+warning[W0018]: grant for `github.com/example/old`, which no package of the build comes from
+ --> tests/ui/13-tooling/grants/unused_grant/cheby.toml:6:1
+  |
+6 | "https://github.com/example/old" = ["env"]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the build
+  |
+  = help: remove the grant
+
+warning[W0018]: grant for `github.com/example/also-old`, which no package of the build comes from
+ --> tests/ui/13-tooling/grants/unused_grant/cheby.toml:7:1
+  |
+7 | "git@github.com:example/also-old.git" = []
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the build
+  |
+  = help: remove the grant
+
