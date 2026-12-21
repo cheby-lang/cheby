@@ -87,7 +87,7 @@ use cheby_diag::{Diagnostic, SourceMap};
 use cheby_iface::{DefId, Ice, ModuleId, PackageId};
 use cheby_jit::{Entry, Jit, JitError};
 use cheby_mir::EntryKind;
-use cheby_package::{Manifest, ModulePath, Target};
+use cheby_package::{Capabilities, Manifest, ModulePath, Target};
 use cheby_runtime::alloc::{Domain, RUNTIME_KINDS};
 use cheby_runtime::capture::{Capture, Chunk, Stream};
 use cheby_runtime::entry::{
@@ -2749,8 +2749,10 @@ fn self_test_package(
     let manifest_file = sources
         .add_file("cheby.toml", manifest_text.clone())
         .map_err(|_| Error::new("internal compiler error: the std test manifest".to_owned()))?;
-    let manifest = Manifest::parse(manifest_file, &manifest_text, diagnostics)
+    let mut manifest = Manifest::parse(manifest_file, &manifest_text, diagnostics)
         .ok_or_else(|| Error::from(Ice::new("the std self-test's manifest does not parse")))?;
+    // The package stands for std, which has every capability (D-2500).
+    manifest.capabilities = Capabilities::ALL;
     let hashes = crate::SourceHashes::of(text.as_bytes());
     let source = parse_file(sources, "src/main.cheby", text.into_bytes(), diagnostics)?;
     if source.has_syntax_errors {
@@ -2767,6 +2769,7 @@ fn self_test_package(
             parsed: true,
             // `test_std` uses no cache, the only reader of these.
             syntax_diagnostics: Vec::new(),
+            example: false,
         }],
     })
 }

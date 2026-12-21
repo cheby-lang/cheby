@@ -392,6 +392,7 @@ fn whole_std_package(
             hashes,
             parsed: true,
             syntax_diagnostics: Vec::new(),
+            example: false,
         }],
     })
 }
@@ -1135,6 +1136,8 @@ pub(crate) fn first_use(
             reads: Vec::new(),
             references: front.references.clone(),
             uses: crate::cache::front::UseSummary::default(),
+            // Std has every capability, so no site of it is checked (D-2500).
+            sites: Vec::new(),
         };
         let _ = at
             .store

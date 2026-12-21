@@ -21,7 +21,8 @@
 //! reads, and its summaries: what each function, constant, type's hooks
 //! and test mentions ([`ReferenceSummary`], D-967) and the package items
 //! the module uses with its own W0005 candidates ([`UseSummary`], D-516,
-//! D-965). A record ends with the SipHash-1-3 128 of its bytes, so a
+//! D-965), and the sites that need a capability ([`Site`], D-2686). A
+//! record ends with the SipHash-1-3 128 of its bytes, so a
 //! damaged one is a miss (D-960). Nothing in a key, a record or a blob
 //! holds an absolute path, a
 //! `ModuleId`, a `FileId` or an interning number (D-264): modules are
@@ -36,8 +37,9 @@ use super::wire::{Reader, Writer};
 use super::{BuildId, Hash128, Key, KeyKind};
 
 /// The version of the record's and the hint's encodings: 2 since records
-/// hold summaries (D-965, D-967).
-const VERSION: u8 = 2;
+/// hold summaries (D-965, D-967), 3 since they hold the sites that need a
+/// capability (D-2686).
+const VERSION: u8 = 3;
 
 /// An item named by its module's path and its name, as summaries name
 /// items (D-967): a top-level item by its name, a constructor or an
@@ -237,6 +239,24 @@ pub struct External {
     pub span: (u32, u32),
 }
 
+/// A place in the module that needs a capability (D-2686): what the
+/// capability check reads of a module it did not check, which
+/// `cheby_types::capabilities::CapabilitySite` is with its span stored as a
+/// byte range in the module's own file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Site {
+    /// The capability, as `cheby.toml` spells it.
+    pub capability: String,
+    /// For a gated function, its path below `std`, such as `file::open`,
+    /// and `None`; for a foreign declaration, its name and the word for
+    /// its kind.
+    pub what: String,
+    pub kind: Option<String>,
+    /// The name's or the attribute's byte range in the module's own file,
+    /// as start and length.
+    pub span: (u32, u32),
+}
+
 /// The record under `F2` (D-955, D-956).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontRecord {
@@ -256,6 +276,8 @@ pub struct FrontRecord {
     pub references: Vec<ReferenceSummary>,
     /// The module's use summary (D-516, D-965).
     pub uses: UseSummary,
+    /// The sites that need a capability, in position order (D-2686).
+    pub sites: Vec<Site>,
 }
 
 impl FrontRecord {
@@ -313,6 +335,20 @@ impl FrontRecord {
             w.str(&c.kind);
             w.u32(c.span.0);
             w.u32(c.span.1);
+        }
+        w.len(self.sites.len());
+        for site in &self.sites {
+            w.str(&site.capability);
+            w.str(&site.what);
+            match &site.kind {
+                Some(kind) => {
+                    w.u8(1);
+                    w.str(kind);
+                }
+                None => w.u8(0),
+            }
+            w.u32(site.span.0);
+            w.u32(site.span.1);
         }
     }
 
@@ -382,6 +418,22 @@ impl FrontRecord {
                 span: (r.u32()?, r.u32()?),
             });
         }
+        let mut sites = Vec::new();
+        for _ in 0..r.len()? {
+            let capability = r.str()?.to_owned();
+            let what = r.str()?.to_owned();
+            let kind = match r.u8()? {
+                0 => None,
+                1 => Some(r.str()?.to_owned()),
+                _ => return None,
+            };
+            sites.push(Site {
+                capability,
+                what,
+                kind,
+                span: (r.u32()?, r.u32()?),
+            });
+        }
         Some(Self {
             interface,
             artifact,
@@ -391,6 +443,7 @@ impl FrontRecord {
             reads,
             references,
             uses: UseSummary { uses, candidates },
+            sites,
         })
     }
 

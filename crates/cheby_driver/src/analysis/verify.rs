@@ -710,6 +710,7 @@ fn build(
             hashes,
             parsed: true,
             syntax_diagnostics: own,
+            example: false,
         });
     }
     match kind {

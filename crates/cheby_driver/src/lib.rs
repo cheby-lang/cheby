@@ -352,6 +352,9 @@ pub struct Module {
     pub parsed: bool,
     /// The phase-A diagnostics of the file, which loading reported.
     pub syntax_diagnostics: Vec<Diagnostic>,
+    /// Whether the module was made from an example in a doc comment
+    /// (D-197): its names need no capability (D-2506, D-2690).
+    pub example: bool,
 }
 
 /// The two hashes of a source file's bytes, both SipHash-1-3 with zero
@@ -1096,7 +1099,10 @@ fn check_clean_modules(mut package: Package, mode: frontend::Mode, out: &mut Che
     let example_files = out.examples.file_set();
     dependencies::drop_warnings(&dependency_files, &mut later);
     later.retain(|d| {
+        // Both are about uses in the whole package, and the empty modules
+        // have none (D-2688).
         d.code != codes::UNUSED_PACKAGE_ITEM
+            && d.code != codes::UNUSED_CAPABILITY
             && d.primary_span()
                 .is_some_and(|span| !stubs.contains(&span.file) && !held.contains(&span.file))
     });

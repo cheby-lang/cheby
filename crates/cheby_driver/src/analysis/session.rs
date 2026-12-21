@@ -856,9 +856,13 @@ impl Session {
             && !plan.substituted()
             && plan.tool.is_empty()
             && !diagnostics.iter().any(Diagnostic::is_error);
-        // Single-file mode never reports W0005 (D-1371).
+        // Single-file mode never reports W0005 (D-1371). Both W0005 and
+        // W0016 are about uses in the whole package, which an empty stand-in
+        // of a broken file does not have (D-2688).
         if !stubs.is_empty() || single {
-            diagnostics.retain(|d| d.code != codes::UNUSED_PACKAGE_ITEM);
+            diagnostics.retain(|d| {
+                d.code != codes::UNUSED_PACKAGE_ITEM && d.code != codes::UNUSED_CAPABILITY
+            });
         }
         let run = RunFiles {
             root: &self.root,
@@ -1199,6 +1203,7 @@ fn load_strict(
             hashes: SourceHashes::of(m.text.as_bytes()),
             parsed: true,
             syntax_diagnostics: own,
+            example: false,
         });
     }
     // The live run reports a dependency that cannot be read.

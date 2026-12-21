@@ -59,6 +59,7 @@ use cheby_resolve::{
     closest_name, collect_imports, cycle_diagnostic, resolve_import_targets, resolve_module,
 };
 use cheby_syntax::SyntaxTree;
+use cheby_types::capabilities::{CapabilitySite, Need};
 use cheby_types::{
     Tests, TypesInput, build_interface, check_bodies_recording, check_bodies_with, thir,
 };
@@ -716,6 +717,55 @@ fn externals(natives: &[(Box<str>, NativeBinding)], file: FileId) -> Option<Vec<
                 symbol: symbol.to_string(),
                 sig: binding.sig.clone(),
                 span: (binding.span.range.start(), binding.span.range.len()),
+            })
+        })
+        .collect()
+}
+
+/// A module's capability sites as its record stores them (D-2686), or
+/// `None` when one is not in the module's own `file`.
+fn stored_sites(sites: &[CapabilitySite], file: FileId) -> Option<Vec<front::Site>> {
+    sites
+        .iter()
+        .map(|site| {
+            let (what, kind) = match &site.need {
+                Need::Gated { function } => (function.clone(), None),
+                Need::Foreign { kind, name } => (name.clone(), Some(kind.clone())),
+            };
+            (site.span.file == file).then(|| front::Site {
+                capability: site.capability.as_str().to_owned(),
+                what,
+                kind,
+                span: (site.span.range.start(), site.span.range.len()),
+            })
+        })
+        .collect()
+}
+
+/// The capability sites of a record (D-2686), with their spans in the
+/// module's own file, or `None` when one does not read back: the module is
+/// then a miss.
+fn record_sites(sites: &[front::Site], span_cx: &SpanCx<'_>) -> Option<Vec<CapabilitySite>> {
+    sites
+        .iter()
+        .map(|site| {
+            let span = span_cx.resolve(&StoredSpan::Own {
+                start: site.span.0,
+                len: site.span.1,
+            })?;
+            let need = match &site.kind {
+                None => Need::Gated {
+                    function: site.what.clone(),
+                },
+                Some(kind) => Need::Foreign {
+                    kind: kind.clone(),
+                    name: site.what.clone(),
+                },
+            };
+            Some(CapabilitySite {
+                capability: cheby_package::Capability::parse(&site.capability)?,
+                need,
+                span,
             })
         })
         .collect()
@@ -1455,6 +1505,9 @@ struct ModuleOutput {
     /// The diagnostics of resolution and of the interface.
     early: Vec<Diagnostic>,
     natives: Vec<(Box<str>, NativeBinding)>,
+    /// The sites that need a capability, of a module outside std
+    /// (D-2686): a hit's from its record.
+    sites: Vec<CapabilitySite>,
     /// The diagnostics of the bodies.
     late: Vec<Diagnostic>,
     /// The interface hash the module published.
@@ -1615,6 +1668,7 @@ impl BuildInputs<'_> {
             syntax: Vec::new(),
             early: Vec::new(),
             natives,
+            sites: Vec::new(),
             late: Vec::new(),
             hash: Some(hash),
             checked: None,
@@ -1708,6 +1762,9 @@ impl BuildInputs<'_> {
                 },
             ));
         }
+        let Some(sites) = record_sites(&record.sites, &span_cx) else {
+            return Ok(None);
+        };
         // Not lazy (after a restart), or a warm `cheby run` or `cheby
         // test`, whose back end names every hit's items (D-1250): its
         // interface is decoded now, last.
@@ -1726,6 +1783,7 @@ impl BuildInputs<'_> {
             },
             early,
             natives,
+            sites,
             late,
             hash: Some(hash),
             checked: None,
@@ -2047,12 +2105,23 @@ impl BuildInputs<'_> {
         } else {
             None
         };
+        // What the capability check reads of the module (D-2686), from its
+        // resolution and std's interfaces alone. Std has every capability.
+        let sites = if info.package == PackageId::STD {
+            Vec::new()
+        } else {
+            cheby_types::capabilities::module_sites(&TypesInput {
+                deps: DepView::new(self.set, &deps),
+                ..types
+            })?
+        };
         let drops = resolved.external_drops();
         let js_drops = resolved.external_js_drops();
         Ok(ModuleOutput {
             syntax: late_syntax.map_or_default(<[Diagnostic]>::to_vec),
             early,
             natives,
+            sites,
             late,
             hash: iface.hash,
             checked: Some(Checked {
@@ -2454,6 +2523,9 @@ impl BuildInputs<'_> {
         let Some(externals) = externals(&output.natives, file) else {
             return Ok(None);
         };
+        let Some(sites) = stored_sites(&output.sites, file) else {
+            return Ok(None);
+        };
         let mut reads = Vec::with_capacity(checked.front_reads.len());
         for &read in &checked.front_reads {
             let Some(read_hash) = self.shared.hash(read) else {
@@ -2479,6 +2551,7 @@ impl BuildInputs<'_> {
             reads: reads.iter().map(|(path, _)| path.clone()).collect(),
             references: summaries.references.clone(),
             uses: summaries.uses.clone(),
+            sites,
         };
         let f2 = front::front_identity(f1, build, &reads);
         if store.put_record(&f2, &record.encode()).is_err() {
@@ -2778,6 +2851,7 @@ pub(crate) fn read_modules(
             hashes,
             parsed,
             syntax_diagnostics: diags,
+            example: false,
         });
     }
     Ok(modules)
@@ -3116,13 +3190,20 @@ fn run_inner(
     let const_eval_memory_limit = package.manifest.const_eval_memory_limit;
     let fiber_stack = package.manifest.fiber_stack;
     let main_stack = package.manifest.main_stack;
+    // What each package declares, for the capability check (D-2686), and
+    // the modules of doc examples, whose names need none (D-2506).
+    let mut declares = BTreeMap::from([(PackageId::LOCAL, Declares::of(&package.manifest))]);
+    let mut examples: BTreeSet<ModuleId> = BTreeSet::new();
     let mut source_hashes: Vec<Option<crate::SourceHashes>> = vec![None];
     for module in package.modules {
-        modules.add(ModuleInfo {
+        let id = modules.add(ModuleInfo {
             path: module.path,
             package: PackageId::LOCAL,
             file: Some(module.source.file),
         })?;
+        if module.example {
+            examples.insert(id);
+        }
         trees.push(module.source.syntax);
         unparsed.push(!module.parsed);
         syntax.push(module.parsed.then_some(module.syntax_diagnostics));
@@ -3136,6 +3217,7 @@ fn run_inner(
             crate::dependencies::dependency_id(at).ok_or_else(|| Ice::new("too many packages"))?;
         dependency_files.extend(dependency.files);
         dependency_roots.push((dependency.identity, dependency.root, dependency.shown));
+        declares.insert(id, Declares::of(&dependency.manifest));
         dependency_limits.insert(
             id,
             (
@@ -3494,6 +3576,8 @@ fn run_inner(
     let mut checked: Vec<Option<Checked>> = (0..len).map(|_| None).collect();
     let mut module_natives: Vec<Vec<(Box<str>, NativeBinding)>> =
         (0..len).map(|_| Vec::new()).collect();
+    // Per module: its capability sites (D-2686).
+    let mut sites: Vec<Vec<CapabilitySite>> = (0..len).map(|_| Vec::new()).collect();
     let mut built = Vec::new();
     // Per module: what it prints, its early and late diagnostics.
     let mut printed: Vec<(Vec<Diagnostic>, Vec<Diagnostic>)> =
@@ -3569,6 +3653,9 @@ fn run_inner(
         }
         if let Some(slot) = module_natives.get_mut(at) {
             *slot = output.natives;
+        }
+        if let Some(slot) = sites.get_mut(at) {
+            *slot = output.sites;
         }
         if let Some(slot) = checked.get_mut(at) {
             *slot = output.checked;
@@ -3707,6 +3794,9 @@ fn run_inner(
                 if let Some(natives) = module_natives.get_mut(at) {
                     *natives = output.natives;
                 }
+                if let Some(slot) = sites.get_mut(at) {
+                    *slot = output.sites;
+                }
             }
             if let (Some(slot), Some(s)) = (uses.get_mut(at), output.summaries) {
                 *slot = Some((s.uses, s.complete));
@@ -3768,6 +3858,18 @@ fn run_inner(
     } else {
         false
     };
+    // The capability check over the sites of every package's modules
+    // (D-2686), after the dropped-body gate, which its errors must not
+    // excuse.
+    let capabilities = capability_check(
+        &modules,
+        &built,
+        &sites,
+        &declares,
+        &examples,
+        diagnostics,
+    )?;
+    diagnostics.extend(capabilities);
     if mode == Mode::Check && every_local_built {
         diagnostics.extend(unused_package_items(
             &modules,
@@ -4214,6 +4316,78 @@ fn must_check(
     Ok(out)
 }
 
+/// What a package of the build declares, for the capability check
+/// (D-2686): its manifest's set, each name's span, and its `[native]`.
+struct Declares {
+    set: cheby_package::Capabilities,
+    spans: Vec<(cheby_package::Capability, Span)>,
+    native: Option<Span>,
+}
+
+impl Declares {
+    fn of(manifest: &cheby_package::Manifest) -> Self {
+        Self {
+            set: manifest.capabilities,
+            spans: manifest.capability_spans.clone(),
+            native: manifest.native_span,
+        }
+    }
+}
+
+/// The capability check (§7.8, D-2686): for each package of the build but
+/// std, the sites of its built modules against what its manifest
+/// declares, in build order. The modules of doc examples are left out
+/// (D-2506, D-2690). W0016 is given in the local package alone (D-1868),
+/// and only when every module of it was built and none has an error
+/// among `diagnostics`, since a name that did not resolve may be the use
+/// (D-2688).
+fn capability_check(
+    modules: &ModuleTable,
+    built: &[ModuleId],
+    sites: &[Vec<CapabilitySite>],
+    declares: &BTreeMap<PackageId, Declares>,
+    examples: &BTreeSet<ModuleId>,
+    diagnostics: &[Diagnostic],
+) -> Result<Vec<Diagnostic>, Ice> {
+    let mut out = Vec::new();
+    let built_set: BTreeSet<ModuleId> = built.iter().copied().collect();
+    for (&package, declared) in declares {
+        let own = |id: &ModuleId| {
+            !examples.contains(id) && modules.get(*id).is_some_and(|info| info.package == package)
+        };
+        let mut found = Vec::new();
+        for id in built.iter().filter(|id| own(id)) {
+            found.extend(get(sites, *id)?);
+        }
+        let warn = package == PackageId::LOCAL && {
+            let all_built = modules
+                .iter()
+                .map(|(id, _)| id)
+                .filter(own)
+                .all(|id| built_set.contains(&id));
+            let files: BTreeSet<FileId> = modules
+                .iter()
+                .filter(|(id, _)| own(id))
+                .filter_map(|(_, info)| info.file)
+                .collect();
+            let errored = diagnostics.iter().any(|d| {
+                d.is_error() && d.primary_span().is_some_and(|span| files.contains(&span.file))
+            });
+            all_built && !errored
+        };
+        out.extend(cheby_types::capabilities::package_diagnostics(
+            cheby_types::capabilities::Declared {
+                set: declared.set,
+                spans: &declared.spans,
+                native: declared.native,
+                warn,
+            },
+            found.into_iter(),
+        ));
+    }
+    Ok(out)
+}
+
 /// W0005 over the use summary of every module of `package`, the local
 /// package or, in std's self-test, std (D-516, D-965, D-1957): each
 /// package-visible candidate that no module of the package uses. Nothing
@@ -4424,6 +4598,7 @@ mod tests {
                     hashes: crate::SourceHashes::of(text.as_bytes()),
                     parsed: true,
                     syntax_diagnostics: own,
+                    example: false,
                 };
                 modules.insert(m.path.to_owned(), module);
             }

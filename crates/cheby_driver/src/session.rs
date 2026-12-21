@@ -84,7 +84,7 @@ use cheby_mir::{
     Defs, EntryKind, EntryRequest, LowerCx, MirModule, MirOptions, Program, count_and_check_with,
     lower_entries, lower_items, lower_items_late_bound, lower_tests,
 };
-use cheby_package::{MANIFEST_FILE, Manifest, ModulePath, Target, Targets};
+use cheby_package::{Capabilities, MANIFEST_FILE, Manifest, ModulePath, Target, Targets};
 use cheby_resolve::repl::{Entered, SessionScope};
 use cheby_resolve::{
     Lookup, ModuleLookup, ResolveInput, ResolvedModule, StdCatalog, StdItems, closest_name,
@@ -391,6 +391,12 @@ impl Session {
         else {
             return Ok(Start::Failed(render(&mut diagnostics, &sources)));
         };
+        // A session has every capability, inside a package too, so the
+        // package's own modules are checked with every one here and with
+        // their manifest's by `cheby check` (D-2500, D-2689). Its
+        // dependencies keep theirs.
+        package.manifest.capabilities = Capabilities::ALL;
+        package.manifest.capability_spans.clear();
         let (std_module, synthetic) = std_module(&package, &mut sources, &mut diagnostics)?;
         let ast = synthetic_import(&std_module)?;
         package.modules.push(std_module);
@@ -3235,11 +3241,15 @@ pub(crate) fn synthetic_manifest(
     let file = sources
         .add_file(format!("<{name}>/{MANIFEST_FILE}"), text.as_str())
         .map_err(|e| Error::new(e.to_string()))?;
-    Manifest::parse(file, &text, diagnostics).ok_or_else(|| {
+    let mut manifest = Manifest::parse(file, &text, diagnostics).ok_or_else(|| {
         Error::new(format!(
             "internal compiler error: the synthetic manifest of `{name}`"
         ))
-    })
+    })?;
+    // A single file has every capability, as a REPL session does, and
+    // declares none in a list that W0016 could read (D-2500, D-2689).
+    manifest.capabilities = Capabilities::ALL;
+    Ok(manifest)
 }
 
 /// The synthetic module of the session's package that imports every
@@ -3267,6 +3277,7 @@ fn std_module(
             parsed: true,
             // The REPL uses no cache (D-964), the only reader of these.
             syntax_diagnostics: Vec::new(),
+            example: false,
         },
         file,
     ))

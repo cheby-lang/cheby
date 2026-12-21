@@ -19,7 +19,7 @@ use crate::{Tests, TypesInput};
 /// A written path, or a name that is not a path (the root of an
 /// interpolation, a punned field initializer), with its resolution.
 #[derive(Clone, Debug)]
-pub(super) struct PathUse {
+pub(crate) struct PathUse {
     pub res: Res,
     /// The path or the name, without trivia.
     pub span: Span,
@@ -162,7 +162,7 @@ fn owner_of(ranges: &[(TextRange, DefIndex)], range: TextRange) -> Option<DefInd
     clippy::iter_over_hash_type,
     reason = "the uses are sorted before they are returned"
 )]
-pub(super) fn path_uses(input: &TypesInput<'_>) -> Result<Vec<PathUse>, Ice> {
+pub(crate) fn path_uses(input: &TypesInput<'_>) -> Result<Vec<PathUse>, Ice> {
     let ranges = item_ranges(input);
     let mut out = Vec::new();
     for (&node, &res) in &input.resolved.sig_paths {

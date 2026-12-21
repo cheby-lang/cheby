@@ -43,7 +43,7 @@ mod imports;
 mod items;
 mod locals;
 mod order;
-mod uses;
+pub(crate) mod uses;
 
 #[cfg(test)]
 mod tests;
