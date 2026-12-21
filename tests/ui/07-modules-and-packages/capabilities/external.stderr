@@ -1,0 +1,24 @@
+error[E0087]: foreign type `Handle` needs the capability `foreign`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/external.cheby:10:1
+   |
+10 | @external(native, "app_handle_close")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ foreign code
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["foreign"]`
+
+error[E0087]: foreign function `open` needs the capability `foreign`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/external.cheby:13:1
+   |
+13 | @external(native, "app_handle_open")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ foreign code
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["foreign"]`
+
+error[E0087]: foreign function `now` needs the capability `foreign`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/external.cheby:18:1
+   |
+18 | @external(js, "./clock.mjs", "now")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ foreign code
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["foreign"]`
+

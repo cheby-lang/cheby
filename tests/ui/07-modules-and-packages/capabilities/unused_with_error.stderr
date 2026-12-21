@@ -1,0 +1,8 @@
+error[E0042]: `enw` is not imported
+  --> tests/ui/07-modules-and-packages/capabilities/unused_with_error.cheby:12:15
+   |
+12 |   io::println(enw::get("HOME"))
+   |               ^^^
+   |
+   = note: every module must be imported before use (§7.5)
+

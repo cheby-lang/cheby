@@ -3035,6 +3035,17 @@ mod runner_tests {
     /// holds [`HELPERS`], then `body`, compiled with every test selected,
     /// to run on `threads` workers.
     fn program(name: &str, imports: &str, body: &str, threads: usize) -> (PathBuf, TestProgram) {
+        program_declaring(name, "", imports, body, threads)
+    }
+
+    /// [`program`], whose manifest declares `capabilities` (D-2496).
+    fn program_declaring(
+        name: &str,
+        capabilities: &str,
+        imports: &str,
+        body: &str,
+        threads: usize,
+    ) -> (PathBuf, TestProgram) {
         let dir = std::env::temp_dir().join(format!("cheby_runner_{}_{name}", std::process::id()));
         if dir.exists() {
             std::fs::remove_dir_all(&dir).unwrap();
@@ -3042,7 +3053,7 @@ mod runner_tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("cheby.toml"),
-            "name = \"app\"\nversion = \"0.1.0\"\n",
+            format!("name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [{capabilities}]\n"),
         )
         .unwrap();
         let source = format!(
@@ -3326,8 +3337,9 @@ mod runner_tests {
              test \"b runs until a has ended\" {{\n  assert wait_for_marker(12000)\n}}\n",
             marker = marker.display(),
         );
-        let (dir, program) = program(
+        let (dir, program) = program_declaring(
             "deadlock",
+            "\"file-read\"",
             "import std::channel\nimport std::io\n",
             &body,
             2,
@@ -3953,6 +3965,11 @@ mod failure_file_tests {
              Nil\n    }}\n    False => Nil\n  }}\n  assert n < 100\n}}\n",
             marker = marker.to_str().unwrap()
         );
+        std::fs::write(
+            dir.join("cheby.toml"),
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"file-read\"]\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("src/main.cheby"), source).unwrap();
         let (report, out) = run(&dir);
         assert_eq!(report.exit_status(), 1, "{out}");

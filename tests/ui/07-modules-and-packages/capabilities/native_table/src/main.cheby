@@ -1,0 +1,16 @@
+// @mode: check-fail
+// @decisions: D-2507, D-2687
+// @milestone: M6
+//! A package with a `[native]` table needs the capability `foreign`,
+//! whose error is at the table's key, beside the one at each `@external`
+//! (§7.8, §12.5.4).
+
+import std::int
+import std::io
+
+@external(native, "app_twice")
+fn twice(n: Int) -> Int
+
+fn main() {
+  io::println(int::show(twice(21)))
+}

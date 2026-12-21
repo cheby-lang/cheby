@@ -1,0 +1,18 @@
+// @mode: check-fail
+// @decisions: D-2505, D-2686
+// @milestone: M6
+// @flags: --target native
+//! A name in an item marked `@target(js)` counts when the package is
+//! checked for `native` alone, so a package has one set (§7.8).
+
+import std::env
+import std::io
+
+@target(js)
+pub fn home() -> Option<String> {
+  env::get("HOME")
+}
+
+fn main() {
+  io::println("hello")
+}

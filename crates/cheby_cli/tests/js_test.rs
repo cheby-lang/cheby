@@ -209,6 +209,10 @@ test \"calls JavaScript\" {
 fn a_host_that_ends_fails_its_test() {
     let Some(package) = Package::new(&[
         (
+            "cheby.toml",
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+        ),
+        (
             "src/main.cheby",
             "import std::io
 
@@ -299,6 +303,10 @@ test \"{name}\" {{
     };
     let (computes, waits) = (module("computes"), module("waits"));
     let Some(package) = Package::new(&[
+        (
+            "cheby.toml",
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+        ),
         ("src/main.cheby", &computes),
         (
             "src/other.cheby",

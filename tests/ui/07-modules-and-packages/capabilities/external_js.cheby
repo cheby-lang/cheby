@@ -1,0 +1,16 @@
+// @mode: check-fail
+// @decisions: D-2507, D-2687
+// @milestone: M6
+// @flags: --target js
+//! An `@external` declaration for `js` needs the capability `foreign` when
+//! the package is checked for `js` too (§7.8, §12.5).
+
+import std::io
+
+@external(js, "./clock.mjs", "now")
+fn now() -> Int
+
+fn main() {
+  let at = now()
+  io::println("{at}")
+}

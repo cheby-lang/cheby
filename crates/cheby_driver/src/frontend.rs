@@ -3861,14 +3861,8 @@ fn run_inner(
     // The capability check over the sites of every package's modules
     // (D-2686), after the dropped-body gate, which its errors must not
     // excuse.
-    let capabilities = capability_check(
-        &modules,
-        &built,
-        &sites,
-        &declares,
-        &examples,
-        diagnostics,
-    )?;
+    let capabilities =
+        capability_check(&modules, &built, &sites, &declares, &examples, diagnostics)?;
     diagnostics.extend(capabilities);
     if mode == Mode::Check && every_local_built {
         diagnostics.extend(unused_package_items(
@@ -4371,7 +4365,9 @@ fn capability_check(
                 .filter_map(|(_, info)| info.file)
                 .collect();
             let errored = diagnostics.iter().any(|d| {
-                d.is_error() && d.primary_span().is_some_and(|span| files.contains(&span.file))
+                d.is_error()
+                    && d.primary_span()
+                        .is_some_and(|span| files.contains(&span.file))
             });
             all_built && !errored
         };

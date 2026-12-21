@@ -173,6 +173,48 @@ fn main() {
     );
 }
 
+/// A lone file has every capability (D-2500, D-2689): it names gated
+/// functions and declares foreign code with no manifest, and no warning
+/// says that a capability is unused.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
+)]
+fn a_lone_file_has_every_capability() {
+    let source = "//! Reads the environment and a file.
+
+import std::env
+import std::io
+
+@target(js)
+@external(js, \"./clock.mjs\", \"now\")
+pub fn now() -> Int
+
+fn main() {
+  case env::get(\"CHEBY_NO_SUCH_VARIABLE\") {
+    Some(_) => io::println(\"set\")
+    None => io::println(\"unset\")
+  }
+  case io::read_file(\"cheby-no-such-file.txt\") {
+    Ok(_) => io::println(\"read\")
+    Err(_) => io::println(\"no file\")
+  }
+}
+";
+    let dir = Dir::new(&[("probe.cheby", source)]);
+    let check = dir.cheby(&["check", "probe.cheby"]);
+    assert_eq!((check.status, check.stderr.as_str()), (Some(0), ""));
+    let run = dir.cheby(&["run", "probe.cheby"]);
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (Some(0), "unset\nno file\n", "")
+    );
+    // From standard input too.
+    let piped = dir.cheby_in("", &["check", "-"], Some(source));
+    assert_eq!((piped.status, piped.stderr.as_str()), (Some(0), ""));
+}
+
 /// `-` reads the source from standard input, shown as `<stdin>`; `--fix`
 /// has nothing to write to there, and `cheby test` does not take it.
 #[test]

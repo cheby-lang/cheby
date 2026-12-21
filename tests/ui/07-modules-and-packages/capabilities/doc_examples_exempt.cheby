@@ -1,0 +1,24 @@
+// @mode: run-pass
+// @command: test
+// @decisions: D-2506, D-2690
+// @milestone: M6
+//! Names inside an example of a doc comment need no capability, the
+//! example's own items included (§7.8, §13.10.1).
+
+/// Greets `name`.
+///
+/// ```cheby
+/// import std::env
+///
+/// fn who() -> String {
+///   case env::get("CHEBY_NO_SUCH_VARIABLE") {
+///     Some(name) => name
+///     None => "ada"
+///   }
+/// }
+///
+/// assert ui_test::greeting(who()) == "hello, ada"
+/// ```
+pub fn greeting(name: String) -> String {
+  "hello, {name}"
+}

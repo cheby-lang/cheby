@@ -359,7 +359,7 @@ fn e0055_runtime_exports_outside_std() {
     let root = Dir::new("e0055");
     root.write(
         "cheby.toml",
-        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
+        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
     );
     root.write(
         "src/main.cheby",

@@ -1,0 +1,25 @@
+// @mode: run-pass
+// @command: test
+// @decisions: D-2506, D-2686
+// @milestone: M6
+//! Names inside `test` blocks need no capability, so a package that
+//! declares none tests with gated functions (§7.8).
+
+import std::env
+import std::io
+
+pub fn greeting(name: String) -> String {
+  "hello, {name}"
+}
+
+test "reads no variable" {
+  assert env::get("CHEBY_NO_SUCH_VARIABLE") == None
+  assert greeting("ada") == "hello, ada"
+}
+
+test "reads no file" {
+  case io::read_file("cheby-no-such-file.txt") {
+    Ok(_) => panic as "the file exists"
+    Err(_) => Nil
+  }
+}

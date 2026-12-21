@@ -1,0 +1,13 @@
+// @mode: check-fail
+// @decisions: D-2688
+// @milestone: M6
+// @capabilities: env
+//! The warning on an unused capability is not given while a module of the
+//! package has an error, since a name that did not resolve may be its use
+//! (§7.8).
+
+import std::io
+
+fn main() {
+  io::println(enw::get("HOME"))
+}

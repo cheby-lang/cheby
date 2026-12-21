@@ -1039,13 +1039,14 @@ fn front_summary_round_trip() {
 }
 
 /// The record's encoding with summaries is fixed: this constant changes
-/// only with the encoding (version 2), never with the process (D-264).
+/// only with the encoding (version 3, D-2686), never with the process
+/// (D-264).
 #[test]
 fn front_summary_stability() {
     let bytes = summary_record().encode();
     assert_eq!(
         Hash128::of(&bytes).to_hex(),
-        "44f7e2de65392dc92ed288a925b511fb"
+        "ffbe69f46b81602f2dd465eba195ddeb"
     );
 }
 

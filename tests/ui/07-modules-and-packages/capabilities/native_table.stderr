@@ -1,0 +1,16 @@
+error[E0087]: `[native]` needs the capability `foreign`, which the package does not declare
+ --> tests/ui/07-modules-and-packages/capabilities/native_table/cheby.toml:6:2
+  |
+6 | [native]
+  |  ^^^^^^ native code
+  |
+  = help: declare it in `cheby.toml`: `capabilities = ["foreign"]`
+
+error[E0087]: foreign function `twice` needs the capability `foreign`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/native_table/src/main.cheby:11:1
+   |
+11 | @external(native, "app_twice")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ foreign code
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["foreign"]`
+

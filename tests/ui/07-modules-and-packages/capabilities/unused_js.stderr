@@ -1,0 +1,8 @@
+warning[W0016]: unused capability `process`: no name of the package needs it
+ --> cheby.toml:3:24
+  |
+3 | capabilities = ["env", "process"]
+  |                        ^^^^^^^^^ never used
+  |
+  = help: remove it from `capabilities`
+
