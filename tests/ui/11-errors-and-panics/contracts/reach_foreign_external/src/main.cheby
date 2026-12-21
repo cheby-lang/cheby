@@ -17,7 +17,6 @@ fn audit(n: Int) -> Bool {
 fn next_port(port: Int) -> Int
   ensures result => audit(result)
 
-@target(native)
 fn main() {
   let port = next_port(80)
   io::println("{port}")

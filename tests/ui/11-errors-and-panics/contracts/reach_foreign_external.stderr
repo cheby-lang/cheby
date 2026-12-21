@@ -1,13 +1,5 @@
-error[E0087]: foreign function `next_port` needs the capability `foreign`, which the package does not declare
-  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_external.cheby:16:1
-   |
-16 | @external(native, "app_next_port")
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ foreign code
-   |
-   = help: declare it in `cheby.toml`: `capabilities = ["foreign"]`
-
 error[E0089]: `ensures` clause that can reach a foreign function
-  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_external.cheby:18:21
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_external/src/main.cheby:18:21
    |
 18 |   ensures result => audit(result)
    |                     ^^^^^^^^^^^^^ `audit` can reach the foreign function `io::println`
