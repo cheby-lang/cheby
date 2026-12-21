@@ -1,12 +1,13 @@
 # The scheduler's TLA+ model
 
-`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616).
+`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616). The constant `Fix` turns on H2's fix of D-1321's limits, which the code does not have yet (D-2652 to D-2656).
 
 Run every check, or the ones whose name contains a filter:
 
 ```sh
 cargo xtask tla                     # all checks, 20 to 40 minutes on 3 cores
 cargo xtask tla scheduler/limit     # the variants of D-1321's limits
+cargo xtask tla scheduler/fix       # the same scenarios with H2's fix
 cargo xtask tla --list              # the checks and what each expects
 ```
 
@@ -45,8 +46,12 @@ A check's first line says what TLC must find. The command fails when a pass chec
 | `limit-runnext`            | violation `Progress`          | The first limit without a pin: a fiber in the blocked worker's runnext slot waits too (D-2618)             |
 | `limit-pool-cap`           | violation `Progress`          | D-1321's second limit: at the thread cap a job waits for a later job                                       |
 | `limit-pool-refused`       | violation `Progress`          | The second limit after a refused thread: a job queues behind the running job that waits for it             |
+| `fix-pinned`               | pass                          | `limit-pinned` with the fix: nothing pins Root, and the monitor moves it off the blocked worker            |
+| `fix-runnext`              | pass                          | `limit-runnext` with the fix: the monitor moves the fiber in the blocked worker's runnext slot             |
+| `fix-pool-cap`             | pass                          | `limit-pool-cap` with the fix: with no cap, b's job starts a thread of its own; only `Progress`, for time  |
+| `fix-pool-refused`         | pass                          | `limit-pool-refused` with the fix: a refused job runs alone, inline; only `Progress`, for time             |
 
-Each scenario has two workers, the smallest runtime where a fiber can be stolen and can wait behind a blocked worker, and two or three fibers. The checks do not use symmetry, which TLC does not support for liveness.
+Every check but the four `fix-` ones sets `Fix = FALSE`, the protocol of the code as it is (D-2656). Each scenario has two workers, the smallest runtime where a fiber can be stolen and can wait behind a blocked worker, and two or three fibers. The checks do not use symmetry, which TLC does not support for liveness.
 
 ## What D-1321's limits look like in the model
 
@@ -55,6 +60,17 @@ Both limits are counterexamples to `Progress`, and no detector report ends them:
 - **First limit** (`limit-pinned`). Root is pinned by a kernel callback (D-687) and waits in a receive. Fiber x, on Root's worker, sends: the wake pushes Root to that worker's targeted queue (`Shared::push_targeted`), and x then blocks the worker in a call without `@blocking` that waits for what Root does next. The other worker parks, since the targeted queue is not its to take. No count is pending, but Root is runnable, so the detector's look fails and nothing is reported.
 - **First limit, unpinned** (`limit-runnext`, D-2618). The same with no pin. The send's wake puts Root in the sender's runnext slot (`Shared::place_runnable` with `Where::Next`), which a send fills without notifying a parked worker when the slot was empty, and which no other worker steals. Only the blocking paths call `hand_off_before_blocking`, so a foreign call without `@blocking` or a write to a stalled standard stream strands the fiber in the slot, as with a pin. D-1321 names only pinned fibers.
 - **Second limit** (`limit-pool-cap`, `limit-pool-refused`). Fiber a's job waits for an event that fiber b's later job makes. With one thread (the cap reached), b's job waits in the pool's queue behind a's, which waits for it. With room for two but a refused second thread while a's thread runs, b's job stays queued behind the running one (D-817 hands jobs back only when no thread runs). The pool count stays above zero, so the detector never reports.
+
+## H2's fix
+
+H2's session designs the fix (D-2652 to D-2655, [ADR-0113](../../adr/0113-no-pins-and-a-pool-without-a-cap.md)), and `Fix` models it (D-2656):
+
+- **No pins** (D-2652). A kernel callback pins nothing, so `Pin` only marks where the callback starts, and every fiber is placed as an unpinned one.
+- **The monitor's move** (D-2653). `MRetake` takes the fiber in the runnext slot of a worker that runs a fiber to the global queue, and wakes a parked worker if nobody searches. The code does it at a look 10 ms into the run; the model lets it happen at any step of the run, with weak fairness, which allows more behaviors than the code has.
+- **A pool without a cap** (D-2654). A job that finds no idle thread starts one of its own and is handed to it. `PoolCap` is then only the room the model has for threads, and an assertion fails if a scenario needs more.
+- **A refusal hands back one job** (D-2655). The refused job alone runs inline on its fiber's worker, after the hand-off, whatever other threads run.
+
+With the fix, `limit-pinned` and `limit-runnext` end because another worker takes Root from the global queue, and the pool's two because b's job never waits behind a's. The limit checks keep `Fix = FALSE`, so they still reproduce the limits. When H3 has built the fix, the pass checks and the mutations take `Fix = TRUE` (D-2657).
 
 ## What each action models
 
@@ -77,6 +93,7 @@ Both limits are counterexamples to `Progress`, and no detector report ends them:
 | `TFire`, `TLock`, `TReach`, `TWake`, `TPush`, `TDec`              | `ScopeTimer::fire`, `cancel::reach`, `wake_won`, the timer count after `fire` (D-860)                           |
 | `ThTake`, `ThExit`, `ThRun`, `ThWake`, `ThPush`, `ThRelease`      | a pool thread: `Completion::complete`, `blocking::wakes_nothing`, `PoolPending::release`, `blocking::leave`     |
 | `MLook`, `MPass`, `MCount`, `MCollect`                            | `sched/deadlock.rs`: `look`, `survey`'s two passes, the counts, `collect`'s re-check                            |
+| `MRetake`                                                         | with `Fix`, the monitor's move of D-2653 in `sched/monitor.rs`'s look at a worker                               |
 | `HWait`, `HReach`, `HWake`, `HPush`, `HTeardown`                  | `Runtime::finish`, the teardown of the detached group (D-786, D-804)                                            |
 | `HStop`, `HJoin`                                                  | `Runtime::stop`, `join_workers`, `blocking::poll_stop` (D-815)                                                  |
 
