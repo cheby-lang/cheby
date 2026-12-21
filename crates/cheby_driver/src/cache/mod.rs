@@ -69,6 +69,7 @@ use siphasher::sip128::{Hasher128 as _, SipHasher13};
 pub use key::{BuildKind, Key, KeyBuilder, KeyKind, Settings};
 pub use location::{CacheEnv, Fallback, cache_root};
 pub use log::CacheLog;
+pub(crate) use store::SOLVER_DIR;
 pub use store::Store;
 pub(crate) use store::StoreShare;
 pub use trim::TrimReport;

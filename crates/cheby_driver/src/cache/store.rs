@@ -68,6 +68,10 @@ pub(crate) const RUNTIME_DIR: &str = "runtime";
 /// Where the `lld` embedded in `cheby` is written, one directory per hash
 /// of its bytes (D-2600). Trimming never enters it, as `runtime/`.
 pub(crate) const LINKER_DIR: &str = cheby_link::linker::CACHE_DIR;
+/// Where `cheby verify` keeps the solver it fetched, one directory per
+/// version, platform and sum (D-2707). Trimming never enters it, as
+/// `runtime/`.
+pub(crate) const SOLVER_DIR: &str = "solver";
 
 /// A read touches an entry older than this (D-961).
 const TOUCH_AFTER: Duration = Duration::from_hours(1);

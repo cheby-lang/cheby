@@ -88,10 +88,12 @@ pub mod session;
 mod std_cache;
 pub mod std_lib;
 mod test;
+mod verify;
 mod warm_keys;
 
 pub use aot::{BuildOptions, BuildOutcome, build_cached, build_cached_with, build_target};
 pub use cheby_mir::Profile;
+pub use cheby_package::VerifyLevel;
 pub use cheby_package::{EXTENSION, is_valid_name, module_file, suggest_name};
 pub use cheby_package::{Kind, Target};
 pub use fix::{AppliedFix, apply_fixes};
@@ -105,6 +107,7 @@ pub use test::{
     TestOutcome, TestProgram, TestReport, TestResult, prepare_test, prepare_test_cached,
     prepare_test_page_cached, test_std, test_std_in,
 };
+pub use verify::{VerifyPlan, VerifyStart, verify_plan};
 
 /// What a command reads and writes in the build cache (D-956 to D-965):
 /// the store, the lookup log of `CHEBY_CACHE_LOG` (D-973), and whether
@@ -168,6 +171,14 @@ impl Cache {
             reads: std::env::var_os("CHEBY_DUMP_DIR").is_none(),
             counts: Arc::default(),
         }
+    }
+
+    /// `v1/solver/` in the cache, where `cheby verify` keeps the solver it
+    /// fetched, one directory per version, platform and sum (D-2707).
+    /// Trimming never enters it, as `runtime/` and `linker/`.
+    #[must_use]
+    pub fn solver_dir(&self) -> PathBuf {
+        self.store.layout_dir().join(cache::SOLVER_DIR)
     }
 
     /// Adds a front end's parsed and checked package modules to the

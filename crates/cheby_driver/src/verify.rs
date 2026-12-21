@@ -1,0 +1,107 @@
+//! What `cheby verify` reads before it proves (§13.14.2): the manifest's
+//! `[verify]` and the module paths of the command line (D-2571, D-2708,
+//! D-2709).
+//!
+//! - Without a `[verify]` table the command is a tool error that names the
+//!   table, so verification is opt-in (D-2349, D-2571).
+//! - A path of `modules` that names no module of `src/` is a tool error
+//!   with the message of `cheby run` (D-464, D-2708): the manifest cannot
+//!   tell, since it does not read `src/`.
+//! - A module path of the command line must be one of `modules`. A
+//!   malformed path, one that names no module and one of a module that is
+//!   not verified are tool errors (D-2571).
+//!
+//! A manifest with errors gives [`VerifyStart::ManifestErrors`]: the
+//! command's check reports them as `cheby check` does.
+
+use std::path::Path;
+
+use cheby_package::{Manifest, ModulePath, VerifyLevel};
+
+use crate::{Error, Target, parse_module_path};
+
+/// What `cheby verify` proves in a run (D-2571).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyPlan {
+    /// `[verify] level` (D-2347).
+    pub level: VerifyLevel,
+    /// The target whose integer range bounds overflow at the strict level,
+    /// and the one the package is checked for; `None` at the first level,
+    /// where the package is checked for every target it has.
+    pub target: Option<Target>,
+    /// The verified modules this run proves, in the order of `modules`:
+    /// those the command line names, or every one without a path.
+    pub modules: Vec<String>,
+}
+
+/// How `cheby verify` starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VerifyStart {
+    /// The manifest has errors, which a check of the package reports.
+    ManifestErrors,
+    /// The manifest is valid and names what to prove.
+    Plan(VerifyPlan),
+}
+
+/// The plan of `cheby verify [module_path…]` for the package at `root`,
+/// with `requested` the paths of the command line (D-2571, D-2708).
+///
+/// # Errors
+///
+/// A tool error for a manifest that cannot be read, a manifest without
+/// `[verify]`, a verified module that is not in `src/`, and a path of the
+/// command line that is malformed, names no module, or names a module
+/// that `modules` leaves out.
+pub fn verify_plan(root: &Path, requested: &[String]) -> Result<VerifyStart, Error> {
+    let mut sources = cheby_diag::SourceMap::new();
+    let mut diagnostics = Vec::new();
+    let manifest = Manifest::load(root, &mut sources, &mut diagnostics)?;
+    let manifest = match manifest {
+        Some(manifest) if !diagnostics.iter().any(cheby_diag::Diagnostic::is_error) => manifest,
+        _ => return Ok(VerifyStart::ManifestErrors),
+    };
+    let Some(verify) = manifest.verify else {
+        return Err(Error::new(
+            "`cheby verify` needs a `[verify]` table in `cheby.toml` that names the modules \
+             to prove, such as `modules = [\"app::billing\"]`"
+                .replace("app", &manifest.name),
+        ));
+    };
+    // Module discovery reports bad file names as diagnostics, which the
+    // check reports again; here only the paths matter.
+    let mut ignored = Vec::new();
+    let found: Vec<ModulePath> = cheby_package::discover(root, &manifest.name, &mut ignored)?
+        .into_iter()
+        .map(|module| module.path)
+        .collect();
+    let exists = |text: &str| parse_module_path(text).is_some_and(|path| found.contains(&path));
+    if let Some(missing) = verify.modules.iter().find(|module| !exists(module)) {
+        return Err(Error::new(format!(
+            "there is no module `{missing}` in this package, which `[verify]` names in \
+             `modules`"
+        )));
+    }
+    let mut modules = Vec::new();
+    for text in requested {
+        if parse_module_path(text).is_none() {
+            return Err(Error::new(format!("`{text}` is not a module path")));
+        }
+        if !verify.modules.contains(text) {
+            return Err(Error::new(if exists(text) {
+                format!("module `{text}` is not verified: `[verify]` leaves it out of `modules`")
+            } else {
+                format!("there is no module `{text}` in this package")
+            }));
+        }
+    }
+    for module in &verify.modules {
+        if requested.is_empty() || requested.contains(module) {
+            modules.push(module.clone());
+        }
+    }
+    Ok(VerifyStart::Plan(VerifyPlan {
+        level: verify.level,
+        target: verify.target,
+        modules,
+    }))
+}

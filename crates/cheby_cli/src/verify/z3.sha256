@@ -1,0 +1,8 @@
+# The SHA-256 of each asset of Z3's mirror, the release `z3-<version>` of
+# cheby-lang/cheby (D-2540, D-2705), in the form of `SHA256SUMS`: a sum, two
+# spaces and the asset's name, `z3-<version>-<platform>.tar.gz`. `cheby verify`
+# fetches only an asset whose sum is here, so a platform without a line cannot
+# fetch its solver. The release workflow publishes the mirror once per version
+# of Z3, attested, and fails a stable release while a line is missing or
+# differs from the mirror (D-2706). Copy the lines from the mirror's
+# `SHA256SUMS` after `gh attestation verify` has checked its assets.
