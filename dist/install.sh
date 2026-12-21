@@ -94,11 +94,11 @@ if [ "$os" = unknown-linux-gnu ]; then
       major=${glibc%%.*}
       minor=${glibc#*.}
       minor=${minor%%.*}
-      if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 28 ]; }; then
-        fail "this system has glibc $glibc, and the release needs glibc 2.28 or newer"
+      if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 36 ]; }; then
+        fail "this system has glibc $glibc, and the release needs glibc 2.36 or newer"
       fi
       ;;
-    *) fail "the release needs glibc 2.28 or newer, and this system has none (systems with musl, such as Alpine, are not supported)" ;;
+    *) fail "the release needs glibc 2.36 or newer, and this system has none (systems with musl, such as Alpine, are not supported)" ;;
   esac
 fi
 target=$arch-$os

@@ -5082,3 +5082,15 @@ Open:
 - None.
 
 Plan: L3's row in `docs/plan/m6-v1.md` names 13.3, and F13. Spec: no change, since the spec names no macOS version. Tree-sitter: no change. No new diagnostic code.
+
+## 2026-12-21: Cheby needs glibc 2.36
+
+Goal: one minimum glibc under which every example runs, as the user chose.
+
+- **D-2767 glibc 2.36 is the oldest glibc Cheby supports**: On Linux, `cheby`, its runtime and the executables it links are supported on glibc 2.36 and later. `dist/install.sh` refuses an older glibc, the README says 2.36, and the release's smoke test and `z3-check` run on Debian 12, which has glibc 2.36, on both architectures. The smoke test now runs example 010 as well. Builds still run in `manylinux_2_28`, and the stubs keep glibc 2.28's versions (D-2473, D-2755), so an executable binds no symbol newer than 2.28 unless a foreign function asks for one (D-2761). That only makes it run on more systems than promised, and changing the stubs would be work and risk with nothing to gain. A foreign function newer than glibc 2.36 still raises the minimum of the executables that call it, which §12.5.1 and the guide say. Why: example 010 calls `arc4random_uniform`, which glibc has from 2.36, and the user chose a minimum under which every example runs over keeping 2.28 and saying that 010 needs more, and over moving 010 to a C function that glibc 2.28 has. glibc 2.36 shipped in 2022, in Debian 12 and Ubuntu 23.04 and later. Ubuntu 22.04, with glibc 2.35, and RHEL 8 and 9 are no longer supported. Refines D-2119, D-2123 and D-2761.
+
+Open:
+
+- None.
+
+Plan: `docs/plan/m6-v1.md`'s risk on the stubs, and the decision table of `docs/plan/README.md`. Spec: §12.5.1. Tree-sitter: no change. No new diagnostic code.

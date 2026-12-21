@@ -171,7 +171,7 @@ test "add parses both sides" {
 that `cheby test` compiles and runs, so give each `pub` function one. Tag it `cheby`, so that an
 editor colours it.
 
-```cheby
+````cheby
 //! Prices in cents.
 
 import std::list
@@ -196,7 +196,7 @@ pub fn first(prices: List<Int>) -> Int {
     [price, ..] => price
   }
 }
-```
+````
 
 - An example is a module of its own that already imports the documented one, here `script`, the
   name of a lone file's module. So write `prices::total` in `src/prices.cheby`, and the package's
@@ -462,6 +462,10 @@ a capability that nothing uses is a warning. A dependency fetched from git decla
 and the root package grants it in `[grants]`, keyed by the dependency's URL. Until the grant
 covers that set, every build fails with an error that gives the line to add; a dependency in a
 directory needs no grant.
+
+An `@external(native, "<name>")` function calls the C library's function of that name. Cheby
+supports glibc 2.36 and later on Linux, and a C function newer than that makes the program stop at
+start on an older glibc. Use `std` when it has the function.
 
 ## The JavaScript target
 

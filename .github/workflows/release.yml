@@ -23,17 +23,18 @@
 #   so `releases/latest/` stays on the toolchain. It is never replaced:
 #   `cheby` pins the sums of its assets in
 #   `crates/cheby_cli/src/verify/z3.sha256`.
-# - `z3-check`: on each of the five platforms, Linux on Rocky Linux 8 with
-#   glibc 2.28, the mirror's asset is downloaded, checked against the sum
+# - `z3-check`: on each of the five platforms, Linux on Debian 12 with
+#   glibc 2.36, the oldest that Cheby supports (D-2767), the mirror's asset is downloaded, checked against the sum
 #   that `cheby` pins and run on `cheby verify`'s fixed query. A stable
 #   release fails when a sum is missing or differs, a nightly when one
 #   differs (D-2706).
 # - `build`: `cargo xtask dist --lld` on each platform (D-2118). Linux
-#   builds run in `manylinux_2_28`, so the release needs glibc 2.28
-#   (D-2119).
+#   builds run in `manylinux_2_28`, so they bind no symbol newer than
+#   glibc 2.28, while the release supports glibc 2.36 and later (D-2119,
+#   D-2767).
 # - `smoke`: each archive installed by dist/install.sh from the run's own
-#   files on a system with no Rust, Rocky Linux 8 on both architectures,
-#   with glibc 2.28, and macOS (D-2123), where `cheby new`, `run`, `test`
+#   files on a system with no Rust, Debian 12 on both architectures, with
+#   glibc 2.36, and macOS (D-2123, D-2767), where `cheby new`, `run`, `test`
 #   and `build` must work, the executable must run, and it must hold no
 #   absolute path of a build machine. One system's failure cancels no other.
 # A manual dispatch with `mirror` set builds and publishes only Z3's
@@ -354,12 +355,12 @@ jobs:
             setup: ""
           - platform: linux-x86_64
             runner: ubuntu-24.04
-            container: rockylinux:8
-            setup: dnf install -y tar gzip
+            container: debian:12
+            setup: apt-get update && apt-get install -y curl ca-certificates
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
-            container: rockylinux:8
-            setup: dnf install -y tar gzip
+            container: debian:12
+            setup: apt-get update && apt-get install -y curl ca-certificates
           - platform: windows-x86_64
             runner: windows-2025
             container: ""
@@ -490,15 +491,15 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            system: rockylinux-8-x86_64
+            system: debian-12-x86_64
             runner: ubuntu-24.04
-            container: rockylinux:8
-            setup: dnf install -y gcc which findutils
+            container: debian:12
+            setup: apt-get update && apt-get install -y gcc curl ca-certificates
           - target: aarch64-unknown-linux-gnu
-            system: rockylinux-8-aarch64
+            system: debian-12-aarch64
             runner: ubuntu-24.04-arm
-            container: rockylinux:8
-            setup: dnf install -y gcc which findutils
+            container: debian:12
+            setup: apt-get update && apt-get install -y gcc curl ca-certificates
           - target: aarch64-apple-darwin
             system: macos-15
             runner: macos-15
@@ -557,9 +558,9 @@ jobs:
           LC_ALL=C grep -a -q 'Linker: LLD' "$RUNNER_TEMP/smoke/build/native/smoke"
       # Every example without native code builds with a `cc` that fails
       # first on `PATH`, so `lld` links it alone against the stubs, and
-      # runs on glibc 2.28 with its golden output (D-2473, D-2759). 010
-      # calls glibc 2.36's `arc4random_uniform`, and 031 needs the
-      # conformance harness's HTTP server, so they are only built (D-2761).
+      # runs on glibc 2.36, the oldest Cheby supports, with its golden output
+      # (D-2473, D-2759, D-2767). 031 needs the conformance harness's HTTP
+      # server, so it is only built.
       - name: The examples with no C compiler
         if: runner.os == 'Linux'
         run: |
@@ -580,7 +581,7 @@ jobs:
               continue
             fi
             case $name in
-              010_*|031_*) continue ;;
+              031_*) continue ;;
             esac
             set --
             if [ -f "$dir/args" ]; then

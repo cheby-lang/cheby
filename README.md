@@ -10,7 +10,7 @@ Cheby is a statically typed, expression-oriented programming language with immut
 
 ## Install
 
-On macOS on Apple silicon, or on Linux on x86-64 or aarch64 with glibc 2.28 or newer:
+On macOS on Apple silicon, or on Linux on x86-64 or aarch64 with glibc 2.36 or newer:
 
 ```sh
 curl -fsSL https://github.com/cheby-lang/cheby/releases/latest/download/install.sh | sh

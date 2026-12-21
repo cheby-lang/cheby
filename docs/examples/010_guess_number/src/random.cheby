@@ -12,7 +12,9 @@
 //! types and checks its bounds.
 //!
 //! `arc4random_uniform` is in the C library on macOS, the BSDs and
-//! Linux with glibc 2.36 or later, but not on Windows. There are no
+//! Linux with glibc 2.36 or later, the oldest glibc Cheby supports
+//! (D-2767), but not on Windows. A C function sets its own minimum, so a
+//! newer one would make the program need a newer system. There are no
 //! operating-system targets (D-214), so a portable program would link a
 //! small C shim instead, or simply use `std::random`.
 
