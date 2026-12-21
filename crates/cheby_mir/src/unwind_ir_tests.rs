@@ -616,14 +616,18 @@ fn the_contract_level_helpers() {
 }
 
 #[test]
-fn the_scope_helpers() {
-    assert_eq!(RuntimeFn::ALL.len(), 51);
+fn the_walk_helpers() {
     // The walks of refined aliases inside a map or a set list it first,
     // borrowing it (D-2720).
     for walk in [RuntimeFn::MapToList, RuntimeFn::SetToList] {
         assert_eq!(walk.params(), [(Repr::Value, UseKind::Borrowed)]);
         assert_eq!(walk.ret(), Some(Repr::Value));
     }
+}
+
+#[test]
+fn the_scope_helpers() {
+    assert_eq!(RuntimeFn::ALL.len(), 51);
     // An upsert's first step takes the map over and may raise; the steps
     // after it only read and write the slot it opened.
     assert_eq!(
