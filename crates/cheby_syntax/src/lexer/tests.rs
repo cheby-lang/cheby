@@ -162,9 +162,9 @@ fn identifiers_and_keywords() {
         ]
     );
     let keywords = "as assert case const decreases dyn else ensures exposed fn guard import \
-                    interface invariant let panic priv pub requires test todo type use when";
+                    interface invariant let panic priv pub requires test todo type use when where";
     let all = kinds(keywords);
-    assert_eq!(all.len(), 24);
+    assert_eq!(all.len(), 25);
     assert!(all.iter().all(|k| k.is_keyword()));
     // Reserved words are identifiers here; validation reports them.
     assert_eq!(kinds("if match go self return"), [LOWER_IDENT; 5]);

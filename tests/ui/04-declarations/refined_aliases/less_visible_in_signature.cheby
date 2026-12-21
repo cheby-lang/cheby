@@ -1,0 +1,47 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2529, D-2675, D-2681
+//! A signature names a refined alias only if the alias is at least as
+//! visible as the item, also through a plain alias, a refined alias's
+//! definition or the fields of an `exposed` type, since the caller checks
+//! its condition (§4.1.3).
+
+import std::list
+
+type Port = Int where p => p > 0
+
+priv type Small = Int where n => n < 10
+
+/// A plain alias is transparent, so its own visibility does not matter.
+type Ports = List<Port>
+
+pub fn open(port: Port) -> Int {
+  port
+}
+
+pub fn open_all(ports: Ports) -> Int {
+  list::length(ports)
+}
+
+pub type UserPort = Port where p => p >= 1024
+
+pub exposed type Server {
+  port: Port,
+}
+
+/// A package function may name a package alias, but not a `priv` one.
+fn tiny(n: Small) -> Int {
+  n
+}
+
+/// A `priv` function names what it likes.
+priv fn private(port: Port, small: Small) -> Int {
+  port + small
+}
+
+fn main() {
+  let user: UserPort = 2048
+  let server = Server { port: user }
+  let total = open(1) + open_all([2]) + tiny(3) + private(4, 5)
+  assert total + server.port == 2063
+}

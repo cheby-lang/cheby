@@ -95,6 +95,7 @@ const FRAGMENTS: &[&str] = &[
     "ensures",
     "decreases",
     "invariant",
+    "where",
     "let",
     "assert",
     "use",

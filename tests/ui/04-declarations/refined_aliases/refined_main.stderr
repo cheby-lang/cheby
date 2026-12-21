@@ -1,0 +1,9 @@
+error[E0085]: `main`'s signature cannot name a refined alias
+  --> tests/ui/04-declarations/refined_aliases/refined_main.cheby:10:14
+   |
+10 | fn main() -> Result<Nil, Code> {
+   |              ^^^^^^^^^^^^^^^^^ the refined alias `Code` adds a contract clause to `main`
+   |
+   = note: a refined alias in a signature adds a `requires` or an `ensures` clause (D-2523), and nothing calls `main` to check it (D-2340)
+   = help: write the type the alias stands for, and check the value in the body with `assert` or a `let` annotated with the alias
+

@@ -12,7 +12,7 @@ macro_rules! syntax_kinds {
     ) => {
         /// The kind of a token or node.
         ///
-        /// Trivia, names, literals, the 24 keywords of §2.4, and the operators
+        /// Trivia, names, literals, the 25 keywords of §2.4, and the operators
         /// and punctuation of §2.6 are tokens. Reserved words (D-128, D-240)
         /// are lexed as [`SyntaxKind::LOWER_IDENT`] and reported by
         /// validation.
@@ -92,6 +92,7 @@ syntax_kinds! {
         TYPE_KW,
         USE_KW,
         WHEN_KW,
+        WHERE_KW,
         // Operators and punctuation (§2.6).
         PLUS,
         MINUS,
@@ -173,6 +174,8 @@ syntax_kinds! {
         ENSURES_CLAUSE,
         DECREASES_CLAUSE,
         INVARIANT_CLAUSE,
+        // Refined aliases (§4.4.1).
+        REFINEMENT,
         // Paths.
         PATH,
         // Types.
@@ -278,14 +281,14 @@ impl SyntaxKind {
         )
     }
 
-    /// Whether this kind is one of the 24 keywords of §2.4.
+    /// Whether this kind is one of the 25 keywords of §2.4.
     #[must_use]
     pub const fn is_keyword(self) -> bool {
         let raw = self.to_u16();
-        Self::AS_KW.to_u16() <= raw && raw <= Self::WHEN_KW.to_u16()
+        Self::AS_KW.to_u16() <= raw && raw <= Self::WHERE_KW.to_u16()
     }
 
-    /// The keyword spelled `text`, if `text` is one of the 24 keywords.
+    /// The keyword spelled `text`, if `text` is one of the 25 keywords.
     /// Reserved words (D-128, D-240) are not keywords and give `None`.
     #[must_use]
     pub fn from_keyword(text: &str) -> Option<Self> {
@@ -314,6 +317,7 @@ impl SyntaxKind {
             "type" => Self::TYPE_KW,
             "use" => Self::USE_KW,
             "when" => Self::WHEN_KW,
+            "where" => Self::WHERE_KW,
             _ => return None,
         };
         Some(kind)
@@ -353,6 +357,7 @@ impl SyntaxKind {
             Self::TYPE_KW => "type",
             Self::USE_KW => "use",
             Self::WHEN_KW => "when",
+            Self::WHERE_KW => "where",
             Self::PLUS => "+",
             Self::MINUS => "-",
             Self::STAR => "*",
@@ -444,6 +449,7 @@ impl SyntaxKind {
             Self::TYPE_KW => "`type`",
             Self::USE_KW => "`use`",
             Self::WHEN_KW => "`when`",
+            Self::WHERE_KW => "`where`",
             Self::PLUS => "`+`",
             Self::MINUS => "`-`",
             Self::STAR => "`*`",
@@ -518,6 +524,7 @@ impl SyntaxKind {
             Self::ENSURES_CLAUSE => "`ensures` clause",
             Self::DECREASES_CLAUSE => "`decreases` clause",
             Self::INVARIANT_CLAUSE => "invariant",
+            Self::REFINEMENT => "refinement",
             Self::PATH => "path",
             Self::PATH_TYPE => "named type",
             Self::TYPE_ARG_LIST => "type arguments",
@@ -590,19 +597,19 @@ mod tests {
 
     #[test]
     fn tokens_before_nodes() {
-        assert_eq!(SyntaxKind::EOF.to_u16(), 80);
+        assert_eq!(SyntaxKind::EOF.to_u16(), 81);
         assert!(SyntaxKind::EOF.is_token());
         assert!(SyntaxKind::R_BRACE.is_token());
         assert!(SyntaxKind::SOURCE_FILE.is_node());
         assert!(SyntaxKind::ERROR.is_node());
         let tokens = SyntaxKind::ALL.iter().filter(|k| k.is_token()).count();
-        assert_eq!(tokens, 81);
+        assert_eq!(tokens, 82);
     }
 
     #[test]
     fn keywords() {
         let keywords: Vec<_> = SyntaxKind::ALL.iter().filter(|k| k.is_keyword()).collect();
-        assert_eq!(keywords.len(), 24);
+        assert_eq!(keywords.len(), 25);
         for kind in keywords {
             let text = kind.fixed_text().unwrap();
             assert_eq!(SyntaxKind::from_keyword(text), Some(*kind));

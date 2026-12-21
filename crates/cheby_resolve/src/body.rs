@@ -8,8 +8,8 @@ use cheby_diag::{Diagnostic, Span, TextRange, TextSize, codes};
 use cheby_iface::{DefId, DefIndex, DefKind, Ice, Name, Namespace, ParamIdx};
 use cheby_syntax::ast::{
     Arg, AstNode, AstToken, Block, CaseArmKind, ContractClause, CtorPatFields, Expr, FieldPatEntry,
-    Ident, InterfaceRef, InvariantClause, Item, ListItem, ListPatItem, Message, Param, Pat,
-    PathNode, RecordEntry, RetType, Stmt, StringPart, Type, TypeBody, TypeParamList, VariantFields,
+    Ident, InterfaceRef, Item, ListItem, ListPatItem, Message, Param, Pat, PathNode, RecordEntry,
+    RetType, Stmt, StringPart, Type, TypeBody, TypeParamList, VariantFields,
 };
 use cheby_syntax::names::to_snake_case;
 use cheby_syntax::{NodeId, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -33,7 +33,8 @@ pub(crate) fn resolve_items(
         }
         // A contract's check has no source of its own: a function's
         // `requires` clauses are resolved with its body, and a type's
-        // invariant below, with the type (D-2622).
+        // invariant and an alias's condition below, with the type or the
+        // alias (D-2622, D-2675).
         if item.kind == DefKind::Check {
             continue;
         }
@@ -50,13 +51,41 @@ pub(crate) fn resolve_items(
         if let Some(body) = outcome.body {
             module.bodies.insert(index, body);
         }
-        if let Item::Type(t) = node
-            && let Some(clause) = t.invariant()
+        // A type's invariant and an alias's condition, with the type's or
+        // the alias's parameters in scope (D-2622, D-2675).
+        let clause = match node {
+            Item::Type(t) => t.invariant().map(|c| {
+                (
+                    t.type_params(),
+                    c.pattern(),
+                    c.condition(),
+                    c.message(),
+                    c.syntax(),
+                )
+            }),
+            Item::Alias(a) => a.refinement().map(|c| {
+                (
+                    a.type_params(),
+                    c.pattern(),
+                    c.condition(),
+                    c.message(),
+                    c.syntax(),
+                )
+            }),
+            Item::Fn(_) | Item::Const(_) | Item::Interface(_) | Item::Test(_) => None,
+        };
+        if let Some((params, pat, cond, message, clause)) = clause
             && let Some(check) = module.items.iter_enumerated().find_map(|(check, item)| {
-                (item.kind == DefKind::Check && item.node == clause.syntax().id()).then_some(check)
+                (item.kind == DefKind::Check && item.node == clause.id()).then_some(check)
             })
         {
-            let outcome = resolve_invariant(input, module, t.type_params(), clause, diags)?;
+            let mut cx = Cx::new(input, module, diags);
+            cx.generics(params)?;
+            cx.enter_body();
+            cx.push_scope();
+            cx.binding_clause(pat, cond, message, clause)?;
+            cx.pop_scope(clause.text_range().end());
+            let outcome = cx.finish(true, input);
             if !outcome.generics.is_empty() {
                 module.generics.insert(check, outcome.generics);
             }
@@ -66,29 +95,6 @@ pub(crate) fn resolve_items(
         }
     }
     Ok(())
-}
-
-/// The body of the check of a type's invariant (§4.3.5, D-2622): the
-/// clause, with the type's parameters in scope.
-fn resolve_invariant(
-    input: &ResolveInput<'_>,
-    module: &ResolvedModule,
-    params: Option<TypeParamList<'_>>,
-    clause: InvariantClause<'_>,
-    diags: &mut Vec<Diagnostic>,
-) -> Result<Outcome, Ice> {
-    let mut cx = Cx::new(input, module, diags);
-    cx.generics(params)?;
-    cx.enter_body();
-    cx.push_scope();
-    cx.binding_clause(
-        clause.pattern(),
-        clause.condition(),
-        clause.message(),
-        clause.syntax(),
-    )?;
-    cx.pop_scope(clause.syntax().text_range().end());
-    Ok(cx.finish(true, input))
 }
 
 struct Outcome {

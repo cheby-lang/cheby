@@ -105,6 +105,9 @@ pub enum CheckOf {
     /// The invariant of the type of these constructors, which each
     /// construction calls.
     Invariant(Box<[DefId]>),
+    /// The condition of this refined alias (D-2675), which the places
+    /// that check the alias call (D-2523).
+    Refinement(DefId),
 }
 
 /// A module constant (C13).

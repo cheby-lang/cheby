@@ -1,0 +1,14 @@
+error[E0074]: the `pub` function `count` mentions the package-visible refined alias `Port`
+  --> tests/ui/04-declarations/refined_aliases/through_module/src/main.cheby:12:21
+   |
+12 | pub fn count(items: ports::Ports) -> Int {
+   |                     ^^^^^^^^^^^^ `ports::Ports` stands for a type that names the refined alias `Port`
+   |
+  ::: tests/ui/04-declarations/refined_aliases/through_module/src/ports.cheby:4:6
+   |
+4  | type Port = Int where p => p > 0
+   |      ---- declared here
+   |
+   = note: an alias is transparent, but a refined alias is not: the code that uses `count` checks the condition of `Port`, and its documentation shows it, so the alias must be as visible as `count` (D-2529)
+   = help: make `Port` `pub`, or make `count` package-visible
+

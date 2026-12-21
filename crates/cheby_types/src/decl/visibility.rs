@@ -14,7 +14,10 @@
 //!
 //! Interfaces in bounds, `dyn` and embeddings count like types. An alias
 //! is transparent (D-081), so the alias's own visibility does not matter:
-//! the types it stands for do (D-488). Each
+//! the types it stands for do (D-488). A refined alias is the exception:
+//! it, and each refined alias that an alias's definition names, must be
+//! as visible as the item, since the caller checks its condition (D-2529,
+//! D-2675). Each
 //! offending type is reported once per item, at its first mention.
 
 use cheby_diag::{Diagnostic, Span, codes};
@@ -240,10 +243,29 @@ impl VisCx<'_, '_> {
         };
         match named.kind {
             DefKind::Alias => {
+                let ItemSig::Alias(alias) = &named.sig else {
+                    return Ok(());
+                };
+                // A refined alias, and each one its definition names, is
+                // the exception: the caller checks its condition, so it
+                // must be as visible as the item (D-2529).
+                let own = alias.refinement.is_some().then_some(def);
+                let refined: Vec<DefId> = own
+                    .into_iter()
+                    .chain(alias.refined.iter().copied())
+                    .collect();
+                let target = alias.target;
+                for inner in refined {
+                    if self
+                        .lookup(inner)
+                        .is_some_and(|item| item.vis < self.owner.required)
+                    {
+                        let text = path_text(path);
+                        self.report(inner, span, (inner != def).then_some(text.as_str()));
+                    }
+                }
                 // Transparent: what the alias stands for counts (D-081).
-                if let ItemSig::Alias(alias) = &named.sig
-                    && let Some(inner) = self.first_less_visible(alias.target)
-                {
+                if let Some(inner) = self.first_less_visible(target) {
                     let text = path_text(path);
                     self.report(inner, span, Some(&text));
                 }
@@ -297,10 +319,16 @@ impl VisCx<'_, '_> {
         };
         let interner = &self.input.globals.names;
         let name = interner.get(named.name);
-        let what = if named.kind == DefKind::Interface {
-            "interface"
-        } else {
-            "type"
+        let what = match named.kind {
+            DefKind::Interface => "interface",
+            DefKind::Alias => "refined alias",
+            DefKind::Type
+            | DefKind::Fn
+            | DefKind::Const
+            | DefKind::InterfaceFn
+            | DefKind::Ctor
+            | DefKind::Test
+            | DefKind::Check => "type",
         };
         let mentioned = format!("{} {what} `{name}`", vis_word(named.vis));
         let owner_name = interner.get(self.item.name);
@@ -319,6 +347,9 @@ impl VisCx<'_, '_> {
             )
         };
         let label = match through {
+            Some(alias) if named.kind == DefKind::Alias => {
+                format!("`{alias}` stands for a type that names the refined alias `{name}`")
+            }
             Some(alias) => format!("`{alias}` stands for a type that mentions `{name}`"),
             None => format!("{} {what}", vis_word(named.vis)),
         };
@@ -327,7 +358,11 @@ impl VisCx<'_, '_> {
         if let Some(declared) = named.span {
             diag = diag.with_secondary(declared, "declared here");
         }
-        let (note, help) = self.advice(owner_name, name, named.vis);
+        let (note, help) = if named.kind == DefKind::Alias {
+            self.refined_advice(owner_name, name, named.vis)
+        } else {
+            self.advice(owner_name, name, named.vis)
+        };
         self.diags.push(diag.with_note(note).with_help(help));
     }
 
@@ -373,6 +408,34 @@ impl VisCx<'_, '_> {
         (
             format!("code that can use `{owner}` could not name `{name}` ({decision})"),
             format!("make `{name}` {raise}, or make `{owner}` {lower}"),
+        )
+    }
+}
+
+impl VisCx<'_, '_> {
+    /// The note and help of E0074 for a refined alias less visible than
+    /// the item whose signature names it (D-2529). The fixes are those of
+    /// [`Self::advice`]: raise the alias, or lower the item to it.
+    fn refined_advice(&self, owner: &str, name: &str, mentioned: Vis) -> (String, String) {
+        let raise = match (
+            self.owner.required,
+            self.owner.fields && !self.owner.exposed,
+        ) {
+            (Vis::Pub, false) => "`pub`",
+            (Vis::Pub | Vis::Priv | Vis::Package, _) => "package-visible",
+        };
+        let lower = if self.owner.fields && self.owner.exposed && mentioned != Vis::Priv {
+            format!("remove `exposed` from `{owner}`")
+        } else {
+            format!("make `{owner}` {}", vis_word(mentioned))
+        };
+        (
+            format!(
+                "an alias is transparent, but a refined alias is not: the code that uses \
+                 `{owner}` checks the condition of `{name}`, and its documentation shows it, \
+                 so the alias must be as visible as `{owner}` (D-2529)"
+            ),
+            format!("make `{name}` {raise}, or {lower}"),
         )
     }
 }

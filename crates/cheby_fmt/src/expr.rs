@@ -297,7 +297,8 @@ impl<'t> Formatter<'t> {
             SyntaxKind::CASE_ARM
             | SyntaxKind::COND_ARM
             | SyntaxKind::ENSURES_CLAUSE
-            | SyntaxKind::INVARIANT_CLAUSE => self.seq(node, Some(SyntaxKind::FAT_ARROW)),
+            | SyntaxKind::INVARIANT_CLAUSE
+            | SyntaxKind::REFINEMENT => self.seq(node, Some(SyntaxKind::FAT_ARROW)),
             SyntaxKind::CALL_EXPR
             | SyntaxKind::FIELD_EXPR
             | SyntaxKind::PATH_EXPR

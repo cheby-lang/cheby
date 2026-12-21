@@ -616,6 +616,8 @@ mod tests {
                 ItemSig::Alias(AliasDef {
                     generics: Generics::empty(),
                     target: t.named(builtin::MAP, [Ty::STRING, Ty::INT]),
+                    refinement: None,
+                    refined: Box::new([]),
                 }),
             ),
             item(
@@ -626,6 +628,8 @@ mod tests {
                 ItemSig::Alias(AliasDef {
                     generics: generics(g, &[("T", &[])]),
                     target: t.intern(TyKind::Tuple(Box::new([p0, p0]))),
+                    refinement: None,
+                    refined: Box::new([]),
                 }),
             ),
         ]

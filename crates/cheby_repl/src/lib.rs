@@ -205,7 +205,7 @@ fn interactive(session: &mut Session, streams: &mut Streams) {
             continue;
         }
         let _ = editor.add_history_entry(entry.as_str());
-        let text = with_invariant(&mut last_type, std::mem::take(&mut entry));
+        let text = with_continuation(&mut last_type, std::mem::take(&mut entry));
         if !evaluate(session, &text, streams) {
             break;
         }
@@ -254,34 +254,49 @@ fn piped(session: &mut Session, streams: &mut Streams) {
         if is_open(&entry) {
             continue;
         }
-        let text = with_invariant(&mut last_type, std::mem::take(&mut entry));
+        let text = with_continuation(&mut last_type, std::mem::take(&mut entry));
         if !evaluate(session, &text, streams) {
             break;
         }
     }
 }
 
-/// The text to run for the complete entry `text` (D-2629). A type's
-/// `}` ends its entry, so an entry whose first line of code starts with
-/// `invariant` continues the type declaration entered just before it:
-/// the declaration is entered again with the invariant, which redefines
-/// the type (D-043). `last_type` keeps the last entry that declared a
-/// type with a body.
-fn with_invariant(last_type: &mut Option<String>, text: String) -> String {
+/// The text to run for the complete entry `text` (D-2629, D-2677). A
+/// type's `}` ends its entry, and so does the end of an alias's line, so
+/// an entry whose first line of code starts with `invariant` continues
+/// the type declaration with a body entered just before it, and one that
+/// starts with `where` the alias entered just before it: the declaration
+/// is entered again with the clause or the condition, which redefines the
+/// type (D-043). `last_type` keeps the last entry that declared a type
+/// with a body or an alias.
+fn with_continuation(last_type: &mut Option<String>, text: String) -> String {
     let text = match last_type.take() {
-        Some(decl) if first_code_line(&text).is_some_and(|l| l.starts_with("invariant")) => {
-            format!("{decl}\n{text}")
+        Some(decl) => {
+            let alias = !opens_block(&decl);
+            let keyword = if alias { "where" } else { "invariant" };
+            let continues = first_code_line(&text).is_some_and(|l| {
+                l.strip_prefix(keyword).is_some_and(|rest| {
+                    !rest.starts_with(|c: char| c == '_' || c.is_ascii_alphanumeric())
+                })
+            });
+            if continues {
+                format!("{decl}\n{text}")
+            } else {
+                text
+            }
         }
-        _ => text,
+        None => text,
     };
-    let declares = first_code_line(&text).is_some_and(|line| {
+    let declared = first_code_line(&text).and_then(|line| {
         let mut rest = line;
         for prefix in ["pub ", "priv ", "exposed "] {
             rest = rest.strip_prefix(prefix).unwrap_or(rest).trim_start();
         }
-        rest.starts_with("type ")
+        rest.strip_prefix("type ")
     });
-    if declares && opens_block(&text) {
+    if let Some(rest) = declared
+        && (opens_block(&text) || rest.contains('='))
+    {
         *last_type = Some(text.clone());
     }
     text
@@ -700,23 +715,49 @@ mod tests {
 
     #[test]
     fn an_invariant_continues_the_type_before_it() {
-        use super::with_invariant;
+        use super::with_continuation;
         let mut last = None;
-        let ty = with_invariant(&mut last, "pub type T {\n  T(Int),\n}".to_owned());
+        let ty = with_continuation(&mut last, "pub type T {\n  T(Int),\n}".to_owned());
         assert_eq!(ty, "pub type T {\n  T(Int),\n}");
-        let joined = with_invariant(&mut last, "  invariant T(n) => n > 0".to_owned());
+        let joined = with_continuation(&mut last, "  invariant T(n) => n > 0".to_owned());
         assert_eq!(
             joined,
             "pub type T {\n  T(Int),\n}\n  invariant T(n) => n > 0"
         );
-        let other = with_invariant(&mut last, "1 + 2".to_owned());
+        let other = with_continuation(&mut last, "1 + 2".to_owned());
         assert_eq!(other, "1 + 2");
         assert_eq!(
-            with_invariant(&mut last, "invariant x => True".to_owned()),
+            with_continuation(&mut last, "invariant x => True".to_owned()),
             "invariant x => True"
         );
-        let alias = with_invariant(&mut last, "type A = Int".to_owned());
+        let alias = with_continuation(&mut last, "type A = Int".to_owned());
         assert_eq!(alias, "type A = Int");
+        // An alias takes no invariant: the entry runs alone.
+        assert_eq!(
+            with_continuation(&mut last, "  invariant a => True".to_owned()),
+            "  invariant a => True"
+        );
+        assert!(last.is_none());
+    }
+
+    #[test]
+    fn a_condition_continues_the_alias_before_it() {
+        use super::with_continuation;
+        let mut last = None;
+        with_continuation(&mut last, "pub type Fraction = Float".to_owned());
+        let joined = with_continuation(&mut last, "  where f => f >= 0.0".to_owned());
+        assert_eq!(joined, "pub type Fraction = Float\n  where f => f >= 0.0");
+        // A type with a body takes no condition, and `whereabouts` is a name.
+        with_continuation(&mut last, "type T {\n  T(Int),\n}".to_owned());
+        assert_eq!(
+            with_continuation(&mut last, "where t => True".to_owned()),
+            "where t => True"
+        );
+        with_continuation(&mut last, "type A = Int".to_owned());
+        assert_eq!(
+            with_continuation(&mut last, "whereabouts".to_owned()),
+            "whereabouts"
+        );
         assert!(last.is_none());
     }
 

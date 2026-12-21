@@ -422,6 +422,11 @@ impl<'t> Formatter<'t> {
                 let contract = self.contract(gap, children.get(i..)?)?;
                 return Some(Doc::concat(vec![signature, contract]));
             }
+            if started && kind == SyntaxKind::REFINEMENT {
+                let alias = std::mem::take(&mut parts).finish(INDENT);
+                let refinement = self.refinement(&gap, children.get(i..)?)?;
+                return Some(Doc::concat(vec![alias, refinement]));
+            }
             if !started && (is_comment(kind) || kind == SyntaxKind::ATTR) {
                 // A leading line. A comment on the line of the one before
                 // stays at its end.
@@ -549,6 +554,35 @@ impl<'t> Formatter<'t> {
         let mut docs = vec![Doc::nest(INDENT, Doc::concat(clauses))];
         docs.extend(body);
         Some(Doc::concat(docs))
+    }
+
+    /// The `where` condition of a refined alias, the first of `rest`, and
+    /// `gap`, what lies between the aliased type and `where` (D-2549,
+    /// D-2676). It stays on the alias's line when the whole alias fits in
+    /// the width, and otherwise `where` starts the next line one level
+    /// deeper. A comment before it keeps its place and breaks the line
+    /// there. `None` for a shape the grammar does not produce: anything
+    /// but trivia after the condition.
+    fn refinement(&mut self, gap: &Gap<'t>, rest: &[SyntaxElement<'t>]) -> Option<Doc> {
+        let (&first, after) = rest.split_first()?;
+        let SyntaxElement::Node(node) = first else {
+            return None;
+        };
+        let mut tail = Gap::default();
+        if !after.iter().all(|&child| tail.take_trivia(child)) || tail.has_comment() {
+            return None;
+        }
+        let condition = self.node(node);
+        if gap.has_comment() {
+            return Some(Doc::nest(
+                INDENT,
+                Doc::concat(vec![gap.comments(false), Doc::hardline(), condition]),
+            ));
+        }
+        Some(Doc::group(Doc::nest(
+            INDENT,
+            Doc::concat(vec![Doc::line(), condition]),
+        )))
     }
 
     /// A node inside a header: a list, a nested header, an interface body,

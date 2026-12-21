@@ -795,6 +795,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2671    | `requires` clauses that cannot hold are an error of `cheby verify`                                  |
 | D-2672    | `cheby verify --mutate` plants faults in proved bodies; CI runs it on std                           |
 | D-2673    | `docs/guide/trust.md`, and the guide's rules on contracts                                           |
+| D-2675    | A refined alias's condition is a `Check` item `<Alias>$where`, checked as an invariant's            |
 | D-2686    | The capability check: sites kept in front records, compared by package in every command             |
 | D-2696    | A source test holds the kernels that call closures to a list read against D-2652                    |
 | D-2704    | The mirror builds Z3 5.5.0 from its source on five hosts: its binaries need newer glibc and macOS   |

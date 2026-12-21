@@ -1,0 +1,60 @@
+error[E0074]: the `pub` function `open` mentions the package-visible refined alias `Port`
+  --> tests/ui/04-declarations/refined_aliases/less_visible_in_signature.cheby:18:19
+   |
+11 | type Port = Int where p => p > 0
+   |      ---- declared here
+...
+18 | pub fn open(port: Port) -> Int {
+   |                   ^^^^ package-visible refined alias
+   |
+   = note: an alias is transparent, but a refined alias is not: the code that uses `open` checks the condition of `Port`, and its documentation shows it, so the alias must be as visible as `open` (D-2529)
+   = help: make `Port` `pub`, or make `open` package-visible
+
+error[E0074]: the `pub` function `open_all` mentions the package-visible refined alias `Port`
+  --> tests/ui/04-declarations/refined_aliases/less_visible_in_signature.cheby:22:24
+   |
+11 | type Port = Int where p => p > 0
+   |      ---- declared here
+...
+22 | pub fn open_all(ports: Ports) -> Int {
+   |                        ^^^^^ `Ports` stands for a type that names the refined alias `Port`
+   |
+   = note: an alias is transparent, but a refined alias is not: the code that uses `open_all` checks the condition of `Port`, and its documentation shows it, so the alias must be as visible as `open_all` (D-2529)
+   = help: make `Port` `pub`, or make `open_all` package-visible
+
+error[E0074]: the `pub` type alias `UserPort` mentions the package-visible refined alias `Port`
+  --> tests/ui/04-declarations/refined_aliases/less_visible_in_signature.cheby:26:21
+   |
+11 | type Port = Int where p => p > 0
+   |      ---- declared here
+...
+26 | pub type UserPort = Port where p => p >= 1024
+   |                     ^^^^ package-visible refined alias
+   |
+   = note: an alias is transparent, but a refined alias is not: the code that uses `UserPort` checks the condition of `Port`, and its documentation shows it, so the alias must be as visible as `UserPort` (D-2529)
+   = help: make `Port` `pub`, or make `UserPort` package-visible
+
+error[E0074]: the fields of the `pub exposed` type `Server` mention the package-visible refined alias `Port`
+  --> tests/ui/04-declarations/refined_aliases/less_visible_in_signature.cheby:29:9
+   |
+11 | type Port = Int where p => p > 0
+   |      ---- declared here
+...
+29 |   port: Port,
+   |         ^^^^ package-visible refined alias
+   |
+   = note: an alias is transparent, but a refined alias is not: the code that uses `Server` checks the condition of `Port`, and its documentation shows it, so the alias must be as visible as `Server` (D-2529)
+   = help: make `Port` `pub`, or remove `exposed` from `Server`
+
+error[E0074]: the package-visible function `tiny` mentions the `priv` refined alias `Small`
+  --> tests/ui/04-declarations/refined_aliases/less_visible_in_signature.cheby:33:12
+   |
+13 | priv type Small = Int where n => n < 10
+   |           ----- declared here
+...
+33 | fn tiny(n: Small) -> Int {
+   |            ^^^^^ `priv` refined alias
+   |
+   = note: an alias is transparent, but a refined alias is not: the code that uses `tiny` checks the condition of `Small`, and its documentation shows it, so the alias must be as visible as `tiny` (D-2529)
+   = help: make `Small` package-visible, or make `tiny` `priv`
+

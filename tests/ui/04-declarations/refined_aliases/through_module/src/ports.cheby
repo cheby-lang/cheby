@@ -1,0 +1,7 @@
+//! Ports, and a plain alias of a list of them.
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// Ports, through a plain alias, whose own visibility does not matter.
+type Ports = List<Port>

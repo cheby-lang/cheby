@@ -1,0 +1,37 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2529, D-2624, D-2675
+//! The condition of a refined alias names only items visible wherever the
+//! alias is: a `pub` alias's names `pub` items, and a package alias's
+//! names no `priv` item (§4.4.1).
+
+fn limit() -> Int {
+  65_536
+}
+
+priv fn small(n: Int) -> Bool {
+  n < 100
+}
+
+/// An opaque type: other packages see neither its constructor nor its fields.
+pub type Hidden {
+  Hidden(Int),
+}
+
+pub type Port = Int where p => p > 0 && p < limit()
+
+type Level = Int where n => small(n)
+
+pub type Wrapped = Hidden where Hidden(n) => n > 0
+
+/// A package alias may name the package's own items.
+type Inner = Int where n => n < limit()
+
+fn main() {
+  let port: Port = 80
+  let level: Level = 1
+  let inner: Inner = 2
+  let wrapped: Wrapped = Hidden(3)
+  assert port + level + inner == 83
+  assert wrapped == Hidden(3)
+}

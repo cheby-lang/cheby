@@ -19,9 +19,9 @@ use crate::SyntaxKind::{
     FN_KW, IMPORT_DECL, IMPORT_ITEM, IMPORT_KW, IMPORT_LIST, INTERFACE_BODY, INTERFACE_DECL,
     INTERFACE_FN, INTERFACE_KW, INVARIANT_CLAUSE, L_BRACE, L_PAREN, LOWER_IDENT, LT, MODULE_PATH,
     NEWLINE, PARAM, PARAM_LIST, POS_FIELD_LIST, PRIV_KW, PUB_KW, R_PAREN, RAW_STRING, RECORD_FIELD,
-    RECORD_FIELD_LIST, RENAME, REQUIRES_CLAUSE, REQUIRES_KW, RET_TYPE, STRING_START, TEST_DECL,
-    TEST_KW, THIN_ARROW, TYPE_DECL, TYPE_KW, TYPE_PARAM, TYPE_PARAM_LIST, UPPER_IDENT, VARIANT,
-    VARIANT_LIST, VISIBILITY,
+    RECORD_FIELD_LIST, REFINEMENT, RENAME, REQUIRES_CLAUSE, REQUIRES_KW, RET_TYPE, STRING_START,
+    TEST_DECL, TEST_KW, THIN_ARROW, TYPE_DECL, TYPE_KW, TYPE_PARAM, TYPE_PARAM_LIST, UPPER_IDENT,
+    VARIANT, VARIANT_LIST, VISIBILITY, WHERE_KW,
 };
 use crate::TokenSet;
 use crate::parser::Parser;
@@ -398,6 +398,7 @@ fn type_rest(p: &mut Parser<'_>) -> SyntaxKind {
     }
     if p.eat(EQ) {
         type_(p);
+        refinements(p, Host::Alias);
         contracts(p, Host::Alias);
         return ALIAS_DECL;
     }
@@ -413,8 +414,52 @@ fn type_rest(p: &mut Parser<'_>) -> SyntaxKind {
             record_field_list(p);
         }
     }
+    refinements(p, host);
     contracts(p, host);
     TYPE_DECL
+}
+
+/// The `where` condition of a refined alias, on the alias's line or at the
+/// start of the next (§4.4.1, D-2521, D-2549). A condition after a type
+/// declaration, or a second one, is one error, and parsed all the same,
+/// so that the rest of the file still parses (D-2674).
+fn refinements(p: &mut Parser<'_>, host: Host) {
+    let mut count = 0_usize;
+    while p.at(WHERE_KW) || (p.at(NEWLINE) && p.nth_at(1, WHERE_KW)) {
+        p.eat(NEWLINE);
+        let range = p.current_range();
+        let m = p.start();
+        p.bump(WHERE_KW);
+        pattern(p);
+        if p.expect(FAT_ARROW) {
+            expr(p);
+        }
+        if p.at(AS_KW) {
+            message(p);
+        }
+        m.complete(p, REFINEMENT);
+        count = count.saturating_add(1);
+        let diag = if host != Host::Alias {
+            Diagnostic::new(
+                codes::SYNTAX_ERROR,
+                "only a type alias has a `where` condition",
+            )
+            .with_note(
+                "a type declaration states what holds for every value as its invariant \
+                 (D-2335, D-2521)",
+            )
+            .with_help(
+                "write `invariant <pattern> => <condition>` on the line after the type's `}`",
+            )
+        } else if count > 1 {
+            Diagnostic::new(codes::SYNTAX_ERROR, "a refined alias has one condition")
+                .with_note("the condition after `where` ends the alias (D-2521)")
+                .with_help("join the conditions with `&&` in one `where`")
+        } else {
+            continue;
+        };
+        p.report(diag.with_primary(p.span(range), ""));
+    }
 }
 
 /// The lookahead index of the first member of the `{` at the current

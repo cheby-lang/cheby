@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2340, D-2523, D-2678
+//! A refined alias in a signature adds a contract clause to its function,
+//! and `main` cannot have one: nothing calls it to check the clause
+//! (§4.4.2, §4.2.2).
+
+type Code = Int where c => c > 0 && c < 256
+
+fn main() -> Result<Nil, Code> {
+  Ok(Nil)
+}

@@ -27,15 +27,16 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
-    Capability, ConstSig, ContractSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam,
-    Generics, Ice, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig,
-    JsKernel, ModuleInterface, Name, PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef,
-    TypeDefKind, TypeHooks, builtin, interface_hash, sym,
+    Capability, ConstSig, ContractSig, CtorFields, CtorSig, DefId, DefIndex, DefKind, FnSig,
+    GenericParam, Generics, Ice, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig,
+    ItemSig, JsKernel, ModuleInterface, Name, PackageId, ParamIdx, ParamSig, RefinementSig, Ty,
+    TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, interface_hash, sym,
 };
-use cheby_resolve::{ItemDef, check_name};
+use cheby_resolve::{ItemDef, Res, check_name};
+use cheby_syntax::SyntaxKind;
 use cheby_syntax::ast::{
-    AstNode, AstToken, ContractClause, FnDecl, InterfaceFn, InvariantClause, Item, RecordFieldList,
-    RetType, Type, TypeDecl, Variant, VariantFields,
+    AliasDecl, AstNode, AstToken, ContractClause, FnDecl, InterfaceFn, InvariantClause, Item,
+    RecordFieldList, Refinement, RetType, Type, TypeDecl, Variant, VariantFields,
 };
 
 use crate::infer::contains_error;
@@ -153,6 +154,12 @@ impl<'a> SigCx<'a> {
             }
             return Ok(ItemSig::Fn(check_fn_sig(sig.generics, sig.params.into())));
         }
+        if let Some(decl) = Refinement::cast(node)
+            .and_then(|refinement| refinement.syntax().parent())
+            .and_then(AliasDecl::cast)
+        {
+            return self.refinement_check_sig(decl);
+        }
         let decl = InvariantClause::cast(node)
             .and_then(|clause| clause.syntax().parent())
             .and_then(TypeDecl::cast)
@@ -175,6 +182,32 @@ impl<'a> SigCx<'a> {
             ty,
         }]);
         Ok(ItemSig::Fn(check_fn_sig(generics, params)))
+    }
+
+    /// The signature of the check of the refined alias `decl`'s condition
+    /// (D-2675): a value of the aliased type, and `String`, as an
+    /// invariant's. The alias's errors are reported with the alias.
+    fn refinement_check_sig(&mut self, decl: AliasDecl<'_>) -> Result<ItemSig, Ice> {
+        let alias_index = self
+            .input
+            .resolved
+            .items
+            .iter_enumerated()
+            .find_map(|(index, other)| {
+                (other.kind == DefKind::Alias && other.node == decl.syntax().id()).then_some(index)
+            })
+            .ok_or_else(|| Ice::new("a refinement's check without its alias"))?;
+        let Some(alias) =
+            self.lowering
+                .alias_def(alias_index, decl, &mut Vec::new(), &mut Vec::new())?
+        else {
+            return Ok(ItemSig::Error);
+        };
+        let params = Box::new([ParamSig {
+            name: self.input.globals.names.intern("value"),
+            ty: alias.target,
+        }]);
+        Ok(ItemSig::Fn(check_fn_sig(alias.generics, params)))
     }
 
     /// The contract of the function `decl` in its interface (D-2340,
@@ -402,10 +435,27 @@ impl<'a> SigCx<'a> {
         let Item::Alias(decl) = self.item_node(item)? else {
             return Err(Ice::new("an alias item's node is not an alias declaration"));
         };
-        let def = self
-            .lowering
-            .alias_def(index, decl, &mut self.diags, &mut self.dyns)?;
-        Ok(def.map_or(ItemSig::Error, ItemSig::Alias))
+        let Some(mut def) =
+            self.lowering
+                .alias_def(index, decl, &mut self.diags, &mut self.dyns)?
+        else {
+            return Ok(ItemSig::Error);
+        };
+        // A refined alias's condition, whose check item collection made,
+        // and the refined aliases its definition names (D-2528, D-2675).
+        def.refinement = decl.refinement().map(|refinement| {
+            let names = &self.input.globals.names;
+            Box::new(RefinementSig {
+                text: clause_text(refinement.syntax()),
+                check: names.intern(&check_name(names.get(item.name), "where")),
+            })
+        });
+        let mut refined = Vec::new();
+        if let Some(ty) = decl.ty() {
+            refined_in(self.input, ty, &mut refined, &mut vec![index])?;
+        }
+        def.refined = refined.into();
+        Ok(ItemSig::Alias(def))
     }
 
     fn const_sig(&mut self, item: &ItemDef) -> Result<ItemSig, Ice> {
@@ -513,6 +563,57 @@ fn check_fn_sig(generics: Generics, params: Box<[ParamSig]>) -> FnSig {
         capability: None,
         contract: None,
     }
+}
+
+/// The refined aliases that the written type `ty` names, directly or
+/// through other aliases, appended to `out` once each, an alias
+/// before the ones its definition names (D-2529, D-2675). `seen`
+/// holds this module's aliases already walked, which also stops a
+/// cycle, reported elsewhere (E0070).
+pub(crate) fn refined_in(
+    input: &TypesInput<'_>,
+    ty: Type<'_>,
+    out: &mut Vec<DefId>,
+    seen: &mut Vec<DefIndex>,
+) -> Result<(), Ice> {
+    for node in ty.syntax().descendants() {
+        if node.kind() != SyntaxKind::PATH {
+            continue;
+        }
+        let Some(Res::Def(def)) = input.resolved.sig_paths.get(&node.id()).copied() else {
+            continue;
+        };
+        if def.module == input.module {
+            let Some(item) = input.resolved.item(def.index) else {
+                continue;
+            };
+            let Some(Item::Alias(decl)) = input.tree.node(item.node).and_then(Item::cast) else {
+                continue;
+            };
+            if decl.refinement().is_some() && !out.contains(&def) {
+                out.push(def);
+            }
+            if seen.contains(&def.index) {
+                continue;
+            }
+            seen.push(def.index);
+            if let Some(inner) = decl.ty() {
+                refined_in(input, inner, out, seen)?;
+            }
+        } else if let Some(IfaceItem {
+            sig: ItemSig::Alias(alias),
+            ..
+        }) = input.deps.item(def)
+        {
+            let own = alias.refinement.is_some().then_some(def);
+            for refined in own.into_iter().chain(alias.refined.iter().copied()) {
+                if !out.contains(&refined) {
+                    out.push(refined);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The text of a clause as an interface holds it, from its keyword: its

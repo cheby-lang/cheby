@@ -1,0 +1,12 @@
+error[E0047]: mismatched types
+ --> tests/ui/04-declarations/refined_aliases/condition_type_mismatch.cheby:7:28
+  |
+7 | type Port = Int where p => p + 1
+  |                            ^^^^^ expected `Bool`, found `Int`
+
+error[E0047]: mismatched types
+ --> tests/ui/04-declarations/refined_aliases/condition_type_mismatch.cheby:9:39
+  |
+9 | type Small = Int where n => n < 10 as 10
+  |                                       ^^ expected `String`, found `{integer}`
+

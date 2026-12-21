@@ -89,6 +89,10 @@ ast_nodes! {
     /// `invariant pattern => expr [as message]`, what holds for every
     /// value of a type (§4.3.5, D-2335).
     InvariantClause = INVARIANT_CLAUSE;
+    /// `where pattern => expr [as message]`, the condition of a refined
+    /// alias, whose pattern binds a value of the aliased type (§4.4.1,
+    /// D-2521).
+    Refinement = REFINEMENT;
 }
 
 ast_enum! {
@@ -519,7 +523,7 @@ macro_rules! binding_clause {
     )*};
 }
 
-binding_clause!(EnsuresClause, InvariantClause);
+binding_clause!(EnsuresClause, InvariantClause, Refinement);
 
 impl<'t> DecreasesClause<'t> {
     /// The measure: an `Int`, or a tuple of them (D-2543).
@@ -554,6 +558,14 @@ impl<'t> AliasDecl<'t> {
     /// The aliased type.
     #[must_use]
     pub fn ty(self) -> Option<Type<'t>> {
+        child(self.0)
+    }
+
+    /// The `where` condition that makes it a refined alias, if written
+    /// (§4.4.1, D-2521). Only the first, where the parser reported a
+    /// second.
+    #[must_use]
+    pub fn refinement(self) -> Option<Refinement<'t>> {
         child(self.0)
     }
 }

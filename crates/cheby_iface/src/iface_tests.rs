@@ -10,7 +10,7 @@ use crate::{
     AliasDef, ConstSig, CtorFields, CtorSig, DecodeError, DefId, DefIndex, DefKind, DepView, FnSig,
     GenericParam, Generics, Globals, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig,
     InterfaceSet, ItemSig, ModuleId, ModuleInfo, ModuleInterface, ModuleTable, PackageId, ParamIdx,
-    ParamSig, ReadLog, Ty, TyKind, TypeDef, TypeDefKind, Vis, apply_spans, builtin,
+    ParamSig, ReadLog, RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, Vis, apply_spans, builtin,
     check_roundtrip, decode_interface, encode, encoded_order, hash_encoding, interface_hash,
     read_artifact, write_artifact,
 };
@@ -288,7 +288,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 }),
             )
         },
-        // 8: `pub type Pair = (Point, dep::Shape)`.
+        // 8: `pub type Pair = (Point, dep::Shape) where _ => True`.
         item(
             g,
             "Pair",
@@ -297,6 +297,11 @@ fn rich(f: &Fixture) -> ModuleInterface {
             ItemSig::Alias(AliasDef {
                 generics: Generics::empty(),
                 target: t.intern(TyKind::Tuple(Box::new([point, shape]))),
+                refinement: Some(Box::new(RefinementSig {
+                    text: "where _ => True".into(),
+                    check: g.names.intern("Pair$where"),
+                })),
+                refined: Box::new([]),
             }),
         ),
         // 9: `pub const ORIGIN: Point`.

@@ -321,7 +321,14 @@ impl TyLowering<'_> {
                 );
             }
         }
-        Ok(ok.then_some(AliasDef { generics, target }))
+        // The condition and the refined aliases the definition names are
+        // the signature's to add (D-2675).
+        Ok(ok.then_some(AliasDef {
+            generics,
+            target,
+            refinement: None,
+            refined: Box::new([]),
+        }))
     }
 
     fn alias_name(&self, index: DefIndex) -> String {

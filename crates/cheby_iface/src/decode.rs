@@ -41,8 +41,8 @@ use crate::{
     AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, ContractSig, CtorFields, CtorSig, DefId,
     DefIndex, DefKind, DepView, FnSig, GenericParam, Generics, Globals, IfaceItem, IndexVec,
     InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleId, ModuleInterface,
-    ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind,
-    TypeHooks, Vis, hash::MAGIC,
+    ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, RefinementSig, Ty, TyKind,
+    TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
 };
 
 /// Why an encoding or an artifact could not be decoded. Every case is a
@@ -449,6 +449,10 @@ enum RawSig<'a> {
     Alias {
         generics: RawGenerics<'a>,
         target: RawTy,
+        /// The condition's text and the name of its check (D-2675).
+        refinement: Option<(&'a str, &'a str)>,
+        /// The refined aliases the definition names (D-2675).
+        refined: Vec<RawRef<'a>>,
     },
     Const(RawTy),
     Interface {
@@ -899,9 +903,22 @@ impl<'a> Reader<'a> {
             }
             3 => {
                 let generics = self.generics()?;
+                let target = self.ty()?;
+                let refinement = if self.bool()? {
+                    Some((self.str()?, self.str()?))
+                } else {
+                    None
+                };
+                let count = self.u32()?;
+                let mut refined = Vec::new();
+                for _ in 0..count {
+                    refined.push(self.reference()?);
+                }
                 RawSig::Alias {
                     generics,
-                    target: self.ty()?,
+                    target,
+                    refinement,
+                    refined,
                 }
             }
             4 => RawSig::Const(self.ty()?),
@@ -1187,6 +1204,31 @@ impl Resolver<'_, '_> {
         }
     }
 
+    /// An alias's decoded definition, with its condition and the refined
+    /// aliases it names (D-2675).
+    fn alias(
+        &self,
+        generics: &RawGenerics<'_>,
+        target: RawTy,
+        refinement: Option<(&str, &str)>,
+        refined: &[RawRef<'_>],
+    ) -> Result<AliasDef, DecodeError> {
+        Ok(AliasDef {
+            generics: self.generics(generics)?,
+            target: self.ty(target)?,
+            refinement: refinement.map(|(text, check)| {
+                Box::new(RefinementSig {
+                    text: text.into(),
+                    check: self.name(check),
+                })
+            }),
+            refined: refined
+                .iter()
+                .map(|r| self.def(r))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
     /// A type's decoded invariant: its text and the name of its check.
     fn invariant(&self, (text, check): (&str, &str)) -> InvariantSig {
         InvariantSig {
@@ -1283,10 +1325,12 @@ impl Resolver<'_, '_> {
                     ),
                 },
             }),
-            RawSig::Alias { generics, target } => ItemSig::Alias(AliasDef {
-                generics: self.generics(generics)?,
-                target: self.ty(*target)?,
-            }),
+            RawSig::Alias {
+                generics,
+                target,
+                refinement,
+                refined,
+            } => ItemSig::Alias(self.alias(generics, *target, *refinement, refined)?),
             RawSig::Const(ty) => ItemSig::Const(ConstSig { ty: self.ty(*ty)? }),
             RawSig::Interface { embeds, .. } => ItemSig::Interface(InterfaceDef {
                 embeds: embeds
