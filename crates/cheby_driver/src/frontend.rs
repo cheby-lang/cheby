@@ -4316,14 +4316,21 @@ struct Declares {
     set: cheby_package::Capabilities,
     spans: Vec<(cheby_package::Capability, Span)>,
     native: Option<Span>,
+    /// Where the help's edit writes `capabilities` (D-2805).
+    list: Option<cheby_types::capabilities::ListPlace>,
 }
 
 impl Declares {
     fn of(manifest: &cheby_package::Manifest) -> Self {
+        use cheby_types::capabilities::ListPlace;
         Self {
             set: manifest.capabilities,
             spans: manifest.capability_spans.clone(),
             native: manifest.native_span,
+            list: manifest
+                .capabilities_span
+                .map(ListPlace::Value)
+                .or_else(|| manifest.new_capabilities.map(ListPlace::After)),
         }
     }
 }
@@ -4376,6 +4383,7 @@ fn capability_check(
                 set: declared.set,
                 spans: &declared.spans,
                 native: declared.native,
+                list: declared.list,
                 warn,
             },
             found.into_iter(),

@@ -152,6 +152,16 @@ fn gated(input: &TypesInput<'_>, def: cheby_iface::DefId) -> Option<(Capability,
     Some((capability, function.join("::")))
 }
 
+/// Where a manifest's `capabilities` line is written, for the edit that a
+/// missing capability's help carries (D-2687, D-2805).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListPlace {
+    /// The value of the key, the list, which the edit replaces.
+    Value(Span),
+    /// The empty span after which the edit writes the key on a new line.
+    After(Span),
+}
+
 /// What a package declares, for [`package_diagnostics`].
 #[derive(Clone, Copy, Debug)]
 pub struct Declared<'a> {
@@ -164,6 +174,9 @@ pub struct Declared<'a> {
     /// The key of the manifest's `[native]` table, if it has one: foreign
     /// code (D-2507).
     pub native: Option<Span>,
+    /// Where its manifest's `capabilities` line is written; `None` where
+    /// no manifest lists them.
+    pub list: Option<ListPlace>,
     /// Whether W0016 is given: in the package being built, and only when
     /// no module of it has an error (D-1868, D-2688).
     pub warn: bool,
@@ -175,7 +188,9 @@ pub struct Declared<'a> {
 /// without `foreign`, and with `declared.warn` W0016 at each declared
 /// capability that no site needs (D-2512). Each error's help is the line
 /// of `capabilities` that declares everything the package needs (D-2514,
-/// D-2687). In the order of `sites`, then the manifest's.
+/// D-2687), with the edit that writes it at `declared.list`: a suggestion
+/// and not a sure fix, since declaring widens what the package claims
+/// (D-2805). In the order of `sites`, then the manifest's.
 #[must_use]
 pub fn package_diagnostics<'s>(
     declared: Declared<'_>,
@@ -185,28 +200,32 @@ pub fn package_diagnostics<'s>(
     if declared.native.is_some() {
         used.insert(Capability::Foreign);
     }
-    let line = format!(
-        "declare it in `cheby.toml`: `capabilities = {}`",
-        declared.set.union(used)
-    );
+    let needed = declared.set.union(used);
+    let line = format!("declare it in `cheby.toml`: `capabilities = {needed}`");
+    let help = |diag: Diagnostic| match declared.list {
+        Some(ListPlace::Value(at)) => diag.with_suggestion(line.clone(), at, needed.to_string()),
+        Some(ListPlace::After(at)) => {
+            diag.with_suggestion(line.clone(), at, format!("\ncapabilities = {needed}"))
+        }
+        None => diag.with_help(line.clone()),
+    };
     let mut out = Vec::new();
     for site in sites {
         if declared.set.contains(site.capability) {
             continue;
         }
-        out.push(missing(site).with_help(line.clone()));
+        out.push(help(missing(site)));
     }
     if let Some(native) = declared.native
         && !declared.set.contains(Capability::Foreign)
     {
-        out.push(
+        out.push(help(
             Diagnostic::new(
                 codes::UNDECLARED_FOREIGN,
                 "`[native]` needs the capability `foreign`, which the package does not declare",
             )
-            .with_primary(native, "native code")
-            .with_help(line),
-        );
+            .with_primary(native, "native code"),
+        ));
     }
     if declared.warn {
         for &(capability, span) in declared.spans {
@@ -304,6 +323,7 @@ mod tests {
             set: Capabilities::only(Capability::FileRead).with(Capability::Process),
             spans: &[],
             native: Some(span(40)),
+            list: None,
             warn: false,
         };
         let help = "declare it in `cheby.toml`: `capabilities = [\"file-read\", \"process\", \"env\", \"foreign\"]`";
@@ -326,6 +346,47 @@ mod tests {
         );
     }
 
+    /// Each help carries the edit that writes the line: the list replaced,
+    /// or the key on a new line after the place the manifest gives, and
+    /// neither is a sure fix (D-2805).
+    #[test]
+    fn the_help_writes_the_line() {
+        let sites = [gated(Capability::Env, "env::get", 0)];
+        let edits = |list: Option<ListPlace>| {
+            let declared = Declared {
+                set: Capabilities::only(Capability::FileRead),
+                spans: &[],
+                native: None,
+                list,
+                warn: false,
+            };
+            let diagnostics = package_diagnostics(declared, sites.iter());
+            let [diagnostic] = diagnostics.as_slice() else {
+                panic!("one diagnostic: {diagnostics:?}");
+            };
+            let [help] = diagnostic.helps.as_slice() else {
+                panic!("one help: {diagnostic:?}");
+            };
+            assert!(!help.fix);
+            help.edits
+                .iter()
+                .map(|edit| (edit.span, edit.replacement.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(edits(None), []);
+        assert_eq!(
+            edits(Some(ListPlace::Value(span(90)))),
+            [(span(90), "[\"file-read\", \"env\"]".to_owned())]
+        );
+        assert_eq!(
+            edits(Some(ListPlace::After(span(95)))),
+            [(
+                span(95),
+                "\ncapabilities = [\"file-read\", \"env\"]".to_owned()
+            )]
+        );
+    }
+
     /// W0016 at each declared capability that no site needs, `foreign`
     /// without foreign code included, and only when asked (D-2688).
     #[test]
@@ -340,6 +401,7 @@ mod tests {
             set: spans.iter().map(|(c, _)| *c).collect(),
             spans: &spans,
             native: None,
+            list: None,
             warn: true,
         };
         assert_eq!(
