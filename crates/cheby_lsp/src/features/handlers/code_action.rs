@@ -4,7 +4,9 @@
 //! `textDocument/codeAction` is a `Doc` request, answered from a snapshot,
 //! so every action reads the facts, the reports and the tree of one version
 //! (D-1682). A client without code-action literals gets `[]` (D-1734), and
-//! so does a document that is not one of the session's own modules. Else:
+//! so does a document that is not one of the session's own modules, except
+//! the root manifest, whose helps with edits in it are its quick fixes
+//! (`manifest_list`, D-2807). Else:
 //!
 //! 1. The published report of the document is read, and kept only while
 //!    its hash is that of the snapshot's text (D-1393), so no edit comes
@@ -66,11 +68,12 @@
 //! formatter cannot close (D-2159). Where the route finds no snapshot it
 //! answers `RequestFailed` (D-1732, `no_analysis`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cheby_driver::analysis::codes::{self, Code};
 use cheby_driver::analysis::{
-    Hash128, PlainDiagnostic, PlainEdit, Snapshot, TextRange, TextSize, VerifyRequest, exact_key,
+    Hash128, MANIFEST_FILE, PlainDiagnostic, PlainEdit, Snapshot, TextRange, TextSize,
+    VerifyRequest, exact_key,
 };
 use lsp_types::{
     CodeAction, CodeActionDisabled, CodeActionKind, CodeActionParams, Command, Diagnostic,
@@ -80,17 +83,19 @@ use lsp_types::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::features::handlers::doc::RequestDoc;
+use crate::features::handlers::doc::{RequestDoc, bom};
 use crate::features::handlers::edit;
 use crate::features::handlers::explain::EXPLAIN_COMMAND;
 use crate::features::ide::actions::{
     Action, ActionCommand, ActionId, ActionKind, DiagRef, FixCx, Provide, Resolve, formatted,
-    generic, registry,
+    generic, offers_manifest_fix, registry,
 };
 use crate::features::ide::rename::{self, RenameError};
 use crate::features::ide::{habits, json_code, package_name, refactor};
 use crate::features::{Analyzed, HandlerOutput, PublishedReport, RequestCx, RequestError, params};
 use crate::server::Effect;
+use crate::text::lines::LspLines;
+use crate::text::uri::{normalize, uri_to_path};
 
 /// What every listed action carries as `data` (D-1683, D-1733).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,7 +261,7 @@ fn list(
         return empty();
     }
     let Some(frame) = Frame::of(cx, analyzed, &p.text_document.uri) else {
-        return empty();
+        return manifest_list(cx, analyzed, p);
     };
     let doc = &frame.doc;
     let range = doc.lines.text_range(doc.text, p.range, cx.encoding);
@@ -326,6 +331,150 @@ fn list(
         let (wire, more) = wire(cx, analyzed, &frame, range, action, diagnostic, preferred)?;
         out.push(wire);
         effects.extend(more);
+    }
+    Ok(HandlerOutput {
+        value: to_value(&out)?,
+        effects,
+    })
+}
+
+/// The package's root manifest as the request's document (D-2807): its
+/// text in the snapshot, which is the client's, and its published report
+/// while the report's hash is that of the text (D-1393).
+struct ManifestFrame<'s> {
+    /// The URI as the client spelled it.
+    uri: Uri,
+    /// Its normalized path.
+    path: PathBuf,
+    /// Its text in the snapshot.
+    text: &'s str,
+    /// Its lines.
+    lines: LspLines,
+    /// [`exact_key`] of its text.
+    hash: Hash128,
+    /// Its published report, while the report's hash is `hash`.
+    report: Option<&'s PublishedReport>,
+}
+
+impl<'s> ManifestFrame<'s> {
+    /// The document `uri` names when it is the root manifest of a package
+    /// session: not a single file's or a std checkout's, whose manifests
+    /// are no files of the user's.
+    fn of(cx: &'s RequestCx<'_>, analyzed: &'s Analyzed, uri: &Uri) -> Option<Self> {
+        let snapshot = &*analyzed.snapshot;
+        if snapshot.is_single_file() || snapshot.is_std_checkout() {
+            return None;
+        }
+        let path = normalize(&uri_to_path(uri)?);
+        if path != snapshot.root().join(MANIFEST_FILE) {
+            return None;
+        }
+        let file = snapshot.file_of(&path)?;
+        let text = snapshot.source(file)?.text();
+        let lines = LspLines::new(text, bom(snapshot, file));
+        let hash = exact_key(text);
+        let report = cx
+            .reports
+            .as_deref()
+            .and_then(|reports| reports.files.get(&path))
+            .filter(|published| published.report.hash == hash);
+        Some(Self {
+            uri: uri.clone(),
+            path,
+            text,
+            lines,
+            hash,
+            report,
+        })
+    }
+}
+
+/// The listing of `p` in the root manifest (D-2807): a quick fix for each
+/// help of a diagnostic that overlaps the range whose edits all lie in the
+/// manifest, E0088's line of a grant among them (D-2514), titled with the
+/// help's text, with its edits at listing, unformatted, since `cheby fmt`
+/// formats no TOML. None is preferred, since none is a sure fix (D-2737).
+/// Any other document that is no module gets `[]`.
+fn manifest_list(
+    cx: &RequestCx<'_>,
+    analyzed: &Analyzed,
+    p: &CodeActionParams,
+) -> Result<HandlerOutput, RequestError> {
+    let Some(frame) = ManifestFrame::of(cx, analyzed, &p.text_document.uri) else {
+        return Ok(HandlerOutput::value(json!([])));
+    };
+    let range = frame.lines.text_range(frame.text, p.range, cx.encoding);
+    let all = frame
+        .report
+        .map_or(&[][..], |published| published.report.diagnostics.as_slice());
+    let only = p.context.only.as_deref();
+    let mut out: Vec<CodeAction> = Vec::new();
+    let mut effects: Vec<Effect> = Vec::new();
+    for d in all {
+        cx.cancel.check()?;
+        let Some(at) = d.range else {
+            continue;
+        };
+        if !overlaps(frame.lines.widen_empty(frame.text, at), range) {
+            continue;
+        }
+        for help in &d.helps {
+            if !offers_manifest_fix(&analyzed.snapshot, help, &frame.path) {
+                continue;
+            }
+            let action = Action {
+                title: help.message.clone(),
+                kind: ActionKind::QuickFix,
+                diagnostic: None,
+                preferred: false,
+                removes: false,
+                edit: Some(help.edits.clone()),
+                data: None,
+                disabled: None,
+                command: None,
+            };
+            if !wanted(&action, only) {
+                continue;
+            }
+            let edits = line_breaks(frame.text, &frame.path, help.edits.clone());
+            let converted = edit::to_workspace_edit(cx, analyzed, &edits, None)?;
+            effects.extend(converted.effects);
+            let sent = p.context.diagnostics.iter().find(|sent| {
+                code_of(sent) == Some(d.code)
+                    && frame.lines.text_range(frame.text, sent.range, cx.encoding) == at
+            });
+            let diagnostic = sent.cloned().unwrap_or_else(|| Diagnostic {
+                range: frame.lines.range(
+                    frame.text,
+                    frame.lines.widen_empty(frame.text, at),
+                    cx.encoding,
+                ),
+                severity: Some(match d.severity {
+                    cheby_driver::analysis::Severity::Error => DiagnosticSeverity::ERROR,
+                    cheby_driver::analysis::Severity::Warning => DiagnosticSeverity::WARNING,
+                }),
+                code: Some(NumberOrString::String(d.code.to_string())),
+                source: Some("cheby".to_owned()),
+                message: d.message.clone(),
+                ..Diagnostic::default()
+            });
+            let data = ActionData {
+                uri: frame.uri.as_str().to_owned(),
+                hash: frame.hash.to_hex(),
+                range: [range.start(), range.end()],
+                id: None,
+            };
+            out.push(CodeAction {
+                title: action.title,
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![diagnostic]),
+                edit: Some(converted.edit),
+                command: None,
+                is_preferred: None,
+                disabled: None,
+                data: Some(to_value(&data)?),
+            });
+        }
     }
     Ok(HandlerOutput {
         value: to_value(&out)?,
@@ -646,7 +795,13 @@ fn resolve_with(
     let range = TextRange::new(start, end);
     // The path holds no module of the snapshot any more, as after a move.
     let Some(frame) = Frame::of(cx, analyzed, &uri) else {
-        return no_analysis().map(HandlerOutput::value);
+        // The manifest's fixes carry their edits and nothing to compute
+        // (D-2807).
+        return match ManifestFrame::of(cx, analyzed, &uri) {
+            Some(manifest) if manifest.hash != hash => Err(RequestError::ContentModified),
+            Some(_) => Ok(HandlerOutput::value(to_value(&action)?)),
+            None => no_analysis().map(HandlerOutput::value),
+        };
     };
     if frame.hash != hash {
         return Err(RequestError::ContentModified);
@@ -742,6 +897,7 @@ fn renames(id: &ActionId) -> bool {
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::Declare { .. }
         | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => false,
     }

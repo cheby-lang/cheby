@@ -15,14 +15,118 @@
 //! command that loads a package's dependencies, after the front end, whose
 //! errors it neither stops nor hides (D-2736). [`coverage`] is what a
 //! listing of the build reads (D-2511), and `warns` says when the
-//! warnings are given.
+//! warnings are given. [`list`] is that listing, `cheby capabilities`
+//! (D-2804).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use cheby_diag::{Diagnostic, codes};
 use cheby_package::{Capabilities, Capability, Grant, Manifest};
 
-use crate::dependencies::{Dependencies, DependencyPackage};
+use crate::dependencies::{self, Dependencies, DependencyPackage};
+use crate::{CheckOutput, Error};
+
+pub use cheby_package::Capabilities as Set;
+
+/// One package of a build, as `cheby capabilities` lists it (D-2511,
+/// D-2804).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// Its name or canonical URL with its version, as locations show it.
+    pub shown: String,
+    /// The capabilities its manifest declares.
+    pub capabilities: Capabilities,
+    pub source: ListedSource,
+}
+
+/// Where a listed package comes from, and for a git package, its grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListedSource {
+    /// The package the command runs in.
+    Root,
+    /// A path dependency, which needs no grant (D-2509).
+    Path,
+    /// A git package, or the directory of `[overrides]` that stands in for
+    /// one (D-2499).
+    Git {
+        /// The canonical URL.
+        url: String,
+        /// The path in `[overrides]` of the directory that stands in for it.
+        overridden_by: Option<String>,
+        /// What the root grants the URL, `None` without a grant.
+        grant: Option<Capabilities>,
+        coverage: Coverage,
+    },
+}
+
+/// The packages of the build of the package at `root`, read from their
+/// manifests alone: the root, then its path dependencies, then its git
+/// packages, each group sorted by how it is shown (D-2511, D-2804). The
+/// manifests' diagnostics come back too, and the list is empty when one is
+/// an error: a package that is not downloaded is one, since the listing
+/// reaches no network.
+///
+/// # Errors
+///
+/// When a file cannot be read, or the store cannot be opened.
+pub fn list(root: &Path) -> Result<(CheckOutput, Vec<Listed>), Error> {
+    let mut out = CheckOutput::default();
+    let Some(manifest) = Manifest::load(root, &mut out.sources, &mut out.diagnostics)? else {
+        return Ok((out, Vec::new()));
+    };
+    // No module is parsed: the listing reads manifests only.
+    let dependencies = dependencies::load(
+        root,
+        &manifest,
+        manifest.targets,
+        &mut out.sources,
+        &mut out.diagnostics,
+        &|_, _| true,
+    )?;
+    out.sources.sort(&mut out.diagnostics);
+    if out.diagnostics.iter().any(Diagnostic::is_error) {
+        return Ok((out, Vec::new()));
+    }
+    let mut listed = vec![Listed {
+        shown: format!("{}@{}", manifest.name, manifest.version),
+        capabilities: manifest.capabilities,
+        source: ListedSource::Root,
+    }];
+    let mut paths = Vec::new();
+    let mut gits = Vec::new();
+    for package in &dependencies.packages {
+        let capabilities = package.manifest.capabilities;
+        let Some(url) = &package.url else {
+            paths.push(Listed {
+                shown: package.shown.clone(),
+                capabilities,
+                source: ListedSource::Path,
+            });
+            continue;
+        };
+        let grant = manifest
+            .grants
+            .iter()
+            .find(|g| g.git.canonical() == url)
+            .map(|g| g.capabilities);
+        gits.push(Listed {
+            shown: package.shown.clone(),
+            capabilities,
+            source: ListedSource::Git {
+                url: url.clone(),
+                overridden_by: package.overridden_by.clone(),
+                grant,
+                coverage: coverage(capabilities, grant),
+            },
+        });
+    }
+    paths.sort_by(|a, b| a.shown.cmp(&b.shown));
+    gits.sort_by(|a, b| a.shown.cmp(&b.shown));
+    listed.extend(paths);
+    listed.extend(gits);
+    Ok((out, listed))
+}
 
 /// How the root's grant of a URL meets the set of a package from it
 /// (D-2499, D-2511).

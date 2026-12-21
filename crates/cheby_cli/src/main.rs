@@ -414,6 +414,8 @@ enum Command {
     Update,
     /// Download what the lockfile names (§13.4)
     Fetch,
+    /// List what each package of the build declares, and how the grants cover it (§13.4)
+    Capabilities,
     /// Print the guide for coding agents, which `cheby new` writes as `AGENTS.md` (D-1952)
     Guide,
     /// Explain a diagnostic code such as `E0012` (D-420)
@@ -792,6 +794,7 @@ fn run_command() -> ExitCode {
         }
         Command::Update => dependencies(out, &cheby_pkg::commands::update),
         Command::Fetch => dependencies(out, &cheby_pkg::commands::fetch),
+        Command::Capabilities => capabilities(out),
         Command::Verify {
             modules,
             check,
@@ -989,6 +992,119 @@ fn dependencies(out: Out, command: &DependencyCommand<'_>) -> ExitCode {
             code
         }
     }
+}
+
+/// `cheby capabilities` (§13.4, D-2511, D-2804): a line for each package of
+/// the build with the set its manifest declares, and for a git package, how
+/// the root's grant covers it. Text is one line per package, and JSON one
+/// `package` object per package (D-1944). It reads the manifests alone,
+/// so it needs no network and no check, and a grant that does not cover a
+/// set is listed, not an error: only a manifest that cannot be read, or a
+/// package that is not downloaded, fails it.
+fn capabilities(out: Out) -> ExitCode {
+    let root = match package_root(out) {
+        Ok(root) => root,
+        Err(code) => return code,
+    };
+    let (check, listed) = match cheby_driver::grants::list(&root) {
+        Ok(found) => found,
+        Err(e) => return out.error(e.message()),
+    };
+    if !check.diagnostics.is_empty() {
+        out.diagnostics(&check);
+    }
+    if check.has_errors() {
+        return ExitCode::FAILURE;
+    }
+    let text: String = listed
+        .iter()
+        .map(|package| match out.format {
+            Format::Text => format!("{}\n", listed_line(package)),
+            Format::Json => listed_json(package),
+        })
+        .collect();
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// The line of a listed package (D-2804): `app@0.1.0 (root): ["env"]`, or
+/// for a git package, `example.org/net@1.1.0 (git): ["net-connect"], granted`.
+fn listed_line(package: &cheby_driver::grants::Listed) -> String {
+    use cheby_driver::grants::{Coverage, ListedSource};
+    let set = package.capabilities;
+    let shown = &package.shown;
+    match &package.source {
+        ListedSource::Root => format!("{shown} (root): {set}"),
+        ListedSource::Path => format!("{shown} (path): {set}"),
+        ListedSource::Git {
+            overridden_by,
+            grant,
+            coverage,
+            ..
+        } => {
+            let source = match overridden_by {
+                Some(path) => format!("git, overridden by {path}"),
+                None => "git".to_owned(),
+            };
+            let state = match (coverage, grant) {
+                (Coverage::Covers, None) => "needs no grant".to_owned(),
+                (Coverage::Covers, Some(_)) => "granted".to_owned(),
+                (Coverage::Missing, _) => "no grant".to_owned(),
+                (Coverage::Narrow(left_out), _) => format!("the grant leaves out {left_out}"),
+                (Coverage::Wider(extra), _) => format!("the grant also has {extra}"),
+            };
+            format!("{shown} ({source}): {set}, {state}")
+        }
+    }
+}
+
+/// The JSON object of a listed package (D-1944, D-2804): `package`,
+/// `source` (`root`, `path` or `git`) and `capabilities`, and for a git
+/// package `url`, `overridden_by` when a directory stands in for it,
+/// `granted` (`null` without a grant), `grant` (`covers`, `missing`,
+/// `narrow` or `wider`) and the names a narrow grant leaves out
+/// (`left_out`) or a wider one also has (`extra`).
+fn listed_json(package: &cheby_driver::grants::Listed) -> String {
+    use cheby_diag::json_string;
+    use cheby_driver::grants::{Coverage, ListedSource};
+    let names = |set: cheby_driver::grants::Set| {
+        let names: Vec<String> = set.iter().map(|c| json_string(c.as_str())).collect();
+        format!("[{}]", names.join(","))
+    };
+    let mut fields = vec![("package", json_string(&package.shown))];
+    let source = match &package.source {
+        ListedSource::Root => "root",
+        ListedSource::Path => "path",
+        ListedSource::Git { .. } => "git",
+    };
+    fields.push(("source", json_string(source)));
+    fields.push(("capabilities", names(package.capabilities)));
+    if let ListedSource::Git {
+        url,
+        overridden_by,
+        grant,
+        coverage,
+    } = &package.source
+    {
+        fields.push(("url", json_string(url)));
+        if let Some(path) = overridden_by {
+            fields.push(("overridden_by", json_string(path)));
+        }
+        fields.push(("granted", grant.map_or_else(|| "null".to_owned(), names)));
+        let (word, names_of) = match coverage {
+            Coverage::Covers => ("covers", None),
+            Coverage::Missing => ("missing", None),
+            Coverage::Narrow(left_out) => ("narrow", Some(("left_out", *left_out))),
+            Coverage::Wider(extra) => ("wider", Some(("extra", *extra))),
+        };
+        fields.push(("grant", json_string(word)));
+        if let Some((key, set)) = names_of {
+            fields.push((key, names(set)));
+        }
+    }
+    cheby_diag::render_json_object("package", &fields)
 }
 
 /// Opens the build cache of `cheby check`, `cheby run` and `cheby test`

@@ -4889,7 +4889,7 @@ Goal: Turn the capability check on in every package, with the codes of its error
 Open:
 
 - The grant error with its chain and the two warnings on grants, with their codes (F2.4).
-- The language server's actions that add a capability or a grant (F2.6), which read the spans of D-2687.
+- ~~The language server's actions that add a capability or a grant (F2.6), which read the spans of D-2687.~~ → D-2805, D-2807
 
 Spec: §7.8 and §13.5; the table of §13.8. New diagnostic codes: E0086, E0087 and W0016. Tree-sitter: no change.
 ## 2026-12-21: M6 wave 3, H3.1
@@ -5006,8 +5006,8 @@ Goal: Make the root's grants stop a build whose git package declares what the ro
 
 Open:
 
-- `cheby add` writes grants, `cheby update` prints the sets that changed, and `cheby capabilities` lists the build (F2.5), which reads `grants::coverage`.
-- The language server shows E0088, W0017 and W0018 at `cheby.toml` and offers the edit of D-2736 as a code action (F2.6), through `grants::check` over the dependencies that its analysis loads.
+- ~~`cheby add` writes grants, `cheby update` prints the sets that changed, and `cheby capabilities` lists the build (F2.5), which reads `grants::coverage`.~~ → D-2802, D-2803, D-2804
+- ~~The language server shows E0088, W0017 and W0018 at `cheby.toml` and offers the edit of D-2736 as a code action (F2.6), through `grants::check` over the dependencies that its analysis loads.~~ → D-2806, D-2807
 
 Spec: §13.4 and the table of §13.8. New diagnostic codes: E0088, W0017 and W0018. Tree-sitter: no change.
 ## 2026-12-21: M6 wave 4, H3.2
@@ -5118,3 +5118,21 @@ Open:
 - Package F11.2 builds it.
 
 Plan: F11.2 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change, §4.2.2 and §4.4.2 already say it. Tree-sitter: no change. No new diagnostic code.
+
+## 2026-12-21: M6 wave 5, F2.5 and F2.6
+
+Goal: the commands and the language server that write, list and fix capabilities and grants, packages F2.5 and F2.6.
+
+- **D-2802 `cheby add` writes the grant of each URL new to the build**: After it resolves the build, `cheby add` writes a grant for each git URL that the old lockfile does not have, whose packages declare a capability, and which the root does not grant yet. The grant is exactly the union of the sets of the URL's packages in the new build, every major of it, read from their fetched manifests, since a grant covers them all (D-2499). It is written with the URL as the lockfile spells it, where the help of a missing grant puts one (D-2736): after the last entry of `[grants]`, after its header, or in a new table at the end. A URL the root already grants keeps its grant, even a narrow one, which is the user's to change. Each grant is printed after the lines of the lockfile's changes as `granted "https://…/net" = ["net-connect"]`. A `[grants]` written inline or by dotted keys has no line to add to, so `cheby add` stops with a tool error that gives the line, and writes neither the manifest nor the lockfile. Why: D-2510 lets `cheby add` grant what the user asked for by name, and the union is the line that the next check would ask for anyway. Rejected: a grant per major, which the table cannot hold; granting what a package brings in through a URL the root grants already, which would widen the user's own line. Refines D-2510.
+- **D-2803 `cheby add` and `cheby update` print each set that changed**: Each package of the new lockfile whose set differs from the one it had gets a line after the lockfile's changes: `capabilities of packages.example/net@1.1.0: added ["env"], removed ["file-read"]`, each part only when it names something. A package is compared with its identity in the old lockfile, or for a new major with the last package of its URL there. A URL new to the build has no set before, so it gets no line: `cheby add` prints its grant, and the next check its missing one. Neither does a URL whose grant `cheby add` just wrote. The old set is read from the store, else from the mirror; a package whose manifest cannot be read gets no line. Neither command changes a grant that is there. Why: an update that widens a set stops the next build (D-2514), and the line says why before the build does. Rejected: a line for every new package, which repeats the grant or the check. Refines D-2510.
+- **D-2804 The listing of `cheby capabilities`**: `cheby capabilities` prints one line per package of the build: the root, then its path dependencies, then its git packages, each group sorted as it is shown. A line is the package as locations show it, its source in parentheses and its set as a manifest writes it: `app@0.1.0 (root): ["file-read"]` and `local@0.2.0 (path): ["env"]`. A git package's line adds how the root's grant covers it: `granted`, `no grant`, `needs no grant` for an empty set with no grant, `the grant leaves out [...]` or `the grant also has [...]`, and its source reads `git, overridden by ../net` for a directory of `[overrides]`. With `--format json` each line is a `package` object (D-1944) with `package`, `source` (`root`, `path` or `git`) and `capabilities`, and for a git package `url`, `overridden_by` when there is one, `granted`, `null` without a grant, `grant` (`covers`, `missing`, `narrow` or `wider`) and `left_out` or `extra`. It reads the manifests alone, no module and no network, so a package that is not downloaded is an error with exit status 1; a grant that does not cover a set is listed with status 0. Why: one line per package reads as `cheby add`'s lines do, and the JSON carries the same facts for tools. Refines D-2511.
+- **D-2805 E0086's and E0087's help carries the edit of the manifest**: The help of a missing capability, `declare it in \`cheby.toml\`: \`capabilities = [...]\``, gets an edit of the package's `cheby.toml`: it replaces the list of `capabilities`, or, with no key, writes it on a new line after the line of `version`. Its text does not change. It is a suggestion, not a sure fix, so `cheby check --fix` never declares a capability. Why: the language server offers a help's edit as a fix (D-2807), and declaring a capability is a choice the user makes, as granting one is (D-2737). Refines D-2687.
+- **D-2806 The language server reports grants as `cheby check` does**: Both runs of the language server report the root's grant diagnostics after the front end, E0088 and, under D-2739's rule, W0017 and W0018, at `cheby.toml`, and so does phase A's list of the manifest. They read manifests only and cost nothing. Why: §13.11 promises the check's diagnostics, and F2.4 left the parity trials of W0018 pending. Refines D-2736.
+- **D-2807 The fixes of capabilities and grants**: In a module, the help of E0086 or E0087 is the quick fix of the same title, whose edit of `cheby.toml` is computed on resolve and checked through `verify` as every fix that edits another file (D-1684). A client that cannot resolve edits gets none, and the help keeps its line there. In the root manifest, every help with edits only in it is a quick fix with its edit at listing, unformatted, since `cheby fmt` writes no TOML: E0088's line of a grant (D-2514) and E0087's at `[native]`. No such fix is preferred, since none is a sure fix (D-2737, D-2805). A help offered as a fix leaves the published message (D-1686). Why: D-2514 promises both actions. Rejected: a fix of the manifest offered in the module for any client, which would carry an unchecked edit of another file. Refines D-2514.
+- **D-2808 A golden test's manifest takes markers as TOML comments**: The language server's golden tests read markers in a package test's `cheby.toml` written as TOML comments, `# ^ name` and `#> L:C name`, and open the manifest as a document when it has one. The applied-edit check reads no grammar and asks no range formatting of an edited manifest. Why: E0088 and its fix are at the manifest, where a `//` comment is no TOML. Refines D-1676.
+
+Open:
+
+- None.
+
+Plan: F2.5 and F2.6 in `docs/plan/m6-v1.md`, and the decision table of `docs/plan/README.md`. Spec: §13.4 and §13.11. Tree-sitter: no change. No new diagnostic code.

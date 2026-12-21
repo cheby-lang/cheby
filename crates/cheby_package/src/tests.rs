@@ -943,12 +943,46 @@ fn capability_and_native_spans_are_kept() {
             .unwrap()
     };
     assert_eq!(at(manifest.capabilities_span), "[\"env\"]");
+    assert_eq!(manifest.new_capabilities, None);
     assert_eq!(at(manifest.native_span), "native");
     // A table with an error is no table, but still foreign code.
     let (manifest, _) = of("[native]\nsources = 3\n");
     let manifest = manifest.unwrap();
     assert_eq!(manifest.native, None);
     assert!(manifest.native_span.is_some());
+}
+
+/// A manifest without `capabilities` takes the key on a new line after the
+/// line of `version`, whatever follows it (D-2805).
+#[test]
+fn the_place_of_a_new_capabilities_key() {
+    let place = |text: &str| {
+        let (manifest, _) = parse(text);
+        let at = manifest.unwrap().new_capabilities?;
+        assert!(at.range.is_empty());
+        let at = usize::try_from(at.range.start()).unwrap();
+        Some(format!(
+            "{}\ncapabilities = [\"env\"]{}",
+            text.get(..at).unwrap(),
+            text.get(at..).unwrap()
+        ))
+    };
+    assert_eq!(
+        place("name = \"p\"\nversion = \"0.1.0\" # first\nkind = \"library\"\n").unwrap(),
+        "name = \"p\"\nversion = \"0.1.0\" # first\ncapabilities = [\"env\"]\nkind = \"library\"\n"
+    );
+    assert_eq!(
+        place("version = \"0.1.0\"\nname = \"p\"").unwrap(),
+        "version = \"0.1.0\"\ncapabilities = [\"env\"]\nname = \"p\""
+    );
+    assert_eq!(
+        place("name = \"p\"\nversion = \"0.1.0\"").unwrap(),
+        "name = \"p\"\nversion = \"0.1.0\"\ncapabilities = [\"env\"]"
+    );
+    assert_eq!(
+        place("name = \"p\"\nversion = \"0.1.0\"\ncapabilities = []\n"),
+        None
+    );
 }
 
 /// `[grants]` maps a git URL to a list of capabilities, each URL once by

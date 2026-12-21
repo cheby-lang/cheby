@@ -97,6 +97,12 @@ pub struct Manifest {
     /// there: where a missing capability's help and the language server's
     /// action add a name (D-2514, D-2687).
     pub capabilities_span: Option<Span>,
+    /// Where a manifest without `capabilities` takes the key: an empty span
+    /// at the end of the line of `version`, after which a new line holds
+    /// it, for the help of a missing capability and the language server's
+    /// action (D-2687, D-2805). `None` when the key is there, or there is
+    /// no `version` to follow.
+    pub new_capabilities: Option<Span>,
     /// `[grants]`, in manifest order, without the entries that have an
     /// error. Only the root package's apply (D-2499).
     pub grants: Vec<Grant>,
@@ -847,6 +853,7 @@ impl Reader<'_> {
         let mut overrides = Vec::new();
         let mut capabilities = (Capabilities::NONE, Vec::new());
         let mut capabilities_span = None;
+        let mut version_end = None;
         let mut grants = Vec::new();
         let mut new_grant = Some(self.end_of_file());
         let mut time_limit = Manifest::DEFAULT_TIME_LIMIT;
@@ -861,7 +868,10 @@ impl Reader<'_> {
                 "native" => native = Some((key.span(), self.native(value))),
                 "verify" => verify = self.verify(key.span(), value),
                 "name" => name = self.name(value),
-                "version" => version = self.version(value),
+                "version" => {
+                    version_end = Some(value.span().end);
+                    version = self.version(value);
+                }
                 "kind" => kind = self.kind(value).unwrap_or_default(),
                 "targets" => targets = self.targets(value).unwrap_or(Targets::ALL),
                 "description" => description = self.string(value, "`description`"),
@@ -890,23 +900,16 @@ impl Reader<'_> {
                 }
             }
         }
-        for (key, example) in [
-            ("name", "name = \"my_app\""),
-            ("version", "version = \"0.1.0\""),
-        ] {
-            if !table.contains_key(key) {
-                self.push(
-                    Diagnostic::new(
-                        codes::INVALID_MANIFEST,
-                        format!("`cheby.toml` has no `{key}`"),
-                    )
-                    .with_help(format!("add the package {key}, such as `{example}`")),
-                );
-            }
-        }
+        self.required_keys(table);
         if let Some(name) = &name {
             self.dependency_keys(name, &dependency_keys);
         }
+        let new_capabilities = version_end
+            .filter(|_| capabilities_span.is_none())
+            .map(|end| {
+                let end = self.line_end(end);
+                span(self.file, end..end)
+            });
         let native_span = native.as_ref().map(|(at, _)| span(self.file, at.clone()));
         let native = self.native_for(native, targets);
         let verify = verify.and_then(|raw| self.verify_table(raw, name.as_deref(), targets));
@@ -923,6 +926,7 @@ impl Reader<'_> {
             capabilities: capabilities.0,
             capability_spans: capabilities.1,
             capabilities_span,
+            new_capabilities,
             grants,
             new_grant,
             const_eval_time_limit: time_limit,
@@ -935,6 +939,24 @@ impl Reader<'_> {
             verify,
             file: self.file,
         })
+    }
+
+    /// An error for each of `name` and `version` that `table` lacks.
+    fn required_keys(&mut self, table: &DeTable<'_>) {
+        for (key, example) in [
+            ("name", "name = \"my_app\""),
+            ("version", "version = \"0.1.0\""),
+        ] {
+            if !table.contains_key(key) {
+                self.push(
+                    Diagnostic::new(
+                        codes::INVALID_MANIFEST,
+                        format!("`cheby.toml` has no `{key}`"),
+                    )
+                    .with_help(format!("add the package {key}, such as `{example}`")),
+                );
+            }
+        }
     }
 
     /// `[native]` as read, unless the package does not target `native`,
@@ -1829,6 +1851,15 @@ impl Reader<'_> {
         }
     }
 
+    /// The end of the line that holds byte `at`, before its line break, or
+    /// the end of the text.
+    fn line_end(&self, at: usize) -> usize {
+        self.text
+            .get(at..)
+            .and_then(|rest| rest.find('\n'))
+            .map_or(self.text.len(), |n| at.saturating_add(n))
+    }
+
     /// Where `[grants]`, the value `value`, takes a new entry: the end of
     /// the line of its last entry, or of its header when it has none. Only
     /// a table under its own header has lines to add to; one written inline
@@ -1843,11 +1874,8 @@ impl Reader<'_> {
             .values()
             .map(|v| v.span().end)
             .fold(header.end, usize::max);
-        let end = self
-            .text
-            .get(last..)?
-            .find('\n')
-            .map_or(self.text.len(), |at| last.saturating_add(at));
+        self.text.get(last..)?;
+        let end = self.line_end(last);
         Some(NewGrant {
             at: span(self.file, end..end),
             header: false,

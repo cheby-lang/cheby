@@ -117,6 +117,7 @@ pub(crate) fn resolve(
         | ActionId::MakeVisible { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::Declare { .. }
         | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => return Err(refuse()),
     }

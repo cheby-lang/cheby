@@ -831,6 +831,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2767    | glibc 2.36 is the oldest supported; builds keep binding 2.28; smoke tests on Debian 12              |
 | D-2768    | F11.1: walks of refined values as a heap work list guided by shapes; no depth bound                 |
 | D-2769    | F11.2: the results of `@external` functions are checked after the foreign code returns              |
+| D-2802    | F2.5: `cheby add` grants each new URL its packages' union, after the dependency, and prints it      |
+| D-2803    | F2.5: `cheby add` and `cheby update` print each package whose set changed                           |
+| D-2804    | F2.5: `cheby capabilities` prints a line, or a JSON object, per package with its set and grant      |
+| D-2807    | F2.6: the language server offers E0086's, E0087's and E0088's help lines as quick fixes             |
 
 ## Open questions
 

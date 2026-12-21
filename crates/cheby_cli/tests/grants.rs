@@ -1,5 +1,6 @@
 //! Grants over a build end to end (§13.4, D-2499, D-2509, D-2512, D-2514,
-//! D-2736 to D-2740): the built binary on real repositories on disk, as in
+//! D-2736 to D-2740), with what `cheby add`, `cheby update` and
+//! `cheby capabilities` print of them (D-2510, D-2511, D-2802 to D-2804): the built binary on real repositories on disk, as in
 //! `git_dependencies.rs`. Git's `insteadOf` maps the host
 //! `packages.example` to a directory, so no test uses the network.
 //!
@@ -372,4 +373,157 @@ fn path_dependencies_need_no_grant() {
         "\n[dependencies]\nclient = {{ path = \"../local\" }}\n{NET_GRANT}"
     ));
     world.prints(&["run"], "client\n", "");
+}
+
+/// `cheby add` writes a grant of exactly the declared set for each git
+/// package it brings into the build for the first time with a set, after
+/// the dependency, and prints it; a package that declares nothing gets no
+/// grant. A later `cheby add` that moves a granted package to a wider set
+/// prints the change and leaves the grant as it is (D-2510, D-2802,
+/// D-2803).
+#[test]
+fn add_writes_the_grants_of_new_packages() {
+    let world = with_net("add");
+    world.app("");
+    world.prints(
+        &["add", "https://packages.example/client", "--tag", "v0.3.0"],
+        "added packages.example/client@0.3.0\nadded packages.example/net@1.0.0\ngranted \"https://packages.example/net\" = [\"net-connect\"]\n",
+        "",
+    );
+    let manifest = || std::fs::read_to_string(world.dir.join("app/cheby.toml")).unwrap_or_default();
+    let granted = format!("{}{NET_GRANT}", client_at("v0.3.0"));
+    assert_eq!(
+        manifest(),
+        format!("name = \"app\"\nversion = \"0.1.0\"\ncapabilities = []\n{granted}")
+    );
+    world.prints(&["check", "--deny-warnings"], "", "");
+    world.prints(&["run"], "client\n", "");
+    world.prints(
+        &["add", "https://packages.example/client", "--tag", "v0.3.1"],
+        "changed packages.example/client@0.3.1 from 0.3.0\nchanged packages.example/net@1.1.0 from 1.0.0\ncapabilities of packages.example/net@1.1.0: added [\"env\"]\n",
+        "",
+    );
+    assert!(manifest().ends_with(NET_GRANT), "{}", manifest());
+    let out = world.cheby(&["check"]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+}
+
+/// A manifest whose `[grants]` is written inline has no line to add to, so
+/// `cheby add` stops and writes nothing, with the line to add (D-2802).
+#[test]
+fn add_stops_at_inline_grants() {
+    let world = with_net("add_inline");
+    world.app("grants = {}\n");
+    let before = std::fs::read_to_string(world.dir.join("app/cheby.toml")).unwrap_or_default();
+    let out = world.cheby(&["add", "https://packages.example/client", "--tag", "v0.3.0"]);
+    assert_eq!(
+        (out.stdout.as_str(), out.stderr.as_str(), out.status),
+        (
+            "",
+            "error: cannot add to the `grants` of this `cheby.toml`\nhelp: write `[grants]` as a table of its own, or add the line `\"https://packages.example/net\" = [\"net-connect\"]` yourself\n",
+            Some(1)
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.dir.join("app/cheby.toml")).unwrap_or_default(),
+        before
+    );
+    assert!(!world.dir.join("app/cheby.lock").exists());
+}
+
+/// `cheby update` prints each package whose set changed, with the names
+/// added and removed, and never touches the manifest (D-2510, D-2803).
+#[test]
+fn update_prints_the_sets_that_changed() {
+    let world = with_net("update");
+    world.app(&format!("{}{NET_GRANT}", client_at("v0.3.0")));
+    world.prints(
+        &["update"],
+        "added packages.example/client@0.3.0\nadded packages.example/net@1.0.0\n",
+        "",
+    );
+    world.app(&format!("{}{NET_GRANT}", client_at("v0.3.1")));
+    world.prints(
+        &["update"],
+        "changed packages.example/client@0.3.1 from 0.3.0\nchanged packages.example/net@1.1.0 from 1.0.0\ncapabilities of packages.example/net@1.1.0: added [\"env\"]\n",
+        "",
+    );
+    let manifest = std::fs::read_to_string(world.dir.join("app/cheby.toml")).unwrap_or_default();
+    assert!(manifest.ends_with(NET_GRANT), "{manifest}");
+    world.release("net", "1.2.0", "capabilities = [\"env\", \"file-read\"]\n");
+    world.release(
+        "client",
+        "0.3.2",
+        "capabilities = []\n\n[dependencies]\nnet = { git = \"https://packages.example/net\", tag = \"v1.2.0\" }\n",
+    );
+    world.app(&format!("{}{NET_GRANT}", client_at("v0.3.2")));
+    world.prints(
+        &["update"],
+        "changed packages.example/client@0.3.2 from 0.3.1\nchanged packages.example/net@1.2.0 from 1.1.0\ncapabilities of packages.example/net@1.2.0: added [\"file-read\"], removed [\"net-connect\"]\n",
+        "",
+    );
+    world.prints(&["update"], "", "");
+}
+
+/// `cheby capabilities` lists the root, its path dependencies and its git
+/// packages with each declared set and, for a git package, how the root's
+/// grant covers it, as text and as JSON Lines, from the manifests alone; a
+/// grant that does not cover a set is listed, not an error, and a package
+/// that is not downloaded is (D-2511, D-2804).
+#[test]
+fn capabilities_lists_the_build() {
+    let world = with_net("listing");
+    world.write(
+        "local/cheby.toml",
+        &library("local", "0.2.0", "capabilities = [\"env\"]\n"),
+    );
+    world.write("local/src/main.cheby", &module("local"));
+    let deps = |grant: &str| {
+        format!(
+            "{}local = {{ path = \"../local\" }}\n{grant}",
+            client_at("v0.3.0")
+        )
+    };
+    world.app(&deps(""));
+    let out = world.cheby(&["capabilities"]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    world.prints(
+        &["update"],
+        "added packages.example/client@0.3.0\nadded packages.example/net@1.0.0\n",
+        "",
+    );
+    let listing = |net: &str| {
+        format!(
+            "app@0.1.0 (root): []\nlocal@0.2.0 (path): [\"env\"]\npackages.example/client@0.3.0 (git): [], needs no grant\npackages.example/net@1.0.0 (git): [\"net-connect\"], {net}\n"
+        )
+    };
+    world.prints(&["capabilities"], &listing("no grant"), "");
+    world.app(&deps(NET_GRANT));
+    world.prints(&["capabilities"], &listing("granted"), "");
+    world.app(&deps(&net_grant("")));
+    world.prints(
+        &["capabilities"],
+        &listing("the grant leaves out [\"net-connect\"]"),
+        "",
+    );
+    world.app(&deps(&net_grant("\"net-connect\", \"env\"")));
+    world.prints(
+        &["capabilities"],
+        &listing("the grant also has [\"env\"]"),
+        "",
+    );
+    world.prints(
+        &["--format", "json", "capabilities"],
+        concat!(
+            r#"{"type":"package","package":"app@0.1.0","source":"root","capabilities":[]}"#,
+            "\n",
+            r#"{"type":"package","package":"local@0.2.0","source":"path","capabilities":["env"]}"#,
+            "\n",
+            r#"{"type":"package","package":"packages.example/client@0.3.0","source":"git","capabilities":[],"url":"packages.example/client","granted":null,"grant":"covers"}"#,
+            "\n",
+            r#"{"type":"package","package":"packages.example/net@1.0.0","source":"git","capabilities":["net-connect"],"url":"packages.example/net","granted":["net-connect","env"],"grant":"wider","extra":["env"]}"#,
+            "\n",
+        ),
+        "",
+    );
 }

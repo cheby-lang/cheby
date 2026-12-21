@@ -1,0 +1,96 @@
+== diagnostics
+{
+  "src/main.cheby": [
+    {
+      "code": "E0086",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0086.md"
+      },
+      "message": "`env::get` needs the capability `env`, which the package does not declare\nneeds `env`",
+      "range": {
+        "end": {
+          "character": 21,
+          "line": 11
+        },
+        "start": {
+          "character": 13,
+          "line": 11
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== src/main.cheby:12:14 action declare it in `cheby.toml`: `capabilities = ["env"]`
+{
+  "actions": [
+    "declare it in `cheby.toml`: `capabilities = [\"env\"]`",
+    "Rewrite as a pipe",
+    "Explain E0086"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "id": {
+        "code": "E0086",
+        "kind": "declare"
+      },
+      "range": [
+        286,
+        286
+      ],
+      "uri": "src/main.cheby"
+    },
+    "diagnostics": [
+      {
+        "code": "E0086",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0086.md"
+        },
+        "message": "`env::get` needs the capability `env`, which the package does not declare\nneeds `env`",
+        "range": {
+          "end": {
+            "character": 21,
+            "line": 11
+          },
+          "start": {
+            "character": 13,
+            "line": 11
+          }
+        },
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "\ncapabilities = [\"env\"]",
+              "range": {
+                "end": {
+                  "character": 17,
+                  "line": 1
+                },
+                "start": {
+                  "character": 17,
+                  "line": 1
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "cheby.toml",
+            "version": null
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "declare it in `cheby.toml`: `capabilities = [\"env\"]`"
+  },
+  "showMessage": []
+}

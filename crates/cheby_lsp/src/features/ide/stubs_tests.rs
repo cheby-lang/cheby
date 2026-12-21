@@ -28,6 +28,7 @@ fn edits_of(fixture: &Fixture, file: &str, needle: &str, action: &Action) -> Vec
         | ActionId::GenerateFn { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::Declare { .. }
         | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => resolve(&cx, range, id),
     }

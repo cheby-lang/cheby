@@ -1,0 +1,24 @@
+// @decisions: D-2514, D-2805, D-2807
+// @milestone: M6
+// @capabilities: file-read
+//! E0086's help writes the line of every capability the package needs into
+//! `cheby.toml`, replacing its list. The fix edits the manifest, so it is
+//! computed and checked on resolve, and is not preferred, since the help
+//! is a suggestion (§13.11).
+
+import std::env
+import std::file
+import std::io
+
+pub fn home() -> Option<String> {
+  env::get("HOME")
+//^ action declare it in `cheby.toml`: `capabilities = ["file-read", "env"]`
+}
+
+pub fn listing(path: String) -> Result<List<String>, io::Error> {
+  file::list_dir(path)
+}
+
+fn main() {
+  io::println("hello")
+}

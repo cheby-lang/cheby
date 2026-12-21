@@ -624,6 +624,7 @@ fn cross_file(id: &ActionId) -> Resolve {
         | ActionId::GenerateFn { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::Declare { .. }
         | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => change_body,
     }
@@ -1004,6 +1005,7 @@ fn a_client_without_resolve_gets_edits_at_listing() {
             | ActionId::GenerateFn { .. }
             | ActionId::MakeVisible { .. }
             | ActionId::Rename { .. }
+            | ActionId::Declare { .. }
             | ActionId::GenerateJson { .. }
             | ActionId::Refactor { .. } => rename_helper,
         }

@@ -1,0 +1,90 @@
+== diagnostics
+{
+  "cheby.toml": [
+    {
+      "code": "E0088",
+      "codeDescription": {
+        "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0088.md"
+      },
+      "message": "`github.com/example/cheby-sql@1.4.0` declares the capability `foreign`, which the root package does not grant\nleaves out `foreign`\nnote: the chain that brings it into the build: app -> github.com/example/cheby-sql@1.4.0",
+      "range": {
+        "end": {
+          "character": 38,
+          "line": 8
+        },
+        "start": {
+          "character": 0,
+          "line": 8
+        }
+      },
+      "severity": 1,
+      "source": "cheby"
+    }
+  ]
+}
+
+== cheby.toml:9:3 action widen the grant in `[grants]`: `"https://github.com/example/cheby-sql" = ["foreign"]`
+{
+  "actions": [
+    "widen the grant in `[grants]`: `\"https://github.com/example/cheby-sql\" = [\"foreign\"]`"
+  ],
+  "answer": {
+    "data": {
+      "hash": "<hash>",
+      "range": [
+        151,
+        151
+      ],
+      "uri": "cheby.toml"
+    },
+    "diagnostics": [
+      {
+        "code": "E0088",
+        "codeDescription": {
+          "href": "https://github.com/cheby-lang/cheby/blob/main/docs/diagnostics/E0088.md"
+        },
+        "message": "`github.com/example/cheby-sql@1.4.0` declares the capability `foreign`, which the root package does not grant\nleaves out `foreign`\nnote: the chain that brings it into the build: app -> github.com/example/cheby-sql@1.4.0",
+        "range": {
+          "end": {
+            "character": 38,
+            "line": 8
+          },
+          "start": {
+            "character": 0,
+            "line": 8
+          }
+        },
+        "severity": 1,
+        "source": "cheby"
+      }
+    ],
+    "edit": {
+      "documentChanges": [
+        {
+          "edits": [
+            {
+              "newText": "[\"foreign\"]",
+              "range": {
+                "end": {
+                  "character": 43,
+                  "line": 8
+                },
+                "start": {
+                  "character": 41,
+                  "line": 8
+                }
+              }
+            }
+          ],
+          "textDocument": {
+            "uri": "cheby.toml",
+            "version": 1
+          }
+        }
+      ]
+    },
+    "kind": "quickfix",
+    "title": "widen the grant in `[grants]`: `\"https://github.com/example/cheby-sql\" = [\"foreign\"]`"
+  },
+  "showMessage": []
+}

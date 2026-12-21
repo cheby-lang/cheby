@@ -35,8 +35,8 @@ use std::sync::Arc;
 
 use cheby_driver::analysis::codes::{self, Code};
 use cheby_driver::analysis::{
-    DefId, Diagnostic, FileLocation, FileReport, ModuleView, PlainDiagnostic, PlainEdit, PlainHelp,
-    Snapshot, TextRange, TextSize, builtin,
+    DefId, Diagnostic, FileLocation, FileReport, MANIFEST_FILE, ModuleView, PlainDiagnostic,
+    PlainEdit, PlainHelp, Snapshot, TextRange, TextSize, builtin,
 };
 use cheby_syntax::{SyntaxKind, SyntaxNode};
 use serde::{Deserialize, Serialize};
@@ -191,6 +191,14 @@ pub(crate) enum ActionId {
         /// The name the help writes.
         name: String,
     },
+    /// Write the help's line of the diagnostic `code` at the range, E0086
+    /// or E0087, into the root manifest: the package declares the
+    /// capabilities its code needs (`generic`, D-2514, D-2807).
+    Declare {
+        /// The fixed diagnostic's code.
+        #[serde(with = "code_text")]
+        code: Code,
+    },
     /// Write `to_json` and the decoder of the type `ty`, whose declaration
     /// holds the range (`json_code`, §13.11.1, D-2395).
     GenerateJson {
@@ -286,6 +294,40 @@ pub(crate) fn offers_fix(
         .iter()
         .any(|&(word, def)| writes(word) && hides_prelude(snapshot, view, def, None));
     in_file && !writes_pub && !writes_hidden_nil && !writes_hidden && !escape_breaks(view, help)
+}
+
+/// Whether `help`, a help of a diagnostic of `code` in a module of
+/// `snapshot`, is offered as the fix that declares a capability in the root
+/// manifest (D-2807): E0086's or E0087's help, whose edits all lie in the
+/// package's `cheby.toml`, for a client that `resolve_edits`, since a fix
+/// that edits another file is computed and checked on resolve (D-1684).
+/// Its line then leaves the published message, as a quick fix's does
+/// (D-1686).
+pub(crate) fn offers_declare(
+    snapshot: &Snapshot,
+    code: Code,
+    help: &PlainHelp,
+    resolve_edits: bool,
+) -> bool {
+    let manifest = snapshot.root().join(MANIFEST_FILE);
+    resolve_edits
+        && !snapshot.is_single_file()
+        && !snapshot.is_std_checkout()
+        && matches!(code, codes::MISSING_CAPABILITY | codes::UNDECLARED_FOREIGN)
+        && !help.edits.is_empty()
+        && help.edits.iter().all(|edit| edit.path == manifest)
+}
+
+/// Whether `help`, a help of a diagnostic of the root manifest at `path`
+/// in `snapshot`, becomes a quick fix of the manifest (D-2807): it has
+/// edits, all in that file, as E0088's line of a grant does (D-2514). Its
+/// line then leaves the published message (D-1686).
+pub(crate) fn offers_manifest_fix(snapshot: &Snapshot, help: &PlainHelp, path: &Path) -> bool {
+    !snapshot.is_single_file()
+        && !snapshot.is_std_checkout()
+        && path == snapshot.root().join(MANIFEST_FILE)
+        && !help.edits.is_empty()
+        && help.edits.iter().all(|edit| edit.path == path)
 }
 
 /// The prelude names that the habit helps write with their edits (D-1931),

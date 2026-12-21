@@ -146,6 +146,7 @@ pub(crate) fn resolve(
         | ActionId::GenerateFn { .. }
         | ActionId::MakeVisible { .. }
         | ActionId::Rename { .. }
+        | ActionId::Declare { .. }
         | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => return Err(gone()),
     };

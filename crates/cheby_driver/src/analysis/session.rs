@@ -665,7 +665,9 @@ impl Session {
                 prefer_from: newest_edit(&self.root, &package.manifest.name, overlay),
             }),
         };
-        let mut diags = phase.clone();
+        // The root's grants, in both runs and phase A's list (D-2806).
+        let grants = grant_diagnostics(&package, &phase);
+        let mut diags = [phase.as_slice(), &grants].concat();
         let dependency_files = package.dependencies.file_set();
         let dependencies = DependencyInputs::of(&package.dependencies);
         let front = run_contained(package, &mut sources, &mut diags, extras);
@@ -691,7 +693,7 @@ impl Session {
                 .and_then(|manifest| report.files.get(&manifest.path).cloned());
             (Some(report), BTreeMap::new(), None)
         } else {
-            let mut phase_a = phase_a(&run, phase, &broken);
+            let mut phase_a = phase_a(&run, [phase, grants].concat(), &broken);
             let plan = self.due(strict);
             if let Some(manifest) = files.first() {
                 if let Some(report) = live_manifest {
@@ -813,6 +815,7 @@ impl Session {
             }
         };
         let single = matches!(self.kind, PackageKind::SingleFile { .. });
+        let grants = grant_diagnostics(&package, &diagnostics);
         if single {
             // The synthetic manifest is no file to publish: a diagnostic
             // with no span goes to the file, as in the Q run (A §6.4).
@@ -838,6 +841,7 @@ impl Session {
             Ok(Err(error)) => return Err(error),
             Err(payload) => return Err(Error::new(panic_message(payload.as_ref()))),
         };
+        diagnostics.extend(grants);
         // A checkout's synthetic root is no file of the session (D-1700).
         if let Some(root) = root_file {
             checkout::drop_root(&mut diagnostics, root);
@@ -1229,6 +1233,15 @@ fn load_strict(
         std: None,
         root_file: None,
     })
+}
+
+/// The grant diagnostics of `package`'s build, as `cheby check` gives them
+/// (D-2736, D-2806): the warnings only when `phase`, the diagnostics of
+/// loading it, has no error at the root manifest and every dependency
+/// loaded (D-2739).
+fn grant_diagnostics(package: &Package, phase: &[Diagnostic]) -> Vec<Diagnostic> {
+    let warn = crate::grants::warns(&package.manifest, &package.dependencies, phase);
+    crate::grants::check(&package.manifest, &package.dependencies, warn)
 }
 
 /// The files of the modules that import a module of `stubs`, directly or

@@ -1,0 +1,10 @@
+// @decisions: D-2514, D-2737, D-2806, D-2807
+// @milestone: M6
+//! A grant that leaves out a capability of its package is E0088 at the
+//! grant, and the quick fix of the manifest widens it (§13.11).
+
+import sql
+
+fn main() {
+  let _ = sql::connect(sql::in_memory, 1)
+}
