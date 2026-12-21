@@ -17,8 +17,8 @@
 (* published), they are separate steps, and a mutation swaps them.         *)
 (*                                                                         *)
 (* The constant Fix turns on H2's fix of D-1321's limits (D-2652 to        *)
-(* D-2656), which the code does not have yet: no pins, the monitor's move  *)
-(* of a blocked worker's runnext fiber, and a pool without a cap.          *)
+(* D-2656): no pins, which the code has since H3.1 (D-2697), the monitor's *)
+(* move of a blocked worker's runnext fiber, and a pool without a cap.     *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 

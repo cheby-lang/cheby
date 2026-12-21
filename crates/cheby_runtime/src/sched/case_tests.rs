@@ -24,7 +24,7 @@ use parking_lot::Mutex;
 use super::blocking::{Hooks, Probe, run_blocking_in};
 use super::case::{self, CaseRef, Phase};
 use super::case_hooks;
-use super::fiber::{AfterSwitch, leave_callback, park};
+use super::fiber::{AfterSwitch, park};
 use super::io::{Direction, IoHandle};
 use super::testing::{self, Mailbox};
 use super::turn::Turn;
@@ -300,31 +300,35 @@ fn case_a_member_woken_from_another_thread_acts_in_an_idle_case() {
     }
 }
 
-/// D-687, D-2041: a pinned member that the case chooses is placed through
-/// its worker's targeted queue, so it always runs on that worker.
+/// D-2652, D-2041: a member that the case chooses while a kernel callback
+/// is on its stack is placed as any other member: it takes its turns and
+/// ends, with the callback still on its stack at each turn.
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn case_a_chosen_pinned_member_runs_on_its_worker() {
+fn case_a_chosen_member_inside_a_callback_is_placed_as_any_other() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
         in_a_case(&runtime, |me| {
             let done = Arc::new(AtomicBool::new(false));
-            let moved = Arc::new(AtomicUsize::new(0));
-            let (ended, counted) = (Arc::clone(&done), Arc::clone(&moved));
+            let turns = Arc::new(AtomicUsize::new(0));
+            let (ended, counted) = (Arc::clone(&done), Arc::clone(&turns));
             testing::spawn(me, false, move |member| {
                 member.sched.enter_callback();
-                let worker = member.sched.worker();
                 for _ in 0..20 {
                     testing::yield_turn(member);
-                    if member.sched.worker() != worker {
+                    if member.sched.in_callback() {
                         counted.fetch_add(1, Ordering::SeqCst);
                     }
                 }
-                leave_callback(member);
+                member.sched.leave_callback();
                 ended.store(true, Ordering::SeqCst);
             });
             yield_until(me, || done.load(Ordering::SeqCst));
-            assert_eq!(moved.load(Ordering::SeqCst), 0, "the pinned member moved");
+            assert_eq!(
+                turns.load(Ordering::SeqCst),
+                20,
+                "turns inside the callback"
+            );
             0
         });
         runtime.shutdown();

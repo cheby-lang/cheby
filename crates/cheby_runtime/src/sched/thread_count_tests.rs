@@ -1,6 +1,7 @@
 //! Tests of `set_thread_count`'s mechanics (D-657, D-689,
 //! D-795): workers started at once and retired at
-//! their next scheduling point, under load, with a pinned fiber (D-687),
+//! their next scheduling point, under load, with a fiber inside a kernel
+//! callback, which holds no worker (D-2652),
 //! with the poll holder (D-680), with a lone spinning fiber (D-737), and
 //! joined by the runtime's stop and halt (C-7).
 //!
@@ -21,7 +22,7 @@ use super::testing::{
     Mailbox, PassHook, entry_check, hang, root, runtime, scaled, spawn, start_root, tuned,
 };
 use super::worker::{WorkerShared, life};
-use super::{AfterSwitch, Shared, TimerTarget, leave_callback, park};
+use super::{AfterSwitch, Shared, TimerTarget, park};
 use crate::ctx::ExecCtx;
 use crate::entry::{EntryOutcome, MIN_STACK_SIZE};
 use crate::runtime_info::{cheby_runtime_set_thread_count, cheby_runtime_thread_count};
@@ -106,7 +107,7 @@ mod failed {
     pub(super) const SPREAD: u64 = 1 << 2;
     pub(super) const SHRANK: u64 = 1 << 3;
     pub(super) const PROGRESS: u64 = 1 << 4;
-    pub(super) const PINNED: u64 = 1 << 5;
+    pub(super) const PLACED: u64 = 1 << 5;
     pub(super) const STAYED: u64 = 1 << 6;
     pub(super) const MOVED: u64 = 1 << 7;
     pub(super) const REACHED: u64 = 1 << 8;
@@ -261,15 +262,14 @@ fn thread_count_grows_and_shrinks_under_load() {
     assert!(shared.threads.lock().is_empty());
 }
 
-/// D-687, D-689: a fiber pinned to a worker (a kernel callback on its
-/// stack) keeps that worker after the count drops: the worker leaves
-/// `Idle` but does not end while the fiber waits; the fiber resumes on it
-/// once woken, and once unpinned it moves to a live worker, and the
-/// retired worker ends. In the migration stress mode, so that the fiber
-/// first reaches worker 1, the one a lower count retires.
+/// D-2652, D-689: a fiber parked inside a kernel callback does not hold
+/// its worker after the count drops: the worker leaves and ends while the
+/// fiber waits, and once woken the fiber resumes on a live worker, the
+/// callback still on its stack. In the migration stress mode, so that the
+/// fiber first reaches worker 1, the one a lower count retires.
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn thread_count_a_pinned_fiber_keeps_its_retiring_worker() {
+fn thread_count_a_fiber_parked_in_a_callback_does_not_hold_its_retiring_worker() {
     let runtime = tuned(2, true, true);
     let shared = Arc::clone(&runtime.shared);
     let word = root(&runtime, move |me| {
@@ -287,53 +287,38 @@ fn thread_count_a_pinned_fiber_keeps_its_retiring_worker() {
                 while fiber.sched.worker() != 1 && begun.elapsed() < cap() {
                     park(fiber, AfterSwitch::Requeue);
                 }
-                let pinned_on = fiber.sched.worker();
+                let parked_on = fiber.sched.worker();
                 fiber.sched.enter_callback();
-                ready.send(u64::try_from(pinned_on).unwrap(), false);
+                ready.send(u64::try_from(parked_on).unwrap(), false);
                 gate.receive(fiber);
                 let resumed_on = fiber.sched.worker();
-                leave_callback(fiber);
-                park(fiber, AfterSwitch::Requeue);
-                let moved_to = fiber.sched.worker();
-                let mut failures = 0;
-                if resumed_on != pinned_on {
-                    failures |= failed::PINNED;
-                }
-                if moved_to == pinned_on {
-                    failures |= failed::MOVED;
-                }
-                result.send(failures, false);
+                fiber.sched.leave_callback();
+                result.send(
+                    if resumed_on == parked_on {
+                        failed::STAYED
+                    } else {
+                        0
+                    },
+                    false,
+                );
             });
         }
         let mut failures = 0;
         if ready.receive(me) != 1 {
-            return failed::PINNED;
+            return failed::PLACED;
         }
         set(me, 1);
-        // Worker 1 has left `Idle` and waits for its pinned fiber.
-        if !yield_until(me, || life_of(&shared, 1) == Some(life::LEAVING)) {
-            failures |= failed::SHRANK;
-        }
-        let held = Instant::now();
-        while held.elapsed() < Duration::from_millis(30) {
-            park(me, AfterSwitch::Requeue);
-        }
-        if life_of(&shared, 1) != Some(life::LEAVING) || os_threads(&shared) != 2 {
-            failures |= failed::STAYED;
+        // Worker 1 ends while the fiber waits inside its callback.
+        if !yield_until(me, || {
+            os_threads(&shared) == 1 && life_of(&shared, 1) == Some(life::DEAD)
+        }) {
+            failures |= failed::HELD;
         }
         if shared.idle.workers() != 1 || shared.workers.live() != 1 {
             failures |= failed::SHRANK;
         }
         gate.send(0, false);
         failures |= result.receive(me);
-        if !yield_until(me, || {
-            os_threads(&shared) == 1 && life_of(&shared, 1) == Some(life::DEAD)
-        }) {
-            failures |= failed::SHRANK;
-        }
-        if shared.worker(1).is_none_or(|worker| worker.pinned() != 0) {
-            failures |= failed::PINNED;
-        }
         failures
     });
     assert_eq!(word, 0, "failures {word:#b}");
@@ -568,8 +553,9 @@ fn thread_count_a_lone_spinning_fiber_gives_its_retiring_worker_back() {
 /// the word again after it stores `running`, and `retire_worker` reads
 /// `running` after it stores the word, so one of them asks that fiber to
 /// yield. Here fiber S yields over and over, mostly on worker 1, while H
-/// spins pinned to worker 0; the host lowers the count to 1 at varying
-/// moments and raises it back. When S finds itself on worker 1 while it is
+/// holds worker 0, spinning with no entry check, so that nothing moves it
+/// (it held the worker with a pin before D-2652); the host lowers the count
+/// to 1 at varying moments and raises it back. When S finds itself on worker 1 while it is
 /// retiring, it spins alone with entry checks, which a lone fiber's monitor
 /// never interrupts (D-737): only the retirement's `YIELD` moves it.
 #[test]
@@ -582,18 +568,15 @@ fn thread_count_a_retirement_racing_the_next_resume_is_not_lost() {
     // Lets S out of its spin after a lost retirement, to end the test.
     let escape = Arc::new(AtomicBool::new(false));
     let cycles = Arc::new(AtomicU64::new(0));
-    let pinned = {
+    let holder = {
         let stop_all = Arc::clone(&stop_all);
         start_root(&runtime, MIN_STACK_SIZE, move |me| {
             while me.sched.worker() != 0 {
                 park(me, AfterSwitch::Requeue);
             }
-            me.sched.enter_callback();
             while !stop_all.load(Ordering::SeqCst) {
-                entry_check(me);
                 std::hint::spin_loop();
             }
-            leave_callback(me);
             0
         })
     };
@@ -651,7 +634,7 @@ fn thread_count_a_retirement_racing_the_next_resume_is_not_lost() {
     stop_all.store(true, Ordering::SeqCst);
     escape.store(true, Ordering::SeqCst);
     assert!(matches!(
-        pinned.recv_timeout(hang()),
+        holder.recv_timeout(hang()),
         Ok(EntryOutcome::Returned(0))
     ));
     assert!(matches!(
@@ -665,53 +648,48 @@ fn thread_count_a_retirement_racing_the_next_resume_is_not_lost() {
     );
 }
 
-/// D-657, D-687, D-737 (review finding CONC3-2 of gate 3): a fiber pinned
-/// to a worker that leaves stays with it while pinned; once its outermost
-/// callback returns, it is asked to yield, so it moves to a live worker at
-/// its next entry check even when it computes alone (no monitor
-/// preemption, no migration stress mode), and the removed worker ends.
+/// D-2652, D-657, D-737 (review finding CONC3-2 of gate 3): a fiber that
+/// computes alone inside a kernel callback on a worker that retires is
+/// asked to yield by the retirement, as any fiber is, and moves to a live
+/// worker at its next entry check with the callback still on its stack
+/// (no monitor preemption, no migration stress mode); the removed worker
+/// ends.
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn thread_count_an_unpinned_fiber_leaves_its_leaving_worker() {
+fn thread_count_a_fiber_computing_in_a_callback_leaves_its_retiring_worker() {
     let runtime = tuned(2, false, true);
     let shared = Arc::clone(&runtime.shared);
     let word = root(&runtime, move |me| {
         let ready = Arc::new(Mailbox::default());
-        let gate = Arc::new(Mailbox::default());
         let result = Arc::new(Mailbox::default());
         {
-            let (ready, gate, result) =
-                (Arc::clone(&ready), Arc::clone(&gate), Arc::clone(&result));
+            let (ready, result) = (Arc::clone(&ready), Arc::clone(&result));
             spawn(me, false, move |fiber| {
                 let begun = Instant::now();
                 while fiber.sched.worker() != 1 && begun.elapsed() < cap() {
                     park(fiber, AfterSwitch::Requeue);
                 }
-                let pinned_on = fiber.sched.worker();
+                let started_on = fiber.sched.worker();
                 fiber.sched.enter_callback();
-                ready.send(u64::try_from(pinned_on).unwrap(), false);
-                gate.receive(fiber);
-                leave_callback(fiber);
+                ready.send(u64::try_from(started_on).unwrap(), false);
                 // Computes alone, with entry checks, until it moves.
                 let begun = Instant::now();
-                while fiber.sched.worker() == pinned_on && begun.elapsed() < cap() {
+                while fiber.sched.worker() == started_on && begun.elapsed() < cap() {
                     if entry_check(fiber) {
                         break;
                     }
                     std::hint::spin_loop();
                 }
-                result.send(u64::from(fiber.sched.worker() == pinned_on), false);
+                let stayed = fiber.sched.worker() == started_on;
+                fiber.sched.leave_callback();
+                result.send(u64::from(stayed), false);
             });
         }
         let mut failures = 0;
         if ready.receive(me) != 1 {
-            return failed::PINNED;
+            return failed::PLACED;
         }
         set(me, 1);
-        if !yield_until(me, || life_of(&shared, 1) == Some(life::LEAVING)) {
-            failures |= failed::SHRANK;
-        }
-        gate.send(0, false);
         if result.receive(me) != 0 {
             failures |= failed::STAYED;
         }
@@ -967,82 +945,5 @@ fn thread_count_a_yield_after_a_worker_ended_at_a_stop_runs_on_a_live_one() {
         0,
         "a fiber was stranded"
     );
-    assert_eq!(shared.left_at_stop.load(Ordering::SeqCst), 0);
-    assert!(shared.threads.lock().is_empty());
-}
-
-/// D-821, D-687, D-786, D-710: a
-/// fiber pinned to its worker (a kernel callback on its stack) is parked
-/// when the host stops the runtime, and the host wakes it after that
-/// worker ended at the stop (a host-API case: hosts of Cheby code tear
-/// their groups down first). Only that worker may run it, so it is left
-/// alone and counted, never fatal; it never runs again, its control block
-/// stays, and the stop returns.
-#[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn thread_count_a_pinned_fiber_woken_after_its_worker_ended_at_a_stop_is_left_and_counted() {
-    let runtime = tuned(2, false, true);
-    let shared = Arc::clone(&runtime.shared);
-    let gate = Arc::new(Mailbox::default());
-    // The worker the fiber is pinned to, plus one; 0 until then.
-    let pinned_on = Arc::new(AtomicUsize::new(0));
-    let resumed = Arc::new(AtomicBool::new(false));
-    let outcome = {
-        let (gate, pinned_on, resumed) = (
-            Arc::clone(&gate),
-            Arc::clone(&pinned_on),
-            Arc::clone(&resumed),
-        );
-        start_root(&runtime, MIN_STACK_SIZE, move |me| {
-            me.sched.enter_callback();
-            pinned_on.store(me.sched.worker() + 1, Ordering::SeqCst);
-            gate.receive(me);
-            resumed.store(true, Ordering::SeqCst);
-            leave_callback(me);
-            0
-        })
-    };
-    assert!(wait_until(|| pinned_on.load(Ordering::SeqCst) != 0));
-    let index = pinned_on.load(Ordering::SeqCst) - 1;
-    assert!(wait_until(|| {
-        shared.worker(index).is_some_and(|worker| {
-            worker.pinned() == 1 && worker.running().is_null() && !worker.has_waiting()
-        })
-    }));
-    shared
-        .probe
-        .hold_stop_exit
-        .store(index + 1, Ordering::SeqCst);
-    // The host's wake, on another thread, once the fiber's worker has
-    // ended at the stop and while the stop joins it.
-    let waker = {
-        let (shared, gate) = (Arc::clone(&shared), Arc::clone(&gate));
-        std::thread::spawn(move || {
-            let held = wait_until(|| shared.probe.stop_exit_held.load(Ordering::SeqCst));
-            let dead = life_of(&shared, index) == Some(life::DEAD);
-            if held {
-                gate.send(1, false);
-            }
-            let counted = shared.left_at_stop.load(Ordering::SeqCst);
-            shared.probe.stop_exit_release.store(true, Ordering::SeqCst);
-            (held, dead, counted)
-        })
-    };
-    let begun = Instant::now();
-    runtime.shutdown();
-    assert!(
-        begun.elapsed() < cap(),
-        "the stop took {:?}",
-        begun.elapsed()
-    );
-    let (held, dead, counted) = waker.join().unwrap();
-    assert!(held, "the fiber's worker did not end at the stop");
-    assert!(dead, "the worker that ended at the stop is not DEAD");
-    assert_eq!(counted, 1, "the pinned fiber was not counted");
-    assert_eq!(shared.left_at_stop.load(Ordering::SeqCst), 1);
-    assert!(!resumed.load(Ordering::SeqCst), "the pinned fiber ran");
-    assert!(matches!(outcome.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    // Left alone: never run, requeued or retired.
-    assert_eq!(shared.live.load(Ordering::SeqCst), 1);
     assert!(shared.threads.lock().is_empty());
 }

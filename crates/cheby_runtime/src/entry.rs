@@ -977,8 +977,7 @@ enum Stopped {
     /// Torn down, every thread joined: the leak check may run.
     Clean,
     /// Torn down, except fibers waiting on the blocking pool or blocked
-    /// inline in a system call (D-786), or a pinned fiber the stop left
-    /// alone (D-821).
+    /// inline in a system call (D-786).
     Skipped,
     /// Frozen (D-073, D-708).
     Frozen,
@@ -1042,9 +1041,9 @@ fn stop_at_exit(
             } else {
                 runtime.shutdown();
             }
-            // A pinned fiber the stop left alone holds its objects as a
-            // skipped one does (D-821).
-            if report.skipped > 0 || shared.left_at_stop() > 0 {
+            // No fiber is pinned to a worker that ended at the stop, so
+            // only the teardown's skipped fibers hold objects (D-2652).
+            if report.skipped > 0 {
                 Stopped::Skipped
             } else {
                 Stopped::Clean
@@ -1900,34 +1899,21 @@ mod tests {
         }
     }
 
-    /// D-821, D-786, D-710 (gate 1's
-    /// review finding ROB4-W1-1): a pinned fiber that the stop left alone
-    /// and counted makes `run_main` skip its leak check, as a fiber the
-    /// teardown skipped does; a stop that left none keeps the check.
-    /// (`thread_count_a_pinned_fiber_woken_after_its_worker_ended_at_a_stop_is_left_and_counted`
-    /// shows how a stop counts one.)
+    /// D-710, D-2652: a stop whose teardown skipped no fiber keeps
+    /// `run_main`'s leak check. No pinned fiber can be left at a stop any
+    /// more, so only the teardown's skipped fibers (D-786) turn it off.
     #[test]
     #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-    fn a_fiber_left_at_the_stop_skips_the_leak_check() {
-        let new_runtime = || {
-            Runtime::new(&RuntimeConfig {
-                threads: Some(1),
-                ..RuntimeConfig::default()
-            })
-            .unwrap()
-        };
-        let clean = new_runtime();
+    fn a_stop_that_skips_no_fiber_keeps_the_leak_check() {
+        let clean = Runtime::new(&RuntimeConfig {
+            threads: Some(1),
+            ..RuntimeConfig::default()
+        })
+        .unwrap();
         let group = DetachedGroup::new();
         assert_eq!(
             stop_at_exit(clean, &group, 0, AtExit::Teardown),
             (0, Stopped::Clean)
-        );
-        let left = new_runtime();
-        left.shared_handle().count_left_at_stop();
-        let group = DetachedGroup::new();
-        assert_eq!(
-            stop_at_exit(left, &group, 0, AtExit::Teardown),
-            (0, Stopped::Skipped)
         );
     }
 }

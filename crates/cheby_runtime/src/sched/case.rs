@@ -149,8 +149,8 @@
 //!   park then passes nothing. The worker never reads the pool's blocking
 //!   flag for this, since the pool clears it right before its wake.
 //! - **Placing a chosen member**: a held one through `Shared::place_runnable`
-//!   with `Where::Next` (a pinned one through its worker's targeted queue,
-//!   D-687); one still in flight is placed when it reaches the intercept.
+//!   with `Where::Next`, a kernel callback on its stack or not (D-2652);
+//!   one still in flight is placed when it reaches the intercept.
 //!   No member is ever in two queues.
 //! - **Dissolved**: when the finish finds that the members left cannot end,
 //!   blocked in a system call or in a wait that the case's cancellation did
@@ -2696,7 +2696,7 @@ impl TimerTarget for RealTimer {
 /// Returns false, having changed nothing, when `to` is no longer held,
 /// `fiber` is not the acting member, or the case no longer takes turns:
 /// the worker then requeues the fiber as a plain yield, which keeps the
-/// turn (the `Requeue` arm, with its pinned-yield mark).
+/// turn (the `Requeue` arm).
 fn handed_over(shared: &Shared, fiber: FiberRef, case: &CaseRef, to: u32, index: usize) -> bool {
     let chosen = {
         let mut inner = case.inner.lock();

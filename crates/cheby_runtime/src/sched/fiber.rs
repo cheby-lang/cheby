@@ -1,4 +1,4 @@
-//! A fiber's scheduling state (D-685, D-687, D-689): the part of its
+//! A fiber's scheduling state (D-685, D-689, D-2652): the part of its
 //! control block the scheduler uses, how a fiber is laid out in its stack
 //! slot, how it starts, and [`park`], the only way a fiber suspends.
 //!
@@ -208,8 +208,10 @@ pub(crate) struct FiberSched {
     state: AtomicU8,
     /// The worker that runs it, or ran it last.
     worker: AtomicUsize,
-    /// Kernel callbacks on its stack; above 0 the fiber is pinned to its
-    /// worker (D-687).
+    /// Kernel callbacks on its stack. It pins nothing: the fiber parks,
+    /// yields and resumes on any worker with a callback on its stack too
+    /// (D-2652). The backtrace reads it to tell an entry's root from a
+    /// fiber whose walk reaches a trampoline first (`backtrace::entry_base`).
     callback_depth: AtomicU32,
     /// Set while the fiber waits on a blocking-pool job (standard input,
     /// file IO, `@blocking`; from before it parks until the pool thread
@@ -386,47 +388,30 @@ impl FiberSched {
         &self.state
     }
 
-    /// Whether a kernel callback is on the fiber's stack, which pins it to
-    /// its worker (D-687).
-    pub(crate) fn pinned(&self) -> bool {
+    /// Whether a kernel callback is on the fiber's stack. Nothing in the
+    /// scheduler reads it: the fiber is placed as any other (D-2652).
+    pub(crate) fn in_callback(&self) -> bool {
         self.callback_depth.load(Ordering::Relaxed) > 0
     }
 
-    /// A kernel starts calling a closure on this fiber (D-687): pins it to
-    /// the worker it runs on, which counts it, so that the worker does not
-    /// end while the fiber needs it (D-689). Only the fiber itself calls
-    /// this, while it runs.
+    /// A kernel starts calling a closure on this fiber: one more callback
+    /// on its stack. It pins nothing, so the closure may park or yield and
+    /// the kernel's frames resume on another worker; the kernel keeps
+    /// nothing of its thread across the call (D-2652, D-686). Only the
+    /// fiber itself calls this, while it runs.
     pub(crate) fn enter_callback(&self) {
         let depth = self.callback_depth.load(Ordering::Relaxed);
         self.callback_depth
             .store(depth.saturating_add(1), Ordering::Relaxed);
-        if depth == 0 {
-            self.with_worker(super::worker::WorkerShared::pin);
-        }
     }
 
-    /// The closure a kernel called returned (D-687); the outermost one
-    /// unpins the fiber. Returns whether the fiber was unpinned on a worker
-    /// that is retiring or leaving: [`leave_callback`] then asks it to
-    /// yield.
-    #[must_use = "a fiber unpinned on a leaving worker must be asked to yield (`leave_callback`)"]
-    fn unpin_callback(&self) -> bool {
+    /// The closure a kernel called returned: one callback fewer on its
+    /// stack. It asks for no yield, since no worker waits for the fiber
+    /// (D-2652). Only the fiber itself calls this, while it runs.
+    pub(crate) fn leave_callback(&self) {
         let depth = self.callback_depth.load(Ordering::Relaxed);
         self.callback_depth
             .store(depth.saturating_sub(1), Ordering::Relaxed);
-        depth == 1
-            && self
-                .with_worker(super::worker::WorkerShared::unpin)
-                .unwrap_or(false)
-    }
-
-    /// Runs `act` on the worker slot the fiber runs on, if it has a
-    /// runtime.
-    fn with_worker<R>(&self, act: impl FnOnce(&super::worker::WorkerShared) -> R) -> Option<R> {
-        self.runtime
-            .as_ref()
-            .and_then(|runtime| runtime.worker(self.worker()))
-            .map(act)
     }
 
     /// Whether the fiber waits on a blocking-pool job or is blocked
@@ -538,21 +523,6 @@ impl FiberSched {
     }
 }
 
-/// The closure a kernel called on fiber `me` returned (D-687); the
-/// outermost one unpins it. Only the fiber itself calls this, while it
-/// runs.
-///
-/// If its worker is retiring or leaving, the fiber is asked to yield
-/// (never to freeze, C-5): unpinned now, it must give that worker back at
-/// its next suspension point (D-657), and nothing else would ask a fiber
-/// that computes alone (D-737; review finding CONC3-2 of gate 3). It then
-/// goes on on a live worker.
-pub(crate) fn leave_callback(me: &ExecCtx) {
-    if me.sched.unpin_callback() {
-        crate::ctx::request(me, crate::ctx::reason::YIELD);
-    }
-}
-
 /// A fiber of a runtime: a pointer to its control block, which lives at
 /// the top of its stack slot until a worker retires it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -594,8 +564,8 @@ impl FiberRef {
 /// the switch's message word.
 #[derive(Debug)]
 pub(crate) enum AfterSwitch<'a> {
-    /// Yield: the fiber goes to the global queue, or back to its worker's
-    /// queue of pinned fibers while it is pinned.
+    /// Yield: the fiber goes to the global queue, or in the migration
+    /// stress mode to an idle worker (D-1320).
     Requeue,
     /// Park, then release the lock, if any, that the fiber held to
     /// register itself as a waiter: wakers that take that lock see the
@@ -710,7 +680,7 @@ pub(crate) fn cancel_park(me: &ExecCtx) {
 }
 
 /// Suspends the running fiber `me` and runs `after` on its worker once its
-/// registers are saved (D-687, architecture §3.4). Returns when the fiber
+/// registers are saved (D-2652, architecture §3.4). Returns when the fiber
 /// is resumed, maybe on another worker, except after [`AfterSwitch::Exit`],
 /// which never returns.
 ///
