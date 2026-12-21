@@ -140,4 +140,6 @@ mod contract_tests;
 #[cfg(test)]
 mod expr_tests;
 #[cfg(test)]
+mod refinement_tests;
+#[cfg(test)]
 mod tests;
