@@ -1,11 +1,13 @@
 // @mode: run-fail
-// @decisions: D-2020, D-2199, D-2208, D-2606, D-2608
+// @decisions: D-2020, D-2199, D-2208, D-2331, D-2606, D-2608
 // @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a `perform` of `run_parallel` whose last call,
 //! `result::expect`, panics on the fiber of a list leaves that fiber no frame
 //! of its own: the tail call replaced `perform`'s frame, and the frames of
 //! `std::property` are not shown, so the backtrace that the raise on the body
 //! takes is its heading and a line that says why no frame follows (§11.6).
+//! The call goes through a function value, which skips the `requires` clause
+//! that a call by name checks in `perform`'s frame (D-2331).
 
 import std::channel
 import std::gen
@@ -43,6 +45,7 @@ fn main() {
   use <- property::check()
   let (tx, rx) = channel::new::<Int>(1)
   let assert Ok(_) = channel::send(tx, 0)
-  property::run_parallel(idle(), 2, fn(_) { result::expect(checked(tx, rx), "the system") })
+  let expect = result::expect
+  property::run_parallel(idle(), 2, fn(_) { expect(checked(tx, rx), "the system") })
   Nil
 }

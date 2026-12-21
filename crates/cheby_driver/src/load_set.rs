@@ -150,6 +150,41 @@ impl<'f> Summaries<'f> {
         Ok(DefId::new(module, index))
     }
 
+    /// The check `def` calls before it runs: a function's check of its
+    /// `requires` clauses, or the check every construction by a
+    /// constructor calls, its type's (D-2622). Reach's walk reaches it with
+    /// the function or the constructor.
+    fn check_of(&self, def: DefId) -> Option<DefId> {
+        let iface = self.front.set.get(def.module)?;
+        let item = iface.item(def.index)?;
+        let check = match &item.sig {
+            ItemSig::Fn(sig) => sig.contract.as_ref()?.check?,
+            ItemSig::Ctor(_) => match &iface.item(item.parent?)?.sig {
+                ItemSig::Type(ty) => ty.check?,
+                ItemSig::Fn(_)
+                | ItemSig::Ctor(_)
+                | ItemSig::Alias(_)
+                | ItemSig::Const(_)
+                | ItemSig::Interface(_)
+                | ItemSig::InterfaceFn(_)
+                | ItemSig::Test
+                | ItemSig::Error => return None,
+            },
+            ItemSig::Type(_)
+            | ItemSig::Alias(_)
+            | ItemSig::Const(_)
+            | ItemSig::Interface(_)
+            | ItemSig::InterfaceFn(_)
+            | ItemSig::Test
+            | ItemSig::Error => return None,
+        };
+        let index = self
+            .names
+            .get(&def.module)?
+            .get(self.front.globals.names.get(check))?;
+        Some(DefId::new(def.module, *index))
+    }
+
     /// Whether `def` is a constructor.
     fn is_ctor(&self, def: DefId) -> bool {
         self.front
@@ -247,6 +282,8 @@ impl<'f> Summaries<'f> {
             let mentions = summary.mentions.clone();
             if is_const {
                 walk.reach.insert_item(def, true);
+            } else if let Some(check) = self.check_of(def) {
+                walk.item(self, check, Some(def))?;
             }
             for item in &mentions {
                 walk.mention(self, item, Some(def))?;
@@ -388,6 +425,9 @@ impl Walk {
     ) -> Result<(), Ice> {
         if ctor.module == ModuleId::BUILTIN {
             return Ok(());
+        }
+        if let Some(check) = summaries.check_of(ctor) {
+            self.item(summaries, check, owner)?;
         }
         self.module(summaries, ctor.module, owner)?;
         if let Some(owner) = owner {

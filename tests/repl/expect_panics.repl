@@ -1,4 +1,4 @@
-// @decisions: D-1631, D-1646, D-1647
+// @decisions: D-1631, D-1646, D-1647, D-2788
 > import std::option
 > import std::result
 > option::expect(Some(1), "never shown")
@@ -6,10 +6,10 @@
 > let empty: Option<Int> = None
 > option::expect(empty, "no value")
 panicked at <repl:5>:1:1:
-no value
+precondition failed: no value
 > let failed: Result<Int, String> = Err("broken")
 > 1 + result::expect(failed, "a number")
 panicked at <repl:7>:1:5:
-a number: broken
+precondition failed: a number
 > "the session continues"
 "the session continues" : String

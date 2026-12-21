@@ -382,7 +382,9 @@ impl<'s> Cx<'s> {
             self.paths.entry(node).or_insert_with(|| Ref::of(res));
         }
         for (index, item) in resolved.items.iter_enumerated() {
-            let ctor = item.kind == DefKind::Ctor;
+            // A constructor and a contract's check share the node of the
+            // item that declares them, which keeps it (D-2622).
+            let ctor = matches!(item.kind, DefKind::Ctor | DefKind::Check);
             self.items_by_node
                 .entry(item.node)
                 .and_modify(|held| {
