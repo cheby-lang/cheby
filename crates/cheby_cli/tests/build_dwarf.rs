@@ -429,12 +429,17 @@ fn build_dwarf_linux_full_debug_info() {
     std::fs::write(root.join("src/main.cheby"), PROBE).unwrap();
     let dwarfdump = find_tool("llvm-dwarfdump", true);
     let archive = Path::new(CHEBY).with_file_name("libcheby_rt_exe.a");
-    let objcopy = dwarfdump
-        .as_ref()
-        .map(|dwarfdump| dwarfdump.with_file_name("llvm-objcopy"))
-        .filter(|objcopy| objcopy.is_file())
-        .or_else(|| find_tool("llvm-objcopy", true))
-        .or_else(|| find_tool("objcopy", false));
+    // GNU's `objcopy` first: it comes with the `ld` that `cc` runs, and an
+    // older `llvm-objcopy`, as on CI's Ubuntu, writes an archive that `ld`
+    // does not recognise.
+    let objcopy = find_tool("objcopy", false)
+        .or_else(|| {
+            dwarfdump
+                .as_ref()
+                .map(|dwarfdump| dwarfdump.with_file_name("llvm-objcopy"))
+                .filter(|objcopy| objcopy.is_file())
+        })
+        .or_else(|| find_tool("llvm-objcopy", true));
     let stripped = objcopy
         .filter(|_| dwarfdump.is_some() && archive.is_file())
         .map(|objcopy| {

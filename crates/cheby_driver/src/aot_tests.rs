@@ -337,7 +337,8 @@ fn aot_001_hello_world_record_unchanged() {
         // `main` calls `io::println` and returns: 54 bytes more.
         // The table of inlined scopes made the header 128 bytes and each
         // call-site entry 24 (D-2607): 24 bytes more.
-        assert_eq!(sizes["hello_world"], (4460, 0x031f_da7b_65c3_b0ce));
+        // Version 5 keeps each function's debug info (D-2645): 12 bytes more.
+        assert_eq!(sizes["hello_world"], (4472, 0x2b33_a7a3_ba50_716a));
     }
     let (_, hello) = &records[1];
     let (bytes, _) = record_object(hello, "cb$mod$hello_world");
