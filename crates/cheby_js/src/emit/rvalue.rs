@@ -623,6 +623,10 @@ impl<'a> Builder<'_, 'a> {
                 ("generic.mjs", "$equal".to_owned())
             }
             RuntimeFn::Debug => ("generic.mjs", "$debug".to_owned()),
+            // The walk of a refined alias inside a map or a set (D-2720):
+            // what `map::to_list` and `set::to_list` call.
+            RuntimeFn::MapToList => ("map.mjs", "$mapToList".to_owned()),
+            RuntimeFn::SetToList => ("map.mjs", "$mapKeys".to_owned()),
             // The level of checks of contracts (D-2575, D-2623).
             RuntimeFn::ContractEnter => ("sched.mjs", "$contractEnter".to_owned()),
             RuntimeFn::ContractExit => ("sched.mjs", "$contractExit".to_owned()),

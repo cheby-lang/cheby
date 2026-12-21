@@ -152,6 +152,11 @@ pub struct TypeDef {
     pub hooks: Option<TypeHooks>,
     /// The type's invariant (§4.3.5), `None` without one.
     pub invariant: Option<Box<InvariantSig>>,
+    /// The check that every construction calls, a [`crate::DefKind::Check`]
+    /// function of the same module named `<Type>$invariant`: the refined
+    /// aliases of the fields, in the order of the fields, then the
+    /// invariant (D-2523, D-2555, D-2719). `None` for a type with neither.
+    pub check: Option<Name>,
 }
 
 /// The equality, hashing and debug-printing functions of a standard-library
@@ -230,6 +235,13 @@ pub struct AliasDef {
     /// names them too, so each must be as visible as the item (D-2529,
     /// D-2675). Empty for most aliases.
     pub refined: Box<[DefId]>,
+    /// Where the refined aliases that the definition names stand in it,
+    /// with the alias's type parameters as [`crate::Refine::Param`]
+    /// leaves: what a place that writes the alias checks inside the value,
+    /// besides the alias's own condition (D-2524, D-2718). `None` when the
+    /// definition names no refined alias and no type parameter that a use
+    /// could fill with one.
+    pub shape: Option<crate::Refine>,
 }
 
 /// The condition of a refined alias in its interface (§4.4.1, D-2528,
@@ -690,6 +702,7 @@ mod tests {
                 home: None,
                 hooks: None,
                 invariant: None,
+                check: None,
             }),
             ..item(&g, "T", DefKind::Type, vis, None)
         };

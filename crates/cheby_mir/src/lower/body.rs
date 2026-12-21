@@ -172,8 +172,9 @@ pub(super) struct BodyCx<'a, 'cx> {
     pub(super) ensures: Option<Ensures<'a>>,
 }
 
-/// Whether values of `ty` are built with a check of an invariant: the
-/// containers of calls modulo cons leave such constructions out (D-2626).
+/// Whether values of `ty` are built with a check, of an invariant or of
+/// the refined aliases of the fields: the containers of calls modulo cons
+/// leave such constructions out (D-2626, D-2719).
 pub(super) fn has_invariant(cx: &LowerCx<'_>, ty: Ty) -> bool {
     let cheby_iface::TyKind::Named { def, .. } = cx.defs.globals.types.kind(ty) else {
         return false;
@@ -181,7 +182,7 @@ pub(super) fn has_invariant(cx: &LowerCx<'_>, ty: Ty) -> bool {
     def.module != cheby_iface::ModuleId::BUILTIN
         && matches!(
             cx.defs.item(*def).map(|item| &item.sig),
-            Ok(cheby_iface::ItemSig::Type(t)) if t.invariant.is_some()
+            Ok(cheby_iface::ItemSig::Type(t)) if t.check.is_some()
         )
 }
 

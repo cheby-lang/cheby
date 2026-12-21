@@ -1060,7 +1060,9 @@ impl FnCx<'_> {
                     | RuntimeFn::SplitNext
                     | RuntimeFn::SplitPart
                     | RuntimeFn::ContractEnter
-                    | RuntimeFn::ContractExit => {}
+                    | RuntimeFn::ContractExit
+                    | RuntimeFn::MapToList
+                    | RuntimeFn::SetToList => {}
                 }
             }
         }

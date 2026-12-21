@@ -562,6 +562,7 @@ mod tests {
                 home: None,
                 hooks: None,
                 invariant: None,
+                check: None,
             })
         };
         let ctor = ItemSig::Ctor(CtorSig {

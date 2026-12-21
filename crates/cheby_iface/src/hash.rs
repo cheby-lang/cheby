@@ -17,8 +17,8 @@ use siphasher::sip128::{Hasher128, SipHasher13};
 
 use crate::{
     BuiltinType, ContractSig, CtorFields, DefId, DefIndex, DefKind, DepView, FnSig, Generics,
-    Globals, Ice, IfaceItem, ItemSig, ModuleInterface, ModuleTable, Namespace, Ty, TyKind, TypeDef,
-    TypeDefKind, Vis,
+    Globals, Ice, IfaceItem, ItemSig, ModuleInterface, ModuleTable, Namespace, Refine, Ty, TyKind,
+    TypeDef, TypeDefKind, Vis,
 };
 
 /// The format tag and version, first in every encoding. Version 1 can be
@@ -234,6 +234,61 @@ impl Encoder<'_> {
         self.name(out, item.name)
     }
 
+    /// A shape of refined aliases (D-2718), tagged 0 for none.
+    fn opt_refine(&self, out: &mut Out, shape: Option<&Refine>) -> Result<(), Ice> {
+        if let Some(shape) = shape {
+            out.byte(1);
+            self.refine(out, shape)
+        } else {
+            out.byte(0);
+            Ok(())
+        }
+    }
+
+    /// A shape of refined aliases, pre-order (D-2718).
+    fn refine(&self, out: &mut Out, shape: &Refine) -> Result<(), Ice> {
+        match shape {
+            Refine::Param(p) => {
+                out.byte(0);
+                out.u32(p.as_u32());
+            }
+            Refine::Check { alias, inner } => {
+                out.byte(1);
+                self.def_ref(out, *alias)?;
+                self.opt_refine(out, inner.as_deref())?;
+            }
+            Refine::List(inner) => {
+                out.byte(2);
+                self.refine(out, inner)?;
+            }
+            Refine::Set(inner) => {
+                out.byte(3);
+                self.refine(out, inner)?;
+            }
+            Refine::Map { key, value } => {
+                out.byte(4);
+                self.opt_refine(out, key.as_deref())?;
+                self.opt_refine(out, value.as_deref())?;
+            }
+            Refine::Tuple(elems) => {
+                out.byte(5);
+                out.len(elems.len())?;
+                for elem in elems {
+                    self.opt_refine(out, elem.as_ref())?;
+                }
+            }
+            Refine::Named { def, args } => {
+                out.byte(6);
+                self.def_ref(out, *def)?;
+                out.len(args.len())?;
+                for arg in args {
+                    self.opt_refine(out, arg.as_ref())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn ty(&self, out: &mut Out, ty: Ty) -> Result<(), Ice> {
         match self.globals.types.kind(ty) {
             TyKind::Error => out.byte(0),
@@ -355,6 +410,14 @@ impl Encoder<'_> {
             }
             None => out.byte(0),
         }
+        // The check of every construction (D-2719).
+        match t.check {
+            Some(check) => {
+                out.byte(1);
+                self.name(out, check)?;
+            }
+            None => out.byte(0),
+        }
         match &t.kind {
             TypeDefKind::Builtin(b) => {
                 out.byte(0);
@@ -469,6 +532,8 @@ impl Encoder<'_> {
                 for &refined in &a.refined {
                     self.def_ref(out, refined)?;
                 }
+                // Where they stand in the definition (D-2718).
+                self.opt_refine(out, a.shape.as_ref())?;
             }
             ItemSig::Const(c) => {
                 out.byte(4);
@@ -638,6 +703,7 @@ mod tests {
                 home: None,
                 hooks,
                 invariant: None,
+                check: None,
             }),
         }
     }

@@ -9,7 +9,7 @@ use cheby_iface::{DefId, DefIndex, DefKind, Ice, Name, Namespace, ParamIdx};
 use cheby_syntax::ast::{
     Arg, AstNode, AstToken, Block, CaseArmKind, ContractClause, CtorPatFields, Expr, FieldPatEntry,
     Ident, InterfaceRef, Item, ListItem, ListPatItem, Message, Param, Pat, PathNode, RecordEntry,
-    RetType, Stmt, StringPart, Type, TypeBody, TypeParamList, VariantFields,
+    RecordField, RetType, Stmt, StringPart, Type, TypeBody, TypeParamList, VariantFields,
 };
 use cheby_syntax::names::to_snake_case;
 use cheby_syntax::{NodeId, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -94,7 +94,182 @@ pub(crate) fn resolve_items(
             }
         }
     }
+    refinement_checks(input, module, diags)
+}
+
+/// The checks that refined aliases add where a declaration writes them
+/// (D-2523, D-2719), once every path of the signatures is resolved: a
+/// function whose parameter types name a refined alias, directly or
+/// through other aliases, gets the check of a `requires` clause,
+/// `<fn>$requires`, if its clauses did not give it one, and a type whose
+/// field types name one gets the check of every construction,
+/// `<Type>$invariant`, if its invariant did not give it one. They follow
+/// the module's other items. An `@external` function without clauses gets
+/// a body of its parameters alone, as one with clauses has (D-2622).
+fn refinement_checks(
+    input: &ResolveInput<'_>,
+    module: &mut ResolvedModule,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<(), Ice> {
+    let indexes: Vec<DefIndex> = module.items.indices().collect();
+    for index in indexes {
+        let item = module.items.try_get(index, "item")?.clone();
+        if item.parent.is_some() || !matches!(item.kind, DefKind::Fn | DefKind::Type) {
+            continue;
+        }
+        let Some(node) = input.tree.node(item.node).and_then(Item::cast) else {
+            continue;
+        };
+        let (keyword, vis) = match node {
+            Item::Fn(f) => {
+                let has_requires = f
+                    .contract()
+                    .any(|clause| matches!(clause, ContractClause::Requires(_)));
+                if has_requires
+                    || !f
+                        .params()
+                        .filter_map(Param::ty)
+                        .any(|ty| names_refined(input, module, ty, &mut Vec::new()))
+                {
+                    continue;
+                }
+                if !module.bodies.contains_key(&index) {
+                    let mut cx = Cx::new(input, module, diags);
+                    cx.enter_body();
+                    cx.push_scope();
+                    for param in f.params() {
+                        let local = match param.name() {
+                            Some(name) => cx.bind(name, LocalKind::Param, param.syntax().id())?,
+                            None => cx.placeholder_param(param)?,
+                        };
+                        cx.res.params.push(local);
+                    }
+                    cx.pop_scope(f.syntax().text_range().end());
+                    if let Some(body) = cx.finish(true, input).body {
+                        module.bodies.insert(index, body);
+                    }
+                }
+                ("requires", item.vis)
+            }
+            Item::Type(t) => {
+                if t.invariant().is_some() || t.body().is_none() {
+                    continue;
+                }
+                let fields: Vec<Type<'_>> = match t.body() {
+                    Some(TypeBody::Variants(list)) => list
+                        .variants()
+                        .flat_map(|variant| match variant.fields() {
+                            Some(VariantFields::Positional(fields)) => fields.types().collect(),
+                            Some(VariantFields::Record(fields)) => {
+                                fields.fields().filter_map(RecordField::ty).collect()
+                            }
+                            None => Vec::new(),
+                        })
+                        .collect(),
+                    Some(TypeBody::Record(fields)) => {
+                        fields.fields().filter_map(RecordField::ty).collect()
+                    }
+                    None => Vec::new(),
+                };
+                if !fields
+                    .into_iter()
+                    .any(|ty| names_refined(input, module, ty, &mut Vec::new()))
+                {
+                    continue;
+                }
+                // Private to the package unless the type is `exposed`, as an
+                // invariant's check is (D-2337, D-2622).
+                let vis = if item.vis == cheby_iface::Vis::Pub && !t.is_exposed() {
+                    cheby_iface::Vis::Package
+                } else {
+                    item.vis
+                };
+                ("invariant", vis)
+            }
+            Item::Const(_) | Item::Alias(_) | Item::Interface(_) | Item::Test(_) => continue,
+        };
+        let name = input.globals.names.intern(&crate::check_name(
+            input.globals.names.get(item.name),
+            keyword,
+        ));
+        let check = module.items.push(crate::ItemDef {
+            name,
+            name_span: item.name_span,
+            kind: DefKind::Check,
+            vis,
+            parent: None,
+            node: item.node,
+            attrs: crate::ItemAttrs {
+                targets: item.attrs.targets,
+                ..crate::ItemAttrs::default()
+            },
+        })?;
+        if keyword == "invariant" {
+            module.bodies.insert(check, BodyRes::default());
+        }
+    }
     Ok(())
+}
+
+/// Whether the written type `ty` names a refined alias, directly or
+/// through other aliases (D-2523). `seen` holds this module's aliases
+/// already walked, which also stops a cycle, reported elsewhere.
+fn names_refined(
+    input: &ResolveInput<'_>,
+    module: &ResolvedModule,
+    ty: Type<'_>,
+    seen: &mut Vec<DefIndex>,
+) -> bool {
+    let root = ty.syntax().id();
+    for node in ty.syntax().descendants() {
+        if node.kind() != SyntaxKind::PATH {
+            continue;
+        }
+        // A function type's refined aliases are checked by a wrapper, and
+        // a `dyn` value's by the calls through it (D-2525, D-2526).
+        let mut up = node.parent();
+        let mut inside_fn = false;
+        while let Some(parent) = up {
+            inside_fn |= matches!(parent.kind(), SyntaxKind::FN_TYPE | SyntaxKind::DYN_TYPE);
+            if parent.id() == root {
+                break;
+            }
+            up = parent.parent();
+        }
+        if inside_fn {
+            continue;
+        }
+        let Some(Res::Def(def)) = module.sig_paths.get(&node.id()).copied() else {
+            continue;
+        };
+        if def.module == input.module {
+            let Some(item) = module.items.get(def.index) else {
+                continue;
+            };
+            if item.kind != DefKind::Alias || seen.contains(&def.index) {
+                continue;
+            }
+            seen.push(def.index);
+            let Some(Item::Alias(decl)) = input.tree.node(item.node).and_then(Item::cast) else {
+                continue;
+            };
+            if decl.refinement().is_some()
+                || decl
+                    .ty()
+                    .is_some_and(|inner| names_refined(input, module, inner, seen))
+            {
+                return true;
+            }
+        } else if let Some(cheby_iface::IfaceItem {
+            sig: cheby_iface::ItemSig::Alias(alias),
+            ..
+        }) = input.deps.item(def)
+            && (alias.refinement.is_some() || !alias.refined.is_empty())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 struct Outcome {

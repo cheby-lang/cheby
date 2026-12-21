@@ -430,6 +430,7 @@ mod tests {
             home: None,
             hooks: None,
             invariant: None,
+            check: None,
         })
     }
 
@@ -599,6 +600,7 @@ mod tests {
                     home: None,
                     hooks: None,
                     invariant: None,
+                    check: None,
                 }),
             ),
         ]
@@ -618,6 +620,7 @@ mod tests {
                     target: t.named(builtin::MAP, [Ty::STRING, Ty::INT]),
                     refinement: None,
                     refined: Box::new([]),
+                    shape: None,
                 }),
             ),
             item(
@@ -630,6 +633,7 @@ mod tests {
                     target: t.intern(TyKind::Tuple(Box::new([p0, p0]))),
                     refinement: None,
                     refined: Box::new([]),
+                    shape: None,
                 }),
             ),
         ]

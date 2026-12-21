@@ -1314,6 +1314,7 @@ fn thir_refs(thir: &thir::Module, def: DefId) -> BTreeSet<DefId> {
             | ExprKind::Neg { .. }
             | ExprKind::Panic { .. }
             | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => {}
         }
     }
@@ -1731,6 +1732,19 @@ impl Move {
                 ExprKind::Closure { params, .. } | ExprKind::LocalFn { params, .. } => {
                     for param in params.iter_mut() {
                         param.span = self.span(param.span);
+                        if let Some(refine) = &mut param.refine {
+                            refine.span = self.span(refine.span);
+                        }
+                    }
+                }
+                // Where a refined alias's check fails (D-2554).
+                ExprKind::Refined { check, .. } => check.span = self.span(check.span),
+                ExprKind::Contracted { contract, .. } => {
+                    for refined in contract.params.iter_mut().flatten() {
+                        refined.span = self.span(refined.span);
+                    }
+                    if let Some(refined) = &mut contract.ret {
+                        refined.span = self.span(refined.span);
                     }
                 }
                 ExprKind::Lit(_)
@@ -1753,7 +1767,6 @@ impl Move {
                 | ExprKind::Interpolate { .. }
                 | ExprKind::Panic { .. }
                 | ExprKind::DynCoerce { .. }
-                | ExprKind::Contracted { .. }
                 | ExprKind::Error => {}
             }
         }

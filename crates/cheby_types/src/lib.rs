@@ -40,6 +40,7 @@ pub mod facts;
 mod ifaces;
 pub mod infer;
 mod lower_ty;
+mod refine;
 pub mod repl;
 pub mod satisfaction;
 mod sig;

@@ -817,10 +817,10 @@ fn slice_runtime_functions() {
         assert_eq!(f.ctypes(), (params, ret), "{f:?}");
         assert!(f.on_demand(), "{f:?}");
     }
-    assert_eq!(RuntimeFunc::ALL.len(), 60);
+    assert_eq!(RuntimeFunc::ALL.len(), 62);
     assert_eq!(
         RuntimeFunc::ALL.iter().filter(|f| f.on_demand()).count(),
-        36,
+        38,
         "only the functions added since M2 are declared on demand"
     );
     // The lookups taken apart at once and `list::set` at a direct call.

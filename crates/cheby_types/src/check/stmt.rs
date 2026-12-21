@@ -106,6 +106,7 @@ impl BodyCx<'_> {
             self.errored = true;
             return Ok(None);
         };
+        let init = self.refined_init(init, stmt.ty(), Some(pattern))?;
         if !stmt.is_assert() {
             let pat = self.check_pat(pattern, &ty, PatSite::Let)?;
             return Ok(Some(thir::Stmt::Let { pat, init }));
@@ -113,6 +114,38 @@ impl BodyCx<'_> {
         let pat = self.check_pat(pattern, &ty, PatSite::LetAssert)?;
         let message = self.message(stmt.message().and_then(Message::value))?;
         Ok(Some(thir::Stmt::LetAssert { pat, init, message }))
+    }
+
+    /// `init`, the value of a binding whose written type is `written`,
+    /// checked against the refined aliases of that type when it names any
+    /// (D-2523, D-2556). The path to a value that fails inside it ends with
+    /// the name that `pattern` binds, or `the value`.
+    pub(super) fn refined_init(
+        &mut self,
+        init: ExprId,
+        written: Option<cheby_syntax::ast::Type<'_>>,
+        pattern: Option<cheby_syntax::ast::Pat<'_>>,
+    ) -> Result<ExprId, Ice> {
+        let Some(written) = written else {
+            return Ok(init);
+        };
+        let root = pattern.map_or_else(
+            || "the value".to_owned(),
+            |p| super::contract::root_of(p, "the value"),
+        );
+        let Some(check) = self.refined(written, false, &root)? else {
+            return Ok(init);
+        };
+        let ty = self.ty_of(init)?;
+        let span = self.span_of(init)?;
+        self.push(
+            ExprKind::Refined {
+                value: init,
+                check: Box::new(check),
+            },
+            ty,
+            span,
+        )
     }
 
     /// The expected type that a `let`'s written type gives its value.

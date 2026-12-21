@@ -275,6 +275,7 @@ impl BodyCx<'_> {
                 },
                 span: site,
                 origin: ParamOrigin::Closure,
+                refine: None,
             });
             args.push(body.exprs.push(thir::Expr {
                 kind: ExprKind::Local(local),

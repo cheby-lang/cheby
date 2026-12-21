@@ -324,6 +324,7 @@ fn check(cx: &TyCx<'_>, body: &thir::Body) -> Result<Vec<Diagnostic>, Ice> {
             | ExprKind::Interpolate { .. }
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => {}
         }
         // Reversed, so that the walk visits children in order.

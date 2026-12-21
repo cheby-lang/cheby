@@ -170,10 +170,23 @@ impl BodyCx<'_> {
             };
             let pat = self.check_pat(pattern, &ty, PatSite::UseBinder)?;
             tys.push(ty);
+            // A `use` binder's written type is checked as a closure
+            // parameter's, when the callback is entered (D-2556).
+            let refine = match binder.ty() {
+                Some(written) => self
+                    .refined(
+                        written,
+                        false,
+                        &super::contract::root_of(pattern, "the value"),
+                    )?
+                    .map(Box::new),
+                None => None,
+            };
             params.push(thir::Param {
                 pat,
                 span,
                 origin: ParamOrigin::Use,
+                refine,
             });
         }
         let ret_expected = shape.map(|(_, ret)| Expected::plain(ret));
@@ -490,6 +503,7 @@ impl BodyCx<'_> {
                 pat,
                 span,
                 origin: ParamOrigin::Closure,
+                refine: None,
             });
             refs.push(self.push(ExprKind::Local(local), ty.clone(), span)?);
         }

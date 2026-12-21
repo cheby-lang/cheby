@@ -97,6 +97,8 @@ fn runtime(func: RuntimeFn, args: &[Operand], taken: Option<Local>) -> Origin {
             | RuntimeFn::ListSliceOwned
             | RuntimeFn::ListUncons
             | RuntimeFn::ListUnconsOwned
+            | RuntimeFn::MapToList
+            | RuntimeFn::SetToList
     );
     if is_of_list {
         Origin::of(args)

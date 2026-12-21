@@ -671,7 +671,8 @@ fn walk<'h>(
                         checks.insert(ctor, f.def);
                     }
                 }
-                // Nothing calls a refined alias's check yet (D-2675).
+                // A place that checks a refined alias names its check
+                // itself (thir::Refined::checks).
                 Some(thir::CheckOf::Refinement(_)) | None => {}
             }
         }
@@ -844,6 +845,17 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// The checks a refined alias's walk calls and the constructors it
+    /// reads (D-2718).
+    fn refined(&mut self, refined: &thir::Refined) {
+        for &check in &refined.checks {
+            self.item(check);
+        }
+        for &ctor in &refined.ctors {
+            self.ctor(ctor);
+        }
+    }
+
     fn pat(&mut self, pat: &Pat) {
         let mut ctors = Vec::new();
         pat.walk(&mut |p| {
@@ -916,13 +928,31 @@ impl Walk<'_, '_> {
                 }
             }
             ExprKind::DynCoerce { dict, .. } => self.dict(dict),
+            // The checks of refined aliases, and the constructors their
+            // walks read (D-2523, D-2718).
+            ExprKind::Refined { check, .. } => self.refined(check),
+            ExprKind::Contracted { contract, .. } => {
+                for refined in contract
+                    .params
+                    .iter()
+                    .flatten()
+                    .chain(&contract.ret)
+                    .chain(contract.fields.iter().map(|f| &f.refined))
+                {
+                    self.refined(refined);
+                }
+            }
+            ExprKind::Closure { params, .. } => {
+                for refined in params.iter().filter_map(|p| p.refine.as_deref()) {
+                    self.refined(refined);
+                }
+            }
             // The rest refer to no item; their sub-expressions are walked
             // as children. A variant added to THIR later is an internal
             // error in lowering until the back end supports it (D-554).
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Block { .. }
-            | ExprKind::Closure { .. }
             | ExprKind::LocalFn { .. }
             | ExprKind::SelfRef { .. }
             | ExprKind::Case { .. }

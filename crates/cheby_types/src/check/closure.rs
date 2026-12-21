@@ -98,7 +98,25 @@ impl BodyCx<'_> {
             };
             let pat = self.check_pat(pattern, &ty, PatSite::Param)?;
             tys.push(ty);
-            params.push(thir::Param { pat, span, origin });
+            // A closure checks the refined aliases of its parameters when
+            // it is entered, and a local function's are its contract's
+            // (D-2523).
+            let refine = match (origin, param.ty()) {
+                (ParamOrigin::LocalFn, _) | (_, None) => None,
+                (_, Some(written)) => self
+                    .refined(
+                        written,
+                        false,
+                        &super::contract::root_of(pattern, "the argument"),
+                    )?
+                    .map(Box::new),
+            };
+            params.push(thir::Param {
+                pat,
+                span,
+                origin,
+                refine,
+            });
         }
         Ok((params, tys))
     }
@@ -175,6 +193,24 @@ impl BodyCx<'_> {
         };
         self.local_fns.pop();
         let (body, contract) = body?;
+        // The refined aliases of the signature are the contract's, as a
+        // top-level function's are (D-2523).
+        let mut refined_params = Vec::with_capacity(written.len());
+        for param in &written {
+            refined_params.push(match (param.ty(), param.pattern()) {
+                (Some(ty), Some(pattern)) => self.refined(
+                    ty,
+                    false,
+                    &super::contract::root_of(pattern, "the argument"),
+                )?,
+                _ => None,
+            });
+        }
+        let refined_ret = match f.ret_type().and_then(RetType::ty) {
+            Some(ty) => self.refined(ty, false, "the result")?,
+            None => None,
+        };
+        let contract = super::contract::with_refined(contract, refined_params, refined_ret);
         let body = match contract {
             Some(contract) => self.contracted(body, contract)?,
             None => body,

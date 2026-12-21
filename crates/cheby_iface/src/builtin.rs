@@ -295,6 +295,7 @@ fn ty_item(
             home,
             hooks: None,
             invariant: None,
+            check: None,
         }),
     )
 }

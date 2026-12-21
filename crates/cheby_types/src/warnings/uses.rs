@@ -404,6 +404,7 @@ fn called_args<'b, 'i>(
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
             | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => None,
         })
         .min_by_key(|&(len, _)| len)
@@ -475,6 +476,7 @@ fn body_refs(body: &thir::Body, push: &mut dyn FnMut(DefId)) {
             | ExprKind::Not(_)
             | ExprKind::Panic { .. }
             | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => {}
         }
     }

@@ -101,6 +101,7 @@ impl BodyCx<'_> {
             requires: requires.into(),
             ensures: ensures.into(),
             decreases,
+            ..thir::Contract::default()
         }))
     }
 
@@ -119,9 +120,8 @@ impl BodyCx<'_> {
             PatSite::Invariant,
         )?;
         Ok(checked.map(|ensures| thir::Contract {
-            requires: Box::new([]),
             ensures: Box::new([ensures]),
-            decreases: None,
+            ..thir::Contract::default()
         }))
     }
 
@@ -364,6 +364,68 @@ impl BodyCx<'_> {
     }
 }
 
+impl BodyCx<'_> {
+    /// The checks of the refined aliases of the written type `ty` (D-2523,
+    /// D-2718), whose paths are the signature's when `sig`, else the
+    /// body's. `root` ends the path to a value that fails inside it.
+    /// `None` when it names no refined alias.
+    pub(crate) fn refined(
+        &self,
+        ty: cheby_syntax::ast::Type<'_>,
+        sig: bool,
+        root: &str,
+    ) -> Result<Option<thir::Refined>, Ice> {
+        let paths = if sig {
+            &self.input.resolved.sig_paths
+        } else {
+            &self.res.paths
+        };
+        let Some(shape) = crate::refine::shape_of(self.input, ty, paths)? else {
+            return Ok(None);
+        };
+        let (checks, ctors) = crate::refine::reaches(self.input, self.own, &shape)?;
+        Ok(Some(thir::Refined {
+            shape,
+            span: ty.significant_span(),
+            root: root.into(),
+            checks: checks.into(),
+            ctors: ctors.into(),
+        }))
+    }
+}
+
+/// The name a pattern binds, as the root of a path into the value it
+/// matches (D-2721), or `default` for a pattern that is not a name.
+pub(crate) fn root_of(pat: cheby_syntax::ast::Pat<'_>, default: &str) -> String {
+    use cheby_syntax::ast::AstToken;
+    if let cheby_syntax::ast::Pat::Ident(pat) = pat
+        && let Some(name) = pat.name()
+    {
+        return name.text().to_owned();
+    }
+    default.to_owned()
+}
+
+/// `contract` with the refined aliases `params` and `ret` of a function's
+/// signature (D-2523, D-2555); a contract of them alone when the function
+/// has no clauses, and `None` when it has neither.
+pub(crate) fn with_refined(
+    contract: Option<thir::Contract>,
+    params: Vec<Option<thir::Refined>>,
+    ret: Option<thir::Refined>,
+) -> Option<thir::Contract> {
+    let any_param = params.iter().any(Option::is_some);
+    if contract.is_none() && !any_param && ret.is_none() {
+        return None;
+    }
+    let mut contract = contract.unwrap_or_default();
+    if any_param {
+        contract.params = params.into();
+    }
+    contract.ret = ret;
+    Some(contract)
+}
+
 /// How visible an item of visibility `vis` is, for E0083's message.
 /// `plural` for constructors and fields.
 const fn describe(vis: Vis, plural: bool) -> &'static str {
@@ -477,6 +539,21 @@ fn keyword_span(node: cheby_syntax::SyntaxNode<'_>) -> Span {
         .map_or_else(|| node.span(), cheby_syntax::SyntaxToken::span)
 }
 
+/// Whether item collection gave the function `index` the check of its
+/// `requires` clauses or of the refined aliases of its parameters (D-2622,
+/// D-2719).
+pub(crate) fn has_requires_item(input: &TypesInput<'_>, index: DefIndex) -> Result<bool, Ice> {
+    let item = input
+        .resolved
+        .item(index)
+        .ok_or_else(|| Ice::new("a function missing from its module"))?;
+    Ok(input
+        .resolved
+        .items
+        .iter()
+        .any(|other| other.kind == DefKind::Check && other.node == item.node))
+}
+
 /// The check of the `requires` clauses of the function `index`, whose
 /// checked `body` holds them (D-2622): the same body, whose clauses MIR
 /// lowering turns into a function that returns the message of the clause
@@ -490,11 +567,7 @@ pub(crate) fn requires_check(
     let Some(body) = body else {
         return Ok(None);
     };
-    let has_requires = matches!(
-        &body.expr(body.value).ok_or_else(|| Ice::new("a body without its value"))?.kind,
-        ExprKind::Contracted { contract, .. } if !contract.requires.is_empty()
-    );
-    if !has_requires {
+    if !has_requires_item(input, index)? {
         return Ok(None);
     }
     let check = input
@@ -514,6 +587,7 @@ pub(crate) fn requires_check(
     }) = body.exprs.get_mut(body.value)
     {
         contract.ensures = Box::default();
+        contract.ret = None;
     }
     Ok(Some(Box::new(thir::FnDef {
         def: input.def_id(check),
@@ -548,14 +622,17 @@ pub(crate) fn check_invariant(
     if let Some(refinement) = Refinement::cast(node) {
         return check_refinement(input, own, index, refinement, record);
     }
-    let Some(clause) = InvariantClause::cast(node) else {
+    // The check of a type's constructions: its node is the invariant, or
+    // the type for one without an invariant whose fields name refined
+    // aliases (D-2719).
+    let clause = InvariantClause::cast(node);
+    let Some(decl) = TypeDecl::cast(node).or_else(|| {
+        clause
+            .and_then(|clause| clause.syntax().parent())
+            .and_then(TypeDecl::cast)
+    }) else {
         return Ok((None, Vec::new(), None));
     };
-    let decl = clause
-        .syntax()
-        .parent()
-        .and_then(TypeDecl::cast)
-        .ok_or_else(|| Ice::new("an invariant outside a type declaration"))?;
     let (ty_index, ty_item) = input
         .resolved
         .items
@@ -587,19 +664,22 @@ pub(crate) fn check_invariant(
         owner: ty_item.name_span,
         what: "type",
     };
+    let span = clause.map_or_else(|| decl.syntax().span(), |c| c.syntax().span());
     let mut cx = BodyCx::new(input, own, res, index, generics, record)?;
     let value_name = cx.synthetic_name("%value");
-    let param = cx.new_local(value_name, InferTy::Known(ty), clause.syntax().span())?;
-    let contract = cx.invariant(clause, ty)?;
-    let empty = cx.push(
-        ExprKind::Lit(Lit::Str("".into())),
-        InferTy::STRING,
-        clause.syntax().span(),
-    )?;
+    let param = cx.new_local(value_name, InferTy::Known(ty), span)?;
+    let contract = match clause {
+        Some(clause) => cx.invariant(clause, ty)?,
+        None => Some(thir::Contract::default()),
+    };
+    let empty = cx.push(ExprKind::Lit(Lit::Str("".into())), InferTy::STRING, span)?;
     let body = match contract {
-        Some(contract) => {
-            let exprs = clause_exprs(&contract);
-            cx.check_contract_names(std::iter::once(clause.syntax()), &exprs, audience)?;
+        Some(mut contract) => {
+            if let Some(clause) = clause {
+                let exprs = clause_exprs(&contract);
+                cx.check_contract_names(std::iter::once(clause.syntax()), &exprs, audience)?;
+            }
+            contract.fields = field_refinements(&cx, ty_index, decl)?.into();
             let value = cx.contracted(empty, contract)?;
             cx.finish(value, Ty::STRING)?
         }
@@ -621,7 +701,7 @@ pub(crate) fn check_invariant(
     Ok((
         Some(thir::Item::Fn(thir::FnDef {
             def: input.def_id(index),
-            span: clause.syntax().span(),
+            span,
             native_external: None,
             js_external: None,
             body: Some(body),
@@ -632,6 +712,72 @@ pub(crate) fn check_invariant(
         diags,
         facts,
     ))
+}
+
+/// The refined aliases of the fields of each constructor of the type
+/// `ty_index`, declared by `decl`, in the order of the constructors and of
+/// their fields (D-2523, D-2555). A named field's path ends with its name,
+/// a positional one's with `field N of Ctor` (D-2721).
+fn field_refinements(
+    cx: &BodyCx<'_>,
+    ty_index: DefIndex,
+    decl: TypeDecl<'_>,
+) -> Result<Vec<thir::FieldRefined>, Ice> {
+    use cheby_syntax::ast::{AstToken, TypeBody, VariantFields};
+    let input = cx.input;
+    let ctors: Vec<DefIndex> = input
+        .resolved
+        .items
+        .iter_enumerated()
+        .filter(|(_, other)| other.kind == DefKind::Ctor && other.parent == Some(ty_index))
+        .map(|(ctor, _)| ctor)
+        .collect();
+    let mut out = Vec::new();
+    let mut push = |ctor: DefIndex, index: usize, ty, root: String| -> Result<(), Ice> {
+        if let Some(refined) = cx.refined(ty, true, &root)? {
+            out.push(thir::FieldRefined {
+                ctor: input.def_id(ctor),
+                index: u32::try_from(index).map_err(|_| Ice::new("too many fields"))?,
+                refined,
+            });
+        }
+        Ok(())
+    };
+    match decl.body() {
+        Some(TypeBody::Variants(list)) => {
+            for (variant, &ctor) in list.variants().filter(|v| v.name().is_some()).zip(&ctors) {
+                let ctor_name = variant.name().map_or("?", |n| n.text()).to_owned();
+                match variant.fields() {
+                    Some(VariantFields::Positional(fields)) => {
+                        for (i, ty) in fields.types().enumerate() {
+                            push(ctor, i, ty, format!("field {i} of {ctor_name}"))?;
+                        }
+                    }
+                    Some(VariantFields::Record(fields)) => {
+                        for (i, field) in fields.fields().enumerate() {
+                            if let Some(ty) = field.ty() {
+                                let name = field.name().map_or("?", |n| n.text()).to_owned();
+                                push(ctor, i, ty, name)?;
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        Some(TypeBody::Record(fields)) => {
+            if let Some(&ctor) = ctors.first() {
+                for (i, field) in fields.fields().enumerate() {
+                    if let Some(ty) = field.ty() {
+                        let name = field.name().map_or("?", |n| n.text()).to_owned();
+                        push(ctor, i, ty, name)?;
+                    }
+                }
+            }
+        }
+        None => {}
+    }
+    Ok(out)
 }
 
 /// The check of a refined alias's condition, the item `index` (D-2622,
@@ -693,9 +839,8 @@ fn check_refinement(
     let body = match checked {
         Some(ensures) => {
             let contract = thir::Contract {
-                requires: Box::new([]),
                 ensures: Box::new([ensures]),
-                decreases: None,
+                ..thir::Contract::default()
             };
             let exprs = clause_exprs(&contract);
             cx.check_contract_names(std::iter::once(refinement.syntax()), &exprs, audience)?;

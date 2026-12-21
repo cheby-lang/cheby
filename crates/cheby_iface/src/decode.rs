@@ -41,7 +41,7 @@ use crate::{
     AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, ContractSig, CtorFields, CtorSig, DefId,
     DefIndex, DefKind, DepView, FnSig, GenericParam, Generics, Globals, IfaceItem, IndexVec,
     InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleId, ModuleInterface,
-    ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, RefinementSig, Ty, TyKind,
+    ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, Refine, RefinementSig, Ty, TyKind,
     TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
 };
 
@@ -440,6 +440,8 @@ enum RawSig<'a> {
         hooks: Option<[&'a str; 3]>,
         /// The invariant's text and the name of its check.
         invariant: Option<(&'a str, &'a str)>,
+        /// The name of the check of every construction (D-2719).
+        check: Option<&'a str>,
         kind: RawTypeKind<'a>,
     },
     Ctor {
@@ -453,6 +455,8 @@ enum RawSig<'a> {
         refinement: Option<(&'a str, &'a str)>,
         /// The refined aliases the definition names (D-2675).
         refined: Vec<RawRef<'a>>,
+        /// Where they stand in it (D-2718).
+        shape: Option<RawRefine<'a>>,
     },
     Const(RawTy),
     Interface {
@@ -474,6 +478,22 @@ struct RawContract<'a> {
     decreases: Option<&'a str>,
     check: Option<&'a str>,
 }
+
+/// A shape of refined aliases (D-2718), as encoded.
+enum RawRefine<'a> {
+    Param(u32),
+    Check(RawRef<'a>, Option<Box<RawRefine<'a>>>),
+    List(Box<RawRefine<'a>>),
+    Set(Box<RawRefine<'a>>),
+    Map(Option<Box<RawRefine<'a>>>, Option<Box<RawRefine<'a>>>),
+    Tuple(Vec<Option<RawRefine<'a>>>),
+    Named(RawRef<'a>, Vec<Option<RawRefine<'a>>>),
+}
+
+/// How deep a shape of refined aliases may nest: as deep as a written type
+/// does in any real program, and shallow enough that decoding it
+/// recursively cannot exhaust the stack on a malformed encoding.
+const MAX_REFINE_DEPTH: u32 = 256;
 
 enum RawTypeKind<'a> {
     Builtin(BuiltinType),
@@ -631,6 +651,81 @@ impl<'a> Reader<'a> {
             targets,
             deprecated,
             sig,
+        })
+    }
+
+    /// An alias's signature, after its tag.
+    fn alias_sig(&mut self) -> Result<RawSig<'a>, DecodeError> {
+        let generics = self.generics()?;
+        let target = self.ty()?;
+        let refinement = if self.bool()? {
+            Some((self.str()?, self.str()?))
+        } else {
+            None
+        };
+        let count = self.u32()?;
+        let mut refined = Vec::new();
+        for _ in 0..count {
+            refined.push(self.reference()?);
+        }
+        let shape = self.opt_refine(0)?;
+        Ok(RawSig::Alias {
+            generics,
+            target,
+            refinement,
+            refined,
+            shape,
+        })
+    }
+
+    /// A shape of refined aliases tagged 0 for none, `depth` levels deep
+    /// (D-2718).
+    fn opt_refine(&mut self, depth: u32) -> Result<Option<RawRefine<'a>>, DecodeError> {
+        if self.bool()? {
+            self.refine(depth).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A shape of refined aliases, `depth` levels deep (D-2718).
+    fn refine(&mut self, depth: u32) -> Result<RawRefine<'a>, DecodeError> {
+        if depth >= MAX_REFINE_DEPTH {
+            return Err(DecodeError::Malformed(
+                "a shape of refined aliases nested too deep",
+            ));
+        }
+        let next = depth.saturating_add(1);
+        Ok(match self.byte()? {
+            0 => RawRefine::Param(self.u32()?),
+            1 => {
+                let alias = self.reference()?;
+                RawRefine::Check(alias, self.opt_refine(next)?.map(Box::new))
+            }
+            2 => RawRefine::List(Box::new(self.refine(next)?)),
+            3 => RawRefine::Set(Box::new(self.refine(next)?)),
+            4 => {
+                let key = self.opt_refine(next)?.map(Box::new);
+                RawRefine::Map(key, self.opt_refine(next)?.map(Box::new))
+            }
+            5 => {
+                let count = self.u32()?;
+                let mut elems = Vec::new();
+                for _ in 0..count {
+                    elems.push(self.opt_refine(next)?);
+                }
+                RawRefine::Tuple(elems)
+            }
+            6 => {
+                let def = self.reference()?;
+                let count = self.u32()?;
+                let mut args = Vec::new();
+                for _ in 0..count {
+                    args.push(self.opt_refine(next)?);
+                }
+                RawRefine::Named(def, args)
+            }
+            _ => return Err(DecodeError::Malformed("an unknown refinement-shape tag")),
         })
     }
 
@@ -865,6 +960,11 @@ impl<'a> Reader<'a> {
                 } else {
                     None
                 };
+                let check = if self.bool()? {
+                    Some(self.str()?)
+                } else {
+                    None
+                };
                 let kind = match self.byte()? {
                     0 => RawTypeKind::Builtin(builtin_type(self.byte()?)?),
                     1 => {
@@ -880,6 +980,7 @@ impl<'a> Reader<'a> {
                     home,
                     hooks,
                     invariant,
+                    check,
                     kind,
                 }
             }
@@ -901,26 +1002,7 @@ impl<'a> Reader<'a> {
                 };
                 RawSig::Ctor { tag, fields }
             }
-            3 => {
-                let generics = self.generics()?;
-                let target = self.ty()?;
-                let refinement = if self.bool()? {
-                    Some((self.str()?, self.str()?))
-                } else {
-                    None
-                };
-                let count = self.u32()?;
-                let mut refined = Vec::new();
-                for _ in 0..count {
-                    refined.push(self.reference()?);
-                }
-                RawSig::Alias {
-                    generics,
-                    target,
-                    refinement,
-                    refined,
-                }
-            }
+            3 => self.alias_sig()?,
             4 => RawSig::Const(self.ty()?),
             5 => {
                 let count = self.u32()?;
@@ -1206,13 +1288,20 @@ impl Resolver<'_, '_> {
 
     /// An alias's decoded definition, with its condition and the refined
     /// aliases it names (D-2675).
-    fn alias(
-        &self,
-        generics: &RawGenerics<'_>,
-        target: RawTy,
-        refinement: Option<(&str, &str)>,
-        refined: &[RawRef<'_>],
-    ) -> Result<AliasDef, DecodeError> {
+    fn alias(&self, sig: &RawSig<'_>) -> Result<AliasDef, DecodeError> {
+        let RawSig::Alias {
+            generics,
+            target,
+            refinement,
+            refined,
+            shape,
+        } = sig
+        else {
+            return Err(DecodeError::Malformed(
+                "an alias without an alias signature",
+            ));
+        };
+        let (target, refinement) = (*target, *refinement);
         Ok(AliasDef {
             generics: self.generics(generics)?,
             target: self.ty(target)?,
@@ -1226,6 +1315,39 @@ impl Resolver<'_, '_> {
                 .iter()
                 .map(|r| self.def(r))
                 .collect::<Result<_, _>>()?,
+            shape: shape.as_ref().map(|s| self.refine(s)).transpose()?,
+        })
+    }
+
+    /// A decoded shape of refined aliases (D-2718).
+    fn refine(&self, raw: &RawRefine<'_>) -> Result<Refine, DecodeError> {
+        let opt = |r: &Option<Box<RawRefine<'_>>>| {
+            r.as_deref()
+                .map(|r| self.refine(r).map(Box::new))
+                .transpose()
+        };
+        let all = |rs: &[Option<RawRefine<'_>>]| {
+            rs.iter()
+                .map(|r| r.as_ref().map(|r| self.refine(r)).transpose())
+                .collect::<Result<Box<[_]>, _>>()
+        };
+        Ok(match raw {
+            RawRefine::Param(p) => Refine::Param(ParamIdx::from_u32(*p)),
+            RawRefine::Check(alias, inner) => Refine::Check {
+                alias: self.def(alias)?,
+                inner: opt(inner)?,
+            },
+            RawRefine::List(inner) => Refine::List(Box::new(self.refine(inner)?)),
+            RawRefine::Set(inner) => Refine::Set(Box::new(self.refine(inner)?)),
+            RawRefine::Map(key, value) => Refine::Map {
+                key: opt(key)?,
+                value: opt(value)?,
+            },
+            RawRefine::Tuple(elems) => Refine::Tuple(all(elems)?),
+            RawRefine::Named(def, args) => Refine::Named {
+                def: self.def(def)?,
+                args: all(args)?,
+            },
         })
     }
 
@@ -1289,6 +1411,7 @@ impl Resolver<'_, '_> {
                 home,
                 hooks,
                 invariant,
+                check,
                 kind,
             } => ItemSig::Type(TypeDef {
                 generics: self.generics(generics)?,
@@ -1307,6 +1430,7 @@ impl Resolver<'_, '_> {
                     debug: self.name(debug),
                 }),
                 invariant: invariant.map(|i| Box::new(self.invariant(i))),
+                check: check.map(|c| self.name(c)),
             }),
             RawSig::Ctor { tag, fields } => ItemSig::Ctor(CtorSig {
                 // A constructor's type is its parent, the item it is
@@ -1325,12 +1449,7 @@ impl Resolver<'_, '_> {
                     ),
                 },
             }),
-            RawSig::Alias {
-                generics,
-                target,
-                refinement,
-                refined,
-            } => ItemSig::Alias(self.alias(generics, *target, *refinement, refined)?),
+            RawSig::Alias { .. } => ItemSig::Alias(self.alias(sig)?),
             RawSig::Const(ty) => ItemSig::Const(ConstSig { ty: self.ty(*ty)? }),
             RawSig::Interface { embeds, .. } => ItemSig::Interface(InterfaceDef {
                 embeds: embeds

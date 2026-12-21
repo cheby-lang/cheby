@@ -83,6 +83,7 @@ impl<'a> BodyCx<'a, '_> {
             }
             ExprKind::CallSite(part) => self.call_site(*part, ty, span),
             ExprKind::Contracted { body, contract } => self.contracted(*body, contract, tail),
+            ExprKind::Refined { value, check } => self.refined_expr(*value, check),
             ExprKind::Error => Err(Ice::new(format!(
                 "an expression with an error reached MIR lowering at {span:?}"
             ))),
