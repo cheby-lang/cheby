@@ -386,7 +386,7 @@ The walk stops at the first value that fails (D-2720):
 - It walks a field of a named type only when the field's declared type holds one of the type's parameters. A field whose own type is a refined alias was checked when the value was built ([§4.4.2](#442-where-a-refined-alias-is-checked)).
 - A refined alias whose definition is a refined alias checks the inner one first ([§4.4.1](#441-refined-aliases)) (D-2527).
 
-The walk runs in every build and takes time in proportion to the size of the value. A function that recurs on the tail of a `List<Port>` parameter therefore checks the rest of the list at every step, and its time grows with the square of the list's length, unless `cheby verify` proved the check ([§13.14](13-tooling.md#1314-verification)) (D-2524, D-2536).
+The walk runs in every build and takes time in proportion to the size of the value. It needs no stack in proportion to the value's depth, so a value of any depth is checked to its end, one of a type that grows through polymorphic recursion, such as a field `Nested<List<T>>` of `Nested<T>`, included (D-2768). A function that recurs on the tail of a `List<Port>` parameter therefore checks the rest of the list at every step, and its time grows with the square of the list's length, unless `cheby verify` proved the check ([§13.14](13-tooling.md#1314-verification)) (D-2524, D-2536).
 
 A function value that crosses a written function type with a refined alias among its parameter types is wrapped in a closure that checks the arguments and then tail-calls the value (D-2525):
 

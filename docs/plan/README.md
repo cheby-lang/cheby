@@ -831,6 +831,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2767    | glibc 2.36 is the oldest supported; builds keep binding 2.28; smoke tests on Debian 12              |
 | D-2768    | F11.1: walks of refined values as a heap work list guided by shapes; no depth bound                 |
 | D-2769    | F11.2: the results of `@external` functions are checked after the foreign code returns              |
+| D-2770    | F11.1: a walk's plan in terms of the type's parameters; descriptions built level by level           |
+| D-2771    | F11.1: a walk's items are linked tuples, and a failure's path follows them out                      |
+| D-2772    | F11.2: an external function's checked body makes its wrapper's call; no kernel when checked         |
 
 ## Open questions
 
