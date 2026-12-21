@@ -1,0 +1,57 @@
+// @mode: check-fail
+// @milestone: M6
+// @capabilities: foreign
+// @decisions: D-2781, D-2782
+//! A clause may call through its function's bounds. A call that gives
+//! such a function a type whose functions for the bound can reach a
+//! foreign function is E0089 at the call, and a generic call that passes
+//! its bound on moves the error to its own callers (§11.9).
+
+import std::io
+import std::list
+import std::ops
+
+/// A key that foreign code compares.
+type Handle {
+  Handle(Int),
+}
+
+@external(native, "probe_handle_compare")
+@external(js, "./handle.mjs", "compare")
+fn foreign_compare(a: Int, b: Int) -> Int
+
+fn compare(a: Handle, b: Handle) -> Order {
+  let Handle(x) = a
+  let Handle(y) = b
+  let order = foreign_compare(x, y)
+  case {
+    order < 0 => Less
+    order > 0 => Greater
+    _ => Equal
+  }
+}
+
+fn is_sorted<T: ops::Compare>(items: List<T>) -> Bool {
+  case items {
+    [a, b, ..rest] => a <= b && is_sorted([b, ..rest])
+    _ => True
+  }
+}
+
+fn search<T: ops::Compare>(items: List<T>, item: T) -> Bool
+  requires is_sorted(items)
+{
+  list::contains(items, item)
+}
+
+fn find<T: ops::Compare>(items: List<T>, item: T) -> Bool {
+  search(items, item)
+}
+
+fn main() {
+  let a = search([1, 2, 3], 2)
+  let b = find([1, 2, 3], 3)
+  let c = search([Handle(1), Handle(2)], Handle(2))
+  let d = find([Handle(1)], Handle(1))
+  io::println("{a} {b} {c} {d}")
+}

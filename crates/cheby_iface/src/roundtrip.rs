@@ -231,6 +231,7 @@ impl Compare<'_> {
                     && a.kernel == b.kernel
                     && a.js_kernel == b.js_kernel
                     && a.capability == b.capability
+                    && a.reach == b.reach
             }
             (ItemSig::Type(a), ItemSig::Type(b)) => {
                 self.generics(&a.generics, &b.generics)

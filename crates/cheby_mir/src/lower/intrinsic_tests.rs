@@ -111,6 +111,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         js_kernel: None,
         capability: None,
         contract: None,
+        reach: None,
     };
     let kernel_sig = FnSig {
         generics: Generics::empty(),
@@ -124,6 +125,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         js_kernel: None,
         capability: None,
         contract: None,
+        reach: None,
     };
     let nullary_sig = FnSig {
         generics: Generics::empty(),
@@ -137,6 +139,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         js_kernel: None,
         capability: None,
         contract: None,
+        reach: None,
     };
     let spawn_sig = FnSig {
         generics: Generics::empty(),
@@ -153,6 +156,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         js_kernel: None,
         capability: None,
         contract: None,
+        reach: None,
     };
     let mut items = IndexVec::new();
     for (n, name, sig) in [

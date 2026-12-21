@@ -93,6 +93,13 @@ pub struct FnSig {
     /// changed clause changes the interface (D-2340). `None` without
     /// clauses.
     pub contract: Option<Box<ContractSig>>,
+    /// What the function can reach of foreign code, which the checker
+    /// finds from the module's bodies after checking them and the
+    /// contracts of dependents read (§11.9, D-2534, D-2780). `None` when
+    /// it reaches nothing and calls through nothing it is given, and in an
+    /// interface built from signatures alone, before
+    /// [`ModuleInterface::set_reach`] records its bodies' facts.
+    pub reach: Option<Box<crate::Reach>>,
 }
 
 /// A function's contract in its interface (§4.2.2, D-2340, D-2622).
@@ -427,6 +434,28 @@ impl ModuleInterface {
             .get_mut(index)
             .ok_or_else(|| Ice::new("setting the signature of a missing item"))?;
         item.sig = sig;
+        Ok(())
+    }
+
+    /// Records what the function `index` can reach of foreign code, which
+    /// the checker finds from the module's bodies once they are checked
+    /// (D-2780). An empty fact is stored as `None`. The caller computes the
+    /// interface's hash again.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if there is no such function.
+    pub fn set_reach(&mut self, index: DefIndex, reach: crate::Reach) -> Result<(), Ice> {
+        let item = self
+            .items
+            .get_mut(index)
+            .ok_or_else(|| Ice::new("setting the reach of a missing item"))?;
+        let ItemSig::Fn(sig) = &mut item.sig else {
+            return Err(Ice::new(
+                "setting the reach of an item that is not a function",
+            ));
+        };
+        sig.reach = (!reach.is_empty()).then(|| Box::new(reach));
         Ok(())
     }
 

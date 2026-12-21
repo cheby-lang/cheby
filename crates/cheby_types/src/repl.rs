@@ -57,7 +57,9 @@ use cheby_syntax::ast::{self, AstNode, TestDecl};
 use rustc_hash::FxHashMap;
 
 use crate::thir::{self, ExprId, ExprKind, Stmt};
-use crate::{Tests, TypesInput, build_interface, check_bodies_with, dropped_body};
+use crate::{
+    Tests, TypesInput, build_interface, check_bodies_with, dropped_body, finish_interface,
+};
 
 /// The test name of an entry's body in the wrapped source.
 pub const BODY_TEST_NAME: &str = "<repl>";
@@ -635,6 +637,7 @@ impl ReplSession {
         };
         let (mut thir, found) = check_bodies_with(&types, &iface, tests)?;
         diags.extend(found);
+        diags.extend(finish_interface(&types, &mut iface, &thir)?);
         let file = input.tree.file();
         diags.retain(|d| keep_entry_diagnostic(d, file));
         // An entry with an error is not committed, and a session import
@@ -1224,6 +1227,14 @@ fn same_fn(a: &FnSig, b: &FnSig) -> bool {
         && a.js_kernel == b.js_kernel
         && a.params.len() == b.params.len()
         && a.params.iter().zip(&b.params).all(|(x, y)| x.ty == y.ty)
+        // What a caller's contract may call depends on what the function
+        // reaches, so a redefinition that changes it checks the callers
+        // again (D-2780).
+        && match (a.reach.as_deref(), b.reach.as_deref()) {
+            (None, None) => true,
+            (Some(x), Some(y)) => x.same_for_callers(y),
+            (Some(_), None) | (None, Some(_)) => false,
+        }
 }
 
 /// Every item that item `index`'s signature or body names.
@@ -1579,6 +1590,7 @@ fn make_body(
             js_kernel: None,
             capability: None,
             contract: None,
+            reach: None,
         }),
     )?;
     Ok(MadeBody {
@@ -2367,6 +2379,7 @@ mod tests {
             js_kernel: None,
             capability: None,
             contract: None,
+            reach: None,
         };
         let span = Span::new(FileId::new(1), TextRange::empty(0));
         let target = show.defines[0].def;

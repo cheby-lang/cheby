@@ -1,0 +1,8 @@
+//! The rules a transfer must meet, which the ledger records.
+
+import ledger
+
+/// Whether `amount` may move. The ledger records the question.
+pub fn allowed(amount: Int) -> Bool {
+  ledger::record(amount) && amount > 0
+}

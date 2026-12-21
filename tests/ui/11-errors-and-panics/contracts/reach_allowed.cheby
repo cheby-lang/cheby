@@ -1,0 +1,84 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2534, D-2780, D-2781, D-2783
+//! A contract may reach the kernels that a constant may use, through
+//! closures written in it, functions named by their paths, local
+//! functions, recursion and the bounds of its function, and `==` and
+//! `{x}` on any type are the language's own (§11.9).
+
+import std::io
+import std::list
+import std::map
+import std::ops
+import std::option
+import std::string
+
+fn positive(n: Int) -> Bool {
+  n > 0
+}
+
+fn even(n: Int) -> Bool {
+  case {
+    n == 0 => True
+    _ => odd(n - 1)
+  }
+}
+
+fn odd(n: Int) -> Bool {
+  case {
+    n == 0 => False
+    _ => even(n - 1)
+  }
+}
+
+fn all_of(items: List<Int>, check: fn(Int) -> Bool) -> Bool {
+  list::all(items, check)
+}
+
+fn is_sorted<T: ops::Compare>(items: List<T>) -> Bool {
+  case items {
+    [a, b, ..rest] => a <= b && is_sorted([b, ..rest])
+    _ => True
+  }
+}
+
+fn total(items: List<Int>) -> Int
+  requires list::all(items, fn(item) { item >= 0 })
+  requires all_of(items, positive)
+  requires even(list::length(items))
+  requires is_sorted(items) as "unsorted: {items}"
+  ensures result => result >= 0
+{
+  fn add(rest: List<Int>, sum: Int) -> Int {
+    case rest {
+      [] => sum
+      [first, ..others] => add(others, sum + first)
+    }
+  }
+  add(items, 0)
+}
+
+fn search<T: ops::Compare>(items: List<T>, item: T) -> Bool
+  requires is_sorted(items)
+{
+  list::contains(items, item)
+}
+
+fn lookup(table: map::Map<String, Int>, key: String) -> Int
+  requires map::has_key(table, key)
+  requires string::length(key) > 0
+{
+  map::get(table, key)
+  |> option::unwrap_or(_, 0)
+}
+
+type Name = String where n => string::length(n) > 0 && n == string::trim(n)
+
+fn main() {
+  let sum = total([1, 2, 3, 4])
+  let found = search(["a", "b", "c"], "b")
+  let table = map::from_list([("one", 1)])
+  let one = lookup(table, "one")
+  let name: Name = "cheby"
+  io::println("{sum} {found} {one} {name}")
+}

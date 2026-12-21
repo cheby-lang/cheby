@@ -83,6 +83,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         js_kernel: None,
         capability: None,
         contract: None,
+        reach: None,
     };
     let here_ty = globals.types.func([Ty::STRING], Ty::NIL);
     let mut items = IndexVec::new();

@@ -1,0 +1,20 @@
+error[E0089]: call that checks a contract that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_through_bound.cheby:54:11
+   |
+54 |   let c = search([Handle(1), Handle(2)], Handle(2))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a contract that `search` checks can reach the foreign function `foreign_compare`
+   |
+   = note: `search` reaches it through `compare`
+   = note: the contract calls through a bound of its function, and this call gives the bound the functions of a type that can reach a foreign function (D-2781)
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+
+error[E0089]: call that checks a contract that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_through_bound.cheby:55:11
+   |
+55 |   let d = find([Handle(1)], Handle(1))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a contract that `find` checks can reach the foreign function `foreign_compare`
+   |
+   = note: `find` reaches it through `compare`
+   = note: the contract calls through a bound of its function, and this call gives the bound the functions of a type that can reach a foreign function (D-2781)
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+

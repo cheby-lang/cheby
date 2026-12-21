@@ -235,6 +235,8 @@ codes! {
     E0087 Error 87 UNDECLARED_FOREIGN "foreign code in a package that does not declare `foreign`";
     // Grants (§13.4, D-2499, D-2514).
     E0088 Error 88 MISSING_GRANT "git package of the build whose capabilities the root package does not grant";
+    // Contracts that reach foreign code (§11.9, D-2534, D-2557).
+    E0089 Error 89 CONTRACT_REACHES_FOREIGN "contract that can reach a foreign function";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";

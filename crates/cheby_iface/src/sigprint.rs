@@ -455,6 +455,7 @@ mod tests {
             js_kernel: None,
             capability: None,
             contract: None,
+            reach: None,
         })
     }
 

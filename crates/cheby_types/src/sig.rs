@@ -303,6 +303,8 @@ impl<'a> SigCx<'a> {
             js_kernel: self.js_kernel(item),
             capability: self.capability(item),
             contract,
+            // Found from the bodies once they are checked (D-2780).
+            reach: None,
         }))
     }
 
@@ -594,6 +596,7 @@ fn check_fn_sig(generics: Generics, params: Box<[ParamSig]>) -> FnSig {
         js_kernel: None,
         capability: None,
         contract: None,
+        reach: None,
     }
 }
 
