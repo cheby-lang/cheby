@@ -4975,3 +4975,15 @@ Open:
 - None.
 
 Plan: F13 in `docs/plan/m6-v1.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.
+
+## 2026-12-21: Z3's mirror on macOS
+
+Goal: build the mirror on macOS, where Z3 5.5.0 does not compile for macOS 11.
+
+- **D-2765 The mirrored Z3 needs macOS 13.3**: `cargo xtask z3` builds Z3 on macOS for macOS 13.3 and later, not 11. `cheby` itself keeps macOS 11 (D-2119), and on an older macOS `cheby verify` runs the Z3 that `CHEBY_Z3` names (D-2707). Why: Z3 5.5.0 calls `std::format`, whose libc++ code needs `std::to_chars` for floating-point values, which macOS's libc++ has only from 13.3, so the first run of the mirror failed to compile for 11. Rejected: turning off libc++'s availability check, which builds an executable that fails to start on macOS before 13.3; an older Z3 on macOS alone, which gives one platform other answers (D-2704); and a static libc++, which Apple's toolchain does not ship. Apple supports neither macOS 11 nor 12. Refines D-2704.
+
+Open:
+
+- None.
+
+Plan: F13 in `docs/plan/m6-v1.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.

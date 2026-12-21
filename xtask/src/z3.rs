@@ -118,9 +118,10 @@ pub(crate) fn cmake_options(target: &str) -> Vec<String> {
             .map(str::to_owned),
         );
     } else if target.contains("-apple-") {
+        // Z3 calls `std::format`, whose libc++ needs macOS 13.3 (D-2765).
         options.extend(
             [
-                "CMAKE_OSX_DEPLOYMENT_TARGET=11.0",
+                "CMAKE_OSX_DEPLOYMENT_TARGET=13.3",
                 "CMAKE_OSX_ARCHITECTURES=arm64",
                 "CMAKE_EXE_LINKER_FLAGS=-Wl,-S,-x",
             ]
@@ -350,7 +351,7 @@ mod tests {
                 "{target}"
             );
             assert_eq!(
-                has("CMAKE_OSX_DEPLOYMENT_TARGET=11.0"),
+                has("CMAKE_OSX_DEPLOYMENT_TARGET=13.3"),
                 target.contains("-apple-"),
                 "{target}"
             );

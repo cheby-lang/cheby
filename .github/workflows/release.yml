@@ -231,6 +231,8 @@ jobs:
     needs: [plan, z3-plan]
     if: needs.z3-plan.outputs.missing == 'true'
     strategy:
+      # Each host builds on, so its cache is kept when another fails.
+      fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
@@ -339,7 +341,8 @@ jobs:
     if: >-
       always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' &&
       needs.z3-plan.result == 'success' &&
-      (needs.z3-publish.result == 'success' || needs.z3-publish.result == 'skipped')
+      (needs.z3-publish.result == 'success' ||
+      (needs.z3-publish.result == 'skipped' && needs.z3-plan.outputs.missing != 'true'))
     strategy:
       # Each platform reports its own result.
       fail-fast: false
