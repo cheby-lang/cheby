@@ -5147,7 +5147,7 @@ Goal: check that no contract, invariant or condition of a refined alias reaches 
 
 Open:
 
-- The `ensures` clauses of an `@external` function are left out of THIR until F11.2 gives the function a body of its own (D-2769). Once THIR holds them, the check reads them as it reads any clause.
+- ~~The `ensures` clauses of an `@external` function are left out of THIR until F11.2 gives the function a body of its own (D-2769). Once THIR holds them, the check reads them as it reads any clause.~~ Done: the check reads the body that holds them (D-2772), in the merge of wave 5.
 - F18 leaves an interface's clause out of the entry of a type whose function reaches foreign code (D-2574). It reads the fact of D-2780 for that.
 
 Plan: F9 in `docs/plan/m6-v1.md`, and D-2780 in the decision table of `docs/plan/README.md`. Spec: §4.2.2, §11.9 and §13.12.3. Tree-sitter: no change. Diagnostic: E0089, with `docs/diagnostics/E0089.md` and UI tests under `tests/ui/11-errors-and-panics/contracts/`.
@@ -5159,6 +5159,13 @@ Goal: state std's argument conditions as `requires` clauses, and show contracts 
 - **D-2787 A call of a call-site function checks its clauses**: A call by name of a function that carries `@std_call_site` and `requires` clauses, which the compiler swaps for the call of its constructor (D-1628), checks the clauses of the function written there, on the arguments written, before the constructor runs. A failure is located at the call site, the start of the path that names the function, where the function's own panic is located (D-1629). An operator that such a function implements, as `/` on `BigInt` (D-2519), and a mention of the function as a value check no clause, as a call through an interface or a function value checks none (D-2331), so `/` by a zero `BigInt` still panics with `division by zero`. The checker lists the swapped calls in the body it hands to lowering, which reads the list. Why: the clauses belong to the function the caller names, and the place where `expect` has always panicked is where a reader looks. Rejected: copying each clause onto the constructor, which would also check operators and function values; leaving swapped calls unchecked, which leaves `expect` and `bigint::div` without the clauses D-2341 gives them. Refines D-1628 and D-2331.
 - **D-2788 The clauses of `expect`**: `option::expect` carries `requires is_some(o) as message`, and `result::expect` carries `requires is_ok(r) as message`, so a call by name on `None` or on an `Err` panics with `precondition failed: <message>`. That message no longer holds the `show` of an `Err`'s error: only a call through a function value, which checks no clause, reaches the body's panic, `<message>: <error>` (D-1646). Why: D-2339 gives a failed clause its message, and the caller's message is what the reader needs; the error's `show` is the error type's own function, so calling it in the clause could reach a foreign function (D-2534), and std's clauses keep to arithmetic, comparisons and pattern tests. Rejected: `as` with a `case` that interpolates the error, for that reason; the condition's text alone, `is_some(o)`, which drops the caller's message. Refines D-1646 and D-2341.
 - **D-2789 Contracts in `cheby doc` and hovers**: The declaration that `cheby doc`, the language server's hover and a completion's detail show of an item ends with its contract, as the interface holds it (D-2630): a function's `requires` clauses, then its `ensures` clauses, each kind in written order, then `decreases`, each on a line of its own two spaces in; a type's invariant after its body, only where the reader sees the body (D-2337); and a refined alias's condition after its definition. The pages of `docs/stdlib` show std's clauses under each declaration, which D-2445's test compares, and a row of a sized integer module's table writes its clause after the signature. Why: a contract is part of the signature (D-2328, D-2340), and the caller must make `requires` hold, so the reader needs it where the signature is. Signature help keeps the declaration's first line as its label. Rejected: the written order across kinds, which the interface does not keep and which reads no better; a section of its own in the doc text, which a hover would show apart from the signature. Extends D-2445 and D-2630.
+
+Open:
+
+- None.
+
+Spec: §4.8, §11.9, §13.10 and §13.11. Stdlib: the pages of `int`, `bigint`, the sized integer modules, `list`, `function`, `option`, `result` and `README.md`. Tree-sitter: no change. No new diagnostic code.
+
 ## 2026-12-21: M6 wave 5, L3
 
 Goal: build package L3 of M6: macOS executables linked by the bundled `ld64.lld` alone, with a stub of `libSystem`, the ad-hoc signature, a deterministic `LC_UUID` and macOS 13.3 as the minimum, and no Xcode tools (D-934, D-2473, D-2766). The user was not available, so the package decided what follows.
@@ -5192,5 +5199,4 @@ Open:
 
 - None.
 
-Spec: §4.8, §11.9, §13.10 and §13.11. Stdlib: the pages of `int`, `bigint`, the sized integer modules, `list`, `function`, `option`, `result` and `README.md`. Tree-sitter: no change. No new diagnostic code.
 Plan: F2.5 and F2.6 in `docs/plan/m6-v1.md`, and the decision table of `docs/plan/README.md`. Spec: §13.4 and §13.11. Tree-sitter: no change. No new diagnostic code.

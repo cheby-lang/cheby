@@ -1,0 +1,24 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2534, D-2769, D-2772, D-2782
+//! The `ensures` clauses of an `@external` function are checked after the
+//! foreign code returns, so they must not reach a foreign function either:
+//! a clause that calls one is E0089 (§4.2.2, §11.9).
+
+import std::io
+
+fn audit(n: Int) -> Bool {
+  io::println("checked {n}")
+  n > 0
+}
+
+/// The next port after `port`.
+@external(native, "app_next_port")
+fn next_port(port: Int) -> Int
+  ensures result => audit(result)
+
+@target(native)
+fn main() {
+  let port = next_port(80)
+  io::println("{port}")
+}

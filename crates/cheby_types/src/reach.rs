@@ -298,10 +298,16 @@ impl<'a> Cx<'a> {
             Some(CheckOf::Invariant(_)) => Some(Clause::Invariant),
             Some(CheckOf::Refinement(_)) => Some(Clause::Refinement),
         };
-        let sites = match &f.body {
+        let mut sites = match &f.body {
             Some(body) => Walk::new(body, clause).run()?,
             None => Vec::new(),
         };
+        // An external's `ensures` clauses and refined return type are
+        // checked after the foreign call, out of a body of their own
+        // (D-2772), so their sites are the function's too.
+        if let Some(checks) = f.foreign_checks.as_deref() {
+            sites.extend(Walk::new(checks, clause).run()?);
+        }
         Ok(Unit {
             index,
             generics: sig.generics.clone(),
