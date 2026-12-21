@@ -459,7 +459,9 @@ handle, such as `file::read_line`, needs none, and neither do the standard strea
 randomness, `env::args` and `process::exit`. Names inside `test` blocks and doc examples need
 none either, and a lone file and the REPL have every capability. Declare only what the code names:
 a capability that nothing uses is a warning. A dependency fetched from git declares its own set,
-and the root package grants it in `[grants]`, keyed by the dependency's URL.
+and the root package grants it in `[grants]`, keyed by the dependency's URL. Until the grant
+covers that set, every build fails with an error that gives the line to add; a dependency in a
+directory needs no grant.
 
 ## The JavaScript target
 

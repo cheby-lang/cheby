@@ -386,6 +386,11 @@ impl Session {
                 &mut diagnostics,
                 &|_, _| false,
             )?;
+            // A session runs its dependencies' code, so the root's grants
+            // stop it as they stop `cheby run`. The warnings on grants are
+            // about the manifest, not the session (D-2740).
+            let grants = crate::grants::check(&package.manifest, &package.dependencies, false);
+            diagnostics.extend(grants);
         }
         let Some(mut package) = package.filter(|_| !diagnostics.iter().any(Diagnostic::is_error))
         else {

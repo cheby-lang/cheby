@@ -1,0 +1,32 @@
+warning[W0018]: grant for `github.com/example/cheby-http`, which no package of the build comes from
+ --> tests/ui/13-tooling/manifest/capabilities/cheby.toml:6:1
+  |
+6 | "https://github.com/example/cheby-http" = ["net-connect"]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the build
+  |
+  = help: remove the grant
+
+warning[W0018]: grant for `github.com/example/cheby-db`, which no package of the build comes from
+ --> tests/ui/13-tooling/manifest/capabilities/cheby.toml:7:1
+  |
+7 | "ssh://git@github.com/example/cheby-db" = ["foreign", "file-read", "file-write"]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the build
+  |
+  = help: remove the grant
+
+warning[W0018]: grant for `gitlab.com/example/cheby-env`, which no package of the build comes from
+ --> tests/ui/13-tooling/manifest/capabilities/cheby.toml:8:1
+  |
+8 | "git@gitlab.com:example/cheby-env.git" = ["env"]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the build
+  |
+  = help: remove the grant
+
+warning[W0018]: grant for `github.com/example/cheby-pure`, which no package of the build comes from
+ --> tests/ui/13-tooling/manifest/capabilities/cheby.toml:9:1
+  |
+9 | "https://github.com/example/cheby-pure" = []
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not in the build
+  |
+  = help: remove the grant
+

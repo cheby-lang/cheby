@@ -1012,6 +1012,71 @@ fn grants_are_read() {
     assert!(rendered.contains("`grants` must be a table"), "{rendered}");
 }
 
+/// A grant keeps the spans of its names and of its list, and the manifest
+/// where a new grant goes: after the last entry's line, after the header's,
+/// or at the end of a file without `[grants]`, and nowhere in an inline
+/// table (D-2514, D-2736, D-2737).
+#[test]
+fn grant_spans_and_the_place_of_a_new_grant() {
+    let added = |text: &str| {
+        let (manifest, rendered) = parse(text);
+        assert_eq!(rendered, "", "{text}");
+        let manifest = manifest.unwrap();
+        let new = manifest.new_grant?;
+        let at = usize::try_from(new.at.range.start()).unwrap();
+        assert!(new.at.range.is_empty());
+        let url = "https://h/b";
+        let caps = Capabilities::only(Capability::Env);
+        Some(format!(
+            "{}{}{}",
+            text.get(..at).unwrap(),
+            new.text(url, caps),
+            text.get(at..).unwrap()
+        ))
+    };
+    let head = "name = \"p\"\nversion = \"0.1.0\"\n";
+    assert_eq!(
+        added(head).unwrap(),
+        format!("{head}\n[grants]\n\"https://h/b\" = [\"env\"]\n")
+    );
+    let no_newline = "name = \"p\"\nversion = \"0.1.0\"";
+    assert_eq!(
+        added(no_newline).unwrap(),
+        format!("{no_newline}\n[grants]\n\"https://h/b\" = [\"env\"]\n")
+    );
+    assert_eq!(
+        added(&format!("{head}\n[grants] # reviewed\n\n[runtime]\n")).unwrap(),
+        format!("{head}\n[grants] # reviewed\n\"https://h/b\" = [\"env\"]\n\n[runtime]\n")
+    );
+    let two = format!(
+        "{head}\n[grants]\n\"https://h/a\" = [\n  \"process\",\n]\n\"https://h/c\" = [] # none\n\n[doc]\n"
+    );
+    assert_eq!(
+        added(&two).unwrap(),
+        format!(
+            "{head}\n[grants]\n\"https://h/a\" = [\n  \"process\",\n]\n\"https://h/c\" = [] # none\n\"https://h/b\" = [\"env\"]\n\n[doc]\n"
+        )
+    );
+    assert_eq!(added(&format!("{head}grants = {{}}\n")), None);
+    let text = format!("{head}\n[grants]\n\"https://h/a\" = [\"env\", \"process\"]\n");
+    let (manifest, _) = parse(&text);
+    let grant = manifest.unwrap().grants.remove(0);
+    let at = |span: cheby_diag::Span| {
+        let range = span.range;
+        text.get(usize::try_from(range.start()).unwrap()..usize::try_from(range.end()).unwrap())
+            .unwrap()
+    };
+    assert_eq!(at(grant.value_span), "[\"env\", \"process\"]");
+    let names: Vec<(Capability, &str)> = grant.spans.iter().map(|&(c, s)| (c, at(s))).collect();
+    assert_eq!(
+        names,
+        [
+            (Capability::Env, "\"env\""),
+            (Capability::Process, "\"process\"")
+        ]
+    );
+}
+
 /// Versions order by precedence, and their majors follow D-239.
 #[test]
 fn version_precedence() {

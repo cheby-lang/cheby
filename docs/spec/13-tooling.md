@@ -207,8 +207,9 @@ Git dependencies are fetched directly from their URLs, and path dependencies are
 - The root manifest's table `[overrides]` maps a git URL to a local directory that replaces that package in the whole build, as in `"https://github.com/example/cheby-json" = { path = "../json" }` (D-1860). The directory's `version` must be in the major it replaces, and its `name` is free. Its locations show the git URL, and the lockfile keeps the git entry unused (D-1865).
 - The errors of a dependency's modules are reported and their warnings are not, and `--deny-warnings` is about the package itself (D-1868).
 - Every git package of a build whose set of capabilities ([§7.8](07-modules-and-packages.md#78-capabilities)) is not empty must have a grant in the `[grants]` table of the root manifest ([§13.3](#133-manifest)) that covers its set. A missing grant, or one that leaves a declared capability out, is a compile error at the root manifest, which names the package, the chain of dependencies that brings it into the build, and the line to add (D-2499, D-2514).
+- The error is reported at the grant when there is one, and otherwise at the key of the root's `[dependencies]` that brings the package in. The chain is the first one in the order of the manifests, and the line to add grants the union of the existing grant and of the sets of every major of the URL in the build (D-2738). The check reads only manifests, and its errors do not stop the check of the package's code (D-2736).
 - A grant covers every major of its URL in the build. A directory that overrides a git package takes that package's grant. A path dependency needs no grant (D-2499, D-2509).
-- A grant that names a capability its package does not declare, and a grant for a URL that no package of the build has, are warnings (D-2512).
+- A grant that names a capability its package does not declare, and a grant for a URL that no package of the build has, are warnings (D-2512). A name is wider than the set only when no major of its URL in the build declares it. Both warnings are given only when every dependency of the build loaded with no error and the root manifest has none, since a package that failed to load has no set (D-2739).
 - `cheby add` writes a grant, with exactly the declared set, for each git package that it brings into the build for the first time and whose set is not empty, and prints those lines. It writes none for a package that was locked before and that it raises to a higher version. `cheby update` prints each package whose set changed, with the capabilities added and removed, and writes no grant, so a dependency that gains a capability in an update stops the build until the root grants it (D-2510).
 - A release that adds a capability need not be a new major (D-2513).
 - `cheby capabilities` lists every package of the build, the root, the path dependencies and the git packages, each with its version and its set, and for a git package whether its grant covers the set, is missing, or is wider. It uses no network, and `--format json` writes the list as JSON. It is a listing and not a check, so its status is 0 whatever the grants are (D-2511).
@@ -220,7 +221,7 @@ A central registry may be added later. Its introduction must not break git depen
 
 ## 13.5 REPL
 
-`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts, invariants and refined aliases as every build does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531). A session has every capability, inside a package too, where the package's own modules are checked with every capability and its dependencies with their own sets ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500, D-2689).
+`cheby repl` is an interactive session backed by the Cranelift JIT (D-008, D-019). It checks contracts, invariants and refined aliases as every build does ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531). A session has every capability, inside a package too, where the package's own modules are checked with every capability and its dependencies with their own sets ([§7.8](07-modules-and-packages.md#78-capabilities)) (D-2500, D-2689). The package's `[grants]` apply to its git packages, so a missing grant stops the session from starting, and the warnings on grants are not given ([§13.4](#134-dependencies-and-lockfile)) (D-2740).
 
 ### 13.5.1 Inputs
 
@@ -496,7 +497,7 @@ The following are warnings (D-080 and the cited decisions):
 | imports out of the order of [§13.7](#137-formatter)                                                    | D-1953               |
 | function calls nested more than three deep                                                             | D-1954               |
 | a declared capability that the package never uses ([§7.8](07-modules-and-packages.md#78-capabilities)) | D-2512, D-2688       |
-| a grant wider than its package's capabilities, or for a package that is not in the build               | D-2512               |
+| a grant wider than its package's capabilities, or for a package that is not in the build               | D-2512, D-2739       |
 
 Function calls may nest three deep, as in `f(g(h(x)))`. The depth of a function call is one more than the depth of the deepest function call in its arguments. A constructor call adds no level, though the calls in its arguments count. A block, a closure, a local function and a `case` expression start the count again, and the stages of a pipeline are not nested in each other. A call of the fourth level is a warning, one for each outermost call, with no sure fix: moving a call out of an argument can change the order in which calls run (D-1954).
 

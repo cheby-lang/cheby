@@ -233,6 +233,8 @@ codes! {
     // Capabilities (§7.8, D-2496, D-2507).
     E0086 Error 86 MISSING_CAPABILITY "name of a gated standard-library function in a package that does not declare its capability";
     E0087 Error 87 UNDECLARED_FOREIGN "foreign code in a package that does not declare `foreign`";
+    // Grants (§13.4, D-2499, D-2514).
+    E0088 Error 88 MISSING_GRANT "git package of the build whose capabilities the root package does not grant";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";
@@ -250,6 +252,8 @@ codes! {
     W0014 Warning 14 IMPORT_ORDER "imports that are not in `cheby fmt`'s blocks and order";
     W0015 Warning 15 NESTED_CALLS "function calls nested more than three deep";
     W0016 Warning 16 UNUSED_CAPABILITY "declared capability that the package never uses";
+    W0017 Warning 17 WIDE_GRANT "grant of a capability that its package does not declare";
+    W0018 Warning 18 UNUSED_GRANT "grant for a URL that no package of the build comes from";
 }
 
 #[cfg(test)]

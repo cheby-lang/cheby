@@ -100,6 +100,10 @@ pub struct Manifest {
     /// `[grants]`, in manifest order, without the entries that have an
     /// error. Only the root package's apply (D-2499).
     pub grants: Vec<Grant>,
+    /// Where a new entry of `[grants]` goes, for the help of a missing
+    /// grant and the language server's action (D-2514, D-2736); `None`
+    /// when the table is written inline or by dotted keys.
+    pub new_grant: Option<NewGrant>,
     /// `[const-eval] time-limit`: the wall-clock time one constant's
     /// evaluation may take (D-536); [`Manifest::DEFAULT_TIME_LIMIT`] when
     /// not given.
@@ -283,6 +287,37 @@ pub struct Grant {
     pub capabilities: Capabilities,
     /// The span of the URL in `cheby.toml`.
     pub span: Span,
+    /// Each granted capability with the span of its string, in manifest
+    /// order, a repeated one once, for the warning on a grant wider than
+    /// its package's set (D-2512, D-2737).
+    pub spans: Vec<(Capability, Span)>,
+    /// The span of the list: what the help of a narrow grant and the
+    /// language server's action replace (D-2514, D-2736).
+    pub value_span: Span,
+}
+
+/// Where a manifest takes a new grant (D-2514, D-2736): an empty span at
+/// the end of a line, after which a new line holds the entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewGrant {
+    /// The end of the line of the last entry of `[grants]` or of its
+    /// header, or the end of the file when the manifest has no `[grants]`.
+    pub at: Span,
+    /// Whether the manifest has no `[grants]`, so that the header is
+    /// written before the entry.
+    pub header: bool,
+}
+
+impl NewGrant {
+    /// The text that adds the entry `"url" = list` at [`NewGrant::at`].
+    #[must_use]
+    pub fn text(&self, url: &str, capabilities: Capabilities) -> String {
+        if self.header {
+            format!("\n[grants]\n\"{url}\" = {capabilities}\n")
+        } else {
+            format!("\n\"{url}\" = {capabilities}")
+        }
+    }
 }
 
 /// One entry of `[overrides]` (D-1860, D-1865): the directory that replaces
@@ -429,6 +464,7 @@ impl Manifest {
         };
         Reader {
             file,
+            text,
             root,
             diagnostics,
             missing: Vec::new(),
@@ -736,6 +772,8 @@ fn span(file: FileId, range: Range<usize>) -> Span {
 /// Checks a parsed manifest and reports into `diagnostics`.
 struct Reader<'d> {
     file: FileId,
+    /// The text of the manifest, for where a new grant goes (D-2736).
+    text: &'d str,
     /// The package directory, when the manifest was loaded from one: the
     /// sources of `[native]` are then checked on disk (D-940).
     root: Option<&'d Path>,
@@ -810,6 +848,7 @@ impl Reader<'_> {
         let mut capabilities = (Capabilities::NONE, Vec::new());
         let mut capabilities_span = None;
         let mut grants = Vec::new();
+        let mut new_grant = Some(self.end_of_file());
         let mut time_limit = Manifest::DEFAULT_TIME_LIMIT;
         let mut memory_limit = Manifest::DEFAULT_MEMORY_LIMIT;
         let mut fiber_stack = Manifest::DEFAULT_FIBER_STACK;
@@ -834,7 +873,7 @@ impl Reader<'_> {
                     capabilities_span = Some(span(self.file, value.span()));
                     capabilities = self.capabilities(value, "`capabilities`");
                 }
-                "grants" => grants = self.grants(value),
+                "grants" => (new_grant, grants) = (self.new_grant(value), self.grants(value)),
                 "runtime" => self.runtime(value, &mut fiber_stack, &mut main_stack),
                 "dependencies" => {
                     (dependencies, dependency_keys) = self.dependencies(value);
@@ -885,6 +924,7 @@ impl Reader<'_> {
             capability_spans: capabilities.1,
             capabilities_span,
             grants,
+            new_grant,
             const_eval_time_limit: time_limit,
             const_eval_memory_limit: memory_limit,
             fiber_stack,
@@ -1752,7 +1792,7 @@ impl Reader<'_> {
                 Some(git) => format!("the grant of `{}`", git.canonical()),
                 None => "a grant".to_owned(),
             };
-            let (capabilities, _) = self.capabilities(value, &what);
+            let (capabilities, spans) = self.capabilities(value, &what);
             let Some(git) = git else {
                 continue;
             };
@@ -1773,9 +1813,45 @@ impl Reader<'_> {
                 git,
                 capabilities,
                 span: span(self.file, key.span()),
+                spans,
+                value_span: span(self.file, value.span()),
             });
         }
         out
+    }
+
+    /// Where a manifest without `[grants]` takes the table: the end of the
+    /// file (D-2736).
+    fn end_of_file(&self) -> NewGrant {
+        NewGrant {
+            at: span(self.file, self.text.len()..self.text.len()),
+            header: true,
+        }
+    }
+
+    /// Where `[grants]`, the value `value`, takes a new entry: the end of
+    /// the line of its last entry, or of its header when it has none. Only
+    /// a table under its own header has lines to add to; one written inline
+    /// or by dotted keys gets no place (D-2736).
+    fn new_grant(&self, value: &Spanned<DeValue<'_>>) -> Option<NewGrant> {
+        let header = value.span();
+        let table = value.get_ref().as_table()?;
+        if !self.text.get(header.clone())?.starts_with('[') {
+            return None;
+        }
+        let last = table
+            .values()
+            .map(|v| v.span().end)
+            .fold(header.end, usize::max);
+        let end = self
+            .text
+            .get(last..)?
+            .find('\n')
+            .map_or(self.text.len(), |at| last.saturating_add(at));
+        Some(NewGrant {
+            at: span(self.file, end..end),
+            header: false,
+        })
     }
 
     /// `[overrides]` (D-1860, D-1865).
