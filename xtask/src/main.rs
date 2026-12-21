@@ -26,7 +26,8 @@
 //!   (D-934).
 //! - `check-native-libs`: checks the runtime archive's system-library list
 //!   in `cheby_link` against `rustc --print native-static-libs` and opens
-//!   each recorded file (D-933, D-943).
+//!   each recorded file (D-933, D-943), and on Linux the stubs' table
+//!   against the archive's imports and the host's glibc (D-2758).
 //!
 //! The commands that build `cheby` ([`build_cheby`]) build the runtime
 //! archive `libcheby_rt_exe.a` in the same cargo invocation, since
@@ -195,8 +196,15 @@ enum Cmd {
     CheckExamples,
     /// Check the runtime archive's system-library list against
     /// `rustc --print native-static-libs` and open each recorded file
-    /// (D-933, D-943)
-    CheckNativeLibs,
+    /// (D-933, D-943); on Linux, check the stubs' table against the
+    /// archive's imports and the host's glibc (D-2758)
+    CheckNativeLibs {
+        /// The runtime archive whose imports are checked, such as a
+        /// release build's; the one `cargo rustc -p cheby_rt_exe` builds
+        /// if not given
+        #[arg(long)]
+        archive: Option<PathBuf>,
+    },
     /// List decisions cited in the spec that no test names
     Coverage,
     /// Read, number and check the decision log, and number ADRs (D-1940,
@@ -292,7 +300,7 @@ fn main() -> ExitCode {
             determinism::run(&root, lines, filter.as_deref())
         }
         Cmd::CheckExamples => examples::run(&root),
-        Cmd::CheckNativeLibs => native_libs::run(&root),
+        Cmd::CheckNativeLibs { archive } => native_libs::run(&root, archive.as_deref()),
         Cmd::Coverage => coverage(&root),
         Cmd::Decisions(args) => decisions::run(&root, &args),
         Cmd::Doctor => doctor::run(&root),
