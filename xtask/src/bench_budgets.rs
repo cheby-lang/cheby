@@ -420,6 +420,10 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         crate::append(summary, &format!("{table}\n"))?;
     }
     if let Some(out) = &args.json {
+        let throughput = reading
+            .throughput
+            .as_ref()
+            .map(|rows| rows.iter().map(Throughput::to_json).collect::<Vec<_>>());
         let value = json!({
             "meta": meta,
             "rounds": rounds,
@@ -427,7 +431,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
             "judged": judged,
             "verdicts": verdicts.iter().map(|v| v.to_json(judged)).collect::<Vec<_>>(),
             "latency": reading.latency,
-            "throughput": reading.throughput.as_ref().map(|rows| rows.iter().map(Throughput::to_json).collect::<Vec<_>>()),
+            "throughput": throughput,
             "ratio": reading.ratio.as_ref().map(Ratio::to_json),
         });
         let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
@@ -704,8 +708,10 @@ fn render_throughput(rows: &[Throughput]) -> String {
 fn render_ratio(ratio: &Ratio) -> String {
     let secs = |times: &[Duration]| Unit::Seconds.show(median(times).as_secs_f64());
     let mut out = String::from(
-        "\n| Ratio project | Modules | Cache | Debug build, median | Release build, median | Ratio |\n\
-         | ------------- | ------- | ----- | ------------------- | --------------------- | ----- |\n",
+        "\n| Ratio project | Modules | Cache | Debug build, median | Release build, median | \
+         Ratio |\n\
+         | ------------- | ------- | ----- | ------------------- | --------------------- | \
+         ----- |\n",
     );
     let _ = writeln!(
         out,
@@ -835,7 +841,11 @@ mod tests {
                 "main_edit": { "median_ns": main.saturating_mul(1_000_000) },
             })
         };
-        json!({ "lines": 1_000_000, "rounds": 5, "shapes": { "wide": shape(wide), "deep": shape(deep) } })
+        json!({
+            "lines": 1_000_000,
+            "rounds": 5,
+            "shapes": { "wide": shape(wide), "deep": shape(deep) },
+        })
     }
 
     fn reading(wide: [u64; 2], rate_ms: u64, release_ms: u64) -> Reading {
