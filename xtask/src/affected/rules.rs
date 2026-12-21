@@ -22,6 +22,7 @@ pub(crate) const TOOLCHAIN: &[&str] = &["cheby_driver", "cheby_runtime", "cheby_
 /// keeps the table equal to the targets cargo lists.
 pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("backend", &["cheby_lsp", "cheby_runtime", "cheby_rt_exe"]),
+    ("blocked_worker", TOOLCHAIN),
     ("blocking_io", TOOLCHAIN),
     ("build", TOOLCHAIN),
     ("build_dwarf", TOOLCHAIN),
