@@ -603,9 +603,21 @@ fn the_builder_refuses_misplaced_edges() {
     assert_eq!(bb(&f, 0).unwind, [(0, pad), (1, pad)]);
 }
 
+/// The level of checks of contracts is read and written in place, and
+/// entering gives whether the check runs (D-2623).
+#[test]
+fn the_contract_level_helpers() {
+    assert!(!RuntimeFn::ContractEnter.may_unwind());
+    assert!(!RuntimeFn::ContractExit.may_unwind());
+    assert_eq!(RuntimeFn::ContractEnter.ret(), Some(Repr::Bool));
+    assert_eq!(RuntimeFn::ContractExit.ret(), None);
+    assert_eq!(RuntimeFn::ContractEnter.params(), []);
+    assert_eq!(RuntimeFn::ContractEnter.name(), "contract_enter");
+}
+
 #[test]
 fn the_scope_helpers() {
-    assert_eq!(RuntimeFn::ALL.len(), 47);
+    assert_eq!(RuntimeFn::ALL.len(), 49);
     // An upsert's first step takes the map over and may raise; the steps
     // after it only read and write the slot it opened.
     assert_eq!(
@@ -701,6 +713,8 @@ fn the_scope_helpers() {
             RuntimeFn::BytesInRange,
             RuntimeFn::BytesByte,
             RuntimeFn::SplitNext,
+            RuntimeFn::ContractEnter,
+            RuntimeFn::ContractExit,
         ]
     );
     assert_eq!(Const::Ctx.repr(), Repr::U64);

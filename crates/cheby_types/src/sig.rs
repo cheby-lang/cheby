@@ -505,7 +505,8 @@ fn check_fn_sig(generics: Generics, params: Box<[ParamSig]>) -> FnSig {
     }
 }
 
-/// The text of a clause as an interface holds it: its lines, each trimmed,
+/// The text of a clause as an interface holds it, from its keyword: its
+/// lines, each trimmed,
 /// joined by one space, so a clause that `cheby fmt` lays out again keeps
 /// its text (D-2630).
 pub(crate) fn clause_text(node: cheby_syntax::SyntaxNode<'_>) -> Box<str> {

@@ -649,7 +649,8 @@ mod tests {
         assert_eq!(offset_of!(ExecCtx, alloc_cache), 24);
         assert_eq!(offset_of!(ExecCtx, alloc_result), 32);
         assert_eq!(offset_of!(ExecCtx, frame_size), 40);
-        assert_eq!(offset_of!(ExecCtx, reasons), 48);
+        assert_eq!(offset_of!(ExecCtx, contract_level), 48);
+        assert_eq!(offset_of!(ExecCtx, reasons), 52);
         let ctx = fcb();
         // A block that is current nowhere names the cache that never
         // serves.

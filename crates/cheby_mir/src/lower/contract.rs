@@ -16,7 +16,7 @@
 //!   ([`BodyCx::check_invariant`]).
 //! - A function's `ensures` clauses are evaluated where it returns a
 //!   value, with the arguments of the call, and a failure panics at the
-//!   start of the clause's condition ([`BodyCx::check_ensures`]). A self
+//!   start of the clause's condition ([`BodyCx::check_ensures_word`]). A self
 //!   tail call jumps back to the start with the new arguments, so the
 //!   clauses are checked once, against the outermost call's arguments
 //!   (D-2333); a tail call to another function or a function value

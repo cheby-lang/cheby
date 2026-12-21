@@ -561,7 +561,8 @@ fn interface_hash_ignores_bodies_and_private_items() {
 }
 
 /// A contract is part of its function's interface, and an invariant of
-/// its type's: their text, each line trimmed and joined by one space, and
+/// its type's: each clause's text from its keyword, each line trimmed and
+/// joined by one space, and
 /// the name of the check that callers call, so editing a clause changes the
 /// interface hash and re-indenting one does not (D-2340, D-2622, D-2630).
 #[test]
@@ -577,10 +578,13 @@ fn contracts_are_in_the_interface() {
         panic!("not a function");
     };
     let contract = sig.contract.as_ref().expect("a contract");
-    assert_eq!(&*contract.requires, [Box::<str>::from("n % 2 == 0")]);
+    assert_eq!(
+        &*contract.requires,
+        [Box::<str>::from("requires n % 2 == 0")]
+    );
     assert_eq!(
         &*contract.ensures,
-        [Box::<str>::from("h => h * 2 == n as \"odd\"")]
+        [Box::<str>::from("ensures h => h * 2 == n as \"odd\"")]
     );
     assert!(contract.decreases.is_none());
     let check = contract.check.expect("a requires check");
@@ -597,11 +601,11 @@ fn contracts_are_in_the_interface() {
         panic!("not a type");
     };
     let invariant = even.invariant.as_ref().expect("an invariant");
-    assert_eq!(&*invariant.text, "Even(n) => n % 2 == 0");
+    assert_eq!(&*invariant.text, "invariant Even(n) => n % 2 == 0");
     let hash = b.iface("app").hash;
     assert_eq!(
         hash,
-        build(&[("", &src("n % 2\n    == 0"))]).iface("app").hash
+        build(&[("", &src("n % 2 ==\n    0"))]).iface("app").hash
     );
     assert_ne!(hash, build(&[("", &src("n % 2 == 1"))]).iface("app").hash);
 }
