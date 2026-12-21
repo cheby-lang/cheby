@@ -543,6 +543,7 @@ fn code_model_check_rejects_absolute_libcall_and_imported_targets() {
         call_sites: Vec::new(),
         cheby_abi: true,
         srclocs: Vec::new(),
+        value_labels: None,
     };
     let pc = text_kinds()[0];
     let data = ModuleRelocTarget::user(1, generated.as_u32());

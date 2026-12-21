@@ -8,7 +8,7 @@ use crate::ir::{
     Abi, Block, BlockId, FnKey, Function, Local, LocalDecl, Operand, RuntimeFn, Rvalue, Stmt,
     StrId, Terminator,
 };
-use crate::positions::{Pos, PosRef, PosTable};
+use crate::positions::{DebugVar, Pos, PosRef, PosTable};
 use crate::repr::Repr;
 
 /// A block whose terminator may still be missing.
@@ -86,6 +86,9 @@ pub struct FunctionBuilder {
     current_pos: PosRef,
     /// The position of the function's entry.
     entry_pos: PosRef,
+    /// The source bindings recorded so far (D-2646), kept only while the
+    /// builder records positions.
+    vars: Vec<DebugVar>,
 }
 
 impl FunctionBuilder {
@@ -121,6 +124,7 @@ impl FunctionBuilder {
             positions: None,
             current_pos: PosRef::NONE,
             entry_pos: PosRef::NONE,
+            vars: Vec::new(),
         })
     }
 
@@ -566,6 +570,19 @@ impl FunctionBuilder {
         Ok(())
     }
 
+    /// Records that `local` holds the source binding `name` of type `ty`,
+    /// as users write it (D-2646), when the builder records positions: the
+    /// variables of full debug info come from the function's own code only.
+    pub fn record_var(&mut self, local: Local, name: &str, ty: String) {
+        if self.positions.is_some() {
+            self.vars.push(DebugVar {
+                local,
+                name: name.into(),
+                ty: ty.into(),
+            });
+        }
+    }
+
     /// The finished function.
     ///
     /// # Errors
@@ -590,9 +607,12 @@ impl FunctionBuilder {
                 pos,
             })?;
         }
-        let positions = self
-            .positions
-            .map_or_default(|table| table.finish(self.entry_pos));
+        let vars = self.vars;
+        let positions = self.positions.map_or_default(|table| {
+            let mut positions = table.finish(self.entry_pos);
+            positions.vars = vars;
+            positions
+        });
         Ok(Function {
             key: self.key,
             abi: self.abi,

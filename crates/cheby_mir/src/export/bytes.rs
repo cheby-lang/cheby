@@ -71,6 +71,8 @@ pub(super) fn portable_form(body: &mut Exported) {
             decl.ty = None;
         }
         f.sites.clear();
+        // D-2646: the variables are debug info, which an export leaves out.
+        f.positions.vars.clear();
         f.span = PLACEHOLDER_SPAN;
     }
 }
@@ -1417,6 +1419,10 @@ impl<'a> Reader<'a> {
                 entry,
                 scope_of,
                 scopes,
+                // D-2646: an export leaves the variables out. They serve
+                // debug code, and only release code copies exported
+                // bodies.
+                vars: Vec::new(),
             },
             copied_from,
         })

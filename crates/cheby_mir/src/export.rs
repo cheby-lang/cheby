@@ -692,6 +692,7 @@ impl PortableBody {
                 decl.ty = None;
             }
             f.sites.clear();
+            f.positions.vars.clear();
         }
         for s in &mut body.statics {
             map_static_object(s, &mut lookup, &mut same)?;

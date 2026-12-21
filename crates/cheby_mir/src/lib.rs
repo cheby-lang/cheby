@@ -124,7 +124,7 @@ pub use options::{
     MirOptions, Profile, RcMode, ReleaseOptions, check_lowered, count_and_check_with,
     count_lowered_with,
 };
-pub use positions::{InlineScope, Pos, PosRef, Positions, ScopeRef};
+pub use positions::{DebugVar, InlineScope, Pos, PosRef, Positions, ScopeRef};
 pub use reach::{Program, Reach, Root, reachable};
 pub use repr::{CType, ForeignSig, Repr, ctype_of, foreign_sig, repr_of};
 pub use validate::{Stage, validate};

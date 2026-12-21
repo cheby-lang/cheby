@@ -161,6 +161,21 @@ impl PosRef {
     }
 }
 
+/// A source binding of a function (D-2646): the local that holds it, the
+/// name it binds and its type as users write it (D-463), which full debug
+/// info gives a debugger. Lowering records one for each name it binds in a
+/// function that keeps positions; a pass that moves a binding into a new
+/// local records that local too.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct DebugVar {
+    /// The local that holds the value.
+    pub local: crate::ir::Local,
+    /// The name, as written.
+    pub name: Box<str>,
+    /// The type, as users write it: `Int`, `List<String>`.
+    pub ty: Box<str>,
+}
+
 /// A function's positions (D-938): the table its blocks' [`PosRef`]s
 /// index, and the position of its entry.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -176,6 +191,10 @@ pub struct Positions {
     /// The function's inline scopes (D-2607), each after its parent; empty
     /// for a function without inlined code.
     pub scopes: Vec<InlineScope>,
+    /// The source bindings of the function's own code (D-2646), in the
+    /// order lowering bound them; empty for generated code. Like the rest
+    /// of the table, they change no code.
+    pub vars: Vec<DebugVar>,
 }
 
 impl Positions {
@@ -299,6 +318,7 @@ impl PosTable {
             entry,
             scope_of: Vec::new(),
             scopes: Vec::new(),
+            vars: Vec::new(),
         }
     }
 }

@@ -19,7 +19,7 @@ There are no operating-system targets in v1: `native` covers macOS, Linux and Wi
 
 Native debug info is DWARF on macOS and Linux. On Windows it is CodeView, in a `.pdb` file beside the executable, and a Windows executable carries no DWARF (D-184, D-2480). By default only line tables are emitted, for debuggers and profilers, and full debug info is opt-in ([§13.12.5](13-tooling.md#13125-build-profiles)) (D-259). The panic backtrace of [§11.6](11-errors-and-panics.md#116-panic-and-todo) needs no debug info (D-939).
 
-_Note:_ the reference implementation writes line tables into the object file of every Cheby module it links (D-1172). Linux executables keep them. Until the bundled linker, macOS executables are linked without a debug map, which would name the link's temporary object files by absolute path, so debuggers find no line tables in them there (D-264, D-938).
+_Note:_ the reference implementation writes line tables into the object file of every Cheby module it links (D-1172), and with `cheby build --debug-info` the rest of full debug info, which has no formatters yet (D-2644). Linux executables keep them. Until the bundled linker, macOS executables are linked without a debug map, which would name the link's temporary object files by absolute path, so debuggers find no line tables in them there (D-264, D-938).
 
 ## 12.2 Native
 

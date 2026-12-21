@@ -104,6 +104,7 @@ pub(crate) fn entries(arities: &[u32]) -> CodeRecord {
             bytes: ret(),
             relocs: Vec::new(),
             positions: Vec::new(),
+            debug: cheby_codegen_clif::record::FunctionDebug::default(),
         })
         .collect();
     CodeRecord {

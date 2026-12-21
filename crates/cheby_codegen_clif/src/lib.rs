@@ -123,6 +123,9 @@ mod blocking;
 #[cfg(test)]
 mod code_model_tests;
 mod data;
+mod debug_info;
+#[cfg(test)]
+mod debug_info_tests;
 mod decls;
 mod error;
 mod func;
@@ -391,6 +394,10 @@ pub struct DefinedCode {
     /// D-1041: its display name in the module record, `None` for code
     /// without one (N7b's `modrec::name_functions`).
     pub name: Option<modrec::DisplayName>,
+    /// What full debug info adds to its rows (D-2645, D-2646): its inline
+    /// scopes and their code, and its variables; empty for code without
+    /// MIR positions.
+    pub debug: record::FunctionDebug,
 }
 
 /// One row of a function's line table (D-938): the code from `offset` on,
@@ -731,6 +738,11 @@ fn defined_code<M: Module>(
             &code.srclocs,
         )
     });
+    let debug = function
+        .filter(|f| !f.positions.is_empty())
+        .map_or_else(record::FunctionDebug::default, |f| {
+            debug_info::function_debug(f, code)
+        });
     Ok(DefinedCode {
         id,
         len,
@@ -739,6 +751,7 @@ fn defined_code<M: Module>(
         inlined,
         positions,
         name: None,
+        debug,
     })
 }
 
@@ -774,6 +787,47 @@ fn source_rows(
         });
     }
     rows
+}
+
+/// The ranges of Cranelift's value labels (D-2646) as a record keeps them:
+/// by label, which is the local's index, each register by its DWARF
+/// number and each stack slot by its offset from the canonical frame
+/// address. A register DWARF has no number for is left out, and so are
+/// empty ranges. Sorted, so the result does not depend on the hash map's
+/// order.
+fn value_label_ranges(
+    isa: &dyn TargetIsa,
+    ranges: &cranelift_codegen::ValueLabelsRanges,
+) -> Vec<(u32, Vec<record::VarRange>)> {
+    // The map's order never reaches the result: it is sorted by label.
+    let mut out: Vec<(u32, Vec<record::VarRange>)> = ranges
+        .iter()
+        .map(|(label, ranges)| {
+            let mut ranges: Vec<record::VarRange> = ranges
+                .iter()
+                .filter(|r| r.start < r.end)
+                .filter_map(|r| {
+                    let loc = match r.loc {
+                        cranelift_codegen::LabelValueLoc::Reg(reg) => {
+                            record::VarLoc::Reg(isa.map_regalloc_reg_to_dwarf(reg).ok()?)
+                        }
+                        cranelift_codegen::LabelValueLoc::CFAOffset(offset) => {
+                            record::VarLoc::Frame(offset)
+                        }
+                    };
+                    Some(record::VarRange {
+                        start: r.start,
+                        end: r.end,
+                        loc,
+                    })
+                })
+                .collect();
+            ranges.sort_by_key(|r| (r.start, r.end));
+            (label.as_u32(), ranges)
+        })
+        .collect();
+    out.sort_by_key(|&(label, _)| label);
+    out
 }
 
 /// Defines the data objects declared since the last [`define`] outside any
@@ -869,6 +923,10 @@ pub struct CompiledFunction {
     /// offset, as Cranelift records them; empty when translation set none
     /// (shims).
     pub srclocs: Vec<(u32, u32)>,
+    /// Where the value of each labeled local lives (D-2646): the local's
+    /// index with its ranges, sorted by index, each local's ranges by
+    /// start; `None` when translation labeled nothing, as in release code.
+    pub value_labels: Option<Vec<(u32, Vec<record::VarRange>)>>,
 }
 
 impl std::fmt::Debug for CompiledFunction {
@@ -881,6 +939,7 @@ impl std::fmt::Debug for CompiledFunction {
             .field("call_sites", &self.call_sites.len())
             .field("cheby_abi", &self.cheby_abi)
             .field("srclocs", &self.srclocs.len())
+            .field("value_labels", &self.value_labels.as_ref().map(Vec::len))
             .finish()
     }
 }
@@ -1006,6 +1065,12 @@ pub fn compile_function(
         .filter(|(_, loc)| !loc.is_default())
         .map(|(start, loc)| (start, loc.bits()))
         .collect();
+    let value_labels = ctx
+        .func
+        .dfg
+        .values_labels
+        .is_some()
+        .then(|| value_label_ranges(isa, &compiled.value_labels_ranges));
     Ok(CompiledFunction {
         bytes,
         align,
@@ -1014,5 +1079,6 @@ pub fn compile_function(
         call_sites,
         cheby_abi,
         srclocs,
+        value_labels,
     })
 }

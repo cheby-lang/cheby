@@ -282,6 +282,7 @@ fn padded(record: &CodeRecord, tag: &str, at: usize, pad: usize) -> CodeRecord {
             bytes: traps(pad),
             relocs: Vec::new(),
             positions: Vec::new(),
+            debug: cheby_codegen_clif::record::FunctionDebug::default(),
         },
     );
     out
