@@ -36,6 +36,10 @@
 #   with glibc 2.28, and macOS (D-2123), where `cheby new`, `run`, `test`
 #   and `build` must work, the executable must run, and it must hold no
 #   absolute path of a build machine. One system's failure cancels no other.
+# A manual dispatch with `mirror` set builds and publishes only Z3's
+# mirror, from any branch whose head ci.yml has passed, and makes no
+# toolchain release (D-2764).
+#
 # - `publish`: `SHA256SUMS`, `version.txt`, `install.sh`, the attestations
 #   of the archives, and the release, once `z3-check` has passed.
 
@@ -47,6 +51,11 @@ on:
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
+    inputs:
+      mirror:
+        description: "Build and publish only Z3's mirror, from this branch (D-2764)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,6 +91,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
+          MIRROR: ${{ inputs.mirror }}
         run: |
           set -euo pipefail
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
@@ -94,6 +104,10 @@ jobs:
               echo "::error::the tag $tag is not v$version, the workspace version (D-2120)"
               exit 1
             fi
+          elif [ "$MIRROR" = true ]; then
+            # Z3's mirror alone, from any branch (D-2764).
+            channel=mirror
+            tag=
           else
             channel=nightly
             tag=nightly
@@ -109,7 +123,7 @@ jobs:
           fi
           passed=$(gh run list --workflow ci.yml --commit "$sha" --status success --json databaseId --jq length)
           if [ "$passed" = 0 ]; then
-            if [ "$channel" = stable ]; then
+            if [ "$channel" != nightly ]; then
               echo "::error::ci.yml has not passed on $sha (D-2120)"
               exit 1
             fi
@@ -126,7 +140,7 @@ jobs:
   lld:
     name: lld (${{ matrix.target }})
     needs: plan
-    if: needs.plan.outputs.skip != 'true'
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.channel != 'mirror'
     strategy:
       matrix:
         include:
@@ -389,7 +403,7 @@ jobs:
               echo "::error::cheby pins no sum for $asset: copy the mirror's line into crates/cheby_cli/src/verify/z3.sha256 (D-2706)"
               exit 1
             fi
-            echo "::warning::cheby pins no sum for $asset, so this nightly cannot fetch its solver (D-2706)"
+            echo "::warning::cheby pins no sum for $asset, so this $CHANNEL build cannot fetch its solver (D-2706)"
           elif [ "$expected" != "$actual" ]; then
             echo "::error::$asset has the sum $actual on the mirror, and cheby pins $expected (D-2706)"
             exit 1
@@ -411,7 +425,7 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     needs: [plan, lld]
-    if: needs.plan.outputs.skip != 'true'
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.channel != 'mirror'
     strategy:
       matrix:
         include:

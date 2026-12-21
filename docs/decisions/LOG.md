@@ -4963,3 +4963,15 @@ Open:
 - Package F7.1 builds it, on native and on JS, in both profiles and in the REPL.
 
 Plan: F7.1 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §5.15.4. Tree-sitter: no change. No new diagnostic code.
+
+## 2026-12-21: Z3's mirror from a branch
+
+Goal: publish Z3's mirror before F13 reaches `main`, as the user approved.
+
+- **D-2764 A manual dispatch can publish Z3's mirror alone**: `release.yml`'s manual dispatch takes the input `mirror`. With it set, the run builds and publishes only the mirror (D-2705) and checks it on the five platforms (D-2706), from any branch whose head ci.yml has passed, and the jobs of the toolchain's release do not run. Why: the mirror's release is made once per version of Z3 and names the commit it was built at, so it need not wait for the branch that adds it to reach `main`, and `cheby verify` needs its sums committed before its tests on CI can fetch it. A nightly from another branch stays an error (D-2120), since it would replace the toolchain's prerelease. Refines D-2705.
+
+Open:
+
+- None.
+
+Plan: F13 in `docs/plan/m6-v1.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.
