@@ -455,6 +455,20 @@ impl Encoder<'_> {
                 out.byte(3);
                 self.generics(out, &a.generics)?;
                 self.ty(out, a.target)?;
+                // A refined alias's condition and the refined aliases its
+                // definition names (D-2528, D-2675).
+                match &a.refinement {
+                    Some(refinement) => {
+                        out.byte(1);
+                        out.str(&refinement.text)?;
+                        self.name(out, refinement.check)?;
+                    }
+                    None => out.byte(0),
+                }
+                out.len(a.refined.len())?;
+                for &refined in &a.refined {
+                    self.def_ref(out, refined)?;
+                }
             }
             ItemSig::Const(c) => {
                 out.byte(4);

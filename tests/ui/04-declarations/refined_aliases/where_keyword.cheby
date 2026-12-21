@@ -1,0 +1,13 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2522, D-2674
+//! `where` is a keyword: it is no name, and Cheby writes a function's
+//! bounds on its type parameters, not in a `where` clause (§2.4).
+
+fn show<T>(value: T) -> T where T: Show {
+  value
+}
+
+fn main() {
+  let where = 1
+}

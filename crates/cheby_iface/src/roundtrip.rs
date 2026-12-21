@@ -224,7 +224,10 @@ impl Compare<'_> {
                     }
             }
             (ItemSig::Alias(a), ItemSig::Alias(b)) => {
-                self.generics(&a.generics, &b.generics) && self.ty(a.target, b.target)
+                self.generics(&a.generics, &b.generics)
+                    && self.ty(a.target, b.target)
+                    && a.refinement == b.refinement
+                    && self.defs(&a.refined, &b.refined)
             }
             (ItemSig::Const(a), ItemSig::Const(b)) => self.ty(a.ty, b.ty),
             (ItemSig::Interface(a), ItemSig::Interface(b)) => {

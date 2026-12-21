@@ -1,0 +1,18 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2529, D-2675
+//! A signature that names a plain alias of another module names the
+//! refined aliases of its definition, which must be as visible as the
+//! item, as the module's interface records them (§4.1.3).
+
+import std::list
+
+import app::ports
+
+pub fn count(items: ports::Ports) -> Int {
+  list::length(items)
+}
+
+fn main() {
+  assert count([80]) == 1
+}

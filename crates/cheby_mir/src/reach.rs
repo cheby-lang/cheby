@@ -671,7 +671,8 @@ fn walk<'h>(
                         checks.insert(ctor, f.def);
                     }
                 }
-                None => {}
+                // Nothing calls a refined alias's check yet (D-2675).
+                Some(thir::CheckOf::Refinement(_)) | None => {}
             }
         }
         for c in &module.consts {

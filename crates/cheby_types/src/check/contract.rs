@@ -21,7 +21,9 @@ use cheby_iface::{
 };
 use cheby_resolve::{ItemDef, Res};
 use cheby_syntax::SyntaxKind;
-use cheby_syntax::ast::{AstNode, ContractClause, FnDecl, InvariantClause, Message, TypeDecl};
+use cheby_syntax::ast::{
+    AliasDecl, AstNode, ContractClause, FnDecl, InvariantClause, Message, Refinement, TypeDecl,
+};
 
 use super::pat::PatSite;
 use super::{BodyCx, CheckedItem, Expected};
@@ -337,14 +339,12 @@ impl BodyCx<'_> {
             Vis::Pub => "every package",
             Vis::Package | Vis::Priv => "every module of its package",
         };
-        let (clause, owner) = (
-            if audience.what == "type" {
-                "invariant"
-            } else {
-                "contract"
-            },
-            audience.what,
-        );
+        let (clause, decision) = match audience.what {
+            "type" => ("invariant", "D-2337"),
+            "alias" => ("condition", "D-2529"),
+            _ => ("contract", "D-2337"),
+        };
+        let owner = audience.what;
         Ok(Some(
             Diagnostic::new(
                 codes::CONTRACT_NAMES_HIDDEN_ITEM,
@@ -357,8 +357,8 @@ impl BodyCx<'_> {
             )
             .with_help(format!(
                 "every place that sees the {owner} sees its {clause}, so the {clause} names only \
-                 what those places can see (D-2337); make the item as visible as the {owner}, \
-                 or state the condition with items that are"
+                 what those places can see ({decision}); make the item as visible as the \
+                 {owner}, or state the condition with items that are"
             )),
         ))
     }
@@ -393,14 +393,52 @@ pub(crate) fn clause_exprs(contract: &thir::Contract) -> Vec<ExprId> {
 }
 
 /// E0084 for an `ensures` clause of a function that returns `Never`, and
-/// E0085 for a clause of `main` (D-2340).
+/// E0085 for a clause of `main` (D-2340), or a refined alias in its
+/// signature, which adds one (D-2523, D-2678).
 pub(crate) fn misplaced_clauses(
     input: &TypesInput<'_>,
     decl: FnDecl<'_>,
     item: &ItemDef,
     ret: Ty,
-) -> Vec<Diagnostic> {
+) -> Result<Vec<Diagnostic>, Ice> {
     let mut out = Vec::new();
+    if item.name == sym::MAIN {
+        let written = decl
+            .params()
+            .filter_map(cheby_syntax::ast::Param::ty)
+            .chain(decl.ret_type().and_then(cheby_syntax::ast::RetType::ty));
+        for ty in written {
+            let mut refined = Vec::new();
+            crate::sig::refined_in(input, ty, &mut refined, &mut Vec::new())?;
+            let Some(&first) = refined.first() else {
+                continue;
+            };
+            let alias_name = if first.module == input.module {
+                input.resolved.item(first.index).map(|alias| alias.name)
+            } else {
+                input.deps.item(first).map(|alias| alias.name)
+            };
+            let name = alias_name.map_or("?", |n| input.globals.names.get(n));
+            out.push(
+                Diagnostic::new(
+                    codes::CONTRACT_ON_MAIN,
+                    "`main`'s signature cannot name a refined alias",
+                )
+                .with_primary(
+                    ty.syntax().span(),
+                    format!("the refined alias `{name}` adds a contract clause to `main`"),
+                )
+                .with_note(
+                    "a refined alias in a signature adds a `requires` or an `ensures` clause \
+                     (D-2523), and nothing calls `main` to check it (D-2340)",
+                )
+                .with_help(
+                    "write the type the alias stands for, and check the value in the body with \
+                     `assert` or a `let` annotated with the alias",
+                ),
+            );
+        }
+    }
     for clause in decl.contract() {
         let span = keyword_span(clause.syntax());
         if item.name == sym::MAIN {
@@ -430,8 +468,7 @@ pub(crate) fn misplaced_clauses(
             );
         }
     }
-    let _ = input;
-    out
+    Ok(out)
 }
 
 /// The span of a clause's keyword.
@@ -507,7 +544,10 @@ pub(crate) fn check_invariant(
         .node(item.node)
         .ok_or_else(|| Ice::new("a contract's check without a node"))?;
     // The check of a function's `requires` clauses comes with the
-    // function.
+    // function, and an alias's condition has a check of its own.
+    if let Some(refinement) = Refinement::cast(node) {
+        return check_refinement(input, own, index, refinement, record);
+    }
     let Some(clause) = InvariantClause::cast(node) else {
         return Ok((None, Vec::new(), None));
     };
@@ -588,6 +628,116 @@ pub(crate) fn check_invariant(
             entry: None,
             requires_check: None,
             check_of: Some(thir::CheckOf::Invariant(ctors)),
+        })),
+        diags,
+        facts,
+    ))
+}
+
+/// The check of a refined alias's condition, the item `index` (D-2622,
+/// D-2675): a function of a value of the aliased type, whose body is the
+/// condition as an `ensures` clause over its parameter around `""`, as an
+/// invariant's is. The condition is type-checked in every build (D-2340,
+/// D-2528), and names only what every place that sees the alias sees
+/// (E0083, D-2529). Nothing calls the check yet: the places that a
+/// refined alias checks are F11's (D-2523).
+fn check_refinement(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    index: DefIndex,
+    refinement: Refinement<'_>,
+    record: bool,
+) -> Result<CheckedItem, Ice> {
+    let decl = refinement
+        .syntax()
+        .parent()
+        .and_then(AliasDecl::cast)
+        .ok_or_else(|| Ice::new("a refinement outside an alias declaration"))?;
+    let (alias_index, alias_item) = input
+        .resolved
+        .items
+        .iter_enumerated()
+        .find(|(_, other)| other.kind == DefKind::Alias && other.node == decl.syntax().id())
+        .ok_or_else(|| Ice::new("a refinement's check without its alias"))?;
+    // An alias with an error, such as a cycle, has no condition to check.
+    let Some(ItemSig::Alias(alias)) = own.item(alias_index).map(|i| &i.sig) else {
+        return Ok((None, Vec::new(), None));
+    };
+    let ty = alias.target;
+    let res = input
+        .resolved
+        .bodies
+        .get(&index)
+        .ok_or_else(|| Ice::new("a refinement was not resolved"))?;
+    let audience = Audience {
+        vis: alias_item.vis,
+        own_type: None,
+        owner: alias_item.name_span,
+        what: "alias",
+    };
+    let mut cx = BodyCx::new(input, own, res, index, alias.generics.clone(), record)?;
+    let value_name = cx.synthetic_name("%value");
+    let param = cx.new_local(value_name, InferTy::Known(ty), refinement.syntax().span())?;
+    let checked = cx.binding_clause(
+        refinement.pattern(),
+        refinement.condition(),
+        refinement.message(),
+        &InferTy::Known(ty),
+        PatSite::Refinement,
+    )?;
+    let empty = cx.push(
+        ExprKind::Lit(Lit::Str("".into())),
+        InferTy::STRING,
+        refinement.syntax().span(),
+    )?;
+    let body = match checked {
+        Some(ensures) => {
+            let contract = thir::Contract {
+                requires: Box::new([]),
+                ensures: Box::new([ensures]),
+                decreases: None,
+            };
+            let exprs = clause_exprs(&contract);
+            cx.check_contract_names(std::iter::once(refinement.syntax()), &exprs, audience)?;
+            let value = cx.contracted(empty, contract)?;
+            cx.finish(value, Ty::STRING)?
+        }
+        None => None,
+    };
+    let mut diags = std::mem::take(&mut cx.diags);
+    // The pattern is checked as an `ensures` clause's, so E0060 names the
+    // place the program wrote. An alias's type parameters take no bounds
+    // (D-2679), so E0063's help to add one gives way to the form that works.
+    for diag in &mut diags {
+        if diag.code == codes::REFUTABLE_PATTERN {
+            "refutable pattern in the condition of a refined alias".clone_into(&mut diag.message);
+        } else if diag.code == codes::UNSATISFIED_INTERFACE {
+            for help in &mut diag.helps {
+                if help.message.starts_with("add the bound") {
+                    "the type parameters of a refined alias have no bounds (D-2679); refine an \
+                     alias of a type that satisfies the interface, such as `List<Int>`"
+                        .clone_into(&mut help.message);
+                    help.edits.clear();
+                    help.fix = false;
+                }
+            }
+        }
+    }
+    let facts = cx.facts_out.take();
+    let Some(mut body) = body else {
+        return Ok((None, diags, facts));
+    };
+    body.params = vec![param];
+    Ok((
+        Some(thir::Item::Fn(thir::FnDef {
+            def: input.def_id(index),
+            span: refinement.syntax().span(),
+            native_external: None,
+            js_external: None,
+            body: Some(body),
+            entry: None,
+            requires_check: None,
+            check_of: Some(thir::CheckOf::Refinement(input.def_id(alias_index))),
         })),
         diags,
         facts,

@@ -316,8 +316,9 @@ fn check_item_inner(
         DefKind::Fn => check_fn(input, own, def, item, iface_item, record)?,
         DefKind::Const => check_const(input, own, def, item, iface_item, record)?,
         DefKind::Test => check_test(input, own, def, item, tests, record)?,
-        // A type's invariant has a body of its own; the check of a
-        // function's `requires` clauses comes with the function (D-2622).
+        // A type's invariant and an alias's condition have bodies of
+        // their own; the check of a function's `requires` clauses comes
+        // with the function (D-2622, D-2675).
         DefKind::Check => contract::check_invariant(input, own, def, item, record)?,
         // Other kinds have no body.
         DefKind::Type
@@ -455,7 +456,7 @@ fn check_fn(
     } else {
         None
     };
-    diags.extend(contract::misplaced_clauses(input, decl, item, ret));
+    diags.extend(contract::misplaced_clauses(input, decl, item, ret)?);
     let has_contract = decl.contract().next().is_some();
     let body = if decl.body().is_some() || has_contract {
         let res = body_res(input, index)?;

@@ -220,6 +220,31 @@ pub enum CtorFields {
 pub struct AliasDef {
     pub generics: Generics,
     pub target: Ty,
+    /// The alias's condition (§4.4.1), which makes it a refined alias:
+    /// part of its definition, so a changed condition changes the
+    /// interface (D-2528). `None` for an alias without one.
+    pub refinement: Option<Box<RefinementSig>>,
+    /// The refined aliases that the definition names, directly or through
+    /// other aliases, each once, in the order written with an alias's
+    /// own before the ones it names. A signature that names this alias
+    /// names them too, so each must be as visible as the item (D-2529,
+    /// D-2675). Empty for most aliases.
+    pub refined: Box<[DefId]>,
+}
+
+/// The condition of a refined alias in its interface (§4.4.1, D-2528,
+/// D-2675).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct RefinementSig {
+    /// The source text of the condition from `where`, each line trimmed
+    /// and the lines joined by one space, as a contract's (D-2630).
+    pub text: Box<str>,
+    /// The check, a [`crate::DefKind::Check`] function of the same module
+    /// named `<Alias>$where`, that takes a value of the aliased type and
+    /// returns `""` when the condition holds and its message otherwise.
+    /// It checks the alias's own condition only: those of the refined
+    /// aliases it names have checks of their own (D-2527).
+    pub check: Name,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

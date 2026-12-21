@@ -1,0 +1,13 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2335, D-2521, D-2674
+//! Only a type alias has a `where` condition: a type declaration states
+//! what holds for every value as its invariant (§4.3.5, §4.4.1).
+
+type Level {
+  Level(Int),
+} where level => True
+
+type Handle where handle => True
+
+fn main() {}

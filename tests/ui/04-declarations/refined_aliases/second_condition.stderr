@@ -1,0 +1,18 @@
+error[E0013]: a refined alias has one condition
+ --> tests/ui/04-declarations/refined_aliases/second_condition.cheby:7:35
+  |
+7 | type Twice = Int where n => n > 0 where n => n < 10
+  |                                   ^^^^^
+  |
+  = note: the condition after `where` ends the alias (D-2521)
+  = help: join the conditions with `&&` in one `where`
+
+error[E0013]: a refined alias has one condition
+  --> tests/ui/04-declarations/refined_aliases/second_condition.cheby:11:3
+   |
+11 |   where n => n < 10
+   |   ^^^^^
+   |
+   = note: the condition after `where` ends the alias (D-2521)
+   = help: join the conditions with `&&` in one `where`
+

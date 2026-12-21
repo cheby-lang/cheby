@@ -1,0 +1,18 @@
+error[E0013]: only a type alias has a `where` condition
+ --> tests/ui/04-declarations/refined_aliases/condition_on_type.cheby:9:3
+  |
+9 | } where level => True
+  |   ^^^^^
+  |
+  = note: a type declaration states what holds for every value as its invariant (D-2335, D-2521)
+  = help: write `invariant <pattern> => <condition>` on the line after the type's `}`
+
+error[E0013]: only a type alias has a `where` condition
+  --> tests/ui/04-declarations/refined_aliases/condition_on_type.cheby:11:13
+   |
+11 | type Handle where handle => True
+   |             ^^^^^
+   |
+   = note: a type declaration states what holds for every value as its invariant (D-2335, D-2521)
+   = help: write `invariant <pattern> => <condition>` on the line after the type's `}`
+

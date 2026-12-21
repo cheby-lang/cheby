@@ -1,0 +1,69 @@
+// @mode: check-pass
+// @milestone: M6
+// @decisions: D-2521, D-2522, D-2527, D-2528, D-2549, D-2674, D-2675, D-2676
+//! Every form of a refined alias checks: a condition on the alias's line
+//! and on the next, with a message, with type parameters, over another
+//! refined alias, with a pattern that takes the value apart, and the
+//! signatures, fields and bindings that name one, in the form `cheby fmt`
+//! gives them. Nothing checks a value yet.
+
+import std::list
+
+/// A port that a server can listen on.
+pub type Port = Int where p => p > 0 && p < 65_536
+
+/// A port that needs no privileges, checked against `Port` first.
+pub type UserPort = Port where p => p >= 1024 as "a port below 1024 needs privileges"
+
+/// A list with at least one item.
+pub type NonEmpty<T> = List<T> where items => !list::is_empty(items)
+
+/// A share of a whole.
+pub type Fraction = Float
+  where share => share >= 0.0 && share <= 1.0 as "a fraction lies between 0 and 1, both included"
+
+/// Two bounds in order.
+pub type Range = (Int, Int) where (low, high) => low <= high
+
+/// A list that the condition names with its type parameter.
+pub type Listed<T> = List<T>
+  where items => {
+    let copy: List<T> = items
+    list::length(copy) >= 0
+  }
+
+/// Ports, which a signature names through a plain alias.
+pub type Ports = List<Port>
+
+/// The settings of a server.
+pub exposed type Server {
+  port: Port,
+  share: Fraction,
+}
+
+/// The port after `port`.
+pub fn next_port(port: Port) -> Port {
+  port + 1
+}
+
+/// The first of `ports`.
+pub fn first(ports: NonEmpty<Port>) -> Port {
+  case ports {
+    [port, ..] => port
+    [] => 1
+  }
+}
+
+/// The ports of `ports` that need no privileges.
+pub fn unprivileged(ports: Ports) -> List<UserPort> {
+  list::filter(ports, fn(port: Port) { port >= 1024 })
+}
+
+fn main() {
+  let port: UserPort = next_port(8080)
+  let range: Range = (1, port)
+  let server = Server { port: first([port]), share: 0.5 }
+  let listed: Listed<Int> = unprivileged([server.port])
+  assert range == (1, 8081)
+  assert listed == [8081]
+}

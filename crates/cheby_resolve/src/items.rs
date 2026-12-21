@@ -351,6 +351,7 @@ impl Cx<'_, '_> {
                     &format!("`{}`", name.text()),
                     name.span(),
                 );
+                let targets = attrs.targets;
                 self.push(
                     name.text(),
                     name.span(),
@@ -360,6 +361,23 @@ impl Cx<'_, '_> {
                     a.syntax().id(),
                     attrs,
                 )?;
+                // The check of its condition, which every place that
+                // checks the alias calls, so it is as visible as the alias
+                // (D-2529, D-2675).
+                if let Some(refinement) = a.refinement() {
+                    self.push(
+                        &check_name(name.text(), "where"),
+                        name.span(),
+                        DefKind::Check,
+                        vis,
+                        None,
+                        refinement.syntax().id(),
+                        ItemAttrs {
+                            targets,
+                            ..ItemAttrs::default()
+                        },
+                    )?;
+                }
             }
             Item::Const(c) => {
                 let Some(name) = c.name() else { return Ok(()) };
