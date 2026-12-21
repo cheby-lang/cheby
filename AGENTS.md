@@ -109,7 +109,7 @@ Follow `docs/plan/`, especially `architecture.md`, `testing.md` and the file of 
 - The locality rule (D-246): type-checking a module may use only the interfaces of its dependencies, never their bodies.
 - The parser is hand-written over a lossless CST (D-272, D-280).
 - Gaps found while implementing go into the decision log and the spec before the code relies on an answer. Never resolve them with ad-hoc compiler behavior.
-- Plan-level open questions in `docs/plan/README.md` need a decision before the tasks that depend on them start. OQ-P12 is the one left, and D-2483 says how it closes.
+- Plan-level open questions in `docs/plan/README.md` need a decision before the tasks that depend on them start. OQ-P12, the last, is settled provisionally by D-2665, and the first nightly reading of D-2483 confirms it.
 
 ### Building and testing
 
@@ -153,4 +153,4 @@ cargo check --manifest-path fuzz/Cargo.toml --bins --locked   # fuzz/Cargo.lock 
 - `cargo xtask bless [FILTER]` rewrites goldens from the current `cheby` (D-292). Review blessed changes like code.
 - The harnesses follow `tests/milestone` (D-288). Tests of earlier milestones must pass, those of the milestone in progress are pending, and those of later milestones must fail. `CHEBY_MILESTONE`, `CHEBY_PENDING=require` and `CHEBY_PENDING_ALLOW` make a stricter run, for example to check a milestone's exit (D-544, D-567).
 - On Windows, until M6, tests that build or run JIT code carry `#[cfg_attr(windows, ignore = …)]` (D-545, D-641). Follow that rule for new tests.
-- Compile speed is reported with `cargo xtask bench-compile [--quick]` (D-247).
+- Compile speed is reported with `cargo xtask bench-compile [--quick]` (D-247), and `cargo xtask bench-budgets` reads the budgets and fails on a miss, nightly (D-2483, D-2662).

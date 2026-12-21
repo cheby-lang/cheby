@@ -370,7 +370,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-1284    | D-960's stress test: eight `cheby check` processes start together on one cold cache, in five rounds |
 | D-1301    | A K9 gate triggers on a reading over its budget when its phase is the largest and at least 40%      |
 | D-1302    | No K9 fallback in M3; the best, our own loader, still leaves `deep` at about 2.7 s and 3.4 s        |
-| D-1303    | RB-3's warm restart stayed for M3; M4 checks the missed modules in place instead (D-2369)          |
+| D-1303    | RB-3's warm restart stayed for M3; M4 checks the missed modules in place instead (D-2369)           |
 | D-1304    | X1 reads D-247's latency budget and brings options to revise it, such as a budget per shape         |
 | D-1305    | The cache's cold cost is accepted at CP3; a cold `run`'s profile is read in X1's window             |
 | D-1310    | Wave 12's x86-64 reading is carried to the committed tree, once; D-1272 stands for later waves      |
@@ -785,6 +785,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2650    | Full debug info is verified by `llvm-dwarfdump`, gdb and lldb where installed                       |
 | D-2656    | The model checks H2's fix of D-1321's limits under `Fix`, in four checks that must pass             |
 | D-2657    | H3 splits into H3.1 to H3.4: the pin, the monitor's move, the pool, and the documents               |
+| D-2662    | `cargo xtask bench-budgets` reads the budgets as medians of five rounds and fails on a miss         |
+| D-2663    | D-267's ratio: release over debug `cheby build` of `deep` at 100k lines, std's records cached       |
+| D-2664    | The nightly job `compile-speed budgets` runs `bench-budgets` on the reference runner                |
+| D-2665    | OQ-P12 settled provisionally: D-267 stands at three on a local 1.51, and the first nightly confirms |
 | D-2668    | A CI guard fails when a function the scheduler's model names changes alone                          |
 | D-2669    | `cheby verify --check` proves from an empty cache                                                   |
 | D-2670    | F21: tests that try to make a line of `cheby.proofs` stale                                          |
@@ -809,7 +813,7 @@ Each open question is answered through a decision-log entry before the task that
 | OQ-P9  | How a package supplies native foreign code (C sources, static libraries, build scripts) to be linked, needed by example 020. Spec gap. | M3        | D-940                      |
 | OQ-P10 | Whether the D-247 throughput budget holds, checked against M1 measurements                                                             | M1 exit   | D-644                      |
 | OQ-P11 | Whether the D-247 latency budget, from a one-function edit to `main` running, holds with the M3 cache                                  | M3 exit   | D-1315                     |
-| OQ-P12 | Whether the release-to-debug ratio of D-267 holds                                                                                      | M6        | open, by D-2483's reading  |
+| OQ-P12 | Whether the release-to-debug ratio of D-267 holds                                                                                      | M6        | D-2665, provisionally      |
 | OQ-P13 | The factor by which a Cheby collection may be slower than a Rust kernel before it moves (D-274, D-336)                                 | M2 exit   | D-854, D-855               |
 | OQ-P14 | File IO, standard input and `std::env` on JS hosts, including hosts without a process such as browsers (OQ-io-3, OQ-env-1)             | M4 start  | D-2273, D-2274, D-2275     |
 | OQ-P15 | How tests run on JS: a JS form of `cheby test`, its flags and the failure file there (D-1846)                                          | M4, 4.3   | D-2260, D-2262, D-2263     |

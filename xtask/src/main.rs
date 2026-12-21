@@ -50,6 +50,10 @@
 //! - `bench-compile`: compile-speed numbers on generated projects (I1,
 //!   D-247, plan §8.5), with the size of the code and its RC operations
 //!   (D-718).
+//! - `bench-budgets`: the compile-speed budgets of D-1315, D-1316 and D-267,
+//!   each read as the median of five rounds, and a failure when one is
+//!   missed; `nightly.yml`'s `budgets` job runs it (D-2483, D-2662;
+//!   [`bench_budgets`]).
 //! - `bench-run`: run-time numbers of the programs under `bench/runtime`
 //!   against a baseline (D-718, D-702).
 //! - `check-examples`: runs `cheby check` in every example directory and
@@ -74,6 +78,7 @@
 
 mod affected;
 mod bench;
+mod bench_budgets;
 mod bench_oqp11;
 mod bench_run;
 mod browsers;
@@ -227,6 +232,9 @@ enum Cmd {
     TestBrowsers(browsers::Args),
     /// Measure compile speed on generated projects (D-247)
     BenchCompile(bench::Args),
+    /// Read the compile-speed budgets as medians of five rounds, and fail on a miss (D-2483,
+    /// D-2662)
+    BenchBudgets(bench_budgets::Args),
     /// Measure the run time of the programs under `bench/runtime` (D-718)
     BenchRun(Box<bench_run::Args>),
     /// Render nextest's `JUnit` report as an HTML page and a Markdown summary
@@ -287,6 +295,7 @@ fn main() -> ExitCode {
             .and_then(|js| test_std(filter.as_deref(), release, seed, js)),
         Cmd::TestBrowsers(args) => browsers::run(&root, &args),
         Cmd::BenchCompile(args) => bench::run(&root, &args),
+        Cmd::BenchBudgets(args) => bench_budgets::run(&root, &args),
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),
         Cmd::Sanitize(args) => sanitize::run(&root, &args),
