@@ -451,6 +451,11 @@ jobs:
         run: |
           chmod +x "target/lld/$TARGET/lld"
           cargo xtask dist --channel "$CHANNEL" --lld "target/lld/$TARGET/lld"
+      # The table of the stub libraries against the archive this release
+      # ships and against glibc 2.28 itself (D-2758).
+      - name: The stubs' table at glibc 2.28
+        if: runner.os == 'Linux'
+        run: cargo xtask check-native-libs --archive target/dist/libcheby_rt_exe.a
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
@@ -493,7 +498,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.plan.outputs.sha }}
-          sparse-checkout: dist/install.sh
+          sparse-checkout: |
+            dist/install.sh
+            docs/examples
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:
@@ -528,9 +535,53 @@ jobs:
         run: |
           set -euo pipefail
           # D-2599: the first build wrote the embedded lld into the cache,
-          # and cc ran it (D-2602).
+          # and it linked alone (D-2759).
           ls "${XDG_CACHE_HOME:-$HOME/.cache}"/cheby/v1/linker/*/ld.lld
           LC_ALL=C grep -a -q 'Linker: LLD' "$RUNNER_TEMP/smoke/build/native/smoke"
+      # Every example without native code builds with a `cc` that fails
+      # first on `PATH`, so `lld` links it alone against the stubs, and
+      # runs on glibc 2.28 with its golden output (D-2473, D-2759). 010
+      # calls glibc 2.36's `arc4random_uniform`, and 031 needs the
+      # conformance harness's HTTP server, so they are only built (D-2761).
+      - name: The examples with no C compiler
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/no-cc"
+          printf '#!/bin/sh\necho "cc ran" >&2\nexit 99\n' > "$RUNNER_TEMP/no-cc/cc"
+          chmod +x "$RUNNER_TEMP/no-cc/cc"
+          failed=0
+          for dir in docs/examples/*/; do
+            name=$(basename "$dir")
+            case $name in
+              020_*|030_*) continue ;;
+            esac
+            exe="$RUNNER_TEMP/examples/$name"
+            if ! (cd "$dir" && PATH="$RUNNER_TEMP/no-cc:$PATH" cheby build -o "$exe"); then
+              echo "::error::$name did not build without cc"
+              failed=1
+              continue
+            fi
+            case $name in
+              010_*|031_*) continue ;;
+            esac
+            set --
+            if [ -f "$dir/args" ]; then
+              while IFS= read -r arg || [ -n "$arg" ]; do set -- "$@" "$arg"; done < "$dir/args"
+            fi
+            input=/dev/null
+            [ -f "$dir/stdin" ] && input="$dir/stdin"
+            expected=0
+            [ -f "$dir/expected.exit" ] && expected=$(cat "$dir/expected.exit")
+            status=0
+            (cd "$dir" && "$exe" "$@") < "$input" > "$RUNNER_TEMP/stdout" 2>/dev/null || status=$?
+            if [ "$status" != "$expected" ] || ! cmp -s "$RUNNER_TEMP/stdout" "$dir/expected.stdout"; then
+              echo "::error::$name ran with status $status, or other output"
+              diff "$dir/expected.stdout" "$RUNNER_TEMP/stdout" || true
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: No path of a build machine in the executable
         run: |
           set -euo pipefail

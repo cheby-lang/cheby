@@ -189,6 +189,16 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      # `cheby build` links with `lld` alone on Linux when one is in
+      # `PATH` (D-2601, D-2759): the toolchain's `rust-lld` as `ld.lld`, so
+      # every example's executable is linked with no C compiler (D-2762).
+      - name: The toolchain's rust-lld as ld.lld (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+          mkdir -p "$RUNNER_TEMP/lld"
+          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/ld.lld"
+          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       - run: cargo build --workspace --all-targets --locked
       # `cheby build` links the runtime archive next to `cheby`, which
       # nextest does not build (D-929).
@@ -455,6 +465,16 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/c-compiler
+      # `cheby build` links with `lld` alone on Linux when one is in
+      # `PATH` (D-2601, D-2759): the toolchain's `rust-lld` as `ld.lld`, so
+      # every example's executable is linked with no C compiler (D-2762).
+      - name: The toolchain's rust-lld as ld.lld (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+          mkdir -p "$RUNNER_TEMP/lld"
+          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/ld.lld"
+          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       # `check-determinism` builds executables (D-929, D-934); its own
       # build of `cheby` builds the archive too.
       - name: The runtime archive
