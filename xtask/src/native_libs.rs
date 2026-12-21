@@ -21,6 +21,11 @@
 //! 5. Every row holds on the host's glibc (`glibc::host::check_row`): its
 //!    library defines its version, the name exists at it, and it is the
 //!    newest version of the name at glibc 2.28.
+//! 6. On macOS, the text stubs that a link with `lld` alone writes from
+//!    the archive's imports (`cheby_link::macho`, D-2797): the host's
+//!    `libSystem.B.dylib` defines every name of `libSystem`'s stub, and
+//!    `libiconv.2.dylib` every name of libiconv's interface, so that no
+//!    executable fails to load for a name its stub claims.
 //!
 //! On Windows it prints that executables are M6's (D-935) and passes.
 
@@ -74,6 +79,9 @@ pub(crate) fn run(root: &Path, archive: Option<&Path>) -> Result<(), String> {
     if cfg!(all(target_os = "linux", target_env = "gnu")) {
         let archive = archive.map_or_else(|| default_archive(root), Path::to_path_buf);
         failures = failures.saturating_add(stubs(&archive)?);
+    } else if cfg!(target_os = "macos") {
+        let archive = archive.map_or_else(|| default_archive(root), Path::to_path_buf);
+        failures = failures.saturating_add(macho_stubs(&archive)?);
     }
     match failures {
         0 => {
@@ -225,8 +233,46 @@ fn stubs(archive: &Path) -> Result<usize, String> {
     Ok(failures.saturating_add(bad_rows))
 }
 
-/// No stubs off Linux with glibc: macOS's come with the lane's next
-/// package, and Windows has none (D-2473).
+/// Step 6 (module documentation): the number of names that the host's
+/// libraries do not define.
+fn macho_stubs(archive: &Path) -> Result<usize, String> {
+    use cheby_link::macho;
+
+    let bytes = std::fs::read(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    let imports = macho::imports(&[], archive, &bytes).map_err(|e| e.to_string())?;
+    let mut failures: usize = 0;
+    let system: Vec<&str> = imports
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !macho::ICONV_NAMES.contains(name))
+        .collect();
+    for (dylib, names) in [
+        (macho::LIBSYSTEM, system),
+        (macho::LIBICONV, macho::ICONV_NAMES.to_vec()),
+    ] {
+        // `dlsym` takes a C name, without Mach-O's `_`.
+        let c_names: Vec<&str> = names
+            .iter()
+            .map(|name| name.strip_prefix('_').unwrap_or(name))
+            .collect();
+        let missing = native_libs::undefined_in(dylib.install_name, &c_names)?;
+        for name in &missing {
+            println!("FAIL  {} does not define _{name}", dylib.install_name);
+        }
+        if missing.is_empty() {
+            println!(
+                "ok    {} defines the {} names of its stub",
+                dylib.install_name,
+                names.len()
+            );
+        }
+        failures = failures.saturating_add(missing.len());
+    }
+    Ok(failures)
+}
+
+/// No ELF stubs off Linux with glibc: macOS has text stubs (step 6), and
+/// Windows has none (D-2473).
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 #[expect(
     clippy::unnecessary_wraps,

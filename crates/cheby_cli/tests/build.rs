@@ -5,7 +5,8 @@
 //! which the program object carries as images and the start installs
 //! (D-979); the runtime archive's tool errors (D-929, D-930); the `lld`
 //! that `CHEBY_LLD` names (D-2601), which links alone with no `cc` on
-//! Linux (D-2754, D-2759);
+//! Linux (D-2754, D-2759) and with no Xcode tools on macOS (D-2792 to
+//! D-2796);
 //! determinism (D-934); and the code of controlled cases, which only an
 //! executable that uses `std::property` links (D-2092).
 //!
@@ -363,7 +364,7 @@ fn build_with_cheby_lld() {
 }
 
 /// The toolchain's `rust-lld`, which stands in for the bundled `lld`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn rust_lld() -> PathBuf {
     let libdir = Command::new("rustc")
         .args(["--print", "target-libdir"])
@@ -464,6 +465,112 @@ fn build_without_cc() {
             );
         }
     }
+}
+
+/// With an `lld` and no `[native]` code, a macOS build links with `lld`
+/// alone and needs no Xcode tools (D-2471, D-2792, D-2796): with `cc`,
+/// `clang`, `ld` and `xcrun` first on `PATH` failing, and
+/// `DEVELOPER_DIR` naming an empty directory, so that `/usr/bin`'s shims
+/// find no tools either, 002 builds and runs. Its executable loads only
+/// `libSystem` (D-2793), needs macOS 13.3 (D-2766), and has the ad-hoc
+/// signature that `codesign` verifies (D-2795), and a second build from
+/// another directory with another cache is the same bytes (D-934).
+#[test]
+#[cfg(target_os = "macos")]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a test matches only the load commands it checks"
+)]
+fn build_without_xcode() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use object::Endianness;
+    use object::macho::{self, MachHeader64};
+    use object::read::macho::{LoadCommandVariant, MachHeader as _};
+
+    let tmp = FreshDir::create("cheby-build-no-xcode").unwrap();
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let ran = tmp.path().join("tools-ran");
+    for tool in ["cc", "clang", "ld", "ld64", "xcrun", "xcode-select"] {
+        let poison = bin.join(tool);
+        std::fs::write(
+            &poison,
+            format!("#!/bin/sh\necho {tool} >> '{}'\nexit 99\n", ran.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&poison, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let developer = tmp.path().join("no-developer-dir");
+    std::fs::create_dir_all(&developer).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let lld = rust_lld();
+    let build_in = |dir: &str| -> PathBuf {
+        let root = tmp.path().join(dir).join("greet");
+        copy_dir(&examples().join("002_greet"), &root);
+        let exe = tmp.path().join(dir).join("out/greet");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        let out = cheby(
+            &root,
+            &["build", "-o", exe.to_str().unwrap()],
+            &fresh_cache(),
+            &[
+                ("CHEBY_LLD", lld.to_str().unwrap()),
+                ("PATH", path.to_str().unwrap()),
+                ("DEVELOPER_DIR", developer.to_str().unwrap()),
+            ],
+        );
+        assert_eq!(out.status, Some(0), "{}", out.stderr);
+        exe
+    };
+    let first = build_in("first");
+    let second = build_in("second/deeper");
+    assert!(
+        !ran.exists(),
+        "the build ran {}",
+        std::fs::read_to_string(&ran).unwrap_or_default()
+    );
+    let bytes = std::fs::read(&first).unwrap();
+    assert!(
+        bytes == std::fs::read(&second).unwrap(),
+        "two builds from two directories differ"
+    );
+    let run = Command::new(&first).arg("Ada").output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let expected = std::fs::read_to_string(examples().join("002_greet/expected.stdout")).unwrap();
+    assert_eq!(String::from_utf8(run.stdout).unwrap(), expected);
+
+    let endian = Endianness::Little;
+    let header = MachHeader64::<Endianness>::parse(&*bytes, 0).unwrap();
+    let mut commands = header.load_commands(endian, &*bytes, 0).unwrap();
+    let (mut dylibs, mut minos, mut signed) = (Vec::new(), None, false);
+    while let Some(command) = commands.next().unwrap() {
+        match command.variant().unwrap() {
+            LoadCommandVariant::Dylib(dylib) => {
+                let name = command.string(endian, dylib.dylib.name).unwrap();
+                dylibs.push(String::from_utf8_lossy(name).into_owned());
+            }
+            LoadCommandVariant::BuildVersion(version, _) => {
+                minos = Some(version.minos.get(endian).0);
+            }
+            LoadCommandVariant::LinkeditData(_) if command.cmd() == macho::LC_CODE_SIGNATURE => {
+                signed = true;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(dylibs, ["/usr/lib/libSystem.B.dylib"]);
+    assert_eq!(minos, Some(0x000d_0300), "macOS 13.3");
+    assert!(signed, "LC_CODE_SIGNATURE");
+    let verify = Command::new("/usr/bin/codesign")
+        .args(["--verify", "--verbose"])
+        .arg(&first)
+        .output()
+        .unwrap();
+    assert!(verify.status.success(), "{verify:?}");
 }
 
 /// An archive without this `cheby`'s runtime ID's symbol is the stale

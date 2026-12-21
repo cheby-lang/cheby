@@ -21,8 +21,10 @@ pub struct NativeLib {
     pub file: &'static str,
 }
 
-/// macOS (aarch64; D-892): `-liconv -lSystem -lc -lm`.
-const MACOS: &[NativeLib] = &[
+/// macOS (aarch64; D-892): `-liconv -lSystem -lc -lm`. A link with `lld`
+/// alone links stubs of the first two, which `-lc` and `-lm` name too
+/// (`crate::macho`, D-2793).
+pub(crate) const MACOS: &[NativeLib] = &[
     NativeLib {
         name: "iconv",
         file: "/usr/lib/libiconv.2.dylib",
@@ -75,8 +77,10 @@ const LINUX_GNU: &[NativeLib] = &[
 ];
 
 /// The macOS minimum version of the archive, which `.cargo/config.toml`
-/// sets for every build of the workspace (D-1113, D-2766).
-const MACOS_MIN_VERSION: &str = "13.3";
+/// sets for every build of the workspace (D-1113, D-2766), and of the
+/// executables, whose line with `lld` alone names it on every host
+/// (`crate::macho`, D-2792).
+pub const MACOS_MIN_VERSION: &str = "13.3";
 
 /// The host target's list, in the order the linker takes it; empty on a
 /// target without executables in M3 (D-935).
@@ -129,6 +133,23 @@ pub fn undefined<'a>(symbols: &[&'a str]) -> Vec<&'a str> {
         .copied()
         .filter(|symbol| !handles.iter().any(|lib| lib.defines(symbol)))
         .collect()
+}
+
+/// The names of `symbols` that the library at `file` does not define,
+/// in their order, as `dlsym` looks them up in it and the libraries it
+/// loads, without Mach-O's `_`. `cargo xtask check-native-libs` checks
+/// the stubs of a link with `lld` alone with it on macOS (D-2797).
+///
+/// # Errors
+///
+/// The loader's message when the file cannot be opened.
+pub fn undefined_in<'a>(file: &str, symbols: &[&'a str]) -> Result<Vec<&'a str>, String> {
+    let lib = loader::Library::open(file)?;
+    Ok(symbols
+        .iter()
+        .copied()
+        .filter(|symbol| !lib.defines(symbol))
+        .collect())
 }
 
 /// Opens `lib` by its recorded file name, as the build resolver does.

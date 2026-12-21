@@ -556,18 +556,30 @@ jobs:
           # and it linked alone (D-2759).
           ls "${XDG_CACHE_HOME:-$HOME/.cache}"/cheby/v1/linker/*/ld.lld
           LC_ALL=C grep -a -q 'Linker: LLD' "$RUNNER_TEMP/smoke/build/native/smoke"
+      - name: Linked by the embedded lld (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          # D-2599: the first build wrote the embedded lld into the cache,
+          # and it linked alone with the ad-hoc signature (D-2795, D-2796).
+          ls "$HOME"/Library/Caches/cheby/v1/linker/*/ld64.lld
+          codesign --verify --verbose "$RUNNER_TEMP/smoke/build/native/smoke"
       # Every example without native code builds with a `cc` that fails
       # first on `PATH`, so `lld` links it alone against the stubs, and
       # runs on glibc 2.36, the oldest Cheby supports, with its golden output
-      # (D-2473, D-2759, D-2767). 031 needs the conformance harness's HTTP
-      # server, so it is only built.
+      # (D-2473, D-2759, D-2767). On macOS `clang`, `ld` and `xcrun` fail
+      # too, and `DEVELOPER_DIR` names an empty directory, so that the shims
+      # in `/usr/bin` find no Xcode tools either (D-2471, D-2796). 031 needs
+      # the conformance harness's HTTP server, so it is only built.
       - name: The examples with no C compiler
-        if: runner.os == 'Linux'
         run: |
           set -eu
-          mkdir -p "$RUNNER_TEMP/no-cc"
-          printf '#!/bin/sh\necho "cc ran" >&2\nexit 99\n' > "$RUNNER_TEMP/no-cc/cc"
-          chmod +x "$RUNNER_TEMP/no-cc/cc"
+          mkdir -p "$RUNNER_TEMP/no-cc" "$RUNNER_TEMP/no-developer-dir"
+          for tool in cc clang ld xcrun; do
+            printf '#!/bin/sh\necho "%s ran" >&2\nexit 99\n' "$tool" > "$RUNNER_TEMP/no-cc/$tool"
+            chmod +x "$RUNNER_TEMP/no-cc/$tool"
+          done
+          export DEVELOPER_DIR="$RUNNER_TEMP/no-developer-dir"
           failed=0
           for dir in docs/examples/*/; do
             name=$(basename "$dir")
