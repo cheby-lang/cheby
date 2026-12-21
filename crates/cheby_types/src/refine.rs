@@ -11,7 +11,7 @@
 
 use cheby_iface::{
     CtorFields, DefId, DefIndex, DefKind, Ice, IfaceItem, ItemSig, ModuleInterface, Refine,
-    TypeDefKind, builtin,
+    TypeDefKind, WalkPlan, builtin,
 };
 use cheby_resolve::Res;
 use cheby_syntax::NodeId;
@@ -45,65 +45,46 @@ pub(crate) fn alias_shape(
 /// The checks of the refined aliases that `shape` names, and the
 /// constructors of the named types that its walk reads, through the fields
 /// that hold their type arguments, each once (D-2718): what reachability
-/// follows from a place that checks `shape`.
+/// follows from a place that checks `shape`. The walk's plan names them,
+/// a type that grows through polymorphic recursion included (D-2768).
 pub(crate) fn reaches(
     input: &TypesInput<'_>,
     own: &ModuleInterface,
     shape: &Refine,
 ) -> Result<(Vec<DefId>, Vec<DefId>), Ice> {
-    let mut out = Vec::new();
-    let mut ctors = Vec::new();
-    let mut seen: Vec<Refine> = Vec::new();
-    let mut work = vec![shape.clone()];
-    while let Some(next) = work.pop() {
-        if seen.contains(&next) {
-            continue;
+    let is_adt = |d: DefId| is_adt(input, own, d);
+    let mut ctors = |def: DefId| -> Result<Vec<(DefId, Vec<cheby_iface::Ty>)>, Ice> {
+        let mut out = Vec::new();
+        for ctor in ctors_of(input, own, def)? {
+            let tys = match &input.item(own, ctor)?.sig {
+                ItemSig::Ctor(sig) => match &sig.fields {
+                    CtorFields::Unit => Vec::new(),
+                    CtorFields::Positional(tys) => tys.to_vec(),
+                    CtorFields::Named(fields) => fields.iter().map(|&(_, t)| t).collect(),
+                },
+                ItemSig::Fn(_)
+                | ItemSig::Type(_)
+                | ItemSig::Alias(_)
+                | ItemSig::Const(_)
+                | ItemSig::Interface(_)
+                | ItemSig::InterfaceFn(_)
+                | ItemSig::Test
+                | ItemSig::Error => Vec::new(),
+            };
+            out.push((ctor, tys));
         }
-        seen.push(next.clone());
-        let mut found: Vec<Refine> = Vec::new();
-        next.walk(&mut |s| found.push(s.clone()));
-        for s in found {
-            match s {
-                Refine::Check { alias, .. } => {
-                    if let Some(check) = alias_check(input, own, alias)?
-                        && !out.contains(&check)
-                    {
-                        out.push(check);
-                    }
-                }
-                Refine::Named { def, ref args } => {
-                    for ctor in ctors_of(input, own, def)? {
-                        if !ctors.contains(&ctor) {
-                            ctors.push(ctor);
-                        }
-                        let ItemSig::Ctor(sig) = &input.item(own, ctor)?.sig else {
-                            continue;
-                        };
-                        let tys: Vec<cheby_iface::Ty> = match &sig.fields {
-                            CtorFields::Unit => Vec::new(),
-                            CtorFields::Positional(tys) => tys.to_vec(),
-                            CtorFields::Named(fields) => fields.iter().map(|&(_, t)| t).collect(),
-                        };
-                        let is_adt = |d: DefId| is_adt(input, own, d);
-                        for ty in tys {
-                            if let Some(inner) =
-                                Refine::of_ty(&input.globals.types, ty, args, &is_adt)
-                                && !seen.contains(&inner)
-                            {
-                                work.push(inner);
-                            }
-                        }
-                    }
-                }
-                Refine::Param(_)
-                | Refine::List(_)
-                | Refine::Set(_)
-                | Refine::Map { .. }
-                | Refine::Tuple(_) => {}
-            }
+        Ok(out)
+    };
+    let (plan, _) = WalkPlan::build(shape, &input.globals.types, &mut ctors, &is_adt)?;
+    let mut out = Vec::new();
+    for alias in plan.aliases() {
+        if let Some(check) = alias_check(input, own, alias)?
+            && !out.contains(&check)
+        {
+            out.push(check);
         }
     }
-    Ok((out, ctors))
+    Ok((out, plan.ctors()))
 }
 
 /// The check of the refined alias `alias`'s condition, `<Alias>$where`

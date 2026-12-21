@@ -92,6 +92,13 @@ pub struct FnDef {
     /// [`crate::check_bodies`] moves into [`Module::fns`]: always `None`
     /// there.
     pub requires_check: Option<Box<FnDef>>,
+    /// For a function with an `@external`, its `ensures` clauses and the
+    /// refined aliases of its return type: a body whose value is an
+    /// [`ExprKind::Contracted`] that holds only them, around a placeholder.
+    /// On a target whose `@external` replaces the body, lowering gives the
+    /// function a body that calls the foreign code, then checks its result
+    /// against them (D-2769). `None` when it has neither.
+    pub foreign_checks: Option<Box<Body>>,
     /// For the check of a contract or an invariant, what it checks, so
     /// reachability follows the calls and constructions that call it.
     pub check_of: Option<CheckOf>,

@@ -1457,6 +1457,7 @@ pub fn forwarder_fn(
         }),
         entry: None,
         requires_check: None,
+        foreign_checks: None,
         check_of: None,
     })
 }

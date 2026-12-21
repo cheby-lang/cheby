@@ -291,6 +291,15 @@ impl<'a> SigCx<'a> {
         let initializer = self.constructor(item.attrs.initializer);
         let call_site = self.constructor(item.attrs.call_site);
         let contract = self.contract_sig(decl, item);
+        // A function whose result is checked is called through the body
+        // that checks it, never its kernel (D-2769).
+        let ret_refined = match decl.ret_type().and_then(RetType::ty) {
+            Some(ty) => {
+                crate::refine::shape_of(self.input, ty, &self.input.resolved.sig_paths)?.is_some()
+            }
+            None => false,
+        };
+        let checked = ret_refined || contract.as_ref().is_some_and(|c| !c.ensures.is_empty());
         Ok(ItemSig::Fn(FnSig {
             generics: sig.generics,
             params: sig.params.into(),
@@ -299,8 +308,8 @@ impl<'a> SigCx<'a> {
             initializer,
             call_site_counts: call_site.is_some() && item.attrs.call_site_counts,
             call_site,
-            kernel: self.kernel(item),
-            js_kernel: self.js_kernel(item),
+            kernel: self.kernel(item).filter(|_| !checked),
+            js_kernel: self.js_kernel(item).filter(|_| !checked),
             capability: self.capability(item),
             contract,
             // Found from the bodies once they are checked (D-2780).

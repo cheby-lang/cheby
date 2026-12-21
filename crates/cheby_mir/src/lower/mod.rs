@@ -62,6 +62,7 @@ mod split_fold;
 #[cfg(test)]
 mod split_tests;
 mod upsert;
+mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -161,7 +162,7 @@ pub(crate) struct Pending {
     /// clone of a function with calls modulo cons reuses (D-2248).
     made_closures: BTreeMap<(DefId, ExprId), FnKey>,
     /// The function that walks each named type's shape of refined
-    /// aliases, by owner and shape (D-2722).
+    /// aliases, by owner and shape (D-2768).
     walks: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
     /// Where large literals are cut, when a test asks for another size
     /// than [`split::SPLIT_SIZE`].
@@ -296,7 +297,7 @@ impl Pending {
     }
 
     /// The function of `owner` that walks a value of the shape `shape`, if
-    /// it was made (D-2722).
+    /// it was made (D-2768).
     pub(crate) fn walk(&self, owner: DefId, shape: &cheby_iface::Refine) -> Option<FnKey> {
         self.walks.get(&(owner, shape.clone())).copied()
     }
@@ -649,7 +650,12 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
         .sum::<usize>();
     if cx.target == Target::Js {
         return match (&f.js_external, &f.body) {
-            (Some(ext), _) => js::lower_wrapper(f, ext, sig, cx),
+            (Some(ext), _) => match f.foreign_checks.as_deref() {
+                Some(checks) => {
+                    body::lower_checked_external(f, checks, body::Foreign::Js(ext), cx, pending)
+                }
+                None => js::lower_wrapper(f, ext, sig, cx),
+            },
             (None, Some(body)) => {
                 body::lower_body(FnKey::Item(f.def), f.span, body, dicts, cx, pending)
             }
@@ -685,7 +691,18 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
                 // too is left for a later change.
                 pending.need_trampoline(0);
             }
-            external::lower_wrapper(f, ext, sig, cx)
+            match f.foreign_checks.as_deref() {
+                // A std intrinsic has a generated body, which no clause of
+                // std checks.
+                Some(_) if Intrinsic::from_symbol(&ext.symbol).is_some() => Err(Ice::new(format!(
+                    "the result of the std intrinsic `{}` is checked",
+                    ext.symbol
+                ))),
+                Some(checks) => {
+                    body::lower_checked_external(f, checks, body::Foreign::Native(ext), cx, pending)
+                }
+                None => external::lower_wrapper(f, ext, sig, cx),
+            }
         }
         (None, Some(body)) => {
             body::lower_body(FnKey::Item(f.def), f.span, body, dicts, cx, pending)

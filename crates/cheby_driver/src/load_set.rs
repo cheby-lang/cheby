@@ -497,9 +497,14 @@ pub(crate) fn summarize(front: &Frontend, module: ModuleId) -> Result<Vec<Refere
     };
     let mut items: Vec<(DefIndex, ReferenceSummary)> = Vec::new();
     for f in &thir.fns {
-        // On native, a native external replaces the body (D-207, D-510).
-        let mentions = match (&f.native_external, &f.body) {
-            (None, Some(body)) => refs(body_mentions(body)?)?,
+        // On native, a native external replaces the body (D-207, D-510),
+        // and the body that checks its result has only its checks (D-2769).
+        let mentions = match (
+            &f.native_external,
+            f.body.as_ref(),
+            f.foreign_checks.as_deref(),
+        ) {
+            (None, Some(body), _) | (Some(_), _, Some(body)) => refs(body_mentions(body)?)?,
             _ => Vec::new(),
         };
         items.push((

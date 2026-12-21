@@ -13,9 +13,10 @@
 //!   and a map are listed first with [`RuntimeFn::SetToList`] and
 //!   [`RuntimeFn::MapToList`], in their per-process order (D-093, D-2720).
 //! - A named type is walked by a function of its own per shape and owner,
-//!   a continuation of the owner, which calls itself for a field of the
-//!   same shape: a recursive type is walked to any depth, on the stack
-//!   (D-2722). It returns `""`, or the message with the path inside it.
+//!   a continuation of the owner, which loops over a work list on the heap
+//!   and so walks any depth, a type that grows through polymorphic
+//!   recursion included (`walk.rs`, D-2768). It returns `""`, or the
+//!   message with the path inside it.
 //! - A failure's message is `<word>: <text>`, where the text is what the
 //!   check returned: `Alias: <condition>` or the `as` message, with the
 //!   `left:` and `right:` lines of a comparison. A failure inside the
@@ -23,16 +24,15 @@
 //!   `element 3 of ports` (D-2530, D-2721).
 
 use cheby_diag::Span;
-use cheby_iface::{CtorFields, DefId, Ice, ItemSig, Refine, Ty, TypeDefKind, builtin};
+use cheby_iface::{DefId, Ice, ItemSig, Refine, Ty, builtin};
 use cheby_types::thir::{ExprId, FieldRefined, Refined};
 
 use crate::ir::{
     ArithOp, Callee, CmpOp, Const, LayoutRef, Local, Operand, PanicKind, RuntimeFn, Rvalue,
     TagType, Terminator,
 };
-use crate::layout::{ctor_layout, type_layouts};
-use crate::lower::body::{BodyCx, new_builder};
-use crate::lower::closure::owner_of;
+use crate::layout::ctor_layout;
+use crate::lower::body::BodyCx;
 use crate::repr::Repr;
 
 /// The capacity a failure's message starts with.
@@ -48,9 +48,6 @@ pub(super) enum Fail {
     /// Returns `<word>: <text>` from a contract's check, whose caller
     /// panics with it.
     Return { word: &'static str },
-    /// Returns the text with the path inside the value so far, from a
-    /// walk function, whose caller adds the rest of the path.
-    Walk,
 }
 
 /// One step of the path from the checked value to the value that failed
@@ -369,7 +366,7 @@ impl BodyCx<'_, '_> {
                     loc,
                 })?;
             }
-            Fail::Return { .. } | Fail::Walk => {
+            Fail::Return { .. } => {
                 self.terminate(Terminator::Return(Operand::Local(text)))?;
             }
         }
@@ -387,13 +384,8 @@ impl BodyCx<'_, '_> {
     ) -> Result<Local, Ice> {
         let capacity = Operand::Const(Const::Int(MESSAGE_CAPACITY));
         let mut acc = self.call_rt(RuntimeFn::StrWithCapacity, vec![capacity])?;
-        let word = match at.fail {
-            Fail::Panic { word, .. } | Fail::Return { word } => Some(word),
-            Fail::Walk => None,
-        };
-        if let Some(word) = word {
-            acc = self.append_text(acc, &format!("{word}: "))?;
-        }
+        let (Fail::Panic { word, .. } | Fail::Return { word }) = at.fail;
+        acc = self.append_text(acc, &format!("{word}: "))?;
         acc = self.append(acc, Operand::Local(message))?;
         if !has_path && path.is_empty() {
             return Ok(acc);
@@ -409,12 +401,10 @@ impl BodyCx<'_, '_> {
             first = false;
             acc = self.append_step(acc, step)?;
         }
-        if word.is_some() {
-            if !first {
-                acc = self.append_text(acc, " of ")?;
-            }
-            acc = self.append_text(acc, at.root)?;
+        if !first {
+            acc = self.append_text(acc, " of ")?;
         }
+        acc = self.append_text(acc, at.root)?;
         Ok(acc)
     }
 
@@ -483,138 +473,8 @@ impl BodyCx<'_, '_> {
         self.switch_to(exit)
     }
 
-    /// The function that walks a value of the named type of `shape`, a
-    /// [`Refine::Named`]: one per shape and owner, made on first use
-    /// (D-2722). It takes the value as a uniform word and returns `""`, or
-    /// the message of the first check that fails with the path inside the
-    /// value.
-    fn walk_fn(&mut self, shape: &Refine, span: Span) -> Result<crate::ir::FnKey, Ice> {
-        let Refine::Named { def, args } = shape else {
-            return Err(Ice::new(
-                "a walk function of a shape that is not a named type",
-            ));
-        };
-        let owner = owner_of(self.b.key())?;
-        if let Some(key) = self.pending.walk(owner, shape) {
-            return Ok(key);
-        }
-        let key = self.pending.continuation_key(owner)?;
-        self.pending.note_walk(owner, shape.clone(), key);
-        let b = new_builder(key, span, self.cx, self.pending)?;
-        let saved = std::mem::replace(&mut self.b, b);
-        let site = self.site.take();
-        let made = self.walk_fn_body(*def, args, span);
-        let done = std::mem::replace(&mut self.b, saved);
-        self.site = site;
-        made?;
-        self.pending.add_function(done.finish()?);
-        Ok(key)
-    }
-
-    /// The body of [`Self::walk_fn`] for the type `def` whose type
-    /// parameters check `args`: a switch on the value's constructor, and
-    /// the walk of the fields of each that hold a type argument to check.
-    fn walk_fn_body(&mut self, def: DefId, args: &[Option<Refine>], span: Span) -> Result<(), Ice> {
-        let word = self.b.add_param(Repr::Value, None, None)?;
-        let defs = self.cx.defs;
-        let is_adt = |d: DefId| {
-            matches!(
-                defs.item(d).map(|item| &item.sig),
-                Ok(ItemSig::Type(t)) if matches!(t.kind, TypeDefKind::Adt { .. })
-            )
-        };
-        let mut walks = Vec::new();
-        for desc in type_layouts(def, &self.cx.defs)? {
-            let LayoutRef::Ctor(ctor) = desc.layout else {
-                return Err(Ice::new(
-                    "a constructor's layout that is not a constructor's",
-                ));
-            };
-            let ItemSig::Ctor(sig) = &self.cx.defs.item(ctor)?.sig else {
-                return Err(Ice::new("a constructor without its signature"));
-            };
-            let tys: Vec<Ty> = match &sig.fields {
-                CtorFields::Unit => Vec::new(),
-                CtorFields::Positional(tys) => tys.to_vec(),
-                CtorFields::Named(fields) => fields.iter().map(|&(_, t)| t).collect(),
-            };
-            let mut fields = Vec::new();
-            for (i, ty) in (0_u32..).zip(tys) {
-                let Some(inner) = Refine::of_ty(&self.cx.defs.globals.types, ty, args, &is_adt)
-                else {
-                    continue;
-                };
-                let field = crate::lower::data::field_of(&desc, i)?;
-                let name = field
-                    .name
-                    .as_deref()
-                    .map_or_else(|| i.to_string(), str::to_owned);
-                let step = format!("field {name} of {}", desc.ctor_name);
-                fields.push((i, field.repr, step, inner));
-            }
-            if !fields.is_empty() {
-                walks.push((desc, fields));
-            }
-        }
-        let done = self.new_block()?;
-        let only = walks.len() == 1 && walks.first().is_some_and(|(desc, _)| desc.only_ctor);
-        let blocks = if only || walks.is_empty() {
-            Vec::new()
-        } else {
-            let tag = self.define(
-                Repr::Int,
-                Rvalue::ReadTag {
-                    base: Operand::Local(word),
-                    ty: tag_type(def),
-                },
-            )?;
-            let mut blocks = Vec::with_capacity(walks.len());
-            let mut cases = Vec::with_capacity(walks.len());
-            for (desc, _) in &walks {
-                let block = self.new_block()?;
-                blocks.push(block);
-                cases.push((u64::from(desc.tag), block));
-            }
-            self.terminate(Terminator::Switch {
-                on: Operand::Local(tag),
-                cases,
-                default: Some(done),
-            })?;
-            blocks
-        };
-        let at = Walk {
-            root: "",
-            fail: Fail::Walk,
-            span,
-        };
-        for (n, (desc, fields)) in walks.iter().enumerate() {
-            if let Some(&block) = blocks.get(n) {
-                self.switch_to(block)?;
-            }
-            for (i, repr, step, inner) in fields {
-                let read = self.define(
-                    *repr,
-                    Rvalue::Field {
-                        base: word,
-                        layout: desc.layout,
-                        field: *i,
-                    },
-                )?;
-                let mut path = vec![Step::Text(step.clone())];
-                self.walk_shape(Operand::Local(read), *repr, inner, &mut path, at)?;
-            }
-            self.goto(done, Vec::new())?;
-        }
-        if walks.is_empty() {
-            self.goto(done, Vec::new())?;
-        }
-        self.switch_to(done)?;
-        let empty = self.string_const("")?;
-        self.terminate(Terminator::Return(empty))
-    }
-
     /// The check of the refined alias `alias`'s condition (D-2675).
-    fn alias_check(&self, alias: DefId) -> Result<DefId, Ice> {
+    pub(super) fn alias_check(&self, alias: DefId) -> Result<DefId, Ice> {
         let ItemSig::Alias(def) = &self.cx.defs.item(alias)?.sig else {
             return Err(Ice::new("a refined alias that is not an alias"));
         };
@@ -650,7 +510,7 @@ struct Walk<'r> {
 }
 
 /// How a switch reads the constructor of a value of `def`.
-fn tag_type(def: DefId) -> TagType {
+pub(super) fn tag_type(def: DefId) -> TagType {
     if def == builtin::OPTION {
         TagType::Option
     } else if def == builtin::RESULT {

@@ -1,7 +1,7 @@
 // @mode: run-fail
 // @milestone: M6
 // @profiles: debug, release
-// @decisions: D-2524, D-2721, D-2722
+// @decisions: D-2524, D-2721, D-2768
 //! A refined alias as a type argument of a named type checks the fields that
 //! hold it, to any depth of a recursive type, and the path names each field
 //! and constructor from the value that failed out (§4.4.3, §11.9).

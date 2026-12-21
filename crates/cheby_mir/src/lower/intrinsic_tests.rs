@@ -194,6 +194,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         body: None,
         entry: None,
         requires_check: None,
+        foreign_checks: None,
         check_of: None,
     };
     let fns = vec![

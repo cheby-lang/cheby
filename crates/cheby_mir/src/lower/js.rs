@@ -18,6 +18,10 @@
 //!   `map::upsert` and a fold over `string::split`, is its kernel, which
 //!   calls the function value it is given.
 //!
+//! A function whose result is checked has no kernel binding: its item makes
+//! the wrapper's call ([`foreign_call`]), then checks the result, as on
+//! native (D-2772).
+//!
 //! A package's external is always called through its wrapper, so one place
 //! converts the arguments and the result and catches what foreign code
 //! throws (D-2267). Arguments are borrowed and the result is owned, as on
@@ -30,8 +34,8 @@ use cheby_types::thir;
 
 use crate::builder::FunctionBuilder;
 use crate::ir::{
-    Abi, Const, FnKey, Function, JsCallee, JsExternal, JsParam, JsRet, JsValue, Operand, RuntimeFn,
-    Rvalue, Stmt, Terminator,
+    Abi, Const, FnKey, Function, JsCallee, JsExternal, JsParam, JsRet, JsValue, Local, Operand,
+    RuntimeFn, Rvalue, Stmt, Terminator,
 };
 use crate::lower::LowerCx;
 use crate::lower::body::BodyCx;
@@ -64,15 +68,33 @@ pub(super) fn lower_wrapper(
         )));
     }
     let globals = cx.defs.globals;
-    let std = cx.defs.modules.try_get(f.def.module)?.package == PackageId::STD;
     let mut b = FunctionBuilder::new(FnKey::Item(f.def), Abi::Cheby, Repr::Value, f.span)?;
-    let location = cx.location(f.span)?;
-    b.set_entry_loc(&location)?;
-    let mut args = Vec::with_capacity(sig.params.len());
+    b.set_entry_loc(&cx.location(f.span)?)?;
+    let mut params = Vec::with_capacity(sig.params.len());
     for p in &sig.params {
-        let local = b.add_param(repr_of(p.ty, globals), Some(p.name), Some(p.ty))?;
-        args.push(Operand::Local(local));
+        params.push(b.add_param(repr_of(p.ty, globals), Some(p.name), Some(p.ty))?);
     }
+    let result = foreign_call(&mut b, f, ext, sig, cx, &params)?;
+    b.terminate(Terminator::Return(result))?;
+    b.finish()
+}
+
+/// The call of the JS function of `f`, whose `@external(js, …)` is `ext`
+/// and whose parameters are `params`, into `b`: the result as a uniform
+/// word (D-453). The wrapper returns it; the body of a function whose
+/// result is checked checks it first (D-2772).
+pub(super) fn foreign_call(
+    b: &mut FunctionBuilder,
+    f: &thir::FnDef,
+    ext: &thir::JsExternal,
+    sig: &FnSig,
+    cx: &LowerCx<'_>,
+    params: &[Local],
+) -> Result<Operand, Ice> {
+    let globals = cx.defs.globals;
+    let std = cx.defs.modules.try_get(f.def.module)?.package == PackageId::STD;
+    let location = cx.location(f.span)?;
+    let args: Vec<Operand> = params.iter().map(|&p| Operand::Local(p)).collect();
     let symbol = f.native_external.as_ref().map(|e| &*e.symbol);
     let value = if let Some(func) = symbol.filter(|_| std).and_then(list_helper) {
         Rvalue::CallRuntime { func, args }
@@ -93,7 +115,7 @@ pub(super) fn lower_wrapper(
         });
         Rvalue::CallJs { callee, args }
     };
-    let result = if sig.ret == Ty::NIL {
+    Ok(if sig.ret == Ty::NIL {
         b.push(Stmt::Eval(value))?;
         Operand::Const(Const::Nil)
     } else {
@@ -110,9 +132,7 @@ pub(super) fn lower_wrapper(
                 },
             )?)
         }
-    };
-    b.terminate(Terminator::Return(result))?;
-    b.finish()
+    })
 }
 
 /// The callee of a call of `def`, whose JS function is `kernel`, without a

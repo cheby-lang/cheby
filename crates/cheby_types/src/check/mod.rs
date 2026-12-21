@@ -457,10 +457,16 @@ fn check_fn(
         None
     };
     diags.extend(contract::misplaced_clauses(input, decl, item, ret)?);
-    // An `@external` function has a body of its clauses, and of the
-    // refined aliases of its parameters (D-2622, D-2719).
-    let has_contract =
-        decl.contract().next().is_some() || contract::has_requires_item(input, index)?;
+    // An `@external` function has a body of its clauses, of the refined
+    // aliases of its parameters (D-2622, D-2719) and of those of its return
+    // type, which its result is checked against (D-2769).
+    let ret_refined = match decl.ret_type().and_then(RetType::ty) {
+        Some(ty) => crate::refine::shape_of(input, ty, &input.resolved.sig_paths)?.is_some(),
+        None => false,
+    };
+    let has_contract = decl.contract().next().is_some()
+        || contract::has_requires_item(input, index)?
+        || (ret_refined && input.resolved.bodies.contains_key(&index));
     let body = if decl.body().is_some() || has_contract {
         let res = body_res(input, index)?;
         let origin = match ret_span(decl) {
@@ -491,6 +497,17 @@ fn check_fn(
     // parameters (D-2622), and the body of a function without one, an
     // `@external` function with clauses, which has only them.
     let requires_check = contract::requires_check(input, index, item, body.as_ref())?;
+    // The `ensures` clauses and the refined return type of an `@external`
+    // function, which lowering checks after the foreign code returns
+    // (D-2769).
+    let foreign_checks = if native_external.is_some() || js_external.is_some() {
+        body.as_ref()
+            .map(contract::foreign_checks)
+            .transpose()?
+            .flatten()
+    } else {
+        None
+    };
     let body = if decl.body().is_some() { body } else { None };
     // A function with only `@external(js, …)` stays in THIR with neither a
     // body nor a native external: native code never runs it (the
@@ -523,6 +540,7 @@ fn check_fn(
             body,
             entry,
             requires_check,
+            foreign_checks,
             check_of: None,
         })),
         diags,

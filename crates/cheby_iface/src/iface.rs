@@ -73,14 +73,16 @@ pub struct FnSig {
     /// decides which of these calls it makes directly (`cheby_mir`'s
     /// `lower/external.rs`). Std is keyed by the build ID (D-957), so the
     /// binding changes only with the toolchain. Always `None` outside
-    /// `std`: a package's externals keep their wrappers (D-940).
+    /// `std`: a package's externals keep their wrappers (D-940). `None`
+    /// too for a function whose result is checked, which callers call
+    /// through the body that checks it (D-2772).
     pub kernel: Option<Box<str>>,
     /// The JS kernel of the function's `@external(js, "file", "name")` when
     /// the function is in `std`: on `js`, a caller in any module calls the
     /// kernel at the call site instead of the wrapper, as it may call
     /// [`FnSig::kernel`] on native. Always `None` outside `std`, whose
     /// wrappers convert what foreign code passes and catch what it throws
-    /// (D-2267).
+    /// (D-2267), and for a function whose result is checked (D-2772).
     pub js_kernel: Option<Box<JsKernel>>,
     /// The capability named by the std-only attribute
     /// `@std_capability("name")`: a name that resolves to the function

@@ -94,7 +94,9 @@ pub(super) fn first_dropped(
     let mut checked: Vec<DefIndex> = thir
         .fns
         .iter()
-        .filter(|f| f.body.is_some())
+        // An `@external` function with clauses has a body of them, which
+        // the checker keeps only as its checks (D-2622, D-2769).
+        .filter(|f| f.body.is_some() || f.native_external.is_some() || f.js_external.is_some())
         .map(|f| f.def.index)
         .chain(thir.consts.iter().map(|c| c.def.index))
         .chain(thir.tests.iter().map(|t| t.def.index))

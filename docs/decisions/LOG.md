@@ -5103,7 +5103,7 @@ Goal: check every refined value inside data at any depth, in constant stack, as 
 
 Open:
 
-- Package F11.1 builds it.
+- ~~Package F11.1 builds it.~~ → D-2770, D-2771
 
 Plan: F11.1 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §4.4.3 if it names the bound. Tree-sitter: no change. No new diagnostic code.
 
@@ -5115,10 +5115,26 @@ Goal: check the result of an `@external` function as the spec already says, as t
 
 Open:
 
-- Package F11.2 builds it.
+- ~~Package F11.2 builds it.~~ → D-2772
 
 Plan: F11.2 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change, §4.2.2 and §4.4.2 already say it. Tree-sitter: no change. No new diagnostic code.
 
+## 2026-12-21: M6 wave 5, F11.1 and F11.2
+
+Goal: walk refined values inside data in constant stack at any depth (D-2768), and check the results of `@external` functions after the foreign code returns (D-2769), on native and on JS, in both profiles and in the REPL.
+
+- **D-2770 A walk's plan is built with the walk, and its descriptions at run time, level by level**: The function that walks a value of a named type holds the plan of every shape its walk can reach: one node per shape, written in terms of the type parameters of the named type around it, so a field's node is built once, from the field's declared type and which of the type's parameters check something. A type that grows through polymorphic recursion, such as a field `Nested<List<T>>` of `Nested<T>`, so has a finite plan. At run time a description is a node and the descriptions of the node's parameters. A named value gives its fields the descriptions of its type's parameters when the walk reaches it: a field that passes the parameters on in their places, as a recursive type's does, shares its parent's and allocates nothing, and each level of a type that grows through polymorphic recursion allocates one description per value walked. Why: writing the nodes in terms of the type's parameters is what makes the set of shapes finite, and each level of a type that grows is a type of its own, so a cache per type would keep one entry per level of the deepest value anyway. Rejected: a table of descriptions per process, keyed by type, which needs state shared between fibers on native and a second implementation on JS and changes nothing that is checked. Refines D-2768.
+- **D-2771 A walk's items are linked, and a failure's path follows them out**: Each item of a walk's work list is a tuple of the value, its description, the step that led to it, the item it was found in, and the next item, so a push is one allocation and a pop a few field reads, with no runtime helper of its own. An item pushes what it holds from the last to the first, so items come off the list in D-2720's order: a list's elements from the first, fields in order, a map's key before its value, and an alias's definition before its condition. A failed check follows the items from the one that failed out to the first and writes the path of D-2721, so the message is the one the walk gave before. Why: the walk is plain MIR, so JS, both profiles and the REPL get it from one lowering, as D-2730's pending list does; the chain of items found in is the path the message needs, and its release is a loop on native, as every release is, and the collector's on JS. Rejected: a `List` used as a stack, with a length of its own and a second list of steps by depth, which needs sets in place and a test at every push. Refines D-2768.
+- **D-2772 The checked body of an external function makes its wrapper's call**: The checker keeps the `ensures` clauses and the return type's refined alias of a function with an `@external`, out of the body of its clauses, which such a function now has when its return type names a refined alias and it has no clause, as one whose parameter types name one has (D-2719). On a target whose `@external` replaces the body, the function's item is a body that the compiler gives it: the foreign call that the wrapper makes, with the wrapper's conversions and its checks of what foreign code returns (D-947, D-2267), then the checks of the result where a function with a body checks its own, the refined alias first, then the clauses in order, each failure located at what it checks with `postcondition failed` (D-2530, D-2554). The interface of a std function whose result is checked carries no kernel, native or JS, so no caller calls the kernel in place of the item (D-976). A function with neither keeps the wrapper as its item, as before. Why: the item is what a direct call, a function value and a call from another package reach, so one body covers them all, and making the call in that body keeps one frame per call, as the wrapper had. Rejected: a body that calls the wrapper as a function of its own, which adds a frame and a function key that both back ends would have to name. Refines D-2769.
+
+Open:
+
+- No budget measures the cost of a walk's items: one allocation per value that the walk visits, and one description per level of a type that grows through polymorphic recursion.
+- `cheby verify` assumes an external function's `ensures` clauses after a call (D-2769), which is F14's.
+
+Done: an `@external` function with a `requires` or an `ensures` clause stopped every check with an internal error, since the check of dropped bodies (D-464) counted the body of its clauses as dropped; it now counts a function with an `@external` as checked. The parameters of that body are the foreign code's, so W0002 reports none that no clause names.
+
+Plan: F11.1 and F11.2 in `docs/plan/m6-v1.md`, and the decision table of `docs/plan/README.md`. Spec: §4.4.3 says that a walk reaches any depth (D-2768). Tree-sitter: no change. No new diagnostic code.
 ## 2026-12-21: M6 wave 5, F9
 
 Goal: check that no contract, invariant or condition of a refined alias reaches foreign code, from a fact in each function's signature (D-2534, D-2557).

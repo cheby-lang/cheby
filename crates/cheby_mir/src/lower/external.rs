@@ -23,6 +23,10 @@
 //! (`crate::kernels_instr`) is that instruction, with no call. The result
 //! keeps its own representation, so a `Float` result is never boxed. The
 //! wrapper stays for function values, dictionaries and every other call.
+//! A function whose result is checked, against `ensures` clauses or a
+//! refined return type, has no kernel binding: its item is a body that
+//! makes the wrapper's foreign call ([`foreign_call`]), then checks the
+//! result (`BodyCx::run_checked_external`, D-2769, D-2772).
 //! A foreign call may raise (out of memory, a callback's panic), so it
 //! gets an unwind edge that releases the caller's live values, as a Cheby
 //! call does (D-698), unless its kernel never raises (D-767). It runs on
@@ -126,13 +130,35 @@ pub(super) fn lower_wrapper(
         }
         return lower_intrinsic(intrinsic, f, sig, cx);
     }
+    let mut b = FunctionBuilder::new(FnKey::Item(f.def), Abi::Cheby, Repr::Value, f.span)?;
+    b.set_entry_loc(&cx.location(f.span)?)?;
+    let mut params = Vec::with_capacity(sig.params.len());
+    for p in &sig.params {
+        params.push(b.add_param(repr_of(p.ty, globals), Some(p.name), Some(p.ty))?);
+    }
+    let result = foreign_call(&mut b, f, ext, sig, cx, &params)?;
+    b.terminate(Terminator::Return(result))?;
+    b.finish()
+}
+
+/// The foreign call of the wrapper of `f`, whose `@external(native, …)`
+/// is `ext` and whose parameters are `params`, into `b`: the result as a
+/// uniform word (D-453). The wrapper returns it; the body of a function
+/// whose result is checked checks it first (D-2772).
+pub(super) fn foreign_call(
+    b: &mut FunctionBuilder,
+    f: &thir::FnDef,
+    ext: &thir::External,
+    sig: &FnSig,
+    cx: &LowerCx<'_>,
+    params: &[Local],
+) -> Result<Operand, Ice> {
+    let globals = cx.defs.globals;
     // C code of a package outside std (D-940): external values cross as
     // their handles and its results are checked (module documentation).
     let package = !in_std(f, cx)?;
     let ret_repr = repr_of(sig.ret, globals);
-    let mut b = FunctionBuilder::new(FnKey::Item(f.def), Abi::Cheby, Repr::Value, f.span)?;
     let location = cx.location(f.span)?;
-    b.set_entry_loc(&location)?;
     let mut fsig = foreign_sig_with_context(sig, globals, ext.context);
     let mut args = Vec::with_capacity(sig.params.len().saturating_add(1));
     if ext.context {
@@ -140,10 +166,9 @@ pub(super) fn lower_wrapper(
         // (D-692, D-745).
         args.push(Operand::Const(Const::Ctx));
     }
-    let mut params = Vec::with_capacity(sig.params.len());
-    for p in &sig.params {
-        let local = b.add_param(repr_of(p.ty, globals), Some(p.name), Some(p.ty))?;
-        params.push((local, package && external_type(p.ty, cx)?.is_some()));
+    let mut flagged = Vec::with_capacity(sig.params.len());
+    for (p, &local) in sig.params.iter().zip(params) {
+        flagged.push((local, package && external_type(p.ty, cx)?.is_some()));
     }
     if !allowed_in_constants(f, cx)? {
         let symbol = b.string(&ext.symbol)?;
@@ -153,7 +178,7 @@ pub(super) fn lower_wrapper(
         )?;
     }
     let first_param = usize::from(ext.context);
-    let kept = pass_params(&mut b, &params, &mut args, &mut fsig, first_param)?;
+    let kept = pass_params(b, &flagged, &mut args, &mut fsig, first_param)?;
     let external_ret = if package {
         external_type(sig.ret, cx)?
     } else {
@@ -173,10 +198,10 @@ pub(super) fn lower_wrapper(
     };
     let result = if let Some(type_key) = external_ret {
         let handle = b.assign(Repr::U64, call)?;
-        Operand::Local(wrap_external(&mut b, handle, type_key)?)
+        Operand::Local(wrap_external(b, handle, type_key)?)
     } else if package && fsig.ret == CType::Ptr {
         let raw = b.assign(Repr::Value, call)?;
-        check_value(&mut b, raw, &ext.symbol, &location)?;
+        check_value(b, raw, &ext.symbol, &location)?;
         Operand::Local(raw)
     } else if fsig.ret == CType::Void {
         b.push(Stmt::Eval(call))?;
@@ -205,8 +230,7 @@ pub(super) fn lower_wrapper(
     for local in kept {
         b.assign(Repr::Value, Rvalue::Use(Operand::Local(local)))?;
     }
-    b.terminate(Terminator::Return(result))?;
-    b.finish()
+    Ok(result)
 }
 
 /// Pushes the foreign call's arguments for `params` (each a parameter and

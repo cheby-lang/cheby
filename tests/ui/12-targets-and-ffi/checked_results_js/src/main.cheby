@@ -1,0 +1,59 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2329, D-2523, D-2530, D-2554, D-2769, D-2772
+//! On JS, in both profiles, the result of a JavaScript function is checked
+//! after it returns, against the refined alias of its return type and its
+//! `ensures` clauses, as a function with a body checks its own: called
+//! directly and through a function value (§4.2.2, §4.4.2, §11.9).
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The port before `port`.
+@external(native, "app_port_before")
+@external(js, "./ports.mjs", "portBefore")
+fn port_before(port: Int) -> Port
+
+/// `n` doubled.
+@external(native, "app_doubled")
+@external(js, "./ports.mjs", "doubled")
+fn doubled(n: Int) -> Int
+  ensures result => result == n * 2
+
+/// The port before `port`, with a body.
+fn port_before_here(port: Int) -> Port {
+  port - 1
+}
+
+/// `f` called with `n`.
+fn apply(f: fn(Int) -> Int, n: Int) -> Int {
+  f(n)
+}
+
+test "a refined result, called directly" {
+  assert port_before(5) == 4
+  let _ = port_before(1)
+}
+
+test "a refined result, through a function value" {
+  assert apply(port_before, 5) == 4
+  let _ = apply(port_before, 1)
+}
+
+test "a refined result of a function with a body" {
+  let _ = port_before_here(1)
+}
+
+test "an ensures clause, called directly" {
+  assert doubled(2) == 4
+  let _ = doubled(3)
+}
+
+test "an ensures clause, through a function value" {
+  assert apply(doubled, 2) == 4
+  let _ = apply(doubled, 3)
+}
