@@ -135,13 +135,14 @@
 #   on a miss (D-2483, D-2662, D-2663). The tables go to the step summary,
 #   and the JSON, with the runner's CPU, uploads whatever the outcome
 #   (D-2664). A run on a slow CPU of the label (D-1314) fails only the
-#   night, never a push. Its first reading of the ratio settles OQ-P12
-#   (D-2483).
+#   night, never a push. Its first reading of the ratio confirms D-2665's
+#   provisional settlement of OQ-P12 (D-2483).
 # - The `rc_differential` fuzz jobs, the `other seeds` job, both
 #   sanitizer jobs and the `compile-speed budgets` job build `cheby_cli`,
-#   and the `TLA+ models` job builds xtask, which links the same mimalloc. Its libmimalloc-sys
-#   compiles from C, so they first run `.github/actions/c-compiler`, which
-#   checks the image's C compiler and installs nothing (D-890).
+#   and the `TLA+ models` job builds xtask, which links the same
+#   mimalloc. Its libmimalloc-sys compiles from C, so they first run
+#   `.github/actions/c-compiler`, which checks the image's C compiler and
+#   installs nothing (D-890).
 #
 # Until the `runtime` branch is pushed, a local run of the same driver on
 # this nightly is the evidence (D-862, as D-781 did for fuzzing): both

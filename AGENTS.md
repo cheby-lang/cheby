@@ -109,7 +109,7 @@ Follow `docs/plan/`, especially `architecture.md`, `testing.md` and the file of 
 - The locality rule (D-246): type-checking a module may use only the interfaces of its dependencies, never their bodies.
 - The parser is hand-written over a lossless CST (D-272, D-280).
 - Gaps found while implementing go into the decision log and the spec before the code relies on an answer. Never resolve them with ad-hoc compiler behavior.
-- Plan-level open questions in `docs/plan/README.md` need a decision before the tasks that depend on them start. OQ-P12 is the one left, and D-2483 says how it closes.
+- Plan-level open questions in `docs/plan/README.md` need a decision before the tasks that depend on them start. OQ-P12, the last, is settled provisionally by D-2665, and the first nightly reading of D-2483 confirms it.
 
 ### Building and testing
 

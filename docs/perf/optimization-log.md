@@ -966,3 +966,33 @@ Three open items: a map operation that removes a key and returns its value, `str
 - **The kernel's removal.** A first `pop` shared one walk with `remove` behind a flag, then behind a const generic; either way `lru_cache` retired 0.4% more instructions. So did a `pop` with a walk of its own that called the same `remove_entry`. The 0.4% went away when `remove` called a copy of `remove_entry` of its own, and again with `#[inline(always)]` on the shared one, so with a third caller LLVM no longer inlined it into `remove`. `pop` now has its own walk, leaves `HOLE` in the value's slot as `upsert`'s guard does, and calls `remove_entry`, which is `#[inline(always)]`.
 - **The heap** (D-2148). With `heap`'s helpers package-visible, `push`'s clone inlines `compare` into its loop. The gain is 0.4%: the runtime's steps cost more than a comparison of two fields.
 - `bench-run --group collections --runs 9 --release` read a geometric mean of +2.1% before the multimaps' `remove` was put back, with `ordered_map` at +4.1% and `ordered_set` at −3.5%, although neither's instructions changed; it times `cheby run`, compilation included. The instruction counts above are the reading.
+
+## 2026-12-20: the first reading of the budgets (D-2662 to D-2665)
+
+`cargo xtask bench-budgets` at `ec16304` (the tree carried one edit to a workflow file), with five rounds of every reading. The machine is not the reference runner: an Intel Core i5-8259U, 4 cores and 8 threads, Linux, shared with four other agents' builds. The load was 41 at the start and went up to 105, and the swap was full. Every time is an upper bound, and the rounds of one 1M-line project are up to 5.3 times apart, so only the ratio says something.
+
+| Budget                                  | Decision | Reading   | Limit           | Verdict |
+| --------------------------------------- | -------- | --------- | --------------- | ------- |
+| Edit to run, `wide`, one body           | D-1315   | 9.590 s   | at most 0.650 s | missed  |
+| Edit to run, `wide`, `main`             | D-1315   | 13.370 s  | at most 0.650 s | missed  |
+| Edit to run, `deep`, one body           | D-1315   | 103.561 s | at most 6.500 s | missed  |
+| Edit to run, `deep`, `main`             | D-1315   | 73.389 s  | at most 6.500 s | missed  |
+| Lines/s/core, 108,559 lines, `small`    | D-1316   | 5.9k      | at least 20.0k  | missed  |
+| Lines/s/core, 100,091 lines, `large`    | D-1316   | 9.2k      | at least 20.0k  | missed  |
+| Lines/s/core, 108,978 lines, `wide`     | D-1316   | 8.3k      | at least 20.0k  | missed  |
+| Lines/s/core, 1,001,016 lines, `large`  | D-1316   | 3.0k      | at least 20.0k  | missed  |
+| Lines/s/core, 1,088,821 lines, `wide`   | D-1316   | 4.3k      | at least 20.0k  | missed  |
+| Release to debug, 108,442 lines, `deep` | D-267    | 1.51      | at most 3.00    | met     |
+
+The latency's cold runs took 21.1 s on `wide` and 105.2 s on `deep`. Of a `deep` body edit's 103.6 s, defining took 47.8 s, lowering 18.2 s and the records 11.3 s, where the whole edit took 5.69 s on the runner at M3's exit (D-1315); the load and the swap explain the difference here, and the nightly reads the real numbers. The speedup with 8 threads read 2.9x to 3.5x at 100k lines and 5.5x to 5.7x at 1M, where the single thread suffered most from the load.
+
+The ratio, read twice, the second time alone:
+
+| Run            | Cache         | Debug build, median | Release build, median | Ratio |
+| -------------- | ------------- | ------------------- | --------------------- | ----- |
+| Whole job      | std's records | 8.361 s             | 12.653 s              | 1.51  |
+| Whole job      | empty         | 10.810 s            | 18.856 s              | 1.74  |
+| `--only ratio` | std's records | 8.179 s             | 11.793 s              | 1.44  |
+| `--only ratio` | empty         | 9.887 s             | 17.452 s              | 1.77  |
+
+Per round, the pairs of the first run read 1.30, 0.50, 1.58, 1.57 and 1.43: the first two rounds ran in the load's peak, and the quiet rounds read 1.43 to 1.58. That is about half of D-267's three, as the earlier readings were, 1.41 and later 1.78 in instructions retired on `compile_large`, so OQ-P12 is settled provisionally and the first nightly confirms it (D-2665).
