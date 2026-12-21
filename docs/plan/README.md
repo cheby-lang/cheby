@@ -810,6 +810,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2715    | CI's guard compares a push with its previous head, a dispatched run with its merge base             |
 | D-2716    | F25: the playground follows M6, without `cheby verify`                                              |
 | D-2717    | F7.1: invariants checked once a call modulo cons completes its value                                |
+| D-2730    | The pending list of a call modulo cons: counted references, a number each when needed               |
 
 ## Open questions
 

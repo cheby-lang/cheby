@@ -1,0 +1,195 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2244, D-2245, D-2625, D-2717, D-2730
+//! A construction of a type with an invariant is a container of a call
+//! modulo cons. A million levels deep it runs in constant stack, also
+//! through a record update, two types at once and a local function, and
+//! the invariants, which read the field the call fills, are checked once
+//! the value is complete, from the innermost value out. A failure is the
+//! one the same function gives without the guarantee, and a panic leaves
+//! no object behind (§4.3.5, §5.15.4).
+
+import std::fiber
+import std::io
+
+/// A chain whose values fall by one from each link to the next.
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+  invariant chain => falls(chain) as gap(chain)
+
+fn falls(chain: Chain) -> Bool {
+  case chain {
+    Link(n, Link(m, _)) => m == n - 1
+    _ => True
+  }
+}
+
+fn top(chain: Chain) -> Int {
+  case chain {
+    Link(n, _) => n
+    End => 0
+  }
+}
+
+fn gap(chain: Chain) -> String {
+  let n = top(chain)
+  "{n} is not one above the next link"
+}
+
+fn size(chain: Chain, acc: Int) -> Int {
+  case chain {
+    Link(_, rest) => size(rest, acc + 1)
+    End => acc
+  }
+}
+
+fn falling(n: Int) -> Chain
+  ensures c => size(c, 0) == n
+{
+  case n {
+    0 => End
+    _ => Link(n, falling(n - 1))
+  }
+}
+
+fn countdown(n: Int) -> Chain {
+  fn build(i) {
+    case i {
+      0 => End
+      _ => Link(i, build(i - 1))
+    }
+  }
+  build(n)
+}
+
+/// A chain from `n` down with two gaps, built by calls modulo cons.
+fn broken(n: Int) -> Chain {
+  case n {
+    0 => End
+    6 => Link(n, broken(n - 2))
+    3 => Link(n, broken(n - 2))
+    _ => Link(n, broken(n - 1))
+  }
+}
+
+/// A chain that panics at its bottom, before any value is complete.
+fn bottomless(n: Int) -> Chain {
+  case n {
+    0 => panic as "bottom of the chain"
+    _ => Link(n, bottomless(n - 1))
+  }
+}
+
+/// The same chain as `broken`'s, built by calls that grow the stack.
+fn broken_on_stack(n: Int) -> Chain {
+  case n {
+    0 => End
+    6 => {
+      let rest = broken_on_stack(n - 2)
+      Link(n, rest)
+    }
+    3 => {
+      let rest = broken_on_stack(n - 2)
+      Link(n, rest)
+    }
+    _ => {
+      let rest = broken_on_stack(n - 1)
+      Link(n, rest)
+    }
+  }
+}
+
+/// A floor of a tower, numbered as the roof above it.
+type Floor {
+  Floor(Int, Roof),
+  Ground,
+}
+  invariant floor => case floor {
+    Floor(n, Roof(m, _)) => m == n
+    Ground => True
+  }
+
+/// A roof, under the floor numbered one above it.
+type Roof {
+  Roof(Int, Floor),
+}
+  invariant Roof(n, floor) => case floor {
+    Floor(m, _) => m == n + 1
+    Ground => True
+  }
+
+fn tower(n: Int, height: Int) -> Floor {
+  case {
+    n == height => Ground
+    _ => Floor(n, Roof(n, tower(n + 1, height)))
+  }
+}
+
+fn floors(floor: Floor, acc: Int) -> Int {
+  case floor {
+    Floor(_, Roof(_, above)) => floors(above, acc + 1)
+    Ground => acc
+  }
+}
+
+/// A cell whose value is above the value of the next.
+type Cell {
+  Cell { value: Int, next: Option<Cell> },
+}
+  invariant Cell { value, next } => case next {
+    Some(Cell { value: below, .. }) => below < value
+    None => True
+  }
+
+fn grow(c: Cell, n: Int) -> Cell {
+  case n {
+    0 => c
+    _ => Cell { ..c, value: n, next: Some(grow(c, n - 1)) }
+  }
+}
+
+fn cells(c: Cell, acc: Int) -> Int {
+  case c {
+    Cell { next: Some(next), .. } => cells(next, acc + 1)
+    Cell { next: None, .. } => acc
+  }
+}
+
+fn failure(r: Result<Chain, fiber::Panic>) -> String {
+  case r {
+    Ok(_) => "no failure"
+    Err(p) => fiber::message(p)
+  }
+}
+
+fn sizes(n: Int) -> String {
+  let a = size(falling(n), 0)
+  let b = size(countdown(n), 0)
+  let c = floors(tower(0, n / 2), 0)
+  let d = cells(grow(Cell { value: 0, next: None }, n), 0)
+  "{a} {b} {c} {d}"
+}
+
+fn main() {
+  // A stack of 1 MiB, the least a fiber has, holds no million frames.
+  let outcome = {
+    use owner <- fiber::scope()
+    fiber::join(fiber::spawn_with_stack(owner, 1_048_576, fn() { sizes(1_000_000) }))
+  }
+  let assert Ok(line) = outcome
+  io::println(line)
+  let small = tower(0, 2)
+  io::println("{small:?}")
+  let deep = failure(fiber::scope(fn(_) { broken(8) }))
+  let flat = failure(fiber::scope(fn(_) { broken_on_stack(8) }))
+  io::println(deep)
+  io::println(flat)
+  let same = deep == flat
+  io::println("{same}")
+  // A panic releases the value built so far and the values to check.
+  let bottom = failure(fiber::scope(fn(_) { bottomless(100_000) }))
+  io::println(bottom)
+}

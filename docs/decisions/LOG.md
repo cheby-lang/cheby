@@ -4960,6 +4960,18 @@ Goal: keep D-2244's guarantee for every type, those with an invariant included, 
 
 Open:
 
-- Package F7.1 builds it, on native and on JS, in both profiles and in the REPL.
+- ~~Package F7.1 builds it, on native and on JS, in both profiles and in the REPL.~~ → D-2730
 
 Plan: F7.1 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §5.15.4. Tree-sitter: no change. No new diagnostic code.
+
+## 2026-12-21: M6 wave 4, F7.1
+
+Goal: build D-2717's checks of invariants after a call modulo cons, on native and on JS, in both profiles and in the REPL (package F7.1).
+
+- **D-2730 The pending list of a call modulo cons holds counted references**: D-2717's pointers are kept on a `List` of the values themselves, one counted reference each, which the clone of the function takes after the hole's address and passes on at each step. Each call modulo cons pushes the values of a type with an invariant that it builds in place, from the outermost to the innermost, so the last entry is the innermost value. When the function has more than one such container, each value is followed by its container's number, which picks the check and the location of the panic. Once the tail has filled the hole, a loop reads the list from its end and makes each check as a construction makes it (D-2622, D-2623), with the entry check of a call at each step, then releases the list; a panic releases it with the value built so far (D-458). A container that gets a value in its hole, not a self call, is built and checked at once, as any construction is. A function whose containers have no invariant takes no list, and its code does not change. Why: a list, its reads and its counts are operations that MIR, both backends and the unwinding already have, so JS, release builds and the REPL get the checks from one lowering. A reference keeps the value alive and is released like any other; a raw address has no meaning on JS and is no value that the unwinding could release. Rejected: runtime functions for a stack of raw addresses, which each target's runtime would need; walking the finished value again from the outermost object, which needs the hole's field at each level and a second pass to reverse the order. Refines D-2717.
+
+Open:
+
+- No budget measures the cost of the pending list: one list entry, one count and one check per value of a type with an invariant that a call modulo cons builds.
+
+Spec: no change; §5.15.4 states D-2717. The plan: `docs/plan/architecture.md` (the clone of a call modulo cons) and the decision table of `docs/plan/README.md`. Tree-sitter: no change. No new diagnostic code.

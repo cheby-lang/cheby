@@ -1,4 +1,4 @@
-panicked at tests/ui/11-errors-and-panics/contracts/ensures_modulo_cons.cheby:40:20:
+panicked at tests/ui/11-errors-and-panics/contracts/ensures_modulo_cons.cheby:41:20:
 postcondition failed: 5 items
   left: 5
  right: 3

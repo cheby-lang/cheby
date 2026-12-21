@@ -1,0 +1,54 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2335, D-2717, D-2730
+//! A failed invariant in a value built by calls modulo cons panics at the
+//! construction of the innermost value that fails, with its message, as
+//! the same calls do without the guarantee: here after the checks of the
+//! million values inside it (§5.15.4, §11.9).
+
+import std::io
+
+/// A chain whose values fall by one from each link to the next.
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+  invariant chain => falls(chain) as gap(chain)
+
+fn falls(chain: Chain) -> Bool {
+  case chain {
+    Link(n, Link(m, _)) => m == n - 1
+    _ => True
+  }
+}
+
+fn top(chain: Chain) -> Int {
+  case chain {
+    Link(n, _) => n
+    End => 0
+  }
+}
+
+fn gap(chain: Chain) -> String {
+  let n = top(chain)
+  "{n} is not one above the next link"
+}
+
+/// A chain from `n` down with gaps after `high` and after `low`.
+fn gaps(n: Int, high: Int, low: Int) -> Chain {
+  case {
+    n == 0 => End
+    n == high => Link(n, gaps(n - 2, high, low))
+    n == low => Link(n, gaps(n - 2, high, low))
+    _ => Link(n, gaps(n - 1, high, low))
+  }
+}
+
+fn main() {
+  let ok = gaps(5, 0, 0)
+  io::println("{ok:?}")
+  let bad = gaps(1_000_100, 1_000_050, 1_000_010)
+  let n = top(bad)
+  io::println("{n}")
+}

@@ -1,0 +1,6 @@
+1000000 1000000 500000 1000000
+Floor(0, Roof(0, Floor(1, Roof(1, Ground))))
+invariant failed: 3 is not one above the next link
+invariant failed: 3 is not one above the next link
+True
+bottom of the chain
