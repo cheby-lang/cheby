@@ -1,0 +1,30 @@
+// @decisions: D-2523, D-2530, D-2554, D-2721
+// @milestone: M6
+> type Port = Int where p => p > 0
+> fn next(port: Port) -> Port {
+.   port + 1
+. }
+> next(1)
+2 : Int
+> next(0)
+panicked at <repl:4>:1:1:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+> let ports: List<Port> = [1, 0]
+panicked at <repl:5>:1:12:
+assertion failed: Port: p > 0
+  left: 0
+ right: 0
+ value: element 1 of ports
+> let port: Port = 0
+panicked at <repl:6>:1:11:
+assertion failed: Port: p > 0
+  left: 0
+ right: 0
+> let shift = fn(p: Port) { p + 1 }
+> shift(0)
+panicked at <repl:7>:1:19:
+assertion failed: Port: p > 0
+  left: 0
+ right: 0

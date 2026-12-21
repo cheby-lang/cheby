@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2524, D-2720, D-2721
+//! A refined alias inside a `Map` checks each key and the value at it, and a
+//! failure names the key by its debug text (§4.4.3, §11.9).
+
+import std::io
+import std::map
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// A service's name.
+type Name = String where name => name != ""
+
+fn main() {
+  let ports: map::Map<Name, Port> = map::from_list([("http", 80), ("https", 0)])
+  let size = map::size(ports)
+  io::println("{size}")
+}

@@ -1,0 +1,27 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2527, D-2530
+//! A refined alias whose definition is a refined alias checks the inner one
+//! first, and the message after `as` replaces the alias's name and condition
+//! (§4.4.1, §11.9).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// A port that needs no privileges.
+type UserPort = Port where p => p >= 1024 as "a port below 1024 needs privileges"
+
+/// The port after `port`.
+fn next(port: UserPort) -> Int {
+  port + 1
+}
+
+fn main() {
+  let good = next(8080)
+  io::println("{good}")
+  let wrong = next(80)
+  io::println("{wrong}")
+}

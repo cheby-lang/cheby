@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2718, D-2719, D-2721
+//! A module checks the refined aliases of another module's signatures,
+//! fields and aliases from that module's interface: the walk of a list of
+//! ports, the alias around it, and the construction of a type whose field
+//! names it (§4.4.2, §4.4.3).
+
+import std::io
+
+import app::ports
+
+fn main() {
+  let server = ports::Server { ports: [80, 443] }
+  let first = ports::first(server.ports)
+  io::println("{first}")
+  let local: ports::Ports = [8080]
+  io::println("{local}")
+  let wrong = ports::Server { ports: [80, 0] }
+  io::println("{wrong.ports}")
+}

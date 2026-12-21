@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2524, D-2721
+//! A refined alias inside a tuple checks its field, and a failure names the
+//! field (§4.4.3, §11.9).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The host and port of `address`, as text.
+fn show(address: (String, Port)) -> String {
+  let (host, port) = address
+  "{host}:{port}"
+}
+
+fn main() {
+  io::println(show(("localhost", 80)))
+  io::println(show(("localhost", 0)))
+}

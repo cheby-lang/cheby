@@ -1,0 +1,5 @@
+panicked at tests/ui/11-errors-and-panics/refined_aliases/option_failed.cheby:16:13:
+assertion failed: Port: p > 0
+  left: 0
+ right: 0
+ value: field 0 of Some of some

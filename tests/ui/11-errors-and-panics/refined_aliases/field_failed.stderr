@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/refined_aliases/field_failed.cheby:25:15:
+invariant failed: a port is positive
+  left: 0
+ right: 0

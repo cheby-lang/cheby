@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2524, D-2720, D-2721
+//! A refined alias inside a `Set` checks every member, and a failure names
+//! the member by its debug text (§4.4.3, §11.9).
+
+import std::io
+import std::set
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+fn main() {
+  let open: set::Set<Port> = set::from_list([80, 443])
+  let size = set::size(open)
+  io::println("{size}")
+  let closed: set::Set<Port> = set::from_list([80, -7, 443])
+  let wrong = set::size(closed)
+  io::println("{wrong}")
+}

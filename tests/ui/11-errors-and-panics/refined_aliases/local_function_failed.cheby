@@ -1,0 +1,24 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2336, D-2523, D-2530, D-2555
+//! A local named function carries contracts, so a refined alias as its
+//! parameter's type is checked at the call, before its `requires` clauses
+//! (§4.4.2, §5.8).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+fn main() {
+  fn half(port: Port) -> Int
+    requires port % 2 == 0
+  {
+    port / 2
+  }
+  let good = half(8080)
+  io::println("{good}")
+  let wrong = half(-2)
+  io::println("{wrong}")
+}

@@ -1,0 +1,17 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2523, D-2723
+//! A refined alias as a constant's declared type is checked when the
+//! constant is evaluated, and a failure is a compile error with the
+//! assertion's message and the path inside the value (§4.5, §4.4.2).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+const ports: List<Port> = [80, 0]
+
+fn main() {
+  io::println("{ports}")
+}
