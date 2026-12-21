@@ -105,7 +105,8 @@ pub(crate) fn resolve_items(
 /// field types name one gets the check of every construction,
 /// `<Type>$invariant`, if its invariant did not give it one. They follow
 /// the module's other items. An `@external` function without clauses gets
-/// a body of its parameters alone, as one with clauses has (D-2622).
+/// a body of its parameters alone, as one with clauses has (D-2622), when
+/// a parameter type or its return type names one (D-2769).
 fn refinement_checks(
     input: &ResolveInput<'_>,
     module: &mut ResolvedModule,
@@ -125,15 +126,18 @@ fn refinement_checks(
                 let has_requires = f
                     .contract()
                     .any(|clause| matches!(clause, ContractClause::Requires(_)));
-                if has_requires
-                    || !f
-                        .params()
-                        .filter_map(Param::ty)
-                        .any(|ty| names_refined(input, module, ty, &mut Vec::new()))
-                {
-                    continue;
-                }
-                if !module.bodies.contains_key(&index) {
+                let refined_params = f
+                    .params()
+                    .filter_map(Param::ty)
+                    .any(|ty| names_refined(input, module, ty, &mut Vec::new()));
+                // The result of an `@external` function is checked against
+                // the refined aliases of its return type, in a body of its
+                // parameters (D-2769, D-2772).
+                let refined_result = f.body().is_none()
+                    && f.ret_type()
+                        .and_then(RetType::ty)
+                        .is_some_and(|ty| names_refined(input, module, ty, &mut Vec::new()));
+                if (refined_params || refined_result) && !module.bodies.contains_key(&index) {
                     let mut cx = Cx::new(input, module, diags);
                     cx.enter_body();
                     cx.push_scope();
@@ -148,6 +152,9 @@ fn refinement_checks(
                     if let Some(body) = cx.finish(true, input).body {
                         module.bodies.insert(index, body);
                     }
+                }
+                if has_requires || !refined_params {
+                    continue;
                 }
                 ("requires", item.vis)
             }

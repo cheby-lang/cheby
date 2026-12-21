@@ -119,6 +119,46 @@ pub(super) fn lower_body(
     Ok(function)
 }
 
+/// The `@external` whose foreign call a checked body makes.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Foreign<'a> {
+    Native(&'a thir::External),
+    Js(&'a thir::JsExternal),
+}
+
+/// The function of `f`, whose `@external` `foreign` replaces its body on
+/// this target and whose result is checked (D-2769, D-2772): the foreign
+/// call that the wrapper makes, then the checks of the result against the
+/// refined aliases of the return type and the `ensures` clauses in
+/// `checks`, as a function with a body checks its own, then the return.
+/// It has the function's key, so a direct call, a function value and a
+/// call from another package all check the result.
+pub(super) fn lower_checked_external(
+    f: &thir::FnDef,
+    checks: &thir::Body,
+    foreign: Foreign<'_>,
+    cx: &LowerCx<'_>,
+    pending: &mut Pending,
+) -> Result<Function, Ice> {
+    let generics = Some(&cx.defs.fn_sig(f.def)?.generics);
+    let b = new_builder(FnKey::Item(f.def), f.span, cx, pending)?;
+    let mut lx = BodyCx {
+        cx,
+        body: checks,
+        generics,
+        b,
+        locals: vec![None; checks.locals.len()],
+        pending,
+        dict_params: Vec::new(),
+        site: None,
+        mc: None,
+        frame: Frame::default(),
+        ensures: None,
+    };
+    lx.run_checked_external(f, foreign)?;
+    lx.b.finish()
+}
+
 /// A builder for a Cheby function with key `key` whose source is `span`,
 /// recording what the unit records.
 pub(super) fn new_builder(
@@ -215,6 +255,46 @@ impl<'a> BodyCx<'a, '_> {
             self.return_value(value, body.value)?;
         }
         Ok(())
+    }
+
+    /// [`lower_checked_external`]'s body: the parameters, the foreign
+    /// call, the checks of its result and its return.
+    fn run_checked_external(&mut self, f: &thir::FnDef, foreign: Foreign<'_>) -> Result<(), Ice> {
+        let body = self.body;
+        let mut args = Vec::with_capacity(body.params.len());
+        for &p in &body.params {
+            let decl = body
+                .local(p)
+                .ok_or_else(|| Ice::new("a parameter without its local"))?;
+            let repr = self.repr_of(decl.ty);
+            let local = self.b.add_param(repr, Some(decl.name), Some(decl.ty))?;
+            self.record_var(local, decl.name, decl.ty);
+            self.bind(p, local)?;
+            self.frame.params.push(ParamBinding::Local(p, local));
+            args.push(local);
+        }
+        let thir::ExprKind::Contracted { contract, .. } = &self.expr_data(body.value)?.kind else {
+            return Err(Ice::new(
+                "an external function's checks without their clauses",
+            ));
+        };
+        let sig = self.cx.defs.fn_sig(f.def)?;
+        let result = match foreign {
+            Foreign::Native(ext) => {
+                crate::lower::external::foreign_call(&mut self.b, f, ext, sig, self.cx, &args)?
+            }
+            Foreign::Js(ext) => {
+                crate::lower::js::foreign_call(&mut self.b, f, ext, sig, self.cx, &args)?
+            }
+        };
+        self.ensures = Some(Ensures {
+            clauses: &contract.ensures,
+            ret: contract.ret.as_ref(),
+            header: None,
+            params: self.frame.params.clone(),
+        });
+        self.check_ensures_word(&result)?;
+        self.terminate(Terminator::Return(result))
     }
 
     /// Returns `value`, the value of the body expression `body`, as a

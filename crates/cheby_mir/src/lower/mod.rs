@@ -650,7 +650,12 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
         .sum::<usize>();
     if cx.target == Target::Js {
         return match (&f.js_external, &f.body) {
-            (Some(ext), _) => js::lower_wrapper(f, ext, sig, cx),
+            (Some(ext), _) => match f.foreign_checks.as_deref() {
+                Some(checks) => {
+                    body::lower_checked_external(f, checks, body::Foreign::Js(ext), cx, pending)
+                }
+                None => js::lower_wrapper(f, ext, sig, cx),
+            },
             (None, Some(body)) => {
                 body::lower_body(FnKey::Item(f.def), f.span, body, dicts, cx, pending)
             }
@@ -686,7 +691,18 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
                 // too is left for a later change.
                 pending.need_trampoline(0);
             }
-            external::lower_wrapper(f, ext, sig, cx)
+            match f.foreign_checks.as_deref() {
+                // A std intrinsic has a generated body, which no clause of
+                // std checks.
+                Some(_) if Intrinsic::from_symbol(&ext.symbol).is_some() => Err(Ice::new(format!(
+                    "the result of the std intrinsic `{}` is checked",
+                    ext.symbol
+                ))),
+                Some(checks) => {
+                    body::lower_checked_external(f, checks, body::Foreign::Native(ext), cx, pending)
+                }
+                None => external::lower_wrapper(f, ext, sig, cx),
+            }
         }
         (None, Some(body)) => {
             body::lower_body(FnKey::Item(f.def), f.span, body, dicts, cx, pending)

@@ -519,6 +519,7 @@ pub(crate) fn warm_module(
                 body: None,
                 entry: Some(naming.decode_entry(&entry)?),
                 requires_check: None,
+                foreign_checks: None,
                 check_of: None,
             })
         }

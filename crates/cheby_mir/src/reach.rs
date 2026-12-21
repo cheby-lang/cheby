@@ -717,6 +717,10 @@ fn walk<'h>(
                 }
                 if let Some(body) = body_on(f, target) {
                     walk.body(body)?;
+                } else if let Some(checks) = f.foreign_checks.as_deref() {
+                    // The checks of an external function's result, which
+                    // the body that lowering gives it makes (D-2769).
+                    walk.body(checks)?;
                 }
             }
             Some(ItemRef::Const(c)) => {

@@ -597,8 +597,48 @@ pub(crate) fn requires_check(
         body: Some(body),
         entry: None,
         requires_check: None,
+        foreign_checks: None,
         check_of: Some(thir::CheckOf::Requires(input.def_id(index))),
     })))
+}
+
+/// The `ensures` clauses and the refined return type of a function with
+/// an `@external`, out of `body`, the function's checked body or the body
+/// of its clauses (D-2769): a copy whose contract holds only them, around a
+/// placeholder in place of the function's own body, which lowering replaces
+/// with the foreign call. `None` when it has neither.
+pub(crate) fn foreign_checks(body: &Body) -> Result<Option<Box<Body>>, Ice> {
+    let Some(thir::Expr {
+        kind: ExprKind::Contracted { contract, .. },
+        span,
+        ..
+    }) = body.exprs.get(body.value)
+    else {
+        return Ok(None);
+    };
+    if contract.ensures.is_empty() && contract.ret.is_none() {
+        return Ok(None);
+    }
+    let span = *span;
+    let mut checks = body.clone();
+    let placeholder = checks.exprs.push(thir::Expr {
+        kind: ExprKind::Lit(Lit::Str("".into())),
+        ty: Ty::STRING,
+        span,
+    })?;
+    if let Some(thir::Expr {
+        kind: ExprKind::Contracted { body, contract },
+        ..
+    }) = checks.exprs.get_mut(checks.value)
+    {
+        *body = placeholder;
+        // The callers check the `requires` clauses and the parameters
+        // (D-2331).
+        contract.requires = Box::default();
+        contract.params = Box::default();
+        contract.decreases = None;
+    }
+    Ok(Some(Box::new(checks)))
 }
 
 /// The check of a type's invariant, the item `index` (D-2622): a
@@ -707,6 +747,7 @@ pub(crate) fn check_invariant(
             body: Some(body),
             entry: None,
             requires_check: None,
+            foreign_checks: None,
             check_of: Some(thir::CheckOf::Invariant(ctors)),
         })),
         diags,
@@ -882,6 +923,7 @@ fn check_refinement(
             body: Some(body),
             entry: None,
             requires_check: None,
+            foreign_checks: None,
             check_of: Some(thir::CheckOf::Refinement(input.def_id(alias_index))),
         })),
         diags,

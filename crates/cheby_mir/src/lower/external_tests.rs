@@ -373,3 +373,71 @@ fn direct_kernel_calls_leave_other_calls_alone() {
     assert!(package.contains("= call app::count("), "{package}");
     assert!(!package.contains("app_store_count"), "{package}");
 }
+
+/// D-2769, D-2772: an external function whose result is checked is a body
+/// that makes the wrapper's foreign call, then checks the result, as a
+/// function with a body checks its own; one whose result is not checked is
+/// the wrapper itself.
+#[test]
+fn a_checked_result_makes_the_foreign_call_then_checks() {
+    let lowered = lower_source(&[(
+        "",
+        r#"//! C functions whose results are checked.
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+@external(native, "app_port")
+@external(js, "./ffi.mjs", "port")
+fn port(n: Int) -> Port
+
+@external(native, "app_twice")
+@external(js, "./ffi.mjs", "twice")
+fn twice(n: Int) -> Int
+  ensures result => result == n + n
+
+@external(native, "app_plain")
+@external(js, "./ffi.mjs", "plain")
+fn plain(n: Int) -> Int
+
+fn main() {
+  let f = port
+  let a = port(1)
+  let b = f(2)
+  let c = twice(3)
+  let d = plain(4)
+  io::println("{a} {b} {c} {d}")
+}
+"#,
+    )]);
+    for (name, symbol) in [("app::port", "app_port"), ("app::twice", "app_twice")] {
+        let checked = lowered.function("app", name);
+        let call = checked
+            .find(&format!("call_foreign \"{symbol}\""))
+            .unwrap_or(usize::MAX);
+        let check = checked.find("call_runtime contract_enter()").unwrap_or(0);
+        assert!(
+            call < check,
+            "the body makes the foreign call, then checks the result:\n{checked}"
+        );
+    }
+    let text = lowered
+        .units
+        .iter()
+        .map(|unit| crate::dump(unit).unwrap_or_default())
+        .collect::<String>();
+    for symbol in ["app_port", "app_twice"] {
+        assert_eq!(
+            text.matches(&format!("call_foreign \"{symbol}\"")).count(),
+            1,
+            "one wrapper calls C:\n{text}"
+        );
+    }
+    let plain = lowered.function("app", "app::plain");
+    assert!(
+        plain.contains("call_foreign \"app_plain\"") && !plain.contains("contract_enter"),
+        "an unchecked external is its wrapper:\n{plain}"
+    );
+}

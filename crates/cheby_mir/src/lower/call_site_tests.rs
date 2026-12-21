@@ -148,6 +148,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         body: Some(body),
         entry: None,
         requires_check: None,
+        foreign_checks: None,
         check_of: None,
     };
     let call = body(

@@ -1,0 +1,37 @@
+test ui_test "a refined result, called directly" ... FAILED
+test ui_test "a refined result, through a function value" ... FAILED
+test ui_test "a refined result of a function with a body" ... FAILED
+test ui_test "an ensures clause, called directly" ... FAILED
+test ui_test "an ensures clause, through a function value" ... FAILED
+
+---- ui_test "a refined result, called directly" ----
+panicked at tests/ui/12-targets-and-ffi/checked_results_js/src/main.cheby:19:30:
+postcondition failed: Port: p > 0
+  left: 0
+ right: 0
+
+---- ui_test "a refined result, through a function value" ----
+panicked at tests/ui/12-targets-and-ffi/checked_results_js/src/main.cheby:19:30:
+postcondition failed: Port: p > 0
+  left: 0
+ right: 0
+
+---- ui_test "a refined result of a function with a body" ----
+panicked at tests/ui/12-targets-and-ffi/checked_results_js/src/main.cheby:28:35:
+postcondition failed: Port: p > 0
+  left: 0
+ right: 0
+
+---- ui_test "an ensures clause, called directly" ----
+panicked at tests/ui/12-targets-and-ffi/checked_results_js/src/main.cheby:25:21:
+postcondition failed: result == n * 2
+  left: 7
+ right: 6
+
+---- ui_test "an ensures clause, through a function value" ----
+panicked at tests/ui/12-targets-and-ffi/checked_results_js/src/main.cheby:25:21:
+postcondition failed: result == n * 2
+  left: 7
+ right: 6
+
+test result: FAILED. 0 passed; 5 failed; 0 filtered out
