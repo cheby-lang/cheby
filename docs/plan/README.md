@@ -829,6 +829,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2761    | L2: a foreign `@external` name keeps the host's default version                                     |
 | D-2762    | L2: CI links every example with `lld` alone on both Linux platforms                                 |
 | D-2767    | glibc 2.36 is the oldest supported; builds keep binding 2.28; smoke tests on Debian 12              |
+| D-2768    | F11.1: walks of refined values as a heap work list guided by shapes; no depth bound                 |
 
 ## Open questions
 
