@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2031, D-1971, D-1836
+// @capabilities: process
 //! While a fiber of a case waits on a child, a timer of the case fires only once its span has also
 //! passed in real time. A `fiber::timeout` of 50 ms around `process::output` of a child that
 //! sleeps for a second times out after at least 50 ms of real time, and the case's clock then

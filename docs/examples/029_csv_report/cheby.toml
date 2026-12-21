@@ -1,2 +1,3 @@
 name = "csv_report"
 version = "0.1.0"
+capabilities = ["file-read"]

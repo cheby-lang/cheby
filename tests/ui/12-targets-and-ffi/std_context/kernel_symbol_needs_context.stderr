@@ -1,7 +1,7 @@
 error[E0055]: the native symbol `cheby_channel_send` is reserved for the toolchain
-  --> tests/ui/12-targets-and-ffi/std_context/kernel_symbol_needs_context.cheby:13:19
+  --> tests/ui/12-targets-and-ffi/std_context/kernel_symbol_needs_context.cheby:14:19
    |
-13 | @external(native, "cheby_channel_send")
+14 | @external(native, "cheby_channel_send")
    |                   ^^^^^^^^^^^^^^^^^^^^
    |
    = note: the Cheby runtime exports this symbol, so only the standard library may bind it

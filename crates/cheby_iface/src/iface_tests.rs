@@ -173,6 +173,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
                 contract: None,
             }),
         ),
@@ -282,6 +283,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     call_site_counts: false,
                     kernel: None,
                     js_kernel: None,
+                    capability: None,
                     contract: None,
                 }),
             )
@@ -333,6 +335,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: true,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
                 contract: None,
             }),
         ),

@@ -1,7 +1,7 @@
-panicked at tests/ui/10-concurrency/property/process_run_tail_call_in_case.cheby:20:3:
+panicked at tests/ui/10-concurrency/property/process_run_tail_call_in_case.cheby:21:3:
 property failed after 20 cases, shrunk in 5 runs
-  switch at tests/ui/10-concurrency/property/process_run_tail_call_in_case.cheby:26:9 in process::run: fiber 1 acts
-panicked at tests/ui/10-concurrency/property/process_run_tail_call_in_case.cheby:31:12:
+  switch at tests/ui/10-concurrency/property/process_run_tail_call_in_case.cheby:27:9 in process::run: fiber 1 acts
+panicked at tests/ui/10-concurrency/property/process_run_tail_call_in_case.cheby:32:12:
 assertion failed: seen == Ok(Some(Err(Nil)))
   left: Ok(None)
  right: Ok(Some(Err(Nil)))

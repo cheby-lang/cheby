@@ -1,5 +1,6 @@
 // @mode: check-pass
 // @decisions: D-189, D-518
+// @capabilities: foreign
 //! `==` on an external type panics at run time, as on functions, since
 //! identity differs between targets. So `==` on a type known to contain
 //! an external type warns, also through a field.

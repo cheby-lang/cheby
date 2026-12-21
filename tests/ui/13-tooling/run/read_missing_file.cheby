@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-345, D-484
+// @capabilities: file-read
 //! Reading a missing file returns `Err` for which `io::is_not_found`
 //! holds, and its text is the same on every platform.
 

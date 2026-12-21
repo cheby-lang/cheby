@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1843, D-2220, D-2224
+// @capabilities: net-connect, net-listen
 //! A greeting that handles every fault that `property::with_network_faults` draws: a refused
 //! connect, a reset at a write or a read, a short read and a late piece. The property passes.
 

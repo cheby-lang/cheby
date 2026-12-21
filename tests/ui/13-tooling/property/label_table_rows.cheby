@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1817, D-1967, D-1991, D-2001, D-2061
+// @capabilities: file-read, file-write
 //! A property whose labelled cases were all skipped writes no table and no
 //! heading. The rows of a table sort by the share they show, then by text,
 //! so `50% alpha` (100 cases) comes before `50% zeta` (101 cases) (§13.6.1).

@@ -1576,6 +1576,7 @@ fn make_body(
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
             contract: None,
         }),
     )?;
@@ -2351,6 +2352,7 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
             contract: None,
         };
         let span = Span::new(FileId::new(1), TextRange::empty(0));

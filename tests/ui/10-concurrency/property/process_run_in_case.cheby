@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1971, D-2007, D-2043
+// @capabilities: file-read, file-write, process
 //! Inside a case a child of `std::process` starts and talks as it does outside one, and every run
 //! of the case's body, the shrinker's and the rerun's included, starts a child that the end of
 //! `with_child` kills: its finish when the body returns, and the release of the `Child` when the

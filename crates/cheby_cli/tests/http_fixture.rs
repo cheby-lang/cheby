@@ -67,7 +67,10 @@ fn package(prefix: &str) -> (FreshDir, Example) {
     std::fs::create_dir_all(TMP).unwrap();
     let dir = FreshDir::create_in(Path::new(TMP), prefix).unwrap();
     let files = [
-        ("cheby.toml", "name = \"fetch_site\"\nversion = \"0.1.0\"\n"),
+        (
+            "cheby.toml",
+            "name = \"fetch_site\"\nversion = \"0.1.0\"\ncapabilities = [\"net-connect\"]\n",
+        ),
         ("test.toml", "milestone = \"M3\"\n"),
         ("src/main.cheby", MAIN),
         ("site/index.html", "<h1>Home</h1>\n"),

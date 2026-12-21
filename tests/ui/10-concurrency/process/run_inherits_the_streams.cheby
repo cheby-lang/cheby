@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1916, D-1909, D-1911
+// @capabilities: process
 //! Under `cheby run` a child of `process::run` inherits the real streams, and standard output is
 //! flushed before it starts, so what the program printed before comes first, although standard
 //! output buffers it (§10.9).

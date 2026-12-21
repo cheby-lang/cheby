@@ -27,7 +27,9 @@
 //! - `@clientInfo: name`: the `clientInfo.name` of `initialize`, such as
 //!   `Zed`, whose `filterText` after `xs.` differs (`features.md` §4.2);
 //! - `@newErrors: E0044, …`: the error codes an applied edit may add, one
-//!   occurrence per listing (D-1676).
+//!   occurrence per listing (D-1676);
+//! - `@capabilities: file-read, …`: the capabilities of a single-file
+//!   test's generated `cheby.toml` (§7.8, D-2637).
 //!
 //! A marker is a comment line that points at the nearest line above it
 //! that is not a marker: `//   ^ hover` puts the position at the caret's
@@ -92,6 +94,9 @@ pub struct Header {
     /// `@newErrors`: the codes of the errors an applied edit may add, each
     /// listing allowing one occurrence (D-1676).
     pub new_errors: Vec<String>,
+    /// `@capabilities`: what a single-file test's generated manifest
+    /// declares (D-2637).
+    pub capabilities: Vec<String>,
 }
 
 /// One step of `@steps`.
@@ -314,6 +319,7 @@ impl Default for Header {
             bom: false,
             crlf: false,
             new_errors: Vec::new(),
+            capabilities: Vec::new(),
         }
     }
 }
@@ -399,21 +405,13 @@ impl Header {
                         }
                     }
                 }
-                "newErrors" => {
-                    for code in value.split(',').map(str::trim) {
-                        if !is_code(code) {
-                            return Err(format!(
-                                "@newErrors: `{code}` is not an error's code such as E0044"
-                            ));
-                        }
-                        header.new_errors.push(code.to_owned());
-                    }
-                }
+                "newErrors" => header.new_errors = parse_new_errors(value)?,
+                "capabilities" => header.capabilities = crate::ui::parse_capabilities(value)?,
                 other => {
                     return Err(format!(
                         "unknown directive `@{other}`; the keys are decisions, milestone, \
                          client, encoding, settings, requests, package, probes, open, \
-                         clientInfo, steps, rewrite and newErrors"
+                         clientInfo, steps, rewrite, newErrors and capabilities"
                     ));
                 }
             }
@@ -425,6 +423,13 @@ impl Header {
             );
         }
         Ok(header)
+    }
+
+    /// The `cheby.toml` of a single-file test: the package
+    /// [`PACKAGE_NAME`], with the capabilities of `@capabilities` (D-2637).
+    #[must_use]
+    pub fn manifest(&self) -> String {
+        crate::ui::manifest_text(PACKAGE_NAME, &self.capabilities)
     }
 
     /// Whether the trial is ignored on a platform where the harness skips
@@ -470,6 +475,23 @@ pub const PROBE_PREFIX: &str = "probe_";
 /// The file of a checkout that holds std, which marks it as one (D-1699),
 /// as path components below the checkout.
 pub const CHECKOUT_MARKER: [&str; 4] = ["crates", "cheby_driver", "src", "std_lib.rs"];
+
+/// The codes of `@newErrors`, each an error's code such as E0044.
+fn parse_new_errors(value: &str) -> Result<Vec<String>, String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .map(|code| {
+            if is_code(code) {
+                Ok(code.to_owned())
+            } else {
+                Err(format!(
+                    "@newErrors: `{code}` is not an error's code such as E0044"
+                ))
+            }
+        })
+        .collect()
+}
 
 /// Whether `code` reads as an error's code: `E` and four digits. The
 /// applied-edit check compares errors only (D-1676), so a warning's code

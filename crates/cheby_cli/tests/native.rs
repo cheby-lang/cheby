@@ -26,7 +26,7 @@ const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The package's manifest: native only, one C source.
-const MANIFEST: &str = "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n\
+const MANIFEST: &str = "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n\
                         [native]\nsources = [\"src/twice.c\"]\n";
 
 /// A C function that uses no `cheby.h` function.
@@ -151,7 +151,7 @@ fn native_pkg_libraries_only() {
         &[
             (
                 "cheby.toml",
-                "name = \"cube\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n\
+                "name = \"cube\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n\
                  [native]\nlibraries = [\"m\"]\n",
             ),
             (
@@ -188,7 +188,7 @@ fn native_pkg_missing_symbols_same_under_run_and_build() {
         &[
             (
                 "cheby.toml",
-                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n\
+                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n\
                  [native]\nsources = [\"src/present.c\"]\n",
             ),
             (
@@ -412,7 +412,7 @@ fn values_package(dir: &Path) -> PathBuf {
         &[
             (
                 "cheby.toml",
-                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n\
+                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n\
                  [native]\nsources = [\"src/values.c\"]\n",
             ),
             ("src/values.c", VALUES_C),
@@ -560,7 +560,7 @@ fn blocking_package(dir: &Path) -> PathBuf {
         &[
             (
                 "cheby.toml",
-                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n\
+                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n\
                  [native]\nsources = [\"src/pool.c\"]\n",
             ),
             ("src/pool.c", BLOCKING_C),
@@ -605,7 +605,7 @@ fn native_ext_result_is_reported_again_on_a_warm_cache() {
         &[
             (
                 "cheby.toml",
-                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
+                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
             ),
             (
                 "src/main.cheby",
@@ -639,7 +639,7 @@ fn native_ext_result_is_reported_again_on_a_warm_cache() {
 
 /// D-1288's package: native only, one C source that collects three entries
 /// in the section `app_reg`.
-const REGISTRY_MANIFEST: &str = "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n\
+const REGISTRY_MANIFEST: &str = "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n\
                                  [native]\nsources = [\"src/registry.c\"]\n";
 
 /// The module that binds the C function.
@@ -813,7 +813,7 @@ fn run_kept_sender(dir: &Path, main: &str) -> [RunOutput; 2] {
         &[
             (
                 "cheby.toml",
-                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n\
+                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n\
                  [native]\nsources = [\"src/kept.c\"]\n",
             ),
             ("src/kept.c", KEPT_SENDER_C),

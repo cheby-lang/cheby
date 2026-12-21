@@ -2,6 +2,7 @@
 // @command: build
 // @milestone: M3
 // @decisions: D-943
+// @capabilities: foreign
 //! `cheby build` links a program whose only missing native symbol is named
 //! by a function that nothing calls (§12.5.1): the function's module is
 //! compiled whole, and the program object defines a hidden stub of that

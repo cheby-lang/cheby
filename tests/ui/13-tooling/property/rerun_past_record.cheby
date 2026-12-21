@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1806, D-1963, D-1989, D-2061
+// @capabilities: file-read, file-write
 //! A case whose confirming run draws past its record is not deterministic. A
 //! counter in a file made outside the property makes every other run draw,
 //! and every run fails, so the run that confirms a case that did not draw

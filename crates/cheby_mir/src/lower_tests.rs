@@ -172,6 +172,7 @@ fn fn_sig(params: &[Ty], ret: Ty) -> ItemSig {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
         contract: None,
     })
 }

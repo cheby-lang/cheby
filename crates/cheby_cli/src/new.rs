@@ -29,8 +29,9 @@ pub(crate) struct Extras {
 }
 
 /// The `cheby.toml` of a new package `name` (D-097); a program's names no
-/// kind (D-1851), and with `docs` the table `[doc]` names the directory of
-/// the pages (D-2443).
+/// kind (D-1851), every package declares that it reaches nothing yet with
+/// `capabilities = []` (D-2500, D-2638), and with `docs` the table `[doc]`
+/// names the directory of the pages (D-2443).
 pub(crate) fn manifest(name: &str, kind: Kind, docs: bool) -> String {
     let kind = match kind {
         Kind::Program => "",
@@ -41,7 +42,7 @@ pub(crate) fn manifest(name: &str, kind: Kind, docs: bool) -> String {
     } else {
         ""
     };
-    format!("name = \"{name}\"\nversion = \"0.1.0\"\n{kind}{docs}")
+    format!("name = \"{name}\"\nversion = \"0.1.0\"\n{kind}capabilities = []\n{docs}")
 }
 
 /// The `src/main.cheby` of a new package `name`: a `//!` comment and a
@@ -309,7 +310,7 @@ mod tests {
     fn cheby_new_skeleton_texts() {
         assert_eq!(
             manifest("my_app", Kind::Program, false),
-            "name = \"my_app\"\nversion = \"0.1.0\"\n"
+            "name = \"my_app\"\nversion = \"0.1.0\"\ncapabilities = []\n"
         );
         assert_eq!(
             main_source("my_app"),
@@ -378,7 +379,7 @@ mod tests {
         let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
         assert_eq!(
             read("cheby.toml"),
-            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n\n\
+            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\ncapabilities = []\n\n\
              [doc]\noutput = \"docs\"\n"
         );
         let page = read("docs/index.html");
@@ -419,7 +420,7 @@ mod tests {
         let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
         assert_eq!(
             read("cheby.toml"),
-            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n"
+            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\ncapabilities = []\n"
         );
         assert_eq!(read("src/main.cheby"), library_source("geometry"));
     }

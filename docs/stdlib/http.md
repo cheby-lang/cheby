@@ -85,6 +85,7 @@ The client reads the rest of a URL as that parser reads an `http` or `https` URL
 - An IPv4 address is written in four decimal parts, so the shorthand `127.1` becomes `127.0.0.1`, and an IPv6 address is lower-cased and compressed, as that parser writes them. `host` names the address in that form, and `net::connect` gets it, on every target (D-2276). A host whose last part is a number and that is not an IPv4 address, such as `256.0.0.1`, `1.2.3.4.5` or `example.1`, is an invalid URL, as for that parser (D-2304).
 - An empty port means none, and the scheme's own port is left out of `host`.
 
+- **Capability:** `net-connect`.
 - **Fails:** `Err` for which [`is_invalid_url`](#is_invalid_url) holds when `url` is not such a URL, including a relative one or one with a user name. `Err` with an IO failure ([`io_error`](#io_error)) when the host cannot be found, the connection is refused or reset, or the operating system fails otherwise. `Err` for which [`is_tls`](#is_tls) holds when an HTTPS connection cannot be secured, [`is_invalid_response`](#is_invalid_response) when the server's answer is not HTTP/1.1, its head is over 64 KiB or its body is not valid UTF-8 (D-1074), and [`is_too_many_redirects`](#is_too_many_redirects) after 10 redirects in a row.
 - **Cost:** O(n) in the size of the response, plus the network. Informative.
 
@@ -174,6 +175,7 @@ pub fn send(method: Method, url: String, headers: List<(String, String)>, body: 
 
 Sends a request with `method`, `headers` and `body` to `url`, and returns the final response, after following redirects. The client sets `host`, `content-length` and `connection` itself and ignores those names in `headers`. It also sends `user-agent: cheby` and `accept: */*` unless `headers` names them. `body` is sent as UTF-8. An empty `body` sends no `content-length` for `GET`, `HEAD`, `DELETE` and `OPTIONS`. The head is the request line, then `host`, then the caller's headers in order, with names in lower case and values without the spaces and tabs around them, then `accept` and `user-agent` when `headers` does not name them, then `content-length` when it is sent, and last `connection: close` (D-1247). The function is not named `request`, because the module needs a parameter of that name (D-051, D-1009).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get), and `Err` for which [`is_invalid_header`](#is_invalid_header) holds when a header name is not an HTTP token, a value contains a line break or U+0000, or the method of `Other` is not a token. Invalid headers are found before any connection is made.
 - **Cost:** O(n) in the size of the request and the response, plus the network. Informative.
 
@@ -207,6 +209,7 @@ pub fn head(url: String) -> Result<Response, Error>
 
 Sends a `HEAD` request for `url` and returns the final response, after following redirects. It is `send(Head, url, [], "")` (D-1604). The response's body is empty.
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -220,6 +223,7 @@ pub fn post(url: String, headers: List<(String, String)>, body: String) -> Resul
 
 Sends a `POST` request with `headers` and `body` to `url`, and returns the final response, after following redirects. It is `send(Post, url, headers, body)` (D-1604). A caller that posts JSON names its `content-type` in `headers`.
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`send`](#send).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -233,6 +237,7 @@ pub fn put(url: String, headers: List<(String, String)>, body: String) -> Result
 
 Sends a `PUT` request with `headers` and `body` to `url`, and returns the final response, after following redirects. It is `send(Put, url, headers, body)` (D-1604).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`send`](#send).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -246,6 +251,7 @@ pub fn patch(url: String, headers: List<(String, String)>, body: String) -> Resu
 
 Sends a `PATCH` request with `headers` and `body` to `url`, and returns the final response, after following redirects. It is `send(Patch, url, headers, body)` (D-1604).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`send`](#send).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -297,6 +303,7 @@ pub fn delete(url: String) -> Result<Response, Error>
 
 Sends a `DELETE` request for `url` and returns the final response, after following redirects. It is `send(Delete, url, [], "")` (D-1604). A `DELETE` that needs headers, such as `authorization`, goes through [`send`](#send).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -310,6 +317,7 @@ pub fn options(url: String) -> Result<Response, Error>
 
 Sends an `OPTIONS` request for `url` and returns the final response, after following redirects. It is `send(Options, url, [], "")` (D-1604).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -329,6 +337,7 @@ pub fn serve(port: Int, handler: fn(Request) -> Response) -> Result<Nil, Error>
 
 Listens on `port` on every interface, and answers each request with `handler`, as [`serve_on`](#serve_on) does. It listens on `::` and accepts IPv4 connections on the same socket, or on `0.0.0.0` when listening on `::` fails because the host has no IPv6: the address family is not supported, or `::` cannot be assigned. Any other failure of listening is returned (D-1015, D-1239). It returns only when listening fails, or accepting fails in a way that does not pass. 030 calls it with the port from `PORT`.
 
+- **Capability:** `net-listen`.
 - **Fails:** `Err` with an IO failure ([`io_error`](#io_error)) for which `io::is_invalid_input` holds when `port` is outside 0 to 65535, `io::is_address_in_use` when the port is taken, and `io::is_permission_denied` when the program may not use it, and for every other failure of the operating system in listening or accepting.
 - **Cost:** per request, O(n) in the size of the request and the response, plus `handler`. Informative.
 

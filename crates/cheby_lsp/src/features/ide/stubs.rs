@@ -402,6 +402,7 @@ fn stub_actions(cx: &FixCx<'_>, path: &Path, err: &Unsatisfied) -> Vec<Action> {
         | Reason::LessVisible { .. }
         | Reason::KeyFunction { .. }
         | Reason::CallSiteFunction { .. }
+        | Reason::GatedFunction { .. }
         | Reason::HomeNotInDeps { .. }
         | Reason::NoModule
         | Reason::Param { .. }
@@ -966,6 +967,7 @@ fn visibility_fixes(cx: &FixCx<'_>, diagnostic: &PlainDiagnostic) -> Vec<VisFix>
                 Reason::Missing { .. }
                 | Reason::KeyFunction { .. }
                 | Reason::CallSiteFunction { .. }
+                | Reason::GatedFunction { .. }
                 | Reason::Signature { .. }
                 | Reason::HomeNotInDeps { .. }
                 | Reason::NoModule

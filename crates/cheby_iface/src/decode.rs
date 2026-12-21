@@ -34,7 +34,7 @@
 use std::fmt;
 
 use cheby_diag::{FileId, Span, TextRange, TextSize};
-use cheby_package::{ModulePath, Target, Targets};
+use cheby_package::{Capability, ModulePath, Target, Targets};
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -430,6 +430,7 @@ enum RawSig<'a> {
         kernel: Option<&'a str>,
         /// The file, the name and whether it is `@async`.
         js_kernel: Option<(&'a str, &'a str, bool)>,
+        capability: Option<Capability>,
         contract: Option<RawContract<'a>>,
     },
     Type {
@@ -782,6 +783,14 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let capability = if self.bool()? {
+            Some(
+                Capability::parse(self.str()?)
+                    .ok_or(DecodeError::Malformed("an unknown capability"))?,
+            )
+        } else {
+            None
+        };
         let contract = if self.bool()? {
             Some(self.contract()?)
         } else {
@@ -797,6 +806,7 @@ impl<'a> Reader<'a> {
             call_site_counts,
             kernel,
             js_kernel,
+            capability,
             contract,
         })
     }
@@ -1202,6 +1212,7 @@ impl Resolver<'_, '_> {
                 call_site_counts,
                 kernel,
                 js_kernel,
+                capability,
                 contract,
             } => ItemSig::Fn(FnSig {
                 generics: self.generics(generics)?,
@@ -1227,6 +1238,7 @@ impl Resolver<'_, '_> {
                         is_async,
                     })
                 }),
+                capability: *capability,
                 contract: contract.as_ref().map(|c| Box::new(self.contract(c))),
             }),
             RawSig::Type {

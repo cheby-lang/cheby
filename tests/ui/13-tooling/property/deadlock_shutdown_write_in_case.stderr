@@ -1,9 +1,9 @@
-panicked at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:18:10:
+panicked at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:19:10:
 property failed after 1 case, shrunk in 1 run
 all fibers are blocked
-  blocked in net::write_bytes at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:23:46
-  blocked in net::shutdown_write at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:24:47
-  blocked in net::read_bytes at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:25:44
-  blocked in net::read_bytes at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:26:45
-  blocked in fiber::join at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:27:13
+  blocked in net::write_bytes at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:24:46
+  blocked in net::shutdown_write at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:25:47
+  blocked in net::read_bytes at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:26:44
+  blocked in net::read_bytes at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:27:45
+  blocked in fiber::join at tests/ui/13-tooling/property/deadlock_shutdown_write_in_case.cheby:28:13
 seed: 0  replay: AQEC7JDp5tzZkw7J-efxtdafBwA

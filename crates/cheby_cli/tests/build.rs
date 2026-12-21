@@ -43,13 +43,23 @@ fn example_001() -> PathBuf {
 
 /// A package `name` in `dir` with `src/main.cheby` holding `main`.
 fn package(dir: &Path, name: &str, main: &str) -> PathBuf {
+    package_with(dir, name, &[], main)
+}
+
+/// [`package`], whose manifest declares `capabilities` (D-2637).
+fn package_with(dir: &Path, name: &str, capabilities: &[&str], main: &str) -> PathBuf {
     let root = dir.join(name);
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(
-        root.join("cheby.toml"),
-        format!("name = \"{name}\"\nversion = \"0.1.0\"\n"),
-    )
-    .unwrap();
+    let names: Vec<String> = capabilities.iter().map(|c| format!("\"{c}\"")).collect();
+    let manifest = if names.is_empty() {
+        format!("name = \"{name}\"\nversion = \"0.1.0\"\n")
+    } else {
+        format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\ncapabilities = [{}]\n",
+            names.join(", ")
+        )
+    };
+    std::fs::write(root.join("cheby.toml"), manifest).unwrap();
     std::fs::write(root.join("src/main.cheby"), main).unwrap();
     root
 }
@@ -1408,7 +1418,7 @@ fn build_cache_native_objects_from_the_cache() {
     let tmp = FreshDir::create("cheby-build-cache-native").unwrap();
     let root = package_files(
         tmp.path(),
-        "targets = [\"native\"]\n\n[native]\nsources = [\"src/twice.c\"]\n",
+        "targets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/twice.c\"]\n",
         &[
             (
                 "twice.c",
@@ -1793,7 +1803,18 @@ const KERNELS_MAIN: &str = "//! Reaches the kernels of fibers, channels, selecto
 fn build_links_no_case_code_from_any_kernel() {
     let tmp = FreshDir::create("cheby-build-no-case-kernels").unwrap();
     let mut roots = vec![(
-        package(tmp.path(), "kernels", KERNELS_MAIN),
+        package_with(
+            tmp.path(),
+            "kernels",
+            &[
+                "net-connect",
+                "net-listen",
+                "file-read",
+                "file-write",
+                "process",
+            ],
+            KERNELS_MAIN,
+        ),
         String::from("kernels"),
     )];
     for example in [
@@ -1853,7 +1874,7 @@ const PROPERTY_NET_MAIN: &str = "//! A property, and a listener outside it, run 
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_links_case_network_with_property() {
     let tmp = FreshDir::create("cheby-build-case-net").unwrap();
-    let root = package(tmp.path(), "listener", PROPERTY_NET_MAIN);
+    let root = package_with(tmp.path(), "listener", &["net-listen"], PROPERTY_NET_MAIN);
     let (_, exe) = built(&root, tmp.path(), "listener");
     let network = runtime_functions_marked(&exe, |name| {
         names_case_code(name) && name.contains("4case3net")

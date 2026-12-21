@@ -43,7 +43,7 @@ use cheby_iface::{
     DefId, DefIndex, DefKind, DepView, Globals, Ice, IndexVec, ModuleId, ModuleTable, Name,
     PackageId, ParamIdx, Vis,
 };
-use cheby_package::Targets;
+use cheby_package::{Capability, Targets};
 use cheby_syntax::{NodeId, SyntaxTree};
 use rustc_hash::FxHashMap;
 
@@ -225,6 +225,11 @@ pub struct ItemAttrs {
     /// satisfying an interface, and an operator it implements calls the
     /// constructor too (D-2519). Only with [`Self::call_site`].
     pub call_site_counts: bool,
+    /// The capability named by the standard library's
+    /// `@std_capability("name")` on a function, with the attribute's span:
+    /// a name that resolves to the function needs it, and the function
+    /// never counts toward an interface (D-2503, D-2504).
+    pub capability: Option<(Capability, Span)>,
 }
 
 impl Default for ItemAttrs {
@@ -241,6 +246,7 @@ impl Default for ItemAttrs {
             initializer: None,
             call_site: None,
             call_site_counts: false,
+            capability: None,
         }
     }
 }

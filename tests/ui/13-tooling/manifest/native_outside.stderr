@@ -1,7 +1,7 @@
 error[E0036]: the C source `../shared/ffi.c` is outside the package
- --> tests/ui/13-tooling/manifest/native_outside/cheby.toml:5:12
+ --> tests/ui/13-tooling/manifest/native_outside/cheby.toml:6:12
   |
-5 | sources = ["../shared/ffi.c"]
+6 | sources = ["../shared/ffi.c"]
   |            ^^^^^^^^^^^^^^^^^
   |
   = note: a C source must stay inside the package once `..` and symbolic links are resolved

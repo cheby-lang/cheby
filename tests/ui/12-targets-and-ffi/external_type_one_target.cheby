@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-056, D-141
+// @capabilities: foreign
 //! A type marked `@target(native)` exists only on native, so the
 //! signature of a function that exists on both targets cannot name it.
 

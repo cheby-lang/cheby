@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-030, D-461
+// @capabilities: foreign
 //! An item has at most one `@external` per target.
 
 @external(native, "app_first")

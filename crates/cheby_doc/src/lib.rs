@@ -318,7 +318,7 @@ pub fn render_text(found: &Found<'_>) -> String {
 }
 
 /// An item in short: its signature, the first sentence of its doc comment,
-/// and that it is deprecated.
+/// that it is deprecated, and the capability it needs (D-2503).
 fn short(out: &mut String, item: &ApiItem, signature: &str) {
     let _ = writeln!(out, "{signature}");
     if let Some(sentence) = item.doc.as_deref().and_then(first_sentence) {
@@ -327,10 +327,14 @@ fn short(out: &mut String, item: &ApiItem, signature: &str) {
     if let Some(message) = &item.deprecated {
         let _ = writeln!(out, "    deprecated: {message}");
     }
+    if let Some(capability) = item.capability {
+        let _ = writeln!(out, "    capability: {capability}");
+    }
 }
 
 /// An item in full: its path, its signature, its whole doc comment, and
-/// below it that it is deprecated and the targets it is limited to.
+/// below it that it is deprecated, the targets it is limited to, and the
+/// capability it needs (D-2503, D-2635).
 fn full(out: &mut String, hit: Hit<'_>) {
     let item = hit.item;
     let _ = writeln!(
@@ -343,7 +347,7 @@ fn full(out: &mut String, hit: Hit<'_>) {
         indented(out, doc, "  ");
     }
     let targets = targets(item);
-    if item.deprecated.is_some() || targets.len() < 2 {
+    if item.deprecated.is_some() || targets.len() < 2 || item.capability.is_some() {
         out.push('\n');
     }
     if let Some(message) = &item.deprecated {
@@ -351,6 +355,9 @@ fn full(out: &mut String, hit: Hit<'_>) {
     }
     if targets.len() < 2 {
         let _ = writeln!(out, "  targets: {}", targets.join(", "));
+    }
+    if let Some(capability) = item.capability {
+        let _ = writeln!(out, "  capability: {capability}");
     }
 }
 
@@ -417,9 +424,10 @@ const fn kind_name(kind: DefKind) -> &'static str {
 /// `found` as JSON Lines, for `--format json` (D-1944, D-1947): a module is
 /// `{"type":"module","path":…,"origin":…,"doc":…}` and an item
 /// `{"type":"item","module":…,"name":…,"kind":…,"signature":…,"doc":…,
-/// "deprecated":…,"targets":[…]}`, with `doc` and `deprecated` left out when
-/// the item has none. A module is followed by the items its text form
-/// lists, each with its whole doc comment.
+/// "deprecated":…,"targets":[…],"capability":…}`, with `doc`, `deprecated`
+/// and `capability` left out when the item has none (D-2635). A module is
+/// followed by the items its text form lists, each with its whole doc
+/// comment.
 #[must_use]
 pub fn render_json(found: &Found<'_>) -> String {
     let mut out = String::new();
@@ -448,6 +456,9 @@ pub fn render_json(found: &Found<'_>) -> String {
         }
         let targets: Vec<String> = targets(item).into_iter().map(json_string).collect();
         fields.push(("targets", format!("[{}]", targets.join(","))));
+        if let Some(capability) = item.capability {
+            fields.push(("capability", json_string(capability.as_str())));
+        }
         out.push_str(&render_json_object("item", &fields));
     };
     match found {
@@ -481,7 +492,7 @@ pub fn render_json(found: &Found<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use cheby_driver::analysis::Targets;
+    use cheby_driver::analysis::{Capability, Targets};
 
     use super::*;
 
@@ -493,6 +504,7 @@ mod tests {
             doc: (!doc.is_empty()).then(|| doc.to_owned()),
             deprecated: None,
             targets: Targets::ALL,
+            capability: None,
         }
     }
 
@@ -808,6 +820,51 @@ pub fn fold<T, A>(…) -> A
   deprecated: use `fold_left`
   targets: native
 "
+        );
+    }
+
+    /// The entry of a gated function names its capability, in full, in
+    /// short and in JSON (D-2503, D-2635).
+    #[test]
+    fn a_gated_function_names_its_capability() {
+        let mut open = item(
+            "open",
+            DefKind::Fn,
+            "pub fn open(path: String) -> Result<File, io::Error>",
+            "Opens a file for reading.",
+        );
+        open.capability = Some(Capability::FileRead);
+        let index = ApiIndex {
+            modules: vec![module("std::file", ApiOrigin::Std, "Files.", vec![open])],
+        };
+        assert_eq!(
+            render_text(&lookup(&index, "file::open").unwrap()),
+            "std::file::open
+
+pub fn open(path: String) -> Result<File, io::Error>
+
+  Opens a file for reading.
+
+  capability: file-read
+"
+        );
+        assert_eq!(
+            render_text(&lookup(&index, "std::file").unwrap()),
+            "std::file
+
+  Files.
+
+pub fn open(path: String) -> Result<File, io::Error>
+    Opens a file for reading.
+    capability: file-read
+"
+        );
+        assert_eq!(
+            render_json(&lookup(&index, "file::open").unwrap()),
+            "{\"type\":\"item\",\"module\":\"std::file\",\"name\":\"open\",\"kind\":\"fn\",\
+             \"signature\":\"pub fn open(path: String) -> Result<File, io::Error>\",\
+             \"doc\":\"Opens a file for reading.\",\"targets\":[\"native\",\"js\"],\
+             \"capability\":\"file-read\"}\n"
         );
     }
 

@@ -23,6 +23,12 @@
 //! - `[dependencies]`: a git URL with a tag or a commit (D-097, D-1879), or
 //!   a path that names a directory with a manifest (D-1862).
 //! - `[overrides]`: directories that replace git packages (D-1865).
+//! - `capabilities`: optional, a list of the seven names of D-2497, none
+//!   twice; none by default (D-2508).
+//! - `[grants]`: git URLs in the forms of D-1879, each with a list in the
+//!   form of `capabilities`. Two keys with one canonical URL (D-468) are
+//!   E0036. Only the root's table applies, which this crate does not
+//!   decide; every manifest's is checked (D-2499).
 //! - `[native]`: the package's native code (D-940, §12.5.4), `sources`
 //!   (C files by package-relative path) and `libraries` (names the linker
 //!   takes after `-l`). A source must end in `.c`, and [`Manifest::load`]
@@ -45,6 +51,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::PackageError;
+use crate::capability::{Capabilities, Capability};
 use crate::names::{is_valid_name, suggest_name};
 use crate::url::{GitUrl, is_valid_rev, is_valid_tag};
 
@@ -72,6 +79,16 @@ pub struct Manifest {
     /// `[overrides]`, in manifest order. Only the root package's apply
     /// (D-1860).
     pub overrides: Vec<Override>,
+    /// `capabilities`: what the package's own code may reach (§7.8,
+    /// D-2496, D-2508). Empty without the key.
+    pub capabilities: Capabilities,
+    /// Each capability of [`Manifest::capabilities`] with the span of its
+    /// string in `cheby.toml`, in manifest order, a repeated one once, for
+    /// the warning on a capability that the code never uses (D-2512).
+    pub capability_spans: Vec<(Capability, Span)>,
+    /// `[grants]`, in manifest order, without the entries that have an
+    /// error. Only the root package's apply (D-2499).
+    pub grants: Vec<Grant>,
     /// `[const-eval] time-limit`: the wall-clock time one constant's
     /// evaluation may take (D-536); [`Manifest::DEFAULT_TIME_LIMIT`] when
     /// not given.
@@ -199,6 +216,17 @@ impl fmt::Display for GitReference {
             Self::Rev(rev) => write!(f, "rev:{rev}"),
         }
     }
+}
+
+/// One entry of `[grants]` (D-2499, D-2508): the capabilities that the
+/// packages of a git URL may declare, every major of it, when the manifest
+/// is the root's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub git: GitUrl,
+    pub capabilities: Capabilities,
+    /// The span of the URL in `cheby.toml`.
+    pub span: Span,
 }
 
 /// One entry of `[overrides]` (D-1860, D-1865): the directory that replaces
@@ -671,7 +699,12 @@ const MEMORY_UNITS: &[(&str, u64)] = &[("KiB", 1 << 10), ("MiB", 1 << 20), ("GiB
 /// The top-level keys, in the order §13.3 lists them, for help lines
 /// (D-444, D-940).
 const KNOWN_KEYS: &str = "`name`, `version`, `description`, `licences`, `kind`, `targets`, \
-     `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`";
+     `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, \
+     `[runtime]` and `[native]`";
+
+/// The help line of an unknown capability (D-2497).
+const CAPABILITY_NAMES: &str = "the capabilities are `\"net-connect\"`, `\"net-listen\"`, \
+     `\"file-read\"`, `\"file-write\"`, `\"process\"`, `\"env\"` and `\"foreign\"`";
 
 /// The help line of an unknown key in `[doc]` (D-2441).
 const DOC_KEYS: &str = "the only key is `output`";
@@ -701,6 +734,8 @@ impl Reader<'_> {
         let mut dependencies = Vec::new();
         let mut dependency_keys = Vec::new();
         let mut overrides = Vec::new();
+        let mut capabilities = (Capabilities::NONE, Vec::new());
+        let mut grants = Vec::new();
         let mut time_limit = Manifest::DEFAULT_TIME_LIMIT;
         let mut memory_limit = Manifest::DEFAULT_MEMORY_LIMIT;
         let mut fiber_stack = Manifest::DEFAULT_FIBER_STACK;
@@ -719,6 +754,8 @@ impl Reader<'_> {
                 "doc" => doc_output = self.doc(value),
                 "const-eval" => self.const_eval(value, &mut time_limit, &mut memory_limit),
                 "overrides" => overrides = self.overrides(value),
+                "capabilities" => capabilities = self.capabilities(value, "`capabilities`"),
+                "grants" => grants = self.grants(value),
                 "runtime" => self.runtime(value, &mut fiber_stack, &mut main_stack),
                 "dependencies" => {
                     (dependencies, dependency_keys) = self.dependencies(value);
@@ -777,6 +814,9 @@ impl Reader<'_> {
             dependencies,
             missing: std::mem::take(&mut self.missing),
             overrides,
+            capabilities: capabilities.0,
+            capability_spans: capabilities.1,
+            grants,
             const_eval_time_limit: time_limit,
             const_eval_memory_limit: memory_limit,
             fiber_stack,
@@ -1359,6 +1399,104 @@ impl Reader<'_> {
         } else {
             GitReference::Rev(text)
         })
+    }
+
+    /// A list of capabilities (D-2508), `what` in messages: the set, and
+    /// each name with its span, a repeated one once. Reports a value that
+    /// is not a list, an item that is not a string, an unknown name and a
+    /// repeated one, and leaves each out.
+    fn capabilities(
+        &mut self,
+        value: &Spanned<DeValue<'_>>,
+        what: &str,
+    ) -> (Capabilities, Vec<(Capability, Span)>) {
+        let Some(items) = value.get_ref().as_array() else {
+            self.wrong_type(value, what, "a list of capabilities");
+            return (Capabilities::NONE, Vec::new());
+        };
+        let mut set = Capabilities::NONE;
+        let mut spans = Vec::new();
+        for item in items {
+            let Some(text) = item.get_ref().as_str() else {
+                self.wrong_type(item, "a capability", "a string");
+                continue;
+            };
+            let Some(capability) = Capability::parse(text) else {
+                self.unknown_capability(text, item.span());
+                continue;
+            };
+            if set.insert(capability) {
+                spans.push((capability, span(self.file, item.span())));
+            } else {
+                let diag = self.diag(
+                    format!("capability `{text}` is listed twice in {what}"),
+                    item.span(),
+                    "",
+                );
+                self.push(diag);
+            }
+        }
+        (set, spans)
+    }
+
+    /// E0036 for `text`, which is no capability, with the name it most
+    /// likely means: `net` and `file` are split by direction (D-2497).
+    fn unknown_capability(&mut self, text: &str, at: Range<usize>) {
+        let help = match (text, Capability::near(text)) {
+            (_, Some(near)) => format!("write `\"{near}\"`"),
+            ("net" | "network", None) => {
+                "the network is split by direction: `\"net-connect\"` and `\"net-listen\"`"
+                    .to_owned()
+            }
+            ("file" | "files" | "fs", None) => {
+                "files are split by direction: `\"file-read\"` and `\"file-write\"`".to_owned()
+            }
+            _ => CAPABILITY_NAMES.to_owned(),
+        };
+        let diag = self
+            .diag(format!("unknown capability `{text}`"), at, "")
+            .with_help(help);
+        self.push(diag);
+    }
+
+    /// `[grants]` (D-2499, D-2508): a git URL in the forms of D-1879 to a
+    /// list of capabilities, each URL once (D-468).
+    fn grants(&mut self, value: &Spanned<DeValue<'_>>) -> Vec<Grant> {
+        let Some(table) = value.get_ref().as_table() else {
+            self.wrong_type(value, "`grants`", "a table");
+            return Vec::new();
+        };
+        let mut out: Vec<Grant> = Vec::new();
+        for (key, value) in table {
+            let git = self.git_url(key.get_ref().as_ref(), key.span());
+            let what = match &git {
+                Some(git) => format!("the grant of `{}`", git.canonical()),
+                None => "a grant".to_owned(),
+            };
+            let (capabilities, _) = self.capabilities(value, &what);
+            let Some(git) = git else {
+                continue;
+            };
+            if let Some(first) = out.iter().find(|g| g.git.canonical() == git.canonical()) {
+                let diag = self
+                    .diag(
+                        format!("`{}` is granted twice", git.canonical()),
+                        key.span(),
+                        "",
+                    )
+                    .with_secondary(first.span, "first granted here")
+                    .with_note("two URLs with one canonical form name one package")
+                    .with_help("merge the two lists into one grant");
+                self.push(diag);
+                continue;
+            }
+            out.push(Grant {
+                git,
+                capabilities,
+                span: span(self.file, key.span()),
+            });
+        }
+        out
     }
 
     /// `[overrides]` (D-1860, D-1865).

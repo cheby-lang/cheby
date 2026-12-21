@@ -1,0 +1,30 @@
+// @mode: check-fail
+// @decisions: D-2504, D-2636
+// @milestone: M6
+//! A gated function of std never counts toward an interface, so
+//! `process::Command` does not satisfy one through `process::run`, by an
+//! interface call or a bound: the call would reach the process without
+//! naming the function, and so without its capability (§8.2).
+
+import std::io
+import std::process
+
+interface Runs {
+  fn run(Self) -> Result<process::Status, io::Error>
+}
+
+fn generic<T: Runs>(x: T) -> Result<process::Status, io::Error> {
+  Runs::run(x)
+}
+
+fn direct() -> Result<process::Status, io::Error> {
+  Runs::run(process::command("true", []))
+}
+
+fn bounded() -> Result<process::Status, io::Error> {
+  generic(process::command("true", []))
+}
+
+fn main() {
+  assert direct() == bounded()
+}

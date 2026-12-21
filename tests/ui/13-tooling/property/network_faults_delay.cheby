@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1836, D-1843, D-2216, D-2220, D-2234
+// @capabilities: net-connect, net-listen
 //! A reader that gives up after half a second of the case's clock. Inside
 //! `property::with_network_faults` a delivered piece may arrive up to 60 s late, so the read under
 //! `fiber::timeout` times out, and the property fails. The case's clock moves only when its timers

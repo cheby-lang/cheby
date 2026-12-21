@@ -1,35 +1,35 @@
 error[E0045]: `@blocking` is not allowed on a function
-  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:14:1
+  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:15:1
    |
-14 | @blocking
+15 | @blocking
    | ^^^^^^^^^
    |
    = help: `@blocking` applies to functions with an `@external` attribute
 
 error[E0045]: `@async` is not allowed on a function
-  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:20:1
+  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:21:1
    |
-20 | @async
+21 | @async
    | ^^^^^^
    |
    = help: `@async` applies to functions with an `@external(js, …)` attribute
 
 error[E0045]: `@blocking` takes no arguments
-  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:24:1
+  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:25:1
    |
-24 | @blocking()
+25 | @blocking()
    | ^^^^^^^^^^^
 
 error[E0045]: `@async` takes no arguments
-  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:28:1
+  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:29:1
    |
-28 | @async(js)
+29 | @async(js)
    | ^^^^^^^^^^
 
 error[E0045]: `@blocking` is not allowed on a type
-  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:31:1
+  --> tests/ui/04-declarations/attributes/blocking_and_async.cheby:32:1
    |
-31 | @blocking
+32 | @blocking
    | ^^^^^^^^^
    |
    = help: `@blocking` applies to functions with an `@external` attribute

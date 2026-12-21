@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-461
+// @capabilities: foreign
 //! `@external` is allowed only on functions and on types without a body.
 
 @external(native, "app_point")

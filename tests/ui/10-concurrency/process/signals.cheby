@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1913, D-1910
+// @capabilities: process
 //! `terminate` and `kill` reach the child, and `wait` reports the signal; a later `wait` returns
 //! the same status. A cancelled `wait` takes nothing, so the child runs on. A signal to a child that
 //! has ended is `Ok(Nil)` (§10.8).

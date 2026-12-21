@@ -182,7 +182,7 @@ fn a_package_of_js_runs_there_without_the_flag() {
     let Some(package) = Package::new(&[
         (
             "cheby.toml",
-            "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"js\"]\n",
+            "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"js\"]\ncapabilities = [\"foreign\"]\n",
         ),
         (
             "src/main.cheby",

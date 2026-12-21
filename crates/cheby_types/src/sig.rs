@@ -27,10 +27,10 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
-    ConstSig, ContractSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics,
-    Ice, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel,
-    ModuleInterface, Name, PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind,
-    TypeHooks, builtin, interface_hash, sym,
+    Capability, ConstSig, ContractSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam,
+    Generics, Ice, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig,
+    JsKernel, ModuleInterface, Name, PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef,
+    TypeDefKind, TypeHooks, builtin, interface_hash, sym,
 };
 use cheby_resolve::{ItemDef, check_name};
 use cheby_syntax::ast::{
@@ -253,6 +253,7 @@ impl<'a> SigCx<'a> {
             call_site,
             kernel: self.kernel(item),
             js_kernel: self.js_kernel(item),
+            capability: self.capability(item),
             contract,
         }))
     }
@@ -284,6 +285,15 @@ impl<'a> SigCx<'a> {
                 is_async: item.attrs.is_async,
             })
         })
+    }
+
+    /// The capability of a std function's `@std_capability` (D-2503),
+    /// which the resolver accepts only in std ([`FnSig::capability`]).
+    fn capability(&self, item: &ItemDef) -> Option<Capability> {
+        if self.input.package != PackageId::STD {
+            return None;
+        }
+        item.attrs.capability.map(|(capability, _)| capability)
     }
 
     /// The constructor named by `@std_initializer(constructor)` (D-1599)
@@ -488,7 +498,6 @@ impl LoweredFnSig {
     }
 }
 
-/// The function declaration of item `item`.
 /// The signature of a contract's check over `params` (D-2622).
 fn check_fn_sig(generics: Generics, params: Box<[ParamSig]>) -> FnSig {
     FnSig {
@@ -501,6 +510,7 @@ fn check_fn_sig(generics: Generics, params: Box<[ParamSig]>) -> FnSig {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
         contract: None,
     }
 }
@@ -519,6 +529,7 @@ pub(crate) fn clause_text(node: cheby_syntax::SyntaxNode<'_>) -> Box<str> {
         .into()
 }
 
+/// The function declaration of item `item`.
 pub(crate) fn fn_decl<'t>(input: &TypesInput<'t>, item: &ItemDef) -> Result<FnDecl<'t>, Ice> {
     input
         .tree

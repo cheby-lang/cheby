@@ -1,15 +1,15 @@
 error[E0043]: the fields of `Error` are not visible outside its package
-  --> tests/ui/07-modules-and-packages/opacity/opaque_fields.cheby:10:9
+  --> tests/ui/07-modules-and-packages/opacity/opaque_fields.cheby:11:9
    |
-10 |   error.message
+11 |   error.message
    |         ^^^^^^^
    |
    = note: a `pub` type hides its constructors and fields unless it is `pub exposed`
 
 error[E0043]: the fields of `Error` are not visible outside its package
-  --> tests/ui/07-modules-and-packages/opacity/opaque_fields.cheby:14:3
+  --> tests/ui/07-modules-and-packages/opacity/opaque_fields.cheby:15:3
    |
-14 |   io::Error { ..error, message: "renamed" }
+15 |   io::Error { ..error, message: "renamed" }
    |   ^^^^^^^^^
    |
    = note: a `pub` type hides its constructors and fields unless it is `pub exposed`

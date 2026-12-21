@@ -171,9 +171,6 @@ const IDLE: &str = "cheby/idle";
 const CHILD_PROGRESS: &str = "cheby/child/";
 /// Requests the examples group sends per batch.
 const BATCH: usize = 256;
-/// The package name a UI single-file test is copied into, as the UI
-/// harness does, since messages may name it.
-const UI_PACKAGE: &str = "ui_test";
 /// The root module, which parity trials open.
 const ROOT_MODULE: &str = "src/main.cheby";
 
@@ -426,15 +423,12 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes a package of one module, `src/main.cheby`, from `source`.
-fn single_file_package(dir: &Path, name: &str, source: &Path) -> Result<(), String> {
+/// Writes a package of one module, `src/main.cheby`, from `source`, with
+/// `manifest` as its `cheby.toml`.
+fn single_file_package(dir: &Path, manifest: &str, source: &Path) -> Result<(), String> {
     let src = dir.join("src");
     std::fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-    std::fs::write(
-        dir.join("cheby.toml"),
-        format!("name = \"{name}\"\nversion = \"0.0.0\"\n"),
-    )
-    .map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("cheby.toml"), manifest).map_err(|e| e.to_string())?;
     std::fs::copy(source, src.join("main.cheby"))
         .map_err(|e| format!("{}: {e}", source.display()))?;
     Ok(())
@@ -3783,7 +3777,9 @@ fn ui_parity_trial(
             let scratch = Scratch::new(&trial_name)?;
             let prefix = match test.layout {
                 ui::Layout::File => {
-                    single_file_package(scratch.path(), UI_PACKAGE, &test.path)?;
+                    // The UI harness's own manifest, with the test's
+                    // capabilities (D-2637).
+                    single_file_package(scratch.path(), &test.header.manifest(), &test.path)?;
                     None
                 }
                 ui::Layout::Package => {
@@ -4028,7 +4024,7 @@ fn golden_trial(
                 unsaved = case::place_checkout(&env.root, &test, &header, scratch.path())?;
             }
             (Layout::File, false, false) => {
-                single_file_package(scratch.path(), case::PACKAGE_NAME, &test.path)?;
+                single_file_package(scratch.path(), &header.manifest(), &test.path)?;
             }
             (Layout::File, true, false) => loose_file(scratch.path(), &test.path)?,
             (Layout::Package, false, false) => copy_dir(&test.path, scratch.path())?,

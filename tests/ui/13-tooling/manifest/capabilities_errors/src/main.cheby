@@ -1,0 +1,13 @@
+// @mode: check-fail
+// @decisions: D-2497, D-2508, D-2634
+// @milestone: M6
+//! `capabilities` lists the seven names of §7.8, each once. An unknown
+//! name's help names the capability it most likely means, and `net` and
+//! `file` the two of each direction; the rest of the list is still read
+//! (§13.3).
+
+import std::io
+
+fn main() {
+  io::println("hello")
+}

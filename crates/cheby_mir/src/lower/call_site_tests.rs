@@ -81,6 +81,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
         contract: None,
     };
     let here_ty = globals.types.func([Ty::STRING], Ty::NIL);

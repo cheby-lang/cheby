@@ -3,6 +3,7 @@
 // @milestone: M3
 // @decisions: D-943
 // @native-only: its `main` exists only on native
+// @capabilities: foreign
 //! A run reports E0053 only for the native symbols that the externals of
 //! reached functions name (§12.5.1). `unused` names a missing symbol too,
 //! and its module is compiled whole, but nothing calls it, so its symbol

@@ -20,7 +20,7 @@ use cheby_iface::{
     DefId, DefKind, DepView, DisplayCx, Globals, IfaceItem, ModuleId, PackageId, SigOpts,
     item_signature, structure_visible,
 };
-use cheby_package::Targets;
+use cheby_package::{Capability, Targets};
 use cheby_resolve::item_docs;
 use cheby_syntax::SyntaxTree;
 use cheby_syntax::ast::{AstNode, AstToken as _, Item, SourceFile, doc_text, module_doc_text};
@@ -72,6 +72,8 @@ pub struct ApiItem {
     pub deprecated: Option<String>,
     /// The targets it exists on.
     pub targets: Targets,
+    /// The capability that a gated function of std needs (D-2503).
+    pub capability: Option<Capability>,
 }
 
 /// One module with what the package may name in it.
@@ -151,6 +153,7 @@ impl ApiIndex {
                         doc: item.doc.clone(),
                         deprecated: item.deprecated.clone(),
                         targets: item.targets,
+                        capability: item.capability,
                     })
                     .collect(),
             });
@@ -256,6 +259,8 @@ fn read_module(
                 }),
             deprecated: item.deprecated.as_deref().map(str::to_owned),
             targets: item.targets,
+            // Only std carries `@std_capability` (D-2503).
+            capability: None,
         });
     }
     let doc = tree

@@ -312,7 +312,7 @@ fn a_dependency_has_its_own_constant_limits() {
 fn native_library(packages: &Packages, name: &str, symbol: &str, n: u32) {
     packages.write(
         &format!("{name}/cheby.toml"),
-        &format!("name = \"{name}\"\nversion = \"0.1.0\"\nkind = \"library\"\ntargets = [\"native\"]\n\n[native]\nsources = [\"src/{name}.c\"]\n"),
+        &format!("name = \"{name}\"\nversion = \"0.1.0\"\nkind = \"library\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/{name}.c\"]\n"),
     );
     packages.write(
         &format!("{name}/src/{name}.c"),
@@ -334,7 +334,7 @@ fn native_code_of_several_packages() {
     native_library(&packages, "app", "app_number", 3);
     packages.write(
         "app/cheby.toml",
-        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\n[native]\nsources = [\"src/app.c\"]\n\n[dependencies]\none = { path = \"../one\" }\ntwo = { path = \"../two\" }\n",
+        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/app.c\"]\n\n[dependencies]\none = { path = \"../one\" }\ntwo = { path = \"../two\" }\n",
     );
     packages.write(
         "app/src/main.cheby",
@@ -379,7 +379,7 @@ fn native_code_of_two_majors() {
         native_library(&packages, dir, "geo_number", n);
         packages.write(
             &format!("{dir}/cheby.toml"),
-            &format!("name = \"geo\"\nversion = \"{version}\"\nkind = \"library\"\ntargets = [\"native\"]\n\n[native]\nsources = [\"src/{dir}.c\"]\n"),
+            &format!("name = \"geo\"\nversion = \"{version}\"\nkind = \"library\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/{dir}.c\"]\n"),
         );
     }
     packages.write(

@@ -2,16 +2,17 @@
 
 One test per rule, grouped by spec chapter (D-275, [testing.md](../../docs/plan/testing.md#2-ui-tests)). A test is a single `.cheby` file, or a directory holding a whole package when the rule needs several modules or its own `cheby.toml`. Each test starts with `// @key: value` directives:
 
-| Directive      | Meaning                                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@mode`        | `check-pass`, `check-fail`, `parse-fail`, `run-pass` or `run-fail` (required)                                                               |
-| `@decisions`   | decision-log entries the test pins, such as `D-244, D-245`, read by `cargo xtask coverage`                                                  |
-| `@milestone`   | milestone in which the test must pass, `M1` by default                                                                                      |
-| `@exit`        | expected exit code of a `run-fail` test, `101` by default                                                                                   |
-| `@command`     | `test` makes a run test use `cheby test` (D-543), `build` makes it use `cheby build` and run the executable (D-1026); `run` is the default  |
-| `@flags`       | words added after the subcommand in every mode, split at whitespace, such as `--deny-warnings` or `--target js`                             |
-| `@native-only` | why a run test has no trial on JS, such as `the value is past 2^53`: what it pins is a difference of §12.4 or a part that only `native` has |
-| `@profiles`    | `debug, release` adds the trial `<name>@release`, the same goldens under `--release` (D-2608); `debug` is the default                       |
+| Directive       | Meaning                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@mode`         | `check-pass`, `check-fail`, `parse-fail`, `run-pass` or `run-fail` (required)                                                               |
+| `@decisions`    | decision-log entries the test pins, such as `D-244, D-245`, read by `cargo xtask coverage`                                                  |
+| `@milestone`    | milestone in which the test must pass, `M1` by default                                                                                      |
+| `@exit`         | expected exit code of a `run-fail` test, `101` by default                                                                                   |
+| `@command`      | `test` makes a run test use `cheby test` (D-543), `build` makes it use `cheby build` and run the executable (D-1026); `run` is the default  |
+| `@flags`        | words added after the subcommand in every mode, split at whitespace, such as `--deny-warnings` or `--target js`                             |
+| `@native-only`  | why a run test has no trial on JS, such as `the value is past 2^53`: what it pins is a difference of §12.4 or a part that only `native` has |
+| `@profiles`     | `debug, release` adds the trial `<name>@release`, the same goldens under `--release` (D-2608); `debug` is the default                       |
+| `@capabilities` | the capabilities the test's code names, such as `file-read, env`, written into a single-file test's generated `cheby.toml` (D-2637)         |
 
 Goldens sit next to the test: `.stderr` for diagnostics (required for `check-fail` and `parse-fail`) and `.stdout` for program output. `parse-fail` files must also be rejected by `tree-sitter-cheby` (`cargo xtask cross-check`). Record goldens with `cargo xtask bless`.
 
@@ -59,7 +60,7 @@ Input is data, so it sits beside the test like a golden, and `cargo xtask bless`
 
 ## Single-file tests
 
-The harness copies `name.cheby` into a temporary package as `src/main.cheby`, with a generated `cheby.toml` named `ui_test`. Goldens are `name.stderr` and `name.stdout`, and they show the file as `tests/ui/<chapter>/name.cheby`.
+The harness copies `name.cheby` into a temporary package as `src/main.cheby`, with a generated `cheby.toml` named `ui_test` that declares the capabilities of its `@capabilities` (D-2637). Goldens are `name.stderr` and `name.stdout`, and they show the file as `tests/ui/<chapter>/name.cheby`.
 
 ## Package tests
 

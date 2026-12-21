@@ -220,6 +220,7 @@ pub fn read_file(path: String) -> Result<String, Error>
 
 Reads the whole file at `path` as UTF-8 text. The text is returned exactly as stored: line endings are not changed, and a byte-order mark at the start is kept as U+FEFF.
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` for which `is_not_found` holds when there is no file at `path`, and `is_permission_denied` when the program may not read it. `Err` for which `is_invalid_data` holds when the contents are not valid UTF-8 (D-311). `Err` for every other failure of the operating system, such as `path` naming a directory.
 - **Cost:** O(n) in the size of the file, plus the read. Informative.
 
@@ -253,6 +254,7 @@ pub fn read_file_bytes(path: String) -> Result<bytes::Bytes, Error>
 
 Reads the whole file at `path` as raw bytes, without decoding them (D-311).
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` for which `is_not_found` holds when there is no file at `path`, and `is_permission_denied` when the program may not read it. `Err` for every other failure of the operating system.
 - **Cost:** O(n) in the size of the file, plus the read. Informative.
 
@@ -271,6 +273,7 @@ pub fn write_file(path: String, text: String) -> Result<Nil, Error>
 
 Writes `text` as UTF-8 to the file at `path`, creating the file if it does not exist and replacing its contents if it does (D-328). No byte-order mark is written, and line endings are written as they are in `text`. The directory that holds the file must already exist. If the write fails part way, what the file then holds is not specified.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `is_not_found` holds when a directory on `path` does not exist, and `is_permission_denied` when the program may not write the file. `Err` for every other failure of the operating system, such as a full disk.
 - **Cost:** O(n) in the length of `text`, plus the write. Informative.
 
@@ -289,6 +292,7 @@ pub fn write_file_bytes(path: String, data: bytes::Bytes) -> Result<Nil, Error>
 
 Writes `data` to the file at `path` unchanged, creating the file if it does not exist and replacing its contents if it does (D-328). The directory that holds the file must already exist.
 
+- **Capability:** `file-write`.
 - **Fails:** the same cases as `write_file`.
 - **Cost:** O(n) in the length of `data`, plus the write. Informative.
 

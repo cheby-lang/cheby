@@ -1,7 +1,7 @@
-panicked at tests/ui/13-tooling/property/network_faults_reset.cheby:22:10:
+panicked at tests/ui/13-tooling/property/network_faults_reset.cheby:23:10:
 property failed after 20 cases, shrunk in 5 runs
-  reset at tests/ui/13-tooling/property/network_faults_reset.cheby:16:24 in net::write_bytes
-panicked at tests/ui/13-tooling/property/network_faults_reset.cheby:16:14:
+  reset at tests/ui/13-tooling/property/network_faults_reset.cheby:17:24 in net::write_bytes
+panicked at tests/ui/13-tooling/property/network_faults_reset.cheby:17:14:
 `let assert` pattern did not match
   value: Err(connection reset)
 seed: 0  replay: AQECp96pkoaM_QPr07v3ssORBQIAAQ

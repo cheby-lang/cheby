@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @decisions: D-468, D-1879, D-2499, D-2508, D-2634
+// @milestone: M6
+//! A grant's key is a git URL in a form that a dependency's `git` takes,
+//! and two keys with one canonical URL are an error at the second. Its
+//! value is a list in the form of `capabilities` (§13.3, §13.4).
+
+import std::io
+
+fn main() {
+  io::println("hello")
+}

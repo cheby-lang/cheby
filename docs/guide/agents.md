@@ -432,6 +432,35 @@ test "the worker ends once its sender is gone" {
 }
 ```
 
+## Capabilities
+
+A package says in `cheby.toml` what its own code reaches outside the program. The standard
+library's functions that open a file, a connection or a process from plain data need a capability,
+and naming one in a package that does not declare it is a compile error:
+
+```toml
+name = "my_app"
+version = "0.1.0"
+capabilities = ["file-read", "env"]
+```
+
+| Capability    | Needed by                                                                |
+| ------------- | ------------------------------------------------------------------------ |
+| `file-read`   | `file::open`, `file::with_open`, `file::list_dir`, `io::read_file`, …    |
+| `file-write`  | `file::create`, `file::rename`, `file::remove_file`, `io::write_file`, … |
+| `net-connect` | `net::connect`, `http::get`, `http::send`, …                             |
+| `net-listen`  | `net::listen`, `http::serve`                                             |
+| `process`     | `process::run`, `process::output`, `process::with_child`                 |
+| `env`         | `env::get`                                                               |
+| `foreign`     | an `@external` function or a `[native]` table                            |
+
+`cheby doc file::open` ends with the line `capability: file-read`. A function that works on a
+handle, such as `file::read_line`, needs none, and neither do the standard streams, the clock,
+randomness, `env::args` and `process::exit`. Names inside `test` blocks and doc examples need
+none either, and a lone file and the REPL have every capability. Declare only what the code names:
+a capability that nothing uses is a warning. A dependency fetched from git declares its own set,
+and the root package grants it in `[grants]`, keyed by the dependency's URL.
+
 ## The JavaScript target
 
 A package builds for native code and for JavaScript: Node 24 and later, Bun and browsers.
@@ -449,7 +478,7 @@ With `targets = ["js"]` in `cheby.toml`, `js` is the default and needs no flag. 
 both targets of a package at once, whatever you build.
 
 Bind a JavaScript function with `@external(js, "<file or module>", "<export>")`. A file is named
-relative to the module and ends in `.mjs`:
+relative to the module and ends in `.mjs`, and the package declares `foreign`:
 
 ```cheby
 //! Counts the ticks of a timer of the host.

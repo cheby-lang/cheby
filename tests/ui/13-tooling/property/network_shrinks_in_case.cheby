@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1825, D-1834, D-2029, D-2216, D-2217, D-2224, D-2239
+// @capabilities: net-connect, net-listen
 //! A server answers each command with one read, so it sees a command whole only when the read
 //! returns all of it. The client reads its answers in a loop, so short reads there do no harm, and
 //! the two fibers may switch at every operation of the network. Shrinking ends at one world line, a

@@ -57,6 +57,108 @@ fn std_path(path: &str) -> cheby_package::ModulePath {
         .fold(cheby_package::ModulePath::root("std"), |p, s| p.child(s))
 }
 
+/// D-2502's gated functions, as the table of `docs/stdlib/README.md`
+/// lists them, by `module::name`, with their capabilities.
+fn readme_gated() -> Vec<(String, String)> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/stdlib");
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    let section = readme
+        .split("### Capabilities")
+        .nth(1)
+        .unwrap()
+        .split("\n## ")
+        .next()
+        .unwrap();
+    let mut out = Vec::new();
+    for line in section.lines().filter(|l| l.starts_with("| `")) {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let capability = cells[1].trim_matches('`');
+        for function in cells[2].split(", ") {
+            out.push((function.trim_matches('`').to_owned(), capability.to_owned()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The `- **Capability:**` lines of the module pages of `docs/stdlib/`,
+/// each with the function whose entry holds it.
+fn page_gated() -> Vec<(String, String)> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/stdlib");
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let path = entry.unwrap().path();
+        let Some(module) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if path.extension().is_none_or(|e| e != "md") || module == "README" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut function = None;
+        for line in text.lines() {
+            if let Some(name) = line.strip_prefix("### `").and_then(|l| l.strip_suffix('`')) {
+                function = Some(name.to_owned());
+            } else if line.starts_with("## ") {
+                function = None;
+            }
+            if let Some(rest) = line.strip_prefix("- **Capability:** `") {
+                let capability = rest.trim_end_matches('.').trim_end_matches('`');
+                let function = function.clone().unwrap_or_default();
+                out.push((format!("{module}::{function}"), capability.to_owned()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// D-2636: the functions of std that carry `@std_capability` are exactly
+/// D-2502's 36, with its capabilities, as the conventions' table and the
+/// pages' entries list them, and no gated function has the name of a
+/// function of a std interface, so no interface of std rests on one
+/// (D-2504).
+#[test]
+fn gated_functions_are_d2502s() {
+    let mut marked: Vec<(String, String)> = index()
+        .items
+        .iter()
+        .filter_map(|item| {
+            let capability = item.capability?;
+            let module = item.module.strip_prefix("std::").unwrap_or(&item.module);
+            Some((
+                format!("{module}::{}", item.key.text()),
+                capability.to_string(),
+            ))
+        })
+        .collect();
+    marked.sort();
+    assert_eq!(marked.len(), 36, "{marked:?}");
+    assert_eq!(marked, readme_gated());
+    assert_eq!(marked, page_gated());
+    let snapshot = base().snapshot();
+    let names = &snapshot.globals().names;
+    let mut interface_fns = Vec::new();
+    for module in snapshot.all_modules() {
+        let Some(iface) = module.interface() else {
+            continue;
+        };
+        for item in &iface.items {
+            if item.kind == DefKind::InterfaceFn {
+                interface_fns.push(names.get(item.name).to_owned());
+            }
+        }
+    }
+    assert!(interface_fns.iter().any(|name| name == "compare"));
+    for (function, _) in &marked {
+        let name = function.rsplit("::").next().unwrap();
+        assert!(
+            !interface_fns.iter().any(|f| f == name),
+            "the gated `{function}` has the name of an interface function"
+        );
+    }
+}
+
 #[test]
 fn index_holds_every_pub_item() {
     let snapshot = base().snapshot();

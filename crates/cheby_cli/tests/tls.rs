@@ -277,7 +277,7 @@ fn main() {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("cheby.toml"),
-            "name = \"app\"\nversion = \"0.1.0\"\n",
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"net-connect\"]\n",
         )
         .unwrap();
         std::fs::write(dir.join("src/main.cheby"), MAIN).unwrap();

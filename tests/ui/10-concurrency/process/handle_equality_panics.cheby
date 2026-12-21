@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1919, D-233
+// @capabilities: process
 //! `==` on a `Child` warns at compile time and panics at run time when it reaches the handle,
 //! since a handle has no structural equality (§3.13, §9.5). The body unwinds, so the child is
 //! killed.

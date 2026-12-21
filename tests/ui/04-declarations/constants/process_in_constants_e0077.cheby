@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-1919, D-533
+// @capabilities: process
 //! Every runner of `std::process` reaches the kernel that starts a child, so a constant whose
 //! computation calls one is E0077, and the note names that kernel (§4.5).
 

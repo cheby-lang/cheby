@@ -96,6 +96,7 @@ test "a file handle prints as File" {
 /// assert line == Some("first")
 /// Ok(Nil)
 /// ```
+@std_capability("file-read")
 pub fn open(path: String) -> Result<File, io::Error> {
   // No call may follow the kernel on success: a call's entry check would
   // deliver a pending cancellation and drop the file just opened (D-1065).
@@ -129,6 +130,7 @@ pub fn open(path: String) -> Result<File, io::Error> {
 /// assert text == "new"
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn create(path: String) -> Result<File, io::Error> {
   // As in `open`: no call follows the kernel on success.
   case sys_open(path, 1) {
@@ -161,6 +163,7 @@ pub fn create(path: String) -> Result<File, io::Error> {
 /// assert text == "a\nb\n"
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn append(path: String) -> Result<File, io::Error> {
   // As in `open`: no call follows the kernel on success.
   case sys_open(path, 2) {
@@ -184,6 +187,7 @@ pub fn append(path: String) -> Result<File, io::Error> {
 /// assert io::is_already_exists(reason)
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn create_new(path: String) -> Result<File, io::Error> {
   // As in `open`: no call follows the kernel on success.
   case sys_open(path, 3) {
@@ -260,6 +264,7 @@ fn scoped<T>(file: File, body: fn(File) -> Result<T, io::Error>) -> Result<T, io
 /// assert io::is_closed(reason)
 /// Ok(Nil)
 /// ```
+@std_capability("file-read")
 pub fn with_open<T>(path: String, body: fn(File) -> Result<T, io::Error>) -> Result<T, io::Error> {
   case open(path) {
     Ok(file) => scoped(file, body)
@@ -293,6 +298,7 @@ pub fn with_open<T>(path: String, body: fn(File) -> Result<T, io::Error>) -> Res
 /// assert text == "started\n"
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn with_create<T>(
   path: String,
   body: fn(File) -> Result<T, io::Error>,
@@ -313,6 +319,7 @@ pub fn with_create<T>(
 /// let assert Err(reason) = outcome
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-write")
 pub fn with_append<T>(
   path: String,
   body: fn(File) -> Result<T, io::Error>,
@@ -342,6 +349,7 @@ pub fn with_append<T>(
 /// assert text == "1"
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn with_create_new<T>(
   path: String,
   body: fn(File) -> Result<T, io::Error>,
@@ -611,6 +619,7 @@ pub fn stderr() -> File {
 /// assert names == ["Zed.txt", "a", "b.txt"]
 /// Ok(Nil)
 /// ```
+@std_capability("file-read")
 pub fn list_dir(path: String) -> Result<List<String>, io::Error> {
   io::lift(sys_list_dir(path))
 }
@@ -635,6 +644,7 @@ pub fn list_dir(path: String) -> Result<List<String>, io::Error> {
 /// assert io::is_already_exists(reason)
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn create_dir(path: String) -> Result<Nil, io::Error> {
   io::lift(sys_create_dir(path))
 }
@@ -658,6 +668,7 @@ pub fn create_dir(path: String) -> Result<Nil, io::Error> {
 /// assert io::is_already_exists(reason)
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn create_dir_all(path: String) -> Result<Nil, io::Error> {
   io::lift(sys_create_dir_all(path))
 }
@@ -684,6 +695,7 @@ pub fn create_dir_all(path: String) -> Result<Nil, io::Error> {
 /// assert io::is_not_found(reason)
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn remove_file(path: String) -> Result<Nil, io::Error> {
   io::lift(sys_remove_file(path))
 }
@@ -714,6 +726,7 @@ pub fn remove_file(path: String) -> Result<Nil, io::Error> {
 /// assert names == []
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn remove_dir(path: String) -> Result<Nil, io::Error> {
   io::lift(sys_remove_dir(path))
 }
@@ -736,6 +749,7 @@ pub fn remove_dir(path: String) -> Result<Nil, io::Error> {
 /// assert io::is_not_found(reason)
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn remove_dir_all(path: String) -> Result<Nil, io::Error> {
   io::lift(sys_remove_dir_all(path))
 }
@@ -783,6 +797,7 @@ test "remove_dir_all refuses a file" {
 /// assert text == "new"
 /// Ok(Nil)
 /// ```
+@std_capability("file-write")
 pub fn rename(old_path: String, new_path: String) -> Result<Nil, io::Error> {
   io::lift(sys_rename(old_path, new_path))
 }
@@ -819,6 +834,7 @@ pub fn rename(old_path: String, new_path: String) -> Result<Nil, io::Error> {
 /// let assert Err(reason) = file::info(kept)
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-write")
 pub fn with_temp_dir<T>(body: fn(String) -> Result<T, io::Error>) -> Result<T, io::Error> {
   case sys_create_temp_dir() {
     Ok(dir) => case body(dir) {
@@ -876,6 +892,7 @@ test "copy stops at the first error of its sink" {
 /// let assert Err(reason) = file::info("no/such/directory/file.txt")
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-read")
 pub fn info(path: String) -> Result<Info, io::Error> {
   case sys_info(path) {
     Ok(found) => {

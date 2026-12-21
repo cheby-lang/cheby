@@ -360,6 +360,7 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
             contract: None,
         };
         let plain = ForeignSig {
@@ -383,6 +384,7 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
             contract: None,
         };
         assert_eq!(

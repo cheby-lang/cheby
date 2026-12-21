@@ -82,9 +82,10 @@ fn cheby_new_package_checks_and_is_formatted() {
     );
     assert_eq!(names_in(&app.join("src")), ["main.cheby"]);
     let read = |rel: &str| std::fs::read_to_string(app.join(rel)).unwrap();
+    // A new package declares that it reaches nothing (D-2638).
     assert_eq!(
         read("cheby.toml"),
-        "name = \"app\"\nversion = \"0.1.0\"\n\n[doc]\noutput = \"docs\"\n"
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = []\n\n[doc]\noutput = \"docs\"\n"
     );
     assert_eq!(
         read("src/main.cheby"),
@@ -294,6 +295,6 @@ fn cheby_new_docs_are_ready_for_the_pages() {
     assert_eq!(names_in(&dir), [".gitignore", "cheby.toml", "src"]);
     assert_eq!(
         std::fs::read_to_string(dir.join("cheby.toml")).unwrap(),
-        "name = \"bare\"\nversion = \"0.1.0\"\n"
+        "name = \"bare\"\nversion = \"0.1.0\"\ncapabilities = []\n"
     );
 }

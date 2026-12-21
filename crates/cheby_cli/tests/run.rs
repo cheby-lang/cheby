@@ -266,7 +266,11 @@ fn native_only_externals_need_a_native_only_package() {
         "src/main.cheby",
         "//! Native only.\n\nimport std::io\n\n@external(native, \"labs\")\nfn magnitude(n: Int) -> Int\n\nfn main() {\n  let m = magnitude(-7)\n  io::println(\"{m}\")\n}\n",
     );
-    let dir = package("native_only_both", &[MANIFEST, source]);
+    let both = (
+        "cheby.toml",
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+    );
+    let dir = package("native_only_both", &[both, source]);
     let out = cheby(&dir, &["run"]);
     assert_eq!(out.stdout, "");
     assert!(
@@ -279,7 +283,7 @@ fn native_only_externals_need_a_native_only_package() {
     assert_eq!(out.status, Some(1));
     let native = (
         "cheby.toml",
-        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
+        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
     );
     let dir = package("native_only_native", &[native, source]);
     let out = cheby(&dir, &["run"]);
@@ -293,6 +297,12 @@ const NATIVE_MANIFEST: (&str, &str) = (
     "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
 );
 
+/// [`NATIVE_MANIFEST`] with the capability of foreign functions (D-2507).
+const FOREIGN_MANIFEST: (&str, &str) = (
+    "cheby.toml",
+    "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
+);
+
 /// Problems with native symbols are coded program errors (D-419, D-442,
 /// D-455), never internal compiler errors.
 #[test]
@@ -301,7 +311,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_reserved",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Reserved.\n\n@external(native, \"cheby_rt_drop\")\nfn evil(text: String) -> String\n\nfn main() {\n  Nil\n}\n",
@@ -322,7 +332,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_runtime_export",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Reserved too.\n\nimport std::io\n\n@external(native, \"cheby_io_println\")\nfn second(text: String) -> String\n\nfn main() {\n  io::println(\"a\")\n}\n",
@@ -342,7 +352,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_conflict",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Conflict.\n\nimport std::io\n\n@external(native, \"labs\")\npub fn first(n: Int) -> Int\n\n@external(native, \"labs\")\npub fn second(n: I32) -> I32\n\nfn main() {\n  io::println(\"a\")\n}\n",
@@ -364,7 +374,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_missing",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Missing.\n\n@external(native, \"no_such_symbol_xyz\")\nfn say(text: String)\n\nfn main() {\n  say(\"direct\")\n}\n",

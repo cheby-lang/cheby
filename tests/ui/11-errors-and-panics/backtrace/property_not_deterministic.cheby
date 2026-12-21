@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @decisions: D-1998, D-2061, D-2606, D-2608
 // @profiles: debug, release
+// @capabilities: file-read, file-write
 //! With `CHEBY_BACKTRACE=1`, a report that is not deterministic because its
 //! rerun passed has no backtrace, also when a scope of the rerun caught a panic
 //! (§11.6). A file made outside the property marks the first run, and the

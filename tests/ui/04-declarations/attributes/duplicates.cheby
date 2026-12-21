@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-461
+// @capabilities: foreign
 //! Every attribute other than `@external` appears at most once on an
 //! item.
 

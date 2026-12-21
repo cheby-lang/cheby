@@ -710,7 +710,7 @@ error[E0036]: unknown key `colour` in `cheby.toml`
 2 | colour = 1
   | ^^^^^^ unknown key
   |
-  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`
+  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`
 
 "
     );
@@ -849,6 +849,138 @@ fn overrides_are_read() {
         let (_, rendered) = of(entry);
         assert!(rendered.contains(expected), "{entry}: {rendered}");
     }
+}
+
+/// `capabilities` lists the seven names of D-2497, none twice, and is
+/// empty without the key (D-2508, D-2634).
+#[test]
+fn capabilities_are_read() {
+    let of = |text: &str| parse(&format!("name = \"p\"\nversion = \"0.1.0\"\n{text}"));
+    let (manifest, rendered) = of("");
+    assert_eq!(rendered, "");
+    let manifest = manifest.unwrap();
+    assert!(manifest.capabilities.is_empty());
+    assert_eq!(manifest.capability_spans, []);
+    assert_eq!(manifest.grants, []);
+    let (manifest, rendered) = of("capabilities = []\n");
+    assert_eq!(rendered, "");
+    assert!(manifest.unwrap().capabilities.is_empty());
+    let all = "capabilities = [\"net-connect\", \"net-listen\", \"file-read\", \"file-write\", \
+               \"process\", \"env\", \"foreign\"]\n";
+    let (manifest, rendered) = of(all);
+    assert_eq!(rendered, "");
+    let manifest = manifest.unwrap();
+    assert_eq!(manifest.capabilities, Capabilities::ALL);
+    let listed: Vec<Capability> = manifest.capability_spans.iter().map(|(c, _)| *c).collect();
+    assert_eq!(listed, Capability::ALL);
+    for (text, expected) in [
+        (
+            "capabilities = \"env\"",
+            "error[E0036]: `capabilities` must be a list of capabilities\n --> cheby.toml:3:16",
+        ),
+        (
+            "capabilities = [3]",
+            "error[E0036]: a capability must be a string\n --> cheby.toml:3:17",
+        ),
+        ("capabilities = [\"net\"]", "unknown capability `net`"),
+        (
+            "capabilities = [\"net\"]",
+            "help: the network is split by direction: `\"net-connect\"` and `\"net-listen\"`",
+        ),
+        (
+            "capabilities = [\"file\"]",
+            "help: files are split by direction: `\"file-read\"` and `\"file-write\"`",
+        ),
+        (
+            "capabilities = [\"File_Read\"]",
+            "help: write `\"file-read\"`",
+        ),
+        (
+            "capabilities = [\"clock\"]",
+            "help: the capabilities are `\"net-connect\"`",
+        ),
+        (
+            "capabilities = [\"env\", \"env\"]",
+            "error[E0036]: capability `env` is listed twice in `capabilities`\n --> cheby.toml:3:24",
+        ),
+    ] {
+        let (manifest, rendered) = of(text);
+        assert!(rendered.contains(expected), "{text}: {rendered}");
+        // The manifest is still read, without what is wrong.
+        let manifest = manifest.unwrap();
+        assert!(
+            !manifest.capabilities.contains(Capability::NetConnect),
+            "{text}"
+        );
+    }
+    let (manifest, _) = of("capabilities = [\"env\", 3, \"env\", \"process\"]");
+    let manifest = manifest.unwrap();
+    assert_eq!(
+        manifest.capabilities,
+        Capabilities::only(Capability::Env).with(Capability::Process)
+    );
+    assert_eq!(manifest.capability_spans.len(), 2);
+}
+
+/// `[grants]` maps a git URL to a list of capabilities, each URL once by
+/// its canonical form (D-468, D-2499, D-2508, D-2634).
+#[test]
+fn grants_are_read() {
+    let of = |entries: &str| {
+        parse(&format!(
+            "name = \"p\"\nversion = \"0.1.0\"\n\n[grants]\n{entries}\n"
+        ))
+    };
+    let (manifest, rendered) = of(
+        "\"https://github.com/example/cheby-http\" = [\"net-connect\"]\n\
+         \"git@github.com:example/cheby-db.git\" = [\"foreign\", \"file-read\"]\n\
+         \"ssh://git@host/empty\" = []",
+    );
+    assert_eq!(rendered, "");
+    let grants = manifest.unwrap().grants;
+    let read: Vec<(&str, Capabilities)> = grants
+        .iter()
+        .map(|g| (g.git.canonical(), g.capabilities))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (
+                "github.com/example/cheby-http",
+                Capabilities::only(Capability::NetConnect)
+            ),
+            (
+                "github.com/example/cheby-db",
+                Capabilities::only(Capability::Foreign).with(Capability::FileRead)
+            ),
+            ("host/empty", Capabilities::NONE),
+        ]
+    );
+    for (entries, expected) in [
+        ("x = 1", "the git URL `x` is no git URL"),
+        (
+            "\"https://h/a\" = \"net-connect\"",
+            "the grant of `h/a` must be a list of capabilities",
+        ),
+        ("\"https://h/a\" = [\"net\"]", "unknown capability `net`"),
+        (
+            "\"https://h/a\" = [\"env\", \"env\"]",
+            "capability `env` is listed twice in the grant of `h/a`",
+        ),
+        (
+            "\"https://h/a\" = [\"env\"]\n\"https://H/a.git\" = [\"process\"]",
+            "error[E0036]: `h/a` is granted twice\n --> cheby.toml:6:1",
+        ),
+        (
+            "\"https://h/a\" = [\"env\"]\n\"https://H/a.git\" = [\"process\"]",
+            "first granted here",
+        ),
+    ] {
+        let (_, rendered) = of(entries);
+        assert!(rendered.contains(expected), "{entries}: {rendered}");
+    }
+    let (_, rendered) = parse("name = \"p\"\nversion = \"0.1.0\"\ngrants = [\"env\"]\n");
+    assert!(rendered.contains("`grants` must be a table"), "{rendered}");
 }
 
 /// Versions order by precedence, and their majors follow D-239.

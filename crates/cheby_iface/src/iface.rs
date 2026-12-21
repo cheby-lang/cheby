@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use cheby_diag::Span;
-use cheby_package::{ModulePath, Targets};
+use cheby_package::{Capability, ModulePath, Targets};
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -82,6 +82,13 @@ pub struct FnSig {
     /// wrappers convert what foreign code passes and catch what it throws
     /// (D-2267).
     pub js_kernel: Option<Box<JsKernel>>,
+    /// The capability named by the std-only attribute
+    /// `@std_capability("name")`: a name that resolves to the function
+    /// needs it in its package, and the function never counts toward an
+    /// interface (D-2503, D-2504). In the interface, so that a module that
+    /// names the function reads it there (D-246). Always `None` outside
+    /// `std`.
+    pub capability: Option<Capability>,
     /// The function's contract (§4.2.2): part of its signature, so a
     /// changed clause changes the interface (D-2340). `None` without
     /// clauses.

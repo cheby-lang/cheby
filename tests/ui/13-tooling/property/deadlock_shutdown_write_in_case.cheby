@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1838, D-2049, D-2223
+// @capabilities: net-connect, net-listen
 //! A fiber writes 100,000 bytes to a connection whose peer never reads, so it puts in 64 KiB and
 //! waits for room. A `shutdown_write` of the same end waits behind it for the turn. Two reads of
 //! that end wait too: the first holds the read turn and waits for data that nobody writes, and the

@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1001, D-2223
+// @capabilities: net-connect, net-listen
 //! Inside a case the reads of one connection are served one at a time, in the order they reach it,
 //! as outside a case. Two fibers wait in `net::read_bytes` for one byte each, the first one
 //! earlier, and the client then writes "A" and "B": the first reader gets "A" in every case,
