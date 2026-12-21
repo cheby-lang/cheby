@@ -74,28 +74,14 @@ With the fix, `limit-pinned` and `limit-runnext` end because another worker take
 
 ## What each action models
 
-| Action                                                            | Code                                                                                                            |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `Notify`                                                          | `Shared::notify_parked`, `Idle::worker_to_notify`                                                               |
-| `PushTargeted`                                                    | `Shared::push_targeted`, `Idle::unpark_specific` (D-821)                                                        |
-| `Place`                                                           | `Shared::place_runnable`, `Shared::place`, `Shared::schedule`                                                   |
-| `WokenState`                                                      | `sched::wake`'s compare-and-swap                                                                                |
-| `HandOff`                                                         | `Shared::hand_off_before_blocking`                                                                              |
-| `WTop` (`Own`, `Steal`, `Resume`, `GoPark`, `StopEnd`)            | `Worker::run`, `find_runnable`, `run_fiber`, `Idle::transition_worker_to_parked`, `end_if_idle`                 |
-| `WParkLoop`, `WParkWait`                                          | `Worker::park`, `Parker::park`, `Parker::park_condvar`                                                          |
-| `WAfter`, `WAfter2`                                               | `run_fiber` after the switch: `fiber::release`, retire, `Worker::parked`                                        |
-| `EntryCheck`                                                      | `cancel::check` (D-688)                                                                                         |
-| `ChanStart`, `ChanPublish`, `ChanPark`, `ChanWoken`, `ChanUnlink` | `fiber_ops/channel.rs`: send and receive, `begin_park`, `cancel::publish`, `park`, `clear_wait`, `unpublish`    |
-| `PoolStart`, `PoolSubmit`, `PoolStartThread`, `PoolPark`          | `blocking::run_blocking_in`, `on_pool`, `Pool::submit`, `Pool::start_thread` (D-814, D-816, D-817, D-857)       |
-| `PoolResumed`, `PoolInline`, `PoolGiven`                          | the result after the wake (D-670), the jobs a refusal hands back (D-817), a call after the stop gave up (D-815) |
-| `InlineWait`                                                      | a foreign call without `@blocking`, or a write to a stalled standard stream                                     |
-| `RootClose`, `RootEnd`, `MemberLeave`, `DetachedEnd`              | `cheby_rt_scope_close`, `ScopeState::leave`, `close_root_base`                                                  |
-| `TFire`, `TLock`, `TReach`, `TWake`, `TPush`, `TDec`              | `ScopeTimer::fire`, `cancel::reach`, `wake_won`, the timer count after `fire` (D-860)                           |
-| `ThTake`, `ThExit`, `ThRun`, `ThWake`, `ThPush`, `ThRelease`      | a pool thread: `Completion::complete`, `blocking::wakes_nothing`, `PoolPending::release`, `blocking::leave`     |
-| `MLook`, `MPass`, `MCount`, `MCollect`                            | `sched/deadlock.rs`: `look`, `survey`'s two passes, the counts, `collect`'s re-check                            |
-| `MRetake`                                                         | with `Fix`, the monitor's move of D-2653 in `sched/monitor.rs`'s look at a worker                               |
-| `HWait`, `HReach`, `HWake`, `HPush`, `HTeardown`                  | `Runtime::finish`, the teardown of the detached group (D-786, D-804)                                            |
-| `HStop`, `HJoin`                                                  | `Runtime::stop`, `join_workers`, `blocking::poll_stop` (D-815)                                                  |
+[`code.toml`](code.toml) lists, for each action, the Rust functions it models, with a note where the code needs one, and names every other definition of `Scheduler.tla`, the helpers and the properties, under `rest` (D-2712). A function is named by its file and its path in the file, such as `crates/cheby_runtime/src/sched/mod.rs: Shared::notify_parked`, and `cargo xtask model-guard --items FILE` prints the names of a file's functions.
+
+`cargo xtask model-guard` keeps the list and the code together, and CI runs it on every push (D-2668, D-2715). It fails when a name of the list no longer resolves, because the function moved, was renamed or was removed, and when a listed function changed since the base commit while the model's `.tla` and `.cfg` files did not. A change is a change of the function's tokens, so comments and layout are none (D-2713). When the model still describes the changed code, record that with `cargo xtask model-guard --review`, which rewrites [`reviewed.toml`](reviewed.toml), and commit it with the change (D-2714). A review is only good for the model it was written with.
+
+```sh
+cargo xtask model-guard --base main   # the branch's changes, as CI checks a push
+cargo xtask model-guard --review      # record that the model still describes the code
+```
 
 One step of the model is one atomic operation, one critical section of a lock, or a run of operations by one thread that no other thread can observe in between. Where the code orders two operations because a reader depends on the order, they are separate steps, and a mutation swaps them.
 
