@@ -161,8 +161,9 @@ impl<'a> BodyCx<'a, '_> {
                         let named = ops
                             .len()
                             .checked_sub(3)
+                            .and_then(|n| ops.get(..n))
                             .ok_or_else(|| Ice::new("a call-site call without its three parts"))?;
-                        self.check_requires(written, &dict_ops, &ops[..named], site)?;
+                        self.check_requires(written, &dict_ops, named, site)?;
                     }
                     None => self.check_requires(*def, &dict_ops, &ops, span)?,
                 }
