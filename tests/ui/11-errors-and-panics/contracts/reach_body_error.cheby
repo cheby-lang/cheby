@@ -1,0 +1,25 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2784
+//! A function whose body has an error records no fact of what it
+//! reaches, so a contract that calls it reports only the body's error,
+//! and no E0089 (§11.9, §13.12.3).
+
+import std::io
+
+fn audit(n: Int) -> Bool {
+  let label: String = n
+  io::println(label)
+  n > 0
+}
+
+fn scale(n: Int) -> Int
+  requires audit(n)
+{
+  n * 2
+}
+
+fn main() {
+  let n = scale(2)
+  io::println("{n}")
+}

@@ -576,7 +576,7 @@ fn build_package_with(
             real_modules: &modules,
             globals: &globals,
         };
-        let (iface, d) = build_interface(&types).unwrap();
+        let (mut iface, d) = build_interface(&types).unwrap();
         diags.extend(d);
         let (module, d) = if record {
             let (module, d, module_facts) =
@@ -587,6 +587,7 @@ fn build_package_with(
             check_bodies_with(&types, &iface, Tests::All).unwrap()
         };
         diags.extend(d);
+        diags.extend(crate::finish_interface(&types, &mut iface, &module).unwrap());
         thir.insert(id, module);
         set.insert(Arc::new(iface)).unwrap();
     }

@@ -10,9 +10,9 @@ use crate::{
     AliasDef, ConstSig, CtorFields, CtorSig, DecodeError, DefId, DefIndex, DefKind, DepView, FnSig,
     GenericParam, Generics, Globals, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig,
     InterfaceSet, ItemSig, ModuleId, ModuleInfo, ModuleInterface, ModuleTable, PackageId, ParamIdx,
-    ParamSig, ReadLog, RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, Vis, apply_spans, builtin,
-    check_roundtrip, decode_interface, encode, encoded_order, hash_encoding, interface_hash,
-    read_artifact, write_artifact,
+    ParamSig, Reach, ReadLog, RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, Vis, apply_spans,
+    builtin, check_roundtrip, decode_interface, encode, encoded_order, hash_encoding,
+    interface_hash, read_artifact, write_artifact,
 };
 
 /// Two modules of one package: `app::dep` and `app`, which reads it.
@@ -176,6 +176,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 js_kernel: None,
                 capability: None,
                 contract: None,
+                reach: None,
             }),
         ),
         // 1: a test, left out.
@@ -287,6 +288,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     js_kernel: None,
                     capability: None,
                     contract: None,
+                    reach: None,
                 }),
             )
         },
@@ -345,6 +347,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 js_kernel: None,
                 capability: None,
                 contract: None,
+                reach: None,
             }),
         ),
         // 11: a function whose signature had an error.
@@ -417,6 +420,57 @@ fn iface_decode_roundtrips_the_builtin_module() {
     let none = [];
     let deps = DepView::new(&set, &none);
     check_roundtrip(&iface, &deps, &modules, &g).unwrap();
+}
+
+/// What a function reaches is encoded, decoded and hashed with its
+/// signature, so a change of it reaches every reader (D-2780).
+#[test]
+fn iface_reach_roundtrips_and_changes_the_hash() {
+    use crate::{Foreign, ForeignTarget};
+    let f = fixture();
+    let mut iface = rich(&f);
+    let before = iface.hash;
+    let index = iface
+        .items
+        .iter_enumerated()
+        .find(|(_, item)| matches!(item.sig, ItemSig::Fn(_)) && item.vis == Vis::Pub)
+        .map(|(index, _)| index)
+        .unwrap();
+    let reach = Reach {
+        foreign: Some(Foreign {
+            target: ForeignTarget::Function("ledger::journal::write".into()),
+            via: Some("ledger::record".into()),
+        }),
+        bounds: Box::new([0]),
+        calls: Box::new([1]),
+        checks: Box::new([]),
+    };
+    iface.set_reach(index, reach.clone()).unwrap();
+    // An empty fact is stored as none, which is what a signature starts with.
+    let allowed = [f.dep];
+    let deps = DepView::new(&f.set, &allowed);
+    iface.hash = Some(interface_hash(&iface, &deps, &f.modules, &f.globals).unwrap());
+    assert_ne!(iface.hash, before);
+    check_roundtrip(&iface, &deps, &f.modules, &f.globals).unwrap();
+    let bytes = encode(&iface, &deps, &f.modules, &f.globals).unwrap();
+    let decoded = decode_interface(
+        f.app,
+        PackageId::LOCAL,
+        &bytes,
+        &deps,
+        &f.modules,
+        &f.globals,
+    )
+    .unwrap();
+    let name = iface.items.get(index).unwrap().name;
+    let got = decoded.items.iter().find(|item| item.name == name).unwrap();
+    let ItemSig::Fn(sig) = &got.sig else {
+        panic!("not a function")
+    };
+    assert_eq!(sig.reach.as_deref(), Some(&reach));
+    iface.set_reach(index, Reach::default()).unwrap();
+    iface.hash = Some(interface_hash(&iface, &deps, &f.modules, &f.globals).unwrap());
+    assert_eq!(iface.hash, before);
 }
 
 /// A fact the encoding does not hold (here a constructor less visible

@@ -191,7 +191,7 @@ fn check(front: &Frontend, module: ModuleId, hit: &Hit) -> Result<Option<Checked
         real_modules: &front.modules,
         globals: &front.globals,
     };
-    let (interface, more) = build_interface(&types)?;
+    let (mut interface, more) = build_interface(&types)?;
     diagnostics.extend(more);
     // A dependency's tests are no part of its user's build (D-1894).
     if info.package != PackageId::LOCAL {
@@ -203,6 +203,11 @@ fn check(front: &Frontend, module: ModuleId, hit: &Hit) -> Result<Option<Checked
     }
     let (thir, more) = check_bodies_with(&types, &interface, Tests::SkipOthers)?;
     diagnostics.extend(more);
+    diagnostics.extend(cheby_types::finish_interface(
+        &types,
+        &mut interface,
+        &thir,
+    )?);
     if diagnostics.iter().any(Diagnostic::is_error)
         || cheby_types::dropped_body(&types, &thir, Tests::SkipOthers).is_some()
     {

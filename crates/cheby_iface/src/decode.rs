@@ -39,10 +39,10 @@ use rustc_hash::FxHashMap;
 
 use crate::{
     AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, ContractSig, CtorFields, CtorSig, DefId,
-    DefIndex, DefKind, DepView, FnSig, GenericParam, Generics, Globals, IfaceItem, IndexVec,
-    InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleId, ModuleInterface,
-    ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, Refine, RefinementSig, Ty, TyKind,
-    TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
+    DefIndex, DefKind, DepView, FnSig, Foreign, ForeignTarget, GenericParam, Generics, Globals,
+    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleId,
+    ModuleInterface, ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, Reach, Refine,
+    RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
 };
 
 /// Why an encoding or an artifact could not be decoded. Every case is a
@@ -432,6 +432,7 @@ enum RawSig<'a> {
         js_kernel: Option<(&'a str, &'a str, bool)>,
         capability: Option<Capability>,
         contract: Option<RawContract<'a>>,
+        reach: Option<Reach>,
     },
     Type {
         generics: RawGenerics<'a>,
@@ -895,6 +896,11 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let reach = if self.bool()? {
+            Some(self.reach()?)
+        } else {
+            None
+        };
         Ok(RawSig::Fn {
             generics,
             params,
@@ -907,6 +913,44 @@ impl<'a> Reader<'a> {
             js_kernel,
             capability,
             contract,
+            reach,
+        })
+    }
+
+    /// What a function can reach of foreign code, whose presence was just
+    /// read (D-2780).
+    fn reach(&mut self) -> Result<Reach, DecodeError> {
+        let foreign = if self.bool()? {
+            let target = match self.byte()? {
+                0 => ForeignTarget::Function(self.str()?.into()),
+                1 => ForeignTarget::Value,
+                2 => ForeignTarget::Dyn,
+                _ => return Err(DecodeError::Malformed("an unknown foreign target")),
+            };
+            let via = if self.bool()? {
+                Some(self.str()?.into())
+            } else {
+                None
+            };
+            Some(Foreign { target, via })
+        } else {
+            None
+        };
+        let mut lists: [Box<[u32]>; 3] = Default::default();
+        for list in &mut lists {
+            let count = self.u32()?;
+            let mut items = Vec::new();
+            for _ in 0..count {
+                items.push(self.u32()?);
+            }
+            *list = items.into();
+        }
+        let [bounds, calls, checks] = lists;
+        Ok(Reach {
+            foreign,
+            bounds,
+            calls,
+            checks,
         })
     }
 
@@ -1378,6 +1422,7 @@ impl Resolver<'_, '_> {
                 js_kernel,
                 capability,
                 contract,
+                reach,
             } => ItemSig::Fn(FnSig {
                 generics: self.generics(generics)?,
                 params: params
@@ -1404,6 +1449,7 @@ impl Resolver<'_, '_> {
                 }),
                 capability: *capability,
                 contract: contract.as_ref().map(|c| Box::new(self.contract(c))),
+                reach: reach.clone().map(Box::new),
             }),
             RawSig::Type {
                 generics,

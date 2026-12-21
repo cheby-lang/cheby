@@ -1,0 +1,24 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2534, D-2780, D-2782
+//! A contract that reaches a foreign function through a chain of calls,
+//! across modules and packages, is E0089 at the call in the clause. The
+//! label names the function the clause calls and the foreign function at
+//! the end, and a note the next function on the way. Each module reads
+//! only the facts in the interfaces of the functions it calls (§11.9,
+//! §13.12.3).
+
+import std::io
+
+import app::rules
+
+fn transfer(amount: Int) -> Int
+  requires rules::allowed(amount)
+{
+  amount
+}
+
+fn main() {
+  let moved = transfer(5)
+  io::println("{moved}")
+}

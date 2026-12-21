@@ -1,0 +1,40 @@
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_direct.cheby:22:12
+   |
+22 |   requires audit(n)
+   |            ^^^^^^^^ `audit` can reach the foreign function `io::println`
+   |
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_direct.cheby:23:23
+   |
+23 |   requires n < 100 as noisy(n)
+   |                       ^^^^^^^^ `noisy` can reach the foreign function `io::println`
+   |
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+
+error[E0089]: `ensures` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_direct.cheby:24:21
+   |
+24 |   ensures result => io::println("{result}") == Nil
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^ `io::println` is a foreign function
+   |
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+
+error[E0089]: invariant that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_direct.cheby:32:33
+   |
+32 |   invariant Account(balance) => audit(balance)
+   |                                 ^^^^^^^^^^^^^^ `audit` can reach the foreign function `io::println`
+   |
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+
+error[E0089]: condition of a refined alias that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_direct.cheby:34:28
+   |
+34 | type Port = Int where p => audit(p)
+   |                            ^^^^^^^^ `audit` can reach the foreign function `io::println`
+   |
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+

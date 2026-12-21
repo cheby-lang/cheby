@@ -565,24 +565,17 @@ impl BodyCx<'_, '_> {
 }
 
 /// The std modules whose kernels constant evaluation may run (D-360,
-/// D-537): effect-free, with the same result on every target. `option`'s
-/// one kernel, `panic_at`, only panics, so a failing `expect` in a
-/// constant is E0075 at its caller (D-1660). `bigint`'s results have one
-/// form on every target (D-2104, D-2110). `digest`'s hashes are the same
-/// bytes on every target (D-2136).
-pub const CONST_SAFE_MODULES: [&str; 19] = [
-    "list", "map", "set", "string", "bytes", "int", "float", "f32", "i8", "i16", "i32", "i64",
-    "u8", "u16", "u32", "u64", "option", "bigint", "digest",
-];
+/// D-537), which contracts may reach too (D-2534). `option`'s one kernel,
+/// `panic_at`, only panics, so a failing `expect` in a constant is E0075
+/// at its caller (D-1660). `cheby_iface` holds the list, for the checker.
+pub use cheby_iface::CONST_SAFE_MODULES;
 
 /// Whether constant evaluation may run `f`'s external: `f` is declared in
 /// one of [`CONST_SAFE_MODULES`] of the standard library, decided from the
 /// external's module path (D-537).
 fn allowed_in_constants(f: &thir::FnDef, cx: &LowerCx<'_>) -> Result<bool, Ice> {
     let info = cx.defs.modules.try_get(f.def.module)?;
-    Ok(info.package == PackageId::STD
-        && matches!(info.path.segments(), [std, module]
-            if std == "std" && CONST_SAFE_MODULES.contains(&module.as_str())))
+    Ok(info.package == PackageId::STD && cheby_iface::const_safe_module(info.path.segments()))
 }
 
 /// Whether `f` is declared in the standard library.

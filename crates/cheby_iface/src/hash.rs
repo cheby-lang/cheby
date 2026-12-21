@@ -16,9 +16,9 @@ use std::hash::Hasher as _;
 use siphasher::sip128::{Hasher128, SipHasher13};
 
 use crate::{
-    BuiltinType, ContractSig, CtorFields, DefId, DefIndex, DefKind, DepView, FnSig, Generics,
-    Globals, Ice, IfaceItem, ItemSig, ModuleInterface, ModuleTable, Namespace, Refine, Ty, TyKind,
-    TypeDef, TypeDefKind, Vis,
+    BuiltinType, ContractSig, CtorFields, DefId, DefIndex, DefKind, DepView, FnSig, ForeignTarget,
+    Generics, Globals, Ice, IfaceItem, ItemSig, ModuleInterface, ModuleTable, Namespace, Reach,
+    Refine, Ty, TyKind, TypeDef, TypeDefKind, Vis,
 };
 
 /// The format tag and version, first in every encoding. Version 1 can be
@@ -485,7 +485,7 @@ impl Encoder<'_> {
             None => out.byte(0),
         }
         self.contract(out, f.contract.as_deref())?;
-        Ok(())
+        reach(out, f.reach.as_deref())
     }
 
     fn sig(&self, out: &mut Out, sig: &ItemSig) -> Result<(), Ice> {
@@ -564,6 +564,45 @@ impl Encoder<'_> {
         }
         Ok(())
     }
+}
+
+/// What a function can reach of foreign code (D-2780): its foreign
+/// target and the function on the way, then the positions of its bounds,
+/// its parameters and its checks' bounds.
+fn reach(out: &mut Out, reach: Option<&Reach>) -> Result<(), Ice> {
+    let Some(reach) = reach else {
+        out.byte(0);
+        return Ok(());
+    };
+    out.byte(1);
+    match &reach.foreign {
+        Some(foreign) => {
+            out.byte(1);
+            match &foreign.target {
+                ForeignTarget::Function(path) => {
+                    out.byte(0);
+                    out.str(path)?;
+                }
+                ForeignTarget::Value => out.byte(1),
+                ForeignTarget::Dyn => out.byte(2),
+            }
+            match &foreign.via {
+                Some(via) => {
+                    out.byte(1);
+                    out.str(via)?;
+                }
+                None => out.byte(0),
+            }
+        }
+        None => out.byte(0),
+    }
+    for list in [&reach.bounds, &reach.calls, &reach.checks] {
+        out.len(list.len())?;
+        for &index in &**list {
+            out.u32(index);
+        }
+    }
+    Ok(())
 }
 
 const fn kind_tag(kind: DefKind) -> u8 {
@@ -683,6 +722,7 @@ mod tests {
                 js_kernel: None,
                 capability: None,
                 contract: None,
+                reach: None,
             }),
         }
     }

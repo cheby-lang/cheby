@@ -175,6 +175,7 @@ fn fn_sig(params: &[Ty], ret: Ty) -> ItemSig {
         js_kernel: None,
         capability: None,
         contract: None,
+        reach: None,
     })
 }
 

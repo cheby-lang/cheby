@@ -1,0 +1,46 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2557, D-2780, D-2782
+//! A call through a function value or a `dyn` value in a contract can
+//! reach any function, and so can a function value that a clause passes
+//! to a function that calls it. A closure written in the clause and a
+//! function named by its path are followed instead (§11.9).
+
+import std::io
+import std::list
+
+fn positive(n: Int) -> Bool {
+  n > 0
+}
+
+fn apply(check: fn(Int) -> Bool, n: Int) -> Bool {
+  check(n)
+}
+
+fn run(rule: fn(Int) -> Bool) -> Bool {
+  let copy = rule
+  copy(1)
+}
+
+fn checked(items: List<Int>, check: fn(Int) -> Bool) -> Int
+  requires check(0)
+  requires list::all(items, check)
+  requires apply(check, 1)
+  requires apply(positive, 1)
+  requires list::all(items, fn(item) { apply(positive, item) })
+  requires run(positive)
+{
+  list::length(items)
+}
+
+fn described(value: dyn Show) -> Int
+  requires Show::show(value) != ""
+{
+  0
+}
+
+fn main() {
+  let n = checked([1, 2], positive)
+  let m = described(n)
+  io::println("{m}")
+}

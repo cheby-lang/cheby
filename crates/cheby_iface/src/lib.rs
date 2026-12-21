@@ -30,6 +30,7 @@ mod iface_tests;
 mod index;
 mod leak;
 mod name;
+mod reach;
 mod refine;
 mod roundtrip;
 mod set;
@@ -54,6 +55,7 @@ pub use iface::{
 };
 pub use index::{Idx, IndexVec};
 pub use name::{Interner, Name, sym};
+pub use reach::{CONST_SAFE_MODULES, Foreign, ForeignTarget, Reach, const_safe_module};
 pub use refine::Refine;
 pub use roundtrip::check_roundtrip;
 pub use set::{DepView, InterfaceSet, ReadLog, def_path};

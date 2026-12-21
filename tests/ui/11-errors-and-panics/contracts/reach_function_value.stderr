@@ -1,0 +1,40 @@
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_function_value.cheby:26:12
+   |
+26 |   requires check(0)
+   |            ^^^^^^^^ a call through a function value can reach any function
+   |
+   = help: the compiler cannot know which function a value holds; name the function the contract needs, so that its calls can be followed (D-2557)
+
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_function_value.cheby:27:29
+   |
+27 |   requires list::all(items, check)
+   |                             ^^^^^ `list::all` calls this function value, which can reach any function
+   |
+   = help: the compiler cannot know which function a value holds; name the function the contract needs, so that its calls can be followed (D-2557)
+
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_function_value.cheby:28:18
+   |
+28 |   requires apply(check, 1)
+   |                  ^^^^^ `apply` calls this function value, which can reach any function
+   |
+   = help: the compiler cannot know which function a value holds; name the function the contract needs, so that its calls can be followed (D-2557)
+
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_function_value.cheby:31:12
+   |
+31 |   requires run(positive)
+   |            ^^^^^^^^^^^^^ `run` calls a function value, which can reach any function
+   |
+   = help: the compiler cannot know which function a value holds; name the function the contract needs, so that its calls can be followed (D-2557)
+
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_function_value.cheby:37:12
+   |
+37 |   requires Show::show(value) != ""
+   |            ^^^^^^^^^^^^^^^^^ a call through a `dyn` value can reach any function
+   |
+   = help: the compiler cannot know which type a `dyn` value holds; call the function of a known type by name, so that its calls can be followed (D-2557)
+

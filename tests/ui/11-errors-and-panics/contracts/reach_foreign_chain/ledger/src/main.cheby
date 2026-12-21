@@ -1,0 +1,8 @@
+//! A ledger that keeps its journal in foreign code.
+
+import ledger::journal
+
+/// Records `amount` in the journal, and says whether it was written.
+pub fn record(amount: Int) -> Bool {
+  journal::write(amount) == 0
+}

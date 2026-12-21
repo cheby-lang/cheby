@@ -1,0 +1,9 @@
+error[E0089]: `requires` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_chain/src/main.cheby:16:12
+   |
+16 |   requires rules::allowed(amount)
+   |            ^^^^^^^^^^^^^^^^^^^^^^ `app::rules::allowed` can reach the foreign function `ledger::journal::write`
+   |
+   = note: `app::rules::allowed` reaches it through `ledger::record`
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+

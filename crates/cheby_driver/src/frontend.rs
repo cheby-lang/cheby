@@ -61,7 +61,8 @@ use cheby_resolve::{
 use cheby_syntax::SyntaxTree;
 use cheby_types::capabilities::{CapabilitySite, Need};
 use cheby_types::{
-    Tests, TypesInput, build_interface, check_bodies_recording, check_bodies_with, thir,
+    Tests, TypesInput, build_interface, check_bodies_recording, check_bodies_with,
+    finish_interface, thir,
 };
 
 use crate::cache::front::{self, External, FrontKey, FrontRecord, ImportKey};
@@ -1038,7 +1039,7 @@ pub(crate) fn check_extra_module(
         real_modules: &table,
         globals: &front.globals,
     };
-    let (iface, iface_diags) = build_interface(&types)?;
+    let (mut iface, iface_diags) = build_interface(&types)?;
     diags.extend(iface_diags);
     let mut natives = front.natives.clone();
     let bindings = reserve_exports(
@@ -1048,6 +1049,7 @@ pub(crate) fn check_extra_module(
     bind_natives(bindings, &mut natives, &mut diags);
     let (thir, body_diags) = check_bodies_with(&types, &iface, Tests::SkipOthers)?;
     diags.extend(body_diags);
+    diags.extend(finish_interface(&types, &mut iface, &thir)?);
     if diags.iter().any(Diagnostic::is_error) {
         return Ok(Err(diags));
     }
@@ -1145,13 +1147,15 @@ pub(crate) fn check_reloaded(
         real_modules: &front.modules,
         globals: &front.globals,
     };
-    let (iface, found) = build_interface(&types)?;
+    let (mut iface, found) = build_interface(&types)?;
     diags.extend(found);
     let natives = native_bindings(&resolved, &iface, &front.globals);
-    let iface = Arc::new(iface);
-    front.set.publish(Arc::clone(&iface))?;
     let (thir, found) = check_bodies_with(&types, &iface, Tests::SkipOthers)?;
     diags.extend(found);
+    // The facts of D-2780 come from the bodies, before anyone reads them.
+    diags.extend(finish_interface(&types, &mut iface, &thir)?);
+    let iface = Arc::new(iface);
+    front.set.publish(Arc::clone(&iface))?;
     #[cfg(test)]
     let thir = drop_for_test(&types, thir);
     let dropped = cheby_types::dropped_body(&types, &thir, Tests::SkipOthers);
@@ -2032,7 +2036,7 @@ impl BuildInputs<'_> {
             real_modules: self.modules,
             globals: self.globals,
         };
-        let (iface, diags) = build_interface(&types)?;
+        let (mut iface, diags) = build_interface(&types)?;
         early.extend(diags);
         // A dependency's tests are no part of its user's build (D-1894).
         if !matches!(info.package, PackageId::LOCAL | PackageId::STD) {
@@ -2042,20 +2046,7 @@ impl BuildInputs<'_> {
                     .is_none_or(|span| !tests.iter().any(|t| t.contains_range(span.range)))
             });
         }
-        // D-954: a debug toolchain decodes every interface it encodes and
-        // compares it with the original. A module with an error in its
-        // declarations is never cached (D-964), so it is not checked
-        // (D-1125).
-        if cfg!(debug_assertions) && !early.iter().any(Diagnostic::is_error) {
-            cheby_iface::check_roundtrip(&iface, &view.unrecorded(), self.modules, self.globals)?;
-        }
         let natives = native_bindings(&resolved, &iface, self.globals);
-        let iface = Arc::new(iface);
-        self.set.publish(Arc::clone(&iface))?;
-        if let Some(slot) = self.shared.hashes.get(index(id)?) {
-            let _ = slot.set(iface.hash);
-        }
-        published();
         let tests = if self.mode == Mode::StdTests
             || self.tested.get(index(id)?).copied().unwrap_or(false)
         {
@@ -2087,6 +2078,24 @@ impl BuildInputs<'_> {
         };
         #[cfg(test)]
         let thir = drop_for_test(&types, thir);
+        // What each function can reach of foreign code comes from the
+        // bodies, so the interface is published once they are checked
+        // (D-2780), and a contract that reaches one is E0089 (D-2534).
+        let mut late = late;
+        late.extend(finish_interface(&types, &mut iface, &thir)?);
+        // D-954: a debug toolchain decodes every interface it encodes and
+        // compares it with the original. A module with an error in its
+        // declarations is never cached (D-964), so it is not checked
+        // (D-1125).
+        if cfg!(debug_assertions) && !early.iter().any(Diagnostic::is_error) {
+            cheby_iface::check_roundtrip(&iface, &view.unrecorded(), self.modules, self.globals)?;
+        }
+        let iface = Arc::new(iface);
+        self.set.publish(Arc::clone(&iface))?;
+        if let Some(slot) = self.shared.hashes.get(index(id)?) {
+            let _ = slot.set(iface.hash);
+        }
+        published();
         let dropped = cheby_types::dropped_body(&types, &thir, tests);
         let front_reads =
             hidden_reads(self.modules, id, log.modules(), get(self.targets, id)?, &[]);

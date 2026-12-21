@@ -612,15 +612,15 @@ fn contracts_are_in_the_interface() {
 
 /// An error in a body is a body matter: the function's interface, its
 /// hash and what dependents are told are those of the same function
-/// without it (D-246, §13.12.3, B8).
+/// without it (D-246, §13.12.3, B8), when that body reaches no foreign
+/// code. A body with an error records no fact of what it reaches
+/// (D-2784).
 #[test]
 fn body_errors_do_not_change_interfaces() {
     let lib = |body: &str| {
-        format!(
-            "//! Test.\n\nimport std::io\n\npub fn show(text: String) {{\n{body}  io::println(text)\n}}\n"
-        )
+        format!("//! Test.\n\npub fn show(text: String) -> String {{\n{body}  text\n}}\n")
     };
-    let main = "//! Test.\n\nimport app::lib\n\nfn main() {\n  lib::show(Nil)\n}\n";
+    let main = "//! Test.\n\nimport app::lib\n\nfn main() {\n  let _ = lib::show(Nil)\n}\n";
     let plain = build(&[("", main), ("lib", &lib(""))]);
     let broken = build(&[("", main), ("lib", &lib("  let n: String = 1\n"))]);
     assert_eq!(plain.iface("app::lib").hash, broken.iface("app::lib").hash);
@@ -633,6 +633,22 @@ fn body_errors_do_not_change_interfaces() {
         broken.messages()
     );
     assert!(broken.thir_fn("app::lib", "show").is_none());
+    // The same body with a call of foreign code has a fact, which the
+    // broken one does not record (D-2784).
+    let loud = |body: &str| {
+        format!(
+            "//! Test.\n\nimport std::io\n\npub fn show(text: String) -> String {{\n{body}  io::println(text)\n  text\n}}\n"
+        )
+    };
+    let reach = |b: &Build| match b.fn_sig("app::lib", "show") {
+        ItemSig::Fn(sig) => sig.reach.is_some(),
+        other => panic!("not a function: {other:?}"),
+    };
+    assert!(reach(&build(&[("", main), ("lib", &loud(""))])));
+    assert!(!reach(&build(&[
+        ("", main),
+        ("lib", &loud("  let n: String = 1\n"))
+    ])));
 }
 
 #[test]

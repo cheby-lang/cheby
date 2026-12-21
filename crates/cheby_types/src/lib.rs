@@ -40,6 +40,7 @@ pub mod facts;
 mod ifaces;
 pub mod infer;
 mod lower_ty;
+mod reach;
 mod refine;
 pub mod repl;
 pub mod satisfaction;
@@ -48,6 +49,8 @@ mod targets;
 pub mod thir;
 mod warnings;
 
+#[cfg(test)]
+mod reach_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -62,6 +65,7 @@ use cheby_resolve::ResolvedModule;
 use cheby_syntax::SyntaxTree;
 
 pub use check::{Tests, check_bodies, check_bodies_recording, check_bodies_with, check_item};
+pub use reach::finish_interface;
 pub use satisfaction::{OpFn, Reason, Unsatisfied, Want};
 pub use sig::build_interface;
 pub use warnings::{

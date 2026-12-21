@@ -289,6 +289,12 @@ An interface's clause that would reach such a foreign function through the funct
 
 A call through a function value or a `dyn` value inside a contract, an invariant or the condition of a refined alias counts as reaching such a foreign function, since the compiler cannot know which function the value holds. A contract that needs the call can name the function instead (D-2557).
 
+What a function reaches can depend on what it is given (D-2780). A call through a bound reaches the functions of the type that the call supplies, and a call of the function value that a parameter holds reaches what the call passes, though in a clause such a call can reach any function, since the clause holds for every value. A closure written at the call, a local function and a function named by its path are followed, and any other function value can reach any function. A function named as a value counts as called. The kernels that a constant may use count as calling every function value and every bound they are given. So `list::all(items, fn(item) { item > 0 })` may stand in a contract, and `list::all(items, check)`, with `check` a parameter of the function, may not.
+
+A clause may call through the bounds of its function's type parameters, as `requires is_sorted(items)` does in a function over `T: Compare` whose `is_sorted` compares the items. The type is known only at a call, so a call that gives such a function a type whose functions for the bound can reach such a foreign function is the compile error, at the call (D-2781).
+
+The built-in `==` and `!=`, hashing and debug printing are the language's own operations and reach nothing, on any type. A `decreases` clause, which no build evaluates, reaches nothing, while a message after `as` counts, since a failed check evaluates it (D-2783).
+
 | Clause      | First line of the message      | Located at                            |
 | ----------- | ------------------------------ | ------------------------------------- |
 | `requires`  | `precondition failed: <text>`  | the call                              |
