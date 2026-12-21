@@ -132,6 +132,7 @@ impl BodyB {
             exprs: self.exprs,
             value,
             ret,
+            call_sites: Vec::new(),
         }
     }
 }

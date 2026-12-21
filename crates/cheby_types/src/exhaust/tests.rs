@@ -339,6 +339,7 @@ impl<'s> B<'s> {
             exprs: self.exprs,
             value,
             ret: Ty::INT,
+            call_sites: Vec::new(),
         }
     }
 }

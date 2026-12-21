@@ -1,10 +1,10 @@
 // @mode: run-fail
 // @milestone: M3
 // @command: build
-// @decisions: D-1647
+// @decisions: D-1647, D-2787
 //! An executable from `cheby build` links `std::option`'s kernel
-//! `panic_at`, and its `expect` panics at the place of the call as under
-//! `cheby run` (§4.8, §11.6, §13.4).
+//! `panic_at`, and its `expect` fails its `requires` clause at the place
+//! of the call as under `cheby run` (§4.8, §11.6, §13.4).
 
 import std::io
 import std::list

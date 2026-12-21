@@ -406,8 +406,9 @@ fn main() {
 }
 ";
 
-/// The report `EXPECTS` writes to standard error.
-const EXPECT_PANIC: &str = "panicked at src/main.cheby:8:16:\na second word\n";
+/// The report `EXPECTS` writes to standard error: the message of the
+/// `requires` clause that `option::expect` checks at its call (D-2788).
+const EXPECT_PANIC: &str = "panicked at src/main.cheby:8:16:\nprecondition failed: a second word\n";
 
 /// D-1647, D-1631: the panic of `option::expect` names the place of the
 /// call on std's first use and on a warm run, which reads the attribute

@@ -18,6 +18,9 @@
 //!   closure (D-500, D-1629).
 //! - The swaps are made in the finished body, so the language server's
 //!   facts keep the function that is written, as `check::key` does.
+//! - A swapped call of a function with `requires` clauses is listed in
+//!   [`Body::call_sites`], so lowering still checks the clauses of the
+//!   function written there, at the call site (D-2331, D-2787).
 //! - A constructor has the generics of the function it stands for, which
 //!   `decl::call_site` checks in std's own module, so the recorded type
 //!   arguments and dictionaries fit it unchanged.
@@ -230,6 +233,15 @@ impl BodyCx<'_> {
             let mut all = std::mem::take(args).into_vec();
             all.extend(parts);
             *args = all.into();
+            // The call still checks the clauses of the function it names
+            // (D-2787); an operator and a function value check none, as a
+            // call through an interface or a value does not (D-2331).
+            if has_requires(self.input, self.own, which.def)? {
+                body.call_sites.push(thir::CallSiteCall {
+                    call: id,
+                    written: which.def,
+                });
+            }
         }
         Ok(true)
     }
@@ -350,6 +362,22 @@ fn operator_call(body: &mut Body, id: ExprId, ctor: DefId, parts: [ExprId; 3]) -
         args: args.into(),
     };
     Ok(())
+}
+
+/// Whether the function `def` has `requires` clauses, which a call by
+/// name checks (D-2331).
+fn has_requires(input: &TypesInput<'_>, own: &ModuleInterface, def: DefId) -> Result<bool, Ice> {
+    Ok(match &input.item(own, def)?.sig {
+        ItemSig::Fn(sig) => sig.contract.as_ref().is_some_and(|c| c.check.is_some()),
+        ItemSig::Type(_)
+        | ItemSig::Ctor(_)
+        | ItemSig::Alias(_)
+        | ItemSig::Const(_)
+        | ItemSig::Interface(_)
+        | ItemSig::InterfaceFn(_)
+        | ItemSig::Test
+        | ItemSig::Error => false,
+    })
 }
 
 /// The three parts of the place `site`, as expressions of `body`.

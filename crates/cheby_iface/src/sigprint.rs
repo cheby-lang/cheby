@@ -4,8 +4,8 @@
 
 use crate::ty::{read_item, write_def, write_ty};
 use crate::{
-    CtorFields, DefId, DefIndex, DisplayCx, FnSig, GenericParam, Generics, IfaceItem, IndexVec,
-    InterfaceDef, InterfaceFnSig, ItemSig, Ty, TypeDef, TypeDefKind, Vis, sym,
+    ContractSig, CtorFields, DefId, DefIndex, DisplayCx, FnSig, GenericParam, Generics, IfaceItem,
+    IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, Ty, TypeDef, TypeDefKind, Vis, sym,
 };
 
 /// What a viewer of [`item_signature`]'s text may see.
@@ -22,7 +22,10 @@ pub struct SigOpts {
 ///
 /// Visibility prints as it is written, and `-> Nil` is left out (D-083).
 /// A type's body is in `cheby fmt`'s form, and `…` stands for the variants
-/// past [`SigOpts::max_variants`]. A constructor or an interface function
+/// past [`SigOpts::max_variants`]. A function's contract follows its
+/// signature, a clause to a line two spaces in, as `cheby fmt` lays it out;
+/// a type's invariant follows its body when the viewer sees the body; and a
+/// refined alias ends with its condition (D-2585, D-2630, D-2789). A constructor or an interface function
 /// has a second line that names its parent. A test, or an item whose
 /// signature had errors, is its name.
 ///
@@ -52,6 +55,10 @@ pub fn item_signature(def: DefId, item: &IfaceItem, cx: &DisplayCx<'_>, opts: Si
             write_generics(&mut out, &alias.generics, &cx);
             out.push_str(" = ");
             write_ty(&mut out, alias.target, &cx);
+            if let Some(refinement) = &alias.refinement {
+                out.push(' ');
+                out.push_str(&refinement.text);
+            }
         }
         ItemSig::Ctor(ctor) => {
             let parent = DefId::new(def.module, ctor.ty);
@@ -158,6 +165,24 @@ fn write_fn(out: &mut String, item: &IfaceItem, sig: &FnSig, cx: &DisplayCx<'_>)
     }
     out.push(')');
     write_ret(out, sig.ret, &cx);
+    if let Some(contract) = &sig.contract {
+        write_clauses(out, contract);
+    }
+}
+
+/// A function's clauses, each on a line of its own two spaces in: the
+/// `requires` clauses, then the `ensures` clauses, each kind in written
+/// order, then `decreases` (D-2585, D-2630, D-2789).
+fn write_clauses(out: &mut String, contract: &ContractSig) {
+    let clauses = contract
+        .requires
+        .iter()
+        .chain(&contract.ensures)
+        .chain(&contract.decreases);
+    for clause in clauses {
+        out.push_str("\n  ");
+        out.push_str(clause);
+    }
 }
 
 fn write_type(
@@ -188,6 +213,10 @@ fn write_type(
         out.push_str(" {\n");
         write_type_body(out, def, item, ctors, &cx, opts);
         out.push('}');
+        if let Some(invariant) = &ty.invariant {
+            out.push_str("\n  ");
+            out.push_str(&invariant.text);
+        }
     }
 }
 
@@ -382,6 +411,9 @@ mod tests {
     const NUM: usize = 16;
     const ADDS: usize = 17;
     const BROKEN: usize = 18;
+    const CLAMP: usize = 19;
+    const RANGE: usize = 20;
+    const PORT: usize = 22;
 
     fn ix(n: usize) -> DefIndex {
         DefIndex::from_u32(u32::try_from(n).unwrap())
@@ -465,7 +497,69 @@ mod tests {
         items.extend(interface_items(g, dep));
         items.push(item(g, "adds", DefKind::Test, Vis::Package, ItemSig::Test));
         items.push(item(g, "broken", DefKind::Fn, Vis::Pub, ItemSig::Error));
+        items.extend(contract_items(g));
         items
+    }
+
+    /// A function with a contract, a type with an invariant and a refined
+    /// alias (D-2789).
+    fn contract_items(g: &Globals) -> Vec<IfaceItem> {
+        let name = |text| g.names.intern(text);
+        let int = |text| ParamSig {
+            name: name(text),
+            ty: Ty::INT,
+        };
+        let mut clamp = fn_sig(
+            Generics::empty(),
+            vec![int("value"), int("low"), int("high")],
+            Ty::INT,
+        );
+        if let ItemSig::Fn(sig) = &mut clamp {
+            sig.contract = Some(Box::new(ContractSig {
+                requires: Box::new(["requires low <= high".into()]),
+                ensures: Box::new(["ensures n => low <= n && n <= high".into()]),
+                decreases: None,
+                check: Some(name("clamp$requires")),
+            }));
+        }
+        let mut range = adt(Generics::empty(), &[RANGE + 1], true);
+        if let ItemSig::Type(ty) = &mut range {
+            ty.invariant = Some(Box::new(crate::InvariantSig {
+                text: "invariant r => r.low <= r.high".into(),
+                check: name("Range$invariant"),
+            }));
+        }
+        vec![
+            item(g, "clamp", DefKind::Fn, Vis::Pub, clamp),
+            item(g, "Range", DefKind::Type, Vis::Pub, range),
+            child(
+                g,
+                "Range",
+                DefKind::Ctor,
+                RANGE,
+                ctor(
+                    RANGE,
+                    0,
+                    CtorFields::Named(Box::new([(name("low"), Ty::INT), (name("high"), Ty::INT)])),
+                ),
+            ),
+            item(
+                g,
+                "Port",
+                DefKind::Alias,
+                Vis::Pub,
+                ItemSig::Alias(AliasDef {
+                    generics: Generics::empty(),
+                    target: Ty::INT,
+                    refinement: Some(Box::new(crate::RefinementSig {
+                        text: "where p => p > 0".into(),
+                        check: name("Port$where"),
+                    })),
+                    refined: Box::new([]),
+                    shape: None,
+                }),
+            ),
+        ]
     }
 
     fn value_items(g: &Globals, dep: ModuleId) -> Vec<IfaceItem> {
@@ -792,6 +886,30 @@ mod tests {
         structure: true,
         max_variants: 8,
     };
+
+    /// A contract follows its function, a clause to a line; an invariant
+    /// follows a type's body only where the body shows; a refined alias
+    /// ends with its condition (D-2789).
+    #[test]
+    fn contracts_follow_their_declarations() {
+        let f = fixture();
+        assert_eq!(
+            f.sig(CLAMP),
+            "pub fn clamp(value: Int, low: Int, high: Int) -> Int\n  \
+             requires low <= high\n  \
+             ensures n => low <= n && n <= high"
+        );
+        assert_eq!(
+            f.sig(RANGE),
+            "pub exposed type Range {\n  low: Int,\n  high: Int,\n}\n  invariant r => r.low <= r.high"
+        );
+        let opaque = SigOpts {
+            structure: false,
+            ..ALL
+        };
+        assert_eq!(f.own_sig(RANGE, None, opaque), "pub type Range");
+        assert_eq!(f.sig(PORT), "pub type Port = Int where p => p > 0");
+    }
 
     #[test]
     fn functions() {

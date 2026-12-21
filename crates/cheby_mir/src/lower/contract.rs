@@ -10,7 +10,10 @@
 //! - A call that names a function with a check calls it after the
 //!   arguments and before the call, and panics at the call with the
 //!   message when it is not empty ([`BodyCx::check_requires`]). A local
-//!   function's `requires` clauses are evaluated in place, at the call.
+//!   function's `requires` clauses are evaluated in place, at the call. A
+//!   call that the checker swapped for a call-site constructor checks the
+//!   clauses of the function written there, at its call site
+//!   ([`thir::Body::call_sites`], D-2787).
 //! - A construction of a value of a type with an invariant calls the
 //!   type's check on the new value and panics at the construction
 //!   ([`BodyCx::check_invariant`]).
@@ -214,6 +217,27 @@ impl<'a> BodyCx<'a, '_> {
             loc,
         })?;
         self.switch_to(pass)
+    }
+
+    /// The function that the call `call` names, when the checker swapped
+    /// it for its call-site constructor and the function has `requires`
+    /// clauses (D-1628, D-2787).
+    pub(super) fn call_site_written(&self, call: ExprId) -> Option<DefId> {
+        self.body
+            .call_sites
+            .iter()
+            .find(|c| c.call == call)
+            .map(|c| c.written)
+    }
+
+    /// The call site of a call-site call with arguments `args`: the place
+    /// of its three last arguments, the start of the path that names the
+    /// function (D-1629).
+    pub(super) fn call_site_place(&self, args: &[ExprId]) -> Result<Span, Ice> {
+        let last = args
+            .last()
+            .ok_or_else(|| Ice::new("a call-site call without arguments"))?;
+        Ok(self.expr_data(*last)?.span)
     }
 
     /// The `requires` check of a call at `span` of the function `def`

@@ -316,13 +316,19 @@ pub fn mul(a: I16, b: I16) -> I16 {
   a * b
 }
 
-/// Returns `a / b` toward zero, panicking like `/`. It makes `I16` satisfy `Div`.
-pub fn div(a: I16, b: I16) -> I16 {
+/// Returns `a / b` toward zero, panicking like `/`. It makes `I16` satisfy `Div`. Its
+/// `requires` clause rejects a zero divisor at the call (D-2786).
+pub fn div(a: I16, b: I16) -> I16
+  requires b != 0
+{
   a / b
 }
 
-/// Returns `a % b`, with the sign of `a`, and panics on a zero divisor.
-pub fn rem(a: I16, b: I16) -> I16 {
+/// Returns `a % b`, with the sign of `a`. Its `requires` clause rejects a zero divisor at
+/// the call (D-2786).
+pub fn rem(a: I16, b: I16) -> I16
+  requires b != 0
+{
   a % b
 }
 

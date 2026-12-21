@@ -1,7 +1,7 @@
-panicked at tests/ui/11-errors-and-panics/backtrace/property_expect_in_tail.cheby:21:12:
+panicked at tests/ui/11-errors-and-panics/backtrace/property_expect_in_tail.cheby:24:12:
 property failed after 1 case, shrunk in 7 runs
-  draw at tests/ui/11-errors-and-panics/backtrace/property_expect_in_tail.cheby:21:12: 5
-panicked at tests/ui/11-errors-and-panics/backtrace/property_expect_in_tail.cheby:22:3:
+  draw at tests/ui/11-errors-and-panics/backtrace/property_expect_in_tail.cheby:24:12: 5
+panicked at tests/ui/11-errors-and-panics/backtrace/property_expect_in_tail.cheby:23:16:
 valid: too big
 seed: 0  replay: AQAD7JDp5tzZkw7J-efxtdafBwUA
 backtrace:

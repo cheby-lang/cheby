@@ -344,28 +344,35 @@ pub fn mul(a: Int, b: Int) -> Int {
   a * b
 }
 
-/// Returns `a / b` toward zero, panicking like `/`. It makes `Int` satisfy `Div`.
+/// Returns `a / b` toward zero, panicking like `/`. It makes `Int` satisfy `Div`. Its
+/// `requires` clause rejects a zero divisor at the call (D-2341).
 ///
 /// ```cheby
 /// assert int::div(7, 2) == 3
 /// assert int::div(-7, 2) == -3
 /// ```
-pub fn div(a: Int, b: Int) -> Int {
+pub fn div(a: Int, b: Int) -> Int
+  requires b != 0
+{
   a / b
 }
 
-/// Returns `a % b`, with the sign of `a`, and panics on a zero divisor.
+/// Returns `a % b`, with the sign of `a`. Its `requires` clause rejects a zero divisor at
+/// the call (D-2341).
 ///
 /// ```cheby
 /// assert int::rem(7, 2) == 1
 /// assert int::rem(-7, 2) == -1
 /// assert int::rem(7, -2) == 1
 /// ```
-pub fn rem(a: Int, b: Int) -> Int {
+pub fn rem(a: Int, b: Int) -> Int
+  requires b != 0
+{
   a % b
 }
 
-/// Returns `a / b` rounded toward negative infinity, panicking like `/` (D-1056).
+/// Returns `a / b` rounded toward negative infinity, panicking like `/` (D-1056). Its
+/// `requires` clause rejects a zero divisor at the call (D-2341).
 ///
 /// ```cheby
 /// assert int::floor_div(-7, 2) == -4
@@ -381,7 +388,9 @@ pub fn rem(a: Int, b: Int) -> Int {
 /// assert int::floor_div(-6, 2) == -3
 /// assert int::floor_div(0, -5) == 0
 /// ```
-pub fn floor_div(a: Int, b: Int) -> Int {
+pub fn floor_div(a: Int, b: Int) -> Int
+  requires b != 0
+{
   // `/` panics first for a zero divisor and for `min_value / -1`. The
   // quotient moves down only when the signs differ, where `q - 1` cannot
   // overflow.
@@ -393,6 +402,7 @@ pub fn floor_div(a: Int, b: Int) -> Int {
 }
 
 /// Returns the remainder of `floor_div`, with the sign of `b`, panicking like `%` (D-1056).
+/// Its `requires` clause rejects a zero divisor at the call (D-2341).
 ///
 /// ```cheby
 /// assert int::modulo(12, 5) == 2
@@ -411,7 +421,9 @@ pub fn floor_div(a: Int, b: Int) -> Int {
 /// }
 /// assert rebuilds([(7, 3), (-7, 3), (7, -3), (-7, -3), (0, 4), (9, 1), (-9, -1)])
 /// ```
-pub fn modulo(a: Int, b: Int) -> Int {
+pub fn modulo(a: Int, b: Int) -> Int
+  requires b != 0
+{
   // `r + b` adds values of opposite signs, so it cannot overflow.
   let r = a % b
   case {

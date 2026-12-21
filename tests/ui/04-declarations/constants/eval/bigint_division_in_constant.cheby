@@ -1,5 +1,5 @@
 // @mode: check-fail
-// @decisions: D-2520, D-1660, D-2110
+// @decisions: D-2520, D-1660, D-2110, D-2787
 //! A `BigInt` division by zero in a constant is E0075, and its note gives
 //! the place of the `/` or of the call in the caller's file (§4.5, §11.6).
 

@@ -12,5 +12,7 @@ error[E0075]: evaluating the constant `remainder` panicked
 15 | const remainder: bigint::BigInt = bigint::rem(big, zero)
    |       ^^^^^^^^^ its initializer panicked
    |
-   = note: panicked at tests/ui/04-declarations/constants/eval/bigint_division_in_constant.cheby:15:35: division by zero
+   = note: panicked at tests/ui/04-declarations/constants/eval/bigint_division_in_constant.cheby:15:35: precondition failed: b != from_int(0)
+             left: 0
+            right: 0
 

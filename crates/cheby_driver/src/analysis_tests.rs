@@ -540,8 +540,9 @@ fn aliases_round_trip(snapshot: &Snapshot, module: crate::analysis::ModuleView<'
 
 /// D-1365: in the snapshot of every example, every module and every item
 /// of every interface (std's and the builtin module's included) maps to a
-/// `Symbol` and back to itself, and so does every named field, type
-/// parameter and import alias. A symbol of nothing finds nothing.
+/// `Symbol` and back to itself, except a contract's check, which has no
+/// symbol (D-2622), and so does every named field, type parameter and
+/// import alias. A symbol of nothing finds nothing.
 #[test]
 fn symbol_round_trips() {
     let mut checked = 0_usize;
@@ -561,6 +562,11 @@ fn symbol_round_trips() {
             };
             for (index, item) in iface.items.iter_enumerated() {
                 let def = DefId::new(module.id(), index);
+                if item.kind == DefKind::Check {
+                    // A contract's check has no name in the source (D-2622).
+                    assert_eq!(snapshot.key_of(def), None, "{path}: {index:?}");
+                    continue;
+                }
                 let key = snapshot
                     .key_of(def)
                     .unwrap_or_else(|| panic!("{path}: {index:?}"));

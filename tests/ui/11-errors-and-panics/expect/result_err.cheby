@@ -1,8 +1,8 @@
 // @mode: run-fail
-// @decisions: D-1646, D-1647
-//! `result::expect` returns the value of an `Ok`, and on an `Err` panics
-//! with its message, `: ` and the error's `show`, located at the call in
-//! the caller's file (§4.8, §11.6).
+// @decisions: D-1646, D-1647, D-2787, D-2788
+//! `result::expect` returns the value of an `Ok`, and on an `Err` fails
+//! its `requires` clause with its message alone, not the error's `show`,
+//! located at the call in the caller's file (§4.8, §11.6, §11.9).
 
 import std::int
 import std::io

@@ -1151,6 +1151,7 @@ test "each visits every element" {
 
 ```cheby
 pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>>
+  requires n >= 1
 ```
 
 Returns every run of `n` adjacent elements of `xs`, in order, and `[]` when `n` exceeds the length of `xs` (D-1607).
@@ -1172,6 +1173,7 @@ test "windows slides over adjacent elements" {
 
 ```cheby
 pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>>
+  requires n >= 1
 ```
 
 Returns `xs` cut into runs of `n` elements from the front. The last run holds what is left, so it may be shorter, and `chunks([], n)` is `[]` (D-1607).
@@ -1232,6 +1234,7 @@ test "pairs lists every pair once" {
 
 ```cheby
 pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>>
+  requires k >= 0
 ```
 
 Returns every choice of `k` elements of `xs`, each keeping the order of `xs`, in lexicographic order of the chosen positions, as Python's `itertools.combinations` does. Equal elements are not merged. `combinations(xs, 0)` is `[[]]`, and a `k` beyond the length of `xs` gives `[]` (D-1609).

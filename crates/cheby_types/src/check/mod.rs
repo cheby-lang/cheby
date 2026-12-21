@@ -1248,6 +1248,7 @@ impl<'a> BodyCx<'a> {
             exprs,
             value,
             ret,
+            call_sites: Vec::new(),
         };
         // A test body of a std module, where D-479's warnings are not
         // reported (D-1702).

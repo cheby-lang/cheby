@@ -1,10 +1,12 @@
 // @mode: run-fail
-// @decisions: D-1999, D-2009, D-2020, D-2606, D-2608
+// @decisions: D-1999, D-2009, D-2020, D-2606, D-2608, D-2787
 // @profiles: debug, release
-//! With `CHEBY_BACKTRACE=1`, a `property::check` body whose last call, `result::expect`, panics
-//! leaves no frame of its own, and the innermost frame inward of the case's scope is a function of
-//! `std::property`. No function of `std::property` is shown, so the report's backtrace is its
-//! heading and a line that says tail calls replaced the body's frames (§11.6, D-2020).
+//! With `CHEBY_BACKTRACE=1`, a `property::check` body whose last call, `result::expect` through a
+//! function value, panics leaves no frame of its own, and the innermost frame inward of the case's
+//! scope is a function of `std::property`. No function of `std::property` is shown, so the
+//! report's backtrace is its heading and a line that says tail calls replaced the body's frames
+//! (§11.6, D-2020). The call goes through a value because a call by name checks the `requires`
+//! clause first, in the body's own frame (D-2787).
 
 import std::property
 import std::result
@@ -14,5 +16,6 @@ fn validate() -> Result<Nil, String> {
 }
 
 fn main() {
-  property::check(fn() { result::expect(validate(), "valid") })
+  let unwrap = result::expect
+  property::check(fn() { unwrap(validate(), "valid") })
 }

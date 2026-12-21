@@ -235,13 +235,19 @@ pub fn mul(a: I64, b: I64) -> I64 {
   a * b
 }
 
-/// Returns `a / b` toward zero, panicking like `/`. It makes `I64` satisfy `Div`.
-pub fn div(a: I64, b: I64) -> I64 {
+/// Returns `a / b` toward zero, panicking like `/`. It makes `I64` satisfy `Div`. Its
+/// `requires` clause rejects a zero divisor at the call (D-2786).
+pub fn div(a: I64, b: I64) -> I64
+  requires b != 0
+{
   a / b
 }
 
-/// Returns `a % b`, with the sign of `a`, and panics on a zero divisor.
-pub fn rem(a: I64, b: I64) -> I64 {
+/// Returns `a % b`, with the sign of `a`. Its `requires` clause rejects a zero divisor at
+/// the call (D-2786).
+pub fn rem(a: I64, b: I64) -> I64
+  requires b != 0
+{
   a % b
 }
 

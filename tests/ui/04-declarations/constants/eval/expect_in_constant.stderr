@@ -4,7 +4,7 @@ error[E0075]: evaluating the constant `missing` panicked
 16 | const missing: Int = option::expect(list::get([4, 5], 2), "the list has a third element")
    |       ^^^^^^^ its initializer panicked
    |
-   = note: panicked at tests/ui/04-declarations/constants/eval/expect_in_constant.cheby:16:22: the list has a third element
+   = note: panicked at tests/ui/04-declarations/constants/eval/expect_in_constant.cheby:16:22: precondition failed: the list has a third element
 
 error[E0075]: evaluating the constant `unparsed` panicked
   --> tests/ui/04-declarations/constants/eval/expect_in_constant.cheby:20:7
@@ -12,5 +12,5 @@ error[E0075]: evaluating the constant `unparsed` panicked
 20 | const unparsed: Int = result::expect(int::parse("1x"), "the text is a number")
    |       ^^^^^^^^ its initializer panicked
    |
-   = note: panicked at tests/ui/04-declarations/constants/eval/expect_in_constant.cheby:20:23: the text is a number: Nil
+   = note: panicked at tests/ui/04-declarations/constants/eval/expect_in_constant.cheby:20:23: precondition failed: the text is a number
 

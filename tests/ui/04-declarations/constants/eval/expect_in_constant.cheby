@@ -1,5 +1,5 @@
 // @mode: check-fail
-// @decisions: D-1660, D-1647
+// @decisions: D-1660, D-1647, D-2788
 //! `option::expect` and `result::expect` run in constants. One that
 //! fails is E0075, as a failing `let assert` is, and its note gives the
 //! place of the call in the caller's file, not E0077 for the kernel it
