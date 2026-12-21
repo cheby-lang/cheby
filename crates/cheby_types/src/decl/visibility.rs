@@ -35,7 +35,9 @@ pub(super) fn check(
     diags: &mut Vec<Diagnostic>,
 ) -> Result<(), Ice> {
     for item in &input.resolved.items {
-        if item.parent.is_some() {
+        // A contract's check is made from its function or type, whose
+        // checks cover it (D-2622).
+        if item.parent.is_some() || item.kind == DefKind::Check {
             continue;
         }
         let node = input
@@ -255,7 +257,8 @@ impl VisCx<'_, '_> {
             | DefKind::Interface
             | DefKind::InterfaceFn
             | DefKind::Ctor
-            | DefKind::Test => {}
+            | DefKind::Test
+            | DefKind::Check => {}
         }
         Ok(())
     }

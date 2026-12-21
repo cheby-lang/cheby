@@ -27,15 +27,15 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
-    ConstSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics, Ice,
-    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, Name,
-    PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin,
-    interface_hash, sym,
+    ConstSig, ContractSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics,
+    Ice, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel,
+    ModuleInterface, Name, PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind,
+    TypeHooks, builtin, interface_hash, sym,
 };
-use cheby_resolve::ItemDef;
+use cheby_resolve::{ItemDef, check_name};
 use cheby_syntax::ast::{
-    AstNode, AstToken, FnDecl, InterfaceFn, Item, RecordFieldList, RetType, Type, Variant,
-    VariantFields,
+    AstNode, AstToken, ContractClause, FnDecl, InterfaceFn, InvariantClause, Item, RecordFieldList,
+    RetType, Type, TypeDecl, Variant, VariantFields,
 };
 
 use crate::infer::contains_error;
@@ -132,7 +132,78 @@ impl<'a> SigCx<'a> {
             DefKind::Const => self.const_sig(item),
             DefKind::Interface => self.interface_def(index, item),
             DefKind::InterfaceFn => self.interface_fn_sig(item),
+            DefKind::Check => self.check_sig(item),
         }
+    }
+
+    /// The signature of a contract's check (D-2622): a function's
+    /// parameters, or a value of a type with an invariant, and `String`,
+    /// the message of the clause that fails or `""`. Its errors are the
+    /// function's or the type's, reported with them.
+    fn check_sig(&mut self, item: &ItemDef) -> Result<ItemSig, Ice> {
+        let node = self
+            .input
+            .tree
+            .node(item.node)
+            .ok_or_else(|| Ice::new("a contract's check without a node"))?;
+        if let Some(decl) = FnDecl::cast(node) {
+            let sig = lower_fn_sig(self.input, decl, &mut Vec::new())?;
+            if sig.has_error(self.input) {
+                return Ok(ItemSig::Error);
+            }
+            return Ok(ItemSig::Fn(check_fn_sig(sig.generics, sig.params.into())));
+        }
+        let decl = InvariantClause::cast(node)
+            .and_then(|clause| clause.syntax().parent())
+            .and_then(TypeDecl::cast)
+            .ok_or_else(|| Ice::new("a contract's check of neither a function nor a type"))?;
+        let ty_index = self
+            .input
+            .resolved
+            .items
+            .iter_enumerated()
+            .find_map(|(index, other)| {
+                (other.kind == DefKind::Type && other.node == decl.syntax().id()).then_some(index)
+            })
+            .ok_or_else(|| Ice::new("an invariant's check without its type"))?;
+        let generics = plain_generics(self.input, decl.type_params())?;
+        let types = &self.input.globals.types;
+        let args: Vec<Ty> = generics.params.indices().map(|p| types.param(p)).collect();
+        let ty = types.named(self.input.def_id(ty_index), args);
+        let params = Box::new([ParamSig {
+            name: self.input.globals.names.intern("value"),
+            ty,
+        }]);
+        Ok(ItemSig::Fn(check_fn_sig(generics, params)))
+    }
+
+    /// The contract of the function `decl` in its interface (D-2340,
+    /// D-2622): the clauses' texts and, with `requires` clauses, the name
+    /// of their check.
+    fn contract_sig(&self, decl: FnDecl<'_>, item: &ItemDef) -> Option<Box<ContractSig>> {
+        let mut contract = ContractSig::default();
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+        for clause in decl.contract() {
+            let text = clause_text(clause.syntax());
+            match clause {
+                ContractClause::Requires(_) => requires.push(text),
+                ContractClause::Ensures(_) => ensures.push(text),
+                ContractClause::Decreases(_) => contract.decreases = Some(text),
+                // Reported by the parser (D-2583).
+                ContractClause::Invariant(_) => {}
+            }
+        }
+        if requires.is_empty() && ensures.is_empty() && contract.decreases.is_none() {
+            return None;
+        }
+        if !requires.is_empty() {
+            let names = &self.input.globals.names;
+            contract.check = Some(names.intern(&check_name(names.get(item.name), "requires")));
+        }
+        contract.requires = requires.into();
+        contract.ensures = ensures.into();
+        Some(Box::new(contract))
     }
 
     fn item_node(&self, item: &ItemDef) -> Result<Item<'a>, Ice> {
@@ -171,6 +242,7 @@ impl<'a> SigCx<'a> {
         let clamped = clamped_params(&sig.params, item);
         let initializer = self.constructor(item.attrs.initializer);
         let call_site = self.constructor(item.attrs.call_site);
+        let contract = self.contract_sig(decl, item);
         Ok(ItemSig::Fn(FnSig {
             generics: sig.generics,
             params: sig.params.into(),
@@ -181,6 +253,7 @@ impl<'a> SigCx<'a> {
             call_site,
             kernel: self.kernel(item),
             js_kernel: self.js_kernel(item),
+            contract,
         }))
     }
 
@@ -247,12 +320,25 @@ impl<'a> SigCx<'a> {
             hash: hash.0,
             debug: debug.0,
         });
+        // The invariant of a type with a body, whose check
+        // item collection made (D-2622).
+        let invariant = decl
+            .invariant()
+            .filter(|_| decl.body().is_some())
+            .map(|clause| {
+                let names = &self.input.globals.names;
+                Box::new(InvariantSig {
+                    text: clause_text(clause.syntax()),
+                    check: names.intern(&check_name(names.get(item.name), "invariant")),
+                })
+            });
         Ok(ItemSig::Type(TypeDef {
             generics,
             kind,
             exposed: decl.is_exposed(),
             home: None,
             hooks,
+            invariant,
         }))
     }
 
@@ -403,6 +489,36 @@ impl LoweredFnSig {
 }
 
 /// The function declaration of item `item`.
+/// The signature of a contract's check over `params` (D-2622).
+fn check_fn_sig(generics: Generics, params: Box<[ParamSig]>) -> FnSig {
+    FnSig {
+        generics,
+        params,
+        ret: Ty::STRING,
+        clamped: Box::new([]),
+        initializer: None,
+        call_site: None,
+        call_site_counts: false,
+        kernel: None,
+        js_kernel: None,
+        contract: None,
+    }
+}
+
+/// The text of a clause as an interface holds it, from its keyword: its
+/// lines, each trimmed,
+/// joined by one space, so a clause that `cheby fmt` lays out again keeps
+/// its text (D-2630).
+pub(crate) fn clause_text(node: cheby_syntax::SyntaxNode<'_>) -> Box<str> {
+    node.text()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into()
+}
+
 pub(crate) fn fn_decl<'t>(input: &TypesInput<'t>, item: &ItemDef) -> Result<FnDecl<'t>, Ice> {
     input
         .tree

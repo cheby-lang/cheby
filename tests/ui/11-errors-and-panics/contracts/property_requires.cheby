@@ -1,0 +1,23 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @flags: --seed 0
+// @milestone: M6
+// @decisions: D-2331, D-2342, D-2531
+//! Inside a case of a property, a violated `requires` clause is a panic
+//! that fails the case, and the case shrinks to the smallest argument that
+//! violates it (§11.9).
+
+import std::gen
+import std::property
+
+fn reciprocal_percent(n: Int) -> Int
+  requires n < 7
+{
+  100 / (7 - n)
+}
+
+test "reciprocal percents" {
+  use n <- property::for_all(gen::int())
+  assert reciprocal_percent(n) > 0
+}

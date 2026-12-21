@@ -16,8 +16,9 @@ use std::hash::Hasher as _;
 use siphasher::sip128::{Hasher128, SipHasher13};
 
 use crate::{
-    BuiltinType, CtorFields, DefId, DefIndex, DefKind, DepView, Generics, Globals, Ice, IfaceItem,
-    ItemSig, ModuleInterface, ModuleTable, Namespace, Ty, TyKind, TypeDef, TypeDefKind, Vis,
+    BuiltinType, ContractSig, CtorFields, DefId, DefIndex, DefKind, DepView, Generics, Globals,
+    Ice, IfaceItem, ItemSig, ModuleInterface, ModuleTable, Namespace, Ty, TyKind, TypeDef,
+    TypeDefKind, Vis,
 };
 
 /// The format tag and version, first in every encoding. Version 1 can be
@@ -116,7 +117,7 @@ fn encoded_top_level(iface: &ModuleInterface, globals: &Globals) -> Vec<DefIndex
                 && iface.is_current(*index)
         })
         .filter_map(|(index, item)| {
-            let ns = item.kind.namespace()?;
+            let ns = item.kind.encoded_namespace()?;
             Some((ns, globals.names.get(item.name), index))
         })
         .collect();
@@ -220,7 +221,7 @@ impl Encoder<'_> {
     fn def_ref(&self, out: &mut Out, def: DefId) -> Result<(), Ice> {
         let (iface, item) = self.lookup(def)?;
         out.path(&self.modules.try_get(def.module)?.path);
-        match (item.kind, item.kind.namespace(), item.parent) {
+        match (item.kind, item.kind.encoded_namespace(), item.parent) {
             (DefKind::Ctor | DefKind::InterfaceFn, _, Some(parent)) => {
                 let parent = iface.items.try_get(parent, "parent item")?;
                 out.byte(if item.kind == DefKind::Ctor { 2 } else { 3 });
@@ -296,6 +297,37 @@ impl Encoder<'_> {
         self.sig(out, &item.sig)
     }
 
+    /// A function's contract (D-2340, D-2622): the clauses' texts, then the
+    /// name of the check of its `requires` clauses.
+    fn contract(&self, out: &mut Out, contract: Option<&ContractSig>) -> Result<(), Ice> {
+        let Some(contract) = contract else {
+            out.byte(0);
+            return Ok(());
+        };
+        out.byte(1);
+        for clauses in [&contract.requires, &contract.ensures] {
+            out.len(clauses.len())?;
+            for text in &**clauses {
+                out.str(text)?;
+            }
+        }
+        match &contract.decreases {
+            Some(text) => {
+                out.byte(1);
+                out.str(text)?;
+            }
+            None => out.byte(0),
+        }
+        match contract.check {
+            Some(check) => {
+                out.byte(1);
+                self.name(out, check)?;
+            }
+            None => out.byte(0),
+        }
+        Ok(())
+    }
+
     fn type_def(&self, out: &mut Out, t: &TypeDef) -> Result<(), Ice> {
         self.generics(out, &t.generics)?;
         out.byte(u8::from(t.exposed));
@@ -312,6 +344,14 @@ impl Encoder<'_> {
                 self.name(out, hooks.equal)?;
                 self.name(out, hooks.hash)?;
                 self.name(out, hooks.debug)?;
+            }
+            None => out.byte(0),
+        }
+        match &t.invariant {
+            Some(invariant) => {
+                out.byte(1);
+                out.str(&invariant.text)?;
+                self.name(out, invariant.check)?;
             }
             None => out.byte(0),
         }
@@ -375,6 +415,7 @@ impl Encoder<'_> {
                     }
                     None => out.byte(0),
                 }
+                self.contract(out, f.contract.as_deref())?;
             }
             ItemSig::Type(t) => {
                 out.byte(1);
@@ -445,6 +486,7 @@ const fn kind_tag(kind: DefKind) -> u8 {
         DefKind::InterfaceFn => 5,
         DefKind::Ctor => 6,
         DefKind::Test => 7,
+        DefKind::Check => 8,
     }
 }
 
@@ -550,6 +592,7 @@ mod tests {
                 call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
+                contract: None,
             }),
         }
     }
@@ -569,6 +612,7 @@ mod tests {
                 exposed: false,
                 home: None,
                 hooks,
+                invariant: None,
             }),
         }
     }

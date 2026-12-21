@@ -731,8 +731,10 @@ impl ReplSession {
             let def = DefId::new(iface.module, index);
             let top = top_level(iface, index)?;
             let key = (
+                // A contract's check is keyed as an encoding files it, by
+                // its own name, which no value has (D-2622).
                 top.kind
-                    .namespace()
+                    .encoded_namespace()
                     .ok_or_else(|| Ice::new("a top-level item without a namespace"))?,
                 top.name,
             );
@@ -1192,9 +1194,12 @@ fn redefinition_kind(
         {
             RedefinitionKind::SameSignature
         }
-        DefKind::Fn | DefKind::Const | DefKind::InterfaceFn | DefKind::Ctor | DefKind::Test => {
-            RedefinitionKind::NewSignature
-        }
+        DefKind::Fn
+        | DefKind::Const
+        | DefKind::InterfaceFn
+        | DefKind::Ctor
+        | DefKind::Test
+        | DefKind::Check => RedefinitionKind::NewSignature,
     })
 }
 
@@ -1308,6 +1313,7 @@ fn thir_refs(thir: &thir::Module, def: DefId) -> BTreeSet<DefId> {
             | ExprKind::Not(_)
             | ExprKind::Neg { .. }
             | ExprKind::Panic { .. }
+            | ExprKind::Contracted { .. }
             | ExprKind::Error => {}
         }
     }
@@ -1437,6 +1443,8 @@ pub fn forwarder_fn(
             ret: sig.ret,
         }),
         entry: None,
+        requires_check: None,
+        check_of: None,
     })
 }
 
@@ -1568,6 +1576,7 @@ fn make_body(
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            contract: None,
         }),
     )?;
     Ok(MadeBody {
@@ -1743,6 +1752,7 @@ impl Move {
                 | ExprKind::Interpolate { .. }
                 | ExprKind::Panic { .. }
                 | ExprKind::DynCoerce { .. }
+                | ExprKind::Contracted { .. }
                 | ExprKind::Error => {}
             }
         }
@@ -2341,6 +2351,7 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            contract: None,
         };
         let span = Span::new(FileId::new(1), TextRange::empty(0));
         let target = show.defines[0].def;

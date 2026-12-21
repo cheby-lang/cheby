@@ -133,7 +133,8 @@ fn item_ranges(input: &TypesInput<'_>) -> Vec<(TextRange, DefIndex)> {
         .resolved
         .items
         .iter_enumerated()
-        .filter(|(_, item)| item.parent.is_none())
+        // A contract's check shares its function's node (D-2622).
+        .filter(|(_, item)| item.parent.is_none() && item.kind != DefKind::Check)
         .filter_map(|(index, item)| {
             let node = input.tree.node(item.node)?;
             Some((node.text_range(), index))
@@ -402,6 +403,7 @@ fn called_args<'b, 'i>(
             | ExprKind::Interpolate { .. }
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
+            | ExprKind::Contracted { .. }
             | ExprKind::Error => None,
         })
         .min_by_key(|&(len, _)| len)
@@ -472,6 +474,7 @@ fn body_refs(body: &thir::Body, push: &mut dyn FnMut(DefId)) {
             | ExprKind::List { .. }
             | ExprKind::Not(_)
             | ExprKind::Panic { .. }
+            | ExprKind::Contracted { .. }
             | ExprKind::Error => {}
         }
     }

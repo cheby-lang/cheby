@@ -307,7 +307,7 @@ fn constructors(index: &StdIndex) -> BTreeMap<&TypeHead, Vec<&str>> {
 /// with others an enum, and one with none opaque.
 fn std_kind(item: &StdItem, ctors: &BTreeMap<&TypeHead, Vec<&str>>) -> SymbolKind {
     match item.kind {
-        DefKind::Fn | DefKind::Test => SymbolKind::FUNCTION,
+        DefKind::Fn | DefKind::Test | DefKind::Check => SymbolKind::FUNCTION,
         DefKind::Const => SymbolKind::CONSTANT,
         DefKind::Alias => SymbolKind::TYPE_PARAMETER,
         DefKind::Interface => SymbolKind::INTERFACE,

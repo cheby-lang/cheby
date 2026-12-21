@@ -7,9 +7,9 @@
 use cheby_diag::{Diagnostic, Span, TextRange, TextSize, codes};
 use cheby_iface::{DefId, DefIndex, DefKind, Ice, Name, Namespace, ParamIdx};
 use cheby_syntax::ast::{
-    Arg, AstNode, AstToken, Block, CaseArmKind, CtorPatFields, Expr, FieldPatEntry, Ident,
-    InterfaceRef, Item, ListItem, ListPatItem, Param, Pat, PathNode, RecordEntry, RetType, Stmt,
-    StringPart, Type, TypeBody, TypeParamList, VariantFields,
+    Arg, AstNode, AstToken, Block, CaseArmKind, ContractClause, CtorPatFields, Expr, FieldPatEntry,
+    Ident, InterfaceRef, InvariantClause, Item, ListItem, ListPatItem, Message, Param, Pat,
+    PathNode, RecordEntry, RetType, Stmt, StringPart, Type, TypeBody, TypeParamList, VariantFields,
 };
 use cheby_syntax::names::to_snake_case;
 use cheby_syntax::{NodeId, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -31,6 +31,12 @@ pub(crate) fn resolve_items(
         if item.parent.is_some() {
             continue;
         }
+        // A contract's check has no source of its own: a function's
+        // `requires` clauses are resolved with its body, and a type's
+        // invariant below, with the type (D-2622).
+        if item.kind == DefKind::Check {
+            continue;
+        }
         let node = input
             .tree
             .node(item.node)
@@ -44,8 +50,45 @@ pub(crate) fn resolve_items(
         if let Some(body) = outcome.body {
             module.bodies.insert(index, body);
         }
+        if let Item::Type(t) = node
+            && let Some(clause) = t.invariant()
+            && let Some(check) = module.items.iter_enumerated().find_map(|(check, item)| {
+                (item.kind == DefKind::Check && item.node == clause.syntax().id()).then_some(check)
+            })
+        {
+            let outcome = resolve_invariant(input, module, t.type_params(), clause, diags)?;
+            if !outcome.generics.is_empty() {
+                module.generics.insert(check, outcome.generics);
+            }
+            if let Some(body) = outcome.body {
+                module.bodies.insert(check, body);
+            }
+        }
     }
     Ok(())
+}
+
+/// The body of the check of a type's invariant (§4.3.5, D-2622): the
+/// clause, with the type's parameters in scope.
+fn resolve_invariant(
+    input: &ResolveInput<'_>,
+    module: &ResolvedModule,
+    params: Option<TypeParamList<'_>>,
+    clause: InvariantClause<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<Outcome, Ice> {
+    let mut cx = Cx::new(input, module, diags);
+    cx.generics(params)?;
+    cx.enter_body();
+    cx.push_scope();
+    cx.binding_clause(
+        clause.pattern(),
+        clause.condition(),
+        clause.message(),
+        clause.syntax(),
+    )?;
+    cx.pop_scope(clause.syntax().text_range().end());
+    Ok(cx.finish(true, input))
 }
 
 struct Outcome {
@@ -61,25 +104,7 @@ fn resolve_item(
     item: Item<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Result<Outcome, Ice> {
-    let mut cx = Cx {
-        paths: PathCx {
-            input,
-            items: &module.items,
-            scope: &module.scope,
-        },
-        diags,
-        res: BodyRes::default(),
-        scopes: Vec::new(),
-        in_scope: FxHashMap::default(),
-        generics: Vec::new(),
-        in_interface: false,
-        sig_paths: FxHashMap::default(),
-        in_sig: true,
-        later_fns: Vec::new(),
-        binding_params: None,
-        visible_from: None,
-        body_from: 0,
-    };
+    let mut cx = Cx::new(input, module, diags);
     let mut has_body = false;
     match item {
         Item::Fn(f) => {
@@ -90,7 +115,11 @@ fn resolve_item(
                 }
             }
             cx.ret(f.ret_type())?;
-            if let Some(body) = f.body() {
+            // A function's clauses are resolved with its body, in the
+            // scope of its parameters; an `@external` function with
+            // clauses has a body of clauses alone (D-2337, D-2622).
+            let has_contract = f.contract().next().is_some();
+            if f.body().is_some() || has_contract {
                 has_body = true;
                 cx.enter_body();
                 cx.push_scope();
@@ -101,8 +130,14 @@ fn resolve_item(
                     };
                     cx.res.params.push(local);
                 }
-                cx.block_contents(body)?;
-                cx.pop_scope(block_end(body));
+                cx.contract(f.contract())?;
+                match f.body() {
+                    Some(body) => {
+                        cx.block_contents(body)?;
+                        cx.pop_scope(block_end(body));
+                    }
+                    None => cx.pop_scope(f.syntax().text_range().end()),
+                }
             }
         }
         Item::Const(c) => {
@@ -181,23 +216,7 @@ fn resolve_item(
             }
         }
     }
-    let sig_paths = std::mem::take(&mut cx.sig_paths);
-    let generics = std::mem::take(&mut cx.generics);
-    // Only an error a REPL entry keeps counts: E0044 against a session
-    // name is dropped there (D-193). In a module, every error of the body
-    // is kept, since its primary and secondary spans are in its file.
-    let file = input.tree.file();
-    cx.res.errored = cx
-        .diags
-        .iter()
-        .skip(cx.body_from)
-        .any(|d| d.is_error() && crate::repl::keep_entry_diagnostic(d, file));
-    let body = has_body.then(|| std::mem::take(&mut cx.res));
-    Ok(Outcome {
-        sig_paths,
-        generics,
-        body,
-    })
+    Ok(cx.finish(has_body, input))
 }
 
 struct Cx<'a, 'd> {
@@ -318,6 +337,56 @@ struct PatState {
     /// The names bound on the current path through the alternatives, with
     /// where.
     current: Vec<(Name, Span)>,
+}
+
+impl<'a, 'd> Cx<'a, 'd> {
+    fn new(
+        input: &'a ResolveInput<'a>,
+        module: &'a ResolvedModule,
+        diags: &'d mut Vec<Diagnostic>,
+    ) -> Self {
+        Cx {
+            paths: PathCx {
+                input,
+                items: &module.items,
+                scope: &module.scope,
+            },
+            diags,
+            res: BodyRes::default(),
+            scopes: Vec::new(),
+            in_scope: FxHashMap::default(),
+            generics: Vec::new(),
+            in_interface: false,
+            sig_paths: FxHashMap::default(),
+            in_sig: true,
+            later_fns: Vec::new(),
+            binding_params: None,
+            visible_from: None,
+            body_from: 0,
+        }
+    }
+
+    /// What resolving one item gave, with its body when it has one.
+    fn finish(mut self, has_body: bool, input: &ResolveInput<'_>) -> Outcome {
+        let sig_paths = std::mem::take(&mut self.sig_paths);
+        let generics = std::mem::take(&mut self.generics);
+        // Only an error a REPL entry keeps counts: E0044 against a session
+        // name is dropped there (D-193). In a module, every error of the
+        // body is kept, since its primary and secondary spans are in its
+        // file.
+        let file = input.tree.file();
+        self.res.errored = self
+            .diags
+            .iter()
+            .skip(self.body_from)
+            .any(|d| d.is_error() && crate::repl::keep_entry_diagnostic(d, file));
+        let body = has_body.then(|| std::mem::take(&mut self.res));
+        Outcome {
+            sig_paths,
+            generics,
+            body,
+        }
+    }
 }
 
 impl Cx<'_, '_> {
@@ -627,7 +696,7 @@ impl Cx<'_, '_> {
                 if let Some(ty) = s.ty() {
                     self.ty(ty)?;
                 }
-                if let Some(message) = s.message().and_then(cheby_syntax::ast::Message::value) {
+                if let Some(message) = s.message().and_then(Message::value) {
                     self.expr(message)?;
                 }
                 if let Some(pat) = s.pattern() {
@@ -674,7 +743,7 @@ impl Cx<'_, '_> {
                 if let Some(cond) = s.condition() {
                     self.expr(cond)?;
                 }
-                if let Some(message) = s.message().and_then(cheby_syntax::ast::Message::value) {
+                if let Some(message) = s.message().and_then(Message::value) {
                     self.expr(message)?;
                 }
             }
@@ -691,6 +760,7 @@ impl Cx<'_, '_> {
                 self.push_scope();
                 self.params(f.params(), "local `fn`")?;
                 self.ret(f.ret_type())?;
+                self.contract(f.contract())?;
                 if let Some(body) = f.body() {
                     self.block_contents(body)?;
                 }
@@ -698,6 +768,65 @@ impl Cx<'_, '_> {
             }
             Stmt::Expr(e) => self.expr(e)?,
         }
+        Ok(())
+    }
+
+    /// The clauses of a function's contract (§4.2.2), in the scope of its
+    /// parameters: a `requires` clause's condition and message and a
+    /// `decreases` clause's measure, and an `ensures` clause's pattern in
+    /// a scope of its own that its condition and message see (D-2329,
+    /// D-2337). An invariant here was reported by the parser (D-2583), and
+    /// is resolved as an `ensures` clause is.
+    fn contract<'t>(
+        &mut self,
+        clauses: impl Iterator<Item = ContractClause<'t>>,
+    ) -> Result<(), Ice> {
+        for clause in clauses {
+            match clause {
+                ContractClause::Requires(c) => {
+                    if let Some(cond) = c.condition() {
+                        self.expr(cond)?;
+                    }
+                    if let Some(message) = c.message().and_then(Message::value) {
+                        self.expr(message)?;
+                    }
+                }
+                ContractClause::Decreases(c) => {
+                    if let Some(measure) = c.measure() {
+                        self.expr(measure)?;
+                    }
+                }
+                ContractClause::Ensures(c) => {
+                    self.binding_clause(c.pattern(), c.condition(), c.message(), c.syntax())?;
+                }
+                ContractClause::Invariant(c) => {
+                    self.binding_clause(c.pattern(), c.condition(), c.message(), c.syntax())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An `ensures` clause or an invariant: its pattern binds names that
+    /// its condition and message see, up to the end of `node`, the clause.
+    fn binding_clause(
+        &mut self,
+        pat: Option<Pat<'_>>,
+        cond: Option<Expr<'_>>,
+        message: Option<Message<'_>>,
+        node: SyntaxNode<'_>,
+    ) -> Result<(), Ice> {
+        self.push_scope();
+        if let Some(pat) = pat {
+            self.pat(pat, LocalKind::Let, &mut PatState::default())?;
+        }
+        if let Some(cond) = cond {
+            self.expr(cond)?;
+        }
+        if let Some(message) = message.and_then(Message::value) {
+            self.expr(message)?;
+        }
+        self.pop_scope(node.text_range().end());
         Ok(())
     }
 
@@ -859,12 +988,12 @@ impl Cx<'_, '_> {
                 }
             }
             Expr::Panic(p) => {
-                if let Some(message) = p.message().and_then(cheby_syntax::ast::Message::value) {
+                if let Some(message) = p.message().and_then(Message::value) {
                     self.expr(message)?;
                 }
             }
             Expr::Todo(t) => {
-                if let Some(message) = t.message().and_then(cheby_syntax::ast::Message::value) {
+                if let Some(message) = t.message().and_then(Message::value) {
                     self.expr(message)?;
                 }
             }

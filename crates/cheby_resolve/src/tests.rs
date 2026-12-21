@@ -576,6 +576,7 @@ fn fake_interface(
                         exposed,
                         home: None,
                         hooks: None,
+                        invariant: None,
                     })
                 }
                 _ => ItemSig::Error,

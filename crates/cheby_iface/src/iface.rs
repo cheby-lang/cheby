@@ -82,6 +82,40 @@ pub struct FnSig {
     /// wrappers convert what foreign code passes and catch what it throws
     /// (D-2267).
     pub js_kernel: Option<Box<JsKernel>>,
+    /// The function's contract (§4.2.2): part of its signature, so a
+    /// changed clause changes the interface (D-2340). `None` without
+    /// clauses.
+    pub contract: Option<Box<ContractSig>>,
+}
+
+/// A function's contract in its interface (§4.2.2, D-2340, D-2622).
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub struct ContractSig {
+    /// The source text of each `requires` clause, in written order.
+    pub requires: Box<[Box<str>]>,
+    /// The source text of each `ensures` clause, in written order.
+    pub ensures: Box<[Box<str>]>,
+    /// The source text of the `decreases` clause, which only `cheby
+    /// verify` reads (D-2351).
+    pub decreases: Option<Box<str>>,
+    /// The check of the `requires` clauses, a [`crate::DefKind::Check`]
+    /// function of the same module with the function's parameters that
+    /// returns `""` when every clause holds and the message of the first
+    /// that does not otherwise. A caller calls it before the call (D-2331,
+    /// D-2622). `None` without `requires` clauses.
+    pub check: Option<Name>,
+}
+
+/// A type's invariant in its interface (§4.3.5, D-2340, D-2622).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct InvariantSig {
+    /// The source text of the clause.
+    pub text: Box<str>,
+    /// The check, a [`crate::DefKind::Check`] function of the same module
+    /// that takes a value of the type and returns `""` when the invariant
+    /// holds and its message otherwise. Every construction calls it
+    /// (D-2335, D-2622).
+    pub check: Name,
 }
 
 /// A std function's `@external(js, "file", "name")` ([`FnSig::js_kernel`]).
@@ -109,6 +143,8 @@ pub struct TypeDef {
     /// `@std_hooks(equal_fn, hash_fn, debug_fn)` (D-342, D-482). The
     /// front end only stores them.
     pub hooks: Option<TypeHooks>,
+    /// The type's invariant (§4.3.5), `None` without one.
+    pub invariant: Option<Box<InvariantSig>>,
 }
 
 /// The equality, hashing and debug-printing functions of a standard-library
@@ -621,6 +657,7 @@ mod tests {
                 exposed,
                 home: None,
                 hooks: None,
+                invariant: None,
             }),
             ..item(&g, "T", DefKind::Type, vis, None)
         };

@@ -1,0 +1,5 @@
+panicked at tests/ui/11-errors-and-panics/contracts/invariant_unit_constructor.cheby:30:20:
+invariant failed: case mode {
+    Idle => False
+    _ => True
+  }

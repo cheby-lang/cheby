@@ -226,6 +226,10 @@ codes! {
     E0081 Error 81 KEY_DEFAULT_NOT_STATIC "constant that holds a key whose default value holds a function, a `dyn` value or a handle";
     // Documentation (chapter 13).
     E0082 Error 82 INVALID_EXAMPLE_TAG "example in a doc comment whose tag has an unknown word or contradicts itself";
+    // Contracts (§4.2.2, §4.3.5, D-2337, D-2340).
+    E0083 Error 83 CONTRACT_NAMES_HIDDEN_ITEM "contract that names an item less visible than its function or type";
+    E0084 Error 84 ENSURES_ON_NEVER "`ensures` clause on a function that returns `Never`";
+    E0085 Error 85 CONTRACT_ON_MAIN "contract clause on `main`";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";

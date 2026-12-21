@@ -39,8 +39,8 @@ use cheby_iface::{DefIndex, DefKind, Ice, IndexVec, Name, Namespace, PackageId, 
 use cheby_package::{Target, Targets};
 use cheby_syntax::NodeId;
 use cheby_syntax::ast::{
-    AstChildren, AstNode, AstToken, Attr, AttrArg, FnDecl, InnerAttr, Item, SourceFile, TypeBody,
-    TypeParamList, Visibility, VisibilityKind,
+    AstChildren, AstNode, AstToken, Attr, AttrArg, ContractClause, FnDecl, InnerAttr, Item,
+    SourceFile, TypeBody, TypeParamList, Visibility, VisibilityKind,
 };
 use rustc_hash::FxHashMap;
 
@@ -225,6 +225,7 @@ impl Cx<'_, '_> {
                         ),
                     );
                 }
+                let targets = attrs.targets;
                 self.push(
                     name.text(),
                     name.span(),
@@ -234,6 +235,24 @@ impl Cx<'_, '_> {
                     f.syntax().id(),
                     attrs,
                 )?;
+                // The check of its `requires` clauses, which every caller
+                // calls (D-2331, D-2622).
+                if f.contract()
+                    .any(|clause| matches!(clause, ContractClause::Requires(_)))
+                {
+                    self.push(
+                        &check_name(name.text(), "requires"),
+                        name.span(),
+                        DefKind::Check,
+                        vis,
+                        None,
+                        f.syntax().id(),
+                        ItemAttrs {
+                            targets,
+                            ..ItemAttrs::default()
+                        },
+                    )?;
+                }
             }
             Item::Type(t) => {
                 let Some(name) = t.name() else { return Ok(()) };
@@ -254,6 +273,7 @@ impl Cx<'_, '_> {
                     hooks: None,
                     ..attrs.clone()
                 };
+                let targets = attrs.targets;
                 let ty = self.push(
                     name.text(),
                     name.span(),
@@ -292,6 +312,31 @@ impl Cx<'_, '_> {
                         )?;
                     }
                     None => {}
+                }
+                // The check of its invariant, which every construction
+                // calls. It is private to the package unless the type is
+                // `exposed` (D-2337, D-2622).
+                if let Some(clause) = t.invariant()
+                    && body.is_some()
+                {
+                    let exposed = t.is_exposed();
+                    let check_vis = if vis == Vis::Pub && !exposed {
+                        Vis::Package
+                    } else {
+                        vis
+                    };
+                    self.push(
+                        &check_name(name.text(), "invariant"),
+                        name.span(),
+                        DefKind::Check,
+                        check_vis,
+                        None,
+                        clause.syntax().id(),
+                        ItemAttrs {
+                            targets,
+                            ..ItemAttrs::default()
+                        },
+                    )?;
                 }
             }
             Item::Alias(a) => {
@@ -1134,6 +1179,15 @@ impl Cx<'_, '_> {
             );
         }
     }
+}
+
+/// The name of the check of a contract (D-2622): the item's name, `$` and
+/// the keyword of the clause, which no source can write, so it meets no
+/// item, and no symbol either, since an item is never named after a
+/// keyword.
+#[must_use]
+pub fn check_name(item: &str, keyword: &str) -> String {
+    format!("{item}${keyword}")
 }
 
 fn duplicate(text: &str, span: Span, first: Span, what: &str) -> Diagnostic {

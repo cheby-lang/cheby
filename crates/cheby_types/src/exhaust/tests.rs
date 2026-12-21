@@ -85,6 +85,7 @@ fn push_adt(
             exposed,
             home: None,
             hooks: None,
+            invariant: None,
         }),
     ));
     for (tag, (ctor, fields)) in (0_u32..).zip(ctors) {

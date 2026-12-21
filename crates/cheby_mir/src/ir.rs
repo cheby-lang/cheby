@@ -1772,6 +1772,16 @@ pub enum RuntimeFn {
     /// the last part, or -1 when no part starts at `pos`. Reads only; it
     /// cannot raise.
     SplitNext,
+    /// `() -> Bool`: enters the evaluation of a contract, an invariant or
+    /// the `ensures` clauses of a function: true, with the fiber's level
+    /// of checks one higher, while the level is below 2; false, with the
+    /// level unchanged, inside a check made inside a check, whose calls
+    /// check nothing (D-2575, D-2623). A load, a compare and a store of the
+    /// fiber's context: it cannot raise.
+    ContractEnter,
+    /// `() -> void`: leaves a check that [`Self::ContractEnter`] entered,
+    /// one level lower. It cannot raise.
+    ContractExit,
     /// `(text borrowed, separator borrowed, pos: Int, next: Int) -> String`:
     /// the part from `pos` that the [`Self::SplitNext`] that returned
     /// `next` found, a new string, or `text` itself, dup'd, when the part
@@ -1781,7 +1791,7 @@ pub enum RuntimeFn {
 
 impl RuntimeFn {
     /// Every helper, in declaration order.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 49] = [
         Self::StrWithCapacity,
         Self::StrAppend,
         Self::StrEq,
@@ -1829,6 +1839,8 @@ impl RuntimeFn {
         Self::BytesByte,
         Self::SplitNext,
         Self::SplitPart,
+        Self::ContractEnter,
+        Self::ContractExit,
     ];
 
     /// Whether the helper is a head of the pattern step right before it
@@ -1894,7 +1906,9 @@ impl RuntimeFn {
             | Self::BytesInRange
             | Self::BytesByte
             | Self::SplitNext
-            | Self::SplitPart => None,
+            | Self::SplitPart
+            | Self::ContractEnter
+            | Self::ContractExit => None,
         }
     }
 
@@ -1938,6 +1952,8 @@ impl RuntimeFn {
                 | Self::BytesInRange
                 | Self::BytesByte
                 | Self::SplitNext
+                | Self::ContractEnter
+                | Self::ContractExit
         )
     }
 
@@ -1994,7 +2010,9 @@ impl RuntimeFn {
             | Self::ListUnconsHeadFloat
             | Self::ListUnconsHeadF32
             | Self::HeapSlot
-            | Self::LoopCheck => &[],
+            | Self::LoopCheck
+            | Self::ContractEnter
+            | Self::ContractExit => &[],
             Self::SortStart => &[(Value, Borrowed)],
             Self::HeapListStart => &[(Value, Borrowed), (Bool, Borrowed), (Value, Borrowed)],
             Self::BufferFinish => &[(Value, Owned), (Value, Borrowed)],
@@ -2056,7 +2074,11 @@ impl RuntimeFn {
             | Self::PairLeft
             | Self::PairRight
             | Self::SplitPart => Some(Repr::Value),
-            Self::StrEq | Self::Equal | Self::ScopeClose | Self::BytesInRange => Some(Repr::Bool),
+            Self::StrEq
+            | Self::Equal
+            | Self::ScopeClose
+            | Self::BytesInRange
+            | Self::ContractEnter => Some(Repr::Bool),
             Self::ListLength | Self::SplitNext => Some(Repr::Int),
             Self::BytesByte => Some(Repr::U8),
             Self::MapFind
@@ -2067,7 +2089,7 @@ impl RuntimeFn {
             | Self::HeapStep => Some(Repr::U64),
             Self::ListUnconsHeadFloat | Self::ListGetFloat => Some(Repr::Float),
             Self::ListUnconsHeadF32 | Self::ListGetF32 => Some(Repr::F32),
-            Self::EffectCheck | Self::LoopCheck => None,
+            Self::EffectCheck | Self::LoopCheck | Self::ContractExit => None,
         }
     }
 
@@ -2122,6 +2144,8 @@ impl RuntimeFn {
             Self::BytesByte => "bytes_byte",
             Self::SplitNext => "split_next",
             Self::SplitPart => "split_part",
+            Self::ContractEnter => "contract_enter",
+            Self::ContractExit => "contract_exit",
         }
     }
 }

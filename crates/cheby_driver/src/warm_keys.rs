@@ -518,6 +518,8 @@ pub(crate) fn warm_module(
                 js_external: None,
                 body: None,
                 entry: Some(naming.decode_entry(&entry)?),
+                requires_check: None,
+                check_of: None,
             })
         }
     };
@@ -959,6 +961,7 @@ const fn kind_tag(kind: DefKind) -> u8 {
         DefKind::InterfaceFn => 5,
         DefKind::Ctor => 6,
         DefKind::Test => 7,
+        DefKind::Check => 8,
     }
 }
 
@@ -973,6 +976,7 @@ const fn kind_of_tag(tag: u8) -> Option<DefKind> {
         5 => DefKind::InterfaceFn,
         6 => DefKind::Ctor,
         7 => DefKind::Test,
+        8 => DefKind::Check,
         _ => return None,
     })
 }

@@ -1,0 +1,595 @@
+//! Contracts (§4.2.2, §4.3.5): the clauses of a function, a local
+//! function and a type's invariant, checked in every build (D-2340).
+//!
+//! A `requires` clause's condition is a `Bool` over the parameters, an
+//! `ensures` clause's pattern binds the result, as an invariant's binds a
+//! value of its type, and its condition is a `Bool` too. A message after
+//! `as` is a `String`, and a `decreases` clause's measure an `Int` or a
+//! tuple of them (D-2543). The clauses become an
+//! [`ExprKind::Contracted`] around the body, which MIR lowering checks
+//! where the function is called and where it returns (D-2622).
+//!
+//! The errors of the contracts' session are here: a name in the contract
+//! of a top-level function or of a type's invariant that some place which
+//! sees the function or the type cannot see (E0083, D-2337), an `ensures`
+//! clause on a function that returns `Never` (E0084) and a clause on
+//! `main` (E0085, D-2340).
+
+use cheby_diag::{Diagnostic, Span, codes};
+use cheby_iface::{
+    DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId, ModuleInterface, Ty, Vis, sym,
+};
+use cheby_resolve::{ItemDef, Res};
+use cheby_syntax::SyntaxKind;
+use cheby_syntax::ast::{AstNode, ContractClause, FnDecl, InvariantClause, Message, TypeDecl};
+
+use super::pat::PatSite;
+use super::{BodyCx, CheckedItem, Expected};
+use crate::TypesInput;
+use crate::infer::InferTy;
+use crate::thir::{self, Body, ExprId, ExprKind, Lit};
+
+/// What the names of a contract must be visible to (D-2337): the places
+/// that see its top-level function, or its type.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Audience {
+    /// The visibility every named item must have at least.
+    pub vis: Vis,
+    /// The type whose invariant this is: its own constructors and fields
+    /// are always allowed, since the invariant is private to its package
+    /// unless the type is `exposed`.
+    pub own_type: Option<DefId>,
+    /// The span of the function's or the type's name, for the label.
+    pub owner: Span,
+    /// "function" or "type", for the label.
+    pub what: &'static str,
+}
+
+impl BodyCx<'_> {
+    /// Checks the clauses `clauses` of a function whose result has type
+    /// `ret`. `None` when it has none.
+    pub(crate) fn contract<'t>(
+        &mut self,
+        clauses: impl Iterator<Item = ContractClause<'t>>,
+        ret: &InferTy,
+    ) -> Result<Option<thir::Contract>, Ice> {
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+        let mut decreases = None;
+        let mut any = false;
+        let bool_ty = Expected::plain(InferTy::Known(Ty::BOOL));
+        for clause in clauses {
+            any = true;
+            match clause {
+                ContractClause::Requires(c) => {
+                    let Some(cond) = c.condition() else {
+                        self.errored = true;
+                        continue;
+                    };
+                    let cond = self.check_expr(cond, Some(&bool_ty))?;
+                    let message = self.clause_message(c.message())?;
+                    requires.push(thir::Clause { cond, message });
+                }
+                ContractClause::Ensures(c) => {
+                    if let Some(clause) = self.binding_clause(
+                        c.pattern(),
+                        c.condition(),
+                        c.message(),
+                        ret,
+                        PatSite::Ensures,
+                    )? {
+                        ensures.push(clause);
+                    }
+                }
+                ContractClause::Decreases(c) => {
+                    let Some(measure) = c.measure() else {
+                        self.errored = true;
+                        continue;
+                    };
+                    decreases = Some(self.measure(measure)?);
+                }
+                // Reported by the parser (D-2583).
+                ContractClause::Invariant(_) => self.errored = true,
+            }
+        }
+        if !any {
+            return Ok(None);
+        }
+        Ok(Some(thir::Contract {
+            requires: requires.into(),
+            ensures: ensures.into(),
+            decreases,
+        }))
+    }
+
+    /// A type's invariant as the one `ensures` clause of its check, whose
+    /// value has type `ty` (D-2335, D-2622).
+    pub(crate) fn invariant(
+        &mut self,
+        clause: InvariantClause<'_>,
+        ty: Ty,
+    ) -> Result<Option<thir::Contract>, Ice> {
+        let checked = self.binding_clause(
+            clause.pattern(),
+            clause.condition(),
+            clause.message(),
+            &InferTy::Known(ty),
+            PatSite::Invariant,
+        )?;
+        Ok(checked.map(|ensures| thir::Contract {
+            requires: Box::new([]),
+            ensures: Box::new([ensures]),
+            decreases: None,
+        }))
+    }
+
+    /// An `ensures` clause or an invariant: the pattern against `ty`,
+    /// then the condition and the message.
+    fn binding_clause(
+        &mut self,
+        pat: Option<cheby_syntax::ast::Pat<'_>>,
+        cond: Option<cheby_syntax::ast::Expr<'_>>,
+        message: Option<Message<'_>>,
+        ty: &InferTy,
+        site: PatSite,
+    ) -> Result<Option<thir::Ensures>, Ice> {
+        let (Some(pat), Some(cond)) = (pat, cond) else {
+            // A syntax error.
+            self.errored = true;
+            return Ok(None);
+        };
+        let pat = self.check_pat(pat, ty, site)?;
+        let bool_ty = Expected::plain(InferTy::Known(Ty::BOOL));
+        let cond = self.check_expr(cond, Some(&bool_ty))?;
+        let message = self.clause_message(message)?;
+        Ok(Some(thir::Ensures { pat, cond, message }))
+    }
+
+    /// The `as` message of a clause, a `String`.
+    fn clause_message(&mut self, message: Option<Message<'_>>) -> Result<Option<ExprId>, Ice> {
+        match message.and_then(Message::value) {
+            Some(m) => Ok(Some(
+                self.check_expr(m, Some(&super::expr::string_message()))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// The measure of a `decreases` clause: an `Int` or a tuple of
+    /// `Int`s (D-2543), else E0047 (D-2628).
+    fn measure(&mut self, measure: cheby_syntax::ast::Expr<'_>) -> Result<ExprId, Ice> {
+        let id = self.check_expr(measure, None)?;
+        let ty = self.ty_of(id)?;
+        let resolved = self.infcx.resolve(&ty)?;
+        let int = InferTy::Known(Ty::INT);
+        let ok = match &resolved {
+            InferTy::Tuple(elems) => {
+                let mut ok = !elems.is_empty();
+                for elem in &**elems {
+                    ok &= self.infcx.unify(elem, &int)?.is_ok();
+                }
+                ok
+            }
+            InferTy::Known(Ty::ERROR) => true,
+            InferTy::Known(_) | InferTy::Var(_) | InferTy::Named { .. } | InferTy::Fn { .. } => {
+                self.infcx.unify(&resolved, &int)?.is_ok()
+            }
+        };
+        if !ok {
+            let shown = self.show(&ty);
+            let span = self.span_of(id)?;
+            self.report(
+                Diagnostic::new(
+                    codes::TYPE_MISMATCH,
+                    format!(
+                        "a `decreases` measure must be an `Int` or a tuple of `Int`s, found \
+                         `{shown}`"
+                    ),
+                )
+                .with_primary(span, format!("this has type `{shown}`"))
+                .with_help(
+                    "measure the recursion with an `Int` that each call makes smaller, or a \
+                     tuple of them compared in order (D-2543)",
+                ),
+            );
+        }
+        Ok(id)
+    }
+
+    /// `body` with `contract` around it, of `body`'s type.
+    pub(crate) fn contracted(
+        &mut self,
+        body: ExprId,
+        contract: thir::Contract,
+    ) -> Result<ExprId, Ice> {
+        let ty = self.ty_of(body)?;
+        let span = self.span_of(body)?;
+        self.push(
+            ExprKind::Contracted {
+                body,
+                contract: Box::new(contract),
+            },
+            ty,
+            span,
+        )
+    }
+
+    /// E0083 for every item, constructor or field that the clauses
+    /// `clauses` name and that `audience` cannot see (D-2337, D-2624). The
+    /// clauses' paths are read from the resolution, and their field reads
+    /// from the checked expressions `exprs`.
+    pub(crate) fn check_contract_names<'t>(
+        &mut self,
+        clauses: impl Iterator<Item = cheby_syntax::SyntaxNode<'t>>,
+        exprs: &[ExprId],
+        audience: Audience,
+    ) -> Result<(), Ice> {
+        if audience.vis == Vis::Priv {
+            return Ok(());
+        }
+        let mut found: Vec<(Span, DefId)> = Vec::new();
+        for clause in clauses {
+            for node in clause.descendants() {
+                if node.kind() != SyntaxKind::PATH {
+                    continue;
+                }
+                if let Some(Res::Def(def)) = self.res.paths.get(&node.id()).copied() {
+                    found.push((node.span(), def));
+                }
+            }
+        }
+        let mut stack: Vec<ExprId> = exprs.to_vec();
+        while let Some(id) = stack.pop() {
+            let expr = self.exprs.try_get(id, "expression")?;
+            if let ExprKind::Field { index_per_ctor, .. } = &expr.kind
+                && let Some(&(ctor, _)) = index_per_ctor.first()
+            {
+                found.push((expr.span, ctor));
+            }
+            if let ExprKind::RecordUpdate { fields, .. } = &expr.kind {
+                for field in fields {
+                    for step in field.steps() {
+                        if let Some(&(ctor, _)) = step.first() {
+                            found.push((expr.span, ctor));
+                        }
+                    }
+                }
+            }
+            stack.extend(expr.kind.children());
+        }
+        found.sort_by_key(|(span, _)| (span.range.start(), span.range.end()));
+        found.dedup_by_key(|(span, _)| *span);
+        for (span, def) in found {
+            if let Some(diag) = self.less_visible(span, def, audience)? {
+                self.report(diag);
+            }
+        }
+        Ok(())
+    }
+
+    /// E0083 at `span`, where a contract that `audience` sees names `def`,
+    /// if `def` is less visible.
+    fn less_visible(
+        &self,
+        span: Span,
+        def: DefId,
+        audience: Audience,
+    ) -> Result<Option<Diagnostic>, Ice> {
+        if def.module == ModuleId::BUILTIN
+            || self.input.modules.try_get(def.module)?.package != self.input.package
+        {
+            // Anything of another package that a contract can name is
+            // `pub`, and its structure `exposed`.
+            return Ok(None);
+        }
+        let item = self.input.item(self.own, def)?;
+        let names = &self.input.globals.names;
+        let (vis, what) = match item.kind {
+            DefKind::Ctor => {
+                let ty_index = item
+                    .parent
+                    .ok_or_else(|| Ice::new("a constructor without a type"))?;
+                let ty_def = DefId::new(def.module, ty_index);
+                if audience.own_type == Some(ty_def) {
+                    return Ok(None);
+                }
+                let ty = self.input.item(self.own, ty_def)?;
+                let exposed = matches!(&ty.sig, ItemSig::Type(t) if t.exposed);
+                let vis = if ty.vis == Vis::Pub && !exposed {
+                    Vis::Package
+                } else {
+                    ty.vis
+                };
+                let what = format!(
+                    "the constructors and fields of `{}`, which {}",
+                    names.get(ty.name),
+                    describe(vis, true)
+                );
+                (vis, what)
+            }
+            DefKind::InterfaceFn => {
+                let parent = item
+                    .parent
+                    .ok_or_else(|| Ice::new("an interface function without its interface"))?;
+                let iface = self.input.item(self.own, DefId::new(def.module, parent))?;
+                let what = format!(
+                    "`{}`, a function of `{}`, which {}",
+                    names.get(item.name),
+                    names.get(iface.name),
+                    describe(iface.vis, false)
+                );
+                (iface.vis, what)
+            }
+            DefKind::Fn | DefKind::Type | DefKind::Alias | DefKind::Const | DefKind::Interface => {
+                let what = format!(
+                    "`{}`, which {}",
+                    names.get(item.name),
+                    describe(item.vis, false)
+                );
+                (item.vis, what)
+            }
+            DefKind::Test | DefKind::Check => return Ok(None),
+        };
+        if vis >= audience.vis {
+            return Ok(None);
+        }
+        let seen_by = match audience.vis {
+            Vis::Pub => "every package",
+            Vis::Package | Vis::Priv => "every module of its package",
+        };
+        let (clause, owner) = (
+            if audience.what == "type" {
+                "invariant"
+            } else {
+                "contract"
+            },
+            audience.what,
+        );
+        Ok(Some(
+            Diagnostic::new(
+                codes::CONTRACT_NAMES_HIDDEN_ITEM,
+                format!("this {clause} names {what}"),
+            )
+            .with_primary(span, "named here")
+            .with_secondary(
+                audience.owner,
+                format!("the {clause} of this {owner} is seen by {seen_by}"),
+            )
+            .with_help(format!(
+                "every place that sees the {owner} sees its {clause}, so the {clause} names only \
+                 what those places can see (D-2337); make the item as visible as the {owner}, \
+                 or state the condition with items that are"
+            )),
+        ))
+    }
+}
+
+/// How visible an item of visibility `vis` is, for E0083's message.
+/// `plural` for constructors and fields.
+const fn describe(vis: Vis, plural: bool) -> &'static str {
+    match (vis, plural) {
+        (Vis::Priv, false) => "is `priv`",
+        (Vis::Priv, true) => "are private to its module",
+        (Vis::Package, false) => "is not `pub`",
+        (Vis::Package, true) => "are not visible outside its package",
+        (Vis::Pub, false) => "is `pub`",
+        (Vis::Pub, true) => "are `pub`",
+    }
+}
+
+/// The expressions of `contract`'s clauses, in written order.
+pub(crate) fn clause_exprs(contract: &thir::Contract) -> Vec<ExprId> {
+    let mut out = Vec::new();
+    for clause in &contract.requires {
+        out.push(clause.cond);
+        out.extend(clause.message);
+    }
+    for clause in &contract.ensures {
+        out.push(clause.cond);
+        out.extend(clause.message);
+    }
+    out.extend(contract.decreases);
+    out
+}
+
+/// E0084 for an `ensures` clause of a function that returns `Never`, and
+/// E0085 for a clause of `main` (D-2340).
+pub(crate) fn misplaced_clauses(
+    input: &TypesInput<'_>,
+    decl: FnDecl<'_>,
+    item: &ItemDef,
+    ret: Ty,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for clause in decl.contract() {
+        let span = keyword_span(clause.syntax());
+        if item.name == sym::MAIN {
+            out.push(
+                Diagnostic::new(codes::CONTRACT_ON_MAIN, "`main` cannot have a contract")
+                    .with_primary(span, "a clause of `main`")
+                    .with_note(
+                        "nothing calls `main`, so no call would check its clauses, and its \
+                         result goes to the runtime (D-2340)",
+                    )
+                    .with_help("check the program's input with `assert` or `case` in the body"),
+            );
+            continue;
+        }
+        if ret == Ty::NEVER && matches!(clause, ContractClause::Ensures(_)) {
+            out.push(
+                Diagnostic::new(
+                    codes::ENSURES_ON_NEVER,
+                    "a function that returns `Never` cannot have an `ensures` clause",
+                )
+                .with_primary(span, "this clause would never be checked")
+                .with_note(
+                    "a function of type `Never` never returns, so there is no result to check \
+                     (D-2340)",
+                )
+                .with_help("remove the clause"),
+            );
+        }
+    }
+    let _ = input;
+    out
+}
+
+/// The span of a clause's keyword.
+fn keyword_span(node: cheby_syntax::SyntaxNode<'_>) -> Span {
+    node.first_token()
+        .map_or_else(|| node.span(), cheby_syntax::SyntaxToken::span)
+}
+
+/// The check of the `requires` clauses of the function `index`, whose
+/// checked `body` holds them (D-2622): the same body, whose clauses MIR
+/// lowering turns into a function that returns the message of the clause
+/// that fails, or `""`. `None` without `requires` clauses.
+pub(crate) fn requires_check(
+    input: &TypesInput<'_>,
+    index: DefIndex,
+    item: &ItemDef,
+    body: Option<&Body>,
+) -> Result<Option<Box<thir::FnDef>>, Ice> {
+    let Some(body) = body else {
+        return Ok(None);
+    };
+    let has_requires = matches!(
+        &body.expr(body.value).ok_or_else(|| Ice::new("a body without its value"))?.kind,
+        ExprKind::Contracted { contract, .. } if !contract.requires.is_empty()
+    );
+    if !has_requires {
+        return Ok(None);
+    }
+    let check = input
+        .resolved
+        .items
+        .iter_enumerated()
+        .find_map(|(check, other)| {
+            (other.kind == DefKind::Check && other.node == item.node).then_some(check)
+        })
+        .ok_or_else(|| Ice::new("a function's `requires` clauses without their check"))?;
+    // The check holds the `requires` clauses alone: the function checks
+    // its `ensures` clauses itself.
+    let mut body = body.clone();
+    if let Some(thir::Expr {
+        kind: ExprKind::Contracted { contract, .. },
+        ..
+    }) = body.exprs.get_mut(body.value)
+    {
+        contract.ensures = Box::default();
+    }
+    Ok(Some(Box::new(thir::FnDef {
+        def: input.def_id(check),
+        span: item.name_span,
+        native_external: None,
+        js_external: None,
+        body: Some(body),
+        entry: None,
+        requires_check: None,
+        check_of: Some(thir::CheckOf::Requires(input.def_id(index))),
+    })))
+}
+
+/// The check of a type's invariant, the item `index` (D-2622): a
+/// function of a value of the type, whose body is the invariant as an
+/// `ensures` clause over its parameter around `""`. MIR lowering turns
+/// it into a function that returns the message when the invariant fails,
+/// or `""`.
+pub(crate) fn check_invariant(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    index: DefIndex,
+    item: &ItemDef,
+    record: bool,
+) -> Result<CheckedItem, Ice> {
+    let node = input
+        .tree
+        .node(item.node)
+        .ok_or_else(|| Ice::new("a contract's check without a node"))?;
+    // The check of a function's `requires` clauses comes with the
+    // function.
+    let Some(clause) = InvariantClause::cast(node) else {
+        return Ok((None, Vec::new(), None));
+    };
+    let decl = clause
+        .syntax()
+        .parent()
+        .and_then(TypeDecl::cast)
+        .ok_or_else(|| Ice::new("an invariant outside a type declaration"))?;
+    let (ty_index, ty_item) = input
+        .resolved
+        .items
+        .iter_enumerated()
+        .find(|(_, other)| other.kind == DefKind::Type && other.node == decl.syntax().id())
+        .ok_or_else(|| Ice::new("an invariant's check without its type"))?;
+    let Some(ItemSig::Type(ty_def)) = own.item(ty_index).map(|i| &i.sig) else {
+        return Ok((None, Vec::new(), None));
+    };
+    let generics = ty_def.generics.clone();
+    let types = &input.globals.types;
+    let args: Vec<Ty> = generics.params.indices().map(|p| types.param(p)).collect();
+    let ty = types.named(input.def_id(ty_index), args);
+    let res = input
+        .resolved
+        .bodies
+        .get(&index)
+        .ok_or_else(|| Ice::new("an invariant was not resolved"))?;
+    // An opaque type's invariant is private to its package and may use
+    // its fields; an `exposed` type's follows the rule for functions
+    // (D-2337).
+    let audience = Audience {
+        vis: if ty_def.exposed {
+            ty_item.vis
+        } else {
+            ty_item.vis.min(Vis::Package)
+        },
+        own_type: (!ty_def.exposed).then(|| input.def_id(ty_index)),
+        owner: ty_item.name_span,
+        what: "type",
+    };
+    let mut cx = BodyCx::new(input, own, res, index, generics, record)?;
+    let value_name = cx.synthetic_name("%value");
+    let param = cx.new_local(value_name, InferTy::Known(ty), clause.syntax().span())?;
+    let contract = cx.invariant(clause, ty)?;
+    let empty = cx.push(
+        ExprKind::Lit(Lit::Str("".into())),
+        InferTy::STRING,
+        clause.syntax().span(),
+    )?;
+    let body = match contract {
+        Some(contract) => {
+            let exprs = clause_exprs(&contract);
+            cx.check_contract_names(std::iter::once(clause.syntax()), &exprs, audience)?;
+            let value = cx.contracted(empty, contract)?;
+            cx.finish(value, Ty::STRING)?
+        }
+        None => None,
+    };
+    let diags = std::mem::take(&mut cx.diags);
+    let facts = cx.facts_out.take();
+    let Some(mut body) = body else {
+        return Ok((None, diags, facts));
+    };
+    body.params = vec![param];
+    let ctors: Box<[DefId]> = input
+        .resolved
+        .items
+        .iter_enumerated()
+        .filter(|(_, other)| other.kind == DefKind::Ctor && other.parent == Some(ty_index))
+        .map(|(ctor, _)| input.def_id(ctor))
+        .collect();
+    Ok((
+        Some(thir::Item::Fn(thir::FnDef {
+            def: input.def_id(index),
+            span: clause.syntax().span(),
+            native_external: None,
+            js_external: None,
+            body: Some(body),
+            entry: None,
+            requires_check: None,
+            check_of: Some(thir::CheckOf::Invariant(ctors)),
+        })),
+        diags,
+        facts,
+    ))
+}

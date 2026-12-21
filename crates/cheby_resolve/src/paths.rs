@@ -480,7 +480,8 @@ impl PathCx<'_> {
             | DefKind::Const
             | DefKind::Interface
             | DefKind::InterfaceFn
-            | DefKind::Test => return Ok(true),
+            | DefKind::Test
+            | DefKind::Check => return Ok(true),
         };
         let ty = iface
             .item(ty_index)
@@ -506,7 +507,8 @@ impl PathCx<'_> {
             | DefKind::Const
             | DefKind::Interface
             | DefKind::InterfaceFn
-            | DefKind::Test => {
+            | DefKind::Test
+            | DefKind::Check => {
                 format!("the fields of `{ty_text}` are not visible outside its package")
             }
         };

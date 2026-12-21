@@ -1,0 +1,31 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2335, D-2627
+//! A unit constructor builds a value at each use, so each use checks the
+//! type's invariant (§11.9).
+
+import std::io
+
+type Mode {
+  On,
+  Off,
+  Idle,
+}
+  invariant mode => case mode {
+    Idle => False
+    _ => True
+  }
+
+fn name(mode: Mode) -> String {
+  case mode {
+    On => "on"
+    Off => "off"
+    Idle => "idle"
+  }
+}
+
+fn main() {
+  io::println(name(On))
+  io::println(name(Off))
+  io::println(name(Idle))
+}

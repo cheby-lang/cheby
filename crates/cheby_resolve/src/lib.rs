@@ -52,7 +52,7 @@ pub use imports::{
     ImportItemRequest, ImportRequest, ImportTarget, Lookup, ModuleLookup, closest_name,
     collect_imports, cycle_diagnostic, resolve_import_targets,
 };
-pub use items::runtime_export_reserved;
+pub use items::{check_name, runtime_export_reserved};
 pub use scope::{ModuleScope, ScopeEntry, ScopeSource};
 pub use std_names::{
     ItemHelp, MissingItem, StdItemName, StdItems, StdSuggestion, arity_help, builtin_homes,

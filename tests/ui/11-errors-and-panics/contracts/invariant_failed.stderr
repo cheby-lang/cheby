@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/invariant_failed.cheby:19:20:
+invariant failed: seconds >= 0
+  left: -10
+ right: 0

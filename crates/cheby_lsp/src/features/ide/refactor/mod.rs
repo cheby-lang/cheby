@@ -751,7 +751,8 @@ pub(crate) fn is_pure(view: ModuleView<'_>, body: &BodyRes, expr: SyntaxNode<'_>
                     | DefKind::Alias
                     | DefKind::Interface
                     | DefKind::InterfaceFn
-                    | DefKind::Test => false,
+                    | DefKind::Test
+                    | DefKind::Check => false,
                 }),
                 Res::Module(_) | Res::TyParam(_) | Res::SelfTy | Res::Err => false,
             }),

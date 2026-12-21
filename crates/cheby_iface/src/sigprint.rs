@@ -429,6 +429,7 @@ mod tests {
             exposed,
             home: None,
             hooks: None,
+            invariant: None,
         })
     }
 
@@ -451,6 +452,7 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            contract: None,
         })
     }
 
@@ -595,6 +597,7 @@ mod tests {
                     exposed: false,
                     home: None,
                     hooks: None,
+                    invariant: None,
                 }),
             ),
         ]

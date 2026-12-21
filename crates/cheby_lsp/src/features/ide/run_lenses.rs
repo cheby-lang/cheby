@@ -100,6 +100,7 @@ pub(crate) fn provide(cx: &LensCx<'_>) -> Vec<Lens> {
                 Some(lens(item, RUN_MAIN_TITLE, RUN_MAIN, run))
             }
             DefKind::Test
+            | DefKind::Check
             | DefKind::Fn
             | DefKind::Type
             | DefKind::Alias

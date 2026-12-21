@@ -949,7 +949,8 @@ fn visibility_fixes(cx: &FixCx<'_>, diagnostic: &PlainDiagnostic) -> Vec<VisFix>
                     | DefKind::Const
                     | DefKind::InterfaceFn
                     | DefKind::Ctor
-                    | DefKind::Test => return None,
+                    | DefKind::Test
+                    | DefKind::Check => return None,
                 };
                 Some(VisFix { def, to })
             }),

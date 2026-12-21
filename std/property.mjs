@@ -22,7 +22,7 @@ import { $HashKey, $high } from "../runtime-js/hash.mjs";
 import { $listArray, $listOf } from "../runtime-js/list.mjs";
 import { $P, $Panic, $T2 } from "../runtime-js/rt.mjs";
 import { Case, GENERATE, LENIENT, STRICT } from "../runtime-js/case.mjs";
-import { self } from "../runtime-js/sched.mjs";
+import { $contractReset, self } from "../runtime-js/sched.mjs";
 
 /** How many choices the draws of a case may make (D-1805). */
 const MOST_CHOICES = 10_000;
@@ -187,6 +187,7 @@ export const this_target = () => 2;
 
 export const sys_case_begin = (mode, prefix, world, stream, flags) => {
   self().property.last = null;
+  $contractReset();
   const renders = (flags & RENDERS) !== 0;
   const opened = new Case(mode, [...$listArray(world)], stream, {
     renders,

@@ -58,7 +58,10 @@ impl BodyCx<'_, '_> {
             c if c == builtin::FALSE && repr == Repr::Bool => Const::Bool(false),
             c => Const::StaticCtor(c),
         };
-        Ok(Some(Operand::Const(c)))
+        let value = Operand::Const(c);
+        // A use of a unit constructor is a construction (D-2627).
+        self.check_invariant(&value, ty, span)?;
+        Ok(Some(value))
     }
 
     /// A positional constructor applied to `args`: the arguments in the
@@ -69,7 +72,7 @@ impl BodyCx<'_, '_> {
         ctor: DefId,
         _ty_args: &[Ty],
         args: &[ExprId],
-        _ty: Ty,
+        ty: Ty,
         span: Span,
     ) -> Result<Option<Operand>, Ice> {
         let desc = ctor_layout(ctor, &self.cx.defs)?;
@@ -88,7 +91,9 @@ impl BodyCx<'_, '_> {
             };
             fields.push(op);
         }
-        self.alloc_ctor(&desc, fields).map(Some)
+        let value = self.alloc_ctor(&desc, fields)?;
+        self.check_invariant(&value, ty, span)?;
+        Ok(Some(value))
     }
 
     /// A named-field construction; `fields` in written order with their
@@ -99,7 +104,7 @@ impl BodyCx<'_, '_> {
         ctor: DefId,
         _ty_args: &[Ty],
         fields: &[(u32, ExprId)],
-        _ty: Ty,
+        ty: Ty,
         span: Span,
     ) -> Result<Option<Operand>, Ice> {
         let desc = ctor_layout(ctor, &self.cx.defs)?;
@@ -129,7 +134,9 @@ impl BodyCx<'_, '_> {
                     desc.name
                 ))
             })?;
-        self.alloc_ctor(&desc, fields).map(Some)
+        let value = self.alloc_ctor(&desc, fields)?;
+        self.check_invariant(&value, ty, span)?;
+        Ok(Some(value))
     }
 
     /// `base.name`, with the field's index in every constructor of the
@@ -223,8 +230,9 @@ impl BodyCx<'_, '_> {
             return Ok(Some(base_op));
         }
         let base = self.base_local(base_op)?;
-        self.update_with(base, fields, &values, want, span)
-            .map(Some)
+        let value = self.update_with(base, fields, &values, want, span)?;
+        self.check_invariant(&value, ty, span)?;
+        Ok(Some(value))
     }
 
     /// The copy of `base` that the record update of `fields` makes, with

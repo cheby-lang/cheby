@@ -1,0 +1,27 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2533
+//! A function that returns through a tail call to another function does
+//! not check its `ensures` clause on that return; a return of its own
+//! value does (§5.15.3).
+
+import std::io
+
+fn identity(n: Int) -> Int {
+  n
+}
+
+fn large(n: Int) -> Int
+  ensures result => result > 100
+{
+  case n > 100 {
+    True => n
+    False => identity(n)
+  }
+}
+
+fn main() {
+  let small = large(5)
+  let big = large(500)
+  io::println("{small} {big}")
+}

@@ -661,7 +661,8 @@ impl TyLowering<'_> {
                 | DefKind::Const
                 | DefKind::InterfaceFn
                 | DefKind::Ctor
-                | DefKind::Test) => Named::Other(other.describe()),
+                | DefKind::Test
+                | DefKind::Check) => Named::Other(other.describe()),
             });
         }
         let item: &IfaceItem = self

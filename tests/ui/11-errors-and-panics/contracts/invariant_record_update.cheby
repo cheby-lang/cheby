@@ -1,0 +1,22 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2335, D-2339
+//! A record update builds a new value, so it checks the type's invariant,
+//! and a failure panics at the update with the invariant's `as` message
+//! (§11.9).
+
+import std::io
+
+type Range {
+  low: Int,
+  high: Int,
+}
+  invariant range => range.low <= range.high as "an empty range from {range.low}"
+
+fn main() {
+  let range = Range { low: 1, high: 5 }
+  let wider = Range { ..range, high: 9 }
+  io::println("{wider.low} {wider.high}")
+  let empty = Range { ..range, low: 7 }
+  io::println("{empty.low}")
+}

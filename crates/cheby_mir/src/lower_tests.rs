@@ -172,6 +172,7 @@ fn fn_sig(params: &[Ty], ret: Ty) -> ItemSig {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        contract: None,
     })
 }
 
@@ -183,6 +184,8 @@ fn fn_def(n: u32, file: FileId, body: thir::Body) -> thir::FnDef {
         js_external: None,
         body: Some(body),
         entry: (n == MAIN).then_some(EntryInfo::Nil),
+        requires_check: None,
+        check_of: None,
     }
 }
 
@@ -284,6 +287,8 @@ fn fixture() -> Fixture {
         js_external: None,
         body: None,
         entry: None,
+        requires_check: None,
+        check_of: None,
     });
     // many: `let x = "r"`, `let (y, z) = ("t", "u")`, a tuple statement
     // `("v", "s")`, then `say(x)` and `say(y)`.
@@ -347,6 +352,8 @@ fn fixture() -> Fixture {
         js_external: None,
         body: None,
         entry: None,
+        requires_check: None,
+        check_of: None,
     });
     // shown_inner: like `shown`.
     let mut b = BodyB::new(file);
@@ -548,6 +555,8 @@ fn reachability_follows_dictionaries_constants_and_operators() {
         js_external: None,
         body: Some(b.finish(call, Ty::NIL)),
         entry: Some(EntryInfo::Nil),
+        requires_check: None,
+        check_of: None,
     };
     let mut module = f.thir;
     module.fns.retain(|func| func.def != def(MAIN));

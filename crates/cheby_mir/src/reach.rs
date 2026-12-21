@@ -399,6 +399,7 @@ fn collector() -> Walk<'static, 'static> {
         error: None,
         met: Some(Vec::new()),
         ctors: BTreeSet::new(),
+        checks: BTreeMap::new(),
     }
 }
 
@@ -594,6 +595,10 @@ struct Walk<'a, 'h> {
     met: Option<Mentions>,
     /// For a [`collector`]: the constructors met so far.
     ctors: BTreeSet<DefId>,
+    /// The check of each function's `requires` clauses and of each
+    /// constructor's invariant, which a call or a construction calls
+    /// (D-2622).
+    checks: BTreeMap<DefId, DefId>,
 }
 
 /// The items of `program` reachable from `roots`.
@@ -653,9 +658,21 @@ fn walk<'h>(
     hooks: Option<&'h HooksOf<'h>>,
 ) -> Result<Reach, Ice> {
     let mut index = BTreeMap::new();
+    let mut checks = BTreeMap::new();
     for module in program.values() {
         for f in &module.fns {
             index.insert(f.def, ItemRef::Fn(f));
+            match &f.check_of {
+                Some(thir::CheckOf::Requires(of)) => {
+                    checks.insert(*of, f.def);
+                }
+                Some(thir::CheckOf::Invariant(ctors)) => {
+                    for &ctor in ctors {
+                        checks.insert(ctor, f.def);
+                    }
+                }
+                None => {}
+            }
         }
         for c in &module.consts {
             index.insert(c.def, ItemRef::Const(c));
@@ -670,6 +687,7 @@ fn walk<'h>(
         error: None,
         met: None,
         ctors: BTreeSet::new(),
+        checks,
     };
     for root in roots {
         walk.owner = None;
@@ -692,6 +710,9 @@ fn walk<'h>(
         walk.owner = Some(def);
         match walk.index.get(&def).copied() {
             Some(ItemRef::Fn(f)) => {
+                if let Some(&check) = walk.checks.get(&def) {
+                    walk.item(check);
+                }
                 if let Some(body) = body_on(f, target) {
                     walk.body(body)?;
                 }
@@ -754,6 +775,9 @@ impl Walk<'_, '_> {
     fn ctor(&mut self, ctor: DefId) {
         if ctor.module == ModuleId::BUILTIN {
             return;
+        }
+        if let Some(&check) = self.checks.get(&ctor) {
+            self.item(check);
         }
         if let Some(met) = &mut self.met
             && self.ctors.insert(ctor)

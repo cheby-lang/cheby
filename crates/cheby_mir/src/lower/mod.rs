@@ -33,6 +33,7 @@ mod call_site_tests;
 mod closure;
 mod coerce;
 mod consts;
+mod contract;
 mod data;
 mod dict;
 mod entry;

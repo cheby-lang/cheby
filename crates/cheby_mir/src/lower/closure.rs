@@ -50,18 +50,19 @@ use crate::builder::FunctionBuilder;
 use crate::ir::{Abi, Callee, Const, FnKey, Function, LayoutRef, Operand, Rvalue, Terminator};
 use crate::lower::LowerCx;
 use crate::lower::body::{BodyCx, new_builder};
+use crate::lower::contract::{Frame, ParamBinding};
 use crate::lower::modcons::{self, ModCons, Target};
 use crate::repr::Repr;
 
 pub(crate) use free::{free_locals, subtree};
 
-impl BodyCx<'_, '_> {
+impl<'a> BodyCx<'a, '_> {
     /// An anonymous function of type `ty`, also the result of desugaring
     /// `use`, captures and pipes (C7), and a constructor or interface
     /// function used as a value (D-500).
     pub(super) fn closure(
         &mut self,
-        params: &[Param],
+        params: &'a [Param],
         body: ExprId,
         _ty: Ty,
         span: Span,
@@ -74,7 +75,7 @@ impl BodyCx<'_, '_> {
     pub(super) fn local_fn(
         &mut self,
         local: LocalId,
-        params: &[Param],
+        params: &'a [Param],
         body: ExprId,
         span: Span,
     ) -> Result<Option<Operand>, Ice> {
@@ -139,7 +140,7 @@ impl BodyCx<'_, '_> {
         callee: ExprId,
         args: &[ExprId],
         ret_ty: Ty,
-        _span: Span,
+        span: Span,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
         let Some(f) = self.expr_as(callee, Repr::Value)? else {
@@ -152,6 +153,13 @@ impl BodyCx<'_, '_> {
             };
             let ty = self.ty(arg)?;
             ops.push(self.to_uniform(op, ty)?);
+        }
+        // A local function's `requires` clauses, at the call (D-2331).
+        self.check_local_requires(callee, &ops, span)?;
+        if self.is_self_jump(&cheby_types::thir::Callee::Value(callee), tail)? {
+            // A self tail call of a local function with `ensures` clauses
+            // (D-2333).
+            return self.self_jump(ops);
         }
         if self.mod_cons_value_call(callee, tail)? {
             // A local function's self call modulo cons, or its self jump
@@ -176,7 +184,7 @@ impl BodyCx<'_, '_> {
     fn make_closure(
         &mut self,
         own: Option<LocalId>,
-        params: &[Param],
+        params: &'a [Param],
         body: ExprId,
         span: Span,
     ) -> Result<Option<Operand>, Ice> {
@@ -233,7 +241,7 @@ impl BodyCx<'_, '_> {
         &mut self,
         key: FnKey,
         shape: &Captures<'_>,
-        params: &[Param],
+        params: &'a [Param],
         body: ExprId,
         span: Span,
     ) -> Result<Function, Ice> {
@@ -243,7 +251,10 @@ impl BodyCx<'_, '_> {
         // continues them (§5.15.4, D-2248).
         let mc = match (shape.own, key) {
             (Some(own), FnKey::Closure { owner, index }) => {
-                modcons::scan(self.body, body, Target::Local(own))?.map(|sites| {
+                modcons::scan(self.body, body, Target::Local(own), &|ty| {
+                    crate::lower::body::has_invariant(self.cx, ty)
+                })?
+                .map(|sites| {
                     ModCons::new(
                         sites,
                         Target::Local(own),
@@ -266,6 +277,8 @@ impl BodyCx<'_, '_> {
             dict_params: vec![None; self.dict_params.len()],
             site: None,
             mc,
+            frame: Frame::default(),
+            ensures: None,
         };
         inner.closure_body(shape, params, body)?;
         let mc = inner.mc.take().map(ModCons::into_clone);
@@ -285,6 +298,8 @@ impl BodyCx<'_, '_> {
                 dict_params: vec![None; self.dict_params.len()],
                 site: None,
                 mc: Some(mc),
+                frame: Frame::default(),
+                ensures: None,
             };
             clone.add_clone_params()?;
             clone.closure_body(shape, params, body)?;
@@ -300,7 +315,7 @@ impl BodyCx<'_, '_> {
     fn closure_body(
         &mut self,
         shape: &Captures<'_>,
-        params: &[Param],
+        params: &'a [Param],
         body: ExprId,
     ) -> Result<(), Ice> {
         let Captures {
@@ -359,7 +374,9 @@ impl BodyCx<'_, '_> {
         }
         for (param, arg) in params.iter().zip(args) {
             self.bind_param(&param.pat, Operand::Local(arg))?;
+            self.frame.params.push(ParamBinding::Pat(&param.pat, arg));
         }
+        self.frame.target = own.map(Target::Local);
         if let Some(value) = self.expr(body, true)? {
             self.return_value(value, body)?;
         }

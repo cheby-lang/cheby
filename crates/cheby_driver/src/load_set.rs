@@ -169,7 +169,8 @@ impl<'f> Summaries<'f> {
             | DefKind::Interface
             | DefKind::InterfaceFn
             | DefKind::Ctor
-            | DefKind::Test => return None,
+            | DefKind::Test
+            | DefKind::Check => return None,
         };
         let &at = summary.by_name.get(&(kind, name))?;
         Some((summary.entries.get(at)?, kind == MentionerKind::Constant))

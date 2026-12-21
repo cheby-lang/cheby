@@ -1162,7 +1162,9 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::HeapStep
                     | RuntimeFn::PairLeft
                     | RuntimeFn::PairRight
-                    | RuntimeFn::LoopCheck => false,
+                    | RuntimeFn::LoopCheck
+                    | RuntimeFn::ContractEnter
+                    | RuntimeFn::ContractExit => false,
                 }
             }
             Rvalue::Call { .. } | Rvalue::CallForeign { .. } | Rvalue::CallJs { .. } => {

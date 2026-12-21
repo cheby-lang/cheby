@@ -1,0 +1,39 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2333, D-2622
+//! A function that calls itself in tail position checks its `ensures`
+//! clause once, when the outermost call returns, against that call's
+//! arguments: the inner calls' arguments would fail it (§5.15.3).
+
+import std::io
+
+fn steps(n: Int, done: Int) -> Int
+  requires n >= 0
+  ensures total => total == n + done
+{
+  case n {
+    0 => done
+    _ => steps(n - 1, done + 1)
+  }
+}
+
+fn count(n: Int) -> Int
+  ensures total => total == n
+{
+  fn step(i: Int, total: Int) -> Int
+    ensures result => result == total + i
+  {
+    case i {
+      0 => total
+      _ => step(i - 1, total + 1)
+    }
+  }
+  step(n, 0)
+}
+
+fn main() {
+  let a = steps(100_000, 0)
+  let b = count(100_000)
+  io::println("{a} {b}")
+}

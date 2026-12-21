@@ -16,6 +16,7 @@ use crate::builder::FunctionBuilder;
 use crate::ir::{
     Abi, BlockId, Const, FnKey, Function, Local, Operand, Rvalue, Stmt, StrId, Terminator,
 };
+use crate::lower::contract::{Ensures, Frame, ParamBinding};
 use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::{LowerCx, Pending};
 use crate::positions::Pos;
@@ -50,7 +51,10 @@ pub(super) fn lower_body(
     // A top-level function with calls modulo cons gets a clone that
     // continues them (§5.15.4, D-2248).
     let mc = match key {
-        FnKey::Item(def) => modcons::scan(body, body.value, Target::Item(def))?.map(|sites| {
+        FnKey::Item(def) => modcons::scan(body, body.value, Target::Item(def), &|ty| {
+            has_invariant(cx, ty)
+        })?
+        .map(|sites| {
             ModCons::new(
                 sites,
                 Target::Item(def),
@@ -83,6 +87,8 @@ pub(super) fn lower_body(
         dict_params: Vec::new(),
         site: None,
         mc,
+        frame: Frame::default(),
+        ensures: None,
     };
     lx.run(dicts)?;
     let function = lx.b.finish()?;
@@ -102,6 +108,8 @@ pub(super) fn lower_body(
             dict_params: Vec::new(),
             site: None,
             mc: Some(mc.into_clone()),
+            frame: Frame::default(),
+            ensures: None,
         };
         clone.add_clone_params()?;
         clone.run(dicts)?;
@@ -157,6 +165,24 @@ pub(super) struct BodyCx<'a, 'cx> {
     /// The state of lowering a function with calls modulo cons, or its
     /// clone (D-2248); `None` for every other body.
     pub(super) mc: Option<ModCons<'a>>,
+    /// The function this body belongs to, for its `ensures` clauses.
+    pub(super) frame: Frame<'a>,
+    /// The `ensures` clauses of the body, once its contract is met
+    /// (D-2622).
+    pub(super) ensures: Option<Ensures<'a>>,
+}
+
+/// Whether values of `ty` are built with a check of an invariant: the
+/// containers of calls modulo cons leave such constructions out (D-2626).
+pub(super) fn has_invariant(cx: &LowerCx<'_>, ty: Ty) -> bool {
+    let cheby_iface::TyKind::Named { def, .. } = cx.defs.globals.types.kind(ty) else {
+        return false;
+    };
+    def.module != cheby_iface::ModuleId::BUILTIN
+        && matches!(
+            cx.defs.item(*def).map(|item| &item.sig),
+            Ok(cheby_iface::ItemSig::Type(t)) if t.invariant.is_some()
+        )
 }
 
 impl<'a> BodyCx<'a, '_> {
@@ -174,6 +200,13 @@ impl<'a> BodyCx<'a, '_> {
             let local = self.b.add_param(repr, Some(decl.name), Some(decl.ty))?;
             self.record_var(local, decl.name, decl.ty);
             self.bind(p, local)?;
+            self.frame.params.push(ParamBinding::Local(p, local));
+        }
+        if self.is_check_body()? {
+            return self.run_check(body.value);
+        }
+        if let FnKey::Item(def) = self.b.key() {
+            self.frame.target = Some(Target::Item(def));
         }
         let value = self.expr(body.value, true)?;
         if let Some(value) = value {
@@ -190,8 +223,10 @@ impl<'a> BodyCx<'a, '_> {
         let ty = self.ty(body)?;
         let value = self.to_uniform(value, ty)?;
         // The clone of a function with calls modulo cons fills its hole
-        // and returns the value built so far (D-2248).
+        // and returns the value built so far (D-2248), which it checks
+        // against the `ensures` clauses (D-2625).
         if !self.clone_return(value.clone())? {
+            self.check_ensures_word(&value)?;
             self.terminate(Terminator::Return(value))?;
         }
         self.leave_position(outer)

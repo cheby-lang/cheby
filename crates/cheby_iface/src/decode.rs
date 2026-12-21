@@ -38,10 +38,11 @@ use cheby_package::{ModulePath, Target, Targets};
 use rustc_hash::FxHashMap;
 
 use crate::{
-    AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, CtorFields, CtorSig, DefId, DefIndex,
-    DefKind, DepView, FnSig, GenericParam, Generics, Globals, IfaceItem, IndexVec, InterfaceDef,
-    InterfaceFnSig, ItemSig, JsKernel, ModuleId, ModuleInterface, ModuleTable, Name, Namespace,
-    PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
+    AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, ContractSig, CtorFields, CtorSig, DefId,
+    DefIndex, DefKind, DepView, FnSig, GenericParam, Generics, Globals, IfaceItem, IndexVec,
+    InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleId, ModuleInterface,
+    ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind,
+    TypeHooks, Vis, hash::MAGIC,
 };
 
 /// Why an encoding or an artifact could not be decoded. Every case is a
@@ -429,12 +430,15 @@ enum RawSig<'a> {
         kernel: Option<&'a str>,
         /// The file, the name and whether it is `@async`.
         js_kernel: Option<(&'a str, &'a str, bool)>,
+        contract: Option<RawContract<'a>>,
     },
     Type {
         generics: RawGenerics<'a>,
         exposed: bool,
         home: Option<Vec<&'a str>>,
         hooks: Option<[&'a str; 3]>,
+        /// The invariant's text and the name of its check.
+        invariant: Option<(&'a str, &'a str)>,
         kind: RawTypeKind<'a>,
     },
     Ctor {
@@ -456,6 +460,14 @@ enum RawSig<'a> {
     },
     Test,
     Error,
+}
+
+/// A function's contract (D-2340, D-2622).
+struct RawContract<'a> {
+    requires: Vec<&'a str>,
+    ensures: Vec<&'a str>,
+    decreases: Option<&'a str>,
+    check: Option<&'a str>,
 }
 
 enum RawTypeKind<'a> {
@@ -577,6 +589,7 @@ impl<'a> Reader<'a> {
             2 => DefKind::Alias,
             3 => DefKind::Const,
             4 => DefKind::Interface,
+            8 => DefKind::Check,
             _ => {
                 return Err(DecodeError::Malformed(
                     "an item kind not allowed at the top level",
@@ -769,6 +782,11 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let contract = if self.bool()? {
+            Some(self.contract()?)
+        } else {
+            None
+        };
         Ok(RawSig::Fn {
             generics,
             params,
@@ -779,6 +797,35 @@ impl<'a> Reader<'a> {
             call_site_counts,
             kernel,
             js_kernel,
+            contract,
+        })
+    }
+
+    /// A function's contract, whose presence was just read.
+    fn contract(&mut self) -> Result<RawContract<'a>, DecodeError> {
+        let mut lists = [Vec::new(), Vec::new()];
+        for list in &mut lists {
+            let count = self.u32()?;
+            for _ in 0..count {
+                list.push(self.str()?);
+            }
+        }
+        let [requires, ensures] = lists;
+        let decreases = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
+        let check = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
+        Ok(RawContract {
+            requires,
+            ensures,
+            decreases,
+            check,
         })
     }
 
@@ -799,6 +846,11 @@ impl<'a> Reader<'a> {
                 } else {
                     None
                 };
+                let invariant = if self.bool()? {
+                    Some((self.str()?, self.str()?))
+                } else {
+                    None
+                };
                 let kind = match self.byte()? {
                     0 => RawTypeKind::Builtin(builtin_type(self.byte()?)?),
                     1 => {
@@ -813,6 +865,7 @@ impl<'a> Reader<'a> {
                     exposed,
                     home,
                     hooks,
+                    invariant,
                     kind,
                 }
             }
@@ -926,7 +979,7 @@ impl<'a> Numbering<'a> {
         };
         for item in items {
             let index = bump(&mut next)?;
-            let map = match item.kind.namespace() {
+            let map = match item.kind.encoded_namespace() {
                 Some(Namespace::Type) => &mut out.types,
                 Some(Namespace::Value) => &mut out.values,
                 None => return Err(DecodeError::Malformed("a top-level item in no namespace")),
@@ -1114,6 +1167,24 @@ impl Resolver<'_, '_> {
 
     /// The signature of the item numbered `index`, whose parent is
     /// `parent` for a constructor or an interface function.
+    /// A function's decoded contract (D-2340, D-2622).
+    fn contract(&self, c: &RawContract<'_>) -> ContractSig {
+        ContractSig {
+            requires: c.requires.iter().map(|&t| t.into()).collect(),
+            ensures: c.ensures.iter().map(|&t| t.into()).collect(),
+            decreases: c.decreases.map(Into::into),
+            check: c.check.map(|check| self.name(check)),
+        }
+    }
+
+    /// A type's decoded invariant: its text and the name of its check.
+    fn invariant(&self, (text, check): (&str, &str)) -> InvariantSig {
+        InvariantSig {
+            text: text.into(),
+            check: self.name(check),
+        }
+    }
+
     fn sig(
         &self,
         sig: &RawSig<'_>,
@@ -1131,6 +1202,7 @@ impl Resolver<'_, '_> {
                 call_site_counts,
                 kernel,
                 js_kernel,
+                contract,
             } => ItemSig::Fn(FnSig {
                 generics: self.generics(generics)?,
                 params: params
@@ -1155,12 +1227,14 @@ impl Resolver<'_, '_> {
                         is_async,
                     })
                 }),
+                contract: contract.as_ref().map(|c| Box::new(self.contract(c))),
             }),
             RawSig::Type {
                 generics,
                 exposed,
                 home,
                 hooks,
+                invariant,
                 kind,
             } => ItemSig::Type(TypeDef {
                 generics: self.generics(generics)?,
@@ -1178,6 +1252,7 @@ impl Resolver<'_, '_> {
                     hash: self.name(hash),
                     debug: self.name(debug),
                 }),
+                invariant: invariant.map(|i| Box::new(self.invariant(i))),
             }),
             RawSig::Ctor { tag, fields } => ItemSig::Ctor(CtorSig {
                 // A constructor's type is its parent, the item it is

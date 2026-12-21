@@ -294,6 +294,7 @@ fn ty_item(
             exposed,
             home,
             hooks: None,
+            invariant: None,
         }),
     )
 }

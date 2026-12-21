@@ -54,6 +54,29 @@ impl BodyCx<'_, '_> {
         cond: ExprId,
         message: Option<ExprId>,
     ) -> Result<Option<()>, Ice> {
+        self.checked_condition(cond, message, "assertion failed", |cx, text, span| {
+            let loc = cx.location_id(span)?;
+            cx.terminate(Terminator::Panic {
+                kind: crate::ir::PanicKind::Assert,
+                message: Some(Operand::Local(text)),
+                loc,
+            })
+        })
+    }
+
+    /// Evaluates the condition `cond` of an `assert` or a contract's
+    /// clause. When it is false, builds the message `<prefix>: <text>` in
+    /// a block of its own, with the `left:` and `right:` lines of a
+    /// comparison, and ends that block with `fail`, given the message and
+    /// the condition's span (D-528, D-2339). Lowering goes on where the
+    /// condition holds. `None` means it diverged.
+    pub(super) fn checked_condition(
+        &mut self,
+        cond: ExprId,
+        message: Option<ExprId>,
+        prefix: &str,
+        fail_with: impl FnOnce(&mut Self, Local, Span) -> Result<(), Ice>,
+    ) -> Result<Option<()>, Ice> {
         let e = self.expr_data(cond)?;
         let span = e.span;
         let (ok, shown) = match &e.kind {
@@ -111,13 +134,8 @@ impl BodyCx<'_, '_> {
             else_: fail,
         })?;
         self.switch_to(fail)?;
-        if let Some(text) = self.assert_failure(span, message, shown)? {
-            let loc = self.location_id(span)?;
-            self.terminate(Terminator::Panic {
-                kind: crate::ir::PanicKind::Assert,
-                message: Some(Operand::Local(text)),
-                loc,
-            })?;
+        if let Some(text) = self.assert_failure(span, message, shown, prefix)? {
+            fail_with(self, text, span)?;
         }
         self.switch_to(pass)?;
         Ok(Some(()))
@@ -130,18 +148,19 @@ impl BodyCx<'_, '_> {
         span: Span,
         message: Option<ExprId>,
         shown: Option<(Operand, Operand, Ty)>,
+        prefix: &str,
     ) -> Result<Option<Local>, Ice> {
         let capacity = Operand::Const(Const::Int(ASSERT_CAPACITY));
         let mut acc = self.runtime(RuntimeFn::StrWithCapacity, vec![capacity])?;
         if let Some(m) = message {
-            acc = self.append_text(acc, "assertion failed: ")?;
+            acc = self.append_text(acc, &format!("{prefix}: "))?;
             let Some(text) = self.expr_as(m, Repr::Value)? else {
                 return Ok(None);
             };
             acc = self.append(acc, text)?;
         } else {
             let source = self.source_text(span)?;
-            acc = self.append_text(acc, &format!("assertion failed: {source}"))?;
+            acc = self.append_text(acc, &format!("{prefix}: {source}"))?;
         }
         if let Some((l, r, ty)) = shown {
             acc = self.append_text(acc, "\n  left: ")?;

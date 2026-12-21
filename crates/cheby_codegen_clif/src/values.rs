@@ -860,6 +860,33 @@ impl Translator<'_, '_> {
         Ok(result)
     }
 
+    /// Enters (`enter`) or leaves a check of a contract (D-2575, D-2623):
+    /// the fiber's level of checks, a `u32` of `ctx`, goes one up while it
+    /// is below 2, and entering gives whether it did; leaving takes it one
+    /// down.
+    fn contract_level(&mut self, enter: bool) -> Result<Option<Value>, CodegenError> {
+        let ctx = self.ctx()?;
+        let flags = MemFlagsData::trusted();
+        let level = self
+            .b
+            .ins()
+            .load(types::I32, flags, ctx, abi::CTX_CONTRACT_LEVEL);
+        if !enter {
+            let lower = self.b.ins().iadd_imm_s(level, -1);
+            self.b
+                .ins()
+                .store(flags, lower, ctx, abi::CTX_CONTRACT_LEVEL);
+            return Ok(None);
+        }
+        let runs = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, level, 2);
+        let step = self.b.ins().uextend(types::I32, runs);
+        let higher = self.b.ins().iadd(level, step);
+        self.b
+            .ins()
+            .store(flags, higher, ctx, abi::CTX_CONTRACT_LEVEL);
+        Ok(Some(runs))
+    }
+
     /// A runtime helper (D-520), with `ctx` first where it takes one.
     pub(crate) fn call_helper(
         &mut self,
@@ -889,6 +916,9 @@ impl Translator<'_, '_> {
         if let (RuntimeFn::LoopCheck, []) = (helper, args) {
             self.loop_check()?;
             return Ok(None);
+        }
+        if let (RuntimeFn::ContractEnter | RuntimeFn::ContractExit, []) = (helper, args) {
+            return self.contract_level(helper == RuntimeFn::ContractEnter);
         }
         if let (RuntimeFn::MapValueAt, [_, address]) = (helper, args) {
             // The value word a `map_find` of the map found: loaded and

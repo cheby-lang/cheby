@@ -1,0 +1,555 @@
+//! Contracts in every build (§11.9, D-2531, D-2622).
+//!
+//! - The checker gives each function with `requires` clauses, and each
+//!   type with an invariant, a check: an item of kind `Check` whose body
+//!   holds the clauses. Lowered here ([`BodyCx::run_check`]), it is a
+//!   function over the parameters, or over the new value, that returns
+//!   `""` when every clause holds, else the message of the first that
+//!   fails: `precondition failed: <text>` or `invariant failed: <text>`,
+//!   with the `left:` and `right:` lines of a comparison (D-2339).
+//! - A call that names a function with a check calls it after the
+//!   arguments and before the call, and panics at the call with the
+//!   message when it is not empty ([`BodyCx::check_requires`]). A local
+//!   function's `requires` clauses are evaluated in place, at the call.
+//! - A construction of a value of a type with an invariant calls the
+//!   type's check on the new value and panics at the construction
+//!   ([`BodyCx::check_invariant`]).
+//! - A function's `ensures` clauses are evaluated where it returns a
+//!   value, with the arguments of the call, and a failure panics at the
+//!   start of the clause's condition ([`BodyCx::check_ensures_word`]). A self
+//!   tail call jumps back to the start with the new arguments, so the
+//!   clauses are checked once, against the outermost call's arguments
+//!   (D-2333); a tail call to another function or a function value
+//!   leaves without the check (D-2533), and a self call modulo cons
+//!   checks the finished value once (D-2625).
+//! - Each check runs between [`RuntimeFn::ContractEnter`] and
+//!   [`RuntimeFn::ContractExit`]: inside a check made inside a check, no
+//!   check runs (D-2575, D-2623).
+
+use cheby_diag::Span;
+use cheby_iface::{DefId, DefKind, Ice, ItemSig, ParamIdx, Ty, TyKind};
+use cheby_resolve::LocalId;
+use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind, Pat};
+
+use crate::ir::{BlockId, Callee, FnKey, Local, Operand, RuntimeFn, Rvalue, Terminator};
+use crate::lower::body::BodyCx;
+use crate::lower::modcons::{ModCons, Target};
+use crate::repr::Repr;
+
+/// How a parameter of the body being lowered was bound, so the `ensures`
+/// clauses can see the call's own arguments after a self tail call bound
+/// them anew.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ParamBinding<'a> {
+    /// A top-level function's parameter: a THIR local and its MIR local.
+    Local(LocalId, Local),
+    /// A closure's or local function's parameter: its pattern and the
+    /// uniform word it was matched against.
+    Pat(&'a Pat, Local),
+}
+
+/// The function a body belongs to, for the `ensures` clauses.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Frame<'a> {
+    /// The function whose self calls a self tail call names.
+    pub(super) target: Option<Target>,
+    /// The parameters, as the body bound them first.
+    pub(super) params: Vec<ParamBinding<'a>>,
+}
+
+/// The `ensures` clauses of the body being lowered.
+#[derive(Clone, Debug)]
+pub(super) struct Ensures<'a> {
+    pub(super) clauses: &'a [thir::Ensures],
+    /// The block a self tail call jumps to, with the new arguments as its
+    /// parameters, when the function has a target.
+    pub(super) header: Option<BlockId>,
+    /// The parameters as the call bound them.
+    pub(super) params: Vec<ParamBinding<'a>>,
+}
+
+impl<'a> BodyCx<'a, '_> {
+    /// Whether this body is the check of a contract or an invariant.
+    pub(super) fn is_check_body(&self) -> Result<bool, Ice> {
+        let FnKey::Item(def) = self.b.key() else {
+            return Ok(false);
+        };
+        Ok(self.cx.defs.item(def)?.kind == DefKind::Check)
+    }
+
+    /// The check item named `name` in the module of `owner`.
+    fn check_named(&self, owner: DefId, name: cheby_iface::Name) -> Result<DefId, Ice> {
+        let iface = self
+            .cx
+            .defs
+            .interface(owner.module)
+            .ok_or_else(|| Ice::new("a contract's check in a module without an interface"))?;
+        iface
+            .items
+            .iter_enumerated()
+            .find(|(_, item)| item.kind == DefKind::Check && item.name == name)
+            .map(|(index, _)| DefId::new(owner.module, index))
+            .ok_or_else(|| Ice::new("a contract's check missing from its module"))
+    }
+
+    /// The check of the `requires` clauses of the function `def`, if it
+    /// has any.
+    pub(super) fn requires_check_of(&self, def: DefId) -> Result<Option<DefId>, Ice> {
+        let item = self.cx.defs.item(def)?;
+        let ItemSig::Fn(sig) = &item.sig else {
+            return Ok(None);
+        };
+        match sig.contract.as_ref().and_then(|c| c.check) {
+            Some(name) => self.check_named(def, name).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The check of the invariant of the type of values of `ty`, if it
+    /// has one.
+    fn invariant_check_of(&self, ty: Ty) -> Result<Option<DefId>, Ice> {
+        let TyKind::Named { def, .. } = self.cx.defs.globals.types.kind(ty) else {
+            return Ok(None);
+        };
+        let def = *def;
+        if def.module == cheby_iface::ModuleId::BUILTIN {
+            return Ok(None);
+        }
+        let ItemSig::Type(t) = &self.cx.defs.item(def)?.sig else {
+            return Ok(None);
+        };
+        match &t.invariant {
+            Some(invariant) => self.check_named(def, invariant.check).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Runs `check`, which leaves the block it started in, between
+    /// [`RuntimeFn::ContractEnter`] and [`RuntimeFn::ContractExit`]: not
+    /// at all inside a check made inside a check (D-2575). Returns in the
+    /// block after it.
+    fn guarded(
+        &mut self,
+        check: impl FnOnce(&mut Self) -> Result<Option<()>, Ice>,
+    ) -> Result<Option<()>, Ice> {
+        let enter = self
+            .b
+            .call_runtime(RuntimeFn::ContractEnter, Vec::new())?
+            .ok_or_else(|| Ice::new("contract_enter without a result"))?;
+        let run = self.new_block()?;
+        let after = self.new_block()?;
+        self.terminate(Terminator::Branch {
+            cond: Operand::Local(enter),
+            then_: run,
+            else_: after,
+        })?;
+        self.switch_to(run)?;
+        if check(self)?.is_some() {
+            self.b.call_runtime(RuntimeFn::ContractExit, Vec::new())?;
+            self.goto(after, Vec::new())?;
+        }
+        self.switch_to(after)?;
+        Ok(Some(()))
+    }
+
+    /// Calls `check`, a contract's check, with `args`, and panics at
+    /// `span` with its message when the message is not empty.
+    fn call_check(&mut self, check: DefId, args: Vec<Operand>, span: Span) -> Result<(), Ice> {
+        let message = self.define_result(
+            Repr::Value,
+            Ty::STRING,
+            Rvalue::Call {
+                callee: Callee::Direct(check),
+                args,
+            },
+        )?;
+        let empty = self.string_const("")?;
+        let holds = self
+            .b
+            .call_runtime(RuntimeFn::StrEq, vec![Operand::Local(message), empty])?
+            .ok_or_else(|| Ice::new("str_eq without a result"))?;
+        let pass = self.new_block()?;
+        let fail = self.new_block()?;
+        self.terminate(Terminator::Branch {
+            cond: Operand::Local(holds),
+            then_: pass,
+            else_: fail,
+        })?;
+        self.switch_to(fail)?;
+        let loc = self.location_id(span)?;
+        self.terminate(Terminator::Panic {
+            kind: crate::ir::PanicKind::Assert,
+            message: Some(Operand::Local(message)),
+            loc,
+        })?;
+        self.switch_to(pass)
+    }
+
+    /// The `requires` check of a call at `span` of the function `def`
+    /// with dictionaries `dicts` and arguments `args`, as the call takes
+    /// them (D-2331).
+    pub(super) fn check_requires(
+        &mut self,
+        def: DefId,
+        dicts: &[Operand],
+        args: &[Operand],
+        span: Span,
+    ) -> Result<(), Ice> {
+        let Some(check) = self.requires_check_of(def)? else {
+            return Ok(());
+        };
+        self.cx.defs.replaced(check)?;
+        let mut all = dicts.to_vec();
+        all.extend(args.iter().cloned());
+        self.guarded(|cx| cx.call_check(check, all, span).map(Some))?;
+        Ok(())
+    }
+
+    /// The invariant check of `value`, a new value of `ty` in its type's
+    /// representation, built at `span` (D-2335).
+    pub(super) fn check_invariant(
+        &mut self,
+        value: &Operand,
+        ty: Ty,
+        span: Span,
+    ) -> Result<(), Ice> {
+        let Some(check) = self.invariant_check_of(ty)? else {
+            return Ok(());
+        };
+        self.cx.defs.replaced(check)?;
+        let word = self.to_uniform(value.clone(), ty)?;
+        self.guarded(|cx| cx.call_check(check, vec![word], span).map(Some))?;
+        Ok(())
+    }
+
+    /// The body of a contract's check (D-2622): its `requires` clauses
+    /// over the parameters, or the invariant over the parameter, each
+    /// returning its message when it fails, then `""`.
+    pub(super) fn run_check(&mut self, value: ExprId) -> Result<(), Ice> {
+        let e = self.expr_data(value)?;
+        let ExprKind::Contracted { contract, .. } = &e.kind else {
+            return Err(Ice::new("a contract's check without its clauses"));
+        };
+        let return_message = |cx: &mut Self, text: Local, _span: Span| {
+            let word = cx.to_uniform(Operand::Local(text), Ty::STRING)?;
+            cx.terminate(Terminator::Return(word))
+        };
+        for clause in &contract.requires {
+            if self
+                .checked_condition(
+                    clause.cond,
+                    clause.message,
+                    "precondition failed",
+                    return_message,
+                )?
+                .is_none()
+            {
+                return Ok(());
+            }
+        }
+        if !contract.ensures.is_empty() {
+            let param = self
+                .body
+                .params
+                .first()
+                .copied()
+                .ok_or_else(|| Ice::new("an invariant's check without its value"))?;
+            let ty = self
+                .body
+                .local(param)
+                .ok_or_else(|| Ice::new("an invariant's value without its local"))?
+                .ty;
+            let value = self.lookup(param)?;
+            let word = self.to_uniform(value, ty)?;
+            for clause in &contract.ensures {
+                self.bind_param(&clause.pat, word.clone())?;
+                if self
+                    .checked_condition(
+                        clause.cond,
+                        clause.message,
+                        "invariant failed",
+                        return_message,
+                    )?
+                    .is_none()
+                {
+                    return Ok(());
+                }
+            }
+        }
+        let empty = self.string_const("")?;
+        let word = self.to_uniform(empty, Ty::STRING)?;
+        self.terminate(Terminator::Return(word))
+    }
+
+    /// A function's body with its contract (fn mode): the `requires`
+    /// clauses are the caller's, and the `ensures` clauses are checked
+    /// where the body returns. `tail` is always true here.
+    pub(super) fn contracted(
+        &mut self,
+        body: ExprId,
+        contract: &'a thir::Contract,
+        tail: bool,
+    ) -> Result<Option<Operand>, Ice> {
+        if contract.ensures.is_empty() || !tail || self.ensures.is_some() {
+            return self.expr(body, tail);
+        }
+        // The clone of a function with calls modulo cons takes the
+        // outermost call's arguments after its own, and checks the value
+        // it finishes against them (D-2625).
+        if self.mc.as_ref().is_some_and(ModCons::is_clone) {
+            let mut carried = Vec::with_capacity(self.frame.params.len());
+            for binding in self.frame.params.clone() {
+                carried.push(match binding {
+                    ParamBinding::Local(id, _) => {
+                        let ty = self
+                            .body
+                            .local(id)
+                            .ok_or_else(|| Ice::new("a parameter without its local"))?
+                            .ty;
+                        let repr = self.repr_of(ty);
+                        ParamBinding::Local(id, self.b.add_param(repr, None, None)?)
+                    }
+                    ParamBinding::Pat(pat, _) => {
+                        ParamBinding::Pat(pat, self.b.add_param(Repr::Value, None, None)?)
+                    }
+                });
+            }
+            self.ensures = Some(Ensures {
+                clauses: &contract.ensures,
+                header: None,
+                params: carried,
+            });
+            return self.expr(body, tail);
+        }
+        let params = self.frame.params.clone();
+        // A self tail call jumps to a header that binds the parameters
+        // anew (D-2333).
+        let header = match self.frame.target {
+            Some(_) => {
+                let header = self.new_block()?;
+                let mut args = Vec::with_capacity(params.len());
+                let mut fresh = Vec::with_capacity(params.len());
+                for binding in &params {
+                    let (local, repr) = match *binding {
+                        ParamBinding::Local(id, l) => {
+                            let ty = self
+                                .body
+                                .local(id)
+                                .ok_or_else(|| Ice::new("a parameter without its local"))?
+                                .ty;
+                            (l, self.repr_of(ty))
+                        }
+                        ParamBinding::Pat(_, l) => (l, Repr::Value),
+                    };
+                    args.push(Operand::Local(local));
+                    fresh.push(self.block_param(header, repr)?);
+                }
+                self.goto(header, args)?;
+                self.switch_to(header)?;
+                for (binding, &new) in params.iter().zip(&fresh) {
+                    match *binding {
+                        ParamBinding::Local(id, _) => self.bind(id, new)?,
+                        ParamBinding::Pat(pat, _) => self.bind_param(pat, Operand::Local(new))?,
+                    }
+                }
+                Some(header)
+            }
+            None => None,
+        };
+        self.ensures = Some(Ensures {
+            clauses: &contract.ensures,
+            header,
+            params,
+        });
+        self.expr(body, tail)
+    }
+
+    /// Whether a call of `callee` with type arguments `ty_args` in tail
+    /// position is a self tail call of a function with `ensures` clauses,
+    /// which jumps to the header (D-2333).
+    pub(super) fn is_self_jump(&self, callee: &ThirCallee, tail: bool) -> Result<bool, Ice> {
+        let Some(Ensures {
+            header: Some(_), ..
+        }) = &self.ensures
+        else {
+            return Ok(false);
+        };
+        if !self.tail_exit(tail) {
+            return Ok(false);
+        }
+        Ok(match (callee, self.frame.target) {
+            (ThirCallee::Fn { def, ty_args, .. }, Some(Target::Item(own))) if *def == own => {
+                let types = &self.cx.defs.globals.types;
+                ty_args.iter().enumerate().all(|(i, &t)| {
+                    u32::try_from(i).is_ok_and(|i| t == types.param(ParamIdx::from_u32(i)))
+                })
+            }
+            (ThirCallee::Value(c), Some(Target::Local(own))) => matches!(
+                self.expr_data(*c)?.kind,
+                ExprKind::SelfRef { local } if local == own
+            ),
+            _ => false,
+        })
+    }
+
+    /// A self tail call's jump to the header with `args`, as the header
+    /// takes them.
+    pub(super) fn self_jump(&mut self, args: Vec<Operand>) -> Result<Option<Operand>, Ice> {
+        let Some(Ensures {
+            header: Some(header),
+            ..
+        }) = &self.ensures
+        else {
+            return Err(Ice::new("a self jump without its header"));
+        };
+        let header = *header;
+        self.goto(header, args)?;
+        Ok(None)
+    }
+
+    /// The `ensures` clauses' check of `word`, the result as a uniform
+    /// word, before the body returns it. Nothing when the body has none.
+    pub(super) fn check_ensures_word(&mut self, word: &Operand) -> Result<(), Ice> {
+        let Some(ensures) = self.ensures.clone() else {
+            return Ok(());
+        };
+        self.guarded(|cx| {
+            let saved = cx.locals.clone();
+            for binding in &ensures.params {
+                match *binding {
+                    ParamBinding::Local(id, l) => cx.bind(id, l)?,
+                    ParamBinding::Pat(pat, l) => cx.bind_param(pat, Operand::Local(l))?,
+                }
+            }
+            for clause in ensures.clauses {
+                cx.bind_param(&clause.pat, word.clone())?;
+                let panic_here = |cx: &mut Self, text: Local, span: Span| {
+                    let loc = cx.location_id(span)?;
+                    cx.terminate(Terminator::Panic {
+                        kind: crate::ir::PanicKind::Assert,
+                        message: Some(Operand::Local(text)),
+                        loc,
+                    })
+                };
+                if cx
+                    .checked_condition(
+                        clause.cond,
+                        clause.message,
+                        "postcondition failed",
+                        panic_here,
+                    )?
+                    .is_none()
+                {
+                    cx.locals = saved;
+                    return Ok(None);
+                }
+            }
+            cx.locals = saved;
+            Ok(Some(()))
+        })?;
+        Ok(())
+    }
+
+    /// The arguments of the outermost call that a call modulo cons hands
+    /// to the clone after its own, so the clone checks the `ensures`
+    /// clauses against them when it finishes the value (D-2625). None
+    /// without `ensures` clauses.
+    pub(super) fn carried_args(&self) -> Vec<Operand> {
+        self.ensures.as_ref().map_or_else(Vec::new, |e| {
+            e.params
+                .iter()
+                .map(|binding| match *binding {
+                    ParamBinding::Local(_, l) | ParamBinding::Pat(_, l) => Operand::Local(l),
+                })
+                .collect()
+        })
+    }
+
+    /// The `requires` clauses of a call at `span` of the local function
+    /// `own`, with `args` as uniform words: evaluated in place, with the
+    /// function's parameters bound to the arguments (D-2331). Nothing when
+    /// it has none, or when a clause uses a local that this body does not
+    /// hold.
+    pub(super) fn check_local_requires(
+        &mut self,
+        callee: ExprId,
+        args: &[Operand],
+        span: Span,
+    ) -> Result<(), Ice> {
+        let (ExprKind::Local(own) | ExprKind::SelfRef { local: own }) =
+            self.expr_data(callee)?.kind
+        else {
+            return Ok(());
+        };
+        let body: &'a thir::Body = self.body;
+        let Some((params, contract)) = body.exprs.iter().find_map(|e| {
+            let ExprKind::LocalFn {
+                local,
+                params,
+                body: fn_body,
+            } = &e.kind
+            else {
+                return None;
+            };
+            let Some(ExprKind::Contracted { contract, .. }) = body.expr(*fn_body).map(|b| &b.kind)
+            else {
+                return None;
+            };
+            (*local == own && !contract.requires.is_empty()).then_some((params, &**contract))
+        }) else {
+            return Ok(());
+        };
+        // The clauses' own locals are the parameters' bindings; every other
+        // local they use must be bound here.
+        let mut bound_by_params = std::collections::BTreeSet::new();
+        for p in params {
+            p.pat.walk(&mut |q| {
+                if let thir::PatKind::Bind(l) = q.kind {
+                    bound_by_params.insert(l);
+                }
+            });
+        }
+        for clause in &contract.requires {
+            for id in crate::lower::closure::subtree(body, clause.cond)? {
+                if let ExprKind::Local(l) = body.expr(id).map_or(&ExprKind::Error, |e| &e.kind)
+                    && !bound_by_params.contains(l)
+                    && self.lookup(*l).is_err()
+                {
+                    return Ok(());
+                }
+            }
+        }
+        let args = args.to_vec();
+        self.guarded(|cx| {
+            let saved = cx.locals.clone();
+            for (param, arg) in params.iter().zip(&args) {
+                cx.bind_param(&param.pat, arg.clone())?;
+            }
+            let panic_at_call = |cx: &mut Self, text: Local, _span: Span| {
+                let loc = cx.location_id(span)?;
+                cx.terminate(Terminator::Panic {
+                    kind: crate::ir::PanicKind::Assert,
+                    message: Some(Operand::Local(text)),
+                    loc,
+                })
+            };
+            for clause in &contract.requires {
+                if cx
+                    .checked_condition(
+                        clause.cond,
+                        clause.message,
+                        "precondition failed",
+                        panic_at_call,
+                    )?
+                    .is_none()
+                {
+                    cx.locals = saved;
+                    return Ok(None);
+                }
+            }
+            cx.locals = saved;
+            Ok(Some(()))
+        })?;
+        Ok(())
+    }
+}
