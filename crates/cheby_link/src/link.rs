@@ -1,6 +1,23 @@
-//! The link (D-933, D-934, D-936): `cc` from `PATH` turns the module
-//! objects, the program object and the runtime archive into an executable
-//! for the host.
+//! The link (D-933, D-934, D-936): the module objects, the program object
+//! and the runtime archive become an executable for the host, linked by
+//! `lld` alone or by `cc` from `PATH` ([`without_cc`], D-2759).
+//!
+//! `lld` alone, on Linux with an `lld` and no `[native]` code (D-2754):
+//!
+//! - The objects' directory also gets the start object `cb$crt.o`
+//!   ([`crt::start_object`], D-2756) and `stubs/<soname>`, a stub of each
+//!   of D-1113's libraries that the link needs, from the table of
+//!   [`glibc`] and the names a package's `@external` adds
+//!   ([`stubs::stub_library`], D-2755, D-2761). Weak names newer than
+//!   glibc 2.28 stay null (D-2757).
+//! - The line is [`lld_flags`]: D-1112's flags with what `cc` added
+//!   itself, then `cb$crt.o`, the objects and the archive as on `cc`'s
+//!   line, then `--as-needed` and the stubs in D-1113's order. `lld` runs
+//!   in the objects' directory with relative names, with
+//!   [`LLD_REMOVED_VARS`] removed, and writes into the staged output
+//!   below, as `cc` does.
+//!
+//! `cc`, otherwise, with D-1112's line:
 //!
 //! D-1112:
 //!
@@ -65,15 +82,17 @@
 //! [`check_copies`] is D-918's check over the copies of a link, which
 //! `cheby build` runs in debug toolchains before linking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cheby_codegen_clif::record::{CodeRecord, RecordContents, SymbolLinkage};
 
-use crate::LinkError;
-use crate::native_libs;
+use crate::glibc::{self, Arch, Library};
+use crate::linker::Flavor;
+use crate::stubs::{self, StubEntry};
+use crate::{LinkError, crt, native_libs};
 
 /// The environment variables removed from `cc`'s environment (D-933).
 pub const REMOVED_VARS: [&str; 5] = ["CC", "LD", "CFLAGS", "LDFLAGS", "MACOSX_DEPLOYMENT_TARGET"];
@@ -243,6 +262,196 @@ pub fn sanitizer_args(host: LinkHost, runtime: Option<&str>) -> Vec<String> {
     }
 }
 
+/// The architecture of a link that `lld` makes alone, with no `cc`
+/// (D-2759): an `lld` was found, the host is Linux with glibc, and the
+/// link has no `[native]` code and no sanitizer's runtime, which still
+/// link through `cc` until the lane's later packages (D-2474, D-2477).
+/// `None` for a link through `cc`.
+#[must_use]
+pub fn without_cc(job: &LinkJob<'_>) -> Option<Arch> {
+    job.lld?;
+    let arch = Arch::host()?;
+    (job.c_objects.is_empty() && job.libraries.is_empty() && SANITIZER_RUNTIME.is_none())
+        .then_some(arch)
+}
+
+/// The directory in the objects' directory that holds the stub libraries
+/// of a link without `cc` (D-2755).
+pub const STUBS_DIR: &str = "stubs";
+
+/// The variables removed from `lld`'s environment: each would change
+/// what it writes or where (D-264).
+pub const LLD_REMOVED_VARS: [&str; 3] = ["LLD_REPRODUCE", "LLD_IN_TEST", "LLD_VERSION"];
+
+/// The flags of D-2754's line for `arch`, before the output and the
+/// inputs: D-1112's Linux flags, which `cc` passed with `-Wl,`, and what
+/// `cc` added itself, the emulation, the dynamic loader and the hash
+/// table's style.
+#[must_use]
+pub fn lld_flags(arch: Arch) -> Vec<String> {
+    let mut flags = vec![
+        "-m".to_owned(),
+        arch.emulation().to_owned(),
+        "-pie".to_owned(),
+        "--dynamic-linker".to_owned(),
+        arch.interpreter().to_owned(),
+        "--hash-style=gnu".to_owned(),
+    ];
+    flags.extend(
+        [
+            "--gc-sections",
+            "-z",
+            "start-stop-gc",
+            "--eh-frame-hdr",
+            "-z",
+            "relro",
+            "-z",
+            "now",
+            "--build-id=sha1",
+        ]
+        .map(str::to_owned),
+    );
+    flags
+}
+
+/// The command that links `names` (the objects' files in `objects`, in
+/// order) with `job`'s archive into `staged` with `lld` alone, for
+/// `arch` (D-2754): the start object first, then the objects, the
+/// archive, and `stubs`, the stub libraries' files in [`STUBS_DIR`], in
+/// [`Library::ALL`]'s order, each needed only if the link uses it.
+#[must_use]
+pub fn lld_command(
+    arch: Arch,
+    lld: &Path,
+    job: &LinkJob<'_>,
+    objects: &Path,
+    staged: &Path,
+    names: &[String],
+    stubs: &[String],
+) -> Command {
+    let mut cmd = crate::linker::command(lld, Flavor::Elf);
+    for var in LLD_REMOVED_VARS {
+        cmd.env_remove(var);
+    }
+    cmd.current_dir(objects)
+        .args(lld_flags(arch))
+        .arg("-o")
+        .arg(staged)
+        .arg(crt::OBJECT_NAME)
+        .args(names)
+        .arg(job.archive)
+        .arg("--as-needed")
+        .args(stubs);
+    cmd
+}
+
+/// The stub libraries of a link without `cc` for `arch`, each with its
+/// soname (D-2755): the rows of [`glibc::STUB_SYMBOLS`] and `foreign`, in
+/// [`Library::ALL`]'s order, leaving out a library with no name.
+#[must_use]
+pub fn stub_libraries(
+    arch: Arch,
+    foreign: &[(Library, StubEntry)],
+) -> Vec<(&'static str, Vec<u8>)> {
+    Library::ALL
+        .iter()
+        .filter_map(|&library| {
+            let entries: Vec<StubEntry> = glibc::STUB_SYMBOLS
+                .iter()
+                .filter(|row| row.library == library)
+                .map(|row| StubEntry {
+                    name: row.name.to_owned(),
+                    version: Some(row.version(arch).to_owned()),
+                    object_size: row.object_size,
+                })
+                .chain(
+                    foreign
+                        .iter()
+                        .filter(|(lib, _)| *lib == library)
+                        .map(|(_, entry)| entry.clone()),
+                )
+                .collect();
+            (!entries.is_empty()).then(|| {
+                (
+                    library.soname(arch),
+                    stubs::stub_library(library, arch, &entries),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The names that `objects` import and that neither they, the runtime,
+/// the stubs' table, the start code nor the linker define: the foreign
+/// symbols that a package's `@external`s name in the C library (D-2756).
+/// Each comes as the host's glibc defines it, at its default version
+/// there, so the executable needs that version as a link with `cc`
+/// would; a name the host does not define is left to `lld`'s error.
+///
+/// # Errors
+///
+/// [`LinkError::Object`] when an object cannot be read.
+pub fn foreign_symbols(
+    objects: &[(String, Vec<u8>)],
+) -> Result<Vec<(Library, StubEntry)>, LinkError> {
+    use object::{Object as _, ObjectSymbol as _};
+    let mut defined = BTreeSet::new();
+    let mut imported = BTreeSet::new();
+    for (module, bytes) in objects {
+        let file = object::File::parse(bytes.as_slice())
+            .map_err(|e| LinkError::Object(format!("`{module}`: {e}")))?;
+        for symbol in file.symbols() {
+            let Ok(name) = symbol.name() else {
+                continue;
+            };
+            if symbol.is_undefined() {
+                imported.insert(name.to_owned());
+            } else if symbol.is_global() {
+                defined.insert(name.to_owned());
+            }
+        }
+    }
+    let runtime: BTreeSet<&str> = cheby_runtime::symbols()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let foreign = imported.iter().filter(|name| {
+        let name = name.as_str();
+        !name.is_empty()
+            && !defined.contains(name)
+            && !runtime.contains(name)
+            && glibc::stub_symbol(name).is_none()
+            && !crt::DEFINES.contains(&name)
+            && !glibc::LINKER_DEFINED.contains(&name)
+    });
+    Ok(host_definitions(foreign))
+}
+
+/// How the host's glibc defines `names` (D-2756).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn host_definitions<'a>(names: impl Iterator<Item = &'a String>) -> Vec<(Library, StubEntry)> {
+    names
+        .filter_map(|name| {
+            let found = glibc::host::foreign(name)?;
+            Some((
+                found.library,
+                StubEntry {
+                    name: name.clone(),
+                    version: found.version,
+                    object_size: found.object_size,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// No host's glibc to read: links without `cc` are Linux's (D-2759).
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn host_definitions<'a>(names: impl Iterator<Item = &'a String>) -> Vec<(Library, StubEntry)> {
+    let _ = names.count();
+    Vec::new()
+}
+
 /// The command that links `names` (the objects' files in `objects`, in
 /// order) with `job`'s archive and libraries into `staged`, for `host`
 /// (module documentation): what [`link`] runs.
@@ -323,21 +532,46 @@ pub fn link(job: &LinkJob<'_>) -> Result<(), LinkError> {
         std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
         names.push(file);
     }
-    if let Some(lld) = job.lld {
+    let without_cc = without_cc(job).zip(job.lld);
+    let mut stub_files = Vec::new();
+    if let Some((arch, _)) = without_cc {
+        let path = objects.path.join(crt::OBJECT_NAME);
+        std::fs::write(&path, crt::start_object(arch)?).map_err(|e| io("write", &path, e))?;
+        let dir = objects.path.join(STUBS_DIR);
+        std::fs::create_dir(&dir).map_err(|e| io("create", &dir, e))?;
+        for (soname, bytes) in stub_libraries(arch, &foreign_symbols(job.objects)?) {
+            let path = dir.join(soname);
+            std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
+            stub_files.push(format!("{STUBS_DIR}/{soname}"));
+        }
+    } else if let Some(lld) = job.lld {
         link_lld(&objects.path, lld)?;
     }
     sweep_dead(out_dir, STAGING_PREFIX);
     let staging = PrivateDir::create(out_dir, STAGING_PREFIX)?;
     let staged = staging.path.join(name);
-    let mut cmd = command(LinkHost::current(), job, &objects.path, &staged, &names);
-    let output = cmd.output().map_err(|e| LinkError::NoCc(e.to_string()))?;
-    if !output.status.success() {
+    let failed = |output: &std::process::Output| {
         let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
         text.push_str(&String::from_utf8_lossy(&output.stderr));
-        return Err(LinkError::LinkFailed {
-            status: output.status.to_string(),
-            output: text,
-        });
+        (output.status.to_string(), text)
+    };
+    if let Some((arch, lld)) = without_cc {
+        let mut cmd = lld_command(arch, lld, job, &objects.path, &staged, &names, &stub_files);
+        let output = cmd.output().map_err(|e| LinkError::NoLld {
+            lld: lld.to_owned(),
+            message: e.to_string(),
+        })?;
+        if !output.status.success() {
+            let (status, output) = failed(&output);
+            return Err(LinkError::LldFailed { status, output });
+        }
+    } else {
+        let mut cmd = command(LinkHost::current(), job, &objects.path, &staged, &names);
+        let output = cmd.output().map_err(|e| LinkError::NoCc(e.to_string()))?;
+        if !output.status.success() {
+            let (status, output) = failed(&output);
+            return Err(LinkError::LinkFailed { status, output });
+        }
     }
     std::fs::rename(&staged, job.output).map_err(|e| io("write", job.output, e))?;
     Ok(())

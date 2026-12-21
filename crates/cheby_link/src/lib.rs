@@ -15,12 +15,16 @@
 //!   `cheby` or through `CHEBY_RT_ARCHIVE`, and must define this
 //!   compiler's runtime ID ([`archive`], D-929, D-930): `cheby build`
 //!   needs it, so `cargo build -p cheby_rt_exe` comes first.
-//! - [`link::link`] runs `cc` with the fixed flags and input order of
-//!   D-933, and [`native_libs`] holds the archive's system libraries and
-//!   the build resolver of E0053 (D-943).
+//! - [`link::link`] links with the fixed flags and input order of D-933
+//!   and D-1112: on Linux with an `lld` and no `[native]` code, `lld`
+//!   alone, with the start object of [`crt`] and the stub libraries that
+//!   [`stubs`] writes from [`glibc`]'s table, so no C compiler is needed
+//!   (D-2754 to D-2759); otherwise `cc`. [`native_libs`] holds the
+//!   archive's system libraries and the build resolver of E0053 (D-943).
 //! - [`linker`] finds `lld`: the one `CHEBY_LLD` names, the one embedded
 //!   in `cheby` with the feature `bundled-linker`, or one in `PATH`;
-//!   `cc` then links with it (D-2472, D-2601, D-2602).
+//!   `cc` links with it when `lld` alone does not (D-2472, D-2601,
+//!   D-2602).
 //! - A package's `[native]` code (D-940): [`cc`] compiles each C source
 //!   with D-942's fixed flags and reports the files it read, with
 //!   `cheby.h` embedded ([`cc::HEADER`], D-945); [`shlib`] links the
@@ -38,12 +42,16 @@ use cheby_codegen_clif::record::RecordError;
 
 pub mod archive;
 pub mod cc;
+pub mod crt;
 mod dwarf;
 #[cfg(test)]
 mod dwarf_full_tests;
 #[cfg(test)]
 mod dwarf_tests;
 pub mod gc;
+pub mod glibc;
+#[cfg(test)]
+mod glibc_tests;
 pub mod link;
 pub mod linker;
 #[cfg(test)]
@@ -52,6 +60,7 @@ pub mod native_libs;
 pub mod object;
 pub mod program;
 pub mod shlib;
+pub mod stubs;
 
 #[cfg(test)]
 mod cc_tests;
@@ -97,6 +106,11 @@ pub enum LinkError {
     NoCc(String),
     /// The link failed: `cc`'s status and its output, unparsed (D-933).
     LinkFailed { status: String, output: String },
+    /// `lld` could not be started for a link without `cc` (D-2754).
+    NoLld { lld: PathBuf, message: String },
+    /// A link without `cc` failed: `lld`'s status and its output,
+    /// unparsed (D-2754).
+    LldFailed { status: String, output: String },
     /// A temporary directory, an object file or the output could not be
     /// written.
     Io(String),
@@ -155,7 +169,8 @@ impl fmt::Display for LinkError {
             ),
             Self::MissingLld(path) => write!(
                 f,
-                "CHEBY_LLD names `{}`, which does not exist; it names the `lld` that                  `cheby build` links with",
+                "CHEBY_LLD names `{}`, which does not exist; it names the `lld` that `cheby build` \
+                 links with",
                 path.display()
             ),
             Self::BadEmbeddedLld(message) => write!(
@@ -169,13 +184,28 @@ impl fmt::Display for LinkError {
             ),
             Self::LinkFailed { status, output } => {
                 write!(f, "linking with `cc` failed ({status})")?;
-                let output = output.trim_end();
-                if !output.is_empty() {
-                    write!(f, ":\n{output}")?;
-                }
-                Ok(())
+                linker_output(f, output)
+            }
+            Self::NoLld { lld, message } => write!(
+                f,
+                "`cheby build` links with `lld`, but `{}` could not be run: {message}",
+                lld.display()
+            ),
+            Self::LldFailed { status, output } => {
+                write!(f, "linking with `lld` failed ({status})")?;
+                linker_output(f, output)
             }
         }
+    }
+}
+
+/// A linker's output after its error's first line, unparsed (D-933).
+fn linker_output(f: &mut fmt::Formatter<'_>, output: &str) -> fmt::Result {
+    let output = output.trim_end();
+    if output.is_empty() {
+        Ok(())
+    } else {
+        write!(f, ":\n{output}")
     }
 }
 
@@ -195,6 +225,8 @@ impl std::error::Error for LinkError {
             | Self::BadEmbeddedLld(_)
             | Self::NoCc(_)
             | Self::LinkFailed { .. }
+            | Self::NoLld { .. }
+            | Self::LldFailed { .. }
             | Self::Io(_) => None,
         }
     }

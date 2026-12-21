@@ -4,7 +4,8 @@
 //! and the executable's start registers (D-919, D-920), and constants,
 //! which the program object carries as images and the start installs
 //! (D-979); the runtime archive's tool errors (D-929, D-930); the `lld`
-//! that `CHEBY_LLD` names (D-2601);
+//! that `CHEBY_LLD` names (D-2601), which links alone with no `cc` on
+//! Linux (D-2754, D-2759);
 //! determinism (D-934); and the code of controlled cases, which only an
 //! executable that uses `std::property` links (D-2092).
 //!
@@ -350,13 +351,7 @@ fn build_with_cheby_lld() {
     );
     assert!(!exe.exists());
 
-    let libdir = Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    let libdir = PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
-    let rust_lld = libdir.parent().unwrap().join("bin/rust-lld");
-    let out = build(rust_lld.to_str().unwrap());
+    let out = build(rust_lld().to_str().unwrap());
     assert_eq!(out.status, Some(0), "{}", out.stderr);
     let run = Command::new(&exe).output().unwrap();
     assert_eq!(String::from_utf8(run.stdout).unwrap(), "Hello, world!\n");
@@ -365,6 +360,110 @@ fn build_with_cheby_lld() {
         bytes.windows(11).any(|w| w == b"Linker: LLD"),
         "the executable names no LLD"
     );
+}
+
+/// The toolchain's `rust-lld`, which stands in for the bundled `lld`.
+#[cfg(target_os = "linux")]
+fn rust_lld() -> PathBuf {
+    let libdir = Command::new("rustc")
+        .args(["--print", "target-libdir"])
+        .output()
+        .unwrap();
+    let libdir = PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
+    libdir.parent().unwrap().join("bin/rust-lld")
+}
+
+/// With an `lld` and no `[native]` code, a Linux build links with `lld`
+/// alone (D-2754, D-2759): a `cc` first on `PATH` that fails is never
+/// run. The executable reads its arguments, which the start code's `init`
+/// hands to the runtime through `.init_array` (D-2756), loads through the
+/// system's dynamic loader, and needs only glibc 2.28's versions of
+/// D-1113's libraries (D-2473, D-2755, D-2757).
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn build_without_cc() {
+    use object::read::elf::ElfFile64;
+    use object::{Endianness, Object as _, ObjectSection as _};
+
+    let tmp = FreshDir::create("cheby-build-no-cc").unwrap();
+    let root = tmp.path().join("greet");
+    copy_dir(&examples().join("002_greet"), &root);
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let ran = tmp.path().join("cc-ran");
+    let poison = bin.join("cc");
+    std::fs::write(
+        &poison,
+        format!("#!/bin/sh\ntouch '{}'\nexit 99\n", ran.display()),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&poison, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let exe = tmp.path().join("greet.exe");
+    let lld = rust_lld();
+    let out = cheby(
+        &root,
+        &["build", "-o", exe.to_str().unwrap()],
+        &fresh_cache(),
+        &[
+            ("CHEBY_LLD", lld.to_str().unwrap()),
+            ("PATH", path.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert!(!ran.exists(), "the build ran cc");
+    let run = Command::new(&exe).arg("Ada").output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let expected = std::fs::read_to_string(examples().join("002_greet/expected.stdout")).unwrap();
+    assert_eq!(String::from_utf8(run.stdout).unwrap(), expected);
+
+    let bytes = std::fs::read(&exe).unwrap();
+    let file = ElfFile64::<Endianness>::parse(&*bytes).unwrap();
+    let endian = file.endian();
+    let interp = file.section_by_name(".interp").unwrap().data().unwrap();
+    let loader: &[u8] = if cfg!(target_arch = "aarch64") {
+        b"/lib/ld-linux-aarch64.so.1\0"
+    } else {
+        b"/lib64/ld-linux-x86-64.so.2\0"
+    };
+    assert_eq!(interp, loader);
+    let sections = file.elf_section_table();
+    let (mut verneeds, link) = sections.gnu_verneed(endian, &*bytes).unwrap().unwrap();
+    let strings = sections.strings(endian, &*bytes, link).unwrap();
+    let libraries = [
+        "libgcc_s.so.1",
+        "libutil.so.1",
+        "librt.so.1",
+        "libpthread.so.0",
+        "libm.so.6",
+        "libdl.so.2",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2",
+        "ld-linux-aarch64.so.1",
+    ];
+    while let Some((verneed, mut auxes)) = verneeds.next().unwrap() {
+        let library = String::from_utf8_lossy(verneed.file(endian, strings).unwrap()).into_owned();
+        assert!(libraries.contains(&library.as_str()), "{library}");
+        while let Some(aux) = auxes.next().unwrap() {
+            let version = String::from_utf8_lossy(aux.name(endian, strings).unwrap()).into_owned();
+            let glibc = version.strip_prefix("GLIBC_");
+            let numbers: Vec<u32> = glibc
+                .unwrap_or("0")
+                .split('.')
+                .map(|n| n.parse().unwrap())
+                .collect();
+            assert!(
+                version.starts_with("GCC_") || numbers <= vec![2, 28],
+                "{library} {version}"
+            );
+        }
+    }
 }
 
 /// An archive without this `cheby`'s runtime ID's symbol is the stale

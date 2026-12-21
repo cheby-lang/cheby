@@ -810,6 +810,15 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2715    | CI's guard compares a push with its previous head, a dispatched run with its merge base             |
 | D-2716    | F25: the playground follows M6, without `cheby verify`                                              |
 | D-2717    | F7.1: invariants checked once a call modulo cons completes its value                                |
+| D-2754    | L2: the Linux line of `lld` alone, with D-1112's flags and what `cc` added                          |
+| D-2755    | L2: stub libraries written in-process from a pinned table at glibc 2.28                             |
+| D-2756    | L2: the start code is fixed machine code, with `libc_nonshared`'s wrappers                          |
+| D-2757    | L2: weak imports newer than glibc 2.28 stay null                                                    |
+| D-2758    | L2: `check-native-libs` checks the table against the archive and the host                           |
+| D-2759    | L2: `lld` alone on Linux without `[native]` code; `cc` otherwise until L4                           |
+| D-2760    | L2: lld keeps D-913's rule for `R_X86_64_PLT32`                                                     |
+| D-2761    | L2: a foreign `@external` name keeps the host's default version                                     |
+| D-2762    | L2: CI links every example with `lld` alone on both Linux platforms                                 |
 
 ## Open questions
 

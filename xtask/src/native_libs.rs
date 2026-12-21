@@ -10,15 +10,26 @@
 //!    sets for the workspace's builds must be the recorded minimum
 //!    version, and `rustc --print deployment-target` must take it (D-2766).
 //! 3. Each recorded file opens with `dlopen`.
+//! 4. On Linux with glibc, the table of the stub libraries that a link
+//!    without `cc` uses (D-2473, D-2758): every name the runtime archive
+//!    imports is a row of `cheby_link::glibc::STUB_SYMBOLS`, a name of the
+//!    start code or of the linker, or a weak name that glibc 2.28 lacks
+//!    and `UNRESOLVED_WEAK` lists; a missing row is printed with the
+//!    host's library and version, for the developer to check at glibc
+//!    2.28. The archive is the one `--archive` names, such as the release
+//!    build's in the release workflow, or else the one step 1 built.
+//! 5. Every row holds on the host's glibc (`glibc::host::check_row`): its
+//!    library defines its version, the name exists at it, and it is the
+//!    newest version of the name at glibc 2.28.
 //!
 //! On Windows it prints that executables are M6's (D-935) and passes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cheby_link::native_libs;
 
-pub(crate) fn run(root: &Path) -> Result<(), String> {
+pub(crate) fn run(root: &Path, archive: Option<&Path>) -> Result<(), String> {
     if cfg!(windows) {
         println!("check-native-libs: executables on Windows are M6 (D-935); nothing to check");
         return Ok(());
@@ -59,6 +70,10 @@ pub(crate) fn run(root: &Path) -> Result<(), String> {
                 println!("FAIL  -l{}: {e}", lib.name);
             }
         }
+    }
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        let archive = archive.map_or_else(|| default_archive(root), Path::to_path_buf);
+        failures = failures.saturating_add(stubs(&archive)?);
     }
     match failures {
         0 => {
@@ -143,4 +158,76 @@ fn deployment_target(root: &Path) -> Result<String, String> {
         .split_once('=')
         .map(|(_, version)| version.to_owned())
         .ok_or_else(|| format!("rustc --print deployment-target printed `{}`", text.trim()))
+}
+
+/// The archive `cargo rustc -p cheby_rt_exe` wrote, in the debug
+/// profile's directory.
+fn default_archive(root: &Path) -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("target"), PathBuf::from)
+        .join("debug")
+        .join(cheby_link::archive::ARCHIVE_FILE)
+}
+
+/// Steps 4 and 5 (module documentation): the number of failures.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn stubs(archive: &Path) -> Result<usize, String> {
+    use cheby_link::glibc::{self, ImportProblem};
+
+    let mut failures: usize = 0;
+    let arch = glibc::Arch::host().ok_or("no architecture of Linux executables")?;
+    let bytes = std::fs::read(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    let imports =
+        glibc::archive_imports(&bytes).map_err(|e| format!("{}: {e}", archive.display()))?;
+    let problems = glibc::check_archive(&imports);
+    for problem in &problems {
+        failures = failures.saturating_add(1);
+        let (name, what) = match problem {
+            ImportProblem::Missing(name) => (name, "no stub row, start code or linker defines it"),
+            ImportProblem::UnlistedWeak(name) => (
+                name,
+                "a weak import that no stub row defines and UNRESOLVED_WEAK does not list",
+            ),
+        };
+        let host = glibc::host::foreign(name).map_or_else(
+            || "the host's glibc does not define it".to_owned(),
+            |found| {
+                format!(
+                    "the host's {} defines it at {}",
+                    found.library.soname(arch),
+                    found.version.as_deref().unwrap_or("no version")
+                )
+            },
+        );
+        println!("FAIL  import {name}: {what}; {host}");
+    }
+    if problems.is_empty() {
+        println!(
+            "ok    the {} imports of {} are stubbed, defined by the start code or the linker, or \
+             left null",
+            imports.len(),
+            archive.display()
+        );
+    }
+    let mut bad_rows: usize = 0;
+    for row in glibc::STUB_SYMBOLS {
+        if let Err(e) = glibc::host::check_row(row, arch) {
+            bad_rows = bad_rows.saturating_add(1);
+            println!("FAIL  stub row {}: {e}", row.name);
+        }
+    }
+    if bad_rows == 0 {
+        println!(
+            "ok    the {} stub rows hold on the host's glibc",
+            glibc::STUB_SYMBOLS.len()
+        );
+    }
+    Ok(failures.saturating_add(bad_rows))
+}
+
+/// No stubs off Linux with glibc: macOS's come with the lane's next
+/// package, and Windows has none (D-2473).
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn stubs(_archive: &Path) -> Result<usize, String> {
+    Ok(0)
 }
