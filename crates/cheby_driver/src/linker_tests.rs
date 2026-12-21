@@ -61,9 +61,10 @@ fn build_001(cache: &Path, out: &Path) -> PathBuf {
 }
 
 /// The embedded `lld` is written once, as an executable under its hash
-/// and the flavor's name, and `cc` links through that file; a second
+/// and the flavor's name, and the build links through that file, `lld`
+/// alone, which passes `-flavor gnu` first (D-2754, D-2759); a second
 /// build finds it and writes nothing; a file of another length is written
-/// again (D-2600, D-2602).
+/// again (D-2600).
 #[test]
 fn linker_embedded_lld_is_written_once_and_links() {
     assert!(
@@ -75,7 +76,7 @@ fn linker_embedded_lld_is_written_once_and_links() {
     std::fs::create_dir_all(&dir).unwrap();
     let runs = dir.join("runs");
     let script = format!(
-        "#!/bin/sh\necho \"$0\" >> '{}'\nexec '{}' -flavor gnu \"$@\"\n",
+        "#!/bin/sh\necho \"$0\" >> '{}'\nexec '{}' \"$@\"\n",
         runs.display(),
         rust_lld().display()
     );
@@ -106,7 +107,7 @@ fn linker_embedded_lld_is_written_once_and_links() {
     };
 
     run(&build_001(&cache, &dir.join("first")));
-    assert_eq!(count(), 1, "cc ran the written lld once");
+    assert_eq!(count(), 1, "the build ran the written lld once");
     assert_eq!(std::fs::read_to_string(&written).unwrap(), script);
     let meta = std::fs::metadata(&written).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o755);

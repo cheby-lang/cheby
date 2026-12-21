@@ -199,13 +199,15 @@ fn linker_cc_line_names_lld_by_directory() {
 }
 
 /// The program of `link_program_imports_runtime_id`, linked with `lld`:
-/// a stub runtime archive whose `cheby_rt_main` returns 7.
+/// a stub runtime archive whose `cheby_rt_main` returns 7. With
+/// `libraries`, `cc` links it, running `lld` (D-2602); without, `lld`
+/// links it alone (D-2759).
 #[cfg(target_os = "linux")]
 #[expect(
     clippy::panic_in_result_fn,
     reason = "a test helper: the stub's own build failing is the test's failure"
 )]
-fn link_stub_program(dir: &Path, lld: &Path) -> Result<PathBuf, LinkError> {
+fn link_stub_program(dir: &Path, lld: &Path, libraries: &[String]) -> Result<PathBuf, LinkError> {
     use cheby_runtime::abi;
 
     let mut c = String::from(
@@ -235,7 +237,7 @@ fn link_stub_program(dir: &Path, lld: &Path) -> Result<PathBuf, LinkError> {
     crate::link::link(&LinkJob {
         objects: &objects,
         c_objects: &[],
-        libraries: &[],
+        libraries,
         archive: &dir.join("libstub.a"),
         output: &output,
         lld: Some(lld),
@@ -245,7 +247,8 @@ fn link_stub_program(dir: &Path, lld: &Path) -> Result<PathBuf, LinkError> {
 
 /// `cc` runs the `lld` it is given, as `ld` in `-B`'s directory: a
 /// stand-in that records its name and runs the system's `ld` links the
-/// program (D-2602).
+/// program (D-2602). A package's `libraries` keep the link on `cc`
+/// (D-2759).
 #[test]
 #[cfg(target_os = "linux")]
 fn linker_cc_runs_the_given_lld() {
@@ -263,7 +266,7 @@ fn linker_cc_runs_the_given_lld() {
     )
     .unwrap();
     std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let output = link_stub_program(dir.path(), &stand_in).unwrap();
+    let output = link_stub_program(dir.path(), &stand_in, &["m".to_owned()]).unwrap();
     let ran = std::fs::read_to_string(&marker).unwrap();
     assert_eq!(ran.trim_end(), "lld/ld", "cc ran the link in its directory");
     let status = std::process::Command::new(&output).status().unwrap();
@@ -271,7 +274,8 @@ fn linker_cc_runs_the_given_lld() {
 }
 
 /// The toolchain's `rust-lld`, the one lld at hand on every machine that
-/// builds `cheby`, links the program with D-1112's flags, and the
+/// builds `cheby`, links the program with D-1112's flags, through `cc`
+/// for a package with `libraries` and alone without (D-2759), and the
 /// executable says that lld wrote it (D-2601, D-2602).
 #[test]
 #[cfg(target_os = "linux")]
@@ -286,13 +290,20 @@ fn linker_cc_links_with_rust_lld() {
     let libdir = PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
     let lld = libdir.parent().unwrap().join("bin/rust-lld");
     assert!(lld.is_file(), "{}", lld.display());
-    let dir = TestDir::new("rust-lld");
-    let output = link_stub_program(dir.path(), &lld).unwrap();
-    let status = std::process::Command::new(&output).status().unwrap();
-    assert_eq!(status.code(), Some(7));
-    let exe = std::fs::read(&output).unwrap();
-    let file = ::object::File::parse(&*exe).unwrap();
-    let comment = file.section_by_name(".comment").unwrap();
-    let text = String::from_utf8_lossy(comment.data().unwrap()).into_owned();
-    assert!(text.contains("Linker: LLD"), "{text:?}");
+    for libraries in [vec!["m".to_owned()], Vec::new()] {
+        let dir = TestDir::new("rust-lld");
+        let output = link_stub_program(dir.path(), &lld, &libraries).unwrap();
+        let status = std::process::Command::new(&output).status().unwrap();
+        assert_eq!(status.code(), Some(7));
+        let exe = std::fs::read(&output).unwrap();
+        let file = ::object::File::parse(&*exe).unwrap();
+        let comment = file.section_by_name(".comment").unwrap();
+        let text = String::from_utf8_lossy(comment.data().unwrap()).into_owned();
+        assert!(text.contains("Linker: LLD"), "{text:?}");
+        // Only `cc`'s line brings glibc's `crti.o`, with its `.init`.
+        assert_eq!(
+            file.section_by_name(".init").is_some(),
+            !libraries.is_empty()
+        );
+    }
 }

@@ -13,8 +13,9 @@
 //! compile and store (D-917, D-1220), and stored. Every record is replayed
 //! into one object under its module path, in build order (D-915), and the
 //! entries unit, compiled alone too and never stored (D-964), goes into
-//! the program object with `cb$image` and the C `main` (D-1111). `cc`
-//! links them with the runtime archive (D-929, D-933), and the linker
+//! the program object with `cb$image` and the C `main` (D-1111). `lld`
+//! alone links them with the runtime archive on Linux, and `cc` does
+//! elsewhere and for `[native]` code (D-929, D-933, D-2759), and the linker
 //! drops the functions nothing reaches with their record entries
 //! (D-1253, `cheby_link`).
 //!
@@ -143,7 +144,7 @@ pub fn build_target(root: &Path, requested: Option<Target>) -> Result<Target, Er
 ///
 /// A tool error for a malformed or missing module path or `main` (as
 /// `prepare_run`), a missing or stale runtime archive (D-929, D-930), a
-/// missing `cc` or a failed link (D-933), a program `cheby build` cannot
+/// missing `cc` or `lld` or a failed link (D-933, D-2754), a program `cheby build` cannot
 /// build yet (D-924: one that reaches a constant, until K5a), Windows
 /// (D-935, until M6); an [`Error`] for internal failures. User layouts and
 /// hooks are no refusal: the module records carry them (D-919, D-920).
@@ -252,7 +253,9 @@ fn runtime_archive(cache: &Cache) -> Result<PathBuf, Error> {
 /// the one embedded in `cheby` (D-2599), written into the cache under its
 /// hash (D-2600), else the host flavor's program in `PATH` (`ld.lld`,
 /// `ld64.lld`), else none, and `cc` links with its own linker until the
-/// lane's later packages make `lld` the only one (D-2474).
+/// lane's later packages make `lld` the only one (D-2474). On Linux an
+/// `lld` links alone, with no `cc`, unless the package has `[native]`
+/// code (D-2759).
 fn linker(cache: &Cache) -> Result<Option<PathBuf>, Error> {
     let named = std::env::var_os(cheby_link::linker::LLD_VAR);
     if let Some(path) = cheby_link::linker::named_lld(named.as_deref()).map_err(link_error)? {
