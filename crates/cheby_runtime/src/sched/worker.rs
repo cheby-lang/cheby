@@ -53,18 +53,16 @@
 //! C-5), so even a lone fiber (D-737) gives the worker back at its next
 //! entry check or suspension. The request comes from `retire_worker` if it
 //! sees the fiber running, and otherwise from the worker itself when it
-//! resumes a fiber while `RETIRING` (`run_fiber`), and again when a fiber
-//! leaves its last kernel callback on a retiring or leaving worker
-//! (`leave_callback`). Then, at the top of its loop, the worker
-//! moves its runnext fiber and its deque to the global queue, as
-//! `hand_off_before_blocking` does before a blocking call, ends its search,
-//! leaves `Idle`, and wakes a parked worker for those fibers and, if it
-//! held the poller, to hold it next. It waits for no fiber: one with a
-//! kernel callback on its stack resumes on any worker (D-2652). Then it
-//! marks its slot `DEAD`, under its targeted queue's lock, hands what that
-//! queue held (the stress mode's) to the global queue, and its thread
-//! ends; the
-//! runtime's stop and halt join it like every other worker (C-7). A stop
+//! resumes a fiber while `RETIRING` (`run_fiber`). Then, at the top of its
+//! loop, the worker moves its runnext fiber and its deque to the global
+//! queue, as `hand_off_before_blocking` does before a blocking call, ends
+//! its search, leaves `Idle`, and wakes a parked worker for those fibers
+//! and, if it held the poller, to hold it next. It waits for no fiber: one
+//! with a kernel callback on its stack resumes on any worker (D-2652,
+//! D-2697). Then it marks its slot `DEAD`, under its targeted queue's lock,
+//! hands what that queue held (the stress mode's) to the global queue, and
+//! its thread ends; the runtime's stop and halt join it like every other
+//! worker (C-7). A stop
 //! that is not a halt runs every runnable fiber first, so a worker that is
 //! retiring when it begins stays, and one that is leaving rejoins; both end
 //! as live workers do, once nothing is runnable: under the targeted
