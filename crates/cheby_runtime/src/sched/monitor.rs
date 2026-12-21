@@ -14,6 +14,21 @@
 //! difference). The migration stress mode preempts lone fibers too, so
 //! that a long-running fiber moves whenever another worker is idle (D-1320).
 //!
+//! When it asks a fiber to yield, it also moves the fiber in that worker's
+//! runnext slot to the global queue, and wakes a parked worker if nobody
+//! searches (D-2653). A worker that runs one fiber for 10 ms may be
+//! blocked in a call that the runtime does not know of, a foreign function
+//! without `@blocking` or a write to a stalled standard stream, and no
+//! thief takes from the slot, so the fiber the running one woke last would
+//! wait for the call (D-2618). The slot is the worker's, and the monitor
+//! takes from it with the same swap as the worker, so whichever swap comes
+//! first owns the fiber, and pushes it under the worker's gate, so that
+//! the worker's next look finds it (D-2746). In the migration stress mode
+//! it also moves the fibers of the worker's targeted queue, which only
+//! that worker reads (D-2747). The move costs nothing when a fiber is
+//! sent, woken or resumed, and a ping-pong through the slot keeps it: the
+//! yield request breaks such a chain after one quantum anyway (D-688).
+//!
 //! On every tick it also fires the timers that are due
 //! (D-682, D-789): nobody polls while every worker runs
 //! a fiber, and D-737 leaves a lone fiber alone, so without this a
@@ -258,6 +273,43 @@ fn fires_timers(shared: &Shared) -> bool {
     }
 }
 
+/// D-2653: moves the fiber in `worker`'s runnext slot, and in the migration
+/// stress mode the fibers of its targeted queue (D-2747), to the global
+/// queue; returns how many it moved, for which the caller then wakes a
+/// parked worker if nobody searches. `index` is the worker's, for the
+/// tests' probe. The monitor calls it under the worker's gate, with its
+/// `looking` flag set, right after it asked the fiber that `worker` has
+/// run for [`PREEMPT_AFTER`] or more to yield while another fiber waited.
+/// A worker whose fiber switches back meanwhile clears `running` and then
+/// waits for the gate before its next look (`wait_for_monitor`), so that
+/// look finds what this pushed, and a stop cannot end the worker between
+/// the swap and the push (D-2746). The slot is emptied by the swap the
+/// worker uses, which only one of the two wins.
+#[cfg_attr(
+    not(test),
+    expect(unused_variables, reason = "only the tests' probe reads it")
+)]
+fn retake(shared: &Shared, index: usize, worker: &WorkerShared) -> usize {
+    #[cfg(test)]
+    if shared.probe.no_retake.load(Ordering::SeqCst) {
+        return 0;
+    }
+    let next = worker.take_next();
+    let mut moved = usize::from(next.is_some());
+    if let Some(fiber) = next {
+        shared.injector.push(fiber);
+    }
+    if shared.stress_migrate {
+        for fiber in worker.take_targeted() {
+            shared.injector.push(fiber);
+            moved = moved.saturating_add(1);
+        }
+    }
+    #[cfg(test)]
+    shared.probe.retaken(index, moved);
+    moved
+}
+
 /// The body of the monitor thread.
 pub(super) fn main(shared: &Shared) {
     // One sample per worker slot, grown as slots fill
@@ -318,6 +370,9 @@ pub(super) fn main(shared: &Shared) {
                 *sample = Sample::new(now);
                 continue;
             }
+            // D-2653: the fibers the look moved off the worker, for which
+            // a parked worker is woken once the gate is released.
+            let mut moved = 0;
             let gate = worker.gate().lock();
             worker.set_looking(true);
             let running = worker.running();
@@ -366,11 +421,15 @@ pub(super) fn main(shared: &Shared) {
                     shared.probe.before_request(running);
                     ctx::request(fiber, reason::YIELD);
                     sample.since = now;
+                    moved = retake(shared, index, worker);
                 }
                 false
             };
             worker.set_looking(false);
             drop(gate);
+            if moved > 0 {
+                shared.notify_parked();
+            }
             if trim && ask_to_trim(shared, index, worker, resumes, now) {
                 sample.trimmed_at = resumes;
                 sample.idle_since = now;
@@ -386,16 +445,23 @@ pub(super) fn main(shared: &Shared) {
         // While every worker is idle one of them holds the poller and
         // fires timers on time, so pending timers do not keep the monitor
         // at its short interval.
-        if busy || queued {
+        back_off_unless(shared, busy || queued);
+    }
+}
+
+/// Brings the monitor to its short interval when `active`, a worker
+/// found busy or a fiber queued at this pass, and otherwise backs it off to
+/// [`IDLE_INTERVAL`].
+fn back_off_unless(shared: &Shared, active: bool) {
+    if active {
+        shared.monitor.backed_off.store(false, Ordering::SeqCst);
+    } else {
+        // A worker stores its running fiber and then reads this flag
+        // (`kick`), both sequentially consistent: either it sees the
+        // flag and kicks, or this re-check sees its fiber.
+        shared.monitor.backed_off.store(true, Ordering::SeqCst);
+        if shared.workers.iter().any(|w| !w.running().is_null()) {
             shared.monitor.backed_off.store(false, Ordering::SeqCst);
-        } else {
-            // A worker stores its running fiber and then reads this flag
-            // (`kick`), both sequentially consistent: either it sees the
-            // flag and kicks, or this re-check sees its fiber.
-            shared.monitor.backed_off.store(true, Ordering::SeqCst);
-            if shared.workers.iter().any(|w| !w.running().is_null()) {
-                shared.monitor.backed_off.store(false, Ordering::SeqCst);
-            }
         }
     }
 }

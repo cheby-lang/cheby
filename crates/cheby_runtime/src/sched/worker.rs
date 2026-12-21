@@ -13,7 +13,9 @@
 //!    blocked, which keeps a capacity-0 ping-pong on one worker; it
 //!    inherits the time slice, so the pair yields after one quantum (Go's
 //!    `inheritTime`); a chain of spawns through the slot, which never
-//!    yields between links, gives way to the deque at step 2;
+//!    yields between links, gives way to the deque at step 2; no thief
+//!    takes from the slot, but the monitor moves its fiber to the global
+//!    queue when the worker has run one fiber for 10 ms (D-2653);
 //! 4. its local Chase-Lev deque;
 //! 5. the global queue;
 //! 6. the due timers (D-682), then the global queue again;
@@ -243,7 +245,11 @@ impl Workers {
 
 /// A worker's part of the shared runtime.
 pub(crate) struct WorkerShared {
-    /// The fiber to run next on this worker, or null.
+    /// The fiber to run next on this worker, or null. The worker's own
+    /// thread puts fibers here and takes them; the monitor takes from it
+    /// too, from a worker that has run one fiber for 10 ms (D-2653). Every
+    /// access that changes it is a swap, so exactly one taker gets each
+    /// fiber (D-2746).
     runnext: AtomicPtr<ExecCtx>,
     /// The worker's local deque. Only the worker's own thread uses it:
     /// the worker loop, and a fiber while it runs on this worker.
@@ -481,7 +487,8 @@ impl WorkerShared {
         })
     }
 
-    /// Empties the runnext slot and returns the fiber it held.
+    /// Empties the runnext slot and returns the fiber it held: on the
+    /// worker's own thread, or on the monitor's (D-2653, D-2746).
     pub(super) fn take_next(&self) -> Option<FiberRef> {
         let old = self.runnext.swap(ptr::null_mut(), Ordering::AcqRel);
         ptr::NonNull::new(old).map(|old| {
@@ -537,7 +544,8 @@ impl WorkerShared {
     }
 
     /// Empties the targeted queue and returns what it held, for a fiber of
-    /// this worker about to block it (`hand_off_before_blocking`, D-2698).
+    /// this worker about to block it (`hand_off_before_blocking`, D-2698),
+    /// or for the monitor, which moves them off a busy worker (D-2747).
     pub(super) fn take_targeted(&self) -> Vec<FiberRef> {
         self.targeted.lock().drain(..).collect()
     }

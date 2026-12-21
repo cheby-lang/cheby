@@ -1,6 +1,6 @@
 # The scheduler's TLA+ model
 
-`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616). The constant `Fix` turns on H2's fix of D-1321's limits (D-2652 to D-2656). The code has its first part, no pins, since H3.1 (D-2697), and not yet the monitor's move or the pool without a cap.
+`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616). The constant `Fix` turns on H2's fix of D-1321's limits (D-2652 to D-2656). The code has its first part, no pins, since H3.1 (D-2697), and the monitor's move since H3.2 (D-2746), and not yet the pool without a cap.
 
 Run every check, or the ones whose name contains a filter:
 
@@ -66,7 +66,7 @@ Both limits are counterexamples to `Progress`, and no detector report ends them:
 H2's session designs the fix (D-2652 to D-2655, [ADR-0113](../../adr/0113-no-pins-and-a-pool-without-a-cap.md)), and `Fix` models it (D-2656):
 
 - **No pins** (D-2652). A kernel callback pins nothing, so `Pin` only marks where the callback starts, and every fiber is placed as an unpinned one.
-- **The monitor's move** (D-2653). `MRetake` takes the fiber in the runnext slot of a worker that runs a fiber to the global queue, and wakes a parked worker if nobody searches. The code does it at a look 10 ms into the run; the model lets it happen at any step of the run, with weak fairness, which allows more behaviors than the code has.
+- **The monitor's move** (D-2653). `MRetake` takes the fiber in the runnext slot of a worker that runs a fiber to the global queue, and wakes a parked worker if nobody searches. The code does it at a look 10 ms into the run; the model lets it happen at any step of the run, with weak fairness, which allows more behaviors than the code has. The code takes the slot with the swap the worker uses, which `sched/retake_models.rs` checks with `loom` (D-2746, D-2748).
 - **A pool without a cap** (D-2654). A job that finds no idle thread starts one of its own and is handed to it. `PoolCap` is then only the room the model has for threads, and an assertion fails if a scenario needs more.
 - **A refusal hands back one job** (D-2655). The refused job alone runs inline on its fiber's worker, after the hand-off, whatever other threads run.
 
@@ -90,5 +90,6 @@ One step of the model is one atomic operation, one critical section of a lock, o
 - A halt that freezes fibers, and the stuck-group handling of the REPL.
 - The poller and its sockets, `select` and shared wait headers, channel close, spawning during the run, `yield` and preemption, and every fiber operation that cannot park.
 - A detached fiber's pool completion after its group ended (D-1065), `set_thread_count` and the retiring of worker slots.
+- The migration stress mode, its targeted queues, and the moves of those queues before a blocking call and by the monitor (D-1320, D-2698, D-2747).
 - The monitor's gates and backoff, which only delay a survey, and the report's text (D-858).
 - Memory orderings: every atomic is sequentially consistent here. The `loom` models check the orderings of the parts they cover (D-2367).

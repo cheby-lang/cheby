@@ -24,7 +24,9 @@
 //!   queue empty. A fiber that has never run, or that finds no idle
 //!   worker, goes to the global queue.
 //! - **Preemption** (D-688): the `monitor` asks a fiber that ran 10 ms to
-//!   yield.
+//!   yield, and moves the fiber in its worker's runnext slot to the global
+//!   queue, so that a worker blocked in a call the runtime does not know
+//!   of holds no fiber but the caller (D-2653).
 //! - **Code lifetime** (D-708): a runtime holds the [`CodeToken`] of every
 //!   JIT whose code its fibers run, and drops them only after its workers
 //!   have stopped.
@@ -929,14 +931,17 @@ pub(crate) unsafe fn wake(fiber: FiberRef, from_running: bool) -> bool {
 /// waited until the call returned (review finding ROB2-1 of gate 2).
 /// In the migration stress mode the fibers of the worker's targeted queue
 /// go too: the mode sent them there because the worker looked idle, and
-/// no fiber is bound to one worker (D-2652, D-2698). Does nothing for an
-/// isolated entry, which has no runtime.
+/// no fiber is bound to one worker (D-2652, D-2698). On the paths that do
+/// not call this, the monitor makes the same move once the worker has run
+/// the fiber for 10 ms (D-2653). Does nothing for an isolated entry, which
+/// has no runtime.
 pub(crate) fn hand_off_before_blocking(me: &ExecCtx) {
     let Some(shared) = me.sched.runtime() else {
         return;
     };
-    // `me` runs on this thread, so this is its worker, and the runnext
-    // slot and deque are this thread's.
+    // `me` runs on this thread, so this is its worker, and the deque is
+    // this thread's. The monitor may take from the runnext slot too, by
+    // the same swap (D-2746).
     let Some(worker) = shared.worker(me.sched.worker()) else {
         return;
     };
@@ -1597,6 +1602,10 @@ mod lifecycle_tests;
 mod park_models;
 #[cfg(test)]
 mod poll_tests;
+#[cfg(test)]
+mod retake_models;
+#[cfg(test)]
+mod retake_tests;
 #[cfg(test)]
 mod retire_models;
 #[cfg(test)]
