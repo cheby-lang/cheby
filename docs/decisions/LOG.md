@@ -4977,7 +4977,7 @@ Goal: check every place of D-2523 at run time, on native and on JS, in both prof
 
 Open:
 
-- The `ensures` clauses and the return type's refined alias of an `@external` function are not evaluated: the function has no body to check its result in. Settle with the kernels' contracts.
+- ~~The `ensures` clauses and the return type's refined alias of an `@external` function are not evaluated: the function has no body to check its result in. Settle with the kernels' contracts.~~ → D-2769
 - Function values at refined function types (D-2525) are F12's, and calls through interfaces (D-2526) are F18's.
 - ~~A walk of a deep recursive value grows the stack with its depth.~~ → D-2768
 - ~~A type that grows through polymorphic recursion is not walked past 32 nested shapes (D-2722).~~ → D-2768
@@ -5106,3 +5106,15 @@ Open:
 - Package F11.1 builds it.
 
 Plan: F11.1 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §4.4.3 if it names the bound. Tree-sitter: no change. No new diagnostic code.
+
+## 2026-12-21: Results of foreign functions are checked
+
+Goal: check the result of an `@external` function as the spec already says, as the user chose.
+
+- **D-2769 An external function's result is checked after the foreign code returns**: The `ensures` clauses of an `@external` function and the refined alias of its return type are checked after the foreign code returns, in every build, on native and on JS, as those of a function with a body are (D-2336, D-2523, D-2531). The compiler gives such a function a body of its own that calls the foreign code and then checks the result, so a direct call, a call through a function value and a call from another package all check it, and a failure blames the external function as a failed `ensures` blames a function with a body. An `@external` function with neither keeps its direct call and costs nothing. `cheby verify` cannot prove such a clause, since it cannot see the foreign code, so the check stays in every build, and the prover assumes the clause after the call, which the check makes safe. Why: the spec gives an `@external` function contracts and refined returns, and a promise that nothing checks would let the prover rely on a value that foreign code got wrong. Rejected: trusting foreign results and listing them on the trust page; checking them only in tests and debug builds, which breaks D-2531. Refines D-2523.
+
+Open:
+
+- Package F11.2 builds it.
+
+Plan: F11.2 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change, §4.2.2 and §4.4.2 already say it. Tree-sitter: no change. No new diagnostic code.
