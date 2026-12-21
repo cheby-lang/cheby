@@ -11,7 +11,9 @@
 //! [`Refine::Param`] leaves, so the place that writes the alias in another
 //! module finds what it checks (D-246).
 
-use crate::{DefId, ParamIdx, Ty, TyInterner, TyKind, builtin};
+use rustc_hash::FxHashMap;
+
+use crate::{DefId, Ice, ParamIdx, Ty, TyInterner, TyKind, builtin};
 
 /// The checks of a value against a written type that names refined
 /// aliases (D-2523, D-2524, D-2718). A shape holds only what checks
@@ -131,40 +133,12 @@ impl Refine {
     /// says whether a named type has constructors to walk into.
     ///
     /// A type that grows as it unfolds, through polymorphic recursion such
-    /// as a field `Nested<List<T>>` of `Nested<T>`, would need a new walk
-    /// at every level: past [`Self::MAX_DEPTH`] nested shapes, the field is
-    /// not walked (D-2722).
+    /// as a field `Nested<List<T>>` of `Nested<T>`, gives a new shape at
+    /// every level, so a walk asks for a field's shape with the type's
+    /// parameters as `args` and fills them at run time ([`WalkPlan`],
+    /// D-2768).
     #[must_use]
     pub fn of_ty(
-        types: &TyInterner,
-        ty: Ty,
-        args: &[Option<Self>],
-        is_adt: &dyn Fn(DefId) -> bool,
-    ) -> Option<Self> {
-        Self::of_ty_unbounded(types, ty, args, is_adt).filter(|s| s.depth() <= Self::MAX_DEPTH)
-    }
-
-    /// How deep a shape that a field's walk reaches may nest
-    /// ([`Self::of_ty`]).
-    pub const MAX_DEPTH: usize = 32;
-
-    /// How many shapes nest in this one, itself included.
-    #[must_use]
-    pub fn depth(&self) -> usize {
-        let opt = |s: &Option<Box<Self>>| s.as_deref().map_or(0, Self::depth);
-        let most = |s: &[Option<Self>]| s.iter().flatten().map(Self::depth).max().unwrap_or(0);
-        1_usize.saturating_add(match self {
-            Self::Param(_) => 0,
-            Self::Check { inner, .. } => opt(inner),
-            Self::List(inner) | Self::Set(inner) => inner.depth(),
-            Self::Map { key, value } => opt(key).max(opt(value)),
-            Self::Tuple(elems) => most(elems),
-            Self::Named { args, .. } => most(args),
-        })
-    }
-
-    /// [`Self::of_ty`] without its bound on depth.
-    fn of_ty_unbounded(
         types: &TyInterner,
         ty: Ty,
         args: &[Option<Self>],
@@ -248,5 +222,363 @@ impl Refine {
             }
         });
         out
+    }
+}
+
+/// Where a walk finds what a part of a value checks (D-2768): type
+/// parameter `i` of the named type around it, which the walk fills at run
+/// time, or a node of the [`WalkPlan`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PlanPart {
+    Param(u32),
+    Node(u32),
+}
+
+/// What a walk does with a value that a node of a [`WalkPlan`] describes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PlanNode {
+    /// Calls the check of the refined alias's condition, `<Alias>$where`.
+    Alias(DefId),
+    /// A refined alias: the checks of its definition first, then node
+    /// `alias`, an [`PlanNode::Alias`] (D-2527).
+    Check { alias: u32, inner: Option<PlanPart> },
+    /// Each element of a `List`, from the first.
+    List(PlanPart),
+    /// Each member of a `Set`, in its order.
+    Set(PlanPart),
+    /// Each key, then the value at it, of a `Map`, in its order.
+    Map {
+        key: Option<PlanPart>,
+        value: Option<PlanPart>,
+    },
+    /// The fields of a tuple, in order.
+    Tuple(Box<[Option<PlanPart>]>),
+    /// A value of the named type `def` whose type parameters check
+    /// `args`: the fields of its constructor that hold them, in order,
+    /// each with what it checks in terms of the type's parameters.
+    Named {
+        def: DefId,
+        args: Box<[Option<PlanPart>]>,
+        ctors: Box<[PlanCtor]>,
+    },
+}
+
+/// The fields of one constructor that a walk visits ([`PlanNode::Named`]).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlanCtor {
+    pub ctor: DefId,
+    /// Each field's index and what it checks, in field order: none for a
+    /// constructor without such a field.
+    pub fields: Box<[(u32, PlanPart)]>,
+}
+
+/// The descriptions of the shapes that a walk of a value of a closed shape
+/// reaches (D-2768). Each node is a shape whose type parameters are those of
+/// the named type around it: a field's node is built once from its type,
+/// and the walk fills its parameters from the parent's at run time. So a
+/// type that grows through polymorphic recursion, such as a field
+/// `Nested<List<T>>` of `Nested<T>`, has a finite plan, and its walk
+/// reaches every level.
+#[derive(Clone, Default, Debug)]
+pub struct WalkPlan {
+    pub nodes: Vec<PlanNode>,
+    index: FxHashMap<Refine, u32>,
+    aliases: FxHashMap<DefId, u32>,
+    /// The constructors' fields of a named type, by which of its type
+    /// parameters check something.
+    layouts: FxHashMap<LayoutKey, Box<[PlanCtor]>>,
+}
+
+/// A named type and which of its type parameters check something.
+type LayoutKey = (DefId, Box<[bool]>);
+
+/// The constructors of a named type with the declared types of their
+/// fields, in tag order, as [`WalkPlan::build`] takes them.
+pub type PlanCtors = Vec<(DefId, Vec<Ty>)>;
+
+impl WalkPlan {
+    /// The plan of a walk of `root`, a shape without
+    /// [`Refine::Param`] leaves, and the part the walk starts with.
+    /// `ctors` gives the constructors of a named type with the declared
+    /// types of their fields, in tag order; `is_adt` says whether a named
+    /// type has constructors.
+    ///
+    /// # Errors
+    ///
+    /// What `ctors` returns, or an [`Ice`] if the plan is too large.
+    pub fn build(
+        root: &Refine,
+        types: &TyInterner,
+        ctors: &mut dyn FnMut(DefId) -> Result<PlanCtors, Ice>,
+        is_adt: &dyn Fn(DefId) -> bool,
+    ) -> Result<(Self, PlanPart), Ice> {
+        let mut plan = Self::default();
+        let mut named = Vec::new();
+        let start = plan.part(root, &mut named)?;
+        while let Some(id) = named.pop() {
+            let Some(PlanNode::Named { def, args, .. }) =
+                usize::try_from(id).ok().and_then(|i| plan.nodes.get(i))
+            else {
+                return Err(Ice::new("a walk plan's named node is missing"));
+            };
+            let def = *def;
+            let mask: Box<[bool]> = args.iter().map(Option::is_some).collect();
+            let layout = if let Some(layout) = plan.layouts.get(&(def, mask.clone())) {
+                layout.clone()
+            } else {
+                // The fields' shapes in terms of the type's parameters,
+                // those that check nothing left out.
+                let params: Vec<Option<Refine>> = (0_u32..)
+                    .zip(mask.iter())
+                    .map(|(i, &some)| some.then(|| Refine::Param(ParamIdx::from_u32(i))))
+                    .collect();
+                let mut out = Vec::new();
+                for (ctor, tys) in ctors(def)? {
+                    let mut fields = Vec::new();
+                    for (i, ty) in (0_u32..).zip(tys) {
+                        if let Some(shape) = Refine::of_ty(types, ty, &params, is_adt) {
+                            fields.push((i, plan.part(&shape, &mut named)?));
+                        }
+                    }
+                    out.push(PlanCtor {
+                        ctor,
+                        fields: fields.into(),
+                    });
+                }
+                let layout: Box<[PlanCtor]> = out.into();
+                plan.layouts.insert((def, mask), layout.clone());
+                layout
+            };
+            if let Some(PlanNode::Named { ctors, .. }) =
+                usize::try_from(id).ok().and_then(|i| plan.nodes.get_mut(i))
+            {
+                *ctors = layout;
+            }
+        }
+        Ok((plan, start))
+    }
+
+    /// The part of `shape`, with the node of each named type in it queued
+    /// on `named` for its fields.
+    fn part(&mut self, shape: &Refine, named: &mut Vec<u32>) -> Result<PlanPart, Ice> {
+        if let Refine::Param(p) = shape {
+            return Ok(PlanPart::Param(p.as_u32()));
+        }
+        if let Some(&id) = self.index.get(shape) {
+            return Ok(PlanPart::Node(id));
+        }
+        let node = match shape {
+            Refine::Param(_) => return Err(Ice::new("a type parameter as a walk plan's node")),
+            Refine::Check { alias, inner } => {
+                let inner = match inner {
+                    Some(inner) => Some(self.part(inner, named)?),
+                    None => None,
+                };
+                let alias = if let Some(&id) = self.aliases.get(alias) {
+                    id
+                } else {
+                    let id = self.push(PlanNode::Alias(*alias))?;
+                    self.aliases.insert(*alias, id);
+                    id
+                };
+
+                PlanNode::Check { alias, inner }
+            }
+            Refine::List(inner) => PlanNode::List(self.part(inner, named)?),
+            Refine::Set(inner) => PlanNode::Set(self.part(inner, named)?),
+            Refine::Map { key, value } => PlanNode::Map {
+                key: self.opt(key.as_deref(), named)?,
+                value: self.opt(value.as_deref(), named)?,
+            },
+            Refine::Tuple(elems) => {
+                let mut parts = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    parts.push(self.opt(elem.as_ref(), named)?);
+                }
+                PlanNode::Tuple(parts.into())
+            }
+            Refine::Named { def, args } => {
+                let mut parts = Vec::with_capacity(args.len());
+                for arg in args {
+                    parts.push(self.opt(arg.as_ref(), named)?);
+                }
+                let id = self.push(PlanNode::Named {
+                    def: *def,
+                    args: parts.into(),
+                    ctors: Box::default(),
+                })?;
+                self.index.insert(shape.clone(), id);
+                named.push(id);
+                return Ok(PlanPart::Node(id));
+            }
+        };
+        let id = self.push(node)?;
+        self.index.insert(shape.clone(), id);
+        Ok(PlanPart::Node(id))
+    }
+
+    /// [`Self::part`] of a shape that may be missing.
+    fn opt(
+        &mut self,
+        shape: Option<&Refine>,
+        named: &mut Vec<u32>,
+    ) -> Result<Option<PlanPart>, Ice> {
+        shape.map(|shape| self.part(shape, named)).transpose()
+    }
+
+    /// Adds `node` and returns its number.
+    fn push(&mut self, node: PlanNode) -> Result<u32, Ice> {
+        let id = u32::try_from(self.nodes.len()).map_err(|_| Ice::new("a walk plan too large"))?;
+        self.nodes.push(node);
+        Ok(id)
+    }
+
+    /// The node numbered `id`.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if the plan has no such node.
+    pub fn node(&self, id: u32) -> Result<&PlanNode, Ice> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.nodes.get(i))
+            .ok_or_else(|| Ice::new("a walk plan's node is missing"))
+    }
+
+    /// The refined aliases whose conditions the walk checks, each once.
+    #[must_use]
+    pub fn aliases(&self) -> Vec<DefId> {
+        self.nodes
+            .iter()
+            .filter_map(|node| match node {
+                PlanNode::Alias(alias) => Some(*alias),
+                PlanNode::Check { .. }
+                | PlanNode::List(_)
+                | PlanNode::Set(_)
+                | PlanNode::Map { .. }
+                | PlanNode::Tuple(_)
+                | PlanNode::Named { .. } => None,
+            })
+            .collect()
+    }
+
+    /// The constructors of the named types that the walk reads, each
+    /// once, in the order of the nodes.
+    #[must_use]
+    pub fn ctors(&self) -> Vec<DefId> {
+        let mut out = Vec::new();
+        for node in &self.nodes {
+            if let PlanNode::Named { ctors, .. } = node {
+                for c in ctors {
+                    if !out.contains(&c.ctor) {
+                        out.push(c.ctor);
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DefIndex, ModuleId};
+
+    fn def(index: u32) -> DefId {
+        DefId::new(ModuleId::from_u32(5), DefIndex::from_u32(index))
+    }
+
+    /// A refined alias `Port` as the argument of a type `def`.
+    fn root(def: DefId, port: DefId) -> Refine {
+        Refine::Named {
+            def,
+            args: Box::new([Some(Refine::check(port, None))]),
+        }
+    }
+
+    /// `Nested<T> { Leaf(T), Deeper(Nested<List<T>>) }` grows through
+    /// polymorphic recursion, and its plan is finite: every level below the
+    /// first is the one node `Nested<List<T>>`, whose parameter the walk
+    /// fills from the level above (D-2768, D-2770).
+    #[test]
+    fn a_type_that_grows_has_a_finite_plan() {
+        let types = TyInterner::new();
+        let (nested, leaf, deeper, port) = (def(0), def(1), def(2), def(3));
+        let t = types.param(ParamIdx::from_u32(0));
+        let list_t = types.named(builtin::LIST, [t]);
+        let deeper_ty = types.named(nested, [list_t]);
+        let mut ctors = |d: DefId| {
+            assert_eq!(d, nested);
+            Ok(vec![(leaf, vec![t]), (deeper, vec![deeper_ty])])
+        };
+        let (plan, start) =
+            WalkPlan::build(&root(nested, port), &types, &mut ctors, &|d| d == nested).unwrap();
+        assert_eq!(start, PlanPart::Node(2));
+        assert_eq!(plan.nodes.len(), 5);
+        assert_eq!(plan.node(0).unwrap(), &PlanNode::Alias(port));
+        assert_eq!(
+            plan.node(1).unwrap(),
+            &PlanNode::Check {
+                alias: 0,
+                inner: None
+            }
+        );
+        assert_eq!(plan.node(3).unwrap(), &PlanNode::List(PlanPart::Param(0)));
+        let fields = |id| {
+            let Ok(PlanNode::Named { ctors, .. }) = plan.node(id) else {
+                panic!("node {id} is not a named node");
+            };
+            ctors.clone()
+        };
+        let level = fields(2);
+        assert_eq!(
+            &*level,
+            [
+                PlanCtor {
+                    ctor: leaf,
+                    fields: Box::new([(0, PlanPart::Param(0))]),
+                },
+                PlanCtor {
+                    ctor: deeper,
+                    fields: Box::new([(0, PlanPart::Node(4))]),
+                },
+            ]
+        );
+        assert_eq!(fields(4), level);
+        let Ok(PlanNode::Named { args, .. }) = plan.node(4) else {
+            panic!("node 4 is not a named node");
+        };
+        assert_eq!(&**args, [Some(PlanPart::Node(3))]);
+        assert_eq!(plan.aliases(), [port]);
+        assert_eq!(plan.ctors(), [leaf, deeper]);
+    }
+
+    /// `Chain<T> { End, Link(T, Chain<T>) }` passes its parameter on in
+    /// place, so the tail's node takes its parameter from the head's
+    /// (D-2770).
+    #[test]
+    fn a_recursive_type_passes_its_parameter_on() {
+        let types = TyInterner::new();
+        let (chain, end, link, port) = (def(10), def(11), def(12), def(13));
+        let t = types.param(ParamIdx::from_u32(0));
+        let rest = types.named(chain, [t]);
+        let mut ctors = |_| Ok(vec![(end, Vec::new()), (link, vec![t, rest, Ty::INT])]);
+        let (plan, start) =
+            WalkPlan::build(&root(chain, port), &types, &mut ctors, &|d| d == chain).unwrap();
+        assert_eq!(start, PlanPart::Node(2));
+        assert_eq!(plan.nodes.len(), 4);
+        let Ok(PlanNode::Named { args, ctors, .. }) = plan.node(3) else {
+            panic!("node 3 is not a named node");
+        };
+        assert_eq!(&**args, [Some(PlanPart::Param(0))]);
+        let fields: Vec<_> = ctors.iter().map(|c| c.fields.to_vec()).collect();
+        assert_eq!(
+            fields,
+            [
+                Vec::new(),
+                vec![(0, PlanPart::Param(0)), (1, PlanPart::Node(3))]
+            ]
+        );
     }
 }

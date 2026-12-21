@@ -62,6 +62,7 @@ mod split_fold;
 #[cfg(test)]
 mod split_tests;
 mod upsert;
+mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -161,7 +162,7 @@ pub(crate) struct Pending {
     /// clone of a function with calls modulo cons reuses (D-2248).
     made_closures: BTreeMap<(DefId, ExprId), FnKey>,
     /// The function that walks each named type's shape of refined
-    /// aliases, by owner and shape (D-2722).
+    /// aliases, by owner and shape (D-2768).
     walks: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
     /// Where large literals are cut, when a test asks for another size
     /// than [`split::SPLIT_SIZE`].
@@ -296,7 +297,7 @@ impl Pending {
     }
 
     /// The function of `owner` that walks a value of the shape `shape`, if
-    /// it was made (D-2722).
+    /// it was made (D-2768).
     pub(crate) fn walk(&self, owner: DefId, shape: &cheby_iface::Refine) -> Option<FnKey> {
         self.walks.get(&(owner, shape.clone())).copied()
     }

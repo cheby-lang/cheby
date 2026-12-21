@@ -1,10 +1,10 @@
 // @mode: run-fail
 // @milestone: M6
 // @profiles: debug, release
-// @decisions: D-2524, D-2722
+// @decisions: D-2524, D-2768
 //! A type that grows as it unfolds, through polymorphic recursion, is
-//! walked level by level, and the compiler stops making walks at a bound
-//! on their depth (§4.4.3).
+//! walked level by level, each level's shape built from the one above it
+//! (§4.4.3).
 
 import std::io
 

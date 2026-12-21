@@ -54,7 +54,7 @@ pub use iface::{
 };
 pub use index::{Idx, IndexVec};
 pub use name::{Interner, Name, sym};
-pub use refine::Refine;
+pub use refine::{PlanCtor, PlanCtors, PlanNode, PlanPart, Refine, WalkPlan};
 pub use roundtrip::check_roundtrip;
 pub use set::{DepView, InterfaceSet, ReadLog, def_path};
 pub use sigprint::{SigOpts, item_signature};

@@ -1,0 +1,49 @@
+// @mode: run-fail
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2524, D-2720, D-2721, D-2768, D-2770, D-2771
+//! On JS, in both profiles, a walk of a refined value inside a recursive type
+//! runs in constant stack: a chain a million links deep is checked to its end,
+//! and a failure near its start names the path as a shallow one does (§4.4.3).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// A chain of values.
+type Chain<T> {
+  End,
+  Link(T, Chain<T>),
+}
+
+/// A chain of `links` links before `rest`, from `links` down to 1.
+fn build(links: Int, rest: Chain<Int>) -> Chain<Int> {
+  case links {
+    0 => rest
+    _ => build(links - 1, Link(links, rest))
+  }
+}
+
+/// The number of links of `chain`, whose values are ports.
+fn length(chain: Chain<Port>) -> Int {
+  links_after(chain, 0)
+}
+
+/// The number of links of `chain` after `seen`.
+fn links_after(chain: Chain<Int>, seen: Int) -> Int {
+  case chain {
+    End => seen
+    Link(_, rest) => links_after(rest, seen + 1)
+  }
+}
+
+fn main() {
+  let deep = build(1_000_000, End)
+  let links = length(deep)
+  io::println("{links}")
+  let wrong = Link(1, Link(0, deep))
+  let none = length(wrong)
+  io::println("{none}")
+}

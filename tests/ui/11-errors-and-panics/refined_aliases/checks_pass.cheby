@@ -1,7 +1,7 @@
 // @mode: run-pass
 // @milestone: M6
 // @profiles: debug, release
-// @decisions: D-2523, D-2524, D-2527, D-2719, D-2720, D-2722
+// @decisions: D-2523, D-2524, D-2527, D-2719, D-2720, D-2768, D-2770, D-2771
 //! Every place of §4.4.2 and every walk of §4.4.3 lets a value that meets
 //! its refined aliases through, and changes nothing else.
 
