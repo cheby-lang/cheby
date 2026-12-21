@@ -1424,7 +1424,10 @@ fn where_they_differ(a: &[u8], b: &[u8]) -> String {
     };
     for sa in fa.sections() {
         let name = sa.name().unwrap_or("?");
-        let Some(sb) = fb.sections().find(|s| s.name().is_ok_and(|n| n == name)) else {
+        let segment = sa.segment_name().ok().flatten();
+        let Some(sb) = fb.sections().find(|s| {
+            s.name().is_ok_and(|n| n == name) && s.segment_name().ok().flatten() == segment
+        }) else {
             let _ = write!(out, "; {name} only in the first");
             continue;
         };
@@ -1435,7 +1438,8 @@ fn where_they_differ(a: &[u8], b: &[u8]) -> String {
             let first = da.iter().zip(db).position(|(x, y)| x != y);
             let _ = write!(
                 out,
-                "; {name} differs ({} and {} bytes, first at {first:?})",
+                "; {}{name} differs ({} and {} bytes, first at {first:?})",
+                segment.map_or_else(String::new, |s| format!("{s},")),
                 da.len(),
                 db.len()
             );
