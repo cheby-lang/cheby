@@ -289,7 +289,9 @@ impl Mailbox {
 /// stop (D-821), a hold on the stop's give-up on
 /// the blocking pool (D-815), a refusal of new worker threads (D-795), and
 /// a record of the requests to trim and the trims of idle workers, with a
-/// hook before each request and one after each trim (D-2141).
+/// hook before each request and one after each trim (D-2141), and a count
+/// of the fibers it moved off busy workers, with a switch that stops the
+/// move (D-2653).
 #[derive(Debug, Default)]
 pub(crate) struct MonitorProbe {
     /// Milliseconds the monitor sleeps before each request.
@@ -357,6 +359,14 @@ pub(crate) struct MonitorProbe {
     /// Run by the monitor at the start of each pass, before it reads the
     /// clock, with no lock held.
     before_pass: parking_lot::Mutex<Option<PassHook>>,
+    /// Keeps the monitor from moving a busy worker's runnext fiber
+    /// (D-2653), so that a test shows the fiber waiting without the move.
+    pub(crate) no_retake: std::sync::atomic::AtomicBool,
+    /// The fibers the monitor moved off busy workers (D-2653, D-2747).
+    pub(crate) retaken: std::sync::atomic::AtomicUsize,
+    /// The index of the last worker the monitor moved a fiber off, plus
+    /// one; 0 before the first move.
+    pub(crate) retaken_from: std::sync::atomic::AtomicUsize,
 }
 
 /// One request to trim, as [`MonitorProbe::trim_requested`] records it.
@@ -481,6 +491,16 @@ impl MonitorProbe {
     /// pass, so that a test can let it look one pass at a time.
     pub(crate) fn set_before_pass(&self, hook: Option<PassHook>) {
         *self.before_pass.lock() = hook;
+    }
+
+    /// The monitor's look at worker `worker` asked its fiber to yield and
+    /// moved `moved` fibers off it (D-2653, D-2747).
+    pub(crate) fn retaken(&self, worker: usize, moved: usize) {
+        if moved > 0 {
+            self.retaken.fetch_add(moved, Ordering::SeqCst);
+            self.retaken_from
+                .store(worker.saturating_add(1), Ordering::SeqCst);
+        }
     }
 
     /// The monitor withheld a request to trim.
