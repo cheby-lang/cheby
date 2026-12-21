@@ -1,0 +1,74 @@
+== diagnostics
+{}
+
+== src/main.cheby:32:14 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\ntype Range {\n  low: Int,\n  high: Int,\n}\n  invariant r => r.low <= r.high\n```\n\n---\n\nDefined in `lsp_test`.\n\n---\n\nA span of numbers."
+  },
+  "range": {
+    "end": {
+      "character": 18,
+      "line": 31
+    },
+    "start": {
+      "character": 13,
+      "line": 31
+    }
+  }
+}
+
+== src/main.cheby:34:17 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn clamp(value: Int, range: Range) -> Int\n  requires range.low < range.high\n  ensures n => range.low <= n && n <= range.high\n```\n\n---\n\nDefined in `lsp_test`.\n\n---\n\nKeeps `value` inside `range`."
+  },
+  "range": {
+    "end": {
+      "character": 21,
+      "line": 33
+    },
+    "start": {
+      "character": 16,
+      "line": 33
+    }
+  }
+}
+
+== src/main.cheby:36:14 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\ntype Percent = Int where p => p >= 0 && p <= 100\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfies `Show`, `ops::Add`, `ops::Compare`, `ops::Div`, `ops::Mul`, `ops::Neg`, `ops::Rem` and `ops::Sub`.\n\n---\n\nA percentage."
+  },
+  "range": {
+    "end": {
+      "character": 20,
+      "line": 35
+    },
+    "start": {
+      "character": 13,
+      "line": 35
+    }
+  }
+}
+
+== src/main.cheby:38:21 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\npub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>>\n  requires n >= 1\n```\n```cheby\nfn(List<Int>, Int) -> List<List<Int>>\n```\n\n---\n\nDefined in `std::list`.\n\n---\n\nReturns every run of `n` adjacent elements of `xs`, in order, and `[]`\nwhen `n` exceeds the length. Its `requires` clause rejects an `n` below\n1 at the call (D-1607, D-2341).\n\n```cheby\nassert list::windows([1, 2, 3, 4], 2) == [[1, 2], [2, 3], [3, 4]]\nassert list::windows([1, 2, 3], 3) == [[1, 2, 3]]\nassert list::windows([1, 2, 3], 4) == []\nassert list::windows(list::new::<Int>(), 1) == []\n```"
+  },
+  "range": {
+    "end": {
+      "character": 27,
+      "line": 37
+    },
+    "start": {
+      "character": 20,
+      "line": 37
+    }
+  }
+}

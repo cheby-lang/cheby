@@ -625,7 +625,7 @@ Hash-based collections (`Map`, `Set`) may appear in constants, even though the h
 `cheby doc`, without an argument, generates HTML documentation for a package from its `pub` items and their `///` and `//!` doc comments (D-078):
 
 - Doc comments are Markdown. HTML in them is shown as text (D-2442).
-- The pages show each item's signature, the variants and fields of `exposed` types, and the interfaces each type satisfies structurally ([chapter 8](08-interfaces.md)).
+- The pages show each item's signature with its contract ([§13.10.2](#13102-looking-an-api-up)), the variants and fields of `exposed` types, and the interfaces each type satisfies structurally ([chapter 8](08-interfaces.md)).
 - Code blocks in doc comments are highlighted as Cheby, unless their tag names another language.
 - Code examples in doc comments are compiled and run as tests by `cheby test`, so they cannot go stale ([§13.10.1](#13101-examples-in-doc-comments)) (D-197).
 - Only `pub` items are shown, for a program as for a library, and only those of the package itself. The root module has a page, and so has each other module with a `pub` item (D-2440).
@@ -688,6 +688,8 @@ The path is read by the first of these rules that finds something:
 4. A name that items of any module have, such as `parse` or `Option`: one item is written as in rule 2, and several as in rule 1, each under its path.
 5. A text that item names contain, ignoring case: those items, as in rule 4.
 
+A declaration ends with the item's contract, as the interface holds it ([§13.12.3](#13123-interface-artifacts-and-recompilation)): a function's `requires` clauses, then its `ensures` clauses, each kind in written order, then its `decreases` clause, each on a line of its own two spaces in; a type's invariant after its body, when the body is shown; and a refined alias's condition after its definition (D-2789).
+
 A path that names nothing is an error without a code ([§13.8](#138-diagnostics-and-warnings)). When the package cannot be read, the command says so in a note on standard error and looks in the standard library alone. Outside a package it looks there too. With `--format json` ([§13.8.1](#1381-json-output)) the output is JSON, one object per line: a module is `{"type":"module","path":…,"origin":…,"doc":…}`, with the origin `"package"`, `"dependency"` or `"std"`, and an item is `{"type":"item","module":…,"name":…,"kind":…,"signature":…,"doc":…,"deprecated":…,"targets":[…],"capability":…}`, with its whole doc comment, and with `doc`, `deprecated` and `capability` left out when it has none. The kind is `"fn"`, `"type"`, `"alias"`, `"const"`, `"interface"`, `"interface_fn"` or `"constructor"`.
 
 _Example:_
@@ -712,7 +714,7 @@ The entry of a gated function of the standard library names the capability that 
 
 ## 13.11 Language server
 
-`cheby lsp` implements the Language Server Protocol over standard input and output (D-031). It provides at least diagnostics, hover with types, go to definition, find references, rename, completion and formatting through `cheby fmt`.
+`cheby lsp` implements the Language Server Protocol over standard input and output (D-031). It provides at least diagnostics, hover with types, go to definition, find references, rename, completion and formatting through `cheby fmt`. A hover on an item shows its declaration as `cheby doc <path>` does, with its contract ([§13.10.2](#13102-looking-an-api-up)) (D-2789).
 
 The server's diagnostics follow `cheby check`, not `cheby build` ([§13.1](#131-the-cheby-command)). When no module file of a package has an error found while lexing, parsing or checking syntax, the server must publish the diagnostics that `cheby check` reports for the text the editor holds, and those of evaluating constants once they arrive (D-1348).
 
