@@ -125,9 +125,11 @@ fn explain_reserved_words(lexed: &Lexed, text: &str, errors: &mut [Diagnostic]) 
 }
 
 /// Adds a help to a grammar error (E0013) at a keyword of contracts,
-/// `requires`, `ensures`, `decreases` or `invariant`, that has none: the
-/// word is most likely a name from before it was a keyword (D-2338). A
-/// clause in the wrong place has a help of its own (D-2582).
+/// `requires`, `ensures`, `decreases` or `invariant`, or at `where`, that
+/// has none: the word is most likely a name from before it was a keyword
+/// (D-2338, D-2522), or, for `where` before `T:`, bounds written as
+/// another language writes them (D-2674). A clause in the wrong place has
+/// a help of its own (D-2582).
 fn explain_contract_keywords(lexed: &Lexed, text: &str, errors: &mut [Diagnostic]) {
     let tokens = lexed.tokens();
     for diag in errors {
@@ -139,15 +141,36 @@ fn explain_contract_keywords(lexed: &Lexed, text: &str, errors: &mut [Diagnostic
         };
         let at = span.range.start();
         let next = tokens.partition_point(|t| t.start < at);
-        if !recovery::CLAUSE_KEYWORDS.contains(lexed.kind(next)) || lexed.range(next).start() != at
-        {
+        if lexed.range(next).start() != at {
             continue;
         }
-        diag.helps.push(cheby_diag::Help {
-            message: format!(
+        let kind = lexed.kind(next);
+        let message = if kind == SyntaxKind::WHERE_KW {
+            // D-2674: Rust's and Haskell's `where` after a signature.
+            let after = |n: usize| {
+                (next.saturating_add(1)..tokens.len())
+                    .filter(|&i| !lexed.kind(i).is_trivia())
+                    .nth(n)
+                    .map(|i| lexed.kind(i))
+            };
+            if after(0) == Some(SyntaxKind::UPPER_IDENT) && after(1) == Some(SyntaxKind::COLON) {
+                "Cheby has no `where` clause for bounds; write them on the type parameters, as in \
+                 `fn show<T: Show>(value: T)`"
+                    .to_owned()
+            } else {
+                "`where` is a keyword of refined aliases and cannot be a name; choose another name"
+                    .to_owned()
+            }
+        } else if recovery::CLAUSE_KEYWORDS.contains(kind) {
+            format!(
                 "`{}` is a keyword of contracts and cannot be a name; choose another name",
                 lexed.text(text, next)
-            ),
+            )
+        } else {
+            continue;
+        };
+        diag.helps.push(cheby_diag::Help {
+            message,
             edits: Vec::new(),
             fix: false,
         });

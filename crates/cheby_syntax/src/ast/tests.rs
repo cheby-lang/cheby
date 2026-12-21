@@ -1046,6 +1046,7 @@ fn accessors_never_panic_on_fragments() {
         "ensures",
         "decreases",
         "invariant",
+        "where",
     ];
     let mut state: u64 = 0x2545_f491_4f6c_dd1d;
     for _ in 0..1500 {

@@ -41,7 +41,7 @@ pub fn reserved_word_help(word: &str) -> Option<String> {
         }
         "struct" | "enum" => format!("Cheby has no `{word}`; use `type`"),
         "go" => "Cheby has no `go`; spawn a fiber in a scope".to_owned(),
-        "async" | "await" | "macro" | "self" | "super" | "where" | "yield" => {
+        "async" | "await" | "macro" | "self" | "super" | "yield" => {
             "this word is reserved for future use".to_owned()
         }
         // D-2338: kept for later additions to contracts and proofs.

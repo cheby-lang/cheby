@@ -1,0 +1,301 @@
+SOURCE_FILE@0..299
+  ALIAS_DECL@0..51
+    TYPE_KW@0..4 "type"
+    WHITESPACE@4..5 " "
+    UPPER_IDENT@5..10 "Twice"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    PATH_TYPE@13..16
+      PATH@13..16
+        UPPER_IDENT@13..16 "Int"
+    WHITESPACE@16..17 " "
+    REFINEMENT@17..33
+      WHERE_KW@17..22 "where"
+      WHITESPACE@22..23 " "
+      IDENT_PAT@23..24
+        LOWER_IDENT@23..24 "a"
+      WHITESPACE@24..25 " "
+      FAT_ARROW@25..27 "=>"
+      WHITESPACE@27..28 " "
+      BIN_EXPR@28..33
+        PATH_EXPR@28..29
+          PATH@28..29
+            LOWER_IDENT@28..29 "a"
+        WHITESPACE@29..30 " "
+        GT@30..31 ">"
+        WHITESPACE@31..32 " "
+        LITERAL@32..33
+          INT_NUMBER@32..33 "0"
+    WHITESPACE@33..34 " "
+    REFINEMENT@34..51
+      WHERE_KW@34..39 "where"
+      WHITESPACE@39..40 " "
+      IDENT_PAT@40..41
+        LOWER_IDENT@40..41 "a"
+      WHITESPACE@41..42 " "
+      FAT_ARROW@42..44 "=>"
+      WHITESPACE@44..45 " "
+      BIN_EXPR@45..51
+        PATH_EXPR@45..46
+          PATH@45..46
+            LOWER_IDENT@45..46 "a"
+        WHITESPACE@46..47 " "
+        LT@47..48 "<"
+        WHITESPACE@48..49 " "
+        LITERAL@49..51
+          INT_NUMBER@49..51 "10"
+  NEWLINE@51..52 "\n"
+  NEWLINE@52..53 "\n"
+  ALIAS_DECL@53..108
+    TYPE_KW@53..57 "type"
+    WHITESPACE@57..58 " "
+    UPPER_IDENT@58..63 "Lines"
+    WHITESPACE@63..64 " "
+    EQ@64..65 "="
+    WHITESPACE@65..66 " "
+    PATH_TYPE@66..69
+      PATH@66..69
+        UPPER_IDENT@66..69 "Int"
+    NEWLINE@69..70 "\n"
+    WHITESPACE@70..72 "  "
+    REFINEMENT@72..88
+      WHERE_KW@72..77 "where"
+      WHITESPACE@77..78 " "
+      IDENT_PAT@78..79
+        LOWER_IDENT@78..79 "a"
+      WHITESPACE@79..80 " "
+      FAT_ARROW@80..82 "=>"
+      WHITESPACE@82..83 " "
+      BIN_EXPR@83..88
+        PATH_EXPR@83..84
+          PATH@83..84
+            LOWER_IDENT@83..84 "a"
+        WHITESPACE@84..85 " "
+        GT@85..86 ">"
+        WHITESPACE@86..87 " "
+        LITERAL@87..88
+          INT_NUMBER@87..88 "0"
+    NEWLINE@88..89 "\n"
+    WHITESPACE@89..91 "  "
+    REFINEMENT@91..108
+      WHERE_KW@91..96 "where"
+      WHITESPACE@96..97 " "
+      IDENT_PAT@97..98
+        LOWER_IDENT@97..98 "a"
+      WHITESPACE@98..99 " "
+      FAT_ARROW@99..101 "=>"
+      WHITESPACE@101..102 " "
+      BIN_EXPR@102..108
+        PATH_EXPR@102..103
+          PATH@102..103
+            LOWER_IDENT@102..103 "a"
+        WHITESPACE@103..104 " "
+        LT@104..105 "<"
+        WHITESPACE@105..106 " "
+        LITERAL@106..108
+          INT_NUMBER@106..108 "10"
+  NEWLINE@108..109 "\n"
+  NEWLINE@109..110 "\n"
+  TYPE_DECL@110..152
+    TYPE_KW@110..114 "type"
+    WHITESPACE@114..115 " "
+    UPPER_IDENT@115..119 "Body"
+    WHITESPACE@119..120 " "
+    VARIANT_LIST@120..136
+      L_BRACE@120..121 "{"
+      NEWLINE@121..122 "\n"
+      WHITESPACE@122..124 "  "
+      VARIANT@124..133
+        UPPER_IDENT@124..128 "Body"
+        POS_FIELD_LIST@128..133
+          L_PAREN@128..129 "("
+          PATH_TYPE@129..132
+            PATH@129..132
+              UPPER_IDENT@129..132 "Int"
+          R_PAREN@132..133 ")"
+      COMMA@133..134 ","
+      NEWLINE@134..135 "\n"
+      R_BRACE@135..136 "}"
+    WHITESPACE@136..137 " "
+    REFINEMENT@137..152
+      WHERE_KW@137..142 "where"
+      WHITESPACE@142..143 " "
+      IDENT_PAT@143..144
+        LOWER_IDENT@143..144 "b"
+      WHITESPACE@144..145 " "
+      FAT_ARROW@145..147 "=>"
+      WHITESPACE@147..148 " "
+      PATH_EXPR@148..152
+        PATH@148..152
+          UPPER_IDENT@148..152 "True"
+  NEWLINE@152..153 "\n"
+  NEWLINE@153..154 "\n"
+  TYPE_DECL@154..183
+    TYPE_KW@154..158 "type"
+    WHITESPACE@158..159 " "
+    UPPER_IDENT@159..167 "External"
+    WHITESPACE@167..168 " "
+    REFINEMENT@168..183
+      WHERE_KW@168..173 "where"
+      WHITESPACE@173..174 " "
+      IDENT_PAT@174..175
+        LOWER_IDENT@174..175 "e"
+      WHITESPACE@175..176 " "
+      FAT_ARROW@176..178 "=>"
+      WHITESPACE@178..179 " "
+      PATH_EXPR@179..183
+        PATH@179..183
+          UPPER_IDENT@179..183 "True"
+  NEWLINE@183..184 "\n"
+  NEWLINE@184..185 "\n"
+  ALIAS_DECL@185..211
+    TYPE_KW@185..189 "type"
+    WHITESPACE@189..190 " "
+    UPPER_IDENT@190..197 "Missing"
+    WHITESPACE@197..198 " "
+    EQ@198..199 "="
+    WHITESPACE@199..200 " "
+    PATH_TYPE@200..203
+      PATH@200..203
+        UPPER_IDENT@200..203 "Int"
+    WHITESPACE@203..204 " "
+    REFINEMENT@204..211
+      WHERE_KW@204..209 "where"
+      WHITESPACE@209..210 " "
+      IDENT_PAT@210..211
+        LOWER_IDENT@210..211 "a"
+  NEWLINE@211..212 "\n"
+  NEWLINE@212..213 "\n"
+  FN_DECL@213..240
+    FN_KW@213..215 "fn"
+    WHITESPACE@215..216 " "
+    LOWER_IDENT@216..222 "bounds"
+    TYPE_PARAM_LIST@222..225
+      LT@222..223 "<"
+      TYPE_PARAM@223..224
+        UPPER_IDENT@223..224 "T"
+      GT@224..225 ">"
+    PARAM_LIST@225..235
+      L_PAREN@225..226 "("
+      PARAM@226..234
+        IDENT_PAT@226..231
+          LOWER_IDENT@226..231 "value"
+        COLON@231..232 ":"
+        WHITESPACE@232..233 " "
+        PATH_TYPE@233..234
+          PATH@233..234
+            UPPER_IDENT@233..234 "T"
+      R_PAREN@234..235 ")"
+    WHITESPACE@235..236 " "
+    RET_TYPE@236..240
+      THIN_ARROW@236..238 "->"
+      WHITESPACE@238..239 " "
+      PATH_TYPE@239..240
+        PATH@239..240
+          UPPER_IDENT@239..240 "T"
+  WHITESPACE@240..241 " "
+  ERROR@241..267
+    WHERE_KW@241..246 "where"
+    WHITESPACE@246..247 " "
+    UPPER_IDENT@247..248 "T"
+    COLON@248..249 ":"
+    WHITESPACE@249..250 " "
+    UPPER_IDENT@250..254 "Show"
+    WHITESPACE@254..255 " "
+    L_BRACE@255..256 "{"
+    NEWLINE@256..257 "\n"
+    WHITESPACE@257..259 "  "
+    LOWER_IDENT@259..264 "value"
+    NEWLINE@264..265 "\n"
+    R_BRACE@265..266 "}"
+    NEWLINE@266..267 "\n"
+  NEWLINE@267..268 "\n"
+  FN_DECL@268..298
+    FN_KW@268..270 "fn"
+    WHITESPACE@270..271 " "
+    LOWER_IDENT@271..276 "named"
+    PARAM_LIST@276..278
+      L_PAREN@276..277 "("
+      R_PAREN@277..278 ")"
+    WHITESPACE@278..279 " "
+    BLOCK@279..298
+      L_BRACE@279..280 "{"
+      NEWLINE@280..281 "\n"
+      WHITESPACE@281..283 "  "
+      LET_STMT@283..296
+        LET_KW@283..286 "let"
+        WHITESPACE@286..287 " "
+        ERROR@287..292
+          WHERE_KW@287..292 "where"
+        WHITESPACE@292..293 " "
+        EQ@293..294 "="
+        WHITESPACE@294..295 " "
+        LITERAL@295..296
+          INT_NUMBER@295..296 "1"
+      NEWLINE@296..297 "\n"
+      R_BRACE@297..298 "}"
+  NEWLINE@298..299 "\n"
+
+// errors
+
+error[E0013]: a refined alias has one condition
+ --> err/refinements.cheby:1:35
+  |
+1 | type Twice = Int where a => a > 0 where a => a < 10
+  |                                   ^^^^^
+  |
+  = note: the condition after `where` ends the alias (D-2521)
+  = help: join the conditions with `&&` in one `where`
+
+error[E0013]: a refined alias has one condition
+ --> err/refinements.cheby:5:3
+  |
+5 |   where a => a < 10
+  |   ^^^^^
+  |
+  = note: the condition after `where` ends the alias (D-2521)
+  = help: join the conditions with `&&` in one `where`
+
+error[E0013]: only a type alias has a `where` condition
+ --> err/refinements.cheby:9:3
+  |
+9 | } where b => True
+  |   ^^^^^
+  |
+  = note: a type declaration states what holds for every value as its invariant (D-2335, D-2521)
+  = help: write `invariant <pattern> => <condition>` on the line after the type's `}`
+
+error[E0013]: only a type alias has a `where` condition
+  --> err/refinements.cheby:11:15
+   |
+11 | type External where e => True
+   |               ^^^^^
+   |
+   = note: a type declaration states what holds for every value as its invariant (D-2335, D-2521)
+   = help: write `invariant <pattern> => <condition>` on the line after the type's `}`
+
+error[E0014]: unexpected line break
+  --> err/refinements.cheby:13:27
+   |
+13 | type Missing = Int where a
+   |                           ^ expected `=>`
+   |
+   = note: a line continues only inside `(`, `[` or type `<…>`, after an operator, `,`, `=`, `=>`, `->` or `<-`, or before a line starting with `|>`, `&&` or `||`
+
+error[E0013]: expected a line break after the item, found `where`
+  --> err/refinements.cheby:15:29
+   |
+15 | fn bounds<T>(value: T) -> T where T: Show {
+   |                             ^^^^^
+   |
+   = help: Cheby has no `where` clause for bounds; write them on the type parameters, as in `fn show<T: Show>(value: T)`
+
+error[E0013]: expected a pattern, found `where`
+  --> err/refinements.cheby:20:7
+   |
+20 |   let where = 1
+   |       ^^^^^
+   |
+   = help: `where` is a keyword of refined aliases and cannot be a name; choose another name
+

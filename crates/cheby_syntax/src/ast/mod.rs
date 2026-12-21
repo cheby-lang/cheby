@@ -143,9 +143,9 @@ pub use items::{
     AliasDecl, Attr, AttrArg, AttrArgList, BoundList, ConstDecl, ContractClause, DecreasesClause,
     EnsuresClause, FnDecl, ImportDecl, ImportItem, ImportList, InnerAttr, InterfaceBody,
     InterfaceDecl, InterfaceFn, InterfaceRef, InvariantClause, Item, ModulePath, Param, ParamList,
-    PosFieldList, RecordField, RecordFieldList, Rename, RequiresClause, RetType, SourceFile,
-    TestDecl, TypeBody, TypeDecl, TypeList, TypeParam, TypeParamList, Variant, VariantFields,
-    VariantList, Visibility, VisibilityKind,
+    PosFieldList, RecordField, RecordFieldList, Refinement, Rename, RequiresClause, RetType,
+    SourceFile, TestDecl, TypeBody, TypeDecl, TypeList, TypeParam, TypeParamList, Variant,
+    VariantFields, VariantList, Visibility, VisibilityKind,
 };
 pub use patterns::{
     AsPat, CtorPat, CtorPatFields, FieldPat, FieldPatEntry, FieldPatList, IdentPat, ListPat,
