@@ -9,6 +9,8 @@
 //!   `target/dist/` (D-2118; [`dist`]).
 //! - `lld`: builds the pinned `lld` that `dist` embeds in `cheby` with
 //!   the feature `bundled-linker` (D-2598, D-2603; [`lld`]).
+//! - `z3`: builds the pinned Z3 and packs it as the asset of its mirror,
+//!   which `cheby verify` fetches (D-2704, D-2705; [`z3`]).
 //! - `affected`: prints the checks of CI that the changed files can fail,
 //!   as commands, and runs them with `--run` (D-1948; [`affected`]).
 //! - `bless`: rewrites the goldens of examples, UI tests and the language
@@ -100,6 +102,7 @@ mod native_libs;
 mod sanitize;
 mod test;
 mod tla;
+mod z3;
 
 // The allocator of `cheby`, the same code (D-890): `bench-compile` checks and
 // compiles in this process, so it reads what ships (D-2371).
@@ -206,6 +209,9 @@ enum Cmd {
     Dist(dist::Args),
     /// Build the pinned `lld` for the host into `target/lld/<target>/` (D-2598, D-2603)
     Lld(lld::Args),
+    /// Build the pinned Z3 for the host and pack it as its mirror's asset in `target/z3/`
+    /// (D-2704, D-2705)
+    Z3(z3::Args),
     /// Parse examples and UI tests with tree-sitter-cheby at the pinned
     /// commit and with the compiler parser, and compare
     CrossCheck(cross_check::Args),
@@ -292,6 +298,7 @@ fn main() -> ExitCode {
         Cmd::Doctor => doctor::run(&root),
         Cmd::Dist(args) => dist::run(&root, &args),
         Cmd::Lld(args) => lld::run(&root, &args),
+        Cmd::Z3(args) => z3::run(&root, &args),
         Cmd::CrossCheck(args) => cross_check::run(&root, &args),
         Cmd::TestStd {
             filter,

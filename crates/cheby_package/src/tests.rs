@@ -710,7 +710,7 @@ error[E0036]: unknown key `colour` in `cheby.toml`
 2 | colour = 1
   | ^^^^^^ unknown key
   |
-  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`
+  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, `[runtime]`, `[native]` and `[verify]`
 
 "
     );
@@ -1484,6 +1484,132 @@ fn parse_at_checks_native_sources_on_disk() {
         ["src/ok.c", "src/missing.c"]
     );
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// D-2541, D-2571, D-2708: `[verify]` names modules of the package once
+/// each, `level` defaults to `first`, and `target` comes only with the
+/// strict level, by default `native` when the package targets it.
+#[test]
+fn verify_table() {
+    let with = |head: &str, table: &str| {
+        parse(&format!(
+            "name = \"app\"\nversion = \"0.1.0\"\n{head}\n[verify]\n{table}"
+        ))
+    };
+    assert_eq!(
+        parse("name = \"app\"\nversion = \"0.1.0\"\n")
+            .0
+            .unwrap()
+            .verify,
+        None
+    );
+    let (manifest, rendered) = with("", "modules = [\"app\", \"app::billing\"]\n");
+    assert_eq!(rendered, "");
+    assert_eq!(
+        manifest.unwrap().verify,
+        Some(VerifyTable {
+            modules: vec!["app".to_owned(), "app::billing".to_owned()],
+            level: VerifyLevel::First,
+            target: None,
+        })
+    );
+    for (head, table, target) in [
+        ("", "modules = []\nlevel = \"strict\"\n", Target::Native),
+        (
+            "targets = [\"js\"]",
+            "modules = []\nlevel = \"strict\"\n",
+            Target::Js,
+        ),
+        (
+            "",
+            "modules = []\nlevel = \"strict\"\ntarget = \"js\"\n",
+            Target::Js,
+        ),
+    ] {
+        let (manifest, rendered) = with(head, table);
+        assert_eq!(rendered, "", "{table}");
+        let verify = manifest.unwrap().verify.unwrap();
+        assert_eq!(verify.level, VerifyLevel::Strict);
+        assert_eq!(verify.target, Some(target), "{head} {table}");
+    }
+    // The name may come after an inline table, and is checked all the same.
+    let (manifest, rendered) =
+        parse("verify = { modules = [\"other::m\"] }\nname = \"app\"\nversion = \"0.1.0\"\n");
+    assert_eq!(manifest.unwrap().verify, None);
+    assert!(
+        rendered.starts_with("error[E0036]: `other::m` is not a module of this package\n"),
+        "{rendered}"
+    );
+}
+
+/// D-2571, D-2708: what `[verify]` refuses, each with its message.
+#[test]
+fn verify_table_errors() {
+    let with = |head: &str, table: &str| {
+        parse(&format!(
+            "name = \"app\"\nversion = \"0.1.0\"\n{head}\n[verify]\n{table}"
+        ))
+    };
+    for (head, table, message) in [
+        ("", "level = \"first\"\n", "`[verify]` has no `modules`"),
+        (
+            "",
+            "modules = \"app\"\n",
+            "`modules` must be a list of module paths",
+        ),
+        ("", "modules = [1]\n", "a module path must be a string"),
+        (
+            "",
+            "modules = [\"app::\"]\n",
+            "`app::` is not a module path",
+        ),
+        ("", "modules = [\"App\"]\n", "`App` is not a module path"),
+        (
+            "",
+            "modules = [\"app::fn\"]\n",
+            "`app::fn` is not a module path",
+        ),
+        (
+            "",
+            "modules = [\"app::a\", \"app::a\"]\n",
+            "`app::a` is named twice in `modules`",
+        ),
+        (
+            "",
+            "modules = []\nlevel = \"proved\"\n",
+            "unknown level `proved`",
+        ),
+        ("", "modules = []\nlevel = 2\n", "`level` must be a string"),
+        (
+            "",
+            "modules = []\ntarget = \"js\"\n",
+            "`target` is allowed only with `level = \"strict\"`",
+        ),
+        (
+            "",
+            "modules = []\nlevel = \"strict\"\ntarget = \"wasm\"\n",
+            "unknown target `wasm`",
+        ),
+        (
+            "targets = [\"native\"]",
+            "modules = []\nlevel = \"strict\"\ntarget = \"js\"\n",
+            "the package does not target `js`",
+        ),
+        (
+            "",
+            "modules = []\nprove = true\n",
+            "unknown key `prove` in `[verify]`",
+        ),
+    ] {
+        let (manifest, rendered) = with(head, table);
+        assert_eq!(manifest.unwrap().verify, None, "{table}");
+        assert!(
+            rendered.starts_with(&format!("error[E0036]: {message}\n")),
+            "{table}: {rendered}"
+        );
+    }
+    let (_, rendered) = parse("name = \"app\"\nversion = \"0.1.0\"\nverify = [\"app\"]\n");
+    assert!(rendered.contains("`verify` must be a table"), "{rendered}");
 }
 
 /// D-2441: `[doc] output` is a directory inside the package and outside

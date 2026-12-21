@@ -1,0 +1,11 @@
+// @mode: check-fail
+// @decisions: D-2541, D-2571, D-2708
+// @milestone: M6
+//! `[verify]` names modules of the package itself, each once, and a
+//! strict level's `target` is one of the package's targets (§13.3).
+
+import std::io
+
+fn main() {
+  io::println("hello")
+}

@@ -73,6 +73,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("test_parallel", TOOLCHAIN),
     ("tls", TOOLCHAIN),
     ("ui", TOOLCHAIN),
+    ("verify", TOOLCHAIN),
 ];
 
 /// The harness directories under `tests/` and the binary each is the

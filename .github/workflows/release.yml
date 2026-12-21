@@ -13,6 +13,21 @@
 #   hash of `xtask/src/lld.rs`, so that LLVM is built again only when the
 #   pin or its options change. Linux builds run in `manylinux_2_28`. The
 #   Windows builds wait for Windows archives (D-2114).
+# - `z3-plan`, `z3` and `z3-publish`: the mirror of Z3 that `cheby verify`
+#   fetches (D-2540, D-2704, D-2705), the release `z3-<version>`, made once
+#   per version of Z3 by the first run that finds it missing: `cargo xtask
+#   z3` builds and packs Z3 on each of the five hosts, Linux in
+#   `manylinux_2_28`, kept in GitHub's cache under the hash of
+#   `xtask/src/z3.rs`, and the last job attests the assets and publishes
+#   them with their `SHA256SUMS` as a prerelease that is never the latest,
+#   so `releases/latest/` stays on the toolchain. It is never replaced:
+#   `cheby` pins the sums of its assets in
+#   `crates/cheby_cli/src/verify/z3.sha256`.
+# - `z3-check`: on each of the five platforms, Linux on Rocky Linux 8 with
+#   glibc 2.28, the mirror's asset is downloaded, checked against the sum
+#   that `cheby` pins and run on `cheby verify`'s fixed query. A stable
+#   release fails when a sum is missing or differs, a nightly when one
+#   differs (D-2706).
 # - `build`: `cargo xtask dist --lld` on each platform (D-2118). Linux
 #   builds run in `manylinux_2_28`, so the release needs glibc 2.28
 #   (D-2119).
@@ -22,7 +37,7 @@
 #   and `build` must work, the executable must run, and it must hold no
 #   absolute path of a build machine. One system's failure cancels no other.
 # - `publish`: `SHA256SUMS`, `version.txt`, `install.sh`, the attestations
-#   of the archives, and the release.
+#   of the archives, and the release, once `z3-check` has passed.
 
 name: release
 
@@ -159,6 +174,240 @@ jobs:
           path: target/lld/${{ matrix.target }}
           if-no-files-found: error
 
+  z3-plan:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.mirror.outputs.version }}
+      tag: ${{ steps.mirror.outputs.tag }}
+      missing: ${{ steps.mirror.outputs.missing }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: The mirror's release
+        id: mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pin='s/^pub(crate) const Z3_VERSION: &str = "\(.*\)";$/\1/p'
+          version=$(sed -n "$pin" xtask/src/z3.rs)
+          pinned=$(sed -n "$pin" crates/cheby_cli/src/verify/solver.rs)
+          if [ -z "$version" ] || [ "$version" != "$pinned" ]; then
+            echo "::error::xtask builds Z3 '$version', and cheby pins '$pinned' (D-2705)"
+            exit 1
+          fi
+          tag="z3-$version"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            missing=false
+          else
+            missing=true
+            echo "::notice::the mirror $tag does not exist, so this run builds and publishes it (D-2705)"
+          fi
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "missing=$missing"
+          } >> "$GITHUB_OUTPUT"
+
+  z3:
+    name: z3 (${{ matrix.target }})
+    needs: [plan, z3-plan]
+    if: needs.z3-plan.outputs.missing == 'true'
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            container: ""
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            container: ""
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            container: ""
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 180
+    steps:
+      - name: Git in the container
+        if: matrix.container != ''
+        run: dnf install -y git-core
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Trust the checkout
+        if: matrix.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: target/z3
+          key: z3-${{ matrix.target }}-${{ hashFiles('xtask/src/z3.rs') }}
+      - uses: ./.github/actions/rust-toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Build Z3
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          # Z3's configure step runs Python 3: manylinux keeps it in /opt/python.
+          for python in /opt/python/cp312-cp312/bin; do
+            if [ -d "$python" ]; then
+              export PATH="$python:$PATH"
+            fi
+          done
+          cargo xtask z3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: z3-${{ matrix.target }}
+          path: target/z3/z3-*.tar.gz
+          if-no-files-found: error
+
+  z3-publish:
+    needs: [plan, z3-plan, z3]
+    if: needs.z3-plan.outputs.missing == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: z3-*
+          path: downloaded
+      - name: Assets
+        run: |
+          set -euo pipefail
+          mkdir mirror
+          cp downloaded/z3-*/z3-*.tar.gz mirror/
+          cd mirror
+          count=$(find . -name 'z3-*.tar.gz' | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "::error::the mirror needs five assets, and the builds made $count"
+            exit 1
+          fi
+          sha256sum z3-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: mirror/z3-*.tar.gz
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.z3-plan.outputs.tag }}
+          VERSION: ${{ needs.z3-plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          notes=$(printf 'Z3 %s, built from its source by cargo xtask z3 at %s, for cheby verify (D-2540).\n\nCheck an asset with gh attestation verify, then copy the lines of SHA256SUMS into crates/cheby_cli/src/verify/z3.sha256.\n' "$VERSION" "$SHA")
+          # A prerelease that is never the latest, so releases/latest/ stays
+          # on the toolchain (D-2114, D-2705).
+          gh release create "$TAG" mirror/* --prerelease --latest=false --target "$SHA" --title "Z3 $VERSION for cheby verify" --notes "$notes"
+          echo "::notice::published the mirror $TAG; commit its SHA256SUMS lines to crates/cheby_cli/src/verify/z3.sha256"
+          cat mirror/SHA256SUMS
+
+  z3-check:
+    name: z3-check (${{ matrix.platform }})
+    needs: [plan, z3-plan, z3-publish]
+    # After the mirror is published, or when it was there already.
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' &&
+      needs.z3-plan.result == 'success' &&
+      (needs.z3-publish.result == 'success' || needs.z3-publish.result == 'skipped')
+    strategy:
+      # Each platform reports its own result.
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-aarch64
+            runner: macos-15
+            container: ""
+            setup: ""
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            container: rockylinux:8
+            setup: dnf install -y tar gzip
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            container: rockylinux:8
+            setup: dnf install -y tar gzip
+          - platform: windows-x86_64
+            runner: windows-2025
+            container: ""
+            setup: ""
+          - platform: windows-aarch64
+            runner: windows-11-arm
+            container: ""
+            setup: ""
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - name: Tools
+        if: matrix.setup != ''
+        env:
+          SETUP: ${{ matrix.setup }}
+        run: eval "$SETUP"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: crates/cheby_cli/src/verify/z3.sha256
+          sparse-checkout-cone-mode: false
+      - name: Fetch, check and run the mirrored Z3
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          TAG: ${{ needs.z3-plan.outputs.tag }}
+          VERSION: ${{ needs.z3-plan.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          asset="z3-$VERSION-$PLATFORM.tar.gz"
+          expected=$(awk -v asset="$asset" '$2 == asset { print $1 }' crates/cheby_cli/src/verify/z3.sha256)
+          mkdir z3-check
+          cd z3-check
+          curl -fsSL --retry 3 -o "$asset" "https://github.com/$REPOSITORY/releases/download/$TAG/$asset"
+          if command -v sha256sum > /dev/null; then
+            actual=$(sha256sum "$asset" | cut -d ' ' -f 1)
+          else
+            actual=$(shasum -a 256 "$asset" | cut -d ' ' -f 1)
+          fi
+          echo "$actual  $asset"
+          if [ -z "$expected" ]; then
+            if [ "$CHANNEL" = stable ]; then
+              echo "::error::cheby pins no sum for $asset: copy the mirror's line into crates/cheby_cli/src/verify/z3.sha256 (D-2706)"
+              exit 1
+            fi
+            echo "::warning::cheby pins no sum for $asset, so this nightly cannot fetch its solver (D-2706)"
+          elif [ "$expected" != "$actual" ]; then
+            echo "::error::$asset has the sum $actual on the mirror, and cheby pins $expected (D-2706)"
+            exit 1
+          fi
+          mkdir unpacked
+          tar -xzf "$asset" -C unpacked
+          z3="unpacked/z3-$VERSION-$PLATFORM/z3"
+          if [ -f "$z3.exe" ]; then
+            z3="$z3.exe"
+          fi
+          answer=$(printf '%s\n' '(set-option :random-seed 0)' '(set-option :rlimit 1000000)' '(get-info :version)' '(declare-const x Int)' '(assert (> x 0))' '(assert (< x 1))' '(check-sat)' '(exit)' | "$z3" -smt2 -in | tr -d '\r')
+          wanted=$(printf '(:version "%s")\nunsat' "$VERSION")
+          if [ "$answer" != "$wanted" ]; then
+            echo "::error::the mirrored Z3 answers '$answer' to the fixed query on $PLATFORM (D-2707)"
+            exit 1
+          fi
+          echo "Z3 $VERSION runs on $PLATFORM"
+
   build:
     name: build (${{ matrix.target }})
     needs: [plan, lld]
@@ -293,7 +542,7 @@ jobs:
           fi
 
   publish:
-    needs: [plan, build, smoke]
+    needs: [plan, build, smoke, z3-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

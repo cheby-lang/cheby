@@ -42,6 +42,9 @@
 //!   candidates of each Tab (D-1958, [`complete`]).
 //! - `cheby self update` replaces a released `cheby` with another release
 //!   (D-2122, [`mod@self_update`]).
+//! - `cheby verify [module_path…] [--check] [--mutate]` reads `[verify]`,
+//!   checks the package and readies Z3 from its mirror; the prover comes
+//!   later in M6 (§13.14, D-2709, [`mod@verify`]).
 //! - `cheby --version` prints the version that the build script stamped:
 //!   with the commit and its date in a release, `(dev)` otherwise
 //!   (D-2117). With the feature `bundled-runtime`, the runtime archive is
@@ -67,6 +70,7 @@ mod guide;
 mod new;
 mod self_update;
 mod single;
+mod verify;
 
 use std::io::{IsTerminal as _, Write as _};
 use std::num::NonZeroUsize;
@@ -366,6 +370,18 @@ enum Command {
         #[arg(long, hide = true)]
         stdio: bool,
     },
+    /// Prove the contracts of the modules that `[verify]` names, with Z3 (§13.14)
+    Verify {
+        /// Verified modules to prove, such as `my_app::billing`; all of them by default
+        #[arg(value_name = "MODULE_PATH", add = clap_complete::ArgValueCandidates::new(complete::modules))]
+        modules: Vec<String>,
+        /// Write nothing, and exit with 1 when `cheby.proofs` would change (D-2571)
+        #[arg(long)]
+        check: bool,
+        /// Change each proved body in small ways and exit with 1 when one still proves (D-2672)
+        #[arg(long)]
+        mutate: bool,
+    },
     /// Look an API up as text; without a path, write the package's HTML documentation (§13.10)
     Doc {
         /// A module, such as `std::list`, an item, such as `list::map`, or a name to search
@@ -594,6 +610,7 @@ fn run_command() -> ExitCode {
             | Command::Test { .. }
             | Command::Lsp { .. }
             | Command::Doc { .. }
+            | Command::Verify { .. }
             | Command::Backend(_)
     );
     if builds && let Err(e) = cheby_driver::configure_jobs(cli.jobs) {
@@ -775,6 +792,18 @@ fn run_command() -> ExitCode {
         }
         Command::Update => dependencies(out, &cheby_pkg::commands::update),
         Command::Fetch => dependencies(out, &cheby_pkg::commands::fetch),
+        Command::Verify {
+            modules,
+            check,
+            mutate,
+        } => verify::verify(
+            out,
+            &verify::Args {
+                modules,
+                check,
+                mutate,
+            },
+        ),
         Command::Explain { code } => explain(out, &code),
         Command::Completions { shell } => completions(out, shell),
         Command::Itself {

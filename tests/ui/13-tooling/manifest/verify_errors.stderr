@@ -1,0 +1,38 @@
+error[E0036]: `other::tax` is not a module of this package
+ --> tests/ui/13-tooling/manifest/verify_errors/cheby.toml:6:28
+  |
+6 | modules = ["app::billing", "other::tax", "app::Billing", "app::billing"]
+  |                            ^^^^^^^^^^^^
+  |
+  = help: `modules` names modules of `app`, whose paths start with `app`
+
+error[E0036]: `app::Billing` is not a module path
+ --> tests/ui/13-tooling/manifest/verify_errors/cheby.toml:6:42
+  |
+6 | modules = ["app::billing", "other::tax", "app::Billing", "app::billing"]
+  |                                          ^^^^^^^^^^^^^^
+  |
+  = help: a module path is the package's name and module names, joined by `::`, such as `app::billing`
+
+error[E0036]: `app::billing` is named twice in `modules`
+ --> tests/ui/13-tooling/manifest/verify_errors/cheby.toml:6:58
+  |
+6 | modules = ["app::billing", "other::tax", "app::Billing", "app::billing"]
+  |                                                          ^^^^^^^^^^^^^^
+
+error[E0036]: the package does not target `js`
+ --> tests/ui/13-tooling/manifest/verify_errors/cheby.toml:8:10
+  |
+8 | target = "js"
+  |          ^^^^
+  |
+  = help: add `"js"` to `targets`, or verify against a target the package has
+
+error[E0036]: unknown key `prove` in `[verify]`
+ --> tests/ui/13-tooling/manifest/verify_errors/cheby.toml:9:1
+  |
+9 | prove = true
+  | ^^^^^ unknown key
+  |
+  = help: the keys are `modules`, `level` and `target`
+

@@ -1,0 +1,9 @@
+name = "app"
+version = "0.1.0"
+targets = ["native"]
+
+[verify]
+modules = ["app::billing", "other::tax", "app::Billing", "app::billing"]
+level = "strict"
+target = "js"
+prove = true
