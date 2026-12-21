@@ -16,10 +16,12 @@
 //!   compiler's runtime ID ([`archive`], D-929, D-930): `cheby build`
 //!   needs it, so `cargo build -p cheby_rt_exe` comes first.
 //! - [`link::link`] links with the fixed flags and input order of D-933
-//!   and D-1112: on Linux with an `lld` and no `[native]` code, `lld`
-//!   alone, with the start object of [`crt`] and the stub libraries that
-//!   [`stubs`] writes from [`glibc`]'s table, so no C compiler is needed
-//!   (D-2754 to D-2759); otherwise `cc`. [`native_libs`] holds the
+//!   and D-1112: with an `lld` and no `[native]` code, `lld` alone, so
+//!   no C compiler and no Xcode tools are needed: on Linux with the start
+//!   object of [`crt`] and the stub libraries that [`stubs`] writes from
+//!   [`glibc`]'s table (D-2754 to D-2759), on macOS with the text stubs
+//!   that [`macho`] writes from the link's own imports (D-2792 to
+//!   D-2796); otherwise `cc`. [`native_libs`] holds the
 //!   archive's system libraries and the build resolver of E0053 (D-943).
 //! - [`linker`] finds `lld`: the one `CHEBY_LLD` names, the one embedded
 //!   in `cheby` with the feature `bundled-linker`, or one in `PATH`;
@@ -56,6 +58,9 @@ pub mod link;
 pub mod linker;
 #[cfg(test)]
 mod linker_tests;
+pub mod macho;
+#[cfg(test)]
+mod macho_tests;
 pub mod native_libs;
 pub mod object;
 pub mod program;

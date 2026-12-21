@@ -831,6 +831,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2767    | glibc 2.36 is the oldest supported; builds keep binding 2.28; smoke tests on Debian 12              |
 | D-2768    | F11.1: walks of refined values as a heap work list guided by shapes; no depth bound                 |
 | D-2769    | F11.2: the results of `@external` functions are checked after the foreign code returns              |
+| D-2792    | L3: the macOS line of `lld` alone, with `-dead_strip_dylibs`, chained fixups and macOS 13.3         |
+| D-2793    | L3: text stubs of `libSystem` written from the link's own imports                                   |
+| D-2794    | L3: libiconv's interface binds to a stub of libiconv                                                |
+| D-2795    | L3: the ad-hoc signature and `LC_UUID` are lld's, checked against their layout and derivation       |
+| D-2796    | L3: `lld` alone on macOS without `[native]` code; `cc` otherwise until L4                           |
+| D-2797    | L3: CI links every example with `lld` alone on macOS; `check-native-libs` checks the stubs          |
 
 ## Open questions
 

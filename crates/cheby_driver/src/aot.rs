@@ -253,9 +253,9 @@ fn runtime_archive(cache: &Cache) -> Result<PathBuf, Error> {
 /// the one embedded in `cheby` (D-2599), written into the cache under its
 /// hash (D-2600), else the host flavor's program in `PATH` (`ld.lld`,
 /// `ld64.lld`), else none, and `cc` links with its own linker until the
-/// lane's later packages make `lld` the only one (D-2474). On Linux an
-/// `lld` links alone, with no `cc`, unless the package has `[native]`
-/// code (D-2759).
+/// lane's later packages make `lld` the only one (D-2474). On Linux and
+/// on macOS an `lld` links alone, with no `cc`, unless the package has
+/// `[native]` code (D-2759, D-2796).
 fn linker(cache: &Cache) -> Result<Option<PathBuf>, Error> {
     let named = std::env::var_os(cheby_link::linker::LLD_VAR);
     if let Some(path) = cheby_link::linker::named_lld(named.as_deref()).map_err(link_error)? {

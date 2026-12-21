@@ -1,6 +1,16 @@
 //! The link (D-933, D-934, D-936): the module objects, the program object
 //! and the runtime archive become an executable for the host, linked by
-//! `lld` alone or by `cc` from `PATH` ([`without_cc`], D-2759).
+//! `lld` alone or by `cc` from `PATH` ([`without_cc`], D-2759, D-2796).
+//!
+//! `lld` alone on macOS on arm64, with an `lld` and no `[native]` code
+//! (D-2792 to D-2796): the objects' directory also gets
+//! `stubs/libSystem.tbd`, and `stubs/libiconv.tbd` when the link imports
+//! a name of libiconv, the text stubs that [`crate::macho`] writes from
+//! the names the objects and the archive import, and `ld64.lld` runs
+//! there on [`crate::macho::lld_flags`]'s line, with the objects, the
+//! archive and the stubs. It writes the ad-hoc signature and `LC_UUID`
+//! itself. [`link_with`] takes the line as an argument, so a link for
+//! macOS runs on any host with an `lld`.
 //!
 //! `lld` alone, on Linux with an `lld` and no `[native]` code (D-2754):
 //!
@@ -92,7 +102,7 @@ use cheby_codegen_clif::record::{CodeRecord, RecordContents, SymbolLinkage};
 use crate::glibc::{self, Arch, Library};
 use crate::linker::Flavor;
 use crate::stubs::{self, StubEntry};
-use crate::{LinkError, crt, native_libs};
+use crate::{LinkError, crt, macho, native_libs};
 
 /// The environment variables removed from `cc`'s environment (D-933).
 pub const REMOVED_VARS: [&str; 5] = ["CC", "LD", "CFLAGS", "LDFLAGS", "MACOSX_DEPLOYMENT_TARGET"];
@@ -262,17 +272,44 @@ pub fn sanitizer_args(host: LinkHost, runtime: Option<&str>) -> Vec<String> {
     }
 }
 
-/// The architecture of a link that `lld` makes alone, with no `cc`
-/// (D-2759): an `lld` was found, the host is Linux with glibc, and the
-/// link has no `[native]` code and no sanitizer's runtime, which still
-/// link through `cc` until the lane's later packages (D-2474, D-2477).
-/// `None` for a link through `cc`.
+/// The line of a link that `lld` makes alone, with no `cc` (D-2759,
+/// D-2796).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LldLine {
+    /// Linux with glibc: D-2754's line for the architecture, with the
+    /// start object and the ELF stubs.
+    Elf(Arch),
+    /// macOS on arm64: D-2792's line, with the text stubs of
+    /// [`crate::macho`].
+    MachO,
+}
+
+impl LldLine {
+    /// The host's line: macOS on arm64, or Linux with glibc on x86-64 or
+    /// aarch64; `None` on any other host.
+    #[must_use]
+    pub const fn host() -> Option<Self> {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return Some(Self::MachO);
+        }
+        match Arch::host() {
+            Some(arch) => Some(Self::Elf(arch)),
+            None => None,
+        }
+    }
+}
+
+/// The line of a link that `lld` makes alone, with no `cc` (D-2759,
+/// D-2796): an `lld` was found, the host has a line ([`LldLine::host`]),
+/// and the link has no `[native]` code and no sanitizer's runtime, which
+/// still link through `cc` until the lane's later packages (D-2474,
+/// D-2477). `None` for a link through `cc`.
 #[must_use]
-pub fn without_cc(job: &LinkJob<'_>) -> Option<Arch> {
+pub fn without_cc(job: &LinkJob<'_>) -> Option<LldLine> {
     job.lld?;
-    let arch = Arch::host()?;
+    let line = LldLine::host()?;
     (job.c_objects.is_empty() && job.libraries.is_empty() && SANITIZER_RUNTIME.is_none())
-        .then_some(arch)
+        .then_some(line)
 }
 
 /// The directory in the objects' directory that holds the stub libraries
@@ -495,15 +532,30 @@ pub(crate) fn native_object_file(index: usize) -> String {
     format!("native-{index}.o")
 }
 
-/// Links `job` into `job.output` (module documentation).
+/// Links `job` into `job.output` (module documentation): with `lld`
+/// alone on the line [`without_cc`] chooses, else with `cc`.
 ///
 /// # Errors
 ///
-/// [`LinkError::NoCc`] when `cc` cannot be started,
-/// [`LinkError::LinkFailed`] with the linker's output when it fails, and
-/// [`LinkError::Io`] when a directory or file cannot be written or the
-/// output cannot be renamed into place.
+/// As [`link_with`].
 pub fn link(job: &LinkJob<'_>) -> Result<(), LinkError> {
+    link_with(job, without_cc(job).zip(job.lld))
+}
+
+/// Links `job` into `job.output` with `alone`, `lld` alone on its line
+/// with the `lld` at its path, or with `cc` for `None` (module
+/// documentation). The line need not be the host's: a link for macOS
+/// runs on any host that has an `lld` (D-2491).
+///
+/// # Errors
+///
+/// [`LinkError::NoCc`] or [`LinkError::NoLld`] when the linker cannot
+/// be started, [`LinkError::LinkFailed`] or [`LinkError::LldFailed`]
+/// with the linker's output when it fails, [`LinkError::BadArchive`] when
+/// the archive of a link for macOS cannot be read, and [`LinkError::Io`]
+/// when a directory or file cannot be written or the output cannot be
+/// renamed into place.
+pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(), LinkError> {
     let io = |what: &str, path: &Path, e: std::io::Error| {
         LinkError::Io(format!("cannot {what} `{}`: {e}", path.display()))
     };
@@ -534,20 +586,38 @@ pub fn link(job: &LinkJob<'_>) -> Result<(), LinkError> {
         std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
         names.push(file);
     }
-    let without_cc = without_cc(job).zip(job.lld);
     let mut stub_files = Vec::new();
-    if let Some((arch, _)) = without_cc {
-        let path = objects.path.join(crt::OBJECT_NAME);
-        std::fs::write(&path, crt::start_object(arch)?).map_err(|e| io("write", &path, e))?;
-        let dir = objects.path.join(STUBS_DIR);
-        std::fs::create_dir(&dir).map_err(|e| io("create", &dir, e))?;
-        for (soname, bytes) in stub_libraries(arch, &foreign_symbols(job.objects)?) {
-            let path = dir.join(soname);
-            std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
-            stub_files.push(format!("{STUBS_DIR}/{soname}"));
+    match alone {
+        Some((LldLine::Elf(arch), _)) => {
+            let path = objects.path.join(crt::OBJECT_NAME);
+            std::fs::write(&path, crt::start_object(arch)?).map_err(|e| io("write", &path, e))?;
+            let dir = objects.path.join(STUBS_DIR);
+            std::fs::create_dir(&dir).map_err(|e| io("create", &dir, e))?;
+            for (soname, bytes) in stub_libraries(arch, &foreign_symbols(job.objects)?) {
+                let path = dir.join(soname);
+                std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
+                stub_files.push(format!("{STUBS_DIR}/{soname}"));
+            }
         }
-    } else if let Some(lld) = job.lld {
-        link_lld(&objects.path, lld)?;
+        Some((LldLine::MachO, _)) => {
+            let archive = std::fs::read(job.archive).map_err(|e| LinkError::BadArchive {
+                path: job.archive.to_owned(),
+                message: e.to_string(),
+            })?;
+            let imports = macho::imports(job.objects, job.archive, &archive)?;
+            let dir = objects.path.join(STUBS_DIR);
+            std::fs::create_dir(&dir).map_err(|e| io("create", &dir, e))?;
+            for (file, text) in macho::stubs(&imports) {
+                let path = dir.join(file);
+                std::fs::write(&path, text).map_err(|e| io("write", &path, e))?;
+                stub_files.push(format!("{STUBS_DIR}/{file}"));
+            }
+        }
+        None => {
+            if let Some(lld) = job.lld {
+                link_lld(&objects.path, lld)?;
+            }
+        }
     }
     sweep_dead(out_dir, STAGING_PREFIX);
     let staging = PrivateDir::create(out_dir, STAGING_PREFIX)?;
@@ -557,8 +627,15 @@ pub fn link(job: &LinkJob<'_>) -> Result<(), LinkError> {
         text.push_str(&String::from_utf8_lossy(&output.stderr));
         (output.status.to_string(), text)
     };
-    if let Some((arch, lld)) = without_cc {
-        let mut cmd = lld_command(arch, lld, job, &objects.path, &staged, &names, &stub_files);
+    if let Some((line, lld)) = alone {
+        let mut cmd = match line {
+            LldLine::Elf(arch) => {
+                lld_command(arch, lld, job, &objects.path, &staged, &names, &stub_files)
+            }
+            LldLine::MachO => {
+                macho::lld_command(lld, job, &objects.path, &staged, &names, &stub_files)
+            }
+        };
         let output = cmd.output().map_err(|e| LinkError::NoLld {
             lld: lld.to_owned(),
             message: e.to_string(),

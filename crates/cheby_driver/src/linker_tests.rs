@@ -1,11 +1,11 @@
 //! Tests `linker_*` of the embedded `lld` in `cheby build` (D-2599,
 //! D-2600, D-2601): a build with an embedded `lld` writes it into the
 //! cache under its hash and links with that file, and a second build
-//! writes nothing. Linux only: the stand-in for `lld` is a shell script
-//! that runs the toolchain's `rust-lld` as `ld.lld`, and macOS links with
-//! `lld` from the lane's later packages (D-2473).
+//! writes nothing. Linux and macOS: the stand-in for `lld` is a shell
+//! script that runs the toolchain's `rust-lld`, written as `ld.lld` or
+//! `ld64.lld`, and each links with `lld` alone (D-2759, D-2796).
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
@@ -62,9 +62,9 @@ fn build_001(cache: &Path, out: &Path) -> PathBuf {
 
 /// The embedded `lld` is written once, as an executable under its hash
 /// and the flavor's name, and the build links through that file, `lld`
-/// alone, which passes `-flavor gnu` first (D-2754, D-2759); a second
-/// build finds it and writes nothing; a file of another length is written
-/// again (D-2600).
+/// alone, which passes `-flavor gnu` or `-flavor darwin` first (D-2754,
+/// D-2759, D-2792); a second build finds it and writes nothing; a file of
+/// another length is written again (D-2600).
 #[test]
 fn linker_embedded_lld_is_written_once_and_links() {
     assert!(
@@ -92,7 +92,10 @@ fn linker_embedded_lld_is_written_once_and_links() {
     });
     embed_archive();
     let cache = dir.join("cache");
-    let written = cache.join("v1/linker").join(hash).join("ld.lld");
+    let written = cache
+        .join("v1/linker")
+        .join(hash)
+        .join(cheby_link::linker::Flavor::host().file_name());
 
     let run = |exe: &Path| {
         let out = std::process::Command::new(exe).output().unwrap();

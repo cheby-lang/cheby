@@ -445,6 +445,7 @@ dependencies = [
  "libc",
  "object",
  "ruzstd",
+ "twox-hash",
 ]
 
 [[package]]

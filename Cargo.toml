@@ -115,6 +115,9 @@ syn = { version = "2.0.119", default-features = false, features = ["full", "pars
 # `cargo xtask dist` writes the release archive (D-2118).
 tar = { version = "0.4", default-features = false }
 toml = { version = "1.2", features = ["preserve_order"] }
+# `cheby_link`'s tests recompute the `LC_UUID` that `ld64.lld` derives with
+# XXH3 (D-2795); `ruzstd` already depends on it.
+twox-hash = { version = "2.1.5", default-features = false }
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
 # The instruction-cache maintenance cranelift-jit itself uses; the version

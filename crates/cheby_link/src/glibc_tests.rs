@@ -522,7 +522,7 @@ fn lld_line_links_and_runs_without_cc() {
         output: &output,
         lld: Some(&lld),
     };
-    assert_eq!(link::without_cc(&job), Some(arch));
+    assert_eq!(link::without_cc(&job), Some(link::LldLine::Elf(arch)));
     link::link(&job).unwrap();
     let status = std::process::Command::new(&output).status().unwrap();
     assert_eq!(
@@ -562,8 +562,9 @@ fn lld_line_links_and_runs_without_cc() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `cheby build` link takes `lld` alone only with an `lld`, on Linux,
-/// and with no `[native]` code (D-2759); D-2754's line has D-1112's
+/// A `cheby build` link takes `lld` alone only with an `lld`, on a host
+/// with a line, Linux with glibc or macOS on arm64, and with no
+/// `[native]` code (D-2759, D-2796); D-2754's line has D-1112's
 /// flags in `lld`'s spelling, the start object first and the stubs last,
 /// each as a relative path.
 #[test]
@@ -591,7 +592,7 @@ fn lld_line_is_chosen_and_spelled() {
         None
     );
     let expected = if link::SANITIZER_RUNTIME.is_none() {
-        Arch::host()
+        link::LldLine::host()
     } else {
         None
     };
