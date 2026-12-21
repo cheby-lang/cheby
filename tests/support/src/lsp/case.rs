@@ -37,7 +37,10 @@
 //! `//> L:C name args` names the position by the compiler's 1-based line
 //! and code-point column instead, for a column that a caret cannot reach,
 //! and `//> L:C-L:C name args` a range, which may span lines.
-//! Sources stay valid Cheby either way.
+//! Sources stay valid Cheby either way. A package test's `cheby.toml`
+//! takes the same markers as TOML comments, `# ^ action …` and `#> L:C …`,
+//! and is opened as a document when it has one ([`manifest_markers`],
+//! D-2808).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -864,13 +867,28 @@ impl Marker {
 /// Returns a message for a marker with no line above it, no request
 /// name, an unknown request, or a bad `//>` position.
 pub fn markers(text: &str) -> Result<Vec<Marker>, String> {
+    markers_after(text, "//")
+}
+
+/// The markers of `text`, a manifest, written as TOML comments: `# ^ name`
+/// and `#> L:C name` (D-2808).
+///
+/// # Errors
+///
+/// As [`markers`].
+pub fn manifest_markers(text: &str) -> Result<Vec<Marker>, String> {
+    markers_after(text, "#")
+}
+
+/// The markers of `text` whose comments start with `comment`.
+fn markers_after(text: &str, comment: &str) -> Result<Vec<Marker>, String> {
     let mut out = Vec::new();
     let mut target = None;
     for (index, line) in text.split('\n').enumerate() {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let number = index.saturating_add(1);
         let trimmed = line.trim_start();
-        let Some(comment) = trimmed.strip_prefix("//") else {
+        let Some(comment) = trimmed.strip_prefix(comment) else {
             target = Some(index);
             continue;
         };
@@ -1562,6 +1580,17 @@ mod tests {
             found[0].label("src/main.cheby"),
             "src/main.cheby:2:15 hover"
         );
+    }
+
+    /// A manifest's markers are TOML comments (D-2808).
+    #[test]
+    fn manifest_markers_are_toml_comments() {
+        let found = manifest_markers("[dependencies]\nsql = \"x\"\n# ^ codeAction\n#> 1:2 hover\n")
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].line, found[0].column), (1, 2));
+        assert_eq!((found[1].line, found[1].column), (0, 1));
+        assert_eq!(manifest_markers("// ^ hover\n").unwrap().len(), 0);
     }
 
     #[test]

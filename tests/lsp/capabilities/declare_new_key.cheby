@@ -1,0 +1,15 @@
+// @decisions: D-2514, D-2805, D-2807
+// @milestone: M6
+//! A package with no `capabilities` gets the key on a new line after
+//! `version` from E0086's fix, which edits the manifest on resolve
+//! (§13.11).
+
+import std::env
+import std::io
+import std::option
+
+fn main() {
+  let home = env::get("HOME")
+  //         ^ action declare it in `cheby.toml`: `capabilities = ["env"]`
+  io::println(option::unwrap_or(home, "none"))
+}

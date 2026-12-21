@@ -1834,8 +1834,9 @@ struct EditedFile {
 ///    made ([`move_files`]), and the server is waited for again.
 /// 3. No file's last published list may show an error it did not show
 ///    before, a moved file compared at its new path, as [`new_errors`]
-///    says, and no edited file may parse with a grammar error it did not
-///    have ([`new_syntax_errors`]).
+///    says, and no edited module may parse with a grammar error it did not
+///    have ([`new_syntax_errors`]); a manifest, which is TOML, is not
+///    parsed (D-2808).
 /// 4. `textDocument/rangeFormatting` on each group of touched lines must
 ///    answer with no edit (D-1399): every group, or with
 ///    [`FixedPoint::Rename`] those that were fixed points before and still
@@ -1873,6 +1874,10 @@ pub fn check_applied(
             .paths()
             .relative(&file.uri)
             .ok_or_else(|| format!("an edit of {}, outside the package", file.uri))?;
+        // A manifest is TOML, which `cheby fmt` does not format (D-2808).
+        if !is_cheby(&path) {
+            continue;
+        }
         let mut known = Vec::new();
         let text = texts
             .get(&path)
@@ -1915,7 +1920,7 @@ pub fn check_applied(
     for (path, _, old) in &applied.changed {
         let path = now(path);
         let new = texts.get(&path).map_or("", String::as_str);
-        let added = new_syntax_errors(old, new, rules.new_errors);
+        let added = module_syntax_errors(&path, old, new, rules.new_errors);
         if !added.is_empty() {
             return Err(format!(
                 "the applied edit adds grammar errors to {path} (D-1676):\n  {}",
@@ -1955,6 +1960,24 @@ pub fn check_applied(
         }
     }
     Ok(applied)
+}
+
+/// [`new_syntax_errors`] of the file at `path`, none for a manifest, which
+/// is TOML (D-2808).
+fn module_syntax_errors(path: &str, before: &str, after: &str, allowed: &[String]) -> Vec<String> {
+    if is_cheby(path) {
+        new_syntax_errors(before, after, allowed)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether `path` names a module, which the grammar and `cheby fmt` check;
+/// a manifest is TOML, which neither reads (D-2808).
+fn is_cheby(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|e| e == "cheby")
 }
 
 /// Undoes `applied`, an edit with no move, so the next marker reads the

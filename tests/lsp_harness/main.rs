@@ -4083,7 +4083,19 @@ fn golden_session(
     let files = match (&header.checkout, header.loose) {
         (Some(checkout), _) => checkout.open.clone(),
         (None, true) => loose_sources(dir)?,
-        (None, false) => sources(dir)?,
+        (None, false) => {
+            let mut files = sources(dir)?;
+            // A manifest with markers is opened too, first, as paths sort
+            // (D-2808).
+            let manifest = std::fs::read_to_string(dir.join(parity::MANIFEST)).unwrap_or_default();
+            if !case::manifest_markers(&manifest)
+                .unwrap_or_default()
+                .is_empty()
+            {
+                files.insert(0, parity::MANIFEST.to_owned());
+            }
+            files
+        }
     };
     let mut client = start(env, dir)?;
     if let Some(settings) = &header.settings {
@@ -4319,7 +4331,9 @@ fn golden_blocks(
             .map_or_default(client::diagnostics_of);
         // A std checkout's real modules hold no markers, only its probes
         // do, so a comment of std is never read as one.
-        let markers = if header.checkout.is_none() || case::is_probe(file) {
+        let markers = if file == parity::MANIFEST {
+            case::manifest_markers(&text).map_err(|e| format!("{file}: {e}"))?
+        } else if header.checkout.is_none() || case::is_probe(file) {
             case::markers(&text).map_err(|e| format!("{file}: {e}"))?
         } else {
             Vec::new()
