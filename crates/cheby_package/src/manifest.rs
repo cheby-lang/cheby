@@ -29,6 +29,13 @@
 //!   form of `capabilities`. Two keys with one canonical URL (D-468) are
 //!   E0036. Only the root's table applies, which this crate does not
 //!   decide; every manifest's is checked (D-2499).
+//! - `[verify]`: what `cheby verify` proves (D-2541, D-2571, D-2708):
+//!   `modules`, required, a list of distinct module paths of the package
+//!   itself; `level`, `"first"` (the default) or `"strict"`; and `target`,
+//!   `"native"` or `"js"`, only at the strict level and only a target of
+//!   `targets`, by default `native` when `targets` include it. Whether a
+//!   module exists is `cheby verify`'s to say, since the manifest does not
+//!   read `src/`.
 //! - `[native]`: the package's native code (D-940, §12.5.4), `sources`
 //!   (C files by package-relative path) and `libraries` (names the linker
 //!   takes after `-l`). A source must end in `.c`, and [`Manifest::load`]
@@ -112,6 +119,9 @@ pub struct Manifest {
     /// `[doc] output`: the directory, relative to the package, where
     /// `cheby doc` writes its pages (D-2441); `None` when not given.
     pub doc_output: Option<String>,
+    /// `[verify]` (D-2541, D-2571), validated; `None` without the table,
+    /// or when the table has an error.
+    pub verify: Option<VerifyTable>,
     /// The `cheby.toml` file in the source map, for diagnostics about the
     /// package as a whole.
     pub file: FileId,
@@ -133,6 +143,44 @@ impl NativeTable {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.sources.is_empty() && self.libraries.is_empty()
+    }
+}
+
+/// The `[verify]` table of a manifest (D-2541, D-2571, D-2708): what
+/// `cheby verify` proves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyTable {
+    /// `modules`: the module paths that must verify (D-2349), in manifest
+    /// order, each a path of this package and none twice. A path may still
+    /// name no module, which `cheby verify` reports (D-2708).
+    pub modules: Vec<String>,
+    /// `level`, `first` when not given (D-2347, D-2571).
+    pub level: VerifyLevel,
+    /// The target whose integer range bounds overflow: `target`, or its
+    /// default, `native` when `targets` include it and `js` otherwise.
+    /// `None` at the first level, which proves nothing about overflow
+    /// (D-2571).
+    pub target: Option<Target>,
+}
+
+/// The level of `cheby verify` (D-2347, ADR-0098).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum VerifyLevel {
+    /// `Int` is the mathematical integers, and overflow is no obligation.
+    #[default]
+    First,
+    /// Overflow is proved impossible against the range of a target.
+    Strict,
+}
+
+impl VerifyLevel {
+    /// The spelling in `cheby.toml`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Strict => "strict",
+        }
     }
 }
 
@@ -700,7 +748,7 @@ const MEMORY_UNITS: &[(&str, u64)] = &[("KiB", 1 << 10), ("MiB", 1 << 20), ("GiB
 /// (D-444, D-940).
 const KNOWN_KEYS: &str = "`name`, `version`, `description`, `licences`, `kind`, `targets`, \
      `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, \
-     `[runtime]` and `[native]`";
+     `[runtime]`, `[native]` and `[verify]`";
 
 /// The help line of an unknown capability (D-2497).
 const CAPABILITY_NAMES: &str = "the capabilities are `\"net-connect\"`, `\"net-listen\"`, \
@@ -708,6 +756,23 @@ const CAPABILITY_NAMES: &str = "the capabilities are `\"net-connect\"`, `\"net-l
 
 /// The help line of an unknown key in `[doc]` (D-2441).
 const DOC_KEYS: &str = "the only key is `output`";
+
+/// The help line of an unknown key in `[verify]` (D-2541).
+const VERIFY_KEYS: &str = "the keys are `modules`, `level` and `target`";
+
+/// `[verify]` as written, before the package name and `targets`, which
+/// may come later in the file, are known (D-2708).
+struct RawVerify {
+    /// The span of the table's key.
+    at: Range<usize>,
+    /// `modules`, each with its span; `None` without the key.
+    modules: Option<Vec<(String, Range<usize>)>>,
+    level: VerifyLevel,
+    /// `target` with its span.
+    target: Option<(Target, Range<usize>)>,
+    /// Whether every key and value had its form.
+    ok: bool,
+}
 
 /// The help line of an unknown key in `[native]` (D-940).
 const NATIVE_KEYS: &str = "the keys are `sources` and `libraries`";
@@ -742,9 +807,11 @@ impl Reader<'_> {
         let mut main_stack = Manifest::DEFAULT_MAIN_STACK;
         let mut native = None;
         let mut doc_output = None;
+        let mut verify = None;
         for (key, value) in table {
             match key.get_ref().as_ref() {
                 "native" => native = Some((key.span(), self.native(value))),
+                "verify" => verify = self.verify(key.span(), value),
                 "name" => name = self.name(value),
                 "version" => version = self.version(value),
                 "kind" => kind = self.kind(value).unwrap_or_default(),
@@ -789,21 +856,8 @@ impl Reader<'_> {
         if let Some(name) = &name {
             self.dependency_keys(name, &dependency_keys);
         }
-        let native = match native {
-            Some((at, _)) if !targets.contains(Target::Native) => {
-                let diag = self
-                    .diag(
-                        "`[native]` is not allowed in a package that does not target `native`",
-                        at,
-                        "",
-                    )
-                    .with_help("add `\"native\"` to `targets`, or remove `[native]`");
-                self.push(diag);
-                None
-            }
-            Some((_, table)) => table,
-            None => None,
-        };
+        let native = self.native_for(native, targets);
+        let verify = verify.and_then(|raw| self.verify_table(raw, name.as_deref(), targets));
         Some(Manifest {
             name: name?,
             version: version?,
@@ -823,7 +877,217 @@ impl Reader<'_> {
             main_stack,
             native,
             doc_output,
+            verify,
             file: self.file,
+        })
+    }
+
+    /// `[native]` as read, unless the package does not target `native`,
+    /// which is an error at the table (D-940).
+    fn native_for(
+        &mut self,
+        native: Option<(Range<usize>, Option<NativeTable>)>,
+        targets: Targets,
+    ) -> Option<NativeTable> {
+        match native {
+            Some((at, _)) if !targets.contains(Target::Native) => {
+                let diag = self
+                    .diag(
+                        "`[native]` is not allowed in a package that does not target `native`",
+                        at,
+                        "",
+                    )
+                    .with_help("add `\"native\"` to `targets`, or remove `[native]`");
+                self.push(diag);
+                None
+            }
+            Some((_, table)) => table,
+            None => None,
+        }
+    }
+
+    /// Reads the keys of `[verify]` (D-2541): `modules`, a list of strings,
+    /// `level` and `target`, and no other key. Their meaning is checked by
+    /// [`Reader::verify_table`] once the package's name and targets are
+    /// known.
+    fn verify(&mut self, at: Range<usize>, value: &Spanned<DeValue<'_>>) -> Option<RawVerify> {
+        let Some(table) = value.get_ref().as_table() else {
+            self.wrong_type(value, "`verify`", "a table");
+            return None;
+        };
+        let mut raw = RawVerify {
+            at,
+            modules: None,
+            level: VerifyLevel::First,
+            target: None,
+            ok: true,
+        };
+        for (key, value) in table {
+            match key.get_ref().as_ref() {
+                "modules" => {
+                    let Some(items) = value.get_ref().as_array() else {
+                        self.wrong_type(value, "`modules`", "a list of module paths");
+                        // Written, so not missing: one error is enough.
+                        raw.modules = Some(Vec::new());
+                        raw.ok = false;
+                        continue;
+                    };
+                    let mut modules = Vec::with_capacity(items.len());
+                    for item in items {
+                        if let Some(text) = item.get_ref().as_str() {
+                            modules.push((text.to_owned(), item.span()));
+                        } else {
+                            self.wrong_type(item, "a module path", "a string");
+                            raw.ok = false;
+                        }
+                    }
+                    raw.modules = Some(modules);
+                }
+                "level" => match value.get_ref().as_str() {
+                    Some("first") => raw.level = VerifyLevel::First,
+                    Some("strict") => raw.level = VerifyLevel::Strict,
+                    Some(other) => {
+                        let diag = self
+                            .diag(
+                                format!("unknown level `{}`", other.escape_debug()),
+                                value.span(),
+                                "",
+                            )
+                            .with_help("the levels are `\"first\"` and `\"strict\"`");
+                        self.push(diag);
+                        raw.ok = false;
+                    }
+                    None => {
+                        self.wrong_type(value, "`level`", "a string");
+                        raw.ok = false;
+                    }
+                },
+                "target" => match value
+                    .get_ref()
+                    .as_str()
+                    .map(|text| (text, Target::parse(text)))
+                {
+                    Some((_, Some(target))) => raw.target = Some((target, value.span())),
+                    Some((text, None)) => {
+                        let diag = self
+                            .diag(
+                                format!("unknown target `{}`", text.escape_debug()),
+                                value.span(),
+                                "",
+                            )
+                            .with_help("the targets are `\"native\"` and `\"js\"`");
+                        self.push(diag);
+                        raw.ok = false;
+                    }
+                    None => {
+                        self.wrong_type(value, "`target`", "a string");
+                        raw.ok = false;
+                    }
+                },
+                other => {
+                    let diag = self
+                        .diag(
+                            format!("unknown key `{other}` in `[verify]`"),
+                            key.span(),
+                            "unknown key",
+                        )
+                        .with_help(VERIFY_KEYS);
+                    self.push(diag);
+                    raw.ok = false;
+                }
+            }
+        }
+        Some(raw)
+    }
+
+    /// Checks what `[verify]` means for the package `name` with
+    /// `targets` (D-2571, D-2708): `modules` is there, and each is a module
+    /// path of this package, named once; `target` comes only with the
+    /// strict level and names one of `targets`. Returns the table when it
+    /// has no error, with `target`'s default filled in.
+    fn verify_table(
+        &mut self,
+        raw: RawVerify,
+        name: Option<&str>,
+        targets: Targets,
+    ) -> Option<VerifyTable> {
+        let mut ok = raw.ok;
+        let Some(written) = raw.modules else {
+            let diag = self
+                .diag("`[verify]` has no `modules`", raw.at, "")
+                .with_help(
+                    "name the modules that must verify, such as `modules = [\"app::billing\"]`",
+                );
+            self.push(diag);
+            return None;
+        };
+        let mut modules: Vec<String> = Vec::with_capacity(written.len());
+        for (text, at) in written {
+            let segments: Vec<&str> = text.split("::").collect();
+            if !segments.iter().all(|segment| is_valid_name(segment)) {
+                let diag = self
+                    .diag(
+                        format!("`{}` is not a module path", text.escape_debug()),
+                        at,
+                        "",
+                    )
+                    .with_help(
+                        "a module path is the package's name and module names, joined by `::`, \
+                         such as `app::billing`",
+                    );
+                self.push(diag);
+                ok = false;
+            } else if let Some(name) = name
+                && segments.first() != Some(&name)
+            {
+                let diag = self
+                    .diag(format!("`{text}` is not a module of this package"), at, "")
+                    .with_help(format!(
+                        "`modules` names modules of `{name}`, whose paths start with `{name}`"
+                    ));
+                self.push(diag);
+                ok = false;
+            } else if modules.contains(&text) {
+                let diag = self.diag(format!("`{text}` is named twice in `modules`"), at, "");
+                self.push(diag);
+                ok = false;
+            } else {
+                modules.push(text);
+            }
+        }
+        let target = match (raw.level, raw.target) {
+            (VerifyLevel::First, None) => None,
+            (VerifyLevel::First, Some((_, at))) => {
+                let diag = self
+                    .diag("`target` is allowed only with `level = \"strict\"`", at, "")
+                    .with_help(
+                        "the first level proves nothing about overflow, so it has no target; \
+                         remove `target`, or add `level = \"strict\"`",
+                    );
+                self.push(diag);
+                ok = false;
+                None
+            }
+            (VerifyLevel::Strict, Some((target, at))) => {
+                if !targets.contains(target) {
+                    let diag = self
+                        .diag(format!("the package does not target `{target}`"), at, "")
+                        .with_help(format!(
+                            "add `\"{target}\"` to `targets`, or verify against a target the \
+                             package has"
+                        ));
+                    self.push(diag);
+                    ok = false;
+                }
+                Some(target)
+            }
+            (VerifyLevel::Strict, None) if targets.contains(Target::Native) => Some(Target::Native),
+            (VerifyLevel::Strict, None) => Some(Target::Js),
+        };
+        ok.then_some(VerifyTable {
+            modules,
+            level: raw.level,
+            target,
         })
     }
 
