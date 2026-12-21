@@ -4753,3 +4753,15 @@ Goal: design the fix of D-1321's two limits with H1's model, say what changes in
 Open:
 
 - Whether a release toolchain's debug builds check for leaks. D-029's "in debug mode" became a toolchain built with debug assertions (D-458), before `--release` made a profile, so the release archives' users get no report. _Proposed:_ count live objects in the runtime archive of every toolchain's debug profile, if the cost on the allocation path is small.
+
+## 2026-12-21: A CI guard for the scheduler's model
+
+Goal: keep the TLA+ model of the scheduler (D-2614) from drifting away from the Rust code it describes.
+
+- **D-2668 A CI guard ties the scheduler's model to its code**: M6 gains package H9. A checked list names, for each action of the TLA+ model of the scheduler, the Rust functions it models, and CI fails when one of those functions changes in a commit that does not also change the model's files. Why: the model is written by hand, and nothing else notices when the code it describes moves on, so it could keep passing while it describes old code. The user asked for the guard. Rejected: trace validation, which checks recorded runs of the real scheduler against the model, as too large for M6. Extends D-2614.
+
+Open:
+
+- How the guard names a function so that a moved or renamed function is noticed too (H9).
+
+Plan: H9 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.

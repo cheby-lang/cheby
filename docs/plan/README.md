@@ -777,6 +777,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2617    | Mutations and D-1321's limits are model checks that must fail                                       |
 | D-2656    | The model checks H2's fix of D-1321's limits under `Fix`, in four checks that must pass             |
 | D-2657    | H3 splits into H3.1 to H3.4: the pin, the monitor's move, the pool, and the documents               |
+| D-2668    | A CI guard fails when a function the scheduler's model names changes alone                          |
 
 ## Open questions
 
