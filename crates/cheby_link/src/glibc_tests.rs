@@ -7,7 +7,9 @@
 
 use std::collections::BTreeSet;
 
-use ::object::read::elf::{Dyn as _, ElfFile64, FileHeader as _, Sym as _};
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+use ::object::read::elf::Dyn as _;
+use ::object::read::elf::{ElfFile64, FileHeader as _, Sym as _};
 use ::object::{Endianness, Object as _, ObjectSection as _, ObjectSymbol as _, SymbolIndex, elf};
 
 use crate::glibc::{self, Arch, Library, STUB_SYMBOLS, at_floor, stub_symbol};
@@ -277,6 +279,7 @@ fn rust_lld() -> std::path::PathBuf {
 
 /// One function or datum of the test program: its section, name,
 /// global or not, bytes and relocations `(offset, type, target, addend)`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 type Part = (
     &'static str,
     &'static str,
@@ -290,6 +293,7 @@ type Part = (
 /// another object, which x86-64's `main` reaches through
 /// `R_X86_64_PLT32`, as Cranelift's non-PIC code reaches colocated data
 /// (D-913).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn test_program(arch: Arch) -> (Vec<Part>, ::object::Architecture, elf::RelocationType) {
     match arch {
         Arch::X86_64 => (
@@ -352,6 +356,7 @@ fn test_program(arch: Arch) -> (Vec<Part>, ::object::Architecture, elf::Relocati
 
 /// The objects of [`test_program`]: the code with its `.init_array`,
 /// and `cell` alone in another object.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn test_objects(arch: Arch) -> Vec<(String, Vec<u8>)> {
     use ::object::write::{Object, Relocation, Symbol, SymbolSection};
     use ::object::{RelocationFlags, SectionKind, SymbolFlags, SymbolKind, SymbolScope};
@@ -453,6 +458,7 @@ fn test_objects(arch: Arch) -> Vec<(String, Vec<u8>)> {
 }
 
 /// The executable's needed libraries and the versions it needs of each.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn needs(exe: &[u8]) -> (Vec<String>, Vec<(String, String)>) {
     let file = ElfFile64::<Endianness>::parse(exe).unwrap();
     let endian = file.endian();

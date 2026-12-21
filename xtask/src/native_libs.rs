@@ -228,6 +228,10 @@ fn stubs(archive: &Path) -> Result<usize, String> {
 /// No stubs off Linux with glibc: macOS's come with the lane's next
 /// package, and Windows has none (D-2473).
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the version on Linux with glibc, which can fail"
+)]
 fn stubs(_archive: &Path) -> Result<usize, String> {
     Ok(0)
 }

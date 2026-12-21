@@ -275,7 +275,8 @@ fn check(executable: &Path) -> Result<(), String> {
     let output = child
         .wait_with_output()
         .map_err(|e| format!("cannot run {}: {e}", executable.display()))?;
-    let text = String::from_utf8_lossy(&output.stdout);
+    // Z3 ends its lines with `\r\n` on Windows, which `cheby verify` accepts too.
+    let text = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
     let expected = format!("(:version \"{Z3_VERSION}\")\nunsat");
     if output.status.success() && text.trim() == expected {
         Ok(())
