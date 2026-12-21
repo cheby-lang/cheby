@@ -613,6 +613,7 @@ test "mul is times as a function" {
 
 ```cheby
 pub fn div(a: Int, b: Int) -> Int
+  requires b != 0
 ```
 
 Returns `a / b`, truncated toward zero (D-069). It makes `Int` satisfy `Div` (§8.7).
@@ -632,6 +633,7 @@ test "div truncates toward zero" {
 
 ```cheby
 pub fn rem(a: Int, b: Int) -> Int
+  requires b != 0
 ```
 
 Returns `a % b`, the remainder of `div`, with the sign of `a` (D-092). It makes `Int` satisfy `Rem` (§8.7, D-2105).
@@ -652,6 +654,7 @@ test "rem keeps the sign of the dividend" {
 
 ```cheby
 pub fn floor_div(a: Int, b: Int) -> Int
+  requires b != 0
 ```
 
 Returns `a / b` rounded toward negative infinity (D-1056). It differs from `div` only when the division is not exact and `a` and `b` have different signs, where it is one less. With `modulo`, `a == int::floor_div(a, b) * b + int::modulo(a, b)` for every `a` and every `b` other than 0.
@@ -681,6 +684,7 @@ test "floor_div equals div when the signs agree or the division is exact" {
 
 ```cheby
 pub fn modulo(a: Int, b: Int) -> Int
+  requires b != 0
 ```
 
 Returns the remainder of `floor_div`, which is 0 or has the sign of `b` (D-1056). For a positive `b` it is from 0 to `b - 1`, so `int::modulo(index, length)` wraps an index around a sequence in both directions. It differs from `rem` only when the remainder is not 0 and `a` and `b` have different signs, where it is `rem(a, b) + b`.

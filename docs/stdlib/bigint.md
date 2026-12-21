@@ -272,13 +272,15 @@ test "operators work on BigInt" {
 
 ```cheby
 pub fn div(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
 pub fn rem(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
 ```
 
 Return `a / b` rounded toward zero and its remainder, which has the sign of `a`, as `/` and `%` do on `Int`. They make `BigInt` satisfy `Div` and `Rem` (D-069, D-092, D-2105, D-2108).
 
 - **Requires:** `b` is not zero (D-2341).
-- **Panics:** `division by zero` when `b` is zero, as `/` and `%` do on `Int`. The panic is located where `/` or `%` on `Int` would be, at the start of the operator expression, or at the place of a call of `div` or `rem`. Through a `Div` or `Rem` bound it is located in the standard library (§11.6, D-2520).
+- **Panics:** when `b` is zero. A call of `div` or `rem` by name fails the **Requires** line, located at the start of the path that names the function (D-2787). `/` and `%` check no clause and panic with `division by zero`, as they do on `Int`, located where `/` or `%` on `Int` would be, at the start of the operator expression. Through a `Div` or `Rem` bound or a function value the panic is `division by zero` too, located in the standard library (§11.6, D-2520).
 
 ```cheby
 test "div truncates and rem keeps the dividend's sign" {
@@ -297,13 +299,15 @@ test "div truncates and rem keeps the dividend's sign" {
 
 ```cheby
 pub fn floor_div(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
 pub fn modulo(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
 ```
 
 Return `a / b` rounded toward negative infinity and its remainder, which has the sign of `b`, as in `std::int` (D-1056, D-2108).
 
 - **Requires:** `b` is not zero (D-2341).
-- **Panics:** `division by zero` when `b` is zero, located at the place of the call (D-2520).
+- **Panics:** when `b` is zero. A call by name fails the **Requires** line, and a call through a function value panics with `division by zero`, each located at the place of the call (D-2520, D-2787).
 
 ```cheby
 test "floor_div and modulo round toward negative infinity" {

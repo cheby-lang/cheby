@@ -94,7 +94,9 @@ pub fn lazy_unwrap_or<T>(o: Option<T>, default: fn() -> T) -> T {
 /// Returns the value of a `Some`, and panics with `message` on `None`
 /// (D-1646). Through `@std_call_site`, the compiler calls `expect_at` in
 /// its place with the place where it is named, so the panic reports the
-/// caller's location and no program reaches this body (D-1647, D-1630).
+/// caller's location and no program reaches this body (D-1647, D-1630). A
+/// call checks the `requires` clause first, so on `None` it fails as a
+/// precondition with `message` (D-2341, D-2787, D-2788).
 ///
 /// ```cheby
 /// import std::list
@@ -103,7 +105,9 @@ pub fn lazy_unwrap_or<T>(o: Option<T>, default: fn() -> T) -> T {
 /// assert option::expect(Some("text"), "no text") == "text"
 /// ```
 @std_call_site(expect_at)
-pub fn expect<T>(o: Option<T>, message: String) -> T {
+pub fn expect<T>(o: Option<T>, message: String) -> T
+  requires is_some(o) as message
+{
   let _ = (o, message)
   panic as "the compiler did not replace this call of `option::expect` (D-1630)"
 }

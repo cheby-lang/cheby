@@ -1,6 +1,6 @@
 // @mode: run-fail
-// @decisions: D-1629, D-1647
-//! In a pipe stage, the panic of `option::expect` is located at the
+// @decisions: D-1629, D-1647, D-2787
+//! In a pipe stage, the failed precondition of `option::expect` is located at the
 //! stage's path, on its own line, not at the start of the chain (§4.8,
 //! §11.6).
 

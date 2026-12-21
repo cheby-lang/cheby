@@ -935,7 +935,8 @@ test "a bound names an operator interface" {
 // a golden pins moves (D-1603).
 
 /// Returns every run of `n` adjacent elements of `xs`, in order, and `[]`
-/// when `n` exceeds the length. It panics when `n` is below 1 (D-1607).
+/// when `n` exceeds the length. Its `requires` clause rejects an `n` below
+/// 1 at the call (D-1607, D-2341).
 ///
 /// ```cheby
 /// assert list::windows([1, 2, 3, 4], 2) == [[1, 2], [2, 3], [3, 4]]
@@ -943,7 +944,10 @@ test "a bound names an operator interface" {
 /// assert list::windows([1, 2, 3], 4) == []
 /// assert list::windows(list::new::<Int>(), 1) == []
 /// ```
-pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>> {
+pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>>
+  requires n >= 1
+{
+  // A call through a function value skips the `requires` clause (D-2331).
   guard n >= 1 else {
     panic as "list::windows needs a size of at least 1"
   }
@@ -958,7 +962,8 @@ pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>> {
 }
 
 /// Returns `xs` cut into runs of `n` elements from the front, the last of
-/// which may be shorter. It panics when `n` is below 1 (D-1607).
+/// which may be shorter. Its `requires` clause rejects an `n` below 1 at the
+/// call (D-1607, D-2341).
 ///
 /// ```cheby
 /// assert list::chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
@@ -966,7 +971,10 @@ pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>> {
 /// assert list::chunks([1, 2], 5) == [[1, 2]]
 /// assert list::chunks(list::new::<Int>(), 3) == []
 /// ```
-pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>> {
+pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>>
+  requires n >= 1
+{
+  // A call through a function value skips the `requires` clause (D-2331).
   guard n >= 1 else {
     panic as "list::chunks needs a size of at least 1"
   }
@@ -1019,7 +1027,8 @@ pub fn pairs<T>(xs: List<T>) -> List<(T, T)> {
 /// Returns every choice of `k` elements of `xs`, keeping their order, in
 /// lexicographic order of the positions. Equal elements are not merged.
 /// `combinations(xs, 0)` is `[[]]`, a `k` beyond the length gives `[]`,
-/// and a negative `k` panics (D-1609).
+/// and the `requires` clause rejects a negative `k` at the call (D-1609,
+/// D-2341).
 ///
 /// ```cheby
 /// assert list::combinations([1, 2, 3], 2) == [[1, 2], [1, 3], [2, 3]]
@@ -1028,7 +1037,10 @@ pub fn pairs<T>(xs: List<T>) -> List<(T, T)> {
 /// assert list::combinations([1, 2], 3) == []
 /// assert list::combinations([5, 5], 1) == [[5], [5]]
 /// ```
-pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>> {
+pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>>
+  requires k >= 0
+{
+  // A call through a function value skips the `requires` clause (D-2331).
   guard k >= 0 else {
     panic as "list::combinations needs a size of at least 0"
   }
