@@ -53,7 +53,7 @@ const TEXT: u16 = 1;
 const DATA: u16 = 2;
 const DYNSYM: u32 = 3;
 const DYNSTR: u32 = 4;
-const SECTION_COUNT: u16 = 9;
+const SECTION_COUNT: usize = 9;
 const SHSTRTAB: u16 = 8;
 
 /// The stub of `library` for `arch`, defining `entries` (module
@@ -61,6 +61,10 @@ const SHSTRTAB: u16 = 8;
 /// versions in their numeric order after the base version, whatever order
 /// they come in.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one file written in order: its tables, then one header per section"
+)]
 pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<u8> {
     let soname = library.soname(arch);
     let mut entries: Vec<&StubEntry> = entries.iter().collect();
@@ -125,8 +129,8 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
             )
             .collect();
     let verdef_count = u32::try_from(definitions.len()).unwrap_or(u32::MAX);
-    for (position, &(flags, index, name, offset)) in definitions.iter().enumerate() {
-        let last = position + 1 == definitions.len();
+    for (position, &(flags, index, name, offset)) in (1_usize..).zip(&definitions) {
+        let last = position == definitions.len();
         verdef.extend(1_u16.to_le_bytes());
         verdef.extend(flags.to_le_bytes());
         verdef.extend(index.to_le_bytes());
@@ -162,10 +166,8 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
     // section header table.
     let mut out = vec![0_u8; 64];
     let place = |out: &mut Vec<u8>, bytes: &[u8], align: usize| -> u64 {
-        while out.len() % align != 0 {
-            out.push(0);
-        }
-        let offset = out.len() as u64;
+        out.resize(out.len().next_multiple_of(align), 0);
+        let offset = len64(out);
         out.extend(bytes);
         offset
     };
@@ -176,7 +178,7 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
     let dynamic_offset = place(&mut out, &dynamic, 8);
     let shstrtab_offset = place(&mut out, &shstrtab.bytes, 1);
     let end = place(&mut out, &[], 8);
-    let headers: [SectionHeader; SECTION_COUNT as usize] = [
+    let headers: [SectionHeader; SECTION_COUNT] = [
         SectionHeader::default(),
         SectionHeader {
             name: names[0],
@@ -200,7 +202,7 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
             kind: SHT_DYNSYM,
             flags: SHF_ALLOC,
             offset: dynsym_offset,
-            size: dynsym.len() as u64,
+            size: len64(&dynsym),
             link: DYNSTR,
             // The first global symbol: only the null symbol is local.
             info: 1,
@@ -212,7 +214,7 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
             kind: SHT_STRTAB,
             flags: SHF_ALLOC,
             offset: dynstr_offset,
-            size: dynstr.bytes.len() as u64,
+            size: len64(&dynstr.bytes),
             align: 1,
             ..SectionHeader::default()
         },
@@ -221,7 +223,7 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
             kind: SHT_GNU_VERSYM,
             flags: SHF_ALLOC,
             offset: versym_offset,
-            size: versym.len() as u64,
+            size: len64(&versym),
             link: DYNSYM,
             align: 2,
             entry_size: 2,
@@ -232,7 +234,7 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
             kind: SHT_GNU_VERDEF,
             flags: SHF_ALLOC,
             offset: verdef_offset,
-            size: verdef.len() as u64,
+            size: len64(&verdef),
             link: DYNSTR,
             info: verdef_count,
             align: 4,
@@ -243,7 +245,7 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
             kind: SHT_DYNAMIC,
             flags: SHF_ALLOC | SHF_WRITE,
             offset: dynamic_offset,
-            size: dynamic.len() as u64,
+            size: len64(&dynamic),
             link: DYNSTR,
             align: 8,
             entry_size: 16,
@@ -253,7 +255,7 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
             name: names[7],
             kind: SHT_STRTAB,
             offset: shstrtab_offset,
-            size: shstrtab.bytes.len() as u64,
+            size: len64(&shstrtab.bytes),
             align: 1,
             ..SectionHeader::default()
         },
@@ -279,10 +281,19 @@ pub fn stub_library(library: Library, arch: Arch, entries: &[StubEntry]) -> Vec<
     header.extend(0_u16.to_le_bytes());
     header.extend(0_u16.to_le_bytes());
     header.extend(64_u16.to_le_bytes());
-    header.extend(SECTION_COUNT.to_le_bytes());
+    header.extend(
+        u16::try_from(SECTION_COUNT)
+            .unwrap_or(u16::MAX)
+            .to_le_bytes(),
+    );
     header.extend(SHSTRTAB.to_le_bytes());
     out.splice(0..64, header);
     out
+}
+
+/// The length of `bytes` as a file's offsets and sizes hold it.
+fn len64(bytes: &[u8]) -> u64 {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
 /// A string table: a leading NUL, then each name once.

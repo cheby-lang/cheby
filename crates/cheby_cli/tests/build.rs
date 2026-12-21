@@ -401,7 +401,7 @@ fn build_without_cc() {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&poison, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();

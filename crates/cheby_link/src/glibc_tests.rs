@@ -224,8 +224,8 @@ fn crt_object_reads_back() {
                 assert!(symbol.is_local());
             }
         }
-        let defines: BTreeSet<String> = crt::DEFINES.iter().map(|&n| n.to_owned()).collect();
-        assert_eq!(defined, defines);
+        let start_code: BTreeSet<String> = crt::DEFINES.iter().map(|&n| n.to_owned()).collect();
+        assert_eq!(defined, start_code);
         let mut imports: BTreeSet<String> = crt::IMPORTS.iter().map(|&n| n.to_owned()).collect();
         imports.extend(["main", "__init_array_start", "__init_array_end"].map(str::to_owned));
         assert_eq!(imported, imports);
@@ -410,11 +410,7 @@ fn test_objects(arch: Arch) -> Vec<(String, Vec<u8>)> {
             .unwrap();
         }
     }
-    let array = code.add_section(
-        Vec::new(),
-        b".init_array".to_vec(),
-        SectionKind::Data,
-    );
+    let array = code.add_section(Vec::new(), b".init_array".to_vec(), SectionKind::Data);
     code.section_mut(array).flags = ::object::SectionFlags::Elf {
         sh_type: elf::SHT_INIT_ARRAY,
         sh_flags: elf::SectionFlags(elf::SHF_ALLOC.0 | elf::SHF_WRITE.0),
@@ -578,7 +574,10 @@ fn lld_line_is_chosen_and_spelled() {
     let libraries = vec!["sqlite3".to_owned()];
     let lld = std::path::Path::new("/cache/v1/linker/0/ld.lld");
     assert_eq!(link::without_cc(&job(&objects, None, &[])), None);
-    assert_eq!(link::without_cc(&job(&objects, Some(lld), &libraries)), None);
+    assert_eq!(
+        link::without_cc(&job(&objects, Some(lld), &libraries)),
+        None
+    );
     let expected = if link::SANITIZER_RUNTIME.is_none() {
         Arch::host()
     } else {

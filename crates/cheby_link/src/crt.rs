@@ -469,7 +469,7 @@ pub fn start_object(arch: Arch) -> Result<Vec<u8>, LinkError> {
         object.add_symbol(Symbol {
             name: function.name.as_bytes().to_vec(),
             value: 0,
-            size: function.bytes.len() as u64,
+            size: u64::try_from(function.bytes.len()).unwrap_or(u64::MAX),
             kind,
             scope,
             weak: false,
