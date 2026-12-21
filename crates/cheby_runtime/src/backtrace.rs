@@ -584,10 +584,10 @@ fn as_display(location: &locate::Location) -> &dyn fmt::Display {
 
 /// Whether code outside Cheby code that `fiber`'s walk reaches is an entry
 /// thunk: the fiber is an entry's root (a host waits for its outcome) and
-/// no kernel callback is on its stack (D-687), whose trampoline would be
+/// no kernel callback is on its stack (D-526), whose trampoline would be
 /// reached first. A spawned fiber starts in a trampoline (D-526).
 fn entry_base(fiber: &ExecCtx) -> bool {
-    fiber.outcome().is_some() && !fiber.sched.pinned()
+    fiber.outcome().is_some() && !fiber.sched.in_callback()
 }
 
 /// The backtrace of a panic raised on `fiber` from `start`, whose report's

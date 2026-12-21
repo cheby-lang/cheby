@@ -468,13 +468,13 @@ mod tests {
             let same = unsafe { crate::helpers::cheby_rt_equal(ptr, inside, other, 0) };
             let flag = flag_of(ctx);
             // `callback::call` left the callback depth as it found it.
-            let pinned = ctx.sched.pinned();
+            let in_callback = ctx.sched.in_callback();
             // SAFETY: the test's references.
             unsafe {
                 rc::drop(inside);
                 rc::drop(other);
             }
-            (same, flag, pinned)
+            (same, flag, in_callback)
         });
         assert_eq!(ran.value, (false, unwind_flag::PANIC, false));
         assert_eq!(report(&ran.outcome).kind, PanicKind::Assert);

@@ -19,7 +19,7 @@ Rules that hold across the crate:
 - `tls.rs` is the only module that declares thread-locals, and every access goes through an `#[inline(never)]` accessor, because a fiber may migrate between threads across a switch (D-686).
 - Objects and bytes are counted per accounting domain, and debug builds fail a run with status 102 when objects leak (D-445, D-458, D-691). `CHEBY_RT_POISON=1` poisons freed objects, and `CHEBY_RT_STATS=1` turns on the counters of in-place updates (D-635, D-768).
 - A runtime kind that declares a `CustomKind::shape` must describe exactly what its `size` and `children` compute, and a kind with a finalizer or a handle kind declares none. Debug builds check the shape on every free (D-907).
-- A fiber suspends only through `park`, which releases the lock it holds after the switch, so no lock, borrow or thread-local pointer lives across a switch (D-687).
+- A fiber suspends only through `park`, which releases the lock it holds after the switch, so no lock, borrow or thread-local pointer lives across a switch (D-2652).
 
 ## Layout
 

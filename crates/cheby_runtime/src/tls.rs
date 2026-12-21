@@ -10,10 +10,11 @@
 //! inlined recomputes the address at every call, and pointers read from
 //! thread-locals pass through [`std::hint::black_box`].
 //!
-//! The rules for callers (D-686, D-687):
+//! The rules for callers (D-686, D-2652):
 //!
 //! - nothing derived from a thread-local (a pointer, a `RefCell` borrow)
-//!   lives across a fiber switch;
+//!   lives across a fiber switch, a kernel's call of a closure included,
+//!   since the fiber may resume on another thread there too;
 //! - the closures given to `with_*` never suspend the fiber.
 //!
 //! The thread-locals:

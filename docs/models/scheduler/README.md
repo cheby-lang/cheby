@@ -1,6 +1,6 @@
 # The scheduler's TLA+ model
 
-`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616). The constant `Fix` turns on H2's fix of D-1321's limits, which the code does not have yet (D-2652 to D-2656).
+`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616). The constant `Fix` turns on H2's fix of D-1321's limits (D-2652 to D-2656). The code has its first part, no pins, since H3.1 (D-2697), and not yet the monitor's move or the pool without a cap.
 
 Run every check, or the ones whose name contains a filter:
 
@@ -51,7 +51,7 @@ A check's first line says what TLC must find. The command fails when a pass chec
 | `fix-pool-cap`             | pass                          | `limit-pool-cap` with the fix: with no cap, b's job starts a thread of its own; only `Progress`, for time  |
 | `fix-pool-refused`         | pass                          | `limit-pool-refused` with the fix: a refused job runs alone, inline; only `Progress`, for time             |
 
-Every check but the four `fix-` ones sets `Fix = FALSE`, the protocol of the code as it is (D-2656). Each scenario has two workers, the smallest runtime where a fiber can be stolen and can wait behind a blocked worker, and two or three fibers. The checks do not use symmetry, which TLC does not support for liveness.
+Every check but the four `fix-` ones sets `Fix = FALSE`, the protocol of the code before H3 (D-2656). Of their scenarios only `limit-pinned`'s takes a pin, so the others describe the code without pins as well (D-2697). Each scenario has two workers, the smallest runtime where a fiber can be stolen and can wait behind a blocked worker, and two or three fibers. The checks do not use symmetry, which TLC does not support for liveness.
 
 ## What D-1321's limits look like in the model
 

@@ -82,16 +82,6 @@ impl Parker {
         }
     }
 
-    /// Blocks the calling worker until [`Parker::unpark`] on the condition
-    /// variable only, never in the poller: a retiring worker that waits for
-    /// its pinned fibers (D-687, D-689) leaves the poller to the live
-    /// workers. Returns at once if notified since the last park.
-    pub(super) fn park_aside(&self) {
-        if !self.take_notified() {
-            self.park_condvar();
-        }
-    }
-
     /// Consumes a notification made since the last park, if any.
     fn take_notified(&self) -> bool {
         self.state

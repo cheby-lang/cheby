@@ -15,8 +15,8 @@
 //!   [`Idle::transition_worker_from_searching`] say whether it was the last
 //!   one). That closes the race between a push that saw a searcher and the
 //!   searcher giving up.
-//! - **Targeted wakeups.** Work that only one worker may run (a pinned
-//!   fiber, D-687) wakes that worker with [`Idle::unpark_specific`]; a
+//! - **Targeted wakeups.** Work sent to one worker (a fiber the migration
+//!   stress mode moves, D-1320) wakes that worker with [`Idle::unpark_specific`]; a
 //!   worker that finds such work after it registered as parked takes itself
 //!   back with [`Idle::unpark_self`].
 //!

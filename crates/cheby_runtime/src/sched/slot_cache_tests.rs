@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use super::testing::{Mailbox, entry_check, root, runtime, scaled, spawn, start_root};
 use super::worker::life;
-use super::{AfterSwitch, Shared, leave_callback, park};
+use super::{AfterSwitch, Shared, park};
 use crate::ctx::ExecCtx;
 use crate::entry::EntryOutcome;
 
@@ -251,11 +251,13 @@ fn slot_cache_is_empty_after_a_halt() {
 /// slots that worker's cache held.
 const NO_REPORT: u64 = u64::MAX;
 
-/// D-825, D-795, D-687: a worker that retires drains its
+/// D-825, D-795: a worker that retires drains its
 /// cache before its slot is marked `DEAD` (a thread started there later
-/// would use the cache). A fiber pinned to the other worker spawns into
-/// that worker's runnext slot, which no thief takes, so the spawned fiber
-/// is retired there and its slot cached; then that worker is retired.
+/// would use the cache). A fiber on the other worker spawns into that
+/// worker's runnext slot, which no thief takes, so the spawned fiber is
+/// retired there and its slot cached; then that worker is retired. The
+/// root keeps its own worker busy meanwhile, so the fiber, once woken,
+/// resumes on the other worker too.
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_is_drained_when_its_worker_retires() {
@@ -278,8 +280,6 @@ fn slot_cache_is_drained_when_its_worker_retires() {
                     Arc::clone(&cached_at),
                 );
                 spawn(me, false, move |fiber| {
-                    // Pinned, so it stays on this worker while it waits.
-                    fiber.sched.enter_callback();
                     let ended = Arc::new(Mailbox::default());
                     {
                         let ended = Arc::clone(&ended);
@@ -287,7 +287,6 @@ fn slot_cache_is_drained_when_its_worker_retires() {
                     }
                     ended.receive(fiber);
                     cached_at.store(cached_here(&shared, fiber), Ordering::SeqCst);
-                    leave_callback(fiber);
                     report.store(fiber.sched.worker(), Ordering::SeqCst);
                 });
             }
@@ -306,7 +305,7 @@ fn slot_cache_is_drained_when_its_worker_retires() {
     };
     assert_ne!(
         word, NO_REPORT,
-        "the pinned fiber did not run on the other worker"
+        "the spawned fiber did not run on the other worker"
     );
     let index = usize::try_from(word).unwrap();
     assert!(

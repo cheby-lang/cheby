@@ -191,8 +191,7 @@ impl Sample {
 /// asked. Called with no gate held. The life word and the stop flag are
 /// read last, right before the request: a retirement or a stop that comes
 /// after them finds the worker still parked, and the worker reads both
-/// again before it trims, so only a wake reaches it. A retiring worker
-/// waiting for its pinned fibers takes that wake as its loop takes any.
+/// again before it trims, so only a wake reaches it.
 #[cfg_attr(
     not(test),
     expect(unused_variables, reason = "only the tests' probe reads them")
