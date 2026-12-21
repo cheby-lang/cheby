@@ -781,6 +781,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2656    | The model checks H2's fix of D-1321's limits under `Fix`, in four checks that must pass             |
 | D-2657    | H3 splits into H3.1 to H3.4: the pin, the monitor's move, the pool, and the documents               |
 | D-2668    | A CI guard fails when a function the scheduler's model names changes alone                          |
+| D-2669    | `cheby verify --check` proves from an empty cache                                                   |
+| D-2670    | F21: tests that try to make a line of `cheby.proofs` stale                                          |
+| D-2671    | `requires` clauses that cannot hold are an error of `cheby verify`                                  |
+| D-2672    | `cheby verify --mutate` plants faults in proved bodies; CI runs it on std                           |
+| D-2673    | `docs/guide/trust.md`, and the guide's rules on contracts                                           |
 
 ## Open questions
 
