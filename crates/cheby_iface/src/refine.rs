@@ -129,8 +129,42 @@ impl Refine {
     /// walk follows only the type parameters, since a refined alias written
     /// in the field's type is checked when the value is built. `is_adt`
     /// says whether a named type has constructors to walk into.
+    ///
+    /// A type that grows as it unfolds, through polymorphic recursion such
+    /// as a field `Nested<List<T>>` of `Nested<T>`, would need a new walk
+    /// at every level: past [`Self::MAX_DEPTH`] nested shapes, the field is
+    /// not walked (D-2722).
     #[must_use]
     pub fn of_ty(
+        types: &TyInterner,
+        ty: Ty,
+        args: &[Option<Self>],
+        is_adt: &dyn Fn(DefId) -> bool,
+    ) -> Option<Self> {
+        Self::of_ty_unbounded(types, ty, args, is_adt).filter(|s| s.depth() <= Self::MAX_DEPTH)
+    }
+
+    /// How deep a shape that a field's walk reaches may nest
+    /// ([`Self::of_ty`]).
+    pub const MAX_DEPTH: usize = 32;
+
+    /// How many shapes nest in this one, itself included.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        let opt = |s: &Option<Box<Self>>| s.as_deref().map_or(0, Self::depth);
+        let most = |s: &[Option<Self>]| s.iter().flatten().map(Self::depth).max().unwrap_or(0);
+        1_usize.saturating_add(match self {
+            Self::Param(_) => 0,
+            Self::Check { inner, .. } => opt(inner),
+            Self::List(inner) | Self::Set(inner) => inner.depth(),
+            Self::Map { key, value } => opt(key).max(opt(value)),
+            Self::Tuple(elems) => most(elems),
+            Self::Named { args, .. } => most(args),
+        })
+    }
+
+    /// [`Self::of_ty`] without its bound on depth.
+    fn of_ty_unbounded(
         types: &TyInterner,
         ty: Ty,
         args: &[Option<Self>],
