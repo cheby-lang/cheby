@@ -795,6 +795,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2671    | `requires` clauses that cannot hold are an error of `cheby verify`                                  |
 | D-2672    | `cheby verify --mutate` plants faults in proved bodies; CI runs it on std                           |
 | D-2673    | `docs/guide/trust.md`, and the guide's rules on contracts                                           |
+| D-2712    | `code.toml` names each modeled function as `<file>: <path>`; one that does not resolve fails        |
+| D-2713    | A modeled function changes when its tokens do, not its comments or layout                           |
+| D-2714    | `reviewed.toml`, written by `model-guard --review`, records a change the model still describes      |
+| D-2715    | CI's guard compares a push with its previous head, a dispatched run with its merge base             |
 
 ## Open questions
 
