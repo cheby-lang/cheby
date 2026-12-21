@@ -84,6 +84,9 @@ oxc_sourcemap = "=11.0.0"
 oxc_span = "=0.163.0"
 oxc_syntax = "=0.163.0"
 parking_lot = "0.13"
+# `cargo xtask model-guard` parses the Rust functions a TLA+ model names with
+# `syn`, and prints each as tokens with `quote` and `proc-macro2` (D-2712).
+proc-macro2 = { version = "1.0.107", default-features = false }
 proptest = "1.12"
 # The Markdown of doc comments: the pages of `cheby doc` and the examples that
 # `cheby test` runs, so that both see the same code blocks (§13.10).
@@ -92,6 +95,8 @@ rayon = "1.12"
 # HTTPS for `std::http`'s client (D-1011, D-1036): only on targets other
 # than Windows until M6.
 ring = "0.17.14"
+# `cargo xtask model-guard` (D-2712).
+quote = { version = "1.0.47", default-features = false }
 # `cargo xtask junit-report` reads nextest's JUnit XML (D-1559).
 roxmltree = "0.21"
 rustc-hash = "2.1"
@@ -105,6 +110,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 siphasher = "1"
 socket2 = "0.6"
+# `cargo xtask model-guard` (D-2712).
+syn = { version = "2.0.119", default-features = false, features = ["full", "parsing", "printing"] }
 # `cargo xtask dist` writes the release archive (D-2118).
 tar = { version = "0.4", default-features = false }
 toml = { version = "1.2", features = ["preserve_order"] }

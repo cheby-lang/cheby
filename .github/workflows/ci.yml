@@ -50,7 +50,10 @@
 #   strict-run variable (D-544).
 #   Every job that runs tests of `cheby_js` or `cheby_cli` installs Node 24,
 #   on which those run what they generate. The `@js` trials of the harnesses
-#   are left to the job `js`.
+#   are left to the job `js`. On Linux x86-64 the job also checks the
+#   decision log and runs `cargo xtask model-guard`, which fails when a
+#   function the scheduler's TLA+ model names changed and the model did not
+#   (D-2668, D-2715).
 # - `js`: the JavaScript target on Node 24 and on Bun 1.4 (D-2252, D-2286), on
 #   Linux. Older versions of Bun fail std's tests of `std::net`,
 #   `std::http` and `std::process`: a half-closed socket is closed, and a
@@ -229,6 +232,31 @@ jobs:
       - name: The decision log's form and citations, and ADR numbers (D-1942, D-1943)
         if: matrix.name == 'linux-x86_64'
         run: cargo xtask decisions lint
+      # Once: a change to a function the scheduler's TLA+ model names needs a
+      # change to the model or a recorded review (D-2668, D-2714). A push is
+      # compared with its previous head, a run started by hand with `main`
+      # (D-2715). The checkout is shallow, so the history comes first.
+      - name: The scheduler's model against its code (D-2668)
+        if: matrix.name == 'linux-x86_64'
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          main='+refs/heads/main:refs/remotes/origin/main'
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --unshallow origin "$main"
+          else
+            git fetch --no-tags origin "$main"
+          fi
+          if [ "$EVENT" != push ]; then
+            base=origin/main
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          else
+            # A force push can leave `before` unreachable (or all zeros).
+            base=HEAD^1
+          fi
+          cargo xtask model-guard --base "$base"
       - name: The runtime archive's system libraries
         if: runner.os != 'Windows'
         run: cargo xtask check-native-libs

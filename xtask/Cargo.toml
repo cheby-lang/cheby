@@ -20,10 +20,17 @@ clap.workspace = true
 flate2.workspace = true
 # The allocator of `cheby`, for what the benchmarks measure in process (D-2371).
 libmimalloc-sys.workspace = true
+# `model-guard` parses the Rust functions a TLA+ model names, and reads the
+# model's list and record (D-2712, D-2714).
+proc-macro2.workspace = true
+quote.workspace = true
 # `junit-report` reads nextest's JUnit XML (D-1559).
 roxmltree.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+syn.workspace = true
 tar.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

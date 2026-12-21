@@ -169,6 +169,7 @@ pub(crate) enum Check {
     Determinism,
     Coverage,
     DecisionsLint,
+    ModelGuard,
     Rustdoc,
     Typos,
     Taplo,
@@ -357,6 +358,7 @@ impl Plan {
                 | Check::Determinism
                 | Check::Coverage
                 | Check::DecisionsLint
+                | Check::ModelGuard
                 | Check::Typos
                 | Check::Taplo
                 | Check::Actionlint
@@ -386,6 +388,7 @@ impl Check {
             | Self::Determinism
             | Self::Coverage
             | Self::DecisionsLint
+            | Self::ModelGuard
             | Self::Rustdoc
             | Self::Deny => "cargo",
         }
@@ -413,6 +416,7 @@ impl Check {
             Self::Determinism => &["xtask", "check-determinism"],
             Self::Coverage => &["xtask", "coverage"],
             Self::DecisionsLint => &["xtask", "decisions", "lint"],
+            Self::ModelGuard => &["xtask", "model-guard"],
             Self::Rustdoc => &[
                 "doc",
                 "--workspace",
@@ -442,6 +446,10 @@ pub(crate) fn plan(paths: &[String], workspace: &Workspace, lookup: &dyn Lookup)
         }
         if has_extension(path, "toml") {
             plan.ask(Check::Taplo, path);
+        }
+        // The functions the TLA+ models name, and the models (D-2715).
+        if path.starts_with("crates/cheby_runtime/src/") || path.starts_with("docs/models/") {
+            plan.ask(Check::ModelGuard, path);
         }
         rules.apply(path, &mut plan);
     }
@@ -542,7 +550,8 @@ impl Rules<'_> {
             // reads (D-2118).
         } else if path.starts_with("docs/models/") {
             // The TLA+ models, which `cargo xtask tla` checks in the nightly
-            // workflow, outside CI's list (D-2616).
+            // workflow, outside CI's list (D-2616); `plan` asks for the
+            // guard of their code (D-2715).
         } else if WHOLE.contains(&path) {
             Self::everything(path, plan);
         } else if path == "deny.toml" {
@@ -1114,6 +1123,27 @@ mod tests {
                 "cargo xtask decisions lint",
                 "typos",
             ]
+        );
+    }
+
+    /// The runtime's sources and the TLA+ models ask for the guard of the
+    /// models' code, and other files do not (D-2715).
+    #[test]
+    fn the_runtime_and_the_models_ask_for_the_model_guard() {
+        for path in [
+            "crates/cheby_runtime/src/sched/worker.rs",
+            "docs/models/scheduler/Scheduler.tla",
+            "docs/models/scheduler/code.toml",
+        ] {
+            let found = commands(&[path]);
+            assert!(
+                found.contains(&"cargo xtask model-guard".to_owned()),
+                "{path}: {found:?}"
+            );
+        }
+        assert!(
+            !commands(&["crates/cheby_fmt/src/lib.rs"])
+                .contains(&"cargo xtask model-guard".to_owned())
         );
     }
 

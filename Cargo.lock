@@ -3126,9 +3126,14 @@ dependencies = [
  "clap",
  "flate2",
  "libmimalloc-sys",
+ "proc-macro2",
+ "quote",
  "roxmltree",
+ "serde",
  "serde_json",
+ "syn 2.0.119",
  "tar",
+ "toml",
 ]
 
 [[package]]
