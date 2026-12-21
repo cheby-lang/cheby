@@ -32,7 +32,7 @@ impl<'a> BodyCx<'a, '_> {
             // A container on a path to a call modulo cons (D-2248).
             self.mod_cons_container(id, e, e.span)
         } else {
-            self.expr_kind(e, tail)
+            self.expr_kind(id, e, tail)
         };
         self.site = outer;
         self.leave_position(outer_pos)?;
@@ -40,13 +40,18 @@ impl<'a> BodyCx<'a, '_> {
     }
 
     /// [`BodyCx::expr`] by the kind of `e`.
-    fn expr_kind(&mut self, e: &'a thir::Expr, tail: bool) -> Result<Option<Operand>, Ice> {
+    fn expr_kind(
+        &mut self,
+        id: ExprId,
+        e: &'a thir::Expr,
+        tail: bool,
+    ) -> Result<Option<Operand>, Ice> {
         let (ty, span) = (e.ty, e.span);
         match &e.kind {
             ExprKind::Lit(lit) => self.lit(lit, ty, span),
             ExprKind::Local(l) => self.lookup(*l).map(Some),
             ExprKind::Ctor { ctor, .. } => self.unit_ctor(*ctor, ty, span),
-            ExprKind::Call { callee, args } => self.call(callee, args, ty, span, tail),
+            ExprKind::Call { callee, args } => self.call(id, callee, args, ty, span, tail),
             ExprKind::Block { stmts, tail: value } => self.block(stmts, *value, span, tail),
             ExprKind::FnRef { def, dicts, .. } => self.fn_ref(*def, dicts, span),
             ExprKind::ConstRef { def } => self.const_ref(*def, ty, span),
@@ -105,9 +110,10 @@ impl<'a> BodyCx<'a, '_> {
         self.to_repr(op, self.repr_of(ty), repr, ty).map(Some)
     }
 
-    /// A call, by what it calls.
+    /// A call, `id`, by what it calls.
     fn call(
         &mut self,
+        id: ExprId,
         callee: &ThirCallee,
         args: &[ExprId],
         ty: cheby_iface::Ty,
@@ -147,8 +153,19 @@ impl<'a> BodyCx<'a, '_> {
                     };
                     ops.push(op);
                 }
-                // The callee's `requires` clauses, at the call (D-2331).
-                self.check_requires(*def, &dict_ops, &ops, span)?;
+                // The callee's `requires` clauses, at the call (D-2331), or
+                // those of the function a call-site call names (D-2787).
+                match self.call_site_written(id) {
+                    Some(written) => {
+                        let site = self.call_site_place(args)?;
+                        let named = ops
+                            .len()
+                            .checked_sub(3)
+                            .ok_or_else(|| Ice::new("a call-site call without its three parts"))?;
+                        self.check_requires(written, &dict_ops, &ops[..named], site)?;
+                    }
+                    None => self.check_requires(*def, &dict_ops, &ops, span)?,
+                }
                 if self.is_self_jump(callee, tail)? {
                     // A self tail call of a function with `ensures`
                     // clauses (D-2333).

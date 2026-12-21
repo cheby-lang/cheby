@@ -47,6 +47,7 @@ fn body(mut exprs: Vec<thir::Expr>, kind: ExprKind, ty: Ty, ret: Ty, span: Span)
         exprs,
         value,
         ret,
+        call_sites: Vec::new(),
     }
 }
 

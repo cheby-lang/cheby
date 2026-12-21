@@ -196,6 +196,23 @@ pub struct Body {
     pub value: ExprId,
     /// The declared result type.
     pub ret: Ty,
+    /// The calls of functions that carry `@std_call_site` and have
+    /// `requires` clauses, now calls of their constructors (D-1628): each
+    /// still checks the clauses of the function it names (D-2787).
+    pub call_sites: Vec<CallSiteCall>,
+}
+
+/// A call of a function with `@std_call_site` and `requires` clauses,
+/// which calls the function's constructor in its place (D-1628). The call
+/// checks the written function's clauses on the arguments written, before
+/// the three parts of the call site, and a failure is located at the call
+/// site, the start of the path that names the function (D-1629, D-2787).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallSiteCall {
+    /// The call, an [`ExprKind::Call`] of the constructor.
+    pub call: ExprId,
+    /// The function the call names.
+    pub written: DefId,
 }
 
 impl Body {
@@ -1182,6 +1199,7 @@ mod tests {
             exprs: IndexVec::from_raw(exprs).unwrap(),
             value: e(6),
             ret: Ty::NIL,
+            call_sites: Vec::new(),
         }
     }
 

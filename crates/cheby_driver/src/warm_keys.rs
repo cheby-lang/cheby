@@ -541,6 +541,7 @@ pub(crate) fn warm_module(
                 exprs: cheby_iface::IndexVec::new(),
                 value: thir::ExprId::from_u32(0),
                 ret: Ty::NIL,
+                call_sites: Vec::new(),
             },
             entry: naming.decode_entry(&entry)?,
         });

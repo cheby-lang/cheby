@@ -92,6 +92,7 @@ impl Thir {
             exprs: IndexVec::from_raw(self.exprs).unwrap(),
             value,
             ret: Ty::NIL,
+            call_sites: Vec::new(),
         }
     }
 }
