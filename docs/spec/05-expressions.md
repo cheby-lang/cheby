@@ -658,7 +658,7 @@ A **self call** is a call, by its path and with any type arguments, of the top-l
 
 A self call in a position modulo cons is a **call modulo cons** and must not grow the stack (D-2244). Like a tail call, it is found without an annotation.
 
-A construction of a value of a type that has an invariant ([§4.3.5](04-declarations.md#435-invariants)) is not one of the expressions above: the invariant is checked on the new value when it is built, before a call in it could return, so a self call among its arguments is an ordinary call (D-2626). A function with `ensures` clauses keeps its calls modulo cons, and checks the clauses once, on the value the outermost call returns, against that call's arguments, as a self tail call does (D-2625).
+A construction of a value of a type that has an invariant ([§4.3.5](04-declarations.md#435-invariants)) is one of the expressions above too. The invariant of each value that a call modulo cons builds in place is checked once the outermost call's value is complete, from the innermost value out, before that value is returned. Every self call starts before any of these values is complete, so this is the order in which the values would be built without the guarantee, and the same check fails first, with the same message (D-2717). A function with `ensures` clauses keeps its calls modulo cons, and checks the clauses once, on the value the outermost call returns, against that call's arguments, as a self tail call does (D-2625).
 
 ```cheby
 type Chain {

@@ -796,6 +796,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2672    | `cheby verify --mutate` plants faults in proved bodies; CI runs it on std                           |
 | D-2673    | `docs/guide/trust.md`, and the guide's rules on contracts                                           |
 | D-2716    | F25: the playground follows M6, without `cheby verify`                                              |
+| D-2717    | F7.1: invariants checked once a call modulo cons completes its value                                |
 
 ## Open questions
 
