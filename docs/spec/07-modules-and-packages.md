@@ -223,14 +223,15 @@ Some functions of the standard library are **gated**: each needs one capability.
 - Every such name counts: in a call, a pipe stage, a capture, a function used as a value, and an item of an import. Importing the function's module does not count (D-2505).
 - Only functions that acquire are gated: those that reach outside the program from plain data, as `file::open` does from a path. A function that works on a handle, such as `file::read_line`, is not, whoever opened the handle. Nor is a function that only describes, such as `process::command` (D-2501).
 - The standard streams, the clock, randomness, the command-line arguments and the working directory need no capability (D-2497).
-- A name inside a `test` block or inside an example of a doc comment ([§13.10.1](13-tooling.md#13101-examples-in-doc-comments)) needs no capability. A function outside them that only tests call is the package's code (D-2506).
+- A name inside a `test` block or inside an example of a doc comment ([§13.10.1](13-tooling.md#13101-examples-in-doc-comments)) needs no capability, the items that an example declares included. A function outside them that only tests call is the package's code, and so is an item import, wherever the name it binds is used (D-2506, D-2687, D-2690).
 - A package with an `@external` declaration for any target ([§12.5](12-targets-and-ffi.md#125-foreign-functions)), or with a `[native]` table ([§12.5.4](12-targets-and-ffi.md#1254-native-code-in-packages)), must declare `foreign`. The name implies no other: such a package still declares what its Cheby code names. Foreign code can do anything, so the rest of the list is no bound on such a package (D-2507).
 - The check reads the source and not one target's build. A name in an item marked `@target` ([§12.6](12-targets-and-ffi.md#126-target-specific-code)) counts on every target, so a package has one set (D-2505).
-- A declared capability that no name of the package needs is a warning, and so is `foreign` in a package without foreign code (D-2512).
+- A declared capability that no name of the package needs is a warning, and so is `foreign` in a package without foreign code (D-2512). It is given only in the package being built, and only when no module of the package has an error, since a name that did not resolve may be the use (D-2688).
+- Each package of a build is checked against its own manifest, a dependency too: a name in a dependency that its set lacks is an error of every build that holds it (D-2498, D-2686).
 
 A declaration covers the package's own code. A package does not declare what its dependencies use, and calling a function of a dependency needs no capability, whatever that function does (D-2498). The package being built grants each of its git dependencies, direct or not, the capabilities that the dependency declares ([§13.4](13-tooling.md#134-dependencies-and-lockfile)) (D-2499).
 
-Every package declares its capabilities, a program as a library. A single file taken in place of a package ([§13.1](13-tooling.md#131-the-cheby-command)) and a REPL session have every capability. The standard library has every capability (D-2500).
+Every package declares its capabilities, a program as a library. A single file taken in place of a package ([§13.1](13-tooling.md#131-the-cheby-command)) and a REPL session have every capability. In a session inside a package, the package's own modules have every capability too, while its dependencies keep their own sets (D-2689). The standard library has every capability (D-2500).
 
 Capabilities are not part of any type: a function's type says nothing about them, and effects stay untracked. A handle, a function value or a closure that a package receives can be used there without a capability (D-016, D-2515).
 

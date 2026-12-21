@@ -795,6 +795,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2671    | `requires` clauses that cannot hold are an error of `cheby verify`                                  |
 | D-2672    | `cheby verify --mutate` plants faults in proved bodies; CI runs it on std                           |
 | D-2673    | `docs/guide/trust.md`, and the guide's rules on contracts                                           |
+| D-2686    | The capability check: sites kept in front records, compared by package in every command             |
 
 ## Open questions
 

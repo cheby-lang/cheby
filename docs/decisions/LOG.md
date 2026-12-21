@@ -4774,7 +4774,7 @@ Goal: Build capabilities in the manifest, std's marks with the interface rule an
 
 Open:
 
-- F2.3's check of the declared set and its warning on an unused capability, which read the manifest's spans of D-2634 and the marks of D-2635; the tests' declarations of D-2637 were written for it and are not yet checked by anything.
+- ~~F2.3's check of the declared set and its warning on an unused capability, which read the manifest's spans of D-2634 and the marks of D-2635; the tests' declarations of D-2637 were written for it and are not yet checked by anything.~~ → D-2686, D-2688
 - Whether a std interface ever gets a function of a gated name, which would turn D-2636's check by name into a check by interface.
 
 ## 2026-12-20: M6 wave 2, D2
@@ -4854,3 +4854,20 @@ Open:
 - Whether to plant faults in the compiler's own encoding of obligations, to measure what its tests catch. The user was not asked about this one.
 
 Plan: F21 to F24 in `docs/plan/m6-v1.md`. Spec: §13.14.2. Tree-sitter: no change. New diagnostic code: with F22.
+
+## 2026-12-21: M6 wave 3, F2.3
+
+Goal: Turn the capability check on in every package, with the codes of its errors and its warning, the exemptions of tests, doc examples, single files and the REPL, and every example and test declaring what it names (D-2516).
+
+- **D-2686 The check runs over each module's sites, by package, in every command**: A module's sites are the names outside `test` blocks that resolve to a gated function, its item imports of one, and the `@external` of each item that has one, found from its resolution and std's interfaces alone. They do not depend on the manifest, so they are kept in the module's front record and replayed for a hit. Once every module is checked, the sites of each package of the build but std are compared with its own manifest's `capabilities`, in `cheby check`, `cheby run`, `cheby test` and `cheby build` alike. A dependency's undeclared name is therefore an error of the build too, at the name in the dependency. Why: the check is over names and manifests (D-2496, D-2498), and a summary keyed by the module's source reads the manifest at the end only, as W0005 and E0054 already do (D-965), so a change to `capabilities` checks no module again. Rejected: the error in each module's own check, under a front key that holds the package's set, which checks every module again when one line of the manifest changes. Refines D-2496.
+- **D-2687 Two codes for the capability error, at each site**: E0086 is a name of a gated function in a package that lacks its capability, reported at each such name, an item import and each use alike. E0087 is foreign code in a package without `foreign`, reported at the `@external` attribute of each item that has one and at the key of `[native]`, whatever the table holds. The help of each is the whole `capabilities` line that declares the manifest's set with every capability that the package's sites need, so that following any one help fixes every such error of the package. The manifest keeps the span of the value of `capabilities` and of the key `native` for these and for the language server's action (D-2514). An item import of a gated function counts wherever its name is used, tests included, since the import is outside every `test` block (D-2505). Why: the two rules and their fixes read differently (D-2496, D-2507), so each has its own explanation, and a help that gives the final line cannot leave a second error behind when two capabilities are missing. The grant error of D-2514 is F2.4's and takes the next free code then. Refines D-2514.
+- **D-2688 W0016, the warning on an unused capability**: A declared capability that no site of the package needs is W0016 at its string in `cheby.toml`, and so is `foreign` in a package with no `@external` and no `[native]` (D-2512). It is given in every command, only in the package being built, and only when every module of the package was checked and none has an error, since a name that did not resolve may be the use. The run over the modules that phase-A errors do not reach drops it, as it drops W0005 (D-1951). Why: the sites come from the records that every command reads, so the warning costs nothing and keeps the edit-run path local, which is why `cheby run` skips W0005 (D-516). Refines D-2512.
+- **D-2689 A single file and a REPL session declare every capability**: The synthetic manifest of a single file, of the language server's single-file mode and of a session outside a package declares every capability, with no span that W0016 could name. A session inside a package checks the package's own modules with every capability, so it starts where `cheby check` reports E0086, and its dependencies keep their own sets. Why: D-2500 gives a session every capability, inside a package too, and a session that refused to start over a line missing from the manifest would turn away the user who explores the code that needs it. Refines D-2500.
+- **D-2690 Doc examples are exempt as modules**: The module made from an example of a doc comment (D-197) is marked, and none of its names is a site, its own items outside the example's `test` block included. The package of std's self-test, which holds std's examples, has every capability, as std does. Why: an example's items are written outside the `test` block that wraps its statements, yet the example is a test of its module, compiled outside the module's code (D-197, D-265), which D-2506 exempts. Refines D-2506.
+
+Open:
+
+- The grant error with its chain and the two warnings on grants, with their codes (F2.4).
+- The language server's actions that add a capability or a grant (F2.6), which read the spans of D-2687.
+
+Spec: §7.8 and §13.5; the table of §13.8. New diagnostic codes: E0086, E0087 and W0016. Tree-sitter: no change.
