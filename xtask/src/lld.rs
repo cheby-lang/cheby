@@ -197,7 +197,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
 }
 
 /// The host's target triple, from `rustc -vV`.
-fn host_target(root: &Path) -> Result<String, String> {
+pub(crate) fn host_target(root: &Path) -> Result<String, String> {
     let out = Command::new("rustc")
         .arg("-vV")
         .current_dir(root)
@@ -243,7 +243,7 @@ fn check_sha256(tarball: &Path) -> Result<(), String> {
     }
 }
 
-fn status(command: &mut Command, what: &str) -> Result<(), String> {
+pub(crate) fn status(command: &mut Command, what: &str) -> Result<(), String> {
     let status = command
         .status()
         .map_err(|e| format!("cannot run {what}: {e}"))?;

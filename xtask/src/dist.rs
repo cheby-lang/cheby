@@ -449,14 +449,14 @@ fn version_of(cheby: &Path) -> Result<String, String> {
 
 /// One file of the archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
+pub(crate) struct Entry {
     path: String,
     bytes: Vec<u8>,
     mode: u32,
 }
 
 impl Entry {
-    fn file(path: String, bytes: Vec<u8>, mode: u32) -> Self {
+    pub(crate) fn file(path: String, bytes: Vec<u8>, mode: u32) -> Self {
         Self { path, bytes, mode }
     }
 }
@@ -464,7 +464,7 @@ impl Entry {
 /// The gzipped tar archive of `entries` under the directory `top`, with
 /// every directory on their paths: sorted by path, owned by 0, dated
 /// `time`, with no time or name in the gzip header (D-2118).
-fn tarball(top: &str, mut entries: Vec<Entry>, time: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn tarball(top: &str, mut entries: Vec<Entry>, time: u64) -> Result<Vec<u8>, String> {
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let mut dirs = std::collections::BTreeSet::new();
     dirs.insert(format!("{top}/"));
