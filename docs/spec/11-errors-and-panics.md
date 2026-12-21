@@ -308,7 +308,20 @@ A failed check of a parameter is located at the call, and one of a field at the 
 
 A failed check of a wrapper's argument, and of a call through an interface, is located at the call. Every other failed check is located at the type that the program wrote: the return type, or the type annotation of the binding or of the closure's parameter (D-2554).
 
-For a clause, `<text>` is the source text of the condition, or the message after `as`, which is evaluated only when the check fails. For a refined alias, it is the alias's name, `: ` and the source text of its condition, as in `Port: p > 0 && p < 65_536`, or the message after `as`. A check inside data adds the path to the value that failed, such as `element 3 of ports` (D-2530). When the condition is a comparison, the `left:` and `right:` lines of [§11.5](#115-assert) follow (D-2339).
+For a clause, `<text>` is the source text of the condition, or the message after `as`, which is evaluated only when the check fails. For a refined alias, it is the alias's name, `: ` and the source text of its condition, as in `Port: p > 0 && p < 65_536`, or the message after `as`. When the condition is a comparison, the `left:` and `right:` lines of [§11.5](#115-assert) follow (D-2339).
+
+A check inside data adds a last line, ` value: <path>`, with the path from the value that failed out to what the place checks, such as ` value: element 3 of ports` (D-2530, D-2721). Each step names a part of the value, where `<d>` is its debug text ([§3.13](03-types.md#313-equality-hashing-and-debug-printing)):
+
+| Step                                     | The part                                        |
+| ---------------------------------------- | ----------------------------------------------- |
+| `element <i>`                            | an element of a `List`, counted from 0          |
+| `member <d>`                             | a member of a `Set`                             |
+| `key <d>`                                | a key of a `Map`                                |
+| `the value at key <d>`                   | a value of a `Map`                              |
+| `field <i>`                              | a field of a tuple, counted from 0              |
+| `field <name> of <C>`, `field <i> of <C>` | a field of the constructor `C` of a named type |
+
+The path ends with what the place checks: the parameter's name, or `the argument` for a pattern, `the result`, the field's name, or `field <i> of <C>` for a positional field, the binding's name, or `the value` for a pattern, and the constant's name. A failure of the checked value itself adds no line.
 
 _Example:_ with the `clamp` of [§4.2.2](04-declarations.md#422-contracts), a call `clamp(5, 10, 0)` panics with:
 
