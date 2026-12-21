@@ -669,6 +669,7 @@ impl BodyCx<'_> {
                     pat,
                     span: hole_span,
                     origin: ParamOrigin::Capture,
+                    refine: None,
                 }]),
                 body: call,
             },

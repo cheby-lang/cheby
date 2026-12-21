@@ -77,6 +77,20 @@ impl BodyCx<'_, '_> {
         prefix: &str,
         fail_with: impl FnOnce(&mut Self, Local, Span) -> Result<(), Ice>,
     ) -> Result<Option<()>, Ice> {
+        self.checked_condition_as(cond, message, prefix, true, fail_with)
+    }
+
+    /// [`Self::checked_condition`], with the `as` message alone when not
+    /// `prefix_message`: a refined alias's condition, whose message the
+    /// place that checks it prefixes with its own word (D-2530).
+    pub(super) fn checked_condition_as(
+        &mut self,
+        cond: ExprId,
+        message: Option<ExprId>,
+        prefix: &str,
+        prefix_message: bool,
+        fail_with: impl FnOnce(&mut Self, Local, Span) -> Result<(), Ice>,
+    ) -> Result<Option<()>, Ice> {
         let e = self.expr_data(cond)?;
         let span = e.span;
         let (ok, shown) = match &e.kind {
@@ -134,7 +148,7 @@ impl BodyCx<'_, '_> {
             else_: fail,
         })?;
         self.switch_to(fail)?;
-        if let Some(text) = self.assert_failure(span, message, shown, prefix)? {
+        if let Some(text) = self.assert_failure(span, message, shown, prefix, prefix_message)? {
             fail_with(self, text, span)?;
         }
         self.switch_to(pass)?;
@@ -149,11 +163,14 @@ impl BodyCx<'_, '_> {
         message: Option<ExprId>,
         shown: Option<(Operand, Operand, Ty)>,
         prefix: &str,
+        prefix_message: bool,
     ) -> Result<Option<Local>, Ice> {
         let capacity = Operand::Const(Const::Int(ASSERT_CAPACITY));
         let mut acc = self.runtime(RuntimeFn::StrWithCapacity, vec![capacity])?;
         if let Some(m) = message {
-            acc = self.append_text(acc, &format!("{prefix}: "))?;
+            if prefix_message {
+                acc = self.append_text(acc, &format!("{prefix}: "))?;
+            }
             let Some(text) = self.expr_as(m, Repr::Value)? else {
                 return Ok(None);
             };

@@ -1,0 +1,44 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2524, D-2721, D-2722
+//! A refined alias as a type argument of a named type checks the fields that
+//! hold it, to any depth of a recursive type, and the path names each field
+//! and constructor from the value that failed out (§4.4.3, §11.9).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// A binary tree.
+type Tree<T> {
+  Leaf,
+  Node(Tree<T>, T, Tree<T>),
+}
+
+/// The number of values in `tree`.
+fn size(tree: Tree<Port>) -> Int {
+  case tree {
+    Leaf => 0
+    Node(left, _, right) => size_of(left) + 1 + size_of(right)
+  }
+}
+
+fn size_of(tree: Tree<Int>) -> Int {
+  case tree {
+    Leaf => 0
+    Node(left, _, right) => size_of(left) + 1 + size_of(right)
+  }
+}
+
+fn main() {
+  let good = Node(Node(Leaf, 1, Leaf), 2, Leaf)
+  let good_size = size(good)
+  io::println("{good_size}")
+  let maybe: Option<Port> = Some(3)
+  io::println("{maybe}")
+  let bad = Node(Node(Leaf, 0, Leaf), 2, Leaf)
+  let bad_size = size(bad)
+  io::println("{bad_size}")
+}

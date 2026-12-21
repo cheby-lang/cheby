@@ -1,0 +1,5 @@
+panicked at tests/ui/11-errors-and-panics/refined_aliases/map_key_failed.cheby:15:14:
+assertion failed: a name is not empty
+  left: ""
+ right: ""
+ value: key "" of ports

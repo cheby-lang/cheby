@@ -810,6 +810,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2715    | CI's guard compares a push with its previous head, a dispatched run with its merge base             |
 | D-2716    | F25: the playground follows M6, without `cheby verify`                                              |
 | D-2717    | F7.1: invariants checked once a call modulo cons completes its value                                |
+| D-2718    | F11: an alias's interface entry carries the shape of its checks                                     |
+| D-2719    | F11: refined aliases in signatures and fields get requires and invariant checks                     |
+| D-2720    | F11: a walk checks in order and stops at the first failure                                          |
+| D-2721    | F11: a failed check inside data adds a ` value:` line with the path                                 |
+| D-2722    | F11: a named type's walk is a function, a list's a loop                                             |
+| D-2723    | F11: a constant's failed check is a compile error with the assertion's message                      |
 | D-2730    | The pending list of a call modulo cons: counted references, a number each when needed               |
 | D-2746    | The monitor moves a busy worker's runnext fiber with the worker's own swap, under its gate          |
 | D-2748    | Three `loom` models: the monitor's take, its gate at a stop, and its wake against a searcher        |

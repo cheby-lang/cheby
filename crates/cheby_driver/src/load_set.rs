@@ -114,7 +114,12 @@ impl<'f> Summaries<'f> {
             let mut by_name = FxHashMap::default();
             if let Some(iface) = front.set.get(id) {
                 for (index, it) in iface.items.iter_enumerated() {
-                    if matches!(it.kind, DefKind::Fn | DefKind::Const | DefKind::Ctor) {
+                    // A check is named by the places that check a refined
+                    // alias (D-2523, D-2718).
+                    if matches!(
+                        it.kind,
+                        DefKind::Fn | DefKind::Const | DefKind::Ctor | DefKind::Check
+                    ) {
                         by_name.insert(item_name(front, iface, it), index);
                     }
                 }
@@ -129,7 +134,8 @@ impl<'f> Summaries<'f> {
         })
     }
 
-    /// The id an [`ItemRef`] names: a function, constant or constructor.
+    /// The id an [`ItemRef`] names: a function, constant, constructor or
+    /// check.
     fn resolve(&self, item: &ItemRef) -> Result<DefId, Ice> {
         let module = *self
             .paths
@@ -161,16 +167,16 @@ impl<'f> Summaries<'f> {
         let iface = self.front.set.get(def.module)?;
         let item = iface.item(def.index)?;
         let name = item_name(self.front, iface, item);
+        // A check's summary is a function's, as THIR has it (D-2622).
         let kind = match item.kind {
-            DefKind::Fn => MentionerKind::Function,
+            DefKind::Fn | DefKind::Check => MentionerKind::Function,
             DefKind::Const => MentionerKind::Constant,
             DefKind::Type
             | DefKind::Alias
             | DefKind::Interface
             | DefKind::InterfaceFn
             | DefKind::Ctor
-            | DefKind::Test
-            | DefKind::Check => return None,
+            | DefKind::Test => return None,
         };
         let &at = summary.by_name.get(&(kind, name))?;
         Some((summary.entries.get(at)?, kind == MentionerKind::Constant))

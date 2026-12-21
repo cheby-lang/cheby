@@ -1,0 +1,25 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2524, D-2720, D-2721
+//! A refined alias inside a `List` checks every element, from the first, and
+//! a failure adds the line `value:` with the element's index, counted from 0,
+//! and the parameter's name (§4.4.3, §11.9).
+
+import std::io
+import std::list
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The number of `ports`.
+fn count(ports: List<Port>) -> Int {
+  list::length(ports)
+}
+
+fn main() {
+  let good = count([80, 443])
+  io::println("{good}")
+  let wrong = count([80, 443, 8080, 0, -1])
+  io::println("{wrong}")
+}

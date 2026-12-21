@@ -34,6 +34,7 @@ use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind, Pat};
 use crate::ir::{BlockId, Callee, FnKey, Local, Operand, RuntimeFn, Rvalue, Terminator};
 use crate::lower::body::BodyCx;
 use crate::lower::modcons::{ModCons, Target};
+use crate::lower::refine::Fail;
 use crate::repr::Repr;
 
 /// How a parameter of the body being lowered was bound, so the `ensures`
@@ -61,6 +62,9 @@ pub(super) struct Frame<'a> {
 #[derive(Clone, Debug)]
 pub(super) struct Ensures<'a> {
     pub(super) clauses: &'a [thir::Ensures],
+    /// The refined aliases of the return type, checked before the clauses
+    /// (D-2523, D-2555).
+    pub(super) ret: Option<&'a thir::Refined>,
     /// The block a self tail call jumps to, with the new arguments as its
     /// parameters, when the function has a target.
     pub(super) header: Option<BlockId>,
@@ -77,8 +81,34 @@ impl<'a> BodyCx<'a, '_> {
         Ok(self.cx.defs.item(def)?.kind == DefKind::Check)
     }
 
+    /// The name of the refined alias whose condition this body checks, if
+    /// it is the check of one (D-2675).
+    fn refinement_alias(&self) -> Result<Option<String>, Ice> {
+        let FnKey::Item(def) = self.b.key() else {
+            return Ok(None);
+        };
+        let name = self.cx.defs.item(def)?.name;
+        let Some(iface) = self.cx.defs.interface(def.module) else {
+            return Ok(None);
+        };
+        Ok(iface.items.iter().find_map(|item| match &item.sig {
+            ItemSig::Alias(alias) if alias.refinement.as_ref().is_some_and(|r| r.check == name) => {
+                Some(self.cx.defs.globals.names.get(item.name).to_owned())
+            }
+            ItemSig::Fn(_)
+            | ItemSig::Type(_)
+            | ItemSig::Ctor(_)
+            | ItemSig::Alias(_)
+            | ItemSig::Const(_)
+            | ItemSig::Interface(_)
+            | ItemSig::InterfaceFn(_)
+            | ItemSig::Test
+            | ItemSig::Error => None,
+        }))
+    }
+
     /// The check item named `name` in the module of `owner`.
-    fn check_named(&self, owner: DefId, name: cheby_iface::Name) -> Result<DefId, Ice> {
+    pub(super) fn check_named(&self, owner: DefId, name: cheby_iface::Name) -> Result<DefId, Ice> {
         let iface = self
             .cx
             .defs
@@ -105,7 +135,8 @@ impl<'a> BodyCx<'a, '_> {
         }
     }
 
-    /// The check of the invariant of the type of values of `ty`, if it
+    /// The check of every construction of a value of `ty`, of its
+    /// invariant and of the refined aliases of its fields (D-2719), if it
     /// has one.
     fn invariant_check_of(&self, ty: Ty) -> Result<Option<DefId>, Ice> {
         let TyKind::Named { def, .. } = self.cx.defs.globals.types.kind(ty) else {
@@ -118,8 +149,8 @@ impl<'a> BodyCx<'a, '_> {
         let ItemSig::Type(t) = &self.cx.defs.item(def)?.sig else {
             return Ok(None);
         };
-        match &t.invariant {
-            Some(invariant) => self.check_named(def, invariant.check).map(Some),
+        match t.check {
+            Some(check) => self.check_named(def, check).map(Some),
             None => Ok(None),
         }
     }
@@ -128,7 +159,7 @@ impl<'a> BodyCx<'a, '_> {
     /// [`RuntimeFn::ContractEnter`] and [`RuntimeFn::ContractExit`]: not
     /// at all inside a check made inside a check (D-2575). Returns in the
     /// block after it.
-    fn guarded(
+    pub(super) fn guarded(
         &mut self,
         check: impl FnOnce(&mut Self) -> Result<Option<()>, Ice>,
     ) -> Result<Option<()>, Ice> {
@@ -234,6 +265,22 @@ impl<'a> BodyCx<'a, '_> {
             let word = cx.to_uniform(Operand::Local(text), Ty::STRING)?;
             cx.terminate(Terminator::Return(word))
         };
+        // The refined aliases of the parameters, in order, then the
+        // `requires` clauses (D-2555).
+        let body = self.body;
+        for (refined, &param) in contract.params.iter().zip(&body.params) {
+            let Some(refined) = refined else { continue };
+            let ty = body
+                .local(param)
+                .ok_or_else(|| Ice::new("a parameter without its local"))?
+                .ty;
+            let value = self.lookup(param)?;
+            let repr = self.repr_of(ty);
+            let fail = Fail::Return {
+                word: "precondition failed",
+            };
+            self.walk_refined(value, repr, refined, fail)?;
+        }
         for clause in &contract.requires {
             if self
                 .checked_condition(
@@ -247,7 +294,15 @@ impl<'a> BodyCx<'a, '_> {
                 return Ok(());
             }
         }
-        if !contract.ensures.is_empty() {
+        // The check of a refined alias's condition says `Alias: <condition>`,
+        // or the `as` message alone, which the place that checks the alias
+        // puts after its own word (D-2530).
+        let alias = self.refinement_alias()?;
+        let (prefix, prefix_message) = match &alias {
+            Some(name) => (name.as_str(), false),
+            None => ("invariant failed", true),
+        };
+        if !contract.ensures.is_empty() || !contract.fields.is_empty() {
             let param = self
                 .body
                 .params
@@ -261,13 +316,17 @@ impl<'a> BodyCx<'a, '_> {
                 .ty;
             let value = self.lookup(param)?;
             let word = self.to_uniform(value, ty)?;
+            // The refined aliases of the fields, in field order, then the
+            // invariant (D-2555, D-2719).
+            self.check_fields(word.clone(), &contract.fields)?;
             for clause in &contract.ensures {
                 self.bind_param(&clause.pat, word.clone())?;
                 if self
-                    .checked_condition(
+                    .checked_condition_as(
                         clause.cond,
                         clause.message,
-                        "invariant failed",
+                        prefix,
+                        prefix_message,
                         return_message,
                     )?
                     .is_none()
@@ -290,7 +349,10 @@ impl<'a> BodyCx<'a, '_> {
         contract: &'a thir::Contract,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
-        if contract.ensures.is_empty() || !tail || self.ensures.is_some() {
+        if (contract.ensures.is_empty() && contract.ret.is_none())
+            || !tail
+            || self.ensures.is_some()
+        {
             return self.expr(body, tail);
         }
         // The clone of a function with calls modulo cons takes the
@@ -316,6 +378,7 @@ impl<'a> BodyCx<'a, '_> {
             }
             self.ensures = Some(Ensures {
                 clauses: &contract.ensures,
+                ret: contract.ret.as_ref(),
                 header: None,
                 params: carried,
             });
@@ -358,6 +421,7 @@ impl<'a> BodyCx<'a, '_> {
         };
         self.ensures = Some(Ensures {
             clauses: &contract.ensures,
+            ret: contract.ret.as_ref(),
             header,
             params,
         });
@@ -414,6 +478,15 @@ impl<'a> BodyCx<'a, '_> {
             return Ok(());
         };
         self.guarded(|cx| {
+            // The refined aliases of the return type, then the clauses
+            // (D-2555), each located at what it checks (D-2554).
+            if let Some(ret) = ensures.ret {
+                let fail = Fail::Panic {
+                    word: "postcondition failed",
+                    span: ret.span,
+                };
+                cx.walk_refined(word.clone(), Repr::Value, ret, fail)?;
+            }
             let saved = cx.locals.clone();
             for binding in &ensures.params {
                 match *binding {
@@ -495,7 +568,9 @@ impl<'a> BodyCx<'a, '_> {
             else {
                 return None;
             };
-            (*local == own && !contract.requires.is_empty()).then_some((params, &**contract))
+            let checks =
+                !contract.requires.is_empty() || contract.params.iter().any(Option::is_some);
+            (*local == own && checks).then_some((params, &**contract))
         }) else {
             return Ok(());
         };
@@ -524,6 +599,16 @@ impl<'a> BodyCx<'a, '_> {
             let saved = cx.locals.clone();
             for (param, arg) in params.iter().zip(&args) {
                 cx.bind_param(&param.pat, arg.clone())?;
+            }
+            // The refined aliases of the parameters, in order, then the
+            // clauses (D-2555), located at the call (D-2530).
+            for (refined, arg) in contract.params.iter().zip(&args) {
+                let Some(refined) = refined else { continue };
+                let fail = Fail::Panic {
+                    word: "precondition failed",
+                    span,
+                };
+                cx.walk_refined(arg.clone(), Repr::Value, refined, fail)?;
             }
             let panic_at_call = |cx: &mut Self, text: Local, _span: Span| {
                 let loc = cx.location_id(span)?;

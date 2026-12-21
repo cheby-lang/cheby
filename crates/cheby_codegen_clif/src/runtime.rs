@@ -163,11 +163,17 @@ pub enum RuntimeFunc {
     /// `uint64_t cheby_rt_split_part(ExecCtx *ctx, uint64_t text, uint64_t separator,
     /// int64_t pos, int64_t next)`.
     SplitPart,
+    /// `uint64_t cheby_map_to_list(uint64_t map)`: `map::to_list`'s kernel,
+    /// for the walk of a refined alias inside a map (D-2720).
+    MapToList,
+    /// `uint64_t cheby_set_to_list(uint64_t set)`: `set::to_list`'s kernel,
+    /// for the walk of a refined alias inside a set (D-2720).
+    SetToList,
 }
 
 impl RuntimeFunc {
     /// Every runtime function, in declaration order ([`Self::index`]).
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 62] = [
         Self::Alloc,
         Self::Dup,
         Self::Drop,
@@ -228,6 +234,8 @@ impl RuntimeFunc {
         Self::HeapStep,
         Self::SplitNext,
         Self::SplitPart,
+        Self::MapToList,
+        Self::SetToList,
     ];
 
     /// The symbol.
@@ -294,6 +302,10 @@ impl RuntimeFunc {
             Self::HeapStep => sym::HEAP_STEP,
             Self::SplitNext => sym::SPLIT_NEXT,
             Self::SplitPart => sym::SPLIT_PART,
+            // Kernels of `std::map` and `std::set`, which the runtime
+            // registers with the rest of its kernels.
+            Self::MapToList => "cheby_map_to_list",
+            Self::SetToList => "cheby_set_to_list",
         }
     }
 
@@ -344,7 +356,9 @@ impl RuntimeFunc {
             Self::Equal => (&[Ptr, U64, U64, U64], Bool),
             Self::ListLength => (&[U64], I64),
             Self::ListGet | Self::BufferStep => (&[U64, I64], U64),
-            Self::MapValueAt | Self::MapSlotTake => (&[U64], U64),
+            Self::MapValueAt | Self::MapSlotTake | Self::MapToList | Self::SetToList => {
+                (&[U64], U64)
+            }
             Self::MapUpsertStore => (&[Ptr, U64, U64, U64, U64], U64),
             Self::MapUpsert => (&[Ptr, U64, U64, Ptr], U64),
             Self::ListSet => (&[Ptr, U64, I64, U64], U64),
@@ -431,6 +445,8 @@ impl RuntimeFunc {
                 | Self::HeapStep
                 | Self::SplitNext
                 | Self::SplitPart
+                | Self::MapToList
+                | Self::SetToList
         )
     }
 
@@ -498,6 +514,8 @@ impl RuntimeFunc {
             Self::HeapStep => 57,
             Self::SplitNext => 58,
             Self::SplitPart => 59,
+            Self::MapToList => 60,
+            Self::SetToList => 61,
         }
     }
 
@@ -574,6 +592,10 @@ impl RuntimeFunc {
             // reads and writes itself (D-2623): no call, and `list_length`
             // is always declared.
             RuntimeFn::ContractEnter | RuntimeFn::ContractExit => (Self::ListLength, false),
+            // The kernels take no `ctx`, as `std`'s `@external` calls of
+            // them do not.
+            RuntimeFn::MapToList => (Self::MapToList, false),
+            RuntimeFn::SetToList => (Self::SetToList, false),
         }
     }
 }

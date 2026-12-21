@@ -328,6 +328,7 @@ impl TyLowering<'_> {
             target,
             refinement: None,
             refined: Box::new([]),
+            shape: None,
         }))
     }
 

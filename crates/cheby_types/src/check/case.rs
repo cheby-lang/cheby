@@ -141,6 +141,7 @@ impl BodyCx<'_> {
                 self.make_pat(PatKind::Wild, &ty, span)?
             };
             let wild = self.make_pat(PatKind::Wild, &ty, span)?;
+            let init = self.refined_init(init, stmt.ty(), stmt.pattern())?;
             (vec![init], Some((pat, wild)), None)
         } else {
             (Vec::new(), None, self.condition(stmt.value())?)

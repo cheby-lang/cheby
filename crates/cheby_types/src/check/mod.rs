@@ -457,7 +457,10 @@ fn check_fn(
         None
     };
     diags.extend(contract::misplaced_clauses(input, decl, item, ret)?);
-    let has_contract = decl.contract().next().is_some();
+    // An `@external` function has a body of its clauses, and of the
+    // refined aliases of its parameters (D-2622, D-2719).
+    let has_contract =
+        decl.contract().next().is_some() || contract::has_requires_item(input, index)?;
     let body = if decl.body().is_some() || has_contract {
         let res = body_res(input, index)?;
         let origin = match ret_span(decl) {
@@ -598,6 +601,28 @@ fn check_const(
     });
     let expected = Expected::new(InferTy::Known(ty), origin);
     let value = cx.check_expr(value, Some(&expected))?;
+    // A refined alias in the declared type checks the value when the
+    // constant is evaluated (D-2523, D-2723).
+    let value = match decl.ty() {
+        Some(written) => {
+            let name = input.globals.names.get(item.name);
+            match cx.refined(written, true, name)? {
+                Some(check) => {
+                    let span = cx.span_of(value)?;
+                    cx.push(
+                        ExprKind::Refined {
+                            value,
+                            check: Box::new(check),
+                        },
+                        InferTy::Known(ty),
+                        span,
+                    )?
+                }
+                None => value,
+            }
+        }
+        None => value,
+    };
     let body = cx.finish(value, ty)?;
     let mut deps = std::mem::take(&mut cx.const_deps);
     let diags = std::mem::take(&mut cx.diags);
@@ -865,6 +890,27 @@ impl<'a> BodyCx<'a> {
             self.set_local(local, InferTy::Known(ty))?;
         }
         let contract = self.contract(decl.contract(), &InferTy::Known(ret))?;
+        // The refined aliases of the signature add to the contract
+        // (D-2523), and a function that item collection gave a check of
+        // its parameters has one (D-2719).
+        let mut refined_params = Vec::with_capacity(params.len());
+        for param in decl.params() {
+            refined_params.push(match (param.ty(), param.name()) {
+                (Some(ty), Some(name)) => {
+                    self.refined(ty, true, cheby_syntax::ast::AstToken::text(name))?
+                }
+                (Some(ty), None) => self.refined(ty, true, "the argument")?,
+                (None, _) => None,
+            });
+        }
+        let refined_ret = match decl.ret_type().and_then(RetType::ty) {
+            Some(ty) => self.refined(ty, true, "the result")?,
+            None => None,
+        };
+        let mut contract = contract::with_refined(contract, refined_params, refined_ret);
+        if contract.is_none() && contract::has_requires_item(self.input, self.item)? {
+            contract = Some(thir::Contract::default());
+        }
         let expected = Expected::new(InferTy::Known(ret), Some(origin));
         let value = match decl.body() {
             Some(block) => self.block(block, Some(&expected))?,
@@ -961,6 +1007,7 @@ impl<'a> BodyCx<'a> {
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
             | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => Ok(expr.span),
         }
     }
@@ -1485,7 +1532,8 @@ fn set_ty_args(kind: &mut ExprKind, args: Box<[Ty]>) -> Result<(), Ice> {
         | ExprKind::Interpolate { .. }
         | ExprKind::Panic { .. }
         | ExprKind::DynCoerce { .. }
-        | ExprKind::Contracted { .. } => {
+        | ExprKind::Contracted { .. }
+        | ExprKind::Refined { .. } => {
             Err(Ice::new("type arguments for an expression that takes none"))
         }
     }

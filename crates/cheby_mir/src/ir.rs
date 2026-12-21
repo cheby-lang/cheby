@@ -1787,11 +1787,21 @@ pub enum RuntimeFn {
     /// `next` found, a new string, or `text` itself, dup'd, when the part
     /// is the whole text. Result owned. May raise when memory runs out.
     SplitPart,
+    /// `(map borrowed) -> List`: the `(key, value)` pairs of a `Map`, in
+    /// its per-process order (D-093), as `map::to_list` gives them, for
+    /// the walk of a refined alias inside a map (D-2524, D-2720). Result
+    /// owned. May raise when memory runs out.
+    MapToList,
+    /// `(set borrowed) -> List`: the elements of a `Set`, in its
+    /// per-process order, as `set::to_list` gives them, for the walk of a
+    /// refined alias inside a set. Result owned. May raise when memory runs
+    /// out.
+    SetToList,
 }
 
 impl RuntimeFn {
     /// Every helper, in declaration order.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 51] = [
         Self::StrWithCapacity,
         Self::StrAppend,
         Self::StrEq,
@@ -1841,6 +1851,8 @@ impl RuntimeFn {
         Self::SplitPart,
         Self::ContractEnter,
         Self::ContractExit,
+        Self::MapToList,
+        Self::SetToList,
     ];
 
     /// Whether the helper is a head of the pattern step right before it
@@ -1908,7 +1920,9 @@ impl RuntimeFn {
             | Self::SplitNext
             | Self::SplitPart
             | Self::ContractEnter
-            | Self::ContractExit => None,
+            | Self::ContractExit
+            | Self::MapToList
+            | Self::SetToList => None,
         }
     }
 
@@ -2013,7 +2027,7 @@ impl RuntimeFn {
             | Self::LoopCheck
             | Self::ContractEnter
             | Self::ContractExit => &[],
-            Self::SortStart => &[(Value, Borrowed)],
+            Self::SortStart | Self::MapToList | Self::SetToList => &[(Value, Borrowed)],
             Self::HeapListStart => &[(Value, Borrowed), (Bool, Borrowed), (Value, Borrowed)],
             Self::BufferFinish => &[(Value, Owned), (Value, Borrowed)],
             Self::HeapPush => &[
@@ -2073,7 +2087,9 @@ impl RuntimeFn {
             | Self::HeapHeapify
             | Self::PairLeft
             | Self::PairRight
-            | Self::SplitPart => Some(Repr::Value),
+            | Self::SplitPart
+            | Self::MapToList
+            | Self::SetToList => Some(Repr::Value),
             Self::StrEq
             | Self::Equal
             | Self::ScopeClose
@@ -2146,6 +2162,8 @@ impl RuntimeFn {
             Self::SplitPart => "split_part",
             Self::ContractEnter => "contract_enter",
             Self::ContractExit => "contract_exit",
+            Self::MapToList => "map_to_list",
+            Self::SetToList => "set_to_list",
         }
     }
 }

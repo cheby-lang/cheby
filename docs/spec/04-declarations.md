@@ -379,6 +379,13 @@ _Example:_ `next_port(0)` panics at the call with `precondition failed: Port: p 
 
 A refined alias inside another type, at one of the places of [§4.4.2](#442-where-a-refined-alias-is-checked), is checked by walking the value (D-2524): the elements of a `List` or a `Set`, the keys and values of a `Map`, the fields of a tuple, and the fields of a named type that hold its type arguments, such as the value in a `Some` or an `Ok`. So a parameter of type `List<Port>` checks every element of its argument, and a failure names the element, such as `element 3 of ports` ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2530).
 
+The walk stops at the first value that fails (D-2720):
+
+- It checks a `List`'s elements from the first, the fields of a tuple or of a constructor in order, and a `Map`'s key before the value at it.
+- It walks a `Set` and a `Map` in their iteration order. So when several members fail, which one the message names can change between runs (D-093).
+- It walks a field of a named type only when the field's declared type holds one of the type's parameters. A field whose own type is a refined alias was checked when the value was built ([§4.4.2](#442-where-a-refined-alias-is-checked)).
+- A refined alias whose definition is a refined alias checks the inner one first ([§4.4.1](#441-refined-aliases)) (D-2527).
+
 The walk runs in every build and takes time in proportion to the size of the value. A function that recurs on the tail of a `List<Port>` parameter therefore checks the rest of the list at every step, and its time grows with the square of the list's length, unless `cheby verify` proved the check ([§13.14](13-tooling.md#1314-verification)) (D-2524, D-2536).
 
 A function value that crosses a written function type with a refined alias among its parameter types is wrapped in a closure that checks the arguments and then tail-calls the value (D-2525):
@@ -401,7 +408,7 @@ The initializer is an ordinary expression, evaluated **at compile time** (D-090)
 - It may call ordinary Cheby functions, including functions from other modules and packages.
 - The compiler runs it with the JIT and embeds the resulting value in the program. It is never evaluated at run time.
 - If evaluation panics, it is a compile error that shows the panic.
-- When the declared type is a refined alias, or holds one where [§4.4.3](#443-inside-data-and-function-types) walks a value, the value is checked when the constant is evaluated, and a failed check is a compile error in every build (D-2523, D-2524).
+- When the declared type is a refined alias, or holds one where [§4.4.3](#443-inside-data-and-function-types) walks a value, the value is checked when the constant is evaluated, and a failed check is a compile error in every build (D-2523, D-2524). The error shows the panic's message, `assertion failed` with the text of [§11.9](11-errors-and-panics.md#119-contracts) (D-2723).
 - If evaluation reaches an IO operation, a fiber or channel operation, or an `@external` function, it is a compile error (D-090). Effects are untracked (D-016), so this is detected during evaluation, not by the type checker. The exception is the effect-free kernels of `std::list`, `std::map`, `std::set`, `std::string` and `std::bytes` (D-360), and of the numeric modules `std::int`, `std::float`, `std::f32` and the sized integer modules, so `const label: String = "{n}"` works (D-537), and the one kernel of `std::option`, which only panics, so a failing `option::expect` or `result::expect` in an initializer panics there as a failing `let assert` does (D-1660). The compiler runs them itself.
 - Implementations must limit the time and memory that evaluation may use and report a compile error when a limit is exceeded ([§13.9](13-tooling.md#139-compile-time-evaluation)).
 - A constant that exists on JS, meaning that its targets intersected with the package's targets ([§12.6](12-targets-and-ffi.md#126-target-specific-code)) contain `js`, must not hold an `Int` outside the JS safe-integer range anywhere in its value. Such a value is a compile error (D-037, D-540, ADR-0027). Constants restricted to native, such as `int::max_value`, are never checked, because they never reach JS (D-540). The initializer's own `Int` literals are not checked against that range, because it runs on the host (D-511). _Note:_ the reference implementation walks a graph of the constant's type with at most 65,536 nodes. Only a type that grows as it unfolds, through polymorphic recursion, can reach that bound, and an `Int` inside the types past it is not checked (D-619).

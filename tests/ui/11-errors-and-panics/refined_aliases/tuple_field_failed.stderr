@@ -1,0 +1,5 @@
+panicked at tests/ui/11-errors-and-panics/refined_aliases/tuple_field_failed.cheby:21:15:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+ value: field 1 of address

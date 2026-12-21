@@ -52,6 +52,7 @@ use crate::lower::LowerCx;
 use crate::lower::body::{BodyCx, new_builder};
 use crate::lower::contract::{Frame, ParamBinding};
 use crate::lower::modcons::{self, ModCons, Target};
+use crate::lower::refine::Fail;
 use crate::repr::Repr;
 
 pub(crate) use free::{free_locals, subtree};
@@ -373,6 +374,15 @@ impl<'a> BodyCx<'a, '_> {
             self.bind(own, this)?;
         }
         for (param, arg) in params.iter().zip(args) {
+            // A closure's parameter is checked on entry, since a closure
+            // has no contract (D-2336, D-2523).
+            if let Some(refined) = &param.refine {
+                let fail = Fail::Panic {
+                    word: "assertion failed",
+                    span: refined.span,
+                };
+                self.check_refined(Operand::Local(arg), Repr::Value, refined, fail)?;
+            }
             self.bind_param(&param.pat, Operand::Local(arg))?;
             self.frame.params.push(ParamBinding::Pat(&param.pat, arg));
         }

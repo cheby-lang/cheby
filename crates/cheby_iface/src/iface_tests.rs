@@ -58,6 +58,7 @@ fn type_sig(ctors: &[u32], exposed: bool) -> ItemSig {
         home: None,
         hooks: None,
         invariant: None,
+        check: None,
     })
 }
 
@@ -214,6 +215,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                         debug: g.names.intern("debug_handle"),
                     }),
                     invariant: None,
+                    check: None,
                 }),
             )
         },
@@ -302,6 +304,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     check: g.names.intern("Pair$where"),
                 })),
                 refined: Box::new([]),
+                shape: None,
             }),
         ),
         // 9: `pub const ORIGIN: Point`.

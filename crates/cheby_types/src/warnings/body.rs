@@ -150,6 +150,7 @@ impl BodyCx<'_, '_> {
                 | ExprKind::Panic { .. }
                 | ExprKind::DynCoerce { .. }
                 | ExprKind::Contracted { .. }
+                | ExprKind::Refined { .. }
                 | ExprKind::Error => {}
             }
         }

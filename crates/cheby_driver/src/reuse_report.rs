@@ -1089,7 +1089,11 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::HeapPop
                     | RuntimeFn::HeapHeapify
                     // A split's part may be the text itself.
-                    | RuntimeFn::SplitPart => {
+                    | RuntimeFn::SplitPart
+                    // The pairs and elements of a refined alias's walk
+                    // (D-2720).
+                    | RuntimeFn::MapToList
+                    | RuntimeFn::SetToList => {
                         args.iter().any(|op| held(holds, op)) && join_into(holds, dst, Hold::Any)
                     }
                     RuntimeFn::ListGet

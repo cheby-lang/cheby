@@ -160,9 +160,14 @@ impl<'a> SigCx<'a> {
         {
             return self.refinement_check_sig(decl);
         }
-        let decl = InvariantClause::cast(node)
-            .and_then(|clause| clause.syntax().parent())
-            .and_then(TypeDecl::cast)
+        // The node of an invariant's check is its clause, and that of the
+        // check of a type without one is the type (D-2719).
+        let decl = TypeDecl::cast(node)
+            .or_else(|| {
+                InvariantClause::cast(node)
+                    .and_then(|clause| clause.syntax().parent())
+                    .and_then(TypeDecl::cast)
+            })
             .ok_or_else(|| Ice::new("a contract's check of neither a function nor a type"))?;
         let ty_index = self
             .input
@@ -227,12 +232,22 @@ impl<'a> SigCx<'a> {
                 ContractClause::Invariant(_) => {}
             }
         }
-        if requires.is_empty() && ensures.is_empty() && contract.decreases.is_none() {
+        // The check of the `requires` clauses, which item collection made
+        // for them or for the refined aliases of the parameters (D-2622,
+        // D-2719).
+        let names = &self.input.globals.names;
+        let check = names.intern(&check_name(names.get(item.name), "requires"));
+        let has_check = self
+            .input
+            .resolved
+            .items
+            .iter()
+            .any(|other| other.kind == DefKind::Check && other.node == item.node);
+        if requires.is_empty() && ensures.is_empty() && contract.decreases.is_none() && !has_check {
             return None;
         }
-        if !requires.is_empty() {
-            let names = &self.input.globals.names;
-            contract.check = Some(names.intern(&check_name(names.get(item.name), "requires")));
+        if has_check {
+            contract.check = Some(check);
         }
         contract.requires = requires.into();
         contract.ensures = ensures.into();
@@ -375,6 +390,19 @@ impl<'a> SigCx<'a> {
                     check: names.intern(&check_name(names.get(item.name), "invariant")),
                 })
             });
+        // The check of every construction, which item collection made for
+        // the invariant or for the refined aliases of the fields (D-2719).
+        let names = &self.input.globals.names;
+        let check_text = check_name(names.get(item.name), "invariant");
+        let check = self
+            .input
+            .resolved
+            .items
+            .iter()
+            .any(|other| {
+                other.kind == DefKind::Check && names.get(other.name) == check_text.as_str()
+            })
+            .then(|| names.intern(&check_text));
         Ok(ItemSig::Type(TypeDef {
             generics,
             kind,
@@ -382,6 +410,7 @@ impl<'a> SigCx<'a> {
             home: None,
             hooks,
             invariant,
+            check,
         }))
     }
 
@@ -453,6 +482,9 @@ impl<'a> SigCx<'a> {
         let mut refined = Vec::new();
         if let Some(ty) = decl.ty() {
             refined_in(self.input, ty, &mut refined, &mut vec![index])?;
+            // Where they stand, for the places that write the alias
+            // (D-2718).
+            def.shape = crate::refine::alias_shape(self.input, index, ty)?;
         }
         def.refined = refined.into();
         Ok(ItemSig::Alias(def))

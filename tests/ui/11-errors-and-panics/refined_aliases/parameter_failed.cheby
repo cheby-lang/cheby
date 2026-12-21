@@ -1,0 +1,25 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2523, D-2530, D-2719
+//! A refined alias as a parameter's type is a `requires` clause: the caller
+//! checks the argument after evaluating it, and a failure panics at the
+//! call with `precondition failed`, the alias's name and its condition
+//! (§4.4.2, §11.9).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The port after `port`.
+fn next_port(port: Port) -> Int {
+  port + 1
+}
+
+fn main() {
+  let next = next_port(8080)
+  io::println("{next}")
+  let wrong = next_port(0)
+  io::println("{wrong}")
+}

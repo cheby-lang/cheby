@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2524, D-2720, D-2721
+//! A refined alias as a `Map`'s key type checks every key, and a failure
+//! names the key by its debug text (§4.4.3, §11.9).
+
+import std::io
+import std::map
+
+/// A service's name.
+type Name = String where name => name != "" as "a name is not empty"
+
+fn main() {
+  let ports: map::Map<Name, Int> = map::from_list([("", 80)])
+  let size = map::size(ports)
+  io::println("{size}")
+}

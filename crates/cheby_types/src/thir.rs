@@ -33,7 +33,7 @@
 //!   [`Lit`]) are `#[non_exhaustive]`, so other crates must have one.
 
 use cheby_diag::Span;
-use cheby_iface::{DefId, IndexVec, ModuleId, Name, ParamIdx, Ty};
+use cheby_iface::{DefId, IndexVec, ModuleId, Name, ParamIdx, Refine, Ty};
 use cheby_resolve::LocalId;
 
 cheby_iface::newtype_index! {
@@ -364,6 +364,12 @@ pub enum ExprKind {
         body: ExprId,
         contract: Box<Contract>,
     },
+    /// `value`, checked against the refined aliases of the type written
+    /// for it, then its value (D-2523, D-2556): the initializer of a
+    /// `let`, a `let assert` or a `let guard` with a type annotation, or
+    /// of a constant. A failure panics with `assertion failed` at the
+    /// annotation.
+    Refined { value: ExprId, check: Box<Refined> },
     /// One part of the place of a call site, the start of the
     /// expression's span: the path as a `String`, or the line or the
     /// column as an `Int`, the values a panic report at that place writes
@@ -425,7 +431,9 @@ impl ExprKind {
                 }
                 out.extend(*tail);
             }
-            Self::Closure { body, .. } | Self::LocalFn { body, .. } => out.push(*body),
+            Self::Closure { body, .. }
+            | Self::LocalFn { body, .. }
+            | Self::Refined { value: body, .. } => out.push(*body),
             Self::Contracted { body, contract } => {
                 for clause in &contract.requires {
                     out.push(clause.cond);
@@ -518,6 +526,7 @@ impl ExprKind {
             | Self::Panic { .. }
             | Self::DynCoerce { .. }
             | Self::CallSite(_)
+            | Self::Refined { .. }
             | Self::Error => Vec::new(),
         }
     }
@@ -565,6 +574,7 @@ impl ExprKind {
             | Self::Panic { .. }
             | Self::DynCoerce { .. }
             | Self::CallSite(_)
+            | Self::Refined { .. }
             | Self::Error => Vec::new(),
         }
     }
@@ -588,8 +598,9 @@ pub enum PatOrigin {
 }
 
 /// The clauses of a function's contract, or the invariant of a type as the
-/// one `ensures` clause of its check ([`ExprKind::Contracted`]).
-#[derive(Clone, Debug, PartialEq)]
+/// one `ensures` clause of its check ([`ExprKind::Contracted`]), with the
+/// refined aliases of the signature or of the fields (D-2523).
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Contract {
     /// The `requires` clauses, in written order (D-2328).
     pub requires: Box<[Clause]>,
@@ -598,6 +609,48 @@ pub struct Contract {
     /// The measure of a `decreases` clause, which only `cheby verify`
     /// reads (D-2351): checked, never evaluated.
     pub decreases: Option<ExprId>,
+    /// The refined aliases of the parameters, one entry per parameter,
+    /// checked in order before the `requires` clauses (D-2555). Empty when
+    /// no parameter names one.
+    pub params: Box<[Option<Refined>]>,
+    /// The refined aliases of the return type, checked before the
+    /// `ensures` clauses (D-2555).
+    pub ret: Option<Refined>,
+    /// In the check of a type's constructions, the refined aliases of the
+    /// fields of each constructor, in the order of the fields, checked
+    /// before the invariant (D-2555, D-2719).
+    pub fields: Box<[FieldRefined]>,
+}
+
+/// The checks of a value against the refined aliases of the type written
+/// for it (D-2523, D-2524, D-2718).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refined {
+    /// What to check, and where inside the value. The value's type is
+    /// that of the place: the parameter, the result, the field or the
+    /// expression.
+    pub shape: Refine,
+    /// The written type: where a failed check of a return type, a binding
+    /// or a closure's parameter is located (D-2554).
+    pub span: Span,
+    /// What the path to a value that fails inside the checked value ends
+    /// with (D-2530, D-2721): the parameter's, the binding's, the field's
+    /// or the constant's name, or `the result`.
+    pub root: Box<str>,
+    /// The checks of the refined aliases that the shape names, the
+    /// `<Alias>$where` items, which reachability follows (D-2675).
+    pub checks: Box<[DefId]>,
+    /// The constructors of the named types that its walk reads, whose
+    /// modules' layouts the walk needs (D-2718).
+    pub ctors: Box<[DefId]>,
+}
+
+/// The refined aliases of field `index` of the constructor `ctor`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldRefined {
+    pub ctor: DefId,
+    pub index: u32,
+    pub refined: Refined,
 }
 
 /// A `requires` clause: a `Bool` condition and an optional `String`
@@ -885,6 +938,10 @@ pub struct Param {
     pub span: Span,
     /// What the parameter was written as.
     pub origin: ParamOrigin,
+    /// The refined aliases of a closure's or a `use` binder's written
+    /// type, checked when the closure is entered (D-2523, D-2556). A local
+    /// function's are its contract's ([`Contract::params`]).
+    pub refine: Option<Box<Refined>>,
 }
 
 /// Where a parameter comes from: written, or made by desugaring (C7).
@@ -1093,6 +1150,7 @@ mod tests {
                         pat: pat(0, PatKind::Bind(l(5))),
                         span: span(0),
                         origin: ParamOrigin::Closure,
+                        refine: None,
                     },
                     Param {
                         pat: pat(
@@ -1104,6 +1162,7 @@ mod tests {
                         ),
                         span: span(1),
                         origin: ParamOrigin::Use,
+                        refine: None,
                     },
                 ]),
                 body: e(5),

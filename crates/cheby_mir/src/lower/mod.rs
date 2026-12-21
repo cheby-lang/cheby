@@ -53,6 +53,7 @@ mod list;
 mod modcons;
 mod panic;
 mod pat;
+mod refine;
 mod scalar;
 #[cfg(test)]
 mod scalar_tests;
@@ -159,6 +160,9 @@ pub(crate) struct Pending {
     /// The key of each closure lowered, by its owner and body, which the
     /// clone of a function with calls modulo cons reuses (D-2248).
     made_closures: BTreeMap<(DefId, ExprId), FnKey>,
+    /// The function that walks each named type's shape of refined
+    /// aliases, by owner and shape (D-2722).
+    walks: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
     /// Where large literals are cut, when a test asks for another size
     /// than [`split::SPLIT_SIZE`].
     split: Option<usize>,
@@ -289,6 +293,17 @@ impl Pending {
     /// lowered (D-2248).
     pub(crate) fn made_closure(&self, owner: DefId, body: ExprId) -> Option<FnKey> {
         self.made_closures.get(&(owner, body)).copied()
+    }
+
+    /// The function of `owner` that walks a value of the shape `shape`, if
+    /// it was made (D-2722).
+    pub(crate) fn walk(&self, owner: DefId, shape: &cheby_iface::Refine) -> Option<FnKey> {
+        self.walks.get(&(owner, shape.clone())).copied()
+    }
+
+    /// Notes that `key` walks values of `shape` for `owner`.
+    pub(crate) fn note_walk(&mut self, owner: DefId, shape: cheby_iface::Refine, key: FnKey) {
+        self.walks.insert((owner, shape), key);
     }
 
     /// Notes that the closure of `owner` whose body is `body` has `key`.

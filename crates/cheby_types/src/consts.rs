@@ -363,6 +363,7 @@ fn first_reference(body: &thir::Body, targets: &[DefId]) -> Option<(DefId, Span)
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
             | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => None,
         })
         .min_by_key(|(_, span)| (span.range.start(), span.range.end()))

@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2336, D-2523, D-2530, D-2554
+//! A closure carries no contract, so a refined alias as its parameter's type
+//! is checked when it is entered, and a failure panics at the annotation
+//! with `assertion failed` (§4.4.2, §5.7).
+
+import std::io
+import std::list
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+fn main() {
+  let doubled = list::map([1, 2, 0], fn(port: Port) { port * 2 })
+  io::println("{doubled}")
+}

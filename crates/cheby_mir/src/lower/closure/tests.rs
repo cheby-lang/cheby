@@ -69,6 +69,7 @@ impl Thir {
             pat: self.bind(l),
             span: Self::span(),
             origin: ParamOrigin::Closure,
+            refine: None,
         }
     }
 

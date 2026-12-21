@@ -1,0 +1,23 @@
+//! Ports, a server whose fields name them, and a function that takes
+//! them.
+
+import std::list
+
+/// A port that a server can listen on.
+pub type Port = Int where p => p > 0
+
+/// A list of ports with at least one.
+pub type Ports = List<Port> where items => !list::is_empty(items)
+
+/// A server's settings.
+pub exposed type Server {
+  ports: Ports,
+}
+
+/// The first of `ports`.
+pub fn first(ports: Ports) -> Port {
+  case ports {
+    [port, ..] => port
+    [] => 1
+  }
+}
