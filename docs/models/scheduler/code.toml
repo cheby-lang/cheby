@@ -194,8 +194,12 @@ note = "The monitor's gates and backoff, and the report's text, are left out (D-
 
 [[group]]
 actions = ["MRetake"]
-code = []
-note = "D-2653's move of the fiber in a blocked worker's runnext slot, which only the model's Fix has: the code gains it with H3.2, in sched/monitor.rs, and its functions join this group then."
+code = [
+  "crates/cheby_runtime/src/sched/monitor.rs: main",
+  "crates/cheby_runtime/src/sched/monitor.rs: retake",
+  "crates/cheby_runtime/src/sched/worker.rs: WorkerShared::take_next",
+]
+note = "D-2653, D-2746: the look that asks a fiber run for 10 ms with another waiting to yield, then the move by the worker's own swap and the push, under the worker's gate, so that they are one step for the worker as MRetake is one step, and the notify after the gate. The model's move at any step of the run allows the code's. The stress mode's move of the targeted queue is left out with the mode (D-2747, D-2750)."
 
 [[group]]
 actions = ["HWait", "HReach", "HWake", "HPush", "HTeardown"]
