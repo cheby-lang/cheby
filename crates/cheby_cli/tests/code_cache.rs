@@ -1624,7 +1624,13 @@ fn release_records_build_the_same_executable() {
     let dir = rel_package(&scratch.path().join("rel"), REL_NUMBERS);
     let cache = scratch.path().join("cache");
     let log = scratch.path().join("log");
-    let exe = |name: &str| scratch.path().join(name);
+    // The same basename in each directory: ld64 derives `LC_UUID` and the
+    // signature's identifier from it (D-933), so only executables of one
+    // name can be the same bytes on macOS.
+    let exe = |name: &str| scratch.path().join(name).join("rel");
+    for name in ["cold", "warm", "fresh"] {
+        std::fs::create_dir_all(scratch.path().join(name)).unwrap();
+    }
     let build = |out: &Path, cache: &Path| {
         let out = out.to_str().unwrap();
         cheby(&dir, &["build", "--release", "-o", out], cache, &log, &[])
