@@ -1,0 +1,90 @@
+// @mode: run-pass
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2244, D-2717, D-2730
+//! On JS, whose stack holds no million frames, a call modulo cons builds a
+//! value of a type with an invariant a million levels deep in both
+//! profiles, through one container and through two, and checks the
+//! invariants from the innermost value out (§5.15.4, §12.3.2).
+
+import std::fiber
+import std::io
+
+/// A chain whose values fall by one from each link to the next.
+type Chain {
+  Link(Int, Chain),
+  End,
+}
+  invariant links => case links {
+    Link(n, Link(m, _)) => m == n - 1
+    _ => True
+  } as "a gap"
+
+fn falling(n: Int) -> Chain {
+  case n {
+    0 => End
+    _ => Link(n, falling(n - 1))
+  }
+}
+
+fn size(links: Chain, acc: Int) -> Int {
+  case links {
+    Link(_, rest) => size(rest, acc + 1)
+    End => acc
+  }
+}
+
+/// A chain from `n` down with a gap after 3.
+fn broken(n: Int) -> Chain {
+  case n {
+    0 => End
+    3 => Link(n, broken(n - 2))
+    _ => Link(n, broken(n - 1))
+  }
+}
+
+/// A floor of a tower, numbered as the roof above it.
+type Floor {
+  Floor(Int, Roof),
+  Ground,
+}
+  invariant floor => case floor {
+    Floor(n, Roof(m, _)) => m == n
+    Ground => True
+  }
+
+/// A roof, under the floor numbered one above it.
+type Roof {
+  Roof(Int, Floor),
+}
+  invariant Roof(n, floor) => case floor {
+    Floor(m, _) => m == n + 1
+    Ground => True
+  }
+
+fn tower(n: Int, height: Int) -> Floor {
+  case {
+    n == height => Ground
+    _ => Floor(n, Roof(n, tower(n + 1, height)))
+  }
+}
+
+fn floors(floor: Floor, acc: Int) -> Int {
+  case floor {
+    Floor(_, Roof(_, above)) => floors(above, acc + 1)
+    Ground => acc
+  }
+}
+
+fn main() {
+  let a = size(falling(1_000_000), 0)
+  let b = floors(tower(0, 500_000), 0)
+  io::println("{a} {b}")
+  let outcome = fiber::scope(fn(_) { broken(1_000) })
+  let message = case outcome {
+    Ok(_) => "no failure"
+    Err(p) => fiber::show(p)
+  }
+  io::println(message)
+}

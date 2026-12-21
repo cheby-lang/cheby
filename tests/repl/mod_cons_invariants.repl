@@ -1,0 +1,36 @@
+// @milestone: M6
+// @decisions: D-2244, D-2629, D-2717, D-2730
+> type Chain {
+.   Link(Int, Chain),
+.   End,
+. }
+>   invariant chain => case chain {
+.     Link(n, Link(m, _)) => m == n - 1
+.     _ => True
+.   } as "a gap"
+> fn falling(n: Int) -> Chain {
+.   case n {
+.     0 => End
+.     _ => Link(n, falling(n - 1))
+.   }
+. }
+> fn length(c: Chain, acc: Int) -> Int {
+.   case c {
+.     End => acc
+.     Link(_, rest) => length(rest, acc + 1)
+.   }
+. }
+> length(falling(1_000_000), 0)
+1000000 : Int
+> falling(2)
+Link(2, Link(1, End)) : Chain
+> fn broken(n: Int) -> Chain {
+.   case n {
+.     0 => End
+.     3 => Link(n, broken(n - 2))
+.     _ => Link(n, broken(n - 1))
+.   }
+. }
+> broken(1_000)
+panicked at <repl:7>:4:10:
+invariant failed: a gap

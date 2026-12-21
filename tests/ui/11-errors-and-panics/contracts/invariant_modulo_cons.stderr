@@ -1,0 +1,2 @@
+panicked at tests/ui/11-errors-and-panics/contracts/invariant_modulo_cons.cheby:43:17:
+invariant failed: 1000010 is not one above the next link

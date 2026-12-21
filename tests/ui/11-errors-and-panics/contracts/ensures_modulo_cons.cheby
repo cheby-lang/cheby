@@ -1,11 +1,12 @@
 // @mode: run-fail
 // @milestone: M6
 // @profiles: debug, release
-// @decisions: D-2245, D-2532, D-2625, D-2626
+// @decisions: D-2245, D-2532, D-2625, D-2717
 //! A function whose self call is modulo cons checks its `ensures` clause
 //! once, on the finished value, and keeps its constant stack. A
-//! constructor of a type with an invariant is no container of such a
-//! call, so each new value is checked (§5.15.4, §11.9).
+//! constructor of a type with an invariant is a container of such a call
+//! too, and each new value is checked once the value is complete
+//! (§5.15.4, §11.9).
 
 import std::io
 import std::list
