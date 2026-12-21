@@ -629,6 +629,10 @@ struct Built {
 /// package, a single-file snapshot that does not hold one file, a file too
 /// large for the source map, or an edited manifest that keeps none of the
 /// snapshot's `targets`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the snapshot's three kinds, which share its loop over modules"
+)]
 fn build(
     root: &Path,
     Texts {

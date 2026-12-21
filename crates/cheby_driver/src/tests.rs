@@ -378,14 +378,13 @@ fn ui_manifest(source: &[u8]) -> String {
         .lines()
         .take_while(|l| l.starts_with("// @"))
         .find_map(|l| l.strip_prefix("// @capabilities:"))
-        .map(|value| {
+        .map_or_else(String::new, |value| {
             value
                 .split(',')
                 .map(|name| format!("\"{}\"", name.trim()))
                 .collect::<Vec<_>>()
                 .join(", ")
-        })
-        .unwrap_or_default();
+        });
     format!("name = \"ui_test\"\nversion = \"0.1.0\"\ncapabilities = [{capabilities}]\n")
 }
 

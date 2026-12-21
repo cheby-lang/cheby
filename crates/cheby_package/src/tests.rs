@@ -938,8 +938,9 @@ fn capability_and_native_spans_are_kept() {
     let manifest = manifest.unwrap();
     let at = |span: Option<cheby_diag::Span>| {
         let range = span.unwrap().range;
-        &text[usize::try_from(u32::from(range.start())).unwrap()
-            ..usize::try_from(u32::from(range.end())).unwrap()]
+        let start = usize::try_from(range.start()).unwrap();
+        text.get(start..usize::try_from(range.end()).unwrap())
+            .unwrap()
     };
     assert_eq!(at(manifest.capabilities_span), "[\"env\"]");
     assert_eq!(at(manifest.native_span), "native");

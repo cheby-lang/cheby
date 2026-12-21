@@ -239,6 +239,19 @@ fn missing(site: &CapabilitySite) -> Diagnostic {
     }
 }
 
+/// W0016 for `capability`, whose string in `cheby.toml` is at `span`.
+fn unused(capability: Capability, span: Span) -> Diagnostic {
+    let message = if capability == Capability::Foreign {
+        "unused capability `foreign`: the package has no `@external` declaration and no `[native]` table"
+            .to_owned()
+    } else {
+        format!("unused capability `{capability}`: no name of the package needs it")
+    };
+    Diagnostic::new(codes::UNUSED_CAPABILITY, message)
+        .with_primary(span, "never used")
+        .with_help("remove it from `capabilities`")
+}
+
 #[cfg(test)]
 mod tests {
     use cheby_diag::{FileId, TextRange};
@@ -342,17 +355,4 @@ mod tests {
         declared.warn = false;
         assert_eq!(package_diagnostics(declared, sites.iter()), []);
     }
-}
-
-/// W0016 for `capability`, whose string in `cheby.toml` is at `span`.
-fn unused(capability: Capability, span: Span) -> Diagnostic {
-    let message = if capability == Capability::Foreign {
-        "unused capability `foreign`: the package has no `@external` declaration and no `[native]` table"
-            .to_owned()
-    } else {
-        format!("unused capability `{capability}`: no name of the package needs it")
-    };
-    Diagnostic::new(codes::UNUSED_CAPABILITY, message)
-        .with_primary(span, "never used")
-        .with_help("remove it from `capabilities`")
 }

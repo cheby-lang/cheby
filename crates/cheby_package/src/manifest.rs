@@ -802,21 +802,7 @@ impl Reader<'_> {
             self.dependency_keys(name, &dependency_keys);
         }
         let native_span = native.as_ref().map(|(at, _)| span(self.file, at.clone()));
-        let native = match native {
-            Some((at, _)) if !targets.contains(Target::Native) => {
-                let diag = self
-                    .diag(
-                        "`[native]` is not allowed in a package that does not target `native`",
-                        at,
-                        "",
-                    )
-                    .with_help("add `\"native\"` to `targets`, or remove `[native]`");
-                self.push(diag);
-                None
-            }
-            Some((_, table)) => table,
-            None => None,
-        };
+        let native = self.native_for(native, targets);
         Some(Manifest {
             name: name?,
             version: version?,
@@ -840,6 +826,30 @@ impl Reader<'_> {
             doc_output,
             file: self.file,
         })
+    }
+
+    /// The `[native]` table read at `at`, which a package must target
+    /// `native` to have.
+    fn native_for(
+        &mut self,
+        native: Option<(Range<usize>, Option<NativeTable>)>,
+        targets: Targets,
+    ) -> Option<NativeTable> {
+        match native {
+            Some((at, _)) if !targets.contains(Target::Native) => {
+                let diag = self
+                    .diag(
+                        "`[native]` is not allowed in a package that does not target `native`",
+                        at,
+                        "",
+                    )
+                    .with_help("add `\"native\"` to `targets`, or remove `[native]`");
+                self.push(diag);
+                None
+            }
+            Some((_, table)) => table,
+            None => None,
+        }
     }
 
     /// Reads `[doc]` (D-2441): `output`, a directory inside the package, and
