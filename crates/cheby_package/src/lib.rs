@@ -29,7 +29,7 @@ pub use discover::{
 };
 pub use manifest::{
     Dependency, DependencySource, GitReference, Grant, Kind, MANIFEST_FILE, Manifest, NativeTable,
-    Override, Target, Targets, VerifyLevel, VerifyTable, Version,
+    NewGrant, Override, Target, Targets, VerifyLevel, VerifyTable, Version,
 };
 pub use names::{is_keyword_or_reserved, is_valid_name, suggest_name};
 pub use url::{GitUrl, is_valid_rev, is_valid_tag};
