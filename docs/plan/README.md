@@ -795,6 +795,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2671    | `requires` clauses that cannot hold are an error of `cheby verify`                                  |
 | D-2672    | `cheby verify --mutate` plants faults in proved bodies; CI runs it on std                           |
 | D-2673    | `docs/guide/trust.md`, and the guide's rules on contracts                                           |
+| D-2704    | The mirror builds Z3 5.5.0 from its source on five hosts: its binaries need newer glibc and macOS   |
+| D-2705    | Z3's mirror is the release `z3-<version>`, made once; `cheby` pins its sums in `z3.sha256`          |
+| D-2706    | `release.yml` runs the mirrored Z3 on all five platforms; a stable release needs every sum          |
+| D-2707    | `cheby verify` fetches Z3 into `v1/solver/`, checks its sums, or takes `CHEBY_Z3`                   |
+| D-2708    | `[verify]`: `modules` required, of the package, once each; `target` one of `targets`                |
+| D-2709    | Until the prover, `cheby verify` checks, readies Z3 and stops with a tool error                     |
 
 ## Open questions
 
