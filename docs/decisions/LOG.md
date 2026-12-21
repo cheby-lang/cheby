@@ -4974,4 +4974,4 @@ Open:
 
 - No budget measures the cost of the pending list: one list entry, one count and one check per value of a type with an invariant that a call modulo cons builds.
 
-Spec: no change; §5.15.4 states D-2717. The plan: `docs/plan/architecture.md` (the clone of a call modulo cons) and the decision table of `docs/plan/README.md`. Tree-sitter: no change. No new diagnostic code.
+Spec: §11.9 points to §5.15.4, which states D-2717, for the values that a call modulo cons builds. The plan: `docs/plan/architecture.md` (the clone of a call modulo cons) and the decision table of `docs/plan/README.md`. Tree-sitter: no change. No new diagnostic code.

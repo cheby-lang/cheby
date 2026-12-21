@@ -565,10 +565,10 @@ impl<'a> BodyCx<'a, '_> {
             None
         };
         let value = Operand::Local(self.list_entry(list, next)?);
-        let last = sites.len().saturating_sub(1);
+        let final_site = sites.len().saturating_sub(1);
         for (k, &(ty, span)) in sites.iter().enumerate() {
             let other = match tag {
-                Some(tag) if k < last => {
+                Some(tag) if k < final_site => {
                     let this = self.new_block()?;
                     let other = self.new_block()?;
                     let is = self.define(
