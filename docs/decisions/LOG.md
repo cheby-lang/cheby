@@ -4854,3 +4854,16 @@ Open:
 - Whether to plant faults in the compiler's own encoding of obligations, to measure what its tests catch. The user was not asked about this one.
 
 Plan: F21 to F24 in `docs/plan/m6-v1.md`. Spec: §13.14.2. Tree-sitter: no change. New diagnostic code: with F22.
+
+## 2026-12-21: The playground follows M6
+
+Goal: bring M6's features to the playground (D-2447, D-2460) before 1.0, as the user chose.
+
+- **D-2716 The playground follows M6, without `cheby verify`**: M6 gains package F25, in the repository `cheby-lang/playground`. It bumps the pins of this repository and of the grammar, so the compiler in the browser checks and runs contracts, refined aliases and capabilities and the editor highlights them. It settles how the playground's package meets the capability check, adds exercises on contracts, refined aliases and capabilities to the learning track (D-2461), and adds the playground's test in CI that the session of D-2447 left open. `cheby verify` stays out of the browser: it runs Z3 as a program it fetches (D-2540), and a WebAssembly build of Z3 of about 30 MB would need a design session of its own. Why: the playground is the cheapest way to try Cheby, so it should show the 1.0 candidate, and a build of the browser's compiler at M6's features finds its problems before the release. The user chose this over leaving the playground to M7 and over a prover in the browser.
+
+Open:
+
+- How the playground's package meets the capability check: every capability, as a single file and the REPL have (D-2500), or a set that the page declares (F25).
+- `cheby verify` in the browser, through a WebAssembly build of Z3, after F14.
+
+Plan: F25 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.
