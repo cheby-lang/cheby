@@ -1174,6 +1174,12 @@ mod tests {
         ("helpers.rs", "cheby_rt_str_eq", READS),
         ("helpers.rs", "cheby_rt_fmod_f64", ARITHMETIC),
         ("helpers.rs", "cheby_rt_fmod_f32", ARITHMETIC),
+        (
+            "helpers.rs",
+            "cheby_rt_fn_wrap",
+            "writes the layout id of a closure it owns, and allocates nothing (D-2822)",
+        ),
+        ("helpers.rs", "cheby_rt_fn_wrapped", READS),
         ("list/kernels.rs", "cheby_rt_list_length", READS),
         ("list/kernels.rs", "cheby_rt_list_get", LIST_GET),
         ("list/steps.rs", "cheby_rt_buffer_step", STEP),

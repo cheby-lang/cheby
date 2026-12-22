@@ -1339,9 +1339,9 @@ mod tests {
             assert_eq!(sym::desc_symbol(name), Some(symbol));
         }
         assert_eq!(sym::desc_symbol("dyn"), None);
-        assert_eq!(sym::ALL.get(71..94), Some(&sym::DESC_SYMBOLS[..]));
+        assert_eq!(sym::ALL.get(73..96), Some(&sym::DESC_SYMBOLS[..]));
         assert_eq!(
-            sym::ALL.get(94..),
+            sym::ALL.get(96..),
             Some(&[sym::FFI_EXTERNAL, sym::FFI_VALUE][..])
         );
         assert_eq!(
