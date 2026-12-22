@@ -199,6 +199,7 @@ fn on_root(
 
 /// D-950: a job's calls enter until the mark, and none after it; the mark
 /// keeps the job's domain.
+// @decisions: D-950
 #[test]
 fn ffi_pool_job_enters_until_the_mark() {
     let domain = Domain::new();
@@ -558,6 +559,7 @@ fn raised_out_of_memory(me: &ExecCtx, word: u64) -> u64 {
 /// that fiber as a pool thread would: the `String` the other fiber's C
 /// code builds is charged to the other fiber's domain, and both domains
 /// end empty.
+// @decisions: D-1268
 #[test]
 #[cfg_attr(
     windows,
@@ -784,6 +786,7 @@ fn check_dropped_on_the_fiber(probe: &Probe) {
 /// the last reference to a value of an external type leaves its drop
 /// function to the fiber the pool thread acts for, which runs it when the
 /// call returns.
+// @decisions: D-171
 #[test]
 #[cfg_attr(
     windows,
@@ -1310,6 +1313,7 @@ fn calls_after_a_give_up_without_a_halt() {
 /// registers after a give-up with no halt is not marked at its registration
 /// (a halt still marks one, [`ffi_pool_abandon_a_call_after_a_halt_runs_marked`]),
 /// so it is never on the abandoned list, even while its call runs.
+// @decisions: D-1269
 #[test]
 #[cfg_attr(
     windows,
@@ -1921,6 +1925,7 @@ fn check_finalized_on_the_pool(kind: HandleKind, probe: &Probe) {
 /// D-171, D-703, D-950, D-1307: a `cheby_ffi_drop` on a pool thread that
 /// releases the last reference to a std handle of any kind runs its
 /// finalizer there.
+// @decisions: D-703, D-1311
 #[test]
 #[cfg_attr(
     windows,

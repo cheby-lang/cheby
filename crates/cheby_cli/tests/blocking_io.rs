@@ -611,6 +611,7 @@ const EXIT_LIMIT: Duration = Duration::from_secs(10);
 /// abandoned its read, while standard input stays open and unwritten and
 /// the abandoned refill still waits for it; the process exits with 0
 /// without waiting for the refill.
+// @decisions: D-1165
 #[test]
 fn blocking_io_an_abandoned_refill_does_not_hold_the_exit() {
     let dir = package("timed_read_then_exit", &[], TIMED_READ_THEN_EXIT);

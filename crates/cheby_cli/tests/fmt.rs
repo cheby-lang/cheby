@@ -243,6 +243,7 @@ fn fmt_leaves_a_file_with_a_syntax_error_alone() {
     assert!(out.stderr.contains("<stdin>:1:"), "stderr:\n{}", out.stderr);
 }
 
+// @decisions: D-1146
 #[test]
 fn fmt_explicit_paths() {
     // Paths work outside a package and name only the files given.
@@ -279,6 +280,7 @@ fn fmt_explicit_paths() {
 /// the link, which stays a link; a read-only file is an error and is
 /// left alone.
 #[cfg(unix)]
+// @decisions: D-1151, D-1154
 #[test]
 fn fmt_follows_links_once_and_keeps_them() {
     use std::os::unix::fs::{PermissionsExt as _, symlink};

@@ -190,6 +190,7 @@ impl Dwarf {
 /// units without an absolute path or `DW_AT_comp_dir`; no path of the
 /// package, its copies, the cache or a temporary directory anywhere in
 /// the DWARF; and two builds from two paths under one basename identical.
+// @decisions: D-938
 #[test]
 #[cfg(target_os = "linux")]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]

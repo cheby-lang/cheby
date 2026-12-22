@@ -314,6 +314,7 @@ mod tests {
 
     /// Majors are packages of their own, below 1.0 too (D-239), and packages
     /// may require each other.
+    // @decisions: D-239
     #[test]
     fn majors_and_cycles() {
         let found = select(

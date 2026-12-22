@@ -582,6 +582,7 @@ fn std_initializer_constructors_need_their_shapes() {
 /// type argument, whose text its constructor receives (D-1601): E0045 at
 /// the attribute for `-> Int`, `-> Tag` and `-> Pair<A, B>`, even when the
 /// constructor fits, and the function records no constructor.
+// @decisions: D-1601
 #[test]
 fn std_initializer_results_need_one_type_argument() {
     let lib = "//! A fake std module.\n\n\
@@ -700,6 +701,7 @@ fn std_call_site_constructors_need_their_shapes() {
 
 /// Editing bodies, initializers and tests never changes the interface or
 /// its hash (B8, D-460); editing a signature does.
+// @decisions: D-265, D-460
 #[test]
 fn interface_hashes_ignore_bodies() {
     let src = |body: &str, init: &str, check: &str, ret: &str| {

@@ -197,6 +197,7 @@ fn a_missing_record_checks_only_its_module() {
 }
 
 /// D-2255 to D-2259: what each flag writes, and where.
+// @decisions: D-2255, D-2256, D-2257, D-2259
 #[test]
 #[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
 fn the_flags_choose_the_files() {
@@ -282,6 +283,7 @@ fn the_flags_choose_the_files() {
 
 /// D-1852, D-2258: a library writes nothing, and an error in a foreign file
 /// is found and has the place of its `@external`, also when nothing changed.
+// @decisions: D-1852
 #[test]
 #[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
 fn a_library_is_checked_whole_and_writes_nothing() {

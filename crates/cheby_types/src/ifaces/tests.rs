@@ -1227,6 +1227,7 @@ fn operators_on_type_parameters_need_a_bound() {
 
 /// A std module that does not import `std::int` cannot use `Int`'s
 /// functions (D-489).
+// @decisions: D-489
 #[test]
 fn a_home_module_must_be_readable() {
     let p = probe_with(PackageId::STD, Some(&["std::ops"]), PROBE);

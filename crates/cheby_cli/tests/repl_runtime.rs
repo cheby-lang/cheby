@@ -248,6 +248,7 @@ fn repl_runtime_end_of_input_with_a_detached_spinner_exits() {
 /// the REPL takes `:quit`, and the fiber's read, on the blocking pool
 /// (D-683), then waits for a line that never comes: the teardown skips it
 /// and counts it, and the runtime's stop gives up on it.
+// @decisions: D-829
 #[test]
 fn repl_runtime_quit_with_a_detached_reader_blocked_on_an_open_pipe_exits() {
     let mut repl = Repl::start("blocked_reader", &[], false);
@@ -339,6 +340,7 @@ fn redefinitions_reading_new_constants() -> String {
 /// empty constant slot (a fatal error outside constant evaluation); a
 /// constant whose initializer calls a redefinition of its own entry sees
 /// the new code. At 1, 2 and 4 threads.
+// @decisions: D-832
 #[test]
 fn repl_runtime_a_redefinition_reads_its_new_constants_under_a_detached_caller() {
     for threads in ["1", "2", "4"] {

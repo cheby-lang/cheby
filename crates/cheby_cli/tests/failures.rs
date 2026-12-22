@@ -333,6 +333,7 @@ fn with_choices(given: &str, change: impl FnOnce(&mut Vec<u64>)) -> String {
 /// A first failing run writes the file in its one form: the comment line,
 /// a blank line, the header, the `replay:` line with the report's token and a
 /// `draw:` line for each drawn value, with LF line ends (D-1828, D-1975).
+// @decisions: D-1828, D-1975
 #[test]
 #[cfg_attr(
     windows,
@@ -348,6 +349,7 @@ fn a_first_failing_run_writes_the_file() {
 
 /// The next run replays the entry before any generated case and reports it
 /// with its own first line, and the file stays as it was (D-1829).
+// @decisions: D-1829
 #[test]
 #[cfg_attr(
     windows,
@@ -507,6 +509,7 @@ fn pruning_removes_exactly_the_stale_entries() {
 /// A filter or `--module` leaves the entries outside it untouched, also
 /// those that would be stale, and an orphan inside it is stale; the filter
 /// matches the full name of an entry's header (D-1974).
+// @decisions: D-1974
 #[test]
 #[cfg_attr(
     windows,
@@ -786,6 +789,7 @@ fn a_failed_write_is_a_note() {
 /// yet its entries get verdicts: one without `draw:` lines gains them, and
 /// a failing entry of a case that would shrink further is not replaced
 /// (D-1973, D-1974).
+// @decisions: D-1973
 #[test]
 #[cfg_attr(
     windows,
@@ -1103,6 +1107,7 @@ fn entries_that_cannot_be_followed() {
 /// A strict replay whose case is skipped is stale (D-1994), and an entry
 /// whose replay is not deterministic stays as it was, with no entry added
 /// (D-1995).
+// @decisions: D-1995
 #[test]
 #[cfg_attr(
     windows,

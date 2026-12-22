@@ -338,6 +338,7 @@ fn is_padded_place(token: SyntaxToken<'_>) -> bool {
 /// padding of the withdrawn alignment) formats exactly as the source does,
 /// and in the output every arm's `=>` after its patterns has one space
 /// before it.
+// @decisions: D-1276
 #[test]
 fn fmt_corpus_padded_arms_format_to_one_space() {
     let root = repo_root();
@@ -728,6 +729,7 @@ fn check_no_fallback(text: &str, total: &mut Coverage) -> Result<(), String> {
 /// changing nothing, the tokens, node kinds and comment texts kept, and
 /// no node printed verbatim but by rule. The plain sources are held to the
 /// last rule too. Copies in memory only: nothing is written.
+// @decisions: D-1160
 #[test]
 fn fmt_corpus_comments_everywhere() {
     let root = repo_root();

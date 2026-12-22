@@ -552,6 +552,7 @@ fn cache_hit_const_memory_limit_one_verdict_either_order() {
 /// A constant that panics is cached with its diagnostics (D-977) and
 /// replayed: a warm `cheby check` and a warm `cheby run` print what the
 /// cold ones do, and evaluate nothing.
+// @decisions: D-977
 #[test]
 #[cfg_attr(
     windows,
@@ -586,6 +587,7 @@ fn main() {
 
 /// D-964: a constant that runs out of time is never cached: the machine's
 /// speed is outside the key, so the next command evaluates it again.
+// @decisions: D-964
 #[test]
 #[cfg_attr(
     windows,
@@ -1036,6 +1038,7 @@ fn literal_package(wrap: &dyn Fn(&str) -> String) -> [(&'static str, String); 2]
 /// lookup), under `cheby check` nothing is lowered either, and every
 /// constant's entry holds the image its evaluation writes, byte for byte:
 /// the one of the same package whose initializers are computed.
+// @decisions: D-1764
 #[test]
 #[cfg_attr(
     windows,

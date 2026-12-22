@@ -125,6 +125,7 @@ fn with_app(name: &str, extra: &str) -> Packages {
 /// Every command reads a path dependency and its own dependency, under the
 /// keys of each manifest (D-1856). Only the package's own tests run, and a
 /// dependency's warnings are not shown (D-1868).
+// @decisions: D-1856, D-1868
 #[test]
 fn every_command_reads_path_dependencies() {
     let packages = with_app("commands", "");
@@ -190,6 +191,7 @@ fn an_edited_dependency_is_compiled_again() {
 }
 
 /// A panic in a dependency names the package and its version (D-1858).
+// @decisions: D-1858
 #[test]
 fn a_panic_names_the_dependency() {
     let packages = with_app("panic", "  let n = shape::boom()\n  io::println(\"{n}\")\n");
@@ -281,6 +283,7 @@ fn packages_of_one_name_stay_apart() {
 
 /// A dependency's constants have its own `[const-eval]` limits, and the
 /// root package's do not change them (D-1869).
+// @decisions: D-1869
 #[test]
 fn a_dependency_has_its_own_constant_limits() {
     let packages = with_app("limits", "");
@@ -372,6 +375,7 @@ fn native_code_of_several_packages() {
 
 /// Two majors of one name are two packages, so they may not define one C name
 /// either (D-1857, D-1890).
+// @decisions: D-1890
 #[test]
 fn native_code_of_two_majors() {
     let packages = Packages::new("native_majors", &[]);
@@ -405,6 +409,7 @@ fn native_code_of_two_majors() {
 
 /// A dependency's `test` blocks are no part of its user's build: one that does
 /// not resolve or check fails only the dependency's own (D-1894).
+// @decisions: D-1894
 #[test]
 fn the_tests_of_a_dependency_are_its_own() {
     let packages = with_app("broken_tests", "");
@@ -442,6 +447,7 @@ fn the_tests_of_a_dependency_are_its_own() {
 /// needs no capability to call it. A dependency's unused capability is not
 /// its user's warning (D-1868, D-2688), and its test blocks need none
 /// (D-2506).
+// @decisions: D-2498
 #[test]
 fn a_dependency_declares_its_own_capabilities() {
     let packages = with_app("capabilities", "");
@@ -508,6 +514,7 @@ test \"reads a file\" {{
 
 /// What a dependency must be, each an error in a manifest (D-1854, D-1857,
 /// D-1864, D-1867, D-1873).
+// @decisions: D-1854, D-1857, D-1864, D-1867
 #[test]
 fn manifest_errors_of_dependencies() {
     let library = |name: &str, rest: &str| {
@@ -575,6 +582,7 @@ fn manifest_errors_of_dependencies() {
 /// Only the root package's `cheby.failures` is read: a dependency's, which
 /// does not parse, is never opened and stays as it was, and the root's is
 /// judged (D-1828, D-1976, D-1982).
+// @decisions: D-1976
 #[test]
 fn only_the_root_package_s_failure_file_is_read() {
     let packages = with_app("failures", "");

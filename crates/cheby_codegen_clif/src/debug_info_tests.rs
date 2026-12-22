@@ -23,6 +23,7 @@ fn debug_info_scope_rows_start_where_the_scope_changes() {
 
 /// D-2646: the later binding of a name wins where both have a place, and
 /// adjacent ranges of one place join.
+// @decisions: D-2646
 #[test]
 fn debug_info_later_binding_wins() {
     let first = [range(0, 10, VarLoc::Reg(3)), range(10, 20, VarLoc::Reg(3))];

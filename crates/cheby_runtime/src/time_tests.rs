@@ -187,6 +187,7 @@ fn time_kernel_wall_clock_is_the_system_clock() {
 /// 999 999 999, `Duration`'s one representation (D-650). `SystemTime`
 /// counts in steps of 100 ns on Windows, so the offsets here are multiples
 /// of that.
+// @decisions: D-650
 #[test]
 fn time_kernel_wall_clock_before_1970_is_normalized() {
     let at = |offset: Duration, before: bool| {

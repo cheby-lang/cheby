@@ -326,6 +326,7 @@ mod tests {
     /// Every platform builds the executable alone, with nothing optional,
     /// and the C++ and C runtimes static where the platform allows it
     /// (D-2704).
+    // @decisions: D-2704
     #[test]
     fn z3_cmake_options() {
         for target in [
@@ -361,6 +362,7 @@ mod tests {
     }
 
     /// `cheby` fetches the version that the mirror holds (D-2705).
+    // @decisions: D-2539, D-2705
     #[test]
     fn z3_version_matches_cheby() {
         let solver = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

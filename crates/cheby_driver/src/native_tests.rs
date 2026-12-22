@@ -50,6 +50,7 @@ impl Drop for Dir {
 }
 
 /// A library that two packages name comes after both (D-1888).
+// @decisions: D-1888
 #[test]
 fn native_libraries_in_link_order() {
     let of = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };

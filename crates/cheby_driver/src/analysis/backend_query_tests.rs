@@ -212,6 +212,7 @@ const REACHES: &str = "//! Constants that reach other modules.\n\n\
 /// as D-538's seed computes them: its own, those of the functions it
 /// calls and, through the initializers of the constants it reads, theirs,
 /// with std's left out (D-593, D-1510).
+// @decisions: D-593
 #[test]
 #[cfg_attr(
     windows,

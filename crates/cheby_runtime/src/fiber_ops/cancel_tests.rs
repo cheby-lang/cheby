@@ -2057,6 +2057,7 @@ fn cancel_kernel_reaches_the_scopes_nested_in_its_fibers() {
 /// D-1060: `cancel` never cancels the body, so a scope the body opened
 /// inside the cancelled scope is left alone: its member was not spawned
 /// into the cancelled scope and goes on to receive its value.
+// @decisions: D-1060
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_leaves_the_bodys_own_scopes_alone() {

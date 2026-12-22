@@ -287,6 +287,7 @@ fn a_copied_closure_keeps_its_name_across_front_ends() {
 
 /// D-1172: a body from another file takes the call's position, so the
 /// host's line table holds no position the debug build's does not.
+// @decisions: D-1172
 #[test]
 fn a_body_from_another_file_takes_the_calls_position() {
     let debug = lower_source(&[("", MAIN), ("util", UTIL)]);
@@ -413,6 +414,7 @@ fn main() {
 /// included, does; one copied into a std code unit does not, nor does a
 /// user export. Std's code units record no call location today, so the
 /// choice moves no build yet: this pins it for the day they do.
+// @decisions: D-870
 #[test]
 fn only_a_std_body_copied_out_of_std_code_takes_the_calls_location() {
     let seen: Slot<[bool; 4]> = Rc::default();
@@ -468,6 +470,7 @@ fn main() {
 }
 
 /// D-264: inlining across units gives the same units twice.
+// @decisions: D-264
 #[test]
 fn inlining_across_units_is_deterministic() {
     let files = [("", MAIN), ("util", UTIL)];

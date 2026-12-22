@@ -3549,6 +3549,7 @@ mod tests {
     /// function that only reads its `String`) runs, then is redefined with
     /// the same signature, through its all-owned slot. Counting a unit that
     /// borrows under these options would be an internal error.
+    // @decisions: D-808
     #[test]
     #[cfg_attr(
         windows,

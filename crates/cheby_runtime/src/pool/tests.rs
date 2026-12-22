@@ -405,6 +405,7 @@ fn pool_a_cancellation_during_a_job_waits_for_it_and_drops_the_result() {
 
 /// D-816: a fiber already targeted by a
 /// cancellation starts no job.
+// @decisions: D-816
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_cancellation_pending_before_submission_starts_no_job() {
@@ -509,6 +510,7 @@ fn pool_without_a_runtime_the_job_runs_inline() {
 /// mark before it wakes the fiber, so a woken fiber left in a run queue
 /// for longer than the teardown's 5 ms poll (its only worker is busy for
 /// 200 ms) is not counted as blocked, and the teardown waits for it.
+// @decisions: D-814
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_woken_fiber_left_queued_is_not_counted_as_blocked() {
@@ -782,6 +784,7 @@ fn pool_roots_blocking_in_a_loop_all_report_after_a_stop() {
 
 /// D-815: a halt with a pending job wakes nothing
 /// when the job completes; the process exits promptly.
+// @decisions: D-815
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_halt_with_a_pending_job_wakes_nothing() {

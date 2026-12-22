@@ -192,6 +192,7 @@ fn cheby(dir: &Path, args: &[&str], cache: &Path, log: &Path) -> Ran {
 /// first is std's first use, which parses every std module once; the
 /// second parses no std module, misses no std record and prints what the
 /// first printed.
+// @decisions: D-980, D-2478
 #[test]
 #[cfg_attr(
     windows,
@@ -246,6 +247,7 @@ fn std_cache_second_command_parses_no_std() {
 /// no std front record, a `cheby check` first included
 /// (D-1266: a check that reads no std record is std's
 /// first use too).
+// @decisions: D-255, D-1266
 #[test]
 #[cfg_attr(
     windows,
@@ -294,6 +296,7 @@ fn std_cache_other_commands_after_the_first_use() {
 /// D-953, D-1136's pattern: a decoded std interface holds no `priv` item,
 /// so an error against std is found again with std checked from source; a
 /// cold and a warm command print the error a check without a cache prints.
+// @decisions: D-953
 #[test]
 #[cfg_attr(
     windows,

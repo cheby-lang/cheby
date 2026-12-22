@@ -439,6 +439,7 @@ fn until_interrupted_sigint_and_sigterm_end_an_executable_through_main() {
 
 /// D-1073: the same under `cheby run`, whose runtime runs in the `cheby`
 /// process: SIGINT and SIGTERM reach `main`'s scope.
+// @decisions: D-1073
 #[test]
 #[cfg_attr(
     windows,

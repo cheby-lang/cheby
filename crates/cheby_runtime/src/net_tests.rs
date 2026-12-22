@@ -828,6 +828,7 @@ fn pair_of(word: Word) -> (i64, String) {
 /// on them; a closed connection's second close is `Err((12, ""))`; the
 /// handles' finalizers run when the last reference goes and nothing
 /// leaks.
+// @decisions: D-982
 #[test]
 #[cfg_attr(
     windows,

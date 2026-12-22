@@ -723,6 +723,7 @@ fn front_record_round_trip() {
 /// read). An interface edit of `c` that leaves `b`'s interface hash alone
 /// leaves the root's `F1` unchanged, but its hint names `c`, whose new
 /// hash changes `F2`: the root misses.
+// @decisions: D-955
 #[test]
 fn front_hidden_read_change_misses() {
     let mut f = several("hidden_read");
@@ -1126,6 +1127,7 @@ const CLEAN_UTIL: &str = "//! Util.\n\npub fn double(n: Int) -> Int {\n  n * 2\n
 /// D-962: a warm check with no edit reads its package index and nothing
 /// else (no record, hint or blob file is opened), and writes no file: an
 /// unchanged index is not rewritten (D-1133).
+// @decisions: D-962
 #[test]
 fn index_warm_check_opens_and_writes_nothing() {
     let mut f = Fixture::new(
@@ -1246,6 +1248,7 @@ fn index_two_roots_keep_two_indexes() {
 /// `Cache::finish` flushes the store's queued writes before it trims
 /// (plan §2.2): an index put just before `finish` still keeps the old blob
 /// it names, which the trim would otherwise delete (D-961).
+// @decisions: D-961
 #[test]
 fn index_trim_waits_for_queued_writes() {
     let dir = TempDir::new("index_trim");
@@ -1901,6 +1904,7 @@ fn cache_hit_mask_edit_misses_the_callers() {
 /// start again with every module checked (D-1256), and it then gives what a
 /// cold build gives. No source gives such a module, so a name stands for
 /// one (`second_check.rs`).
+// @decisions: D-1256
 #[test]
 #[cfg_attr(
     windows,

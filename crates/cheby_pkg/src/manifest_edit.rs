@@ -199,6 +199,7 @@ mod tests {
 
     /// A grant goes after the last entry of `[grants]`, or in a new table at
     /// the end, and a URL that is granted already keeps its grant (D-2802).
+    // @decisions: D-2802
     #[test]
     fn a_grant_is_added_once() {
         use cheby_package::{Capabilities, Capability};

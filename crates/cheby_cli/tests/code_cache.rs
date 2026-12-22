@@ -237,6 +237,7 @@ fn same_output(first: &Ran, second: &Ran) {
 /// D-914, D-1193: a second `cheby run` loads every package module's code
 /// record (a `code.run` hit each, no miss) and prints what the first
 /// printed, which missed every one.
+// @decisions: D-914
 #[test]
 #[cfg_attr(
     windows,
@@ -347,6 +348,7 @@ fn code_cache_warm_check_whose_constants_hit_loads_nothing() {
 
 /// D-812's case without a mask change: a body edit misses only the edited
 /// module's record, and the run prints as before.
+// @decisions: D-248, D-249
 #[test]
 #[cfg_attr(
     windows,
@@ -613,6 +615,7 @@ fn parses(log: &[String]) -> Vec<String> {
 /// parse only the edited module and miss only its code (and tests) record;
 /// what they print equals a cold run of the edited package on a fresh
 /// cache (D-268).
+// @decisions: D-1250
 #[test]
 #[cfg_attr(
     windows,
@@ -813,6 +816,7 @@ pub fn twice(s: String) -> Int {
 /// cache, what `cheby check` prints (the error and its warning), never an
 /// internal error; the erroring module's front record is never written, so
 /// the warm command parses it again.
+// @decisions: D-268
 #[test]
 #[cfg_attr(
     windows,
@@ -1515,6 +1519,7 @@ fn lines(log: &[String], prefix: &str) -> Vec<String> {
 /// test run; after an edit of a body that `main` inlined, a release run
 /// compiles that module and `main`'s, and not the third. Each prints what
 /// a release run on a fresh cache prints (D-972).
+// @decisions: D-2591
 #[test]
 #[cfg_attr(
     windows,
@@ -1617,6 +1622,7 @@ fn release_records_one_body_edit_compiles_one_module() {
 
 /// D-2590, D-972: a release executable built from release records after an
 /// edit is the same bytes as one built on a fresh cache.
+// @decisions: D-2590
 #[test]
 #[cfg_attr(windows, ignore = "builds executables; Windows support is M6 (D-545)")]
 fn release_records_build_the_same_executable() {

@@ -878,6 +878,7 @@ mod tests {
 
     /// D-1315's, D-1316's and D-267's numbers, each met at the limit
     /// itself and missed beyond it (D-2662).
+    // @decisions: D-267, D-1315, D-1316, D-2483
     #[test]
     fn budgets_are_judged_at_their_numbers() {
         let at_limits = reading([650, 650], 5_000, 3_000).verdicts().unwrap();

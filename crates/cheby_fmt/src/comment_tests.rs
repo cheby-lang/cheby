@@ -253,6 +253,7 @@ fn fmt_comment_in_item_headers() {
     );
 }
 
+// @decisions: D-1161
 #[test]
 fn fmt_blank_line_between_binary_operands() {
     // D-1161: kept as one blank line, the line

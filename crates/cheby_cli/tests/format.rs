@@ -129,6 +129,7 @@ fn main() -> Nil {
 
 /// Each diagnostic is one JSON object on standard error with the parts of
 /// the text form, and nothing is written to standard output.
+// @decisions: D-1944
 #[test]
 fn diagnostics_are_json_lines_on_standard_error() {
     let package = Package::new(HABITS);
@@ -414,6 +415,7 @@ test \"fails\" {
 
 /// A test's line has its captured output and its failure, and a summary
 /// line ends the results, all on standard output.
+// @decisions: D-1946
 #[test]
 #[cfg_attr(
     windows,

@@ -491,6 +491,7 @@ fn masks_record_difference_is_an_internal_error() {
 
 /// D-972: two copies of a package at two paths, each with its own cache,
 /// hold the same records byte for byte, and log the same keys.
+// @decisions: D-972
 #[test]
 #[cfg_attr(
     windows,

@@ -373,6 +373,7 @@ fn const_cache_build_takes_cached_images() {
 /// A constant that panics: a warm `cheby check` prints the cached
 /// diagnostics, byte for byte the cold ones (D-965, D-977), and so does a
 /// warm `cheby run`.
+// @decisions: D-965
 #[test]
 #[cfg_attr(
     windows,

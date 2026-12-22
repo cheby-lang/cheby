@@ -651,6 +651,7 @@ fn defer_model(variant: DeferVariant) {
 /// D-1307: the runtime's protocol: every drop function a pool
 /// thread's release defers runs once, on the owner fiber, when it is
 /// woken, and none runs for an abandoned job.
+// @decisions: D-1307
 #[test]
 #[cfg_attr(
     windows,
@@ -853,6 +854,7 @@ fn inline_model(variant: InlineVariant) {
 /// D-1308: the runtime's protocol: a job that a racing
 /// give-up marked and that then ran inline leaves the abandoned list, and
 /// a marked job on a pool thread stays in it.
+// @decisions: D-1308
 #[test]
 #[cfg_attr(
     windows,

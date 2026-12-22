@@ -2100,6 +2100,7 @@ mod tests {
     }
 
     /// `cheby completions <shell>` takes one of the five shells (D-1958).
+    // @decisions: D-1958
     #[test]
     fn parses_the_completions_shell() {
         for (name, shell) in [
@@ -2504,6 +2505,7 @@ mod tests {
 
     /// `cheby fmt [--check] [PATH…]` with `-` for standard input
     /// (D-1031), the global flags, and no `--deny-warnings`.
+    // @decisions: D-1031
     #[test]
     fn parses_the_fmt_arguments() {
         let cli = Cli::try_parse_from(["cheby", "fmt"]).unwrap();

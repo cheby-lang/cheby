@@ -71,6 +71,7 @@ fn new_app(work: &FreshDir) -> PathBuf {
 
 /// Exactly the files of the answer, the guide and `docs/` (D-2443), with their texts; no `git init`;
 /// the package checks and is in `cheby fmt`'s form.
+// @decisions: D-1214, D-2638
 #[test]
 fn cheby_new_package_checks_and_is_formatted() {
     let work = fresh();
@@ -107,6 +108,7 @@ fn cheby_new_package_checks_and_is_formatted() {
 
 /// A library skeleton checks, is formatted and has no default program
 /// (D-1855, D-1872).
+// @decisions: D-1853, D-1855, D-1872
 #[test]
 fn cheby_new_library_checks_and_is_formatted() {
     let work = fresh();
@@ -196,6 +198,7 @@ fn cheby_new_package_runs() {
 
 /// An invalid name is a tool error, with a `help:` line when a valid name
 /// is close, and writes nothing.
+// @decisions: D-1215
 #[test]
 fn cheby_new_refuses_an_invalid_name() {
     let work = fresh();
@@ -272,6 +275,7 @@ fn cheby_new_refuses_an_existing_path() {
 
 /// `cheby doc` replaces the first page of a new package's `docs/`, and
 /// `--no-docs` leaves the directory and the `[doc]` table out (D-2443).
+// @decisions: D-2442
 #[test]
 fn cheby_new_docs_are_ready_for_the_pages() {
     let work = fresh();

@@ -78,6 +78,7 @@ impl Drop for TestDir {
 
 /// A stub is TAPI version 4 for arm64 macOS, with the install name, the
 /// versions and the names quoted, in their order (D-2793).
+// @decisions: D-2793
 #[test]
 fn macho_tbd_is_pinned() {
     assert_eq!(
@@ -136,6 +137,7 @@ fn macho_stubs_split_libiconv() {
 
 /// The stubs name the libraries of D-1113's macOS list, and the line has
 /// its minimum macOS, D-2766's 13.3, as the SDK version too (D-2792).
+// @decisions: D-2792
 #[test]
 fn macho_line_is_spelled() {
     for dylib in [LIBSYSTEM, LIBICONV] {
@@ -213,6 +215,7 @@ fn macho_line_is_spelled() {
 
 /// The host's line without `cc` is macOS's on macOS on arm64 (D-2796),
 /// and a link with `[native]` code keeps `cc`.
+// @decisions: D-2796
 #[test]
 fn macho_line_is_chosen_on_macos() {
     fn job<'a>(objects: &'a [(String, Vec<u8>)], libraries: &'a [String]) -> LinkJob<'a> {
@@ -291,6 +294,7 @@ fn macho_sha256_known_answers() {
 /// same bytes from another directory (D-934), an ad-hoc signature of
 /// `codesign`'s layout with every page's SHA-256, and lld's `LC_UUID`,
 /// which the basename changes (D-2795). On macOS on arm64 it runs.
+// @decisions: D-2795
 #[test]
 #[cfg(unix)]
 fn macho_lld_links_without_xcode() {

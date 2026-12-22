@@ -393,6 +393,7 @@ fn doc_paths() {
 /// Bash gives the words split at `:` and `=` and replaces only what
 /// follows the last of them, and it inserts a candidate as it is written
 /// (D-1960).
+// @decisions: D-1960
 #[test]
 fn bash_gets_what_it_replaces() {
     let fixture = Fixture::new();

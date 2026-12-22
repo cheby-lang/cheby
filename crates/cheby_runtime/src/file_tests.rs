@@ -127,6 +127,7 @@ fn kind<T: std::fmt::Debug>(result: Work<T>) -> Option<i64> {
 /// `\r\n` and `\n` are removed, the last line may have no ending, and the
 /// end keeps answering `None`; `append` writes after what the file holds;
 /// `create` truncates.
+// @decisions: D-992
 #[test]
 #[cfg_attr(
     windows,
@@ -317,6 +318,7 @@ fn file_kernel_other_failures_keep_the_system_message() {
 /// D-1066: `create_new` refuses a symbolic link, dangling or not, and
 /// `remove_dir_all` never follows one: a link inside the tree is removed,
 /// not its target, and a link at `path` is removed itself.
+// @decisions: D-1066
 #[test]
 #[cfg(unix)]
 fn file_kernel_links_are_never_followed() {
@@ -470,6 +472,7 @@ fn file_kernel_times_before_1970_count_down() {
 /// D-995: a run of reads costs one refill per buffer, not one per line:
 /// 2000 short lines, about 12 KiB, take one refill and the one that meets
 /// the end.
+// @decisions: D-995
 #[test]
 #[cfg_attr(
     windows,
@@ -599,6 +602,7 @@ fn file_kernel_cancelled_write_waits_for_its_job() {
 
 /// D-670, D-983: a fiber cancelled during an open resumes only after the
 /// job returned; the file was created, and the handle released.
+// @decisions: D-983
 #[test]
 #[cfg_attr(
     windows,
@@ -1083,6 +1087,7 @@ fn std_stream_child() {
 /// handle reads the rest as bytes, and output through a `stdout()` handle
 /// and `io::print` keeps its order, in a child process (this test
 /// binary's `std_stream_child`).
+// @decisions: D-1071
 #[test]
 #[cfg_attr(miri, ignore = "starts a process")]
 #[cfg_attr(

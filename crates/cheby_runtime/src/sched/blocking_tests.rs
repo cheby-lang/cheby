@@ -187,6 +187,7 @@ fn pool_detached_a_job_returns_its_result() {
 /// were released when the fiber abandoned it, so it holds no stop
 /// (`holds_stop`); once the job returns, its completion wakes nothing and
 /// drops the result on its pool thread.
+// @decisions: D-1065
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_a_cancellation_is_delivered_at_once() {

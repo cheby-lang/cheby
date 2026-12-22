@@ -254,6 +254,7 @@ fn ffi_debug_type_check_child() {
 
 /// D-945, D-1227: a value of another type is a fatal
 /// runtime error in a runtime built with debug assertions.
+// @decisions: D-1227
 #[test]
 #[cfg_attr(windows, ignore = "starts a child process that runs fibers (D-545)")]
 #[cfg_attr(miri, ignore = "starts a process")]
@@ -278,6 +279,7 @@ fn ffi_debug_type_check_stops_on_a_value_of_another_type() {
 /// released, and the wrapper's helpers leave the flag set (the wrapper's
 /// cleanup then releases the owned result), so the entry panics with `out
 /// of memory`; an external result's handle reaches its drop function.
+// @decisions: D-946
 #[test]
 #[cfg_attr(
     windows,
@@ -367,6 +369,7 @@ fn node(next: Word) -> Word {
 /// D-949: a chain of 100,000 handles, each holding the next, is released
 /// without recursion on an entry with the smallest stack: each drop
 /// function's `cheby_ffi_drop` queues onto the running free worklist.
+// @decisions: D-949
 #[test]
 #[cfg_attr(
     windows,
@@ -572,6 +575,7 @@ fn println(text: &str) {
 /// order with `io::println` and inside `cheby test`'s capture, standard
 /// output's write followed by its flush, as `io::write_stdout` writes; and
 /// they return 0.
+// @decisions: D-951
 #[test]
 #[cfg_attr(windows, ignore = "runs fibers; Windows support is M6 (D-545)")]
 fn ffi_output_is_captured_in_order() {

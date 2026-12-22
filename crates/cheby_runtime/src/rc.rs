@@ -1028,6 +1028,7 @@ mod overflow_oom_tests {
     /// D-765's fatal line: the child test below overflows a count with the
     /// next scratch growth refused, as a system that has no memory left
     /// would refuse it.
+    // @decisions: D-765
     #[test]
     #[cfg_attr(miri, ignore = "starts a process")]
     fn a_refused_growth_of_the_overflow_walk_is_fatal() {

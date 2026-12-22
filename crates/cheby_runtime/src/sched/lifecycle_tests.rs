@@ -302,6 +302,7 @@ fn lifecycle_teardown_nested_scopes_three_deep() {
 /// D-800: a detached spawn into a group that
 /// is being torn down starts cancelled: its function never runs, and it
 /// still leaves the group, which the teardown waits for.
+// @decisions: D-800
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_a_spawn_into_a_closing_group_never_runs() {
@@ -576,6 +577,7 @@ fn lifecycle_teardown_skips_inline_io() {
 /// teardown skips the member, counts the blocked child, and the process
 /// exits promptly with status 0. Before the fix the teardown polled until
 /// the read returned.
+// @decisions: D-804
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_skips_a_scoped_child_blocked_in_inline_io() {

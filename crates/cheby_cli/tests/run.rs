@@ -436,6 +436,7 @@ fn run_with_closed_stdout(name: &str, main_body: &str) -> (Option<i32>, String) 
 
 /// Once `io::write_stdout` has returned `Err`, the text it reported may
 /// stay unwritten without ending the program (D-574).
+// @decisions: D-574
 #[test]
 fn a_reported_stdout_failure_keeps_the_exit_status() {
     let (status, stderr) = run_with_closed_stdout("stdout_reported", "");
@@ -537,6 +538,7 @@ fn a_detached_write_failure_while_main_runs_exits_with_one() {
 /// stops a fiber only at its next safepoint. The test checks that the
 /// process is still waiting 300 ms after `main`'s line, then closes the
 /// pipe, so the blocked write fails after the status was fixed.
+// @decisions: D-785
 #[test]
 fn a_detached_write_failure_after_main_returned_keeps_the_status() {
     use std::io::{BufRead as _, BufReader, Read as _};
@@ -604,6 +606,7 @@ fn a_detached_write_failure_after_main_returned_keeps_the_status() {
 /// D-783: a write that fails during `cheby test` stops the run at once.
 /// Nothing more is printed, not the failing test's line, not the next
 /// test's, not the summary, and `cheby test` exits with 1.
+// @decisions: D-783
 #[test]
 fn a_write_failure_ends_cheby_test_with_one() {
     let (status, stdout) = with_broken_stderr(
@@ -1263,6 +1266,7 @@ fn a_shared_field_read_reuses_no_other_variant() {
 /// D-658: an invalid `CHEBY_THREADS` stops `cheby run` before `main`, and
 /// `cheby test` and the REPL before they start, with the same line and
 /// status 1.
+// @decisions: D-658
 #[test]
 fn an_invalid_thread_count_stops_run_test_and_repl() {
     let line = "error: CHEBY_THREADS must be a whole number of at least 1, not \"four\"\n";
@@ -1344,6 +1348,7 @@ fn hello_world_runs_without_unwind_edges() {
 /// `CHEBY_UNWIND_EDGES=off` flushes standard output, prints its report,
 /// then the fatal line, and ends the process with a nonzero status, never
 /// by a signal: the code has no edges to unwind by.
+// @decisions: D-770
 #[test]
 fn a_panic_without_unwind_edges_is_fatal_with_its_report() {
     let dir = package(
@@ -1485,6 +1490,7 @@ const SCOPED_READER: &str = "//! A detached fiber waits for a scoped child block
 /// open. Before the fix it waited for the read. At every thread count,
 /// one included: the child waits on the blocking pool, which holds no
 /// worker (D-683, D-814).
+// @decisions: D-786
 #[test]
 fn a_detached_fiber_waiting_for_a_blocked_reader_does_not_hold_up_run() {
     for threads in ["1", "2", "4"] {
@@ -2555,6 +2561,7 @@ fn main() {
 /// included. The build runs with an empty cache, where std's first use
 /// writes std's release records, and again with that cache warm, and both
 /// print what the debug build prints.
+// @decisions: D-251, D-1776
 #[test]
 fn std_accessors_inline_over_decoded_interfaces_cold_and_warm() {
     let source = format!("{MAP_ACCESSORS}{LOG_PADDING}");
@@ -2707,6 +2714,7 @@ fn main() {
 /// D-015, D-1761: the clone of `list::fold` calls itself in tail position,
 /// so a fold over 300,000 elements runs in a stack of 1 MiB in release as
 /// in debug, and prints the same.
+// @decisions: D-1761
 #[test]
 fn a_clone_loop_does_not_grow_the_stack() {
     let dir = package(
@@ -3026,6 +3034,7 @@ const FOLDED_CONSTANTS_OUT: &str = "1776.5287921960844\n3.141592653589793\nNaN\n
 /// the bits the images hold at the edges of each type (NaN, -0.0, an
 /// infinity, the integer extremes), so the release run and the debug run
 /// print the same.
+// @decisions: D-257, D-1782
 #[test]
 #[cfg_attr(
     windows,

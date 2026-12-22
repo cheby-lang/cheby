@@ -77,6 +77,7 @@ fn rt_main(entry: EntryFn, words: &[&[u8]]) -> c_int {
 }
 
 /// D-926: `main`'s statuses reach the caller as `cheby run` gives them.
+// @decisions: D-926
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn rt_main_returns_the_status_of_main() {
@@ -183,6 +184,7 @@ fn rt_main_reopens_closed_standard_descriptors() {
 
 /// D-658, D-927: a bad `CHEBY_THREADS` stops the program before `main`
 /// with status 1 and the decision's message.
+// @decisions: D-927
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn rt_main_rejects_a_bad_cheby_threads() {

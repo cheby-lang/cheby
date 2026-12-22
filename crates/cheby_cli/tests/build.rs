@@ -200,6 +200,7 @@ const STREAMS: &str = "//! Writes one line to each output stream.\n\nimport std:
 
 /// Closed standard streams behave as a null device in an executable as
 /// under `cheby run` (D-474, D-925): the program exits with 0.
+// @decisions: D-925
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_closed_streams() {
@@ -475,6 +476,7 @@ fn build_without_cc() {
 /// `libSystem` (D-2793), needs macOS 13.3 (D-2766), and has the ad-hoc
 /// signature that `codesign` verifies (D-2795), and a second build from
 /// another directory with another cache is the same bytes (D-934).
+// @decisions: D-2471
 #[test]
 #[cfg(target_os = "macos")]
 #[expect(
@@ -916,6 +918,7 @@ fn main() {
 
 /// D-934: 001 built from two copies at two absolute paths, with two fresh
 /// caches, under one basename gives byte-identical executables.
+// @decisions: D-934
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_twice_identical() {
@@ -1190,6 +1193,7 @@ fn build_cache_one_body_edit_rebuilds_one_module() {
 /// and evaluates nothing; its executable equals, byte for byte under one
 /// basename, a cold build's on a fresh cache (D-914, D-934); and `cheby
 /// run` after `cheby build` misses nothing either.
+// @decisions: D-1285
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_after_run_reads_runs_records() {

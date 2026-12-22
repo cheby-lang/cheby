@@ -93,6 +93,7 @@ fn entries(dir: &Path) -> Vec<String> {
 /// scratch directory had it under `TMPDIR/cheby-test-<16 hex>/`, and after
 /// `cheby test` nothing is left under `TMPDIR`; the test that passed in its
 /// own directory passed.
+// @decisions: D-1067, D-1206
 #[test]
 #[cfg_attr(
     windows,

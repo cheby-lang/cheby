@@ -565,6 +565,7 @@ fn interface_hash_ignores_bodies_and_private_items() {
 /// joined by one space, and
 /// the name of the check that callers call, so editing a clause changes the
 /// interface hash and re-indenting one does not (D-2340, D-2622, D-2630).
+// @decisions: D-2630
 #[test]
 fn contracts_are_in_the_interface() {
     let src = |requires: &str| {
@@ -615,6 +616,7 @@ fn contracts_are_in_the_interface() {
 /// without it (D-246, §13.12.3, B8), when that body reaches no foreign
 /// code. A body with an error records no fact of what it reaches
 /// (D-2784).
+// @decisions: D-246
 #[test]
 fn body_errors_do_not_change_interfaces() {
     let lib = |body: &str| {

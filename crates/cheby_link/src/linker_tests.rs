@@ -151,6 +151,7 @@ fn linker_lld_on_path() {
 /// With an `lld`, the `cc` line has `-B lld/`, and on macOS
 /// `-fuse-ld=lld`, after the platform's flags and no path of the `lld`
 /// itself; without one it is D-1112's line (D-2602).
+// @decisions: D-1112
 #[test]
 fn linker_cc_line_names_lld_by_directory() {
     let objects = vec![("app".to_owned(), Vec::new())];
