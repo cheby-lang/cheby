@@ -553,6 +553,7 @@ mod tests {
         ]
     }
 
+    // @decisions: D-2118
     #[test]
     fn the_archive_is_the_same_bytes_every_time() {
         let one = tarball("top", entries(), 1_764_460_800).unwrap();
@@ -564,6 +565,7 @@ mod tests {
         assert_eq!(one.get(4..8), Some([0, 0, 0, 0].as_slice()));
     }
 
+    // @decisions: D-2118
     #[test]
     fn the_archive_lists_directories_then_files_owned_by_0() {
         let bytes = tarball("top", entries(), 1_764_460_800).unwrap();
@@ -596,6 +598,7 @@ mod tests {
         assert_eq!(seen, expected);
     }
 
+    // @decisions: D-2118
     #[test]
     fn maps_the_checkout_the_cargo_home_and_the_sources_of_rust() {
         let context = Context {

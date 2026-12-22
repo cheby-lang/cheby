@@ -370,6 +370,7 @@ mod tests {
         format!("file://{}", root.display())
     }
 
+    // @decisions: D-2122
     #[test]
     fn replaces_the_binary_with_the_newest_stable_release() {
         let root = TestDir::new("stable");
@@ -457,6 +458,7 @@ mod tests {
         ));
     }
 
+    // @decisions: D-2122
     #[test]
     fn a_wrong_sum_leaves_the_binary() {
         let root = TestDir::new("sum");
@@ -516,6 +518,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
     }
 
+    // @decisions: D-2122
     #[test]
     fn a_build_from_source_does_not_update_itself() {
         let root = TestDir::new("source");

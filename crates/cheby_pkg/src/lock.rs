@@ -239,6 +239,7 @@ mod tests {
     }
 
     /// What is written is read back, sorted.
+    // @decisions: D-1880
     #[test]
     fn a_lockfile_round_trips() {
         let lock = Lockfile {

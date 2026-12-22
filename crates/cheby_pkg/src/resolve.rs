@@ -361,6 +361,7 @@ mod tests {
     }
 
     /// The conflicts of D-238, and a pre-release below its release.
+    // @decisions: D-1885
     #[test]
     fn conflicts() {
         let table: &[(&str, &str, &str, &[&str])] = &[
