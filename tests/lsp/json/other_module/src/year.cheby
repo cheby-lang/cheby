@@ -6,6 +6,6 @@ type Year {
   number: Int,
 }
 
-fn to_json(year: Year) -> json::Value {
-  json::Int(year.number)
+fn to_json(year: Year) -> json::Json {
+  json::int(year.number)
 }
