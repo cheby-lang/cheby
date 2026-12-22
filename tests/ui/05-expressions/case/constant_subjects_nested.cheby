@@ -1,0 +1,73 @@
+// @mode: run-pass
+// @profiles: debug, release
+// @decisions: D-1770
+//! A `case` on the value of nested `case`s whose subjects are constants:
+//! the release profile leaves out the arms that cannot run, and the value
+//! that is left still has its fields read where an arm binds them (§5.9.1).
+
+import std::io
+
+type Mode {
+  Trace(Int),
+  Level(Int, Int),
+  Quiet,
+}
+
+const debug: Bool = False
+const trace: Bool = False
+const quiet: Bool = True
+
+fn describe(mode: Mode) -> String {
+  case mode {
+    Trace(x) => "trace {x}"
+    Level(x, _) => "level {x}"
+    Quiet => "quiet"
+  }
+}
+
+fn two_deep(n: Int) -> Option<String> {
+  let mode = case debug {
+    True => Level(n, 1)
+    False => case trace {
+      True => Trace(n)
+      False => Quiet
+    }
+  }
+  case mode {
+    Trace(x) => Some("trace {x}")
+    Level(x, _) => Some("level {x}")
+    Quiet => Some("quiet")
+  }
+}
+
+fn three_deep(n: Int) -> String {
+  let mode = case debug {
+    True => Level(n, 1)
+    False => case trace {
+      True => Trace(n)
+      False => case quiet {
+        True => Quiet
+        False => Level(n, 2)
+      }
+    }
+  }
+  describe(mode)
+}
+
+fn kept(n: Int) -> String {
+  let mode = case debug {
+    True => Quiet
+    False => case trace {
+      True => Quiet
+      False => Level(n, 3)
+    }
+  }
+  describe(mode)
+}
+
+fn main() {
+  let two = two_deep(1)
+  io::println("{two:?}")
+  io::println(three_deep(2))
+  io::println(kept(3))
+}
