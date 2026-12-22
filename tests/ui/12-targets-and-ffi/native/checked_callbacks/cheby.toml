@@ -1,0 +1,7 @@
+name = "ui_test"
+version = "0.1.0"
+targets = ["native"]
+capabilities = ["foreign"]
+
+[native]
+sources = ["src/callbacks.c"]

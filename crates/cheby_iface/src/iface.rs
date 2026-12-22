@@ -130,6 +130,65 @@ pub struct ContractSig {
     /// returns (D-2576, D-2861). Always `None` for a function, which checks
     /// its own where it returns.
     pub ensures_check: Option<Name>,
+    /// The parameters of an interface function whose written types hold a
+    /// function type with a refined alias among its parameter types, each
+    /// with its function `<Interface>$<fn>$wrap<i>` of the parameter alone,
+    /// which returns it with its function values wrapped. The entries of the
+    /// interface's function packages call them between the check of the
+    /// arguments and the type's function (D-2903). Empty for a function,
+    /// which wraps its own where it is entered (D-2820).
+    pub wraps: Box<[(u32, Name)]>,
+    /// The function `<Interface>$<fn>$wrap_result` of an interface function's
+    /// result, for a return type of that kind (D-2903).
+    pub result_wrap: Option<Name>,
+}
+
+/// What a function that item collection made for an interface function does
+/// (D-2861, D-2903), which its name says after the last `$`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InterfaceCheck {
+    /// It checks the `requires` clauses and the refined aliases of the
+    /// parameters.
+    Requires,
+    /// It checks the `ensures` clauses and the refined aliases of the return
+    /// type.
+    Ensures,
+    /// It wraps the function values of this parameter.
+    Wrap(u32),
+    /// It wraps the function values of the result.
+    WrapResult,
+}
+
+impl InterfaceCheck {
+    /// The end of the name of its function.
+    #[must_use]
+    pub fn keyword(self) -> String {
+        match self {
+            Self::Requires => "requires".to_owned(),
+            Self::Ensures => "ensures".to_owned(),
+            Self::Wrap(param) => format!("wrap{param}"),
+            Self::WrapResult => "wrap_result".to_owned(),
+        }
+    }
+
+    /// What the function `name` does, a [`crate::DefKind::Check`]. `None` for
+    /// the check of an invariant or of a refined alias.
+    #[must_use]
+    pub fn of(name: &str) -> Option<Self> {
+        let (_, keyword) = name.rsplit_once('$')?;
+        match keyword {
+            "requires" => Some(Self::Requires),
+            "ensures" => Some(Self::Ensures),
+            "wrap_result" => Some(Self::WrapResult),
+            _ => keyword.strip_prefix("wrap")?.parse().ok().map(Self::Wrap),
+        }
+    }
+
+    /// Whether it wraps values, and so checks nothing itself.
+    #[must_use]
+    pub const fn wraps(self) -> bool {
+        matches!(self, Self::Wrap(_) | Self::WrapResult)
+    }
 }
 
 /// A type's invariant in its interface (§4.3.5, D-2340, D-2622).

@@ -17,13 +17,14 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
-    CtorFields, DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId, ModuleInterface, Ty, Vis, sym,
+    CtorFields, DefId, DefIndex, DefKind, Ice, InterfaceCheck, ItemSig, ModuleId, ModuleInterface,
+    Ty, Vis, sym,
 };
 use cheby_resolve::{ItemDef, Res};
 use cheby_syntax::SyntaxKind;
 use cheby_syntax::ast::{
-    AliasDecl, AstNode, ContractClause, FnDecl, InterfaceFn, InvariantClause, Message, Refinement,
-    TypeDecl,
+    AliasDecl, AstNode, ContractClause, FnDecl, InterfaceFn, InvariantClause, Message, Param,
+    Refinement, TypeDecl,
 };
 
 use super::pat::PatSite;
@@ -555,7 +556,7 @@ pub(crate) fn misplaced_clauses(
     if item.name == sym::MAIN {
         let written = decl
             .params()
-            .filter_map(cheby_syntax::ast::Param::ty)
+            .filter_map(Param::ty)
             .chain(decl.ret_type().and_then(cheby_syntax::ast::RetType::ty));
         for ty in written {
             let mut refined = Vec::new();
@@ -691,10 +692,11 @@ pub(crate) fn requires_check(
 }
 
 /// The `ensures` clauses and the refined return type of a function with
-/// an `@external`, out of `body`, the function's checked body or the body
-/// of its clauses (D-2769): a copy whose contract holds only them, around a
-/// placeholder in place of the function's own body, which lowering replaces
-/// with the foreign call. `None` when it has neither.
+/// an `@external` (D-2769), and its parameters with function values to wrap
+/// (D-2899), out of `body`, the function's checked body or the body of its
+/// clauses: a copy whose contract holds only them, around a placeholder in
+/// place of the function's own body, which lowering replaces with the
+/// foreign call. `None` when it has none of them.
 pub(crate) fn foreign_checks(body: &Body) -> Result<Option<Box<Body>>, Ice> {
     let Some(thir::Expr {
         kind: ExprKind::Contracted { contract, .. },
@@ -704,7 +706,21 @@ pub(crate) fn foreign_checks(body: &Body) -> Result<Option<Box<Body>>, Ice> {
     else {
         return Ok(None);
     };
-    if contract.ensures.is_empty() && contract.ret.is_none() {
+    // The callers check the refined aliases of the parameters (D-2331), but a
+    // function value is wrapped where the function is entered (D-2820).
+    let wrapped: Vec<Option<thir::Refined>> = contract
+        .params
+        .iter()
+        .map(|refined| {
+            let refined = refined.as_ref()?;
+            Some(thir::Refined {
+                shape: refined.shape.wrap_part()?,
+                ..refined.clone()
+            })
+        })
+        .collect();
+    let wraps = wrapped.iter().any(Option::is_some);
+    if contract.ensures.is_empty() && contract.ret.is_none() && !wraps {
         return Ok(None);
     }
     let span = *span;
@@ -720,10 +736,13 @@ pub(crate) fn foreign_checks(body: &Body) -> Result<Option<Box<Body>>, Ice> {
     }) = checks.exprs.get_mut(checks.value)
     {
         *body = placeholder;
-        // The callers check the `requires` clauses and the parameters
-        // (D-2331).
+        // The callers check the `requires` clauses (D-2331).
         contract.requires = Box::default();
-        contract.params = Box::default();
+        contract.params = if wraps {
+            wrapped.into()
+        } else {
+            Box::default()
+        };
         contract.decreases = None;
     }
     Ok(Some(Box::new(checks)))
@@ -1096,7 +1115,9 @@ fn check_interface(
     f: InterfaceFn<'_>,
     record: bool,
 ) -> Result<CheckedItem, Ice> {
-    let ensures = input.globals.names.get(item.name).ends_with("$ensures");
+    let check = InterfaceCheck::of(input.globals.names.get(item.name))
+        .ok_or_else(|| Ice::new("an interface function's check with another name"))?;
+    let ensures = check == InterfaceCheck::Ensures;
     let (fn_index, fn_item) = input
         .resolved
         .items
@@ -1139,6 +1160,29 @@ fn check_interface(
     for (&local, param) in res.params.iter().zip(&fn_sig.params) {
         cx.set_local(local, InferTy::Known(param.ty))?;
     }
+    let of = thir::CheckOf::Interface {
+        iface_fn: input.def_id(fn_index),
+        check,
+    };
+    let made = |body: Body, of: thir::CheckOf| {
+        thir::Item::Fn(thir::FnDef {
+            def: input.def_id(index),
+            span,
+            native_external: None,
+            js_external: None,
+            body: Some(body),
+            entry: None,
+            requires_check: None,
+            foreign_checks: None,
+            check_of: Some(of),
+        })
+    };
+    if check.wraps() {
+        let body = interface_wrap(&mut cx, f, fn_sig, check, span)?;
+        let diags = std::mem::take(&mut cx.diags);
+        let facts = cx.facts_out.take();
+        return Ok((body.map(|body| made(body, of)), diags, facts));
+    }
     let wanted = |clause: &ContractClause<'_>| {
         if ensures {
             matches!(clause, ContractClause::Ensures(_))
@@ -1171,24 +1215,56 @@ fn check_interface(
         return Ok((None, diags, facts));
     };
     body.params = res.params.iter().copied().chain(extra).collect();
-    Ok((
-        Some(thir::Item::Fn(thir::FnDef {
-            def: input.def_id(index),
-            span,
-            native_external: None,
-            js_external: None,
-            body: Some(body),
-            entry: None,
-            requires_check: None,
-            foreign_checks: None,
-            check_of: Some(thir::CheckOf::Interface {
-                iface_fn: input.def_id(fn_index),
-                ensures,
-            }),
-        })),
-        diags,
-        facts,
-    ))
+    Ok((Some(made(body, of)), diags, facts))
+}
+
+/// The body of the function that wraps the function values of a parameter of
+/// the interface function `f`, or of its result (D-2903): the value, its only
+/// parameter, in a contract whose one parameter is what the written type
+/// wraps. So lowering wraps it as it does the parameters of a function
+/// (D-2820), and a wrapper that fails names the type in the interface
+/// (D-2821).
+fn interface_wrap(
+    cx: &mut BodyCx<'_>,
+    f: InterfaceFn<'_>,
+    sig: &cheby_iface::InterfaceFnSig,
+    check: InterfaceCheck,
+    span: Span,
+) -> Result<Option<Body>, Ice> {
+    let missing = || Ice::new("a wrapped parameter its function does not have");
+    let (local, ty, written) = if let InterfaceCheck::Wrap(i) = check {
+        let i = usize::try_from(i).map_err(|_| missing())?;
+        (
+            *cx.res.params.get(i).ok_or_else(missing)?,
+            sig.params.get(i).ok_or_else(missing)?.ty,
+            f.params().nth(i).and_then(Param::ty),
+        )
+    } else {
+        let name = cx.synthetic_name("%result");
+        (
+            cx.new_local(name, InferTy::Known(sig.ret), span)?,
+            sig.ret,
+            f.ret_type().and_then(cheby_syntax::ast::RetType::ty),
+        )
+    };
+    let written = written.ok_or_else(missing)?;
+    let refined = cx.refined(written, true, "the value")?.and_then(|refined| {
+        Some(thir::Refined {
+            shape: refined.shape.wrap_part()?,
+            ..refined
+        })
+    });
+    let value = cx.push(ExprKind::Local(local), InferTy::Known(ty), span)?;
+    let contract = thir::Contract {
+        params: Box::new([refined]),
+        ..thir::Contract::default()
+    };
+    let value = cx.contracted(value, contract)?;
+    let Some(mut body) = cx.finish(value, ty)? else {
+        return Ok(None);
+    };
+    body.params = vec![local];
+    Ok(Some(body))
 }
 
 /// The checks of interface functions that the entries of the function
@@ -1234,8 +1310,10 @@ pub(crate) fn package_checks(
             let Some(contract) = &sig.contract else {
                 continue;
             };
-            for name in [contract.check, contract.ensures_check]
+            let wraps = contract.wraps.iter().map(|&(_, wrap)| Some(wrap));
+            for name in [contract.check, contract.ensures_check, contract.result_wrap]
                 .into_iter()
+                .chain(wraps)
                 .flatten()
             {
                 out.insert(check_def(input, own, f.module, name)?);

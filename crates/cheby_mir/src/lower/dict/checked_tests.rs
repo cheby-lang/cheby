@@ -1,5 +1,5 @@
 //! Lowering tests for the function packages of interfaces with contracts
-//! (§8.5.1, D-2861, D-2863, D-2864), through `test_support::lower_source`.
+//! (§8.5.1, D-2861, D-2863, D-2864, D-2903), through `test_support::lower_source`.
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "a test matches only the variants it checks"
@@ -101,6 +101,43 @@ fn packages_with_contracts_hold_entries_over_unchecked_packages() {
     }
 }
 
+/// What the entry of the interface function `iface_fn` calls, in order: a
+/// function by its name, and the type's function as `function`, or `tail
+/// call` in tail position.
+fn entry_calls(unit: &MirModule, iface_fn: cheby_iface::DefId, tail: bool) -> Vec<String> {
+    let key = FnKey::IfaceEntry {
+        iface_fn,
+        tail,
+        omit: false,
+    };
+    let f = unit
+        .function(key)
+        .unwrap_or_else(|| panic!("no entry {key:?}"));
+    let mut out = Vec::new();
+    for b in &f.blocks {
+        for s in &b.stmts {
+            if let crate::ir::Stmt::Assign {
+                value: Rvalue::Call { callee, .. },
+                ..
+            } = s
+            {
+                out.push(match callee {
+                    Callee::Direct(def) => {
+                        let name = unit.names.iter().find(|n| n.def == *def).unwrap();
+                        name.item.to_string()
+                    }
+                    Callee::Indirect(_) => "function".to_owned(),
+                    other => format!("{other:?}"),
+                });
+            }
+        }
+        if let crate::ir::Terminator::TailCall { .. } = b.term {
+            out.push("tail call".to_owned());
+        }
+    }
+    out
+}
+
 // @decisions: D-2552, D-2861, D-2863
 /// The entry calls the `requires` check, the type's function, then the
 /// `ensures` check, and returns the result; the entry of tail calls
@@ -110,44 +147,90 @@ fn entries_call_the_checks_around_the_function() {
     let l = lower_source(&[("", MAIN)]);
     let unit = l.unit("app");
     let size = unit_def(unit, "Size", "size");
-    let calls = |tail: bool| -> Vec<String> {
-        let key = FnKey::IfaceEntry {
-            iface_fn: size,
-            tail,
-            omit: false,
-        };
-        let f = unit
-            .function(key)
-            .unwrap_or_else(|| panic!("no entry {key:?}"));
-        let mut out = Vec::new();
-        for b in &f.blocks {
-            for s in &b.stmts {
-                if let crate::ir::Stmt::Assign {
-                    value: Rvalue::Call { callee, .. },
-                    ..
-                } = s
-                {
-                    out.push(match callee {
-                        Callee::Direct(def) => {
-                            let name = unit.names.iter().find(|n| n.def == *def).unwrap();
-                            name.item.to_string()
-                        }
-                        Callee::Indirect(_) => "function".to_owned(),
-                        other => format!("{other:?}"),
-                    });
-                }
-            }
-            if let crate::ir::Terminator::TailCall { .. } = b.term {
-                out.push("tail call".to_owned());
-            }
-        }
-        out
-    };
     assert_eq!(
-        calls(false),
+        entry_calls(unit, size, false),
         ["Size$size$requires", "function", "Size$size$ensures"]
     );
-    assert_eq!(calls(true), ["Size$size$requires", "tail call"]);
+    assert_eq!(
+        entry_calls(unit, size, true),
+        ["Size$size$requires", "tail call"]
+    );
+}
+
+// @decisions: D-2552, D-2903
+/// The entry wraps the arguments after the `requires` check and the result
+/// before the `ensures` check, and the entry of tail calls wraps only the
+/// arguments. A function that only wraps its result has an entry of tail
+/// calls too, and a parameter whose type holds a refined alias outside its
+/// function type wraps nothing.
+#[test]
+fn entries_wrap_the_function_values_of_the_signature() {
+    let source = "type Port = Int where p => p > 0
+
+type Handler = fn(Port) -> Int
+
+interface Serve {
+  fn serve(value: Self, first: Int, handler: Handler, rest: List<fn(Port) -> Int>) -> Handler
+    requires first > 0
+    ensures made => made(first) > 0
+
+  fn plain(value: Self, pair: (Port, fn(Int) -> Int)) -> fn(Port) -> Int
+}
+
+type Count {
+  Count(Int)
+}
+
+fn serve(_value: Count, _first: Int, handler: fn(Int) -> Int, _rest: List<fn(Int) -> Int>) -> fn(Int) -> Int {
+  handler
+}
+
+fn plain(_value: Count, pair: (Int, fn(Int) -> Int)) -> fn(Int) -> Int {
+  let (_, f) = pair
+  f
+}
+
+fn main() {
+  let d: dyn Serve = Count(3)
+  let _ = Serve::serve(d, 1, fn(n) { n }, [])
+}
+";
+    let l = lower_source(&[("", source)]);
+    let unit = l.unit("app");
+    let serve = unit_def(unit, "Serve", "serve");
+    assert_eq!(
+        entry_calls(unit, serve, false),
+        [
+            "Serve$serve$requires",
+            "Serve$serve$wrap2",
+            "Serve$serve$wrap3",
+            "function",
+            "Serve$serve$wrap_result",
+            "Serve$serve$ensures",
+        ]
+    );
+    assert_eq!(
+        entry_calls(unit, serve, true),
+        [
+            "Serve$serve$requires",
+            "Serve$serve$wrap2",
+            "Serve$serve$wrap3",
+            "tail call",
+        ]
+    );
+    let plain = unit_def(unit, "Serve", "plain");
+    assert_eq!(
+        entry_calls(unit, plain, false),
+        [
+            "Serve$plain$requires",
+            "function",
+            "Serve$plain$wrap_result",
+        ]
+    );
+    assert_eq!(
+        entry_calls(unit, plain, true),
+        ["Serve$plain$requires", "tail call"]
+    );
 }
 
 /// The def of `owner::item` among the unit's names, an item of module

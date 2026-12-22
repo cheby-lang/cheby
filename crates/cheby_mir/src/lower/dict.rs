@@ -89,7 +89,7 @@ pub(super) struct IfaceShape {
     /// The checks of each function's contract, in the order of `fns`
     /// (D-2861).
     pub(super) checks: Vec<FnChecks>,
-    /// The functions with a check of their result, by their place in
+    /// The functions with a check or a wrapping of their result, by their place in
     /// `fns`: each has a second entry, which tail calls use (D-2552).
     pub(super) tails: Vec<usize>,
     /// The interfaces it embeds directly, in written order.
@@ -97,11 +97,16 @@ pub(super) struct IfaceShape {
 }
 
 /// The checks of an interface function's contract (D-2861): the
-/// `<Interface>$<fn>$requires` and `<Interface>$<fn>$ensures` items.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `<Interface>$<fn>$requires` and `<Interface>$<fn>$ensures` items, and
+/// those that wrap the function values of its parameters and of its result
+/// (D-2903).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct FnChecks {
     pub(super) requires: Option<DefId>,
     pub(super) ensures: Option<DefId>,
+    /// The parameters to wrap, each with its `<Interface>$<fn>$wrap<i>`.
+    pub(super) wraps: Vec<(u32, DefId)>,
+    pub(super) result_wrap: Option<DefId>,
 }
 
 impl FnChecks {
@@ -126,15 +131,27 @@ impl FnChecks {
                 .map(|(index, _)| Some(DefId::new(f.module, index)))
                 .ok_or_else(|| Ice::new("an interface function's check missing from its module"))
         };
+        let mut wraps = Vec::with_capacity(contract.wraps.len());
+        for &(param, name) in &contract.wraps {
+            wraps.extend(named(Some(name))?.map(|wrap| (param, wrap)));
+        }
         Ok(Self {
             requires: named(contract.check)?,
             ensures: named(contract.ensures_check)?,
+            wraps,
+            result_wrap: named(contract.result_wrap)?,
         })
     }
 
-    /// Whether the function has a check.
-    pub(super) const fn any(self) -> bool {
-        self.requires.is_some() || self.ensures.is_some()
+    /// Whether the function has a check, or wraps a value.
+    pub(super) fn any(&self) -> bool {
+        self.requires.is_some() || !self.wraps.is_empty() || self.of_result()
+    }
+
+    /// Whether the entry works on the function's result, so tail calls have
+    /// an entry of their own, which does not (D-2552).
+    pub(super) const fn of_result(&self) -> bool {
+        self.ensures.is_some() || self.result_wrap.is_some()
     }
 }
 
@@ -150,7 +167,7 @@ impl IfaceShape {
         let mut tails = Vec::new();
         for (n, &f) in fns.iter().enumerate() {
             let c = FnChecks::of(cx, f)?;
-            if c.ensures.is_some() {
+            if c.of_result() {
                 tails.push(n);
             }
             checks.push(c);
@@ -167,7 +184,7 @@ impl IfaceShape {
     /// has a check, so a package of it for a type is two: the type's
     /// functions, and the entries that check them (D-2863).
     pub(super) fn checked(&self) -> bool {
-        self.checks.iter().any(|c| c.any())
+        self.checks.iter().any(FnChecks::any)
     }
 
     /// `Dict { fns, embedded }`, where the entries of tail calls follow
@@ -838,8 +855,7 @@ impl BodyCx<'_, '_> {
                 .fns
                 .get(n)
                 .ok_or_else(|| Ice::new("an entry without its function"))?;
-            let checks = shape.checks.get(n).copied().unwrap_or_default();
-            if checks.any() {
+            if shape.checks.get(n).is_some_and(FnChecks::any) {
                 self.pending.request_iface_entry(f, tail, omit);
                 checked.push(Operand::Local(self.define(
                     Repr::Value,

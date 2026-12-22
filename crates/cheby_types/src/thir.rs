@@ -33,7 +33,7 @@
 //!   [`Lit`]) are `#[non_exhaustive]`, so other crates must have one.
 
 use cheby_diag::Span;
-use cheby_iface::{DefId, IndexVec, ModuleId, Name, ParamIdx, Refine, Ty};
+use cheby_iface::{DefId, IndexVec, InterfaceCheck, ModuleId, Name, ParamIdx, Refine, Ty};
 use cheby_resolve::LocalId;
 
 cheby_iface::newtype_index! {
@@ -92,12 +92,15 @@ pub struct FnDef {
     /// [`crate::check_bodies`] moves into [`Module::fns`]: always `None`
     /// there.
     pub requires_check: Option<Box<FnDef>>,
-    /// For a function with an `@external`, its `ensures` clauses and the
-    /// refined aliases of its return type: a body whose value is an
+    /// For a function with an `@external`, its `ensures` clauses, the
+    /// refined aliases of its return type and the function types with refined
+    /// aliases of its parameters: a body whose value is an
     /// [`ExprKind::Contracted`] that holds only them, around a placeholder.
     /// On a target whose `@external` replaces the body, lowering gives the
-    /// function a body that calls the foreign code, then checks its result
-    /// against them (D-2769). `None` when it has neither.
+    /// function a body that wraps the function values of the arguments
+    /// (D-2899), calls the foreign code, then checks its result against the
+    /// others (D-2769). `None` when it has none of them. No proof leaves any
+    /// of it out, since foreign code is not proved (D-2904).
     pub foreign_checks: Option<Box<Body>>,
     /// For the check of a contract or an invariant, what it checks, so
     /// reachability follows the calls and constructions that call it.
@@ -121,8 +124,14 @@ pub enum CheckOf {
     /// function packages built where a type meets the interface call
     /// (D-2576, D-2861). Its body's parameters are the function's, then
     /// with `ensures` the result, then whether to leave out the clauses
-    /// that call through `Self`'s dictionary (D-2864).
-    Interface { iface_fn: DefId, ensures: bool },
+    /// that call through `Self`'s dictionary (D-2864). A function that wraps
+    /// the function values of a parameter or of the result is one too: its
+    /// body is that value, its only parameter, and its contract holds what
+    /// the written type wraps (D-2903).
+    Interface {
+        iface_fn: DefId,
+        check: InterfaceCheck,
+    },
 }
 
 /// A module constant (C13).

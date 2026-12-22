@@ -30,7 +30,7 @@
 //!   check runs (D-2575, D-2623).
 
 use cheby_diag::Span;
-use cheby_iface::{DefId, DefKind, Ice, ItemSig, ParamIdx, Ty, TyKind};
+use cheby_iface::{DefId, DefKind, Ice, InterfaceCheck, ItemSig, ParamIdx, Ty, TyKind};
 use cheby_resolve::LocalId;
 use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind, Pat};
 
@@ -76,12 +76,17 @@ pub(super) struct Ensures<'a> {
 }
 
 impl<'a> BodyCx<'a, '_> {
-    /// Whether this body is the check of a contract or an invariant.
+    /// Whether this body is the check of a contract or an invariant. The
+    /// function that wraps a value of an interface function (D-2903) is
+    /// lowered as any other function.
     pub(super) fn is_check_body(&self) -> Result<bool, Ice> {
         let FnKey::Item(def) = self.b.key() else {
             return Ok(false);
         };
-        Ok(self.cx.defs.item(def)?.kind == DefKind::Check)
+        let item = self.cx.defs.item(def)?;
+        let names = &self.cx.defs.globals.names;
+        Ok(item.kind == DefKind::Check
+            && !InterfaceCheck::of(names.get(item.name)).is_some_and(InterfaceCheck::wraps))
     }
 
     /// The name of the refined alias whose condition this body checks, if
@@ -661,7 +666,7 @@ impl<'a> BodyCx<'a, '_> {
     /// so, where the function is entered (D-2525, D-2820), and binds each
     /// parameter to its wrapped value: `fresh` holds the parameters' values
     /// after a self jump's header, else they are the frame's.
-    fn wrap_params(
+    pub(super) fn wrap_params(
         &mut self,
         contract: &thir::Contract,
         fresh: Option<&[Local]>,

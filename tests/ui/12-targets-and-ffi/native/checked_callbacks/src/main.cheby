@@ -1,0 +1,58 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-191, D-2525, D-2840, D-2899, D-2900
+// @native-only: its package has only the target `native`
+//! A function value that C code takes is wrapped where the parameter of the
+//! `@external` function has a refined function type, so what C holds checks
+//! its arguments. C cannot call it (§12.9), so the functions here hand it
+//! back, alone or in a list, and the call of what comes back fails (§4.4.3,
+//! §12.5).
+
+import std::list
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// `f` as C got it.
+@external(native, "app_handler")
+fn handler(f: fn(Port) -> Int) -> fn(Int) -> Int
+
+/// `fs` as C got them.
+@external(native, "app_handlers")
+fn handlers(fs: List<fn(Port) -> Int>) -> List<fn(Int) -> Int>
+
+/// The last of `fs`, which C reads out of the list.
+@external(native, "app_last")
+fn last(fs: List<fn(Port) -> Int>) -> fn(Int) -> Int
+
+/// The function that `through` makes of `f`, called with `n`.
+fn call(through: fn(fn(Int) -> Int) -> fn(Int) -> Int, f: fn(Int) -> Int, n: Int) -> Int {
+  let g = through(f)
+  g(n)
+}
+
+test "a function that C took" {
+  let f = handler(fn(port) { port + 1 })
+  assert f(1) == 2
+  let _ = f(0)
+}
+
+test "one that C took through a function value" {
+  assert call(handler, fn(port) { port + 2 }, 1) == 3
+  let _ = call(handler, fn(port) { port + 2 }, -1)
+}
+
+test "the functions in a list that C took" {
+  let fs = handlers([fn(port) { port }, fn(port) { port * 2 }])
+  assert list::map(fs, fn(f) { f(4) }) == [4, 8]
+  let _ = list::map(fs, fn(f) { f(-4) })
+}
+
+test "one that C read out of a list" {
+  let f = last([fn(port) { port }, fn(port) { port * 3 }])
+  assert f(4) == 12
+  let _ = f(-5)
+}

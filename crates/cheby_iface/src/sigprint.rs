@@ -531,7 +531,7 @@ mod tests {
                 ensures: Box::new(["ensures n => low <= n && n <= high".into()]),
                 decreases: None,
                 check: Some(name("clamp$requires")),
-                ensures_check: None,
+                ..ContractSig::default()
             }));
         }
         let mut range = adt(Generics::empty(), &[RANGE + 1], true);
@@ -779,6 +779,8 @@ mod tests {
                     contract: Some(Box::new(ContractSig {
                         requires: Box::new(["requires string::length(message) > 0".into()]),
                         check: Some(g.names.intern("Notifier$notify$requires")),
+                        wraps: Box::new([(1, g.names.intern("Notifier$notify$wrap1"))]),
+                        result_wrap: Some(g.names.intern("Notifier$notify$wrap_result")),
                         ..ContractSig::default()
                     })),
                 }),

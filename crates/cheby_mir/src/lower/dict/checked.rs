@@ -6,13 +6,16 @@
 //! The closure holds the unchecked package of the function's interface for
 //! the type. The code has the uniform signature (D-453): it calls the
 //! check of the `requires` clauses with that package as `Self`'s and the
-//! arguments, then the type's function, then the check of the `ensures`
+//! arguments, wraps the function values among them where the interface's
+//! types say so (D-2903), then calls the type's function, wraps the
+//! function values of the result, calls the check of the `ensures`
 //! clauses with the result, and returns the result. The entry of tail
-//! calls checks no result and tail-calls the function (D-2552). Each check
-//! runs between [`RuntimeFn::ContractEnter`] and
+//! calls neither wraps nor checks the result and tail-calls the function
+//! (D-2552). Each check runs between [`RuntimeFn::ContractEnter`] and
 //! [`RuntimeFn::ContractExit`], so inside a check made inside a check none
 //! runs (D-2575). A check panics itself, at the clause that failed, which
-//! the interface holds (D-2862).
+//! the interface holds (D-2862), and a wrapper at the type that the
+//! interface writes (D-2821).
 
 use cheby_iface::{DefId, Ice, ItemSig};
 use cheby_types::thir::{Dict, DictFn};
@@ -105,7 +108,7 @@ pub(in crate::lower) fn iface_entry(
     };
     let shape = IfaceShape::of(cx, declaring(cx, iface_fn)?)?;
     let n = shape.fn_index(cx, iface_fn)?;
-    let checks = shape.checks.get(n).copied().unwrap_or_default();
+    let checks = shape.checks.get(n).cloned().unwrap_or_default();
     if !checks.any() {
         return Err(Ice::new(format!(
             "an entry for {iface_fn:?}, which has no check"
@@ -149,27 +152,60 @@ pub(in crate::lower) fn iface_entry(
             field: shape.fn_field(cx, iface_fn)?,
         },
     )?;
-    let args: Vec<Operand> = words.iter().map(|&w| Operand::Local(w)).collect();
-    match checks.ensures {
-        Some(check) if !tail => {
-            let result = b.assign(
-                Repr::Value,
-                Rvalue::Call {
-                    callee: Callee::Indirect(f),
-                    args,
-                },
-            )?;
-            let mut with_result = words.clone();
-            with_result.push(result);
-            call_check(&mut b, cx, check, raw, &with_result, omit)?;
-            b.terminate(Terminator::Return(Operand::Local(result)))?;
-        }
-        Some(_) | None => b.terminate(Terminator::TailCall {
-            callee: Callee::Indirect(f),
-            args,
-        })?,
+    // The function gets the wrappers; the clauses see the values as the call
+    // gave them, as those of a function do (D-2820).
+    let mut args: Vec<Operand> = words.iter().map(|&w| Operand::Local(w)).collect();
+    for &(param, wrap) in &checks.wraps {
+        let arg = usize::try_from(param)
+            .ok()
+            .and_then(|i| Some((*words.get(i)?, args.get_mut(i)?)))
+            .ok_or_else(|| Ice::new("an interface wraps a parameter its function has not"));
+        let (word, arg) = arg?;
+        *arg = Operand::Local(call_wrap(&mut b, cx, wrap, raw, word)?);
     }
+    let callee = Callee::Indirect(f);
+    if tail || !checks.of_result() {
+        b.terminate(Terminator::TailCall { callee, args })?;
+        return b.finish();
+    }
+    let mut result = b.assign(Repr::Value, Rvalue::Call { callee, args })?;
+    if let Some(wrap) = checks.result_wrap {
+        result = call_wrap(&mut b, cx, wrap, raw, result)?;
+    }
+    if let Some(check) = checks.ensures {
+        let mut with_result = words.clone();
+        with_result.push(result);
+        call_check(&mut b, cx, check, raw, &with_result, omit)?;
+    }
+    b.terminate(Terminator::Return(Operand::Local(result)))?;
     b.finish()
+}
+
+/// `word`, an argument or the result, as the interface's function `wrap`
+/// returns it: with its function values wrapped (D-2903). A wrapping calls
+/// nothing of the program, so it runs at every level of checks.
+fn call_wrap(
+    b: &mut FunctionBuilder,
+    cx: &LowerCx<'_>,
+    wrap: DefId,
+    raw: Local,
+    word: Local,
+) -> Result<Local, Ice> {
+    cx.defs.replaced(wrap)?;
+    let abi = abi_sig(cx.defs.fn_sig(wrap)?, cx.defs.globals);
+    // A value that holds a function value is a uniform word.
+    if *abi.params != [Repr::Value, Repr::Value] {
+        return Err(Ice::new(format!(
+            "the wrapping {wrap:?} does not take one value"
+        )));
+    }
+    b.assign(
+        Repr::Value,
+        Rvalue::Call {
+            callee: Callee::Direct(wrap),
+            args: vec![Operand::Local(raw), Operand::Local(word)],
+        },
+    )
 }
 
 /// Calls the check `check` with the package `raw` as `Self`'s, the

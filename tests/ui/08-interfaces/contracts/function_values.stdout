@@ -1,0 +1,37 @@
+test ui_test "an argument, through a bound" ... FAILED
+test ui_test "an argument, through a dyn value" ... FAILED
+test ui_test "the arguments in a list, of a function with clauses" ... FAILED
+test ui_test "a result, through a bound" ... FAILED
+test ui_test "a result, through a dyn value" ... FAILED
+
+---- ui_test "an argument, through a bound" ----
+panicked at tests/ui/08-interfaces/contracts/function_values.cheby:24:36:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+
+---- ui_test "an argument, through a dyn value" ----
+panicked at tests/ui/08-interfaces/contracts/function_values.cheby:24:36:
+precondition failed: Port: p > 0
+  left: -80
+ right: 0
+
+---- ui_test "the arguments in a list, of a function with clauses" ----
+panicked at tests/ui/08-interfaces/contracts/function_values.cheby:27:53:
+precondition failed: Port: p > 0
+  left: -7
+ right: 0
+
+---- ui_test "a result, through a bound" ----
+panicked at tests/ui/08-interfaces/contracts/function_values.cheby:32:29:
+precondition failed: Port: p > 0
+  left: -2
+ right: 0
+
+---- ui_test "a result, through a dyn value" ----
+panicked at tests/ui/08-interfaces/contracts/function_values.cheby:32:29:
+precondition failed: Port: p > 0
+  left: -5
+ right: 0
+
+test result: FAILED. 0 passed; 5 failed; 0 filtered out

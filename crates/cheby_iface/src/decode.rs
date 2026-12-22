@@ -431,7 +431,7 @@ enum RawSig<'a> {
         /// The file, the name and whether it is `@async`.
         js_kernel: Option<(&'a str, &'a str, bool)>,
         capability: Option<Capability>,
-        contract: Option<RawContract<'a>>,
+        contract: Option<Box<RawContract<'a>>>,
         reach: Option<Reach>,
     },
     Type {
@@ -469,7 +469,7 @@ enum RawSig<'a> {
     InterfaceFn {
         params: Vec<(&'a str, RawTy)>,
         ret: RawTy,
-        contract: Option<RawContract<'a>>,
+        contract: Option<Box<RawContract<'a>>>,
     },
     Test,
     Error,
@@ -482,6 +482,8 @@ struct RawContract<'a> {
     decreases: Option<&'a str>,
     check: Option<&'a str>,
     ensures_check: Option<&'a str>,
+    wraps: Vec<(u32, &'a str)>,
+    result_wrap: Option<&'a str>,
 }
 
 /// A shape of refined aliases (D-2718), as encoded.
@@ -905,7 +907,7 @@ impl<'a> Reader<'a> {
             None
         };
         let contract = if self.bool()? {
-            Some(self.contract()?)
+            Some(Box::new(self.contract()?))
         } else {
             None
         };
@@ -992,12 +994,24 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let count = self.u32()?;
+        let mut wraps = Vec::new();
+        for _ in 0..count {
+            wraps.push((self.u32()?, self.str()?));
+        }
+        let result_wrap = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
         Ok(RawContract {
             requires,
             ensures,
             decreases,
             check,
             ensures_check,
+            wraps,
+            result_wrap,
         })
     }
 
@@ -1012,7 +1026,7 @@ impl<'a> Reader<'a> {
         }
         let ret = self.ty()?;
         let contract = if self.bool()? {
-            Some(self.contract()?)
+            Some(Box::new(self.contract()?))
         } else {
             None
         };
@@ -1382,6 +1396,8 @@ impl Resolver<'_, '_> {
             decreases: c.decreases.map(Into::into),
             check: c.check.map(|check| self.name(check)),
             ensures_check: c.ensures_check.map(|check| self.name(check)),
+            wraps: c.wraps.iter().map(|&(i, w)| (i, self.name(w))).collect(),
+            result_wrap: c.result_wrap.map(|wrap| self.name(wrap)),
         }
     }
 

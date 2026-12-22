@@ -129,8 +129,10 @@ pub(super) enum Foreign<'a> {
 }
 
 /// The function of `f`, whose `@external` `foreign` replaces its body on
-/// this target and whose result is checked (D-2769, D-2772): the foreign
-/// call that the wrapper makes, then the checks of the result against the
+/// this target and whose arguments are wrapped or whose result is checked
+/// (D-2769, D-2772, D-2899): the wrapping of the function values that the
+/// foreign code takes, the foreign call that the wrapper makes, then the
+/// checks of the result against the
 /// refined aliases of the return type and the `ensures` clauses in
 /// `checks`, as a function with a body checks its own, then the return.
 /// It has the function's key, so a direct call, a function value and a
@@ -289,11 +291,11 @@ impl<'a> BodyCx<'a, '_> {
         Ok(())
     }
 
-    /// [`lower_checked_external`]'s body: the parameters, the foreign
-    /// call, the checks of its result and its return.
+    /// [`lower_checked_external`]'s body: the parameters, the wrapping of
+    /// the function values among them, the foreign call, the checks of its
+    /// result and its return.
     fn run_checked_external(&mut self, f: &thir::FnDef, foreign: Foreign<'_>) -> Result<(), Ice> {
         let body = self.body;
-        let mut args = Vec::with_capacity(body.params.len());
         for &p in &body.params {
             let decl = body
                 .local(p)
@@ -303,13 +305,20 @@ impl<'a> BodyCx<'a, '_> {
             self.record_var(local, decl.name, decl.ty);
             self.bind(p, local)?;
             self.frame.params.push(ParamBinding::Local(p, local));
-            args.push(local);
         }
         let thir::ExprKind::Contracted { contract, .. } = &self.expr_data(body.value)?.kind else {
             return Err(Ice::new(
                 "an external function's checks without their clauses",
             ));
         };
+        // The foreign code gets the wrappers: what it calls checks its
+        // arguments (D-2899).
+        self.wrap_params(contract, None)?;
+        let mut args = Vec::with_capacity(body.params.len());
+        for &p in &body.params {
+            let arg = self.lookup(p)?;
+            args.push(self.base_local(arg)?);
+        }
         let sig = self.cx.defs.fn_sig(f.def)?;
         let result = match foreign {
             Foreign::Native(ext) => {

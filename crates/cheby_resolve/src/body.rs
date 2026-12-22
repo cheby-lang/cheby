@@ -5,7 +5,10 @@
 //! (E0043, §4.3.4).
 
 use cheby_diag::{Diagnostic, Span, TextRange, TextSize, codes};
-use cheby_iface::{DefId, DefIndex, DefKind, Ice, Name, Namespace, ParamIdx};
+use cheby_iface::{
+    DefId, DefIndex, DefKind, Ice, InterfaceCheck, Name, Namespace, ParamIdx, Ty, TyInterner,
+    TyKind,
+};
 use cheby_syntax::ast::{
     Arg, AstNode, AstToken, Block, CaseArmKind, ContractClause, CtorPatFields, Expr, FieldPatEntry,
     Ident, InterfaceRef, Item, ListItem, ListPatItem, Message, Param, Pat, PathNode, RecordEntry,
@@ -107,7 +110,10 @@ pub(crate) fn resolve_items(
 /// where a type meets the interface call them (D-2576). The clauses are
 /// resolved once, in the scope of the function's parameters, where `Self`
 /// names the type that meets the interface, and both checks share the
-/// resolution. They follow the module's other items.
+/// resolution. Each parameter whose type may hold a function value to wrap
+/// also gets `<Interface>$<fn>$wrap<i>`, and such a return type
+/// `<Interface>$<fn>$wrap_result` (D-2903). They follow the module's other
+/// items.
 fn interface_checks(
     input: &ResolveInput<'_>,
     module: &mut ResolvedModule,
@@ -144,7 +150,25 @@ fn interface_checks(
         let ensures = refined_ret
             || f.contract()
                 .any(|clause| matches!(clause, ContractClause::Ensures(_)));
-        if !requires && !ensures {
+        let mut checks = Vec::new();
+        if requires {
+            checks.push(InterfaceCheck::Requires);
+        }
+        if ensures {
+            checks.push(InterfaceCheck::Ensures);
+        }
+        for (i, param) in (0_u32..).zip(f.params()) {
+            if param.ty().is_some_and(|ty| may_wrap(input, module, ty)) {
+                checks.push(InterfaceCheck::Wrap(i));
+            }
+        }
+        if f.ret_type()
+            .and_then(RetType::ty)
+            .is_some_and(|ty| may_wrap(input, module, ty))
+        {
+            checks.push(InterfaceCheck::WrapResult);
+        }
+        if checks.is_empty() {
             continue;
         }
         let mut cx = Cx::new(input, module, diags);
@@ -163,12 +187,9 @@ fn interface_checks(
         let body = cx.finish(true, input).body.unwrap_or_default();
         let names = &input.globals.names;
         let owner = format!("{}${}", names.get(iface.name), names.get(item.name));
-        for (keyword, wanted) in [("requires", requires), ("ensures", ensures)] {
-            if !wanted {
-                continue;
-            }
+        for check in checks {
             let check = module.items.push(crate::ItemDef {
-                name: names.intern(&crate::check_name(&owner, keyword)),
+                name: names.intern(&crate::check_name(&owner, &check.keyword())),
                 name_span: item.name_span,
                 kind: DefKind::Check,
                 vis: iface.vis,
@@ -194,7 +215,8 @@ fn interface_checks(
 /// `<Type>$invariant`, if its invariant did not give it one. They follow
 /// the module's other items. An `@external` function without clauses gets
 /// a body of its parameters alone, as one with clauses has (D-2622), when
-/// a parameter type or its return type names one (D-2769).
+/// a parameter type or its return type names one, inside a function type
+/// too (D-2769, D-2899).
 fn refinement_checks(
     input: &ResolveInput<'_>,
     module: &mut ResolvedModule,
@@ -220,13 +242,15 @@ fn refinement_checks(
                     .any(|ty| names_refined(input, module, ty, false, &mut Vec::new()));
                 // The result of an `@external` function is checked against
                 // the refined aliases of its return type, in a body of its
-                // parameters (D-2769, D-2772), and its function values are
-                // wrapped there (D-2820).
-                let refined_result = f.body().is_none()
-                    && f.ret_type()
-                        .and_then(RetType::ty)
-                        .is_some_and(|ty| names_refined(input, module, ty, true, &mut Vec::new()));
-                if (refined_params || refined_result) && !module.bodies.contains_key(&index) {
+                // parameters (D-2769, D-2772), and the function values of its
+                // arguments and of its result are wrapped there (D-2820,
+                // D-2899).
+                let refined_external = f.body().is_none()
+                    && f.params()
+                        .filter_map(Param::ty)
+                        .chain(f.ret_type().and_then(RetType::ty))
+                        .any(|ty| names_refined(input, module, ty, true, &mut Vec::new()));
+                if (refined_params || refined_external) && !module.bodies.contains_key(&index) {
                     let mut cx = Cx::new(input, module, diags);
                     cx.enter_body();
                     cx.push_scope();
@@ -371,6 +395,76 @@ fn names_refined(
                     .is_some_and(|shape| shape.checks() || (in_fns && shape.wraps())))
         {
             return true;
+        }
+    }
+    false
+}
+
+/// Whether a value of the written type `ty` of an interface function's
+/// signature may hold a function value to wrap (D-2903): the type names a
+/// refined alias, and it holds a function type, each directly or through an
+/// alias. The alias may stand elsewhere, as in `(Port, fn(Int) -> Int)`: the
+/// checker, which knows the shape, then leaves the item unused.
+fn may_wrap(input: &ResolveInput<'_>, module: &ResolvedModule, ty: Type<'_>) -> bool {
+    names_refined(input, module, ty, true, &mut Vec::new())
+        && names_fn_type(input, module, ty, &mut Vec::new())
+}
+
+/// Whether the written type `ty` holds a function type, directly or through
+/// aliases. `seen` is as in [`names_refined`].
+fn names_fn_type(
+    input: &ResolveInput<'_>,
+    module: &ResolvedModule,
+    ty: Type<'_>,
+    seen: &mut Vec<DefIndex>,
+) -> bool {
+    for node in ty.syntax().descendants() {
+        if node.kind() == SyntaxKind::FN_TYPE {
+            return true;
+        }
+        if node.kind() != SyntaxKind::PATH {
+            continue;
+        }
+        let Some(Res::Def(def)) = module.sig_paths.get(&node.id()).copied() else {
+            continue;
+        };
+        if def.module == input.module {
+            let Some(item) = module.items.get(def.index) else {
+                continue;
+            };
+            if item.kind != DefKind::Alias || seen.contains(&def.index) {
+                continue;
+            }
+            seen.push(def.index);
+            if let Some(Item::Alias(decl)) = input.tree.node(item.node).and_then(Item::cast)
+                && decl
+                    .ty()
+                    .is_some_and(|inner| names_fn_type(input, module, inner, seen))
+            {
+                return true;
+            }
+        } else if let Some(cheby_iface::IfaceItem {
+            sig: cheby_iface::ItemSig::Alias(alias),
+            ..
+        }) = input.deps.item(def)
+            && holds_fn(&input.globals.types, alias.target)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the type `ty` holds a function type.
+fn holds_fn(types: &TyInterner, ty: Ty) -> bool {
+    let mut stack = vec![ty];
+    while let Some(ty) = stack.pop() {
+        match types.kind(ty) {
+            TyKind::Fn { .. } => return true,
+            TyKind::Named { args, .. } | TyKind::Dyn { args, .. } | TyKind::Tuple(args) => {
+                stack.extend(args.iter().copied());
+            }
+            TyKind::Param(_) | TyKind::Error | TyKind::Never => {}
         }
     }
     false

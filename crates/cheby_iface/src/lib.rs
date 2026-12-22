@@ -50,8 +50,8 @@ pub use ids::{
 };
 pub use iface::{
     AliasDef, BuiltinType, ConstSig, ContractSig, CtorFields, CtorSig, FnSig, IfaceItem,
-    InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleInterface, ParamSig,
-    RefinementSig, TypeDef, TypeDefKind, TypeHooks, interface_fns, structure_visible,
+    InterfaceCheck, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleInterface,
+    ParamSig, RefinementSig, TypeDef, TypeDefKind, TypeHooks, interface_fns, structure_visible,
 };
 pub use index::{Idx, IndexVec};
 pub use name::{Interner, Name, sym};

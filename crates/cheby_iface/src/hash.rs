@@ -390,6 +390,18 @@ impl Encoder<'_> {
                 None => out.byte(0),
             }
         }
+        out.len(contract.wraps.len())?;
+        for &(param, name) in &contract.wraps {
+            out.u32(param);
+            self.name(out, name)?;
+        }
+        match contract.result_wrap {
+            Some(name) => {
+                out.byte(1);
+                self.name(out, name)?;
+            }
+            None => out.byte(0),
+        }
         Ok(())
     }
 
