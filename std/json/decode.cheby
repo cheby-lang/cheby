@@ -1,35 +1,37 @@
 //! Decoders, which turn a JSON value into typed data (D-320). A decoder is
-//! built from the primitive decoders and combined with `use` through
-//! `field`, `optional_field` and `then`. `json::parse` and
-//! `json::decode_value` run them.
+//! built from the primitive decoders. An object's decoder lists its fields,
+//! with `object1` to `object8` (D-2874), and `map2` joins two of them for a
+//! larger record (D-2877). `json::parse` and `json::decode_value` run them.
 //!
 //! This module cannot import `std::json`, which imports it (D-145, D-361),
-//! so decoders run over the raw tree of `std::json::tree` rather than over
-//! `json::Value` (ADR-0053).
+//! so it reads JSON text itself, with the functions of `std::json::scan`,
+//! and a `json::Value` through the views of `std::json::tree` (ADR-0053).
+//! Every decoder has both readers: `text` reads a value where it stands in
+//! the text, once and with no tree, and `view` reads one that is parsed
+//! already (D-2875, D-2876).
 //!
 //! Decoding reports every value that did not fit (D-322). A decoder that
 //! fails records its error and gives a placeholder of its type, so decoding
-//! goes on and later values are checked too (D-401). Errors are kept in
-//! the order the values are visited, and an error equal to one recorded
+//! goes on and later values are checked too (D-401). Errors are kept in the
+//! order the decoders read the values, and an error equal to one recorded
 //! already is dropped (D-404).
 //!
 //! A decoder is built eagerly, so a decoder that refers to itself goes
 //! through `lazy`, which builds the inner decoder only when it decodes a
 //! value and gives its own placeholder where no value is decoded (D-1086).
 //!
-//! A decoder records its errors as a tree, `Errors`, relative to the value
-//! it runs on. `field`, `optional_field`, `list` and `pairs` put their key
-//! or index above the errors of a member only when it has errors, so a
-//! decode that succeeds builds no path, and a step is stored once for all
-//! the errors below it. `run` turns the tree into the list of `Error`s,
-//! building each path once (D-901). The primitive decoders are a variant
-//! of their own, `Leaf`, that `field` and `list` look into: they check a
-//! value and take it without building a result and its errors.
+//! A decoder records its errors as a tree, `scan::Errors`, relative to the
+//! value it runs on. A field, a `list` and `pairs` put their key or index
+//! above the errors of a member only when it has errors, so a decode that
+//! succeeds builds no path. `to_list` turns the tree into the list of
+//! `Error`s, building each path once (D-901).
 
 // The module has functions named `float`, `int`, `list` and `string`, so it
 // imports those modules under other names (§7.5.1, D-062).
+import std::bytes
 import std::float as floats
 import std::int as ints
+import std::json::scan
 import std::json::tree
 import std::list as lists
 import std::string as strings
@@ -37,16 +39,27 @@ import std::string as strings
 /// A decoder of a `T` (D-320). It is opaque: its representation is not part
 /// of the API.
 pub type Decoder<T> {
-  /// Decodes a value, giving the result or placeholder and the errors
-  /// below that value.
-  Decoder(fn(tree::Tree) -> (T, Errors)),
-  /// A primitive decoder: what it expects, its placeholder, whether it
-  /// accepts a value, and the result for a value it accepts. `json::value`
-  /// is one too (D-1087).
-  Leaf(String, T, fn(tree::Tree) -> Bool, fn(tree::Tree) -> T),
-  /// A decoder made when it decodes a value: the placeholder where no value
-  /// is decoded, and the function that makes the decoder (D-1086).
-  Lazy(T, fn() -> Decoder<T>),
+  /// Reads the value at an offset of the text, after any whitespace.
+  text: fn(bytes::Bytes, Int) -> scan::Read<T>,
+  /// Reads a value that is parsed already. The offset it gives is 0, and it
+  /// never gives a fault.
+  view: fn(tree::View) -> scan::Read<T>,
+  /// What the decoder gives where there is no value to read, with no error:
+  /// its result on `null`, or the placeholder of `lazy` (D-401, D-1086). It
+  /// is a function, so building a decoder runs none of the caller's code.
+  absent: fn() -> T,
+}
+
+/// A field of an object decoder: a member's name, how its value is decoded
+/// and what a missing member gives (D-2874). It is opaque, and made by
+/// `field` and `optional_field`.
+pub type Field<T> {
+  name: String,
+  /// The bytes of `name`, which keys are compared with in the text.
+  key: bytes::Bytes,
+  decoder: Decoder<T>,
+  absent: fn() -> T,
+  required: Bool,
 }
 
 /// One value that did not fit (D-322, D-323): what the decoder `expected`,
@@ -58,37 +71,23 @@ pub exposed type Error {
   path: List<String>,
 }
 
-/// The errors a decoder recorded below the value it ran on, in the order
-/// visited. No `Under` or `Both` holds `NoErrors`, so a decode without
-/// errors gives exactly `NoErrors`. It is package-visible rather than
-/// `priv` because the hidden fields of `Decoder` name it (D-198).
-type Errors {
-  NoErrors,
-  /// A value that did not fit, at the value itself: what was expected and
-  /// the kind of value found.
-  Mismatch(String, String),
-  /// The errors below the member or element named by the step.
-  Under(String, Errors),
-  /// The first errors, then the later ones.
-  Both(Errors, Errors),
-}
-
 /// The errors still to flatten after the current ones, each with the path
 /// of the value they are relative to.
 priv type Pending {
   Done,
-  Next(Errors, List<String>, Pending),
+  Next(scan::Errors, List<String>, Pending),
 }
 
-/// Decodes `value` for `json::parse` and `json::decode_value`: the decoded
-/// value, or every error in the order visited, each recorded once (D-322,
-/// D-404). Paths start at `value` itself.
-fn run<T>(decoder: Decoder<T>, value: tree::Tree) -> Result<T, List<Error>> {
-  let (decoded, errors) = apply(decoder, value)
-  case errors {
-    NoErrors => Ok(decoded)
-    _ => Err(lists::unique(flatten(Next(errors, [], Done), [])))
-  }
+/// Decodes the whole of `data` for `json::parse`: the value and its errors,
+/// or the fault of a syntax error anywhere in the text.
+fn read_document<T>(decoder: Decoder<T>, data: bytes::Bytes) -> scan::Read<T> {
+  scan::close(data, decoder.text(data, 0))
+}
+
+/// Returns `errors` in the order visited, each once and with its whole path
+/// from the decoded value (D-322, D-404).
+fn to_list(errors: scan::Errors) -> List<Error> {
+  lists::unique(flatten(Next(errors, [], Done), []))
 }
 
 /// Adds the errors of `pending` to `out` in order, each with its whole
@@ -97,53 +96,34 @@ fn run<T>(decoder: Decoder<T>, value: tree::Tree) -> Result<T, List<Error>> {
 priv fn flatten(pending: Pending, out: List<Error>) -> List<Error> {
   case pending {
     Done => out
-    Next(NoErrors, _, rest) => flatten(rest, out)
-    Next(Mismatch(expected, found), path, rest) => {
+    Next(scan::NoErrors, _, rest) => flatten(rest, out)
+    Next(scan::Mismatch(expected, found), path, rest) => {
       let error = Error { expected, found, path }
       flatten(rest, lists::push(out, error))
     }
-    Next(Under(step, inner), path, rest) => flatten(Next(inner, lists::push(path, step), rest), out)
-    Next(Both(first, later), path, rest) => flatten(Next(first, path, Next(later, path, rest)), out)
+    Next(scan::Under(step, inner), path, rest) => flatten(
+      Next(inner, lists::push(path, step), rest),
+      out,
+    )
+    Next(scan::Both(first, later), path, rest) => flatten(
+      Next(first, path, Next(later, path, rest)),
+      out,
+    )
   }
 }
 
-/// Runs `decoder` on `value`, giving its value or placeholder and the
-/// errors it recorded below `value`.
-priv fn apply<T>(decoder: Decoder<T>, value: tree::Tree) -> (T, Errors) {
-  case decoder {
-    Decoder(decode_tree) => decode_tree(value)
-    Leaf(expected, placeholder, accepts, take) => case accepts(value) {
-      True => (take(value), NoErrors)
-      False => (placeholder, mismatch(expected, value))
-    }
-    Lazy(_, make) => apply(make(), value)
+/// The outcome of a view of the wrong kind: `placeholder` and the mismatch at
+/// the value itself.
+priv fn mismatch<T>(expected: String, placeholder: T, shown: tree::View) -> scan::Read<T> {
+  scan::Read(placeholder, scan::Mismatch(expected, tree::kind(shown)), 0)
+}
+
+/// Adds `errors`, those of the element or member `step`, after `found`.
+priv fn add_errors(found: scan::Errors, step: String, errors: scan::Errors) -> scan::Errors {
+  case errors {
+    scan::NoErrors => found
+    _ => scan::both(found, scan::Under(step, errors))
   }
-}
-
-/// The error of a value of the wrong kind, at the value itself.
-priv fn mismatch(expected: String, value: tree::Tree) -> Errors {
-  Mismatch(expected, tree::kind(value))
-}
-
-/// The error of the member or element `value`, named by `step`, of the
-/// wrong kind.
-priv fn mismatch_at(expected: String, value: tree::Tree, step: String) -> Errors {
-  Under(step, Mismatch(expected, tree::kind(value)))
-}
-
-/// The errors `first`, then the errors `later`.
-priv fn both(first: Errors, later: Errors) -> Errors {
-  case first, later {
-    NoErrors, _ => later
-    _, NoErrors => first
-    _, _ => Both(first, later)
-  }
-}
-
-/// Puts `errors` before the errors of `outcome`.
-priv fn then_errors<T>(errors: Errors, outcome: (T, Errors)) -> (T, Errors) {
-  let (decoded, later) = outcome
-  (decoded, both(errors, later))
 }
 
 // Primitive decoders
@@ -158,20 +138,13 @@ priv fn then_errors<T>(errors: Errors, outcome: (T, Errors)) -> (T, Errors) {
 /// assert json::parse("null", decode::string()) == Err(json::Decode([problem]))
 /// ```
 pub fn string() -> Decoder<String> {
-  Leaf("String", "", is_string, take_string)
+  Decoder { text: scan::read_string, view: view_string, absent: scan::empty_text }
 }
 
-priv fn is_string(value: tree::Tree) -> Bool {
-  case value {
-    tree::String(_) => True
-    _ => False
-  }
-}
-
-priv fn take_string(value: tree::Tree) -> String {
-  case value {
-    tree::String(text) => text
-    _ => ""
+priv fn view_string(shown: tree::View) -> scan::Read<String> {
+  case shown {
+    tree::String(text) => scan::Read(text, scan::NoErrors, 0)
+    _ => mismatch("String", "", shown)
   }
 }
 
@@ -188,20 +161,13 @@ priv fn take_string(value: tree::Tree) -> String {
 /// assert json::parse("9007199254740992", decode::int()) == Err(json::Decode([float_problem]))
 /// ```
 pub fn int() -> Decoder<Int> {
-  Leaf("Int", 0, is_int, take_int)
+  Decoder { text: scan::read_int, view: view_int, absent: scan::zero }
 }
 
-priv fn is_int(value: tree::Tree) -> Bool {
-  case value {
-    tree::Int(_) => True
-    _ => False
-  }
-}
-
-priv fn take_int(value: tree::Tree) -> Int {
-  case value {
-    tree::Int(n) => n
-    _ => 0
+priv fn view_int(shown: tree::View) -> scan::Read<Int> {
+  case shown {
+    tree::Int(n) => scan::Read(n, scan::NoErrors, 0)
+    _ => mismatch("Int", 0, shown)
   }
 }
 
@@ -217,21 +183,14 @@ priv fn take_int(value: tree::Tree) -> Int {
 /// assert json::parse(r#""2.5""#, decode::float()) == Err(json::Decode([problem]))
 /// ```
 pub fn float() -> Decoder<Float> {
-  Leaf("Float", 0.0, is_number, take_float)
+  Decoder { text: scan::read_float, view: view_float, absent: scan::zero_float }
 }
 
-priv fn is_number(value: tree::Tree) -> Bool {
-  case value {
-    tree::Float(_) | tree::Int(_) => True
-    _ => False
-  }
-}
-
-priv fn take_float(value: tree::Tree) -> Float {
-  case value {
-    tree::Float(x) => x
-    tree::Int(n) => floats::from_int(n)
-    _ => 0.0
+priv fn view_float(shown: tree::View) -> scan::Read<Float> {
+  case shown {
+    tree::Float(x) => scan::Read(x, scan::NoErrors, 0)
+    tree::Int(n) => scan::Read(floats::from_int(n), scan::NoErrors, 0)
+    _ => mismatch("Float", 0.0, shown)
   }
 }
 
@@ -245,24 +204,17 @@ priv fn take_float(value: tree::Tree) -> Float {
 /// assert json::parse("1", decode::bool()) == Err(json::Decode([problem]))
 /// ```
 pub fn bool() -> Decoder<Bool> {
-  Leaf("Bool", False, is_bool, take_bool)
+  Decoder { text: scan::read_bool, view: view_bool, absent: scan::no }
 }
 
-priv fn is_bool(value: tree::Tree) -> Bool {
-  case value {
-    tree::Bool(_) => True
-    _ => False
+priv fn view_bool(shown: tree::View) -> scan::Read<Bool> {
+  case shown {
+    tree::Bool(flag) => scan::Read(flag, scan::NoErrors, 0)
+    _ => mismatch("Bool", False, shown)
   }
 }
 
-priv fn take_bool(value: tree::Tree) -> Bool {
-  case value {
-    tree::Bool(flag) => flag
-    _ => False
-  }
-}
-
-// Arrays, objects and null
+// Arrays and null
 
 /// Decodes a JSON array, running `decoder` on each element in order, with
 /// the element's index added to its errors' paths. The placeholder is `[]`.
@@ -279,49 +231,75 @@ priv fn take_bool(value: tree::Tree) -> Bool {
 /// assert json::parse(r"{}", decode::list(decode::int())) == Err(json::Decode([not_array]))
 /// ```
 pub fn list<T>(decoder: Decoder<T>) -> Decoder<List<T>> {
-  Decoder(fn(value) {
-    case value {
-      tree::Array(items) => decode_items(items, decoder, 0, [], NoErrors)
-      _ => ([], mismatch("Array", value))
-    }
-  })
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x5B) {
+        0 => scan::mismatch("Array", fn() { [] }, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x5D) => scan::Read([], scan::NoErrors, first + 1)
+          _ => read_items(decoder, data, first, 0, [], scan::NoErrors)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Array(size, item) => view_items(decoder, item, 0, size, [], scan::NoErrors)
+        _ => mismatch("Array", [], shown)
+      }
+    },
+    absent: fn() { [] },
+  }
 }
 
-/// Decodes `rest`, the elements from `index` on. `done` holds what the
-/// earlier elements decoded to, and `found` holds their errors.
-priv fn decode_items<T>(
-  rest: List<tree::Tree>,
+/// Reads the elements of an array from the one at `i`, whose index is
+/// `index`. `done` holds what the earlier elements decoded to, and `found`
+/// holds their errors.
+priv fn read_items<T>(
   decoder: Decoder<T>,
+  data: bytes::Bytes,
+  i: Int,
   index: Int,
   done: List<T>,
-  found: Errors,
-) -> (List<T>, Errors) {
-  case rest {
-    [] => (done, found)
-    [item, ..tail] => case decoder {
-      Leaf(expected, placeholder, accepts, take) => case accepts(item) {
-        True => decode_items(tail, decoder, index + 1, [..done, take(item)], found)
-        False => {
-          let more = both(found, mismatch_at(expected, item, ints::show(index)))
-          decode_items(tail, decoder, index + 1, [..done, placeholder], more)
-        }
+  found: scan::Errors,
+) -> scan::Read<List<T>> {
+  case decoder.text(data, i) {
+    scan::Read(item, errors, end) => {
+      let more = case errors {
+        scan::NoErrors => found
+        _ => add_errors(found, ints::show(index), errors)
       }
-      Decoder(decode_tree) => {
-        let (element, element_errors) = decode_tree(item)
-        let more = case element_errors {
-          NoErrors => found
-          _ => both(found, Under(ints::show(index), element_errors))
-        }
-        decode_items(tail, decoder, index + 1, [..done, element], more)
+      let j = scan::space(data, end)
+      case bytes::get(data, j) {
+        Some(0x2C) => read_items(decoder, data, j + 1, index + 1, [..done, item], more)
+        Some(0x5D) => scan::Read([..done, item], more, j + 1)
+        _ => scan::Fault(scan::fault(j))
       }
-      Lazy(_, make) => {
-        let (element, element_errors) = apply(make(), item)
-        let more = case element_errors {
-          NoErrors => found
-          _ => both(found, Under(ints::show(index), element_errors))
+    }
+    scan::Fault(end) => scan::Fault(end)
+  }
+}
+
+/// Reads the elements that `item` shows from `index` on, as `read_items`
+/// does.
+priv fn view_items<T>(
+  decoder: Decoder<T>,
+  item: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+  done: List<T>,
+  found: scan::Errors,
+) -> scan::Read<List<T>> {
+  case index == size {
+    True => scan::Read(done, found, 0)
+    False => case decoder.view(item(index)) {
+      scan::Read(element, errors, _) => {
+        let more = case errors {
+          scan::NoErrors => found
+          _ => add_errors(found, ints::show(index), errors)
         }
-        decode_items(tail, decoder, index + 1, [..done, element], more)
+        view_items(decoder, item, index + 1, size, [..done, element], more)
       }
+      scan::Fault(end) => scan::Fault(end)
     }
   }
 }
@@ -338,16 +316,35 @@ priv fn decode_items<T>(
 /// assert json::parse(r#""5""#, decode::optional(decode::int())) == Err(json::Decode([problem]))
 /// ```
 pub fn optional<T>(decoder: Decoder<T>) -> Decoder<Option<T>> {
-  Decoder(fn(value) {
-    case value {
-      tree::Null => (None, NoErrors)
-      _ => {
-        let (decoded, errors) = apply(decoder, value)
-        (Some(decoded), errors)
+  Decoder {
+    text: fn(data, i) {
+      case scan::is_null(data, i) {
+        True => case scan::skip(data, i) {
+          end when end < 0 => scan::Fault(end)
+          end => scan::Read(None, scan::NoErrors, end)
+        }
+        False => some(decoder.text(data, i))
       }
-    }
-  })
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Null => scan::Read(None, scan::NoErrors, 0)
+        _ => some(decoder.view(shown))
+      }
+    },
+    absent: fn() { None },
+  }
 }
+
+/// Wraps the value of `read` in `Some`.
+priv fn some<T>(read: scan::Read<T>) -> scan::Read<Option<T>> {
+  case read {
+    scan::Read(value, errors, end) => scan::Read(Some(value), errors, end)
+    scan::Fault(end) => scan::Fault(end)
+  }
+}
+
+// Objects
 
 /// Decodes a JSON object with any keys as its members in the order written,
 /// repeated keys included, with `decoder` run on each value (D-403). The
@@ -364,210 +361,1877 @@ pub fn optional<T>(decoder: Decoder<T>) -> Decoder<Option<T>> {
 /// assert json::parse(wrong, decode::pairs(decode::string())) == Err(json::Decode([problem]))
 /// ```
 pub fn pairs<T>(decoder: Decoder<T>) -> Decoder<List<(String, T)>> {
-  Decoder(fn(value) {
-    case value {
-      tree::Object(members) => {
-        lists::fold(members, ([], NoErrors), fn((done, found), (key, member)) {
-          let (element, element_errors) = apply(decoder, member)
-          let more = case element_errors {
-            NoErrors => found
-            _ => both(found, Under(key, element_errors))
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", fn() { [] }, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => scan::Read([], scan::NoErrors, first + 1)
+          _ => read_pairs(decoder, data, first, [], scan::NoErrors)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => {
+          view_pairs(decoder, key, member, 0, size, [], scan::NoErrors)
+        }
+        _ => mismatch("Object", [], shown)
+      }
+    },
+    absent: fn() { [] },
+  }
+}
+
+/// Reads the members of an object from the key at `i`, as `read_items` reads
+/// elements.
+priv fn read_pairs<T>(
+  decoder: Decoder<T>,
+  data: bytes::Bytes,
+  i: Int,
+  done: List<(String, T)>,
+  found: scan::Errors,
+) -> scan::Read<List<(String, T)>> {
+  case scan::read_key(data, i) {
+    scan::Read(key, _, key_end) => case scan::colon(data, key_end) {
+      end when end < 0 => scan::Fault(end)
+      start => case decoder.text(data, start) {
+        scan::Read(element, errors, end) => {
+          let more = add_errors(found, key, errors)
+          let all = [..done, (key, element)]
+          let j = scan::space(data, end)
+          case bytes::get(data, j) {
+            Some(0x2C) => read_pairs(decoder, data, scan::space(data, j + 1), all, more)
+            Some(0x7D) => scan::Read(all, more, j + 1)
+            _ => scan::Fault(scan::fault(j))
           }
-          (lists::push(done, (key, element)), more)
-        })
-      }
-      _ => ([], mismatch("Object", value))
-    }
-  })
-}
-
-/// Decodes the last member `name` of a JSON object with `decoder` (D-223),
-/// then decodes the same object with the decoder `next` returns.
-///
-/// ```cheby
-/// import std::json
-///
-/// fn year() -> decode::Decoder<Int> {
-///   use found <- decode::field("year", decode::int())
-///   decode::success(found)
-/// }
-/// assert json::parse(r#"{"title": "Dune", "year": 1965}"#, year()) == Ok(1965)
-/// assert json::parse(r#"{"year": 1, "year": 2}"#, year()) == Ok(2)
-/// let missing = decode::Error { expected: "Field", found: "Nothing", path: ["year"] }
-/// assert json::parse(r#"{"title": "Dune"}"#, year()) == Err(json::Decode([missing]))
-/// ```
-///
-/// ```cheby
-/// import std::json
-///
-/// fn author_name() -> decode::Decoder<String> {
-///   use name <- decode::field("author", decode::field("name", decode::string(), decode::success))
-///   decode::success(name)
-/// }
-/// assert json::parse(r#"{"author": {"name": "Toni Morrison"}}"#, author_name()) ==
-///   Ok("Toni Morrison")
-/// let problem = decode::Error { expected: "String", found: "Int", path: ["author", "name"] }
-/// assert json::parse(r#"{"author": {"name": 42}}"#, author_name()) == Err(json::Decode([problem]))
-/// ```
-///
-/// ```cheby
-/// import std::json
-///
-/// fn point() -> decode::Decoder<(Int, Int)> {
-///   use x <- decode::field("x", decode::int())
-///   use y <- decode::field("y", decode::int())
-///   decode::success((x, y))
-/// }
-/// let problem = decode::Error { expected: "Object", found: "Array", path: [] }
-/// assert json::parse("[1, 2]", point()) == Err(json::Decode([problem]))
-/// ```
-pub fn field<T, U>(name: String, decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> {
-  Decoder(fn(value) {
-    case value {
-      tree::Object(members) => find_field(members, name, decoder, next, value)
-      _ => {
-        let wrong = mismatch("Object", value)
-        let after = next(missing_placeholder(decoder))
-        then_errors(wrong, apply(after, value))
+        }
+        scan::Fault(end) => scan::Fault(end)
       }
     }
-  })
+    scan::Fault(end) => scan::Fault(end)
+  }
 }
 
-/// Finishes `field` on the object `value`: looks for the last member `name`
-/// in `rest`, searching from the end (D-223), decodes it and runs `next`.
-priv fn find_field<T, U>(
-  rest: List<(String, tree::Tree)>,
-  name: String,
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn view_pairs<T>(
   decoder: Decoder<T>,
-  next: fn(T) -> Decoder<U>,
-  value: tree::Tree,
-) -> (U, Errors) {
-  case rest {
-    [] => {
-      let missing = Under(name, Mismatch("Field", "Nothing"))
-      let after = next(missing_placeholder(decoder))
-      then_errors(missing, apply(after, value))
-    }
-    [.., (key, member)] when key == name => case decoder {
-      Leaf(expected, placeholder, accepts, take) => case accepts(member) {
-        True => apply(next(take(member)), value)
-        False => then_errors(mismatch_at(expected, member, name), apply(next(placeholder), value))
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+  done: List<(String, T)>,
+  found: scan::Errors,
+) -> scan::Read<List<(String, T)>> {
+  case index == size {
+    True => scan::Read(done, found, 0)
+    False => case decoder.view(member(index)) {
+      scan::Read(element, errors, _) => {
+        let name = key(index)
+        let more = add_errors(found, name, errors)
+        view_pairs(decoder, key, member, index + 1, size, [..done, (name, element)], more)
       }
-      Decoder(decode_tree) => {
-        let (decoded, errors) = decode_tree(member)
-        case errors {
-          NoErrors => apply(next(decoded), value)
-          _ => then_errors(Under(name, errors), apply(next(decoded), value))
-        }
-      }
-      Lazy(_, make) => {
-        let (decoded, errors) = apply(make(), member)
-        case errors {
-          NoErrors => apply(next(decoded), value)
-          _ => then_errors(Under(name, errors), apply(next(decoded), value))
-        }
-      }
-    }
-    [..front, _] => find_field(front, name, decoder, next, value)
-  }
-}
-
-/// The placeholder for a field that is missing: what `decoder` gives for
-/// `null`, with its errors dropped (D-401). A primitive decoder accepts no
-/// `null`, so it gives its placeholder, and a `lazy` decoder gives its own
-/// without making its decoder, so a recursive decoder never recurses here
-/// (D-1086).
-priv fn missing_placeholder<T>(decoder: Decoder<T>) -> T {
-  case decoder {
-    Leaf(_, placeholder, _, _) => placeholder
-    Lazy(placeholder, _) => placeholder
-    Decoder(decode_tree) => {
-      let (placeholder, _) = decode_tree(tree::Null)
-      placeholder
+      scan::Fault(end) => scan::Fault(end)
     }
   }
 }
 
-/// Like `field`, but a missing member `name` gives `default` and no error.
-/// A present member is decoded by `decoder`, even when it is `null`.
+/// The field `name` of an object decoder, whose value `decoder` decodes
+/// (D-2874). A missing member is an error, `Field` expected and `Nothing`
+/// found, and gives what `decoder` gives for `null` (D-401).
 ///
 /// ```cheby
 /// import std::json
 ///
-/// fn born() -> decode::Decoder<Option<Int>> {
-///   use year <- decode::optional_field("born", None, decode::optional(decode::int()))
-///   decode::success(year)
+/// type Author {
+///   name: String,
+///   born: Int,
 /// }
-/// assert json::parse(r#"{"name": "Homer"}"#, born()) == Ok(None)
-/// assert json::parse(r#"{"name": "Homer", "born": null}"#, born()) == Ok(None)
-/// assert json::parse(r#"{"name": "Frank Herbert", "born": 1920}"#, born()) == Ok(Some(1920))
+///
+/// fn author() -> decode::Decoder<Author> {
+///   decode::object2(
+///     fn(name, born) { Author { name, born } },
+///     decode::field("name", decode::string()),
+///     decode::field("born", decode::int()),
+///   )
+/// }
+/// let text = r#"{"name": "Toni Morrison", "born": 1931}"#
+/// assert json::parse(text, author()) == Ok(Author { name: "Toni Morrison", born: 1931 })
+/// let name_problem = decode::Error { expected: "String", found: "Int", path: ["name"] }
+/// let born_problem = decode::Error { expected: "Field", found: "Nothing", path: ["born"] }
+/// assert json::parse(r#"{"name": 42}"#, author()) ==
+///   Err(json::Decode([name_problem, born_problem]))
+/// ```
+pub fn field<T>(name: String, decoder: Decoder<T>) -> Field<T> {
+  Field { name, key: bytes::from_string(name), decoder, absent: decoder.absent, required: True }
+}
+
+/// Like `field`, but a missing member gives `default` and no error. A
+/// present member is decoded by `decoder`, even when it is `null`.
+///
+/// ```cheby
+/// import std::json
+///
+/// let year_field = decode::optional_field("born", None, decode::optional(decode::int()))
+/// let born = decode::object1(fn(year) { year }, year_field)
+/// assert json::parse(r#"{"name": "Homer"}"#, born) == Ok(None)
+/// assert json::parse(r#"{"name": "Homer", "born": null}"#, born) == Ok(None)
+/// assert json::parse(r#"{"name": "Frank Herbert", "born": 1920}"#, born) == Ok(Some(1920))
 /// ```
 ///
 /// ```cheby
 /// import std::json
 ///
-/// fn tags() -> decode::Decoder<List<String>> {
-///   use found <- decode::optional_field("tags", [], decode::list(decode::string()))
-///   decode::success(found)
-/// }
-/// assert json::parse(r"{}", tags()) == Ok([])
+/// let tags_field = decode::optional_field("tags", [], decode::list(decode::string()))
+/// let tags = decode::object1(fn(found) { found }, tags_field)
+/// assert json::parse(r"{}", tags) == Ok([])
 /// let problem = decode::Error { expected: "Array", found: "Null", path: ["tags"] }
-/// assert json::parse(r#"{"tags": null}"#, tags()) == Err(json::Decode([problem]))
+/// assert json::parse(r#"{"tags": null}"#, tags) == Err(json::Decode([problem]))
 /// ```
-pub fn optional_field<T, U>(
-  name: String,
-  default: T,
-  decoder: Decoder<T>,
-  next: fn(T) -> Decoder<U>,
-) -> Decoder<U> {
-  Decoder(fn(value) {
-    // For a value that is not an object, `next` gets `default`, since
-    // such a value has no member `name` (D-485).
-    case value {
-      tree::Object(members) => find_optional(members, name, default, decoder, next, value)
-      _ => then_errors(mismatch("Object", value), apply(next(default), value))
-    }
-  })
+pub fn optional_field<T>(name: String, default: T, decoder: Decoder<T>) -> Field<T> {
+  Field { name, key: bytes::from_string(name), decoder, absent: fn() { default }, required: False }
 }
 
-/// Finishes `optional_field` on the object `value`, as `find_field` does
-/// for `field`, with `default` for a missing member.
-priv fn find_optional<T, U>(
-  rest: List<(String, tree::Tree)>,
-  name: String,
-  default: T,
-  decoder: Decoder<T>,
-  next: fn(T) -> Decoder<U>,
-  value: tree::Tree,
-) -> (U, Errors) {
-  case rest {
-    [] => apply(next(default), value)
-    [.., (key, member)] when key == name => {
-      let (decoded, errors) = apply(decoder, member)
-      case errors {
-        NoErrors => apply(next(decoded), value)
-        _ => then_errors(Under(name, errors), apply(next(decoded), value))
-      }
-    }
-    [..front, _] => find_optional(front, name, default, decoder, next, value)
+/// The value read for a field, or what a missing member gives.
+priv fn slot_value<T>(wanted: Field<T>, slot: scan::Read<T>) -> T {
+  case slot {
+    scan::Read(value, _, _) => value
+    scan::Fault(_) => wanted.absent()
   }
 }
+
+/// The errors of a field, or that of a required member that is missing,
+/// before the errors `later`.
+priv fn slot_errors<T>(wanted: Field<T>, slot: scan::Read<T>, later: scan::Errors) -> scan::Errors {
+  case slot {
+    scan::Read(_, scan::NoErrors, _) => later
+    scan::Read(_, errors, _) => scan::both(scan::Under(wanted.name, errors), later)
+    scan::Fault(_) => case wanted.required {
+      True => scan::both(scan::Under(wanted.name, scan::Mismatch("Field", "Nothing")), later)
+      False => later
+    }
+  }
+}
+
+// An object decoder reads each member once (D-2875). It compares the key in
+// place with the fields' names, reads the value into that field's slot, and
+// skips, checking it, a member that no field reads. A later member with the
+// same key replaces the slot and with it the earlier errors (D-2565). At the
+// `}` the errors of the fields are put in the order of the fields, and the
+// value is built once.
+
+// Objects of 1 to 8 fields, written by xtask/gen/json_object.mjs
+
+/// An object decoder of 1 field: the fields, and what builds its value.
+priv type Object1<A, R> {
+  build: fn(A) -> R,
+  a: Field<A>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots1<A> {
+  a: scan::Read<A>,
+}
+
+/// Decodes a JSON object with the field given, and builds the result from its
+/// value with `build` (D-2874). Members that no field reads are skipped, and
+/// of a key that repeats the last member counts (D-223, D-2565).
+///
+/// ```cheby
+/// import std::json
+///
+/// let year = decode::object1(fn(year) { year }, decode::field("year", decode::int()))
+/// assert json::parse(r#"{"title": "Dune", "year": 1965}"#, year) == Ok(1965)
+/// assert json::parse(r#"{"year": 1, "year": 2}"#, year) == Ok(2)
+/// let missing = decode::Error { expected: "Field", found: "Nothing", path: ["year"] }
+/// assert json::parse(r#"{"title": "Dune"}"#, year) == Err(json::Decode([missing]))
+/// let array = decode::Error { expected: "Object", found: "Array", path: [] }
+/// assert json::parse("[1965]", year) == Err(json::Decode([array]))
+/// ```
+pub fn object1<A, R>(build: fn(A) -> R, a: Field<A>) -> Decoder<R> {
+  let object = Object1 { build, a }
+  let empty = Slots1 { a: scan::Fault(0) }
+  let absent = fn() { build(a.absent()) }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close1(object, empty, first + 1)
+          _ => members1(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep1(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members1<A, R>(
+  object: Object1<A, R>,
+  slots: Slots1<A>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member1(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member1(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member1<A, R>(
+  object: Object1<A, R>,
+  slots: Slots1<A>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next1(object, Slots1 { a: read }, data, after)
+    }
+    _ => next1(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next1<A, R>(
+  object: Object1<A, R>,
+  slots: Slots1<A>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members1(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close1(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep1<A, R>(
+  object: Object1<A, R>,
+  slots: Slots1<A>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close1(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep1(object, Slots1 { a: read }, key, member, index + 1, size)
+        }
+        _ => keep1(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close1<A, R>(object: Object1<A, R>, slots: Slots1<A>, after: Int) -> scan::Read<R> {
+  let errors_a = slot_errors(object.a, slots.a, scan::NoErrors)
+  let built = object.build(slot_value(object.a, slots.a))
+  scan::Read(built, errors_a, after)
+}
+
+/// An object decoder of 2 fields: the fields, and what builds its value.
+priv type Object2<A, B, R> {
+  build: fn(A, B) -> R,
+  a: Field<A>,
+  b: Field<B>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots2<A, B> {
+  a: scan::Read<A>,
+  b: scan::Read<B>,
+}
+
+/// Decodes a JSON object with the 2 fields given, as `object1` does with one,
+/// and builds the result from their values with `build` (D-2874).
+///
+/// ```cheby
+/// import std::json
+///
+/// let tuple = decode::object2(
+///   fn(a, b) { [a, b] },
+///   decode::field("a", decode::int()),
+///   decode::field("b", decode::int()),
+/// )
+/// let text = r#"{"a": 1, "b": 2}"#
+/// assert json::parse(text, tuple) == Ok([1, 2])
+/// ```
+pub fn object2<A, B, R>(build: fn(A, B) -> R, a: Field<A>, b: Field<B>) -> Decoder<R> {
+  let object = Object2 { build, a, b }
+  let empty = Slots2 { a: scan::Fault(0), b: scan::Fault(0) }
+  let absent = fn() { build(a.absent(), b.absent()) }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close2(object, empty, first + 1)
+          _ => members2(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep2(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members2<A, B, R>(
+  object: Object2<A, B, R>,
+  slots: Slots2<A, B>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member2(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member2(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member2<A, B, R>(
+  object: Object2<A, B, R>,
+  slots: Slots2<A, B>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next2(object, Slots2 { ..slots, a: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.b.key) => {
+      let read = object.b.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next2(object, Slots2 { ..slots, b: read }, data, after)
+    }
+    _ => next2(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next2<A, B, R>(
+  object: Object2<A, B, R>,
+  slots: Slots2<A, B>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members2(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close2(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep2<A, B, R>(
+  object: Object2<A, B, R>,
+  slots: Slots2<A, B>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close2(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep2(object, Slots2 { ..slots, a: read }, key, member, index + 1, size)
+        }
+        name == object.b.name => {
+          let read = object.b.decoder.view(member(index))
+          keep2(object, Slots2 { ..slots, b: read }, key, member, index + 1, size)
+        }
+        _ => keep2(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close2<A, B, R>(
+  object: Object2<A, B, R>,
+  slots: Slots2<A, B>,
+  after: Int,
+) -> scan::Read<R> {
+  let errors_b = slot_errors(object.b, slots.b, scan::NoErrors)
+  let errors_a = slot_errors(object.a, slots.a, errors_b)
+  let built = object.build(slot_value(object.a, slots.a), slot_value(object.b, slots.b))
+  scan::Read(built, errors_a, after)
+}
+
+/// An object decoder of 3 fields: the fields, and what builds its value.
+priv type Object3<A, B, C, R> {
+  build: fn(A, B, C) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots3<A, B, C> {
+  a: scan::Read<A>,
+  b: scan::Read<B>,
+  c: scan::Read<C>,
+}
+
+/// Decodes a JSON object with the 3 fields given, as `object1` does with one,
+/// and builds the result from their values with `build` (D-2874).
+///
+/// ```cheby
+/// import std::json
+///
+/// let tuple = decode::object3(
+///   fn(a, b, c) { [a, b, c] },
+///   decode::field("a", decode::int()),
+///   decode::field("b", decode::int()),
+///   decode::field("c", decode::int()),
+/// )
+/// let text = r#"{"a": 1, "b": 2, "c": 3}"#
+/// assert json::parse(text, tuple) == Ok([1, 2, 3])
+/// ```
+pub fn object3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+) -> Decoder<R> {
+  let object = Object3 { build, a, b, c }
+  let empty = Slots3 { a: scan::Fault(0), b: scan::Fault(0), c: scan::Fault(0) }
+  let absent = fn() { build(a.absent(), b.absent(), c.absent()) }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close3(object, empty, first + 1)
+          _ => members3(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep3(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members3<A, B, C, R>(
+  object: Object3<A, B, C, R>,
+  slots: Slots3<A, B, C>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member3(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member3(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member3<A, B, C, R>(
+  object: Object3<A, B, C, R>,
+  slots: Slots3<A, B, C>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next3(object, Slots3 { ..slots, a: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.b.key) => {
+      let read = object.b.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next3(object, Slots3 { ..slots, b: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.c.key) => {
+      let read = object.c.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next3(object, Slots3 { ..slots, c: read }, data, after)
+    }
+    _ => next3(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next3<A, B, C, R>(
+  object: Object3<A, B, C, R>,
+  slots: Slots3<A, B, C>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members3(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close3(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep3<A, B, C, R>(
+  object: Object3<A, B, C, R>,
+  slots: Slots3<A, B, C>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close3(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep3(object, Slots3 { ..slots, a: read }, key, member, index + 1, size)
+        }
+        name == object.b.name => {
+          let read = object.b.decoder.view(member(index))
+          keep3(object, Slots3 { ..slots, b: read }, key, member, index + 1, size)
+        }
+        name == object.c.name => {
+          let read = object.c.decoder.view(member(index))
+          keep3(object, Slots3 { ..slots, c: read }, key, member, index + 1, size)
+        }
+        _ => keep3(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close3<A, B, C, R>(
+  object: Object3<A, B, C, R>,
+  slots: Slots3<A, B, C>,
+  after: Int,
+) -> scan::Read<R> {
+  let errors_c = slot_errors(object.c, slots.c, scan::NoErrors)
+  let errors_b = slot_errors(object.b, slots.b, errors_c)
+  let errors_a = slot_errors(object.a, slots.a, errors_b)
+  let built = object.build(
+    slot_value(object.a, slots.a),
+    slot_value(object.b, slots.b),
+    slot_value(object.c, slots.c),
+  )
+  scan::Read(built, errors_a, after)
+}
+
+/// An object decoder of 4 fields: the fields, and what builds its value.
+priv type Object4<A, B, C, D, R> {
+  build: fn(A, B, C, D) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots4<A, B, C, D> {
+  a: scan::Read<A>,
+  b: scan::Read<B>,
+  c: scan::Read<C>,
+  d: scan::Read<D>,
+}
+
+/// Decodes a JSON object with the 4 fields given, as `object1` does with one,
+/// and builds the result from their values with `build` (D-2874).
+///
+/// ```cheby
+/// import std::json
+///
+/// let tuple = decode::object4(
+///   fn(a, b, c, d) { [a, b, c, d] },
+///   decode::field("a", decode::int()),
+///   decode::field("b", decode::int()),
+///   decode::field("c", decode::int()),
+///   decode::field("d", decode::int()),
+/// )
+/// let text = r#"{"a": 1, "b": 2, "c": 3, "d": 4}"#
+/// assert json::parse(text, tuple) == Ok([1, 2, 3, 4])
+/// ```
+pub fn object4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+) -> Decoder<R> {
+  let object = Object4 { build, a, b, c, d }
+  let empty = Slots4 { a: scan::Fault(0), b: scan::Fault(0), c: scan::Fault(0), d: scan::Fault(0) }
+  let absent = fn() { build(a.absent(), b.absent(), c.absent(), d.absent()) }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close4(object, empty, first + 1)
+          _ => members4(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep4(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members4<A, B, C, D, R>(
+  object: Object4<A, B, C, D, R>,
+  slots: Slots4<A, B, C, D>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member4(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member4(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member4<A, B, C, D, R>(
+  object: Object4<A, B, C, D, R>,
+  slots: Slots4<A, B, C, D>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next4(object, Slots4 { ..slots, a: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.b.key) => {
+      let read = object.b.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next4(object, Slots4 { ..slots, b: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.c.key) => {
+      let read = object.c.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next4(object, Slots4 { ..slots, c: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.d.key) => {
+      let read = object.d.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next4(object, Slots4 { ..slots, d: read }, data, after)
+    }
+    _ => next4(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next4<A, B, C, D, R>(
+  object: Object4<A, B, C, D, R>,
+  slots: Slots4<A, B, C, D>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members4(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close4(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep4<A, B, C, D, R>(
+  object: Object4<A, B, C, D, R>,
+  slots: Slots4<A, B, C, D>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close4(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep4(object, Slots4 { ..slots, a: read }, key, member, index + 1, size)
+        }
+        name == object.b.name => {
+          let read = object.b.decoder.view(member(index))
+          keep4(object, Slots4 { ..slots, b: read }, key, member, index + 1, size)
+        }
+        name == object.c.name => {
+          let read = object.c.decoder.view(member(index))
+          keep4(object, Slots4 { ..slots, c: read }, key, member, index + 1, size)
+        }
+        name == object.d.name => {
+          let read = object.d.decoder.view(member(index))
+          keep4(object, Slots4 { ..slots, d: read }, key, member, index + 1, size)
+        }
+        _ => keep4(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close4<A, B, C, D, R>(
+  object: Object4<A, B, C, D, R>,
+  slots: Slots4<A, B, C, D>,
+  after: Int,
+) -> scan::Read<R> {
+  let errors_d = slot_errors(object.d, slots.d, scan::NoErrors)
+  let errors_c = slot_errors(object.c, slots.c, errors_d)
+  let errors_b = slot_errors(object.b, slots.b, errors_c)
+  let errors_a = slot_errors(object.a, slots.a, errors_b)
+  let built = object.build(
+    slot_value(object.a, slots.a),
+    slot_value(object.b, slots.b),
+    slot_value(object.c, slots.c),
+    slot_value(object.d, slots.d),
+  )
+  scan::Read(built, errors_a, after)
+}
+
+/// An object decoder of 5 fields: the fields, and what builds its value.
+priv type Object5<A, B, C, D, E, R> {
+  build: fn(A, B, C, D, E) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots5<A, B, C, D, E> {
+  a: scan::Read<A>,
+  b: scan::Read<B>,
+  c: scan::Read<C>,
+  d: scan::Read<D>,
+  e: scan::Read<E>,
+}
+
+/// Decodes a JSON object with the 5 fields given, as `object1` does with one,
+/// and builds the result from their values with `build` (D-2874).
+///
+/// ```cheby
+/// import std::json
+///
+/// let tuple = decode::object5(
+///   fn(a, b, c, d, e) { [a, b, c, d, e] },
+///   decode::field("a", decode::int()),
+///   decode::field("b", decode::int()),
+///   decode::field("c", decode::int()),
+///   decode::field("d", decode::int()),
+///   decode::field("e", decode::int()),
+/// )
+/// let text = r#"{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}"#
+/// assert json::parse(text, tuple) == Ok([1, 2, 3, 4, 5])
+/// ```
+pub fn object5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+) -> Decoder<R> {
+  let object = Object5 { build, a, b, c, d, e }
+  let empty = Slots5 {
+    a: scan::Fault(0),
+    b: scan::Fault(0),
+    c: scan::Fault(0),
+    d: scan::Fault(0),
+    e: scan::Fault(0),
+  }
+  let absent = fn() { build(a.absent(), b.absent(), c.absent(), d.absent(), e.absent()) }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close5(object, empty, first + 1)
+          _ => members5(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep5(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members5<A, B, C, D, E, R>(
+  object: Object5<A, B, C, D, E, R>,
+  slots: Slots5<A, B, C, D, E>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member5(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member5(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member5<A, B, C, D, E, R>(
+  object: Object5<A, B, C, D, E, R>,
+  slots: Slots5<A, B, C, D, E>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next5(object, Slots5 { ..slots, a: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.b.key) => {
+      let read = object.b.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next5(object, Slots5 { ..slots, b: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.c.key) => {
+      let read = object.c.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next5(object, Slots5 { ..slots, c: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.d.key) => {
+      let read = object.d.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next5(object, Slots5 { ..slots, d: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.e.key) => {
+      let read = object.e.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next5(object, Slots5 { ..slots, e: read }, data, after)
+    }
+    _ => next5(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next5<A, B, C, D, E, R>(
+  object: Object5<A, B, C, D, E, R>,
+  slots: Slots5<A, B, C, D, E>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members5(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close5(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep5<A, B, C, D, E, R>(
+  object: Object5<A, B, C, D, E, R>,
+  slots: Slots5<A, B, C, D, E>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close5(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep5(object, Slots5 { ..slots, a: read }, key, member, index + 1, size)
+        }
+        name == object.b.name => {
+          let read = object.b.decoder.view(member(index))
+          keep5(object, Slots5 { ..slots, b: read }, key, member, index + 1, size)
+        }
+        name == object.c.name => {
+          let read = object.c.decoder.view(member(index))
+          keep5(object, Slots5 { ..slots, c: read }, key, member, index + 1, size)
+        }
+        name == object.d.name => {
+          let read = object.d.decoder.view(member(index))
+          keep5(object, Slots5 { ..slots, d: read }, key, member, index + 1, size)
+        }
+        name == object.e.name => {
+          let read = object.e.decoder.view(member(index))
+          keep5(object, Slots5 { ..slots, e: read }, key, member, index + 1, size)
+        }
+        _ => keep5(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close5<A, B, C, D, E, R>(
+  object: Object5<A, B, C, D, E, R>,
+  slots: Slots5<A, B, C, D, E>,
+  after: Int,
+) -> scan::Read<R> {
+  let errors_e = slot_errors(object.e, slots.e, scan::NoErrors)
+  let errors_d = slot_errors(object.d, slots.d, errors_e)
+  let errors_c = slot_errors(object.c, slots.c, errors_d)
+  let errors_b = slot_errors(object.b, slots.b, errors_c)
+  let errors_a = slot_errors(object.a, slots.a, errors_b)
+  let built = object.build(
+    slot_value(object.a, slots.a),
+    slot_value(object.b, slots.b),
+    slot_value(object.c, slots.c),
+    slot_value(object.d, slots.d),
+    slot_value(object.e, slots.e),
+  )
+  scan::Read(built, errors_a, after)
+}
+
+/// An object decoder of 6 fields: the fields, and what builds its value.
+priv type Object6<A, B, C, D, E, F, R> {
+  build: fn(A, B, C, D, E, F) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots6<A, B, C, D, E, F> {
+  a: scan::Read<A>,
+  b: scan::Read<B>,
+  c: scan::Read<C>,
+  d: scan::Read<D>,
+  e: scan::Read<E>,
+  f: scan::Read<F>,
+}
+
+/// Decodes a JSON object with the 6 fields given, as `object1` does with one,
+/// and builds the result from their values with `build` (D-2874).
+///
+/// ```cheby
+/// import std::json
+///
+/// let tuple = decode::object6(
+///   fn(a, b, c, d, e, f) { [a, b, c, d, e, f] },
+///   decode::field("a", decode::int()),
+///   decode::field("b", decode::int()),
+///   decode::field("c", decode::int()),
+///   decode::field("d", decode::int()),
+///   decode::field("e", decode::int()),
+///   decode::field("f", decode::int()),
+/// )
+/// let text = r#"{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6}"#
+/// assert json::parse(text, tuple) == Ok([1, 2, 3, 4, 5, 6])
+/// ```
+pub fn object6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+) -> Decoder<R> {
+  let object = Object6 { build, a, b, c, d, e, f }
+  let empty = Slots6 {
+    a: scan::Fault(0),
+    b: scan::Fault(0),
+    c: scan::Fault(0),
+    d: scan::Fault(0),
+    e: scan::Fault(0),
+    f: scan::Fault(0),
+  }
+  let absent = fn() {
+    build(a.absent(), b.absent(), c.absent(), d.absent(), e.absent(), f.absent())
+  }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close6(object, empty, first + 1)
+          _ => members6(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep6(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members6<A, B, C, D, E, F, R>(
+  object: Object6<A, B, C, D, E, F, R>,
+  slots: Slots6<A, B, C, D, E, F>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member6(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member6(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member6<A, B, C, D, E, F, R>(
+  object: Object6<A, B, C, D, E, F, R>,
+  slots: Slots6<A, B, C, D, E, F>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next6(object, Slots6 { ..slots, a: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.b.key) => {
+      let read = object.b.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next6(object, Slots6 { ..slots, b: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.c.key) => {
+      let read = object.c.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next6(object, Slots6 { ..slots, c: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.d.key) => {
+      let read = object.d.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next6(object, Slots6 { ..slots, d: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.e.key) => {
+      let read = object.e.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next6(object, Slots6 { ..slots, e: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.f.key) => {
+      let read = object.f.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next6(object, Slots6 { ..slots, f: read }, data, after)
+    }
+    _ => next6(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next6<A, B, C, D, E, F, R>(
+  object: Object6<A, B, C, D, E, F, R>,
+  slots: Slots6<A, B, C, D, E, F>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members6(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close6(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep6<A, B, C, D, E, F, R>(
+  object: Object6<A, B, C, D, E, F, R>,
+  slots: Slots6<A, B, C, D, E, F>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close6(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep6(object, Slots6 { ..slots, a: read }, key, member, index + 1, size)
+        }
+        name == object.b.name => {
+          let read = object.b.decoder.view(member(index))
+          keep6(object, Slots6 { ..slots, b: read }, key, member, index + 1, size)
+        }
+        name == object.c.name => {
+          let read = object.c.decoder.view(member(index))
+          keep6(object, Slots6 { ..slots, c: read }, key, member, index + 1, size)
+        }
+        name == object.d.name => {
+          let read = object.d.decoder.view(member(index))
+          keep6(object, Slots6 { ..slots, d: read }, key, member, index + 1, size)
+        }
+        name == object.e.name => {
+          let read = object.e.decoder.view(member(index))
+          keep6(object, Slots6 { ..slots, e: read }, key, member, index + 1, size)
+        }
+        name == object.f.name => {
+          let read = object.f.decoder.view(member(index))
+          keep6(object, Slots6 { ..slots, f: read }, key, member, index + 1, size)
+        }
+        _ => keep6(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close6<A, B, C, D, E, F, R>(
+  object: Object6<A, B, C, D, E, F, R>,
+  slots: Slots6<A, B, C, D, E, F>,
+  after: Int,
+) -> scan::Read<R> {
+  let errors_f = slot_errors(object.f, slots.f, scan::NoErrors)
+  let errors_e = slot_errors(object.e, slots.e, errors_f)
+  let errors_d = slot_errors(object.d, slots.d, errors_e)
+  let errors_c = slot_errors(object.c, slots.c, errors_d)
+  let errors_b = slot_errors(object.b, slots.b, errors_c)
+  let errors_a = slot_errors(object.a, slots.a, errors_b)
+  let built = object.build(
+    slot_value(object.a, slots.a),
+    slot_value(object.b, slots.b),
+    slot_value(object.c, slots.c),
+    slot_value(object.d, slots.d),
+    slot_value(object.e, slots.e),
+    slot_value(object.f, slots.f),
+  )
+  scan::Read(built, errors_a, after)
+}
+
+/// An object decoder of 7 fields: the fields, and what builds its value.
+priv type Object7<A, B, C, D, E, F, G, R> {
+  build: fn(A, B, C, D, E, F, G) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+  g: Field<G>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots7<A, B, C, D, E, F, G> {
+  a: scan::Read<A>,
+  b: scan::Read<B>,
+  c: scan::Read<C>,
+  d: scan::Read<D>,
+  e: scan::Read<E>,
+  f: scan::Read<F>,
+  g: scan::Read<G>,
+}
+
+/// Decodes a JSON object with the 7 fields given, as `object1` does with one,
+/// and builds the result from their values with `build` (D-2874).
+///
+/// ```cheby
+/// import std::json
+///
+/// let tuple = decode::object7(
+///   fn(a, b, c, d, e, f, g) { [a, b, c, d, e, f, g] },
+///   decode::field("a", decode::int()),
+///   decode::field("b", decode::int()),
+///   decode::field("c", decode::int()),
+///   decode::field("d", decode::int()),
+///   decode::field("e", decode::int()),
+///   decode::field("f", decode::int()),
+///   decode::field("g", decode::int()),
+/// )
+/// let text = r#"{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7}"#
+/// assert json::parse(text, tuple) == Ok([1, 2, 3, 4, 5, 6, 7])
+/// ```
+pub fn object7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+  g: Field<G>,
+) -> Decoder<R> {
+  let object = Object7 { build, a, b, c, d, e, f, g }
+  let empty = Slots7 {
+    a: scan::Fault(0),
+    b: scan::Fault(0),
+    c: scan::Fault(0),
+    d: scan::Fault(0),
+    e: scan::Fault(0),
+    f: scan::Fault(0),
+    g: scan::Fault(0),
+  }
+  let absent = fn() {
+    build(a.absent(), b.absent(), c.absent(), d.absent(), e.absent(), f.absent(), g.absent())
+  }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close7(object, empty, first + 1)
+          _ => members7(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep7(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members7<A, B, C, D, E, F, G, R>(
+  object: Object7<A, B, C, D, E, F, G, R>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member7(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member7(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member7<A, B, C, D, E, F, G, R>(
+  object: Object7<A, B, C, D, E, F, G, R>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next7(object, Slots7 { ..slots, a: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.b.key) => {
+      let read = object.b.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next7(object, Slots7 { ..slots, b: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.c.key) => {
+      let read = object.c.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next7(object, Slots7 { ..slots, c: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.d.key) => {
+      let read = object.d.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next7(object, Slots7 { ..slots, d: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.e.key) => {
+      let read = object.e.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next7(object, Slots7 { ..slots, e: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.f.key) => {
+      let read = object.f.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next7(object, Slots7 { ..slots, f: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.g.key) => {
+      let read = object.g.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next7(object, Slots7 { ..slots, g: read }, data, after)
+    }
+    _ => next7(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next7<A, B, C, D, E, F, G, R>(
+  object: Object7<A, B, C, D, E, F, G, R>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members7(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close7(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep7<A, B, C, D, E, F, G, R>(
+  object: Object7<A, B, C, D, E, F, G, R>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close7(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep7(object, Slots7 { ..slots, a: read }, key, member, index + 1, size)
+        }
+        name == object.b.name => {
+          let read = object.b.decoder.view(member(index))
+          keep7(object, Slots7 { ..slots, b: read }, key, member, index + 1, size)
+        }
+        name == object.c.name => {
+          let read = object.c.decoder.view(member(index))
+          keep7(object, Slots7 { ..slots, c: read }, key, member, index + 1, size)
+        }
+        name == object.d.name => {
+          let read = object.d.decoder.view(member(index))
+          keep7(object, Slots7 { ..slots, d: read }, key, member, index + 1, size)
+        }
+        name == object.e.name => {
+          let read = object.e.decoder.view(member(index))
+          keep7(object, Slots7 { ..slots, e: read }, key, member, index + 1, size)
+        }
+        name == object.f.name => {
+          let read = object.f.decoder.view(member(index))
+          keep7(object, Slots7 { ..slots, f: read }, key, member, index + 1, size)
+        }
+        name == object.g.name => {
+          let read = object.g.decoder.view(member(index))
+          keep7(object, Slots7 { ..slots, g: read }, key, member, index + 1, size)
+        }
+        _ => keep7(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close7<A, B, C, D, E, F, G, R>(
+  object: Object7<A, B, C, D, E, F, G, R>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  after: Int,
+) -> scan::Read<R> {
+  let errors_g = slot_errors(object.g, slots.g, scan::NoErrors)
+  let errors_f = slot_errors(object.f, slots.f, errors_g)
+  let errors_e = slot_errors(object.e, slots.e, errors_f)
+  let errors_d = slot_errors(object.d, slots.d, errors_e)
+  let errors_c = slot_errors(object.c, slots.c, errors_d)
+  let errors_b = slot_errors(object.b, slots.b, errors_c)
+  let errors_a = slot_errors(object.a, slots.a, errors_b)
+  let built = object.build(
+    slot_value(object.a, slots.a),
+    slot_value(object.b, slots.b),
+    slot_value(object.c, slots.c),
+    slot_value(object.d, slots.d),
+    slot_value(object.e, slots.e),
+    slot_value(object.f, slots.f),
+    slot_value(object.g, slots.g),
+  )
+  scan::Read(built, errors_a, after)
+}
+
+/// An object decoder of 8 fields: the fields, and what builds its value.
+priv type Object8<A, B, C, D, E, F, G, H, R> {
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+  g: Field<G>,
+  h: Field<H>,
+}
+
+/// What was read for each field so far, `Fault(0)` for one not found.
+priv type Slots8<A, B, C, D, E, F, G, H> {
+  a: scan::Read<A>,
+  b: scan::Read<B>,
+  c: scan::Read<C>,
+  d: scan::Read<D>,
+  e: scan::Read<E>,
+  f: scan::Read<F>,
+  g: scan::Read<G>,
+  h: scan::Read<H>,
+}
+
+/// Decodes a JSON object with the 8 fields given, as `object1` does with one,
+/// and builds the result from their values with `build` (D-2874).
+///
+/// ```cheby
+/// import std::json
+///
+/// let tuple = decode::object8(
+///   fn(a, b, c, d, e, f, g, h) { [a, b, c, d, e, f, g, h] },
+///   decode::field("a", decode::int()),
+///   decode::field("b", decode::int()),
+///   decode::field("c", decode::int()),
+///   decode::field("d", decode::int()),
+///   decode::field("e", decode::int()),
+///   decode::field("f", decode::int()),
+///   decode::field("g", decode::int()),
+///   decode::field("h", decode::int()),
+/// )
+/// let text = r#"{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7, "h": 8}"#
+/// assert json::parse(text, tuple) == Ok([1, 2, 3, 4, 5, 6, 7, 8])
+/// ```
+pub fn object8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+  g: Field<G>,
+  h: Field<H>,
+) -> Decoder<R> {
+  let object = Object8 { build, a, b, c, d, e, f, g, h }
+  let empty = Slots8 {
+    a: scan::Fault(0),
+    b: scan::Fault(0),
+    c: scan::Fault(0),
+    d: scan::Fault(0),
+    e: scan::Fault(0),
+    f: scan::Fault(0),
+    g: scan::Fault(0),
+    h: scan::Fault(0),
+  }
+  let absent = fn() {
+    build(
+      a.absent(),
+      b.absent(),
+      c.absent(),
+      d.absent(),
+      e.absent(),
+      f.absent(),
+      g.absent(),
+      h.absent(),
+    )
+  }
+  Decoder {
+    text: fn(data, i) {
+      case scan::open(data, i, 0x7B) {
+        0 => scan::mismatch("Object", absent, data, i)
+        first => case bytes::get(data, first) {
+          Some(0x7D) => close8(object, empty, first + 1)
+          _ => members8(object, empty, data, first)
+        }
+      }
+    },
+    view: fn(shown) {
+      case shown {
+        tree::Object(size, key, member) => keep8(object, empty, key, member, 0, size)
+        _ => mismatch("Object", absent(), shown)
+      }
+    },
+    absent,
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members8<A, B, C, D, E, F, G, H, R>(
+  object: Object8<A, B, C, D, E, F, G, H, R>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Read<R> {
+  case scan::plain_key_end(data, i) {
+    0 => case scan::read_key(data, i) {
+      scan::Read(key, _, after) => {
+        let keys = bytes::from_string(key)
+        member8(object, slots, data, keys, 0, bytes::length(keys), scan::colon(data, after))
+      }
+      scan::Fault(fault) => scan::Fault(fault)
+    }
+    end => member8(object, slots, data, data, i + 1, end, scan::colon(data, end + 1))
+  }
+}
+
+/// Reads the value at `start_of_value` into the slot of the field whose name is the
+/// bytes of `keys` from `start` to `end`, or skips it when no field has it.
+priv fn member8<A, B, C, D, E, F, G, H, R>(
+  object: Object8<A, B, C, D, E, F, G, H, R>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  data: bytes::Bytes,
+  keys: bytes::Bytes,
+  start: Int,
+  end: Int,
+  start_of_value: Int,
+) -> scan::Read<R> {
+  case {
+    start_of_value < 0 => scan::Fault(start_of_value)
+    bytes::equals_range(keys, start, end, object.a.key) => {
+      let read = object.a.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, a: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.b.key) => {
+      let read = object.b.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, b: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.c.key) => {
+      let read = object.c.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, c: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.d.key) => {
+      let read = object.d.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, d: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.e.key) => {
+      let read = object.e.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, e: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.f.key) => {
+      let read = object.f.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, f: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.g.key) => {
+      let read = object.g.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, g: read }, data, after)
+    }
+    bytes::equals_range(keys, start, end, object.h.key) => {
+      let read = object.h.decoder.text(data, start_of_value)
+      let after = scan::end_of(read)
+      next8(object, Slots8 { ..slots, h: read }, data, after)
+    }
+    _ => next8(object, slots, data, scan::skip(data, start_of_value))
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `after`.
+priv fn next8<A, B, C, D, E, F, G, H, R>(
+  object: Object8<A, B, C, D, E, F, G, H, R>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  data: bytes::Bytes,
+  after: Int,
+) -> scan::Read<R> {
+  case after < 0 {
+    True => scan::Fault(after)
+    False => {
+      let j = scan::space(data, after)
+      case bytes::get(data, j) {
+        Some(0x2C) => members8(object, slots, data, scan::space(data, j + 1))
+        Some(0x7D) => close8(object, slots, j + 1)
+        _ => scan::Fault(scan::fault(j))
+      }
+    }
+  }
+}
+
+/// Reads the members that `key` and `member` show from `index` on.
+priv fn keep8<A, B, C, D, E, F, G, H, R>(
+  object: Object8<A, B, C, D, E, F, G, H, R>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  key: fn(Int) -> String,
+  member: fn(Int) -> tree::View,
+  index: Int,
+  size: Int,
+) -> scan::Read<R> {
+  case index == size {
+    True => close8(object, slots, 0)
+    False => {
+      let name = key(index)
+      case {
+        name == object.a.name => {
+          let read = object.a.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, a: read }, key, member, index + 1, size)
+        }
+        name == object.b.name => {
+          let read = object.b.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, b: read }, key, member, index + 1, size)
+        }
+        name == object.c.name => {
+          let read = object.c.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, c: read }, key, member, index + 1, size)
+        }
+        name == object.d.name => {
+          let read = object.d.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, d: read }, key, member, index + 1, size)
+        }
+        name == object.e.name => {
+          let read = object.e.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, e: read }, key, member, index + 1, size)
+        }
+        name == object.f.name => {
+          let read = object.f.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, f: read }, key, member, index + 1, size)
+        }
+        name == object.g.name => {
+          let read = object.g.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, g: read }, key, member, index + 1, size)
+        }
+        name == object.h.name => {
+          let read = object.h.decoder.view(member(index))
+          keep8(object, Slots8 { ..slots, h: read }, key, member, index + 1, size)
+        }
+        _ => keep8(object, slots, key, member, index + 1, size)
+      }
+    }
+  }
+}
+
+/// Builds the value of the object that ends at `after`.
+priv fn close8<A, B, C, D, E, F, G, H, R>(
+  object: Object8<A, B, C, D, E, F, G, H, R>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  after: Int,
+) -> scan::Read<R> {
+  let errors_h = slot_errors(object.h, slots.h, scan::NoErrors)
+  let errors_g = slot_errors(object.g, slots.g, errors_h)
+  let errors_f = slot_errors(object.f, slots.f, errors_g)
+  let errors_e = slot_errors(object.e, slots.e, errors_f)
+  let errors_d = slot_errors(object.d, slots.d, errors_e)
+  let errors_c = slot_errors(object.c, slots.c, errors_d)
+  let errors_b = slot_errors(object.b, slots.b, errors_c)
+  let errors_a = slot_errors(object.a, slots.a, errors_b)
+  let built = object.build(
+    slot_value(object.a, slots.a),
+    slot_value(object.b, slots.b),
+    slot_value(object.c, slots.c),
+    slot_value(object.d, slots.d),
+    slot_value(object.e, slots.e),
+    slot_value(object.f, slots.f),
+    slot_value(object.g, slots.g),
+    slot_value(object.h, slots.h),
+  )
+  scan::Read(built, errors_a, after)
+}
+
+// The end of the generated objects
 
 // Combining decoders
 
-/// Decodes the value with `decoder`, then decodes the same value with the
-/// decoder `next` returns. When `decoder` fails, only its errors are
-/// reported (D-405).
+/// Runs `first` and `second` on the same value and builds the result from
+/// theirs with `build`, reporting the errors of both (D-2877). It joins the
+/// object decoders of a record with more than eight fields.
 ///
 /// ```cheby
 /// import std::json
 ///
+/// let x_decoder = decode::object1(fn(x) { x }, decode::field("x", decode::int()))
+/// let y_decoder = decode::object1(fn(y) { y }, decode::field("y", decode::int()))
+/// let point = decode::map2(x_decoder, y_decoder, fn(x, y) { (x, y) })
+/// assert json::parse(r#"{"x": 1, "y": 2}"#, point) == Ok((1, 2))
+/// let missing_x = decode::Error { expected: "Field", found: "Nothing", path: ["x"] }
+/// let missing_y = decode::Error { expected: "Field", found: "Nothing", path: ["y"] }
+/// assert json::parse(r"{}", point) == Err(json::Decode([missing_x, missing_y]))
+/// ```
+pub fn map2<A, B, R>(first: Decoder<A>, second: Decoder<B>, build: fn(A, B) -> R) -> Decoder<R> {
+  Decoder {
+    text: fn(data, i) {
+      case first.text(data, i) {
+        scan::Read(a, errors, _) => join(a, errors, second.text(data, i), build)
+        scan::Fault(end) => scan::Fault(end)
+      }
+    },
+    view: fn(shown) {
+      case first.view(shown) {
+        scan::Read(a, errors, _) => join(a, errors, second.view(shown), build)
+        scan::Fault(end) => scan::Fault(end)
+      }
+    },
+    absent: fn() { build(first.absent(), second.absent()) },
+  }
+}
+
+/// Finishes `map2`: builds from `a` and what `second` holds, with the errors
+/// of both.
+priv fn join<A, B, R>(
+  a: A,
+  errors: scan::Errors,
+  second: scan::Read<B>,
+  build: fn(A, B) -> R,
+) -> scan::Read<R> {
+  case second {
+    scan::Read(b, later, end) => scan::Read(build(a, b), scan::both(errors, later), end)
+    scan::Fault(end) => scan::Fault(end)
+  }
+}
+
+/// Decodes the value with `decoder`, then decodes the same value with the
+/// decoder `next` returns. When `decoder` fails, only its errors are
+/// reported (D-405). The value is read twice.
+///
+/// ```cheby
+/// import std::json
+///
+/// fn side(name: String) -> decode::Decoder<Float> {
+///   decode::object1(fn(length) { length }, decode::field(name, decode::float()))
+/// }
+///
 /// fn shape() -> decode::Decoder<Float> {
-///   use kind <- decode::then(decode::field("type", decode::string(), decode::success))
+///   use kind <- decode::then(decode::at(["type"], decode::string()))
 ///   case kind {
-///     "circle" => decode::field("radius", decode::float(), decode::success)
-///     "square" => decode::field("side", decode::float(), decode::success)
+///     "circle" => side("radius")
+///     "square" => side("side")
 ///     _ => decode::failure(0.0, "Shape")
 ///   }
 /// }
@@ -578,14 +2242,31 @@ priv fn find_optional<T, U>(
 /// assert json::parse(r#"{"type": 3}"#, shape()) == Err(json::Decode([not_string]))
 /// ```
 pub fn then<T, U>(decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> {
-  Decoder(fn(value) {
-    let (decoded, errors) = apply(decoder, value)
-    let (next_value, next_errors) = apply(next(decoded), value)
-    case errors {
-      NoErrors => (next_value, next_errors)
-      _ => (next_value, errors)
-    }
-  })
+  Decoder {
+    text: fn(data, i) {
+      case decoder.text(data, i) {
+        scan::Read(value, scan::NoErrors, _) => next(value).text(data, i)
+        scan::Read(value, errors, _) => keep_errors(errors, next(value).text(data, i))
+        scan::Fault(end) => scan::Fault(end)
+      }
+    },
+    view: fn(shown) {
+      case decoder.view(shown) {
+        scan::Read(value, scan::NoErrors, _) => next(value).view(shown)
+        scan::Read(value, errors, _) => keep_errors(errors, next(value).view(shown))
+        scan::Fault(end) => scan::Fault(end)
+      }
+    },
+    absent: fn() { next(decoder.absent()).absent() },
+  }
+}
+
+/// `read` with `errors` in place of its own.
+priv fn keep_errors<T>(errors: scan::Errors, read: scan::Read<T>) -> scan::Read<T> {
+  case read {
+    scan::Read(value, _, end) => scan::Read(value, errors, end)
+    scan::Fault(end) => scan::Fault(end)
+  }
 }
 
 /// Decodes the value with `decoder` and applies `f` to the result, or to the
@@ -601,10 +2282,19 @@ pub fn then<T, U>(decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> 
 /// assert json::parse("false", length) == Err(json::Decode([problem]))
 /// ```
 pub fn map<T, U>(decoder: Decoder<T>, f: fn(T) -> U) -> Decoder<U> {
-  Decoder(fn(value) {
-    let (decoded, errors) = apply(decoder, value)
-    (f(decoded), errors)
-  })
+  Decoder {
+    text: fn(data, i) { map_read(decoder.text(data, i), f) },
+    view: fn(shown) { map_read(decoder.view(shown), f) },
+    absent: fn() { f(decoder.absent()) },
+  }
+}
+
+/// Applies `f` to the value of `read`.
+priv fn map_read<T, U>(read: scan::Read<T>, f: fn(T) -> U) -> scan::Read<U> {
+  case read {
+    scan::Read(value, errors, end) => scan::Read(f(value), errors, end)
+    scan::Fault(end) => scan::Fault(end)
+  }
 }
 
 /// Runs `first` and then each decoder of `others`, in order, on the same
@@ -622,36 +2312,41 @@ pub fn map<T, U>(decoder: Decoder<T>, f: fn(T) -> U) -> Decoder<U> {
 /// assert json::parse("true", id) == Err(json::Decode([problem]))
 /// ```
 pub fn one_of<T>(first: Decoder<T>, others: List<Decoder<T>>) -> Decoder<T> {
-  Decoder(fn(value) {
-    let outcome = apply(first, value)
-    case outcome {
-      (_, NoErrors) => outcome
-      _ => first_fit(others, value, outcome)
-    }
-  })
+  let view = fn(shown) { first_fit(first.view(shown), others, fn(decoder) { decoder.view(shown) }) }
+  Decoder {
+    text: fn(data, i) {
+      first_fit(first.text(data, i), others, fn(decoder) { decoder.text(data, i) })
+    },
+    view,
+    absent: fn() {
+      case view(tree::Null) {
+        scan::Read(value, _, _) => value
+        scan::Fault(_) => first.absent()
+      }
+    },
+  }
 }
 
-/// Finishes `one_of`: the outcome of the first decoder of `rest` that
-/// records no errors on `value`, or `fallback`, `first`'s outcome.
+/// Finishes `one_of`: `outcome`, that of `first`, unless it has errors and a
+/// decoder of `rest` has none when `run` runs it.
 priv fn first_fit<T>(
+  outcome: scan::Read<T>,
   rest: List<Decoder<T>>,
-  value: tree::Tree,
-  fallback: (T, Errors),
-) -> (T, Errors) {
-  case rest {
-    [] => fallback
-    [decoder, ..tail] => {
-      let outcome = apply(decoder, value)
-      case outcome {
-        (_, NoErrors) => outcome
-        _ => first_fit(tail, value, fallback)
-      }
+  run: fn(Decoder<T>) -> scan::Read<T>,
+) -> scan::Read<T> {
+  case outcome, rest {
+    scan::Read(_, scan::NoErrors, _), _ => outcome
+    scan::Fault(_), _ => outcome
+    _, [] => outcome
+    _, [decoder, ..tail] => case run(decoder) {
+      scan::Read(value, scan::NoErrors, end) => scan::Read(value, scan::NoErrors, end)
+      _ => first_fit(outcome, tail, run)
     }
   }
 }
 
 /// Decodes the member reached through the object keys of `path` with
-/// `decoder`, as nested `field` calls do, and `at([], decoder)` is
+/// `decoder`, as nested object decoders of one field do, and `at([], decoder)` is
 /// `decoder` (D-1088).
 ///
 /// ```cheby
@@ -665,7 +2360,7 @@ priv fn first_fit<T>(
 pub fn at<T>(path: List<String>, decoder: Decoder<T>) -> Decoder<T> {
   case path {
     [] => decoder
-    [name, ..rest] => field(name, at(rest, decoder), success)
+    [name, ..rest] => object1(fn(value) { value }, field(name, at(rest, decoder)))
   }
 }
 
@@ -693,10 +2388,10 @@ pub fn at<T>(path: List<String>, decoder: Decoder<T>) -> Decoder<T> {
 /// import std::json
 ///
 /// fn depth() -> decode::Decoder<Int> {
-///   use kind <- decode::field("kind", decode::string())
+///   use kind <- decode::then(decode::at(["kind"], decode::string()))
 ///   case kind {
 ///     "leaf" => decode::success(0)
-///     _ => decode::field("child", decode::lazy(0, depth), fn(d) { decode::success(d + 1) })
+///     _ => decode::map(decode::at(["child"], decode::lazy(0, depth)), fn(d) { d + 1 })
 ///   }
 /// }
 /// assert json::parse(r#"{"kind": "node", "child": {"kind": "leaf"}}"#, depth()) == Ok(1)
@@ -704,7 +2399,11 @@ pub fn at<T>(path: List<String>, decoder: Decoder<T>) -> Decoder<T> {
 /// assert json::parse(r#"{"kind": "node"}"#, depth()) == Err(json::Decode([missing]))
 /// ```
 pub fn lazy<T>(placeholder: T, make: fn() -> Decoder<T>) -> Decoder<T> {
-  Lazy(placeholder, make)
+  Decoder {
+    text: fn(data, i) { make().text(data, i) },
+    view: fn(shown) { make().view(shown) },
+    absent: fn() { placeholder },
+  }
 }
 
 /// A decoder that ignores the value and gives `value`.
@@ -716,7 +2415,16 @@ pub fn lazy<T>(placeholder: T, make: fn() -> Decoder<T>) -> Decoder<T> {
 /// assert json::parse(r#"{"a": [1]}"#, decode::success("done")) == Ok("done")
 /// ```
 pub fn success<T>(value: T) -> Decoder<T> {
-  Decoder(fn(_) { (value, NoErrors) })
+  Decoder {
+    text: fn(data, i) {
+      case scan::skip(data, i) {
+        end when end < 0 => scan::Fault(end)
+        end => scan::Read(value, scan::NoErrors, end)
+      }
+    },
+    view: fn(_) { scan::Read(value, scan::NoErrors, 0) },
+    absent: fn() { value },
+  }
 }
 
 /// A decoder that always fails with `expected` and goes on with
@@ -737,7 +2445,12 @@ pub fn success<T>(value: T) -> Decoder<T> {
 /// assert json::parse("[2, 3]", decode::list(even())) == Err(json::Decode([problem]))
 /// ```
 pub fn failure<T>(placeholder: T, expected: String) -> Decoder<T> {
-  Decoder(fn(value) { (placeholder, mismatch(expected, value)) })
+  let absent = fn() { placeholder }
+  Decoder {
+    text: fn(data, i) { scan::mismatch(expected, absent, data, i) },
+    view: fn(shown) { mismatch(expected, placeholder, shown) },
+    absent,
+  }
 }
 
 // Errors

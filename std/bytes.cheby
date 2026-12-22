@@ -77,6 +77,30 @@ pub fn is_empty(data: Bytes) -> Bool {
 @external(js, "./bytes.mjs", "get")
 pub fn get(data: Bytes, index: Int) -> Option<U8>
 
+/// Tells whether the bytes of `data` from `start` up to but not including
+/// `end` are `other`, without copying them. A range that is not in `data`
+/// gives `False`: nothing is clamped.
+/// `std::json`'s object decoders compare keys in place with it (D-2875, D-2905).
+@external(native, "cheby_bytes_equals_range")
+@external(js, "./bytes.mjs", "equals_range")
+fn equals_range(data: Bytes, start: Int, end: Int, other: Bytes) -> Bool
+
+test "equals_range compares a range in place" {
+  let data = from_string("\"name\": 1")
+  let name = from_string("name")
+  assert equals_range(data, 1, 5, name)
+  assert !equals_range(data, 0, 4, name)
+  assert !equals_range(data, 1, 4, name)
+  assert !equals_range(data, 1, 6, name)
+  assert !equals_range(data, 5, 1, name)
+  assert !equals_range(data, 1, 99, name)
+  let negative = 0 - 1
+  assert !equals_range(data, negative, 3, name)
+  assert equals_range(data, 9, 9, new())
+  assert !equals_range(data, 10, 10, new())
+  assert equals_range(slice(data, 1, 5), 0, 4, name)
+}
+
 /// Returns the offset of the first byte at or after `from` that is `"`, `\`
 /// or below 0x20, or the length of `data` when there is none. `from` is
 /// clamped between 0 and the length of `data`, as `slice` clamps its bounds.

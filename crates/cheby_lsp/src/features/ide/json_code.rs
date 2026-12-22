@@ -1,5 +1,5 @@
 //! "Generate JSON functions" (§13.11.1, D-215, D-1402 to D-1409, D-2395,
-//! D-2396): the `to_json` function and the decoder of a type, written
+//! D-2396, D-2878, D-2910): the `to_json` function and the decoder of a type, written
 //! against `std::json` after the type's declaration.
 //!
 //! [`provide`] offers a `source` action on a type's declaration while
@@ -53,9 +53,17 @@ pub(crate) const GENERATE: &str = "Generate JSON functions";
 const JSON: &str = "std::json";
 const DECODE: &str = "std::json::decode";
 
-/// The deepest decoder that `decode::field` takes as an argument, so that
-/// generated code never gets W0015 (D-1954): deeper parts are bound first.
+/// The deepest decoder written in one expression: deeper parts are bound
+/// first, so that generated code never gets W0015 (D-1954).
 const MAX_DEPTH: u32 = 2;
+
+/// The deepest decoder that `decode::field` takes as an argument, which
+/// stands in a call of `decode::object1` to `decode::object8` (D-2878).
+const MAX_FIELD_DEPTH: u32 = 1;
+
+/// The most fields that one object decoder takes (D-2874). The fields of a
+/// longer record go into groups that `decode::map2` joins (D-2877).
+const MAX_FIELDS: usize = 8;
 
 /// The longest placeholder written for a decoder that fails. A longer one
 /// counts as one that cannot be written (D-2396).
@@ -591,10 +599,15 @@ impl<'a> Writer<'a> {
             && self.item_name(def).as_deref() == Some(name)
     }
 
-    /// Whether `ty` is `json::Value`.
+    /// Whether `ty` is `json::Value`, a field of a shape no type gives.
     fn is_value(&self, ty: Ty) -> bool {
+        self.is_json_type(ty, "Value")
+    }
+
+    /// Whether `ty` is the type `name` of `std::json`.
+    fn is_json_type(&self, ty: Ty, name: &str) -> bool {
         match self.snapshot.globals().types.kind(ty) {
-            TyKind::Named { def, .. } => self.is_item(*def, JSON, "Value"),
+            TyKind::Named { def, .. } => self.is_item(*def, JSON, name),
             TyKind::Error
             | TyKind::Never
             | TyKind::Param(_)
@@ -670,7 +683,7 @@ impl<'a> Writer<'a> {
         let encoder = find("to_json", &|sig| {
             matches!(&*sig.params, [only] if self.is_itself(only.ty, def, count))
                 && sig.generics.params.len() == count
-                && self.is_value(sig.ret)
+                && self.is_json_type(sig.ret, "Json")
                 && sig.generics.params.iter().all(|param| {
                     param
                         .bounds
@@ -813,14 +826,15 @@ impl<'a> Writer<'a> {
             .all(|(&bounded, &arg)| !bounded || self.satisfies(arg))
     }
 
-    /// The function value that turns a `ty` into a `json::Value`.
+    /// The function value that turns a `ty` into a `json::Json`.
     fn encode_fn(&mut self, ty: Ty, owner: Owner<'_>, taken: &[String]) -> Result<String, String> {
         let json = self.json().to_owned();
         let direct = match self.snapshot.globals().types.kind(ty).clone() {
             TyKind::Param(_) => Some(format!("{json}::ToJson::to_json")),
             TyKind::Named { def, args } => match scalar(def) {
-                Some((name, _)) => Some(format!("{json}::{name}")),
-                None if def == builtin::LIST || def == builtin::OPTION || self.is_value(ty) => None,
+                Some(name) => Some(format!("{json}::{name}")),
+                None if self.is_value(ty) => Some(format!("{json}::from_value")),
+                None if def == builtin::LIST || def == builtin::OPTION => None,
                 None => {
                     let (module, pair) = self.pair_of(def);
                     let encoder = pair
@@ -850,7 +864,7 @@ impl<'a> Writer<'a> {
         Ok(format!("fn({item}) {{ {body} }}"))
     }
 
-    /// `value`, an expression of type `ty`, as a `json::Value`, or the
+    /// `value`, an expression of type `ty`, as a `json::Json`, or the
     /// comment that says why there is none (D-1407).
     fn encode(
         &mut self,
@@ -860,17 +874,11 @@ impl<'a> Writer<'a> {
         taken: &[String],
     ) -> Result<String, String> {
         let json = self.json().to_owned();
-        if self.is_value(ty) {
-            return Ok(value.to_owned());
-        }
         match self.snapshot.globals().types.kind(ty).clone() {
             TyKind::Named { def, args } if def == builtin::LIST => {
                 let &[elem] = &*args else {
                     return Err(self.no_form(ty, owner));
                 };
-                if self.is_value(elem) {
-                    return Ok(format!("{json}::Array({value})"));
-                }
                 let encode = self.encode_fn(elem, owner, taken)?;
                 Ok(format!("{json}::array({value}, {encode})"))
             }
@@ -951,7 +959,7 @@ impl<'a> Writer<'a> {
                 Decoder::leaf(name)
             }
             TyKind::Named { def, args } => {
-                if let Some((_, name)) = scalar(def) {
+                if let Some(name) = scalar(def) {
                     Decoder::call(&format!("{decode}::{name}"), &[])
                 } else if def == builtin::LIST || def == builtin::OPTION {
                     let &[inner] = &*args else {
@@ -1198,7 +1206,7 @@ impl<'a> Writer<'a> {
             let members = self.members(owner, fields, &taken, &mut lines, |field, _| {
                 format!("{param}.{}", field.key)
             })?;
-            lines.push(format!("{json}::Object([{}])", members.join(", ")));
+            lines.push(format!("{json}::object([{}])", members.join(", ")));
             lines.join("\n")
         } else {
             let mut arms: Vec<String> = Vec::new();
@@ -1226,7 +1234,7 @@ impl<'a> Writer<'a> {
         let used = if writes_word(&body, &param) { "" } else { "_" };
         Some(format!(
             "/// Encodes `{used}{param}` {what}.\n\
-             {vis}fn {}{bounds}({used}{param}: {ty}) -> {json}::Value {{\n{body}\n}}",
+             {vis}fn {}{bounds}({used}{param}: {ty}) -> {json}::Json {{\n{body}\n}}",
             planned.encoder
         ))
     }
@@ -1242,7 +1250,7 @@ impl<'a> Writer<'a> {
         let json = self.json().to_owned();
         let tag = to_snake_case(name);
         if matches!(fields, CtorFields::Unit) {
-            return Some(format!("{name} => {json}::String(\"{tag}\")"));
+            return Some(format!("{name} => {json}::string(\"{tag}\")"));
         }
         let mut taken = taken.to_vec();
         let mut binders = Vec::new();
@@ -1252,11 +1260,11 @@ impl<'a> Writer<'a> {
             binders.push((field.key, binder));
         }
         let mut lines = Vec::new();
-        let mut members = vec![format!("(\"type\", {json}::String(\"{tag}\"))")];
+        let mut members = vec![format!("(\"type\", {json}::string(\"{tag}\"))")];
         members.extend(self.members(owner, fields, &taken, &mut lines, |_, at| {
             binders.get(at).map_or_default(|(_, binder)| binder.clone())
         })?);
-        lines.push(format!("{json}::Object([{}])", members.join(", ")));
+        lines.push(format!("{json}::object([{}])", members.join(", ")));
         // A binder of a `todo` field has no use.
         let body = lines.join("\n");
         let patterns: Vec<(String, String)> = binders
@@ -1305,7 +1313,7 @@ impl<'a> Writer<'a> {
                     };
                     taken.push(name.clone());
                     lines.push(format!(
-                        "// The field `{}` is `todo`: {reason}.\nlet {name}: {json}::Value = todo",
+                        "// The field `{}` is `todo`: {reason}.\nlet {name}: {json}::Json = todo",
                         field.key
                     ));
                     name
@@ -1365,8 +1373,8 @@ impl<'a> Writer<'a> {
         ))
     }
 
-    /// The statements that decode the fields of the variant `name` and build
-    /// it.
+    /// The decoder of the variant `name`: an object decoder of its fields
+    /// (D-2878), after the `let`s that their decoders need.
     fn variant_decoder(
         &mut self,
         owner: Owner<'_>,
@@ -1383,38 +1391,110 @@ impl<'a> Writer<'a> {
         };
         let mut values = Vec::new();
         let mut lines = Vec::new();
+        // The arguments, each with the comment above it.
+        let mut parts = Vec::new();
         for field in self.fields(fields) {
             let binder = self.fresh(owner, &field.wanted, &body.taken)?;
             body.taken.push(binder.clone());
             let key = &field.key;
-            let call = match self.decode(field.ty, owner, &field.wanted, &mut body) {
+            let decoder = self
+                .decode(field.ty, owner, &field.wanted, &mut body)
+                .and_then(|made| {
+                    self.shallow(made, MAX_FIELD_DEPTH, owner, &field.wanted, &mut body)
+                });
+            parts.push(match decoder {
                 Ok(decoder) => {
                     lines.append(&mut body.bound);
                     let decoder = decoder.text;
                     if self.is_head(field.ty, builtin::LIST) {
-                        format!("{decode}::optional_field(\"{key}\", [], {decoder})")
+                        format!("{decode}::optional_field(\"{key}\", [], {decoder}),\n")
                     } else if self.is_option(field.ty) {
                         self.prelude.insert("None");
-                        format!("{decode}::optional_field(\"{key}\", None, {decoder})")
+                        format!("{decode}::optional_field(\"{key}\", None, {decoder}),\n")
                     } else {
-                        format!("{decode}::field(\"{key}\", {decoder})")
+                        format!("{decode}::field(\"{key}\", {decoder}),\n")
                     }
                 }
                 Err(reason) => {
                     // Parts bound for the field's own decoder go with it.
                     body.bound.clear();
-                    lines.push(format!("// The field `{key}` is `todo`: {reason}."));
-                    format!("{decode}::field(\"{key}\", todo)")
+                    format!(
+                        "// The field `{key}` is `todo`: {reason}.\n\
+                         {decode}::field(\"{key}\", todo),\n"
+                    )
                 }
-            };
-            lines.push(format!("use {binder} <- {call}"));
+            });
             values.push((field.key, binder));
         }
-        lines.push(format!(
-            "{decode}::success({})",
-            construct(name, fields, &values)
-        ));
+        let built = construct(name, fields, &values);
+        let binders: Vec<String> = values.into_iter().map(|(_, binder)| binder).collect();
+        let call = match (parts.len(), fields) {
+            (0, _) => format!("{decode}::success({built})"),
+            // A constructor with positional fields is the function itself.
+            (count @ 1..=MAX_FIELDS, CtorFields::Positional(_)) => {
+                format!("{decode}::object{count}(\n{name},\n{})", parts.concat())
+            }
+            (count @ 1..=MAX_FIELDS, CtorFields::Unit | CtorFields::Named(_)) => format!(
+                "{decode}::object{count}(\nfn({}) {{ {built} }},\n{})",
+                binders.join(", "),
+                parts.concat()
+            ),
+            _ => self.joined(owner, &binders, &parts, &built, &mut body, &mut lines)?,
+        };
+        lines.push(call);
         Some(lines.join("\n"))
+    }
+
+    /// The decoder of more than [`MAX_FIELDS`] fields (D-2877): an object
+    /// decoder of each group, bound in `lines`, whose tuples `decode::map2`
+    /// joins two at a time.
+    fn joined(
+        &self,
+        owner: Owner<'_>,
+        binders: &[String],
+        parts: &[String],
+        built: &str,
+        body: &mut Body<'_>,
+        lines: &mut Vec<String>,
+    ) -> Option<String> {
+        let decode = self.decode_module().to_owned();
+        let mut groups = Vec::new();
+        for (at, (binders, parts)) in
+            (1_usize..).zip(binders.chunks(MAX_FIELDS).zip(parts.chunks(MAX_FIELDS)))
+        {
+            let name = self.fresh(owner, &format!("part_{at}"), &body.taken)?;
+            body.taken.push(name.clone());
+            // One value is itself: there is no tuple of one.
+            let values = match binders {
+                [only] => only.clone(),
+                _ => format!("({})", binders.join(", ")),
+            };
+            lines.push(format!(
+                "let {name} = {decode}::object{}(\nfn({}) {{ {values} }},\n{})",
+                parts.len(),
+                binders.join(", "),
+                parts.concat()
+            ));
+            groups.push((name, values));
+        }
+        let (last, rest) = groups.split_last()?;
+        let (first, middle) = rest.split_first()?;
+        let mut done = first.clone();
+        for (name, values) in middle {
+            let joined = self.fresh(owner, "joined", &body.taken)?;
+            body.taken.push(joined.clone());
+            let left = self.fresh(owner, "left", &body.taken)?;
+            let right = self.fresh(owner, "right", &body.taken)?;
+            lines.push(format!(
+                "let {joined} = {decode}::map2({}, {name}, fn({left}, {right}) {{ ({left}, {right}) }})",
+                done.0
+            ));
+            done = (joined, format!("({}, {values})", done.1));
+        }
+        Some(format!(
+            "{decode}::map2({}, {}, fn({}, {}) {{ {built} }})",
+            done.0, last.0, done.1, last.1
+        ))
     }
 
     /// The body of a decoder that picks the variant (D-224, D-2396): by a
@@ -1461,7 +1541,12 @@ impl<'a> Writer<'a> {
         for (variant, fields) in &tagged {
             let tag = to_snake_case(variant);
             let body = self.variant_decoder(owner, variant, fields, params, &taken)?;
-            arms.push(format!("\"{tag}\" => {{\n{body}\n}}\n"));
+            // One expression needs no block.
+            arms.push(if body.starts_with(&format!("{decode}::")) {
+                format!("\"{tag}\" => {body}\n")
+            } else {
+                format!("\"{tag}\" => {{\n{body}\n}}\n")
+            });
         }
         let by_tag = format!(
             "use {kind} <- {decode}::then({decode}::at([\"type\"], {decode}::string()))\n\
@@ -1521,13 +1606,14 @@ struct Body<'a> {
     bound: Vec<String>,
 }
 
-/// The constructor of `json::Value` and the primitive decoder of a scalar.
-fn scalar(def: DefId) -> Option<(&'static str, &'static str)> {
+/// The name of the encoder and of the decoder of a scalar, one in
+/// `std::json` and the other in `std::json::decode`.
+fn scalar(def: DefId) -> Option<&'static str> {
     match def {
-        builtin::INT => Some(("Int", "int")),
-        builtin::FLOAT => Some(("Float", "float")),
-        builtin::STRING => Some(("String", "string")),
-        builtin::BOOL => Some(("Bool", "bool")),
+        builtin::INT => Some("int"),
+        builtin::FLOAT => Some("float"),
+        builtin::STRING => Some("string"),
+        builtin::BOOL => Some("bool"),
         _ => None,
     }
 }

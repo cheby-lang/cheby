@@ -12,12 +12,14 @@ type Shelf {
   number: Int,
 }
 
-fn to_json<T: json::ToJson>(label: Label<T>) -> json::Value {
-  json::Object([("text", json::String(label.text)), ("value", json::ToJson::to_json(label.value))])
+fn to_json<T: json::ToJson>(label: Label<T>) -> json::Json {
+  json::object([("text", json::string(label.text)), ("value", json::ToJson::to_json(label.value))])
 }
 
 fn decoder<T>(t_decoder: decode::Decoder<T>) -> decode::Decoder<Label<T>> {
-  use text <- decode::field("text", decode::string())
-  use value <- decode::field("value", t_decoder)
-  decode::success(Label { text, value })
+  decode::object2(
+    fn(text, value) { Label { text, value } },
+    decode::field("text", decode::string()),
+    decode::field("value", t_decoder),
+  )
 }

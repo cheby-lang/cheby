@@ -147,8 +147,12 @@ pub const STD_MODULES: &[StdModule] = &[
         path: "json::decode",
         source: include_str!("../../../std/json/decode.cheby"),
     },
-    // The internal module of D-361 that `json` and `json::decode` both
-    // import; its items are package-visible only (D-483).
+    // The internal modules that `json` and `json::decode` both import; their
+    // items are package-visible only (D-361, D-483, D-2906).
+    StdModule {
+        path: "json::scan",
+        source: include_str!("../../../std/json/scan.cheby"),
+    },
     StdModule {
         path: "json::tree",
         source: include_str!("../../../std/json/tree.cheby"),
@@ -627,6 +631,7 @@ mod tests {
             "io",
             "json",
             "json::decode",
+            "json::scan",
             "json::tree",
             "list",
             "map",
@@ -1011,6 +1016,7 @@ mod tests {
             "io",
             "json",
             "json::decode",
+            "json::scan",
             "json::tree",
             "list",
             "map",

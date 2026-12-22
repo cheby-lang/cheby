@@ -10,7 +10,7 @@ fn book(title: String, replies: List<model::Book>) -> model::Book {
   model::Book { title, genre: model::NonFiction, pages: 3, grid: [[1, 2], []], replies }
 }
 
-fn report<T>(text: String, decoder: decode::Decoder<T>, encode: fn(T) -> json::Value) -> Nil {
+fn report<T>(text: String, decoder: decode::Decoder<T>, encode: fn(T) -> json::Json) -> Nil {
   case json::parse(text, decoder) {
     Ok(value) => {
       let written = json::to_string(encode(value))
@@ -54,4 +54,10 @@ fn main() {
   let tree = model::tree_decoder(model::decoder())
   report(r#"{"type": "leaf", "0": "fiction"}"#, tree, model::tree_to_json)
   report(r#"{"type": "branch"}"#, tree, model::tree_to_json)
+  let numbers = r#""a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8"#
+  let more = r#""k":11,"l":12,"m":13,"n":14,"o":15,"p":16"#
+  let whole = "\{" + numbers + r#","i":[9],"j":true,"# + more + r#","q":"end"}"#
+  report(whole, model::wide_decoder(), model::wide_to_json)
+  let gaps = "\{" + numbers + r#","i":["x"],"# + more + "}"
+  report(gaps, model::wide_decoder(), model::wide_to_json)
 }

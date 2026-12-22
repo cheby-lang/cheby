@@ -7,3 +7,5 @@ error unexpected JSON: expected Shape, found String
 error unexpected JSON: expected Field, found Nothing at 1
 ok {"type":"leaf","0":"fiction"}
 error unexpected JSON: expected Tree, found Object
+ok {"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":[9],"j":true,"k":11,"l":12,"m":13,"n":14,"o":15,"p":16,"q":"end"}
+error unexpected JSON: expected Int, found String at i.0; expected Field, found Nothing at q

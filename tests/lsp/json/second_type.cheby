@@ -11,8 +11,8 @@ type Book {
   title: String,
 }
 
-fn to_json(book: Book) -> json::Value {
-  json::Object([("title", json::String(book.title))])
+fn to_json(book: Book) -> json::Json {
+  json::object([("title", json::string(book.title))])
 }
 
 type Author {
@@ -21,8 +21,7 @@ type Author {
 }
 
 fn publisher_decoder() -> decode::Decoder<Publisher> {
-  use city <- decode::field("city", decode::string())
-  decode::success(Publisher { city })
+  decode::object1(fn(city) { Publisher { city } }, decode::field("city", decode::string()))
 }
 
 type Publisher {

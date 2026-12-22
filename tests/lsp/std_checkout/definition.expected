@@ -1,36 +1,36 @@
 == diagnostics
 {}
 
-== std/probe_definition.cheby:12:22 definition
+== std/probe_definition.cheby:12:21 definition
 [
   {
     "originSelectionRange": {
       "end": {
-        "character": 26,
+        "character": 23,
         "line": 11
       },
       "start": {
-        "character": 21,
+        "character": 20,
         "line": 11
       }
     },
-    "targetRange": "/// Parses `text` into a `Tree`, as `parse_with` does. …",
-    "targetSelectionRange": "parse",
+    "targetRange": "Int(Int)",
+    "targetSelectionRange": "Int",
     "targetUri": "std/json/tree.cheby"
   }
 ]
 
-== std/probe_definition.cheby:15:24 definition
+== std/probe_definition.cheby:14:9 definition
 [
   {
     "originSelectionRange": {
       "end": {
-        "character": 27,
-        "line": 14
+        "character": 12,
+        "line": 13
       },
       "start": {
-        "character": 23,
-        "line": 14
+        "character": 8,
+        "line": 13
       }
     },
     "targetRange": "/// Returns the kind of `value` as `decode::Error` names it in `found` (D-323). …",

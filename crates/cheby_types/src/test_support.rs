@@ -206,7 +206,7 @@ fn planned() -> Vec<String> {
         })
         .filter(|n| n != "README")
         .collect();
-    names.extend(["json::decode", "json::tree"].map(str::to_owned));
+    names.extend(["json::decode", "json::scan", "json::tree"].map(str::to_owned));
     // `std::fiber`, `std::channel` and `std::duration` ship from M2's first
     // slice (D-729); their pages above still keep them planned here,
     // because this test std does not ship them.

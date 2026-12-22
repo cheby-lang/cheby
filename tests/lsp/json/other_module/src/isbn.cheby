@@ -7,11 +7,10 @@ type Isbn {
   digits: String,
 }
 
-fn to_json(isbn: Isbn) -> json::Value {
-  json::String(isbn.digits)
+fn to_json(isbn: Isbn) -> json::Json {
+  json::string(isbn.digits)
 }
 
 fn decoder() -> decode::Decoder<Isbn> {
-  use digits <- decode::then(decode::string())
-  decode::success(Isbn { digits })
+  decode::map(decode::string(), fn(digits) { Isbn { digits } })
 }

@@ -242,6 +242,39 @@ fn get_and_read_i8_return_static_somes() {
     release(data);
 }
 
+/// `equals_range` compares a range in place, is false for a range that is
+/// not in the bytes, and allocates nothing (D-2905).
+#[test]
+fn equals_range_compares_in_place_and_refuses_ranges_outside() {
+    balanced(|| {
+        let data = new_bytes(b"\"name\": 1");
+        let name = new_bytes(b"name");
+        let empty = new_bytes(&[]);
+        let before = live();
+        for (start, end, other, want) in [
+            (1, 5, name, true),
+            (0, 4, name, false),
+            (1, 4, name, false),
+            (1, 6, name, false),
+            (5, 1, name, false),
+            (-1, 5, name, false),
+            (1, 99, name, false),
+            (i64::MIN, i64::MAX, name, false),
+            (3, 3, empty, true),
+            (9, 9, empty, true),
+            (10, 10, empty, false),
+        ] {
+            // SAFETY: live `Bytes`, borrowed.
+            let got = unsafe { cheby_bytes_equals_range(data, start, end, other) };
+            assert_eq!(got, want, "{start}..{end}");
+        }
+        assert_eq!(live(), before, "equals_range allocates nothing");
+        release(data);
+        release(name);
+        release(empty);
+    });
+}
+
 /// `json_plain_end` stops at `"`, `\` and every byte below 0x20, never at
 /// a byte of 0x80 or more, clamps `from` as `slice` clamps its bounds, and
 /// allocates nothing (D-904).
@@ -1147,10 +1180,10 @@ proptest! {
 #[test]
 fn every_kernel_is_registered_once() {
     let all = all();
-    assert_eq!(all.len(), 38);
+    assert_eq!(all.len(), 39);
     let mut names: Vec<_> = all.iter().map(|entry| entry.0).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 38);
+    assert_eq!(names.len(), 39);
     assert!(all.iter().all(|entry| !entry.1.is_null()));
 }

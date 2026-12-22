@@ -24,26 +24,27 @@ pub type Author {
 
 /// Encodes `author` as a JSON object. An unknown year of birth is
 /// written as `null`.
-pub fn to_json(author: Author) -> json::Value {
-  json::Object([
-    ("name", json::String(author.name)),
-    ("born", json::nullable(author.born, json::Int)),
+pub fn to_json(author: Author) -> json::Json {
+  json::object([
+    ("name", json::string(author.name)),
+    ("born", json::nullable(author.born, json::int)),
   ])
 }
 
 /// Decodes an object with a string `name` and an optional whole-number
 /// `born`.
 pub fn decoder() -> decode::Decoder<Author> {
-  // `decode::field` takes a callback as its last argument, so `use` can
-  // write that callback as the rest of the block. `name` is bound to the
-  // decoded field, and the lines after it return the decoder for the
-  // rest of the object.
-  use name <- decode::field("name", decode::string())
   // For an `Option` field the generator combines two helpers:
   // `optional_field` gives the default `None` when the key is missing,
   // and `optional` gives `None` when its value is `null`.
-  use born <- decode::optional_field("born", None, decode::optional(decode::int()))
-  decode::success(Author { name, born })
+  let born_decoder = decode::optional(decode::int())
+  // The function gets one value for each field listed after it, in the
+  // same order, and builds the author from them.
+  decode::object2(
+    fn(name, born) { Author { name, born } },
+    decode::field("name", decode::string()),
+    decode::optional_field("born", None, born_decoder),
+  )
 }
 
 test "authors encode as objects, with null for an unknown year" {

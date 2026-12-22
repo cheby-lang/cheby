@@ -1,0 +1,43 @@
+// @decisions: D-2878, D-2874, D-2877
+//! "Generate JSON functions" on types of more than eight fields: groups of
+//! eight, joined two at a time with `decode::map2`. A last group of one
+//! field gives its value and no tuple.
+
+type Nine {
+  // ^ action Generate JSON functions
+  a: Int,
+  b: Int,
+  c: Int,
+  d: Int,
+  e: Int,
+  f: Int,
+  g: Int,
+  h: Int,
+  i: List<String>,
+}
+
+type Many {
+  // ^ action Generate JSON functions
+  part: String,
+  left: String,
+  f3: Int,
+  f4: Int,
+  f5: Int,
+  f6: Int,
+  f7: Int,
+  f8: Int,
+  f9: Option<Int>,
+  f10: Int,
+  f11: Int,
+  f12: Int,
+  f13: Int,
+  f14: Int,
+  f15: Int,
+  f16: Int,
+  f17: Int,
+  f18: Bool,
+}
+
+fn main() {
+  Nil
+}

@@ -1,9 +1,11 @@
 # `std::json::decode`
 
-Decoders, which turn a JSON value into typed data (D-320). A decoder is built from the primitive decoders below and combined with `use` through `field`, `optional_field` and `then`, as in Gleam's `gleam/dynamic/decode`. `json::parse(text, decoder)` parses and decodes in one step, and `json::decode_value(value, decoder)` decodes a value already parsed (D-361). Decoders exist because an interface function cannot return `Self` without taking it, so there is no `FromJson` interface (D-209, ADR-0037). This module cannot name `json::Value` (D-145, D-361), so the decoder that keeps any part of a document as a `Value` is [`json::value`](../json.md#value) (D-1087).
+Decoders, which turn a JSON value into typed data (D-320). A decoder is built from the primitive decoders below. An object's decoder lists the object's fields before it reads any, with `object1` to `object8` (D-2874, ADR-0116), so it reads each member once. `json::parse(text, decoder)` parses and decodes in one step, and `json::decode_value(value, decoder)` decodes a value already parsed (D-361). Decoders exist because an interface function cannot return `Self` without taking it, so there is no `FromJson` interface (D-209, ADR-0037). This module cannot name `json::Value` (D-145, D-361), so the decoder that keeps any part of a document as a `Value` is [`json::value`](../json.md#value) (D-1087).
 
 ```cheby
 pub type Decoder<T>
+
+pub type Field<T>
 
 pub exposed type Error {
   expected: String,
@@ -12,7 +14,9 @@ pub exposed type Error {
 }
 ```
 
-`Decoder<T>` is opaque. It decodes a `T`.
+`Decoder<T>` is opaque. It decodes a `T`, from text and from a `json::Value` alike (D-2876).
+
+`Field<T>` is opaque. It is one field of an object decoder: the name of a member, the decoder of its value, and what a missing member gives. `field` and `optional_field` make one, and `object1` to `object8` take them. A `Field` is not a `Decoder`, so a field outside an object decoder does not type-check.
 
 `Error` describes one value that did not fit. It is `exposed`, because its fields follow from JSON's kinds, which do not change (D-304, ADR-0051).
 
@@ -28,14 +32,18 @@ Decoding reports every value that did not fit, not just the first (D-322). A dec
 - `failure(placeholder, expected)` gives its `placeholder`.
 - A missing field gives the value its decoder produces when run on `json::Null`, with that run's errors dropped. For a missing field, and for a field read from a value that is not an object, a [`lazy`](#lazy) decoder gives its own `placeholder` instead, without making its decoder (D-1086).
 
-Errors are reported in the order the decoder visits the values: a field's errors come before those of the decoder `next` returns, and an array's elements are visited from the first to the last. Fields the decoder does not ask for are ignored (D-323).
+Errors are reported in the order the decoder lists the values, not in the order of the text: the errors of an object's fields come in the order of the fields, and those of an array's elements from the first to the last. Members that no field reads are skipped (D-323). Of a key that repeats, only the last member's value and errors count (D-223, D-2565).
+
+Placeholders are made only where they are needed. The functions given to a decoder may also run on values before a syntax error that `json::parse` then reports (D-2908).
 
 ```cheby
 test "every value that does not fit is reported, in the order visited" {
   fn pair() -> decode::Decoder<(String, Int)> {
-    use name <- decode::field("name", decode::string())
-    use year <- decode::field("year", decode::int())
-    decode::success((name, year))
+    decode::object2(
+      fn(name, year) { (name, year) },
+      decode::field("name", decode::string()),
+      decode::field("year", decode::int()),
+    )
   }
   let name_problem = decode::Error { expected: "String", found: "Int", path: ["name"] }
   let year_problem = decode::Error { expected: "Field", found: "Nothing", path: ["year"] }
@@ -198,87 +206,182 @@ test "pairs decodes an object with any keys, in order" {
 
 Besides the decoders of D-320, the module has `pairs` and `map` (D-403), and [`one_of`](#one_of) and [`at`](#at) (D-1088). There is no `Map`-returning `dict`: `map::from_list` makes one from what `pairs` returns.
 
+## Objects
+
 ### `field`
 
 ```cheby
-pub fn field<T, U>(name: String, decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U>
+pub fn field<T>(name: String, decoder: Decoder<T>) -> Field<T>
 ```
 
-Decodes the member `name` of a JSON object with `decoder`, then calls `next` with the result and decodes the same object with the decoder `next` returns. `decoder`'s errors have `name` added to the front of their paths. When `name` occurs more than once, the last occurrence is used (D-223). Members the decoders do not ask for are ignored (D-323). With `use`, the rest of the block is `next` (§5.10).
+The member `name` of an object, whose value `decoder` decodes. `decoder`'s errors have `name` added to the front of their paths.
 
-- **Fails:** `expected: "Field"`, `found: "Nothing"` and `path: [name]` when the object has no member `name`. `decoder`'s errors when it does not accept the member. `expected: "Object"`, the kind found and the value's own path when the value is not an object. In each case `next` is called with `decoder`'s placeholder (D-401, D-485) and its errors are reported after these.
-- **Cost:** O(m) in the number of members of the object, plus running `decoder` and the decoder from `next`. Informative.
-
-```cheby
-test "field reads a member and passes it on" {
-  fn year() -> decode::Decoder<Int> {
-    use found <- decode::field("year", decode::int())
-    decode::success(found)
-  }
-  assert json::parse(r#"{"title": "Dune", "year": 1965}"#, year()) == Ok(1965)
-  assert json::parse(r#"{"year": 1, "year": 2}"#, year()) == Ok(2)
-  let missing = decode::Error { expected: "Field", found: "Nothing", path: ["year"] }
-  assert json::parse(r#"{"title": "Dune"}"#, year()) == Err(json::Decode([missing]))
-}
-
-test "fields of nested objects add to the path" {
-  fn author_name() -> decode::Decoder<String> {
-    use name <- decode::field("author", decode::field("name", decode::string(), decode::success))
-    decode::success(name)
-  }
-  assert json::parse(r#"{"author": {"name": "Toni Morrison"}}"#, author_name()) ==
-    Ok("Toni Morrison")
-  let problem = decode::Error { expected: "String", found: "Int", path: ["author", "name"] }
-  assert json::parse(r#"{"author": {"name": 42}}"#, author_name()) == Err(json::Decode([problem]))
-}
-
-test "a value that is not an object is reported once" {
-  fn point() -> decode::Decoder<(Int, Int)> {
-    use x <- decode::field("x", decode::int())
-    use y <- decode::field("y", decode::int())
-    decode::success((x, y))
-  }
-  let problem = decode::Error { expected: "Object", found: "Array", path: [] }
-  assert json::parse("[1, 2]", point()) == Err(json::Decode([problem]))
-}
-```
-
-Decoding records an error only when an identical `expected`, `found` and `path` has not been recorded already, so a value that is not an object is reported once however many fields read it (D-404).
+- **Fails:** `expected: "Field"`, `found: "Nothing"` and `path: [name]` when the object has no member `name`, and `decoder`'s errors when it does not accept the member. The build function then gets `decoder`'s placeholder (D-401).
+- **Cost:** O(n) in the length of `name` to build. Informative.
 
 ### `optional_field`
 
 ```cheby
-pub fn optional_field<T, U>(name: String, default: T, decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U>
+pub fn optional_field<T>(name: String, default: T, decoder: Decoder<T>) -> Field<T>
 ```
 
-Like `field`, but when the object has no member `name`, it calls `next` with `default` and records no error. When the member is present, `decoder` decodes it, even when its value is `null`. So `optional_field` handles only a missing key, and `null` is `decoder`'s concern: for a field that may be missing or `null`, as generated code writes for an `Option` field, pass `None` as `default` and wrap the decoder in `optional`.
+Like `field`, but a missing member gives `default` and records no error. When the member is present, `decoder` decodes it, even when its value is `null`. So `optional_field` handles only a missing key, and `null` is `decoder`'s concern: for a field that may be missing or `null`, as generated code writes for an `Option` field, pass `None` as `default` and wrap the decoder in `optional`.
 
-- **Fails:** `decoder`'s errors when the member is present and `decoder` does not accept it. `next` is then called with `decoder`'s placeholder. When the value is not an object, `expected: "Object"`, the kind found and the value's own path, and `next` is called with `default`, since a value that is not an object has no members (D-485).
-- **Cost:** O(m) in the number of members of the object, plus running `decoder` and the decoder from `next`. Informative.
+- **Fails:** with `decoder`'s errors when the member is present and `decoder` does not accept it. The build function then gets `decoder`'s placeholder. When the value is not an object it gets `default`, since such a value has no members (D-485).
+- **Cost:** as `field`. Informative.
 
 ```cheby
 test "optional_field handles a missing key, and optional handles null" {
-  fn born() -> decode::Decoder<Option<Int>> {
-    use year <- decode::optional_field("born", None, decode::optional(decode::int()))
-    decode::success(year)
-  }
-  assert json::parse(r#"{"name": "Homer"}"#, born()) == Ok(None)
-  assert json::parse(r#"{"name": "Homer", "born": null}"#, born()) == Ok(None)
-  assert json::parse(r#"{"name": "Frank Herbert", "born": 1920}"#, born()) == Ok(Some(1920))
+  let year_field = decode::optional_field("born", None, decode::optional(decode::int()))
+  let born = decode::object1(fn(year) { year }, year_field)
+  assert json::parse(r#"{"name": "Homer"}"#, born) == Ok(None)
+  assert json::parse(r#"{"name": "Homer", "born": null}"#, born) == Ok(None)
+  assert json::parse(r#"{"name": "Frank Herbert", "born": 1920}"#, born) == Ok(Some(1920))
 }
 
 test "optional_field passes null to its decoder" {
-  fn tags() -> decode::Decoder<List<String>> {
-    use found <- decode::optional_field("tags", [], decode::list(decode::string()))
-    decode::success(found)
-  }
-  assert json::parse(r"{}", tags()) == Ok([])
+  let tags_field = decode::optional_field("tags", [], decode::list(decode::string()))
+  let tags = decode::object1(fn(found) { found }, tags_field)
+  assert json::parse(r"{}", tags) == Ok([])
   let problem = decode::Error { expected: "Array", found: "Null", path: ["tags"] }
-  assert json::parse(r#"{"tags": null}"#, tags()) == Err(json::Decode([problem]))
+  assert json::parse(r#"{"tags": null}"#, tags) == Err(json::Decode([problem]))
 }
 ```
 
+### `object1` to `object8`
+
+```cheby
+pub fn object1<A, R>(build: fn(A) -> R, a: Field<A>) -> Decoder<R>
+
+pub fn object2<A, B, R>(build: fn(A, B) -> R, a: Field<A>, b: Field<B>) -> Decoder<R>
+
+pub fn object3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+) -> Decoder<R>
+
+pub fn object4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+) -> Decoder<R>
+
+pub fn object5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+) -> Decoder<R>
+
+pub fn object6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+) -> Decoder<R>
+
+pub fn object7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+  g: Field<G>,
+) -> Decoder<R>
+
+pub fn object8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  a: Field<A>,
+  b: Field<B>,
+  c: Field<C>,
+  d: Field<D>,
+  e: Field<E>,
+  f: Field<F>,
+  g: Field<G>,
+  h: Field<H>,
+) -> Decoder<R>
+```
+
+Decode a JSON object with the fields given, one to eight of them, and build the result from their values with `build`, whose parameters come in the order of the fields (D-2874). A constructor with positional fields is such a function itself. A record of more than eight fields joins two object decoders with [`map2`](#map2).
+
+Each member is read once (D-2875). Its key is compared with the names of the fields where it stands in the text, its value is decoded by the field that has the name, and a member that no field has is checked and skipped. When a key occurs more than once, the last member counts, and the earlier ones give neither a value nor an error (D-223, D-2565). When two fields have one name, the first of them reads the member, and the other one is missing.
+
+- **Fails:** with the errors of each field, in the order of the fields. `expected: "Object"`, the kind found and the value's own path when the value is not an object, once, however many fields there are. In each case `build` is still called, with placeholders where there are errors (D-401, D-485).
+- **Cost:** O(n) in the length of the object's text, plus running the fields' decoders, plus one comparison of names for each member and field. Informative.
+
+#### Fields in any order
+
+```cheby
+type Author {
+  name: String,
+  born: Int,
+}
+
+fn author() -> decode::Decoder<Author> {
+  decode::object2(
+    fn(name, born) { Author { name, born } },
+    decode::field("name", decode::string()),
+    decode::field("born", decode::int()),
+  )
+}
+
+test "an object decoder reads its fields in any order" {
+  let text = r#"{"born": 1931, "died": 2019, "name": "Toni Morrison"}"#
+  assert json::parse(text, author()) == Ok(Author { name: "Toni Morrison", born: 1931 })
+}
+
+test "every field is checked, and the last of repeated members counts" {
+  let name_problem = decode::Error { expected: "String", found: "Int", path: ["name"] }
+  let born_problem = decode::Error { expected: "Field", found: "Nothing", path: ["born"] }
+  assert json::parse(r#"{"name": 42}"#, author()) ==
+    Err(json::Decode([name_problem, born_problem]))
+  let twice = r#"{"born": "?", "name": "Homer", "born": 1}"#
+  assert json::parse(twice, author()) == Ok(Author { name: "Homer", born: 1 })
+}
+
+test "a value that is not an object is reported once" {
+  let problem = decode::Error { expected: "Object", found: "Array", path: [] }
+  assert json::parse("[1, 2]", author()) == Err(json::Decode([problem]))
+}
+```
+
+A chain of `use` over `field` learns which field it wants only as it runs, so it cannot read an object in one pass. The object decoders replace it (D-2563, D-2874).
+
 ## Combining decoders
+
+### `map2`
+
+```cheby
+pub fn map2<A, B, R>(first: Decoder<A>, second: Decoder<B>, build: fn(A, B) -> R) -> Decoder<R>
+```
+
+Runs `first` and `second` on the same value and builds the result from theirs with `build` (D-2877). It joins the object decoders of a record with more than eight fields.
+
+- **Fails:** with the errors of both, `first`'s before `second`'s. An error that both give, such as that of a value that is not an object, is reported once (D-404).
+- **Cost:** reading the value twice, once with each decoder. Informative.
+
+```cheby
+test "map2 joins two object decoders" {
+  let x_decoder = decode::object1(fn(x) { x }, decode::field("x", decode::int()))
+  let y_decoder = decode::object1(fn(y) { y }, decode::field("y", decode::int()))
+  let point = decode::map2(x_decoder, y_decoder, fn(x, y) { (x, y) })
+  assert json::parse(r#"{"x": 1, "y": 2}"#, point) == Ok((1, 2))
+  let missing_x = decode::Error { expected: "Field", found: "Nothing", path: ["x"] }
+  let missing_y = decode::Error { expected: "Field", found: "Nothing", path: ["y"] }
+  assert json::parse(r"{}", point) == Err(json::Decode([missing_x, missing_y]))
+}
+```
 
 ### `then`
 
@@ -289,15 +392,19 @@ pub fn then<T, U>(decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U>
 Decodes the value with `decoder`, calls `next` with the result, and decodes the same value with the decoder `next` returns. It is how a decoder chooses what to do from a value it has read. When `decoder` fails, `next` is still called with the placeholder, so decoding goes on, but only `decoder`'s errors are reported, since the errors of a choice made on a placeholder would be noise.
 
 - **Fails:** with `decoder`'s errors when it fails, and otherwise with the errors of the decoder from `next`.
-- **Cost:** O(1), plus running both decoders. Informative.
+- **Cost:** reading the value twice, once with each decoder. Informative.
 
 ```cheby
 test "then chooses the next decoder from a decoded value" {
+  fn side(name: String) -> decode::Decoder<Float> {
+    decode::object1(fn(length) { length }, decode::field(name, decode::float()))
+  }
+
   fn shape() -> decode::Decoder<Float> {
-    use kind <- decode::then(decode::field("type", decode::string(), decode::success))
+    use kind <- decode::then(decode::at(["type"], decode::string()))
     case kind {
-      "circle" => decode::field("radius", decode::float(), decode::success)
-      "square" => decode::field("side", decode::float(), decode::success)
+      "circle" => side("radius")
+      "square" => side("side")
       _ => decode::failure(0.0, "Shape")
     }
   }
@@ -360,10 +467,10 @@ Only `first`'s errors are reported, because the errors of every alternative woul
 pub fn at<T>(path: List<String>, decoder: Decoder<T>) -> Decoder<T>
 ```
 
-Decodes the member reached through the object keys of `path`, from the outermost key in, with `decoder`. It is the nested `field` calls it stands for, with their errors and paths, so `at(["author", "name"], d)` is `field("author", field("name", d, success), success)`, and `at([], decoder)` is `decoder` (D-1088). The steps are object keys only: an array index would be ambiguous with the key `"1"` (D-400).
+Decodes the member reached through the object keys of `path`, from the outermost key in, with `decoder`. It is the nested object decoders of one field that it stands for, with their errors and paths, and `at([], decoder)` is `decoder` (D-1088). The steps are object keys only: an array index would be ambiguous with the key `"1"` (D-400).
 
-- **Fails:** with the errors of those `field` calls: a missing member, a value that is not an object on the way, and `decoder`'s errors, each with its path.
-- **Cost:** the cost of its `field` calls and of `decoder`. Informative.
+- **Fails:** with the errors of those object decoders: a missing member, a value that is not an object on the way, and `decoder`'s errors, each with its path.
+- **Cost:** the cost of those object decoders and of `decoder`. Informative.
 
 ```cheby
 test "at reads a member through nested objects" {
@@ -398,10 +505,10 @@ test "lazy lets a decoder refer to itself" {
 
 test "a lazy decoder's placeholder stands in for a missing field" {
   fn depth() -> decode::Decoder<Int> {
-    use kind <- decode::field("kind", decode::string())
+    use kind <- decode::then(decode::at(["kind"], decode::string()))
     case kind {
       "leaf" => decode::success(0)
-      _ => decode::field("child", decode::lazy(0, depth), fn(d) { decode::success(d + 1) })
+      _ => decode::map(decode::at(["child"], decode::lazy(0, depth)), fn(d) { d + 1 })
     }
   }
   assert json::parse(r#"{"kind": "node", "child": {"kind": "leaf"}}"#, depth()) == Ok(1)
@@ -410,7 +517,7 @@ test "a lazy decoder's placeholder stands in for a missing field" {
 }
 ```
 
-Without `lazy`, `size()` would build `list(size())` before it could return, and overflow the stack. A placeholder is needed too: under D-401's rule, the placeholder of the missing `child` would be `depth()` run on `null`, which reads `kind` as `""`, reaches `field("child", …)` again and never ends. Elm's `lazy` and Gleam's `recursive` take only `make`, which fixes the first trap but not the second (D-1086).
+Without `lazy`, `size()` would build `list(size())` before it could return, and overflow the stack. A placeholder is needed too: under D-401's rule, the placeholder of the missing `child` would be `depth()` run on `null`, which reads `kind` as `""`, needs the placeholder of its own missing `child` again and never ends. Elm's `lazy` and Gleam's `recursive` take only `make`, which fixes the first trap but not the second (D-1086).
 
 ### `success`
 
@@ -418,7 +525,7 @@ Without `lazy`, `size()` would build `list(size())` before it could return, and 
 pub fn success<T>(value: T) -> Decoder<T>
 ```
 
-A decoder that ignores the value and gives `value`. It ends a chain of `field` calls with the value built from them.
+A decoder that ignores the value and gives `value`. It is what a decoder chosen by `then` gives when there is nothing more to read.
 
 - **Cost:** O(1). Informative.
 

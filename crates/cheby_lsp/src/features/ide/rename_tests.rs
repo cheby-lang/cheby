@@ -544,11 +544,12 @@ fn every_name_of_a_std_document_is_refused() {
     );
 }
 
-/// A refusal names the dependency without its major (D-1390, D-1884).
-#[test]
-fn a_refusal_names_the_dependency() {
-    let text = "import geo\nimport geo::shape\n\nfn main() {\n  assert geo::area(1) == 3\n  assert shape::side() == 1\n}\n";
-    let temp = Temp::package("rename_dependency", &[("main.cheby", text)]);
+const USES_GEOMETRY: &str = "import geo\nimport geo::shape\n\nfn main() {\n  assert geo::area(1) == 3\n  assert shape::side() == 1\n}\n";
+
+/// A package whose `main.cheby` is [`USES_GEOMETRY`], with the dependency
+/// it names `geo`.
+fn uses_geometry(name: &str) -> Temp {
+    let temp = Temp::package(name, &[("main.cheby", USES_GEOMETRY)]);
     let files = [
         (
             "cheby.toml",
@@ -572,6 +573,33 @@ fn a_refusal_names_the_dependency() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    temp
+}
+
+/// The name a dependency has in `[dependencies]` names its root module, in
+/// a use and in the path of an import of an inner module (D-238). It is no
+/// import alias, so it cannot be renamed (D-1390).
+#[test]
+fn the_name_of_a_dependency_is_its_root_module() {
+    let temp = uses_geometry("rename_dependency_root");
+    let analyzed = analyze(&temp.0, &[]);
+    let main = analyzed.snapshot.file_of(&temp.src("main.cheby")).unwrap();
+    for name in ["geo::area", "geo::shape"] {
+        let at = TextSize::try_from(USES_GEOMETRY.find(name).unwrap()).unwrap();
+        assert_eq!(
+            prepare(&analyzed, main, at),
+            Err(Refusal(
+                "a module's name is its file's name: rename the file".to_owned()
+            ))
+        );
+    }
+}
+
+/// A refusal names the dependency without its major (D-1390, D-1884).
+#[test]
+fn a_refusal_names_the_dependency() {
+    let text = USES_GEOMETRY;
+    let temp = uses_geometry("rename_dependency");
     let analyzed = analyze(&temp.0, &[]);
     let main = analyzed.snapshot.file_of(&temp.src("main.cheby")).unwrap();
     for (name, shown) in [("area", "geometry::area"), ("side", "shape::side")] {
@@ -1772,7 +1800,7 @@ fn doubled_weight() -> Int {
         let case = Case::new("rename_json", &[], &["std/json.cheby"]);
         let plan = case.plan(
             "std/json.cheby",
-            "to_value(document: tree::Tree) -> Value {\n  tree::‸rebuild(",
+            "view: fn(shown) { scan::Read(tree::‸rebuild(",
             "rebuild_with",
         );
         let mut edited: Vec<String> = case.applied(&plan).into_iter().map(|(d, _)| d).collect();

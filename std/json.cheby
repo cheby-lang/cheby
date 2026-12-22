@@ -1,30 +1,35 @@
 //! JSON text as RFC 8259 defines it: parsing it, writing values as text,
-//! and the type `Value` that holds any JSON document (D-210, ADR-0038).
-//! Typed data is read with the decoders of `std::json::decode` (D-320) and
-//! written with encoding functions that return a `Value`.
+//! and the type `Value` that holds a document of unknown shape (D-210,
+//! ADR-0038, D-2562). Typed data is read with the decoders of
+//! `std::json::decode` (D-320) and written with encoders that give a `Json`,
+//! which already holds its text (D-2559, ADR-0108).
 //!
 //! The module is written in Cheby over the kernels of `std::bytes`,
-//! `std::string`, `std::int` and `std::float` (D-274). The parser lives in
-//! `std::json::tree`, because `std::json::decode` cannot import this module
-//! (D-361, ADR-0053). It scans the bytes of the text and builds a `Value`
-//! for `parse_value`, or the raw tree that decoders run over for `parse`.
-//! The writer adds each piece of text to the end of one string, each string
+//! `std::string`, `std::int` and `std::float` (D-274). Two internal modules
+//! read text: `std::json::scan`, one value at a time, for the decoders, and
+//! `std::json::tree`, a whole document, for `parse_value` and `value`
+//! (D-361, ADR-0053). `std::json::decode` cannot import this module.
+//!
+//! An encoder adds each piece of text to the end of one string, each string
 //! quoted and escaped by the package-visible `string::add_json_quoted`
-//! (D-903), and keeps the rest of each open array and object on a stack on
-//! the heap. Neither parsing nor writing grows the stack with the nesting
-//! depth of a document (D-094, D-326).
+//! (D-903). `from_value` keeps the rest of each open array and object on a
+//! stack on the heap. Neither parsing nor writing a `Value` grows the stack
+//! with the nesting depth of a document (D-094, D-326).
 
-// The module has a function named `list`, so it imports `std::list` under
-// another name (§7.5.1, D-062).
-import std::float
-import std::int
+// The module has functions named `float`, `int`, `list` and `string`, so it
+// imports those modules under other names (§7.5.1, D-062).
+import std::bytes
+import std::float as floats
+import std::int as ints
 import std::json::decode
+import std::json::scan
 import std::json::tree
 import std::list as lists
-import std::string
+import std::string as strings
 
-/// Any JSON document (D-321, ADR-0052). An `Object` keeps its members in the
-/// order written, repeated keys included (D-218, D-223).
+/// A JSON document of unknown shape (D-321, D-2562, ADR-0052). An `Object`
+/// keeps its members in the order written, repeated keys included (D-218,
+/// D-223).
 pub exposed type Value {
   Null,
   Bool(Bool),
@@ -33,6 +38,13 @@ pub exposed type Value {
   String(String),
   Array(List<Value>),
   Object(List<(String, Value)>),
+}
+
+/// JSON that an encoder wrote (D-2559). It is opaque and holds the text, and
+/// only the encoders of this module make one, so it is always valid JSON.
+/// `to_string` gives the text.
+pub type Json {
+  text: String,
 }
 
 /// A place in JSON text: the line and the column in code points, both
@@ -49,40 +61,141 @@ pub exposed type Error {
   Decode(List<decode::Error>),
 }
 
-/// A type that can be written as a JSON value (D-320).
+/// A type that can be written as JSON (D-320, D-2560).
 pub interface ToJson {
-  fn to_json(value: Self) -> Value
+  fn to_json(value: Self) -> Json
 }
 
 // Encoding
 
-/// Returns an `Array` holding `encode` applied to each element of `items` (D-321).
+/// Returns `null` (D-2560).
 ///
 /// ```cheby
-/// assert json::array(["a", "b"], json::String) == json::Array([
-///   json::String("a"),
-///   json::String("b"),
-/// ])
-/// assert json::to_string(json::array([1, 2], json::Int)) == "[1,2]"
+/// assert json::to_string(json::null()) == "null"
 /// ```
-pub fn array<T>(items: List<T>, encode: fn(T) -> Value) -> Value {
-  Array(lists::map(items, encode))
+pub fn null() -> Json {
+  Json { text: "null" }
 }
 
-/// Returns `encode` applied to the value of a `Some`, and `Null` for `None` (D-321).
+/// Returns `true` or `false` (D-2560).
 ///
 /// ```cheby
-/// assert json::nullable(Some(1920), json::Int) == json::Int(1920)
-/// assert json::nullable(None, json::Int) == json::Null
+/// assert json::to_string(json::bool(True)) == "true"
 /// ```
-pub fn nullable<T>(option: Option<T>, encode: fn(T) -> Value) -> Value {
-  case option {
-    Some(item) => encode(item)
-    None => Null
+pub fn bool(b: Bool) -> Json {
+  case b {
+    True => Json { text: "true" }
+    False => Json { text: "false" }
   }
 }
 
-/// Returns an `Array` holding the `to_json` of each element of `items` (D-320).
+/// Returns `n` as a JSON number with all its digits (D-2560). A reader takes
+/// one outside ±(2⁵³−1) for a `Float` (D-222).
+///
+/// ```cheby
+/// assert json::to_string(json::int(1965)) == "1965"
+/// ```
+pub fn int(n: Int) -> Json {
+  Json { text: ints::show(n) }
+}
+
+/// Returns `x` as a JSON number, written as `float::show` writes it, or
+/// `null` for `NaN` and the infinities, so encoding never fails (D-325,
+/// D-2560).
+///
+/// ```cheby
+/// import std::float
+///
+/// assert json::to_string(json::float(4.0)) == "4.0"
+/// assert json::to_string(json::float(1.0e21)) == "1.0e21"
+/// assert json::to_string(json::float(-0.0)) == "-0.0"
+/// assert json::to_string(json::float(float::nan)) == "null"
+/// assert json::to_string(json::float(float::infinity)) == "null"
+/// ```
+pub fn float(x: Float) -> Json {
+  Json { text: float_text(x) }
+}
+
+/// Returns `s` as a JSON string. Quotes, backslashes and control characters
+/// are escaped, and nothing else is (D-326, D-398, D-2560).
+///
+/// ```cheby
+/// assert json::to_string(json::string("say \"hi\"\n")) == r#""say \"hi\"\n""#
+/// assert json::to_string(json::string("a\\b/c")) == r#""a\\b/c""#
+/// assert json::to_string(json::string("\u{1}é\u{1F600}")) == "\"\\u0001é\u{1F600}\""
+/// ```
+pub fn string(s: String) -> Json {
+  Json { text: strings::add_json_quoted("", s) }
+}
+
+/// Returns an object with `members` in their order, a repeated key included
+/// (D-218, D-223, D-2560).
+///
+/// ```cheby
+/// let book = json::object([
+///   ("title", json::string("Dune")),
+///   ("year", json::int(1965)),
+///   ("author", json::object([("name", json::string("Frank Herbert"))])),
+/// ])
+/// assert json::to_string(book) == r#"{"title":"Dune","year":1965,"author":{"name":"Frank Herbert"}}"#
+/// assert json::to_string(json::object([])) == "\{}"
+/// ```
+pub fn object(members: List<(String, Json)>) -> Json {
+  case members {
+    [] => Json { text: "\{}" }
+    [(key, item), ..rest] => {
+      let first = strings::add_json_quoted("\{", key) + ":" + item.text
+      Json { text: add_members(first, rest) }
+    }
+  }
+}
+
+/// Adds `members` and the closing brace to `out`, which holds a member.
+priv fn add_members(out: String, members: List<(String, Json)>) -> String {
+  case members {
+    [] => out + "}"
+    [(key, item), ..rest] => {
+      add_members(strings::add_json_quoted(out + ",", key) + ":" + item.text, rest)
+    }
+  }
+}
+
+/// Returns an array holding `encode` applied to each element of `items` (D-321).
+///
+/// ```cheby
+/// assert json::to_string(json::array(["a", "b"], json::string)) == r#"["a","b"]"#
+/// assert json::to_string(json::array([1, 2], json::int)) == "[1,2]"
+/// assert json::to_string(json::array([], json::int)) == "[]"
+/// ```
+pub fn array<T>(items: List<T>, encode: fn(T) -> Json) -> Json {
+  case items {
+    [] => Json { text: "[]" }
+    [item, ..rest] => Json { text: add_items("[" + encode(item).text, rest, encode) }
+  }
+}
+
+/// Adds `items` and the closing bracket to `out`, which holds an element.
+priv fn add_items<T>(out: String, items: List<T>, encode: fn(T) -> Json) -> String {
+  case items {
+    [] => out + "]"
+    [item, ..rest] => add_items(out + "," + encode(item).text, rest, encode)
+  }
+}
+
+/// Returns `encode` applied to the value of a `Some`, and `null` for `None` (D-321).
+///
+/// ```cheby
+/// assert json::to_string(json::nullable(Some(1920), json::int)) == "1920"
+/// assert json::to_string(json::nullable(None, json::int)) == "null"
+/// ```
+pub fn nullable<T>(option: Option<T>, encode: fn(T) -> Json) -> Json {
+  case option {
+    Some(item) => encode(item)
+    None => null()
+  }
+}
+
+/// Returns an array holding the `to_json` of each element of `items` (D-320).
 ///
 /// ```cheby
 /// type Point {
@@ -90,15 +203,25 @@ pub fn nullable<T>(option: Option<T>, encode: fn(T) -> Value) -> Value {
 ///   y: Int,
 /// }
 ///
-/// fn to_json(point: Point) -> json::Value {
-///   json::Object([("x", json::Int(point.x)), ("y", json::Int(point.y))])
+/// fn to_json(point: Point) -> json::Json {
+///   json::object([("x", json::int(point.x)), ("y", json::int(point.y))])
 /// }
 ///
 /// let points = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
 /// assert json::to_string(json::list(points)) == r#"[{"x":1,"y":2},{"x":3,"y":4}]"#
 /// ```
-pub fn list<T: ToJson>(items: List<T>) -> Value {
-  Array(lists::map(items, fn(item) { ToJson::to_json(item) }))
+pub fn list<T: ToJson>(items: List<T>) -> Json {
+  array(items, fn(item) { ToJson::to_json(item) })
+}
+
+test "the encoders of scalars write JSON" {
+  assert to_string(null()) == "null"
+  assert to_string(bool(True)) == "true"
+  assert to_string(int(-7)) == "-7"
+  assert to_string(float(1.0e21)) == "1.0e21"
+  assert to_string(float(-0.0)) == "-0.0"
+  assert to_string(float(floats::nan)) == "null"
+  assert to_string(float(floats::infinity)) == "null"
 }
 
 // A type for the test of `list`. Its `to_json` makes it satisfy `ToJson`.
@@ -109,8 +232,8 @@ priv type Point {
   y: Int,
 }
 
-priv fn to_json(point: Point) -> Value {
-  Object([("x", Int(point.x)), ("y", Int(point.y))])
+priv fn to_json(point: Point) -> Json {
+  object([("x", int(point.x)), ("y", int(point.y))])
 }
 
 test "list encodes each element with its type's to_json" {
@@ -119,8 +242,21 @@ test "list encodes each element with its type's to_json" {
   assert list(points) == array(points, to_json)
 }
 
-/// Returns `document` as compact JSON text, with no whitespace between tokens
-/// (D-325, D-326, D-398).
+/// Returns `document` as JSON, for a part of a document that is kept as a
+/// `Value` (D-2560, D-2562). A `Float` that is `NaN` or infinite is written
+/// as `null` (D-325).
+///
+/// ```cheby
+/// let extra = json::Array([json::String("classic"), json::Null, json::Bool(False)])
+/// let book = json::object([("year", json::int(1965)), ("extra", json::from_value(extra))])
+/// assert json::to_string(book) == r#"{"year":1965,"extra":["classic",null,false]}"#
+/// ```
+pub fn from_value(document: Value) -> Json {
+  Json { text: write_value("", document, Done) }
+}
+
+/// Returns the text of `document`, compact JSON with no whitespace between
+/// tokens (D-326, D-2560).
 ///
 /// ```cheby
 /// let document = json::Object([
@@ -130,41 +266,27 @@ test "list encodes each element with its type's to_json" {
 ///   ("tags", json::Array([json::String("classic"), json::Null])),
 ///   ("read", json::Bool(False)),
 /// ])
-/// let text = json::to_string(document)
+/// let text = json::to_string(json::from_value(document))
 /// assert text == r#"{"title":"Dune","year":1965,"rating":4.0,"tags":["classic",null],"read":false}"#
 /// assert json::parse_value(text) == Ok(document)
 /// ```
-///
-/// ```cheby
-/// import std::float
-///
-/// assert json::to_string(json::Float(1.0e21)) == "1.0e21"
-/// assert json::to_string(json::Float(-0.0)) == "-0.0"
-/// assert json::to_string(json::Float(float::nan)) == "null"
-/// assert json::to_string(json::Float(float::infinity)) == "null"
-/// ```
-///
-/// ```cheby
-/// assert json::to_string(json::String("say \"hi\"\n")) == r#""say \"hi\"\n""#
-/// assert json::to_string(json::String("a\\b/c")) == r#""a\\b/c""#
-/// assert json::to_string(json::String("\u{1}é\u{1F600}")) == "\"\\u0001é\u{1F600}\""
-/// ```
-pub fn to_string(document: Value) -> String {
-  write(document, False)
+pub fn to_string(document: Json) -> String {
+  document.text
 }
 
 /// Returns `document` as JSON text indented by two spaces, with `": "` after
 /// each key and no final line ending, as `JSON.stringify(document, null, 2)`
-/// writes it (D-327).
+/// writes it (D-327). It reads the text of `document` once and builds no
+/// tree (D-2561).
 ///
 /// ```cheby
 /// import std::string
 ///
-/// let document = json::Object([
-///   ("title", json::String("Dune")),
-///   ("tags", json::Array([json::String("classic"), json::Int(1)])),
-///   ("extra", json::Object([])),
-///   ("none", json::Array([])),
+/// let document = json::object([
+///   ("title", json::string("Dune")),
+///   ("tags", json::array(["classic", "1"], json::string)),
+///   ("extra", json::object([])),
+///   ("none", json::array([], json::int)),
 /// ])
 /// let expected = string::join(
 ///   [
@@ -172,7 +294,7 @@ pub fn to_string(document: Value) -> String {
 ///     r#"  "title": "Dune","#,
 ///     r#"  "tags": ["#,
 ///     r#"    "classic","#,
-///     "    1",
+///     r#"    "1""#,
 ///     "  ],",
 ///     r#"  "extra": {},"#,
 ///     r#"  "none": []"#,
@@ -181,19 +303,69 @@ pub fn to_string(document: Value) -> String {
 ///   "\n",
 /// )
 /// assert json::to_pretty_string(document) == expected
-/// assert json::to_pretty_string(json::Int(1)) == "1"
+/// assert json::to_pretty_string(json::int(1)) == "1"
 /// ```
-pub fn to_pretty_string(document: Value) -> String {
-  write(document, True)
+pub fn to_pretty_string(document: Json) -> String {
+  indent(bytes::from_string(document.text), 0, 0, "")
+}
+
+/// Adds the compact JSON text `data` from `i` on to `out`, indented, where
+/// `depth` arrays and objects are open.
+priv fn indent(data: bytes::Bytes, i: Int, depth: Int, out: String) -> String {
+  case bytes::get(data, i) {
+    None => out
+    // `"`: a string is copied whole, so no byte inside it is read as a token.
+    Some(0x22) => {
+      let end = scan::string_end(data, i + 1)
+      indent(data, end, depth, out + strings::from_byte_range(data, i, end))
+    }
+    // `,`
+    Some(0x2C) => indent(data, i + 1, depth, line_break(out + ",", depth))
+    // `:`
+    Some(0x3A) => indent(data, i + 1, depth, out + ": ")
+    // `[` and `{`
+    Some(0x5B) | Some(0x7B) => case bytes::get(data, i + 1) {
+      Some(0x5D) | Some(0x7D) => {
+        indent(data, i + 2, depth, out + strings::from_byte_range(data, i, i + 2))
+      }
+      _ => {
+        let opened = out + strings::from_byte_range(data, i, i + 1)
+        indent(data, i + 1, depth + 1, line_break(opened, depth + 1))
+      }
+    }
+    // `]` and `}`
+    Some(0x5D) | Some(0x7D) => {
+      let closed = line_break(out, depth - 1) + strings::from_byte_range(data, i, i + 1)
+      indent(data, i + 1, depth - 1, closed)
+    }
+    _ => {
+      let end = scalar_end(data, i + 1)
+      indent(data, end, depth, out + strings::from_byte_range(data, i, end))
+    }
+  }
+}
+
+/// Returns the offset of the first byte from `i` that ends a number or a
+/// word: `,`, `]`, `}` or the end of `data`.
+priv fn scalar_end(data: bytes::Bytes, i: Int) -> Int {
+  case bytes::get(data, i) {
+    Some(0x2C) | Some(0x5D) | Some(0x7D) | None => i
+    _ => scalar_end(data, i + 1)
+  }
+}
+
+/// Adds a line ending and the indentation of `depth` to `out`.
+priv fn line_break(out: String, depth: Int) -> String {
+  out + "\n" + strings::repeat("  ", depth)
 }
 
 test "to_pretty_string puts each element on its own line at every depth" {
   let document = Array([
     Object([("a", Array([Int(1), Array([])])), ("b\"\n", Object([("c", Null)]))]),
     String("x\ny"),
-    Float(float::neg_infinity),
+    Float(floats::neg_infinity),
   ])
-  let expected = string::join(
+  let expected = strings::join(
     [
       "[",
       "  \{",
@@ -211,17 +383,19 @@ test "to_pretty_string puts each element on its own line at every depth" {
     ],
     "\n",
   )
-  assert to_pretty_string(document) == expected
-  assert to_string(document) == r#"[{"a":[1,[]],"b\"\n":{"c":null}},"x\ny",null]"#
-  assert to_pretty_string(Array([])) == "[]"
-  assert to_pretty_string(Object([])) == "\{}"
-  assert to_pretty_string(String("a\tb")) == r#""a\tb""#
-  assert to_pretty_string(Array([Null])) == "[\n  null\n]"
+  assert to_pretty_string(from_value(document)) == expected
+  assert to_string(from_value(document)) == r#"[{"a":[1,[]],"b\"\n":{"c":null}},"x\ny",null]"#
+  assert to_pretty_string(from_value(Array([]))) == "[]"
+  assert to_pretty_string(from_value(Object([]))) == "\{}"
+  assert to_pretty_string(from_value(String("a\tb"))) == r#""a\tb""#
+  let tokens = object([("a:[\{,", string("}],:\"")), ("b", bool(True))])
+  assert to_pretty_string(tokens) == "\{\n  \"a:[\{,\": \"}],:\\\"\",\n  \"b\": true\n}"
+  assert to_pretty_string(from_value(Array([Null]))) == "[\n  null\n]"
 }
 
 test "to_string escapes every control character, in keys too, and nothing else" {
-  let assert Ok(controls) = string::from_code_point_values(lists::range(0, 32))
-  let escaped = string::join(
+  let assert Ok(controls) = strings::from_code_point_values(lists::range(0, 32))
+  let escaped = strings::join(
     [
       r"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007",
       r"\b\t\n\u000b\f\r\u000e\u000f",
@@ -230,17 +404,17 @@ test "to_string escapes every control character, in keys too, and nothing else" 
     ],
     "",
   )
-  assert to_string(String(controls)) == "\"" + escaped + "\""
+  assert to_string(string(controls)) == "\"" + escaped + "\""
   // DEL, the C1 controls and the other non-ASCII code points stay as they
   // are, as `JSON.stringify` writes them.
   let kept = "\u{7F}\u{80}\u{9F}\u{A0}\u{2028}\u{2029}\u{FEFF}\u{10FFFF}/'<>&"
-  assert to_string(String(kept)) == "\"" + kept + "\""
-  assert to_string(String("")) == r#""""#
+  assert to_string(string(kept)) == "\"" + kept + "\""
+  assert to_string(string("")) == r#""""#
   let keys = Object([("a\"b\n", String("\\")), ("\u{1F}", Null)])
-  assert to_string(keys) == r#"{"a\"b\n":"\\","\u001f":null}"#
+  assert to_string(from_value(keys)) == r#"{"a\"b\n":"\\","\u001f":null}"#
 }
 
-test "to_string writes each float as float::show does" {
+test "to_string writes each float as floats::show does" {
   let cases = [
     (0.1, "0.1"),
     (0.30000000000000004, "0.30000000000000004"),
@@ -255,68 +429,77 @@ test "to_string writes each float as float::show does" {
     (1.5e300, "1.5e300"),
     (5.0e-324, "5.0e-324"),
   ]
-  lists::each(cases, fn((x, text)) { assert (x, to_string(Float(x))) == (x, text) })
+  lists::each(cases, fn((x, text)) { assert (x, to_string(float(x))) == (x, text) })
   let non_finite = Array([
-    Float(float::nan),
-    Float(float::neg_infinity),
-    Float(float::infinity),
+    Float(floats::nan),
+    Float(floats::neg_infinity),
+    Float(floats::infinity),
     Int(1),
   ])
-  assert to_string(non_finite) == "[null,null,null,1]"
+  assert to_string(from_value(non_finite)) == "[null,null,null,1]"
 }
 
 @target(native)
 test "to_string writes any Int, and one outside the safe range reads back as a Float" {
-  let document = Array([Int(int::max_safe + 2), Int(int::min_value), Int(int::max_safe)])
-  let text = to_string(document)
+  let document = Array([Int(ints::max_safe + 2), Int(ints::min_value), Int(ints::max_safe)])
+  let text = to_string(from_value(document))
   assert text == "[9007199254740993,-9223372036854775808,9007199254740991]"
-  let floats = Array([
+  let read_back = Array([
     Float(9_007_199_254_740_992.0),
     Float(-9_223_372_036_854_775_808.0),
-    Int(int::max_safe),
+    Int(ints::max_safe),
   ])
-  assert parse_value(text) == Ok(floats)
+  assert parse_value(text) == Ok(read_back)
+}
+
+test "the encoders and from_value write the same text" {
+  let built = object([
+    ("a", array([1, 2], int)),
+    ("b", array([Some("x"), None], fn(item) { nullable(item, string) })),
+    ("c", object([])),
+    ("a", bool(False)),
+    ("d\"", float(0.5)),
+    ("e", null()),
+  ])
+  let document = Object([
+    ("a", Array([Int(1), Int(2)])),
+    ("b", Array([String("x"), Null])),
+    ("c", Object([])),
+    ("a", Bool(False)),
+    ("d\"", Float(0.5)),
+    ("e", Null),
+  ])
+  assert built == from_value(document)
+  assert parse_value(to_string(built)) == Ok(document)
 }
 
 /// The open arrays and objects, innermost first: the elements or members
-/// of each still to write, and the depth of nesting they are at. `Done`
-/// stands outside the document's value. It is a chain of cells rather
-/// than a list, so moving on to the next element writes the innermost cell
-/// over in place (D-838).
+/// of each still to write. `Done` stands outside the document's value. It is
+/// a chain of cells rather than a list, so moving on to the next element
+/// writes the innermost cell over in place (D-838).
 priv type Open {
   Done,
-  Items(List<Value>, Int, Open),
-  Members(List<(String, Value)>, Int, Open),
+  Items(List<Value>, Open),
+  Members(List<(String, Value)>, Open),
 }
 
-/// Writes `document` as text, indented when `pretty` is `True`. The open arrays
-/// and objects are a chain of cells on the heap, and every piece is added
-/// to the end of one string, which no other value refers to, so each
-/// addition extends it in place (D-577).
-priv fn write(document: Value, pretty: Bool) -> String {
-  write_value("", document, 0, pretty, Done)
-}
-
-/// Adds `node`, at `depth`, to `out`, then goes on with `open`.
-priv fn write_value(out: String, node: Value, depth: Int, pretty: Bool, open: Open) -> String {
+/// Adds `node` to `out`, then goes on with `open`. Every piece is added to
+/// the end of one string, which no other value refers to, so each addition
+/// extends it in place (D-577).
+priv fn write_value(out: String, node: Value, open: Open) -> String {
   case node {
-    Null => next(out + "null", open, pretty)
-    Bool(True) => next(out + "true", open, pretty)
-    Bool(False) => next(out + "false", open, pretty)
-    Int(n) => next(out + int::show(n), open, pretty)
-    Float(x) => next(out + float_text(x), open, pretty)
-    String(text) => next(string::add_json_quoted(out, text), open, pretty)
-    Array([]) => next(out + "[]", open, pretty)
-    Array([item, ..items]) => {
-      let inner = depth + 1
-      let opened = line_break(out + "[", pretty, inner)
-      write_value(opened, item, inner, pretty, Items(items, inner, open))
-    }
-    Object([]) => next(out + "\{}", open, pretty)
+    Null => next(out + "null", open)
+    Bool(True) => next(out + "true", open)
+    Bool(False) => next(out + "false", open)
+    Int(n) => next(out + ints::show(n), open)
+    Float(x) => next(out + float_text(x), open)
+    String(text) => next(strings::add_json_quoted(out, text), open)
+    Array([]) => next(out + "[]", open)
+    Array([item, ..items]) => write_value(out + "[", item, Items(items, open))
+    Object([]) => next(out + "\{}", open)
     Object([(key, item), ..members]) => {
-      let inner = depth + 1
-      let opened = key_into(line_break(out + "\{", pretty, inner), key, pretty)
-      write_value(opened, item, inner, pretty, Members(members, inner, open))
+      let opened = strings::add_json_quoted(out + "\{", key) + ":"
+      write_value(opened, item, Members(members, open))
     }
   }
 }
@@ -334,62 +517,46 @@ priv fn write_value(out: String, node: Value, depth: Int, pretty: Bool, open: Op
 /// `json_containers_reuse_their_cells` in `crates/cheby_cli/tests/run.rs`
 /// counts the reuse hits of a write, and fails when this step loses its
 /// reuse.
-priv fn next(out: String, open: Open, pretty: Bool) -> String {
+priv fn next(out: String, open: Open) -> String {
   case open {
     Done => out
-    Items([], depth, below) => next(line_break(out, pretty, depth - 1) + "]", below, pretty)
-    Items([item, ..items], depth, below) => {
-      let separated = line_break(out + ",", pretty, depth)
-      write_value(separated, item, depth, pretty, Items(items, depth, below))
+    Items([], below) => next(out + "]", below)
+    Items([item, ..items], below) => write_value(out + ",", item, Items(items, below))
+    Members([], below) => next(out + "}", below)
+    Members([(key, item), ..members], below) => {
+      let separated = strings::add_json_quoted(out + ",", key) + ":"
+      write_value(separated, item, Members(members, below))
     }
-    Members([], depth, below) => next(line_break(out, pretty, depth - 1) + "}", below, pretty)
-    Members([(key, item), ..members], depth, below) => {
-      let separated = key_into(line_break(out + ",", pretty, depth), key, pretty)
-      write_value(separated, item, depth, pretty, Members(members, depth, below))
-    }
-  }
-}
-
-/// Adds the key of a member and the colon after it to `out`.
-priv fn key_into(out: String, key: String, pretty: Bool) -> String {
-  let quoted = string::add_json_quoted(out, key)
-  case pretty {
-    True => quoted + ": "
-    False => quoted + ":"
-  }
-}
-
-/// Adds a line ending and the indentation of `depth` to `out`, or nothing
-/// when the text is compact.
-priv fn line_break(out: String, pretty: Bool, depth: Int) -> String {
-  case pretty {
-    True => out + "\n" + string::repeat("  ", depth)
-    False => out
   }
 }
 
 /// Writes a finite float as `float::show` does, and `null` for NaN and the
 /// infinities, so encoding never fails (D-325).
 priv fn float_text(x: Float) -> String {
-  case float::is_finite(x) {
-    True => float::show(x)
+  case floats::is_finite(x) {
+    True => floats::show(x)
     False => "null"
   }
 }
 
 // Parsing
 
-/// Parses `text` as `parse_value` does, then decodes the value with
-/// `decoder` as `decode_value` does (D-320). The decoder runs only on JSON
-/// text, and its errors come in the order it visited the values (D-322).
+/// Reads `text` as one JSON value with `decoder`, in one pass that builds no
+/// tree (D-320, D-2875). A syntax error is reported as `parse_value` reports
+/// it, whatever the decoder found before it, and otherwise every value that
+/// did not fit is, in the order the decoder read them (D-322). The functions
+/// given to a decoder may have run on the values before a syntax error
+/// (D-2908).
 ///
 /// ```cheby
 /// import std::json::decode
 ///
 /// fn point() -> decode::Decoder<(Int, Int)> {
-///   use x <- decode::field("x", decode::int())
-///   use y <- decode::field("y", decode::int())
-///   decode::success((x, y))
+///   decode::object2(
+///     fn(x, y) { (x, y) },
+///     decode::field("x", decode::int()),
+///     decode::field("y", decode::int()),
+///   )
 /// }
 /// assert json::parse(r#"{"x": 1, "y": 2}"#, point()) == Ok((1, 2))
 /// let x_problem = decode::Error { expected: "Int", found: "String", path: ["x"] }
@@ -404,13 +571,18 @@ priv fn float_text(x: Float) -> String {
 /// }))
 /// ```
 pub fn parse<T>(text: String, decoder: decode::Decoder<T>) -> Result<T, Error> {
-  case tree::parse(text) {
-    Ok(document) => case decode::run(decoder, document) {
-      Ok(decoded) => Ok(decoded)
-      Err(errors) => Err(Decode(errors))
-    }
-    Err((line, column)) => Err(Syntax(Position { line, column }))
+  let data = bytes::from_string(text)
+  case decode::read_document(decoder, data) {
+    scan::Read(decoded, scan::NoErrors, _) => Ok(decoded)
+    scan::Read(_, errors, _) => Err(Decode(decode::to_list(errors)))
+    scan::Fault(fault) => Err(syntax(data, fault))
   }
+}
+
+/// The syntax error whose fault is `fault` in `data`.
+priv fn syntax(data: bytes::Bytes, fault: Int) -> Error {
+  let (line, column) = scan::position(data, fault)
+  Syntax(Position { line, column })
 }
 
 /// Parses `text` as one JSON value with optional whitespace around it, and
@@ -481,7 +653,16 @@ pub fn parse<T>(text: String, decoder: decode::Decoder<T>) -> Result<T, Error> {
 /// assert json::parse_value("-1e400") == Ok(json::Float(float::neg_infinity))
 /// ```
 pub fn parse_value(text: String) -> Result<Value, Error> {
-  let builder = tree::Builder {
+  let data = bytes::from_string(text)
+  case scan::close(data, tree::read(builder(), data, 0)) {
+    scan::Read(document, _, _) => Ok(document)
+    scan::Fault(fault) => Err(syntax(data, fault))
+  }
+}
+
+/// How `std::json::tree` builds a `Value`.
+priv fn builder() -> tree::Builder<Value> {
+  tree::Builder {
     null: Null,
     bool: Bool,
     int: Int,
@@ -489,10 +670,6 @@ pub fn parse_value(text: String) -> Result<Value, Error> {
     string: String,
     array: Array,
     object: Object,
-  }
-  case tree::parse_with(text, builder) {
-    Ok(document) => Ok(document)
-    Err((line, column)) => Err(Syntax(Position { line, column }))
   }
 }
 
@@ -522,15 +699,15 @@ test "parse_value reads numbers at the edges of Int and Float" {
     ("-9007199254740992", Float(-9_007_199_254_740_992.0)),
     ("10000000000000000", Float(10_000_000_000_000_000.0)),
     ("12345678901234567890", Float(12_345_678_901_234_567_890.0)),
-    ("1e400", Float(float::infinity)),
-    ("-1e400", Float(float::neg_infinity)),
+    ("1e400", Float(floats::infinity)),
+    ("-1e400", Float(floats::neg_infinity)),
     ("[9007199254740991, -0]", Array([Int(9_007_199_254_740_991), Int(0)])),
   ]
   lists::each(cases, fn((text, want)) { assert (text, parse_value(text)) == (text, Ok(want)) })
   // `==` does not tell zeros apart, so their signs are read from the text.
   fn written(text: String) -> String {
     let assert Ok(document) = parse_value(text)
-    to_string(document)
+    to_string(from_value(document))
   }
   assert written("-0.0") == "-0.0"
   assert written("1e-400") == "0.0"
@@ -712,7 +889,7 @@ test "a text that ends too early is an error just after its end" {
   })
 }
 
-test "parsing, writing and decode_value's conversion keep the stack flat at any depth" {
+test "parsing, skipping, writing and value over a Value keep the stack flat at any depth" {
   fn nest(node: Value, level: Int, wrap: fn(Value) -> Value) -> Value {
     case level {
       0 => node
@@ -721,110 +898,108 @@ test "parsing, writing and decode_value's conversion keep the stack flat at any 
   }
   let depth = 100_000
   let arrays = nest(Null, depth, fn(inner) { Array([inner]) })
-  let text = string::repeat("[", depth) + "null" + string::repeat("]", depth)
-  assert to_string(arrays) == text
+  let text = strings::repeat("[", depth) + "null" + strings::repeat("]", depth)
+  assert to_string(from_value(arrays)) == text
   let assert Ok(parsed) = parse_value(text)
-  assert to_string(parsed) == text
-  // success ignores its input, so these two check only the parse and
-  // decode_value's conversion to the raw tree at depth (D-361).
+  assert to_string(from_value(parsed)) == text
+  // `success` skips its input, and `value` reads all of it.
   assert parse(text, decode::success(0)) == Ok(0)
-  assert decode_value(arrays, decode::success(0)) == Ok(0)
-  let open = string::repeat("[", depth)
+  assert decode_value(arrays, value()) == Ok(arrays)
+  let open = strings::repeat("[", depth)
   assert parse_value(open) == Err(Syntax(Position { line: 1, column: depth + 1 }))
+  assert parse(open, decode::success(0)) == Err(Syntax(Position { line: 1, column: depth + 1 }))
   assert parse_value(open + "x") == Err(Syntax(Position { line: 1, column: depth + 1 }))
   let objects = nest(Int(1), 10_000, fn(inner) { Object([("a", Array([inner]))]) })
-  let object_text = string::repeat(r#"{"a":["#, 10_000) + "1" + string::repeat("]}", 10_000)
+  let object_text = strings::repeat(r#"{"a":["#, 10_000) + "1" + strings::repeat("]}", 10_000)
   assert parse_value(object_text) == Ok(objects)
-  assert to_string(objects) == object_text
+  assert to_string(from_value(objects)) == object_text
   // Pretty text grows with the square of the depth, so it is checked less deep.
   let pretty = nest(Int(1), 1000, fn(inner) { Object([("a", Array([inner]))]) })
-  let pretty_text = to_pretty_string(pretty)
-  assert lists::length(string::split(pretty_text, "\n")) == 4001
+  let pretty_text = to_pretty_string(from_value(pretty))
+  assert lists::length(strings::split(pretty_text, "\n")) == 4001
   assert parse_value(pretty_text) == Ok(pretty)
 }
 
 /// Runs `decoder` on a value already parsed or built in the program, with
-/// paths starting at `document` itself (D-361).
+/// paths starting at `document` itself (D-361). It reads `document` as it is,
+/// and writes no text and builds no other tree (D-2876).
 ///
 /// ```cheby
 /// import std::json::decode
 ///
-/// fn year() -> decode::Decoder<Int> {
-///   use found <- decode::field("year", decode::int())
-///   decode::success(found)
-/// }
-/// assert json::decode_value(json::Object([("year", json::Int(1965))]), year()) == Ok(1965)
+/// let year = decode::object1(fn(year) { year }, decode::field("year", decode::int()))
+/// assert json::decode_value(json::Object([("year", json::Int(1965))]), year) == Ok(1965)
 /// let problem = decode::Error { expected: "Int", found: "Float", path: ["year"] }
-/// assert json::decode_value(json::Object([("year", json::Float(1965.0))]), year()) == Err([problem])
+/// assert json::decode_value(json::Object([("year", json::Float(1965.0))]), year) == Err([problem])
 /// ```
 pub fn decode_value<T>(
   document: Value,
   decoder: decode::Decoder<T>,
 ) -> Result<T, List<decode::Error>> {
-  decode::run(decoder, tree::rebuild(document, open_value, tree::Array, tree::Object))
+  case decoder.view(show_value(document)) {
+    scan::Read(decoded, scan::NoErrors, _) => Ok(decoded)
+    scan::Read(_, errors, _) => Err(decode::to_list(errors))
+    scan::Fault(_) => panic as "a view gave a syntax error"
+  }
 }
 
-/// Takes a `Value` apart, for `tree::rebuild`.
-priv fn open_value(node: Value) -> tree::Children<Value, tree::Tree> {
+/// Shows one level of `node` to the decoders, which cannot name `Value`
+/// (D-145, D-361, D-2906).
+priv fn show_value(node: Value) -> tree::View {
   case node {
-    Null => tree::Leaf(tree::Null)
-    Bool(flag) => tree::Leaf(tree::Bool(flag))
-    Int(n) => tree::Leaf(tree::Int(n))
-    Float(x) => tree::Leaf(tree::Float(x))
-    String(text) => tree::Leaf(tree::String(text))
-    Array(items) => tree::Items(items)
-    Object(members) => tree::Members(members)
+    Null => tree::Null
+    Bool(flag) => tree::Bool(flag)
+    Int(n) => tree::Int(n)
+    Float(x) => tree::Float(x)
+    String(text) => tree::String(text)
+    Array(items) => tree::Array(lists::length(items), fn(k) {
+      let assert Some(item) = lists::get(items, k)
+      show_value(item)
+    })
+    Object(members) => tree::Object(
+      lists::length(members),
+      fn(k) {
+        let assert Some((key, _)) = lists::get(members, k)
+        key
+      },
+      fn(k) {
+        let assert Some((_, member)) = lists::get(members, k)
+        show_value(member)
+      },
+    )
   }
 }
 
 /// A decoder that accepts every JSON value and gives it as a `Value`, with
 /// `Null` as its placeholder (D-1087). `std::json::decode` cannot name
-/// `Value` (D-145, D-361), so it is declared here, as a primitive decoder
-/// whose result is the decoded tree rebuilt as a `Value`, the mirror of
-/// `decode_value`'s conversion (D-483).
+/// `Value` (D-145, D-361), so it is declared here. It reads the text as
+/// `parse_value` does.
 ///
 /// ```cheby
 /// import std::json::decode
 ///
-/// fn event() -> decode::Decoder<(String, json::Value)> {
-///   use kind <- decode::field("kind", decode::string())
-///   use data <- decode::field("data", json::value())
-///   decode::success((kind, data))
-/// }
+/// let event = decode::object2(
+///   fn(kind, data) { (kind, data) },
+///   decode::field("kind", decode::string()),
+///   decode::field("data", json::value()),
+/// )
 /// let text = r#"{"kind": "click", "data": {"x": 1, "tags": [true, null]}}"#
 /// let tags = json::Array([json::Bool(True), json::Null])
 /// let data = json::Object([("x", json::Int(1)), ("tags", tags)])
-/// assert json::parse(text, event()) == Ok(("click", data))
+/// assert json::parse(text, event) == Ok(("click", data))
 /// ```
 pub fn value() -> decode::Decoder<Value> {
-  decode::Leaf("Value", Null, fn(_) { True }, to_value)
-}
-
-/// Rebuilds a decoded tree as a `Value`, for `value`.
-priv fn to_value(document: tree::Tree) -> Value {
-  tree::rebuild(document, open_tree, Array, Object)
-}
-
-/// Takes a tree apart, for `tree::rebuild`: the mirror of `open_value`.
-priv fn open_tree(node: tree::Tree) -> tree::Children<tree::Tree, Value> {
-  case node {
-    tree::Null => tree::Leaf(Null)
-    tree::Bool(flag) => tree::Leaf(Bool(flag))
-    tree::Int(n) => tree::Leaf(Int(n))
-    tree::Float(x) => tree::Leaf(Float(x))
-    tree::String(text) => tree::Leaf(String(text))
-    tree::Array(items) => tree::Items(items)
-    tree::Object(members) => tree::Members(members)
+  decode::Decoder {
+    text: fn(data, i) { tree::read(builder(), data, i) },
+    view: fn(shown) { scan::Read(tree::rebuild(shown, builder()), scan::NoErrors, 0) },
+    absent: fn() { Null },
   }
 }
 
 test "value gives Null for a missing field and accepts every kind" {
-  fn extra() -> decode::Decoder<Value> {
-    use found <- decode::field("extra", value())
-    decode::success(found)
-  }
+  let extra = decode::at(["extra"], value())
   let missing = decode::Error { expected: "Field", found: "Nothing", path: ["extra"] }
-  assert parse(r"{}", extra()) == Err(Decode([missing]))
+  assert parse(r"{}", extra) == Err(Decode([missing]))
   let texts = ["null", "false", "-7", "2.5", r#""é""#, r"[[], {}]", r#"{"a": {"a": [1]}, "a": 2}"#]
   lists::each(texts, fn(text) {
     let assert Ok(expected) = parse_value(text)
@@ -837,9 +1012,9 @@ test "value gives Null for a missing field and accepts every kind" {
 
 test "value rebuilds a deep document without growing the stack" {
   let depth = 100_000
-  let text = string::repeat("[", depth) + "null" + string::repeat("]", depth)
+  let text = strings::repeat("[", depth) + "null" + strings::repeat("]", depth)
   let assert Ok(decoded) = parse(text, value())
-  assert to_string(decoded) == text
+  assert to_string(from_value(decoded)) == text
 }
 
 // Errors
@@ -867,7 +1042,7 @@ pub fn show(error: Error) -> String {
   case error {
     Syntax(Position { line, column }) => "invalid JSON at line {line}, column {column}"
     Decode(errors) => {
-      let joined = string::join(lists::map(errors, decode::show), "; ")
+      let joined = strings::join(lists::map(errors, decode::show), "; ")
       "unexpected JSON: {joined}"
     }
   }
@@ -876,15 +1051,47 @@ pub fn show(error: Error) -> String {
 // Tests of `std::json::decode` that need this module.
 
 test "every value that does not fit is reported, in the order visited" {
-  fn pair() -> decode::Decoder<(String, Int)> {
-    use name <- decode::field("name", decode::string())
-    use year <- decode::field("year", decode::int())
-    decode::success((name, year))
-  }
+  let pair = decode::object2(
+    fn(name, year) { (name, year) },
+    decode::field("name", decode::string()),
+    decode::field("year", decode::int()),
+  )
   let name_problem = decode::Error { expected: "String", found: "Int", path: ["name"] }
   let year_problem = decode::Error { expected: "Field", found: "Nothing", path: ["year"] }
   let text = r#"{"year_of_birth": 1920, "name": 42}"#
-  assert parse(text, pair()) == Err(Decode([name_problem, year_problem]))
+  assert parse(text, pair) == Err(Decode([name_problem, year_problem]))
+}
+
+// An author, for the tests of the object decoders below (D-631).
+priv type Author {
+  name: String,
+  born: Int,
+}
+
+priv fn author_decoder() -> decode::Decoder<Author> {
+  decode::object2(
+    fn(name, born) { Author { name, born } },
+    decode::field("name", decode::string()),
+    decode::field("born", decode::int()),
+  )
+}
+
+test "an object decoder reads its fields in any order" {
+  let text = r#"{"born": 1931, "died": 2019, "name": "Toni Morrison"}"#
+  assert parse(text, author_decoder()) == Ok(Author { name: "Toni Morrison", born: 1931 })
+}
+
+test "every field is checked, and the last of repeated members counts" {
+  let name_problem = decode::Error { expected: "String", found: "Int", path: ["name"] }
+  let born_problem = decode::Error { expected: "Field", found: "Nothing", path: ["born"] }
+  assert parse(r#"{"name": 42}"#, author_decoder()) == Err(Decode([name_problem, born_problem]))
+  let twice = r#"{"born": "?", "name": "Homer", "born": 1}"#
+  assert parse(twice, author_decoder()) == Ok(Author { name: "Homer", born: 1 })
+}
+
+test "a value that is not an object is reported once" {
+  let problem = decode::Error { expected: "Object", found: "Array", path: [] }
+  assert parse("[1, 2]", author_decoder()) == Err(Decode([problem]))
 }
 
 // A tree of names and an expression, for the tests of `lazy` below. They
@@ -901,16 +1108,19 @@ priv type Expr {
 
 priv fn named_tree() -> decode::Decoder<Node> {
   let placeholder = Node { name: "", children: [] }
-  use children <- decode::field("children", decode::list(decode::lazy(placeholder, named_tree)))
-  use name <- decode::field("name", decode::string())
-  decode::success(Node { name, children })
+  let children_decoder = decode::list(decode::lazy(placeholder, named_tree))
+  decode::object2(
+    fn(children, name) { Node { name, children } },
+    decode::field("children", children_decoder),
+    decode::field("name", decode::string()),
+  )
 }
 
 priv fn expression() -> decode::Decoder<Expr> {
-  use op <- decode::field("op", decode::string())
+  use op <- decode::then(decode::at(["op"], decode::string()))
   case op {
-    "lit" => decode::field("value", decode::int(), fn(n) { decode::success(Lit(n)) })
-    _ => decode::field("arg", decode::lazy(Lit(0), expression), fn(e) { decode::success(Neg(e)) })
+    "lit" => decode::object1(Lit, decode::field("value", decode::int()))
+    _ => decode::object1(Neg, decode::field("arg", decode::lazy(Lit(0), expression)))
   }
 }
 
@@ -928,7 +1138,7 @@ test "a recursive decoder whose first field recurses terminates with lazy" {
   }
   let open = r#"{"name": "n", "children": ["#
   let leaf_text = r#"{"name": "leaf", "children": []}"#
-  let deep = string::repeat(open, 100) + leaf_text + string::repeat("]}", 100)
+  let deep = strings::repeat(open, 100) + leaf_text + strings::repeat("]}", 100)
   let assert Ok(top) = parse(deep, named_tree())
   assert height(top) == 100
 }
@@ -951,25 +1161,20 @@ priv fn mismatch(expected: String, found: String, path: List<String>) -> decode:
 }
 
 test "the errors of a list of records come in the order visited, with whole paths" {
-  fn author() -> decode::Decoder<String> {
-    use name <- decode::field("name", decode::string())
-    decode::success(name)
-  }
-  fn book() -> decode::Decoder<(String, Int, String)> {
-    use title <- decode::field("title", decode::string())
-    use year <- decode::field("year", decode::int())
-    use tags <- decode::field("tags", decode::list(decode::string()))
-    use name <- decode::field("author", author())
-    decode::success((title, year, string::join([name, ..tags], ", ")))
-  }
-  fn library() -> decode::Decoder<List<(String, Int, String)>> {
-    use books <- decode::field("books", decode::list(book()))
-    decode::success(books)
-  }
+  let author = decode::at(["name"], decode::string())
+  let strings_decoder = decode::list(decode::string())
+  let book = decode::object4(
+    fn(title, year, tags, name) { (title, year, strings::join([name, ..tags], ", ")) },
+    decode::field("title", decode::string()),
+    decode::field("year", decode::int()),
+    decode::field("tags", strings_decoder),
+    decode::field("author", author),
+  )
+  let library = decode::at(["books"], decode::list(book))
   let dune = r#"  {"title": "Dune", "year": 1965, "tags": ["sf"], "author": {"name": "F. H."}}"#
   let one = r#"{"books": ["# + dune + "]}"
-  assert parse(one, library()) == Ok([("Dune", 1965, "F. H., sf")])
-  let text = string::join(
+  assert parse(one, library) == Ok([("Dune", 1965, "F. H., sf")])
+  let text = strings::join(
     [
       r#"{"books": ["#,
       dune + ",",
@@ -992,9 +1197,9 @@ test "the errors of a list of records come in the order visited, with whole path
     mismatch("Object", "Array", ["books", "2", "author"]),
     mismatch("Object", "Int", ["books", "3"]),
   ]
-  let assert Err(error) = parse(text, library())
+  let assert Err(error) = parse(text, library)
   assert error == Decode(errors)
-  let shown = string::join(
+  let shown = strings::join(
     [
       "unexpected JSON: expected String, found Int at books.1.title",
       "expected Int, found String at books.1.year",
@@ -1011,77 +1216,215 @@ test "the errors of a list of records come in the order visited, with whole path
   )
   assert show(error) == shown
   let assert Ok(document) = parse_value(text)
-  assert decode_value(document, library()) == Err(errors)
+  assert decode_value(document, library) == Err(errors)
 }
 
-test "a missing or wrong field gives next its decoder's placeholder" {
-  // `next` fails when it gets the placeholders, which shows what they are.
-  fn checked() -> decode::Decoder<Int> {
-    use title <- decode::field("title", decode::string())
-    use born <- decode::field("born", decode::optional(decode::int()))
-    use year <- decode::field("year", decode::float())
-    use tags <- decode::field("tags", decode::list(decode::string()))
-    case title, born, year, tags {
-      "", None, zero, [] when zero == 0.0 => decode::failure(0, "Missing")
-      "", Some(0), zero, [] when zero == 0.0 => decode::failure(0, "Wrong")
-      _, _, _, _ => decode::success(1)
-    }
-  }
+// What `decoder` gives for `text`, a placeholder where it records errors.
+// It is named in the tests below, so user builds do not report it unused
+// (D-631).
+priv fn given<T>(text: String, decoder: decode::Decoder<T>) -> T {
+  let assert scan::Read(found, _, _) = decode::read_document(decoder, bytes::from_string(text))
+  found
+}
+
+test "a missing or wrong field gives build its decoder's placeholder" {
+  let int_or_null = decode::optional(decode::int())
+  let strings_decoder = decode::list(decode::string())
+  let checked = decode::object4(
+    fn(title, born, year, tags) { (title, born, year, tags) },
+    decode::field("title", decode::string()),
+    decode::field("born", int_or_null),
+    decode::field("year", decode::float()),
+    decode::field("tags", strings_decoder),
+  )
   let full = r#"{"title": "Dune", "born": 1920, "year": 1965, "tags": []}"#
-  assert parse(full, checked()) == Ok(1)
+  assert parse(full, checked) == Ok(("Dune", Some(1920), 1965.0, []))
   let missing = [
     mismatch("Field", "Nothing", ["title"]),
     mismatch("Field", "Nothing", ["born"]),
     mismatch("Field", "Nothing", ["year"]),
     mismatch("Field", "Nothing", ["tags"]),
-    mismatch("Missing", "Object", []),
   ]
-  assert parse(r#"{"other": 1}"#, checked()) == Err(Decode(missing))
+  assert parse(r#"{"other": 1}"#, checked) == Err(Decode(missing))
+  // A missing field gives what its decoder gives for `null` (D-401).
+  assert given(r#"{"other": 1}"#, checked) == ("", None, 0.0, [])
   let wrong = [
     mismatch("String", "Int", ["title"]),
     mismatch("Int", "String", ["born"]),
     mismatch("Float", "Null", ["year"]),
     mismatch("Array", "Int", ["tags"]),
-    mismatch("Wrong", "Object", []),
   ]
   let text = r#"{"title": 1, "born": "x", "year": null, "tags": 5}"#
-  assert parse(text, checked()) == Err(Decode(wrong))
-  let not_object = [mismatch("Object", "Bool", []), mismatch("Missing", "Bool", [])]
-  assert parse("true", checked()) == Err(Decode(not_object))
+  assert parse(text, checked) == Err(Decode(wrong))
+  assert given(text, checked) == ("", Some(0), 0.0, [])
+  assert parse("true", checked) == Err(Decode([mismatch("Object", "Bool", [])]))
+  assert given("true", checked) == ("", None, 0.0, [])
 }
 
 test "optional_field gives its default for a missing key or a value that is not an object" {
-  fn count() -> decode::Decoder<Int> {
-    use n <- decode::optional_field("n", 5, decode::int())
-    case n {
-      5 => decode::failure(0, "Default")
-      0 => decode::failure(0, "Placeholder")
-      _ => decode::success(n)
+  let count = decode::object1(fn(n) { n }, decode::optional_field("n", 5, decode::int()))
+  assert parse(r#"{"n": 7}"#, count) == Ok(7)
+  assert parse(r"{}", count) == Ok(5)
+  assert parse("[1]", count) == Err(Decode([mismatch("Object", "Array", [])]))
+  assert given("[1]", count) == 5
+  assert parse(r#"{"n": "x"}"#, count) == Err(Decode([mismatch("Int", "String", ["n"])]))
+  assert given(r#"{"n": "x"}"#, count) == 0
+  assert parse(r#"{"n": null}"#, count) == Err(Decode([mismatch("Int", "Null", ["n"])]))
+}
+
+test "the last of a repeated key counts, and the errors before it are dropped" {
+  let numbers = decode::list(decode::int())
+  let pair = decode::object2(
+    fn(a, b) { (a, b) },
+    decode::field("a", decode::int()),
+    decode::optional_field("b", [], numbers),
+  )
+  assert parse(r#"{"a": "x", "b": ["y"], "a": 3, "b": [4]}"#, pair) == Ok((3, [4]))
+  let last = [mismatch("Int", "Null", ["a"]), mismatch("Int", "Bool", ["b", "1"])]
+  let text = r#"{"b": [true], "a": 1, "a": null, "b": [1, true]}"#
+  assert parse(text, pair) == Err(Decode(last))
+  let assert Ok(document) = parse_value(text)
+  assert decode_value(document, pair) == Err(last)
+}
+
+test "an object's members come in any order, with keys escaped and others skipped" {
+  let decoder = decode::object3(
+    fn(a, b, c) { (a, b, c) },
+    decode::field("a", decode::int()),
+    decode::field("b\"", decode::string()),
+    decode::field("é", decode::bool()),
+  )
+  let texts = [
+    r#"{"a":1,"b\"":"x","é":true}"#,
+    r#" { "é" : true , "a" : 1 , "b\"" : "x" } "#,
+    r#"{"\u00e9":true,"skip":[{"a":[2,{}]},"\"}",-1.5e3,null],"\u0061":1,"b\u0022":"x"}"#,
+    r#"{"ab":2,"":3,"a":1,"\\u0061":4,"b":5,"b\"":"x","é":true,"A":6}"#,
+  ]
+  lists::each(texts, fn(text) {
+    assert (text, parse(text, decoder)) == (text, Ok((1, "x", True)))
+    let assert Ok(document) = parse_value(text)
+    assert (text, decode_value(document, decoder)) == (text, Ok((1, "x", True)))
+  })
+}
+
+// Checks that `decoder` gives, for each of `texts`, the syntax error that
+// `parse_value` gives. It is named in a test, so user builds do not report
+// it unused (D-631).
+priv fn check_faults<T>(name: String, texts: List<String>, decoder: decode::Decoder<T>) {
+  lists::each(texts, fn(text) {
+    let assert Err(expected) = parse_value(text)
+    let found = case parse(text, decoder) {
+      Ok(_) => None
+      Err(error) => Some(error)
     }
-  }
-  assert parse(r#"{"n": 7}"#, count()) == Ok(7)
-  assert parse(r"{}", count()) == Err(Decode([mismatch("Default", "Object", [])]))
-  let not_object = [mismatch("Object", "Array", []), mismatch("Default", "Array", [])]
-  assert parse("[1]", count()) == Err(Decode(not_object))
-  let wrong = [mismatch("Int", "String", ["n"]), mismatch("Placeholder", "Object", [])]
-  assert parse(r#"{"n": "x"}"#, count()) == Err(Decode(wrong))
-  let null = [mismatch("Int", "Null", ["n"]), mismatch("Placeholder", "Object", [])]
-  assert parse(r#"{"n": null}"#, count()) == Err(Decode(null))
-  assert parse(r#"{"n": "x", "n": 3}"#, count()) == Ok(3)
+    assert (name, text, found) == (name, text, Some(expected))
+  })
+}
+
+test "a syntax error is where parse_value finds it, whatever the decoder" {
+  let texts = [
+    "",
+    "[",
+    r"{",
+    r#"{"a""#,
+    r#"{"a":"#,
+    r#"{"a":1"#,
+    r#"{"a":1,"#,
+    r#"{"a":1,}"#,
+    r#"{"a":1 "b":2}"#,
+    r"{a:1}",
+    r#"{"a\q":1}"#,
+    r#"{"b":[1,{"c":tru}],"a":1}"#,
+    r#"{"b":{"c":01},"a":1}"#,
+    r#"{"b":"\ud800"}"#,
+    r#"{"a":1]"#,
+    r#"{"a":1}}"#,
+    r#"{"a":-}"#,
+    r#"{"a":1.}"#,
+    r#"{"a":"x}"#,
+    "[1,2",
+    "[1,,2]",
+    "[1}",
+    "[1] 2",
+    "nul",
+    "-",
+    "1.5e",
+  ]
+  let int_a = decode::at(["a"], decode::int())
+  check_faults("at", texts, int_a)
+  check_faults("list", texts, decode::list(decode::int()))
+  check_faults("pairs", texts, decode::pairs(decode::int()))
+  check_faults("string", texts, decode::string())
+  check_faults("int", texts, decode::int())
+  check_faults("float", texts, decode::float())
+  check_faults("bool", texts, decode::bool())
+  check_faults("optional", texts, decode::optional(decode::int()))
+  check_faults("success", texts, decode::success(1))
+  check_faults("failure", texts, decode::failure(1, "One"))
+  check_faults("value", texts, value())
+  check_faults("then", texts, decode::then(decode::int(), decode::success))
+  check_faults("one_of", texts, decode::one_of(decode::int(), [int_a]))
+  check_faults("map2", texts, decode::map2(int_a, decode::int(), fn(a, b) { (a, b) }))
+}
+
+// Checks that `decoder` gives the same over each of `texts` as over the
+// `Value` it holds. It is named in a test, so user builds do not report it
+// unused (D-631).
+priv fn check_views<T>(name: String, texts: List<String>, decoder: decode::Decoder<T>) {
+  lists::each(texts, fn(text) {
+    let assert Ok(document) = parse_value(text)
+    let over_text = case parse(text, decoder) {
+      Ok(found) => Ok(found)
+      Err(Decode(errors)) => Err(errors)
+      Err(Syntax(_)) => Err([])
+    }
+    assert (name, text, decode_value(document, decoder)) == (name, text, over_text)
+  })
+}
+
+test "a decoder gives the same over a Value as over the text" {
+  let texts = [
+    "null",
+    "true",
+    "-7",
+    "2.5",
+    r#""x""#,
+    "[]",
+    "[1, null]",
+    r"{}",
+    r#"{"a": 1, "b": [2]}"#,
+    r#"{"b": [2, "x"], "a": "y"}"#,
+  ]
+  let a = decode::field("a", decode::optional(decode::int()))
+  let b = decode::optional_field("b", [], decode::list(decode::float()))
+  check_views("object2", texts, decode::object2(fn(x, y) { (x, y) }, a, b))
+  let int_or_null = decode::optional(decode::int())
+  check_views("list", texts, decode::list(int_or_null))
+  check_views("pairs", texts, decode::pairs(decode::int()))
+  check_views("string", texts, decode::string())
+  check_views("int", texts, decode::int())
+  check_views("float", texts, decode::float())
+  check_views("bool", texts, decode::bool())
+  check_views("success", texts, decode::success(1))
+  check_views("failure", texts, decode::failure(1, "One"))
+  check_views("value", texts, value())
+  check_views("lazy", texts, decode::lazy(0, decode::int))
+  check_views("then", texts, decode::then(decode::float(), decode::success))
+  let either = decode::one_of(decode::map(decode::int(), ints::show), [decode::string()])
+  check_views("one_of", texts, either)
 }
 
 test "an error equal to one already recorded is dropped" {
-  fn twice() -> decode::Decoder<(Int, Int)> {
-    use a <- decode::field("a", decode::int())
-    use b <- decode::field("a", decode::int())
-    decode::success((a, b))
-  }
-  assert parse(r"{}", twice()) == Err(Decode([mismatch("Field", "Nothing", ["a"])]))
-  assert parse(r#"{"a": "x"}"#, twice()) == Err(Decode([mismatch("Int", "String", ["a"])]))
-  let ints = decode::pairs(decode::int())
-  assert parse(r#"{"k": "x", "k": "y"}"#, ints) == Err(Decode([mismatch("Int", "String", ["k"])]))
+  let a = decode::at(["a"], decode::int())
+  let twice = decode::map2(a, a, fn(x, y) { (x, y) })
+  assert parse(r"{}", twice) == Err(Decode([mismatch("Field", "Nothing", ["a"])]))
+  assert parse(r#"{"a": "x"}"#, twice) == Err(Decode([mismatch("Int", "String", ["a"])]))
+  let numbers = decode::pairs(decode::int())
+  assert parse(r#"{"k": "x", "k": "y"}"#, numbers) == Err(Decode([
+    mismatch("Int", "String", ["k"]),
+  ]))
   let two = [mismatch("Int", "String", ["k"]), mismatch("Int", "Null", ["k"])]
-  assert parse(r#"{"k": "x", "j": 1, "k": null}"#, ints) == Err(Decode(two))
+  assert parse(r#"{"k": "x", "j": 1, "k": null}"#, numbers) == Err(Decode(two))
 }
 
 test "nested lists and pairs add each index and key to the path" {
@@ -1101,7 +1444,7 @@ test "nested lists and pairs add each index and key to the path" {
   ]
   let assert Err(error) = parse(r#"{"k": [1, "x"], "": 2, "a.b": [true]}"#, groups)
   assert error == Decode(members)
-  let shown = string::join(
+  let shown = strings::join(
     [
       "unexpected JSON: expected Int, found String at k.1",
       "expected Array, found Int at ",
@@ -1114,8 +1457,8 @@ test "nested lists and pairs add each index and key to the path" {
 
 test "float and int read the numbers parse_value reads" {
   assert parse("-9007199254740991", decode::float()) == Ok(-9_007_199_254_740_991.0)
-  let floats = decode::list(decode::float())
-  assert parse("[1, 2.5, -0, 1e400]", floats) == Ok([1.0, 2.5, 0.0, float::infinity])
+  let float_list = decode::list(decode::float())
+  assert parse("[1, 2.5, -0, 1e400]", float_list) == Ok([1.0, 2.5, 0.0, floats::infinity])
   assert parse("-0", decode::int()) == Ok(0)
   assert parse("-9007199254740991", decode::int()) == Ok(-9_007_199_254_740_991)
   let problem = decode::Error { expected: "Int", found: "Float", path: [] }
@@ -1124,6 +1467,6 @@ test "float and int read the numbers parse_value reads" {
 
 @target(native)
 test "decode_value passes an Int outside the safe range to int and float" {
-  assert decode_value(Int(int::max_safe + 2), decode::int()) == Ok(int::max_safe + 2)
-  assert decode_value(Int(int::max_safe + 2), decode::float()) == Ok(9_007_199_254_740_992.0)
+  assert decode_value(Int(ints::max_safe + 2), decode::int()) == Ok(ints::max_safe + 2)
+  assert decode_value(Int(ints::max_safe + 2), decode::float()) == Ok(9_007_199_254_740_992.0)
 }

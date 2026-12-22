@@ -71,7 +71,8 @@
 //!   built with `sql::int`, `sql::ints`, `sql::text` and so on, and
 //!   `sql::ints` is the JSON array that `json_each` reads.
 //!   `sql::script` runs several statements without parameters.
-//! - `sql::decode` reads rows the way `std::json::decode` reads objects:
+//! - `sql::decode` reads rows with decoders, as `std::json::decode` reads
+//!   values:
 //!   `decode::column(name, decoder)`, `int`, `text`, `nullable`,
 //!   `success` and `failure`.
 

@@ -8,12 +8,9 @@
 
 import std::json::tree
 
-pub fn kind_of(text: String) -> String {
-  let parsed = tree::parse(text)
-  //                 ^ definition
-  case parsed {
-    Ok(value) => tree::kind(value)
-    //                 ^ definition
-    Err(_) => "none"
-  }
+pub fn kind_of(n: Int) -> String {
+  let shown = tree::Int(n)
+  //                ^ definition
+  tree::kind(shown)
+  //    ^ definition
 }

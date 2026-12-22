@@ -5,7 +5,8 @@ decoders, measured on cheby-compare's `json_roundtrip` against Rust's
 `serde_json`. F3.2 chose from these numbers (D-2871 to D-2878).
 
 It is a package outside std, and nothing in the workspace builds or tests
-it. It reads std only through its public API.
+it. It reads std only through its public API, the one from before F4, so it
+builds with a toolchain from before that package (D-2911).
 
 ## The prototypes
 

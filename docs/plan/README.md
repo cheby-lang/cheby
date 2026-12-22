@@ -877,6 +877,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2884 | F16: a proof leaves nothing out while it may assume an `ensures` clause that a tail call skips and that is not proved |
 | D-2885 | F16: proved checks are part of the build cache's keys, and the cache keeps the solver's answers |
 | D-2890 | F16: the tests that need Z3 fail in CI when it is missing |
+| D-2905    | F4: object decoders compare keys in place with the kernel `bytes::equals_range`                                  |
+| D-2906    | F4: `std::json::scan` reads JSON text; `decode_value` reads a `Value` through views of one level                 |
+| D-2907    | F4: `xtask/gen/json_object.mjs` writes `object1` to `object8`                                                    |
+| D-2908    | F4: a syntax error still wins, but functions given to a decoder may have run before it                           |
+| D-2909    | F4: `http::json` and `uuid::to_json` use `json::Json`                                                            |
+| D-2911    | F4: `json_roundtrip` before and after the redesign, against Rust                                                 |
 
 ## Open questions
 

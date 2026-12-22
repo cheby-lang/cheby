@@ -1,4 +1,4 @@
-//! Reads rows the way `std::json::decode` reads objects: each `use` reads one
+//! Reads rows with decoders, as `std::json::decode` reads values: each `use` reads one
 //! column by its name and checks its type.
 
 import std::list
