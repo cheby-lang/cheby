@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; refined by D-2560 and D-2562
 date: 2026-10-04
 log: D-321
 ---

@@ -871,6 +871,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2877    | F3.2: `object8` is the largest, and `decode::map2` joins the object decoders of a larger record                  |
 | D-2878    | F3.2: "Generate JSON functions" writes object decoders                                                           |
 | D-2879 | `cheby verify` turns off Z3's nlsat, so every query ends on its limit of steps, and a time limit only guards against a fault |
+| D-2905    | F4: object decoders compare keys in place with the kernel `bytes::equals_range`                                  |
+| D-2906    | F4: `std::json::scan` reads JSON text; `decode_value` reads a `Value` through views of one level                 |
+| D-2907    | F4: `xtask/gen/json_object.mjs` writes `object1` to `object8`                                                    |
+| D-2908    | F4: a syntax error still wins, but functions given to a decoder may have run before it                           |
+| D-2909    | F4: `http::json` and `uuid::to_json` use `json::Json`                                                            |
+| D-2911    | F4: `json_roundtrip` before and after the redesign, against Rust                                                 |
 
 ## Open questions
 
