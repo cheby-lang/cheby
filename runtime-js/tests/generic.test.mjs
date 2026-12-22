@@ -5,7 +5,9 @@ import { test } from "node:test";
 import {
   $Desc, $Dyn, $err, $Ext, $F32, $Float, $layout, $Nominal, $None, $ok, $some, $T2, $type,
 } from "../rt.mjs";
-import { $compareText, $debug, $equal, $hash, $hashUnder } from "../generic.mjs";
+import {
+  $compareText, $debug, $equal, $fnWrap, $fnWrapped, $hash, $hashUnder,
+} from "../generic.mjs";
 import { $HashKey, $hashInt, $hashString, $hashing, $setHashKey } from "../hash.mjs";
 import { $listOf } from "../list.mjs";
 import { $mapOf, $setOf } from "../map.mjs";
@@ -237,4 +239,16 @@ test("the hash key can be changed", () => {
   assert.equal($hashing.key, a);
   assert.equal($hash("x"), $hashUnder("x", a));
   assert.equal($setHashKey(before), a);
+});
+
+test("a wrapper is found by its tag through the wrappers around a value (D-2822)", () => {
+  const f = (x) => x * 2;
+  assert.equal($fnWrapped(f, "fn(app::Port{_})"), false);
+  const a = $fnWrap((x) => f(x), f, "fn(app::Port{_})");
+  assert.equal(a(3), 6);
+  assert.equal($fnWrapped(a, "fn(app::Port{_})"), true);
+  assert.equal($fnWrapped(a, "fn(app::Small{_})"), false);
+  const b = $fnWrap((x) => a(x), a, "fn(app::Small{_})");
+  assert.equal($fnWrapped(b, "fn(app::Port{_})"), true);
+  assert.equal($fnWrapped(b, "fn(app::Small{_})"), true);
 });
