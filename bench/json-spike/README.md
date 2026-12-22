@@ -109,6 +109,25 @@ The `value-` variants decode a `json::Value` that `json::parse_value`
 read once before the passes, so they are `json::decode_value` today, B
 over the tree, and B or A through the text that `json::to_string` writes.
 
+### A quiet rerun
+
+The main session ran the core variants again on the same machine after
+the agents' builds had ended, with a load average near 1: 7 interleaved
+rounds of 9 passes each. The ranges are tight, and B's lead holds:
+
+| Variant      | Wall, median | Wall, min-max | Allocations | Peak RSS |
+| ------------ | ------------ | ------------- | ----------- | -------- |
+| std          | 7.11 s       | 7.05-7.16 s   | 123.0 M     | 181 MB   |
+| a            | 6.88 s       | 6.78-6.93 s   | 124.8 M     | 114 MB   |
+| kernel-a     | 6.24 s       | 6.22-6.30 s   | 114.4 M     | 116 MB   |
+| b            | 4.92 s       | 4.87-4.99 s   | 54.1 M      | 118 MB   |
+| kernel-b     | 4.61 s       | 4.56-4.64 s   | 51.8 M      | 114 MB   |
+| value-std    | 15.25 s      | 15.19-15.49 s | 226.5 M     | 372 MB   |
+| value-b-tree | 4.22 s       | 4.17-4.27 s   | 64.1 M      | 216 MB   |
+
+B takes 28% less time than A and 26% less with kernels, and makes less
+than half its allocations, so the choice of D-2874 and D-2876 stands.
+
 ### The roundtrip, all 12 rounds
 
 The load of the later rounds made every time 1.5 to 3 times longer, and

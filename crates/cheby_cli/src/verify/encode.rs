@@ -405,7 +405,11 @@ impl Facts {
                     Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Invariant(_)) => {
                         vec![body.value]
                     }
-                    Some(thir::CheckOf::Requires(_)) => Vec::new(),
+                    // An interface's checks are proved with the pairs of
+                    // types and interfaces, which come later (D-2576).
+                    Some(thir::CheckOf::Requires(_) | thir::CheckOf::Interface { .. }) => {
+                        Vec::new()
+                    }
                     None => match body.exprs.get(body.value).map(|e| &e.kind) {
                         Some(ExprKind::Contracted { contract, .. }) => contract
                             .requires
@@ -706,7 +710,9 @@ pub(crate) fn obligations<'p>(
     let result = match &f.check_of {
         None => encoder.function_body(f),
         Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Invariant(_)) => encoder.check_body(f),
-        Some(thir::CheckOf::Requires(_)) => Ok(()),
+        // A call through a bound or `dyn` is an unknown value here, so an
+        // interface's checks state no obligation of their own (D-2576).
+        Some(thir::CheckOf::Requires(_) | thir::CheckOf::Interface { .. }) => Ok(()),
     };
     if let Err(why) = result {
         let span = f.span;

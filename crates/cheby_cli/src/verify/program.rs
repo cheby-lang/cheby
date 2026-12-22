@@ -59,6 +59,9 @@ impl<'a> Program<'a> {
                             program.ctor_checks.insert(*ctor, f);
                         }
                     }
+                    // Calls through a bound or `dyn` are unknown values, so
+                    // nothing looks an interface's checks up (D-2576).
+                    Some(CheckOf::Interface { .. }) => {}
                     None => {
                         program.fns.insert(f.def, f);
                     }

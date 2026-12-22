@@ -801,3 +801,52 @@ fn main() {
     );
     assert!(!stderr.contains("divide"), "{stderr}");
 }
+
+/// An interface whose functions carry contracts verifies beside them: a
+/// call through a bound is an unknown value, and the interface's own
+/// checks state no obligation until the pairs of types and interfaces are
+/// proved (D-2576, D-2861).
+// @decisions: D-2576, D-2861
+#[test]
+fn an_interface_with_contracts_states_no_obligation_of_its_own() {
+    let main = "//! An interface with a contract, a type that meets it, and a call through a bound.
+
+/// A value with a size.
+interface Size {
+  fn size(value: Self) -> Int
+    ensures n => n >= 0
+}
+
+/// A count, never below zero here.
+type Count {
+  Count(Int)
+}
+
+fn size(value: Count) -> Int {
+  let Count(n) = value
+  case {
+    n < 0 => 0
+    _ => n
+  }
+}
+
+/// The size of `value`, through its bound.
+fn measure<T: Size>(value: T) -> Int {
+  Size::size(value)
+}
+
+fn main() {
+  let _ = measure(Count(3))
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        "verify `app` at the first level: 0 proved, 0 disproved, 0 not proved\n"
+    );
+    assert_eq!(status, Some(0));
+}
