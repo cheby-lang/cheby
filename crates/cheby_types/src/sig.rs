@@ -291,8 +291,8 @@ impl<'a> SigCx<'a> {
         let initializer = self.constructor(item.attrs.initializer);
         let call_site = self.constructor(item.attrs.call_site);
         let contract = self.contract_sig(decl, item);
-        // A function whose result is checked is called through the body
-        // that checks it, never its kernel (D-2769).
+        // A function whose result is checked or wrapped is called through
+        // the body that does so, never its kernel (D-2769, D-2820).
         let ret_refined = match decl.ret_type().and_then(RetType::ty) {
             Some(ty) => {
                 crate::refine::shape_of(self.input, ty, &self.input.resolved.sig_paths)?.is_some()
@@ -440,25 +440,47 @@ impl<'a> SigCx<'a> {
             .tree
             .node(item.node)
             .ok_or_else(|| Ice::new("a constructor without a node"))?;
-        let fields = if let Some(variant) = Variant::cast(node) {
+        let (fields, written) = if let Some(variant) = Variant::cast(node) {
             match variant.fields() {
-                None => CtorFields::Unit,
+                None => (CtorFields::Unit, Vec::new()),
                 Some(VariantFields::Positional(list)) => {
                     let mut tys = Vec::new();
+                    let mut written = Vec::new();
                     for field in list.types() {
                         tys.push(self.lower(Some(field))?);
+                        written.push(Some(field));
                     }
-                    CtorFields::Positional(tys.into())
+                    (CtorFields::Positional(tys.into()), written)
                 }
-                Some(VariantFields::Record(list)) => self.named_fields(list)?,
+                Some(VariantFields::Record(list)) => {
+                    let written = list.fields().map(|f| f.ty()).collect();
+                    (self.named_fields(list)?, written)
+                }
             }
         } else if let Some(list) = RecordFieldList::cast(node) {
             // The single-variant shorthand (§4.3.3, D-082).
-            self.named_fields(list)?
+            let written = list.fields().map(|f| f.ty()).collect();
+            (self.named_fields(list)?, written)
         } else {
             return Err(Ice::new("a constructor's node is not a variant"));
         };
-        Ok(ItemSig::Ctor(CtorSig { ty, tag, fields }))
+        // The fields whose function values a construction wraps (D-2820).
+        let mut wraps = Vec::new();
+        for (i, ty) in (0_u32..).zip(written) {
+            let Some(ty) = ty else { continue };
+            if let Some(wrap) =
+                crate::refine::shape_of(self.input, ty, &self.input.resolved.sig_paths)?
+                    .and_then(|shape| shape.wrap_part())
+            {
+                wraps.push((i, wrap));
+            }
+        }
+        Ok(ItemSig::Ctor(CtorSig {
+            ty,
+            tag,
+            fields,
+            wraps: wraps.into(),
+        }))
     }
 
     fn named_fields(&mut self, list: RecordFieldList<'_>) -> Result<CtorFields, Ice> {

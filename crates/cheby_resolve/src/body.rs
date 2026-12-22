@@ -129,14 +129,15 @@ fn refinement_checks(
                 let refined_params = f
                     .params()
                     .filter_map(Param::ty)
-                    .any(|ty| names_refined(input, module, ty, &mut Vec::new()));
+                    .any(|ty| names_refined(input, module, ty, false, &mut Vec::new()));
                 // The result of an `@external` function is checked against
                 // the refined aliases of its return type, in a body of its
-                // parameters (D-2769, D-2772).
+                // parameters (D-2769, D-2772), and its function values are
+                // wrapped there (D-2820).
                 let refined_result = f.body().is_none()
                     && f.ret_type()
                         .and_then(RetType::ty)
-                        .is_some_and(|ty| names_refined(input, module, ty, &mut Vec::new()));
+                        .is_some_and(|ty| names_refined(input, module, ty, true, &mut Vec::new()));
                 if (refined_params || refined_result) && !module.bodies.contains_key(&index) {
                     let mut cx = Cx::new(input, module, diags);
                     cx.enter_body();
@@ -180,7 +181,7 @@ fn refinement_checks(
                 };
                 if !fields
                     .into_iter()
-                    .any(|ty| names_refined(input, module, ty, &mut Vec::new()))
+                    .any(|ty| names_refined(input, module, ty, false, &mut Vec::new()))
                 {
                     continue;
                 }
@@ -219,12 +220,15 @@ fn refinement_checks(
 }
 
 /// Whether the written type `ty` names a refined alias, directly or
-/// through other aliases (D-2523). `seen` holds this module's aliases
-/// already walked, which also stops a cycle, reported elsewhere.
+/// through other aliases (D-2523): outside its function types, whose
+/// refined aliases a wrapper checks, unless `in_fns` (D-2820). `seen`
+/// holds this module's aliases already walked, which also stops a cycle,
+/// reported elsewhere.
 fn names_refined(
     input: &ResolveInput<'_>,
     module: &ResolvedModule,
     ty: Type<'_>,
+    in_fns: bool,
     seen: &mut Vec<DefIndex>,
 ) -> bool {
     let root = ty.syntax().id();
@@ -237,7 +241,8 @@ fn names_refined(
         let mut up = node.parent();
         let mut inside_fn = false;
         while let Some(parent) = up {
-            inside_fn |= matches!(parent.kind(), SyntaxKind::FN_TYPE | SyntaxKind::DYN_TYPE);
+            inside_fn |= parent.kind() == SyntaxKind::DYN_TYPE
+                || (!in_fns && parent.kind() == SyntaxKind::FN_TYPE);
             if parent.id() == root {
                 break;
             }
@@ -263,7 +268,7 @@ fn names_refined(
             if decl.refinement().is_some()
                 || decl
                     .ty()
-                    .is_some_and(|inner| names_refined(input, module, inner, seen))
+                    .is_some_and(|inner| names_refined(input, module, inner, in_fns, seen))
             {
                 return true;
             }
@@ -271,7 +276,11 @@ fn names_refined(
             sig: cheby_iface::ItemSig::Alias(alias),
             ..
         }) = input.deps.item(def)
-            && (alias.refinement.is_some() || !alias.refined.is_empty())
+            && (alias.refinement.is_some()
+                || alias
+                    .shape
+                    .as_ref()
+                    .is_some_and(|shape| shape.checks() || (in_fns && shape.wraps())))
         {
             return true;
         }

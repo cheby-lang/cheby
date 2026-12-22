@@ -163,6 +163,7 @@ impl Compare<'_> {
             (Refine::Named { def: x, args: xa }, Refine::Named { def: y, args: ya }) => {
                 self.def(*x, *y) && all(xa, ya)
             }
+            (Refine::Fn(x), Refine::Fn(y)) => all(x, y),
             _ => false,
         }
     }
@@ -262,6 +263,11 @@ impl Compare<'_> {
                         }
                         _ => false,
                     }
+                    && a.wraps.len() == b.wraps.len()
+                    && a.wraps
+                        .iter()
+                        .zip(b.wraps.iter())
+                        .all(|(x, y)| x.0 == y.0 && self.refine(&x.1, &y.1))
             }
             (ItemSig::Alias(a), ItemSig::Alias(b)) => {
                 self.generics(&a.generics, &b.generics)

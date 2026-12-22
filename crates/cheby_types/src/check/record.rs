@@ -419,11 +419,16 @@ impl BodyCx<'_> {
             }
             self.report(diag);
         }
+        // A field whose written type wraps a function value (D-2820).
+        let mut wrapped = Vec::with_capacity(fields.len());
+        for (index, value) in fields {
+            wrapped.push((index, self.wrapped_field(info.def, index, value, span)?));
+        }
         let id = self.push(
             ExprKind::Record {
                 ctor: info.def,
                 ty_args: Box::new([]),
-                fields: fields.into(),
+                fields: wrapped.into(),
             },
             ty,
             span,
@@ -588,6 +593,8 @@ impl BodyCx<'_> {
         };
         let mut fields: Vec<UpdateField> = Vec::new();
         let mut seen: Vec<(Vec<&str>, Span)> = Vec::new();
+        // Where a wrapper made for a field fails: the update (D-2821).
+        let update = span;
         for field in rec.fields() {
             let path: Vec<ast::Ident<'_>> = field.path().collect();
             let Some(span) = field_path_span(field) else {
@@ -612,6 +619,18 @@ impl BodyCx<'_> {
             let value = self.field_value(field, Some(&expected))?;
             if clash {
                 continue;
+            }
+            // A field whose written type wraps a function value, in the
+            // last step's constructors (D-2820).
+            let mut value = value;
+            if let Some(last) = steps.last() {
+                for &(ctor, index) in last.iter() {
+                    let wrapped = self.wrapped_field(ctor, index, value, update)?;
+                    if wrapped != value {
+                        value = wrapped;
+                        break;
+                    }
+                }
             }
             let mut steps = steps.into_iter();
             let index_per_ctor = steps

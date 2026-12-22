@@ -15,9 +15,16 @@ use rustc_hash::FxHashMap;
 
 use crate::{DefId, Ice, ParamIdx, Ty, TyInterner, TyKind, builtin};
 
+/// How many shapes of named values one wrapping builds again, at most
+/// (D-2823): a type that grows through polymorphic recursion, such as a
+/// field `Nested<List<T>>` of `Nested<T>`, has a new shape at every level,
+/// and its levels past this many keep their function values as they are.
+pub const REBUILD_SHAPES: usize = 64;
+
 /// The checks of a value against a written type that names refined
-/// aliases (D-2523, D-2524, D-2718). A shape holds only what checks
-/// something: a part that checks nothing is `None`.
+/// aliases (D-2523, D-2524, D-2718), and the function types in it whose
+/// values are wrapped (D-2525, D-2819). A shape holds only what checks or
+/// wraps something: a part that does neither is `None`.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Refine {
     /// Type parameter `ParamIdx` of the alias whose definition this shape
@@ -48,6 +55,12 @@ pub enum Refine {
         def: DefId,
         args: Box<[Option<Refine>]>,
     },
+    /// A function type with a refined alias among its parameter types: a
+    /// value that crosses it is wrapped in a closure that checks each
+    /// argument against its parameter's shape, then tail-calls the value
+    /// (D-2525, D-2819). One entry per parameter, `None` for one that
+    /// checks nothing. The result type is not the wrapper's to check.
+    Fn(Box<[Option<Refine>]>),
 }
 
 impl Refine {
@@ -90,6 +103,16 @@ impl Refine {
         })
     }
 
+    /// A function type whose parameters check `params`, or nothing to
+    /// wrap (D-2819).
+    #[must_use]
+    pub fn fun(params: Vec<Option<Self>>) -> Option<Self> {
+        params
+            .iter()
+            .any(Option::is_some)
+            .then(|| Self::Fn(params.into()))
+    }
+
     /// The refined alias `alias` whose definition checks `inner`.
     #[must_use]
     pub fn check(alias: DefId, inner: Option<Self>) -> Self {
@@ -123,6 +146,89 @@ impl Refine {
                 *def,
                 inner.iter().map(|e| e.as_ref().and_then(sub)).collect(),
             ),
+            Self::Fn(params) => {
+                Self::fun(params.iter().map(|p| p.as_ref().and_then(sub)).collect())
+            }
+        }
+    }
+
+    /// Whether a value that crosses this shape is checked where it
+    /// crosses: a refined alias stands outside every function type's
+    /// parameters, whose checks are the wrapper's (D-2819).
+    #[must_use]
+    pub fn checks(&self) -> bool {
+        match self {
+            Self::Param(_) | Self::Fn(_) => false,
+            Self::Check { .. } => true,
+            Self::List(inner) | Self::Set(inner) => inner.checks(),
+            Self::Map { key, value } => {
+                [key, value].into_iter().flatten().any(|part| part.checks())
+            }
+            Self::Tuple(elems) | Self::Named { args: elems, .. } => {
+                elems.iter().flatten().any(Self::checks)
+            }
+        }
+    }
+
+    /// Whether a value that crosses this shape is wrapped: a function type
+    /// with a refined alias among its parameter types stands in it
+    /// (D-2525, D-2819).
+    #[must_use]
+    pub fn wraps(&self) -> bool {
+        match self {
+            Self::Param(_) => false,
+            Self::Fn(_) => true,
+            Self::Check { inner, .. } => inner.as_deref().is_some_and(Self::wraps),
+            Self::List(inner) | Self::Set(inner) => inner.wraps(),
+            Self::Map { key, value } => [key, value].into_iter().flatten().any(|part| part.wraps()),
+            Self::Tuple(elems) | Self::Named { args: elems, .. } => {
+                elems.iter().flatten().any(Self::wraps)
+            }
+        }
+    }
+
+    /// The checks of this shape that the place itself makes, without the
+    /// function types, whose wrappers check their parameters: what the walk
+    /// of D-2524 visits. `None` when nothing is left.
+    #[must_use]
+    pub fn check_part(&self) -> Option<Self> {
+        let part = |inner: &Self| inner.check_part();
+        let opt = |inner: &Option<Box<Self>>| inner.as_deref().and_then(part);
+        let all = |elems: &[Option<Self>]| -> Vec<Option<Self>> {
+            elems.iter().map(|e| e.as_ref().and_then(part)).collect()
+        };
+        match self {
+            Self::Param(p) => Some(Self::Param(*p)),
+            Self::Fn(_) => None,
+            Self::Check { alias, inner } => Some(Self::check(*alias, opt(inner))),
+            Self::List(inner) => Self::list(part(inner)),
+            Self::Set(inner) => Self::set(part(inner)),
+            Self::Map { key, value } => Self::map(opt(key), opt(value)),
+            Self::Tuple(elems) => Self::tuple(all(elems)),
+            Self::Named { def, args } => Self::named(*def, all(args)),
+        }
+    }
+
+    /// The function types of this shape and the parts of the value that
+    /// hold them, without the refined aliases checked where the value
+    /// crosses: what the wrapping of D-2525 builds again (D-2823). `None` when
+    /// nothing is left.
+    #[must_use]
+    pub fn wrap_part(&self) -> Option<Self> {
+        let part = |inner: &Self| inner.wrap_part();
+        let opt = |inner: &Option<Box<Self>>| inner.as_deref().and_then(part);
+        let all = |elems: &[Option<Self>]| -> Vec<Option<Self>> {
+            elems.iter().map(|e| e.as_ref().and_then(part)).collect()
+        };
+        match self {
+            Self::Param(p) => Some(Self::Param(*p)),
+            Self::Fn(_) => Some(self.clone()),
+            Self::Check { inner, .. } => opt(inner),
+            Self::List(inner) => Self::list(part(inner)),
+            Self::Set(inner) => Self::set(part(inner)),
+            Self::Map { key, value } => Self::map(opt(key), opt(value)),
+            Self::Tuple(elems) => Self::tuple(all(elems)),
+            Self::Named { def, args } => Self::named(*def, all(args)),
         }
     }
 
@@ -167,7 +273,10 @@ impl Refine {
                 }
             }
             TyKind::Tuple(elems) => Self::tuple(elems.iter().map(|&t| of(t)).collect()),
-            TyKind::Error | TyKind::Never | TyKind::Fn { .. } | TyKind::Dyn { .. } => None,
+            // A field of a function type over the type's parameters is
+            // wrapped when the value is built again (D-2823).
+            TyKind::Fn { params, .. } => Self::fun(params.iter().map(|&t| of(t)).collect()),
+            TyKind::Error | TyKind::Never | TyKind::Dyn { .. } => None,
         }
     }
 
@@ -187,7 +296,7 @@ impl Refine {
                     part.walk(f);
                 }
             }
-            Self::Tuple(elems) | Self::Named { args: elems, .. } => {
+            Self::Tuple(elems) | Self::Named { args: elems, .. } | Self::Fn(elems) => {
                 for elem in elems.iter().flatten() {
                     elem.walk(f);
                 }
@@ -336,7 +445,11 @@ impl WalkPlan {
                 for (ctor, tys) in ctors(def)? {
                     let mut fields = Vec::new();
                     for (i, ty) in (0_u32..).zip(tys) {
-                        if let Some(shape) = Refine::of_ty(types, ty, &params, is_adt) {
+                        // A function type in a field is wrapped, never
+                        // walked (D-2819).
+                        if let Some(shape) = Refine::of_ty(types, ty, &params, is_adt)
+                            .and_then(|shape| shape.check_part())
+                        {
                             fields.push((i, plan.part(&shape, &mut named)?));
                         }
                     }
@@ -369,6 +482,7 @@ impl WalkPlan {
         }
         let node = match shape {
             Refine::Param(_) => return Err(Ice::new("a type parameter as a walk plan's node")),
+            Refine::Fn(_) => return Err(Ice::new("a function type as a walk plan's node")),
             Refine::Check { alias, inner } => {
                 let inner = match inner {
                     Some(inner) => Some(self.part(inner, named)?),
@@ -580,5 +694,42 @@ mod tests {
                 vec![(0, PlanPart::Param(0)), (1, PlanPart::Node(3))]
             ]
         );
+    }
+
+    /// A function type's parameters are the wrapper's to check: the check
+    /// part leaves the function type out, the wrap part keeps it whole and
+    /// drops the place's own checks, and a field of a function type over a
+    /// type's parameter is a function type too (D-2819, D-2823).
+    #[test]
+    fn a_function_type_splits_into_its_parts() {
+        let types = TyInterner::new();
+        let port = def(20);
+        let check = Refine::check(port, None);
+        assert_eq!(Refine::fun(vec![None, None]), None);
+        let fun = Refine::fun(vec![None, Some(check.clone())]).unwrap();
+        assert!(fun.wraps() && !fun.checks());
+        let pair = Refine::tuple(vec![Some(check.clone()), Some(fun.clone())]).unwrap();
+        assert!(pair.wraps() && pair.checks());
+        assert_eq!(
+            pair.check_part(),
+            Refine::tuple(vec![Some(check.clone()), None])
+        );
+        assert_eq!(
+            pair.wrap_part(),
+            Refine::tuple(vec![None, Some(fun.clone())])
+        );
+        assert_eq!(check.wrap_part(), None);
+        assert_eq!(fun.check_part(), None);
+        let t = types.param(ParamIdx::from_u32(0));
+        let field = types.func([t, Ty::INT], Ty::NIL);
+        let shape = Refine::of_ty(&types, field, &[Some(check.clone())], &|_| false);
+        assert_eq!(shape, Refine::fun(vec![Some(check), None]));
+        let mut aliases = Vec::new();
+        pair.walk(&mut |part| {
+            if let Refine::Check { alias, .. } = part {
+                aliases.push(*alias);
+            }
+        });
+        assert_eq!(aliases, [port, port]);
     }
 }

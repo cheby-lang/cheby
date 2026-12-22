@@ -334,6 +334,7 @@ fn adt(
                 ty: ty_index,
                 tag,
                 fields,
+                wraps: Box::default(),
             }),
         ));
     }

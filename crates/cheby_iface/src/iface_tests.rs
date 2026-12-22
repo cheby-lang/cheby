@@ -95,6 +95,7 @@ fn fixture() -> Fixture {
                 ty: DefIndex::from_u32(0),
                 tag: 0,
                 fields: CtorFields::Positional(Box::new([float])),
+                wraps: Box::default(),
             }),
         ),
         child(
@@ -106,6 +107,7 @@ fn fixture() -> Fixture {
                 ty: DefIndex::from_u32(0),
                 tag: 1,
                 fields: CtorFields::Named(Box::new([(g.names.intern("side"), float)])),
+                wraps: Box::default(),
             }),
         ),
         item(
@@ -195,6 +197,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     (g.names.intern("x"), Ty::INT),
                     (g.names.intern("y"), Ty::INT),
                 ])),
+                wraps: Box::default(),
             }),
         ),
         // 4: `type Handle` (external, package-visible, native only).
@@ -306,7 +309,14 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     check: g.names.intern("Pair$where"),
                 })),
                 refined: Box::new([]),
-                shape: None,
+                // A function type's shape round-trips (D-2819).
+                shape: crate::Refine::tuple(vec![
+                    None,
+                    crate::Refine::fun(vec![
+                        None,
+                        Some(crate::Refine::Param(ParamIdx::from_u32(0))),
+                    ]),
+                ]),
             }),
         ),
         // 9: `pub const ORIGIN: Point`.
