@@ -108,7 +108,7 @@ pub use test::{
     TestOutcome, TestProgram, TestReport, TestResult, prepare_test, prepare_test_cached,
     prepare_test_page_cached, test_std, test_std_in,
 };
-pub use verify::{VerifyPlan, VerifyStart, verify_plan};
+pub use verify::{VerifyInput, VerifyPlan, VerifyStart, verify_input, verify_plan};
 
 /// What a command reads and writes in the build cache (D-956 to D-965):
 /// the store, the lookup log of `CHEBY_CACHE_LOG` (D-973), and whether

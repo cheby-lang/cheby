@@ -1,0 +1,306 @@
+//! SMT-LIB text for the prover of `cheby verify` (§13.14.6): symbols,
+//! literals and the few operators the encoding builds terms with.
+//!
+//! Terms are plain SMT-LIB 2.6 text, as Z3 reads it. Every name the
+//! encoding makes is a quoted symbol, `|…|`, so a Cheby path such as
+//! `app::geo::Point` is a symbol as it is.
+
+use std::fmt::Write as _;
+
+/// The symbol for `name`, quoted: a quoted symbol holds any printable
+/// character but `|` and `\`, which become `/`.
+#[must_use]
+pub(crate) fn sym(name: &str) -> String {
+    let mut out = String::with_capacity(name.len().saturating_add(2));
+    out.push('|');
+    for c in name.chars() {
+        out.push(match c {
+            '|' | '\\' => '/',
+            c if c.is_control() => ' ',
+            c => c,
+        });
+    }
+    out.push('|');
+    out
+}
+
+/// `(f a b …)`, or `f` alone without arguments.
+#[must_use]
+pub(crate) fn app(f: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        return f.to_owned();
+    }
+    let mut out = format!("({f}");
+    for arg in args {
+        out.push(' ');
+        out.push_str(arg);
+    }
+    out.push(')');
+    out
+}
+
+/// The conjunction of `terms`: `true` for none.
+#[must_use]
+pub(crate) fn and(terms: &[String]) -> String {
+    match terms {
+        [] => "true".to_owned(),
+        [one] => one.clone(),
+        _ => app("and", terms),
+    }
+}
+
+/// The disjunction of `terms`: `false` for none.
+#[must_use]
+pub(crate) fn or(terms: &[String]) -> String {
+    match terms {
+        [] => "false".to_owned(),
+        [one] => one.clone(),
+        _ => app("or", terms),
+    }
+}
+
+/// `(not t)`.
+#[must_use]
+pub(crate) fn not(term: &str) -> String {
+    match term {
+        "true" => "false".to_owned(),
+        "false" => "true".to_owned(),
+        _ => format!("(not {term})"),
+    }
+}
+
+/// `(=> a b)`.
+#[must_use]
+pub(crate) fn implies(a: &str, b: &str) -> String {
+    if a == "true" {
+        return b.to_owned();
+    }
+    format!("(=> {a} {b})")
+}
+
+/// `(= a b)`.
+#[must_use]
+pub(crate) fn eq(a: &str, b: &str) -> String {
+    format!("(= {a} {b})")
+}
+
+/// `(ite c a b)`.
+#[must_use]
+pub(crate) fn ite(c: &str, a: &str, b: &str) -> String {
+    match c {
+        "true" => a.to_owned(),
+        "false" => b.to_owned(),
+        _ => format!("(ite {c} {a} {b})"),
+    }
+}
+
+/// An integer literal: `(- 5)` for a negative one.
+#[must_use]
+pub(crate) fn int(value: i128) -> String {
+    if value < 0 {
+        format!("(- {})", value.unsigned_abs())
+    } else {
+        value.to_string()
+    }
+}
+
+/// A string literal of SMT-LIB 2.6: printable ASCII as it is, `"` doubled,
+/// and every other character, `\` included, as `\u{…}`.
+#[must_use]
+pub(crate) fn string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().saturating_add(2));
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\"\""),
+            ' '..='~' if c != '\\' => out.push(c),
+            _ => {
+                let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A `Float` literal, by its bits.
+#[must_use]
+pub(crate) fn float64(value: f64) -> String {
+    let bits = value.to_bits();
+    let sign = bits >> 63;
+    let exponent = (bits >> 52) & 0x7ff;
+    let mantissa = bits & 0x000f_ffff_ffff_ffff;
+    format!("(fp #b{sign:01b} #b{exponent:011b} #b{mantissa:052b})")
+}
+
+/// An `F32` literal, by its bits.
+#[must_use]
+pub(crate) fn float32(value: f32) -> String {
+    let bits = value.to_bits();
+    let sign = bits >> 31;
+    let exponent = (bits >> 23) & 0xff;
+    let mantissa = bits & 0x007f_ffff;
+    format!("(fp #b{sign:01b} #b{exponent:08b} #b{mantissa:023b})")
+}
+
+/// An S-expression of the solver's output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Sexp {
+    /// A symbol, a number, a `#b…` or `#x…` literal, with a quoted symbol's
+    /// bars removed.
+    Atom(String),
+    /// A string literal, its escapes decoded.
+    Str(String),
+    List(Vec<Sexp>),
+}
+
+impl Sexp {
+    /// The atom's text.
+    #[must_use]
+    pub(crate) fn atom(&self) -> Option<&str> {
+        match self {
+            Self::Atom(text) => Some(text),
+            Self::Str(_) | Self::List(_) => None,
+        }
+    }
+
+    /// The list's items.
+    #[must_use]
+    pub(crate) fn list(&self) -> Option<&[Self]> {
+        match self {
+            Self::List(items) => Some(items),
+            Self::Atom(_) | Self::Str(_) => None,
+        }
+    }
+}
+
+/// Every S-expression of `text`, in order. A malformed tail is dropped.
+#[must_use]
+pub(crate) fn parse(text: &str) -> Vec<Sexp> {
+    let mut chars = text.chars().peekable();
+    let mut stack: Vec<Vec<Sexp>> = vec![Vec::new()];
+    while let Some(c) = chars.next() {
+        match c {
+            '(' => stack.push(Vec::new()),
+            ')' => {
+                if stack.len() > 1
+                    && let Some(done) = stack.pop()
+                    && let Some(parent) = stack.last_mut()
+                {
+                    parent.push(Sexp::List(done));
+                }
+            }
+            '"' => {
+                let mut value = String::new();
+                while let Some(c) = chars.next() {
+                    if c == '"' {
+                        if chars.peek() == Some(&'"') {
+                            chars.next();
+                            value.push('"');
+                        } else {
+                            break;
+                        }
+                    } else {
+                        value.push(c);
+                    }
+                }
+                if let Some(top) = stack.last_mut() {
+                    top.push(Sexp::Str(decode_escapes(&value)));
+                }
+            }
+            '|' => {
+                let mut value = String::new();
+                for c in chars.by_ref() {
+                    if c == '|' {
+                        break;
+                    }
+                    value.push(c);
+                }
+                if let Some(top) = stack.last_mut() {
+                    top.push(Sexp::Atom(value));
+                }
+            }
+            ';' => {
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            }
+            c if c.is_whitespace() => {}
+            c => {
+                let mut value = String::from(c);
+                while let Some(&next) = chars.peek() {
+                    if next.is_whitespace() || next == '(' || next == ')' || next == '"' {
+                        break;
+                    }
+                    value.push(next);
+                    chars.next();
+                }
+                if let Some(top) = stack.last_mut() {
+                    top.push(Sexp::Atom(value));
+                }
+            }
+        }
+    }
+    stack.into_iter().next().unwrap_or_default()
+}
+
+/// The text of an SMT-LIB string literal with its `\u{…}` escapes decoded.
+fn decode_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("\\u{") {
+        out.push_str(rest.get(..at).unwrap_or_default());
+        let after = rest.get(at.saturating_add(3)..).unwrap_or_default();
+        let Some(end) = after.find('}') else {
+            out.push_str(rest.get(at..).unwrap_or_default());
+            return out;
+        };
+        let digits = after.get(..end).unwrap_or_default();
+        match u32::from_str_radix(digits, 16)
+            .ok()
+            .and_then(char::from_u32)
+        {
+            Some(c) => out.push(c),
+            None => out.push_str(
+                rest.get(at..at.saturating_add(4).saturating_add(end))
+                    .unwrap_or_default(),
+            ),
+        }
+        rest = after.get(end.saturating_add(1)..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literals_are_smt_lib() {
+        assert_eq!(int(-5), "(- 5)");
+        assert_eq!(int(65_535), "65535");
+        assert_eq!(string("a\"b\\c\u{1b}é"), "\"a\"\"b\\u{5c}c\\u{1b}\\u{e9}\"");
+        assert_eq!(sym("app::geo::Point<Int>"), "|app::geo::Point<Int>|");
+        assert_eq!(sym("a|b"), "|a/b|");
+        assert_eq!(
+            float64(1.5),
+            "(fp #b0 #b01111111111 #b1000000000000000000000000000000000000000000000000000)"
+        );
+        assert_eq!(and(&[]), "true");
+        assert_eq!(not("true"), "false");
+    }
+
+    #[test]
+    fn output_parses_back() {
+        let parsed = parse("sat\n((|port| (- 3))\n (s \"a\"\"b\\u{1b}\"))\n");
+        assert_eq!(parsed.first().and_then(Sexp::atom), Some("sat"));
+        let pairs = parsed.get(1).and_then(Sexp::list).unwrap_or_default();
+        let first = pairs.first().and_then(Sexp::list).unwrap_or_default();
+        assert_eq!(first.first().and_then(Sexp::atom), Some("port"));
+        let second = pairs.get(1).and_then(Sexp::list).unwrap_or_default();
+        assert_eq!(second.get(1), Some(&Sexp::Str("a\"b\u{1b}".to_owned())));
+    }
+}
