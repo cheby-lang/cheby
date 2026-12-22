@@ -53,7 +53,8 @@
 #   are left to the job `js`. On Linux x86-64 the job also checks the
 #   decision log and runs `cargo xtask model-guard`, which fails when a
 #   function the scheduler's TLA+ model names changed and the model did not
-#   (D-2668, D-2715).
+#   (D-2668, D-2715). Every platform fetches the pinned Z3 before the tests,
+#   whose proofs fail without it (D-2890).
 # - `js`: the JavaScript target on Node 24 and on Bun 1.4 (D-2252, D-2286), on
 #   Linux. Older versions of Bun fail std's tests of `std::net`,
 #   `std::http` and `std::process`: a half-closed socket is closed, and a
@@ -208,6 +209,35 @@ jobs:
       - name: The runtime archive
         run: cargo build -p cheby_rt_exe --locked
       - run: cargo clippy --workspace --all-targets --locked
+      # The prover's tests fail without Z3 in CI (D-2890). `cheby verify`
+      # fetches the pinned one from its mirror and checks its sum (D-2540);
+      # it is fetched here once, and not by each test.
+      - name: Cache the pinned Z3
+        uses: actions/cache@v4
+        with:
+          path: target/z3-cache
+          key: z3-${{ matrix.name }}-${{ hashFiles('crates/cheby_cli/src/verify/z3.sha256') }}
+      - name: The pinned Z3 (D-2540, D-2890)
+        shell: bash
+        run: |
+          export CHEBY_CACHE="$PWD/target/z3-cache"
+          if [ "$RUNNER_OS" = Windows ]; then CHEBY_CACHE=$(cygpath -w "$CHEBY_CACHE"); fi
+          cheby="$PWD/target/debug/cheby"
+          mkdir -p "$RUNNER_TEMP/z3/src"
+          (
+            cd "$RUNNER_TEMP/z3"
+            printf 'name = "z3"\nversion = "0.1.0"\n\n[verify]\nmodules = ["z3"]\n' > cheby.toml
+            printf 'fn main() {\n  assert 1 < 2\n}\n' > src/main.cheby
+            "$cheby" verify
+          )
+          for z3 in target/z3-cache/v1/solver/*/z3 target/z3-cache/v1/solver/*/z3.exe; do
+            if [ -f "$z3" ]; then
+              z3="$PWD/$z3"
+              if [ "$RUNNER_OS" = Windows ]; then z3=$(cygpath -w "$z3"); fi
+              echo "CHEBY_Z3=$z3" >> "$GITHUB_ENV"
+              break
+            fi
+          done
       - name: Every test under cargo-nextest (D-1553, D-1558)
         run: cargo xtask test --profile ci -E 'not test(/@js$/)'
         env:
