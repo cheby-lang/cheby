@@ -239,7 +239,7 @@ codes! {
     E0089 Error 89 CONTRACT_REACHES_FOREIGN "contract that can reach a foreign function";
     // `cheby verify` (§13.14, D-2354, D-2350).
     E0090 Error 90 DISPROVED "obligation of `cheby verify` that the solver disproves";
-    E0091 Error 91 NOT_PROVED "obligation of `cheby verify` that is not proved within the limit or cannot be stated";
+    E0091 Error 91 NOT_PROVED "obligation of `cheby verify` that is not proved";
     E0092 Error 92 VERIFY_RULE "code that a verified module may not hold";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
