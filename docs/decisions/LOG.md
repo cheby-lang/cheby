@@ -5233,8 +5233,8 @@ Goal: wrappers of function values at refined function types, package F12, native
 
 Open:
 
-- The parameters of an `@external` function and the values of a `Map` are not wrapped (D-2820, D-2823).
-- A recursive type's value is built again by a recursion as deep as the value (D-2823): a list of a million nodes of a user's type, crossing a type that wraps its function values, can exhaust the stack.
+- ~~The parameters of an `@external` function and the values of a `Map` are not wrapped (D-2820, D-2823).~~ → D-2840
+- ~~A recursive type's value is built again by a recursion as deep as the value (D-2823): a list of a million nodes of a user's type, crossing a type that wraps its function values, can exhaust the stack.~~ → D-2840
 - No Windows or macOS host was reachable: the runtime's helpers were built for both by `clippy` only.
 
 Plan: F12 in `docs/plan/m6-v1.md`. Spec: §4.4.3 and §11.9. Tree-sitter: no change. No new diagnostic code.
@@ -5263,3 +5263,15 @@ Open:
 - None.
 
 Plan: the decision table of `docs/plan/README.md`. Spec: §4.2.2 and §11.9. Stdlib: `result`. Diagnostics: E0089's explanation. Tree-sitter: no change.
+
+## 2026-12-22: Function values are wrapped everywhere they cross a refined function type
+
+Goal: close the three places where a function value at a refined function type is not wrapped, so none looks checked and is not (D-2525). The user delegated the choice.
+
+- **D-2840 Every crossing wraps, and data is rebuilt in constant stack**: A function value passed as an argument to an `@external` function whose parameter type is a function type with a refined alias among its parameter types is wrapped before the foreign code receives it, so a call from C or JavaScript checks the arguments as a call from Cheby does. A `Map`'s values and a `Set`'s elements of such a type are wrapped as a `List`'s are, by building the collection again with each value wrapped; a `Map`'s keys and a `Set`'s elements are compared by their own values, so a wrapper keeps the function it wraps for equality and hashing, as D-2822 finds a wrapper again. Data is built again by a loop over a work list on the heap, guided by the value's shape as D-2768's walk is, so a value of any depth is rebuilt in constant stack. On native and on JS, in both profiles and in the REPL. Package F12.1 builds it. Why: D-2525 says no place looks checked and is not, and D-2768 removed stack growth from the same kind of walk; leaving these gaps would break both. Rejected: documenting the gaps, and a compile error on a refined function type inside a `Map` or an external's parameter, which rejects programs the spec allows. Refines D-2820 and D-2823.
+
+Open:
+
+- Package F12.1 builds it.
+
+Plan: F12.1 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §4.4.3 if it names the gaps. Tree-sitter: no change. No new diagnostic code.
