@@ -282,6 +282,7 @@ error[E0036]: `cheby.toml` is not valid UTF-8
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+// @decisions: D-097
 #[test]
 fn a_full_manifest() {
     let (manifest, rendered) = parse(
@@ -805,6 +806,7 @@ fn git_dependencies_are_read() {
 }
 
 /// `kind` is a program by default (D-1851).
+// @decisions: D-1851
 #[test]
 fn the_kind_of_a_package() {
     let of = |text: &str| parse(&format!("name = \"p\"\nversion = \"0.1.0\"\n{text}"));
@@ -821,6 +823,7 @@ fn the_kind_of_a_package() {
 }
 
 /// An override maps a URL to a directory (D-1865).
+// @decisions: D-1865
 #[test]
 fn overrides_are_read() {
     let of = |entry: &str| {
@@ -1186,6 +1189,7 @@ fn path_dependencies_are_read() {
 
 /// A path that names no directory with a manifest is an error at the path
 /// (D-1862).
+// @decisions: D-1862
 #[test]
 fn a_path_dependency_names_a_package() {
     let text = "name = \"p\"\nversion = \"0.1.0\"\n[dependencies]\ngeo = { path = \"../geo\" }\n";
@@ -1295,6 +1299,7 @@ error[E0036]: unknown key `headers` in `[native]`
     );
 }
 
+// @decisions: D-1200
 #[test]
 fn manifest_native_sources_must_be_c_files_inside() {
     let text = format!(

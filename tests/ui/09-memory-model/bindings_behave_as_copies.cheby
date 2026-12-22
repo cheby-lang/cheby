@@ -1,0 +1,22 @@
+// @mode: run-pass
+// @decisions: D-004
+//! Values are immutable: building a new version of a record or a list leaves the
+//! value it was built from as it was, so two bindings behave as two copies (§9.1).
+
+import std::io
+import std::list
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn main() {
+  let p = Point { x: 1, y: 2 }
+  let q = Point { ..p, x: 10 }
+  io::println("{p.x} {p.y} {q.x} {q.y}")
+  let xs = [1, 2, 3]
+  let ys = list::push(xs, 4)
+  let zs = [0, ..xs]
+  io::println("{xs:?} {ys:?} {zs:?}")
+}

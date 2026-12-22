@@ -265,6 +265,7 @@ fn entries(sections: &BTreeMap<String, Vec<u8>>) -> Vec<Entry> {
 /// a refined alias, each variable with its type and its locations, the
 /// frame base, and the inline scopes nested with their code, origins and
 /// call sites, a call in another file listed in the line program.
+// @decisions: D-2647
 #[test]
 fn dwarf_full_read_back() {
     let bytes = replay_with(
@@ -354,6 +355,7 @@ fn dwarf_full_read_back() {
 /// D-2644: line tables only by default, so the same record gives the
 /// object it gave before full debug info, and two full replays are the
 /// same bytes (D-264).
+// @decisions: D-2644
 #[test]
 fn dwarf_full_only_when_asked() {
     let isa = || isa::isa_for(&triple()).unwrap();

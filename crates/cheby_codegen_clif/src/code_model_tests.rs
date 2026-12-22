@@ -648,6 +648,7 @@ fn isa_fixed_flags_are_a_constant_of_the_target() {
 
 /// The shared flags of D-913: no PIC, no colocated libcalls, frame
 /// pointers, no unwind info, no optimization (D-259).
+// @decisions: D-259
 #[test]
 fn isa_fixed_shared_flags_follow_the_code_model() {
     let isa = isa::host_isa().unwrap();
@@ -666,6 +667,7 @@ fn isa_fixed_shared_flags_follow_the_code_model() {
 /// macOS is aarch64 only (D-892): `x86_64-apple-darwin` is not one of
 /// the fixed targets (D-921), so asking for it is the unsupported-host
 /// error, never a panic, and the error names the five targets.
+// @decisions: D-892
 #[test]
 fn isa_x86_64_apple_darwin_is_unsupported() {
     match isa::isa_for("x86_64-apple-darwin") {

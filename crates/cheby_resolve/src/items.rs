@@ -1514,6 +1514,7 @@ mod tests {
     // context to the kernel, and a blocking kernel runs on a pool thread
     // (D-191), so the two never go together. In either order the function
     // keeps `@blocking` and loses `@std_context`.
+    // @decisions: D-819
     #[test]
     fn blocking_with_std_context_is_e0045() {
         let r = resolve_in(

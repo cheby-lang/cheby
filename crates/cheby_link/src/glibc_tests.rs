@@ -21,6 +21,7 @@ const ARCHES: [Arch; 2] = [Arch::X86_64, Arch::Aarch64];
 /// The table is sorted by name with no name twice, so a lookup by
 /// binary search finds every row; every version is glibc's at 2.28 or
 /// older, or `libgcc_s`'s (D-2755).
+// @decisions: D-2755
 #[test]
 fn glibc_table_is_sorted_and_at_glibc_2_28() {
     for pair in STUB_SYMBOLS.windows(2) {
@@ -255,6 +256,7 @@ fn crt_object_reads_back() {
 /// 2.28 (D-2758). On glibc 2.28 itself this says that the stubs are what
 /// the system's libraries are; on the newest, that executables linked
 /// against them load.
+// @decisions: D-2761
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn glibc_rows_hold_on_the_host() {
@@ -502,6 +504,7 @@ fn needs(exe: &[u8]) -> (Vec<String>, Vec<(String, String)>) {
 /// (D-2756); it needs only glibc 2.28's versions (D-2473); and on x86-64
 /// `main`'s `R_X86_64_PLT32` to the hidden `cell` of another object
 /// went straight to `cell`, with no PLT entry, as GNU ld does (D-913).
+// @decisions: D-2754
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn lld_line_links_and_runs_without_cc() {
@@ -567,6 +570,7 @@ fn lld_line_links_and_runs_without_cc() {
 /// `[native]` code (D-2759, D-2796); D-2754's line has D-1112's
 /// flags in `lld`'s spelling, the start object first and the stubs last,
 /// each as a relative path.
+// @decisions: D-2759
 #[test]
 fn lld_line_is_chosen_and_spelled() {
     fn job<'a>(

@@ -713,6 +713,7 @@ fn registry_case(attrs: &str, built: &[&str]) {
 /// access does, and drops it from x86-64 code at `-O2`. The build links and
 /// its executable exits 0 either way, and `cheby run` and `cheby test` keep
 /// the section.
+// @decisions: D-1306
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -725,6 +726,7 @@ fn native_start_stop_section_without_retain_may_be_dropped() {
 /// D-1288, D-1306, §12.5.4: entries marked `__attribute__((retain))` keep
 /// their section in the executable that `cheby build` links on Linux, with
 /// every linker.
+// @decisions: D-1288
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),

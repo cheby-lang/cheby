@@ -1441,6 +1441,7 @@ unsafe extern "C" fn pushes_until_the_system_refuses(ctx: *mut crate::ctx::ExecC
 /// the system allocator marks the build's domain, and `run_main` exits 101
 /// without the leak check, which would have found the list in flight and
 /// exited 102, and counts the skip.
+// @decisions: D-771
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(miri, ignore = "runs an entry thread")]

@@ -337,6 +337,7 @@ fn fmt_expr_record_literals() {
     );
 }
 
+// @decisions: D-1152
 #[test]
 fn fmt_expr_lists_and_tuples() {
     body(
@@ -379,6 +380,7 @@ fn number(literal: &str, out: &str) {
     );
 }
 
+// @decisions: D-1345
 #[test]
 fn fmt_expr_number_groups_five_or_more_digits() {
     number("10000", "10_000");
@@ -494,6 +496,7 @@ fn fmt_expr_case_always_breaks() {
     );
 }
 
+// @decisions: D-1155
 #[test]
 fn fmt_expr_blocks_and_closures() {
     body(
@@ -643,6 +646,7 @@ fn fmt_type_return_type_stays_on_the_line_of_the_parameters() {
     assert_eq!(fmt_at(src, 100), src);
 }
 
+// @decisions: D-1343
 #[test]
 fn a_guards_else_block_is_always_broken() {
     // D-1343: at any width, even when the whole guard would fit on a line.

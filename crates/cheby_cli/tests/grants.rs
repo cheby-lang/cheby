@@ -335,6 +335,7 @@ fn an_override_takes_the_grant_of_its_package() {
 /// A path dependency declares its set and needs no grant, while a git
 /// package that it brings in needs one, with the path dependency in the
 /// chain (D-2509, D-2738).
+// @decisions: D-2509
 #[test]
 fn path_dependencies_need_no_grant() {
     let world = with_net("path");
@@ -381,6 +382,7 @@ fn path_dependencies_need_no_grant() {
 /// grant. A later `cheby add` that moves a granted package to a wider set
 /// prints the change and leaves the grant as it is (D-2510, D-2802,
 /// D-2803).
+// @decisions: D-2510
 #[test]
 fn add_writes_the_grants_of_new_packages() {
     let world = with_net("add");
@@ -433,6 +435,7 @@ fn add_stops_at_inline_grants() {
 
 /// `cheby update` prints each package whose set changed, with the names
 /// added and removed, and never touches the manifest (D-2510, D-2803).
+// @decisions: D-2803
 #[test]
 fn update_prints_the_sets_that_changed() {
     let world = with_net("update");
@@ -470,6 +473,7 @@ fn update_prints_the_sets_that_changed() {
 /// grant covers it, as text and as JSON Lines, from the manifests alone; a
 /// grant that does not cover a set is listed, not an error, and a package
 /// that is not downloaded is (D-2511, D-2804).
+// @decisions: D-2511, D-2804
 #[test]
 fn capabilities_lists_the_build() {
     let world = with_net("listing");

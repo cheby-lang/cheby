@@ -795,6 +795,7 @@ fn touching_a_guard_page_kills_the_child() {
     );
 }
 
+// @decisions: D-678
 #[test]
 #[cfg(unix)]
 fn debug_builds_guard_every_slot_unless_disabled() {

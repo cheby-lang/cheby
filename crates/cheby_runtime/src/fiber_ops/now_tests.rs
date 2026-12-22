@@ -94,6 +94,7 @@ fn empty(me: &ExecCtx) -> Word {
 /// `FULL` after; `receive_now` takes the oldest value, is `None` on an
 /// empty channel whose `Sender` lives, and `Err(Nil)` once it is gone.
 /// Values given back are the caller's, and nothing leaks.
+// @decisions: D-1099
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn send_now_and_receive_now_on_a_buffer() {
@@ -215,6 +216,7 @@ fn select_now_takes_only_what_is_ready() {
 
 /// D-1102: on one worker, a loop that only polls lets another fiber run
 /// when it calls `yield_now`.
+// @decisions: D-1102
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn yield_now_lets_another_fiber_run_on_one_worker() {

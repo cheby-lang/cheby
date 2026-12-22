@@ -347,6 +347,7 @@ fn poll_holder(shared: &Shared) -> Option<usize> {
 /// the poller and ends, another idle worker takes the poller over, and a
 /// timer armed afterwards is fired on time by a worker. The monitor fires
 /// no timer here, so only a poll holder can.
+// @decisions: D-680
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_the_poll_holder_retires_and_another_worker_polls() {

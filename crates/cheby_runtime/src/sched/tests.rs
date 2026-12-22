@@ -586,6 +586,7 @@ fn roots_return_or_panic_and_the_runtime_goes_on() {
 /// ends the process, and the root, which waited for the word, returns.
 /// (A spawned fiber's panic in a scope, recorded as the scope's first
 /// cause by D-666, is `fiber_ops::tests`'.)
+// @decisions: D-733
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_child_fibers_panic_unwinds_only_that_fiber() {

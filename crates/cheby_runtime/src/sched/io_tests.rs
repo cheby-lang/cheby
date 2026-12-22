@@ -114,6 +114,7 @@ fn outcome_of(root: &mpsc::Receiver<EntryOutcome>) -> EntryOutcome {
 /// D-984: a fiber parked on a socket wakes when the socket becomes
 /// readable, from the poll holder; its domain's count is 1 while it waits
 /// and 0 once it runs again. At one, two and four workers.
+// @decisions: D-984
 #[test]
 #[cfg_attr(
     windows,

@@ -5201,6 +5201,20 @@ Open:
 
 Plan: F2.5 and F2.6 in `docs/plan/m6-v1.md`, and the decision table of `docs/plan/README.md`. Spec: §13.4 and §13.11. Tree-sitter: no change. No new diagnostic code.
 
+## 2026-12-22: M6 wave 6, H6
+
+Goal: give each decision that the spec cites a test that names it, or a checked reason why no test can pin it (D-2487).
+
+- **D-2829 The list of decisions that no test can pin**: `tests/untestable.toml` holds one line per decision that the spec cites and no test can pin, `D-NNN = "reason"`, in rising order. A reason says why: a design aim or a plan, a choice of process, an inside of the toolchain that no program, command or test observes, a limit of a platform that no host runs, behaviour that the spec leaves unspecified or random, or a decision that a later one supersedes or refines, whose tests pin what holds now. `cargo xtask coverage` fails when an entry is out of order, has an empty reason, is not an entry of the log, is not cited in the spec, or is named by a test, so the list never hides a covered decision and shrinks as tests arrive. Why: D-2487 asks for a checked list beside the tests, and TOML is read by a library and formatted by `taplo`. Rejected: a Markdown table, whose alignment every new line rewrites; reasons in the log, which is append-only and holds decisions, not the state of the tests. Refines D-2487.
+- **D-2830 A Rust test names the decisions it pins**: A line `// @decisions: D-NNN, …` among the comments and attributes just above a `#[test]` function names the decisions it pins, and `cargo xtask coverage` counts it as it counts a UI test's header. It reads the Rust sources under `bench/`, `crates/`, `tests/` and `xtask/`. A run of comment and attribute lines counts only when it holds `#[test]`, so a header inside a test's input string counts for nothing, and a malformed number on a counted line fails the command. Why: many decisions about the runtime, the cache, the linker and the tools can be pinned only by unit and integration tests, and some `cheby_types` tests already wrote such lines. Rejected: counting every decision a test's doc comment cites, since those comments also cite context the test does not check; a central list of test names, which goes stale apart from the tests. Extends D-638 and D-1428.
+- **D-2831 Coverage reports its gap until the gap is zero**: `cargo xtask coverage` prints how many decisions cited in the spec have a test, how many more have a reason, and lists those with neither. It fails on an error of the list or of a Rust test's line, and not yet on the gap: the change that brings the gap to zero also makes a decision with neither fail the command, as D-2487 asks for M6's exit. Why: wave 6 does not reach zero, and a check that fails on every run would be turned off. Refines D-2487.
+- **D-2832 A decision whose feature is not built yet stays in the gap**: A decision about something a later package of M6 builds, such as the prover of `cheby verify` (F14 to F16), `--platform` and its packs (L5, L6), Windows (W1 to W9), or wrappers of refined function types (F12), gets neither a reason nor a pending test from H6. Its package writes the test that names it. Why: such a decision is testable, so the list must not hold it, and a pending test written before its design is built would guess at diagnostics and output. Refines D-2829.
+
+Open:
+
+- The gap left after wave 6, listed by `cargo xtask coverage`: decisions of features that later packages build (D-2832), and decisions of the runtime, the JS backend, the formatter and the tools whose tests have yet to be found or written.
+
+Plan: `docs/plan/testing.md` §2 and §3, and the decision table of `docs/plan/README.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.
 ## 2026-12-22: A failed check's message may call any function
 
 Goal: let a failed `result::expect` show the error again, as the user chose.

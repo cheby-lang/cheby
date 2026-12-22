@@ -830,6 +830,7 @@ fn a_fibers_result_is_shared_and_read_from_another_fiber() {
 }
 
 /// D-705: a sent value, and what it reaches, is marked shared.
+// @decisions: D-072, D-705
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_sent_value_is_shared() {

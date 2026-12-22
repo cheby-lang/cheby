@@ -582,6 +582,7 @@ mod tests {
     /// The paths a shell offers for `cheby doc` (D-1958): modules, std's
     /// by the short path until `std::` is typed, and the items of the
     /// module that the text before the last `::` names.
+    // @decisions: D-1959
     #[test]
     fn completion_offers_modules_and_their_items() {
         let index = index();

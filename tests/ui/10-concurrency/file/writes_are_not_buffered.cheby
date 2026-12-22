@@ -1,0 +1,22 @@
+// @mode: run-pass
+// @decisions: D-994
+// @capabilities: file-read, file-write
+//! Writes to a `File` are not buffered: once `file::write_line` has returned `Ok`,
+//! the text is in the file, and a read of the path sees it before the handle is
+//! closed (§10.9).
+
+import std::file
+import std::io
+
+fn main() {
+  let result = file::with_temp_dir(fn(dir) {
+    let path = "{dir}/log.txt"
+    file::with_create(path, fn(f) {
+      let assert Ok(Nil) = file::write_line(f, "first")
+      let seen = io::read_file(path)
+      let assert Ok(Nil) = file::write_line(f, "second")
+      Ok(seen)
+    })
+  })
+  io::println("{result:?}")
+}

@@ -805,6 +805,7 @@ fn case_an_outer_timeout_unwinds_through_scopes_from_outside() {
 /// cases until M6, `fiber::spawn` and `spawn_with_stack` in a case fail it
 /// with wave 1's panic, and a handle from outside the case panics as on
 /// native.
+// @decisions: D-2036, D-2072
 #[test]
 fn case_the_thread_backend_refuses_spawns_and_checks_handles() {
     on_thread_backend(|me| {

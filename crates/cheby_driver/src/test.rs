@@ -3111,6 +3111,7 @@ mod runner_tests {
     /// another test runs waits for that test to end and is tried again;
     /// with no test running, the test fails with the runtime's text and
     /// the next one still runs.
+    // @decisions: D-836
     #[test]
     #[cfg_attr(
         windows,
@@ -3220,6 +3221,7 @@ mod runner_tests {
     /// of its own, so a test that leaks one object fails with the leak
     /// check's message while a test beside it allocates and frees a million
     /// strings, and that test passes.
+    // @decisions: D-691
     #[test]
     #[cfg_attr(
         windows,

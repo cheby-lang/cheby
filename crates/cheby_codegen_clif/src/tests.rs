@@ -664,6 +664,7 @@ fn blocking_fn(index: u32, symbol: &str, params: &[CType], ret: CType) -> MirMod
 /// across batches; a later signature of the symbol (a signature-free
 /// import, as a REPL redefinition may give) gets the next number. A unit
 /// without a blocking call never declares `cheby_rt_blocking_call`.
+// @decisions: D-818
 #[test]
 #[cfg_attr(
     windows,
@@ -755,6 +756,7 @@ fn blocking_calls_go_through_one_shim_per_symbol_and_signature() {
 }
 
 /// The blocking shim's name (D-456: the kind first).
+// @decisions: D-456
 #[test]
 fn blocking_shim_names() {
     assert_eq!(mangle::blocking_shim("read_all", 0), "cb$blk$read_all");

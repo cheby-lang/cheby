@@ -33,10 +33,12 @@
 //! archive `libcheby_rt_exe.a` in the same cargo invocation, since
 //! `cheby build` links it (D-929).
 //! - `coverage`: lists decisions cited in the spec that no UI test, REPL
-//!   transcript or LSP golden test names, reading `@decisions` from each
-//!   test's header (`src/main.cheby` of a package test), from each
-//!   transcript's header (D-638) and from each test under `tests/lsp/`
-//!   (D-1352).
+//!   transcript, LSP golden test or Rust test names, reading `@decisions`
+//!   from each test's header (`src/main.cheby` of a package test), from
+//!   each transcript's header (D-638), from each test under `tests/lsp/`
+//!   (D-1352) and from the comments of each `#[test]` function (D-2830),
+//!   and checks the list of decisions that no test can pin (D-2829;
+//!   [`coverage`]).
 //! - `decisions`: `show`, `search`, `next-id` and `lint` for the decision
 //!   log, and `next-adr` for the ADRs; CI runs `lint` (D-1940, D-1941,
 //!   D-1942, D-1943; [`decisions`]).
@@ -90,6 +92,7 @@ mod bench_oqp11;
 mod bench_run;
 mod browsers;
 mod cache;
+mod coverage;
 mod cross_check;
 mod decisions;
 mod determinism;
@@ -131,7 +134,7 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use cheby_bench_gen::{Config, Shape};
-use cheby_test_support::{decisions as numbers, repo_root, ui};
+use cheby_test_support::repo_root;
 use clap::{Parser, Subcommand};
 
 /// The largest seed of `test-std --seed`, 2^53 - 1, the top of the range
@@ -205,7 +208,8 @@ enum Cmd {
         #[arg(long)]
         archive: Option<PathBuf>,
     },
-    /// List decisions cited in the spec that no test names
+    /// List decisions cited in the spec that no test names, and check the list
+    /// of those no test can pin (D-2829)
     Coverage,
     /// Read, number and check the decision log, and number ADRs (D-1940,
     /// D-1943)
@@ -301,7 +305,7 @@ fn main() -> ExitCode {
         }
         Cmd::CheckExamples => examples::run(&root),
         Cmd::CheckNativeLibs { archive } => native_libs::run(&root, archive.as_deref()),
-        Cmd::Coverage => coverage(&root),
+        Cmd::Coverage => coverage::run(&root),
         Cmd::Decisions(args) => decisions::run(&root, &args),
         Cmd::Doctor => doctor::run(&root),
         Cmd::Dist(args) => dist::run(&root, &args),
@@ -516,59 +520,6 @@ fn compare_trees(a: &Path, b: &Path) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-fn coverage(root: &Path) -> Result<(), String> {
-    let spec = cheby_test_support::files_with_extension(&root.join("docs/spec"), "md")
-        .map_err(|e| e.to_string())?;
-    let mut cited = std::collections::BTreeSet::new();
-    for file in spec {
-        let text =
-            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        cited.extend(numbers::mentioned_in(&text));
-    }
-    let mut covered = std::collections::BTreeSet::new();
-    for test in ui::all(root)? {
-        covered.extend(test.header.decisions);
-    }
-    // REPL transcripts pin decisions through their header too (D-638).
-    let transcripts = root.join("tests/repl");
-    for path in cheby_test_support::files_with_extension(&transcripts, "repl")
-        .map_err(|e| format!("{}: {e}", transcripts.display()))?
-    {
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let header = cheby_test_support::repl::Header::of(&text)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        covered.extend(header.decisions);
-    }
-    // So do the language server's golden tests (D-1352).
-    for test in cheby_test_support::lsp::case::all(root)? {
-        covered.extend(test.header?.decisions);
-    }
-    let uncovered: Vec<_> = cited.difference(&covered).copied().collect();
-    let unknown: Vec<_> = covered.difference(&cited).copied().collect();
-    println!(
-        "D-number coverage: {}/{} decisions cited in the spec have a test",
-        cited.len().saturating_sub(uncovered.len()),
-        cited.len()
-    );
-    print_wrapped("uncovered", &uncovered);
-    // Plan-level and tooling decisions may be tested without being cited
-    // in the spec, so this is informative only.
-    print_wrapped("named by tests but not cited in the spec", &unknown);
-    Ok(())
-}
-
-fn print_wrapped(label: &str, numbers: &[u32]) {
-    if numbers.is_empty() {
-        return;
-    }
-    println!("{label} ({}):", numbers.len());
-    for chunk in numbers.chunks(12) {
-        let line: Vec<_> = chunk.iter().map(|&n| numbers::format(n)).collect();
-        println!("  {}", line.join(" "));
-    }
-}
-
 fn append(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write as _;
     std::fs::OpenOptions::new()
@@ -607,6 +558,7 @@ mod tests {
 
     /// `--seed N` sets the seed of std's properties, 0 without it, and takes
     /// a whole number from 0 to 2^53 - 1 (D-1983).
+    // @decisions: D-1983
     #[test]
     fn std_tests_take_a_seed() {
         assert_eq!(test_std(&[]), Some((None, false, 0)));

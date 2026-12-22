@@ -65,6 +65,7 @@ fn build_001(cache: &Path, out: &Path) -> PathBuf {
 /// alone, which passes `-flavor gnu` or `-flavor darwin` first (D-2754,
 /// D-2759, D-2792); a second build finds it and writes nothing; a file of
 /// another length is written again (D-2600).
+// @decisions: D-2472
 #[test]
 fn linker_embedded_lld_is_written_once_and_links() {
     assert!(

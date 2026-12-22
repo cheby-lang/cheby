@@ -378,6 +378,7 @@ fn deep_program() -> (Prog, DefId) {
 }
 
 /// A stack overflow at the entry check (D-124, D-700).
+// @decisions: D-124
 #[test]
 #[cfg_attr(
     windows,

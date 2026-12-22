@@ -301,6 +301,7 @@ fn code_record_warm_run_lowers_no_package_unit() {
 
 /// D-812's no-mask case: a body edit that changes no mask misses only the
 /// edited module's code record.
+// @decisions: D-812
 #[test]
 #[cfg_attr(
     windows,

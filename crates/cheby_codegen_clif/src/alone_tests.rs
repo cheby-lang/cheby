@@ -620,6 +620,7 @@ fn alone_linkage_of_every_symbol() {
 
 /// `a`'s text reaches `b`'s slot, and only PC-relative (D-913, D-917);
 /// nothing reaches `b`'s function directly (D-916).
+// @decisions: D-916
 #[test]
 #[cfg_attr(
     windows,

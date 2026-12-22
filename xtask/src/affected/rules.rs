@@ -446,6 +446,8 @@ pub(crate) fn plan(paths: &[String], workspace: &Workspace, lookup: &dyn Lookup)
         if has_extension(path, "rs") {
             plan.ask(Check::RustFmt, path);
             plan.ask(Check::Rustdoc, path);
+            // A Rust test's `// @decisions:` line counts for coverage (D-2830).
+            plan.ask(Check::Coverage, path);
         }
         if has_extension(path, "toml") {
             plan.ask(Check::Taplo, path);
@@ -517,6 +519,10 @@ impl Rules<'_> {
             }
             plan.package(path, "cheby_test_support");
             plan.package(path, "xtask");
+        } else if path == crate::coverage::UNTESTABLE {
+            // The decisions that no test can pin, which coverage checks
+            // (D-2829).
+            plan.ask(Check::Coverage, path);
         } else if path == "tests/tree-sitter-cheby.rev" {
             plan.ask(Check::Parsers, path);
         } else if path.starts_with("tests/fixtures/") {
@@ -948,6 +954,7 @@ mod tests {
                 "cargo xtask test --no-tests=pass -E 'package(cheby_fmt) | package(cheby_lsp) | \
                  binary_id(cheby_cli::backend) | binary_id(cheby_cli::fmt) | \
                  binary_id(cheby_cli::lsp)'",
+                "cargo xtask coverage",
                 "cargo xtask decisions lint",
                 "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps \
                  --document-private-items --locked",
@@ -1169,6 +1176,12 @@ mod tests {
         assert_eq!(
             commands(&[".github/workflows/ci.yml"]),
             ["cargo xtask decisions lint", "typos", "actionlint"]
+        );
+        // The list of decisions that no test can pin (D-2829).
+        let reasons = commands(&["tests/untestable.toml"]);
+        assert!(
+            reasons.contains(&"cargo xtask coverage".to_owned()),
+            "{reasons:?}"
         );
         let lock = commands(&["Cargo.lock"]);
         assert!(lock.contains(&"cargo clippy --locked --all-targets --workspace".to_owned()));

@@ -668,6 +668,7 @@ fn the_attribute_constructors_borrow_nothing() {
 
 /// D-989: the made-up planned module of this crate's tests is planned and
 /// known only here, never shipped and never in the toolchain's list.
+// @decisions: D-989
 #[test]
 fn unshipped_probe_is_planned_only_in_unit_tests() {
     for probe in std_lib::PROBE_PLANNED_STD_MODULES {
@@ -1514,6 +1515,7 @@ fn tests_are_selected_and_counted() {
 
 /// The std self-test runs a filtered selection, one batch per module, and
 /// renders the counts per module (D-542).
+// @decisions: D-542
 #[test]
 #[cfg_attr(
     windows,
@@ -1859,6 +1861,7 @@ fn roundtrip_all(front: &frontend::Frontend) -> Vec<String> {
 /// std module decodes to itself, spans aside. The front end already does
 /// this in debug builds; this test does it explicitly, so a release test
 /// run checks it too.
+// @decisions: D-954
 #[test]
 fn iface_roundtrip_every_example_and_std() {
     let mut example_modules = 0_usize;

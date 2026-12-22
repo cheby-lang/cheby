@@ -118,6 +118,7 @@ fn page_gated() -> Vec<(String, String)> {
 /// pages' entries list them, and no gated function has the name of a
 /// function of a std interface, so no interface of std rests on one
 /// (D-2504).
+// @decisions: D-2502
 #[test]
 fn gated_functions_are_d2502s() {
     let mut marked: Vec<(String, String)> = index()

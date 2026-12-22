@@ -99,6 +99,7 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+// @decisions: D-2540
 #[test]
 fn fetches_checks_and_keeps_the_solver() {
     let root = TestDir::new("fetch");
@@ -223,6 +224,7 @@ fn a_missing_asset_is_a_download_error() {
     assert_eq!(names(&cache), Vec::<String>::new());
 }
 
+// @decisions: D-2707
 #[test]
 fn a_named_solver_is_used_as_it_is_and_checked() {
     let root = TestDir::new("named");

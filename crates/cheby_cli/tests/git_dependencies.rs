@@ -202,6 +202,7 @@ fn at(tag: &str) -> String {
 
 /// `cheby add` pins the newest release, and then every command works with no
 /// network (D-1881, D-1882).
+// @decisions: D-1882
 #[test]
 fn a_package_is_added_and_used_offline() {
     let world = with_shapes("add");
@@ -267,6 +268,7 @@ fn a_panic_names_the_url() {
 /// The highest version of a major that a manifest requires is chosen, through
 /// other packages too, and two majors are two packages whose values never
 /// compare equal (D-192, D-238, D-1313).
+// @decisions: D-192
 #[test]
 fn versions_and_majors() {
     let world = with_shapes("versions");
@@ -315,6 +317,7 @@ fn versions_and_majors() {
 
 /// A build downloads nothing and changes no lockfile: it names the command
 /// that does (D-1881).
+// @decisions: D-1881
 #[test]
 fn a_build_says_what_to_run() {
     let world = with_shapes("says");
@@ -356,6 +359,7 @@ fn a_build_says_what_to_run() {
 
 /// A changed file in the store, an added one, and a lockfile whose checksum is
 /// another's all fail (D-1878).
+// @decisions: D-1877, D-1878
 #[test]
 fn checksums_are_verified() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -420,6 +424,7 @@ fn a_moved_tag_needs_an_update() {
 
 /// A commit that no branch and no tag holds any more is fetched by its hash,
 /// when the server gives it (D-1887).
+// @decisions: D-1887
 #[test]
 fn a_commit_of_a_moved_tag_is_fetched() {
     let world = with_shapes("unreachable");
@@ -461,6 +466,7 @@ fn numbered(world: &World, name: &str, version: &str, n: u32, rest: &str) {
 
 /// `cheby add` looks up only the package it adds. What is locked keeps its
 /// commit when its tag moved, and needs no server (D-1895).
+// @decisions: D-1895
 #[test]
 fn add_keeps_what_is_locked() {
     let world = World::new("pins");
@@ -581,6 +587,7 @@ fn add_raises_only_what_it_needs() {
 
 /// What a package from git may not hold (D-1859, D-1879). A refused package
 /// changes neither the manifest nor the lockfile.
+// @decisions: D-1859
 #[test]
 fn refused_packages() {
     let world = World::new("refused");
@@ -815,6 +822,7 @@ fn a_missing_manifest_is_named() {
 
 /// An override gives a directory the identity of a git package, so its types
 /// are the types another package uses (D-1860, D-1865, D-1866).
+// @decisions: D-1860, D-1866
 #[test]
 fn an_override_replaces_a_package() {
     let world = with_shapes("override");

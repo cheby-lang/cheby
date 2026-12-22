@@ -1,0 +1,8 @@
+error[E0036]: unknown target `linux`
+ --> tests/ui/12-targets-and-ffi/no_os_targets/cheby.toml:3:22
+  |
+3 | targets = ["native", "linux"]
+  |                      ^^^^^^^
+  |
+  = help: the targets are `"native"` and `"js"`
+

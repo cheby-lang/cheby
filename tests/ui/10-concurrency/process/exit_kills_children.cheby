@@ -1,6 +1,6 @@
 // @mode: run-fail
 // @exit: 3
-// @decisions: D-1917, D-1022
+// @decisions: D-1917, D-1022, D-2285
 // @capabilities: process
 //! `process::exit` kills every child still open, also one that a detached fiber holds, and does not
 //! wait for it (§10.10). The child inherits standard output, which the harness reads to its end, so

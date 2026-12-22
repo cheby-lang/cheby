@@ -1,6 +1,6 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-858, D-2606, D-2608
+// @decisions: D-724, D-856, D-858, D-2606, D-2608, D-1766, D-2271
 // @milestone: M2
 // @profiles: debug, release
 //! Two scoped fibers each wait to receive from the other before they send,

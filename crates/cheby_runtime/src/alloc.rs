@@ -2869,6 +2869,7 @@ pub(crate) mod tests {
     /// D-738: the preflight of the list helpers reads the budget from the
     /// helper's `ctx` and computes its bound only under a budget; without
     /// one, or without a fiber, the bound is never computed.
+    // @decisions: D-738
     #[test]
     fn preflight_computes_its_bound_only_under_a_budget() {
         use crate::ctx::{ExecCtx, FiberInit};

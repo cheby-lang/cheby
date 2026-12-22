@@ -1,0 +1,29 @@
+// @mode: run-pass
+// @decisions: D-003
+// @milestone: M2
+//! A function that waits on a channel has an ordinary type: `next` blocks in
+//! `channel::receive`, and `list::map` calls it through a closure as it calls any
+//! function, with no `async` and no `await` (§10.1).
+
+import std::channel
+import std::fiber
+import std::io
+import std::list
+
+fn next(rx: channel::Receiver<String>) -> String {
+  case channel::receive(rx) {
+    Ok(word) => word
+    Err(Nil) => "closed"
+  }
+}
+
+fn main() {
+  let (tx, rx) = channel::new::<String>(0)
+  let assert Ok(words) = fiber::scope(fn(owner) {
+    let _ = fiber::spawn(owner, fn() {
+      let assert Ok(Nil) = channel::send_all(tx, ["one", "two", "three"])
+    })
+    list::map([1, 2, 3], fn(_) { next(rx) })
+  })
+  io::println("{words:?}")
+}

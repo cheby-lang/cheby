@@ -1,0 +1,2 @@
+write after the callback: True
+Ok("inside\n")

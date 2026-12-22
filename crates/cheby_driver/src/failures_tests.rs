@@ -219,6 +219,7 @@ fn failures_sort_names_by_their_debug_text() {
 }
 
 /// CRLF line ends and blank lines are two of the reader's allowances (D-2003).
+// @decisions: D-2003
 #[test]
 fn failures_read_crlf_line_ends_and_ignore_blank_lines() {
     let text = "# head\r\n\r\n\r\n[m \"t\" 1]\r\nreplay: X\r\ndraw: 1\r\n\r\n  \r\n[m \"t\" 2 js]\r\nreplay: Y\r\n";
@@ -502,6 +503,7 @@ fn failures_comments_that_start_the_file_are_its_leading_block() {
 }
 
 /// A file without leading comments gets the comment line (D-2021).
+// @decisions: D-2021
 #[test]
 fn failures_without_leading_comments_get_the_comment_line() {
     let file = parse("[m \"t\" 1]\nreplay: X\n").unwrap();
@@ -759,6 +761,7 @@ fn failures_a_write_into_a_read_only_directory_is_an_error() {
 /// A `cheby.failures` that exists and cannot be read, here a directory, is an
 /// I/O error, which `cheby test` reports as `cannot read cheby.failures:
 /// <error>` (D-2004).
+// @decisions: D-2004
 #[test]
 fn failures_a_file_that_cannot_be_read_is_an_io_error() {
     // `cheby.failures` is a directory.

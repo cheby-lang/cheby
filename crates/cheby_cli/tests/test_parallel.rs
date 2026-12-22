@@ -119,6 +119,7 @@ fn parallel_one_pipe_keeps_each_tests_chunk_order() {
 /// and exits with 1, while a later test still runs. Standard error is a
 /// pipe whose reading end is closed before the replay (a closed
 /// descriptor is a null device instead, D-306).
+// @decisions: D-834
 #[test]
 fn parallel_a_broken_stderr_during_replay_ends_the_run_with_one() {
     let source = format!(
@@ -173,6 +174,7 @@ fn parallel_a_broken_stderr_during_replay_ends_the_run_with_one() {
 /// D-835: tests that run at once share
 /// standard input and take its lines in an unspecified order; both
 /// finish, each with one of the lines.
+// @decisions: D-835
 #[test]
 fn parallel_two_tests_that_read_stdin_both_finish() {
     let source = format!(

@@ -207,6 +207,7 @@ fn a_link_out_of_the_package_is_an_error() {
     );
 }
 
+// @decisions: D-2299
 #[test]
 fn a_wrong_import_is_an_error_at_its_place() {
     let dir = Scratch::new();

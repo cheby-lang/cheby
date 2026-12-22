@@ -99,6 +99,7 @@ fn main() {
 /// D-966: a module that holds a reached item is lowered and compiled
 /// whole, so its unreached function's code exists; D-510's view lowers
 /// only the reached one.
+// @decisions: D-966
 #[test]
 #[cfg_attr(
     windows,
@@ -274,6 +275,7 @@ fn whole_dumps_of_001_keep_the_reached_view() {
 
 /// D-1176: a module that only lends a
 /// constructor to reached code is in the load set and compiled whole.
+// @decisions: D-1176
 #[test]
 fn whole_module_that_lends_a_constructor_is_compiled_whole() {
     let shapes = "//! Shapes.

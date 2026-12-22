@@ -3549,6 +3549,7 @@ fn main() {
     /// (D-966, D-1177), as the program's whole-module build has it and more
     /// than D-510's reached view, and no unit of the package carries a mask:
     /// its code is `plain`, beside std's one code (D-978, D-1180).
+    // @decisions: D-1177
     #[test]
     fn const_plain_evaluation_module_holds_std_list_whole_without_masks() {
         let dir = package("plainlist", "", FORCING);
@@ -3610,6 +3611,7 @@ fn main() {
     /// D-978: `cheby check` and `cheby run` evaluate the same functions:
     /// the evaluation modules' MIR and CLIF dumps are the same files with
     /// the same text when `main` reaches every constant.
+    // @decisions: D-978
     #[test]
     #[cfg_attr(
         windows,

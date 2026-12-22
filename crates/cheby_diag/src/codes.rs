@@ -273,6 +273,7 @@ mod tests {
         }
     }
 
+    // @decisions: D-419
     #[test]
     fn codes_are_consecutive_from_one() {
         for severity in [Severity::Error, Severity::Warning] {
@@ -326,6 +327,7 @@ mod tests {
 
     /// The files in `docs/diagnostics/` and the registered codes are the
     /// same set (D-420).
+    // @decisions: D-420
     #[test]
     fn every_explanation_file_has_a_code() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/diagnostics");

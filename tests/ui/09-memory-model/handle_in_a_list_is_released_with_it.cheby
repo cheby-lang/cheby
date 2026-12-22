@@ -1,0 +1,19 @@
+// @mode: run-pass
+// @decisions: D-172, D-736
+// @milestone: M2
+//! A handle inside a generic container is found when the container is released:
+//! the only `Sender` of a channel sits in a list, and once the list's last use is
+//! past, the channel is closed for its receiver, on every target (§9.6).
+
+import std::channel
+import std::io
+import std::list
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(1)
+  let senders = [tx]
+  let count = list::length(senders)
+  io::println("{count} sender")
+  let received = channel::receive(rx)
+  io::println("{received:?}")
+}

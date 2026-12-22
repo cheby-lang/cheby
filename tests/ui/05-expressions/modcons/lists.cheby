@@ -1,6 +1,6 @@
 // @mode: run-pass
 // @milestone: M3
-// @decisions: D-2244, D-2245, D-2246, D-2248
+// @decisions: D-2244, D-2245, D-2246, D-2248, D-2251
 //! A self call that is the last spread of a list literal runs in constant
 //! stack, whatever comes before the spread: elements, held as for a
 //! prepend, or other spreads (§5.15.4). A generic function qualifies with

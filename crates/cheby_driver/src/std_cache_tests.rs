@@ -181,6 +181,7 @@ const CONST_MAIN: &str = "//! Root.\n\nimport std::io\nimport std::list\n\n\
 /// module of its load set, and stores every std module's code record; the
 /// second run compiles no std unit (every `code.std` lookup hits) and
 /// parses no std module.
+// @decisions: D-1267
 #[test]
 #[cfg_attr(
     windows,
@@ -391,6 +392,7 @@ fn std_cache_self_test_kind_is_its_own() {
 /// D-968: std's masks are inferred over every std module, whatever the
 /// program imports: the masks of the whole-std computation are those of
 /// std's units in any command, and some std function borrows.
+// @decisions: D-968
 #[test]
 fn std_cache_masks_whole() {
     let whole = std_cache::whole_std().unwrap();
@@ -658,6 +660,7 @@ fn summary(
 /// mention of a `priv` constant stays, also when the walk meets it only
 /// through a `priv` function or in another `priv` constant's initializer,
 /// and a mention of a `priv` type's constructor is left out.
+// @decisions: D-1262
 #[test]
 fn std_cache_walkable_keeps_private_constants() {
     use cache::front::MentionerKind::{Constant, Function};

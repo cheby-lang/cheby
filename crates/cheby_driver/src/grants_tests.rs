@@ -89,6 +89,7 @@ const ROOT: &str = "name = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nclien
 /// A missing grant is reported at the root's key that brings the package
 /// in, with the chain, and its edit adds the table; a path dependency and
 /// a package with an empty set need none (D-2509, D-2738).
+// @decisions: D-2738
 #[test]
 fn a_missing_grant_names_the_chain() {
     let mut sources = SourceMap::new();

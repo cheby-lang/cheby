@@ -313,6 +313,7 @@ pub fn area(shape: Shape) -> Int
 
 /// `--format json` gives a line for a module and one for each item, with
 /// the whole doc comment.
+// @decisions: D-1947
 #[test]
 fn json_lines() {
     let packages = Packages::new();
@@ -368,6 +369,7 @@ fn an_unreadable_package_leaves_std() {
 
 /// Without a path, `cheby doc` writes the package's pages to `build/doc`,
 /// with its `pub` items only, a program's too (D-2440).
+// @decisions: D-2440
 #[test]
 fn pages_of_a_package() {
     let packages = Packages::new();
@@ -421,6 +423,7 @@ fn pages_of_a_package() {
 /// `[doc] output` names the directory of the pages, from any directory of
 /// the package, and a file there that `cheby doc` did not write stays
 /// (D-2441).
+// @decisions: D-2441
 #[test]
 fn pages_go_where_the_manifest_says() {
     let packages = Packages::new();

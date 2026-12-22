@@ -659,6 +659,7 @@ mod tests {
     /// (D-998), `std::file` (D-996), and `std::http`'s client with
     /// `std::url` (D-1003, D-1069), so they are no longer planned;
     /// `m3_tier3_modules_ship` checks tier 3 whole.
+    // @decisions: D-645
     #[test]
     fn m2_tier2_modules_ship() {
         // The modules of timers and selectors first, then the first slice's.
@@ -828,6 +829,7 @@ mod tests {
     /// so a program that imports it loads no more (D-1823, D-2018). And
     /// `std::random` imports neither `std::fiber` nor `std::channel`
     /// (D-1823, D-1988).
+    // @decisions: D-1988
     #[test]
     fn gen_imports_are_pinned() {
         let pinned = [
@@ -1487,6 +1489,7 @@ mod tests {
     /// The pages of `docs/stdlib` declare what `cheby doc` shows of each
     /// shipped module: the same items, with the same signatures (D-220,
     /// D-349, D-2445).
+    // @decisions: D-220
     #[test]
     fn stdlib_pages_declare_what_cheby_doc_shows() {
         use cheby_iface::{DefKind, Globals};
@@ -1533,6 +1536,7 @@ mod tests {
     /// same text (D-2439). Any other is a `test` block of the same name in
     /// the page's module, or in a module that imports it, where a test that
     /// needs that module lives (D-145, D-630).
+    // @decisions: D-479
     #[test]
     fn stdlib_spec_tests_are_in_std() {
         const RENAMED: &[(&str, &str, &str)] = &[

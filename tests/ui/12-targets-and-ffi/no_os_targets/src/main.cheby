@@ -1,0 +1,6 @@
+// @mode: check-fail
+// @decisions: D-214
+//! There are no operating-system targets: `targets` takes `native` and `js`, and
+//! `linux` is no target (§12.1).
+
+fn main() {}

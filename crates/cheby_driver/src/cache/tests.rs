@@ -576,6 +576,7 @@ fn cache_location_cheby_cache_wins_and_must_be_absolute() {
     ));
 }
 
+// @decisions: D-1117
 #[test]
 fn cache_location_os_defaults() {
     let home = abs("/home/u");
@@ -655,6 +656,7 @@ fn cache_location_unwritable_root_falls_back_to_a_temporary_store() {
 /// without the store's README and other names are kept
 /// (D-1127, wave 2 review SND-3).
 #[cfg(unix)]
+// @decisions: D-1127
 #[test]
 fn cache_location_fallback_sweeps_dead_temporaries() {
     use super::location::temporary_pid;

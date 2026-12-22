@@ -291,6 +291,7 @@ mod tests {
     /// The skeleton is a fixed point of the formatter at every measured
     /// width, the chosen one included, for short and long names (D-1032,
     /// D-1150, D-1252).
+    // @decisions: D-1032
     #[test]
     fn cheby_new_skeleton_is_a_fmt_fixed_point() {
         assert!(WIDTHS.contains(&cheby_fmt::WIDTH));
@@ -344,6 +345,7 @@ mod tests {
     /// A library names its kind and has a library's root module (D-1872).
     /// D-1952: with the guide, the package has a fourth file, `AGENTS.md`,
     /// with the text `cheby guide` prints.
+    // @decisions: D-1952
     #[test]
     fn cheby_new_writes_the_guide() {
         let base = FreshDir::create("cheby-new-guide").unwrap();
@@ -365,6 +367,7 @@ mod tests {
 
     /// D-2443: with `docs/`, the manifest names it, and `cheby doc` may
     /// replace the page in it.
+    // @decisions: D-2443
     #[test]
     fn cheby_new_sets_up_the_docs() {
         let base = FreshDir::create("cheby-new-docs").unwrap();

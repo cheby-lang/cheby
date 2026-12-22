@@ -1,0 +1,12 @@
+error[E0013]: expected `,` or `)`, found `:`
+  --> tests/ui/01-overview/no_labelled_arguments.cheby:11:21
+   |
+11 |   let _ = area(width: 2, height: 3)
+   |                     ^
+
+error[E0013]: expected `,` or `)`, found `:`
+  --> tests/ui/01-overview/no_labelled_arguments.cheby:11:32
+   |
+11 |   let _ = area(width: 2, height: 3)
+   |                                ^
+

@@ -22,6 +22,7 @@ fn fmt_rejects_grammar_errors() {
     assert!(err.to_string().contains("syntax error"));
 }
 
+// @decisions: D-1147
 #[test]
 fn fmt_empty_file() {
     assert_eq!(fmt(""), "");
@@ -90,6 +91,7 @@ fn fmt_trivia_long_string_not_split() {
     );
 }
 
+// @decisions: D-1149
 #[test]
 fn fmt_trivia_list_comments() {
     let src = "type P {\n  // first\n  x: Int, // after x\n\n  /// Doc of y.\n  y: Int // after y\n  // dangling\n}\n";
@@ -211,6 +213,7 @@ fn fmt_items_fn_header_breaks_when_too_wide() {
     );
 }
 
+// @decisions: D-1274
 #[test]
 fn fmt_items_type_bodies() {
     // D-1274: a type's own body is broken however

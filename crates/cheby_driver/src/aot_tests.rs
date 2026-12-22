@@ -122,6 +122,7 @@ fn pc_relative(flags: RelocationFlags) -> bool {
 /// exports `main` only, defines `cb$image` local and imports every module
 /// record and the runtime ID's symbol; text holds only PC-relative
 /// relocations.
+// @decisions: D-915
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn aot_001_objects() {

@@ -1,0 +1,41 @@
+// @mode: run-pass
+// @decisions: D-1062
+// @milestone: M3
+// @capabilities: net-connect, net-listen
+//! `net::write_bytes` writes a block of bytes to a connection, and
+//! `net::read_bytes` reads at most `limit` bytes, `Some` of a block or `None`
+//! once the peer has ended its writing side (§10.11).
+
+import std::bytes
+import std::fiber
+import std::io
+import std::net
+
+fn read_all(connection: net::Connection, seen: Int) -> Int {
+  case net::read_bytes(connection, 2) {
+    Ok(Some(block)) => read_all(connection, seen + bytes::length(block))
+    Ok(None) => seen
+    Err(error) => panic as "read failed: {error:?}"
+  }
+}
+
+fn main() {
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let outcome = {
+    use owner <- fiber::scope()
+    let server = fiber::spawn(owner, fn() {
+      let assert Ok(connection) = net::accept(listener)
+      let count = read_all(connection, 0)
+      let assert Ok(Nil) = net::close(connection)
+      count
+    })
+    let assert Ok(client) = net::connect("127.0.0.1", port)
+    let assert Ok(Nil) = net::write_bytes(client, bytes::from_string("hello"))
+    let assert Ok(Nil) = net::shutdown_write(client)
+    let assert Ok(Nil) = net::close(client)
+    fiber::join(server)
+  }
+  io::println("{outcome:?}")
+  let assert Ok(Nil) = net::close_listener(listener)
+}

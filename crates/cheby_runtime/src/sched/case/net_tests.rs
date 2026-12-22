@@ -767,6 +767,7 @@ fn case_net_a_closed_listener_wakes_refuses_and_resets() {
 /// D-1000, D-2223: an accept that a cancellation reaches while it waits
 /// leaves its FIFO and takes nothing, so the next connect goes into the
 /// backlog, unchanged by it.
+// @decisions: D-1000
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_cancelled_accept_leaves_the_backlog_unchanged() {

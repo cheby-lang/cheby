@@ -947,6 +947,7 @@ fn emptied_stub_plans_a_d_run() {
 /// D-1356: the last good text is the newest clean live text, not the disk
 /// text. B gains `k` in the editor, then breaks, and main starts to call
 /// `k`: the D run sees `k`.
+// @decisions: D-1356
 #[test]
 fn last_good_is_the_newest_live_text() {
     let b2 = "//! B.\n\npub fn g() -> Int {\n  2\n}\n\npub fn k() -> Int {\n  4\n}\n";

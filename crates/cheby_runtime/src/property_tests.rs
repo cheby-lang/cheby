@@ -996,6 +996,7 @@ fn only_an_open_case_panics() {
 /// body caught the panic. The first ending stays; a skip is reported beside
 /// it; the next case begins with none. The ending drops the backtrace kept
 /// before it, and the first one kept after it, the ending's panic's, stays.
+// @decisions: D-1997
 #[test]
 fn an_uncontrolled_panic_ends_its_case() {
     on_entry(|me| {
@@ -2225,6 +2226,7 @@ fn a_member_of_an_ended_case_changes_nothing_of_the_next_case() {
 /// one. When a scope of the body catches it, the ending is the case's
 /// ending, and it cancels the case's scope, so the body does not go on past
 /// the catch. An ending that came before the panic stays.
+// @decisions: D-2070
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_bodys_own_panic_drops_only_the_endings_after_it() {
