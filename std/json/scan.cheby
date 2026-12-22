@@ -471,12 +471,24 @@ fn read_float(data: bytes::Bytes, i: Int) -> Read<Float> {
       case end < 0 {
         True => Fault(end)
         False => {
-          let assert Ok(x) = float::parse(string::from_byte_range(data, j, end))
+          let x = float_of(string::from_byte_range(data, j, end))
           Read(x, NoErrors, end)
         }
       }
     }
     _ => mismatch("Float", zero_float, data, j)
+  }
+}
+
+/// The `Float` that the number `text` gives: `-0` is the `Int` 0, so its
+/// `Float` has no sign, while `-0.0` keeps it.
+priv fn float_of(text: String) -> Float {
+  case text {
+    "-0" => 0.0
+    _ => {
+      let assert Ok(x) = float::parse(text)
+      x
+    }
   }
 }
 

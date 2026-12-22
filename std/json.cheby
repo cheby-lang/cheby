@@ -1459,6 +1459,10 @@ test "float and int read the numbers parse_value reads" {
   assert parse("-9007199254740991", decode::float()) == Ok(-9_007_199_254_740_991.0)
   let float_list = decode::list(decode::float())
   assert parse("[1, 2.5, -0, 1e400]", float_list) == Ok([1.0, 2.5, 0.0, floats::infinity])
+  let assert Ok(zero) = parse("-0", decode::float())
+  assert 1.0 / zero == floats::infinity
+  let assert Ok(negative_zero) = parse("-0.0", decode::float())
+  assert 1.0 / negative_zero == -floats::infinity
   assert parse("-0", decode::int()) == Ok(0)
   assert parse("-9007199254740991", decode::int()) == Ok(-9_007_199_254_740_991)
   let problem = decode::Error { expected: "Int", found: "Float", path: [] }
