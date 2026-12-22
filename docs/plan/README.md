@@ -871,6 +871,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2877    | F3.2: `object8` is the largest, and `decode::map2` joins the object decoders of a larger record                  |
 | D-2878    | F3.2: "Generate JSON functions" writes object decoders                                                           |
 | D-2879 | `cheby verify` turns off Z3's nlsat, so every query ends on its limit of steps, and a time limit only guards against a fault |
+| D-2880 | F16: a line of `cheby.proofs` stands for one check, which the prover and the builds number with one function |
+| D-2881 | F16: a line's hash is a SHA-256 over the checked code, computed in the toolchain on every platform |
+| D-2883 | F16: a build marks proved checks in the checked bodies, and lowering leaves them out on every target |
+| D-2884 | F16: a proof leaves nothing out while it may assume an `ensures` clause that a tail call skips and that is not proved |
+| D-2885 | F16: proved checks are part of the build cache's keys, and the cache keeps the solver's answers |
+| D-2890 | F16: the tests that need Z3 fail in CI when it is missing |
 
 ## Open questions
 

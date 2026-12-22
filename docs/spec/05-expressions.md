@@ -530,7 +530,7 @@ This means `Shape { ..shape, origin: Point { ..shape.origin, y: 0.0 } }`, except
 - Each record along the path keeps its variant and its type arguments. The value is checked against the type of the last field of the path (D-1639).
 - A punned path binds its last name: `Shape { ..shape, origin.y }` is short for `Shape { ..shape, origin.y: y }` (D-1640).
 - A path must not equal another listed path or start with one, so `origin: p, origin.y: 0.0` and a path listed twice are compile errors. Paths that share a beginning, as in `origin.x: 1.0, origin.y: 2.0`, update one copy of what they share (D-1641).
-- `base` is evaluated first, then the values in the order written, whatever their paths. Then each record along the paths is copied, innermost first. Reading the fields along a path has no observable effect (D-1642).
+- `base` is evaluated first, then the values in the order written, whatever their paths. Then each record along the paths is copied, innermost first. Reading the fields along a path has no observable effect (D-1642). Each copy is a construction of its type, so it checks that type's invariant, the innermost copy first ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2894).
 - As with field access, a path cannot span lines (D-1644).
 
 ```cheby

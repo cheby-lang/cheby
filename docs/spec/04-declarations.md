@@ -268,7 +268,7 @@ invariant_clause = "invariant" pattern "=>" expr [ "as" expr ] ;
 
 - The pattern is irrefutable and binds a value of the type. A type with several variants takes a name. The condition has type `Bool`, and the expression after `as` has type `String`, as in a contract ([§4.2.2](#422-contracts)).
 - The invariant of a type that is opaque outside its package is private to the package and may use the type's constructors and fields. The invariant of an `exposed` type may name only `pub` items, as the contract of a `pub` function does (D-2337).
-- An invariant is type-checked in every build (D-2340). Every build checks it at each construction of a value of the type, by a constructor or a record update, and `cheby verify` proves it there ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)) (D-2531). Each use of a unit constructor is a construction, so it checks the invariant too (D-2627).
+- An invariant is type-checked in every build (D-2340). Every build checks it at each construction of a value of the type, by a constructor or a record update, also of a value inside the updated one (D-2894), and `cheby verify` proves it there ([§11.9](11-errors-and-panics.md#119-contracts), [§13.14](13-tooling.md#1314-verification)) (D-2531). Each use of a unit constructor is a construction, so it checks the invariant too (D-2627).
 - An invariant must not reach a foreign function, as a contract must not ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2534).
 - A field whose type is a refined alias adds a check at each construction too ([§4.4.2](#442-where-a-refined-alias-is-checked)) (D-2523).
 
