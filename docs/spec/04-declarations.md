@@ -391,9 +391,11 @@ The walk runs in every build and takes time in proportion to the size of the val
 A function value that crosses a written function type with a refined alias among its parameter types is wrapped in a closure that checks the arguments and then tail-calls the value (D-2525):
 
 - The wrapper checks only the arguments, so a call through the value stays a tail call ([§5.15.3](05-expressions.md#5153-guaranteed-tail-calls)). A refined result type is not checked by the wrapper. The result is checked where it next crosses a written type.
-- A value already wrapped for the same function type is not wrapped again. So a callback that a recursion passes down is checked once per call, not once per level.
+- A value is wrapped where [§4.4.2](#442-where-a-refined-alias-is-checked) checks a refined alias: a parameter when the function is entered, a closure's parameter when the closure is entered, the value of an annotated binding, a function's result before its `ensures` clauses, and a field when its value is built or updated (D-2820).
+- A value already wrapped for the same function type, or a wrapper around such a value, is not wrapped again. Two function types are the same when they name the same refined aliases in the same places, in any module. So a callback that a recursion passes down is checked once per call, not once per level (D-2819, D-2822).
+- A failed check of an argument panics with `precondition failed` at the function type that the program wrote where the value crossed it, or for a field at the construction or update, and names the argument as `argument 1` and on for a failure inside it ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2821).
 - A crossing that `cheby verify` proved is not wrapped (D-2536). The release profile may fold a wrapper into a closure that it knows ([§13.12.5](13-tooling.md#13125-build-profiles)) (D-1770).
-- A function value inside data, such as in a `List<fn(Port) -> Nil>`, is wrapped by building the data again around the wrapped values.
+- A function value inside data, such as in a `List<fn(Port) -> Nil>`, is wrapped by building the data again around the wrapped values: a `List`, a tuple and a value of a named type, such as an `Option` (D-2823).
 
 ## 4.5 Constants
 
