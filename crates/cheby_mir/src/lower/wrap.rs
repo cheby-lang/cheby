@@ -19,8 +19,8 @@
 //!   `precondition failed` at the written function type (D-2821).
 //! - A value that holds function values, a `List`, a tuple or a value of a
 //!   named type, is built again with its function values wrapped (D-2823).
-//!   A named type is built again by a function of its own per shape and
-//!   owner, a continuation of the owner, which calls itself for a field of
+//!   A named type is built again by a function of its own per shape, written
+//!   type and owner, a continuation of the owner, which calls itself for a field of
 //!   its own shape.
 
 use cheby_diag::Span;
@@ -310,19 +310,19 @@ impl BodyCx<'_, '_> {
     }
 
     /// The function of the owner that builds a value of the named shape
-    /// `shape` again with its function values wrapped (D-2823), made on
-    /// first use; `None` past [`REBUILD_SHAPES`] shapes of the owner,
-    /// where the value is kept as it is.
+    /// `shape` again with its function values wrapped for the type written at
+    /// `span` (D-2823), made on first use; `None` past [`REBUILD_SHAPES`]
+    /// shapes of that type, where the value is kept as it is.
     fn rebuild_fn(&mut self, shape: &Refine, span: Span) -> Result<Option<FnKey>, Ice> {
         let owner = owner_of(self.b.key())?;
-        if let Some(key) = self.pending.rebuild(owner, shape) {
+        if let Some(key) = self.pending.rebuild(owner, shape, span) {
             return Ok(Some(key));
         }
-        if self.pending.rebuilds_of(owner) >= REBUILD_SHAPES {
+        if self.pending.rebuilds_of(owner, span) >= REBUILD_SHAPES {
             return Ok(None);
         }
         let key = self.pending.continuation_key(owner)?;
-        self.pending.note_rebuild(owner, shape.clone(), key);
+        self.pending.note_rebuild(owner, shape.clone(), span, key);
         let b = new_builder(key, span, self.cx, self.pending)?;
         let saved = std::mem::replace(&mut self.b, b);
         let site = self.site.take();

@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2898, D-2821
+//! Two parameters of one type each say where their own function values were
+//! wrapped (§4.4.3): this failure is located at the second.
+
+import std::io
+
+type Port = Int where p => p > 0
+
+fn two(
+  a: Option<fn(Port) -> Int>,
+  b: Option<fn(Port) -> Int>,
+) -> Int {
+  case a, b {
+    Some(f), Some(g) => f(1) + g(0)
+    _, _ => 1
+  }
+}
+
+fn main() {
+  let double = fn(port: Int) { port * 2 }
+  let first = two(None, Some(double))
+  io::println("{first}")
+  let second = two(Some(double), Some(double))
+  io::println("{second}")
+}
