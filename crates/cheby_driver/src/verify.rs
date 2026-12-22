@@ -105,3 +105,89 @@ pub fn verify_plan(root: &Path, requested: &[String]) -> Result<VerifyStart, Err
         modules,
     }))
 }
+
+/// What the prover of `cheby verify` reads (§13.14): the checked bodies of
+/// every module that the package's check reached, std's and those of its
+/// dependencies included, with the interfaces and the names that their ids
+/// refer to. A proof may read bodies across modules, since it reads a
+/// function called in a contract as a definition (D-2351): the locality
+/// rule is a rule of type checking (D-246).
+pub struct VerifyInput {
+    front: crate::frontend::Frontend,
+}
+
+impl std::fmt::Debug for VerifyInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifyInput")
+            .field("package", &self.front.package_name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl VerifyInput {
+    /// The interners of the run: names and types.
+    #[must_use]
+    pub fn globals(&self) -> &cheby_iface::Globals {
+        &self.front.globals
+    }
+
+    /// Every module of the run, by id.
+    #[must_use]
+    pub fn modules(&self) -> &cheby_iface::ModuleTable {
+        &self.front.modules
+    }
+
+    /// Every module's interface.
+    #[must_use]
+    pub fn interfaces(&self) -> &cheby_iface::InterfaceSet {
+        &self.front.set
+    }
+
+    /// The checked bodies of `module`, if it was checked.
+    #[must_use]
+    pub fn bodies(&self, module: cheby_iface::ModuleId) -> Option<&cheby_types::thir::Module> {
+        self.front
+            .checked_quiet(module)
+            .map(|checked| &checked.thir)
+    }
+
+    /// The package's module at `path`, such as `app::billing`.
+    #[must_use]
+    pub fn local_module(&self, path: &str) -> Option<cheby_iface::ModuleId> {
+        parse_module_path(path).and_then(|path| self.front.local_module(&path))
+    }
+
+    /// The package's name, the first segment of its module paths.
+    #[must_use]
+    pub fn package_name(&self) -> &str {
+        &self.front.package_name
+    }
+}
+
+/// The checked package at `root` for the prover, checked for `target` or
+/// for every target of the package: the check's diagnostics, and the
+/// bodies when it has no error. The front end runs without the cache, so
+/// every module the package reaches has its bodies (D-1250's warm hits
+/// have none).
+///
+/// # Errors
+///
+/// As [`crate::check_with`].
+pub fn verify_input(
+    root: &Path,
+    target: Option<Target>,
+) -> Result<(crate::CheckOutput, Option<VerifyInput>), Error> {
+    let mut out = crate::CheckOutput::default();
+    let front = crate::front_end_for(
+        crate::Origin::Package(root),
+        crate::frontend::Mode::Check,
+        target,
+        &mut out,
+        None,
+    )?;
+    out.sources.sort(&mut out.diagnostics);
+    let input = front
+        .filter(|_| !out.has_errors())
+        .map(|(front, _)| VerifyInput { front });
+    Ok((out, input))
+}

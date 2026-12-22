@@ -237,6 +237,10 @@ codes! {
     E0088 Error 88 MISSING_GRANT "git package of the build whose capabilities the root package does not grant";
     // Contracts that reach foreign code (§11.9, D-2534, D-2557).
     E0089 Error 89 CONTRACT_REACHES_FOREIGN "contract that can reach a foreign function";
+    // `cheby verify` (§13.14, D-2354, D-2350).
+    E0090 Error 90 DISPROVED "obligation of `cheby verify` that the solver disproves";
+    E0091 Error 91 NOT_PROVED "obligation of `cheby verify` that is not proved";
+    E0092 Error 92 VERIFY_RULE "code that a verified module may not hold";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";

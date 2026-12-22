@@ -857,6 +857,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2832    | H6: a decision of a feature a later package builds stays in the gap for that package                             |
 | D-2839    | A failed check's message after `as` may call any function; `result::expect` shows the error again                |
 | D-2840    | F12.1: function values wrapped at external parameters and in `Map` and `Set`, and data rebuilt in constant stack |
+| D-2841    | F14: `cheby verify` reports each obligation not proved as E0090, E0091 or E0092, then counts on stdout           |
+| D-2842    | F14: `--check` and `--mutate` are tool errors until `cheby.proofs` lands (F16)                                   |
+| D-2843    | F14: std has no models until F15; its functions keep their contracts and terminating bodies                      |
+| D-2844    | F14: one query per obligation, each its own Z3 process with seed 0 and a fixed step limit                        |
 | D-2861    | F18: an interface function's contract is checked by the items `<Interface>$<fn>$requires` and `$ensures`         |
 | D-2862    | F18: a failed check of an interface's contract is located in the interface                                       |
 | D-2863    | F18: a package with contracts holds checking entries over an unchecked package, and entries of tail calls        |

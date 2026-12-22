@@ -1,0 +1,3886 @@
+//! The encoding of verified functions into queries for the solver
+//! (§13.14.1): each obligation of a function is one query, true when the
+//! solver answers `unsat`.
+//!
+//! A function's body is executed symbolically over SMT terms. A `let` binds
+//! a fresh constant to its value, a `case` is a chain of `ite` over the
+//! conditions under which each arm is taken, and every check the body makes
+//! is an obligation under the path that reaches it, after which the path
+//! assumes it held (§13.14.1, D-2345, D-2548):
+//!
+//! - a call by name proves the callee's `requires` clauses and the refined
+//!   aliases of its parameters, and reads the result as an unknown value
+//!   that meets the callee's `ensures` clauses and the refined alias of its
+//!   return type (D-2346), whatever the callee's effects;
+//! - the function's own `ensures` clauses and refined return type are proved
+//!   of the value of every path, tail calls included (D-2533);
+//! - a construction proves the refined aliases of its fields and the type's
+//!   invariant (D-2335, D-2555);
+//! - an annotated binding and a closure's parameter prove their refined
+//!   aliases (D-2523, D-2556);
+//! - `assert`, `let assert`, `panic` and `todo`, division and remainder by
+//!   zero, shifts out of range, `==` that reaches a function value or a
+//!   handle, and at the strict level integer overflow (D-2347, D-2548);
+//! - a `decreases` measure is proved to shrink at each call in its
+//!   recursion group (D-2351, D-2543).
+//!
+//! Conditions of contracts, invariants and refined aliases are closed terms:
+//! a function they call is a definition in the logic when it is in a
+//! verified module and terminates, and an unknown function of its arguments
+//! otherwise, whose contract is assumed (D-2349, D-2351). A closure's and a
+//! local function's bodies are proved where they are written, for every
+//! argument, under a fresh condition that says the body runs (D-2350).
+//!
+//! A construct the encoding does not handle makes its value unknown, which
+//! is sound, and an obligation that needs it is not proved.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use cheby_diag::Span;
+use cheby_driver::Target;
+use cheby_iface::{DefId, ItemSig, ModuleId, Refine, Ty, TyKind, builtin};
+use cheby_resolve::LocalId;
+use cheby_types::thir::{
+    self, BinOpKind, Body, Callee, Contract, ExprId, ExprKind, InterpPart, ListItem, Lit, OpImpl,
+    PanicKind, Pat, PatKind, Stmt,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::program::Program;
+use super::smt::{self, and, app, eq, implies, ite, not, or, sym};
+use super::sorts::{CtorView, SortKind, Sorts, Unsupported, subst};
+
+/// The version of the encoding, which a line of `cheby.proofs` hashes: raised
+/// only when a change to how obligations are stated changes what a proof
+/// means, such as the fix of a soundness bug (D-2558).
+pub(crate) const ENCODING_VERSION: u32 = 1;
+
+/// The limit of the solver's steps per obligation, Z3's `rlimit`, the same
+/// on every machine (D-2348).
+pub(crate) const RLIMIT: u64 = 10_000_000;
+
+/// What `Int` means in a proof (D-2347).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Level {
+    /// The mathematical integers: overflow is no obligation.
+    First,
+    /// The range of the target's `Int`.
+    Strict(Target),
+}
+
+impl Level {
+    /// The level's name in a report.
+    #[must_use]
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::First => "the first level",
+            Self::Strict(Target::Native) => "the strict level for native",
+            Self::Strict(Target::Js) => "the strict level for js",
+        }
+    }
+}
+
+/// What an obligation proves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A callee's `requires` clause or a refined alias of its parameter.
+    Precondition,
+    /// The function's `ensures` clause or refined return type.
+    Postcondition,
+    /// A type's invariant or a refined field at a construction.
+    Invariant,
+    /// `assert`, an annotated binding or a closure's refined parameter.
+    Assertion,
+    /// The pattern of a `let assert`.
+    Pattern,
+    /// `panic` or `todo` is not reached.
+    Panic,
+    /// A divisor is not zero.
+    Division,
+    /// A shift amount is in range.
+    Shift,
+    /// Integer arithmetic stays in its type's range (strict level).
+    Overflow,
+    /// `==` reaches no function value or handle.
+    Equality,
+    /// A `decreases` measure shrinks.
+    Termination,
+    /// A rule of verified modules, such as a function with a `requires`
+    /// clause used as a value (D-2350): never proved.
+    Rule,
+    /// The precondition of a function can hold: an error when the solver
+    /// shows it cannot, since every obligation of the body would then hold
+    /// (D-2671).
+    Satisfiable,
+}
+
+impl Kind {
+    /// The word of a place in `cheby.proofs` (D-2537).
+    #[must_use]
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Precondition => "requires",
+            Self::Postcondition => "ensures",
+            Self::Invariant => "invariant",
+            Self::Assertion => "assert",
+            Self::Pattern => "let-assert",
+            Self::Panic => "panic",
+            Self::Division => "division",
+            Self::Shift => "shift",
+            Self::Overflow => "overflow",
+            Self::Equality => "equality",
+            Self::Termination => "decreases",
+            Self::Rule => "rule",
+            Self::Satisfiable => "satisfiable",
+        }
+    }
+}
+
+/// A parameter of the proved function, whose value a counterexample names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Input {
+    pub(crate) name: String,
+    pub(crate) smt: String,
+    pub(crate) ty: Ty,
+}
+
+/// One obligation and the query that proves it.
+#[derive(Clone, Debug)]
+pub(crate) struct Obligation {
+    /// The function or check it belongs to.
+    pub(crate) function: DefId,
+    pub(crate) kind: Kind,
+    /// The error's message when it is not proved.
+    pub(crate) message: String,
+    /// The label at `span`.
+    pub(crate) label: String,
+    pub(crate) span: Span,
+    /// The readable place, such as `app::geo::area ensures #1` (D-2537).
+    #[expect(
+        dead_code,
+        reason = "the readable place of a line of F16's `cheby.proofs`"
+    )]
+    pub(crate) place: String,
+    /// The query, or why it cannot be stated.
+    pub(crate) query: Result<String, Unsupported>,
+    /// The query that confirms a counterexample once the values it names
+    /// are added: that every run with them reaches the check and fails it
+    /// (D-2852). `None` when the query cannot be stated.
+    pub(crate) confirm: Option<String>,
+    /// The proved function's parameters, for a counterexample; empty when
+    /// a test could not reach the obligation with them alone.
+    pub(crate) inputs: Vec<Input>,
+    /// The contracts of functions outside the verified modules that the
+    /// query assumes (D-2349).
+    pub(crate) assumed: Vec<String>,
+    /// Whether a call of the function with the inputs reaches it: a
+    /// counterexample is then a test (D-2547).
+    pub(crate) testable: bool,
+}
+
+impl Obligation {
+    /// The hash of a line of `cheby.proofs`: what the query states, which
+    /// holds the body, the contracts it relies on and the level, with the
+    /// encoding's version and not the solver's (D-2537, D-2558). `None` for
+    /// an obligation that cannot be stated.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the lines of F16's `cheby.proofs` hash obligations"
+        )
+    )]
+    pub(crate) fn hash(&self) -> Option<String> {
+        let query = self.query.as_ref().ok()?;
+        let text = format!("cheby-verify {ENCODING_VERSION}\n{query}");
+        cheby_pkg::sha256_hex(text.as_bytes()).ok()
+    }
+}
+
+/// An obligation before its query is assembled.
+#[derive(Clone, Debug)]
+struct Pending {
+    kind: Kind,
+    message: String,
+    label: String,
+    span: Span,
+    goal: Result<String, Unsupported>,
+    pc: Vec<String>,
+    facts: usize,
+    decls: usize,
+    in_closure: bool,
+    /// The constants a counterexample fixes besides the inputs.
+    args: Vec<String>,
+}
+
+/// Where a `case`'s subject came from, for structural recursion: the index
+/// of the parameter it is part of.
+type Origins = FxHashMap<LocalId, usize>;
+
+/// A name a pattern binds, with its term and its type.
+type Bound = (LocalId, String, Ty);
+
+/// A local function in scope.
+#[derive(Clone, Copy, Debug)]
+struct LocalFn<'b> {
+    params: &'b [thir::Param],
+    contract: Option<&'b Contract>,
+}
+
+/// The scope of one body: what its locals hold.
+#[derive(Clone, Debug)]
+struct Frame<'b> {
+    body: &'b Body,
+    env: FxHashMap<LocalId, String>,
+    local_fns: FxHashMap<LocalId, LocalFn<'b>>,
+    /// The refined function types written for locals, whose calls prove
+    /// their arguments (D-2546).
+    shapes: FxHashMap<LocalId, Refine>,
+    /// The type arguments of a generic callee's body.
+    subst: Vec<Ty>,
+}
+
+impl<'b> Frame<'b> {
+    fn new(body: &'b Body) -> Self {
+        Self {
+            body,
+            env: FxHashMap::default(),
+            local_fns: FxHashMap::default(),
+            shapes: FxHashMap::default(),
+            subst: Vec::new(),
+        }
+    }
+
+    fn expr(&self, id: ExprId) -> Result<&'b thir::Expr, Unsupported> {
+        self.body
+            .expr(id)
+            .ok_or_else(|| Unsupported("an expression out of range".to_owned()))
+    }
+}
+
+/// The state of a logic function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Logic {
+    /// Being defined: a call of it inside its own definition is recursion.
+    Defining,
+    Done,
+}
+
+/// What the encoder knows of the package's functions, computed once.
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    /// The recursion group of each function of a verified module.
+    group: FxHashMap<DefId, usize>,
+    groups: Vec<Vec<DefId>>,
+    /// The functions whose every self call takes a smaller part of one of
+    /// its parameters (D-2351).
+    structural: FxHashSet<DefId>,
+    /// The functions of verified modules that a contract, an invariant or
+    /// the condition of a refined alias calls, directly or through others.
+    in_contracts: FxHashSet<DefId>,
+    verified: FxHashSet<ModuleId>,
+}
+
+/// The encoder of one function's obligations.
+pub(crate) struct Encoder<'p> {
+    program: &'p Program<'p>,
+    facts_of: &'p Facts,
+    sorts: Sorts<'p>,
+    level: Level,
+    decls: Vec<String>,
+    facts: Vec<String>,
+    pc: Vec<String>,
+    pending: Vec<Pending>,
+    fresh: u32,
+    function: DefId,
+    owner: String,
+    inputs: Vec<Input>,
+    assumed: BTreeSet<String>,
+    logic: FxHashMap<String, Logic>,
+    defining: Vec<String>,
+    /// Inside a closed term: no constant is made, a binding is an SMT
+    /// `let`, and no obligation is stated.
+    def_depth: u32,
+    lets: Vec<Vec<(String, String)>>,
+    /// The measure of the proved function at its entry.
+    measure: Option<Vec<String>>,
+    /// The undefined value of each sort: what a panic in a closed term
+    /// gives.
+    undef: FxHashMap<String, String>,
+    /// The refined function type that the value being evaluated crosses,
+    /// as the parameter shapes of a call's parameter (D-2546, D-2553).
+    crossing: Option<Vec<Option<Refine>>>,
+    /// How deep inside closures and local functions the encoder is.
+    closure_depth: u32,
+    /// The parameters of the closures and local functions around the
+    /// current point, and the constants that say each was entered: what a
+    /// counterexample inside one fixes besides the inputs (D-2852).
+    args: Vec<String>,
+    /// How many obligations of each word the function has, for places.
+    counts: FxHashMap<&'static str, u32>,
+    /// Whether the proved item is a function a test can call.
+    testable: bool,
+    /// The predicate of each type that every value meets.
+    valid_preds: FxHashMap<Ty, Option<String>>,
+    valid_stack: Vec<Ty>,
+}
+
+impl std::fmt::Debug for Encoder<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Encoder")
+            .field("owner", &self.owner)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Facts {
+    /// The facts of `program` with the verified modules `verified`.
+    #[must_use]
+    pub(crate) fn new(program: &Program<'_>, verified: &[ModuleId]) -> Self {
+        let mut facts = Self {
+            verified: verified.iter().copied().collect(),
+            ..Self::default()
+        };
+        // The call graph of the verified modules' functions.
+        let mut nodes: Vec<DefId> = Vec::new();
+        for &module in verified {
+            for f in program.module_fns(module) {
+                nodes.push(f.def);
+            }
+        }
+        let index: FxHashMap<DefId, usize> =
+            nodes.iter().enumerate().map(|(i, &d)| (d, i)).collect();
+        let edges: Vec<Vec<usize>> = nodes
+            .iter()
+            .map(|&def| {
+                let mut out = Vec::new();
+                if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
+                    for expr in &body.exprs {
+                        if let ExprKind::Call {
+                            callee: Callee::Fn { def: callee, .. },
+                            ..
+                        } = &expr.kind
+                            && let Some(&to) = index.get(callee)
+                            && !out.contains(&to)
+                        {
+                            out.push(to);
+                        }
+                    }
+                }
+                out
+            })
+            .collect();
+        for group in components(&edges) {
+            let at = facts.groups.len();
+            let defs: Vec<DefId> = group
+                .iter()
+                .filter_map(|&i| nodes.get(i).copied())
+                .collect();
+            for &def in &defs {
+                facts.group.insert(def, at);
+            }
+            facts.groups.push(defs);
+        }
+        for &def in &nodes {
+            if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref())
+                && structural(body, def)
+            {
+                facts.structural.insert(def);
+            }
+        }
+        // The functions that contracts call: from every clause and
+        // condition of the run, through the bodies of verified functions.
+        let mut work: Vec<DefId> = Vec::new();
+        for (module, _) in program.input.modules().iter() {
+            let Some(bodies) = program.input.bodies(module) else {
+                continue;
+            };
+            for f in &bodies.fns {
+                let Some(body) = f.body.as_ref() else {
+                    continue;
+                };
+                let roots: Vec<ExprId> = match &f.check_of {
+                    Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Invariant(_)) => {
+                        vec![body.value]
+                    }
+                    Some(thir::CheckOf::Requires(_)) => Vec::new(),
+                    None => match body.exprs.get(body.value).map(|e| &e.kind) {
+                        Some(ExprKind::Contracted { contract, .. }) => contract
+                            .requires
+                            .iter()
+                            .map(|c| c.cond)
+                            .chain(contract.ensures.iter().map(|c| c.cond))
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                };
+                callees_under(body, &roots, &mut work);
+            }
+        }
+        while let Some(def) = work.pop() {
+            if !facts.verified.contains(&def.module) || !facts.in_contracts.insert(def) {
+                continue;
+            }
+            if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
+                callees_under(body, &[body.value], &mut work);
+            }
+        }
+        facts
+    }
+
+    /// Whether `def` calls itself, directly or through its group.
+    fn recursive(&self, program: &Program<'_>, def: DefId) -> bool {
+        let Some(group) = self.group.get(&def).and_then(|&g| self.groups.get(g)) else {
+            return false;
+        };
+        group.len() > 1
+            || program
+                .fn_def(def)
+                .and_then(|f| f.body.as_ref())
+                .is_some_and(|body| {
+                    body.exprs.iter().any(|e| {
+                        matches!(&e.kind, ExprKind::Call { callee: Callee::Fn { def: callee, .. }, .. } if *callee == def)
+                    })
+                })
+    }
+
+    /// Whether `def` is in `other`'s recursion group.
+    fn same_group(&self, def: DefId, other: DefId) -> bool {
+        match (self.group.get(&def), self.group.get(&other)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Whether `body`, the body of `def`, calls `def` by name.
+fn calls_itself(body: &Body, def: DefId) -> bool {
+    body.exprs.iter().any(|e| {
+        matches!(&e.kind, ExprKind::Call { callee: Callee::Fn { def: callee, .. }, .. } if *callee == def)
+    })
+}
+
+/// The functions that the expressions under `roots` call by name.
+fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
+    let mut stack = roots.to_vec();
+    while let Some(id) = stack.pop() {
+        let Some(expr) = body.expr(id) else {
+            continue;
+        };
+        if let ExprKind::Call {
+            callee: Callee::Fn { def, .. },
+            ..
+        } = &expr.kind
+        {
+            out.push(*def);
+        }
+        stack.extend(expr.kind.children());
+    }
+}
+
+/// Whether every self call of `def`, whose body is `body`, passes a part of
+/// one of its parameters that a pattern took out of it, at the same
+/// position: a smaller part of a list or of a constructor's fields
+/// (D-2351).
+fn structural(body: &Body, def: DefId) -> bool {
+    let mut origins: Origins = FxHashMap::default();
+    let params: FxHashMap<LocalId, usize> = body
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, &l)| (l, i))
+        .collect();
+    let origin_of = |origins: &Origins, id: ExprId| -> Option<usize> {
+        match body.expr(id).map(|e| &e.kind) {
+            Some(ExprKind::Local(l)) => params.get(l).or_else(|| origins.get(l)).copied(),
+            _ => None,
+        }
+    };
+    // Patterns are visited before the calls that use their bindings, since
+    // a body's expressions come after their parts.
+    let mut calls_ok = true;
+    let mut any_call = false;
+    for expr in &body.exprs {
+        if let ExprKind::Case { subjects, arms, .. } = &expr.kind {
+            for arm in arms {
+                for (pat, &subject) in arm.pats.iter().zip(subjects.iter()) {
+                    if let Some(from) = origin_of(&origins, subject) {
+                        smaller_bindings(pat, from, false, &mut origins);
+                    }
+                }
+            }
+        }
+        if let ExprKind::Block { stmts, .. } = &expr.kind {
+            for stmt in stmts {
+                if let Stmt::Let { pat, init } | Stmt::LetAssert { pat, init, .. } = stmt
+                    && let Some(from) = origin_of(&origins, *init)
+                {
+                    smaller_bindings(pat, from, false, &mut origins);
+                }
+            }
+        }
+    }
+    for expr in &body.exprs {
+        if let ExprKind::Call {
+            callee: Callee::Fn { def: callee, .. },
+            args,
+        } = &expr.kind
+            && *callee == def
+        {
+            any_call = true;
+            let smaller = args.iter().enumerate().any(|(i, &arg)| {
+                matches!(body.expr(arg).map(|e| &e.kind), Some(ExprKind::Local(l)) if origins.get(l) == Some(&i) && !params.contains_key(l))
+            });
+            calls_ok &= smaller;
+        }
+    }
+    any_call && calls_ok
+}
+
+/// Records the bindings of `pat`, a pattern over a part of parameter
+/// `from`, that are strictly inside a constructor or a list.
+fn smaller_bindings(pat: &Pat, from: usize, inside: bool, out: &mut Origins) {
+    match &pat.kind {
+        PatKind::Bind(local) => {
+            if inside {
+                out.insert(*local, from);
+            }
+        }
+        PatKind::As { pat: inner, local } => {
+            if inside {
+                out.insert(*local, from);
+            }
+            smaller_bindings(inner, from, inside, out);
+        }
+        PatKind::Ctor { fields, .. } => {
+            for (_, p) in fields {
+                smaller_bindings(p, from, true, out);
+            }
+        }
+        PatKind::List {
+            prefix,
+            rest,
+            suffix,
+        } => {
+            for p in prefix.iter().chain(suffix.iter()) {
+                smaller_bindings(p, from, true, out);
+            }
+            // The rest is smaller only when an element is taken off.
+            if let Some(rest) = rest {
+                let smaller = inside || !prefix.is_empty() || !suffix.is_empty();
+                smaller_bindings(rest, from, smaller, out);
+            }
+        }
+        PatKind::Tuple(pats) | PatKind::Or(pats) => {
+            for p in pats {
+                smaller_bindings(p, from, inside, out);
+            }
+        }
+        // A pattern that binds nothing, and a kind added since.
+        PatKind::Wild | PatKind::Lit(_) | _ => {}
+    }
+}
+
+/// The strongly connected components of the graph `edges` (Tarjan).
+fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    struct Walk<'e> {
+        edges: &'e [Vec<usize>],
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        next: usize,
+        out: Vec<Vec<usize>>,
+    }
+    impl Walk<'_> {
+        fn visit(&mut self, v: usize) {
+            if let Some(slot) = self.index.get_mut(v) {
+                *slot = Some(self.next);
+            }
+            if let Some(slot) = self.low.get_mut(v) {
+                *slot = self.next;
+            }
+            self.next = self.next.saturating_add(1);
+            self.stack.push(v);
+            if let Some(slot) = self.on_stack.get_mut(v) {
+                *slot = true;
+            }
+            let edges = self.edges.get(v).cloned().unwrap_or_default();
+            for w in edges {
+                match self.index.get(w).copied().flatten() {
+                    None => {
+                        self.visit(w);
+                        let low_w = self.low.get(w).copied().unwrap_or(usize::MAX);
+                        if let Some(low_v) = self.low.get_mut(v) {
+                            *low_v = (*low_v).min(low_w);
+                        }
+                    }
+                    Some(index_w) => {
+                        if self.on_stack.get(w).copied().unwrap_or(false)
+                            && let Some(low_v) = self.low.get_mut(v)
+                        {
+                            *low_v = (*low_v).min(index_w);
+                        }
+                    }
+                }
+            }
+            if self.low.get(v) == self.index.get(v).copied().flatten().as_ref() {
+                let mut group = Vec::new();
+                while let Some(w) = self.stack.pop() {
+                    if let Some(slot) = self.on_stack.get_mut(w) {
+                        *slot = false;
+                    }
+                    group.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                self.out.push(group);
+            }
+        }
+    }
+    let n = edges.len();
+    let mut walk = Walk {
+        edges,
+        index: vec![None; n],
+        low: vec![0; n],
+        on_stack: vec![false; n],
+        stack: Vec::new(),
+        next: 0,
+        out: Vec::new(),
+    };
+    for v in 0..n {
+        if walk.index.get(v).copied().flatten().is_none() {
+            walk.visit(v);
+        }
+    }
+    walk.out
+}
+
+/// The definitions every query starts with: truncated division and the
+/// remainder with the dividend's sign (§5.4.2, D-069, D-092).
+const PRELUDE: &str = "(define-fun cheby.div ((a Int) (b Int)) Int \
+(ite (= (>= a 0) (> b 0)) (div (abs a) (abs b)) (- (div (abs a) (abs b)))))
+(define-fun cheby.rem ((a Int) (b Int)) Int (- a (* b (cheby.div a b))))
+";
+
+/// The obligations of the function or check `f` of a verified module, and
+/// how a counterexample writes the values of the datatypes they use.
+#[must_use]
+pub(crate) fn obligations<'p>(
+    program: &'p Program<'p>,
+    facts: &'p Facts,
+    level: Level,
+    f: &'p thir::FnDef,
+) -> (Vec<Obligation>, FxHashMap<String, CtorView>) {
+    let mut encoder = Encoder {
+        program,
+        facts_of: facts,
+        sorts: Sorts::new(program),
+        level,
+        decls: Vec::new(),
+        facts: Vec::new(),
+        pc: Vec::new(),
+        pending: Vec::new(),
+        fresh: 0,
+        function: f.def,
+        owner: program.path(f.def),
+        inputs: Vec::new(),
+        assumed: BTreeSet::new(),
+        logic: FxHashMap::default(),
+        defining: Vec::new(),
+        def_depth: 0,
+        lets: Vec::new(),
+        measure: None,
+        undef: FxHashMap::default(),
+        crossing: None,
+        closure_depth: 0,
+        args: Vec::new(),
+        counts: FxHashMap::default(),
+        testable: f.check_of.is_none() && program.short_name(f.def) != "main",
+        valid_preds: FxHashMap::default(),
+        valid_stack: Vec::new(),
+    };
+    let result = match &f.check_of {
+        None => encoder.function_body(f),
+        Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Invariant(_)) => encoder.check_body(f),
+        Some(thir::CheckOf::Requires(_)) => Ok(()),
+    };
+    if let Err(why) = result {
+        let span = f.span;
+        encoder.pending.clear();
+        encoder.pending.push(Pending {
+            kind: Kind::Assertion,
+            message: format!("`{}` cannot be encoded for the solver", encoder.owner),
+            label: why.0.clone(),
+            span,
+            goal: Err(why),
+            pc: Vec::new(),
+            facts: 0,
+            decls: 0,
+            in_closure: false,
+            args: Vec::new(),
+        });
+    }
+    encoder.finish()
+}
+
+impl<'p> Encoder<'p> {
+    /// The queries of the pending obligations.
+    fn finish(mut self) -> (Vec<Obligation>, FxHashMap<String, CtorView>) {
+        let sorts = self.sorts.declarations();
+        let assumed: Vec<String> = self.assumed.iter().cloned().collect();
+        let pending = std::mem::take(&mut self.pending);
+        let mut out = Vec::with_capacity(pending.len());
+        for p in pending {
+            let n = self.counts.entry(p.kind.word()).or_insert(0);
+            *n = n.saturating_add(1);
+            let place = format!("{} {} #{n}", self.owner, p.kind.word());
+            let mut confirm_query = None;
+            let query = p.goal.map(|goal| {
+                let mut text = String::new();
+                let _ = writeln!(text, "(set-option :random-seed 0)");
+                let _ = writeln!(text, "(set-option :smt.random_seed 0)");
+                let _ = writeln!(text, "(set-option :rlimit {RLIMIT})");
+                let _ = writeln!(text, "(set-option :produce-models true)");
+                text.push_str(PRELUDE);
+                text.push_str(&sorts);
+                for decl in self.decls.iter().take(p.decls) {
+                    text.push_str(decl);
+                    text.push('\n');
+                }
+                for fact in self.facts.iter().take(p.facts) {
+                    let _ = writeln!(text, "(assert {fact})");
+                }
+                let start = text.len();
+                for cond in &p.pc {
+                    let _ = writeln!(text, "(assert {cond})");
+                }
+                let _ = writeln!(text, "(assert {})", not(&goal));
+                text.push_str("(check-sat)\n");
+                // The same prefix, then that no run with the values of a
+                // counterexample avoids the failure (D-2852).
+                let mut confirm = text.get(..start).unwrap_or_default().to_owned();
+                let fails = and(&[and(&p.pc), not(&goal)]);
+                let _ = writeln!(confirm, "(assert {})", not(&fails));
+                confirm_query = Some(confirm);
+                let mut names: Vec<&str> = if p.in_closure {
+                    Vec::new()
+                } else {
+                    self.inputs.iter().map(|i| i.smt.as_str()).collect()
+                };
+                names.extend(p.args.iter().map(String::as_str));
+                if !names.is_empty() {
+                    let _ = writeln!(text, "(get-value ({}))", names.join(" "));
+                }
+                text
+            });
+            out.push(Obligation {
+                function: self.function,
+                kind: p.kind,
+                message: p.message,
+                label: p.label,
+                span: p.span,
+                place,
+                query,
+                confirm: confirm_query,
+                inputs: if p.in_closure {
+                    Vec::new()
+                } else {
+                    self.inputs.clone()
+                },
+                assumed: assumed.clone(),
+                testable: self.testable
+                    && !p.in_closure
+                    && !matches!(p.kind, Kind::Rule | Kind::Termination | Kind::Satisfiable),
+            });
+        }
+        (out, self.sorts.ctor_views())
+    }
+
+    /// The obligations of a top-level function.
+    fn function_body(&mut self, f: &'p thir::FnDef) -> Result<(), Unsupported> {
+        let Some(body) = f.body.as_ref() else {
+            return Ok(());
+        };
+        let program = self.program;
+        if let Some(sig) = program.fn_sig(f.def) {
+            for (param, generic) in sig.generics.params.iter_enumerated() {
+                self.sorts.name_param(param, program.text(generic.name));
+            }
+        }
+        let mut frame = Frame::new(body);
+        for &local in &body.params {
+            let info = body
+                .local(local)
+                .ok_or_else(|| Unsupported("a parameter out of range".to_owned()))?;
+            let name = program.text(info.name).to_owned();
+            let c = self.constant(&name, info.ty)?;
+            self.inputs.push(Input {
+                name,
+                smt: c.clone(),
+                ty: info.ty,
+            });
+            frame.env.insert(local, c);
+        }
+        let value = frame.expr(body.value)?;
+        let decreases = if let ExprKind::Contracted { contract, .. } = &value.kind {
+            contract.decreases
+        } else {
+            None
+        };
+        if self.facts_of.recursive(program, f.def)
+            && decreases.is_none()
+            && self.facts_of.in_contracts.contains(&f.def)
+            && !self.facts_of.structural.contains(&f.def)
+        {
+            self.rule(
+                f.span,
+                format!(
+                    "`{}` is called in a contract, so it must terminate, and its recursion \
+                     needs a `decreases` clause",
+                    program.short_name(f.def)
+                ),
+                "a recursive function without a measure".to_owned(),
+            );
+        }
+        let ExprKind::Contracted {
+            body: inner,
+            contract,
+        } = &value.kind
+        else {
+            self.expr(&mut frame, body.value)?;
+            return Ok(());
+        };
+        let params: Vec<(LocalId, Ty)> = body
+            .params
+            .iter()
+            .map(|&l| (l, body.local(l).map_or(Ty::ERROR, |i| i.ty)))
+            .collect();
+        self.enter_contract(&mut frame, &params, contract)?;
+        if !contract.requires.is_empty()
+            || contract.params.iter().flatten().any(|r| r.shape.checks())
+        {
+            self.obligation(
+                Kind::Satisfiable,
+                Ok("false".to_owned()),
+                f.span,
+                format!(
+                    "the `requires` clauses of `{}` cannot all hold",
+                    program.short_name(f.def)
+                ),
+                "no call can meet this function's precondition".to_owned(),
+            );
+        }
+        let result = self.expr(&mut frame, *inner)?;
+        if let Some(result) = result {
+            self.leave_contract(&mut frame, contract, &result, body.ret)?;
+        }
+        Ok(())
+    }
+
+    /// Assumes the refined aliases of the parameters and the `requires`
+    /// clauses of `contract`, which every caller proves, and evaluates the
+    /// measure: what a function's or a local function's body starts from.
+    fn enter_contract(
+        &mut self,
+        frame: &mut Frame<'p>,
+        params: &[(LocalId, Ty)],
+        contract: &'p Contract,
+    ) -> Result<(), Unsupported> {
+        for (refined, &(local, ty)) in contract.params.iter().zip(params) {
+            let Some(refined) = refined else {
+                continue;
+            };
+            if let Refine::Fn(_) = &refined.shape {
+                frame.shapes.insert(local, refined.shape.clone());
+            }
+            let value = frame.env.get(&local).cloned().unwrap_or_default();
+            if let Ok(holds) = self.holds(&refined.shape, &value, ty, &frame.subst) {
+                self.assume(holds);
+            }
+        }
+        for clause in &contract.requires {
+            // A clause's own panics are obligations of the function: a
+            // clause is evaluated at every call (D-2575).
+            if let Some(cond) = self.expr(frame, clause.cond)? {
+                self.assume(cond);
+            }
+        }
+        if let Some(measure) = contract.decreases {
+            self.measure = self.measure_terms(frame, measure).ok();
+        }
+        Ok(())
+    }
+
+    /// Proves the refined alias of the return type and the `ensures` clauses
+    /// of `contract` of `result`, the value of a body of type `ret`.
+    fn leave_contract(
+        &mut self,
+        frame: &mut Frame<'p>,
+        contract: &'p Contract,
+        result: &str,
+        ret: Ty,
+    ) -> Result<(), Unsupported> {
+        let ret = subst(self.program, ret, &frame.subst);
+        if let Some(refined) = &contract.ret
+            && refined.shape.checks()
+        {
+            let goal = self.holds(&refined.shape, result, ret, &frame.subst);
+            let text = self.refine_text(&refined.shape);
+            self.obligation(
+                Kind::Postcondition,
+                goal.clone(),
+                refined.span,
+                format!("a postcondition of `{}` may fail: {text}", self.short()),
+                "the result may not meet this type".to_owned(),
+            );
+            if let Ok(goal) = goal {
+                self.assume(goal);
+            }
+        }
+        for clause in &contract.ensures {
+            let save = self.lets_scope();
+            self.bind_pat(frame, &clause.pat, result, ret)?;
+            let cond = self.expr(frame, clause.cond)?;
+            self.end_lets_scope(save);
+            let Some(cond) = cond else {
+                continue;
+            };
+            let span = frame.expr(clause.cond)?.span;
+            let text = self.program.source(span);
+            self.obligation(
+                Kind::Postcondition,
+                Ok(cond.clone()),
+                span,
+                format!("a postcondition of `{}` may fail: `{text}`", self.short()),
+                "this may not hold of the result".to_owned(),
+            );
+            self.assume(cond);
+        }
+        Ok(())
+    }
+
+    /// The obligations of the check of a refined alias's condition or of a
+    /// type's invariant: that evaluating the condition reaches no panic
+    /// (D-2575).
+    fn check_body(&mut self, f: &'p thir::FnDef) -> Result<(), Unsupported> {
+        let Some(body) = f.body.as_ref() else {
+            return Ok(());
+        };
+        let mut frame = Frame::new(body);
+        let mut value = String::new();
+        let mut value_ty = Ty::ERROR;
+        for &local in &body.params {
+            let ty = body.local(local).map_or(Ty::ERROR, |i| i.ty);
+            // The value is not assumed valid: its own check is what makes
+            // it so.
+            let sort = self.sorts.sort(ty)?;
+            let c = sym("value");
+            self.decls.push(format!("(declare-const {c} {sort})"));
+            frame.env.insert(local, c.clone());
+            value = c;
+            value_ty = ty;
+        }
+        let ExprKind::Contracted { contract, .. } = &frame.expr(body.value)?.kind else {
+            return Ok(());
+        };
+        // A construction checks its fields' refined aliases before the
+        // invariant (D-2555), and an alias checks its definition's first
+        // (D-2527): the condition may rely on them.
+        for field in &contract.fields {
+            let Ok(ctor) = self.sorts.ctor(value_ty, field.ctor) else {
+                continue;
+            };
+            let Some(sel) = usize::try_from(field.index)
+                .ok()
+                .and_then(|i| ctor.fields.get(i))
+            else {
+                continue;
+            };
+            let part = app(&sel.selector, &[value.clone()]);
+            if let Ok(holds) = self.holds(&field.refined.shape, &part, sel.ty, &[]) {
+                let tester = self.tester(value_ty, field.ctor, &value)?;
+                self.assume(implies(&tester, &holds));
+            }
+        }
+        if let Some(thir::CheckOf::Refinement(alias)) = &f.check_of
+            && let Some(ItemSig::Alias(def)) = self.program.item(*alias).map(|i| &i.sig)
+            && let Some(shape) = &def.shape
+            && let Ok(holds) = self.holds(shape, &value, value_ty, &[])
+        {
+            self.assume(holds);
+        }
+        for clause in &contract.ensures {
+            self.bind_pat(&mut frame, &clause.pat, &value, value_ty)?;
+            self.expr(&mut frame, clause.cond)?;
+        }
+        Ok(())
+    }
+
+    /// The proved function's name alone.
+    fn short(&self) -> &'static str {
+        self.program.short_name(self.function)
+    }
+
+    /// States an obligation under the current path. Nothing is stated
+    /// inside a closed term.
+    fn obligation(
+        &mut self,
+        kind: Kind,
+        goal: Result<String, Unsupported>,
+        span: Span,
+        message: String,
+        label: String,
+    ) {
+        if self.def_depth > 0 {
+            return;
+        }
+        if matches!(&goal, Ok(goal) if goal == "true") {
+            return;
+        }
+        self.pending.push(Pending {
+            kind,
+            message,
+            label,
+            span,
+            goal,
+            pc: self.pc.clone(),
+            facts: self.facts.len(),
+            decls: self.decls.len(),
+            in_closure: self.closure_depth > 0,
+            args: self.args.clone(),
+        });
+    }
+
+    /// A rule of verified modules that the code breaks: an error, never
+    /// proved.
+    fn rule(&mut self, span: Span, message: String, label: String) {
+        if self.def_depth > 0 {
+            return;
+        }
+        self.pending.push(Pending {
+            kind: Kind::Rule,
+            message,
+            label,
+            span,
+            goal: Ok("false".to_owned()),
+            pc: Vec::new(),
+            facts: 0,
+            decls: 0,
+            in_closure: true,
+            args: Vec::new(),
+        });
+    }
+
+    /// A fresh constant of `ty`'s sort, named after `hint`.
+    fn constant(&mut self, hint: &str, ty: Ty) -> Result<String, Unsupported> {
+        let sort = self.sorts.sort(ty)?;
+        self.fresh = self.fresh.saturating_add(1);
+        let name = sym(&format!("{hint}!{}", self.fresh));
+        self.decls.push(format!("(declare-const {name} {sort})"));
+        self.valid(&name, ty);
+        Ok(name)
+    }
+
+    /// Assumes that `term`, a value of `ty`, is in its type's range: a
+    /// sized integer always, and `Int` at the strict level.
+    fn valid(&mut self, term: &str, ty: Ty) {
+        if let Some(pred) = self.valid_pred(ty) {
+            self.facts.push(app(&pred, &[term.to_owned()]));
+        }
+    }
+
+    /// The predicate that every value of `ty` meets: its integers are in
+    /// their types' ranges, and its user types' values meet their
+    /// invariants and refined fields, which every construction checks
+    /// (D-2335, D-2555). `None` when it says nothing.
+    fn valid_pred(&mut self, ty: Ty) -> Option<String> {
+        if let Some(found) = self.valid_preds.get(&ty) {
+            return found.clone();
+        }
+        if self.valid_stack.contains(&ty) {
+            return None;
+        }
+        if !self.needs_valid(ty, &mut Vec::new()) {
+            self.valid_preds.insert(ty, None);
+            return None;
+        }
+        let sort = self.sorts.sort(ty).ok()?;
+        let name = sym(&format!("valid {}", self.sorts.display(ty)));
+        let x = sym(&format!("valid {}.x", self.sorts.display(ty)));
+        self.valid_stack.push(ty);
+        let body = self.valid_body(ty, &name, &x);
+        self.valid_stack.pop();
+        let Some(body) = body.filter(|b| b != "true") else {
+            self.valid_preds.insert(ty, None);
+            return None;
+        };
+        let keyword = if body.contains(&name) {
+            "define-fun-rec"
+        } else {
+            "define-fun"
+        };
+        self.decls
+            .push(format!("({keyword} {name} (({x} {sort})) Bool {body})"));
+        self.valid_preds.insert(ty, Some(name.clone()));
+        Some(name)
+    }
+
+    /// The body of `ty`'s predicate over `x`; a field of `ty` itself is
+    /// read through `name`.
+    fn valid_body(&mut self, ty: Ty, name: &str, x: &str) -> Option<String> {
+        match self.sorts.kind(ty).ok()? {
+            SortKind::Int { .. } => {
+                let (lo, hi) = self.range(ty)?;
+                Some(and(&[
+                    format!("(<= {} {x})", smt::int(lo)),
+                    format!("(<= {x} {})", smt::int(hi)),
+                ]))
+            }
+            SortKind::Seq(elem) => {
+                let pred = self.valid_pred(elem)?;
+                Some(format!(
+                    "(forall ((i Int)) (=> (and (<= 0 i) (< i (seq.len {x}))) ({pred} (seq.nth {x} i))))"
+                ))
+            }
+            SortKind::Adt(ctors) => {
+                let program = self.program;
+                let args = type_args(program, ty);
+                let mut parts = Vec::new();
+                let mut invariant = None;
+                for ctor in &ctors {
+                    let mut inside = Vec::new();
+                    for field in &ctor.fields {
+                        let pred = if field.ty == ty {
+                            Some(name.to_owned())
+                        } else {
+                            self.valid_pred(field.ty)
+                        };
+                        if let Some(pred) = pred {
+                            inside.push(format!("({pred} ({} {x}))", field.selector));
+                        }
+                    }
+                    if let Some(def) = ctor.def
+                        && let Some((check, contract)) = program.ctor_check(def)
+                    {
+                        for refined in contract.fields.iter().filter(|f| f.ctor == def) {
+                            let Some(field) = usize::try_from(refined.index)
+                                .ok()
+                                .and_then(|i| ctor.fields.get(i))
+                            else {
+                                continue;
+                            };
+                            let part = app(&field.selector, &[x.to_owned()]);
+                            if let Ok(holds) =
+                                self.holds(&refined.refined.shape, &part, field.ty, &args)
+                            {
+                                inside.push(holds);
+                            }
+                        }
+                        if invariant.is_none()
+                            && let Some(clause) = contract.ensures.first()
+                        {
+                            invariant = self
+                                .clause(
+                                    check,
+                                    &[x.to_owned()],
+                                    &args,
+                                    Some((&clause.pat, x, ty)),
+                                    clause.cond,
+                                )
+                                .ok();
+                        }
+                    }
+                    if !inside.is_empty() {
+                        let test = if ctors.len() == 1 {
+                            "true".to_owned()
+                        } else {
+                            format!("((_ is {}) {x})", ctor.smt)
+                        };
+                        parts.push(implies(&test, &and(&inside)));
+                    }
+                }
+                parts.extend(invariant);
+                Some(and(&parts))
+            }
+            SortKind::Bool | SortKind::Str | SortKind::Float { .. } | SortKind::Opaque => None,
+        }
+    }
+
+    /// Whether a value of `ty` holds an integer with a range, or a value of
+    /// a user type with an invariant or a refined field.
+    fn needs_valid(&mut self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&ty) {
+            return false;
+        }
+        seen.push(ty);
+        match self.sorts.kind(ty) {
+            Ok(SortKind::Int { .. }) => self.range(ty).is_some(),
+            Ok(SortKind::Seq(elem)) => self.needs_valid(elem, seen),
+            Ok(SortKind::Adt(ctors)) => {
+                ctors
+                    .iter()
+                    .any(|c| c.def.is_some_and(|d| self.program.ctor_check(d).is_some()))
+                    || ctors
+                        .iter()
+                        .flat_map(|c| c.fields.iter().map(|f| f.ty))
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .any(|t| self.needs_valid(t, seen))
+            }
+            Ok(SortKind::Bool | SortKind::Str | SortKind::Float { .. } | SortKind::Opaque)
+            | Err(_) => false,
+        }
+    }
+
+    /// The range that values of the integer type `ty` have.
+    fn range(&mut self, ty: Ty) -> Option<(i128, i128)> {
+        let SortKind::Int { bounds, .. } = self.sorts.kind(ty).ok()? else {
+            return None;
+        };
+        bounds.or_else(|| match self.level {
+            Level::First => None,
+            Level::Strict(Target::Native) => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
+            Level::Strict(Target::Js) => {
+                let max = (1_i128 << 53).saturating_sub(1);
+                Some((max.saturating_neg(), max))
+            }
+        })
+    }
+
+    /// A fresh constant, or a fresh name of a closed term's `let`, bound to
+    /// `term`.
+    fn bind(&mut self, hint: &str, ty: Ty, term: String) -> Result<String, Unsupported> {
+        if self.def_depth > 0 {
+            self.fresh = self.fresh.saturating_add(1);
+            let name = sym(&format!("{hint}!{}", self.fresh));
+            if let Some(scope) = self.lets.last_mut() {
+                scope.push((name.clone(), term));
+                return Ok(name);
+            }
+            return Ok(term);
+        }
+        let sort = self.sorts.sort(ty)?;
+        self.fresh = self.fresh.saturating_add(1);
+        let name = sym(&format!("{hint}!{}", self.fresh));
+        self.decls.push(format!("(declare-const {name} {sort})"));
+        self.facts.push(eq(&name, &term));
+        Ok(name)
+    }
+
+    /// Opens a scope of a closed term's bindings; returns what
+    /// [`Self::end_lets_scope`] takes.
+    fn lets_scope(&mut self) -> usize {
+        if self.def_depth > 0 {
+            self.lets.push(Vec::new());
+        }
+        self.lets.len()
+    }
+
+    /// Closes the scope that [`Self::lets_scope`] opened and returns its
+    /// bindings.
+    fn end_lets_scope(&mut self, depth: usize) -> Vec<(String, String)> {
+        if self.def_depth > 0 && self.lets.len() == depth {
+            return self.lets.pop().unwrap_or_default();
+        }
+        Vec::new()
+    }
+
+    /// `term` under the bindings `lets`.
+    fn wrap(lets: &[(String, String)], term: String) -> String {
+        lets.iter().rev().fold(term, |inner, (name, value)| {
+            format!("(let (({name} {value})) {inner})")
+        })
+    }
+
+    /// A value of `ty` about which nothing is known: a fresh constant, or in
+    /// a closed term the sort's one undefined value.
+    fn unknown(&mut self, hint: &str, ty: Ty) -> Result<String, Unsupported> {
+        if self.def_depth == 0 {
+            return self.constant(hint, ty);
+        }
+        let sort = self.sorts.sort(ty)?;
+        if let Some(name) = self.undef.get(&sort) {
+            return Ok(name.clone());
+        }
+        self.fresh = self.fresh.saturating_add(1);
+        let name = sym(&format!("undefined!{}", self.fresh));
+        self.decls.push(format!("(declare-const {name} {sort})"));
+        self.undef.insert(sort, name.clone());
+        Ok(name)
+    }
+
+    /// Adds `fact`, which holds on the current path.
+    fn fact(&mut self, fact: &str) {
+        let pc = and(&self.pc);
+        self.facts.push(implies(&pc, fact));
+    }
+
+    /// Adds `cond` to the current path: what holds after a check that was
+    /// proved, or a branch that was taken. Nothing inside a closed term.
+    fn assume(&mut self, cond: String) {
+        if self.def_depth == 0 {
+            self.pc.push(cond);
+        }
+    }
+}
+
+impl<'p> Encoder<'p> {
+    /// The type of `id` with the frame's type arguments in place.
+    fn ty_of(&self, frame: &Frame<'p>, id: ExprId) -> Result<Ty, Unsupported> {
+        Ok(subst(self.program, frame.expr(id)?.ty, &frame.subst))
+    }
+
+    /// The value of the expression `id`, `None` when it never produces one.
+    /// A construct the encoding lacks gives an unknown value.
+    fn expr(&mut self, frame: &mut Frame<'p>, id: ExprId) -> Result<Option<String>, Unsupported> {
+        let expr = frame.expr(id)?;
+        let ty = subst(self.program, expr.ty, &frame.subst);
+        let span = expr.span;
+        if ty == Ty::NEVER {
+            // Its parts may still hold obligations, and the path ends.
+            if let ExprKind::Panic { kind, message } = &expr.kind {
+                return self.panic(frame, *kind, *message, span);
+            }
+            self.expr_kind(frame, id, ty, span)?;
+            return Ok(None);
+        }
+        self.expr_kind(frame, id, ty, span)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of expression")]
+    fn expr_kind(
+        &mut self,
+        frame: &mut Frame<'p>,
+        id: ExprId,
+        ty: Ty,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        let expr = frame.expr(id)?;
+        match &expr.kind {
+            ExprKind::Lit(lit) => self.literal(lit, ty).map(Some),
+            ExprKind::Local(local) | ExprKind::SelfRef { local } => {
+                self.local(frame, *local, ty).map(Some)
+            }
+            ExprKind::Ctor { ctor, .. } => {
+                let value = self.ctor_value(ty, *ctor, &[])?;
+                self.construction(*ctor, ty, &value, &[], span)?;
+                Ok(Some(value))
+            }
+            ExprKind::Call { callee, args } => self.call(frame, id, callee, args, ty, span),
+            ExprKind::Block { stmts, tail } => self.block(frame, stmts, *tail),
+            ExprKind::FnRef { def, .. } => {
+                self.fn_value(*def, span);
+                self.unknown("fn", ty).map(Some)
+            }
+            ExprKind::ConstRef { def } => self.constant_ref(*def, ty).map(Some),
+            ExprKind::Closure { params, body } => {
+                let crossing = self.crossing.take();
+                self.closure(frame, params, *body, crossing.as_deref())?;
+                self.unknown("closure", ty).map(Some)
+            }
+            ExprKind::LocalFn {
+                local,
+                params,
+                body,
+            } => {
+                self.local_fn(frame, *local, params, *body)?;
+                self.nil().map(Some)
+            }
+            ExprKind::Case { subjects, arms, .. } => self.case(frame, subjects, arms, ty),
+            ExprKind::Field {
+                base,
+                index_per_ctor,
+                ..
+            } => {
+                let Some(value) = self.expr(frame, *base)? else {
+                    return Ok(None);
+                };
+                let base_ty = self.ty_of(frame, *base)?;
+                self.field(base_ty, &value, index_per_ctor).map(Some)
+            }
+            ExprKind::Record { ctor, fields, .. } => {
+                let mut values: Vec<(u32, String)> = Vec::new();
+                for &(index, field) in fields {
+                    let Some(value) = self.expr(frame, field)? else {
+                        return Ok(None);
+                    };
+                    values.push((index, value));
+                }
+                values.sort_by_key(|&(index, _)| index);
+                let values: Vec<String> = values.into_iter().map(|(_, v)| v).collect();
+                let value = self.ctor_value(ty, *ctor, &values)?;
+                self.construction(*ctor, ty, &value, &values, span)?;
+                Ok(Some(value))
+            }
+            ExprKind::RecordUpdate { base, fields } => {
+                let Some(base_value) = self.expr(frame, *base)? else {
+                    return Ok(None);
+                };
+                let mut updates = Vec::new();
+                for field in fields {
+                    let Some(value) = self.expr(frame, field.value)? else {
+                        return Ok(None);
+                    };
+                    updates.push((field, value));
+                }
+                self.record_update(ty, &base_value, &updates, span)
+                    .map(Some)
+            }
+            ExprKind::Tuple(elems) => {
+                let mut values = Vec::new();
+                for &elem in elems {
+                    let Some(value) = self.expr(frame, elem)? else {
+                        return Ok(None);
+                    };
+                    values.push(value);
+                }
+                let SortKind::Adt(ctors) = self.sorts.kind(ty)? else {
+                    return self.unknown("tuple", ty).map(Some);
+                };
+                let ctor = ctors.first().map_or_else(String::new, |c| c.smt.clone());
+                Ok(Some(app(&ctor, &values)))
+            }
+            ExprKind::List { items } => {
+                let mut parts = Vec::new();
+                for item in items {
+                    match item {
+                        ListItem::Elem(e) => {
+                            let Some(value) = self.expr(frame, *e)? else {
+                                return Ok(None);
+                            };
+                            parts.push(format!("(seq.unit {value})"));
+                        }
+                        ListItem::Spread(e) => {
+                            let Some(value) = self.expr(frame, *e)? else {
+                                return Ok(None);
+                            };
+                            parts.push(value);
+                        }
+                    }
+                }
+                let sort = self.sorts.sort(ty)?;
+                Ok(Some(match parts.len() {
+                    0 => format!("(as seq.empty {sort})"),
+                    1 => parts.concat(),
+                    _ => app("seq.++", &parts),
+                }))
+            }
+            ExprKind::Binary { op, lhs, rhs, imp } => {
+                self.binary(frame, *op, *lhs, *rhs, imp, ty, span)
+            }
+            ExprKind::Not(e) => Ok(self.expr(frame, *e)?.map(|v| not(&v))),
+            ExprKind::Neg { operand, imp } => {
+                let Some(value) = self.expr(frame, *operand)? else {
+                    return Ok(None);
+                };
+                match imp {
+                    OpImpl::Builtin => self.negate(&value, ty, span).map(Some),
+                    OpImpl::Call(callee) => self.op_call(frame, callee, &[(value, ty)], ty, span),
+                }
+            }
+            ExprKind::Interpolate { parts } => {
+                let mut texts = Vec::new();
+                for part in parts {
+                    match part {
+                        InterpPart::Text(text) => texts.push(smt::string(text)),
+                        InterpPart::Value { expr, debug, .. } => {
+                            let Some(value) = self.expr(frame, *expr)? else {
+                                return Ok(None);
+                            };
+                            let value_ty = self.ty_of(frame, *expr)?;
+                            texts.push(self.shown(&value, value_ty, *debug)?);
+                        }
+                    }
+                }
+                Ok(Some(match texts.len() {
+                    0 => smt::string(""),
+                    1 => texts.concat(),
+                    _ => app("str.++", &texts),
+                }))
+            }
+            ExprKind::Panic { kind, message } => self.panic(frame, *kind, *message, span),
+            ExprKind::DynCoerce { value, .. } => {
+                if self.expr(frame, *value)?.is_none() {
+                    return Ok(None);
+                }
+                self.unknown("dyn", ty).map(Some)
+            }
+            ExprKind::Contracted { body, .. } => self.expr(frame, *body),
+            ExprKind::Refined { value, check } => {
+                self.crossing = if let Refine::Fn(params) = &check.shape {
+                    Some(params.to_vec())
+                } else {
+                    None
+                };
+                let result = self.expr(frame, *value)?;
+                self.crossing = None;
+                let Some(result) = result else {
+                    return Ok(None);
+                };
+                if check.shape.checks() {
+                    let goal = self.holds(&check.shape, &result, ty, &frame.subst);
+                    let text = self.refine_text(&check.shape);
+                    self.obligation(
+                        Kind::Assertion,
+                        goal.clone(),
+                        check.span,
+                        format!("an assertion in `{}` may fail: {text}", self.short()),
+                        "the value may not meet this type".to_owned(),
+                    );
+                    if let Ok(goal) = goal {
+                        self.assume(goal);
+                    }
+                }
+                Ok(Some(result))
+            }
+            // A part of a call site, and a kind of expression added since:
+            // unknown, which is sound.
+            ExprKind::CallSite(_) | ExprKind::Error | _ => self.unknown("value", ty).map(Some),
+        }
+    }
+
+    /// A literal of type `ty`.
+    fn literal(&mut self, lit: &Lit, ty: Ty) -> Result<String, Unsupported> {
+        Ok(match lit {
+            Lit::Int(n) => smt::int(*n),
+            Lit::Float(f) => {
+                if matches!(self.sorts.kind(ty)?, SortKind::Float { double: false }) {
+                    smt::float32(f.narrow)
+                } else {
+                    smt::float64(f.wide)
+                }
+            }
+            Lit::Str(text) => smt::string(text),
+            _ => return self.unknown("literal", ty),
+        })
+    }
+
+    /// The value of the local `local`.
+    fn local(&mut self, frame: &Frame<'p>, local: LocalId, ty: Ty) -> Result<String, Unsupported> {
+        match frame.env.get(&local) {
+            Some(value) => Ok(value.clone()),
+            None => self.unknown("local", ty),
+        }
+    }
+
+    /// `Nil`.
+    fn nil(&mut self) -> Result<String, Unsupported> {
+        self.ctor_value(Ty::NIL, builtin::NIL, &[])
+    }
+
+    /// The value of the constructor `ctor` of `ty` applied to `fields`.
+    fn ctor_value(
+        &mut self,
+        ty: Ty,
+        ctor: DefId,
+        fields: &[String],
+    ) -> Result<String, Unsupported> {
+        if ctor == builtin::TRUE {
+            return Ok("true".to_owned());
+        }
+        if ctor == builtin::FALSE {
+            return Ok("false".to_owned());
+        }
+        let sort = self.sorts.ctor(ty, ctor)?;
+        Ok(app(&sort.smt, fields))
+    }
+
+    /// Whether `value` of `ty` was built by `ctor`.
+    fn tester(&mut self, ty: Ty, ctor: DefId, value: &str) -> Result<String, Unsupported> {
+        if ctor == builtin::TRUE {
+            return Ok(value.to_owned());
+        }
+        if ctor == builtin::FALSE {
+            return Ok(not(value));
+        }
+        let SortKind::Adt(ctors) = self.sorts.kind(ty)? else {
+            return Err(Unsupported(
+                "a constructor of a type that has none".to_owned(),
+            ));
+        };
+        if ctors.len() == 1 {
+            return Ok("true".to_owned());
+        }
+        let sort = self.sorts.ctor(ty, ctor)?;
+        Ok(format!("((_ is {}) {value})", sort.smt))
+    }
+
+    /// The field `x.name` of `value`, a value of `ty`.
+    fn field(
+        &mut self,
+        ty: Ty,
+        value: &str,
+        indexes: &[(DefId, u32)],
+    ) -> Result<String, Unsupported> {
+        let mut options = Vec::new();
+        for &(ctor, index) in indexes {
+            let sort = self.sorts.ctor(ty, ctor)?;
+            let selector = usize::try_from(index)
+                .ok()
+                .and_then(|i| sort.fields.get(i))
+                .ok_or_else(|| Unsupported("a field out of range".to_owned()))?;
+            let test = self.tester(ty, ctor, value)?;
+            options.push((test, app(&selector.selector, &[value.to_owned()])));
+        }
+        let Some((_, last)) = options.pop() else {
+            return Err(Unsupported("a field of no constructor".to_owned()));
+        };
+        Ok(options
+            .into_iter()
+            .rev()
+            .fold(last, |rest, (test, read)| ite(&test, &read, &rest)))
+    }
+
+    /// The obligations of a construction of `value` by `ctor` with `fields`:
+    /// the refined aliases of the fields, then the invariant (D-2335,
+    /// D-2555). The checks of a field whose value is not known are the
+    /// value's own: `fields` may be empty for a record update.
+    fn construction(
+        &mut self,
+        ctor: DefId,
+        ty: Ty,
+        value: &str,
+        fields: &[String],
+        span: Span,
+    ) -> Result<(), Unsupported> {
+        let Some((check, contract)) = self.program.ctor_check(ctor) else {
+            return Ok(());
+        };
+        let args = type_args(self.program, ty);
+        let type_name = self.type_name(ty);
+        for field in contract.fields.iter().filter(|f| f.ctor == ctor) {
+            let sort = self.sorts.ctor(ty, ctor)?;
+            let Some(field_sort) = usize::try_from(field.index)
+                .ok()
+                .and_then(|i| sort.fields.get(i))
+            else {
+                continue;
+            };
+            let part = usize::try_from(field.index)
+                .ok()
+                .and_then(|i| fields.get(i))
+                .cloned()
+                .unwrap_or_else(|| app(&field_sort.selector, &[value.to_owned()]));
+            let goal = self.holds(&field.refined.shape, &part, field_sort.ty, &args);
+            let text = self.refine_text(&field.refined.shape);
+            self.obligation(
+                Kind::Invariant,
+                goal.clone(),
+                span,
+                format!(
+                    "the field `{}` of `{type_name}` may not meet its type: {text}",
+                    field.refined.root
+                ),
+                "this construction may break it".to_owned(),
+            );
+            if let Ok(goal) = goal {
+                self.assume(goal);
+            }
+        }
+        if let Some(clause) = contract.ensures.first() {
+            let goal = self.clause(
+                check,
+                &[value.to_owned()],
+                &args,
+                Some((&clause.pat, value, ty)),
+                clause.cond,
+            );
+            let text = self.invariant_text(ty);
+            self.obligation(
+                Kind::Invariant,
+                goal.clone(),
+                span,
+                format!("the invariant of `{type_name}` may fail: {text}"),
+                "this construction may break it".to_owned(),
+            );
+            if let Ok(goal) = goal {
+                self.assume(goal);
+            }
+        }
+        Ok(())
+    }
+
+    /// `base` with `updates`, a record update of type `ty`.
+    fn record_update(
+        &mut self,
+        ty: Ty,
+        base: &str,
+        updates: &[(&thir::UpdateField, String)],
+        span: Span,
+    ) -> Result<String, Unsupported> {
+        let Some((first, _)) = updates.first() else {
+            return Ok(base.to_owned());
+        };
+        let ctors: Vec<DefId> = first.index_per_ctor.iter().map(|&(c, _)| c).collect();
+        let mut options = Vec::new();
+        for ctor in ctors {
+            let sort = self.sorts.ctor(ty, ctor)?;
+            let mut fields: Vec<String> = sort
+                .fields
+                .iter()
+                .map(|f| app(&f.selector, &[base.to_owned()]))
+                .collect();
+            for (update, value) in updates {
+                let steps: Vec<&[(DefId, u32)]> = update.steps().collect();
+                let Some((head, inner)) = steps.split_first() else {
+                    continue;
+                };
+                let Some(&(_, index)) = head.iter().find(|(c, _)| *c == ctor) else {
+                    continue;
+                };
+                let Some(i) = usize::try_from(index).ok() else {
+                    continue;
+                };
+                let (Some(slot), Some(field_sort)) = (fields.get(i).cloned(), sort.fields.get(i))
+                else {
+                    continue;
+                };
+                let new = self.update_path(field_sort.ty, &slot, inner, value, span)?;
+                if let Some(target) = fields.get_mut(i) {
+                    *target = new;
+                }
+            }
+            let value = app(&sort.smt, &fields);
+            let test = self.tester(ty, ctor, base)?;
+            let save = self.pc.len();
+            self.assume(test.clone());
+            self.construction(ctor, ty, &value, &fields, span)?;
+            self.pc.truncate(save);
+            options.push((test, value));
+        }
+        let Some((_, last)) = options.pop() else {
+            return Ok(base.to_owned());
+        };
+        Ok(options
+            .into_iter()
+            .rev()
+            .fold(last, |rest, (test, value)| ite(&test, &value, &rest)))
+    }
+
+    /// `value`, a value of `ty`, with the field at `steps` replaced by `new`.
+    fn update_path(
+        &mut self,
+        ty: Ty,
+        value: &str,
+        steps: &[&[(DefId, u32)]],
+        new: &str,
+        span: Span,
+    ) -> Result<String, Unsupported> {
+        let Some((head, rest)) = steps.split_first() else {
+            return Ok(new.to_owned());
+        };
+        let mut options = Vec::new();
+        for &(ctor, index) in *head {
+            let sort = self.sorts.ctor(ty, ctor)?;
+            let mut fields: Vec<String> = sort
+                .fields
+                .iter()
+                .map(|f| app(&f.selector, &[value.to_owned()]))
+                .collect();
+            if let Some(i) = usize::try_from(index).ok()
+                && let (Some(slot), Some(field_sort)) = (fields.get(i).cloned(), sort.fields.get(i))
+            {
+                let inner = self.update_path(field_sort.ty, &slot, rest, new, span)?;
+                if let Some(target) = fields.get_mut(i) {
+                    *target = inner;
+                }
+            }
+            let built = app(&sort.smt, &fields);
+            let test = self.tester(ty, ctor, value)?;
+            let save = self.pc.len();
+            self.assume(test.clone());
+            self.construction(ctor, ty, &built, &fields, span)?;
+            self.pc.truncate(save);
+            options.push((test, built));
+        }
+        let Some((_, last)) = options.pop() else {
+            return Ok(value.to_owned());
+        };
+        Ok(options
+            .into_iter()
+            .rev()
+            .fold(last, |rest, (test, v)| ite(&test, &v, &rest)))
+    }
+
+    /// The text of `value` in an interpolation: an unknown function of the
+    /// value for debug printing, which every type has the same way, and an
+    /// unknown text for `show`, which a user's type may write with effects.
+    fn shown(&mut self, value: &str, ty: Ty, debug: bool) -> Result<String, Unsupported> {
+        if !debug && self.def_depth == 0 {
+            return self.constant("shown", Ty::STRING);
+        }
+        let sort = self.sorts.sort(ty)?;
+        let name = sym(&format!(
+            "{} {}",
+            if debug { "debug" } else { "show" },
+            self.sorts.display(ty)
+        ));
+        if self.logic.insert(name.clone(), Logic::Done).is_none() {
+            self.decls
+                .push(format!("(declare-fun {name} ({sort}) String)"));
+        }
+        Ok(app(&name, &[value.to_owned()]))
+    }
+
+    /// `panic` or `todo`: an obligation that the path does not reach it.
+    fn panic(
+        &mut self,
+        frame: &mut Frame<'p>,
+        kind: PanicKind,
+        message: Option<ExprId>,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        if let Some(message) = message
+            && self.expr(frame, message)?.is_none()
+        {
+            return Ok(None);
+        }
+        let word = match kind {
+            PanicKind::Panic => "panic",
+            PanicKind::Todo => "todo",
+        };
+        self.obligation(
+            Kind::Panic,
+            Ok("false".to_owned()),
+            span,
+            format!("`{}` may reach `{word}`", self.short()),
+            "this may be reached".to_owned(),
+        );
+        Ok(None)
+    }
+
+    /// A block's statements, then its tail.
+    fn block(
+        &mut self,
+        frame: &mut Frame<'p>,
+        stmts: &'p [Stmt],
+        tail: Option<ExprId>,
+    ) -> Result<Option<String>, Unsupported> {
+        let scope = self.lets_scope();
+        let result = self.block_inner(frame, stmts, tail);
+        let lets = self.end_lets_scope(scope);
+        Ok(result?.map(|value| Self::wrap(&lets, value)))
+    }
+
+    fn block_inner(
+        &mut self,
+        frame: &mut Frame<'p>,
+        stmts: &'p [Stmt],
+        tail: Option<ExprId>,
+    ) -> Result<Option<String>, Unsupported> {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let { pat, init } => {
+                    if let PatKind::Bind(local) = &pat.kind
+                        && let ExprKind::Refined { check, .. } = &frame.expr(*init)?.kind
+                        && let Refine::Fn(_) = &check.shape
+                    {
+                        frame.shapes.insert(*local, check.shape.clone());
+                    }
+                    let Some(value) = self.expr(frame, *init)? else {
+                        return Ok(None);
+                    };
+                    let ty = subst(self.program, pat.ty, &frame.subst);
+                    self.bind_pat(frame, pat, &value, ty)?;
+                }
+                Stmt::Expr(e) => {
+                    if self.expr(frame, *e)?.is_none() {
+                        return Ok(None);
+                    }
+                }
+                // A message is evaluated only once the check has failed, so
+                // the proof neither reads nor proves it (D-2839).
+                Stmt::Assert { cond, .. } => {
+                    let Some(value) = self.expr(frame, *cond)? else {
+                        return Ok(None);
+                    };
+                    let span = frame.expr(*cond)?.span;
+                    let text = self.program.source(span);
+                    self.obligation(
+                        Kind::Assertion,
+                        Ok(value.clone()),
+                        span,
+                        format!("an assertion in `{}` may fail: `{text}`", self.short()),
+                        "this may not hold".to_owned(),
+                    );
+                    self.assume(value);
+                }
+                Stmt::LetAssert { pat, init, .. } => {
+                    let Some(value) = self.expr(frame, *init)? else {
+                        return Ok(None);
+                    };
+                    let ty = subst(self.program, pat.ty, &frame.subst);
+                    let conds = self.match_pat(pat, &value, ty, &mut Vec::new())?;
+                    let goal = and(&conds);
+                    self.obligation(
+                        Kind::Pattern,
+                        Ok(goal.clone()),
+                        pat.span,
+                        format!(
+                            "the pattern of a `let assert` in `{}` may not match",
+                            self.short()
+                        ),
+                        "the value may not match this".to_owned(),
+                    );
+                    self.assume(goal);
+                    self.bind_pat(frame, pat, &value, ty)?;
+                }
+                _ => {
+                    return Err(Unsupported(
+                        "a kind of statement the prover lacks".to_owned(),
+                    ));
+                }
+            }
+        }
+        match tail {
+            Some(tail) => self.expr(frame, tail),
+            None => self.nil().map(Some),
+        }
+    }
+
+    /// Binds the names of the irrefutable or matched pattern `pat` to the
+    /// parts of `value`, a value of `ty`.
+    fn bind_pat(
+        &mut self,
+        frame: &mut Frame<'p>,
+        pat: &Pat,
+        value: &str,
+        ty: Ty,
+    ) -> Result<(), Unsupported> {
+        let mut binds = Vec::new();
+        self.match_pat(pat, value, ty, &mut binds)?;
+        for (local, term, local_ty) in binds {
+            let hint = frame
+                .body
+                .local(local)
+                .map_or("x", |l| self.program.text(l.name));
+            let bound = self.bind(hint, local_ty, term)?;
+            frame.env.insert(local, bound);
+        }
+        Ok(())
+    }
+
+    /// The conditions under which `pat` matches `value`, a value of `ty`,
+    /// with the terms its names bind pushed to `binds`.
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of pattern")]
+    fn match_pat(
+        &mut self,
+        pat: &Pat,
+        value: &str,
+        ty: Ty,
+        binds: &mut Vec<Bound>,
+    ) -> Result<Vec<String>, Unsupported> {
+        let mut conds = Vec::new();
+        match &pat.kind {
+            PatKind::Wild => {}
+            PatKind::Bind(local) => binds.push((*local, value.to_owned(), ty)),
+            PatKind::As { pat: inner, local } => {
+                binds.push((*local, value.to_owned(), ty));
+                let inner_conds = self.match_pat(inner, value, ty, binds)?;
+                conds.extend(inner_conds);
+            }
+            PatKind::Lit(lit) => {
+                let lit = self.literal(lit, ty)?;
+                conds.push(eq(value, &lit));
+            }
+            PatKind::Ctor { ctor, fields } => {
+                conds.push(self.tester(ty, *ctor, value)?);
+                if !fields.is_empty() {
+                    let sort = self.sorts.ctor(ty, *ctor)?;
+                    for (index, field_pat) in fields {
+                        let field = usize::try_from(*index)
+                            .ok()
+                            .and_then(|i| sort.fields.get(i))
+                            .ok_or_else(|| Unsupported("a field out of range".to_owned()))?;
+                        let piece = app(&field.selector, &[value.to_owned()]);
+                        let inner = self.match_pat(field_pat, &piece, field.ty, binds)?;
+                        conds.extend(inner);
+                    }
+                }
+            }
+            PatKind::Tuple(pats) => {
+                let SortKind::Adt(ctors) = self.sorts.kind(ty)? else {
+                    return Err(Unsupported("a tuple pattern of another type".to_owned()));
+                };
+                let fields = ctors.into_iter().next().map_or_else(Vec::new, |c| c.fields);
+                for (field_pat, field) in pats.iter().zip(fields) {
+                    let piece = app(&field.selector, &[value.to_owned()]);
+                    let inner = self.match_pat(field_pat, &piece, field.ty, binds)?;
+                    conds.extend(inner);
+                }
+            }
+            PatKind::List {
+                prefix,
+                rest,
+                suffix,
+            } => {
+                let elem = type_args(self.program, ty)
+                    .first()
+                    .copied()
+                    .unwrap_or(Ty::ERROR);
+                let len = format!("(seq.len {value})");
+                let fixed = prefix.len().saturating_add(suffix.len());
+                let fixed_i = i128::try_from(fixed).unwrap_or(i128::MAX);
+                conds.push(if rest.is_some() {
+                    format!("(>= {len} {fixed})")
+                } else {
+                    eq(&len, &fixed.to_string())
+                });
+                for (i, p) in prefix.iter().enumerate() {
+                    let piece = format!("(seq.nth {value} {i})");
+                    let inner = self.match_pat(p, &piece, elem, binds)?;
+                    conds.extend(inner);
+                }
+                let suffix_len = i128::try_from(suffix.len()).unwrap_or(i128::MAX);
+                for (j, p) in suffix.iter().enumerate() {
+                    let back = suffix_len.saturating_sub(i128::try_from(j).unwrap_or(0));
+                    let piece = format!("(seq.nth {value} (- {len} {back}))");
+                    let inner = self.match_pat(p, &piece, elem, binds)?;
+                    conds.extend(inner);
+                }
+                if let Some(rest) = rest {
+                    let piece = format!(
+                        "(seq.extract {value} {} (- {len} {}))",
+                        prefix.len(),
+                        smt::int(fixed_i)
+                    );
+                    let inner = self.match_pat(rest, &piece, ty, binds)?;
+                    conds.extend(inner);
+                }
+            }
+            PatKind::Or(alternatives) => {
+                let mut options: Vec<(String, Vec<Bound>)> = Vec::new();
+                for alternative in alternatives {
+                    let mut alt_binds = Vec::new();
+                    let alt_conds = self.match_pat(alternative, value, ty, &mut alt_binds)?;
+                    options.push((and(&alt_conds), alt_binds));
+                }
+                conds.push(or(&options
+                    .iter()
+                    .map(|(c, _)| c.clone())
+                    .collect::<Vec<_>>()));
+                if let Some((_, first)) = options.first() {
+                    for (k, (local, _, local_ty)) in first.iter().enumerate() {
+                        let mut chain: Option<String> = None;
+                        for (cond, alt_binds) in options.iter().rev() {
+                            let term = alt_binds
+                                .iter()
+                                .find(|(l, _, _)| l == local)
+                                .or_else(|| alt_binds.get(k))
+                                .map_or_else(String::new, |(_, t, _)| t.clone());
+                            chain = Some(match chain {
+                                None => term,
+                                Some(rest) => ite(cond, &term, &rest),
+                            });
+                        }
+                        binds.push((*local, chain.unwrap_or_default(), *local_ty));
+                    }
+                }
+            }
+            _ => return Err(Unsupported("a kind of pattern the prover lacks".to_owned())),
+        }
+        Ok(conds)
+    }
+}
+
+/// Whether `==` on a type can reach a function value or a handle (§3.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    Never,
+    Maybe,
+    Always,
+}
+
+impl<'p> Encoder<'p> {
+    /// A `case`: each arm's value under the condition that it is taken, the
+    /// earlier arms' conditions false.
+    fn case(
+        &mut self,
+        frame: &mut Frame<'p>,
+        subjects: &[ExprId],
+        arms: &'p [thir::Arm],
+        _ty: Ty,
+    ) -> Result<Option<String>, Unsupported> {
+        let mut values = Vec::new();
+        for &subject in subjects {
+            let Some(value) = self.expr(frame, subject)? else {
+                return Ok(None);
+            };
+            let subject_ty = self.ty_of(frame, subject)?;
+            let value = if self.def_depth == 0 && value.starts_with('(') {
+                self.bind("subject", subject_ty, value)?
+            } else {
+                value
+            };
+            values.push((value, subject_ty));
+        }
+        let mut before: Vec<String> = Vec::new();
+        let mut results: Vec<(String, String)> = Vec::new();
+        for arm in arms {
+            let scope = self.lets_scope();
+            let mut binds = Vec::new();
+            let mut conds = Vec::new();
+            for (pat, (value, subject_ty)) in arm.pats.iter().zip(&values) {
+                let matched = self.match_pat(pat, value, *subject_ty, &mut binds)?;
+                conds.extend(matched);
+            }
+            for (local, term, local_ty) in binds {
+                let hint = frame
+                    .body
+                    .local(local)
+                    .map_or("x", |l| self.program.text(l.name));
+                let bound = self.bind(hint, local_ty, term)?;
+                frame.env.insert(local, bound);
+            }
+            let matched = and(&conds);
+            let save = self.pc.len();
+            self.pc.extend(before.iter().cloned());
+            self.assume(matched.clone());
+            let mut taken = matched;
+            let mut diverged = false;
+            if let Some(guard) = arm.guard {
+                match self.expr(frame, guard)? {
+                    Some(value) => {
+                        self.assume(value.clone());
+                        taken = and(&[taken, value]);
+                    }
+                    None => diverged = true,
+                }
+            }
+            let body = if diverged {
+                None
+            } else {
+                self.expr(frame, arm.body)?
+            };
+            let exit = and(self.pc.get(save..).unwrap_or_default());
+            self.pc.truncate(save);
+            let lets = self.end_lets_scope(scope);
+            let taken = Self::wrap(&lets, taken);
+            if let Some(value) = body {
+                let exit = if self.def_depth > 0 {
+                    let mut all = before.clone();
+                    all.push(taken.clone());
+                    and(&all)
+                } else {
+                    exit
+                };
+                results.push((exit, Self::wrap(&lets, value)));
+            }
+            before.push(not(&taken));
+        }
+        let Some((last_exit, last)) = results.last().cloned() else {
+            return Ok(None);
+        };
+        let exits: Vec<String> = results.iter().map(|(e, _)| e.clone()).collect();
+        let value = results
+            .iter()
+            .rev()
+            .skip(1)
+            .fold(last, |rest, (exit, value)| ite(exit, value, &rest));
+        if self.def_depth == 0 {
+            self.assume(or(&exits));
+        }
+        let _ = last_exit;
+        Ok(Some(value))
+    }
+
+    /// A binary operator.
+    #[expect(clippy::too_many_arguments, reason = "the parts of the operator")]
+    fn binary(
+        &mut self,
+        frame: &mut Frame<'p>,
+        op: BinOpKind,
+        lhs: ExprId,
+        rhs: ExprId,
+        imp: &'p OpImpl,
+        ty: Ty,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        if matches!(op, BinOpKind::And | BinOpKind::Or) {
+            let Some(left) = self.expr(frame, lhs)? else {
+                return Ok(None);
+            };
+            let and_op = op == BinOpKind::And;
+            let save = self.pc.len();
+            self.assume(if and_op { left.clone() } else { not(&left) });
+            let right = self.expr(frame, rhs)?;
+            self.pc.truncate(save);
+            return Ok(Some(match right {
+                Some(right) if and_op => and(&[left, right]),
+                Some(right) => or(&[left, right]),
+                None => {
+                    self.assume(if and_op { not(&left) } else { left });
+                    (if and_op { "false" } else { "true" }).to_owned()
+                }
+            }));
+        }
+        let Some(left) = self.expr(frame, lhs)? else {
+            return Ok(None);
+        };
+        let Some(right) = self.expr(frame, rhs)? else {
+            return Ok(None);
+        };
+        let operand = self.ty_of(frame, lhs)?;
+        match imp {
+            OpImpl::Builtin => self.builtin(op, &left, &right, operand, span).map(Some),
+            OpImpl::Call(callee) => {
+                let comparison = matches!(
+                    op,
+                    BinOpKind::Lt | BinOpKind::Le | BinOpKind::Gt | BinOpKind::Ge
+                );
+                if operand == Ty::STRING {
+                    return Ok(Some(match op {
+                        BinOpKind::Add => app("str.++", &[left, right]),
+                        BinOpKind::Lt => app("str.<", &[left, right]),
+                        BinOpKind::Le => app("str.<=", &[left, right]),
+                        BinOpKind::Gt => app("str.<", &[right, left]),
+                        BinOpKind::Ge => app("str.<=", &[right, left]),
+                        BinOpKind::Or
+                        | BinOpKind::And
+                        | BinOpKind::Eq
+                        | BinOpKind::Ne
+                        | BinOpKind::BitOr
+                        | BinOpKind::BitXor
+                        | BinOpKind::BitAnd
+                        | BinOpKind::Shl
+                        | BinOpKind::Shr
+                        | BinOpKind::Sub
+                        | BinOpKind::Mul
+                        | BinOpKind::Div
+                        | BinOpKind::Rem => return self.unknown("string", ty).map(Some),
+                    }));
+                }
+                let ret = if comparison { Ty::ORDER } else { ty };
+                let Some(result) = self.op_call(
+                    frame,
+                    callee,
+                    &[(left, operand), (right, operand)],
+                    ret,
+                    span,
+                )?
+                else {
+                    return Ok(None);
+                };
+                if !comparison {
+                    return Ok(Some(result));
+                }
+                let less = self.tester(Ty::ORDER, builtin::LESS, &result)?;
+                let greater = self.tester(Ty::ORDER, builtin::GREATER, &result)?;
+                Ok(Some(match op {
+                    BinOpKind::Lt => less,
+                    BinOpKind::Le => not(&greater),
+                    BinOpKind::Gt => greater,
+                    BinOpKind::Ge => not(&less),
+                    BinOpKind::Or
+                    | BinOpKind::And
+                    | BinOpKind::Eq
+                    | BinOpKind::Ne
+                    | BinOpKind::BitOr
+                    | BinOpKind::BitXor
+                    | BinOpKind::BitAnd
+                    | BinOpKind::Shl
+                    | BinOpKind::Shr
+                    | BinOpKind::Add
+                    | BinOpKind::Sub
+                    | BinOpKind::Mul
+                    | BinOpKind::Div
+                    | BinOpKind::Rem => result,
+                }))
+            }
+        }
+    }
+
+    /// An operator that calls a function of its operand's type.
+    fn op_call(
+        &mut self,
+        frame: &Frame<'p>,
+        callee: &'p Callee,
+        args: &[(String, Ty)],
+        ret: Ty,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        if let Callee::Fn { def, ty_args, .. } = callee {
+            let ty_args: Vec<Ty> = ty_args
+                .iter()
+                .map(|&t| subst(self.program, t, &frame.subst))
+                .collect();
+            return self.call_named(*def, &ty_args, args, ret, span, None);
+        }
+        if self.def_depth > 0 {
+            return Err(Unsupported("an operator through an interface".to_owned()));
+        }
+        self.unknown("op", ret).map(Some)
+    }
+
+    /// A built-in operator on values of `ty`.
+    fn builtin(
+        &mut self,
+        op: BinOpKind,
+        l: &str,
+        r: &str,
+        ty: Ty,
+        span: Span,
+    ) -> Result<String, Unsupported> {
+        let kind = self.sorts.kind(ty)?;
+        if op == BinOpKind::Eq {
+            return self.equality(l, r, ty, span);
+        }
+        if op == BinOpKind::Ne {
+            return self.equality(l, r, ty, span).map(|t| not(&t));
+        }
+        match kind {
+            SortKind::Int { width, signed, .. } => self.int_op(op, l, r, ty, width, signed, span),
+            SortKind::Float { double } if op == BinOpKind::Rem => {
+                let name = sym(if double {
+                    "float.rem.64"
+                } else {
+                    "float.rem.32"
+                });
+                if self.logic.insert(name.clone(), Logic::Done).is_none() {
+                    let sort = self.sorts.sort(ty)?;
+                    self.decls
+                        .push(format!("(declare-fun {name} ({sort} {sort}) {sort})"));
+                }
+                Ok(app(&name, &[l.to_owned(), r.to_owned()]))
+            }
+            SortKind::Float { double } => Ok(float_op(op, l, r, double)),
+            SortKind::Bool => Ok(match op {
+                BinOpKind::Lt => and(&[not(l), r.to_owned()]),
+                BinOpKind::Le => or(&[not(l), r.to_owned()]),
+                BinOpKind::Gt => and(&[l.to_owned(), not(r)]),
+                BinOpKind::Ge => or(&[l.to_owned(), not(r)]),
+                BinOpKind::Or
+                | BinOpKind::And
+                | BinOpKind::Eq
+                | BinOpKind::Ne
+                | BinOpKind::BitOr
+                | BinOpKind::BitXor
+                | BinOpKind::BitAnd
+                | BinOpKind::Shl
+                | BinOpKind::Shr
+                | BinOpKind::Add
+                | BinOpKind::Sub
+                | BinOpKind::Mul
+                | BinOpKind::Div
+                | BinOpKind::Rem => return self.unknown("bool", Ty::BOOL),
+            }),
+            SortKind::Str | SortKind::Seq(_) | SortKind::Adt(_) | SortKind::Opaque => {
+                let result_ty = if matches!(
+                    op,
+                    BinOpKind::Lt | BinOpKind::Le | BinOpKind::Gt | BinOpKind::Ge
+                ) {
+                    Ty::BOOL
+                } else {
+                    ty
+                };
+                self.unknown("op", result_ty)
+            }
+        }
+    }
+
+    /// A built-in operator on an integer type.
+    #[expect(clippy::too_many_arguments, reason = "the operator and its type")]
+    fn int_op(
+        &mut self,
+        op: BinOpKind,
+        l: &str,
+        r: &str,
+        ty: Ty,
+        width: u32,
+        signed: bool,
+        span: Span,
+    ) -> Result<String, Unsupported> {
+        let args = [l.to_owned(), r.to_owned()];
+        let term = match op {
+            BinOpKind::Lt => return Ok(app("<", &args)),
+            BinOpKind::Le => return Ok(app("<=", &args)),
+            BinOpKind::Gt => return Ok(app(">", &args)),
+            BinOpKind::Ge => return Ok(app(">=", &args)),
+            BinOpKind::Add => app("+", &args),
+            BinOpKind::Sub => app("-", &args),
+            BinOpKind::Mul => app("*", &args),
+            BinOpKind::Div | BinOpKind::Rem => {
+                let nonzero = not(&eq(r, "0"));
+                self.obligation(
+                    Kind::Division,
+                    Ok(nonzero.clone()),
+                    span,
+                    format!("`{}` may divide by zero", self.short()),
+                    "the divisor may be zero".to_owned(),
+                );
+                self.assume(nonzero);
+                app(
+                    if op == BinOpKind::Div {
+                        "cheby.div"
+                    } else {
+                        "cheby.rem"
+                    },
+                    &args,
+                )
+            }
+            BinOpKind::BitAnd | BinOpKind::BitOr | BinOpKind::BitXor => {
+                let name = if op == BinOpKind::BitAnd {
+                    "int.and"
+                } else if op == BinOpKind::BitOr {
+                    "int.or"
+                } else {
+                    "int.xor"
+                };
+                let f = self.int_fn(&format!("{name}.{width}.{signed}"));
+                // Only an `Int` on JS can leave its range (§5.4.6).
+                let may_overflow = self.level == Level::Strict(Target::Js) && ty == Ty::INT;
+                return Ok(self.unmodelled(app(&f, &args), ty, may_overflow, span));
+            }
+            BinOpKind::Shl | BinOpKind::Shr => {
+                let in_range = and(&[format!("(<= 0 {r})"), format!("(< {r} {width})")]);
+                self.obligation(
+                    Kind::Shift,
+                    Ok(in_range.clone()),
+                    span,
+                    format!("a shift in `{}` may be out of range", self.short()),
+                    format!("the amount may be negative or at least {width}"),
+                );
+                self.assume(in_range);
+                let literal = r.parse::<u32>().ok().filter(|&n| n < 127);
+                match (op, literal) {
+                    (BinOpKind::Shl, Some(n)) => format!("(* {l} {})", 1_i128 << n),
+                    (BinOpKind::Shr, Some(n)) => format!("(div {l} {})", 1_i128 << n),
+                    _ => {
+                        let name = if op == BinOpKind::Shl {
+                            "int.shl"
+                        } else {
+                            "int.shr"
+                        };
+                        let f = self.int_fn(&format!("{name}.{width}.{signed}"));
+                        let may_overflow = op == BinOpKind::Shl;
+                        return Ok(self.unmodelled(app(&f, &args), ty, may_overflow, span));
+                    }
+                }
+            }
+            BinOpKind::Eq | BinOpKind::Ne | BinOpKind::And | BinOpKind::Or => {
+                return self.unknown("op", ty);
+            }
+        };
+        Ok(self.in_range(term, ty, span))
+    }
+
+    /// `term`, an integer operation the prover does not model: at the strict
+    /// level an obligation that it stays in range, which cannot be stated
+    /// when `may_overflow`, and after it the fact that it did.
+    fn unmodelled(&mut self, term: String, ty: Ty, may_overflow: bool, span: Span) -> String {
+        if let Some((lo, hi)) = self.range(ty) {
+            if may_overflow && matches!(self.level, Level::Strict(_)) {
+                let shown = self.sorts.display(ty);
+                self.obligation(
+                    Kind::Overflow,
+                    Err(Unsupported(
+                        "the prover does not model this operator's bits".to_owned(),
+                    )),
+                    span,
+                    format!("arithmetic in `{}` may overflow `{shown}`", self.short()),
+                    "this may overflow".to_owned(),
+                );
+            }
+            self.assume(and(&[
+                format!("(<= {} {term})", smt::int(lo)),
+                format!("(<= {term} {})", smt::int(hi)),
+            ]));
+        }
+        term
+    }
+
+    /// An unknown function of two integers.
+    fn int_fn(&mut self, name: &str) -> String {
+        let name = sym(name);
+        if self.logic.insert(name.clone(), Logic::Done).is_none() {
+            self.decls
+                .push(format!("(declare-fun {name} (Int Int) Int)"));
+        }
+        name
+    }
+
+    /// `term`, the result of integer arithmetic of type `ty`: at the strict
+    /// level an obligation that it stays in range, and after it, at either
+    /// level, the fact that it did, since otherwise it panicked (D-2347).
+    fn in_range(&mut self, term: String, ty: Ty, span: Span) -> String {
+        if let Some((lo, hi)) = self.range(ty) {
+            let cond = and(&[
+                format!("(<= {} {term})", smt::int(lo)),
+                format!("(<= {term} {})", smt::int(hi)),
+            ]);
+            if matches!(self.level, Level::Strict(_)) {
+                let shown = self.sorts.display(ty);
+                self.obligation(
+                    Kind::Overflow,
+                    Ok(cond.clone()),
+                    span,
+                    format!("arithmetic in `{}` may overflow `{shown}`", self.short()),
+                    "this may overflow".to_owned(),
+                );
+            }
+            if self.def_depth == 0 {
+                self.assume(cond);
+            }
+        }
+        term
+    }
+
+    /// `-value`.
+    fn negate(&mut self, value: &str, ty: Ty, span: Span) -> Result<String, Unsupported> {
+        match self.sorts.kind(ty)? {
+            SortKind::Int { .. } => Ok(self.in_range(format!("(- {value})"), ty, span)),
+            SortKind::Float { .. } => Ok(format!("(fp.neg {value})")),
+            SortKind::Bool
+            | SortKind::Str
+            | SortKind::Seq(_)
+            | SortKind::Adt(_)
+            | SortKind::Opaque => self.unknown("neg", ty),
+        }
+    }
+
+    /// `l == r` on `ty`, with the obligation that it reaches no function
+    /// value or handle (§3.13, D-2548).
+    fn equality(&mut self, l: &str, r: &str, ty: Ty, span: Span) -> Result<String, Unsupported> {
+        let reach = self.reach(ty, &mut Vec::new());
+        let shown = self.sorts.display(ty);
+        match reach {
+            Reach::Never => {}
+            Reach::Always => self.obligation(
+                Kind::Equality,
+                Ok("false".to_owned()),
+                span,
+                format!(
+                    "`==` in `{}` reaches a function value or a handle",
+                    self.short()
+                ),
+                format!("`{shown}` is compared here"),
+            ),
+            Reach::Maybe => self.obligation(
+                Kind::Equality,
+                Err(Unsupported(format!(
+                    "a value of `{shown}` may hold a function value or a handle"
+                ))),
+                span,
+                format!(
+                    "`==` in `{}` may reach a function value or a handle",
+                    self.short()
+                ),
+                format!("`{shown}` is compared here"),
+            ),
+        }
+        if matches!(self.sorts.kind(ty)?, SortKind::Float { .. }) {
+            return Ok(format!(
+                "(or (fp.eq {l} {r}) (and (fp.isNaN {l}) (fp.isNaN {r})))"
+            ));
+        }
+        if self.holds_float(ty, &mut Vec::new()) {
+            return self.unknown("equal", Ty::BOOL);
+        }
+        Ok(eq(l, r))
+    }
+
+    /// Whether `==` on `ty` may reach a function value or a handle.
+    fn reach(&self, ty: Ty, seen: &mut Vec<Ty>) -> Reach {
+        let program = self.program;
+        match program.kind(ty) {
+            TyKind::Fn { .. } => Reach::Always,
+            TyKind::Param(_) | TyKind::Dyn { .. } => Reach::Maybe,
+            TyKind::Never | TyKind::Error => Reach::Never,
+            TyKind::Tuple(elems) => elems
+                .iter()
+                .map(|&e| self.reach(e, seen))
+                .max()
+                .unwrap_or(Reach::Never),
+            TyKind::Named { def, args } => {
+                if super::sorts::is_external(program, *def) {
+                    return Reach::Always;
+                }
+                if *def == builtin::LIST || *def == builtin::MAP || *def == builtin::SET {
+                    let inner = args
+                        .iter()
+                        .map(|&a| self.reach(a, seen))
+                        .max()
+                        .unwrap_or(Reach::Never);
+                    return inner.min(Reach::Maybe);
+                }
+                if seen.contains(&ty) {
+                    return Reach::Never;
+                }
+                seen.push(ty);
+                let mut out = Reach::Never;
+                for ctor in program.ctors(*def) {
+                    if let Some(ItemSig::Ctor(sig)) = program.item(ctor).map(|i| &i.sig) {
+                        let tys: Vec<Ty> = match &sig.fields {
+                            cheby_iface::CtorFields::Unit => Vec::new(),
+                            cheby_iface::CtorFields::Positional(tys) => tys.to_vec(),
+                            cheby_iface::CtorFields::Named(fields) => {
+                                fields.iter().map(|&(_, t)| t).collect()
+                            }
+                        };
+                        for field in tys {
+                            let field = subst(program, field, args);
+                            if self.reach(field, seen) != Reach::Never {
+                                out = Reach::Maybe;
+                            }
+                        }
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// Whether `==` on `ty` may differ from the solver's equality of the
+    /// whole: a float inside it, whose `==` is reflexive (§3.3.2), or a value
+    /// of an unknown sort, such as a `Map`, whose equal values the solver
+    /// may hold apart (D-2848).
+    fn holds_float(&self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
+        let program = self.program;
+        match program.kind(ty) {
+            TyKind::Named { def, args } => {
+                if *def == builtin::FLOAT
+                    || *def == builtin::F32
+                    || *def == builtin::MAP
+                    || *def == builtin::SET
+                    || super::sorts::is_external(program, *def)
+                {
+                    return true;
+                }
+                if seen.contains(&ty) {
+                    return false;
+                }
+                seen.push(ty);
+                if args.iter().any(|&a| self.holds_float(a, seen)) {
+                    return true;
+                }
+                program.ctors(*def).into_iter().any(|ctor| {
+                    match program.item(ctor).map(|i| &i.sig) {
+                        Some(ItemSig::Ctor(sig)) => match &sig.fields {
+                            cheby_iface::CtorFields::Unit => false,
+                            cheby_iface::CtorFields::Positional(tys) => tys
+                                .iter()
+                                .any(|&t| self.holds_float(subst(program, t, args), seen)),
+                            cheby_iface::CtorFields::Named(fields) => fields
+                                .iter()
+                                .any(|&(_, t)| self.holds_float(subst(program, t, args), seen)),
+                        },
+                        _ => false,
+                    }
+                })
+            }
+            TyKind::Tuple(elems) => elems.iter().any(|&e| self.holds_float(e, seen)),
+            TyKind::Fn { .. } | TyKind::Param(_) | TyKind::Dyn { .. } => true,
+            TyKind::Never | TyKind::Error => false,
+        }
+    }
+}
+
+/// A built-in operator on floats, with the total order and the reflexive
+/// equality of §3.3.2 and §5.4.4.
+fn float_op(op: BinOpKind, l: &str, r: &str, double: bool) -> String {
+    let lt = |a: &str, b: &str| {
+        format!("(and (not (fp.isNaN {a})) (or (fp.isNaN {b}) (fp.lt {a} {b})))")
+    };
+    let same =
+        |a: &str, b: &str| format!("(or (fp.eq {a} {b}) (and (fp.isNaN {a}) (fp.isNaN {b})))");
+    let rem = if double {
+        "float.rem.64"
+    } else {
+        "float.rem.32"
+    };
+    match op {
+        BinOpKind::Lt => lt(l, r),
+        BinOpKind::Gt => lt(r, l),
+        BinOpKind::Le => format!("(or {} {})", lt(l, r), same(l, r)),
+        BinOpKind::Ge => format!("(or {} {})", lt(r, l), same(l, r)),
+        BinOpKind::Add => format!("(fp.add RNE {l} {r})"),
+        BinOpKind::Sub => format!("(fp.sub RNE {l} {r})"),
+        BinOpKind::Mul => format!("(fp.mul RNE {l} {r})"),
+        BinOpKind::Div => format!("(fp.div RNE {l} {r})"),
+        BinOpKind::Or
+        | BinOpKind::And
+        | BinOpKind::Eq
+        | BinOpKind::Ne
+        | BinOpKind::BitOr
+        | BinOpKind::BitXor
+        | BinOpKind::BitAnd
+        | BinOpKind::Shl
+        | BinOpKind::Shr
+        | BinOpKind::Rem => format!("({} {l} {r})", sym(rem)),
+    }
+}
+
+impl<'p> Encoder<'p> {
+    /// A call.
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of callee")]
+    fn call(
+        &mut self,
+        frame: &mut Frame<'p>,
+        id: ExprId,
+        callee: &'p Callee,
+        args: &'p [ExprId],
+        ty: Ty,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        // The shapes of the callee's parameters, which a closure passed to
+        // it crosses (D-2546).
+        let shapes: Vec<Option<Refine>> = if let Callee::Fn { def, .. } = callee {
+            self.program
+                .requires_of(*def)
+                .map_or_else(Vec::new, |(_, contract)| {
+                    contract
+                        .params
+                        .iter()
+                        .map(|p| p.as_ref().map(|r| r.shape.clone()))
+                        .collect()
+                })
+        } else {
+            Vec::new()
+        };
+        let mut values = Vec::with_capacity(args.len());
+        for (i, &arg) in args.iter().enumerate() {
+            self.crossing = match shapes.get(i).cloned().flatten() {
+                Some(Refine::Fn(params)) => Some(params.to_vec()),
+                _ => None,
+            };
+            let value = self.expr(frame, arg)?;
+            self.crossing = None;
+            let Some(value) = value else {
+                return Ok(None);
+            };
+            let arg_ty = self.ty_of(frame, arg)?;
+            values.push((value, arg_ty));
+        }
+        match callee {
+            Callee::Fn { def, ty_args, .. } => {
+                let ty_args: Vec<Ty> = ty_args
+                    .iter()
+                    .map(|&t| subst(self.program, t, &frame.subst))
+                    .collect();
+                // A call that `@std_call_site` redirects checks the written
+                // function's clauses on the arguments written (D-2787).
+                if let Some(site) = frame.body.call_sites.iter().find(|s| s.call == id) {
+                    let written = self
+                        .program
+                        .fn_sig(site.written)
+                        .map_or(0, |sig| sig.params.len());
+                    let args = values.get(..written).unwrap_or(&values);
+                    self.precondition(site.written, &ty_args, args, span);
+                }
+                self.call_named(*def, &ty_args, &values, ty, span, Some(frame))
+            }
+            Callee::Ctor { ctor, .. } => {
+                let fields: Vec<String> = values.into_iter().map(|(v, _)| v).collect();
+                let value = self.ctor_value(ty, *ctor, &fields)?;
+                self.construction(*ctor, ty, &value, &fields, span)?;
+                Ok(Some(value))
+            }
+            Callee::Value(target) => {
+                let local = if let ExprKind::Local(l) | ExprKind::SelfRef { local: l } =
+                    &frame.expr(*target)?.kind
+                {
+                    Some(*l)
+                } else {
+                    None
+                };
+                if let Some(local) = local
+                    && let Some(local_fn) = frame.local_fns.get(&local).copied()
+                {
+                    return self.call_local(frame, local_fn, &values, ty, span);
+                }
+                if self.expr(frame, *target)?.is_none() {
+                    return Ok(None);
+                }
+                if self.def_depth > 0 {
+                    return Err(Unsupported("a call through a function value".to_owned()));
+                }
+                if let Some(local) = local
+                    && let Some(Refine::Fn(params)) = frame.shapes.get(&local).cloned()
+                {
+                    // A call through a value of a refined function type
+                    // proves its arguments (D-2546).
+                    for (shape, (value, arg_ty)) in params.iter().zip(&values) {
+                        let Some(shape) = shape.as_ref().and_then(Refine::check_part) else {
+                            continue;
+                        };
+                        let goal = self.holds(&shape, value, *arg_ty, &[]);
+                        let text = self.refine_text(&shape);
+                        self.obligation(
+                            Kind::Precondition,
+                            goal.clone(),
+                            span,
+                            format!(
+                                "a call in `{}` may break a refined parameter: {text}",
+                                self.short()
+                            ),
+                            "this argument may not meet it".to_owned(),
+                        );
+                        if let Ok(goal) = goal {
+                            self.assume(goal);
+                        }
+                    }
+                }
+                self.unknown("result", ty).map(Some)
+            }
+            // Through an interface's dictionary or a `dyn` value, and a
+            // kind of callee added since.
+            Callee::Iface { .. } | Callee::Dyn { .. } | _ => {
+                if self.def_depth > 0 {
+                    return Err(Unsupported("a call through an interface".to_owned()));
+                }
+                self.unknown("result", ty).map(Some)
+            }
+        }
+    }
+
+    /// A call of the top-level function `def` with `args`: proves its
+    /// precondition, then reads its result as a value that meets its
+    /// postcondition (D-2345, D-2346).
+    fn call_named(
+        &mut self,
+        def: DefId,
+        ty_args: &[Ty],
+        args: &[(String, Ty)],
+        ret: Ty,
+        span: Span,
+        frame: Option<&Frame<'p>>,
+    ) -> Result<Option<String>, Unsupported> {
+        let program = self.program;
+        let arg_terms: Vec<String> = args.iter().map(|(v, _)| v.clone()).collect();
+        let name = program.short_name(def);
+        let outside = !self.facts_of.verified.contains(&def.module);
+        self.precondition(def, ty_args, args, span);
+        self.termination(def, &arg_terms, ty_args, span, frame);
+        if ret == Ty::NEVER {
+            return Ok(None);
+        }
+        let model = if outside {
+            super::std_models::model(def, &arg_terms)
+        } else {
+            None
+        };
+        let result = if let Some(term) = model {
+            term
+        } else if program.is_logical(def) {
+            match self.logic_fn(def, ty_args) {
+                Ok(f) => {
+                    let term = app(&f, &arg_terms);
+                    if self.def_depth == 0 {
+                        self.bind(name, ret, term)?
+                    } else {
+                        term
+                    }
+                }
+                Err(why) if self.def_depth > 0 => return Err(why),
+                Err(_) => self.constant(name, ret)?,
+            }
+        } else if self.def_depth > 0 {
+            return Err(Unsupported(format!(
+                "`{name}` is not a function of its arguments"
+            )));
+        } else {
+            self.constant(name, ret)?
+        };
+        if self.def_depth == 0 {
+            // The result of a definition meets its type where the call
+            // returns, which only the path knows.
+            if let Some(pred) = self.valid_pred(ret) {
+                self.fact(&app(&pred, std::slice::from_ref(&result)));
+            }
+            self.assume_ensures(def, ty_args, &arg_terms, &result, ret, outside);
+        }
+        Ok(Some(result))
+    }
+
+    /// Proves the precondition of `def` at a call with `args`, then assumes
+    /// it.
+    fn precondition(&mut self, def: DefId, ty_args: &[Ty], args: &[(String, Ty)], span: Span) {
+        let program = self.program;
+        let arg_terms: Vec<String> = args.iter().map(|(v, _)| v.clone()).collect();
+        let name = program.short_name(def);
+        if let Some((body, contract)) = program.requires_of(def) {
+            for (i, refined) in contract.params.iter().enumerate() {
+                let Some(refined) = refined else {
+                    continue;
+                };
+                let Some(shape) = refined.shape.check_part() else {
+                    continue;
+                };
+                let Some((value, arg_ty)) = args.get(i) else {
+                    continue;
+                };
+                let goal = self.holds(&shape, value, *arg_ty, &[]);
+                let text = self.refine_text(&shape);
+                self.obligation(
+                    Kind::Precondition,
+                    goal.clone(),
+                    span,
+                    format!(
+                        "a precondition of `{name}` may fail: `{}` is {text}",
+                        refined.root
+                    ),
+                    "this call may break it".to_owned(),
+                );
+                if let Ok(goal) = goal {
+                    self.assume(goal);
+                }
+            }
+            for clause in &contract.requires {
+                let goal = self.clause(body, &arg_terms, ty_args, None, clause.cond);
+                let text = body
+                    .expr(clause.cond)
+                    .map_or_else(String::new, |e| program.source(e.span));
+                self.obligation(
+                    Kind::Precondition,
+                    goal.clone(),
+                    span,
+                    format!("a precondition of `{name}` may fail: `{text}`"),
+                    "this call may break it".to_owned(),
+                );
+                if let Ok(goal) = goal {
+                    self.assume(goal);
+                }
+            }
+        }
+    }
+
+    /// Assumes the postcondition of `def` of `result`.
+    fn assume_ensures(
+        &mut self,
+        def: DefId,
+        ty_args: &[Ty],
+        args: &[String],
+        result: &str,
+        ret: Ty,
+        outside: bool,
+    ) {
+        let program = self.program;
+        let Some((body, contract)) = program.ensures_of(def) else {
+            return;
+        };
+        let mut facts = Vec::new();
+        if let Some(refined) = &contract.ret
+            && let Some(shape) = refined.shape.check_part()
+            && let Ok(holds) = self.holds(&shape, result, ret, &[])
+        {
+            facts.push(holds);
+        }
+        for clause in &contract.ensures {
+            if let Ok(holds) = self.clause(
+                body,
+                args,
+                ty_args,
+                Some((&clause.pat, result, ret)),
+                clause.cond,
+            ) {
+                facts.push(holds);
+            }
+        }
+        let used = !facts.is_empty();
+        for holds in facts {
+            self.fact(&holds);
+        }
+        if used && outside {
+            self.assumed.insert(program.path(def));
+        }
+    }
+
+    /// At a call of `def` in the proved function's recursion group, the
+    /// obligation that the measure decreases (D-2351, D-2543).
+    fn termination(
+        &mut self,
+        def: DefId,
+        args: &[String],
+        ty_args: &[Ty],
+        span: Span,
+        frame: Option<&Frame<'p>>,
+    ) {
+        if self.def_depth > 0 || frame.is_none() || !self.facts_of.same_group(def, self.function) {
+            return;
+        }
+        let Some(before) = self.measure.clone() else {
+            return;
+        };
+        let program = self.program;
+        let callee = program.requires_of(def);
+        let Some((body, Some(measure))) = callee.map(|(b, c)| (b, c.decreases)) else {
+            self.obligation(
+                Kind::Termination,
+                Err(Unsupported("the callee has no measure".to_owned())),
+                span,
+                format!(
+                    "`{}` is in a recursion group with `{}`, which has no `decreases` clause",
+                    program.short_name(def),
+                    self.short()
+                ),
+                "each function of the group needs a measure".to_owned(),
+            );
+            return;
+        };
+        let after = self
+            .clause(body, args, ty_args, None, measure)
+            .and_then(|term| {
+                let ty = body.expr(measure).map_or(Ty::INT, |e| e.ty);
+                self.components(&term, ty)
+            });
+        let goal = after.map(|after| {
+            let mut options = Vec::new();
+            for (i, (new, old)) in after.iter().zip(&before).enumerate() {
+                let mut parts: Vec<String> = after
+                    .iter()
+                    .zip(&before)
+                    .take(i)
+                    .map(|(n, o)| eq(n, o))
+                    .collect();
+                parts.push(format!("(>= {new} 0)"));
+                parts.push(format!("(< {new} {old})"));
+                options.push(and(&parts));
+            }
+            or(&options)
+        });
+        self.obligation(
+            Kind::Termination,
+            goal,
+            span,
+            format!(
+                "the measure of `{}` may not decrease at this call",
+                self.short()
+            ),
+            "this call may not make the measure smaller, or may make it negative".to_owned(),
+        );
+    }
+
+    /// The `Int` components of a measure, a tuple compared from its first
+    /// field (D-2543).
+    fn components(&mut self, term: &str, ty: Ty) -> Result<Vec<String>, Unsupported> {
+        match self.sorts.kind(ty)? {
+            SortKind::Int { .. } => Ok(vec![term.to_owned()]),
+            SortKind::Adt(ctors) if matches!(self.program.kind(ty), TyKind::Tuple(_)) => {
+                let fields = ctors.into_iter().next().map_or_else(Vec::new, |c| c.fields);
+                let mut out = Vec::new();
+                for field in fields {
+                    out.extend(
+                        self.components(&app(&field.selector, &[term.to_owned()]), field.ty)?,
+                    );
+                }
+                Ok(out)
+            }
+            SortKind::Adt(_)
+            | SortKind::Bool
+            | SortKind::Str
+            | SortKind::Float { .. }
+            | SortKind::Seq(_)
+            | SortKind::Opaque => Err(Unsupported(
+                "a measure that is not an `Int` or a tuple of them".to_owned(),
+            )),
+        }
+    }
+
+    /// The measure `expr` of the proved function at its entry.
+    fn measure_terms(
+        &mut self,
+        frame: &mut Frame<'p>,
+        expr: ExprId,
+    ) -> Result<Vec<String>, Unsupported> {
+        let Some(term) = self.expr(frame, expr)? else {
+            return Err(Unsupported("a measure that panics".to_owned()));
+        };
+        let ty = self.ty_of(frame, expr)?;
+        self.components(&term, ty)
+    }
+
+    /// A call of a local function: proves its precondition and assumes its
+    /// postcondition, as for a top-level function.
+    fn call_local(
+        &mut self,
+        frame: &Frame<'p>,
+        local_fn: LocalFn<'p>,
+        args: &[(String, Ty)],
+        ty: Ty,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        if self.def_depth > 0 {
+            return Err(Unsupported(
+                "a call of a local function in a contract".to_owned(),
+            ));
+        }
+        let Some(contract) = local_fn.contract else {
+            return self.unknown("result", ty).map(Some);
+        };
+        let mut inner = frame.clone();
+        self.def_depth = self.def_depth.saturating_add(1);
+        self.lets.push(Vec::new());
+        let scope = self.lets.len();
+        let mut goals = Vec::new();
+        let mut bound = Ok(());
+        for (param, (value, arg_ty)) in local_fn.params.iter().zip(args) {
+            bound = bound.and_then(|()| self.bind_pat(&mut inner, &param.pat, value, *arg_ty));
+        }
+        for (i, refined) in contract.params.iter().enumerate() {
+            if let (Some(refined), Some((value, arg_ty))) = (refined, args.get(i))
+                && let Some(shape) = refined.shape.check_part()
+            {
+                let text = self.refine_text(&shape);
+                goals.push((self.holds(&shape, value, *arg_ty, &[]), text, refined.span));
+            }
+        }
+        for clause in &contract.requires {
+            let goal = bound
+                .clone()
+                .and_then(|()| self.expr(&mut inner, clause.cond))
+                .and_then(|v| v.ok_or_else(|| Unsupported("a clause that panics".to_owned())));
+            let span = inner.expr(clause.cond).map_or(span, |e| e.span);
+            goals.push((goal, self.program.source(span), span));
+        }
+        let lets = if self.lets.len() == scope {
+            self.lets.pop().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.def_depth = self.def_depth.saturating_sub(1);
+        for (goal, text, _) in goals {
+            let goal = goal.map(|g| Self::wrap(&lets, g));
+            self.obligation(
+                Kind::Precondition,
+                goal.clone(),
+                span,
+                format!("a precondition of a local function may fail: `{text}`"),
+                "this call may break it".to_owned(),
+            );
+            if let Ok(goal) = goal {
+                self.assume(goal);
+            }
+        }
+        let result = self.constant("result", ty)?;
+        // The postcondition, with the parameters bound again.
+        self.def_depth = self.def_depth.saturating_add(1);
+        self.lets.push(Vec::new());
+        let scope = self.lets.len();
+        let mut facts = Vec::new();
+        let mut inner = frame.clone();
+        let mut bound = Ok(());
+        for (param, (value, arg_ty)) in local_fn.params.iter().zip(args) {
+            bound = bound.and_then(|()| self.bind_pat(&mut inner, &param.pat, value, *arg_ty));
+        }
+        if bound.is_ok() {
+            if let Some(refined) = &contract.ret
+                && let Some(shape) = refined.shape.check_part()
+                && let Ok(holds) = self.holds(&shape, &result, ty, &[])
+            {
+                facts.push(holds);
+            }
+            for clause in &contract.ensures {
+                let scope_inner = self.lets_scope();
+                let holds = self
+                    .bind_pat(&mut inner, &clause.pat, &result, ty)
+                    .and_then(|()| self.expr(&mut inner, clause.cond));
+                let clause_lets = self.end_lets_scope(scope_inner);
+                if let Ok(Some(holds)) = holds {
+                    facts.push(Self::wrap(&clause_lets, holds));
+                }
+            }
+        }
+        let lets = if self.lets.len() == scope {
+            self.lets.pop().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.def_depth = self.def_depth.saturating_sub(1);
+        for holds in facts {
+            self.fact(&Self::wrap(&lets, holds));
+        }
+        Ok(Some(result))
+    }
+
+    /// Evaluates the condition `cond` of `body`, a contract's or a check's,
+    /// as a closed term, with `body`'s parameters bound to `args` and
+    /// `bind`'s pattern to its value.
+    fn clause(
+        &mut self,
+        body: &'p Body,
+        args: &[String],
+        ty_args: &[Ty],
+        bind: Option<(&'p Pat, &str, Ty)>,
+        cond: ExprId,
+    ) -> Result<String, Unsupported> {
+        let mut frame = Frame::new(body);
+        frame.subst = ty_args.to_vec();
+        for (&local, arg) in body.params.iter().zip(args) {
+            frame.env.insert(local, arg.clone());
+        }
+        self.def_depth = self.def_depth.saturating_add(1);
+        self.lets.push(Vec::new());
+        let scope = self.lets.len();
+        let result = match bind {
+            Some((pat, value, ty)) => self.bind_pat(&mut frame, pat, value, ty),
+            None => Ok(()),
+        }
+        .and_then(|()| self.expr(&mut frame, cond));
+        let lets = if self.lets.len() == scope {
+            self.lets.pop().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.def_depth = self.def_depth.saturating_sub(1);
+        match result? {
+            Some(value) => Ok(Self::wrap(&lets, value)),
+            None => Err(Unsupported("a condition that panics".to_owned())),
+        }
+    }
+
+    /// The function `def` as a symbol of the logic: its definition when it
+    /// is in a verified module and terminates (D-2351), and an unknown
+    /// function of its arguments otherwise.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the definition and its fallback in one place"
+    )]
+    fn logic_fn(&mut self, def: DefId, ty_args: &[Ty]) -> Result<String, Unsupported> {
+        let program = self.program;
+        let targs: Vec<String> = ty_args.iter().map(|&t| self.sorts.display(t)).collect();
+        let path = if targs.is_empty() {
+            program.path(def)
+        } else {
+            format!("{}<{}>", program.path(def), targs.join(", "))
+        };
+        let name = sym(&path);
+        match self.logic.get(&name) {
+            Some(Logic::Done) => return Ok(name),
+            // Recursion: the definition being stated calls itself.
+            Some(Logic::Defining) if self.defining.last() == Some(&name) => return Ok(name),
+            // Mutual recursion outside the verified modules: the
+            // functions on the way are left unknown.
+            Some(Logic::Defining) => {
+                return Err(Unsupported(format!("`{path}` is mutually recursive")));
+            }
+            None => {}
+        }
+        let sig = program
+            .fn_sig(def)
+            .ok_or_else(|| Unsupported(format!("no signature of `{path}`")))?;
+        let params: Vec<Ty> = sig
+            .params
+            .iter()
+            .map(|p| subst(program, p.ty, ty_args))
+            .collect();
+        let ret = subst(program, sig.ret, ty_args);
+        let mut sorts = Vec::new();
+        for &param in &params {
+            sorts.push(self.sorts.sort(param)?);
+        }
+        let ret_sort = self.sorts.sort(ret)?;
+        // A function of a verified module terminates when its recursion
+        // is structural or its measure is proved; one outside them, std's
+        // included, only when it does not call itself or its recursion is
+        // structural (D-2351, D-2845).
+        let verified = self.facts_of.verified.contains(&def.module);
+        let own_body = program.fn_def(def).and_then(|f| f.body.as_ref());
+        let (alone, recursive, terminates) = if verified {
+            let recursive = self.facts_of.recursive(program, def);
+            let alone = self
+                .facts_of
+                .group
+                .get(&def)
+                .and_then(|&g| self.facts_of.groups.get(g))
+                .is_some_and(|group| group.len() == 1);
+            let terminates = !recursive
+                || self.facts_of.structural.contains(&def)
+                || program
+                    .requires_of(def)
+                    .is_some_and(|(_, c)| c.decreases.is_some());
+            (alone, recursive, terminates)
+        } else {
+            let recursive = own_body.is_some_and(|body| calls_itself(body, def));
+            let terminates = !recursive || own_body.is_some_and(|body| structural(body, def));
+            (true, recursive, terminates)
+        };
+        let definable = alone && terminates;
+        if definable && let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
+            self.logic.insert(name.clone(), Logic::Defining);
+            self.defining.push(name.clone());
+            let formals: Vec<String> = (0..params.len())
+                .map(|i| sym(&format!("{path}.{i}")))
+                .collect();
+            let mut frame = Frame::new(body);
+            frame.subst = ty_args.to_vec();
+            for (&local, formal) in body.params.iter().zip(&formals) {
+                frame.env.insert(local, formal.clone());
+            }
+            let value = match body.expr(body.value).map(|e| &e.kind) {
+                Some(ExprKind::Contracted { body: inner, .. }) => *inner,
+                _ => body.value,
+            };
+            self.def_depth = self.def_depth.saturating_add(1);
+            self.lets.push(Vec::new());
+            let scope = self.lets.len();
+            let saved_measure = self.measure.take();
+            let result = self.expr(&mut frame, value);
+            self.measure = saved_measure;
+            let lets = if self.lets.len() == scope {
+                self.lets.pop().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            self.def_depth = self.def_depth.saturating_sub(1);
+            self.defining.pop();
+            // Outside its precondition a function is defined by nothing:
+            // its body there may not terminate, and an equation such as
+            // f(x) = f(x) + 1 would contradict every fact.
+            let domain = self.domain(def, &formals, ty_args, &params);
+            if let (Ok(Some(term)), Ok(domain)) = (result, domain) {
+                let formals_text: Vec<String> = formals
+                    .iter()
+                    .zip(&sorts)
+                    .map(|(f, s)| format!("({f} {s})"))
+                    .collect();
+                let mut term = Self::wrap(&lets, term);
+                if domain != "true" {
+                    let outside = sym(&format!("{path}.outside"));
+                    self.decls.push(format!(
+                        "(declare-fun {outside} ({}) {ret_sort})",
+                        sorts.join(" ")
+                    ));
+                    term = ite(&domain, &term, &app(&outside, &formals));
+                }
+                let keyword = if recursive {
+                    "define-fun-rec"
+                } else {
+                    "define-fun"
+                };
+                self.decls.push(format!(
+                    "({keyword} {name} ({}) {ret_sort} {term})",
+                    formals_text.join(" "),
+                ));
+                self.logic.insert(name.clone(), Logic::Done);
+                return Ok(name);
+            }
+            self.logic.remove(&name);
+        }
+        if sorts.is_empty() {
+            self.decls
+                .push(format!("(declare-const {name} {ret_sort})"));
+        } else {
+            self.decls.push(format!(
+                "(declare-fun {name} ({}) {ret_sort})",
+                sorts.join(" ")
+            ));
+        }
+        self.logic.insert(name.clone(), Logic::Done);
+        Ok(name)
+    }
+
+    /// The precondition of `def` over `formals`, as a closed term.
+    fn domain(
+        &mut self,
+        def: DefId,
+        formals: &[String],
+        ty_args: &[Ty],
+        params: &[Ty],
+    ) -> Result<String, Unsupported> {
+        let Some((body, contract)) = self.program.requires_of(def) else {
+            return Ok("true".to_owned());
+        };
+        let mut parts = Vec::new();
+        for ((refined, formal), &ty) in contract.params.iter().zip(formals).zip(params) {
+            if let Some(shape) = refined.as_ref().and_then(|r| r.shape.check_part()) {
+                parts.push(self.holds(&shape, formal, ty, &[])?);
+            }
+        }
+        for clause in &contract.requires {
+            parts.push(self.clause(body, formals, ty_args, None, clause.cond)?);
+        }
+        Ok(and(&parts))
+    }
+
+    /// The constant `def`: its value when the encoding can state it, and an
+    /// unknown value of its type otherwise.
+    fn constant_ref(&mut self, def: DefId, ty: Ty) -> Result<String, Unsupported> {
+        let program = self.program;
+        let name = sym(&program.path(def));
+        if self.logic.contains_key(&name) {
+            return Ok(name);
+        }
+        let sort = self.sorts.sort(ty)?;
+        let body = program
+            .input
+            .bodies(def.module)
+            .and_then(|m| m.consts.iter().find(|c| c.def == def))
+            .map(|c| &c.body);
+        if let Some(body) = body {
+            self.logic.insert(name.clone(), Logic::Defining);
+            let mut frame = Frame::new(body);
+            self.def_depth = self.def_depth.saturating_add(1);
+            self.lets.push(Vec::new());
+            let scope = self.lets.len();
+            let result = self.expr(&mut frame, body.value);
+            let lets = if self.lets.len() == scope {
+                self.lets.pop().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            self.def_depth = self.def_depth.saturating_sub(1);
+            if let Ok(Some(term)) = result {
+                self.decls.push(format!(
+                    "(define-fun {name} () {sort} {})",
+                    Self::wrap(&lets, term)
+                ));
+                self.logic.insert(name.clone(), Logic::Done);
+                return Ok(name);
+            }
+        }
+        self.decls.push(format!("(declare-const {name} {sort})"));
+        self.logic.insert(name.clone(), Logic::Done);
+        self.valid(&name, ty);
+        Ok(name)
+    }
+
+    /// A function by name used as a value: a function with a `requires`
+    /// clause, or with refined parameters outside a refined function type,
+    /// cannot be one in a verified module (D-2350, D-2553).
+    fn fn_value(&mut self, def: DefId, span: Span) {
+        let Some((_, contract)) = self.program.requires_of(def) else {
+            return;
+        };
+        let refined = contract.params.iter().flatten().any(|r| r.shape.checks());
+        let name = self.program.short_name(def);
+        if !contract.requires.is_empty() {
+            self.rule(
+                span,
+                format!("`{name}` has a `requires` clause, so a verified module cannot use it as a value"),
+                "used as a value here".to_owned(),
+            );
+        } else if refined && self.crossing.is_none() {
+            self.rule(
+                span,
+                format!(
+                    "`{name}` has refined parameters, so a verified module can use it as a value only \
+                     where it crosses a function type with the same refined aliases"
+                ),
+                "used as a value here".to_owned(),
+            );
+        }
+    }
+
+    /// A closure: its body is proved where it is written, for every
+    /// argument of its parameter types, or for the arguments that meet the
+    /// refined function type it crosses (D-2350, D-2546).
+    fn closure(
+        &mut self,
+        frame: &Frame<'p>,
+        params: &'p [thir::Param],
+        body: ExprId,
+        crossing: Option<&[Option<Refine>]>,
+    ) -> Result<(), Unsupported> {
+        if self.def_depth > 0 {
+            return Err(Unsupported("a closure in a contract".to_owned()));
+        }
+        let mut inner = frame.clone();
+        let save = self.pc.len();
+        let measure = self.measure.take();
+        let entered = self.constant("enter", Ty::BOOL)?;
+        let args = self.args.len();
+        self.args.push(entered.clone());
+        self.assume(entered);
+        self.closure_depth = self.closure_depth.saturating_add(1);
+        let result = self.closure_body(&mut inner, params, body, crossing);
+        self.closure_depth = self.closure_depth.saturating_sub(1);
+        self.args.truncate(args);
+        self.pc.truncate(save);
+        self.measure = measure;
+        result
+    }
+
+    fn closure_body(
+        &mut self,
+        frame: &mut Frame<'p>,
+        params: &'p [thir::Param],
+        body: ExprId,
+        crossing: Option<&[Option<Refine>]>,
+    ) -> Result<(), Unsupported> {
+        for (i, param) in params.iter().enumerate() {
+            let ty = subst(self.program, param.pat.ty, &frame.subst);
+            let value = self.constant("arg", ty)?;
+            self.args.push(value.clone());
+            if let Some(shape) = crossing.and_then(|c| c.get(i)).cloned().flatten()
+                && let Some(shape) = shape.check_part()
+                && let Ok(holds) = self.holds(&shape, &value, ty, &[])
+            {
+                self.assume(holds);
+            }
+            if let Some(refined) = &param.refine
+                && let Some(shape) = refined.shape.check_part()
+            {
+                let goal = self.holds(&shape, &value, ty, &[]);
+                let text = self.refine_text(&shape);
+                self.obligation(
+                    Kind::Assertion,
+                    goal.clone(),
+                    refined.span,
+                    format!(
+                        "a closure's parameter in `{}` may not meet its type: {text}",
+                        self.short()
+                    ),
+                    "an argument may not meet this type".to_owned(),
+                );
+                if let Ok(goal) = goal {
+                    self.assume(goal);
+                }
+            }
+            self.bind_pat(frame, &param.pat, &value, ty)?;
+        }
+        self.expr(frame, body)?;
+        Ok(())
+    }
+
+    /// A local function: its body is proved where it is written, as a
+    /// top-level function's, and its calls prove its precondition.
+    fn local_fn(
+        &mut self,
+        frame: &mut Frame<'p>,
+        local: LocalId,
+        params: &'p [thir::Param],
+        body: ExprId,
+    ) -> Result<(), Unsupported> {
+        if self.def_depth > 0 {
+            return Err(Unsupported("a local function in a contract".to_owned()));
+        }
+        let (inner_body, contract) = if let ExprKind::Contracted {
+            body: inner,
+            contract,
+        } = &frame.expr(body)?.kind
+        {
+            (*inner, Some(contract))
+        } else {
+            (body, None)
+        };
+        frame.local_fns.insert(
+            local,
+            LocalFn {
+                params,
+                contract: contract.map(|c| &**c),
+            },
+        );
+        let mut inner = frame.clone();
+        let save = self.pc.len();
+        let measure = self.measure.take();
+        let entered = self.constant("enter", Ty::BOOL)?;
+        let args = self.args.len();
+        self.args.push(entered.clone());
+        self.assume(entered);
+        self.closure_depth = self.closure_depth.saturating_add(1);
+        let result = (|| -> Result<(), Unsupported> {
+            let mut locals = Vec::new();
+            for param in params {
+                let ty = subst(self.program, param.pat.ty, &inner.subst);
+                let value = self.constant("arg", ty)?;
+                self.args.push(value.clone());
+                self.bind_pat(&mut inner, &param.pat, &value, ty)?;
+                if let PatKind::Bind(l) = &param.pat.kind {
+                    locals.push((*l, ty));
+                }
+            }
+            if let Some(contract) = contract {
+                self.enter_contract(&mut inner, &locals, contract)?;
+                self.measure = None;
+                if let Some(result) = self.expr(&mut inner, inner_body)? {
+                    let ret = inner.expr(inner_body)?.ty;
+                    self.leave_contract(&mut inner, contract, &result, ret)?;
+                }
+            } else {
+                self.expr(&mut inner, inner_body)?;
+            }
+            Ok(())
+        })();
+        self.closure_depth = self.closure_depth.saturating_sub(1);
+        self.args.truncate(args);
+        self.pc.truncate(save);
+        self.measure = measure;
+        result
+    }
+
+    /// The term that says `value`, a value of `ty`, meets the refined
+    /// aliases of `shape` (D-2524, D-2527).
+    fn holds(
+        &mut self,
+        shape: &Refine,
+        value: &str,
+        ty: Ty,
+        _args: &[Ty],
+    ) -> Result<String, Unsupported> {
+        self.holds_at(shape, value, ty, 0)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of shape")]
+    fn holds_at(
+        &mut self,
+        shape: &Refine,
+        value: &str,
+        ty: Ty,
+        depth: u32,
+    ) -> Result<String, Unsupported> {
+        if depth > 8 {
+            return Err(Unsupported(
+                "a refined alias deep inside a recursive type".to_owned(),
+            ));
+        }
+        let deeper = depth.saturating_add(1);
+        let program = self.program;
+        match shape {
+            Refine::Param(_) | Refine::Fn(_) => Ok("true".to_owned()),
+            Refine::Check { alias, inner } => {
+                let mut parts = Vec::new();
+                if let Some(inner) = inner
+                    && inner.checks()
+                {
+                    parts.push(self.holds_at(inner, value, ty, deeper)?);
+                }
+                if let Some((body, contract)) = program.alias_check(*alias)
+                    && let Some(clause) = contract.ensures.first()
+                {
+                    let args = if let Some(ItemSig::Alias(alias_def)) =
+                        program.item(*alias).map(|i| &i.sig)
+                    {
+                        let mut out = vec![None; alias_def.generics.params.len()];
+                        match_ty(program, alias_def.target, ty, &mut out);
+                        out.into_iter().map(|t| t.unwrap_or(Ty::ERROR)).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    parts.push(self.clause(
+                        body,
+                        &[value.to_owned()],
+                        &args,
+                        Some((&clause.pat, value, ty)),
+                        clause.cond,
+                    )?);
+                }
+                Ok(and(&parts))
+            }
+            Refine::List(inner) => {
+                if !inner.checks() {
+                    return Ok("true".to_owned());
+                }
+                let elem = type_args(program, ty).first().copied().unwrap_or(Ty::ERROR);
+                self.fresh = self.fresh.saturating_add(1);
+                let i = sym(&format!("i!{}", self.fresh));
+                let at = format!("(seq.nth {value} {i})");
+                let body = self.holds_at(inner, &at, elem, deeper)?;
+                Ok(format!(
+                    "(forall (({i} Int)) (=> (and (<= 0 {i}) (< {i} (seq.len {value}))) {body}))"
+                ))
+            }
+            Refine::Set(inner) => {
+                if inner.checks() {
+                    Err(Unsupported("a refined alias inside a `Set`".to_owned()))
+                } else {
+                    Ok("true".to_owned())
+                }
+            }
+            Refine::Map { .. } => {
+                if shape.checks() {
+                    Err(Unsupported("a refined alias inside a `Map`".to_owned()))
+                } else {
+                    Ok("true".to_owned())
+                }
+            }
+            Refine::Tuple(elems) => {
+                let SortKind::Adt(ctors) = self.sorts.kind(ty)? else {
+                    return Err(Unsupported("a tuple shape of another type".to_owned()));
+                };
+                let fields = ctors.into_iter().next().map_or_else(Vec::new, |c| c.fields);
+                let mut parts = Vec::new();
+                for (elem, field) in elems.iter().zip(fields) {
+                    if let Some(elem) = elem
+                        && elem.checks()
+                    {
+                        let part = app(&field.selector, &[value.to_owned()]);
+                        parts.push(self.holds_at(elem, &part, field.ty, deeper)?);
+                    }
+                }
+                Ok(and(&parts))
+            }
+            Refine::Named { def, args } => {
+                if !shape.checks() {
+                    return Ok("true".to_owned());
+                }
+                let is_adt = |d: DefId| !program.ctors(d).is_empty();
+                let mut parts = Vec::new();
+                for ctor in program.ctors(*def) {
+                    let Some(ItemSig::Ctor(sig)) = program.item(ctor).map(|i| &i.sig) else {
+                        continue;
+                    };
+                    let declared: Vec<Ty> = match &sig.fields {
+                        cheby_iface::CtorFields::Unit => Vec::new(),
+                        cheby_iface::CtorFields::Positional(tys) => tys.to_vec(),
+                        cheby_iface::CtorFields::Named(fields) => {
+                            fields.iter().map(|&(_, t)| t).collect()
+                        }
+                    };
+                    let sort = self.sorts.ctor(ty, ctor)?;
+                    let mut inside = Vec::new();
+                    for (field_ty, field) in declared.into_iter().zip(&sort.fields) {
+                        let Some(field_shape) =
+                            Refine::of_ty(program.types(), field_ty, args, &is_adt)
+                        else {
+                            continue;
+                        };
+                        if !field_shape.checks() {
+                            continue;
+                        }
+                        let part = app(&field.selector, &[value.to_owned()]);
+                        inside.push(self.holds_at(&field_shape, &part, field.ty, deeper)?);
+                    }
+                    if !inside.is_empty() {
+                        let test = self.tester(ty, ctor, value)?;
+                        parts.push(implies(&test, &and(&inside)));
+                    }
+                }
+                Ok(and(&parts))
+            }
+        }
+    }
+
+    /// The name of `ty` in a message: a named type without arguments by its
+    /// name alone.
+    fn type_name(&self, ty: Ty) -> String {
+        if let TyKind::Named { def, args } = self.program.kind(ty)
+            && args.is_empty()
+        {
+            return self.program.short_name(*def).to_owned();
+        }
+        self.sorts.display(ty)
+    }
+
+    /// The refined aliases of `shape`, for a message.
+    fn refine_text(&self, shape: &Refine) -> String {
+        let program = self.program;
+        let mut names: Vec<String> = Vec::new();
+        shape.walk(&mut |part| {
+            if let Refine::Check { alias, .. } = part {
+                let name = program.short_name(*alias);
+                let condition =
+                    if let Some(ItemSig::Alias(def)) = program.item(*alias).map(|i| &i.sig) {
+                        def.refinement.as_ref()
+                    } else {
+                        None
+                    };
+                let text = condition.map_or_else(
+                    || format!("`{name}`"),
+                    |r| {
+                        format!(
+                            "`{name}` (`{}`)",
+                            r.text.strip_prefix("where ").unwrap_or(&r.text)
+                        )
+                    },
+                );
+                if !names.contains(&text) {
+                    names.push(text);
+                }
+            }
+        });
+        names.join(", ")
+    }
+
+    /// The invariant of the type `ty`, for a message.
+    fn invariant_text(&self, ty: Ty) -> String {
+        let program = self.program;
+        let TyKind::Named { def, .. } = program.kind(ty) else {
+            return String::new();
+        };
+        let Some(ItemSig::Type(t)) = program.item(*def).map(|i| &i.sig) else {
+            return String::new();
+        };
+        t.invariant.as_ref().map_or_else(String::new, |i| {
+            format!("`{}`", i.text.strip_prefix("invariant ").unwrap_or(&i.text))
+        })
+    }
+}
+
+/// The type arguments of `ty`, a named type; none for another type.
+fn type_args(program: &Program<'_>, ty: Ty) -> Vec<Ty> {
+    if let TyKind::Named { args, .. } = program.kind(ty) {
+        args.to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Fills `out` with the types that `pattern`'s type parameters stand for in
+/// `actual`.
+fn match_ty(program: &Program<'_>, pattern: Ty, actual: Ty, out: &mut [Option<Ty>]) {
+    match (program.kind(pattern), program.kind(actual)) {
+        (TyKind::Param(p), _) => {
+            if let Some(slot) = usize::try_from(p.as_u32())
+                .ok()
+                .and_then(|i| out.get_mut(i))
+            {
+                *slot = Some(actual);
+            }
+        }
+        (TyKind::Named { args: a, .. }, TyKind::Named { args: b, .. })
+        | (TyKind::Tuple(a), TyKind::Tuple(b)) => {
+            for (&x, &y) in a.iter().zip(b.iter()) {
+                match_ty(program, x, y, out);
+            }
+        }
+        (TyKind::Fn { params: a, ret: r }, TyKind::Fn { params: b, ret: s }) => {
+            for (&x, &y) in a.iter().zip(b.iter()) {
+                match_ty(program, x, y, out);
+            }
+            match_ty(program, *r, *s, out);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cheby_diag::{FileId, TextRange, TextSize};
+
+    use super::*;
+
+    fn obligation(query: Result<String, Unsupported>) -> Obligation {
+        Obligation {
+            function: DefId::new(ModuleId::from_u32(0), cheby_iface::DefIndex::from_u32(0)),
+            kind: Kind::Postcondition,
+            message: String::new(),
+            label: String::new(),
+            span: Span::new(FileId::new(0), TextRange::empty(TextSize::from(0_u32))),
+            place: "app::f ensures #1".to_owned(),
+            query,
+            confirm: None,
+            inputs: Vec::new(),
+            assumed: Vec::new(),
+            testable: true,
+        }
+    }
+
+    /// The hash of a line of `cheby.proofs` covers the query and the
+    /// encoding's version, and an obligation that cannot be stated has none
+    /// (D-2537, D-2558).
+    #[test]
+    fn a_hash_covers_the_query() {
+        let a = obligation(Ok("(check-sat)".to_owned()));
+        let b = obligation(Ok("(check-sat) ".to_owned()));
+        assert!(a.hash().is_some());
+        assert_ne!(a.hash(), b.hash());
+        assert_eq!(a.hash(), obligation(Ok("(check-sat)".to_owned())).hash());
+        assert_eq!(obligation(Err(Unsupported("x".to_owned()))).hash(), None);
+        assert_eq!(ENCODING_VERSION, 1);
+    }
+
+    /// Strongly connected components group mutual recursion.
+    #[test]
+    fn components_group_mutual_recursion() {
+        let mut groups = components(&[vec![1], vec![0], vec![2], vec![]]);
+        for group in &mut groups {
+            group.sort_unstable();
+        }
+        groups.sort();
+        assert_eq!(groups, vec![vec![0, 1], vec![2], vec![3]]);
+    }
+}

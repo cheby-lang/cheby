@@ -1,8 +1,12 @@
-//! `cheby verify` end to end before the prover (D-2571, D-2708, D-2709):
-//! the tool errors of `[verify]` and of the command line, a compile error,
-//! a run with nothing to prove, and, with a script in place of Z3 through
-//! `CHEBY_Z3`, the solver's check and the tool error that the prover is
-//! not built yet. The fetch itself is `src/verify/solver.rs`'s tests.
+//! `cheby verify` end to end (D-2571, D-2708, D-2709, D-2841): the tool
+//! errors of `[verify]` and of the command line, a compile error, a run with
+//! nothing to prove, and, with a script in place of Z3 through `CHEBY_Z3`,
+//! the solver's check. The fetch itself is `src/verify/solver.rs`'s tests.
+//!
+//! The proofs need the real Z3: `CHEBY_Z3` when the test run has it, or the
+//! pinned Z3 that `cheby verify` fetches once into a cache under the target
+//! directory. A test that cannot get it says so and passes, since a machine
+//! without the network cannot fetch it.
 //!
 //! Every test gets a fresh `CHEBY_CACHE` of its own (D-1128).
 #![expect(
@@ -204,9 +208,12 @@ fn fake_z3(path: &Path, version: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// A solver named by `CHEBY_Z3` is checked and then proves, and
+/// `--check` and `--mutate` wait for `cheby.proofs` (D-2707, D-2842).
+// @decisions: D-2707, D-2842
 #[cfg(unix)]
 #[test]
-fn a_named_solver_is_checked_and_the_prover_is_not_built_yet() {
+fn a_named_solver_is_checked_and_proves() {
     let package = Package::new(
         "\n[verify]\nmodules = [\"app::billing\", \"app\"]\n",
         BILLING,
@@ -217,21 +224,38 @@ fn a_named_solver_is_checked_and_the_prover_is_not_built_yet() {
     fake_z3(&z3, &version);
     let z3_text = z3.display().to_string();
     let env = [("CHEBY_Z3", z3_text.as_str())];
-    for (args, doing, modules) in [
-        (&[][..], "prove", "`app::billing` and `app`"),
+    // Neither module has an obligation at the first level, so nothing
+    // reaches the script past its check.
+    let out = package.verify(&[], &env);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert_eq!(
+        (out.stdout.as_str(), out.stderr.as_str()),
+        (
+            "verify `app::billing` and `app` at the first level: 0 proved, 0 disproved, 0 not proved\n",
+            ""
+        )
+    );
+    // `cheby.proofs` comes later, and its options with it (D-2842).
+    for (args, doing, modules, option) in [
         (
             &["--check"][..],
             "check the proofs of",
             "`app::billing` and `app`",
+            "--check",
         ),
-        (&["--mutate", "app"][..], "plant faults in", "`app`"),
+        (
+            &["--mutate", "app"][..],
+            "plant faults in",
+            "`app`",
+            "--mutate",
+        ),
     ] {
         let out = package.verify(args, &env);
         assert_eq!(
             failed(&out),
             format!(
-                "error: cannot {doing} {modules}: the solver, Z3 {version} at `{z3_text}`, is \
-                 ready, but the prover that states the obligations comes later in M6\n"
+                "error: cannot {doing} {modules}: `{option}` comes later in M6, with \
+                 `cheby.proofs` (D-2842)\n"
             ),
             "{args:?}"
         );
@@ -252,4 +276,528 @@ fn a_named_solver_is_checked_and_the_prover_is_not_built_yet() {
         failed(&out),
         "error: CHEBY_Z3 must be an absolute path, not `z3`\n"
     );
+}
+
+/// The pinned Z3: `CHEBY_Z3` when the test run has it, or the one that
+/// `cheby verify` fetches into a cache under the target directory, shared
+/// by every test. `None`, with a message, when neither works.
+fn real_z3() -> Option<String> {
+    if let Some(named) = std::env::var_os("CHEBY_Z3") {
+        return Some(named.to_string_lossy().into_owned());
+    }
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-verify-z3-cache");
+    let find = || {
+        let solvers = cache.join("v1/solver");
+        let mut found: Vec<_> = std::fs::read_dir(&solvers)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("z3"))
+            .filter(|path| path.is_file())
+            .collect();
+        found.sort();
+        found.pop().map(|path| path.display().to_string())
+    };
+    if let Some(found) = find() {
+        return Some(found);
+    }
+    // A run with a module to prove fetches the solver.
+    let package = Package::new("\n[verify]\nmodules = [\"app::billing\"]\n", BILLING);
+    let mut cmd = Command::new(CHEBY);
+    cmd.args(["--color=never", "verify"])
+        .current_dir(package.path())
+        .env(CACHE_ENV, &cache)
+        .env_remove("CHEBY_Z3");
+    let out = process::run(cmd, None, TIMEOUT).unwrap();
+    let found = find();
+    if found.is_none() {
+        eprintln!(
+            "skipped: no Z3 to prove with: set CHEBY_Z3, or let `cheby verify` fetch it: {}",
+            out.stderr
+        );
+    }
+    found
+}
+
+/// A package `app` whose modules are `files`, each a path under `src/` and
+/// its text, with `table` after its name and version.
+fn package(table: &str, files: &[(&str, &str)]) -> Package {
+    let package = Package::new(table, BILLING);
+    for (path, text) in files {
+        std::fs::write(package.path().join("src").join(path), text).unwrap();
+    }
+    package
+}
+
+/// `cheby verify` of `package` with the real Z3: its status, standard
+/// output and standard error, or `None` without Z3.
+fn prove(package: &Package) -> Option<(Option<i32>, String, String)> {
+    let z3 = real_z3()?;
+    let out = package.verify(&[], &[("CHEBY_Z3", &z3)]);
+    Some((out.status, out.stdout, out.stderr))
+}
+
+const VERIFIED: &str = "\n[verify]\nmodules = [\"app\"]\n";
+
+/// The examples of §13.14, §4.2.2 and §4.3.5 verify: Ackermann's function
+/// with its measure, `clamp` and the invariant of `Limit` (D-2345,
+/// D-2543, D-2849).
+// @decisions: D-2345, D-2351, D-2543, D-2844, D-2849
+#[test]
+fn the_examples_of_the_chapter_verify() {
+    let main = "//! The examples of §13.14, §4.2.2 and §4.3.5.
+
+/// A time limit in whole seconds, never negative.
+pub type Limit {
+  Limit(Int),
+}
+  invariant Limit(seconds) => seconds >= 0
+
+fn ackermann(m: Int, n: Int) -> Int
+  requires m >= 0 && n >= 0
+  ensures result => result > 0
+  decreases (m, n)
+{
+  case {
+    m == 0 => n + 1
+    n == 0 => ackermann(m - 1, 1)
+    _ => ackermann(m - 1, ackermann(m, n - 1))
+  }
+}
+
+pub fn clamp(value: Int, low: Int, high: Int) -> Int
+  requires low <= high
+  ensures clamped => low <= clamped && clamped <= high
+{
+  case {
+    value < low => low
+    value > high => high
+    _ => value
+  }
+}
+
+fn extend(limit: Limit, by: Int) -> Limit
+  requires by >= 0
+{
+  let Limit(seconds) = limit
+  Limit(seconds + by)
+}
+
+fn main() {
+  let _ = ackermann(2, 3)
+  let _ = clamp(5, 0, 10)
+  let _ = extend(Limit(1), 2)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        "verify `app` at the first level: 16 proved, 0 disproved, 0 not proved\n"
+    );
+    assert_eq!(status, Some(0));
+}
+
+/// `next_port` of §4.4.3 is disproved: `port + 1` is no `Port` when `port`
+/// is the largest one, and the report gives that value and a test that
+/// fails the same way (D-2354, D-2547, D-2850).
+// @decisions: D-2354, D-2547, D-2841, D-2850
+#[test]
+fn a_wrong_function_is_disproved_with_its_counterexample() {
+    let main = "//! The example of §4.4.3.
+
+/// A port that a server can listen on.
+pub type Port = Int where p => p > 0 && p < 65_536
+
+/// The port after `port`.
+pub fn next_port(port: Port) -> Port {
+  port + 1
+}
+
+fn main() {
+  let _ = next_port(80)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(
+        stderr,
+        "error[E0090]: a postcondition of `next_port` may fail: `Port` (`p => p > 0 && p < 65_536`)
+ --> src/main.cheby:7:33
+  |
+7 | pub fn next_port(port: Port) -> Port {
+  |                                 ^^^^ the result may not meet this type
+  |
+  = note: it fails with port = 65_535
+
+"
+    );
+    assert_eq!(
+        stdout,
+        "verify `app` at the first level: 2 proved, 1 disproved, 0 not proved
+a test that fails the same way:
+test \"next_port is disproved\" {
+  let _ = next_port(65_535)
+}
+"
+    );
+    assert_eq!(status, Some(1));
+}
+
+/// At the first level `Int` is the mathematical integers, and at the
+/// strict level a sum must stay in the target's range: `i64` on native,
+/// the safe integers on JS (D-2347, D-2846).
+// @decisions: D-2347, D-2548, D-2846
+#[test]
+fn the_strict_level_proves_that_arithmetic_stays_in_range() {
+    let main = "//! Sums.
+
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+fn small(a: Int) -> Int
+  requires a >= 0 && a < 1000
+{
+  a * 1000
+}
+
+fn main() {
+  let _ = add(1, 2)
+  let _ = small(3)
+}
+";
+    let first = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&first) else {
+        return;
+    };
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    assert_eq!(
+        stdout,
+        "verify `app` at the first level: 2 proved, 0 disproved, 0 not proved\n"
+    );
+    for target in ["native", "js"] {
+        let table = format!("{VERIFIED}level = \"strict\"\ntarget = \"{target}\"\n");
+        let strict = package(&table, &[("main.cheby", main)]);
+        let Some((status, stdout, stderr)) = prove(&strict) else {
+            return;
+        };
+        assert_eq!(status, Some(1), "{target}");
+        assert!(
+            stderr.starts_with("error[E0090]: arithmetic in `add` may overflow `Int`\n"),
+            "{target}: {stderr}"
+        );
+        assert_eq!(stderr.matches("error[").count(), 1, "{target}: {stderr}");
+        assert!(
+            stdout.starts_with(&format!(
+                "verify `app` at the strict level for {target}: 3 proved, 1 disproved, 0 not proved\n"
+            )),
+            "{target}: {stdout}"
+        );
+    }
+}
+
+/// A measure that does not shrink is disproved, a function that a contract
+/// calls must terminate, and a function with a `requires` clause cannot be
+/// a value (D-2350, D-2351, D-2543, D-2851).
+// @decisions: D-2350, D-2351, D-2543, D-2851
+#[test]
+fn termination_and_function_values_follow_the_rules_of_verified_modules() {
+    let main = "//! Rules.
+
+import std::list
+
+fn loops(n: Int) -> Int
+  requires n >= 0
+  decreases n
+{
+  case n {
+    0 => 0
+    _ => loops(n + 1)
+  }
+}
+
+fn spins(n: Int) -> Bool {
+  case n {
+    0 => True
+    _ => spins(n - 1)
+  }
+}
+
+fn guarded(n: Int) -> Int
+  requires spins(n)
+{
+  n
+}
+
+fn half(n: Int) -> Int
+  requires n % 2 == 0
+{
+  n / 2
+}
+
+fn halves(items: List<Int>) -> List<Int> {
+  list::map(items, half)
+}
+
+fn main() {
+  let _ = loops(0)
+  let _ = guarded(0)
+  let _ = halves([2])
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, _, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1));
+    for expected in [
+        "error[E0090]: the measure of `loops` may not decrease at this call\n",
+        "error[E0092]: `spins` is called in a contract, so it must terminate, and its recursion needs a `decreases` clause\n",
+        "error[E0092]: `half` has a `requires` clause, so a verified module cannot use it as a value\n",
+        // `spins` is not a definition, so nothing shows `spins(0)`, and
+        // the values that break the call rest on it (D-2852).
+        "error[E0091]: a precondition of `guarded` may fail: `spins(n)`\n",
+    ] {
+        assert!(stderr.contains(expected), "{expected}{stderr}");
+    }
+    assert_eq!(stderr.matches("error[").count(), 4, "{stderr}");
+    // A loop has no test: a call would not end.
+    assert!(!stderr.contains("test \""), "{stderr}");
+}
+
+/// A closure that crosses a refined function type is proved for the
+/// arguments that meet it, and a call through such a value proves its
+/// arguments (D-2546).
+// @decisions: D-2546, D-2847
+#[test]
+fn refined_function_types_are_proved_on_both_sides() {
+    let main = "//! Refined function types.
+
+type Small = Int where n => n >= 0 && n < 100
+
+fn apply(f: fn(Small) -> Int, n: Small) -> Int {
+  f(n)
+}
+
+fn call_bad(f: fn(Small) -> Int) -> Int {
+  f(200)
+}
+
+fn main() {
+  let _ = apply(fn(n) { 10 / (n + 1) }, 5)
+  let _ = call_bad(fn(n) { n })
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.starts_with(
+            "error[E0090]: a call in `call_bad` may break a refined parameter: `Small` (`n => n >= 0 && n < 100`)\n"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(
+        stdout.contains(": 4 proved, 1 disproved, 0 not proved\n"),
+        "{stdout}"
+    );
+}
+
+/// What the prover cannot state is not proved, and is no disproof: `==` on
+/// a type parameter, which may be a function type (D-2354, D-2848).
+// @decisions: D-2354, D-2542, D-2848
+#[test]
+fn an_obligation_that_cannot_be_stated_is_not_proved() {
+    let main = "//! Equality.
+
+fn same<T>(a: T, b: T) -> Bool {
+  a == b
+}
+
+fn main() {
+  let _ = same(1, 2)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.starts_with("error[E0091]: `==` in `same` may reach a function value or a handle\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("= note: not proved: the prover cannot state it: "),
+        "{stderr}"
+    );
+    assert_eq!(
+        stdout,
+        "verify `app` at the first level: 0 proved, 0 disproved, 1 not proved\n"
+    );
+}
+
+/// A function outside the verified modules keeps its contract, which the
+/// report lists, and std's `option::expect` proves its precondition at the
+/// call that `@std_call_site` redirects (D-2346, D-2349, D-2843, D-2845).
+// @decisions: D-2346, D-2349, D-2843, D-2845
+#[test]
+fn assumed_contracts_are_listed() {
+    let billing = "//! Prices, not verified.
+
+/// Twice `n`, at least 0.
+pub fn double(n: Int) -> Int
+  requires n >= 0
+  ensures doubled => doubled >= 0
+{
+  n * 2
+}
+";
+    let main = "//! Uses of contracts.
+
+import std::option
+
+import app::billing
+
+fn total(n: Int) -> Int
+  requires n >= 0
+  ensures t => t >= 1
+{
+  billing::double(n) + 1
+}
+
+fn first(o: Option<Int>) -> Int {
+  case o {
+    Some(_) => option::expect(o, \"a value\")
+    None => 0
+  }
+}
+
+fn wrong(o: Option<Int>) -> Int {
+  option::expect(o, \"a value\")
+}
+
+fn main() {
+  let _ = total(1)
+  let _ = first(None)
+  let _ = wrong(Some(1))
+}
+";
+    let package = package(
+        VERIFIED,
+        &[("main.cheby", main), ("billing.cheby", billing)],
+    );
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.starts_with("error[E0090]: a precondition of `expect` may fail: `is_some(o)`\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("= note: it fails with o = None\n"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(
+        stdout.contains("\nassumed the contracts of `app::billing::double`\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\n  let _ = wrong(None)\n"), "{stdout}");
+}
+
+/// Values that break an obligation only through a value the prover does
+/// not model are no disproof, and a counterexample is confirmed before it
+/// is printed (D-2852, D-2845).
+// @decisions: D-2852, D-2845
+#[test]
+fn a_counterexample_that_rests_on_an_unknown_value_is_not_a_disproof() {
+    let main = "//! Counterexamples.
+
+/// Counts down with no measure, so the prover knows nothing of its result.
+fn count(n: Int) -> Int {
+  case n {
+    0 => 0
+    _ => count(n - 1)
+  }
+}
+
+fn positive(n: Int) -> Int {
+  let m = count(n)
+  assert m > 0
+  m
+}
+
+fn small(n: Int) -> Int {
+  assert n < 10
+  n
+}
+
+fn main() {
+  let _ = positive(1)
+  let _ = small(1)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.contains("error[E0091]: an assertion in `positive` may fail: `m > 0`\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("the failure rests on a value the prover does not model"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("error[E0090]: an assertion in `small` may fail: `n < 10`\n"),
+        "{stderr}"
+    );
+    assert!(
+        stdout
+            .starts_with("verify `app` at the first level: 0 proved, 1 disproved, 1 not proved\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("test \"small is disproved\""), "{stdout}");
+    assert!(!stdout.contains("positive is disproved"), "{stdout}");
+}
+
+/// A precondition that cannot hold is an error, and nothing of the body is
+/// proved (D-2671).
+// @decisions: D-2671
+#[test]
+fn a_precondition_that_cannot_hold_is_an_error() {
+    let main = "//! Never.
+
+fn never(n: Int) -> Int
+  requires n > 0 && n < 0
+{
+  n / 0
+}
+
+fn main() {
+  let _ = never
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, _, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.starts_with("error[E0092]: the `requires` clauses of `never` cannot all hold\n"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("divide"), "{stderr}");
 }
