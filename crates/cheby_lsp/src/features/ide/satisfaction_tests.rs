@@ -880,7 +880,7 @@ fn main() {
   let s = secret::new(1)
   let b = bytes::from_string(\"a\")
   assert map::size(m) == 1
-  assert json::to_string(json::Null) == \"null\"
+  assert json::to_string(json::null()) == \"null\"
   assert secret::expose(s) == bytes::length(b)
 }
 ";

@@ -304,7 +304,7 @@ test "a UUID debug-prints as its text" {
 ### `to_json`
 
 ```cheby
-pub fn to_json(id: Uuid) -> json::Value
+pub fn to_json(id: Uuid) -> json::Json
 ```
 
 Returns the UUID as a JSON string of the text of [`show`](#show). It makes `Uuid` satisfy `json::ToJson`, so a record field of type `Uuid` encodes with the generated code (§13.11.1, D-2129).

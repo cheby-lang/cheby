@@ -86,7 +86,7 @@ import std::list
 const size: Int = list::length([1, 2, 3])
 
 fn main() {
-  io::println(json::to_string(json::Int(size)))
+  io::println(json::to_string(json::int(size)))
 }
 
 test \"size\" {

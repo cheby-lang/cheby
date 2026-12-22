@@ -1957,7 +1957,7 @@ fn the_real_std_checks_cleanly() {
     let refs: Vec<(&str, &str)> = std.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let imports: String = std
         .iter()
-        .filter(|(p, _)| p != "json::tree")
+        .filter(|(p, _)| p != "json::scan" && p != "json::tree")
         .fold(String::new(), |text, (p, _)| {
             text + "import std::" + p + "\n"
         });

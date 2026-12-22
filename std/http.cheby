@@ -2988,12 +2988,12 @@ priv fn read_all(connection: net::Connection, buffer: bytes::Bytes) -> bytes::By
 /// ```cheby
 /// import std::json as jsons
 ///
-/// let response = http::json(201, jsons::Object([("id", jsons::Int(1)), ("ok", jsons::Bool(True))]))
+/// let response = http::json(201, jsons::object([("id", jsons::int(1)), ("ok", jsons::bool(True))]))
 /// assert response.status == 201
 /// assert response.body == r#"{"id":1,"ok":true}"#
 /// assert response.headers == [("content-type", "application/json")]
 /// ```
-pub fn json(status: Int, value: jsons::Value) -> Response {
+pub fn json(status: Int, value: jsons::Json) -> Response {
   Response {
     status,
     headers: [("content-type", "application/json")],

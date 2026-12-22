@@ -19,11 +19,15 @@ import std::string
 /// The number of records when no argument is given.
 const default_size: Int = 20_000
 
-const fnv_offset: Int = 2166136261
+const fnv_offset: Int = 2_166_136_261
 
-const fnv_prime: Int = 16777619
+const fnv_prime: Int = 16_777_619
 
-type Address { street: String, city: String, zip: Int }
+type Address {
+  street: String,
+  city: String,
+  zip: Int,
+}
 
 type Record {
   id: Int,
@@ -46,7 +50,7 @@ fn main() {
       False => None
     }
   })
-  let output = bytes::from_string(json::to_string(json::Array(kept)))
+  let output = bytes::from_string(json::to_string(json::array(kept, fn(item) { item })))
   let checksum = bytes::fold(output, fnv_offset, fnv1a_step)
   io::println("size: {n}")
   io::println("checksum: {checksum}")
@@ -74,8 +78,8 @@ fn fnv1a_step(hash: Int, byte: U8) -> Int {
 /// steps of the MINSTD generator from a seed made of both. Every product
 /// stays below 2^53.
 fn mix(i: Int, salt: Int) -> Int {
-  let seed = ((i + 1) * 7919 + salt * 104729) % 2147483647
-  seed * 48271 % 2147483647 * 48271 % 2147483647
+  let seed = ((i + 1) * 7919 + salt * 104_729) % 2_147_483_647
+  seed * 48_271 % 2_147_483_647 * 48_271 % 2_147_483_647
 }
 
 /// A syllable for a digit from 0 to 15.
@@ -120,12 +124,12 @@ fn record_text(i: Int) -> String {
   let tags = list::map(list::range(0, mix(i, 2) % 4), fn(k) { "\"" + word(mix(i, 10 + k)) + "\"" })
   let history = list::map(list::range(0, mix(i, 3) % 6), fn(k) {
     let day = mix(i, 20 + k) % 366
-    let amount = mix(i, 30 + k) % 20001 - 10000
+    let amount = mix(i, 30 + k) % 20_001 - 10_000
     "[{day}, {amount}]"
   })
   let street = mix(i, 4) % 9000 + 100
   let city = word(mix(i, 5))
-  let zip = mix(i, 6) % 90000 + 10000
+  let zip = mix(i, 6) % 90_000 + 10_000
   let note = case i % 4 {
     0 => r#", "note": null"#
     1 => r#", "note": "see \/notes\/"# + int::show(i) + "\""
@@ -137,7 +141,9 @@ fn record_text(i: Int) -> String {
     "\"active\": {active}",
     "\"score\": " + score_text(i),
     "\"tags\": [" + string::join(tags, ", ") + "]",
-    "\"address\": \{\"street\": \"{street} " + word(mix(i, 7)) + " street\", \"city\": \"{city}\", \"zip\": {zip}}",
+    "\"address\": \{\"street\": \"{street} " +
+      word(mix(i, 7)) +
+      " street\", \"city\": \"{city}\", \"zip\": {zip}}",
     "\"history\": [" + string::join(history, ", ") + "]",
   ]
   "\{" + string::join(fields, ", ") + note + "}"
@@ -170,22 +176,31 @@ fn score_text(i: Int) -> String {
 // Decoding
 
 fn record_decoder() -> decode::Decoder<Record> {
-  use id <- decode::field("id", decode::int())
-  use name <- decode::field("name", decode::string())
-  use active <- decode::field("active", decode::bool())
-  use score <- decode::field("score", decode::float())
-  use tags <- decode::field("tags", decode::list(decode::string()))
-  use address <- decode::field("address", address_decoder())
-  use history <- decode::field("history", decode::list(entry_decoder()))
-  use note <- decode::optional_field("note", None, decode::optional(decode::string()))
-  decode::success(Record { id, name, active, score, tags, address, history, note })
+  let tags_decoder = decode::list(decode::string())
+  let history_decoder = decode::list(entry_decoder())
+  let note_decoder = decode::optional(decode::string())
+  decode::object8(
+    fn(id, name, active, score, tags, address, history, note) {
+      Record { id, name, active, score, tags, address, history, note }
+    },
+    decode::field("id", decode::int()),
+    decode::field("name", decode::string()),
+    decode::field("active", decode::bool()),
+    decode::field("score", decode::float()),
+    decode::field("tags", tags_decoder),
+    decode::field("address", address_decoder()),
+    decode::field("history", history_decoder),
+    decode::optional_field("note", None, note_decoder),
+  )
 }
 
 fn address_decoder() -> decode::Decoder<Address> {
-  use street <- decode::field("street", decode::string())
-  use city <- decode::field("city", decode::string())
-  use zip <- decode::field("zip", decode::int())
-  decode::success(Address { street, city, zip })
+  decode::object3(
+    fn(street, city, zip) { Address { street, city, zip } },
+    decode::field("street", decode::string()),
+    decode::field("city", decode::string()),
+    decode::field("zip", decode::int()),
+  )
 }
 
 /// A history entry, written as the array `[day, amount]`.
@@ -201,23 +216,23 @@ fn entry_decoder() -> decode::Decoder<(Int, Int)> {
 
 /// A kept record as written: `active` is gone, the score is scaled, the
 /// address is flattened, and the history gets named fields and a total.
-fn encode(found: Record) -> json::Value {
+fn encode(found: Record) -> json::Json {
   let total = list::fold(found.history, 0, fn(sum, (_, amount)) { sum + amount })
-  json::Object([
-    ("id", json::Int(found.id)),
-    ("name", json::String(found.name)),
-    ("score", json::Float(found.score * 1.5)),
-    ("tags", json::array(found.tags, json::String)),
-    ("street", json::String(found.address.street)),
-    ("city", json::String(found.address.city)),
-    ("zip", json::Int(found.address.zip)),
+  json::object([
+    ("id", json::int(found.id)),
+    ("name", json::string(found.name)),
+    ("score", json::float(found.score * 1.5)),
+    ("tags", json::array(found.tags, json::string)),
+    ("street", json::string(found.address.street)),
+    ("city", json::string(found.address.city)),
+    ("zip", json::int(found.address.zip)),
     ("history", json::array(found.history, encode_entry)),
-    ("total", json::Int(total)),
-    ("note", json::nullable(found.note, json::String)),
+    ("total", json::int(total)),
+    ("note", json::nullable(found.note, json::string)),
   ])
 }
 
-fn encode_entry(day_amount: (Int, Int)) -> json::Value {
+fn encode_entry(day_amount: (Int, Int)) -> json::Json {
   let (day, amount) = day_amount
-  json::Object([("day", json::Int(day)), ("amount", json::Int(amount))])
+  json::object([("day", json::int(day)), ("amount", json::int(amount))])
 }

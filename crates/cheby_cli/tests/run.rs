@@ -874,7 +874,7 @@ fn main() {
   })
   let text = "[" + string::join(records, ", ") + "]"
   let assert Ok(value) = json::parse_value(text)
-  let written = json::to_string(value)
+  let written = json::to_string(json::from_value(value))
   let size = string::length(written)
   io::println("{size}")
 }

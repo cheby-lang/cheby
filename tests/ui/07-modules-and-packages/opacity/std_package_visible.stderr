@@ -1,11 +1,11 @@
-error[E0043]: `run` is visible only inside its package
-  --> tests/ui/07-modules-and-packages/opacity/std_package_visible.cheby:11:18
+error[E0043]: `read_document` is visible only inside its package
+  --> tests/ui/07-modules-and-packages/opacity/std_package_visible.cheby:10:19
    |
-11 |   assert decode::run(decode::int(), value) == Ok(1)
-   |                  ^^^
+10 |   let _ = decode::read_document(decode::int(), bytes::from_string("1"))
+   |                   ^^^^^^^^^^^^^
    |
-  ::: std/json/decode.cheby:86:4
+  ::: std/json/decode.cheby:83:4
    |
-86 | fn run<T>(decoder: Decoder<T>, value: tree::Tree) -> Result<T, List<Error>> {
-   |    --- declared here
+83 | fn read_document<T>(decoder: Decoder<T>, data: bytes::Bytes) -> scan::Read<T> {
+   |    ------------- declared here
 

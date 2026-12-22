@@ -171,7 +171,7 @@ fn misses(log: &[String], prefix: &str) -> Vec<String> {
 
 const IO_MAIN: &str = "//! Root.\n\nimport std::io\n\nfn main() {\n  io::println(\"hello\")\n}\n";
 const JSON_MAIN: &str = "//! Root.\n\nimport std::io\nimport std::json\n\nfn main() {\n  \
-    io::println(json::to_string(json::Int(7)))\n}\n";
+    io::println(json::to_string(json::int(7)))\n}\n";
 const CONST_MAIN: &str = "//! Root.\n\nimport std::io\nimport std::list\n\n\
     const total: Int = list::length(list::range(0, 10))\n\nfn main() {\n  \
     io::println(\"{total}\")\n}\n\ntest \"total\" {\n  assert total == 10\n}\n";
