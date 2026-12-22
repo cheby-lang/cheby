@@ -53,7 +53,7 @@ pub(super) enum Fail {
 /// One step of the path from the checked value to the value that failed
 /// (D-2721).
 #[derive(Clone, Debug)]
-enum Step {
+pub(super) enum Step {
     /// `element <i>` of a list, from 0.
     Element(Local),
     /// `member <debug text>` of a set.
@@ -78,6 +78,9 @@ impl BodyCx<'_, '_> {
         refined: &Refined,
         fail: Fail,
     ) -> Result<(), Ice> {
+        if !refined.shape.checks() {
+            return Ok(());
+        }
         self.guarded(|cx| {
             cx.walk_refined(value, repr, refined, fail)?;
             Ok(Some(()))
@@ -88,7 +91,8 @@ impl BodyCx<'_, '_> {
     /// A value checked against the refined aliases of the type written
     /// for it: an annotated `let`, `let assert` or `let guard`, a `use`
     /// binder or a constant (D-2523, D-2556). A failure is an assertion
-    /// at the written type (D-2530).
+    /// at the written type (D-2530). Then its function values are wrapped,
+    /// as are those of a constructor's field (D-2820).
     pub(super) fn refined_expr(
         &mut self,
         value: ExprId,
@@ -99,16 +103,20 @@ impl BodyCx<'_, '_> {
         };
         let ty = self.ty(value)?;
         let repr = self.repr_of(ty);
-        let fail = Fail::Panic {
-            word: "assertion failed",
-            span: refined.span,
-        };
-        self.check_refined(op.clone(), repr, refined, fail)?;
-        Ok(Some(op))
+        if refined.shape.checks() {
+            let fail = Fail::Panic {
+                word: "assertion failed",
+                span: refined.span,
+            };
+            self.check_refined(op.clone(), repr, refined, fail)?;
+        }
+        self.wrap_value(op, repr, &refined.shape, refined.span)
+            .map(Some)
     }
 
     /// [`Self::check_refined`] without the guard, inside a check that
-    /// already has it.
+    /// already has it. The function types of the shape are not checked
+    /// here: their values are wrapped (D-2819).
     pub(super) fn walk_refined(
         &mut self,
         value: Operand,
@@ -116,13 +124,16 @@ impl BodyCx<'_, '_> {
         refined: &Refined,
         fail: Fail,
     ) -> Result<(), Ice> {
+        let Some(shape) = refined.shape.check_part() else {
+            return Ok(());
+        };
         let mut path = Vec::new();
         let at = Walk {
             root: &refined.root,
             fail,
             span: refined.span,
         };
-        self.walk_shape(value, repr, &refined.shape, &mut path, at)
+        self.walk_shape(value, repr, &shape, &mut path, at)
     }
 
     /// The refined aliases of the fields of `value`, a new value of its
@@ -196,8 +207,9 @@ impl BodyCx<'_, '_> {
     }
 
     /// The checks of `shape` on `value`, held in `repr`, whose path from
-    /// the checked value is `path`.
-    fn walk_shape(
+    /// the checked value is `path`. A function type is its wrapper's to
+    /// check (D-2819).
+    pub(super) fn walk_shape(
         &mut self,
         value: Operand,
         repr: Repr,
@@ -209,6 +221,7 @@ impl BodyCx<'_, '_> {
             Refine::Param(_) => Err(Ice::new(
                 "a type parameter's shape at a place that checks a refined alias",
             )),
+            Refine::Fn(_) => Ok(()),
             Refine::Check { alias, inner } => {
                 // The definition's checks first (D-2527).
                 if let Some(inner) = inner {
@@ -501,12 +514,12 @@ impl BodyCx<'_, '_> {
 
 /// Where a walk is and what its failures do.
 #[derive(Clone, Copy, Debug)]
-struct Walk<'r> {
+pub(super) struct Walk<'r> {
     /// What the path ends with: the checked value's name.
-    root: &'r str,
-    fail: Fail,
+    pub(super) root: &'r str,
+    pub(super) fail: Fail,
     /// The written type, for the walk functions' entry location.
-    span: Span,
+    pub(super) span: Span,
 }
 
 /// How a switch reads the constructor of a value of `def`.

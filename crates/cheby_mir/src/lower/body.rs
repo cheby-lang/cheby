@@ -293,6 +293,7 @@ impl<'a> BodyCx<'a, '_> {
             header: None,
             params: self.frame.params.clone(),
         });
+        let result = self.wrap_return(result)?;
         self.check_ensures_word(&result)?;
         self.terminate(Terminator::Return(result))
     }
@@ -308,6 +309,7 @@ impl<'a> BodyCx<'a, '_> {
         // and returns the value built so far (D-2248), which it checks
         // against the `ensures` clauses (D-2625).
         if !self.clone_return(value.clone())? {
+            let value = self.wrap_return(value)?;
             self.check_ensures_word(&value)?;
             self.terminate(Terminator::Return(value))?;
         }

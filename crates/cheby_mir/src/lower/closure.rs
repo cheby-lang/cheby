@@ -376,14 +376,17 @@ impl<'a> BodyCx<'a, '_> {
         for (param, arg) in params.iter().zip(args) {
             // A closure's parameter is checked on entry, since a closure
             // has no contract (D-2336, D-2523).
+            // Its function values are wrapped there too (D-2820).
+            let mut value = Operand::Local(arg);
             if let Some(refined) = &param.refine {
                 let fail = Fail::Panic {
                     word: "assertion failed",
                     span: refined.span,
                 };
-                self.check_refined(Operand::Local(arg), Repr::Value, refined, fail)?;
+                self.check_refined(value.clone(), Repr::Value, refined, fail)?;
+                value = self.wrap_value(value, Repr::Value, &refined.shape, refined.span)?;
             }
-            self.bind_param(&param.pat, Operand::Local(arg))?;
+            self.bind_param(&param.pat, value)?;
             self.frame.params.push(ParamBinding::Pat(&param.pat, arg));
         }
         self.frame.target = own.map(Target::Local);
