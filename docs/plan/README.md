@@ -883,6 +883,13 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2908    | F4: a syntax error still wins, but functions given to a decoder may have run before it                           |
 | D-2909    | F4: `http::json` and `uuid::to_json` use `json::Json`                                                            |
 | D-2911    | F4: `json_roundtrip` before and after the redesign, against Rust                                                 |
+| D-2920    | D3: every macOS executable gets a `.dSYM`, with line tables, or full debug info when asked                       |
+| D-2921    | D3: the executable and its `.dSYM` are staged and replaced together                                              |
+| D-2922    | D3: the linked addresses come from the linker's map file                                                         |
+| D-2923    | D3: one compile unit per module in one DWARF, with nothing of dropped functions                                  |
+| D-2924    | D3: the runtime's and C code has names and no lines in a `.dSYM`                                                 |
+| D-2925    | D3: the `.dSYM` is laid out as `dsymutil`'s                                                                      |
+| D-2926    | D3: `lldb` steps through 001 in CI on macOS, and the rest is checked on every Unix host                          |
 
 ## Open questions
 
