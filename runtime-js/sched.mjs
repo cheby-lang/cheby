@@ -91,6 +91,8 @@ class Fiber {
     this.world = null;
     this.member = null;
     this.property = null;
+    /** How many checks of contracts it is inside, while it does not run. */
+    this.level = 0;
   }
 }
 
@@ -496,6 +498,7 @@ const step = (fiber) => {
   running = fiber;
   if (fiber.world !== $world.current) visit(fiber.world);
   $at.l = fiber.at;
+  contractLevel = fiber.level;
   let value;
   let thrown = false;
   try {
@@ -587,6 +590,7 @@ const stop = (fiber, at) => {
   const { w } = fiber;
   if (w === null) throw new Error("a fiber yielded and waits for nothing");
   fiber.at = $at.l;
+  fiber.level = contractLevel;
   w.at = at !== undefined ? at : $at.l;
   if (w.state === FRESH) {
     w.state = PARKED;
@@ -606,7 +610,6 @@ const forget = (fiber) => {
 
 /** Ends `fiber`, whose code threw `e`. */
 const fail = (fiber, e) => {
-  $contractReset();
   if (e instanceof $Exit) {
     endRun(fiber.run, { kind: "exit", status: e.status });
     return;
@@ -1353,11 +1356,10 @@ const idle = () => {
   setTimeout(() => {}, 0);
 };
 
-// The level of checks of contracts (D-2575, D-2623): a check made inside a
-// check makes none of its own. A contract reaches no effect (D-2534), so a
-// check never waits, and one level serves every fiber: it is 0 whenever a
-// fiber switches. A fiber that fails inside a check leaves it raised, so
-// `fail` clears it.
+// The level of checks of contracts of the running fiber (D-2575, D-2623): a
+// check made inside a check makes none of its own. A check can wait, since the
+// message of a failed one may call any function (D-2839), so `step` takes the
+// level from the fiber that it runs and `stop` puts it back (D-2896).
 let contractLevel = 0;
 
 export const $contractEnter = () => {
@@ -1368,9 +1370,4 @@ export const $contractEnter = () => {
 
 export const $contractExit = () => {
   contractLevel -= 1;
-};
-
-/** Clears the level, after a panic inside a check (D-2623). */
-export const $contractReset = () => {
-  contractLevel = 0;
 };

@@ -1,0 +1,55 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2896, D-2623, D-2839
+//! The level of checks belongs to the fiber that makes them: while the
+//! message of one fiber's failed check waits, another fiber checks its own
+//! contracts (§11.9).
+
+import std::duration
+import std::fiber
+import std::io
+import std::time
+
+fn slow(text: String) -> String {
+  time::sleep(duration::milliseconds(200))
+  text
+}
+
+fn inner(n: Int) -> Bool
+  requires n > 0 as slow("inner")
+{
+  True
+}
+
+fn outer(n: Int) -> Int
+  requires inner(n)
+{
+  n
+}
+
+fn positive(n: Int) -> Int
+  requires n > 0
+{
+  n
+}
+
+fn attempt(f: fn() -> Int) -> String {
+  case fiber::scope(fn(_) { f() }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => fiber::message(failure)
+  }
+}
+
+fn main() {
+  let texts = fiber::scope(fn(s) {
+    let waiting = fiber::spawn(s, fn() { attempt(fn() { outer(-1) }) })
+    let checking = fiber::spawn(s, fn() {
+      time::sleep(duration::milliseconds(50))
+      attempt(fn() { positive(-5) })
+    })
+    let checked = fiber::join(checking)
+    [checked, fiber::join(waiting), attempt(fn() { positive(-6) })]
+  })
+  io::println("{texts:?}")
+}
