@@ -29,7 +29,7 @@
 //!   `json::to_string` prints a value as compact JSON, with no spaces.
 //!   Integers and floats stay apart, so `1965` reads back as an `Int`
 //!   (D-217).
-//! - `json::ToJson` is the interface `{ fn to_json(Self) -> Value }`, and
+//! - `json::ToJson` is the interface `{ fn to_json(value: Self) -> Value }`, and
 //!   `json::list(items)` encodes a list of any type that satisfies it.
 //! - `json::parse(text, decoder)` parses `text` and decodes it, returning
 //!   a `json::Error`: `Syntax(Position)` with the line and column of

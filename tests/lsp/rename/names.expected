@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 14,
-          "line": 9
+          "line": 10
         },
         "start": {
           "character": 10,
-          "line": 9
+          "line": 10
         }
       },
       "severity": 2,
@@ -26,7 +26,7 @@
   ]
 }
 
-== src/main.cheby:11:11 prepareRename
+== src/main.cheby:12:18 prepareRename
 {
   "error": {
     "code": -32803,
@@ -34,7 +34,7 @@
   }
 }
 
-== src/main.cheby:11:11 rename Me
+== src/main.cheby:12:18 rename Me
 {
   "answer": {
     "error": {
@@ -45,22 +45,67 @@
   "showMessage": []
 }
 
-== src/main.cheby:17:7 prepareRename
+== src/main.cheby:12:11 prepareRename
+{
+  "placeholder": "shape",
+  "range": {
+    "end": {
+      "character": 15,
+      "line": 11
+    },
+    "start": {
+      "character": 10,
+      "line": 11
+    }
+  }
+}
+
+== src/main.cheby:12:11 rename region
+{
+  "answer": {
+    "documentChanges": [
+      {
+        "edits": [
+          {
+            "newText": "region",
+            "range": {
+              "end": {
+                "character": 15,
+                "line": 11
+              },
+              "start": {
+                "character": 10,
+                "line": 11
+              }
+            }
+          }
+        ],
+        "textDocument": {
+          "uri": "src/main.cheby",
+          "version": 1
+        }
+      }
+    ]
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:20:7 prepareRename
 {
   "placeholder": "total",
   "range": {
     "end": {
       "character": 11,
-      "line": 16
+      "line": 19
     },
     "start": {
       "character": 6,
-      "line": 16
+      "line": 19
     }
   }
 }
 
-== src/main.cheby:17:7 rename x-y
+== src/main.cheby:20:7 rename x-y
 {
   "answer": {
     "error": {
@@ -71,7 +116,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:17:7 rename let
+== src/main.cheby:20:7 rename let
 {
   "answer": {
     "error": {
@@ -82,7 +127,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:17:7 rename Total
+== src/main.cheby:20:7 rename Total
 {
   "answer": {
     "error": {
@@ -93,7 +138,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:17:7 rename allOf
+== src/main.cheby:20:7 rename allOf
 {
   "answer": {
     "error": {
@@ -104,7 +149,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:17:21 prepareRename
+== src/main.cheby:20:21 prepareRename
 {
   "error": {
     "code": -32803,
@@ -112,7 +157,7 @@
   }
 }
 
-== src/main.cheby:17:21 rename each
+== src/main.cheby:20:21 rename each
 {
   "answer": {
     "error": {
@@ -123,7 +168,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:25:10 prepareRename
+== src/main.cheby:28:10 prepareRename
 {
   "error": {
     "code": -32803,
@@ -131,7 +176,7 @@
   }
 }
 
-== src/main.cheby:25:10 rename Num
+== src/main.cheby:28:10 rename Num
 {
   "answer": {
     "error": {
@@ -142,7 +187,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:28:10 prepareRename
+== src/main.cheby:31:10 prepareRename
 {
   "error": {
     "code": -32803,
@@ -150,7 +195,7 @@
   }
 }
 
-== src/main.cheby:28:10 rename lists
+== src/main.cheby:31:10 rename lists
 {
   "answer": {
     "error": {
@@ -161,5 +206,5 @@
   "showMessage": []
 }
 
-== src/main.cheby:33:7 prepareRename
+== src/main.cheby:36:7 prepareRename
 null

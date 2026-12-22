@@ -103,7 +103,7 @@ fn a_clause_may_call_through_a_bound_and_the_call_that_supplies_it_is_checked() 
     let b = build(&[
         (
             "named",
-            "//! Named.\n\n/// Something with a name.\npub interface Named {\n  fn name(Self) -> String\n}\n",
+            "//! Named.\n\n/// Something with a name.\npub interface Named {\n  fn name(value: Self) -> String\n}\n",
         ),
         (
             "loud",

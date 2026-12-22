@@ -9,7 +9,7 @@ import std::io
 import std::list
 
 interface Labeled: Show {
-  fn label(Self) -> String
+  fn label(value: Self) -> String
 }
 
 type Tag {

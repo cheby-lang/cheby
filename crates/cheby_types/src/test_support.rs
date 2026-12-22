@@ -156,7 +156,7 @@ fn log_at(message: String, path: String, line: Int, column: Int) {
 
 /// What `fold` asks of its value.
 pub interface Tagged {
-  fn tag(Self) -> String
+  fn tag(value: Self) -> String
 }
 
 /// A note's tag.

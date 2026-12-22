@@ -320,7 +320,7 @@ Two interfaces stand for streams of bytes, so that one function can take a file,
 
 ```cheby
 pub interface Source {
-  fn read_bytes(Self, Int) -> Result<Option<bytes::Bytes>, Error>
+  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>
 }
 ```
 
@@ -340,7 +340,7 @@ fn first_block<S: io::Source>(source: S) -> Result<Option<bytes::Bytes>, io::Err
 
 ```cheby
 pub interface Sink {
-  fn write_bytes(Self, bytes::Bytes) -> Result<Nil, Error>
+  fn write_bytes(sink: Self, data: bytes::Bytes) -> Result<Nil, Error>
 }
 ```
 

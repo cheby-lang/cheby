@@ -45,7 +45,7 @@ pub exposed type Error {
 
 ```cheby
 pub interface ToJson {
-  fn to_json(Self) -> Value
+  fn to_json(value: Self) -> Value
 }
 ```
 

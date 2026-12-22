@@ -6,7 +6,7 @@
 type Secret { Secret(String) }
 
 pub interface Keeper {
-  fn secret(Self) -> Secret
+  fn secret(keeper: Self) -> Secret
 }
 
 pub type Vault { Vault(String) }

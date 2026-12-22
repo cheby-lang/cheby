@@ -16,7 +16,7 @@ pub const first: Handle = Handle(1)
 
 @target(native)
 pub interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 @target(native)

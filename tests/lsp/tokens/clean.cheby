@@ -14,7 +14,7 @@ pub type Shape {
 }
 
 pub interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 pub fn area(s: Shape) -> Float {

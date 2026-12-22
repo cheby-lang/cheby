@@ -682,7 +682,7 @@ mod tests {
     fn constructors_patterns_constants_and_interfaces() {
         let b = build(&[(
             "",
-            "@target(js)\npub type Shape {\n  Dot,\n  Box { side: Int },\n}\n\n@target(js)\nconst limit: Int = 3\n\n@target(js)\npub interface Named {\n  fn name(Self) -> String\n}\n\npub fn dot() -> Int {\n  let _ = Dot\n  limit\n}\n\npub fn measure(s: Int) -> Int {\n  let b = Box { side: s }\n  case b {\n    Box { side } => side\n    _ => 0\n  }\n}\n\npub fn named<T: Named>(x: T) -> String {\n  Named::name(x)\n}\n",
+            "@target(js)\npub type Shape {\n  Dot,\n  Box { side: Int },\n}\n\n@target(js)\nconst limit: Int = 3\n\n@target(js)\npub interface Named {\n  fn name(value: Self) -> String\n}\n\npub fn dot() -> Int {\n  let _ = Dot\n  limit\n}\n\npub fn measure(s: Int) -> Int {\n  let b = Box { side: s }\n  case b {\n    Box { side } => side\n    _ => 0\n  }\n}\n\npub fn named<T: Named>(x: T) -> String {\n  Named::name(x)\n}\n",
         )]);
         let errs = errors(&b);
         let short: Vec<&str> = errs.iter().map(|m| m.split(" [").next().unwrap()).collect();
@@ -699,7 +699,7 @@ mod tests {
         // already reported in its signature: one root cause, one error.
         let b = build(&[(
             "",
-            "@target(js)\npub interface Named {\n  fn name(Self) -> String\n}\n\npub type Point {\n  Point(Int),\n}\n\npub fn name(p: Point) -> String {\n  \"point\"\n}\n\npub fn describe() -> String {\n  Named::name(Point(1))\n}\n",
+            "@target(js)\npub interface Named {\n  fn name(value: Self) -> String\n}\n\npub type Point {\n  Point(Int),\n}\n\npub fn name(p: Point) -> String {\n  \"point\"\n}\n\npub fn describe() -> String {\n  Named::name(Point(1))\n}\n",
         )]);
         let errs = errors(&b);
         let short: Vec<&str> = errs.iter().map(|m| m.split(" [").next().unwrap()).collect();

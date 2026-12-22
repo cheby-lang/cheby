@@ -4,13 +4,13 @@ import base
 
 /// Something with an area.
 pub interface Area {
-  fn area(Self) -> Int
+  fn area(shape: Self) -> Int
 }
 
 /// Something with an area and a perimeter.
 pub interface Shape {
-  fn area(Self) -> Int
-  fn perimeter(Self) -> Int
+  fn area(shape: Self) -> Int
+  fn perimeter(shape: Self) -> Int
 }
 
 /// A circle.

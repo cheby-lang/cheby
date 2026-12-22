@@ -1525,7 +1525,7 @@ fn verify_hides_the_tied_error_that_went() {
     );
 }
 
-const MAIN_SHAPES: &str = "//! Root.\n\nimport app::util\n\ninterface Wrap {\n  fn wrap(Self) -> Int\n}\n\nfn wrapped<T: Wrap>(x: T) -> Int {\n  Wrap::wrap(x)\n}\n\nfn main() {\n  assert wrapped(util::make()) == 1\n}\n";
+const MAIN_SHAPES: &str = "//! Root.\n\nimport app::util\n\ninterface Wrap {\n  fn wrap(value: Self) -> Int\n}\n\nfn wrapped<T: Wrap>(x: T) -> Int {\n  Wrap::wrap(x)\n}\n\nfn main() {\n  assert wrapped(util::make()) == 1\n}\n";
 const SHAPES: &str = "//! Util.\n\npub type Shape {\n  side: Int,\n}\n\npub fn make() -> Shape {\n  Shape { side: 1 }\n}\n";
 
 /// D-1715: a move that changes a module's last segment reads `util::` as

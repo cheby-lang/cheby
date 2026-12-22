@@ -85,7 +85,7 @@
           }
         }
       ],
-      "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}",
       "documentation": {
         "kind": "markdown",
         "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
@@ -135,7 +135,7 @@
           }
         }
       ],
-      "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}",
       "documentation": {
         "kind": "markdown",
         "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."

@@ -3,11 +3,11 @@
 //! The rule covers embedded functions too (§8.6).
 
 pub interface Ordered {
-  fn before(Self, Self) -> Bool
+  fn before(a: Self, b: Self) -> Bool
 }
 
 pub interface Item: Ordered {
-  fn title(Self) -> String
+  fn title(item: Self) -> String
 }
 
 pub fn title_of(item: dyn Item) -> String {

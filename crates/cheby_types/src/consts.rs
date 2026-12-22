@@ -490,7 +490,7 @@ mod check_tests {
     fn function_dyn_and_external_types() {
         let b = build(&[(
             "",
-            "pub interface Named {\n  fn name(Self) -> String\n}\n\n@external(native, \"db_close\")\n@external(js, \"./db.mjs\", \"close\")\npub type Db\n\n@external(native, \"db_open\")\n@external(js, \"./db.mjs\", \"open\")\npub fn open() -> Db\n\npub fn double(n: Int) -> Int {\n  n * 2\n}\n\npub type Handler {\n  Handler { run: fn(Int) -> Int },\n}\n\npub type Holder<T> {\n  Holder(T),\n}\n\npub type Tag<T> {\n  Tag,\n}\n\npub const tag: Tag<fn() -> Int> = Tag\n\npub const step: fn(Int) -> Int = double\n\npub const steps: List<fn(Int) -> Int> = [double]\n\npub const handler: Handler = Handler { run: double }\n\npub const db: Db = open()\n\npub const maybe: Option<Db> = None\n\npub const held: Holder<Db> = Holder(open())\n\npub const any: List<dyn Named> = []\n",
+            "pub interface Named {\n  fn name(value: Self) -> String\n}\n\n@external(native, \"db_close\")\n@external(js, \"./db.mjs\", \"close\")\npub type Db\n\n@external(native, \"db_open\")\n@external(js, \"./db.mjs\", \"open\")\npub fn open() -> Db\n\npub fn double(n: Int) -> Int {\n  n * 2\n}\n\npub type Handler {\n  Handler { run: fn(Int) -> Int },\n}\n\npub type Holder<T> {\n  Holder(T),\n}\n\npub type Tag<T> {\n  Tag,\n}\n\npub const tag: Tag<fn() -> Int> = Tag\n\npub const step: fn(Int) -> Int = double\n\npub const steps: List<fn(Int) -> Int> = [double]\n\npub const handler: Handler = Handler { run: double }\n\npub const db: Db = open()\n\npub const maybe: Option<Db> = None\n\npub const held: Holder<Db> = Holder(open())\n\npub const any: List<dyn Named> = []\n",
         )]);
         assert_eq!(
             errors(&b),

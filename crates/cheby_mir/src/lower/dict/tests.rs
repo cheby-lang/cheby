@@ -256,11 +256,11 @@ fn embedded_dictionaries() {
         "",
         r#"
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 interface Greeter: Named {
-  fn greeting(Self) -> String
+  fn greeting(greeter: Self) -> String
 }
 
 type Person {

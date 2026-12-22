@@ -267,7 +267,7 @@ fn caught<T>(f: fn() -> T, otherwise: fn() -> T) -> T {
 const ACT: &str = "//! An interface that some types satisfy with a function that waits.
 
 interface Act {
-  fn act(Self, Int) -> Int
+  fn act(value: Self, n: Int) -> Int
 }
 
 fn twice<T: Act>(x: T, n: Int) -> Int {

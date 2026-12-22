@@ -5,7 +5,7 @@
 //! `window/showMessage` (D-1391).
 
 interface Area {
-  fn area(Self) -> Int
+  fn area(shape: Self) -> Int
 }
 
 type Square {

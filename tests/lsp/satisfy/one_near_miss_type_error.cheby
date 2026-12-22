@@ -6,14 +6,14 @@
 //! With a type error in another function, which stays.
 
 interface Shape {
-  fn area(Self) -> Float
-  fn perimeter(Self) -> Float
+  fn area(shape: Self) -> Float
+  fn perimeter(shape: Self) -> Float
 }
 
 interface Solid {
-  fn volume(Self) -> Float
-  fn mass(Self) -> Float
-  fn density(Self) -> Float
+  fn volume(solid: Self) -> Float
+  fn mass(solid: Self) -> Float
+  fn density(solid: Self) -> Float
 }
 
 type Cube {

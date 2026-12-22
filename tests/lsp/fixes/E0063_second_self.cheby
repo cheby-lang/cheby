@@ -3,11 +3,11 @@
 //! its type parameters (X §6.6).
 
 interface Merge {
-  fn merge(Self, Self) -> Self
+  fn merge(a: Self, b: Self) -> Self
 }
 
 interface Size {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 type Square {

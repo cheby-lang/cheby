@@ -128,7 +128,7 @@ pub fn same_items<T>(a: Queue<T>, b: Queue<T>) -> Bool {
 /// first.
 ///
 /// This is conditional conformance (D-064). With
-/// `Self = Queue<T>` the signature is `fn show(Self) -> String`, as
+/// `Self = Queue<T>` the signature is `fn show(value: Self) -> String`, as
 /// `Show` requires, and the bound `T: Show` limits which queues
 /// satisfy it. `Queue<Int>` does, because `Int` does. A queue of
 /// functions, `Queue<fn() -> Nil>`, does not, so `{jobs}` on one is a

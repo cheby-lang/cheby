@@ -1419,7 +1419,7 @@ mod tests {
     #[test]
     fn external_only_on_functions_and_bodiless_types() {
         let r = resolve(
-            "@external(native, \"a\")\nfn a()\n\n@external(native, \"drop\")\npub type Db\n\n@external(native, \"t\")\ntype T {\n  T,\n}\n\n@external(native, \"x\")\ntype X = Int\n\n@external(native, \"c\")\nconst c: Int = 1\n\n@external(native, \"i\")\ninterface I {\n  fn f(Self)\n}\n\n@external(native, \"t\")\ntest \"t\" {\n  Nil\n}\n",
+            "@external(native, \"a\")\nfn a()\n\n@external(native, \"drop\")\npub type Db\n\n@external(native, \"t\")\ntype T {\n  T,\n}\n\n@external(native, \"x\")\ntype X = Int\n\n@external(native, \"c\")\nconst c: Int = 1\n\n@external(native, \"i\")\ninterface I {\n  fn f(value: Self)\n}\n\n@external(native, \"t\")\ntest \"t\" {\n  Nil\n}\n",
         );
         assert_eq!(
             r.messages(),
@@ -1462,7 +1462,7 @@ mod tests {
     #[test]
     fn target_takes_one_target_on_every_top_level_item() {
         let r = resolve(
-            "@target(native)\nfn a() {\n  Nil\n}\n\n@target(js)\ntype T {\n  T,\n}\n\n@target(native)\ntype X = Int\n\n@target(js)\nconst c: Int = 1\n\n@target(native)\ninterface I {\n  fn f(Self)\n}\n\n@target(js)\ntest \"t\" {\n  Nil\n}\n\n@target(native, js)\nfn b() {\n  Nil\n}\n\n@target\nfn d() {\n  Nil\n}\n\n@target(\"js\")\nfn e() {\n  Nil\n}\n",
+            "@target(native)\nfn a() {\n  Nil\n}\n\n@target(js)\ntype T {\n  T,\n}\n\n@target(native)\ntype X = Int\n\n@target(js)\nconst c: Int = 1\n\n@target(native)\ninterface I {\n  fn f(value: Self)\n}\n\n@target(js)\ntest \"t\" {\n  Nil\n}\n\n@target(native, js)\nfn b() {\n  Nil\n}\n\n@target\nfn d() {\n  Nil\n}\n\n@target(\"js\")\nfn e() {\n  Nil\n}\n",
         );
         assert_eq!(
             r.messages(),

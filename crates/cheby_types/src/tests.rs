@@ -1183,7 +1183,7 @@ fn local_bindings_are_monomorphic() {
 
 // ---- 4. expected types and conversions -----------------------------------
 
-const SHAPES: &str = "interface Shape {\n  fn area(Self) -> Float\n}\n\ntype Circle {\n  radius: Float,\n}\n\ntype Square {\n  side: Float,\n}\n\nfn area(shape: Circle) -> Float {\n  shape.radius\n}\n\n";
+const SHAPES: &str = "interface Shape {\n  fn area(shape: Self) -> Float\n}\n\ntype Circle {\n  radius: Float,\n}\n\ntype Square {\n  side: Float,\n}\n\nfn area(shape: Circle) -> Float {\n  shape.radius\n}\n\n";
 
 #[test]
 fn never_takes_the_expected_type() {
@@ -1249,7 +1249,7 @@ fn values_convert_to_dyn_where_dyn_is_expected() {
 #[test]
 fn dyn_values_convert_to_embedded_interfaces() {
     let src = format!(
-        "import std::list\n\ninterface Named {{\n  fn name(Self) -> String\n}}\n\ninterface Labeled: Named {{\n  fn label(Self) -> String\n}}\n\n{SHAPES}fn widen(x: dyn Labeled) -> dyn Named {{\n  x\n}}\n\nfn convert(circles: List<Circle>) -> List<dyn Shape> {{\n  let converted: List<dyn Shape> = list::map(circles, fn(c) -> dyn Shape {{ c }})\n  converted\n}}\n"
+        "import std::list\n\ninterface Named {{\n  fn name(value: Self) -> String\n}}\n\ninterface Labeled: Named {{\n  fn label(value: Self) -> String\n}}\n\n{SHAPES}fn widen(x: dyn Labeled) -> dyn Named {{\n  x\n}}\n\nfn convert(circles: List<Circle>) -> List<dyn Shape> {{\n  let converted: List<dyn Shape> = list::map(circles, fn(c) -> dyn Shape {{ c }})\n  converted\n}}\n"
     );
     let b = clean(&src);
     let body = body(&b, "widen");

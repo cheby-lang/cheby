@@ -80,7 +80,7 @@ const SHAPES: [(&str, &str); 3] = [
         "
 /// Something with an area.
 interface Shape: Show {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 ",
     ),
@@ -383,15 +383,15 @@ fn forwarders_follow_the_dyn_interface() {
         "",
         "
 interface A {
-  fn a(Self) -> Int
+  fn a(value: Self) -> Int
 }
 
 interface B {
-  fn b(Self) -> Int
+  fn b(value: Self) -> Int
 }
 
 interface J: A + B {
-  fn j(Self) -> Int
+  fn j(value: Self) -> Int
 }
 
 type T {

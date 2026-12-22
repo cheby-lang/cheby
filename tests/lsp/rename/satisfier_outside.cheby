@@ -6,7 +6,7 @@
 //! longer satisfy `Pretty` (D-1710).
 
 interface Pretty {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
   // ^ rename render
 }
 

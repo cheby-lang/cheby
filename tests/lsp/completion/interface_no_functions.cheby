@@ -8,7 +8,7 @@
 interface Any
 
 interface Every {
-  fn all(List<Self>) -> Bool
+  fn all(values: List<Self>) -> Bool
 }
 
 interface Labeled: Show

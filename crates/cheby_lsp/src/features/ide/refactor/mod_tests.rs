@@ -74,7 +74,7 @@ type Point {
 }
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 type Color {

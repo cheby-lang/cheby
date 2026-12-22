@@ -339,7 +339,8 @@ fn write_interface(
     out.push('}');
 }
 
-/// `fn add(Self, Self) -> Self`. `Self` is `ParamIdx` 0.
+/// `fn add(a: Self, b: Self) -> Self`, with the interface's names (D-2572).
+/// `Self` is `ParamIdx` 0.
 fn write_interface_fn(
     out: &mut String,
     item: &IfaceItem,
@@ -360,11 +361,13 @@ fn write_interface_fn(
     out.push_str("fn ");
     out.push_str(name_of(item, &cx));
     out.push('(');
-    for (n, ty) in sig.params.iter().enumerate() {
+    for (n, param) in sig.params.iter().enumerate() {
         if n > 0 {
             out.push_str(", ");
         }
-        write_ty(out, *ty, &cx);
+        out.push_str(cx.globals.names.get(param.name));
+        out.push_str(": ");
+        write_ty(out, param.ty, &cx);
     }
     out.push(')');
     write_ret(out, sig.ret, &cx);
@@ -754,7 +757,16 @@ mod tests {
                 DefKind::InterfaceFn,
                 NOTIFIER,
                 ItemSig::InterfaceFn(InterfaceFnSig {
-                    params: Box::new([p0, Ty::STRING]),
+                    params: Box::new([
+                        ParamSig {
+                            name: g.names.intern("notifier"),
+                            ty: p0,
+                        },
+                        ParamSig {
+                            name: g.names.intern("message"),
+                            ty: Ty::STRING,
+                        },
+                    ]),
                     ret: Ty::NIL,
                 }),
             ),
@@ -764,7 +776,16 @@ mod tests {
                 DefKind::InterfaceFn,
                 NOTIFIER,
                 ItemSig::InterfaceFn(InterfaceFnSig {
-                    params: Box::new([p0, p0]),
+                    params: Box::new([
+                        ParamSig {
+                            name: g.names.intern("a"),
+                            ty: p0,
+                        },
+                        ParamSig {
+                            name: g.names.intern("b"),
+                            ty: p0,
+                        },
+                    ]),
                     ret: p0,
                 }),
             ),
@@ -1009,7 +1030,7 @@ mod tests {
         let f = fixture();
         assert_eq!(
             f.sig(NOTIFIER),
-            "pub interface Notifier: Show {\n  fn notify(Self, String)\n  fn add(Self, Self) -> \
+            "pub interface Notifier: Show {\n  fn notify(notifier: Self, message: String)\n  fn add(a: Self, b: Self) -> \
              Self\n}"
         );
         assert_eq!(f.sig(NUM), "interface Num: b::Compare + Show");
@@ -1020,15 +1041,15 @@ mod tests {
         let f = fixture();
         assert_eq!(
             f.sig(ADD),
-            "fn add(Self, Self) -> Self\nof interface Notifier"
+            "fn add(a: Self, b: Self) -> Self\nof interface Notifier"
         );
         assert_eq!(
             f.sig(NOTIFY),
-            "fn notify(Self, String)\nof interface Notifier"
+            "fn notify(notifier: Self, message: String)\nof interface Notifier"
         );
         assert_eq!(
             f.builtin_sig(builtin::SHOW_FN),
-            "fn show(Self) -> String\nof interface Show"
+            "fn show(value: Self) -> String\nof interface Show"
         );
     }
 

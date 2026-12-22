@@ -561,10 +561,7 @@ impl Reader<'_> {
                 sig.params.iter().map(|p| head(p.ty)).collect(),
                 head(sig.ret),
             ),
-            ItemSig::InterfaceFn(sig) => (
-                sig.params.iter().copied().map(head).collect(),
-                head(sig.ret),
-            ),
+            ItemSig::InterfaceFn(sig) => (sig.param_tys().map(head).collect(), head(sig.ret)),
             ItemSig::Const(sig) => (Vec::new(), head(sig.ty)),
             ItemSig::Ctor(ctor) => {
                 let params = match &ctor.fields {

@@ -4,11 +4,11 @@
 //! with `+` (§8.4).
 
 pub interface Describe {
-  fn describe(Self) -> String
+  fn describe(value: Self) -> String
 }
 
 pub interface Weigh {
-  fn weight(Self) -> Int
+  fn weight(value: Self) -> Int
 }
 
 pub fn heavier<T: Describe + Weigh>(a: T, b: T) -> String {

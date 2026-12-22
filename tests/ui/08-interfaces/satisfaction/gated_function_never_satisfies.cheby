@@ -10,7 +10,7 @@ import std::io
 import std::process
 
 interface Runs {
-  fn run(Self) -> Result<process::Status, io::Error>
+  fn run(value: Self) -> Result<process::Status, io::Error>
 }
 
 fn generic<T: Runs>(x: T) -> Result<process::Status, io::Error> {

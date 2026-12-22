@@ -3,7 +3,7 @@
 //! Only a value whose type satisfies `I` converts to `dyn I` (§8.6).
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 type Rock {

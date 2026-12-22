@@ -6,7 +6,7 @@
 type Shape { Circle(Float) }
 
 pub interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 fn main() {

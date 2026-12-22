@@ -8,8 +8,8 @@ import std::bigint
 import std::io
 
 interface Divides {
-  fn div(Self, Self) -> Self
-  fn rem(Self, Self) -> Self
+  fn div(a: Self, b: Self) -> Self
+  fn rem(a: Self, b: Self) -> Self
 }
 
 fn split<T: Divides>(a: T, b: T) -> (T, T) {

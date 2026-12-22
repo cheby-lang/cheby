@@ -53,9 +53,9 @@ fn fmt_contract_without_a_body_and_in_a_local_function() {
 #[test]
 fn fmt_contract_invariant_and_interface_clauses() {
     let src = "type Limit { Limit(Int) }\ninvariant Limit(seconds) => seconds >= 0\n\n\
-               interface Shape {\n  fn area(Self) -> Float\n  ensures a => a >= 0.0\n}\n";
+               interface Shape {\n  fn area(shape: Self) -> Float\n  ensures a => a >= 0.0\n}\n";
     let wide = "type Limit {\n  Limit(Int),\n}\n  invariant Limit(seconds) => seconds >= 0\n\n\
-                interface Shape {\n  fn area(Self) -> Float\n    ensures a => a >= 0.0\n}\n";
+                interface Shape {\n  fn area(shape: Self) -> Float\n    ensures a => a >= 0.0\n}\n";
     file(src, (60, wide), wide);
 }
 

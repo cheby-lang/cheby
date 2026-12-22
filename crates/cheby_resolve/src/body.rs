@@ -395,10 +395,8 @@ fn resolve_item(
                 }
             }
             for f in i.fns() {
-                if let Some(list) = f.param_types() {
-                    for ty in list.types() {
-                        cx.ty(ty)?;
-                    }
+                for ty in f.params().filter_map(Param::ty) {
+                    cx.ty(ty)?;
                 }
                 cx.ret(f.ret_type())?;
             }

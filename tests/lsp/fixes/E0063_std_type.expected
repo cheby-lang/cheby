@@ -29,8 +29,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        314,
-        314
+        321,
+        321
       ],
       "uri": "src/main.cheby"
     },
@@ -65,7 +65,7 @@
     "data": {
       "hash": "<hash>",
       "id": {
-        "at": 306,
+        "at": 313,
         "kind": "refactor",
         "op": {
           "arg": 0,
@@ -73,8 +73,8 @@
         }
       },
       "range": [
-        314,
-        314
+        321,
+        321
       ],
       "uri": "src/main.cheby"
     },
@@ -92,8 +92,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        314,
-        314
+        321,
+        321
       ],
       "uri": "src/main.cheby"
     },

@@ -24,7 +24,7 @@ use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{DefId, DefKind, Ice, IfaceItem, ItemSig, ModuleInterface, Ty, TyKind, Vis};
 use cheby_resolve::{ItemDef, Res};
 use cheby_syntax::ast::{
-    AstNode, BoundList, InterfaceRef, Item, PathNode, RetType, Type, TypeArgList, TypeBody,
+    AstNode, BoundList, InterfaceRef, Item, Param, PathNode, RetType, Type, TypeArgList, TypeBody,
     TypeList, VariantFields,
 };
 
@@ -80,7 +80,7 @@ pub(super) fn check(
                     cx.interface_ref(iface)?;
                 }
                 for f in i.fns() {
-                    for ty in f.param_types().into_iter().flat_map(TypeList::types) {
+                    for ty in f.params().filter_map(Param::ty) {
                         cx.ty(ty)?;
                     }
                     cx.ret(f.ret_type())?;

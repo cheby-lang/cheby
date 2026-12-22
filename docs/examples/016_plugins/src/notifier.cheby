@@ -34,13 +34,13 @@ import plugins::message
 ///
 /// `Self` appears only as the first parameter of each function,
 /// including the embedded `show`. That is what allows `dyn Notifier`.
-/// A function such as `fn merge(Self, Self) -> Self` would rule it out,
+/// A function such as `fn merge(a: Self, b: Self) -> Self` would rule it out,
 /// since two `dyn` values need not have the same type.
 interface Notifier: Show {
   /// Tells whether the notifier sends the message at all.
-  fn accepts(Self, message::Message) -> Bool
+  fn accepts(notifier: Self, message: message::Message) -> Bool
   /// Returns the text the notifier sends for the message.
-  fn notify(Self, message::Message) -> String
+  fn notify(notifier: Self, message: message::Message) -> String
 }
 
 /// Sends `note` through `target`. Returns the text sent, or `None` if

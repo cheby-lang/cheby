@@ -521,9 +521,8 @@ impl<'s> CompletionCx<'s> {
             };
             !piped
                 || sig
-                    .params
-                    .iter()
-                    .any(|&param| matches!(types.kind(param), TyKind::Param(_)))
+                    .param_tys()
+                    .any(|param| matches!(types.kind(param), TyKind::Param(_)))
         })
     }
 
@@ -1598,9 +1597,8 @@ pub(crate) fn interface_items(cx: &CompletionCx<'_>, def: DefId, piped: bool, ou
         // `Self` is the one type parameter an interface function's
         // signature names (`InterfaceFnSig` has no generics of its own).
         let hole = sig
-            .params
-            .iter()
-            .position(|&param| matches!(types.kind(param), TyKind::Param(_)));
+            .param_tys()
+            .position(|param| matches!(types.kind(param), TyKind::Param(_)));
         let rank = match (piped, hole) {
             (false, _) | (true, Some(0)) => rank::MODULE,
             (true, Some(_)) => rank::MODULE.saturating_add(pipe::ranks::LATER),

@@ -244,7 +244,7 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "type Shape {\n  Dot,\n  Rect { w: Int },\n}\n\ntype Pair = (Int, Int)\n\n\
-                        interface Show {\n  fn show(Self) -> String\n}\n\nfn main() {\n  fn local() \
+                        interface Show {\n  fn show(value: Self) -> String\n}\n\nfn main() {\n  fn local() \
                         {\n    1\n  }\n}\n\ntest \"a \\\"b\\\"\" {\n  assert true\n}\n\nfn\n";
 
     fn names(entries: &[Entry]) -> Vec<String> {

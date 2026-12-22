@@ -15,7 +15,7 @@ use cheby_package::{ModulePath, Targets};
 use crate::{
     BuiltinType, CtorFields, CtorSig, DefId, DefIndex, DefKind, GenericParam, Generics, Globals,
     IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, ModuleId, ModuleInterface, Name,
-    PackageId, ParamIdx, Ty, TypeDef, TypeDefKind, Vis, sym,
+    PackageId, ParamIdx, ParamSig, Ty, TypeDef, TypeDefKind, Vis, sym,
 };
 
 const fn def(index: u32) -> DefId {
@@ -215,8 +215,12 @@ pub fn interface(globals: &Globals) -> ModuleInterface {
         sym::SHOW_FN,
         DefKind::InterfaceFn,
         Some(SHOW.index),
+        // `fn show(value: Self) -> String` (D-2572).
         ItemSig::InterfaceFn(InterfaceFnSig {
-            params: Box::new([t0]),
+            params: Box::new([ParamSig {
+                name: sym::VALUE,
+                ty: t0,
+            }]),
             ret: Ty::STRING,
         }),
     ));

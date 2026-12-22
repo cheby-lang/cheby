@@ -5,7 +5,7 @@
 //! no `decreases` clause, since it has no body (§8.1).
 
 interface Size {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
     ensures size => size >= 0
     decreases 0
 }

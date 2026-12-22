@@ -6,11 +6,11 @@
 import std::io
 
 interface Labeled {
-  fn label(Self) -> String
+  fn label(value: Self) -> String
 }
 
 interface Titled {
-  fn label(Self) -> String
+  fn label(value: Self) -> String
 }
 
 interface Card: Labeled + Titled

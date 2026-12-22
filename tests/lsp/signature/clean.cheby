@@ -9,7 +9,7 @@ import std::result
 /// Something that can grow.
 interface Shape {
   /// Grows by `factor`.
-  fn scale(Self, Float) -> Self
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 type Figure {

@@ -144,7 +144,7 @@ import app::geo
 
 /// Something that can be doubled.
 interface Twice: Show {
-  fn twice(Self) -> Self
+  fn twice(value: Self) -> Self
 }
 
 /// The first of `xs`, or `fallback`.
@@ -212,7 +212,7 @@ const STABLE: &[(&str, &str)] = &[
         "```cheby\nT: Show\n```\n\n---\n\nType parameter of `first_or`.",
     ),
     (
-        "fn twice(Se|lf)",
+        "fn twice(value: Se|lf)",
         "```cheby\nSelf\n```\n\n---\n\nThe type that satisfies `Twice`.",
     ),
     (
@@ -1094,19 +1094,19 @@ import std::string
 
 /// What doubles.
 pub interface Twice: Show {
-  fn twice(Self) -> Self
+  fn twice(value: Self) -> Self
 }
 
 /// What shows and has an area.
 pub interface Shape {
-  fn show(Self) -> String
-  fn area(Self) -> Float
+  fn show(shape: Self) -> String
+  fn area(shape: Self) -> Float
 }
 
 /// What has a size and a label.
 pub interface Sized {
-  fn size(Self) -> Int
-  fn label(Self) -> String
+  fn size(value: Self) -> Int
+  fn label(value: Self) -> String
 }
 
 /// What every type satisfies.
@@ -1367,12 +1367,16 @@ fn an_alias_shows_its_head_type() {
 fn satisfaction_is_capped() {
     let mut text = "//! Many interfaces.\n".to_owned();
     for n in 1..=9 {
-        writeln!(text, "\npub interface A{n} {{\n  fn a{n}(Self) -> Int\n}}").unwrap();
+        writeln!(
+            text,
+            "\npub interface A{n} {{\n  fn a{n}(value: Self) -> Int\n}}"
+        )
+        .unwrap();
     }
     for n in 1..=6 {
         writeln!(
             text,
-            "\npub interface N{n} {{\n  fn b{n}(Self) -> Int\n  fn c{n}(Self) -> Int\n}}"
+            "\npub interface N{n} {{\n  fn b{n}(value: Self) -> Int\n  fn c{n}(value: Self) -> Int\n}}"
         )
         .unwrap();
     }
@@ -1431,13 +1435,13 @@ fn an_interface_the_cursor_cannot_name_is_left_out() {
 
 /// What has a label.
 priv interface Labelled {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
 }
 
 /// What has a label and a badge.
 priv interface Badged {
-  fn show(Self) -> String
-  fn badge(Self) -> String
+  fn show(value: Self) -> String
+  fn badge(value: Self) -> String
 }
 
 /// A tag.
@@ -1504,8 +1508,8 @@ fn near_miss_reasons() {
 
 /// What has a name and a tag.
 pub interface Named {
-  fn name(Self) -> String
-  fn tag(Self) -> String
+  fn name(value: Self) -> String
+  fn tag(value: Self) -> String
 }
 
 /// A local type.
@@ -1545,8 +1549,8 @@ pub fn compare(a: Wrong, b: Int) -> Order {
 
 /// What has an area and a label.
 pub interface Shape {
-  fn area(Self) -> Float
-  fn label(Self) -> String
+  fn area(shape: Self) -> Float
+  fn label(shape: Self) -> String
 }
 
 /// A circle.
@@ -1759,14 +1763,14 @@ import std::log
 
 /// What `context::key` would provide.
 pub interface Keyed {
-  fn key(Self) -> Int
-  fn width(Self) -> Int
+  fn key(value: Self) -> Int
+  fn width(value: Self) -> Int
 }
 
 /// What `log::info` would provide.
 pub interface Loud {
-  fn info(Self) -> Nil
-  fn pitch(Self) -> Int
+  fn info(value: Self) -> Nil
+  fn pitch(value: Self) -> Int
 }
 
 pub fn level(key: context::Key<Int>, level: log::Level) -> Int {
@@ -1833,7 +1837,7 @@ import app::duo
 
 /// What has a length.
 pub interface Lengthy {
-  fn length(Self) -> Int
+  fn length(value: Self) -> Int
 }
 
 fn describe(d: duo::Duo<Int, Int>, b: boxed::Boxed<Int>) -> String {

@@ -8,20 +8,20 @@
 import std::io
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 interface Aged {
-  fn age(Self) -> Int
-  fn name(Self) -> String
+  fn age(value: Self) -> Int
+  fn name(value: Self) -> String
 }
 
 interface Person: Named + Aged {
-  fn greeting(Self) -> String
+  fn greeting(person: Self) -> String
 }
 
 interface Member: Person {
-  fn club(Self) -> String
+  fn club(member: Self) -> String
 }
 
 type Swimmer {

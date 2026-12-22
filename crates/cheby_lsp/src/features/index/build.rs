@@ -1122,7 +1122,8 @@ fn operator_token(node: SyntaxNode<'_>) -> Option<SyntaxToken<'_>> {
 }
 
 /// Whether the binding `node` is a parameter's name in a function with no
-/// body: a label of the signature, which binds nothing.
+/// body, an `@external` one or an interface's (D-1717, D-2811): a label of
+/// the signature, which binds nothing.
 fn is_label(node: SyntaxNode<'_>) -> bool {
     let decl = node
         .parent()
@@ -1130,5 +1131,8 @@ fn is_label(node: SyntaxNode<'_>) -> bool {
         .and_then(SyntaxNode::parent)
         .filter(|list| list.kind() == K::PARAM_LIST)
         .and_then(SyntaxNode::parent);
-    decl.is_some_and(|d| d.kind() == K::FN_DECL && !d.children().any(|c| c.kind() == K::BLOCK))
+    decl.is_some_and(|d| {
+        d.kind() == K::INTERFACE_FN
+            || (d.kind() == K::FN_DECL && !d.children().any(|c| c.kind() == K::BLOCK))
+    })
 }

@@ -4,8 +4,8 @@
 //! return types, nested ones included (§8.1).
 
 pub interface Merge {
-  fn merge(Self, List<Self>) -> Self
-  fn pick(Self, fn(Self) -> Bool) -> Option<Self>
+  fn merge(value: Self, others: List<Self>) -> Self
+  fn pick(value: Self, keep: fn(Self) -> Bool) -> Option<Self>
 }
 
 pub type Total { Total(Int) }

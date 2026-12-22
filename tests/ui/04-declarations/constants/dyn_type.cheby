@@ -3,7 +3,7 @@
 //! A constant's value must not contain `dyn` values in v1.
 
 pub interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 pub const anything: List<dyn Named> = []

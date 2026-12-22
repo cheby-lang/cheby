@@ -132,7 +132,7 @@ fn unused_imports_warn() {
 
 #[test]
 fn every_kind_of_path_uses_an_import() {
-    let util = "//! Util.\n\npub type Shape {\n  Dot,\n}\n\npub interface Named {\n  fn name(Self) -> String\n}\n\n\
+    let util = "//! Util.\n\npub type Shape {\n  Dot,\n}\n\npub interface Named {\n  fn name(value: Self) -> String\n}\n\n\
                 pub fn g() -> Int {\n  1\n}\n\npub const k: Int = 2\n";
     let b = build(&[
         (
@@ -182,7 +182,7 @@ const STD_INT: &str = "//! Ints.\n\npub fn show(n: Int) -> String {\n  case n {\
 /// A fake `std::ops` with `Compare`, and a fake `std::list` with a `sort`
 /// bounded by it.
 const STD_OPS: &str =
-    "//! Operators.\n\npub interface Compare {\n  fn compare(Self, Self) -> Order\n}\n";
+    "//! Operators.\n\npub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}\n";
 const STD_LIST: &str = "//! Lists.\n\nimport std::ops::{Compare}\n\n\
                         pub fn sort<T: Compare>(xs: List<T>) -> List<T> {\n  xs\n}\n";
 
@@ -302,7 +302,7 @@ fn unused_private_items_warn() {
          priv type Color {\n  Red,\n  Green,\n}\n\n\
          priv type Unused {\n  Unused,\n}\n\n\
          priv type Alias = Int\n\n\
-         priv interface Named {\n  fn name(Self) -> String\n}\n\n\
+         priv interface Named {\n  fn name(value: Self) -> String\n}\n\n\
          pub fn f() -> Int {\n  \
          let _ = Red\n  \
          used(1)\n}\n\n\
@@ -335,7 +335,7 @@ fn satisfying_functions_are_used_through_dictionaries() {
 /// `Labeled: Show`, then `body`.
 fn labeled(body: &str) -> Build {
     one(&format!(
-        "priv interface Labeled: Show {{\n  fn label(Self) -> String\n}}\n\n\
+        "priv interface Labeled: Show {{\n  fn label(value: Self) -> String\n}}\n\n\
          priv type Box {{\n  Box(String),\n}}\n\n\
          priv fn label(b: Box) -> String {{\n  let Box(s) = b\n  s\n}}\n\n\
          priv fn show(b: Box) -> String {{\n  let Box(s) = b\n  s\n}}\n\n\

@@ -3,11 +3,11 @@
 //! Embedding must not be cyclic (§8.3).
 
 interface Reader: Writer {
-  fn read(Self) -> String
+  fn read(reader: Self) -> String
 }
 
 interface Writer: Reader {
-  fn write(Self, String)
+  fn write(writer: Self, text: String)
 }
 
 fn main() {}

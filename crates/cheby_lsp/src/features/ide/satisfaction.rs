@@ -517,7 +517,7 @@ fn interface_params(snapshot: &Snapshot, func: DefId) -> Box<[Ty]> {
         .and_then(|iface| iface.item(func.index))
         .map(|item| &item.sig)
     {
-        Some(ItemSig::InterfaceFn(sig)) => sig.params.clone(),
+        Some(ItemSig::InterfaceFn(sig)) => sig.param_tys().collect(),
         Some(
             ItemSig::Fn(_)
             | ItemSig::Type(_)

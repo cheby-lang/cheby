@@ -16,7 +16,7 @@ pub const limit: Int = 3
 
 @external(native, "app_named")
 pub interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 @external(native, "app_test")

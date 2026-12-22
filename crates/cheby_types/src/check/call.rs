@@ -284,7 +284,7 @@ impl BodyCx<'_> {
                     params: isig
                         .params
                         .iter()
-                        .map(|&param| instantiate(types, param, &args))
+                        .map(|param| instantiate(types, param.ty, &args))
                         .collect(),
                     ret: instantiate(types, isig.ret, &args),
                     target: Target::Iface {

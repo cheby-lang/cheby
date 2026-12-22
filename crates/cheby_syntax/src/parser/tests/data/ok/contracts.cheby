@@ -30,8 +30,8 @@ pub type Limit {
   invariant Limit(seconds) => seconds >= 0 as "negative"
 
 interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
     ensures a => a >= 0.0
-  fn scale(Self, Float) -> Self
+  fn scale(shape: Self, factor: Float) -> Self
     requires True
 }

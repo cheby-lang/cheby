@@ -6,11 +6,11 @@
 import std::io
 
 pub interface Formal {
-  fn greeting(Self) -> String
+  fn greeting(value: Self) -> String
 }
 
 pub interface Casual {
-  fn greeting(Self) -> String
+  fn greeting(value: Self) -> String
 }
 
 pub fn both<T: Formal + Casual>(person: T) -> String {

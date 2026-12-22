@@ -300,7 +300,7 @@ fn a_type_offers_types_parameters_modules_and_dyn() {
     assert_eq!(entry(&found, "geo").insert.text, "geo::");
     assert_eq!(entry(&found, "dyn").kind, EntryKind::Keyword);
     assert!(!has(&found, "Some") && !has(&found, "f"));
-    let found = at("interface Twice {\n  fn twice(Self) -> |\n}\n", ALL);
+    let found = at("interface Twice {\n  fn twice(value: Self) -> |\n}\n", ALL);
     assert_eq!(entry(&found, "Self").kind, EntryKind::TypeParameter);
 }
 

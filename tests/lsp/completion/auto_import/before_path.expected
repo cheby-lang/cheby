@@ -115,7 +115,7 @@
       }
     },
     {
-      "detail": "pub interface Show {\n  fn show(Self) -> String\n}",
+      "detail": "pub interface Show {\n  fn show(value: Self) -> String\n}",
       "kind": 8,
       "label": "Show",
       "sortText": "40Show",

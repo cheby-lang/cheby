@@ -8,7 +8,7 @@ import geo
 /// What has an area.
 pub interface Measured {
 //                ^ implementation
-  fn area(Self) -> Float
+  fn area(value: Self) -> Float
   //   ^ implementation
 }
 

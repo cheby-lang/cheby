@@ -340,7 +340,7 @@ fn the_facts_name_the_written_function() {
 fn a_call_site_function_never_satisfies_an_interface() {
     let b = with_site(
         "//! An interface that `site::text` would fit.\n\nimport std::site\n\n\
-         pub interface Texty {\n  fn text(Self) -> String\n}\n\n\
+         pub interface Texty {\n  fn text(value: Self) -> String\n}\n\n\
          fn of<T: Texty>(x: T) -> String {\n  Texty::text(x)\n}\n\n\
          fn direct(note: site::Note) -> String {\n  Texty::text(note)\n}\n\n\
          fn bounded(note: site::Note) -> String {\n  of(note)\n}\n",
@@ -529,7 +529,7 @@ const COUNTED: &str = "//! Operators, a bound and a call of counting call-site f
 import std::counted
 
 pub interface Plus {
-  fn add(Self, Self) -> Self
+  fn add(a: Self, b: Self) -> Self
 }
 
 fn sum(a: counted::Amount, b: counted::Amount) -> counted::Amount {

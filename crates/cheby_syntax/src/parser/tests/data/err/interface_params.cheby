@@ -1,0 +1,6 @@
+interface Shape {
+  fn area(Self) -> Float
+  fn scale(shape: Self, Float) -> Self
+  fn show(value) -> String
+  fn pick(shape: Self, json::Value, fn(Self) -> Bool) -> Self
+}

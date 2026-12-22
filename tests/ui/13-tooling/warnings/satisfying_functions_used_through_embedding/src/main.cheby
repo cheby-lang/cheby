@@ -9,12 +9,12 @@ import app::boxes::{Box}
 
 /// Names a value.
 interface Labeled: Show {
-  fn label(Self) -> String
+  fn label(value: Self) -> String
 }
 
 /// Tags a value.
 interface Tagged: Labeled {
-  fn tag(Self) -> String
+  fn tag(value: Self) -> String
 }
 
 fn main() -> Nil {

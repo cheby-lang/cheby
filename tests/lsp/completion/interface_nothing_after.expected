@@ -148,7 +148,7 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "fn show(Self) -> String\nof interface Show",
+      "detail": "fn show(value: Self) -> String\nof interface Show",
       "insertTextFormat": 2,
       "kind": 2,
       "label": "show",

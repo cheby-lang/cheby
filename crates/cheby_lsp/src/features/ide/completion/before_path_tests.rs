@@ -28,7 +28,7 @@ const WITH: Options = Options {
 /// function and a constant.
 const SHAPE: (&str, &str) = (
     "shape.cheby",
-    "//! Shapes.\n\n/// Has an area.\npub interface Shape {\n  fn area(Self) -> Float\n}\n\n/// A square.\npub type Square {\n  Square(Float),\n}\n\n/// The area of a square.\npub fn area(s: Square) -> Float {\n  let Square(side) = s\n  side * side\n}\n\n/// How many sides a square has.\npub const sides: Int = 4\n",
+    "//! Shapes.\n\n/// Has an area.\npub interface Shape {\n  fn area(shape: Self) -> Float\n}\n\n/// A square.\npub type Square {\n  Square(Float),\n}\n\n/// The area of a square.\npub fn area(s: Square) -> Float {\n  let Square(side) = s\n  side * side\n}\n\n/// How many sides a square has.\npub const sides: Int = 4\n",
 );
 
 /// Std's base, built once for these tests.

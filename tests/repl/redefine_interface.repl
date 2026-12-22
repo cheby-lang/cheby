@@ -1,6 +1,6 @@
 // @decisions: D-043, D-626
 > interface Named {
-.   fn name(Self) -> String
+.   fn name(value: Self) -> String
 . }
 > type Cat {
 .   Cat(Int),
@@ -16,7 +16,7 @@
 "hi cat" : String
 > let boxed: dyn Named = Cat(2)
 > interface Named {
-.   fn name(Self) -> Int
+.   fn name(value: Self) -> Int
 . }
 > greet(Cat(3))
 "hi cat" : String

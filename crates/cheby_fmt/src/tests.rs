@@ -122,7 +122,7 @@ fn fmt_trivia_odd_comment_positions_are_laid_out() {
     let src = "fn f(\n  a: // the a\n    Int,\n  b: Int,\n) {}\n";
     assert_eq!(fmt(src), src);
     // A comment on the line of `{`.
-    let src = "interface I { // note\n  fn f(Self)\n}\n";
+    let src = "interface I { // note\n  fn f(value: Self)\n}\n";
     assert_eq!(fmt(src), src);
 }
 
@@ -243,8 +243,10 @@ fn fmt_items_type_bodies() {
 #[test]
 fn fmt_items_interface_and_const() {
     assert_eq!(
-        fmt("pub interface Show :Eq { fn show(Self)->String\n\n\n  fn debug(Self) }\n"),
-        "pub interface Show: Eq {\n  fn show(Self) -> String\n\n  fn debug(Self)\n}\n"
+        fmt(
+            "pub interface Show :Eq { fn show(value: Self)->String\n\n\n  fn debug(value: Self) }\n"
+        ),
+        "pub interface Show: Eq {\n  fn show(value: Self) -> String\n\n  fn debug(value: Self)\n}\n"
     );
     assert_eq!(fmt("interface Marker {\n}\n"), "interface Marker {}\n");
     assert_eq!(fmt("const   k :Int=1 + 2\n"), "const k: Int = 1 + 2\n");

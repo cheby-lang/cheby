@@ -37,27 +37,27 @@ use crate::thir::DictFn;
 const OPS: &str = "//! Fake `std::ops`.
 
 pub interface Add {
-  fn add(Self, Self) -> Self
+  fn add(a: Self, b: Self) -> Self
 }
 
 pub interface Sub {
-  fn sub(Self, Self) -> Self
+  fn sub(a: Self, b: Self) -> Self
 }
 
 pub interface Mul {
-  fn mul(Self, Self) -> Self
+  fn mul(a: Self, b: Self) -> Self
 }
 
 pub interface Div {
-  fn div(Self, Self) -> Self
+  fn div(a: Self, b: Self) -> Self
 }
 
 pub interface Neg {
-  fn neg(Self) -> Self
+  fn neg(a: Self) -> Self
 }
 
 pub interface Compare {
-  fn compare(Self, Self) -> Order
+  fn compare(a: Self, b: Self) -> Order
 }
 ";
 
@@ -186,16 +186,16 @@ const SHAPES: &str = "//! Interfaces.
 import std::ops::{Add, Sub}
 
 pub interface Shape {
-  fn area(Self) -> Float
-  fn scale(Self, Float) -> Self
+  fn area(shape: Self) -> Float
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 pub interface Area {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 pub interface Named: Show {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 pub interface Sized: Shape
@@ -1299,7 +1299,10 @@ fn object_safety_names_the_offending_function() {
         .unwrap();
     let text = p.render(diag);
     assert!(text.contains("error[E0064]: `dyn shapes::Shape` is not allowed: `scale` uses `Self` other than as its first parameter"), "{text}");
-    assert!(text.contains("`fn scale(Self, Float) -> Self`"), "{text}");
+    assert!(
+        text.contains("`fn scale(shape: Self, factor: Float) -> Self`"),
+        "{text}"
+    );
     let text = p.render(
         check_object_safe(&input, &p.own, sized, p.span())
             .unwrap()
@@ -1347,11 +1350,11 @@ interface Default {
             "//! E0066's example.
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 interface Numbered {
-  fn name(Self) -> Int
+  fn name(value: Self) -> Int
 }
 
 interface Tagged: Named + Numbered
@@ -1365,15 +1368,15 @@ interface Tagged: Named + Numbered
             "//! Identical requirements.
 
 interface Base {
-  fn id(Self) -> Int
+  fn id(value: Self) -> Int
 }
 
 interface Left: Base {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 interface Right: Base {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 interface Both: Left + Right
@@ -1387,7 +1390,7 @@ interface Both: Left + Right
             "//! Own and embedded.
 
 interface Again: Show {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
 }
 "
         ),
@@ -1415,11 +1418,11 @@ fn interface_declaration_diagnostics_render() {
         "//! E0066's example.
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 interface Numbered {
-  fn name(Self) -> Int
+  fn name(value: Self) -> Int
 }
 
 interface Tagged: Named + Numbered
@@ -1427,11 +1430,11 @@ interface Tagged: Named + Numbered
     );
     let text = p.render(p.diags[0].clone());
     assert!(
-        text.contains("`Named::name` is `fn name(Self) -> String`"),
+        text.contains("`Named::name` is `fn name(value: Self) -> String`"),
         "{text}"
     );
     assert!(
-        text.contains("`Numbered::name` is `fn name(Self) -> Int`"),
+        text.contains("`Numbered::name` is `fn name(value: Self) -> Int`"),
         "{text}"
     );
 }
@@ -1642,35 +1645,35 @@ pub fn show(t: Tree) -> String {
 const NINE: &str = r#"//! A `show` with more bounds than a query's rounds.
 
 interface A1 {
-  fn a1(Self) -> Int
+  fn a1(value: Self) -> Int
 }
 
 interface A2 {
-  fn a2(Self) -> Int
+  fn a2(value: Self) -> Int
 }
 
 interface A3 {
-  fn a3(Self) -> Int
+  fn a3(value: Self) -> Int
 }
 
 interface A4 {
-  fn a4(Self) -> Int
+  fn a4(value: Self) -> Int
 }
 
 interface A5 {
-  fn a5(Self) -> Int
+  fn a5(value: Self) -> Int
 }
 
 interface A6 {
-  fn a6(Self) -> Int
+  fn a6(value: Self) -> Int
 }
 
 interface A7 {
-  fn a7(Self) -> Int
+  fn a7(value: Self) -> Int
 }
 
 interface A8 {
-  fn a8(Self) -> Int
+  fn a8(value: Self) -> Int
 }
 
 pub type Wide<T> {

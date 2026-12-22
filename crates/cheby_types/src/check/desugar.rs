@@ -456,7 +456,7 @@ impl BodyCx<'_> {
         let params: Vec<InferTy> = isig
             .params
             .iter()
-            .map(|&param| instantiate(types, param, &inst))
+            .map(|param| instantiate(types, param.ty, &inst))
             .collect();
         let ret = instantiate(types, isig.ret, &inst);
         let (thir_params, refs) = self.closure_params(&params, span)?;

@@ -77,12 +77,12 @@ fn code_record_repl_redefinition_takes_over_the_slot() {
 )]
 fn code_record_repl_redefined_interface() {
     let printed = session_output(&[
-        "interface Named {\n  fn name(Self) -> String\n}",
+        "interface Named {\n  fn name(value: Self) -> String\n}",
         "type Cat {\n  Cat(Int),\n}",
         "fn name(_c: Cat) -> String {\n  \"cat\"\n}",
         "fn greet<T: Named>(x: T) -> String {\n  let n = Named::name(x)\n  \"hi {n}\"\n}",
         "greet(Cat(1))",
-        "interface Named {\n  fn name(Self) -> Int\n}",
+        "interface Named {\n  fn name(value: Self) -> Int\n}",
         "fn count<T: Named>(x: T) -> Int {\n  Named::name(x)\n}",
         "fn name(_c: Cat) -> Int {\n  9\n}",
         "count(Cat(6))",

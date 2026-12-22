@@ -33,7 +33,7 @@ type Alias = Int
   ensures a => True
 
 interface I {
-  fn f(Self) -> Int
+  fn f(value: Self) -> Int
     decreases 1
     invariant i => True
 }

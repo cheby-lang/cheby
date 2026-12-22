@@ -483,7 +483,7 @@ fn targets_that_cannot_be_renamed_are_refused() {
             "`nowhere` does not resolve",
         ),
         (
-            "interface Area {\n  fn area(‸Self) -> Int\n}\n\nfn main() {\n  assert 1 == 1\n}\n",
+            "interface Area {\n  fn area(shape: ‸Self) -> Int\n}\n\nfn main() {\n  assert 1 == 1\n}\n",
             "`Self` is not a name you declare",
         ),
     ] {
@@ -721,7 +721,7 @@ fn a_punned_field_unknown_both_ways_refuses_an_item() {
 /// satisfy it, through an interface that embeds it too (D-1552).
 #[test]
 fn an_interface_function_renames_its_satisfiers() {
-    let text = "interface Named {\n  fn ‸name(Self) -> String\n}\n\ninterface Titled: Named {\n  fn title(Self) -> String\n}\n\ntype Book { Book(String) }\n\nfn name(b: Book) -> String {\n  let Book(text) = b\n  text\n}\n\nfn title(b: Book) -> String {\n  let n = name(b)\n  \"The {n}\"\n}\n\nfn main() {\n  assert Titled::title(Book(\"a\")) == \"The a\" && Named::name(Book(\"b\")) == \"b\"\n}\n";
+    let text = "interface Named {\n  fn ‸name(value: Self) -> String\n}\n\ninterface Titled: Named {\n  fn title(value: Self) -> String\n}\n\ntype Book { Book(String) }\n\nfn name(b: Book) -> String {\n  let Book(text) = b\n  text\n}\n\nfn title(b: Book) -> String {\n  let n = name(b)\n  \"The {n}\"\n}\n\nfn main() {\n  assert Titled::title(Book(\"a\")) == \"The a\" && Named::name(Book(\"b\")) == \"b\"\n}\n";
     assert_eq!(
         renamed(text, "label"),
         text.replace(CURSOR, "")
@@ -738,7 +738,7 @@ fn an_interface_function_renames_its_satisfiers() {
 /// uses such a satisfaction, `verify`'s E0063 refuses the rename.
 #[test]
 fn a_satisfier_outside_the_package_gets_a_note() {
-    let text = "interface Pretty {\n  fn ‸show(Self) -> String\n}\n\ntype Point { Point(Int) }\n\nfn show(p: Point) -> String {\n  let Point(n) = p\n  \"p{n}\"\n}\n\nfn main() {\n  assert Pretty::show(Point(1)) == \"p1\"\n}\n";
+    let text = "interface Pretty {\n  fn ‸show(value: Self) -> String\n}\n\ntype Point { Point(Int) }\n\nfn show(p: Point) -> String {\n  let Point(n) = p\n  \"p{n}\"\n}\n\nfn main() {\n  assert Pretty::show(Point(1)) == \"p1\"\n}\n";
     let (case, plan) = plan(&[("main.cheby", text)], "render");
     assert_eq!(
         case.applied(&plan),
@@ -860,7 +860,7 @@ fn a_shared_import_of_a_type_and_another_type_s_constructor_is_refused() {
     for (decl, kind) in [
         ("pub type Shape = (Int, Int)\n", "type alias"),
         (
-            "pub interface Shape {\n  fn area(Self) -> Int\n}\n",
+            "pub interface Shape {\n  fn area(shape: Self) -> Int\n}\n",
             "interface",
         ),
     ] {
@@ -887,14 +887,14 @@ fn a_shared_import_of_a_type_and_another_type_s_constructor_is_refused() {
 /// follows the interface function, and the note says what its type loses.
 #[test]
 fn a_satisfier_that_satisfies_another_interface_gets_a_note() {
-    let text = "interface Named {\n  fn ‸name(Self) -> String\n}\n\ninterface Labeled {\n  fn name(Self) -> String\n}\n\ntype Book { Book(String) }\n\nfn name(b: Book) -> String {\n  let Book(text) = b\n  text\n}\n\nfn main() {\n  assert Named::name(Book(\"b\")) == \"b\"\n}\n";
+    let text = "interface Named {\n  fn ‸name(value: Self) -> String\n}\n\ninterface Labeled {\n  fn name(value: Self) -> String\n}\n\ntype Book { Book(String) }\n\nfn name(b: Book) -> String {\n  let Book(text) = b\n  text\n}\n\nfn main() {\n  assert Named::name(Book(\"b\")) == \"b\"\n}\n";
     let (case, plan) = plan(&[("main.cheby", text)], "title");
     assert_eq!(
         case.applied(&plan),
         vec![(
             "main.cheby".to_owned(),
             text.replace(CURSOR, "")
-                .replacen("fn name(Self)", "fn title(Self)", 1)
+                .replacen("fn name(value: Self)", "fn title(value: Self)", 1)
                 .replace("fn name(b", "fn title(b")
                 .replace("Named::name(", "Named::title(")
         )]
@@ -905,7 +905,7 @@ fn a_satisfier_that_satisfies_another_interface_gets_a_note() {
     );
 }
 
-const AREA: &str = "interface Area {\n  fn area(Self) -> Int\n}\n\ntype Square { Square(Int) }\n\nfn ‸area(s: Square) -> Int {\n  let Square(side) = s\n  side * side\n}\n\n";
+const AREA: &str = "interface Area {\n  fn area(shape: Self) -> Int\n}\n\ntype Square { Square(Int) }\n\nfn ‸area(s: Square) -> Int {\n  let Square(side) = s\n  side * side\n}\n\n";
 
 /// D-1391: a function whose satisfaction the package uses is refused by
 /// `verify`'s E0063, which names the interface; one whose satisfaction
@@ -1168,7 +1168,7 @@ fn a_cut_cycle_refuses_an_item() {
 /// changes, and the satisfier in the type's module follows (D-1391).
 #[test]
 fn renaming_an_interface_function_through_a_qualified_path() {
-    let shape = "//! Shapes.\n\npub interface Measure {\n  fn area(Self) -> Int\n}\n\npub type Sq { Sq(Int) }\n\npub fn area(s: Sq) -> Int {\n  let Sq(n) = s\n  n\n}\n";
+    let shape = "//! Shapes.\n\npub interface Measure {\n  fn area(shape: Self) -> Int\n}\n\npub type Sq { Sq(Int) }\n\npub fn area(s: Sq) -> Int {\n  let Sq(n) = s\n  n\n}\n";
     let main =
         "import app::shape\n\nfn main() {\n  assert shape::Measure::‸area(shape::Sq(2)) == 2\n}\n";
     let (case, plan) = plan(&[("main.cheby", main), ("shape.cheby", shape)], "extent");
@@ -1182,7 +1182,7 @@ fn renaming_an_interface_function_through_a_qualified_path() {
             (
                 "shape.cheby".to_owned(),
                 shape
-                    .replace("fn area(Self)", "fn extent(Self)")
+                    .replace("fn area(shape: Self)", "fn extent(shape: Self)")
                     .replace("fn area(s", "fn extent(s")
             ),
         ]
@@ -1258,7 +1258,7 @@ fn an_operator_note_names_the_operator_only_where_it_applies() {
     // A bounded type parameter takes only the types that meet its bound,
     // and each of those satisfies `Add`: `V` does not meet `Tagged`,
     // so `+` never applied to it and it gets no note.
-    let bounded = "interface Tagged {\n  fn tag(Self) -> Int\n}\n\ntype V { V(Int) }\n\ntype W { W(Int) }\n\nfn tag(w: W) -> Int {\n  let W(n) = w\n  n\n}\n\nfn ‸add<T: Tagged>(a: T, b: T) -> T {\n  let _ = b\n  a\n}\n\nfn main() {\n  let V(v) = V(0)\n  assert tag(add(W(1), W(2))) == 1 + v\n}\n";
+    let bounded = "interface Tagged {\n  fn tag(value: Self) -> Int\n}\n\ntype V { V(Int) }\n\ntype W { W(Int) }\n\nfn tag(w: W) -> Int {\n  let W(n) = w\n  n\n}\n\nfn ‸add<T: Tagged>(a: T, b: T) -> T {\n  let _ = b\n  a\n}\n\nfn main() {\n  let V(v) = V(0)\n  assert tag(add(W(1), W(2))) == 1 + v\n}\n";
     let (_, added) = plan(&[("main.cheby", bounded)], "plus");
     assert_eq!(
         added.note.as_deref(),
@@ -1369,7 +1369,7 @@ import std::int
 
 /// A text for a value.
 interface Shown {
-  fn shown(Self) -> String
+  fn shown(value: Self) -> String
 }
 
 /// A length.
@@ -1676,7 +1676,7 @@ fn doubled_weight() -> Int {
             format!("`px` is a field of the `pub` type `Pt`: {API}")
         );
         assert_eq!(
-            case.refused(api, "fn ‸shown(Self)", "text"),
+            case.refused(api, "fn ‸shown(value: Self)", "text"),
             format!("`shown` is a function of the interface `Shown`: {API}")
         );
         // From a use in another module, the refusal is the same.

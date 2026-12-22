@@ -115,7 +115,7 @@
       }
     },
     {
-      "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}",
       "documentation": {
         "kind": "markdown",
         "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
@@ -142,7 +142,7 @@
       }
     },
     {
-      "detail": "pub interface Show {\n  fn show(Self) -> String\n}",
+      "detail": "pub interface Show {\n  fn show(value: Self) -> String\n}",
       "kind": 8,
       "label": "Show",
       "sortText": "40Show",
@@ -166,7 +166,7 @@
 == src/main.cheby:17:7 apply ops::Compare
 {
   "item": {
-    "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
+    "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}",
     "documentation": {
       "kind": "markdown",
       "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
@@ -464,7 +464,7 @@
       }
     },
     {
-      "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}",
       "documentation": {
         "kind": "markdown",
         "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
@@ -491,7 +491,7 @@
       }
     },
     {
-      "detail": "pub interface Show {\n  fn show(Self) -> String\n}",
+      "detail": "pub interface Show {\n  fn show(value: Self) -> String\n}",
       "kind": 8,
       "label": "Show",
       "sortText": "40Show",

@@ -3,8 +3,8 @@
 //! Function names are distinct within an interface (§8.1).
 
 pub interface Describe {
-  fn describe(Self) -> String
-  fn describe(Self, Int) -> String
+  fn describe(value: Self) -> String
+  fn describe(value: Self, n: Int) -> String
 }
 
 fn main() {}
