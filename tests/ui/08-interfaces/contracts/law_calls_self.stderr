@@ -1,0 +1,2 @@
+panicked at tests/ui/08-interfaces/contracts/law_calls_self.cheby:13:18:
+postcondition failed: r == Ranked::rank(value) && r <= Ranked::limit(value)

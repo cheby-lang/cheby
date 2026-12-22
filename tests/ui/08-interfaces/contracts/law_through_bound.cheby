@@ -1,0 +1,36 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2573, D-2576, D-2861, D-2862
+//! A call through a bound checks the interface function's `ensures`
+//! clause after the call, in the entry of the type's function package,
+//! and a failure panics at the start of the clause's condition in the
+//! interface (§8.5, §11.9).
+
+import std::io
+
+interface Size {
+  fn size(value: Self) -> Int
+    ensures n => n >= 0
+}
+
+type Count {
+  Count(Int)
+}
+
+fn size(value: Count) -> Int {
+  let Count(n) = value
+  n
+}
+
+fn measure<T: Size>(value: T) -> Int {
+  let n = Size::size(value)
+  n * 2
+}
+
+fn main() {
+  let good = measure(Count(3))
+  io::println("measured {good}")
+  let bad = measure(Count(-1))
+  io::println("measured {bad}")
+}

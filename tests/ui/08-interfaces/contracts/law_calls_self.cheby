@@ -1,0 +1,46 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2575, D-2576, D-2863
+//! A clause's calls of the interface's functions on `Self` go to the
+//! type's own functions, which check nothing, so a law that calls its own
+//! function makes one more call and ends (§8.5, §11.9).
+
+import std::io
+
+interface Ranked {
+  fn rank(value: Self) -> Int
+    ensures r => r == Ranked::rank(value) && r <= Ranked::limit(value)
+
+  fn limit(value: Self) -> Int
+    ensures l => l >= 0
+}
+
+type Player {
+  Player(Int)
+}
+
+fn rank(value: Player) -> Int {
+  let Player(n) = value
+  n
+}
+
+fn limit(_value: Player) -> Int {
+  10
+}
+
+fn best<T: Ranked>(a: T, b: T) -> Int {
+  let x = Ranked::rank(a)
+  let y = Ranked::rank(b)
+  case x > y {
+    True => x
+    False => y
+  }
+}
+
+fn main() {
+  let top = best(Player(3), Player(7))
+  io::println("best {top}")
+  let over = best(Player(3), Player(12))
+  io::println("best {over}")
+}

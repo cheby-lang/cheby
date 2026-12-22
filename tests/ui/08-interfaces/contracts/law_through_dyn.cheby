@@ -1,0 +1,33 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2573, D-2576, D-2861, D-2862
+//! A call through a `dyn` value checks the interface function's
+//! `ensures` clause after the call, in the entry of the function package
+//! the value carries, and a failure panics at the start of the clause's
+//! condition in the interface (§8.5, §8.6, §11.9).
+
+import std::io
+import std::list
+
+interface Size {
+  fn size(value: Self) -> Int
+    ensures n => n >= 0
+}
+
+type Count {
+  Count(Int)
+}
+
+fn size(value: Count) -> Int {
+  let Count(n) = value
+  n
+}
+
+fn main() {
+  let items: List<dyn Size> = [Count(1), Count(2), Count(-5)]
+  list::each(items, fn(item) {
+    let n = Size::size(item)
+    io::println("size {n}")
+  })
+}

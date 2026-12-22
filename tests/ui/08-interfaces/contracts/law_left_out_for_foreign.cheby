@@ -1,0 +1,36 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2534, D-2574, D-2864
+//! Where a type meets an interface, a clause that calls through `Self`
+//! is left out of the pair's entries when the type's functions can reach
+//! a foreign function, here `io::println`. A clause that does not call
+//! through `Self` is still checked (§8.1, §11.9).
+
+import std::io
+
+interface Size {
+  fn size(value: Self, scale: Int) -> Int
+    requires scale > 0
+    ensures n => n == Size::size(value, scale) && Size::size(value, 1) >= 0
+}
+
+type Loud {
+  Loud(Int)
+}
+
+fn size(value: Loud, scale: Int) -> Int {
+  let Loud(n) = value
+  io::println("measuring {n}")
+  n * scale
+}
+
+fn measure<T: Size>(value: T) -> Int {
+  let n = Size::size(value, 2)
+  n + 1
+}
+
+fn main() {
+  let m = measure(Loud(-4))
+  io::println("measured {m}")
+}

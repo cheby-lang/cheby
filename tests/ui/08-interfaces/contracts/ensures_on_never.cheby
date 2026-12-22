@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2340, D-2573, D-2861
+//! An interface function that returns `Never` cannot have an `ensures`
+//! clause, as a function cannot (§4.2.2).
+
+interface Stop {
+  fn stop(item: Self) -> Never
+    ensures _ => True
+}
+
+fn main() {}
