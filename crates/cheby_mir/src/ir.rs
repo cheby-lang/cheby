@@ -1797,11 +1797,21 @@ pub enum RuntimeFn {
     /// refined alias inside a set. Result owned. May raise when memory runs
     /// out.
     SetToList,
+    /// `(wrapper owned, inner borrowed, tag borrowed) -> Fn`: marks
+    /// `wrapper`, a closure just allocated whose captures are `inner` and
+    /// `tag`, as the wrapper of the function value `inner` at the refined
+    /// function type whose text is `tag`, and returns it (D-2525, D-2822).
+    /// Result owned. Cannot raise.
+    FnWrap,
+    /// `(f borrowed, tag borrowed) -> Bool`: whether the function value `f`
+    /// is a wrapper made for the function type whose text is `tag`, or
+    /// wraps one, however deep (D-2822). Cannot raise.
+    FnWrapped,
 }
 
 impl RuntimeFn {
     /// Every helper, in declaration order.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 53] = [
         Self::StrWithCapacity,
         Self::StrAppend,
         Self::StrEq,
@@ -1853,6 +1863,8 @@ impl RuntimeFn {
         Self::ContractExit,
         Self::MapToList,
         Self::SetToList,
+        Self::FnWrap,
+        Self::FnWrapped,
     ];
 
     /// Whether the helper is a head of the pattern step right before it
@@ -1922,7 +1934,9 @@ impl RuntimeFn {
             | Self::ContractEnter
             | Self::ContractExit
             | Self::MapToList
-            | Self::SetToList => None,
+            | Self::SetToList
+            | Self::FnWrap
+            | Self::FnWrapped => None,
         }
     }
 
@@ -1941,8 +1955,8 @@ impl RuntimeFn {
     /// (D-698): false for `StrEq`, `ListLength`, `ListGet`, the heads of a
     /// pattern step, `MapValueAt`, the reads of an element as a raw
     /// number, an upsert's address and `MapSlotTake`, and `BufferStep`,
-    /// `HeapSlot`, the reads of a pair and the reads of a `Bytes`, true for
-    /// every other helper.
+    /// `HeapSlot`, the reads of a pair, the reads of a `Bytes` and the
+    /// helpers of wrappers, true for every other helper.
     #[must_use]
     pub const fn may_unwind(self) -> bool {
         !matches!(
@@ -1968,6 +1982,8 @@ impl RuntimeFn {
                 | Self::SplitNext
                 | Self::ContractEnter
                 | Self::ContractExit
+                | Self::FnWrap
+                | Self::FnWrapped
         )
     }
 
@@ -2028,6 +2044,8 @@ impl RuntimeFn {
             | Self::ContractEnter
             | Self::ContractExit => &[],
             Self::SortStart | Self::MapToList | Self::SetToList => &[(Value, Borrowed)],
+            Self::FnWrap => &[(Value, Owned), (Value, Borrowed), (Value, Borrowed)],
+            Self::FnWrapped => &[(Value, Borrowed), (Value, Borrowed)],
             Self::HeapListStart => &[(Value, Borrowed), (Bool, Borrowed), (Value, Borrowed)],
             Self::BufferFinish => &[(Value, Owned), (Value, Borrowed)],
             Self::HeapPush => &[
@@ -2089,7 +2107,9 @@ impl RuntimeFn {
             | Self::PairRight
             | Self::SplitPart
             | Self::MapToList
-            | Self::SetToList => Some(Repr::Value),
+            | Self::SetToList
+            | Self::FnWrap => Some(Repr::Value),
+            Self::FnWrapped => Some(Repr::Bool),
             Self::StrEq
             | Self::Equal
             | Self::ScopeClose
@@ -2164,6 +2184,8 @@ impl RuntimeFn {
             Self::ContractExit => "contract_exit",
             Self::MapToList => "map_to_list",
             Self::SetToList => "set_to_list",
+            Self::FnWrap => "fn_wrap",
+            Self::FnWrapped => "fn_wrapped",
         }
     }
 }

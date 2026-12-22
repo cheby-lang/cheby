@@ -54,6 +54,8 @@ pub(super) fn may_throw(s: &Stmt) -> bool {
                 | RuntimeFn::LoopCheck
                 | RuntimeFn::ContractEnter
                 | RuntimeFn::ContractExit
+                | RuntimeFn::FnWrap
+                | RuntimeFn::FnWrapped
         ),
         // A full stack while a small object is made leaks what it holds.
         Rvalue::Use(_)
@@ -630,6 +632,9 @@ impl<'a> Builder<'_, 'a> {
             // The level of checks of contracts (D-2575, D-2623).
             RuntimeFn::ContractEnter => ("sched.mjs", "$contractEnter".to_owned()),
             RuntimeFn::ContractExit => ("sched.mjs", "$contractExit".to_owned()),
+            // The wrappers of function values (D-2525, D-2822).
+            RuntimeFn::FnWrap => ("generic.mjs", "$fnWrap".to_owned()),
+            RuntimeFn::FnWrapped => ("generic.mjs", "$fnWrapped".to_owned()),
             RuntimeFn::ListLength => {
                 let e = values.pop().unwrap_or(Expr::Undefined);
                 return Ok(e.member("n"));
@@ -685,7 +690,8 @@ impl<'a> Builder<'_, 'a> {
             }
         };
         let f = self.cx.runtime(file, &name)?;
-        // The level of checks changes, so its calls stay where they are.
+        // The level of checks changes, so its calls stay where they are, as
+        // does the marking of a wrapper.
         Ok(
             if matches!(
                 func,
@@ -693,6 +699,7 @@ impl<'a> Builder<'_, 'a> {
                     | RuntimeFn::Debug
                     | RuntimeFn::ContractEnter
                     | RuntimeFn::ContractExit
+                    | RuntimeFn::FnWrap
             ) {
                 Expr::call(f, values)
             } else {

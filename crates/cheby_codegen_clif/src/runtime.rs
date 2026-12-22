@@ -169,11 +169,16 @@ pub enum RuntimeFunc {
     /// `uint64_t cheby_set_to_list(uint64_t set)`: `set::to_list`'s kernel,
     /// for the walk of a refined alias inside a set (D-2720).
     SetToList,
+    /// `uint64_t cheby_rt_fn_wrap(uint64_t wrapper, uint64_t inner, uint64_t tag)`
+    /// (D-2822).
+    FnWrap,
+    /// `bool cheby_rt_fn_wrapped(uint64_t f, uint64_t tag)` (D-2822).
+    FnWrapped,
 }
 
 impl RuntimeFunc {
     /// Every runtime function, in declaration order ([`Self::index`]).
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 64] = [
         Self::Alloc,
         Self::Dup,
         Self::Drop,
@@ -236,6 +241,8 @@ impl RuntimeFunc {
         Self::SplitPart,
         Self::MapToList,
         Self::SetToList,
+        Self::FnWrap,
+        Self::FnWrapped,
     ];
 
     /// The symbol.
@@ -306,6 +313,8 @@ impl RuntimeFunc {
             // registers with the rest of its kernels.
             Self::MapToList => "cheby_map_to_list",
             Self::SetToList => "cheby_set_to_list",
+            Self::FnWrap => sym::FN_WRAP,
+            Self::FnWrapped => sym::FN_WRAPPED,
         }
     }
 
@@ -359,6 +368,8 @@ impl RuntimeFunc {
             Self::MapValueAt | Self::MapSlotTake | Self::MapToList | Self::SetToList => {
                 (&[U64], U64)
             }
+            Self::FnWrap => (&[U64, U64, U64], U64),
+            Self::FnWrapped => (&[U64, U64], Bool),
             Self::MapUpsertStore => (&[Ptr, U64, U64, U64, U64], U64),
             Self::MapUpsert => (&[Ptr, U64, U64, Ptr], U64),
             Self::ListSet => (&[Ptr, U64, I64, U64], U64),
@@ -447,6 +458,8 @@ impl RuntimeFunc {
                 | Self::SplitPart
                 | Self::MapToList
                 | Self::SetToList
+                | Self::FnWrap
+                | Self::FnWrapped
         )
     }
 
@@ -516,6 +529,8 @@ impl RuntimeFunc {
             Self::SplitPart => 59,
             Self::MapToList => 60,
             Self::SetToList => 61,
+            Self::FnWrap => 62,
+            Self::FnWrapped => 63,
         }
     }
 
@@ -596,6 +611,8 @@ impl RuntimeFunc {
             // them do not.
             RuntimeFn::MapToList => (Self::MapToList, false),
             RuntimeFn::SetToList => (Self::SetToList, false),
+            RuntimeFn::FnWrap => (Self::FnWrap, false),
+            RuntimeFn::FnWrapped => (Self::FnWrapped, false),
         }
     }
 }

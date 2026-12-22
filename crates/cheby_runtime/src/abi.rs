@@ -185,7 +185,12 @@ pub mod layout {
     /// A nominal descriptor (D-524): a static object per type with its
     /// printed name and module path as static strings.
     pub const DESC_NOMINAL: LayoutId = 12;
-    /// The last id reserved for runtime kinds; 13 to 15 are unassigned.
+    /// A wrapper of a function value at a refined function type (D-2525,
+    /// D-2822): a closure whose captures are the wrapped value and the
+    /// text of the function type it was made for, relabeled from
+    /// [`CLOSURE`] by `cheby_rt_fn_wrap`.
+    pub const WRAPPER: LayoutId = 13;
+    /// The last id reserved for runtime kinds; 14 and 15 are unassigned.
     pub const RUNTIME_RESERVED_END: LayoutId = 15;
     /// `Nil`.
     pub const NIL: LayoutId = 16;
@@ -956,6 +961,14 @@ pub mod sym {
     /// returned `next` found, a new string, or `text` itself when it is the
     /// whole text.
     pub const SPLIT_PART: &str = "cheby_rt_split_part";
+    /// `uint64_t cheby_rt_fn_wrap(uint64_t wrapper, uint64_t inner, uint64_t tag)`: marks
+    /// `wrapper`, a new closure whose captures are `inner` and `tag`, as a
+    /// wrapper of a function value (D-2822), and returns it.
+    pub const FN_WRAP: &str = "cheby_rt_fn_wrap";
+    /// `bool cheby_rt_fn_wrapped(uint64_t f, uint64_t tag)`: whether the function value
+    /// `f` is a wrapper made for the function type whose text is `tag`, or
+    /// wraps one (D-2822).
+    pub const FN_WRAPPED: &str = "cheby_rt_fn_wrapped";
     /// Data: the runtime's event-counting flag, one byte
     /// (`crate::stats::counting_flag`): not [`COUNTING_OFF`] while
     /// counting is on or not yet settled.
@@ -1061,7 +1074,7 @@ pub mod sym {
     /// order `symbols()` lists them first. Kernels
     /// (`cheby_<module>_<function>`) follow in `symbols()`; they come from
     /// each kernel module's registration (plan §4.3.3).
-    pub const ALL: [&str; 96] = [
+    pub const ALL: [&str; 98] = [
         ALLOC,
         DUP,
         DROP,
@@ -1132,6 +1145,8 @@ pub mod sym {
         HEAP_STEP,
         SPLIT_NEXT,
         SPLIT_PART,
+        FN_WRAP,
+        FN_WRAPPED,
         STATS_COUNTING,
         DESC_SYMBOLS[0],
         DESC_SYMBOLS[1],

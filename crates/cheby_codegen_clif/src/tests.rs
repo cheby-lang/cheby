@@ -931,6 +931,23 @@ fn split_fold_runtime_functions() {
             &[CType::Ptr, CType::U64, CType::U64, CType::I64, CType::I64][..],
             CType::U64,
         ),
+        // The helpers of wrappers of function values (D-2822).
+        (
+            RuntimeFunc::FnWrap,
+            62,
+            RuntimeFn::FnWrap,
+            false,
+            &[CType::U64, CType::U64, CType::U64][..],
+            CType::U64,
+        ),
+        (
+            RuntimeFunc::FnWrapped,
+            63,
+            RuntimeFn::FnWrapped,
+            false,
+            &[CType::U64, CType::U64][..],
+            CType::Bool,
+        ),
     ] {
         assert_eq!(f.index(), index, "{f:?}");
         assert_eq!(RuntimeFunc::ALL[index], f);
