@@ -117,7 +117,7 @@ precondition failed: no sixth element
 
 ---- ui_test "result expect" ----
 panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:97:11:
-precondition failed: not a number
+precondition failed: not a number: Nil
 
 ---- ui_test "result expect as a value" ----
 panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:101:16:
