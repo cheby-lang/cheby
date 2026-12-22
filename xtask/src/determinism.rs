@@ -42,7 +42,8 @@
 //!    executables must be identical byte for byte (D-1164, D-934): a refusal
 //!    of a runnable example, even one "not available yet" (D-924) or a
 //!    compile error, fails the check like any other failure of
-//!    `cheby build`. The release builds write std's export record into the
+//!    `cheby build`. On macOS the `.dSYM`s beside them must be identical too
+//!    ([`compare_dsyms`], D-2926). The release builds write std's export record into the
 //!    caches (design T15), and the record the first build's lookup log names
 //!    must be in both caches, the same byte for byte
 //!    ([`compare_export_records`]). There is no list: an example joins the
@@ -764,12 +765,60 @@ fn compare_executables(
             bytes_b.len()
         )));
     }
+    let dsym = match compare_dsyms(&exe_a, &exe_b)? {
+        Ok(true) => ", and their `.dSYM`s too",
+        Ok(false) => "",
+        Err(diff) => return Ok(Err(diff)),
+    };
     Ok(Ok(format!(
-        "executable `{}` identical to `{}` ({} bytes)",
+        "executable `{}` identical to `{}` ({} bytes){dsym}",
         exe_a.display(),
         exe_b.display(),
         bytes_a.len()
     )))
+}
+
+/// D-2926: the `.dSYM` directories beside two executables, file by file
+/// and byte for byte. `Ok` says whether there are any: every build on
+/// macOS writes one (D-2920), and no other does. `Err` gives the first
+/// difference.
+fn compare_dsyms(exe_a: &Path, exe_b: &Path) -> Result<Result<bool, String>, String> {
+    let bundle = |exe: &Path| {
+        let mut name = exe.as_os_str().to_owned();
+        name.push(".dSYM");
+        PathBuf::from(name)
+    };
+    let (a, b) = (bundle(exe_a), bundle(exe_b));
+    if !a.exists() && !b.exists() {
+        return Ok(if cfg!(target_os = "macos") {
+            Err(format!("`cheby build` wrote no `{}`", a.display()))
+        } else {
+            Ok(false)
+        });
+    }
+    let (files_a, files_b) = (files_under(&a)?, files_under(&b)?);
+    if files_a != files_b {
+        return Ok(Err(format!(
+            "`{}` and `{}` hold different files",
+            a.display(),
+            b.display()
+        )));
+    }
+    for file in files_a {
+        let read = |dir: &Path| {
+            let path = dir.join(&file);
+            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        if read(&a)? != read(&b)? {
+            return Ok(Err(format!(
+                "`{}` differs between `{}` and `{}`",
+                file.display(),
+                a.display(),
+                b.display()
+            )));
+        }
+    }
+    Ok(Ok(true))
 }
 
 /// Whether `cheby build` must build `example` into an executable: every
@@ -962,8 +1011,15 @@ mod tests {
         dir
     }
 
+    /// `Contents` in the `.dSYM` beside the executable `exe`.
+    fn dsym_contents(exe: &Path) -> PathBuf {
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        exe.with_file_name(format!("{name}.dSYM")).join("Contents")
+    }
+
     /// Writes the two builds of `name` under `base` as `build_executable`
-    /// records them: each label's log and, if given, its executable.
+    /// records them: each label's log and, if given, its executable with a
+    /// `.dSYM`, as on macOS.
     fn builds(base: &Path, name: &str, logs: [&str; 2], exes: Option<[&[u8]; 2]>) {
         let [(a, _, _), (b, _, _)] = BUILDS;
         let [debug, _] = PROFILES;
@@ -973,6 +1029,9 @@ mod tests {
             std::fs::write(executable_log(base, debug, label, name), logs[i]).unwrap();
             if let Some(bytes) = exes {
                 std::fs::write(&exe, bytes[i]).unwrap();
+                let contents = dsym_contents(&exe);
+                std::fs::create_dir_all(&contents).unwrap();
+                std::fs::write(contents.join("Info.plist"), "plist").unwrap();
             }
         }
     }
@@ -1039,6 +1098,20 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert!(other.contains("differ at byte 2"), "{other}");
+        // D-2926: the `.dSYM`s are compared as the executables are.
+        assert!(same.contains("`.dSYM`s too"), "{same}");
+        let [(a, _, _), _] = BUILDS;
+        let exe = executable_path(&base, PROFILES[0], a, "100_same");
+        std::fs::write(dsym_contents(&exe).join("Info.plist"), "other").unwrap();
+        let dsym = compare_executables(&base, PROFILES[0], "100_same")
+            .unwrap()
+            .unwrap_err();
+        assert!(dsym.contains("Info.plist` differs"), "{dsym}");
+        std::fs::write(dsym_contents(&exe).join("extra"), "").unwrap();
+        let dsym = compare_executables(&base, PROFILES[0], "100_same")
+            .unwrap()
+            .unwrap_err();
+        assert!(dsym.contains("hold different files"), "{dsym}");
         builds(
             &base,
             "102_one_failed",
