@@ -208,19 +208,24 @@ impl<'a> Program<'a> {
     }
 
     /// The body and the contract that hold the `requires` clauses of the
-    /// function `def`, with the refined aliases of its parameters.
+    /// function `def`, with the refined aliases of its parameters: those of an
+    /// `@external` function without a check of them are in what lowering does
+    /// around the foreign call (D-2899).
     #[must_use]
     pub(crate) fn requires_of(&self, def: DefId) -> Option<(&'a Body, &'a Contract)> {
-        let from_body = self
-            .fn_def(def)
-            .and_then(|f| f.body.as_ref())
-            .and_then(contracted);
-        from_body.or_else(|| {
-            self.requires
-                .get(&def)
-                .and_then(|f| f.body.as_ref())
-                .and_then(contracted)
-        })
+        let f = self.fn_def(def);
+        let from_body = f.and_then(|f| f.body.as_ref()).and_then(contracted);
+        from_body
+            .or_else(|| {
+                self.requires
+                    .get(&def)
+                    .and_then(|f| f.body.as_ref())
+                    .and_then(contracted)
+            })
+            .or_else(|| {
+                f.and_then(|f| f.foreign_checks.as_deref())
+                    .and_then(contracted)
+            })
     }
 
     /// The body and the contract that hold the `ensures` clauses of the
