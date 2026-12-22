@@ -683,7 +683,7 @@ pub(crate) fn obligations<'p>(
         crossing: None,
         closure_depth: 0,
         counts: FxHashMap::default(),
-        testable: f.check_of.is_none(),
+        testable: f.check_of.is_none() && program.short_name(f.def) != "main",
         valid_preds: FxHashMap::default(),
         valid_stack: Vec::new(),
     };
@@ -795,6 +795,26 @@ impl<'p> Encoder<'p> {
             frame.env.insert(local, c);
         }
         let value = frame.expr(body.value)?;
+        let decreases = if let ExprKind::Contracted { contract, .. } = &value.kind {
+            contract.decreases
+        } else {
+            None
+        };
+        if self.facts_of.recursive(program, f.def)
+            && decreases.is_none()
+            && self.facts_of.in_contracts.contains(&f.def)
+            && !self.facts_of.structural.contains(&f.def)
+        {
+            self.rule(
+                f.span,
+                format!(
+                    "`{}` is called in a contract, so it must terminate, and its recursion \
+                     needs a `decreases` clause",
+                    program.short_name(f.def)
+                ),
+                "a recursive function without a measure".to_owned(),
+            );
+        }
         let ExprKind::Contracted {
             body: inner,
             contract,
@@ -821,21 +841,6 @@ impl<'p> Encoder<'p> {
                     program.short_name(f.def)
                 ),
                 "no call can meet this function's precondition".to_owned(),
-            );
-        }
-        if self.facts_of.recursive(program, f.def)
-            && contract.decreases.is_none()
-            && self.facts_of.in_contracts.contains(&f.def)
-            && !self.facts_of.structural.contains(&f.def)
-        {
-            self.rule(
-                f.span,
-                format!(
-                    "`{}` is called in a contract, so it must terminate, and its recursion \
-                     needs a `decreases` clause",
-                    program.short_name(f.def)
-                ),
-                "a recursive function without a measure".to_owned(),
             );
         }
         let result = self.expr(&mut frame, *inner)?;

@@ -911,11 +911,12 @@ A function that a contract, an invariant or the condition of a refined alias cal
 
 No other function needs to terminate, so a server's loop is verified without a measure.
 
-The measure of a `decreases` clause is an expression of type `Int`, or a tuple of them, which compare lexicographically ([§3.14](03-types.md#314-ordering)). Each `Int` must be at least 0 where the measure is compared. In a group of mutually recursive functions, each function writes a measure, and each call inside the group must decrease it (D-2543). A tuple serves a function whose arguments do not all shrink at each call, as Ackermann's function shows:
+The measure of a `decreases` clause is an expression of type `Int`, or a tuple of them, which compare lexicographically ([§3.14](03-types.md#314-ordering)). Each `Int` must be at least 0 where the measure is compared. In a group of mutually recursive functions, each function writes a measure, and each call inside the group must decrease it (D-2543). A tuple serves a function whose arguments do not all shrink at each call, as Ackermann's function shows. Its `ensures` clause is what the outer call needs: a proof knows of the inner call's result only what the clause says, and the outer call's second argument must be at least 0 (D-2346, D-2849):
 
 ```cheby
 fn ackermann(m: Int, n: Int) -> Int
   requires m >= 0 && n >= 0
+  ensures result => result > 0
   decreases (m, n)
 {
   case {
@@ -941,9 +942,10 @@ The standard library ships a proof file of its own. Its build proves the pairs o
 
 `cheby verify` proves with the SMT solver Z3, at a version that the toolchain pins (D-2348, D-2539, ADR-0099). The solver is not part of the `cheby` binary and is fetched on first use. The release workflow builds Z3 from its source for each of the five platforms of [§13.1](#131-the-cheby-command), attests it and publishes it with the toolchain's releases, as a release of its own for each version of Z3 (D-2704, D-2705). `cheby` holds the SHA-256 sum of each, fetches it with the `curl` on `PATH`, as `cheby self update` does, and checks the sum before it runs the solver (D-2540). It keeps the solver in the build cache ([§13.12.4](#13124-build-cache-and-standard-library)), and before it proves anything it checks that the solver is the pinned version and answers a fixed query (D-2707). The solver runs with a fixed seed and a limit on steps, not on time, so a proof passes or fails the same on every machine (D-2348).
 
-_Note:_ in the reference implementation, `CHEBY_Z3` names a `z3` executable of the pinned version by an absolute path, which is used as it is, and `CHEBY_RELEASES_URL` moves the releases the solver is fetched from, as for `cheby self update` (D-2707). Until the prover lands in M6, `cheby verify` checks the package and readies the solver, and then stops with a tool error when it has a module to prove (D-2709).
+_Note:_ in the reference implementation, `CHEBY_Z3` names a `z3` executable of the pinned version by an absolute path, which is used as it is, and `CHEBY_RELEASES_URL` moves the releases the solver is fetched from, as for `cheby self update` (D-2707). Until the proof file lands in M6, `cheby verify` writes none, and `--check` and `--mutate` stop with a tool error (D-2842). Each obligation is a query of its own, run with a seed of 0 and a limit of 10,000,000 steps, and a function in the prover's logic is defined by its body only when it terminates, and only within its precondition (D-2844, D-2845).
 
-- A proof that fails reports the values that break it when the solver gives them (D-2354). When Cheby literals can write those values, the report also prints a `test` block that calls the function with them and fails the same way, so a counterexample becomes a regression test (D-2547).
+- A proof that fails reports the values that break it when the solver gives them (D-2354). When Cheby literals can write those values, the report also prints a `test` block that calls the function with them and fails the same way, so a counterexample becomes a regression test (D-2547). A value that some target cannot write as a literal, such as an integer past JS's safe range, gives no test, and nor does a measure that does not decrease, whose call would not end (D-2850).
+- The report gives each obligation that is not proved as an error at its check, which tells a disproof from a reached limit, and then on standard output the number of obligations proved, disproved and not proved, and the assumed contracts that the proofs used (D-2841).
 - "Not proved within the limit" is a result of its own. It does not say that the code is wrong.
 - Results are cached per function. A function is proved again when its body, a contract it relies on, the level or the solver's version changes (D-2354).
 
