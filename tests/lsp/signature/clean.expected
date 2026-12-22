@@ -14,13 +14,13 @@ null
         "kind": "markdown",
         "value": "```cheby\nfn(S, Float) -> S\n```\n\n---\n\nGrows by `factor`."
       },
-      "label": "fn scale(Self, Float) -> Self",
+      "label": "fn scale(shape: Self, factor: Float) -> Self",
       "parameters": [
         {
-          "label": "[9, 13] Self"
+          "label": "[9, 20] shape: Self"
         },
         {
-          "label": "[15, 20] Float"
+          "label": "[22, 35] factor: Float"
         }
       ]
     }

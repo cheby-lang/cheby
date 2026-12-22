@@ -795,10 +795,17 @@ impl<'t> InterfaceFn<'t> {
         child_token(self.0)
     }
 
-    /// The `(T, U)` parameter types.
+    /// The `(…)` parameter list.
     #[must_use]
-    pub fn param_types(self) -> Option<TypeList<'t>> {
+    pub fn param_list(self) -> Option<ParamList<'t>> {
         child(self.0)
+    }
+
+    /// The parameters, in order, each a name and a type (D-2572). Empty if
+    /// the list is missing. A parameter written without a name, an error
+    /// (D-2809), has a type and no pattern.
+    pub fn params(self) -> impl Iterator<Item = Param<'t>> + 't {
+        self.param_list().into_iter().flat_map(ParamList::params)
     }
 
     /// The `-> T` return type, if written.

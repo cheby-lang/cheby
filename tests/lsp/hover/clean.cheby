@@ -4,8 +4,8 @@
 
 /// Something that can be doubled.
 interface Twice {
-  fn twice(Self) -> Self
-  //         ^ hover
+  fn twice(value: Self) -> Self
+  //                ^ hover
 }
 
 /// A point.

@@ -91,6 +91,7 @@ Notes:
 - A positional variant has at least one type and a named-field variant at least one field. `Foo()` and `Foo {}` are compile errors, and a variant without fields is written `Foo` (D-437).
 - No attribute may come before a `variant`, a `field` or an `interface_fn`. A run of attributes there is one compile error, and the member after it still parses (D-461, D-514).
 - An `interface_decl` has no type parameters. A `<…>` list after its name is one compile error, and the rest of the declaration still parses (D-165, D-495).
+- A `param` of an `interface_fn` is a name and a type. A type alone, as in `fn area(Self) -> Float`, is one compile error for each such parameter, and the rest of the declaration still parses (D-2572, D-2809).
 
 ## A.3 Types
 

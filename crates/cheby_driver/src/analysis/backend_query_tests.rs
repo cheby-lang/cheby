@@ -491,7 +491,7 @@ fn a_key_default_without_a_function_is_clean() {
 
 const DYN_KEYS: &str = "//! Keys whose defaults hold `dyn` values, beside a clean one.\n\n\
                         import std::context\n\n\
-                        pub interface Named {\n  fn name(Self) -> String\n}\n\n\
+                        pub interface Named {\n  fn name(value: Self) -> String\n}\n\n\
                         pub type Cat {\n  Cat,\n}\n\n\
                         pub fn name(_cat: Cat) -> String {\n  \"cat\"\n}\n\n\
                         const pet: context::Key<dyn Named> = context::key(Cat)\n\n\

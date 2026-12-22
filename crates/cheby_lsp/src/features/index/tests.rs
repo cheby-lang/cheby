@@ -457,7 +457,7 @@ pub fn add(a: Point, b: Point) -> Point {
 }
 
 pub interface Area {
-  fn area(Self) -> Int
+  fn area(shape: Self) -> Int
 }
 ";
 

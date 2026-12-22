@@ -567,7 +567,11 @@ impl Encoder<'_> {
             }
             ItemSig::InterfaceFn(f) => {
                 out.byte(6);
-                self.tys(out, &f.params)?;
+                out.len(f.params.len())?;
+                for param in &f.params {
+                    self.name(out, param.name)?;
+                    self.ty(out, param.ty)?;
+                }
                 self.ty(out, f.ret)?;
             }
             ItemSig::Test => out.byte(7),

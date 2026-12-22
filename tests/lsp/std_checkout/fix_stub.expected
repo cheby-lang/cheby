@@ -92,8 +92,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        478,
-        478
+        485,
+        485
       ],
       "uri": "std/probe_fix_stub.cheby"
     },
@@ -152,8 +152,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        630,
-        630
+        637,
+        637
       ],
       "uri": "std/probe_fix_stub.cheby"
     },
@@ -215,7 +215,7 @@
     "data": {
       "hash": "<hash>",
       "id": {
-        "at": 718,
+        "at": 725,
         "kind": "refactor",
         "op": {
           "arg": 0,
@@ -223,8 +223,8 @@
         }
       },
       "range": [
-        726,
-        726
+        733,
+        733
       ],
       "uri": "std/probe_fix_stub.cheby"
     },
@@ -242,8 +242,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        726,
-        726
+        733,
+        733
       ],
       "uri": "std/probe_fix_stub.cheby"
     },

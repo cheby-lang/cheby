@@ -8,7 +8,7 @@
 import std::io
 
 pub interface Shape {
-  fn area(Self) -> Int
+  fn area(shape: Self) -> Int
 }
 
 pub type Circle {

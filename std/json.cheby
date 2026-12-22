@@ -51,7 +51,7 @@ pub exposed type Error {
 
 /// A type that can be written as a JSON value (D-320).
 pub interface ToJson {
-  fn to_json(Self) -> Value
+  fn to_json(value: Self) -> Value
 }
 
 // Encoding

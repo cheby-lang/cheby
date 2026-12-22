@@ -58,13 +58,13 @@ fn misses(fixture: &Fixture, file: &str, name: &str) -> Vec<String> {
 const SHAPES: &str = "//! Interfaces of shapes.
 
 pub interface Shape {
-  fn area(Self) -> Float
-  fn perimeter(Self) -> Float
+  fn area(shape: Self) -> Float
+  fn perimeter(shape: Self) -> Float
 }
 
 pub interface Named {
-  fn name(Self) -> String
-  fn tag(Self) -> String
+  fn name(value: Self) -> String
+  fn tag(value: Self) -> String
 }
 ";
 
@@ -73,14 +73,14 @@ const MAIN: &str = "//! Types near interfaces.
 import app::shapes
 
 interface Solid {
-  fn volume(Self) -> Float
-  fn mass(Self) -> Float
-  fn density(Self) -> Float
+  fn volume(solid: Self) -> Float
+  fn mass(solid: Self) -> Float
+  fn density(solid: Self) -> Float
 }
 
 interface Pair {
-  fn left(Self) -> Int
-  fn right(Self) -> Int
+  fn left(pair: Self) -> Int
+  fn right(pair: Self) -> Int
 }
 
 type Cube {
@@ -146,8 +146,8 @@ fn a_std_type_has_no_near_miss() {
 import std::duration
 
 pub interface Timed {
-  fn to_seconds(Self) -> Int
-  fn to_fortnights(Self) -> Int
+  fn to_seconds(value: Self) -> Int
+  fn to_fortnights(value: Self) -> Int
 }
 
 type Span {
@@ -222,7 +222,7 @@ fn main() {
         ),
         (
             "geometry/src/main.cheby",
-            "//! Shapes.\n\n/// What has an area and a name.\npub interface Shape {\n  fn area(Self) -> Float\n  fn name(Self) -> String\n}\n",
+            "//! Shapes.\n\n/// What has an area and a name.\npub interface Shape {\n  fn area(shape: Self) -> Float\n  fn name(shape: Self) -> String\n}\n",
         ),
     ];
     for (path, text) in files {

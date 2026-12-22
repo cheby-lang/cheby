@@ -106,7 +106,7 @@ pub(super) fn type_arg_list(p: &mut Parser<'_>) {
 }
 
 /// `(T, …)`: the parameter types of a function type or interface function.
-pub(super) fn type_list(p: &mut Parser<'_>) {
+fn type_list(p: &mut Parser<'_>) {
     let list = List {
         open: L_PAREN,
         kind: TYPE_LIST,

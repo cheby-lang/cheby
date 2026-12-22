@@ -32,13 +32,13 @@ import app::point
 
 /// What shows and measures.
 pub interface Display {
-  fn show(Self) -> String
-  fn width(Self) -> Int
+  fn show(value: Self) -> String
+  fn width(value: Self) -> Int
 }
 
 /// What shows in a frame.
 pub interface Boxed: Display {
-  fn border(Self) -> String
+  fn border(value: Self) -> String
 }
 
 /// Nothing to provide.
@@ -47,7 +47,7 @@ pub interface Marker {}
 /// What has a tag. Its name sorts after `app::point`'s `Sized`, so a
 /// type's interfaces ordered by name alone put it second to last.
 pub interface Tagged {
-  fn tag(Self) -> String
+  fn tag(value: Self) -> String
 }
 
 fn shown<T: Display>(x: T) -> String {
@@ -85,7 +85,7 @@ const POINT: &str = "//! A point that shows, measures and frames itself.
 
 /// What has a size, seen only in this module.
 priv interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 /// A point.
@@ -366,11 +366,11 @@ fn interface_lists_satisfiers() {
 fn interface_fn_lists_functions() {
     let pkg = Pkg::new("impl_iface_fn", &MODULES);
     assert_eq!(
-        pkg.at("app", "fn bor|der(Self)").unwrap(),
+        pkg.at("app", "fn bor|der(value: Self)").unwrap(),
         ["src/point.cheby border"]
     );
     assert_eq!(
-        pkg.at("app", "fn wid|th(Self)").unwrap(),
+        pkg.at("app", "fn wid|th(value: Self)").unwrap(),
         [
             "src/boxes.cheby width",
             "src/label.cheby width",
@@ -453,7 +453,7 @@ pub type Zed {
 
 /// What counts.
 pub interface Counted {
-  fn count(Self) -> Int
+  fn count(value: Self) -> Int
 }
 
 /// Counts anything.
@@ -468,7 +468,7 @@ fn main() {
     let pkg = Pkg::new("impl_generic", &[("main.cheby", main)]);
     let types = pkg.at("app", "pub interface Coun|ted {").unwrap();
     assert_eq!(&types[..2], ["src/main.cheby Alpha", "src/main.cheby Zed"]);
-    let fns = pkg.at("app", "fn cou|nt(Self)").unwrap();
+    let fns = pkg.at("app", "fn cou|nt(value: Self)").unwrap();
     assert_eq!(
         fns.iter().filter(|f| *f == "src/main.cheby count").count(),
         1,
@@ -485,8 +485,8 @@ fn alias_answers_as_its_head_type() {
 
 /// What shows and measures.
 pub interface Display {
-  fn show(Self) -> String
-  fn width(Self) -> Int
+  fn show(value: Self) -> String
+  fn width(value: Self) -> Int
 }
 
 /// A level.
@@ -582,7 +582,7 @@ import std::map
 
 /// What has a size.
 pub interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 fn main() {
@@ -594,7 +594,7 @@ fn main() {
     let found = pkg.at("app", "pub interface S|ized").unwrap();
     assert!(found.iter().any(|t| t == "std/map.cheby@0"), "{found:?}");
     // On the interface function, `map::size` itself.
-    let fns = pkg.at("app", "fn si|ze(Self)").unwrap();
+    let fns = pkg.at("app", "fn si|ze(value: Self)").unwrap();
     assert!(fns.iter().any(|t| t == "std/map.cheby size"), "{fns:?}");
 }
 
@@ -604,7 +604,7 @@ const GEOMETRY: &str = "//! Shapes.
 
 /// What has an area.
 pub interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 /// A disk.
@@ -629,7 +629,7 @@ import geo
 
 /// What has an area.
 pub interface Surface {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 /// A square.
@@ -701,7 +701,7 @@ fn variant_named_as_its_type() {
 
 /// What has a size.
 pub interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 /// An id.
@@ -812,7 +812,7 @@ import std::map
 
 /// What has a size.
 pub interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 fn main() {

@@ -619,14 +619,14 @@ pub fn show(error: Error) -> String {
 /// stream, at most `limit` of them, or `Ok(None)` at its end. `file::File`, `net::Connection` and
 /// the standard-stream handles satisfy it through their modules' `read_bytes` (D-1062, D-1071).
 pub interface Source {
-  fn read_bytes(Self, Int) -> Result<Option<bytes::Bytes>, Error>
+  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>
 }
 
 /// A stream that bytes are written to. `write_bytes(sink, data)` writes all of `data`.
 /// `file::File`, `net::Connection` and the standard-stream handles satisfy it through their
 /// modules' `write_bytes` (D-1062, D-1071).
 pub interface Sink {
-  fn write_bytes(Self, bytes::Bytes) -> Result<Nil, Error>
+  fn write_bytes(sink: Self, data: bytes::Bytes) -> Result<Nil, Error>
 }
 
 /// Reads blocks of at most 64 KiB from `source` until its end, writes each one to `sink`, and

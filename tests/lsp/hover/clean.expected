@@ -45,7 +45,7 @@
   ]
 }
 
-== src/main.cheby:7:14 hover
+== src/main.cheby:7:21 hover
 {
   "contents": {
     "kind": "markdown",
@@ -53,11 +53,11 @@
   },
   "range": {
     "end": {
-      "character": 15,
+      "character": 22,
       "line": 6
     },
     "start": {
-      "character": 11,
+      "character": 18,
       "line": 6
     }
   }

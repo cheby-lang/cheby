@@ -182,7 +182,8 @@ impl<'a> IfaceCx<'a> {
             ItemSig::InterfaceFn(sig) => Some(Required {
                 name: item.name,
                 func: Some(f),
-                params: sig.params.clone(),
+                // Satisfaction compares types, never names (D-2572).
+                params: sig.params.iter().map(|p| p.ty).collect(),
                 ret: sig.ret,
             }),
             ItemSig::Fn(_)
@@ -678,14 +679,14 @@ impl<'a> IfaceCx<'a> {
             return Ok(None);
         };
         let iface = self.parent_iface(iface_fn)?;
-        let Some(k) = sig.params.iter().position(|&p| mentions(types, p, SELF)) else {
+        let Some(k) = sig.params.iter().position(|p| mentions(types, p.ty, SELF)) else {
             return Ok(None);
         };
-        let (Some(&pattern), Some(&arg)) = (sig.params.get(k), args.get(k)) else {
+        let (Some(pattern), Some(&arg)) = (sig.params.get(k), args.get(k)) else {
             return Ok(None);
         };
         let mut bound = [None];
-        if !match_ty(types, pattern, arg, &mut bound)? {
+        if !match_ty(types, pattern.ty, arg, &mut bound)? {
             return Ok(None);
         }
         let [Some(self_ty)] = bound else {
@@ -737,7 +738,9 @@ impl<'a> IfaceCx<'a> {
                         let matches = matches!(
                             &item.sig,
                             ItemSig::InterfaceFn(sig)
-                                if item.name == req.name && sig.params == req.params && sig.ret == req.ret
+                                if item.name == req.name
+                                    && sig.params.iter().map(|p| p.ty).eq(req.params.iter().copied())
+                                    && sig.ret == req.ret
                         );
                         if !matches {
                             continue;

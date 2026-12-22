@@ -233,22 +233,22 @@ fn interface_lens_cap() {
 
 /// A.
 pub interface Ia {
-  fn a(Self) -> Int
+  fn a(value: Self) -> Int
 }
 
 /// B.
 pub interface Ib {
-  fn b(Self) -> Int
+  fn b(value: Self) -> Int
 }
 
 /// C.
 pub interface Ic {
-  fn c(Self) -> Int
+  fn c(value: Self) -> Int
 }
 
 /// D.
 pub interface Id {
-  fn d(Self) -> Int
+  fn d(value: Self) -> Int
 }
 
 /// A thing with everything.
@@ -293,8 +293,8 @@ const SIZED: &str = "//! Sizes.
 
 /// Something with a size and a width.
 pub interface Sized {
-  fn size(Self) -> Int
-  fn width(Self) -> Int
+  fn size(value: Self) -> Int
+  fn width(value: Self) -> Int
 }
 
 /// A square.
@@ -339,9 +339,9 @@ fn near_miss_lens_absent() {
 
 /// Three functions.
 pub interface Three {
-  fn first(Self) -> Int
-  fn second(Self) -> Int
-  fn third(Self) -> Int
+  fn first(value: Self) -> Int
+  fn second(value: Self) -> Int
+  fn third(value: Self) -> Int
 }
 
 /// Nothing to provide.
@@ -487,20 +487,20 @@ fn near_miss_lens_cap() {
 
 /// A pair declared first.
 pub interface Iz {
-  fn z1(Self) -> Int
-  fn z2(Self) -> Int
+  fn z1(value: Self) -> Int
+  fn z2(value: Self) -> Int
 }
 
 /// A pair declared second.
 pub interface Ia {
-  fn a1(Self) -> Int
-  fn a2(Self) -> Int
+  fn a1(value: Self) -> Int
+  fn a2(value: Self) -> Int
 }
 
 /// A pair declared last.
 pub interface Im {
-  fn m1(Self) -> Int
-  fn m2(Self) -> Int
+  fn m1(value: Self) -> Int
+  fn m2(value: Self) -> Int
 }
 
 /// Half of each.
@@ -539,7 +539,7 @@ const ORDERED: &str = "//! A function before its type.
 
 /// Something shown prettily.
 pub interface Pretty {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
 }
 
 pub fn show(p: Point) -> String {
@@ -762,8 +762,8 @@ fn std_checkout_lenses() {
 
 /// Something with a size and a width.
 pub interface Sized {
-  fn size(Self) -> Int
-  fn width(Self) -> Int
+  fn size(value: Self) -> Int
+  fn width(value: Self) -> Int
 }
 
 /// A square.

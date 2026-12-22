@@ -1,4 +1,4 @@
-SOURCE_FILE@0..795
+SOURCE_FILE@0..817
   MODULE_DOC@0..76 "//! Contracts (D-2328, D-2335, D-2573): clauses after a signature, each on a"
   NEWLINE@76..77 "\n"
   MODULE_DOC@77..143 "//! line of its own, and the body on the line after them (D-2549)."
@@ -368,83 +368,98 @@ SOURCE_FILE@0..795
           STRING_END@671..672 "\""
   NEWLINE@672..673 "\n"
   NEWLINE@673..674 "\n"
-  INTERFACE_DECL@674..794
+  INTERFACE_DECL@674..816
     INTERFACE_KW@674..683 "interface"
     WHITESPACE@683..684 " "
     UPPER_IDENT@684..689 "Shape"
     WHITESPACE@689..690 " "
-    INTERFACE_BODY@690..794
+    INTERFACE_BODY@690..816
       L_BRACE@690..691 "{"
       NEWLINE@691..692 "\n"
       WHITESPACE@692..694 "  "
-      INTERFACE_FN@694..742
+      INTERFACE_FN@694..749
         FN_KW@694..696 "fn"
         WHITESPACE@696..697 " "
         LOWER_IDENT@697..701 "area"
-        TYPE_LIST@701..707
+        PARAM_LIST@701..714
           L_PAREN@701..702 "("
-          PATH_TYPE@702..706
-            PATH@702..706
-              UPPER_IDENT@702..706 "Self"
-          R_PAREN@706..707 ")"
-        WHITESPACE@707..708 " "
-        RET_TYPE@708..716
-          THIN_ARROW@708..710 "->"
-          WHITESPACE@710..711 " "
-          PATH_TYPE@711..716
-            PATH@711..716
-              UPPER_IDENT@711..716 "Float"
-        NEWLINE@716..717 "\n"
-        WHITESPACE@717..721 "    "
-        ENSURES_CLAUSE@721..742
-          ENSURES_KW@721..728 "ensures"
-          WHITESPACE@728..729 " "
-          IDENT_PAT@729..730
-            LOWER_IDENT@729..730 "a"
-          WHITESPACE@730..731 " "
-          FAT_ARROW@731..733 "=>"
-          WHITESPACE@733..734 " "
-          BIN_EXPR@734..742
-            PATH_EXPR@734..735
-              PATH@734..735
-                LOWER_IDENT@734..735 "a"
-            WHITESPACE@735..736 " "
-            GE@736..738 ">="
-            WHITESPACE@738..739 " "
-            LITERAL@739..742
-              FLOAT_NUMBER@739..742 "0.0"
-      NEWLINE@742..743 "\n"
-      WHITESPACE@743..745 "  "
-      INTERFACE_FN@745..792
-        FN_KW@745..747 "fn"
-        WHITESPACE@747..748 " "
-        LOWER_IDENT@748..753 "scale"
-        TYPE_LIST@753..766
-          L_PAREN@753..754 "("
-          PATH_TYPE@754..758
-            PATH@754..758
-              UPPER_IDENT@754..758 "Self"
-          COMMA@758..759 ","
-          WHITESPACE@759..760 " "
-          PATH_TYPE@760..765
-            PATH@760..765
-              UPPER_IDENT@760..765 "Float"
-          R_PAREN@765..766 ")"
-        WHITESPACE@766..767 " "
-        RET_TYPE@767..774
-          THIN_ARROW@767..769 "->"
-          WHITESPACE@769..770 " "
-          PATH_TYPE@770..774
-            PATH@770..774
-              UPPER_IDENT@770..774 "Self"
-        NEWLINE@774..775 "\n"
-        WHITESPACE@775..779 "    "
-        REQUIRES_CLAUSE@779..792
-          REQUIRES_KW@779..787 "requires"
-          WHITESPACE@787..788 " "
-          PATH_EXPR@788..792
-            PATH@788..792
-              UPPER_IDENT@788..792 "True"
-      NEWLINE@792..793 "\n"
-      R_BRACE@793..794 "}"
-  NEWLINE@794..795 "\n"
+          PARAM@702..713
+            IDENT_PAT@702..707
+              LOWER_IDENT@702..707 "shape"
+            COLON@707..708 ":"
+            WHITESPACE@708..709 " "
+            PATH_TYPE@709..713
+              PATH@709..713
+                UPPER_IDENT@709..713 "Self"
+          R_PAREN@713..714 ")"
+        WHITESPACE@714..715 " "
+        RET_TYPE@715..723
+          THIN_ARROW@715..717 "->"
+          WHITESPACE@717..718 " "
+          PATH_TYPE@718..723
+            PATH@718..723
+              UPPER_IDENT@718..723 "Float"
+        NEWLINE@723..724 "\n"
+        WHITESPACE@724..728 "    "
+        ENSURES_CLAUSE@728..749
+          ENSURES_KW@728..735 "ensures"
+          WHITESPACE@735..736 " "
+          IDENT_PAT@736..737
+            LOWER_IDENT@736..737 "a"
+          WHITESPACE@737..738 " "
+          FAT_ARROW@738..740 "=>"
+          WHITESPACE@740..741 " "
+          BIN_EXPR@741..749
+            PATH_EXPR@741..742
+              PATH@741..742
+                LOWER_IDENT@741..742 "a"
+            WHITESPACE@742..743 " "
+            GE@743..745 ">="
+            WHITESPACE@745..746 " "
+            LITERAL@746..749
+              FLOAT_NUMBER@746..749 "0.0"
+      NEWLINE@749..750 "\n"
+      WHITESPACE@750..752 "  "
+      INTERFACE_FN@752..814
+        FN_KW@752..754 "fn"
+        WHITESPACE@754..755 " "
+        LOWER_IDENT@755..760 "scale"
+        PARAM_LIST@760..788
+          L_PAREN@760..761 "("
+          PARAM@761..772
+            IDENT_PAT@761..766
+              LOWER_IDENT@761..766 "shape"
+            COLON@766..767 ":"
+            WHITESPACE@767..768 " "
+            PATH_TYPE@768..772
+              PATH@768..772
+                UPPER_IDENT@768..772 "Self"
+          COMMA@772..773 ","
+          WHITESPACE@773..774 " "
+          PARAM@774..787
+            IDENT_PAT@774..780
+              LOWER_IDENT@774..780 "factor"
+            COLON@780..781 ":"
+            WHITESPACE@781..782 " "
+            PATH_TYPE@782..787
+              PATH@782..787
+                UPPER_IDENT@782..787 "Float"
+          R_PAREN@787..788 ")"
+        WHITESPACE@788..789 " "
+        RET_TYPE@789..796
+          THIN_ARROW@789..791 "->"
+          WHITESPACE@791..792 " "
+          PATH_TYPE@792..796
+            PATH@792..796
+              UPPER_IDENT@792..796 "Self"
+        NEWLINE@796..797 "\n"
+        WHITESPACE@797..801 "    "
+        REQUIRES_CLAUSE@801..814
+          REQUIRES_KW@801..809 "requires"
+          WHITESPACE@809..810 " "
+          PATH_EXPR@810..814
+            PATH@810..814
+              UPPER_IDENT@810..814 "True"
+      NEWLINE@814..815 "\n"
+      R_BRACE@815..816 "}"
+  NEWLINE@816..817 "\n"

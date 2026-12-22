@@ -10,7 +10,7 @@ import std::list
 
 /// A text for a value.
 interface Shown {
-  fn shown(Self) -> String
+  fn shown(value: Self) -> String
 }
 
 /// A length.

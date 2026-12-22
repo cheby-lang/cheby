@@ -171,7 +171,7 @@ fn touch_everything(parse: &Parse) {
         if let Some(n) = InterfaceFn::cast(node) {
             let _ = (
                 n.name(),
-                n.param_types().map(|l| l.types().count()),
+                n.params().filter_map(|p| p.name().zip(p.ty())).count(),
                 n.ret_type(),
             );
         }
@@ -427,7 +427,14 @@ fn examples_resolve_through_views() {
                 docs.extend(n.doc_comments());
             }
             if let Some(n) = InterfaceFn::cast(node) {
-                check!(r, path, n, n.name().is_some() && n.param_types().is_some());
+                check!(
+                    r,
+                    path,
+                    n,
+                    n.name().is_some()
+                        && n.param_list().is_some()
+                        && n.params().all(|p| p.name().is_some() && p.ty().is_some())
+                );
                 docs.extend(n.doc_comments());
             }
             if let Some(n) = TestDecl::cast(node) {
@@ -761,7 +768,7 @@ fn contracts() {
         "fn f(x: Int) -> Int\n  requires x > 0 as \"positive\"\n  ensures r => r > x\n  decreases x\n{\n  \
          fn g(y: Int) -> Int\n    requires y > 0\n  {\n    y\n  }\n  g(x)\n}\n\
          type T {\n  T(Int),\n}\n  invariant T(n) => n > 0 as \"negative\"\n\
-         interface I {\n  fn size(Self) -> Int\n    ensures n => n >= 0\n}\n",
+         interface I {\n  fn size(value: Self) -> Int\n    ensures n => n >= 0\n}\n",
     );
     let f: FnDecl<'_> = find(&parsed);
     let clauses: Vec<_> = f.contract().collect();
@@ -821,7 +828,7 @@ fn paths() {
     );
     let turbofish = all::<PathExpr<'_>>(&parsed)[4];
     assert_eq!(turbofish.type_args().unwrap().types().count(), 1);
-    let self_type = parse("interface I {\n  fn f(Self) -> Self\n}\n");
+    let self_type = parse("interface I {\n  fn f(value: Self) -> Self\n}\n");
     assert!(find::<PathType<'_>>(&self_type).is_self());
 }
 

@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn a_name_declared_twice_is_renamed_at_both() {
         const OR: &str = "//! Shapes.\n\ntype Shape {\n  Circle(Int),\n  Square(Int),\n}\n\nfn area(s: Shape) -> Int {\n  case s {\n    Circle(sideLen) | Square(sideLen) => sideLen * sideLen\n  }\n}\n\nfn main() {\n  assert area(Circle(2)) == 4\n}\n";
-        const IFACE: &str = "//! Shapes.\n\ninterface Shape {\n  fn areaOf(Self) -> Int\n}\n\ntype Sq {\n  Sq(Int),\n}\n\nfn areaOf(s: Sq) -> Int {\n  case s {\n    Sq(n) => n * n\n  }\n}\n\nfn total<S: Shape>(s: S) -> Int {\n  Shape::areaOf(s)\n}\n\nfn main() {\n  assert total(Sq(2)) == 4\n}\n";
+        const IFACE: &str = "//! Shapes.\n\ninterface Shape {\n  fn areaOf(shape: Self) -> Int\n}\n\ntype Sq {\n  Sq(Int),\n}\n\nfn areaOf(s: Sq) -> Int {\n  case s {\n    Sq(n) => n * n\n  }\n}\n\nfn total<S: Shape>(s: S) -> Int {\n  Shape::areaOf(s)\n}\n\nfn main() {\n  assert total(Sq(2)) == 4\n}\n";
         let resolved = |fixture: &Fixture, needle: &str, new: &str| {
             let offered = fixture.offered("main.cheby", needle, super::provide);
             let title = format!("write `{new}`");
@@ -575,7 +575,7 @@ mod tests {
         let fixture =
             Fixture::package("e6_iface", &[("main.cheby", IFACE)], &["main.cheby"]).with_phase_a();
         // At the interface's function: the satisfying function follows.
-        let edits = resolved(&fixture, "fn |areaOf(Self)", "area_of").unwrap();
+        let edits = resolved(&fixture, "fn |areaOf(shape: Self)", "area_of").unwrap();
         assert_eq!(
             fixture.applied("main.cheby", &edits),
             IFACE.replace("areaOf", "area_of")

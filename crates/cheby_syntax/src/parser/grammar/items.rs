@@ -11,17 +11,17 @@ use cheby_diag::{Diagnostic, TextRange, codes};
 
 use super::exprs::{expr, string_lit};
 use super::stmts::{block, line_body, message};
-use super::types::{bound_list, type_, type_list};
+use super::types::{bound_list, type_};
 use super::{List, attrs, comma_list, name};
 use crate::SyntaxKind::{
     self, ALIAS_DECL, AS_KW, AT, COLON, COLON2, CONST_DECL, CONST_KW, DECREASES_CLAUSE,
     DECREASES_KW, ENSURES_CLAUSE, ENSURES_KW, EOF, EQ, ERROR, EXPOSED_KW, FAT_ARROW, FN_DECL,
-    FN_KW, IMPORT_DECL, IMPORT_ITEM, IMPORT_KW, IMPORT_LIST, INTERFACE_BODY, INTERFACE_DECL,
-    INTERFACE_FN, INTERFACE_KW, INVARIANT_CLAUSE, L_BRACE, L_PAREN, LOWER_IDENT, LT, MODULE_PATH,
-    NEWLINE, PARAM, PARAM_LIST, POS_FIELD_LIST, PRIV_KW, PUB_KW, R_PAREN, RAW_STRING, RECORD_FIELD,
-    RECORD_FIELD_LIST, REFINEMENT, RENAME, REQUIRES_CLAUSE, REQUIRES_KW, RET_TYPE, STRING_START,
-    TEST_DECL, TEST_KW, THIN_ARROW, TYPE_DECL, TYPE_KW, TYPE_PARAM, TYPE_PARAM_LIST, UPPER_IDENT,
-    VARIANT, VARIANT_LIST, VISIBILITY, WHERE_KW,
+    FN_KW, IDENT_PAT, IMPORT_DECL, IMPORT_ITEM, IMPORT_KW, IMPORT_LIST, INTERFACE_BODY,
+    INTERFACE_DECL, INTERFACE_FN, INTERFACE_KW, INVARIANT_CLAUSE, L_BRACE, L_PAREN, LOWER_IDENT,
+    LT, MODULE_PATH, NEWLINE, PARAM, PARAM_LIST, POS_FIELD_LIST, PRIV_KW, PUB_KW, R_PAREN,
+    RAW_STRING, RECORD_FIELD, RECORD_FIELD_LIST, REFINEMENT, RENAME, REQUIRES_CLAUSE, REQUIRES_KW,
+    RET_TYPE, STRING_START, TEST_DECL, TEST_KW, THIN_ARROW, TYPE_DECL, TYPE_KW, TYPE_PARAM,
+    TYPE_PARAM_LIST, UPPER_IDENT, VARIANT, VARIANT_LIST, VISIBILITY, WHERE_KW,
 };
 use crate::TokenSet;
 use crate::parser::Parser;
@@ -592,8 +592,9 @@ fn interface_rest(p: &mut Parser<'_>) {
     }
 }
 
-/// `fn name(Type, …) -> Type` in an interface body, with its `requires`
-/// and `ensures` clauses on the lines after it (D-2573).
+/// `fn name(param: Type, …) -> Type` in an interface body, with its
+/// `requires` and `ensures` clauses on the lines after it (D-2572,
+/// D-2573).
 fn interface_fn(p: &mut Parser<'_>) {
     if p.at(AT) {
         member_attrs(p, "an interface function");
@@ -605,7 +606,7 @@ fn interface_fn(p: &mut Parser<'_>) {
     p.bump(FN_KW);
     name(p, LOWER_IDENT, "a function name");
     if p.at(L_PAREN) {
-        type_list(p);
+        interface_params(p);
     } else {
         p.expected("`(`");
     }
@@ -614,6 +615,47 @@ fn interface_fn(p: &mut Parser<'_>) {
     }
     contracts(p, Host::InterfaceFn);
     m.complete(p, INTERFACE_FN);
+}
+
+/// `(name: Type, …)`, an interface function's parameters, each a name and
+/// a type (App. A.2, D-2572). A type without a name, the form before
+/// D-2572, is one targeted E0013 per parameter, and the list still parses,
+/// the type a `PARAM` without a pattern (D-2809).
+fn interface_params(p: &mut Parser<'_>) {
+    let list = List {
+        open: L_PAREN,
+        kind: PARAM_LIST,
+        first: TYPE_FIRST,
+        what: "a parameter",
+        non_empty: false,
+    };
+    comma_list(p, &list, |p| {
+        let m = p.start();
+        if p.at(LOWER_IDENT) && !p.nth_at(1, COLON2) {
+            let name = p.start();
+            p.bump(LOWER_IDENT);
+            name.complete(p, IDENT_PAT);
+            if p.expect(COLON) || p.at_ts(TYPE_FIRST) {
+                type_(p);
+            }
+        } else {
+            let start = p.current_range().start();
+            type_(p);
+            let end = p.prev_end().max(start);
+            let ty = p.text_of(TextRange::new(start, end)).to_owned();
+            let diag = Diagnostic::new(
+                codes::SYNTAX_ERROR,
+                "a parameter of an interface function needs a name",
+            )
+            .with_primary(p.span(TextRange::new(start, end)), "")
+            .with_note("an interface function names its parameters, as a function does (D-2572)")
+            .with_help(format!(
+                "write a name before the type, such as `value: {ty}`"
+            ));
+            p.report(diag);
+        }
+        m.complete(p, PARAM);
+    });
 }
 
 /// Attributes before a variant, a record field or an interface function.

@@ -325,7 +325,7 @@ fn main() {
 #[test]
 fn implicit_dyn_after_the_value() {
     let text = "interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Circle { radius: Float }
@@ -346,7 +346,7 @@ fn main() {
     check(
         text,
         "interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Circle { radius: Float }
@@ -572,7 +572,7 @@ const NAMES_ONLY: Switches = Switches {
 const CALLS: &str = r#"import std::list
 
 interface Shape {
-  fn scale(Self, Float) -> Self
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 type Figure {

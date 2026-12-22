@@ -987,7 +987,7 @@ mod tests {
 
     /// A package where `main` needs `util::Shape` to satisfy `Wrap`,
     /// which it does not: an E0063 that names `util::Shape`.
-    const MAIN_WRAP: &str = "import app::util\n\ninterface Wrap {\n  fn wrap(Self) -> Int\n}\n\nfn wrapped<T: Wrap>(x: T) -> Int {\n  Wrap::wrap(x)\n}\n\nfn main() {\n  assert wrapped(util::make()) == 1\n}\n";
+    const MAIN_WRAP: &str = "import app::util\n\ninterface Wrap {\n  fn wrap(value: Self) -> Int\n}\n\nfn wrapped<T: Wrap>(x: T) -> Int {\n  Wrap::wrap(x)\n}\n\nfn main() {\n  assert wrapped(util::make()) == 1\n}\n";
     const SHAPES: &str =
         "pub type Shape {\n  side: Int,\n}\n\npub fn make() -> Shape {\n  Shape { side: 1 }\n}\n";
 

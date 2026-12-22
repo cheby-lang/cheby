@@ -2,7 +2,7 @@
 
 /// What has an area.
 pub interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 /// A disk.

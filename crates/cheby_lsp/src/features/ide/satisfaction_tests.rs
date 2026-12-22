@@ -370,14 +370,14 @@ const THREE: &str = "//! Interfaces to miss.
 
 /// Three functions.
 pub interface Three {
-  fn first(Self) -> Int
-  fn second(Self) -> Int
-  fn third(Self) -> Int
+  fn first(value: Self) -> Int
+  fn second(value: Self) -> Int
+  fn third(value: Self) -> Int
 }
 
 /// One function.
 pub interface One {
-  fn only(Self) -> Int
+  fn only(value: Self) -> Int
 }
 ";
 
@@ -450,14 +450,14 @@ fn key_and_call_site_never_near() {
 
 /// What `context::key` would provide.
 pub interface Keyed {
-  fn key(Self) -> Int
-  fn width(Self) -> Int
+  fn key(value: Self) -> Int
+  fn width(value: Self) -> Int
 }
 
 /// What `log::info` would provide.
 pub interface Loud {
-  fn info(Self) -> Nil
-  fn pitch(Self) -> Int
+  fn info(value: Self) -> Nil
+  fn pitch(value: Self) -> Int
 }
 ";
     let checkout = Checkout::new("sat_key");
@@ -511,14 +511,14 @@ fn missing_counts_only_functions_for_the_type() {
 
 /// `show` first.
 interface ShowFirst {
-  fn show(Self) -> String
-  fn width(Self) -> Int
+  fn show(value: Self) -> String
+  fn width(value: Self) -> Int
 }
 
 /// `width` first.
 interface WidthFirst {
-  fn width(Self) -> Int
-  fn show(Self) -> String
+  fn width(value: Self) -> Int
+  fn show(value: Self) -> String
 }
 
 type First {
@@ -567,14 +567,14 @@ fn for_other_type_only_at_self() {
 
 /// `contains` first.
 interface Region {
-  fn contains(Self, Point) -> Bool
-  fn area(Self) -> Int
+  fn contains(region: Self, point: Point) -> Bool
+  fn area(region: Self) -> Int
 }
 
 /// `area` first.
 interface AreaFirst {
-  fn area(Self) -> Int
-  fn contains(Self, Point) -> Bool
+  fn area(region: Self) -> Int
+  fn contains(region: Self, point: Point) -> Bool
 }
 
 type Point {
@@ -634,14 +634,14 @@ fn signature_filter_only_at_self() {
 
 /// `contains` first.
 interface Region {
-  fn contains(Self, Point) -> Bool
-  fn area(Self) -> Int
+  fn contains(region: Self, point: Point) -> Bool
+  fn area(region: Self) -> Int
 }
 
 /// `area` first.
 interface AreaFirst {
-  fn area(Self) -> Int
-  fn contains(Self, Point) -> Bool
+  fn area(region: Self) -> Int
+  fn contains(region: Self, point: Point) -> Bool
 }
 
 type Point {
@@ -705,12 +705,12 @@ fn for_other_type_inside_nested_types() {
 /// `{func}` first.
 interface FnFirst {{
   fn {func}({required}) -> Int
-  fn width(Self) -> Int
+  fn width(value: Self) -> Int
 }}
 
 /// `width` first.
 interface WidthFirst {{
-  fn width(Self) -> Int
+  fn width(value: Self) -> Int
   fn {func}({required}) -> Int
 }}
 
@@ -761,14 +761,14 @@ fn key_or_call_site_by_name_is_no_near_miss() {
 
 /// `width`, then what `context::key` would provide.
 pub interface WidthKeyed {
-  fn width(Self) -> Int
-  fn key(Self) -> Int
+  fn width(value: Self) -> Int
+  fn key(value: Self) -> Int
 }
 
 /// `pitch`, then what `log::info` would provide.
 pub interface PitchLoud {
-  fn pitch(Self) -> Int
-  fn info(Self) -> Nil
+  fn pitch(value: Self) -> Int
+  fn info(value: Self) -> Nil
 }
 ";
     let checkout = Checkout::new("sat_key_order");
@@ -814,8 +814,8 @@ fn builtin_type_never_own() {
 
 /// What prints and measures.
 pub interface Pretty {
-  fn show(Self) -> String
-  fn width(Self) -> Int
+  fn show(value: Self) -> String
+  fn width(value: Self) -> Int
 }
 
 /// A gauge that shows and does not measure.
@@ -866,13 +866,13 @@ import std::secret
 
 /// What prints and measures.
 pub interface Pretty {
-  fn show(Self) -> String
-  fn width(Self) -> Int
+  fn show(value: Self) -> String
+  fn width(value: Self) -> Int
 }
 
 /// What has a size, as `map::size` gives one.
 pub interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 fn main() {
@@ -939,13 +939,13 @@ const GEOMETRY: &str = "//! Shapes.
 
 /// What has an area and a name.
 pub interface Shape {
-  fn area(Self) -> Float
-  fn name(Self) -> String
+  fn area(shape: Self) -> Float
+  fn name(shape: Self) -> String
 }
 
 /// What has a name, seen only in this package.
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 /// A length.
@@ -1080,12 +1080,12 @@ fn private_interface_not_nameable() {
 
 /// Measured.
 priv interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 /// Long, seen in the whole package.
 interface Lengthy {
-  fn length(Self) -> Int
+  fn length(value: Self) -> Int
 }
 
 /// A rope.
@@ -1260,7 +1260,7 @@ import app::b
 
 /// What counts.
 pub interface Counted {
-  fn count(Self) -> Int
+  fn count(value: Self) -> Int
 }
 
 fn main() {
@@ -1334,8 +1334,8 @@ fn reason_line_spelling() {
 
 /// What has an area and a volume.
 pub interface Solid {
-  fn area(Self) -> Float
-  fn volume(Self) -> Float
+  fn area(solid: Self) -> Float
+  fn volume(solid: Self) -> Float
 }
 ";
     let shapes = "//! Shapes.
@@ -1394,8 +1394,8 @@ fn reason_line_on_int() {
 
 /// What prints and measures.
 pub interface Pretty {
-  fn show(Self) -> String
-  fn width(Self) -> Int
+  fn show(value: Self) -> String
+  fn width(value: Self) -> Int
 }
 ";
     let reader = "//! Reads `Int`.

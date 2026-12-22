@@ -83,7 +83,7 @@ fn fixture() -> Fixture {
     let g = &globals;
     let float = Ty::FLOAT;
     // app::dep: `pub exposed type Shape { Circle(Float), Square { side: Float } }`
-    // and `pub interface Area { fn area(Self) -> Float }`.
+    // and `pub interface Area { fn area(shape: Self) -> Float }`.
     let dep_items = vec![
         item(g, "Shape", DefKind::Type, Vis::Pub, type_sig(&[1, 2], true)),
         child(
@@ -126,7 +126,10 @@ fn fixture() -> Fixture {
             DefKind::InterfaceFn,
             3,
             ItemSig::InterfaceFn(InterfaceFnSig {
-                params: Box::new([g.types.param(ParamIdx::from_u32(0))]),
+                params: Box::new([ParamSig {
+                    name: g.names.intern("shape"),
+                    ty: g.types.param(ParamIdx::from_u32(0)),
+                }]),
                 ret: float,
             }),
         ),
@@ -223,7 +226,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 }),
             )
         },
-        // 5, 6: `interface Describe: dep::Area { fn describe(Self) -> String }`.
+        // 5, 6: `interface Describe: dep::Area { fn describe(value: Self) -> String }`.
         IfaceItem {
             vis: Vis::Package,
             ..item(
@@ -245,7 +248,10 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 DefKind::InterfaceFn,
                 5,
                 ItemSig::InterfaceFn(InterfaceFnSig {
-                    params: Box::new([t0]),
+                    params: Box::new([ParamSig {
+                        name: g.names.intern("value"),
+                        ty: t0,
+                    }]),
                     ret: Ty::STRING,
                 }),
             )

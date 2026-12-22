@@ -193,7 +193,7 @@ error[E0042]: cannot find value `x` in this scope
 . }
 . /// An interface for a generic bound.
 . priv interface Sized {
-.   fn size(Self) -> Int
+.   fn size(value: Self) -> Int
 . }
 . /// A constant.
 . priv const limit: Int = 1
@@ -371,7 +371,7 @@ error[E0042]: cannot find type `Option` in this scope
 . }
 . /// An interface for a generic bound.
 . pub interface Sized {
-.   fn size(Self) -> Int
+.   fn size(value: Self) -> Int
 . }
 . /// A constant.
 . pub const limit: Int = 4

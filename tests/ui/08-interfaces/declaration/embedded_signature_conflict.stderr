@@ -1,11 +1,11 @@
 error[E0066]: `Tagged` inherits two different functions named `name`
   --> tests/ui/08-interfaces/declaration/embedded_signature_conflict.cheby:14:15
    |
-7  |   fn name(Self) -> String
-   |      ---- `Named::name` is `fn name(Self) -> String`
+7  |   fn name(value: Self) -> String
+   |      ---- `Named::name` is `fn name(value: Self) -> String`
 ...
-11 |   fn name(Self) -> Int
-   |      ---- `Numbered::name` is `fn name(Self) -> Int`
+11 |   fn name(value: Self) -> Int
+   |      ---- `Numbered::name` is `fn name(value: Self) -> Int`
 ...
 14 | pub interface Tagged: Named + Numbered
    |               ^^^^^^ embeds both

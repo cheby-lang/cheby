@@ -7,35 +7,35 @@
 
 /// `a + b`.
 pub interface Add {
-  fn add(Self, Self) -> Self
+  fn add(a: Self, b: Self) -> Self
 }
 
 /// `a - b`.
 pub interface Sub {
-  fn sub(Self, Self) -> Self
+  fn sub(a: Self, b: Self) -> Self
 }
 
 /// `a * b`.
 pub interface Mul {
-  fn mul(Self, Self) -> Self
+  fn mul(a: Self, b: Self) -> Self
 }
 
 /// `a / b`.
 pub interface Div {
-  fn div(Self, Self) -> Self
+  fn div(a: Self, b: Self) -> Self
 }
 
 /// `a % b` (D-2105).
 pub interface Rem {
-  fn rem(Self, Self) -> Self
+  fn rem(a: Self, b: Self) -> Self
 }
 
 /// `-a`.
 pub interface Neg {
-  fn neg(Self) -> Self
+  fn neg(a: Self) -> Self
 }
 
 /// `a < b`, `a <= b`, `a > b` and `a >= b`.
 pub interface Compare {
-  fn compare(Self, Self) -> Order
+  fn compare(a: Self, b: Self) -> Order
 }

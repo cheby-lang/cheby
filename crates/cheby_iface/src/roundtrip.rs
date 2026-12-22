@@ -284,7 +284,12 @@ impl Compare<'_> {
                 self.defs(&a.embeds, &b.embeds) && self.indexes(&a.fns, &b.fns)
             }
             (ItemSig::InterfaceFn(a), ItemSig::InterfaceFn(b)) => {
-                self.tys(&a.params, &b.params) && self.ty(a.ret, b.ret)
+                a.params.len() == b.params.len()
+                    && a.params
+                        .iter()
+                        .zip(b.params.iter())
+                        .all(|(a, b)| a.name == b.name && self.ty(a.ty, b.ty))
+                    && self.ty(a.ret, b.ret)
             }
             (ItemSig::Test, ItemSig::Test) | (ItemSig::Error, ItemSig::Error) => true,
             _ => false,

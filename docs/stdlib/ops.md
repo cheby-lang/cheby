@@ -1,34 +1,34 @@
 # `std::ops`
 
-The operator interfaces (§8.7, D-169, D-2105). A type satisfies one of them when its module declares the function with the matching signature, with no declaration saying so (§8.2). Operators work without importing this module, because an operator is resolved through the operand type's module. Only naming an interface, in a bound or in `dyn`, needs `import std::ops` (D-169).
+The operator interfaces (§8.7, D-169, D-2105). A type satisfies one of them when its module declares the function with the matching signature, with no declaration saying so (§8.2). Operators work without importing this module, because an operator is resolved through the operand type's module. Only naming an interface, in a bound or in `dyn`, needs `import std::ops` (D-169). Each interface names its parameters `a` and `b`, as the satisfying functions of the numeric modules do (D-2812).
 
 ```cheby
 pub interface Add {
-  fn add(Self, Self) -> Self
+  fn add(a: Self, b: Self) -> Self
 }
 
 pub interface Sub {
-  fn sub(Self, Self) -> Self
+  fn sub(a: Self, b: Self) -> Self
 }
 
 pub interface Mul {
-  fn mul(Self, Self) -> Self
+  fn mul(a: Self, b: Self) -> Self
 }
 
 pub interface Div {
-  fn div(Self, Self) -> Self
+  fn div(a: Self, b: Self) -> Self
 }
 
 pub interface Rem {
-  fn rem(Self, Self) -> Self
+  fn rem(a: Self, b: Self) -> Self
 }
 
 pub interface Neg {
-  fn neg(Self) -> Self
+  fn neg(a: Self) -> Self
 }
 
 pub interface Compare {
-  fn compare(Self, Self) -> Order
+  fn compare(a: Self, b: Self) -> Order
 }
 ```
 

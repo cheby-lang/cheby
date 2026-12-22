@@ -787,6 +787,11 @@ impl<'a> Parser<'a> {
         self.prev_end
     }
 
+    /// The source text of `range`, for diagnostics that quote the code.
+    pub(crate) fn text_of(&self, range: TextRange) -> &'a str {
+        self.input.text_of(range)
+    }
+
     /// The range of the current token.
     pub(crate) fn current_range(&self) -> TextRange {
         self.input.current_range()

@@ -564,11 +564,13 @@ impl<'a> SigCx<'a> {
             .node(item.node)
             .and_then(InterfaceFn::cast)
             .ok_or_else(|| Ice::new("an interface function's node is not one"))?;
+        // Each parameter has a name (D-2572). One written without a name is
+        // a syntax error (D-2809), and `_` stands for its name here.
         let mut params = Vec::new();
-        if let Some(list) = f.param_types() {
-            for ty in list.types() {
-                params.push(self.lower(Some(ty))?);
-            }
+        for param in f.params() {
+            let name = intern_or_underscore(self.input, param.name().map(AstToken::text));
+            let ty = self.lower(param.ty())?;
+            params.push(ParamSig { name, ty });
         }
         // A missing return type means `Nil` (D-083).
         let ret = self

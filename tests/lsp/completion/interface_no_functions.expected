@@ -92,7 +92,7 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "interface Every {\n  fn all(List<Self>) -> Bool\n}",
+      "detail": "interface Every {\n  fn all(values: List<Self>) -> Bool\n}",
       "kind": 8,
       "label": "Every",
       "sortText": "20Every",
@@ -161,7 +161,7 @@
       }
     },
     {
-      "detail": "pub interface Show {\n  fn show(Self) -> String\n}",
+      "detail": "pub interface Show {\n  fn show(value: Self) -> String\n}",
       "kind": 8,
       "label": "Show",
       "sortText": "40Show",
@@ -207,7 +207,7 @@
       }
     },
     {
-      "detail": "interface Every {\n  fn all(List<Self>) -> Bool\n}",
+      "detail": "interface Every {\n  fn all(values: List<Self>) -> Bool\n}",
       "kind": 8,
       "label": "Every",
       "sortText": "20Every",

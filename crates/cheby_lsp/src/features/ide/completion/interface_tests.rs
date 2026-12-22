@@ -27,7 +27,7 @@ const PLAIN: Options = Options {
 /// function.
 const SHAPE: (&str, &str) = (
     "shape.cheby",
-    "//! Shapes.\n\n/// Has an area.\npub interface Shape {\n  fn area(Self) -> Int\n}\n\n/// A square.\npub type Square {\n  Square(Int),\n}\n\n/// The area of a square.\npub fn area(s: Square) -> Int {\n  let Square(side) = s\n  side * side\n}\n",
+    "//! Shapes.\n\n/// Has an area.\npub interface Shape {\n  fn area(shape: Self) -> Int\n}\n\n/// A square.\npub type Square {\n  Square(Int),\n}\n\n/// The area of a square.\npub fn area(s: Square) -> Int {\n  let Square(side) = s\n  side * side\n}\n",
 );
 
 /// Std's base, built once for these tests.
@@ -109,7 +109,7 @@ fn after_a_pipe_a_later_self_ranks_later_and_no_self_parameter_is_left_out() {
     // ranks five later, as a module's function does (X §4.3). A function
     // whose `Self` is only inside a parameter's type has no such
     // parameter, so it is not offered.
-    let main = "interface Scale {\n  fn by(Int, Self) -> Self\n  fn twice(Self, Self) -> Self\n  fn all(List<Self>) -> Bool\n}\n\nfn f(a: Int) -> Nil {\n  let n = a |> Scale::‸\n}\n";
+    let main = "interface Scale {\n  fn by(n: Int, value: Self) -> Self\n  fn twice(a: Self, b: Self) -> Self\n  fn all(values: List<Self>) -> Bool\n}\n\nfn f(a: Int) -> Nil {\n  let n = a |> Scale::‸\n}\n";
     let (found, _) = at(main, ON);
     assert_eq!(labels(&found), ["twice", "by"]);
     let by = entry(&found, "by");
@@ -144,7 +144,7 @@ fn an_expression_offers_the_interfaces_in_scope_with_their_colons() {
     // D-1546: the module's own interface, one imported by name and the
     // prelude's, written with the path's `::`, as a module is, ranked by
     // where they come from.
-    let main = "import std::ops::{Compare}\n\ninterface Sized {\n  fn size(Self) -> Int\n}\n\nfn f(a: Int) -> Nil {\n  let n = ‸\n}\n";
+    let main = "import std::ops::{Compare}\n\ninterface Sized {\n  fn size(value: Self) -> Int\n}\n\nfn f(a: Int) -> Nil {\n  let n = ‸\n}\n";
     let (found, text) = at(main, ON);
     for (label, rank) in [
         ("Sized", rank::MODULE),
@@ -549,7 +549,7 @@ fn a_type_or_a_pattern_offers_nothing_after_an_interface() {
 /// `Self` only inside a list, and one that only embeds another.
 const BLANK: (&str, &str) = (
     "blank.cheby",
-    "//! Interfaces that name few functions.\n\n/// Every type satisfies it.\npub interface Anything\n\n/// Whether every value holds.\npub interface Maker {\n  fn all(List<Self>) -> Bool\n}\n\n/// Shown, through `Show`.\npub interface Shown: Show\n",
+    "//! Interfaces that name few functions.\n\n/// Every type satisfies it.\npub interface Anything\n\n/// Whether every value holds.\npub interface Maker {\n  fn all(values: List<Self>) -> Bool\n}\n\n/// Shown, through `Show`.\npub interface Shown: Show\n",
 );
 
 /// The completions at the `‸` of `main`, with `shape.cheby`,
@@ -567,7 +567,7 @@ fn at_blank(main: &str, options: Options) -> (Completions, String) {
 /// in a function of `a`, a number.
 fn blank_body(line: &str) -> String {
     format!(
-        "import app::blank\n\ninterface Empty\n\ninterface Builds {{\n  fn each(List<Self>) -> Int\n}}\n\ninterface Labeled: Show\n\nfn f(a: Int) -> Nil {{\n  {line}\n  assert a == 1\n}}\n"
+        "import app::blank\n\ninterface Empty\n\ninterface Builds {{\n  fn each(values: List<Self>) -> Int\n}}\n\ninterface Labeled: Show\n\nfn f(a: Int) -> Nil {{\n  {line}\n  assert a == 1\n}}\n"
     )
 }
 

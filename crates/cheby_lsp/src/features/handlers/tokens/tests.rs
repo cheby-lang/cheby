@@ -233,7 +233,7 @@ type Shape {
 }
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 const origin: Point = Point { x: 0, y: 0 }
@@ -290,7 +290,8 @@ fn clean_file_gives_each_kind() {
             "11:9 Float type defaultLibrary",
             "14:10 Named interface declaration",
             "15:5 name method declaration",
-            "15:10 Self typeParameter",
+            "15:10 value parameter declaration",
+            "15:17 Self typeParameter",
             "18:6 origin variable declaration",
             "18:14 Point struct",
             // A record's constructor is the record.

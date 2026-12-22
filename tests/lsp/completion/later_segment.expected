@@ -147,7 +147,7 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "pub interface Sink {\n  fn write_bytes(Self, bytes::Bytes) -> Result<Nil, io::Error>\n}",
+      "detail": "pub interface Sink {\n  fn write_bytes(sink: Self, data: bytes::Bytes) -> Result<Nil, io::Error>\n}",
       "documentation": {
         "kind": "markdown",
         "value": "A stream that bytes are written to. `write_bytes(sink, data)` writes all of `data`.\n`file::File`, `net::Connection` and the standard-stream handles satisfy it through their\nmodules' `write_bytes` (D-1062, D-1071)."
@@ -173,7 +173,7 @@
       }
     },
     {
-      "detail": "pub interface Source {\n  fn read_bytes(Self, Int) -> Result<Option<bytes::Bytes>, io::Error>\n}",
+      "detail": "pub interface Source {\n  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, io::Error>\n}",
       "documentation": {
         "kind": "markdown",
         "value": "A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the\nstream, at most `limit` of them, or `Ok(None)` at its end. `file::File`, `net::Connection` and\nthe standard-stream handles satisfy it through their modules' `read_bytes` (D-1062, D-1071)."
@@ -239,7 +239,7 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "pub interface Sink {\n  fn write_bytes(Self, bytes::Bytes) -> Result<Nil, io::Error>\n}",
+      "detail": "pub interface Sink {\n  fn write_bytes(sink: Self, data: bytes::Bytes) -> Result<Nil, io::Error>\n}",
       "documentation": {
         "kind": "markdown",
         "value": "A stream that bytes are written to. `write_bytes(sink, data)` writes all of `data`.\n`file::File`, `net::Connection` and the standard-stream handles satisfy it through their\nmodules' `write_bytes` (D-1062, D-1071)."
@@ -265,7 +265,7 @@
       }
     },
     {
-      "detail": "pub interface Source {\n  fn read_bytes(Self, Int) -> Result<Option<bytes::Bytes>, io::Error>\n}",
+      "detail": "pub interface Source {\n  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, io::Error>\n}",
       "documentation": {
         "kind": "markdown",
         "value": "A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the\nstream, at most `limit` of them, or `Ok(None)` at its end. `file::File`, `net::Connection` and\nthe standard-stream handles satisfy it through their modules' `read_bytes` (D-1062, D-1071)."
@@ -296,7 +296,7 @@
 == src/main.cheby:15:17 apply Source
 {
   "item": {
-    "detail": "pub interface Source {\n  fn read_bytes(Self, Int) -> Result<Option<bytes::Bytes>, io::Error>\n}",
+    "detail": "pub interface Source {\n  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, io::Error>\n}",
     "documentation": {
       "kind": "markdown",
       "value": "A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the\nstream, at most `limit` of them, or `Ok(None)` at its end. `file::File`, `net::Connection` and\nthe standard-stream handles satisfy it through their modules' `read_bytes` (D-1062, D-1071)."

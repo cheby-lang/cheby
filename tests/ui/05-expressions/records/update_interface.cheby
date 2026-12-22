@@ -4,7 +4,7 @@
 //! Before E0058 here the body left THIR with no diagnostic.
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 type Rec {

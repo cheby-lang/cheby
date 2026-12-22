@@ -290,8 +290,25 @@ pub struct InterfaceDef {
 /// A function of an interface. `Self` is `ParamIdx` 0.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct InterfaceFnSig {
-    pub params: Box<[Ty]>,
+    /// The parameters with the names the interface gives them (D-2572).
+    /// Satisfaction compares the types only (D-020).
+    pub params: Box<[ParamSig]>,
     pub ret: Ty,
+}
+
+impl InterfaceFnSig {
+    /// The parameters' types, in order.
+    pub fn param_tys(&self) -> impl ExactSizeIterator<Item = Ty> + '_ {
+        self.params.iter().map(|p| p.ty)
+    }
+
+    /// Whether `self` and `other` have the same types, whatever their
+    /// parameters' names: two interfaces that require one function with
+    /// different names require the same function (D-2810).
+    #[must_use]
+    pub fn same_types(&self, other: &Self) -> bool {
+        self.ret == other.ret && self.param_tys().eq(other.param_tys())
+    }
 }
 
 /// One item of a module's interface.

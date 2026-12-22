@@ -3,13 +3,13 @@
 //! per interface, in the interfaces' order.
 
 interface Shape {
-  fn area(Self) -> Float
-  fn perimeter(Self) -> Float
+  fn area(shape: Self) -> Float
+  fn perimeter(shape: Self) -> Float
 }
 
 interface Named {
-  fn name(Self) -> String
-  fn tag(Self) -> String
+  fn name(value: Self) -> String
+  fn tag(value: Self) -> String
 }
 
 type Cube {

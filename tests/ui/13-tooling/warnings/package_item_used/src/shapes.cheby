@@ -5,7 +5,7 @@ type Shape {
 }
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 const default_side: Float = 2.0

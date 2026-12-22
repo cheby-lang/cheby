@@ -367,11 +367,11 @@ const WRAPPED: &str = "//! Keys through an interface.
 import std::context
 
 pub interface Wrap {
-  fn key(Self) -> context::Key<Self>
+  fn key(value: Self) -> context::Key<Self>
 }
 
 pub interface Boxed {
-  fn key(Self) -> context::Key<context::Key<Int>>
+  fn key(value: Self) -> context::Key<context::Key<Int>>
 }
 
 fn direct(base: context::Key<Int>) -> context::Key<context::Key<Int>> {
@@ -410,7 +410,7 @@ const NO_SELF: &str = "//! An interface function without `Self` in a parameter.
 import std::context
 
 pub interface NoSelf {
-  fn key(Int) -> context::Key<Int>
+  fn key(default: Int) -> context::Key<Int>
 }
 
 fn no_self<T: NoSelf>(x: T) -> Int {
@@ -428,11 +428,11 @@ const OWN_KEYS: &str = "//! A user's own keys, which satisfy the interface.
 import app::mykeys
 
 pub interface Wrap {
-  fn key(Self) -> mykeys::Key<Self>
+  fn key(value: Self) -> mykeys::Key<Self>
 }
 
 pub interface Boxed {
-  fn key(Self) -> mykeys::Key<mykeys::Key<Int>>
+  fn key(value: Self) -> mykeys::Key<mykeys::Key<Int>>
 }
 
 fn direct(base: mykeys::Key<Int>) -> mykeys::Key<mykeys::Key<Int>> {
@@ -574,7 +574,7 @@ pub fn body() -> tags::Tag<Int> {
 }
 
 interface Wrap {
-  fn make(Self) -> tags::Tag<Self>
+  fn make(value: Self) -> tags::Tag<Self>
 }
 
 fn direct(base: tags::Tag<Int>) -> tags::Tag<tags::Tag<Int>> {
@@ -635,7 +635,7 @@ pub fn value() -> fn(Int) -> context::Key<Int> {
 }
 
 interface Wrap {
-  fn key(Self) -> context::Key<Self>
+  fn key(value: Self) -> context::Key<Self>
 }
 
 fn direct(base: context::Key<Int>) -> context::Key<context::Key<Int>> {

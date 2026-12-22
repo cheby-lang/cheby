@@ -6,7 +6,7 @@
 import std::io
 
 interface Notifier: Show {
-  fn notify(Self, String) -> String
+  fn notify(notifier: Self, message: String) -> String
 }
 
 type Pager {

@@ -6,7 +6,7 @@
 import std::context
 
 interface Wrap {
-  fn key(Self) -> context::Key<Self>
+  fn key(value: Self) -> context::Key<Self>
 }
 
 fn generic<T: Wrap>(x: T) -> context::Key<T> {

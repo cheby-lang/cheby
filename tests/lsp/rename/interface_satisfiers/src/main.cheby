@@ -8,13 +8,13 @@ import app::label
 import app::point
 
 interface Display {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
   // ^ rename render
-  fn width(Self) -> Int
+  fn width(value: Self) -> Int
 }
 
 interface Boxed: Display {
-  fn border(Self) -> String
+  fn border(value: Self) -> String
 }
 
 fn shown<T: Display>(x: T) -> String {

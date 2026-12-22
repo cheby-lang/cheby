@@ -706,7 +706,7 @@ fn unclosed_case_or_interface_body_keeps_later_functions() {
     let case = "fn main(x: Int) -> Int {\n  case x {\n    1 => 2\n    _ => 3\n\nfn helper(a: Int, b: Int) -> Int {\n  a + b\n}\n\nfn other() -> Int {\n  1\n}\n";
     assert_eq!(codes_of(case), ["E0015"]);
     assert_eq!(top_level(case), [FN_DECL, FN_DECL, FN_DECL]);
-    let interface = "interface Show {\n  fn show(Self) -> String\n\nfn helper(a: Int, b: Int) -> Int {\n  a + b\n}\n";
+    let interface = "interface Show {\n  fn show(value: Self) -> String\n\nfn helper(a: Int, b: Int) -> Int {\n  a + b\n}\n";
     assert_eq!(codes_of(interface), ["E0015"]);
     assert_eq!(top_level(interface), [INTERFACE_DECL, FN_DECL]);
     assert_eq!(count(interface, INTERFACE_FN), 1);
@@ -740,7 +740,7 @@ fn local_functions_in_column_one_stay_local_when_closed() {
     assert_ok(text);
     assert_eq!(top_level(text), [FN_DECL]);
     assert_eq!(count(text, LOCAL_FN), 1);
-    let interface = "interface Show {\nfn show(Self) -> String\n}\n";
+    let interface = "interface Show {\nfn show(value: Self) -> String\n}\n";
     assert_ok(interface);
     assert_eq!(count(interface, INTERFACE_FN), 1);
 }
@@ -1280,7 +1280,7 @@ fn the_wildcard_rest_help_carries_its_edit() {
 fn generic_interface_is_one_error() {
     // D-165: the type parameters are reported once and the body still
     // parses.
-    let text = "interface Into<T> {\n  fn into(Self) -> T\n}\n\nfn main() {}\n";
+    let text = "interface Into<T> {\n  fn into(value: Self) -> T\n}\n\nfn main() {}\n";
     assert_eq!(codes_of(text), ["E0013"]);
     assert_eq!(top_level(text), [INTERFACE_DECL, FN_DECL]);
     assert_eq!(count(text, INTERFACE_FN), 1);

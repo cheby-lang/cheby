@@ -12,7 +12,7 @@ pub type Option {
 
 /// An interface for a generic bound.
 pub interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 /// A constant.

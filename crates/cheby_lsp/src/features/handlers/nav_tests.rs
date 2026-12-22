@@ -313,7 +313,7 @@ fn links_carry_the_origin_and_the_declaration() {
 fn declaration_and_type_definition() {
     let case = Case::new("decl", MAIN);
     // `add` satisfies `Add`, so its declaration is `Add`'s function.
-    let (line, col) = in_std("ops", "add(Self");
+    let (line, col) = in_std("ops", "add(a: Self");
     assert_eq!(
         case.run(declaration, false, case.at("shapes.cheby", 8, 8)),
         [format!(
@@ -522,7 +522,7 @@ fn main() {
     };
     assert_eq!(
         at("compare(1, 2)"),
-        [std_range("ops", "compare(Self", "compare".len())]
+        [std_range("ops", "compare(a: Self", "compare".len())]
     );
     assert_eq!(
         at("show([1])"),
@@ -547,7 +547,7 @@ import app::shapes
 
 /// Summed in this module only.
 priv interface Summed {
-  fn add(Self, Self) -> Self
+  fn add(a: Self, b: Self) -> Self
 }
 
 fn main() {
@@ -582,7 +582,7 @@ fn main() {
         .map(|p| name(p.iface))
         .collect();
     assert_eq!(shared, ["Add"]);
-    let (line, col) = in_std("ops", "add(Self");
+    let (line, col) = in_std("ops", "add(a: Self");
     assert_eq!(
         case.run(declaration, false, case.at("shapes.cheby", 8, 8)),
         [format!(
@@ -602,7 +602,7 @@ fn declaration_skips_unnameable_interfaces() {
 
 /// Measured.
 priv interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 /// A rope.
@@ -635,6 +635,6 @@ fn main() {
     let (line, col) = position(shapes, "size(r: Rope");
     assert_eq!(
         case.run(declaration, false, case.at("shapes.cheby", line, col)),
-        [place("size(Self")]
+        [place("size(value: Self")]
     );
 }

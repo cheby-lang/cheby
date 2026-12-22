@@ -1,8 +1,8 @@
 error[E0064]: `dyn Shape` is not allowed: `scale` uses `Self` other than as its first parameter
   --> tests/ui/08-interfaces/dyn/not_object_safe.cheby:11:23
    |
-8  |   fn scale(Self, Float) -> Self
-   |      ----- `fn scale(Self, Float) -> Self`
+8  |   fn scale(shape: Self, factor: Float) -> Self
+   |      ----- `fn scale(shape: Self, factor: Float) -> Self`
 ...
 11 | pub fn area_of(shape: dyn Shape) -> Float {
    |                       ^^^^^^^^^ `dyn Shape` written here

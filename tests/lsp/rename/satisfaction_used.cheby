@@ -3,7 +3,7 @@
 //! `Square: Area`, so renaming `area` is refused, naming the interface.
 
 interface Area {
-  fn area(Self) -> Int
+  fn area(shape: Self) -> Int
 }
 
 type Square {

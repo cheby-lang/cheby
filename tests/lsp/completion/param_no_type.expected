@@ -44,7 +44,7 @@
     "Option | Enum | pub exposed type Option<T> {\n  Some(T),\n  None,\n}",
     "Order | Enum | pub exposed type Order {\n  Less,\n  Equal,\n  Greater,\n}",
     "Result | Enum | pub exposed type Result<T, E> {\n  Ok(T),\n  Err(E),\n}",
-    "Show | Interface | pub interface Show {\n  fn show(Self) -> String\n}",
+    "Show | Interface | pub interface Show {\n  fn show(value: Self) -> String\n}",
     "String | Struct | type String",
     "U16 | Struct | type U16",
     "U32 | Struct | type U32",

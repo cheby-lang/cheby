@@ -80,7 +80,8 @@ impl<'r> Reader<'r, '_> {
         format!("{segment}::{name}")
     }
 
-    /// `fn name(Self, Float) -> Self` for interface function `def`.
+    /// `fn name(shape: Self, factor: Float) -> Self` for interface function
+    /// `def`, with the interface's names (D-2572).
     fn fn_text(&self, def: DefId) -> String {
         let Some(sig) = self.fn_sig(def) else {
             return format!("fn {}", self.name(def));
@@ -92,12 +93,17 @@ impl<'r> Reader<'r, '_> {
         });
         let generics = Generics { params };
         let cx = self.input.display_cx(self.own, Some(&generics));
-        let ty = self.input.globals.types.func(sig.params.clone(), sig.ret);
-        let text = display(ty, &cx);
+        let names = &self.input.globals.names;
+        let params: Vec<String> = sig
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", names.get(p.name), display(p.ty, &cx)))
+            .collect();
         format!(
-            "fn {}{}",
+            "fn {}({}) -> {}",
             self.name(def),
-            text.strip_prefix("fn").unwrap_or(&text)
+            params.join(", "),
+            display(sig.ret, &cx)
         )
     }
 
@@ -164,14 +170,14 @@ pub(crate) fn check_object_safe(
         let Some(sig) = r.fn_sig(f) else {
             continue;
         };
-        if !sig.params.iter().any(|&p| has_self(input, p)) {
+        if !sig.param_tys().any(|p| has_self(input, p)) {
             continue;
         }
         let first_ok = sig
             .params
             .first()
-            .is_some_and(|&p| matches!(types.kind(p), TyKind::Param(param) if *param == SELF));
-        let rest_ok = sig.params.iter().skip(1).all(|&p| !has_self(input, p));
+            .is_some_and(|p| matches!(types.kind(p.ty), TyKind::Param(param) if *param == SELF));
+        let rest_ok = sig.param_tys().skip(1).all(|p| !has_self(input, p));
         if !(first_ok && rest_ok && !has_self(input, sig.ret)) {
             offending.push(f);
         }
@@ -255,7 +261,7 @@ pub(crate) fn check_interface_decls(
             let Some(sig) = r.fn_sig(f) else {
                 continue;
             };
-            if sig.params.iter().any(|&p| has_self(input, p)) {
+            if sig.param_tys().any(|p| has_self(input, p)) {
                 continue;
             }
             if let Some(f_span) = f_item.span {
@@ -390,9 +396,9 @@ fn embedding_conflicts(
             let name = name_of(f);
             let clash = inherited.iter().copied().find(|&g| {
                 name_of(g) == name
-                    && r.fn_sig(g).is_some()
-                    && r.fn_sig(f).is_some()
-                    && r.fn_sig(g) != r.fn_sig(f)
+                    && r.fn_sig(g)
+                        .zip(r.fn_sig(f))
+                        .is_some_and(|(a, b)| !a.same_types(b))
             });
             if let (Some(g), Some(name)) = (clash, name)
                 && !reported.contains(&name)

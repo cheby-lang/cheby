@@ -390,6 +390,11 @@ impl<'a> Input<'a> {
         self.current_range().slice(self.text).unwrap_or_default()
     }
 
+    /// The source text of `range`, or `""` if it is out of bounds.
+    pub(super) fn text_of(&self, range: cheby_diag::TextRange) -> &'a str {
+        range.slice(self.text).unwrap_or_default()
+    }
+
     pub(super) fn push_mode(&mut self, mode: NlMode) {
         self.modes.push(mode);
         self.invalidate();

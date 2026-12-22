@@ -6,7 +6,7 @@
 import std::io
 
 interface Area {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Square {

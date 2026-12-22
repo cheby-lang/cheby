@@ -15,5 +15,5 @@ True : Bool
 > under(2)
 False : Bool
 > interface Named {
-.   fn name(Self) -> String
+.   fn name(value: Self) -> String
 . }

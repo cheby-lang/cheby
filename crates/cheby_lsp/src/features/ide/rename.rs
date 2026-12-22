@@ -1409,9 +1409,9 @@ fn shared_import(index: Index<'_>, entry: &SymbolEntry, old: &str) -> Result<(),
     )))
 }
 
-/// A parameter of a function with no body, an `@external` one: no body
-/// names it, so its one occurrence is its name in the signature
-/// (D-1717).
+/// A parameter of a function with no body, an `@external` one or an
+/// interface's: no body names it, so its one occurrence is its name in the
+/// signature (D-1717, D-2811).
 struct BodilessParam {
     /// The name's token.
     range: TextRange,
@@ -1458,10 +1458,10 @@ fn bodiless_param(
     let Some(list) = param.parent().filter(|node| node.kind() == K::PARAM_LIST) else {
         return Ok(None);
     };
-    let Some(decl) = list
-        .parent()
-        .filter(|node| node.kind() == K::FN_DECL && node.first_child_of_kind(K::BLOCK).is_none())
-    else {
+    let Some(decl) = list.parent().filter(|node| {
+        node.kind() == K::INTERFACE_FN
+            || (node.kind() == K::FN_DECL && node.first_child_of_kind(K::BLOCK).is_none())
+    }) else {
         return Ok(None);
     };
     let range = token.text_range();

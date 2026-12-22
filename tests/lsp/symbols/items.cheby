@@ -27,8 +27,8 @@ pub type Pair = (Int, Int)
 pub const limit: Int = 10
 
 pub interface Describe {
-  fn describe(Self) -> String
-  fn tag(Self) -> Int
+  fn describe(value: Self) -> String
+  fn tag(value: Self) -> Int
 }
 
 fn main() {

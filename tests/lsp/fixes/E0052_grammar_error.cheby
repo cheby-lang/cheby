@@ -4,7 +4,7 @@
 //! the code reads no text of the file, so no fix is offered (D-1347).
 
 pub interface Describe {
-  fn describe(Self) -> String
+  fn describe(value: Self) -> String
 }
 
 pub fn label(item: Describe) -> String {

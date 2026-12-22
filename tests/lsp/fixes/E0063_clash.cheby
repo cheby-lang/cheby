@@ -4,7 +4,7 @@
 //! disabled, with E0063's help (D-045).
 
 interface Area {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Round {

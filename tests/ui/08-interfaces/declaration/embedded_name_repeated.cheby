@@ -4,8 +4,8 @@
 //! functions it inherits by embedding (§8.1).
 
 pub interface Describe: Show {
-  fn show(Self) -> String
-  fn describe(Self) -> String
+  fn show(value: Self) -> String
+  fn describe(value: Self) -> String
 }
 
 fn main() {}

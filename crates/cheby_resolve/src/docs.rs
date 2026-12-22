@@ -105,8 +105,8 @@ type Point {
 /// Can be sized.
 interface Sized {
   /// The size.
-  fn size(Self) -> Int
-  fn other(Self) -> Int
+  fn size(value: Self) -> Int
+  fn other(value: Self) -> Int
 }
 
 /// Checks addition.

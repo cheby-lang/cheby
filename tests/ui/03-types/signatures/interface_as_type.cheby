@@ -4,7 +4,7 @@
 //! `dyn` value, or a value of a bounded type parameter.
 
 pub interface Describe {
-  fn describe(Self) -> String
+  fn describe(value: Self) -> String
 }
 
 pub fn label(item: Describe) -> String {

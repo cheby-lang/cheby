@@ -1,8 +1,8 @@
 //! The `Shape` interface, which embeds `Show`.
 
 pub interface Shape: Show {
-  fn area(Self) -> Int
-  fn scaled(Self, Int) -> Int
+  fn area(shape: Self) -> Int
+  fn scaled(shape: Self, factor: Int) -> Int
 }
 
 /// The area of `s` through the bound, whatever `S` is.

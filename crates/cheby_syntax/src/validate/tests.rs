@@ -71,7 +71,7 @@ fn rendered(text: &str) -> String {
 #[test]
 fn doc_comments_must_document_something() {
     ok(
-        "/// Doc.\n@inline\nfn f() {}\n/// T.\ntype T {\n  /// A.\n  A,\n}\ntype R {\n  /// Field.\n  x: Int,\n}\ninterface I {\n  /// F.\n  fn f(Self)\n}\n/// C.\nconst c: Int = 1\n/// Test.\ntest \"t\" {}\n",
+        "/// Doc.\n@inline\nfn f() {}\n/// T.\ntype T {\n  /// A.\n  A,\n}\ntype R {\n  /// Field.\n  x: Int,\n}\ninterface I {\n  /// F.\n  fn f(value: Self)\n}\n/// C.\nconst c: Int = 1\n/// Test.\ntest \"t\" {}\n",
     );
     reports(
         &in_fn("  /// Not here.\n  1"),

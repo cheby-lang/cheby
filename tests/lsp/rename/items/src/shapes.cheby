@@ -14,7 +14,7 @@ pub type Id {
 
 /// What has a heft.
 pub interface Sized {
-  fn heft(Self) -> Int
+  fn heft(value: Self) -> Int
 }
 
 /// The heft of a point, which makes it `Sized`.

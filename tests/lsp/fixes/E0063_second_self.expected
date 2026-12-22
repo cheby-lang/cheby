@@ -53,8 +53,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        470,
-        470
+        483,
+        483
       ],
       "uri": "src/main.cheby"
     },
@@ -121,8 +121,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        562,
-        562
+        575,
+        575
       ],
       "uri": "src/main.cheby"
     },

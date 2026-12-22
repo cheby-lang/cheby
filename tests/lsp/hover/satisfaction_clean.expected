@@ -5,7 +5,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub interface Twice: Show {\n  fn twice(Self) -> Self\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by 1 type of the package.\n\n---\n\nWhat doubles."
+    "value": "```cheby\npub interface Twice: Show {\n  fn twice(value: Self) -> Self\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by 1 type of the package.\n\n---\n\nWhat doubles."
   },
   "range": {
     "end": {
@@ -23,7 +23,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub interface Shape {\n  fn show(Self) -> String\n  fn area(Self) -> Float\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by no loaded type.\n\n---\n\nWhat shows and has an area."
+    "value": "```cheby\npub interface Shape {\n  fn show(shape: Self) -> String\n  fn area(shape: Self) -> Float\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by no loaded type.\n\n---\n\nWhat shows and has an area."
   },
   "range": {
     "end": {
@@ -41,7 +41,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub interface Sized {\n  fn size(Self) -> Int\n  fn label(Self) -> String\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by 1 type of the package.\n\n---\n\nWhat has a size and a label."
+    "value": "```cheby\npub interface Sized {\n  fn size(value: Self) -> Int\n  fn label(value: Self) -> String\n}\n```\n\n---\n\nDefined in `lsp_test`.\n\nSatisfied by 1 type of the package.\n\n---\n\nWhat has a size and a label."
   },
   "range": {
     "end": {

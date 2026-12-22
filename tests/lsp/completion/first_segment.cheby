@@ -10,7 +10,7 @@
 import std::ops
 
 interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 fn order(a: Int, b: Int) -> Bool {

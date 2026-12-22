@@ -497,7 +497,7 @@ fn a_plain_client_gets_changes() {
 
 /// A function whose satisfaction nothing uses.
 const AREA: &str = "interface Area {
-  fn area(Self) -> Int
+  fn area(shape: Self) -> Int
 }
 
 type Square { Square(Int) }

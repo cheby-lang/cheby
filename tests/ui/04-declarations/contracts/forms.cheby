@@ -57,7 +57,7 @@ type Range {
   invariant range => range.low <= range.high as "an empty range"
 
 pub interface Area {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
     ensures area => area >= 0.0
 }
 

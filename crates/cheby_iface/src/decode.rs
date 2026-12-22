@@ -467,7 +467,7 @@ enum RawSig<'a> {
         fns: Vec<(&'a str, RawSig<'a>)>,
     },
     InterfaceFn {
-        params: Vec<RawTy>,
+        params: Vec<(&'a str, RawTy)>,
         ret: RawTy,
     },
     Test,
@@ -1075,7 +1075,12 @@ impl<'a> Reader<'a> {
                 RawSig::Interface { embeds, fns }
             }
             SIG_INTERFACE_FN => {
-                let params = self.tys()?;
+                let count = self.u32()?;
+                let mut params = Vec::new();
+                for _ in 0..count {
+                    let name = self.str()?;
+                    params.push((name, self.ty()?));
+                }
                 RawSig::InterfaceFn {
                     params,
                     ret: self.ty()?,
@@ -1318,6 +1323,19 @@ impl Resolver<'_, '_> {
         self.globals.names.intern(text)
     }
 
+    /// A function's or an interface function's parameters, with their names.
+    fn params(&self, params: &[(&str, RawTy)]) -> Result<Box<[ParamSig]>, DecodeError> {
+        params
+            .iter()
+            .map(|&(name, ty)| {
+                Ok(ParamSig {
+                    name: self.name(name),
+                    ty: self.ty(ty)?,
+                })
+            })
+            .collect()
+    }
+
     fn generics(&self, generics: &RawGenerics<'_>) -> Result<Generics, DecodeError> {
         let mut params = IndexVec::new();
         for (name, bounds) in generics {
@@ -1471,15 +1489,7 @@ impl Resolver<'_, '_> {
                 reach,
             } => ItemSig::Fn(FnSig {
                 generics: self.generics(generics)?,
-                params: params
-                    .iter()
-                    .map(|(name, ty)| {
-                        Ok(ParamSig {
-                            name: self.name(name),
-                            ty: self.ty(*ty)?,
-                        })
-                    })
-                    .collect::<Result<_, DecodeError>>()?,
+                params: self.params(params)?,
                 ret: self.ty(*ret)?,
                 clamped: clamped.as_slice().into(),
                 initializer: initializer.map(|constructor| self.name(constructor)),
@@ -1540,7 +1550,7 @@ impl Resolver<'_, '_> {
                 fns: self.numbering.children_of(index),
             }),
             RawSig::InterfaceFn { params, ret } => ItemSig::InterfaceFn(InterfaceFnSig {
-                params: self.tys(params)?,
+                params: self.params(params)?,
                 ret: self.ty(*ret)?,
             }),
             RawSig::Test => ItemSig::Test,

@@ -2,8 +2,8 @@
 //! E0063's stubs with a type error in another function.
 
 interface Area {
-  fn area(Self) -> Float
-  fn scale(Self, Float) -> Self
+  fn area(shape: Self) -> Float
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 type Square {
