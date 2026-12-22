@@ -1,0 +1,161 @@
+//! Tests that the prototypes decode as `std::json` does: the same values,
+//! the same decode errors in the same order, and the same syntax errors.
+
+import std::json
+import std::json::decode
+import std::list
+
+import json_spike::a
+import json_spike::b
+
+type Point {
+  x: Int,
+  y: Int,
+}
+
+fn std_point() -> decode::Decoder<Point> {
+  use x <- decode::field("x", decode::int())
+  use y <- decode::field("y", decode::int())
+  decode::success(Point { x, y })
+}
+
+fn a_point() -> a::Decoder<Point> {
+  use x <- a::field("x", a::int())
+  use y <- a::field("y", a::int())
+  a::success(Point { x, y })
+}
+
+fn b_point() -> b::Decoder<Point> {
+  b::object2(fn(x, y) { Point { x, y } }, b::field("x", b::int()), b::field("y", b::int()))
+}
+
+/// Checks each text with all three decoders of a list of points.
+fn agree(texts: List<String>) {
+  list::each(texts, fn(text) {
+    let expected = json::parse(text, decode::list(std_point()))
+    assert a::parse(text, a::list(a_point())) == expected as "A on {text}"
+    assert a::parse_spans(text, a::list(a_point())) == expected as "A's spans on {text}"
+    assert b::parse(text, b::list(b_point())) == expected as "B on {text}"
+  })
+}
+
+test "the prototypes read points as std does" {
+  agree([
+    r#"[{"x": 1, "y": 2}]"#,
+    r#"[{"y": 2, "x": 1}, {"x": 3, "y": 4}]"#,
+    r#"[{"z": [1, {"q": null}], "x": 1, "w": "s", "y": 2}]"#,
+    r#"[{"x": 1, "y": 2, "x": 3}]"#,
+    r#"[{"x": "bad", "y": 2, "x": 3}]"#,
+    r#"[{"x": 1, "y": 2, "y": "bad"}]"#,
+    r#"[{"x": 1}]"#,
+    r#"[{}]"#,
+    r#"[{"x": "1", "y": null}]"#,
+    r#"[[1, 2], 3, null]"#,
+    r#"[{"x": 1, "y": 2}, {"x": true, "y": 2}, {"y": [], "x": 9007199254740993}]"#,
+    r#"[{"\u0078": 1, "y": 2}]"#,
+    r#"[{"x": 1.5, "y": -0}]"#,
+    "[]",
+    r#"  [ { "x" : 1 , "y" : 2 } ]  "#,
+  ])
+}
+
+test "the prototypes report syntax errors where std does" {
+  agree([
+    r#"[{"x": 1"#,
+    r#"[{"x": 1,}]"#,
+    r#"[{"x" 1}]"#,
+    r#"[{"x": 1, "y": 2}] x"#,
+    r#"[{"y": 2, "z": [1, }, "x": 1}]"#,
+    r#"[{"x": 01, "y": 2}]"#,
+    r#"[{"x": 1, "y": tru}]"#,
+    r#"[{"x": "\ud800", "y": 2}]"#,
+    "",
+  ])
+}
+
+fn std_shape() -> decode::Decoder<Float> {
+  use kind <- decode::then(decode::field("type", decode::string(), decode::success))
+  case kind {
+    "circle" => decode::field("radius", decode::float(), decode::success)
+    "square" => decode::field("side", decode::float(), decode::success)
+    _ => decode::failure(0.0, "Shape")
+  }
+}
+
+fn a_shape() -> a::Decoder<Float> {
+  use kind <- a::then(a::field("type", a::string(), a::success))
+  case kind {
+    "circle" => a::field("radius", a::float(), a::success)
+    "square" => a::field("side", a::float(), a::success)
+    _ => a::failure(0.0, "Shape")
+  }
+}
+
+test "a field that depends on an earlier one reads as std does in A" {
+  let texts = [
+    r#"[{"type": "circle", "radius": 1.5}]"#,
+    r#"[{"radius": 1.5, "type": "circle"}]"#,
+    r#"[{"type": "square", "side": 2}]"#,
+    r#"[{"type": "star"}]"#,
+    r#"[{"type": 3}]"#,
+    r#"[{"type": "circle", "side": 1}]"#,
+    r#"[1]"#,
+  ]
+  list::each(texts, fn(text) {
+    let expected = json::parse(text, decode::list(std_shape()))
+    assert a::parse(text, a::list(a_shape())) == expected as "A on {text}"
+    assert a::parse_spans(text, a::list(a_shape())) == expected as "A's spans on {text}"
+  })
+}
+
+fn std_tags() -> decode::Decoder<(List<String>, Option<Int>)> {
+  use tags <- decode::optional_field("tags", [], decode::list(decode::string()))
+  use born <- decode::optional_field("born", None, decode::optional(decode::int()))
+  decode::success((tags, born))
+}
+
+fn a_tags() -> a::Decoder<(List<String>, Option<Int>)> {
+  use tags <- a::optional_field("tags", [], a::list(a::string()))
+  use born <- a::optional_field("born", None, a::optional(a::int()))
+  a::success((tags, born))
+}
+
+fn b_tags() -> b::Decoder<(List<String>, Option<Int>)> {
+  let tags_decoder = b::list(b::string())
+  let born_decoder = b::optional(b::int())
+  b::object2(
+    fn(tags, born) { (tags, born) },
+    b::optional_field("tags", [], tags_decoder),
+    b::optional_field("born", None, born_decoder),
+  )
+}
+
+test "optional fields read as std's" {
+  let texts = [
+    r"{}",
+    r#"{"tags": null}"#,
+    r#"{"born": null, "tags": ["a", "b"]}"#,
+    r#"{"born": 1920}"#,
+    r#"{"born": "x", "tags": [1, "a", 2]}"#,
+    r#"[]"#,
+  ]
+  list::each(texts, fn(text) {
+    let expected = json::parse(text, std_tags())
+    assert a::parse(text, a_tags()) == expected as "A on {text}"
+    assert b::parse(text, b_tags()) == expected as "B on {text}"
+  })
+}
+
+test "B over a tree decodes as decode_value does" {
+  let texts = [
+    r#"[{"x": 1, "y": 2}, {"y": 4, "x": 3}]"#,
+    r#"[{"x": "bad", "y": 2, "x": 3}]"#,
+    r#"[{"x": 1}, {"x": true, "y": [1]}]"#,
+    r#"{"x": 1}"#,
+  ]
+  list::each(texts, fn(text) {
+    let assert Ok(document) = json::parse_value(text)
+    let expected = json::decode_value(document, decode::list(std_point()))
+    assert b::decode_value(document, b::list(b_point())) == expected as "B on {text}"
+  })
+}

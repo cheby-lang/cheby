@@ -1,0 +1,350 @@
+//! The spike of F3.1: cheby-compare's `json_roundtrip` with each decoder
+//! that D-2566 asks to measure.
+//!
+//! The arguments are the variant, the path of the input file, the number
+//! of repetitions and, optionally, `decode` to leave out the encoding.
+//! Each repetition decodes the whole file into records, adds up a few
+//! aggregates, keeps the active records with a changed score and a new
+//! total, and writes them as compact JSON with `std::json`'s encoders,
+//! which every variant shares. The output is cheby-compare's eight lines.
+//!
+//! The variants differ only in how the records are decoded:
+//!
+//! - `std`: `json::parse` with today's decoders, cheby-compare's program.
+//! - `a`: prototype A, the same `use` chains read in one pass.
+//! - `a-spans`: prototype A with every member of every object kept first.
+//! - `b`: prototype B, `object2`, `object3` and `object7`.
+//! - `value-std`: `json::decode_value` today, over a `json::Value` that
+//!   `json::parse_value` read once before the repetitions.
+//! - `value-std-text`: `json::parse_value` then `json::decode_value` in
+//!   every repetition, the way through a `Value` from text today.
+//! - `value-b-tree`: prototype B over the same `Value`.
+//! - `value-b-text`: the `Value` written with `json::to_string`, then read
+//!   with prototype B, which is `decode_value` through text.
+//! - `value-a-text`: the same with prototype A.
+
+import std::bytes
+import std::env
+import std::int
+import std::io
+import std::json
+import std::json::decode
+import std::list
+import std::u32
+
+import json_spike::a
+import json_spike::b
+
+const fnv_offset: U32 = 2_166_136_261
+
+const fnv_prime: U32 = 16_777_619
+
+type Address {
+  street: String,
+  city: String,
+  zip: Int,
+}
+
+type Entry {
+  day: Int,
+  amount: Int,
+}
+
+type Record {
+  id: Int,
+  name: String,
+  active: Bool,
+  score: Int,
+  tags: List<String>,
+  address: Address,
+  history: List<Entry>,
+}
+
+/// The aggregates over every repetition so far, and the hash of the last output.
+type Totals {
+  records: Int,
+  active: Int,
+  score_sum: Int,
+  tags: Int,
+  history: Int,
+  amount_sum: Int,
+  output_bytes: Int,
+  hash: U32,
+}
+
+fn main() {
+  let assert [variant, path, reps_text, ..rest] = env::args()
+  let assert Ok(reps) = int::parse(reps_text)
+  let assert Ok(text) = io::read_file(path)
+  let encode = rest != ["decode"]
+  let decoder = decoder_of(variant, text)
+  let start = Totals {
+    records: 0,
+    active: 0,
+    score_sum: 0,
+    tags: 0,
+    history: 0,
+    amount_sum: 0,
+    output_bytes: 0,
+    hash: fnv_offset,
+  }
+  let totals = repeat(text, decoder, encode, reps, start)
+  io::println("records {totals.records}")
+  io::println("active {totals.active}")
+  io::println("score_sum {totals.score_sum}")
+  io::println("tags {totals.tags}")
+  io::println("history {totals.history}")
+  io::println("amount_sum {totals.amount_sum}")
+  io::println("output_bytes {totals.output_bytes}")
+  io::println("output_fnv1a {totals.hash}")
+}
+
+/// The function that decodes the records of the text for `variant`.
+fn decoder_of(variant: String, text: String) -> fn(String) -> List<Record> {
+  case variant {
+    "std" => fn(input) {
+      let assert Ok(records) = json::parse(input, decode::list(std_record()))
+      records
+    }
+    "a" => fn(input) {
+      let assert Ok(records) = a::parse(input, a::list(a_record()))
+      records
+    }
+    "a-spans" => fn(input) {
+      let assert Ok(records) = a::parse_spans(input, a::list(a_record()))
+      records
+    }
+    "b" => {
+      let records_decoder = b::list(b_record())
+      fn(input) {
+        let assert Ok(records) = b::parse(input, records_decoder)
+        records
+      }
+    }
+    _ => value_decoder(variant, text)
+  }
+}
+
+/// The decoders of the variants that start from a `json::Value`.
+fn value_decoder(variant: String, text: String) -> fn(String) -> List<Record> {
+  let assert Ok(document) = json::parse_value(text)
+  case variant {
+    "value-std" => fn(_) {
+      let assert Ok(records) = json::decode_value(document, decode::list(std_record()))
+      records
+    }
+    "value-std-text" => fn(input) {
+      let assert Ok(parsed) = json::parse_value(input)
+      let assert Ok(records) = json::decode_value(parsed, decode::list(std_record()))
+      records
+    }
+    "value-b-tree" => {
+      let records_decoder = b::list(b_record())
+      fn(_) {
+        let assert Ok(records) = b::decode_value(document, records_decoder)
+        records
+      }
+    }
+    "value-b-text" => {
+      let records_decoder = b::list(b_record())
+      fn(_) {
+        let assert Ok(records) = b::parse(json::to_string(document), records_decoder)
+        records
+      }
+    }
+    "value-a-text" => fn(_) {
+      let assert Ok(records) = a::decode_value(document, a::list(a_record()))
+      records
+    }
+    _ => panic as "unknown variant"
+  }
+}
+
+/// Runs `reps` round trips of `text`, one after another.
+fn repeat(
+  text: String,
+  decoder: fn(String) -> List<Record>,
+  encode: Bool,
+  reps: Int,
+  totals: Totals,
+) -> Totals {
+  case reps {
+    0 => totals
+    _ => repeat(
+      text,
+      decoder,
+      encode,
+      reps - 1,
+      round_trip(text, decoder, encode, reps == 1, totals),
+    )
+  }
+}
+
+/// One round trip: decode, aggregate, transform and encode. The `last` one also hashes.
+fn round_trip(
+  text: String,
+  decoder: fn(String) -> List<Record>,
+  encode: Bool,
+  last: Bool,
+  totals: Totals,
+) -> Totals {
+  let records = decoder(text)
+  let (counted, kept) = list::fold(records, (totals, []), visit)
+  case encode {
+    False => counted
+    True => {
+      let output = bytes::from_string(json::to_string(json::Array(kept)))
+      let hash = case last {
+        True => bytes::fold(output, fnv_offset, fnv1a_step)
+        False => counted.hash
+      }
+      Totals { ..counted, output_bytes: counted.output_bytes + bytes::length(output), hash }
+    }
+  }
+}
+
+/// Adds one record to the aggregates, and keeps it, transformed, when it is active.
+fn visit(state: (Totals, List<json::Value>), record: Record) -> (Totals, List<json::Value>) {
+  let (totals, kept) = state
+  let total = history_total(record.history)
+  let counted = Totals {
+    ..totals,
+    records: totals.records + 1,
+    score_sum: totals.score_sum + record.score,
+    tags: totals.tags + list::length(record.tags),
+    history: totals.history + list::length(record.history),
+    amount_sum: totals.amount_sum + total,
+  }
+  case record.active {
+    True => {
+      let transformed = encode_kept(record, total)
+      (Totals { ..counted, active: counted.active + 1 }, list::push(kept, transformed))
+    }
+    False => (counted, kept)
+  }
+}
+
+/// The sum of the amounts of `history`.
+fn history_total(history: List<Entry>) -> Int {
+  list::fold(history, 0, fn(sum, entry) { sum + entry.amount })
+}
+
+/// One step of FNV-1a over 32 bits.
+fn fnv1a_step(hash: U32, byte: U8) -> U32 {
+  u32::wrapping_mul(hash ^ u32::from_u8(byte), fnv_prime)
+}
+
+// Encoding, the same for every variant
+
+/// A kept record as written: `active` is gone, `score` gains 100 per tag, `total` is added.
+fn encode_kept(record: Record, total: Int) -> json::Value {
+  json::Object([
+    ("id", json::Int(record.id)),
+    ("name", json::String(record.name)),
+    ("score", json::Int(record.score + 100 * list::length(record.tags))),
+    ("tags", json::array(record.tags, json::String)),
+    ("address", encode_address(record.address)),
+    ("history", json::array(record.history, encode_entry)),
+    ("total", json::Int(total)),
+  ])
+}
+
+fn encode_address(address: Address) -> json::Value {
+  json::Object([
+    ("street", json::String(address.street)),
+    ("city", json::String(address.city)),
+    ("zip", json::Int(address.zip)),
+  ])
+}
+
+fn encode_entry(entry: Entry) -> json::Value {
+  json::Object([("day", json::Int(entry.day)), ("amount", json::Int(entry.amount))])
+}
+
+// Today's decoders, as cheby-compare writes them
+
+fn std_record() -> decode::Decoder<Record> {
+  use id <- decode::field("id", decode::int())
+  use name <- decode::field("name", decode::string())
+  use active <- decode::field("active", decode::bool())
+  use score <- decode::field("score", decode::int())
+  use tags <- decode::field("tags", decode::list(decode::string()))
+  use address <- decode::field("address", std_address())
+  use history <- decode::field("history", decode::list(std_entry()))
+  decode::success(Record { id, name, active, score, tags, address, history })
+}
+
+fn std_address() -> decode::Decoder<Address> {
+  use street <- decode::field("street", decode::string())
+  use city <- decode::field("city", decode::string())
+  use zip <- decode::field("zip", decode::int())
+  decode::success(Address { street, city, zip })
+}
+
+fn std_entry() -> decode::Decoder<Entry> {
+  use day <- decode::field("day", decode::int())
+  use amount <- decode::field("amount", decode::int())
+  decode::success(Entry { day, amount })
+}
+
+// Prototype A: the same chains
+
+fn a_record() -> a::Decoder<Record> {
+  use id <- a::field("id", a::int())
+  use name <- a::field("name", a::string())
+  use active <- a::field("active", a::bool())
+  use score <- a::field("score", a::int())
+  use tags <- a::field("tags", a::list(a::string()))
+  use address <- a::field("address", a_address())
+  use history <- a::field("history", a::list(a_entry()))
+  a::success(Record { id, name, active, score, tags, address, history })
+}
+
+fn a_address() -> a::Decoder<Address> {
+  use street <- a::field("street", a::string())
+  use city <- a::field("city", a::string())
+  use zip <- a::field("zip", a::int())
+  a::success(Address { street, city, zip })
+}
+
+fn a_entry() -> a::Decoder<Entry> {
+  use day <- a::field("day", a::int())
+  use amount <- a::field("amount", a::int())
+  a::success(Entry { day, amount })
+}
+
+// Prototype B: the fields listed, and a function that builds the value
+
+fn b_record() -> b::Decoder<Record> {
+  let tags_decoder = b::list(b::string())
+  let history_decoder = b::list(b_entry())
+  b::object7(
+    fn(id, name, active, score, tags, address, history) {
+      Record { id, name, active, score, tags, address, history }
+    },
+    b::field("id", b::int()),
+    b::field("name", b::string()),
+    b::field("active", b::bool()),
+    b::field("score", b::int()),
+    b::field("tags", tags_decoder),
+    b::field("address", b_address()),
+    b::field("history", history_decoder),
+  )
+}
+
+fn b_address() -> b::Decoder<Address> {
+  b::object3(
+    fn(street, city, zip) { Address { street, city, zip } },
+    b::field("street", b::string()),
+    b::field("city", b::string()),
+    b::field("zip", b::int()),
+  )
+}
+
+fn b_entry() -> b::Decoder<Entry> {
+  b::object2(
+    fn(day, amount) { Entry { day, amount } },
+    b::field("day", b::int()),
+    b::field("amount", b::int()),
+  )
+}
