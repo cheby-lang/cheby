@@ -1,0 +1,46 @@
+// @mode: run-pass
+// @profiles: debug, release
+// @decisions: D-1770
+//! A `case` on a constructor written in place, passed on to functions that
+//! the release profile inlines: the arms that can run join in one block,
+//! whose value is read twice there, once for nothing (§5.9.1).
+
+import std::io
+import std::option
+
+type Shape {
+  Circle(Int),
+  Empty,
+}
+
+fn no_int() -> Option<Int> {
+  None
+}
+
+fn twice(f: fn(Int) -> Int, n: Int) -> Int {
+  f(n) + f(n + 1)
+}
+
+fn four_twice() -> Int {
+  twice(
+    fn(_n) { 4 },
+    option::unwrap_or(
+      case Circle(1) {
+        Circle(_) => no_int()
+        Empty => {
+          let other = no_int()
+          guard False else {
+            other
+          }
+          other
+        }
+      },
+      8,
+    ),
+  )
+}
+
+fn main() {
+  let n = four_twice()
+  io::println("{n}")
+}

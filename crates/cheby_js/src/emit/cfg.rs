@@ -1055,7 +1055,9 @@ impl<'m> Cfg<'m> {
                 *flag = true;
             }
             for x in lost {
-                let own = steps.get(x).copied().flatten().map(|(n, _)| n);
+                // As it was counted: once in the node that defines `x`, by
+                // a step or as a parameter, and once per copy elsewhere.
+                let own = self.homes.get(x).copied().flatten();
                 let here = steps.get(l).copied().flatten().map(|(n, _)| n);
                 let by = if own.is_some() && own == here {
                     1
