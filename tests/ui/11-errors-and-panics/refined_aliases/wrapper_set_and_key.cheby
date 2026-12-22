@@ -1,0 +1,39 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-233, D-2840, D-2901
+//! No element of a `Set` and no key of a `Map` holds a function value, since
+//! hashing one panics (§3.13), so there is nothing to wrap in them: an empty
+//! collection of such a type crosses it as it is, and one with a function
+//! cannot be made (§4.4.3).
+
+import std::fiber
+import std::io
+import std::map
+import std::set
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// How many callbacks `members` and `table` hold.
+fn sizes(
+  members: set::Set<fn(Port) -> Int>,
+  table: map::Map<fn(Port) -> Int, fn(Port) -> Int>,
+) -> (Int, Int) {
+  (set::size(members), map::size(table))
+}
+
+/// Prints what `f` gives, or that it panicked.
+fn report(f: fn() -> (Int, Int)) {
+  case fiber::scope(fn(_) { f() }) {
+    Ok(found) => io::println("{found:?}")
+    Err(_) => io::println("panicked")
+  }
+}
+
+fn main() {
+  report(fn() { sizes(set::new(), map::new()) })
+  report(fn() { sizes(set::insert(set::new(), fn(n) { n }), map::new()) })
+  report(fn() { sizes(set::from_list([fn(n) { n }]), map::new()) })
+  report(fn() { sizes(set::new(), map::insert(map::new(), fn(n) { n }, fn(n) { n })) })
+}

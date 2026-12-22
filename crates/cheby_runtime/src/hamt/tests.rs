@@ -324,6 +324,28 @@ fn check_map(m: Word, model: &BTreeMap<Key, i64>) {
     }
 }
 
+/// Checks that a borrowed map built again around new values has them under
+/// its own keys, and that the map stays as it was (D-2901).
+fn check_new_values(m: Word, model: &BTreeMap<Key, i64>) {
+    let doubled: BTreeMap<Key, i64> = model.iter().map(|(k, v)| (k.clone(), v * 2 + 1)).collect();
+    let mut news = Vec::new();
+    // SAFETY: a live borrowed map.
+    unsafe {
+        for_each_entry(m, &mut |k, _| {
+            news.push(values::int_word(doubled[&key_of(k)]));
+        });
+    }
+    let list = crate::list::from_iter(news);
+    // SAFETY: live borrowed arguments; the kernel takes no context here.
+    let again = unsafe { cheby_rt_map_with_values(std::ptr::null_mut(), m, list) };
+    drop_word(list);
+    check_map(again, &doubled);
+    // SAFETY: live borrowed maps.
+    assert_eq!(unsafe { seed_of(again) }, unsafe { seed_of(m) });
+    drop_word(again);
+    check_map(m, model);
+}
+
 /// Checks a borrowed set against its model through the kernels.
 fn check_set(s: Word, model: &BTreeSet<Key>) {
     check_trie(s, Collection::Set);
@@ -677,6 +699,7 @@ fn bulk(family: usize, n: i64, mask: u64) {
                 assert_eq!(generic::equal(m, again), Ok(true));
                 drop_word(again);
             }
+            check_new_values(m, &model);
             // Remove every other key, in place.
             for i in (0..n).step_by(2) {
                 let k = nth_key(family, i);

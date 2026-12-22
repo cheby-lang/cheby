@@ -1094,6 +1094,8 @@ impl<'f> Flow<'f> {
                     // (D-2720).
                     | RuntimeFn::MapToList
                     | RuntimeFn::SetToList
+                    // The keys and the wrapped values (D-2901).
+                    | RuntimeFn::MapWithValues
                     // A wrapper holds the value it wraps (D-2822).
                     | RuntimeFn::FnWrap => {
                         args.iter().any(|op| held(holds, op)) && join_into(holds, dst, Hold::Any)

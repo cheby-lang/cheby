@@ -9,10 +9,7 @@ import std::io
 
 type Port = Int where p => p > 0
 
-fn two(
-  a: Option<fn(Port) -> Int>,
-  b: Option<fn(Port) -> Int>,
-) -> Int {
+fn two(a: Option<fn(Port) -> Int>, b: Option<fn(Port) -> Int>) -> Int {
   case a, b {
     Some(f), Some(g) => f(1) + g(0)
     _, _ => 1

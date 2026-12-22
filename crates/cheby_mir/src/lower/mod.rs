@@ -54,6 +54,7 @@ mod modcons;
 mod panic;
 mod pat;
 mod proved;
+mod rebuild;
 mod refine;
 mod scalar;
 #[cfg(test)]

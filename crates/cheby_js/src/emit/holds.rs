@@ -100,6 +100,7 @@ fn runtime(func: RuntimeFn, args: &[Operand], taken: Option<Local>) -> Origin {
             | RuntimeFn::ListUnconsOwned
             | RuntimeFn::MapToList
             | RuntimeFn::SetToList
+            | RuntimeFn::MapWithValues
             // A wrapper holds the value it wraps (D-2822).
             | RuntimeFn::FnWrap
     );

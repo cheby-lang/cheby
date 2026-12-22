@@ -1817,6 +1817,12 @@ pub enum RuntimeFn {
     /// refined alias inside a set. Result owned. May raise when memory runs
     /// out.
     SetToList,
+    /// `(map borrowed, values borrowed) -> Map`: a `Map` with the keys of
+    /// `map`, each with the element of the `List` `values` at its place in
+    /// the list that [`Self::MapToList`] gives, for the wrapping of the
+    /// function values inside a map (D-2901). It hashes no key. Result
+    /// owned. May raise when memory runs out.
+    MapWithValues,
     /// `(wrapper owned, inner borrowed, tag borrowed) -> Fn`: marks
     /// `wrapper`, a closure just allocated whose captures are `inner` and
     /// `tag`, as the wrapper of the function value `inner` at the refined
@@ -1831,7 +1837,7 @@ pub enum RuntimeFn {
 
 impl RuntimeFn {
     /// Every helper, in declaration order.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::StrWithCapacity,
         Self::StrAppend,
         Self::StrEq,
@@ -1883,6 +1889,7 @@ impl RuntimeFn {
         Self::ContractExit,
         Self::MapToList,
         Self::SetToList,
+        Self::MapWithValues,
         Self::FnWrap,
         Self::FnWrapped,
     ];
@@ -1955,6 +1962,7 @@ impl RuntimeFn {
             | Self::ContractExit
             | Self::MapToList
             | Self::SetToList
+            | Self::MapWithValues
             | Self::FnWrap
             | Self::FnWrapped => None,
         }
@@ -2018,7 +2026,7 @@ impl RuntimeFn {
             Self::StrAppend | Self::ListAppend | Self::MapUpsert => {
                 &[(Value, Owned), (Value, Borrowed)]
             }
-            Self::StrEq | Self::MapFind | Self::FnWrapped => {
+            Self::StrEq | Self::MapFind | Self::MapWithValues | Self::FnWrapped => {
                 &[(Value, Borrowed), (Value, Borrowed)]
             }
             Self::MapValueAt | Self::MapSlotTake | Self::MapUpsertFound => {
@@ -2129,6 +2137,7 @@ impl RuntimeFn {
             | Self::SplitPart
             | Self::MapToList
             | Self::SetToList
+            | Self::MapWithValues
             | Self::FnWrap => Some(Repr::Value),
             Self::StrEq
             | Self::Equal
@@ -2205,6 +2214,7 @@ impl RuntimeFn {
             Self::ContractExit => "contract_exit",
             Self::MapToList => "map_to_list",
             Self::SetToList => "set_to_list",
+            Self::MapWithValues => "map_with_values",
             Self::FnWrap => "fn_wrap",
             Self::FnWrapped => "fn_wrapped",
         }

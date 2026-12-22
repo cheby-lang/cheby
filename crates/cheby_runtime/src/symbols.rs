@@ -28,7 +28,7 @@ use crate::consteval::{cheby_rt_const_missing, cheby_rt_effect_check, cheby_rt_u
 use crate::fiber_ops::scope::{cheby_rt_scope_close, cheby_rt_scope_open};
 use crate::hamt::{
     cheby_rt_map_find, cheby_rt_map_slot_take, cheby_rt_map_upsert, cheby_rt_map_upsert_found,
-    cheby_rt_map_upsert_store, cheby_rt_map_value_at,
+    cheby_rt_map_upsert_store, cheby_rt_map_value_at, cheby_rt_map_with_values,
 };
 use crate::helpers::{
     cheby_rt_box_f32, cheby_rt_box_f64, cheby_rt_box_i64, cheby_rt_box_u64, cheby_rt_debug,
@@ -75,7 +75,7 @@ fn data<T>(object: &'static T) -> *const u8 {
     clippy::too_many_lines,
     reason = "one entry per runtime symbol, in the order of `sym::ALL`"
 )]
-fn runtime_symbols() -> [(&'static str, *const u8); 73] {
+fn runtime_symbols() -> [(&'static str, *const u8); 74] {
     [
         (sym::ALLOC, cheby_rt_alloc as *const u8),
         (sym::DUP, cheby_rt_dup as *const u8),
@@ -170,6 +170,7 @@ fn runtime_symbols() -> [(&'static str, *const u8); 73] {
             sym::MAP_UPSERT_STORE,
             cheby_rt_map_upsert_store as *const u8,
         ),
+        (sym::MAP_WITH_VALUES, cheby_rt_map_with_values as *const u8),
         (sym::SORT_START, cheby_rt_sort_start as *const u8),
         (sym::BUFFER_STEP, cheby_rt_buffer_step as *const u8),
         (sym::BUFFER_FINISH, cheby_rt_buffer_finish as *const u8),

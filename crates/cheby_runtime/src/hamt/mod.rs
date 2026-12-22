@@ -46,7 +46,7 @@ pub use kernels::{
 };
 pub use kernels::{
     cheby_rt_map_find, cheby_rt_map_slot_take, cheby_rt_map_upsert, cheby_rt_map_upsert_found,
-    cheby_rt_map_upsert_store, cheby_rt_map_value_at,
+    cheby_rt_map_upsert_store, cheby_rt_map_value_at, cheby_rt_map_with_values,
 };
 pub use node::{Collection, EMPTY_MAP, EMPTY_SET, StaticRoot};
 

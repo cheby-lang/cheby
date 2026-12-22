@@ -712,3 +712,31 @@ export const $mapToList = (m) => {
   );
   return $listOwning(pairs);
 };
+
+/**
+ * The map of the keys of `m`, each with the element of the list `xs` at its
+ * place in `$mapToList`'s order (D-2901). The nodes keep their shape, so no key
+ * is hashed. It borrows both.
+ */
+export const $mapWithValues = (m, xs) => {
+  settle(m);
+  if (m.n === 0) return $EmptyMap;
+  const values = $listArray(xs);
+  const owner = new Owner();
+  let next = 0;
+  const copied = (node) => {
+    const y = node.slice();
+    y[1] = owner;
+    for (let i = ITEMS; i < y.length; i++) {
+      const c = y[i];
+      y[i] = Array.isArray(c) ? copied(c) : new Entry(c.x, c.k, values[next++]);
+    }
+    return y;
+  };
+  const y = m.$make(m.n, copied(m.r), m.s, owner);
+  if (m.h !== undefined || xs.h !== undefined) {
+    $parts(y, $dup);
+    y.h = 1;
+  }
+  return y;
+};

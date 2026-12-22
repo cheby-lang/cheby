@@ -1,0 +1,77 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2525, D-2823, D-2840, D-2901
+//! On JS, in both profiles, a function value in the values of a `Map` is wrapped as one in a `List` is,
+//! by building the map again with the same keys, however deep the value holds
+//! it: a call of what a reader takes out of the map checks its argument (§4.4.3).
+
+import std::list
+import std::map
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The callbacks of a server, by name.
+type Callbacks = map::Map<String, fn(Port) -> Int>
+
+/// A route, with its callback.
+type Route<T> {
+  path: String,
+  callback: Option<T>,
+}
+
+/// The callback `name` of `callbacks`, called with `port`.
+fn call(callbacks: Callbacks, name: String, port: Int) -> Int {
+  let assert Some(f) = map::get(callbacks, name)
+  f(port)
+}
+
+/// The routes of a server, by name.
+fn routes(
+  callbacks: map::Map<String, Route<fn(Port) -> Int>>,
+) -> map::Map<String, Route<fn(Int) -> Int>> {
+  callbacks
+}
+
+/// A map of `count` callbacks, each adding its own key.
+fn many(count: Int) -> map::Map<Int, fn(Int) -> Int> {
+  map::from_list(list::map(list::range(0, count), fn(i) { (i, fn(port) { port + i }) }))
+}
+
+/// `many`, whose callbacks take ports.
+fn check_many(callbacks: map::Map<Int, fn(Port) -> Int>) -> map::Map<Int, fn(Int) -> Int> {
+  callbacks
+}
+
+test "a callback in a map" {
+  let callbacks = map::from_list([("open", fn(port) { port + 1 }), ("close", fn(port) { -port })])
+  assert call(callbacks, "open", 8080) == 8081
+  assert call(callbacks, "close", 8080) == -8080
+  let _ = call(callbacks, "close", 0)
+}
+
+test "a callback in a field of a map's value" {
+  let table = routes(map::from_list([
+    ("home", Route { path: "/", callback: Some(fn(port) { port * 2 }) }),
+  ]))
+  let assert Some(Route { path: "/", callback: Some(f) }) = map::get(table, "home")
+  assert f(4) == 8
+  let _ = f(-4)
+}
+
+test "a map of a thousand callbacks keeps its keys, and an empty one stays empty" {
+  let callbacks = check_many(many(1_000))
+  assert map::size(callbacks) == 1_000
+  assert map::size(check_many(map::new())) == 0
+  let sums = list::map(list::range(0, 1_000), fn(i) {
+    let assert Some(f) = map::get(callbacks, i)
+    f(1)
+  })
+  assert sums == list::range(1, 1_001)
+  let assert Some(last) = map::get(map::insert(callbacks, 7, fn(n) { n }), 999)
+  let _ = last(0)
+}

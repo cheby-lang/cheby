@@ -23,7 +23,7 @@ interface Limit {
 }
 
 type Small {
-  Small(Int)
+  Small(Int),
 }
 
 fn limit(value: Small) -> Int {
