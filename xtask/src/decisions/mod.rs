@@ -12,7 +12,7 @@
 
 mod cites;
 mod lint;
-mod log;
+pub(crate) mod log;
 mod refs;
 mod show;
 
