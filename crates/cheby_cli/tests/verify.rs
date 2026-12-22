@@ -208,6 +208,9 @@ fn fake_z3(path: &Path, version: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// A solver named by `CHEBY_Z3` is checked and then proves, and
+/// `--check` and `--mutate` wait for `cheby.proofs` (D-2707, D-2842).
+// @decisions: D-2707, D-2842
 #[cfg(unix)]
 #[test]
 fn a_named_solver_is_checked_and_proves() {
