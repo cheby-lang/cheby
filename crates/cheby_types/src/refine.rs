@@ -20,8 +20,9 @@ use rustc_hash::FxHashMap;
 
 use crate::TypesInput;
 
-/// The checks that a value crossing the written type `ty` gets, with
-/// its paths resolved in `paths`. `None` when it names no refined alias.
+/// The checks that a value crossing the written type `ty` gets, and the
+/// function types in it whose values are wrapped (D-2819), with its paths
+/// resolved in `paths`. `None` when it names no refined alias.
 pub(crate) fn shape_of(
     input: &TypesInput<'_>,
     ty: Type<'_>,
@@ -33,7 +34,7 @@ pub(crate) fn shape_of(
 /// The shape of the definition of this module's alias `decl`, with its
 /// type parameters as [`Refine::Param`] leaves and without the alias's
 /// own condition, for its interface (D-2718). `None` when a use of the
-/// alias could not check anything inside the value.
+/// alias could not check or wrap anything inside the value.
 pub(crate) fn alias_shape(
     input: &TypesInput<'_>,
     index: DefIndex,
@@ -75,16 +76,118 @@ pub(crate) fn reaches(
         }
         Ok(out)
     };
-    let (plan, _) = WalkPlan::build(shape, &input.globals.types, &mut ctors, &is_adt)?;
+    // What the place itself walks, then what each wrapper's parameters
+    // walk, the wrappers of their own function values included (D-2819).
+    let mut roots = Vec::new();
+    check_roots(shape, &mut roots);
     let mut out = Vec::new();
-    for alias in plan.aliases() {
-        if let Some(check) = alias_check(input, own, alias)?
-            && !out.contains(&check)
-        {
-            out.push(check);
+    let mut read = Vec::new();
+    for root in &roots {
+        let (plan, _) = WalkPlan::build(root, &input.globals.types, &mut ctors, &is_adt)?;
+        for alias in plan.aliases() {
+            if let Some(check) = alias_check(input, own, alias)?
+                && !out.contains(&check)
+            {
+                out.push(check);
+            }
+        }
+        for ctor in plan.ctors() {
+            if !read.contains(&ctor) {
+                read.push(ctor);
+            }
         }
     }
-    Ok((out, plan.ctors()))
+    // The constructors whose values a wrapping builds again (D-2823).
+    if let Some(wrap) = shape.wrap_part() {
+        for def in rebuilt_types(input, own, &wrap)? {
+            for ctor in ctors_of(input, own, def)? {
+                if !read.contains(&ctor) {
+                    read.push(ctor);
+                }
+            }
+        }
+    }
+    Ok((out, read))
+}
+
+/// The parts of `shape` that a walk checks: the place's own, then the
+/// parameters of each function type in it, which the wrapper checks
+/// (D-2819), in the order of [`Refine::walk`].
+fn check_roots(shape: &Refine, out: &mut Vec<Refine>) {
+    if let Some(part) = shape.check_part()
+        && !out.contains(&part)
+    {
+        out.push(part);
+    }
+    shape.walk(&mut |inner| {
+        if let Refine::Fn(params) = inner {
+            for param in params.iter().flatten() {
+                if let Some(part) = param.check_part()
+                    && !out.contains(&part)
+                {
+                    out.push(part);
+                }
+            }
+        }
+    });
+}
+
+/// The named types whose values the wrapping of `wrap`, a shape without
+/// [`Refine::Param`] leaves, builds again, through the fields that hold
+/// function values (D-2823): the types it names, and those that their
+/// fields name with the type arguments put in, each once.
+pub(crate) fn rebuilt_types(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    wrap: &Refine,
+) -> Result<Vec<DefId>, Ice> {
+    let types = &input.globals.types;
+    let is_adt = |d: DefId| is_adt(input, own, d);
+    let mut seen: Vec<Refine> = Vec::new();
+    let mut out: Vec<DefId> = Vec::new();
+    let mut queue = vec![wrap.clone()];
+    while let Some(shape) = queue.pop() {
+        if seen.contains(&shape) || seen.len() >= cheby_iface::REBUILD_SHAPES {
+            continue;
+        }
+        let mut named = Vec::new();
+        shape.walk(&mut |part| {
+            if let Refine::Named { def, args } = part {
+                named.push((*def, args.clone()));
+            }
+        });
+        seen.push(shape);
+        for (def, args) in named {
+            if !out.contains(&def) {
+                out.push(def);
+            }
+            for ctor in ctors_of(input, own, def)? {
+                let tys = match &input.item(own, ctor)?.sig {
+                    ItemSig::Ctor(sig) => match &sig.fields {
+                        CtorFields::Unit => Vec::new(),
+                        CtorFields::Positional(tys) => tys.to_vec(),
+                        CtorFields::Named(fields) => fields.iter().map(|&(_, t)| t).collect(),
+                    },
+                    ItemSig::Fn(_)
+                    | ItemSig::Type(_)
+                    | ItemSig::Alias(_)
+                    | ItemSig::Const(_)
+                    | ItemSig::Interface(_)
+                    | ItemSig::InterfaceFn(_)
+                    | ItemSig::Test
+                    | ItemSig::Error => Vec::new(),
+                };
+                for ty in tys {
+                    if let Some(field) =
+                        Refine::of_ty(types, ty, &args, &is_adt).and_then(|s| s.wrap_part())
+                    {
+                        queue.push(field);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The check of the refined alias `alias`'s condition, `<Alias>$where`
@@ -151,9 +254,10 @@ fn walk(
     input: &TypesInput<'_>,
     ty: Type<'_>,
     paths: &FxHashMap<NodeId, Res>,
-    params: bool,
+    params_are_leaves: bool,
     stack: &mut Vec<DefIndex>,
 ) -> Result<Option<Refine>, Ice> {
+    let params = params_are_leaves;
     match ty {
         Type::Path(path_ty) => {
             let mut args = Vec::new();
@@ -181,9 +285,19 @@ fn walk(
             }
             Ok(Refine::tuple(elems))
         }
-        // A function type's refined aliases are checked by a wrapper, and a
-        // `dyn` value's by the calls through it (D-2525, D-2526).
-        Type::Fn(_) | Type::Dyn(_) => Ok(None),
+        // A function type's refined aliases are checked by a wrapper
+        // (D-2525, D-2819).
+        Type::Fn(f) => {
+            let mut params = Vec::new();
+            if let Some(list) = f.param_types() {
+                for param in list.types() {
+                    params.push(walk(input, param, paths, params_are_leaves, stack)?);
+                }
+            }
+            Ok(Refine::fun(params))
+        }
+        // A `dyn` value's are checked by the calls through it (D-2526).
+        Type::Dyn(_) => Ok(None),
     }
 }
 

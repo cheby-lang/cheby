@@ -377,6 +377,7 @@ impl<'a> BodyCx<'a, '_> {
             || !tail
             || self.ensures.is_some()
         {
+            self.wrap_params(contract, None)?;
             return self.expr(body, tail);
         }
         // The clone of a function with calls modulo cons takes the
@@ -406,42 +407,46 @@ impl<'a> BodyCx<'a, '_> {
                 header: None,
                 params: carried,
             });
+            self.wrap_params(contract, None)?;
             return self.expr(body, tail);
         }
         let params = self.frame.params.clone();
         // A self tail call jumps to a header that binds the parameters
         // anew (D-2333).
-        let header = match self.frame.target {
-            Some(_) => {
-                let header = self.new_block()?;
-                let mut args = Vec::with_capacity(params.len());
-                let mut fresh = Vec::with_capacity(params.len());
-                for binding in &params {
-                    let (local, repr) = match *binding {
-                        ParamBinding::Local(id, l) => {
-                            let ty = self
-                                .body
-                                .local(id)
-                                .ok_or_else(|| Ice::new("a parameter without its local"))?
-                                .ty;
-                            (l, self.repr_of(ty))
-                        }
-                        ParamBinding::Pat(_, l) => (l, Repr::Value),
-                    };
-                    args.push(Operand::Local(local));
-                    fresh.push(self.block_param(header, repr)?);
-                }
-                self.goto(header, args)?;
-                self.switch_to(header)?;
-                for (binding, &new) in params.iter().zip(&fresh) {
-                    match *binding {
-                        ParamBinding::Local(id, _) => self.bind(id, new)?,
-                        ParamBinding::Pat(pat, _) => self.bind_param(pat, Operand::Local(new))?,
+        let header = if self.frame.target.is_some() {
+            let header = self.new_block()?;
+            let mut args = Vec::with_capacity(params.len());
+            let mut fresh = Vec::with_capacity(params.len());
+            for binding in &params {
+                let (local, repr) = match *binding {
+                    ParamBinding::Local(id, l) => {
+                        let ty = self
+                            .body
+                            .local(id)
+                            .ok_or_else(|| Ice::new("a parameter without its local"))?
+                            .ty;
+                        (l, self.repr_of(ty))
                     }
-                }
-                Some(header)
+                    ParamBinding::Pat(_, l) => (l, Repr::Value),
+                };
+                args.push(Operand::Local(local));
+                fresh.push(self.block_param(header, repr)?);
             }
-            None => None,
+            self.goto(header, args)?;
+            self.switch_to(header)?;
+            for (binding, &new) in params.iter().zip(&fresh) {
+                match *binding {
+                    ParamBinding::Local(id, _) => self.bind(id, new)?,
+                    ParamBinding::Pat(pat, _) => self.bind_param(pat, Operand::Local(new))?,
+                }
+            }
+            // After the header, so a self jump's arguments are wrapped
+            // too (D-2820).
+            self.wrap_params(contract, Some(&fresh))?;
+            Some(header)
+        } else {
+            self.wrap_params(contract, None)?;
+            None
         };
         self.ensures = Some(Ensures {
             clauses: &contract.ensures,
@@ -450,6 +455,62 @@ impl<'a> BodyCx<'a, '_> {
             params,
         });
         self.expr(body, tail)
+    }
+
+    /// Wraps the function values of the parameters whose written types say
+    /// so, where the function is entered (D-2525, D-2820), and binds each
+    /// parameter to its wrapped value: `fresh` holds the parameters' values
+    /// after a self jump's header, else they are the frame's.
+    fn wrap_params(
+        &mut self,
+        contract: &thir::Contract,
+        fresh: Option<&[Local]>,
+    ) -> Result<(), Ice> {
+        if !contract.params.iter().flatten().any(|r| r.shape.wraps()) {
+            return Ok(());
+        }
+        let params = self.frame.params.clone();
+        for (i, (binding, refined)) in params.iter().zip(contract.params.iter()).enumerate() {
+            let Some(refined) = refined.as_ref().filter(|r| r.shape.wraps()) else {
+                continue;
+            };
+            let (current, repr) = match *binding {
+                ParamBinding::Local(id, l) => {
+                    let ty = self
+                        .body
+                        .local(id)
+                        .ok_or_else(|| Ice::new("a parameter without its local"))?
+                        .ty;
+                    (l, self.repr_of(ty))
+                }
+                ParamBinding::Pat(_, l) => (l, Repr::Value),
+            };
+            let current = fresh.and_then(|f| f.get(i).copied()).unwrap_or(current);
+            let wrapped =
+                self.wrap_value(Operand::Local(current), repr, &refined.shape, refined.span)?;
+            match *binding {
+                ParamBinding::Local(id, _) => {
+                    let local = self.define(repr, Rvalue::Use(wrapped))?;
+                    self.bind(id, local)?;
+                }
+                ParamBinding::Pat(pat, _) => self.bind_param(pat, wrapped)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// `word`, the value a function returns, with its function values
+    /// wrapped where the return type says so (D-2820): before the checks of
+    /// the `ensures` clauses, and not on a tail call of another function,
+    /// which skips them (D-2533).
+    pub(super) fn wrap_return(&mut self, word: Operand) -> Result<Operand, Ice> {
+        let Some(ret) = self.ensures.as_ref().and_then(|e| e.ret) else {
+            return Ok(word);
+        };
+        if !ret.shape.wraps() {
+            return Ok(word);
+        }
+        self.wrap_value(word, Repr::Value, &ret.shape, ret.span)
     }
 
     /// Whether a call of `callee` with type arguments `ty_args` in tail

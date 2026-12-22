@@ -1093,7 +1093,9 @@ impl<'f> Flow<'f> {
                     // The pairs and elements of a refined alias's walk
                     // (D-2720).
                     | RuntimeFn::MapToList
-                    | RuntimeFn::SetToList => {
+                    | RuntimeFn::SetToList
+                    // A wrapper holds the value it wraps (D-2822).
+                    | RuntimeFn::FnWrap => {
                         args.iter().any(|op| held(holds, op)) && join_into(holds, dst, Hold::Any)
                     }
                     RuntimeFn::ListGet
@@ -1168,7 +1170,8 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::PairRight
                     | RuntimeFn::LoopCheck
                     | RuntimeFn::ContractEnter
-                    | RuntimeFn::ContractExit => false,
+                    | RuntimeFn::ContractExit
+                    | RuntimeFn::FnWrapped => false,
                 }
             }
             Rvalue::Call { .. } | Rvalue::CallForeign { .. } | Rvalue::CallJs { .. } => {

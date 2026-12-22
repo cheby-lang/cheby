@@ -471,6 +471,7 @@ mod tests {
             ty: ix(ty),
             tag,
             fields,
+            wraps: Box::default(),
         })
     }
 

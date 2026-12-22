@@ -159,7 +159,7 @@ impl Compare<'_> {
             (Refine::Map { key: xk, value: xv }, Refine::Map { key: yk, value: yv }) => {
                 opt(xk.as_deref(), yk.as_deref()) && opt(xv.as_deref(), yv.as_deref())
             }
-            (Refine::Tuple(x), Refine::Tuple(y)) => all(x, y),
+            (Refine::Tuple(x), Refine::Tuple(y)) | (Refine::Fn(x), Refine::Fn(y)) => all(x, y),
             (Refine::Named { def: x, args: xa }, Refine::Named { def: y, args: ya }) => {
                 self.def(*x, *y) && all(xa, ya)
             }
@@ -262,6 +262,11 @@ impl Compare<'_> {
                         }
                         _ => false,
                     }
+                    && a.wraps.len() == b.wraps.len()
+                    && a.wraps
+                        .iter()
+                        .zip(b.wraps.iter())
+                        .all(|(x, y)| x.0 == y.0 && self.refine(&x.1, &y.1))
             }
             (ItemSig::Alias(a), ItemSig::Alias(b)) => {
                 self.generics(&a.generics, &b.generics)

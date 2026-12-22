@@ -1062,7 +1062,9 @@ impl FnCx<'_> {
                     | RuntimeFn::ContractEnter
                     | RuntimeFn::ContractExit
                     | RuntimeFn::MapToList
-                    | RuntimeFn::SetToList => {}
+                    | RuntimeFn::SetToList
+                    | RuntimeFn::FnWrap
+                    | RuntimeFn::FnWrapped => {}
                 }
             }
         }

@@ -415,13 +415,15 @@ impl BodyCx<'_> {
             .map(|&field| instantiate(types, field, &args))
             .collect();
         let (thir_params, refs) = self.closure_params(&params, span)?;
+        // A field whose written type wraps a function value (D-2820).
+        let refs = self.wrapped_fields(def, refs.into(), span)?;
         let call = self.push(
             ExprKind::Call {
                 callee: Callee::Ctor {
                     ctor: def,
                     ty_args: Box::new([]),
                 },
-                args: refs.into(),
+                args: refs,
             },
             ty.clone(),
             span,

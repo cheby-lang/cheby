@@ -626,8 +626,31 @@ fn the_walk_helpers() {
 }
 
 #[test]
+fn the_wrapper_helpers() {
+    // A wrapper is marked as it is made, and found through the chain of
+    // wrappers around a value (D-2822); neither can raise.
+    assert_eq!(
+        RuntimeFn::FnWrap.params(),
+        [
+            (Repr::Value, UseKind::Owned),
+            (Repr::Value, UseKind::Borrowed),
+            (Repr::Value, UseKind::Borrowed)
+        ]
+    );
+    assert_eq!(RuntimeFn::FnWrap.ret(), Some(Repr::Value));
+    assert_eq!(RuntimeFn::FnWrapped.ret(), Some(Repr::Bool));
+    assert!(!RuntimeFn::FnWrap.may_unwind());
+    assert!(!RuntimeFn::FnWrapped.may_unwind());
+    assert_eq!(RuntimeFn::FnWrapped.name(), "fn_wrapped");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the helpers' table, with the list of those that cannot unwind"
+)]
 fn the_scope_helpers() {
-    assert_eq!(RuntimeFn::ALL.len(), 51);
+    assert_eq!(RuntimeFn::ALL.len(), 53);
     // An upsert's first step takes the map over and may raise; the steps
     // after it only read and write the slot it opened.
     assert_eq!(
@@ -725,6 +748,8 @@ fn the_scope_helpers() {
             RuntimeFn::SplitNext,
             RuntimeFn::ContractEnter,
             RuntimeFn::ContractExit,
+            RuntimeFn::FnWrap,
+            RuntimeFn::FnWrapped,
         ]
     );
     assert_eq!(Const::Ctx.repr(), Repr::U64);

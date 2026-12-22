@@ -220,6 +220,11 @@ pub struct CtorSig {
     /// Its position among the type's constructors.
     pub tag: u32,
     pub fields: CtorFields,
+    /// The fields whose written types hold a function type with a refined
+    /// alias among its parameter types, each with what the construction
+    /// wraps in it, in field order (D-2525, D-2820). Empty for most
+    /// constructors.
+    pub wraps: Box<[(u32, crate::Refine)]>,
 }
 
 /// A constructor's fields. Field types use the type's `ParamIdx`s.

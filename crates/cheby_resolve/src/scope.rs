@@ -569,6 +569,7 @@ mod tests {
             ty: DefIndex::from_u32(T),
             tag: 0,
             fields: CtorFields::Unit,
+            wraps: Box::default(),
         });
         let items = vec![
             item("T", DefKind::Type, None, ty(&[T_CTOR])),

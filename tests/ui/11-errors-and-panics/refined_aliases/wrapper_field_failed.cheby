@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2525, D-2820, D-2821, D-2823
+//! A function value stored in a field whose type is a function type with a
+//! refined alias among its parameter types is wrapped when the value is
+//! built, and a failed check of its argument panics at the field's type
+//! (§4.4.3).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// What a server does with each port.
+type Server {
+  name: String,
+  handle: fn(Port) -> Int,
+}
+
+fn main() {
+  let server = Server { name: "echo", handle: fn(port) { port + 1 } }
+  let handle = server.handle
+  let good = handle(80)
+  io::println("{good}")
+  let wrong = handle(-1)
+  io::println("{wrong}")
+}

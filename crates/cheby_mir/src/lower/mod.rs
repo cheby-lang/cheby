@@ -63,6 +63,7 @@ mod split_fold;
 mod split_tests;
 mod upsert;
 mod walk;
+mod wrap;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -164,6 +165,12 @@ pub(crate) struct Pending {
     /// The function that walks each named type's shape of refined
     /// aliases, by owner and shape (D-2768).
     walks: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
+    /// The code of each wrapper of a function value, by owner, function
+    /// type and the written type it was made for (D-2822).
+    wrappers: Vec<(DefId, cheby_iface::Refine, Span, FnKey)>,
+    /// The function that builds each named type's shape again with its
+    /// function values wrapped, by owner and shape (D-2823).
+    rebuilds: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
     /// Where large literals are cut, when a test asks for another size
     /// than [`split::SPLIT_SIZE`].
     split: Option<usize>,
@@ -305,6 +312,48 @@ impl Pending {
     /// Notes that `key` walks values of `shape` for `owner`.
     pub(crate) fn note_walk(&mut self, owner: DefId, shape: cheby_iface::Refine, key: FnKey) {
         self.walks.insert((owner, shape), key);
+    }
+
+    /// The code of the wrappers of `owner` at the function type `shape`
+    /// written at `span`, if it was made (D-2822).
+    pub(crate) fn wrapper(
+        &self,
+        owner: DefId,
+        shape: &cheby_iface::Refine,
+        span: Span,
+    ) -> Option<FnKey> {
+        self.wrappers
+            .iter()
+            .find(|(o, s, at, _)| *o == owner && s == shape && *at == span)
+            .map(|&(.., key)| key)
+    }
+
+    /// Notes that `key` is the code of `owner`'s wrappers at `shape`
+    /// written at `span`.
+    pub(crate) fn note_wrapper(
+        &mut self,
+        owner: DefId,
+        shape: cheby_iface::Refine,
+        span: Span,
+        key: FnKey,
+    ) {
+        self.wrappers.push((owner, shape, span, key));
+    }
+
+    /// The function of `owner` that builds a value of `shape` again, if it
+    /// was made (D-2823).
+    pub(crate) fn rebuild(&self, owner: DefId, shape: &cheby_iface::Refine) -> Option<FnKey> {
+        self.rebuilds.get(&(owner, shape.clone())).copied()
+    }
+
+    /// How many shapes `owner` has functions that build them again for.
+    pub(crate) fn rebuilds_of(&self, owner: DefId) -> usize {
+        self.rebuilds.keys().filter(|(o, _)| *o == owner).count()
+    }
+
+    /// Notes that `key` builds values of `shape` again for `owner`.
+    pub(crate) fn note_rebuild(&mut self, owner: DefId, shape: cheby_iface::Refine, key: FnKey) {
+        self.rebuilds.insert((owner, shape), key);
     }
 
     /// Notes that the closure of `owner` whose body is `body` has `key`.

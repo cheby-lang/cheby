@@ -467,6 +467,9 @@ impl BodyCx<'_> {
                 Ok(id)
             }
             Target::Ctor { def, args: ty_args } => {
+                // A field whose written type wraps a function value
+                // (D-2820).
+                let args = self.wrapped_fields(def, args, span)?;
                 let id = self.push(
                     ExprKind::Call {
                         callee: Callee::Ctor {

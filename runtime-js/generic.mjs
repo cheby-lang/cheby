@@ -606,3 +606,25 @@ const scalar = (x) => {
 
 /** The debug text of `x` (§3.13, D-531). */
 export const $debug = (x) => (typeof x === "object" ? new Printer().print(x) : scalar(x));
+
+/**
+ * Marks `w`, a function value just made, as the wrapper of the function
+ * value `inner` at the refined function type whose text is `tag` (D-2525,
+ * D-2822), and returns it.
+ */
+export const $fnWrap = (w, inner, tag) => {
+  w.$wrapInner = inner;
+  w.$wrapTag = tag;
+  return w;
+};
+
+/**
+ * Whether the function value `f` is a wrapper made for the function type
+ * whose text is `tag`, or a wrapper around one, however deep (D-2822).
+ */
+export const $fnWrapped = (f, tag) => {
+  for (let g = f; g.$wrapInner !== undefined; g = g.$wrapInner) {
+    if (g.$wrapTag === tag) return true;
+  }
+  return false;
+};

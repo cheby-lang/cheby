@@ -845,6 +845,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2803    | F2.5: `cheby add` and `cheby update` print each package whose set changed                           |
 | D-2804    | F2.5: `cheby capabilities` prints a line, or a JSON object, per package with its set and grant      |
 | D-2807    | F2.6: the language server offers E0086's, E0087's and E0088's help lines as quick fixes             |
+| D-2819    | F12: a shape holds function types; its check part and its wrap part                                 |
+| D-2820    | F12: values wrapped at parameters on entry, bindings, results and fields                            |
+| D-2821    | F12: a wrapper's failed check is at the written function type                                       |
+| D-2822    | F12: a wrapper carries its type's text, and the runtime finds it in a chain                         |
+| D-2823    | F12: lists, tuples and named values are built again around wrappers                                 |
+| D-2824    | F12: the release profile folds no wrapper yet                                                       |
 | D-2829    | H6: `tests/untestable.toml` lists each decision no test can pin, with its reason, checked           |
 | D-2830    | H6: a `// @decisions:` line above a Rust `#[test]` names what it pins, for coverage                 |
 | D-2831    | H6: `xtask coverage` reports its gap, and fails on it once the gap is zero                          |

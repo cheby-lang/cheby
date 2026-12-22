@@ -819,10 +819,10 @@ fn slice_runtime_functions() {
         assert_eq!(f.ctypes(), (params, ret), "{f:?}");
         assert!(f.on_demand(), "{f:?}");
     }
-    assert_eq!(RuntimeFunc::ALL.len(), 62);
+    assert_eq!(RuntimeFunc::ALL.len(), 64);
     assert_eq!(
         RuntimeFunc::ALL.iter().filter(|f| f.on_demand()).count(),
-        38,
+        40,
         "only the functions added since M2 are declared on demand"
     );
     // The lookups taken apart at once and `list::set` at a direct call.
@@ -932,6 +932,23 @@ fn split_fold_runtime_functions() {
             true,
             &[CType::Ptr, CType::U64, CType::U64, CType::I64, CType::I64][..],
             CType::U64,
+        ),
+        // The helpers of wrappers of function values (D-2822).
+        (
+            RuntimeFunc::FnWrap,
+            62,
+            RuntimeFn::FnWrap,
+            false,
+            &[CType::U64, CType::U64, CType::U64][..],
+            CType::U64,
+        ),
+        (
+            RuntimeFunc::FnWrapped,
+            63,
+            RuntimeFn::FnWrapped,
+            false,
+            &[CType::U64, CType::U64][..],
+            CType::Bool,
         ),
     ] {
         assert_eq!(f.index(), index, "{f:?}");

@@ -17,7 +17,7 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
-    DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId, ModuleInterface, Ty, Vis, sym,
+    CtorFields, DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId, ModuleInterface, Ty, Vis, sym,
 };
 use cheby_resolve::{ItemDef, Res};
 use cheby_syntax::SyntaxKind;
@@ -391,6 +391,93 @@ impl BodyCx<'_> {
             checks: checks.into(),
             ctors: ctors.into(),
         }))
+    }
+}
+
+impl BodyCx<'_> {
+    /// `arg`, the value of field `field` of a construction of `ctor` at
+    /// `span`, wrapped where the field's written type holds a function
+    /// type with a refined alias among its parameter types (D-2525,
+    /// D-2820), as [`ExprKind::Refined`] with nothing to check; else
+    /// `arg` itself.
+    pub(crate) fn wrapped_field(
+        &mut self,
+        ctor: DefId,
+        field: u32,
+        arg: ExprId,
+        span: Span,
+    ) -> Result<ExprId, Ice> {
+        let item = self.input.item(self.own, ctor)?;
+        let ItemSig::Ctor(sig) = &item.sig else {
+            return Ok(arg);
+        };
+        let Some((_, shape)) = sig.wraps.iter().find(|(i, _)| *i == field) else {
+            return Ok(arg);
+        };
+        let names = &self.input.globals.names;
+        let root = match &sig.fields {
+            CtorFields::Named(fields) => usize::try_from(field)
+                .ok()
+                .and_then(|i| fields.get(i))
+                .map_or_else(String::new, |&(name, _)| names.get(name).to_owned()),
+            CtorFields::Unit | CtorFields::Positional(_) => {
+                format!("field {field} of {}", names.get(item.name))
+            }
+        };
+        let shape = shape.clone();
+        let (checks, ctors) = crate::refine::reaches(self.input, self.own, &shape)?;
+        let ty = self.ty_of(arg)?;
+        self.push(
+            ExprKind::Refined {
+                value: arg,
+                check: Box::new(thir::Refined {
+                    shape,
+                    span,
+                    root: root.into(),
+                    checks: checks.into(),
+                    ctors: ctors.into(),
+                }),
+            },
+            ty,
+            span,
+        )
+    }
+
+    /// `fields`, the fields of a record construction of `ctor` at `span`
+    /// by index, each wrapped as [`Self::wrapped_field`] says.
+    pub(crate) fn wrapped_record(
+        &mut self,
+        ctor: DefId,
+        fields: Vec<(u32, ExprId)>,
+        span: Span,
+    ) -> Result<Box<[(u32, ExprId)]>, Ice> {
+        let mut out = Vec::with_capacity(fields.len());
+        for (index, value) in fields {
+            out.push((index, self.wrapped_field(ctor, index, value, span)?));
+        }
+        Ok(out.into())
+    }
+
+    /// `args`, the fields of a construction of `ctor` at `span` in field
+    /// order, each wrapped as [`Self::wrapped_field`] says.
+    pub(crate) fn wrapped_fields(
+        &mut self,
+        ctor: DefId,
+        args: Box<[ExprId]>,
+        span: Span,
+    ) -> Result<Box<[ExprId]>, Ice> {
+        let wraps = matches!(
+            &self.input.item(self.own, ctor)?.sig,
+            ItemSig::Ctor(sig) if !sig.wraps.is_empty()
+        );
+        if !wraps {
+            return Ok(args);
+        }
+        let mut out = Vec::with_capacity(args.len());
+        for (i, arg) in (0_u32..).zip(args) {
+            out.push(self.wrapped_field(ctor, i, arg, span)?);
+        }
+        Ok(out.into())
     }
 }
 
@@ -775,7 +862,11 @@ fn field_refinements(
         .collect();
     let mut out = Vec::new();
     let mut push = |ctor: DefIndex, index: usize, ty, root: String| -> Result<(), Ice> {
-        if let Some(refined) = cx.refined(ty, true, &root)? {
+        // A field's function values are wrapped where the value is built,
+        // not checked by the invariant (D-2820).
+        if let Some(refined) = cx.refined(ty, true, &root)?
+            && refined.shape.checks()
+        {
             out.push(thir::FieldRefined {
                 ctor: input.def_id(ctor),
                 index: u32::try_from(index).map_err(|_| Ice::new("too many fields"))?,

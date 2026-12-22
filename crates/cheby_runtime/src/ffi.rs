@@ -474,7 +474,7 @@ fn describe(id: Option<abi::LayoutId>) -> String {
     match id {
         ids::NIL => "Nil".to_owned(),
         ids::TUPLE => "a tuple".to_owned(),
-        ids::CLOSURE => "a function".to_owned(),
+        ids::CLOSURE | ids::WRAPPER => "a function".to_owned(),
         _ => layout::get(id).map_or_else(
             || format!("a value of layout {id}"),
             |info| format!("a value of type `{}`", info.type_name),

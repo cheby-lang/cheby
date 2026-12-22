@@ -448,6 +448,8 @@ enum RawSig<'a> {
     Ctor {
         tag: u32,
         fields: RawFields<'a>,
+        /// The fields a construction wraps (D-2820).
+        wraps: Vec<(u32, RawRefine<'a>)>,
     },
     Alias {
         generics: RawGenerics<'a>,
@@ -489,6 +491,7 @@ enum RawRefine<'a> {
     Map(Option<Box<RawRefine<'a>>>, Option<Box<RawRefine<'a>>>),
     Tuple(Vec<Option<RawRefine<'a>>>),
     Named(RawRef<'a>, Vec<Option<RawRefine<'a>>>),
+    Fn(Vec<Option<RawRefine<'a>>>),
 }
 
 /// How deep a shape of refined aliases may nest: as deep as a written type
@@ -725,6 +728,14 @@ impl<'a> Reader<'a> {
                     args.push(self.opt_refine(next)?);
                 }
                 RawRefine::Named(def, args)
+            }
+            7 => {
+                let count = self.u32()?;
+                let mut params = Vec::new();
+                for _ in 0..count {
+                    params.push(self.opt_refine(next)?);
+                }
+                RawRefine::Fn(params)
             }
             _ => return Err(DecodeError::Malformed("an unknown refinement-shape tag")),
         })
@@ -1044,7 +1055,13 @@ impl<'a> Reader<'a> {
                     }
                     _ => return Err(DecodeError::Malformed("an unknown constructor-fields tag")),
                 };
-                RawSig::Ctor { tag, fields }
+                let count = self.u32()?;
+                let mut wraps = Vec::new();
+                for _ in 0..count {
+                    let field = self.u32()?;
+                    wraps.push((field, self.refine(0)?));
+                }
+                RawSig::Ctor { tag, fields, wraps }
             }
             3 => self.alias_sig()?,
             4 => RawSig::Const(self.ty()?),
@@ -1392,6 +1409,7 @@ impl Resolver<'_, '_> {
                 def: self.def(def)?,
                 args: all(args)?,
             },
+            RawRefine::Fn(params) => Refine::Fn(all(params)?),
         })
     }
 
@@ -1401,6 +1419,34 @@ impl Resolver<'_, '_> {
             text: text.into(),
             check: self.name(check),
         }
+    }
+
+    /// The signature of a constructor of the type `ty`.
+    fn ctor(
+        &self,
+        ty: DefIndex,
+        tag: u32,
+        fields: &RawFields<'_>,
+        wraps: &[(u32, RawRefine<'_>)],
+    ) -> Result<CtorSig, DecodeError> {
+        Ok(CtorSig {
+            ty,
+            tag,
+            fields: match fields {
+                RawFields::Unit => CtorFields::Unit,
+                RawFields::Positional(tys) => CtorFields::Positional(self.tys(tys)?),
+                RawFields::Named(fields) => CtorFields::Named(
+                    fields
+                        .iter()
+                        .map(|(name, ty)| Ok((self.name(name), self.ty(*ty)?)))
+                        .collect::<Result<_, DecodeError>>()?,
+                ),
+            },
+            wraps: wraps
+                .iter()
+                .map(|(field, shape)| Ok((*field, self.refine(shape)?)))
+                .collect::<Result<_, DecodeError>>()?,
+        })
     }
 
     fn sig(
@@ -1478,23 +1524,12 @@ impl Resolver<'_, '_> {
                 invariant: invariant.map(|i| Box::new(self.invariant(i))),
                 check: check.map(|c| self.name(c)),
             }),
-            RawSig::Ctor { tag, fields } => ItemSig::Ctor(CtorSig {
-                // A constructor's type is its parent, the item it is
-                // encoded in; a constructor signature anywhere else
-                // points at itself and is never read.
-                ty: parent.unwrap_or(index),
-                tag: *tag,
-                fields: match fields {
-                    RawFields::Unit => CtorFields::Unit,
-                    RawFields::Positional(tys) => CtorFields::Positional(self.tys(tys)?),
-                    RawFields::Named(fields) => CtorFields::Named(
-                        fields
-                            .iter()
-                            .map(|(name, ty)| Ok((self.name(name), self.ty(*ty)?)))
-                            .collect::<Result<_, DecodeError>>()?,
-                    ),
-                },
-            }),
+            // A constructor's type is its parent, the item it is encoded
+            // in; a constructor signature anywhere else points at itself
+            // and is never read.
+            RawSig::Ctor { tag, fields, wraps } => {
+                ItemSig::Ctor(self.ctor(parent.unwrap_or(index), *tag, fields, wraps)?)
+            }
             RawSig::Alias { .. } => ItemSig::Alias(self.alias(sig)?),
             RawSig::Const(ty) => ItemSig::Const(ConstSig { ty: self.ty(*ty)? }),
             RawSig::Interface { embeds, .. } => ItemSig::Interface(InterfaceDef {

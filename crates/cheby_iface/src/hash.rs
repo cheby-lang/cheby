@@ -285,6 +285,13 @@ impl Encoder<'_> {
                     self.opt_refine(out, arg.as_ref())?;
                 }
             }
+            Refine::Fn(params) => {
+                out.byte(7);
+                out.len(params.len())?;
+                for param in params {
+                    self.opt_refine(out, param.as_ref())?;
+                }
+            }
         }
         Ok(())
     }
@@ -512,6 +519,12 @@ impl Encoder<'_> {
                             self.ty(out, ty)?;
                         }
                     }
+                }
+                // The fields that a construction wraps (D-2820).
+                out.len(c.wraps.len())?;
+                for (field, shape) in &c.wraps {
+                    out.u32(*field);
+                    self.refine(out, shape)?;
                 }
             }
             ItemSig::Alias(a) => {
