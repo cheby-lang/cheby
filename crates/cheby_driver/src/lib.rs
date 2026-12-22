@@ -82,6 +82,7 @@ mod js;
 mod load_set;
 mod native;
 pub mod phases;
+pub mod proofs;
 mod reuse_replay;
 mod reuse_report;
 mod second_check;
@@ -903,6 +904,7 @@ fn front_end_family<'a>(
                 lazy,
                 build,
                 dependencies: dependencies::are_cached(),
+                proofs: false,
             });
         match front_end_once(origin, mode, target, out, use_)? {
             Attempt::Done(result) => return Ok(result),
@@ -1004,6 +1006,16 @@ fn front_end_once(
     let warn = grants::warns(&package.manifest, &package.dependencies, &out.diagnostics);
     let grant_diagnostics = grants::check(&package.manifest, &package.dependencies, warn);
     let mut dependency_files = package.dependencies.file_set();
+    // The proof files of the package and its dependencies (D-2538, D-2551).
+    let proved = if mode == frontend::Mode::Build && matches!(origin, Origin::Package(_)) {
+        proof_sources(root, &package)
+    } else {
+        Vec::new()
+    };
+    let cache = cache.map(|use_| frontend::CacheUse {
+        proofs: !proved.is_empty(),
+        ..use_
+    });
     // The examples in doc comments, for `cheby test` (D-197). A warning in
     // one is not the package's, as one in a dependency is not.
     let mut examples = std::mem::take(&mut out.examples);
@@ -1031,7 +1043,7 @@ fn front_end_once(
         return Ok(Attempt::Done(None));
     }
     let name = package.manifest.name.clone();
-    let Some(front) =
+    let Some(mut front) =
         frontend::run_cached(package, mode, &mut out.sources, &mut out.diagnostics, cache)?
     else {
         return Ok(Attempt::Again);
@@ -1042,7 +1054,38 @@ fn front_end_once(
     if !front.complete {
         return Ok(Attempt::Done(None));
     }
+    if !proved.is_empty() && !out.diagnostics.iter().any(Diagnostic::is_error) {
+        let target = target.unwrap_or(Target::Native);
+        let stale = proofs::apply(&mut front, proved, target, &mut out.sources)?;
+        out.diagnostics.extend(stale);
+    }
     Ok(Attempt::Done(Some((front, name))))
+}
+
+/// The packages of the build at `root` that have a proof file and a
+/// `[verify]` table to read it by, the root package's first.
+fn proof_sources(root: &Path, package: &Package) -> Vec<proofs::Source> {
+    let own = std::iter::once((
+        package.manifest.name.clone(),
+        &package.manifest,
+        root.to_owned(),
+    ));
+    let others = package
+        .dependencies
+        .packages
+        .iter()
+        .map(|d| (d.identity.clone(), &d.manifest, d.root.clone()));
+    own.chain(others)
+        .filter(|(_, _, root)| root.join(proofs::PROOFS_FILE).is_file())
+        .filter_map(|(identity, manifest, root)| {
+            Some(proofs::Source {
+                identity,
+                name: manifest.name.clone(),
+                root,
+                verify: manifest.verify.clone()?,
+            })
+        })
+        .collect()
 }
 
 /// The later phases for the modules that phase-A errors do not reach

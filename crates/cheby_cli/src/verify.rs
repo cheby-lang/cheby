@@ -9,10 +9,14 @@
 //! cannot be fetched or does not answer (D-2542, D-2841). A run with no
 //! module to prove has nothing to prove and exits with 0.
 //!
-//! `cheby.proofs`, `--check` and `--mutate` come with later packages of
-//! M6, and the two options are tool errors until then (D-2842).
+//! What is proved goes to `cheby.proofs` ([`lines`], D-2537), which every
+//! build reads to leave out the proved checks. `--check` proves everything
+//! again with no earlier answer, writes nothing, and exits with 1 when the
+//! file would change (D-2571, D-2669). `--mutate` comes with a later package
+//! of M6, and is a tool error until then (D-2842).
 
 mod encode;
+mod lines;
 mod program;
 mod prove;
 mod smt;
@@ -20,7 +24,10 @@ mod solver;
 mod sorts;
 mod std_models;
 
+use std::fmt::Write as _;
 use std::process::ExitCode;
+
+use cheby_driver::proofs;
 
 use crate::{Out, finish_cache, open_cache, package_root};
 
@@ -75,10 +82,12 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
         let code = out.error("`cheby.toml` has an error that the check did not report");
         return finish_cache(out, cache, false, code);
     };
-    // Nothing to prove: every obligation is proved, and the proof file
-    // keeps every line (D-2542, D-2571).
+    // Nothing to prove: every obligation is proved, and no module is left
+    // that a line could be of (D-2542, D-2571).
     if plan.modules.is_empty() {
-        return finish_cache(out, cache, false, ExitCode::SUCCESS);
+        let code = settle(out, &root, &plan, args.check, proofs::Lines::new())
+            .map_or_else(|code| code, |_| ExitCode::SUCCESS);
+        return finish_cache(out, cache, false, code);
     }
     let releases = std::env::var(crate::self_update::RELEASES_VAR)
         .unwrap_or_else(|_| crate::self_update::DEFAULT_RELEASES.to_owned());
@@ -93,17 +102,20 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
     let ready = solver::locate(named.as_deref(), &mirror)
         .and_then(|found| solver::check(&found).map(|checked| (found, checked)));
     let code = match ready {
-        Ok(_) if args.mutate || args.check => out.error(&format!(
-            "cannot {} {}: `{}` comes later in M6, with `cheby.proofs` (D-2842)",
-            if args.mutate {
-                "plant faults in"
-            } else {
-                "check the proofs of"
-            },
+        Ok(_) if args.mutate => out.error(&format!(
+            "cannot plant faults in {}: `--mutate` comes later in M6 (D-2842)",
             modules_text(&plan.modules),
-            if args.mutate { "--mutate" } else { "--check" },
         )),
-        Ok((found, _)) => prove_plan(out, &root, &plan, &found.path),
+        Ok((found, solver)) => {
+            let id = solver_id(&found.path, &solver.version);
+            let asked = prove::Asked {
+                z3: &found.path,
+                id: &id,
+                cache: &cache,
+                reads: !args.check,
+            };
+            prove_plan(out, &root, &plan, asked, args.check)
+        }
         Err(e) => {
             let code = out.error(&e.message);
             if let Some(help) = &e.help {
@@ -125,7 +137,8 @@ fn prove_plan(
     out: Out,
     root: &std::path::Path,
     plan: &cheby_driver::VerifyPlan,
-    z3: &std::path::Path,
+    asked: prove::Asked<'_>,
+    check: bool,
 ) -> ExitCode {
     let (checked, input) = match cheby_driver::verify_input(root, plan.target) {
         Ok(found) => found,
@@ -137,9 +150,9 @@ fn prove_plan(
     };
     let program = program::Program::new(&input, &checked.sources);
     let mut modules = Vec::new();
-    for path in &plan.modules {
+    for path in &plan.verified {
         match input.local_module(path) {
-            Some(module) => modules.push(module),
+            Some(module) => modules.push((module, plan.modules.contains(path))),
             None => return out.error(&format!("there is no module `{path}` in this package")),
         }
     }
@@ -149,24 +162,29 @@ fn prove_plan(
             encode::Level::Strict(plan.target.unwrap_or(cheby_driver::Target::Native))
         }
     };
-    let facts = encode::Facts::new(&program, &modules);
+    // The facts of every verified module, also when the run proves some of
+    // them: a line does not depend on which others were proved with it.
+    let verified: Vec<cheby_iface::ModuleId> = modules.iter().map(|&(module, _)| module).collect();
+    let facts = encode::Facts::new(&program, &verified);
     let mut obligations = Vec::new();
     let mut views = rustc_hash::FxHashMap::default();
-    for &module in &modules {
+    let mut functions = Vec::new();
+    for &(module, _) in modules.iter().filter(|(_, selected)| *selected) {
         for f in program
             .module_fns(module)
             .into_iter()
             .chain(program.module_checks(module))
         {
-            let (found, found_views) = encode::obligations(&program, &facts, level, f);
-            obligations.extend(found);
-            views.extend(found_views);
+            let stated = encode::obligations(&program, &facts, level, f);
+            functions.push((f, stated.visited, stated.obligations.len()));
+            obligations.extend(stated.obligations);
+            views.extend(stated.views);
         }
     }
     let jobs = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
         .min(8);
-    let mut outcomes = prove::run(z3, &obligations, &views, jobs);
+    let mut outcomes = prove::run(asked, &obligations, &views, jobs);
     // A function whose precondition cannot hold has nothing of its body
     // proved: every obligation would hold (D-2671).
     let vacuous: Vec<cheby_iface::DefId> = obligations
@@ -180,6 +198,31 @@ fn prove_plan(
     for (obligation, outcome) in obligations.iter().zip(outcomes.iter_mut()) {
         if vacuous.contains(&obligation.function) && obligation.kind != encode::Kind::Satisfiable {
             *outcome = prove::Outcome::Skipped;
+        }
+    }
+    let mut found = obligations.iter().zip(&outcomes);
+    let proved_functions: Vec<lines::Proved<'_>> = functions
+        .into_iter()
+        .map(|(f, visited, count)| lines::Proved::new(f, visited, found.by_ref().take(count)))
+        .collect();
+    let mut hasher = input.hasher();
+    let (new, others) = match lines_of(&program, plan, &mut hasher, &proved_functions, &mut |f| {
+        let mut stated = encode::obligations(&program, &facts, level, f);
+        stated
+            .obligations
+            .retain(|o| matches!(o.kind, encode::Kind::Termination | encode::Kind::Rule));
+        let outcomes = prove::run(asked, &stated.obligations, &stated.views, jobs);
+        stated.obligations.into_iter().zip(outcomes).collect()
+    }) {
+        Ok(found) => found,
+        Err(e) => return out.error(e.message()),
+    };
+    // A definition of another module that does not end is reported here too,
+    // since the lines that rest on it are not written.
+    for (obligation, outcome) in others {
+        if outcome != prove::Outcome::Proved {
+            obligations.push(obligation);
+            outcomes.push(outcome);
         }
     }
     let mut diagnostics = Vec::new();
@@ -230,16 +273,96 @@ fn prove_plan(
         report.push_str(&names.join(", "));
         report.push('\n');
     }
+    let settled = settle(out, root, plan, check, new);
+    if settled == Ok(true) {
+        let kept = root.join(proofs::PROOFS_FILE).exists();
+        let done = if kept { "wrote" } else { "removed" };
+        let _ = writeln!(report, "{done} `{}`", proofs::PROOFS_FILE);
+    }
     for test in &tests {
         report.push_str("a test that fails the same way:\n");
         report.push_str(test);
     }
     let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), report.as_bytes());
-    if disproved == 0 && unknown == 0 {
+    if disproved == 0 && unknown == 0 && settled.is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// The lines of the functions that a run proved, and what `prove` says of
+/// the definitions that the run left out ([`lines::other_definitions`]).
+fn lines_of<'p>(
+    program: &program::Program<'p>,
+    plan: &cheby_driver::VerifyPlan,
+    hasher: &mut proofs::Hasher<'_>,
+    proved: &[lines::Proved<'p>],
+    prove: &mut dyn FnMut(
+        &'p cheby_types::thir::FnDef,
+    ) -> Vec<(encode::Obligation, prove::Outcome)>,
+) -> Result<(proofs::Lines, Vec<(encode::Obligation, prove::Outcome)>), cheby_driver::Error> {
+    let mut unsound: std::collections::BTreeSet<cheby_iface::DefId> = proved
+        .iter()
+        .filter(|p| !p.defines())
+        .map(|p| p.f.def)
+        .collect();
+    let mut others = Vec::new();
+    for def in lines::other_definitions(program, plan, hasher, proved)? {
+        let Some(f) = program.fn_def(def) else {
+            continue;
+        };
+        let found = prove(f);
+        if found.iter().any(|(_, o)| *o != prove::Outcome::Proved) {
+            unsound.insert(def);
+        }
+        others.extend(found);
+    }
+    let new = lines::lines(program, plan, hasher, proved, &unsound)?;
+    Ok((new, others))
+}
+
+/// Writes `new` to the proof file, or with `check` only compares them:
+/// whether the file changed, or the exit code of an error, which is printed.
+fn settle(
+    out: Out,
+    root: &std::path::Path,
+    plan: &cheby_driver::VerifyPlan,
+    check: bool,
+    new: proofs::Lines,
+) -> Result<bool, ExitCode> {
+    let change = match lines::change(root, plan, new) {
+        Ok(change) => change,
+        Err(e) => {
+            return Err(out.error(&format!("cannot read `{}`: {e}", proofs::PROOFS_FILE)));
+        }
+    };
+    if !change.changes() {
+        return Ok(false);
+    }
+    if check {
+        let code = out.error(&change.stale());
+        out.help("run `cheby verify` and commit the file");
+        return Err(code);
+    }
+    if let Err(e) = change.write(root) {
+        return Err(out.error(&format!("cannot write `{}`: {e}", proofs::PROOFS_FILE)));
+    }
+    Ok(true)
+}
+
+/// What names the solver at `path` in the cache of its answers: the version
+/// it prints, and its file, since `CHEBY_Z3` may name any program.
+fn solver_id(path: &std::path::Path, version: &str) -> String {
+    let file = std::fs::metadata(path).ok().map_or_else(String::new, |m| {
+        let changed = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        format!("{} {changed}", m.len())
+    });
+    format!("{version} {} {file}", path.display())
 }
 
 /// `a`, `a` and `b`, or `a`, `b` and `c`, each in backticks.

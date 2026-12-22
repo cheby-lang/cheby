@@ -221,6 +221,59 @@ pub struct Body {
     /// interface reaches the checks of every function of it, those of the
     /// interfaces it embeds included.
     pub iface_checks: Vec<DefId>,
+    /// The checks of this body that a line of `cheby.proofs` proves, sorted,
+    /// which MIR lowering leaves out (D-2536, D-2883). The type checker
+    /// leaves it empty: the driver fills it for a build.
+    pub proved: Vec<Check>,
+}
+
+/// A check that a body makes when it runs, or an `assert` it holds: what one
+/// line of `cheby.proofs` stands for (D-2880). [`crate::checks::checks`]
+/// lists a body's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Check {
+    /// The `requires` clauses and the refined parameters of the function
+    /// that the call, or the operator, names, or the refined parameters of
+    /// the function type of the value it calls (D-2331, D-2546).
+    Requires(ExprId),
+    /// The refined fields and the invariant of the value that the expression
+    /// builds, a record update's inner values included (D-2335, D-2555).
+    Construction(ExprId),
+    /// Clause `clause` of the [`ExprKind::Contracted`] `at`: 0 is the
+    /// refined return type, and the `ensures` clauses follow from 1.
+    Ensures { at: ExprId, clause: u32 },
+    /// The refined aliases of an [`ExprKind::Refined`].
+    Refined(ExprId),
+    /// The refined aliases of parameter `index` of a closure (D-2556).
+    Param { closure: ExprId, index: u32 },
+    /// The `assert` or the `let assert` that is statement `index` of a
+    /// block. Builds keep it: only contracts, refined aliases and wrappers
+    /// are left out (D-2536).
+    Assert { block: ExprId, index: u32 },
+    /// The pattern of the `let assert` that is statement `index` of a block.
+    Pattern { block: ExprId, index: u32 },
+    /// The wrapper of parameter `index` of the [`ExprKind::Contracted`]
+    /// `at`, whose written type is a function type with refined parameters
+    /// (D-2525).
+    WrapParam { at: ExprId, index: u32 },
+    /// The wrapper of the function value that an [`ExprKind::Refined`]
+    /// binds with `let`.
+    WrapLet(ExprId),
+}
+
+impl Check {
+    /// The word of a place in `cheby.proofs` (D-2537).
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Requires(_) => "requires",
+            Self::Construction(_) => "invariant",
+            Self::Ensures { .. } => "ensures",
+            Self::Refined(_) | Self::Param { .. } | Self::Assert { .. } => "assert",
+            Self::Pattern { .. } => "let-assert",
+            Self::WrapParam { .. } | Self::WrapLet(_) => "wrapper",
+        }
+    }
 }
 
 /// A call of a function with `@std_call_site` and `requires` clauses,
@@ -241,6 +294,12 @@ impl Body {
     #[must_use]
     pub fn expr(&self, id: ExprId) -> Option<&Expr> {
         self.exprs.get(id)
+    }
+
+    /// Whether a proof leaves out `check` ([`Body::proved`]).
+    #[must_use]
+    pub fn is_proved(&self, check: Check) -> bool {
+        self.proved.binary_search(&check).is_ok()
     }
 
     /// The local `id`.
@@ -1267,6 +1326,7 @@ mod tests {
             })
             .collect();
         Body {
+            proved: Vec::new(),
             params: Vec::new(),
             locals: IndexVec::from_raw(locals).unwrap(),
             exprs: IndexVec::from_raw(exprs).unwrap(),

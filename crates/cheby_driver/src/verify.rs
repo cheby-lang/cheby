@@ -32,6 +32,9 @@ pub struct VerifyPlan {
     /// The verified modules this run proves, in the order of `modules`:
     /// those the command line names, or every one without a path.
     pub modules: Vec<String>,
+    /// Every verified module, in the order of `modules` in the manifest: the
+    /// proof file keeps the lines of those this run leaves out.
+    pub verified: Vec<String>,
 }
 
 /// How `cheby verify` starts.
@@ -103,6 +106,7 @@ pub fn verify_plan(root: &Path, requested: &[String]) -> Result<VerifyStart, Err
         level: verify.level,
         target: verify.target,
         modules,
+        verified: verify.modules,
     }))
 }
 
@@ -149,6 +153,19 @@ impl VerifyInput {
         self.front
             .checked_quiet(module)
             .map(|checked| &checked.thir)
+    }
+
+    /// The checks of the function or check `f`, in the order that the lines
+    /// of `cheby.proofs` count them (D-2880).
+    #[must_use]
+    pub fn checks(&self, f: &cheby_types::thir::FnDef) -> Vec<cheby_types::thir::Check> {
+        crate::proofs::checks_of(&self.front, f)
+    }
+
+    /// The hashes of the package's lines (D-2881).
+    #[must_use]
+    pub fn hasher(&self) -> crate::proofs::Hasher<'_> {
+        crate::proofs::Hasher::new(&self.front)
     }
 
     /// The package's module at `path`, such as `app::billing`.

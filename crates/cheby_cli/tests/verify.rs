@@ -6,7 +6,8 @@
 //! The proofs need the real Z3: `CHEBY_Z3` when the test run has it, or the
 //! pinned Z3 that `cheby verify` fetches once into a cache under the target
 //! directory. A test that cannot get it says so and passes, since a machine
-//! without the network cannot fetch it.
+//! without the network cannot fetch it; under `CI`, where nobody reads that
+//! line, it fails instead (D-2890).
 //!
 //! Every test gets a fresh `CHEBY_CACHE` of its own (D-1128).
 #![expect(
@@ -77,8 +78,13 @@ impl Package {
 
     /// `cheby verify` with `args` and the variables `env`.
     fn verify(&self, args: &[&str], env: &[(&str, &str)]) -> RunOutput {
+        self.cheby(&[&["verify"], args].concat(), env, None)
+    }
+
+    /// `cheby` with `args`, the variables `env` and this input.
+    fn cheby(&self, args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> RunOutput {
         let mut cmd = Command::new(CHEBY);
-        cmd.args(["--color=never", "verify"])
+        cmd.arg("--color=never")
             .args(args)
             .current_dir(self.path())
             .env("NO_COLOR", "1")
@@ -90,7 +96,20 @@ impl Package {
         for (key, value) in env {
             cmd.env(key, value);
         }
-        process::run(cmd, None, TIMEOUT).unwrap()
+        process::run(cmd, stdin, TIMEOUT).unwrap()
+    }
+
+    /// The text of the file `path` of the package.
+    fn text(&self, path: &str) -> String {
+        std::fs::read_to_string(self.path().join(path)).unwrap()
+    }
+
+    /// Replaces `from`, which must be there, with `to` in the file `path`.
+    #[cfg(unix)]
+    fn edit(&self, path: &str, from: &str, to: &str) {
+        let text = self.text(path);
+        assert!(text.contains(from), "{text}");
+        std::fs::write(self.path().join(path), text.replacen(from, to, 1)).unwrap();
     }
 }
 
@@ -209,7 +228,7 @@ fn fake_z3(path: &Path, version: &str) {
 }
 
 /// A solver named by `CHEBY_Z3` is checked and then proves, and
-/// `--check` and `--mutate` wait for `cheby.proofs` (D-2707, D-2842).
+/// `--mutate` waits for a later package (D-2707, D-2842).
 // @decisions: D-2707, D-2842
 #[cfg(unix)]
 #[test]
@@ -235,31 +254,15 @@ fn a_named_solver_is_checked_and_proves() {
             ""
         )
     );
-    // `cheby.proofs` comes later, and its options with it (D-2842).
-    for (args, doing, modules, option) in [
-        (
-            &["--check"][..],
-            "check the proofs of",
-            "`app::billing` and `app`",
-            "--check",
-        ),
-        (
-            &["--mutate", "app"][..],
-            "plant faults in",
-            "`app`",
-            "--mutate",
-        ),
-    ] {
-        let out = package.verify(args, &env);
-        assert_eq!(
-            failed(&out),
-            format!(
-                "error: cannot {doing} {modules}: `{option}` comes later in M6, with \
-                 `cheby.proofs` (D-2842)\n"
-            ),
-            "{args:?}"
-        );
-    }
+    // Nothing is proved, so there is no file to write or to miss.
+    let out = package.verify(&["--check"], &env);
+    assert_eq!((out.status, out.stderr.as_str()), (Some(0), ""));
+    assert!(!package.path().join("cheby.proofs").exists());
+    let out = package.verify(&["--mutate", "app"], &env);
+    assert_eq!(
+        failed(&out),
+        "error: cannot plant faults in `app`: `--mutate` comes later in M6 (D-2842)\n"
+    );
     fake_z3(&z3, "4.8.17");
     let out = package.verify(&[], &env);
     let stderr = failed(&out);
@@ -280,7 +283,9 @@ fn a_named_solver_is_checked_and_proves() {
 
 /// The pinned Z3: `CHEBY_Z3` when the test run has it, or the one that
 /// `cheby verify` fetches into a cache under the target directory, shared
-/// by every test. `None`, with a message, when neither works.
+/// by every test. `None`, with a message, when neither works, and a failure
+/// under `CI`, which would otherwise be green with nothing proved.
+// @decisions: D-2890
 fn real_z3() -> Option<String> {
     if let Some(named) = std::env::var_os("CHEBY_Z3") {
         return Some(named.to_string_lossy().into_owned());
@@ -291,7 +296,11 @@ fn real_z3() -> Option<String> {
         let mut found: Vec<_> = std::fs::read_dir(&solvers)
             .ok()?
             .filter_map(Result::ok)
-            .map(|entry| entry.path().join("z3"))
+            .map(|entry| {
+                entry
+                    .path()
+                    .join(format!("z3{}", std::env::consts::EXE_SUFFIX))
+            })
             .filter(|path| path.is_file())
             .collect();
         found.sort();
@@ -310,10 +319,13 @@ fn real_z3() -> Option<String> {
     let out = process::run(cmd, None, TIMEOUT).unwrap();
     let found = find();
     if found.is_none() {
-        eprintln!(
-            "skipped: no Z3 to prove with: set CHEBY_Z3, or let `cheby verify` fetch it: {}",
+        let why = format!(
+            "no Z3 to prove with: set CHEBY_Z3, or let `cheby verify` fetch it: {}",
             out.stderr
         );
+        let ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty() && v != "false");
+        assert!(!ci, "{why}");
+        eprintln!("skipped: {why}");
     }
     found
 }
@@ -395,7 +407,8 @@ fn main() {
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        "verify `app` at the first level: 16 proved, 0 disproved, 0 not proved\n"
+        "verify `app` at the first level: 16 proved, 0 disproved, 0 not proved\n\
+         wrote `cheby.proofs`\n"
     );
     assert_eq!(status, Some(0));
 }
@@ -439,6 +452,7 @@ fn main() {
     assert_eq!(
         stdout,
         "verify `app` at the first level: 2 proved, 1 disproved, 0 not proved
+wrote `cheby.proofs`
 a test that fails the same way:
 test \"next_port is disproved\" {
   let _ = next_port(65_535)
@@ -478,7 +492,8 @@ fn main() {
     assert_eq!((status, stderr.as_str()), (Some(0), ""));
     assert_eq!(
         stdout,
-        "verify `app` at the first level: 2 proved, 0 disproved, 0 not proved\n"
+        "verify `app` at the first level: 2 proved, 0 disproved, 0 not proved\n\
+         wrote `cheby.proofs`\n"
     );
     for target in ["native", "js"] {
         let table = format!("{VERIFIED}level = \"strict\"\ntarget = \"{target}\"\n");
@@ -884,4 +899,876 @@ fn main() {
         "{stderr}"
     );
     assert!(stdout.contains("1 disproved, 0 not proved"), "{stdout}");
+}
+
+/// Two conditions that the prover does not model are not one: equality of
+/// lists of floats is an unknown function of both lists, so what is known of
+/// `a == b` says nothing of `a == c` (D-2887).
+// @decisions: D-2345, D-2848, D-2887
+#[test]
+fn two_unknown_conditions_are_not_equal() {
+    let other = "//! Not verified.
+
+pub fn same(a: List<Float>, b: List<Float>) -> Bool
+  ensures r => r == (a == b)
+{
+  a == b
+}
+
+pub fn need(a: List<Float>, c: List<Float>) -> Int
+  requires a == c
+{
+  1
+}
+";
+    let main = "//! Unknown equality.
+
+import app::other
+
+fn wrong(a: List<Float>, b: List<Float>, c: List<Float>) -> Int {
+  case other::same(a, b) {
+    True => other::need(a, c)
+    False => 0
+  }
+}
+
+fn right(a: List<Float>, b: List<Float>) -> Int {
+  case other::same(a, b) {
+    True => other::need(a, b)
+    False => 0
+  }
+}
+
+fn main() {
+  let _ = wrong([1.0], [1.0], [2.0]) + right([1.0], [1.0])
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main), ("other.cheby", other)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stdout.contains("1 proved, 0 disproved, 1 not proved"),
+        "{stdout}\n{stderr}"
+    );
+    assert!(stderr.contains("main.cheby:7:13"), "{stderr}");
+}
+
+/// A call through a function value proves its arguments wherever the value
+/// comes from: a pattern, a field, a `Map` or a closure's parameter. A value
+/// that goes where other arguments are allowed is not proved either
+/// (D-2546, D-2888).
+// @decisions: D-2546, D-2553, D-2888
+#[test]
+fn a_function_value_keeps_what_it_accepts() {
+    let main = "//! Handlers in data.
+
+import std::map
+import std::option
+
+type Port = Int where p => p > 0
+
+type Big = Int where n => n > 100
+
+type Server {
+  handle: fn(Port) -> Int,
+}
+
+fn picked(handler: Option<fn(Port) -> Int>) -> Int {
+  case handler {
+    Some(h) => h(0)
+    None => 0
+  }
+}
+
+fn read(server: Server) -> Int {
+  let handle = server.handle
+  handle(-1)
+}
+
+fn found(handlers: map::Map<String, fn(Port) -> Int>) -> Int {
+  case map::get(handlers, \"a\") {
+    Some(h) => h(-2)
+    None => 0
+  }
+}
+
+fn passed(handler: Option<fn(Port) -> Int>) -> Option<Int> {
+  option::map(handler, fn(h) { h(-3) })
+}
+
+fn apply(f: fn(Int) -> Int, n: Int) -> Int {
+  f(n)
+}
+
+fn widened(h: fn(Port) -> Int) -> Int {
+  apply(h, -4)
+}
+
+fn big(n: Big) -> Int {
+  n
+}
+
+fn narrowed() -> Int {
+  let h: fn(Port) -> Int = big
+  h(1)
+}
+
+fn fine(server: Server, handler: Option<fn(Port) -> Int>, port: Port) -> Int {
+  case handler {
+    Some(h) => h(port) + server.handle(1)
+    None => server.handle(port)
+  }
+}
+
+fn main() {
+  let server = Server { handle: fn(p) { p } }
+  let _ = picked(None) + read(server) + found(map::new()) + widened(server.handle) + narrowed()
+  let _ = passed(None)
+  let _ = fine(server, None, 1)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stderr}");
+    for line in [16, 23, 28, 34, 42, 50] {
+        assert!(
+            stderr.contains(&format!("main.cheby:{line}:")),
+            "line {line}: {stdout}\n{stderr}"
+        );
+    }
+    assert_eq!(stderr.matches("error[").count(), 6, "{stdout}\n{stderr}");
+}
+
+/// The condition of a written function type holds for the closure written
+/// there, and for no closure inside the expression around it (D-2888).
+// @decisions: D-2546, D-2888
+#[test]
+fn an_inner_closure_does_not_cross_the_outer_type() {
+    let main = "//! A closure in a block.
+
+type Port = Int where p => p > 0
+
+fn run() -> Int {
+  let h: fn(Port) -> Int = {
+    let g = fn(p: Int) { 10 / p }
+    let _ = g(0)
+    g
+  }
+  h(1)
+}
+
+fn main() {
+  let _ = run()
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    assert!(stderr.contains("`run` may divide by zero"), "{stderr}");
+}
+
+/// A counterexample writes `Bool` as Cheby does, so its test compiles and
+/// fails (D-2547, D-2850).
+// @decisions: D-2547, D-2850, D-2891
+#[test]
+fn a_counterexample_writes_true_and_false() {
+    let main = "//! A flag.
+
+fn less(flag: Bool, n: Int) -> Int
+  requires n > 0
+  ensures r => r > 0
+{
+  case flag {
+    True => n
+    False => n - 1
+  }
+}
+
+fn main() {
+  let _ = less(True, 1)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("flag = False, n = 1"), "{stderr}");
+    let (_, test) = stdout.split_once("fails the same way:\n").unwrap();
+    assert!(test.contains("less(False, 1)"), "{test}");
+    let path = package.path().join("src/main.cheby");
+    std::fs::write(&path, format!("{main}\n{test}")).unwrap();
+    let mut cmd = Command::new(CHEBY);
+    cmd.args(["--color=never", "test"])
+        .current_dir(package.path())
+        .env(CACHE_ENV, package.cache.path());
+    let out = process::run(cmd, None, TIMEOUT).unwrap();
+    assert_eq!(out.status, Some(1), "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        format!("{}{}", out.stdout, out.stderr).contains("postcondition failed: r > 0"),
+        "{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+}
+
+/// A record update through field paths builds one copy of what the paths
+/// share, with all of its new fields, and the copy is a construction: it is
+/// proved, or disproved, once (D-1642, D-2894).
+// @decisions: D-1642, D-2894
+#[test]
+fn a_field_path_builds_one_value_on_the_way() {
+    let main = "//! Charts.
+
+type Range {
+  low: Int,
+  high: Int,
+}
+  invariant range => range.low <= range.high
+
+type Chart {
+  axis: Range,
+  scale: Int,
+}
+
+fn wide(chart: Chart) -> Chart {
+  Chart { ..chart, axis.low: 7, axis.high: 9 }
+}
+
+fn lost(chart: Chart) -> Chart {
+  Chart { ..chart, axis.low: 7 }
+}
+
+fn main() {
+  let chart = Chart { axis: Range { low: 1, high: 8 }, scale: 1 }
+  let _ = lost(wide(chart))
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stdout.contains("2 proved, 1 disproved"), "{stdout}");
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(stderr.contains("main.cheby:19:3"), "{stderr}");
+    let lines = package.text("cheby.proofs");
+    assert!(lines.contains("app::wide invariant #1 "), "{lines}");
+    assert!(!lines.contains("app::lost"), "{lines}");
+}
+
+/// A recursion whose calls shrink different parameters and grow the others
+/// can go on forever, so it needs a measure, through an operator and through
+/// an alternative that binds the whole too. One with an order of its
+/// parameters needs none (D-2351, D-2889).
+// @decisions: D-2351, D-2845, D-2889
+#[test]
+fn a_structural_recursion_needs_one_order() {
+    let main = "//! Two numbers.
+
+type N {
+  Z,
+  S(N),
+}
+
+fn swap(a: N, b: N) -> Bool {
+  case a, b {
+    S(ra), _ => !swap(ra, S(b))
+    Z, S(rb) => swap(S(Z), rb)
+    Z, Z => True
+  }
+}
+
+fn rest(items: List<Int>) -> Bool {
+  case items {
+    [_, _, ..others] | others => !rest(others)
+  }
+}
+
+fn nested(a: N, b: N) -> Bool {
+  case a, b {
+    S(ra), S(rb) => nested(ra, S(S(b))) && nested(a, rb)
+    _, _ => True
+  }
+}
+
+fn uses(n: Int) -> Int
+  requires swap(Z, S(Z)) || rest([]) || nested(Z, Z)
+{
+  n
+}
+
+fn main() {
+  let _ = uses(1)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    for (name, needs) in [("swap", true), ("rest", true), ("nested", false)] {
+        assert_eq!(
+            stderr.contains(&format!("error[E0092]: `{name}` is called in a contract")),
+            needs,
+            "{name}: {stderr}"
+        );
+    }
+}
+
+/// A recursion through an operator is a recursion (D-2889).
+// @decisions: D-2889
+#[test]
+fn a_recursion_through_an_operator_needs_a_measure() {
+    let main = "//! A sum that never ends.
+
+type N {
+  N(Int),
+}
+
+fn add(a: N, b: N) -> N {
+  a + b
+}
+
+fn uses(n: Int) -> Int
+  requires N(1) + N(2) == N(3)
+{
+  n
+}
+
+fn main() {
+  let _ = uses(1)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("error[E0092]: `add` is called in a contract"),
+        "{stderr}"
+    );
+}
+
+/// A solver that answers every query with the text of the file
+/// `z3.answer` beside it, and adds a line to `z3.log` for each run. With
+/// `unsat` it proves what is false, so a build that leaves out a check
+/// shows it by going on.
+#[cfg(unix)]
+struct Credulous {
+    dir: FreshDir,
+}
+
+#[cfg(unix)]
+impl Credulous {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = FreshDir::create("cli-verify-credulous").unwrap();
+        let z3 = dir.path().join("z3");
+        std::fs::write(
+            &z3,
+            format!(
+                "#!/bin/sh\ninput=$(cat)\necho run >> \"$0.log\"\ncase \"$input\" in\n  \
+                 *:version*) printf '(:version \"%s\")\\nunsat\\n' '{}' ;;\n  \
+                 *) cat \"$0.answer\" ;;\nesac\n",
+                pinned_version()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let solver = Self { dir };
+        solver.answer("unsat");
+        solver
+    }
+
+    fn answer(&self, answer: &str) {
+        std::fs::write(self.dir.path().join("z3.answer"), format!("{answer}\n")).unwrap();
+    }
+
+    /// Runs `cheby verify` with it, and gives how often it was started.
+    fn verify(&self, package: &Package, args: &[&str]) -> (RunOutput, usize) {
+        let log = self.dir.path().join("z3.log");
+        let _ = std::fs::remove_file(&log);
+        let z3 = self.dir.path().join("z3").display().to_string();
+        let out = package.verify(args, &[("CHEBY_Z3", &z3)]);
+        let runs = std::fs::read_to_string(&log).map_or(0, |text| text.lines().count());
+        (out, runs)
+    }
+}
+
+/// A package whose one contract is broken: `least(0)` is not positive.
+#[cfg(unix)]
+const BROKEN: &str = "//! Prices.
+
+/// The least price from `n` up.
+pub fn least(n: Int) -> Int
+  ensures price => price > 0
+{
+  n
+}
+";
+
+#[cfg(unix)]
+const BROKEN_MAIN: &str = "//! A package to verify.
+
+import std::io
+
+import app::billing
+
+fn main() {
+  let price = billing::least(0)
+  io::println(\"{price}\")
+}
+
+test \"the least price\" {
+  assert billing::least(0) == 0
+}
+";
+
+#[cfg(unix)]
+fn broken() -> Package {
+    package(
+        "\n[verify]\nmodules = [\"app::billing\"]\n",
+        &[("main.cheby", BROKEN_MAIN), ("billing.cheby", BROKEN)],
+    )
+}
+
+/// Whether the check of `least`'s clause runs in every kind of build: both
+/// targets, both profiles, `cheby test` and the REPL, each twice, so the
+/// second reads what the first left in the cache.
+#[cfg(unix)]
+#[track_caller]
+fn expect_check(package: &Package, runs: bool) {
+    let executable = package.path().join("least");
+    let exe = executable.display().to_string();
+    for _ in 0..2 {
+        for args in [
+            &["run"][..],
+            &["run", "--target", "js"],
+            &["test"],
+            &["test", "--target", "js"],
+        ] {
+            let out = package.cheby(args, &[], None);
+            assert_eq!(
+                out.status == Some(0),
+                !runs,
+                "{args:?}: {}{}",
+                out.stdout,
+                out.stderr
+            );
+            let shown = format!("{}{}", out.stdout, out.stderr);
+            assert_eq!(shown.contains("price > 0"), runs, "{args:?}: {shown}");
+        }
+        for args in [
+            &["build", "-o", &exe][..],
+            &["build", "--release", "-o", &exe],
+        ] {
+            let out = package.cheby(args, &[], None);
+            assert_eq!(out.status, Some(0), "{args:?}: {}", out.stderr);
+            let out = process::run(Command::new(&executable), None, TIMEOUT).unwrap();
+            assert_eq!(
+                out.status == Some(0),
+                !runs,
+                "{args:?}: {}{}",
+                out.stdout,
+                out.stderr
+            );
+        }
+        let out = package.cheby(
+            &["repl"],
+            &[],
+            Some(b"import app::billing\nbilling::least(0)\n"),
+        );
+        let shown = format!("{}{}", out.stdout, out.stderr);
+        assert_eq!(shown.contains("price > 0"), runs, "{shown}");
+    }
+}
+
+/// As [`expect_check`], in `cheby run` alone.
+#[cfg(unix)]
+#[track_caller]
+fn expect_check_in_run(package: &Package, runs: bool) {
+    for args in [&["run"][..], &["run"], &["run", "--target", "js"]] {
+        let out = package.cheby(args, &[], None);
+        assert_eq!(out.stderr.contains("price > 0"), runs, "{}", out.stderr);
+        assert_eq!(out.status == Some(0), !runs, "{args:?}: {}", out.stderr);
+    }
+}
+
+/// A proved check is in no build, and an edit to the body, to the contract
+/// or to the proof file brings it back in every one, through the build
+/// cache (D-2536, D-2551, D-2885).
+// @decisions: D-2536, D-2551, D-2558, D-2883, D-2885, D-2886
+#[cfg(unix)]
+#[test]
+fn a_proved_check_leaves_every_build_until_an_edit() {
+    let package = broken();
+    let solver = Credulous::new();
+    expect_check(&package, true);
+
+    let (out, _) = solver.verify(&package, &[]);
+    assert_eq!(
+        (out.status, out.stdout.as_str(), out.stderr.as_str()),
+        (
+            Some(0),
+            "verify `app::billing` at the first level: 1 proved, 0 disproved, 0 not proved\n\
+             wrote `cheby.proofs`\n",
+            ""
+        )
+    );
+    let proofs = package.text("cheby.proofs");
+    assert!(
+        proofs.starts_with("app::billing::least ensures #1 "),
+        "{proofs}"
+    );
+    assert_eq!(proofs.lines().count(), 1);
+    expect_check(&package, false);
+
+    // The body.
+    package.edit("src/billing.cheby", "  n\n}", "  n + 0\n}");
+    expect_check(&package, true);
+    let out = package.cheby(&["run"], &[], None);
+    assert!(
+        out.stderr.starts_with(
+            "warning[W0019]: 1 line of `cheby.proofs` does not hold for this code\n \
+             --> cheby.proofs:1:1\n"
+        ),
+        "{}",
+        out.stderr
+    );
+    package.edit("src/billing.cheby", "  n + 0\n}", "  n\n}");
+    expect_check_in_run(&package, false);
+
+    // The contract.
+    package.edit("src/billing.cheby", "price > 0", "0 < price && price > 0");
+    expect_check_in_run(&package, true);
+    package.edit("src/billing.cheby", "0 < price && price > 0", "price > 0");
+
+    // The file: another hash, a conflict's marks around the line, no file.
+    let hash = proofs.trim_end().rsplit(' ').next().unwrap();
+    package.edit(
+        "cheby.proofs",
+        hash,
+        &hash.chars().rev().collect::<String>(),
+    );
+    expect_check_in_run(&package, true);
+    std::fs::write(
+        package.path().join("cheby.proofs"),
+        format!("<<<<<<< ours\n{proofs}"),
+    )
+    .unwrap();
+    let out = package.cheby(&["run"], &[], None);
+    assert_eq!((out.status, out.stdout.as_str()), (Some(0), "0\n"));
+    assert!(
+        out.stderr.contains("warning[W0019]: 1 line "),
+        "{}",
+        out.stderr
+    );
+    std::fs::remove_file(package.path().join("cheby.proofs")).unwrap();
+    expect_check_in_run(&package, true);
+}
+
+/// `:reload` of an edited module brings its checks back in a session
+/// (D-2883).
+// @decisions: D-2551, D-2883
+#[cfg(unix)]
+#[test]
+fn a_session_checks_what_it_reloads() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    let package = broken();
+    let (out, _) = Credulous::new().verify(&package, &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let mut child = Command::new(CHEBY)
+        .args(["--color=never", "repl"])
+        .current_dir(package.path())
+        .env(CACHE_ENV, package.cache.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    input
+        .write_all(b"import app::billing\nbilling::least(0)\n")
+        .unwrap();
+    let mut line = String::new();
+    while !line.contains('0') {
+        line.clear();
+        assert_ne!(output.read_line(&mut line).unwrap(), 0);
+    }
+    package.edit("src/billing.cheby", "  n\n}", "  n + 0\n}");
+    input.write_all(b":reload\nbilling::least(0)\n").unwrap();
+    drop(input);
+    let rest = child.wait_with_output().unwrap();
+    let shown = String::from_utf8_lossy(&rest.stderr);
+    assert!(shown.contains("price > 0"), "{shown}");
+}
+
+/// A build reads the file of each dependency, whose hashes are those of the
+/// package built alone, and does not warn about it (D-2538, D-2881).
+// @decisions: D-2538, D-2881, D-2886
+#[cfg(unix)]
+#[test]
+fn the_lines_of_a_dependency_hold_where_it_is_used() {
+    let library = package(
+        "kind = \"library\"\n\n[verify]\nmodules = [\"app\", \"app::billing\"]\n",
+        &[
+            (
+                "main.cheby",
+                "//! A library whose modules read each other.
+
+import app::billing
+
+/// The least price of all.
+pub fn floor() -> Int
+  ensures price => price > 0
+{
+  let price = billing::least(0)
+  price
+}
+",
+            ),
+            ("billing.cheby", BROKEN),
+        ],
+    );
+    let (out, _) = Credulous::new().verify(&library, &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert_eq!(library.text("cheby.proofs").lines().count(), 2);
+    let user = package(
+        &format!(
+            "\n[dependencies]\nprices = {{ path = \"../{}\" }}\n",
+            library.path().file_name().unwrap().display()
+        ),
+        &[(
+            "main.cheby",
+            "//! Uses a proved package.
+
+import std::io
+
+import prices
+
+fn main() {
+  let price = prices::floor()
+  io::println(\"{price}\")
+}
+",
+        )],
+    );
+    for args in [&["run"][..], &["run"], &["run", "--target", "js"]] {
+        let out = user.cheby(args, &[], None);
+        assert_eq!(
+            (out.status, out.stdout.as_str(), out.stderr.as_str()),
+            (Some(0), "0\n", ""),
+            "{args:?}"
+        );
+    }
+    library.edit("src/billing.cheby", "  n\n}", "  n + 0\n}");
+    for args in [&["run"][..], &["run"], &["run", "--target", "js"]] {
+        let out = user.cheby(args, &[], None);
+        assert_ne!(out.status, Some(0), "{args:?}");
+        assert!(out.stderr.contains("price > 0"), "{args:?}: {}", out.stderr);
+        assert!(!out.stderr.contains("W0019"), "{args:?}: {}", out.stderr);
+    }
+}
+
+/// A run takes the answers of the one before, and `--check` takes none, so
+/// its verdict rests on no earlier run. It writes nothing, and fails when
+/// the file would change (D-2354, D-2571, D-2669).
+// @decisions: D-2354, D-2571, D-2669, D-2670, D-2885, D-2892
+#[cfg(unix)]
+#[test]
+fn check_proves_again_and_compares_the_file() {
+    let package = broken();
+    let solver = Credulous::new();
+    // No file yet: the check of the solver, and one query.
+    let (out, runs) = solver.verify(&package, &["--check"]);
+    assert_eq!((out.status, runs), (Some(1), 2));
+    assert_eq!(
+        out.stderr,
+        "error: `cheby.proofs` does not hold what `cheby verify` proves: `app::billing::least \
+         ensures #1` is proved and has no line\nhelp: run `cheby verify` and commit the file\n"
+    );
+    assert!(!package.path().join("cheby.proofs").exists());
+
+    let (out, _) = solver.verify(&package, &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let proofs = package.text("cheby.proofs");
+    // The second run asks nothing.
+    let (out, runs) = solver.verify(&package, &[]);
+    assert_eq!((out.status, runs), (Some(0), 1), "{}", out.stderr);
+    assert!(!out.stdout.contains("wrote"), "{}", out.stdout);
+    let (out, runs) = solver.verify(&package, &["--check"]);
+    assert_eq!((out.status, runs), (Some(0), 2), "{}", out.stderr);
+
+    // The solver finds the fault now: a run believes the earlier answer, and
+    // `--check` does not.
+    solver.answer("sat");
+    let (out, _) = solver.verify(&package, &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let (out, _) = solver.verify(&package, &["--check"]);
+    assert_eq!(out.status, Some(1));
+    assert!(
+        out.stderr
+            .contains("`app::billing::least ensures #1` is not proved"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(package.text("cheby.proofs"), proofs);
+
+    // A line for other code.
+    solver.answer("unsat");
+    package.edit("src/billing.cheby", "  n\n}", "  n + 0\n}");
+    let (out, _) = solver.verify(&package, &["--check"]);
+    assert_eq!(out.status, Some(1));
+    assert!(
+        out.stderr.contains("was proved for other code"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(package.text("cheby.proofs"), proofs);
+}
+
+/// An obligation that ends on the time guard is not proved: it gets no
+/// line, no later run takes the answer, and `--check` fails with a message
+/// that names the guard (D-2879).
+// @decisions: D-2879, D-2885
+#[cfg(unix)]
+#[test]
+fn the_time_guard_proves_nothing() {
+    let package = broken();
+    let solver = Credulous::new();
+    let (out, _) = solver.verify(&package, &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    solver.answer("timeout");
+    let guard = "the solver ran for 60 seconds without reaching its limit of steps, which only a \
+                 fault of the solver can cause";
+    let (out, _) = solver.verify(&package, &["--check"]);
+    assert_eq!(out.status, Some(1));
+    assert!(out.stderr.contains(guard), "{}", out.stderr);
+    assert!(out.stderr.contains("is not proved"), "{}", out.stderr);
+
+    // An edit that no earlier answer covers.
+    package.edit("src/billing.cheby", "price > 0", "price > 1");
+    for _ in 0..2 {
+        let (out, runs) = solver.verify(&package, &[]);
+        assert_eq!((out.status, runs), (Some(1), 2));
+        assert!(out.stderr.contains(guard), "{}", out.stderr);
+        assert!(!package.path().join("cheby.proofs").exists());
+    }
+}
+
+/// A run for one module keeps the lines of the other verified ones as they
+/// are and drops those of a module that is not verified any more, and the
+/// file goes with its last line (D-2571, D-2892).
+// @decisions: D-2571, D-2892
+#[cfg(unix)]
+#[test]
+fn a_run_keeps_the_lines_it_was_not_asked_about() {
+    let rates = BROKEN.replace("least", "rate");
+    let package = package(
+        "\n[verify]\nmodules = [\"app::billing\", \"app::rates\"]\n",
+        &[
+            ("main.cheby", BROKEN_MAIN),
+            ("billing.cheby", BROKEN),
+            ("rates.cheby", &rates),
+        ],
+    );
+    let solver = Credulous::new();
+    let (out, _) = solver.verify(&package, &["app::rates"]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let first = package.text("cheby.proofs");
+    assert!(first.starts_with("app::rates::rate ensures #1 "), "{first}");
+    let (out, _) = solver.verify(&package, &["app::billing"]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let both = package.text("cheby.proofs");
+    assert_eq!(both.lines().count(), 2, "{both}");
+    assert!(both.ends_with(&first), "{both}");
+    // A line that is stale stays until its own module is proved.
+    package.edit("src/rates.cheby", "  n\n}", "  n + 0\n}");
+    let (out, _) = solver.verify(&package, &["app::billing"]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert_eq!(package.text("cheby.proofs"), both);
+
+    package.edit("cheby.toml", "\"app::billing\", ", "");
+    let (out, _) = solver.verify(&package, &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert_eq!(package.text("cheby.proofs").lines().count(), 1);
+    package.edit("cheby.toml", "\"app::rates\"", "");
+    let (out, _) = solver.verify(&package, &["--check"]);
+    assert_eq!(out.status, Some(1), "{}", out.stderr);
+    let (out, _) = solver.verify(&package, &[]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert!(!package.path().join("cheby.proofs").exists());
+}
+
+/// A definition whose recursion is not shown to end proves anything, so what
+/// reads it gets no line, also when the run was not asked about it, and nor
+/// does a function whose precondition cannot hold (D-2351, D-2671, D-2893).
+// @decisions: D-2351, D-2671, D-2893
+#[test]
+fn a_proof_that_rests_on_nothing_gets_no_line() {
+    let grow = "//! A definition that does not end.
+
+/// Never smaller.
+pub fn grow(n: Int) -> Int
+  decreases n
+{
+  case {
+    n <= 0 => 0
+    _ => grow(n + 1) + 1
+  }
+}
+";
+    let main = "//! Reads it.
+
+import app::grow
+
+fn reads(n: Int) -> Int
+  ensures result => result == grow::grow(n)
+{
+  grow::grow(n)
+}
+
+fn never(n: Int) -> Int
+  requires n > 0 && n < 0
+{
+  10 / n
+}
+
+fn sound(n: Int) -> Int
+  ensures result => result == n
+{
+  n
+}
+
+fn main() {
+  let _ = reads(0)
+  let _ = sound(1)
+}
+";
+    let package = package(
+        "\n[verify]\nmodules = [\"app\", \"app::grow\"]\n",
+        &[("main.cheby", main), ("grow.cheby", grow)],
+    );
+    let Some(z3) = real_z3() else {
+        return;
+    };
+    let out = package.verify(&["app"], &[("CHEBY_Z3", &z3)]);
+    assert_eq!(out.status, Some(1), "{}", out.stdout);
+    assert!(out.stderr.contains("src/grow.cheby"), "{}", out.stderr);
+    let proofs = package.text("cheby.proofs");
+    let places: Vec<&str> = proofs
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(item, _)| item)
+        .collect();
+    assert_eq!(places, ["app::sound"], "{proofs}");
 }

@@ -317,6 +317,21 @@ struct Entry {
     number: u32,
 }
 
+/// Leaves the proved checks of the loaded modules out of a session
+/// (D-2551), and returns the warnings about files that are stale. What
+/// `:reload` checks again, a changed module and all that import it, comes
+/// without marks, so its checks are back.
+fn leave_out_proved(
+    front: &mut Frontend,
+    proofs: Vec<crate::proofs::Source>,
+    sources: &mut SourceMap,
+) -> Result<Vec<Diagnostic>, Error> {
+    if proofs.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::proofs::apply(front, proofs, Target::Native, sources)
+}
+
 impl Session {
     /// Starts a session in `dir`: inside a package (`dir` or an ancestor
     /// holds `cheby.toml`), its modules are loaded and can be imported
@@ -406,7 +421,11 @@ impl Session {
         let ast = synthetic_import(&std_module)?;
         package.modules.push(std_module);
         let dependency_files = package.dependencies.file_set();
-        let front = frontend::run(
+        let proofs = root
+            .iter()
+            .flat_map(|root| crate::proof_sources(root, &package));
+        let proofs: Vec<_> = proofs.collect();
+        let mut front = frontend::run(
             package,
             frontend::Mode::Build,
             &mut sources,
@@ -419,6 +438,7 @@ impl Session {
         if diagnostics.iter().any(Diagnostic::is_error) {
             return Ok(Start::Failed(render(&mut diagnostics, &sources)));
         }
+        diagnostics.extend(leave_out_proved(&mut front, proofs, &mut sources)?);
         let warnings = render(&mut diagnostics, &sources);
         // `env::program_name()` is the package's name, as under `cheby
         // run`, and `env::args()` is empty (D-578, D-612): for the

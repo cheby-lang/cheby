@@ -135,9 +135,11 @@ impl<'a> BodyCx<'a, '_> {
 
     /// A call of the function value `callee` (evaluated before the
     /// arguments, §5.15.1) with `args`, through the uniform convention
-    /// (D-453); a tail call in tail position (D-015).
+    /// (D-453); a tail call in tail position (D-015). `call` is the call
+    /// itself.
     pub(super) fn call_value(
         &mut self,
+        call: ExprId,
         callee: ExprId,
         args: &[ExprId],
         ret_ty: Ty,
@@ -155,8 +157,11 @@ impl<'a> BodyCx<'a, '_> {
             let ty = self.ty(arg)?;
             ops.push(self.to_uniform(op, ty)?);
         }
-        // A local function's `requires` clauses, at the call (D-2331).
-        self.check_local_requires(callee, &ops, span)?;
+        // A local function's `requires` clauses, at the call (D-2331),
+        // unless they are proved (D-2536).
+        if !self.proves_call(call) {
+            self.check_local_requires(callee, &ops, span)?;
+        }
         if self.is_self_jump(&cheby_types::thir::Callee::Value(callee), tail)? {
             // A self tail call of a local function with `ensures` clauses
             // (D-2333).
@@ -252,8 +257,8 @@ impl<'a> BodyCx<'a, '_> {
         // continues them (§5.15.4, D-2248).
         let mc = match (shape.own, key) {
             (Some(own), FnKey::Closure { owner, index }) => {
-                modcons::scan(self.body, body, Target::Local(own), &|ty| {
-                    crate::lower::body::has_invariant(self.cx, ty)
+                modcons::scan(self.body, body, Target::Local(own), &|expr| {
+                    crate::lower::body::builds_checked(self.cx, expr)
                 })?
                 .map(|sites| {
                     ModCons::new(

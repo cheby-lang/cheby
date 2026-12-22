@@ -38,7 +38,9 @@
 use cheby_diag::Span;
 use cheby_iface::{DefId, Ice, Ty};
 use cheby_resolve::LocalId;
-use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind, ListItem, UpdateField};
+use cheby_types::thir::{
+    self, Callee as ThirCallee, Check, ExprId, ExprKind, ListItem, UpdateField,
+};
 use rustc_hash::FxHashSet;
 
 use crate::ir::{
@@ -94,7 +96,7 @@ pub(super) fn scan(
     body: &thir::Body,
     value: ExprId,
     target: Target,
-    has_invariant: &dyn Fn(Ty) -> bool,
+    has_invariant: &dyn Fn(&thir::Expr) -> bool,
 ) -> Result<Option<Sites>, Ice> {
     let (found, order) = walk(body, value, target)?;
     if found.is_empty() {
@@ -132,13 +134,14 @@ pub(super) fn scan(
         (false, false) => return Ok(None),
     };
     // A construction of a type with an invariant is a container too, and
-    // is checked once the value is complete (D-2717).
+    // is checked once the value is complete (D-2717), unless it is proved
+    // (D-2536).
     for &(container, _, _) in &order {
         if sites.containers.contains(&container) {
             let e = body
                 .expr(container)
                 .ok_or_else(|| Ice::new(format!("no THIR expression {container:?}")))?;
-            if has_invariant(e.ty) {
+            if has_invariant(e) && !body.is_proved(Check::Construction(container)) {
                 sites.checked.push(container);
             }
         }
@@ -517,7 +520,7 @@ impl<'a> BodyCx<'a, '_> {
         let mut sites = Vec::with_capacity(checked.len());
         for id in checked {
             let e = self.expr_data(id)?;
-            sites.push((e.ty, e.span));
+            sites.push((id, e.ty, e.span));
         }
         let length = self.define(
             Repr::Int,
@@ -566,7 +569,7 @@ impl<'a> BodyCx<'a, '_> {
         };
         let value = Operand::Local(self.list_entry(list, next)?);
         let final_site = sites.len().saturating_sub(1);
-        for (k, &(ty, span)) in sites.iter().enumerate() {
+        for (k, &(built, ty, span)) in sites.iter().enumerate() {
             let other = match tag {
                 Some(tag) if k < final_site => {
                     let this = self.new_block()?;
@@ -592,7 +595,7 @@ impl<'a> BodyCx<'a, '_> {
                 }
                 Some(_) | None => None,
             };
-            self.check_invariant(&value, ty, span)?;
+            self.check_invariant(&value, built, ty, span)?;
             self.goto(header, vec![Operand::Local(next)])?;
             if let Some(other) = other {
                 self.switch_to(other)?;
@@ -852,7 +855,7 @@ impl<'a> BodyCx<'a, '_> {
         // Built with the value of its hole, not in place: checked now, as a
         // construction is (D-2335).
         if open.tag.is_some() {
-            self.check_invariant(&value, e.ty, span)?;
+            self.check_invariant(&value, id, e.ty, span)?;
         }
         Ok(Some(value))
     }

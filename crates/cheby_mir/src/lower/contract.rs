@@ -35,7 +35,7 @@ use cheby_resolve::LocalId;
 use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind, Pat};
 
 use crate::ir::{BlockId, Callee, FnKey, Local, Operand, RuntimeFn, Rvalue, Terminator};
-use crate::lower::body::BodyCx;
+use crate::lower::body::{BodyCx, copies_checked};
 use crate::lower::modcons::{ModCons, Target};
 use crate::lower::refine::Fail;
 use crate::repr::Repr;
@@ -145,7 +145,12 @@ impl<'a> BodyCx<'a, '_> {
         let TyKind::Named { def, .. } = self.cx.defs.globals.types.kind(ty) else {
             return Ok(None);
         };
-        let def = *def;
+        self.check_of_type(*def)
+    }
+
+    /// The check of every construction of a value of the type `def`, as
+    /// [`Self::invariant_check_of`] gives it.
+    fn check_of_type(&self, def: DefId) -> Result<Option<DefId>, Ice> {
         if def.module == cheby_iface::ModuleId::BUILTIN {
             return Ok(None);
         }
@@ -261,19 +266,52 @@ impl<'a> BodyCx<'a, '_> {
     }
 
     /// The invariant check of `value`, a new value of `ty` in its type's
-    /// representation, built at `span` (D-2335).
+    /// representation, built by the expression `built` at `span` (D-2335),
+    /// unless it is proved (D-2536).
     pub(super) fn check_invariant(
         &mut self,
         value: &Operand,
+        built: ExprId,
         ty: Ty,
         span: Span,
     ) -> Result<(), Ice> {
+        if self.proves_construction(built) {
+            return Ok(());
+        }
+        let body = self.body;
+        if let Some(ExprKind::RecordUpdate { fields, .. }) = body.expr(built).map(|e| &e.kind)
+            && fields
+                .iter()
+                .any(|f| copies_checked(self.cx, f.steps().skip(1)))
+        {
+            let steps: Vec<Vec<_>> = fields.iter().map(|f| f.steps().collect()).collect();
+            let paths: Vec<_> = steps.iter().map(Vec::as_slice).collect();
+            let whole = self.base_local(value.clone())?;
+            self.check_copies(whole, &paths, span)?;
+        }
         let Some(check) = self.invariant_check_of(ty)? else {
             return Ok(());
         };
         self.cx.defs.replaced(check)?;
         let word = self.to_uniform(value.clone(), ty)?;
         self.guarded(|cx| cx.call_check(check, vec![word], span).map(Some))?;
+        Ok(())
+    }
+
+    /// The check of `value`, a copy that a field path of a record update at
+    /// `span` made of a value of the type `def`: a construction of that type
+    /// too, though no expression has its type (D-2335, D-2894).
+    pub(super) fn check_copy(
+        &mut self,
+        value: &Operand,
+        def: DefId,
+        span: Span,
+    ) -> Result<(), Ice> {
+        let Some(check) = self.check_of_type(def)? else {
+            return Ok(());
+        };
+        self.cx.defs.replaced(check)?;
+        self.guarded(|cx| cx.call_check(check, vec![value.clone()], span).map(Some))?;
         Ok(())
     }
 

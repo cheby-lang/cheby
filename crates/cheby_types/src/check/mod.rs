@@ -1268,6 +1268,7 @@ impl<'a> BodyCx<'a> {
             ret,
             call_sites: Vec::new(),
             iface_checks: Vec::new(),
+            proved: Vec::new(),
         };
         // A test body of a std module, where D-479's warnings are not
         // reported (D-1702).

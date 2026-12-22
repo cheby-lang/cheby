@@ -94,6 +94,7 @@ impl Thir {
             ret: Ty::NIL,
             call_sites: Vec::new(),
             iface_checks: Vec::new(),
+            proved: Vec::new(),
         }
     }
 }

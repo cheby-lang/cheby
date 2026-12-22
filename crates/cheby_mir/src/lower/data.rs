@@ -29,7 +29,7 @@ use cheby_types::thir::{ExprId, UpdateField};
 
 use crate::ir::{BlockId, Const, LayoutRef, Local, Operand, Rvalue, Stmt, TagType, Terminator};
 use crate::layout::{LayoutDesc, ctor_layout, type_layouts};
-use crate::lower::body::BodyCx;
+use crate::lower::body::{BodyCx, copies_checked};
 use crate::lower::split::{Items, TUPLE_INIT_THRESHOLD};
 use crate::repr::Repr;
 
@@ -42,6 +42,7 @@ impl BodyCx<'_, '_> {
     pub(super) fn unit_ctor(
         &mut self,
         ctor: DefId,
+        built: ExprId,
         ty: Ty,
         span: Span,
     ) -> Result<Option<Operand>, Ice> {
@@ -60,7 +61,7 @@ impl BodyCx<'_, '_> {
         };
         let value = Operand::Const(c);
         // A use of a unit constructor is a construction (D-2627).
-        self.check_invariant(&value, ty, span)?;
+        self.check_invariant(&value, built, ty, span)?;
         Ok(Some(value))
     }
 
@@ -70,6 +71,7 @@ impl BodyCx<'_, '_> {
     pub(super) fn ctor_call(
         &mut self,
         ctor: DefId,
+        built: ExprId,
         _ty_args: &[Ty],
         args: &[ExprId],
         ty: Ty,
@@ -92,7 +94,7 @@ impl BodyCx<'_, '_> {
             fields.push(op);
         }
         let value = self.alloc_ctor(&desc, fields)?;
-        self.check_invariant(&value, ty, span)?;
+        self.check_invariant(&value, built, ty, span)?;
         Ok(Some(value))
     }
 
@@ -102,6 +104,7 @@ impl BodyCx<'_, '_> {
     pub(super) fn record(
         &mut self,
         ctor: DefId,
+        built: ExprId,
         _ty_args: &[Ty],
         fields: &[(u32, ExprId)],
         ty: Ty,
@@ -135,7 +138,7 @@ impl BodyCx<'_, '_> {
                 ))
             })?;
         let value = self.alloc_ctor(&desc, fields)?;
-        self.check_invariant(&value, ty, span)?;
+        self.check_invariant(&value, built, ty, span)?;
         Ok(Some(value))
     }
 
@@ -208,6 +211,7 @@ impl BodyCx<'_, '_> {
     /// D-1642).
     pub(super) fn record_update(
         &mut self,
+        built: ExprId,
         base: ExprId,
         fields: &[UpdateField],
         ty: Ty,
@@ -231,7 +235,7 @@ impl BodyCx<'_, '_> {
         }
         let base = self.base_local(base_op)?;
         let value = self.update_with(base, fields, &values, want, span)?;
-        self.check_invariant(&value, ty, span)?;
+        self.check_invariant(&value, built, ty, span)?;
         Ok(Some(value))
     }
 
@@ -270,67 +274,115 @@ impl BodyCx<'_, '_> {
         let mut cur = obj;
         for (k, step) in steps.iter().enumerate() {
             let last = k.saturating_add(1) == steps.len();
-            let mut reads = Vec::with_capacity(step.len());
-            for &(ctor, index) in *step {
-                let desc = ctor_layout(ctor, &self.cx.defs)?;
-                let f = field_of(&desc, index)?;
-                reads.push(Read {
-                    tag: desc.tag,
-                    layout: desc.layout,
-                    index,
-                    offset: self.place_of(f.offset, index),
-                    repr: f.repr,
-                    type_def: desc.type_def,
-                });
-            }
-            reads.sort_by_key(|r| r.tag);
-            if reads.iter().any(|r| r.repr != Repr::Value) {
-                return Err(Ice::new(format!(
-                    "the hole of a record update in an unboxed field at {span:?}"
-                )));
-            }
-            let groups = group_reads(&reads);
-            let step_value = |read: Read| {
-                if last {
-                    (
-                        Repr::U64,
-                        Rvalue::HoleAddr {
-                            base: cur,
-                            layout: read.layout,
-                            field: read.index,
-                        },
-                    )
-                } else {
-                    (
-                        Repr::Value,
-                        Rvalue::Field {
-                            base: cur,
-                            layout: read.layout,
-                            field: read.index,
-                        },
-                    )
-                }
-            };
-            let next = if let [(read, _)] = groups.as_slice() {
-                let (repr, value) = step_value(*read);
-                self.define(repr, value)?
-            } else {
-                let tagged = self.tag_switch(cur, &reads, &groups, span)?;
-                let join = self.new_block()?;
-                let repr = if last { Repr::U64 } else { Repr::Value };
-                let result = self.block_param(join, repr)?;
-                for ((read, _), block) in groups.iter().zip(tagged) {
-                    self.switch_to(block)?;
-                    let (repr, value) = step_value(*read);
-                    let local = self.define(repr, value)?;
-                    self.goto(join, vec![Operand::Local(local)])?;
-                }
-                self.switch_to(join)?;
-                result
-            };
-            cur = next;
+            cur = self.follow(cur, step, last, span)?;
         }
         Ok(cur)
+    }
+
+    /// The field that `step` names in `obj`, or its address with `hole`,
+    /// read by tag when the constructors hold the field apart. The field is
+    /// a uniform word.
+    fn follow(
+        &mut self,
+        obj: Local,
+        step: &[(DefId, u32)],
+        hole: bool,
+        span: Span,
+    ) -> Result<Local, Ice> {
+        let mut reads = Vec::with_capacity(step.len());
+        for &(ctor, index) in step {
+            let desc = ctor_layout(ctor, &self.cx.defs)?;
+            let f = field_of(&desc, index)?;
+            reads.push(Read {
+                tag: desc.tag,
+                layout: desc.layout,
+                index,
+                offset: self.place_of(f.offset, index),
+                repr: f.repr,
+                type_def: desc.type_def,
+            });
+        }
+        reads.sort_by_key(|r| r.tag);
+        if reads.iter().any(|r| r.repr != Repr::Value) {
+            return Err(Ice::new(format!(
+                "a field path of a record update to an unboxed field at {span:?}"
+            )));
+        }
+        let groups = group_reads(&reads);
+        let step_value = |read: Read| {
+            if hole {
+                (
+                    Repr::U64,
+                    Rvalue::HoleAddr {
+                        base: obj,
+                        layout: read.layout,
+                        field: read.index,
+                    },
+                )
+            } else {
+                (
+                    Repr::Value,
+                    Rvalue::Field {
+                        base: obj,
+                        layout: read.layout,
+                        field: read.index,
+                    },
+                )
+            }
+        };
+        if let [(read, _)] = groups.as_slice() {
+            let (repr, value) = step_value(*read);
+            return self.define(repr, value);
+        }
+        let tagged = self.tag_switch(obj, &reads, &groups, span)?;
+        let join = self.new_block()?;
+        let repr = if hole { Repr::U64 } else { Repr::Value };
+        let result = self.block_param(join, repr)?;
+        for ((read, _), block) in groups.iter().zip(tagged) {
+            self.switch_to(block)?;
+            let (repr, value) = step_value(*read);
+            let local = self.define(repr, value)?;
+            self.goto(join, vec![Operand::Local(local)])?;
+        }
+        self.switch_to(join)?;
+        Ok(result)
+    }
+
+    /// Checks the copies inside `obj`, which a record update along `paths`
+    /// made: each is a construction of its type too (D-2894). They are read
+    /// back from the whole, so a call modulo cons can check them once the
+    /// value is complete (D-2717). Innermost first, one check for the paths
+    /// that share a copy.
+    pub(super) fn check_copies(
+        &mut self,
+        obj: Local,
+        paths: &[&[&[(DefId, u32)]]],
+        span: Span,
+    ) -> Result<(), Ice> {
+        let mut done: Vec<&[(DefId, u32)]> = Vec::new();
+        for path in paths {
+            let [first, second, ..] = path else { continue };
+            if done.contains(first) {
+                continue;
+            }
+            done.push(first);
+            let inside: Vec<&[&[(DefId, u32)]]> = paths
+                .iter()
+                .filter_map(|p| p.split_first())
+                .filter(|(head, _)| *head == first)
+                .map(|(_, rest)| rest)
+                .collect();
+            if !copies_checked(self.cx, inside.iter().copied().flatten().copied()) {
+                continue;
+            }
+            let copy = self.follow(obj, first, false, span)?;
+            self.check_copies(copy, &inside, span)?;
+            if let Some(&(ctor, _)) = second.first() {
+                let def = ctor_layout(ctor, &self.cx.defs)?.type_def;
+                self.check_copy(&Operand::Local(copy), def, span)?;
+            }
+        }
+        Ok(())
     }
 
     /// A copy of the object `base` with `entries` applied: each a field

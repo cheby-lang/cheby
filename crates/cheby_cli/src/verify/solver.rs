@@ -391,6 +391,19 @@ pub(crate) fn sum_of(sums: &str, asset: &str) -> Option<String> {
         })
 }
 
+/// The SHA-256 of `bytes`. `ring`, which is several times faster, is not
+/// built for Windows until M6 brings it up (D-1011).
+#[cfg(windows)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the other platforms' hash can fail"
+)]
+fn sha256(bytes: &[u8]) -> Result<String, SolverError> {
+    Ok(cheby_driver::proofs::sha256_hex(bytes))
+}
+
+/// The SHA-256 of `bytes`.
+#[cfg(not(windows))]
 fn sha256(bytes: &[u8]) -> Result<String, SolverError> {
     cheby_pkg::sha256_hex(bytes)
         .map_err(|e| SolverError::new(format!("cannot compute the solver's SHA-256: {e}")))

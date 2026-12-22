@@ -209,7 +209,24 @@ pub(crate) fn misses_before_check(
                 .filter(|entry| entry.source == hash)
         })
         .collect();
-    let sink = RecordSink::new(use_.cache, vouched.iter().flatten().copied());
+    let mut sink = RecordSink::new(use_.cache, vouched.iter().flatten().copied());
+    if use_.proofs {
+        // The last build's proved checks, since the lines are read after the
+        // check (D-2885). A wrong guess checks a module more, or none less
+        // than the back end asks for.
+        let store = &use_.cache.store;
+        for ((_, info), entry) in state.modules.iter().zip(&vouched) {
+            let digest = entry
+                .and_then(|entry| {
+                    let key = crate::proofs::applied_key(store.build_id(), entry.f2);
+                    store.get_hint(&key).ok().flatten()
+                })
+                .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok());
+            if let Some(digest) = digest {
+                sink.leave_out(&info.path.to_string(), Hash128(digest));
+            }
+        }
+    }
     let view = WarmView {
         cache: use_,
         modules: state.modules,
@@ -544,6 +561,7 @@ pub(crate) fn warm_module(
                 ret: Ty::NIL,
                 call_sites: Vec::new(),
                 iface_checks: Vec::new(),
+                proved: Vec::new(),
             },
             entry: naming.decode_entry(&entry)?,
         });

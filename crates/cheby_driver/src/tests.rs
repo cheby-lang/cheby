@@ -14,7 +14,7 @@ fn examples() -> Vec<PathBuf> {
 }
 
 /// A package in a fresh temporary directory with these files.
-fn package(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+pub(crate) fn package(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cheby_driver_{}_{name}", std::process::id()));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).unwrap();
@@ -776,7 +776,7 @@ fn unshipped_probe_misspelt_is_e0039() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-fn golden(name: &str, actual: &str) {
+pub(crate) fn golden(name: &str, actual: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(name);
@@ -796,7 +796,7 @@ fn example(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn test_package(name: &str) -> PathBuf {
+pub(crate) fn test_package(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/packages")
         .join(name)
@@ -872,7 +872,7 @@ fn clif_of_hello_world() {
 
 /// The blocks of `text`, a MIR or CLIF dump, whose first line is one of
 /// `heads`, each up to its closing `}` line, in the order of `heads`.
-fn dumped(text: &str, heads: &[&str]) -> String {
+pub(crate) fn dumped(text: &str, heads: &[&str]) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::new();
     for head in heads {

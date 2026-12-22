@@ -9,6 +9,8 @@
 //!   sees errors.
 //! - [`check_bodies_recording`] also returns [`facts`], what the language
 //!   server reads of each body. An errored body leaves facts but no THIR.
+//! - [`checks`] lists the checks a body makes, which the lines of
+//!   `cheby.proofs` count (D-2880).
 //! - [`satisfaction`] answers queries about structural satisfaction.
 //! - [`infer`] (C1) holds the body-local inference types and unification.
 //! - [`package_warnings`] (C14) is the whole-package warning pass, which
@@ -33,6 +35,7 @@
 
 pub mod capabilities;
 mod check;
+pub mod checks;
 mod consts;
 mod decl;
 mod exhaust;

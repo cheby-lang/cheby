@@ -1,0 +1,2 @@
+Chart { axis: Shown { range: Range { low: 11, high: 15 }, name: "x" }, scale: 2 }
+Chart { axis: Hidden { name: "y", range: Range { low: 21, high: 25 } }, scale: 2 }

@@ -342,6 +342,7 @@ impl<'s> B<'s> {
             ret: Ty::INT,
             call_sites: Vec::new(),
             iface_checks: Vec::new(),
+            proved: Vec::new(),
         }
     }
 }

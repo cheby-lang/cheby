@@ -91,6 +91,13 @@ impl SecondCheck {
         })
     }
 
+    /// The modules checked so far, to mark their proved checks.
+    pub(crate) fn checked_mut(&mut self) -> impl Iterator<Item = (ModuleId, &mut Checked)> {
+        self.hits
+            .iter_mut()
+            .filter_map(|(&module, hit)| Some((module, hit.checked.get_mut()?.as_mut()?)))
+    }
+
     /// The check of `module`, if it was asked for and succeeded.
     pub(crate) fn checked(&self, module: ModuleId) -> Option<&Checked> {
         self.hits.get(&module)?.checked.get()?.as_ref()
@@ -213,7 +220,7 @@ fn check(front: &Frontend, module: ModuleId, hit: &Hit) -> Result<Option<Checked
     {
         return Ok(None);
     }
-    Ok(Some(Checked {
+    let mut checked = Checked {
         front_reads: hidden_reads(&front.modules, module, log.modules(), targets, &[]),
         deps: hit.deps.clone(),
         thir,
@@ -223,5 +230,7 @@ fn check(front: &Frontend, module: ModuleId, hit: &Hit) -> Result<Option<Checked
         warnings: Vec::new(),
         resolved: None,
         facts: None,
-    }))
+    };
+    front.mark_checked(module, &mut checked);
+    Ok(Some(checked))
 }

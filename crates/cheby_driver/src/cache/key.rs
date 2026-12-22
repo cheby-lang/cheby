@@ -49,6 +49,9 @@ pub enum KeyKind {
     /// A package unit's release exports (D-2590), under its release
     /// identity.
     RExport,
+    /// What `cheby.proofs` needs (D-2885): the facts of a module, which
+    /// checks its last build left out (a hint), and an answer of the solver.
+    Proofs,
 }
 
 impl KeyKind {
@@ -70,6 +73,7 @@ impl KeyKind {
             Self::Export => "export",
             Self::RHint => "rhint",
             Self::RExport => "rexport",
+            Self::Proofs => "proofs",
         }
     }
 }

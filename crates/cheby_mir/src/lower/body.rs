@@ -52,8 +52,8 @@ pub(super) fn lower_body(
     // A top-level function with calls modulo cons gets a clone that
     // continues them (§5.15.4, D-2248).
     let mc = match key {
-        FnKey::Item(def) => modcons::scan(body, body.value, Target::Item(def), &|ty| {
-            has_invariant(cx, ty)
+        FnKey::Item(def) => modcons::scan(body, body.value, Target::Item(def), &|expr| {
+            builds_checked(cx, expr)
         })?
         .map(|sites| {
             ModCons::new(
@@ -218,13 +218,43 @@ pub(super) struct BodyCx<'a, 'cx> {
 /// the refined aliases of the fields: a container of a call modulo cons of
 /// such a type built in place is checked once the value is complete
 /// (D-2717, D-2719).
-pub(super) fn has_invariant(cx: &LowerCx<'_>, ty: Ty) -> bool {
+fn has_invariant(cx: &LowerCx<'_>, ty: Ty) -> bool {
     let cheby_iface::TyKind::Named { def, .. } = cx.defs.globals.types.kind(ty) else {
         return false;
     };
+    type_checked(cx, *def)
+}
+
+/// Whether the construction `expr` is checked: of a type whose values are,
+/// or a record update that copies one inside the value (D-2894).
+pub(super) fn builds_checked(cx: &LowerCx<'_>, expr: &thir::Expr) -> bool {
+    has_invariant(cx, expr.ty)
+        || matches!(
+            &expr.kind,
+            thir::ExprKind::RecordUpdate { fields, .. }
+                if fields.iter().any(|f| copies_checked(cx, f.steps().skip(1)))
+        )
+}
+
+/// Whether one of the values that `steps` read a field of is of a type
+/// whose values are built with a check.
+pub(super) fn copies_checked<'s>(
+    cx: &LowerCx<'_>,
+    mut steps: impl Iterator<Item = &'s [(cheby_iface::DefId, u32)]>,
+) -> bool {
+    steps.any(|step| {
+        step.first().is_some_and(|&(ctor, _)| {
+            crate::layout::ctor_layout(ctor, &cx.defs)
+                .is_ok_and(|desc| type_checked(cx, desc.type_def))
+        })
+    })
+}
+
+/// Whether values of the type `def` are built with a check.
+fn type_checked(cx: &LowerCx<'_>, def: cheby_iface::DefId) -> bool {
     def.module != cheby_iface::ModuleId::BUILTIN
         && matches!(
-            cx.defs.item(*def).map(|item| &item.sig),
+            cx.defs.item(def).map(|item| &item.sig),
             Ok(cheby_iface::ItemSig::Type(t)) if t.check.is_some()
         )
 }

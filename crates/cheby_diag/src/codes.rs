@@ -260,6 +260,7 @@ codes! {
     W0016 Warning 16 UNUSED_CAPABILITY "declared capability that the package never uses";
     W0017 Warning 17 WIDE_GRANT "grant of a capability that its package does not declare";
     W0018 Warning 18 UNUSED_GRANT "grant for a URL that no package of the build comes from";
+    W0019 Warning 19 STALE_PROOFS "line of `cheby.proofs` that does not hold for the code";
 }
 
 #[cfg(test)]

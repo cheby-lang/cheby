@@ -1,0 +1,66 @@
+//! Every kind of check that a proof leaves out of the build.
+
+import std::io
+
+type Small = Int where n => n >= 0 && n < 100
+
+type Limit {
+  Limit { seconds: Int },
+}
+  invariant Limit { seconds } => seconds >= 0
+
+fn half(n: Int) -> Int
+  requires n >= 0
+  ensures result => result >= 0
+{
+  n / 2
+}
+
+fn quarter(n: Small) -> Int {
+  let once: Small = half(n)
+  half(once)
+}
+
+fn extend(limit: Limit, by: Small) -> Limit {
+  Limit { ..limit, seconds: limit.seconds + by }
+}
+
+fn limited(seconds: Small) -> Limit {
+  Limit { seconds }
+}
+
+fn apply(f: fn(Small) -> Int, n: Small) -> Int {
+  f(n)
+}
+
+fn keep(n: Small) -> Int {
+  let f: fn(Small) -> Int = fn(m) { m + 1 }
+  f(n)
+}
+
+fn narrow(n: Small) -> Int {
+  apply(fn(m: Small) { m }, n)
+}
+
+fn first(n: Small) -> Int {
+  assert n < 200
+  let assert Some(m) = Some(n)
+  m
+}
+
+fn count(n: Small) -> Int {
+  fn inner(m: Int) -> Int
+    requires m >= 0
+    ensures result => result >= m
+  {
+    m + 1
+  }
+
+  let next = inner(n)
+  next + 1
+}
+
+fn main() {
+  let total = quarter(8) + extend(limited(1), 2).seconds + keep(3) + narrow(4) + first(5) + count(6)
+  io::println("{total}")
+}

@@ -123,6 +123,14 @@ impl RecordSink {
         }
     }
 
+    /// Makes the code of the package module at `path` that of a build that
+    /// leaves out the checks of `digest` (D-2885).
+    pub(crate) fn leave_out(&mut self, path: &str, digest: Hash128) {
+        if let Some(keys) = self.modules.get_mut(path) {
+            keys.f2 = crate::proofs::identity(keys.f2, digest);
+        }
+    }
+
     /// Logs that the command parsed the package module at `path` (D-1135).
     pub(crate) fn parsed(&self, path: &str) {
         self.log.parsed(path);

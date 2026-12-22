@@ -168,6 +168,15 @@ impl<'a> Program<'a> {
         self.fns.get(&def).copied()
     }
 
+    /// The top-level function `name` of `module`.
+    #[must_use]
+    pub(crate) fn function(&self, module: ModuleId, name: &str) -> Option<DefId> {
+        self.module_fns(module)
+            .into_iter()
+            .map(|f| f.def)
+            .find(|&def| self.short_name(def) == name)
+    }
+
     /// The functions with bodies of `module`, in declaration order.
     #[must_use]
     pub(crate) fn module_fns(&self, module: ModuleId) -> Vec<&'a thir::FnDef> {
@@ -255,17 +264,7 @@ impl<'a> Program<'a> {
         let Some(sig) = self.fn_sig(def) else {
             return false;
         };
-        if sig.ret == Ty::NEVER
-            || !sig.generics.is_empty() && !sig.generics.params.iter().all(|p| p.bounds.is_empty())
-        {
-            return false;
-        }
-        match sig.reach.as_deref() {
-            None => true,
-            Some(reach) => {
-                reach.foreign.is_none() && reach.bounds.is_empty() && reach.calls.is_empty()
-            }
-        }
+        cheby_driver::proofs::is_logical(sig)
     }
 
     /// The constructors of the type `def`, in tag order.

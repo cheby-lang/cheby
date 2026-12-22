@@ -44,10 +44,21 @@ pub(crate) enum Outcome {
     Skipped,
 }
 
-/// Runs every obligation through the solver at `z3`, at most `jobs` at a
-/// time; the outcomes are in the obligations' order.
+/// The solver, and the answers of earlier runs (D-2354).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Asked<'a> {
+    pub(crate) z3: &'a Path,
+    /// What names this solver in the cache.
+    pub(crate) id: &'a str,
+    pub(crate) cache: &'a cheby_driver::Cache,
+    /// Whether an earlier answer is taken: not by `--check` (D-2669).
+    pub(crate) reads: bool,
+}
+
+/// Runs every obligation through the solver, at most `jobs` at a time; the
+/// outcomes are in the obligations' order.
 pub(crate) fn run(
-    z3: &Path,
+    asked: Asked<'_>,
     obligations: &[Obligation],
     ctors: &FxHashMap<String, CtorView>,
     jobs: usize,
@@ -65,7 +76,7 @@ pub(crate) fn run(
                         let Some(obligation) = obligations.get(i) else {
                             break;
                         };
-                        done.push((i, outcome(z3, obligation, ctors)));
+                        done.push((i, outcome(asked, obligation, ctors)));
                     }
                     done
                 })
@@ -88,7 +99,11 @@ pub(crate) fn run(
 }
 
 /// The outcome of one obligation.
-fn outcome(z3: &Path, obligation: &Obligation, ctors: &FxHashMap<String, CtorView>) -> Outcome {
+fn outcome(
+    asked: Asked<'_>,
+    obligation: &Obligation,
+    ctors: &FxHashMap<String, CtorView>,
+) -> Outcome {
     if obligation.kind == Kind::Rule {
         return Outcome::Rule;
     }
@@ -96,7 +111,7 @@ fn outcome(z3: &Path, obligation: &Obligation, ctors: &FxHashMap<String, CtorVie
         Ok(query) => query,
         Err(why) => return Outcome::Unknown(format!("the prover cannot state it: {}", why.0)),
     };
-    let output = match solve(z3, query) {
+    let output = match answer(asked, query) {
         Ok(output) => output,
         Err(e) => return Outcome::Unknown(e),
     };
@@ -115,7 +130,7 @@ fn outcome(z3: &Path, obligation: &Obligation, ctors: &FxHashMap<String, CtorVie
         "sat" => {
             let model = lines.next().unwrap_or_default();
             if let Some(confirm) = &obligation.confirm
-                && !confirmed(z3, confirm, model)
+                && !confirmed(asked, confirm, model)
             {
                 return Outcome::Unknown(
                     "the solver found values that break it, but a run with them may not: the \
@@ -133,6 +148,23 @@ fn outcome(z3: &Path, obligation: &Obligation, ctors: &FxHashMap<String, CtorVie
         )),
         other => Outcome::Unknown(format!("the solver answered `{}`", other.escape_debug())),
     }
+}
+
+/// What the solver prints for `query`: its limit is a count of steps, so an
+/// earlier answer is the one it would give again (D-2348, D-2354). An answer
+/// that ends on the time guard is none (D-2879).
+fn answer(asked: Asked<'_>, query: &str) -> Result<String, String> {
+    if asked.reads
+        && let Some(found) = asked.cache.solver_answer(asked.id, query)
+    {
+        return Ok(found);
+    }
+    let output = solve(asked.z3, query)?;
+    let first = output.lines().next().unwrap_or_default().trim();
+    if matches!(first, "sat" | "unsat" | "unknown") {
+        asked.cache.keep_solver_answer(asked.id, query, &output);
+    }
+    Ok(output)
 }
 
 /// Runs the solver on `query` and returns what it printed.
@@ -163,7 +195,7 @@ fn solve(z3: &Path, query: &str) -> Result<String, String> {
 /// arguments of the closures around the check, reaches the check and fails
 /// it: `confirm` with those values is unsatisfiable. A value that cannot be
 /// restated, such as a function's, stays free (D-2852).
-fn confirmed(z3: &Path, confirm: &str, model: &str) -> bool {
+fn confirmed(asked: Asked<'_>, confirm: &str, model: &str) -> bool {
     let mut query = confirm.to_owned();
     let mut found: Vec<(String, Sexp)> = pairs(model).into_iter().collect();
     // The order of the hash map would change the query's text.
@@ -174,7 +206,7 @@ fn confirmed(z3: &Path, confirm: &str, model: &str) -> bool {
         }
     }
     query.push_str("(check-sat)\n");
-    solve(z3, &query).is_ok_and(|output| output.trim() == "unsat")
+    answer(asked, &query).is_ok_and(|output| output.trim() == "unsat")
 }
 
 /// The pairs of a `get-value` answer, by the name of each constant.
@@ -221,8 +253,11 @@ pub(crate) fn literal(
     match value {
         Sexp::Str(text) => Some(string_literal(text)),
         Sexp::Atom(atom) => {
-            if atom == "true" || atom == "false" {
-                return Some(atom.clone());
+            if atom == "true" {
+                return Some("True".to_owned());
+            }
+            if atom == "false" {
+                return Some("False".to_owned());
             }
             if let Ok(n) = atom.parse::<i128>() {
                 return (!portable || writable(n)).then(|| int_literal(n));

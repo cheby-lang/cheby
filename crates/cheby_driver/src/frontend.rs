@@ -152,6 +152,9 @@ pub(crate) struct Frontend {
     /// What checks a module of [`Frontend::warm`] when the back end needs
     /// its body after all ([`Frontend::check_missed`], D-2369).
     pub(crate) second: crate::second_check::SecondCheck,
+    /// The checks that the package's proof files prove, which the bodies
+    /// of the modules carry as marks (D-2883).
+    proofs: Option<crate::proofs::Proofs>,
     /// Whether something asked for the checked body of a module in
     /// [`Frontend::warm`] that has none: a warm build that then fails starts
     /// again with every module checked ([`Frontend::wanted_body`]).
@@ -331,6 +334,65 @@ impl Frontend {
             .and_then(|n| self.checked.get(n))
             .and_then(Option::as_ref)
             .or_else(|| self.second.checked(module))
+    }
+
+    /// Marks the checks of `proofs` in every checked body, and in those that
+    /// [`Self::check_missed`] checks later, and makes them part of the keys
+    /// of the code (D-2883, D-2885).
+    pub(crate) fn mark(&mut self, proofs: crate::proofs::Proofs) {
+        let from = crate::proofs::Marking {
+            globals: &self.globals,
+            modules: &self.modules,
+            set: &self.set,
+        };
+        for (module, checked) in (0_u32..).map(ModuleId::from_u32).zip(&mut self.checked) {
+            if let Some(checked) = checked {
+                proofs.mark(&from, module, checked);
+            }
+        }
+        for (module, checked) in self.second.checked_mut() {
+            proofs.mark(&from, module, checked);
+        }
+        for (&module, &f2) in &self.warm_f2 {
+            let digest = proofs.digest(module);
+            if let Some(digest) = digest
+                && let Some(records) = &mut self.records
+                && let Some(info) = self.modules.get(module)
+            {
+                records.leave_out(&info.path.to_string(), digest);
+            }
+            if let Some((store, _)) = &self.cache_store {
+                // The next build's first guess at what this one left out.
+                let key = crate::proofs::applied_key(store.build_id(), f2);
+                let now = digest.map_or_else(Vec::new, |digest| digest.0.to_vec());
+                let before = store.get_hint(&key);
+                if before
+                    .as_ref()
+                    .map_or(!now.is_empty(), |before| *before != now)
+                {
+                    let _ = store.put_hint(&key, &now);
+                }
+            }
+        }
+        self.proofs = Some(proofs);
+    }
+
+    /// Marks the proved checks of `checked`, the module `module`.
+    pub(crate) fn mark_checked(&self, module: ModuleId, checked: &mut Checked) {
+        if let Some(proofs) = &self.proofs {
+            let from = crate::proofs::Marking {
+                globals: &self.globals,
+                modules: &self.modules,
+                set: &self.set,
+            };
+            proofs.mark(&from, module, checked);
+        }
+    }
+
+    /// What the code of `module` depends on besides its source, when some of
+    /// its checks are proved.
+    pub(crate) fn proved(&self, module: ModuleId) -> Option<Hash128> {
+        self.proofs.as_ref()?.digest(module)
     }
 
     /// Checks the modules of `modules` that a warm command left unchecked,
@@ -1355,6 +1417,9 @@ pub(crate) struct CacheUse<'a> {
     /// Whether the modules of dependencies have records (D-1896): not with
     /// the hidden `CHEBY_DEP_CACHE=off` (D-1898).
     pub dependencies: bool,
+    /// Whether the package or a dependency has a proof file, whose lines
+    /// change the keys of the code ([`crate::proofs`]).
+    pub proofs: bool,
 }
 
 impl CacheUse<'_> {
@@ -4011,6 +4076,7 @@ fn run_inner(
         cache_store: cache.map(|use_| (use_.cache.store.share(), use_.cache.reads)),
         warm_f2,
         warm,
+        proofs: None,
         second,
         wanted: std::sync::atomic::AtomicBool::new(false),
         trees,

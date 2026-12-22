@@ -134,6 +134,7 @@ impl BodyB {
             ret,
             call_sites: Vec::new(),
             iface_checks: Vec::new(),
+            proved: Vec::new(),
         }
     }
 }

@@ -42,19 +42,17 @@ use cheby_driver::Target;
 use cheby_iface::{DefId, ItemSig, ModuleId, Refine, Ty, TyKind, builtin};
 use cheby_resolve::LocalId;
 use cheby_types::thir::{
-    self, BinOpKind, Body, Callee, Contract, ExprId, ExprKind, InterpPart, ListItem, Lit, OpImpl,
-    PanicKind, Pat, PatKind, Stmt,
+    self, BinOpKind, Body, Callee, Check, Contract, ExprId, ExprKind, InterpPart, ListItem, Lit,
+    OpImpl, PanicKind, Pat, PatKind, Stmt,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+mod flows;
+
+use self::flows::{Crossing, Flow};
 use super::program::Program;
 use super::smt::{self, and, app, eq, implies, ite, not, or, sym};
 use super::sorts::{CtorView, SortKind, Sorts, Unsupported, subst};
-
-/// The version of the encoding, which a line of `cheby.proofs` hashes: raised
-/// only when a change to how obligations are stated changes what a proof
-/// means, such as the fix of a soundness bug (D-2558).
-pub(crate) const ENCODING_VERSION: u32 = 1;
 
 /// The limit of the solver's steps per obligation, Z3's `rlimit`, the same
 /// on every machine (D-2348).
@@ -156,12 +154,8 @@ pub(crate) struct Obligation {
     /// The label at `span`.
     pub(crate) label: String,
     pub(crate) span: Span,
-    /// The readable place, such as `app::geo::area ensures #1` (D-2537).
-    #[expect(
-        dead_code,
-        reason = "the readable place of a line of F16's `cheby.proofs`"
-    )]
-    pub(crate) place: String,
+    /// The check whose line it belongs to (D-2880).
+    pub(crate) check: Option<Check>,
     /// The query, or why it cannot be stated.
     pub(crate) query: Result<String, Unsupported>,
     /// The query that confirms a counterexample once the values it names
@@ -179,30 +173,12 @@ pub(crate) struct Obligation {
     pub(crate) testable: bool,
 }
 
-impl Obligation {
-    /// The hash of a line of `cheby.proofs`: what the query states, which
-    /// holds the body, the contracts it relies on and the level, with the
-    /// encoding's version and not the solver's (D-2537, D-2558). `None` for
-    /// an obligation that cannot be stated.
-    #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the lines of F16's `cheby.proofs` hash obligations"
-        )
-    )]
-    pub(crate) fn hash(&self) -> Option<String> {
-        let query = self.query.as_ref().ok()?;
-        let text = format!("cheby-verify {ENCODING_VERSION}\n{query}");
-        cheby_pkg::sha256_hex(text.as_bytes()).ok()
-    }
-}
-
 /// An obligation before its query is assembled.
 #[derive(Clone, Debug)]
 struct Pending {
     kind: Kind,
+    /// The check it belongs to, `None` for a rule or a termination.
+    check: Option<Check>,
     message: String,
     label: String,
     span: Span,
@@ -222,6 +198,10 @@ type Origins = FxHashMap<LocalId, usize>;
 /// A name a pattern binds, with its term and its type.
 type Bound = (LocalId, String, Ty);
 
+/// A field that a record update replaces: the steps of its path, and its new
+/// value.
+type Replaced<'b> = (Vec<&'b [(DefId, u32)]>, String);
+
 /// A local function in scope.
 #[derive(Clone, Copy, Debug)]
 struct LocalFn<'b> {
@@ -235,9 +215,9 @@ struct Frame<'b> {
     body: &'b Body,
     env: FxHashMap<LocalId, String>,
     local_fns: FxHashMap<LocalId, LocalFn<'b>>,
-    /// The refined function types written for locals, whose calls prove
-    /// their arguments (D-2546).
-    shapes: FxHashMap<LocalId, Refine>,
+    /// What the function values in each local accept, whose calls prove
+    /// their arguments (D-2546, D-2888).
+    flows: FxHashMap<LocalId, Flow>,
     /// The type arguments of a generic callee's body.
     subst: Vec<Ty>,
 }
@@ -248,7 +228,7 @@ impl<'b> Frame<'b> {
             body,
             env: FxHashMap::default(),
             local_fns: FxHashMap::default(),
-            shapes: FxHashMap::default(),
+            flows: FxHashMap::default(),
             subst: Vec::new(),
         }
     }
@@ -274,13 +254,15 @@ pub(crate) struct Facts {
     /// The recursion group of each function of a verified module.
     group: FxHashMap<DefId, usize>,
     groups: Vec<Vec<DefId>>,
-    /// The functions whose every self call takes a smaller part of one of
-    /// its parameters (D-2351).
+    /// The functions that only call themselves, and whose self calls take
+    /// smaller parts of their parameters (D-2351, D-2889).
     structural: FxHashSet<DefId>,
     /// The functions of verified modules that a contract, an invariant or
     /// the condition of a refined alias calls, directly or through others.
     in_contracts: FxHashSet<DefId>,
     verified: FxHashSet<ModuleId>,
+    /// The types that a refined alias of the program names.
+    refined: Vec<Ty>,
 }
 
 /// The encoder of one function's obligations.
@@ -306,20 +288,19 @@ pub(crate) struct Encoder<'p> {
     lets: Vec<Vec<(String, String)>>,
     /// The measure of the proved function at its entry.
     measure: Option<Vec<String>>,
-    /// The undefined value of each sort: what a panic in a closed term
-    /// gives.
-    undef: FxHashMap<String, String>,
-    /// The refined function type that the value being evaluated crosses,
-    /// as the parameter shapes of a call's parameter (D-2546, D-2553).
-    crossing: Option<Vec<Option<Refine>>>,
+    /// What the closure or the named function being evaluated is called
+    /// with, by the place it goes to (D-2546, D-2553).
+    crossing: Option<Vec<Flow>>,
     /// How deep inside closures and local functions the encoder is.
     closure_depth: u32,
     /// The parameters of the closures and local functions around the
     /// current point, and the constants that say each was entered: what a
     /// counterexample inside one fixes besides the inputs (D-2852).
     args: Vec<String>,
-    /// How many obligations of each word the function has, for places.
-    counts: FxHashMap<&'static str, u32>,
+    /// The check whose obligations are being stated.
+    check: Option<Check>,
+    /// The checks that the encoder reached.
+    visited: FxHashSet<Check>,
     /// Whether the proved item is a function a test can call.
     testable: bool,
     /// The predicate of each type that every value meets.
@@ -341,6 +322,7 @@ impl Facts {
     pub(crate) fn new(program: &Program<'_>, verified: &[ModuleId]) -> Self {
         let mut facts = Self {
             verified: verified.iter().copied().collect(),
+            refined: flows::refined_targets(program),
             ..Self::default()
         };
         // The call graph of the verified modules' functions.
@@ -358,11 +340,8 @@ impl Facts {
                 let mut out = Vec::new();
                 if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
                     for expr in &body.exprs {
-                        if let ExprKind::Call {
-                            callee: Callee::Fn { def: callee, .. },
-                            ..
-                        } = &expr.kind
-                            && let Some(&to) = index.get(callee)
+                        if let Some((callee, _)) = named_call(&expr.kind)
+                            && let Some(&to) = index.get(&callee)
                             && !out.contains(&to)
                         {
                             out.push(to);
@@ -386,6 +365,13 @@ impl Facts {
         for &def in &nodes {
             if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref())
                 && structural(body, def)
+                // A call of another function of the group may give the parts
+                // back whole.
+                && facts
+                    .group
+                    .get(&def)
+                    .and_then(|&g| facts.groups.get(g))
+                    .is_some_and(|group| group.len() == 1)
             {
                 facts.structural.insert(def);
             }
@@ -443,11 +429,7 @@ impl Facts {
             || program
                 .fn_def(def)
                 .and_then(|f| f.body.as_ref())
-                .is_some_and(|body| {
-                    body.exprs.iter().any(|e| {
-                        matches!(&e.kind, ExprKind::Call { callee: Callee::Fn { def: callee, .. }, .. } if *callee == def)
-                    })
-                })
+                .is_some_and(|body| calls_itself(body, def))
     }
 
     /// Whether `def` is in `other`'s recursion group.
@@ -461,9 +443,58 @@ impl Facts {
 
 /// Whether `body`, the body of `def`, calls `def` by name.
 fn calls_itself(body: &Body, def: DefId) -> bool {
-    body.exprs.iter().any(|e| {
-        matches!(&e.kind, ExprKind::Call { callee: Callee::Fn { def: callee, .. }, .. } if *callee == def)
-    })
+    body.exprs
+        .iter()
+        .any(|e| named_call(&e.kind).is_some_and(|(callee, _)| callee == def))
+}
+
+/// The top-level function that an expression calls by name, and the
+/// arguments: a call, or an operator that a function of its operand's type
+/// gives (§5.4).
+fn named_call(kind: &ExprKind) -> Option<(DefId, Vec<ExprId>)> {
+    match kind {
+        ExprKind::Call {
+            callee: Callee::Fn { def, .. },
+            args,
+        } => Some((*def, args.to_vec())),
+        ExprKind::Binary {
+            lhs,
+            rhs,
+            imp: OpImpl::Call(Callee::Fn { def, .. }),
+            ..
+        } => Some((*def, vec![*lhs, *rhs])),
+        ExprKind::Neg {
+            operand,
+            imp: OpImpl::Call(Callee::Fn { def, .. }),
+        } => Some((*def, vec![*operand])),
+        ExprKind::Lit(_)
+        | ExprKind::Local(_)
+        | ExprKind::Ctor { .. }
+        | ExprKind::Call { .. }
+        | ExprKind::Block { .. }
+        | ExprKind::FnRef { .. }
+        | ExprKind::ConstRef { .. }
+        | ExprKind::Closure { .. }
+        | ExprKind::LocalFn { .. }
+        | ExprKind::SelfRef { .. }
+        | ExprKind::Case { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Record { .. }
+        | ExprKind::RecordUpdate { .. }
+        | ExprKind::Tuple(_)
+        | ExprKind::List { .. }
+        | ExprKind::Binary { .. }
+        | ExprKind::Not(_)
+        | ExprKind::Neg { .. }
+        | ExprKind::Interpolate { .. }
+        | ExprKind::Panic { .. }
+        | ExprKind::DynCoerce { .. }
+        | ExprKind::Contracted { .. }
+        | ExprKind::Refined { .. }
+        | ExprKind::CallSite(_)
+        | ExprKind::Error
+        | _ => None,
+    }
 }
 
 /// The functions that the expressions under `roots` call by name.
@@ -473,21 +504,20 @@ fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
         let Some(expr) = body.expr(id) else {
             continue;
         };
-        if let ExprKind::Call {
-            callee: Callee::Fn { def, .. },
-            ..
-        } = &expr.kind
-        {
-            out.push(*def);
+        if let Some((def, _)) = named_call(&expr.kind) {
+            out.push(def);
         }
         stack.extend(expr.kind.children());
     }
 }
 
-/// Whether every self call of `def`, whose body is `body`, passes a part of
-/// one of its parameters that a pattern took out of it, at the same
-/// position: a smaller part of a list or of a constructor's fields
-/// (D-2351).
+/// Whether the recursion of `def`, whose body is `body`, ends by the shape
+/// of its arguments (D-2351, D-2889): in some order of its parameters, each
+/// self call passes the first ones as they are, then for the next a part of
+/// it that a pattern took out, a smaller part of a list or of a constructor's
+/// fields. One parameter that shrinks at every call is the usual case. Calls
+/// that shrink different parameters and may grow the others can go on
+/// forever.
 fn structural(body: &Body, def: DefId) -> bool {
     let mut origins: Origins = FxHashMap::default();
     let params: FxHashMap<LocalId, usize> = body
@@ -504,8 +534,6 @@ fn structural(body: &Body, def: DefId) -> bool {
     };
     // Patterns are visited before the calls that use their bindings, since
     // a body's expressions come after their parts.
-    let mut calls_ok = true;
-    let mut any_call = false;
     for expr in &body.exprs {
         if let ExprKind::Case { subjects, arms, .. } = &expr.kind {
             for arm in arms {
@@ -526,21 +554,55 @@ fn structural(body: &Body, def: DefId) -> bool {
             }
         }
     }
+    // How each self call changes each parameter.
+    let mut calls: Vec<Vec<Change>> = Vec::new();
     for expr in &body.exprs {
-        if let ExprKind::Call {
-            callee: Callee::Fn { def: callee, .. },
-            args,
-        } = &expr.kind
-            && *callee == def
+        if let Some((callee, args)) = named_call(&expr.kind)
+            && callee == def
         {
-            any_call = true;
-            let smaller = args.iter().enumerate().any(|(i, &arg)| {
-                matches!(body.expr(arg).map(|e| &e.kind), Some(ExprKind::Local(l)) if origins.get(l) == Some(&i) && !params.contains_key(l))
-            });
-            calls_ok &= smaller;
+            calls.push(
+                args.iter()
+                    .enumerate()
+                    .map(|(i, &arg)| match body.expr(arg).map(|e| &e.kind) {
+                        Some(ExprKind::Local(l)) if params.get(l) == Some(&i) => Change::Same,
+                        Some(ExprKind::Local(l))
+                            if !params.contains_key(l) && origins.get(l) == Some(&i) =>
+                        {
+                            Change::Smaller
+                        }
+                        _ => Change::Any,
+                    })
+                    .collect(),
+            );
         }
     }
-    any_call && calls_ok
+    !calls.is_empty() && lexicographic(calls, body.params.len())
+}
+
+/// How a self call changes a parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Same,
+    Smaller,
+    Any,
+}
+
+/// Whether some order of the `params` parameters shrinks at each of `calls`:
+/// a parameter that none of the calls grows and one shrinks comes first, and
+/// the calls that shrink it are done.
+fn lexicographic(mut calls: Vec<Vec<Change>>, params: usize) -> bool {
+    while !calls.is_empty() {
+        let next = (0..params).find(|&i| {
+            let at = |call: &Vec<Change>| call.get(i).copied().unwrap_or(Change::Any);
+            calls.iter().all(|c| at(c) != Change::Any)
+                && calls.iter().any(|c| at(c) == Change::Smaller)
+        });
+        let Some(next) = next else {
+            return false;
+        };
+        calls.retain(|call| call.get(next) != Some(&Change::Smaller));
+    }
+    true
 }
 
 /// Records the bindings of `pat`, a pattern over a part of parameter
@@ -577,10 +639,27 @@ fn smaller_bindings(pat: &Pat, from: usize, inside: bool, out: &mut Origins) {
                 smaller_bindings(rest, from, smaller, out);
             }
         }
-        PatKind::Tuple(pats) | PatKind::Or(pats) => {
+        PatKind::Tuple(pats) => {
             for p in pats {
                 smaller_bindings(p, from, inside, out);
             }
+        }
+        // A name is one local in every alternative, and `[_, ..rest] | rest`
+        // binds the whole in one of them.
+        PatKind::Or(alternatives) => {
+            let mut found: Option<Origins> = None;
+            for p in alternatives {
+                let mut one = Origins::default();
+                smaller_bindings(p, from, inside, &mut one);
+                found = Some(match found {
+                    None => one,
+                    Some(mut both) => {
+                        both.retain(|local, _| one.contains_key(local));
+                        both
+                    }
+                });
+            }
+            out.extend(found.unwrap_or_default());
         }
         // A pattern that binds nothing, and a kind added since.
         PatKind::Wild | PatKind::Lit(_) | _ => {}
@@ -670,15 +749,27 @@ const PRELUDE: &str = "(define-fun cheby.div ((a Int) (b Int)) Int \
 (define-fun cheby.rem ((a Int) (b Int)) Int (- a (* b (cheby.div a b))))
 ";
 
-/// The obligations of the function or check `f` of a verified module, and
-/// how a counterexample writes the values of the datatypes they use.
+/// What the encoder states of one function or check.
+#[derive(Debug)]
+pub(crate) struct Stated {
+    pub(crate) obligations: Vec<Obligation>,
+    /// How a counterexample writes the values of the datatypes they use.
+    pub(crate) views: FxHashMap<String, CtorView>,
+    /// The checks that the encoder reached, with an obligation or plainly
+    /// true (D-2880).
+    pub(crate) visited: FxHashSet<Check>,
+}
+
+/// The obligations of the function or check `f` of a verified module. A
+/// change to how they are stated that changes what a proof means raises
+/// [`cheby_driver::proofs::ENCODING_VERSION`] (D-2558).
 #[must_use]
 pub(crate) fn obligations<'p>(
     program: &'p Program<'p>,
     facts: &'p Facts,
     level: Level,
     f: &'p thir::FnDef,
-) -> (Vec<Obligation>, FxHashMap<String, CtorView>) {
+) -> Stated {
     let mut encoder = Encoder {
         program,
         facts_of: facts,
@@ -698,11 +789,11 @@ pub(crate) fn obligations<'p>(
         def_depth: 0,
         lets: Vec::new(),
         measure: None,
-        undef: FxHashMap::default(),
         crossing: None,
         closure_depth: 0,
         args: Vec::new(),
-        counts: FxHashMap::default(),
+        check: None,
+        visited: FxHashSet::default(),
         testable: f.check_of.is_none() && program.short_name(f.def) != "main",
         valid_preds: FxHashMap::default(),
         valid_stack: Vec::new(),
@@ -717,8 +808,10 @@ pub(crate) fn obligations<'p>(
     if let Err(why) = result {
         let span = f.span;
         encoder.pending.clear();
+        encoder.visited.clear();
         encoder.pending.push(Pending {
             kind: Kind::Assertion,
+            check: None,
             message: format!("`{}` cannot be encoded for the solver", encoder.owner),
             label: why.0.clone(),
             span,
@@ -735,15 +828,12 @@ pub(crate) fn obligations<'p>(
 
 impl<'p> Encoder<'p> {
     /// The queries of the pending obligations.
-    fn finish(mut self) -> (Vec<Obligation>, FxHashMap<String, CtorView>) {
+    fn finish(mut self) -> Stated {
         let sorts = self.sorts.declarations();
         let assumed: Vec<String> = self.assumed.iter().cloned().collect();
         let pending = std::mem::take(&mut self.pending);
         let mut out = Vec::with_capacity(pending.len());
         for p in pending {
-            let n = self.counts.entry(p.kind.word()).or_insert(0);
-            *n = n.saturating_add(1);
-            let place = format!("{} {} #{n}", self.owner, p.kind.word());
             let mut confirm_query = None;
             let query = p.goal.map(|goal| {
                 let mut text = String::new();
@@ -793,7 +883,7 @@ impl<'p> Encoder<'p> {
                 message: p.message,
                 label: p.label,
                 span: p.span,
-                place,
+                check: p.check,
                 query,
                 confirm: confirm_query,
                 inputs: if p.in_closure {
@@ -807,7 +897,11 @@ impl<'p> Encoder<'p> {
                     && !matches!(p.kind, Kind::Rule | Kind::Termination | Kind::Satisfiable),
             });
         }
-        (out, self.sorts.ctor_views())
+        Stated {
+            obligations: out,
+            views: self.sorts.ctor_views(),
+            visited: self.visited,
+        }
     }
 
     /// The obligations of a top-level function.
@@ -834,6 +928,9 @@ impl<'p> Encoder<'p> {
                 ty: info.ty,
             });
             frame.env.insert(local, c);
+            // What a parameter without a refined alias is written with, a
+            // caller proves (D-2888).
+            frame.flows.insert(local, Flow::Known(None));
         }
         let value = frame.expr(body.value)?;
         let decreases = if let ExprKind::Contracted { contract, .. } = &value.kind {
@@ -861,7 +958,10 @@ impl<'p> Encoder<'p> {
             contract,
         } = &value.kind
         else {
-            self.expr(&mut frame, body.value)?;
+            if self.expr(&mut frame, body.value)?.is_some() {
+                let flow = self.flow(&frame, body.value);
+                self.cross_one(&frame, body.value, &flow, &Flow::Known(None));
+            }
             return Ok(());
         };
         let params: Vec<(LocalId, Ty)> = body
@@ -886,7 +986,8 @@ impl<'p> Encoder<'p> {
         }
         let result = self.expr(&mut frame, *inner)?;
         if let Some(result) = result {
-            self.leave_contract(&mut frame, contract, &result, body.ret)?;
+            self.returned(&frame, *inner, contract);
+            self.leave_contract(&mut frame, body.value, contract, &result, body.ret)?;
         }
         Ok(())
     }
@@ -904,9 +1005,9 @@ impl<'p> Encoder<'p> {
             let Some(refined) = refined else {
                 continue;
             };
-            if let Refine::Fn(_) = &refined.shape {
-                frame.shapes.insert(local, refined.shape.clone());
-            }
+            frame
+                .flows
+                .insert(local, Flow::Known(Some(refined.shape.clone())));
             let value = frame.env.get(&local).cloned().unwrap_or_default();
             if let Ok(holds) = self.holds(&refined.shape, &value, ty, &frame.subst) {
                 self.assume(holds);
@@ -925,11 +1026,21 @@ impl<'p> Encoder<'p> {
         Ok(())
     }
 
+    /// Proves that the function values in the result `id` of a body accept
+    /// what its written type allows.
+    fn returned(&mut self, frame: &Frame<'p>, id: ExprId, contract: &Contract) {
+        let flow = self.flow(frame, id);
+        let place = contract.ret.as_ref().map(|r| r.shape.clone());
+        self.cross_one(frame, id, &flow, &Flow::Known(place));
+    }
+
     /// Proves the refined alias of the return type and the `ensures` clauses
-    /// of `contract` of `result`, the value of a body of type `ret`.
+    /// of `contract`, the contract of the expression `at`, of `result`, the
+    /// value of a body of type `ret`.
     fn leave_contract(
         &mut self,
         frame: &mut Frame<'p>,
+        at: ExprId,
         contract: &'p Contract,
         result: &str,
         ret: Ty,
@@ -940,6 +1051,7 @@ impl<'p> Encoder<'p> {
         {
             let goal = self.holds(&refined.shape, result, ret, &frame.subst);
             let text = self.refine_text(&refined.shape);
+            self.at(Check::Ensures { at, clause: 0 });
             self.obligation(
                 Kind::Postcondition,
                 goal.clone(),
@@ -951,7 +1063,7 @@ impl<'p> Encoder<'p> {
                 self.assume(goal);
             }
         }
-        for clause in &contract.ensures {
+        for (number, clause) in (1_u32..).zip(&contract.ensures) {
             let save = self.lets_scope();
             self.bind_pat(frame, &clause.pat, result, ret)?;
             let cond = self.expr(frame, clause.cond)?;
@@ -961,6 +1073,7 @@ impl<'p> Encoder<'p> {
             };
             let span = frame.expr(clause.cond)?.span;
             let text = self.program.source(span);
+            self.at(Check::Ensures { at, clause: number });
             self.obligation(
                 Kind::Postcondition,
                 Ok(cond.clone()),
@@ -1035,6 +1148,16 @@ impl<'p> Encoder<'p> {
         self.program.short_name(self.function)
     }
 
+    /// Makes `check` the check that the next obligations of its word belong
+    /// to: the encoder reached it, so it is proved when they are, even when
+    /// they are plainly true (D-2880).
+    fn at(&mut self, check: Check) {
+        if self.def_depth == 0 {
+            self.visited.insert(check);
+            self.check = Some(check);
+        }
+    }
+
     /// States an obligation under the current path. Nothing is stated
     /// inside a closed term.
     fn obligation(
@@ -1053,6 +1176,7 @@ impl<'p> Encoder<'p> {
         }
         self.pending.push(Pending {
             kind,
+            check: self.check.filter(|c| c.word() == kind.word()),
             message,
             label,
             span,
@@ -1073,6 +1197,7 @@ impl<'p> Encoder<'p> {
         }
         self.pending.push(Pending {
             kind: Kind::Rule,
+            check: None,
             message,
             label,
             span,
@@ -1293,10 +1418,21 @@ impl<'p> Encoder<'p> {
     /// Closes the scope that [`Self::lets_scope`] opened and returns its
     /// bindings.
     fn end_lets_scope(&mut self, depth: usize) -> Vec<(String, String)> {
-        if self.def_depth > 0 && self.lets.len() == depth {
-            return self.lets.pop().unwrap_or_default();
+        if self.def_depth > 0 {
+            return self.close_lets(depth);
         }
         Vec::new()
+    }
+
+    /// The bindings of the scope `depth`, closed with the scopes that a term
+    /// left open inside it when it could not be stated.
+    fn close_lets(&mut self, depth: usize) -> Vec<(String, String)> {
+        self.lets.truncate(depth);
+        if self.lets.len() == depth {
+            self.lets.pop().unwrap_or_default()
+        } else {
+            Vec::new()
+        }
     }
 
     /// `term` under the bindings `lets`.
@@ -1306,21 +1442,17 @@ impl<'p> Encoder<'p> {
         })
     }
 
-    /// A value of `ty` about which nothing is known: a fresh constant, or in
-    /// a closed term the sort's one undefined value.
-    fn unknown(&mut self, hint: &str, ty: Ty) -> Result<String, Unsupported> {
+    /// A value of `ty` about which nothing is known: a fresh constant. A
+    /// closed term has none, since it stands for one value wherever its
+    /// arguments are the same, and two unknown values must not be equal
+    /// (D-2887): `what` is why it cannot be stated.
+    fn unknown(&mut self, what: &str, ty: Ty) -> Result<String, Unsupported> {
         if self.def_depth == 0 {
-            return self.constant(hint, ty);
+            return self.constant(what, ty);
         }
-        let sort = self.sorts.sort(ty)?;
-        if let Some(name) = self.undef.get(&sort) {
-            return Ok(name.clone());
-        }
-        self.fresh = self.fresh.saturating_add(1);
-        let name = sym(&format!("undefined!{}", self.fresh));
-        self.decls.push(format!("(declare-const {name} {sort})"));
-        self.undef.insert(sort, name.clone());
-        Ok(name)
+        Err(Unsupported(format!(
+            "the prover does not model this part of a contract: `{what}`"
+        )))
     }
 
     /// Adds `fact`, which holds on the current path.
@@ -1373,15 +1505,23 @@ impl<'p> Encoder<'p> {
         match &expr.kind {
             ExprKind::Lit(lit) => self.literal(lit, ty).map(Some),
             ExprKind::Local(local) | ExprKind::SelfRef { local } => {
+                if let Some(local_fn) = frame.local_fns.get(local) {
+                    let name = frame
+                        .body
+                        .local(*local)
+                        .map_or("?", |l| self.program.text(l.name));
+                    self.contract_value(name, local_fn.contract, span);
+                }
                 self.local(frame, *local, ty).map(Some)
             }
             ExprKind::Ctor { ctor, .. } => {
                 let value = self.ctor_value(ty, *ctor, &[])?;
+                self.at(Check::Construction(id));
                 self.construction(*ctor, ty, &value, &[], span)?;
                 Ok(Some(value))
             }
             ExprKind::Call { callee, args } => self.call(frame, id, callee, args, ty, span),
-            ExprKind::Block { stmts, tail } => self.block(frame, stmts, *tail),
+            ExprKind::Block { stmts, tail } => self.block(frame, id, stmts, *tail),
             ExprKind::FnRef { def, .. } => {
                 self.fn_value(*def, span);
                 self.unknown("fn", ty).map(Some)
@@ -1389,7 +1529,7 @@ impl<'p> Encoder<'p> {
             ExprKind::ConstRef { def } => self.constant_ref(*def, ty).map(Some),
             ExprKind::Closure { params, body } => {
                 let crossing = self.crossing.take();
-                self.closure(frame, params, *body, crossing.as_deref())?;
+                self.closure(frame, id, params, *body, crossing.as_deref())?;
                 self.unknown("closure", ty).map(Some)
             }
             ExprKind::LocalFn {
@@ -1413,16 +1553,29 @@ impl<'p> Encoder<'p> {
                 self.field(base_ty, &value, index_per_ctor).map(Some)
             }
             ExprKind::Record { ctor, fields, .. } => {
-                let mut values: Vec<(u32, String)> = Vec::new();
-                for &(index, field) in fields {
-                    let Some(value) = self.expr(frame, field)? else {
-                        return Ok(None);
-                    };
-                    values.push((index, value));
-                }
-                values.sort_by_key(|&(index, _)| index);
-                let values: Vec<String> = values.into_iter().map(|(_, v)| v).collect();
+                // The fields in the order of the type, and their places in
+                // it, which the values are evaluated in the written order of.
+                let mut sorted = fields.to_vec();
+                sorted.sort_by_key(|&(index, _)| index);
+                let args: Vec<ExprId> = sorted.iter().map(|&(_, e)| e).collect();
+                let order: Vec<usize> = fields
+                    .iter()
+                    .filter_map(|(_, e)| args.iter().position(|a| a == e))
+                    .collect();
+                let declared = flows::field_tys(self.program, *ctor);
+                let shapes = flows::field_shapes(self.program, *ctor);
+                let ty_args = type_args(self.program, ty);
+                let crossing = Crossing {
+                    declared: &declared,
+                    shapes: &shapes,
+                    ty_args: &ty_args,
+                };
+                let Some(values) = self.arguments(frame, &args, &order, &crossing)? else {
+                    return Ok(None);
+                };
+                let values: Vec<String> = values.into_iter().map(|(v, _)| v).collect();
                 let value = self.ctor_value(ty, *ctor, &values)?;
+                self.at(Check::Construction(id));
                 self.construction(*ctor, ty, &value, &values, span)?;
                 Ok(Some(value))
             }
@@ -1432,11 +1585,12 @@ impl<'p> Encoder<'p> {
                 };
                 let mut updates = Vec::new();
                 for field in fields {
-                    let Some(value) = self.expr(frame, field.value)? else {
+                    let Some(value) = self.updated_field(frame, field, ty)? else {
                         return Ok(None);
                     };
-                    updates.push((field, value));
+                    updates.push((field.steps().collect(), value));
                 }
+                self.at(Check::Construction(id));
                 self.record_update(ty, &base_value, &updates, span)
                     .map(Some)
             }
@@ -1480,7 +1634,7 @@ impl<'p> Encoder<'p> {
                 }))
             }
             ExprKind::Binary { op, lhs, rhs, imp } => {
-                self.binary(frame, *op, *lhs, *rhs, imp, ty, span)
+                self.binary(frame, id, *op, *lhs, *rhs, imp, ty, span)
             }
             ExprKind::Not(e) => Ok(self.expr(frame, *e)?.map(|v| not(&v))),
             ExprKind::Neg { operand, imp } => {
@@ -1489,7 +1643,9 @@ impl<'p> Encoder<'p> {
                 };
                 match imp {
                     OpImpl::Builtin => self.negate(&value, ty, span).map(Some),
-                    OpImpl::Call(callee) => self.op_call(frame, callee, &[(value, ty)], ty, span),
+                    OpImpl::Call(callee) => {
+                        self.op_call(frame, id, callee, &[(value, ty)], ty, span)
+                    }
                 }
             }
             ExprKind::Interpolate { parts } => {
@@ -1521,8 +1677,10 @@ impl<'p> Encoder<'p> {
             }
             ExprKind::Contracted { body, .. } => self.expr(frame, *body),
             ExprKind::Refined { value, check } => {
-                self.crossing = if let Refine::Fn(params) = &check.shape {
-                    Some(params.to_vec())
+                self.crossing = if let Refine::Fn(params) = &check.shape
+                    && flows::written_function(frame.body, *value)
+                {
+                    Some(params.iter().cloned().map(Flow::Known).collect())
                 } else {
                     None
                 };
@@ -1531,7 +1689,15 @@ impl<'p> Encoder<'p> {
                 let Some(result) = result else {
                     return Ok(None);
                 };
+                let flow = self.flow(frame, *value);
+                self.cross_one(
+                    frame,
+                    *value,
+                    &flow,
+                    &Flow::Known(Some(check.shape.clone())),
+                );
                 if check.shape.checks() {
+                    self.at(Check::Refined(id));
                     let goal = self.holds(&check.shape, &result, ty, &frame.subst);
                     let text = self.refine_text(&check.shape);
                     self.obligation(
@@ -1714,50 +1880,49 @@ impl<'p> Encoder<'p> {
         Ok(())
     }
 
-    /// `base` with `updates`, a record update of type `ty`.
+    /// `base` with `updates`, a record update of type `ty`: each the steps of
+    /// a field path and its new value. Paths that share a beginning share one
+    /// copy of what is there, and each copy is a construction (D-1642,
+    /// D-2894).
     fn record_update(
         &mut self,
         ty: Ty,
         base: &str,
-        updates: &[(&thir::UpdateField, String)],
+        updates: &[Replaced<'_>],
         span: Span,
     ) -> Result<String, Unsupported> {
-        let Some((first, _)) = updates.first() else {
+        let Some(&first) = updates.first().and_then(|(steps, _)| steps.first()) else {
             return Ok(base.to_owned());
         };
-        let ctors: Vec<DefId> = first.index_per_ctor.iter().map(|&(c, _)| c).collect();
         let mut options = Vec::new();
-        for ctor in ctors {
+        for &(ctor, _) in first {
             let sort = self.sorts.ctor(ty, ctor)?;
             let mut fields: Vec<String> = sort
                 .fields
                 .iter()
                 .map(|f| app(&f.selector, &[base.to_owned()]))
                 .collect();
-            for (update, value) in updates {
-                let steps: Vec<&[(DefId, u32)]> = update.steps().collect();
-                let Some((head, inner)) = steps.split_first() else {
-                    continue;
-                };
-                let Some(&(_, index)) = head.iter().find(|(c, _)| *c == ctor) else {
-                    continue;
-                };
-                let Some(i) = usize::try_from(index).ok() else {
-                    continue;
-                };
-                let (Some(slot), Some(field_sort)) = (fields.get(i).cloned(), sort.fields.get(i))
-                else {
-                    continue;
-                };
-                let new = self.update_path(field_sort.ty, &slot, inner, value, span)?;
-                if let Some(target) = fields.get_mut(i) {
-                    *target = new;
-                }
-            }
-            let value = app(&sort.smt, &fields);
             let test = self.tester(ty, ctor, base)?;
             let save = self.pc.len();
             self.assume(test.clone());
+            for (i, (slot, field)) in fields.iter_mut().zip(&sort.fields).enumerate() {
+                // The updates in this field, with the rest of their paths.
+                let mut here = Vec::new();
+                for (steps, new) in updates {
+                    if let Some((head, rest)) = steps.split_first()
+                        && let Some(&(_, index)) = head.iter().find(|(c, _)| *c == ctor)
+                        && usize::try_from(index) == Ok(i)
+                    {
+                        here.push((rest.to_vec(), new.clone()));
+                    }
+                }
+                match here.as_slice() {
+                    [] => {}
+                    [(rest, new)] if rest.is_empty() => slot.clone_from(new),
+                    inner => *slot = self.record_update(field.ty, slot, inner, span)?,
+                }
+            }
+            let value = app(&sort.smt, &fields);
             self.construction(ctor, ty, &value, &fields, span)?;
             self.pc.truncate(save);
             options.push((test, value));
@@ -1769,51 +1934,6 @@ impl<'p> Encoder<'p> {
             .into_iter()
             .rev()
             .fold(last, |rest, (test, value)| ite(&test, &value, &rest)))
-    }
-
-    /// `value`, a value of `ty`, with the field at `steps` replaced by `new`.
-    fn update_path(
-        &mut self,
-        ty: Ty,
-        value: &str,
-        steps: &[&[(DefId, u32)]],
-        new: &str,
-        span: Span,
-    ) -> Result<String, Unsupported> {
-        let Some((head, rest)) = steps.split_first() else {
-            return Ok(new.to_owned());
-        };
-        let mut options = Vec::new();
-        for &(ctor, index) in *head {
-            let sort = self.sorts.ctor(ty, ctor)?;
-            let mut fields: Vec<String> = sort
-                .fields
-                .iter()
-                .map(|f| app(&f.selector, &[value.to_owned()]))
-                .collect();
-            if let Some(i) = usize::try_from(index).ok()
-                && let (Some(slot), Some(field_sort)) = (fields.get(i).cloned(), sort.fields.get(i))
-            {
-                let inner = self.update_path(field_sort.ty, &slot, rest, new, span)?;
-                if let Some(target) = fields.get_mut(i) {
-                    *target = inner;
-                }
-            }
-            let built = app(&sort.smt, &fields);
-            let test = self.tester(ty, ctor, value)?;
-            let save = self.pc.len();
-            self.assume(test.clone());
-            self.construction(ctor, ty, &built, &fields, span)?;
-            self.pc.truncate(save);
-            options.push((test, built));
-        }
-        let Some((_, last)) = options.pop() else {
-            return Ok(value.to_owned());
-        };
-        Ok(options
-            .into_iter()
-            .rev()
-            .fold(last, |rest, (test, v)| ite(&test, &v, &rest)))
     }
 
     /// The text of `value` in an interpolation: an unknown function of the
@@ -1867,11 +1987,12 @@ impl<'p> Encoder<'p> {
     fn block(
         &mut self,
         frame: &mut Frame<'p>,
+        id: ExprId,
         stmts: &'p [Stmt],
         tail: Option<ExprId>,
     ) -> Result<Option<String>, Unsupported> {
         let scope = self.lets_scope();
-        let result = self.block_inner(frame, stmts, tail);
+        let result = self.block_inner(frame, id, stmts, tail);
         let lets = self.end_lets_scope(scope);
         Ok(result?.map(|value| Self::wrap(&lets, value)))
     }
@@ -1879,21 +2000,18 @@ impl<'p> Encoder<'p> {
     fn block_inner(
         &mut self,
         frame: &mut Frame<'p>,
+        block: ExprId,
         stmts: &'p [Stmt],
         tail: Option<ExprId>,
     ) -> Result<Option<String>, Unsupported> {
-        for stmt in stmts {
+        for (index, stmt) in (0_u32..).zip(stmts) {
             match stmt {
                 Stmt::Let { pat, init } => {
-                    if let PatKind::Bind(local) = &pat.kind
-                        && let ExprKind::Refined { check, .. } = &frame.expr(*init)?.kind
-                        && let Refine::Fn(_) = &check.shape
-                    {
-                        frame.shapes.insert(*local, check.shape.clone());
-                    }
                     let Some(value) = self.expr(frame, *init)? else {
                         return Ok(None);
                     };
+                    let flow = self.flow(frame, *init);
+                    self.bind_flows(frame, pat, &flow);
                     let ty = subst(self.program, pat.ty, &frame.subst);
                     self.bind_pat(frame, pat, &value, ty)?;
                 }
@@ -1910,6 +2028,7 @@ impl<'p> Encoder<'p> {
                     };
                     let span = frame.expr(*cond)?.span;
                     let text = self.program.source(span);
+                    self.at(Check::Assert { block, index });
                     self.obligation(
                         Kind::Assertion,
                         Ok(value.clone()),
@@ -1923,9 +2042,12 @@ impl<'p> Encoder<'p> {
                     let Some(value) = self.expr(frame, *init)? else {
                         return Ok(None);
                     };
+                    let flow = self.flow(frame, *init);
+                    self.bind_flows(frame, pat, &flow);
                     let ty = subst(self.program, pat.ty, &frame.subst);
                     let conds = self.match_pat(pat, &value, ty, &mut Vec::new())?;
                     let goal = and(&conds);
+                    self.at(Check::Pattern { block, index });
                     self.obligation(
                         Kind::Pattern,
                         Ok(goal.clone()),
@@ -2116,10 +2238,12 @@ impl<'p> Encoder<'p> {
         _ty: Ty,
     ) -> Result<Option<String>, Unsupported> {
         let mut values = Vec::new();
+        let mut flows = Vec::new();
         for &subject in subjects {
             let Some(value) = self.expr(frame, subject)? else {
                 return Ok(None);
             };
+            flows.push(self.flow(frame, subject));
             let subject_ty = self.ty_of(frame, subject)?;
             let value = if self.def_depth == 0 && value.starts_with('(') {
                 self.bind("subject", subject_ty, value)?
@@ -2134,6 +2258,9 @@ impl<'p> Encoder<'p> {
             let scope = self.lets_scope();
             let mut binds = Vec::new();
             let mut conds = Vec::new();
+            for (pat, flow) in arm.pats.iter().zip(&flows) {
+                self.bind_flows(frame, pat, flow);
+            }
             for (pat, (value, subject_ty)) in arm.pats.iter().zip(&values) {
                 let matched = self.match_pat(pat, value, *subject_ty, &mut binds)?;
                 conds.extend(matched);
@@ -2203,6 +2330,7 @@ impl<'p> Encoder<'p> {
     fn binary(
         &mut self,
         frame: &mut Frame<'p>,
+        id: ExprId,
         op: BinOpKind,
         lhs: ExprId,
         rhs: ExprId,
@@ -2267,6 +2395,7 @@ impl<'p> Encoder<'p> {
                 let ret = if comparison { Ty::ORDER } else { ty };
                 let Some(result) = self.op_call(
                     frame,
+                    id,
                     callee,
                     &[(left, operand), (right, operand)],
                     ret,
@@ -2308,6 +2437,7 @@ impl<'p> Encoder<'p> {
     fn op_call(
         &mut self,
         frame: &Frame<'p>,
+        id: ExprId,
         callee: &'p Callee,
         args: &[(String, Ty)],
         ret: Ty,
@@ -2318,7 +2448,11 @@ impl<'p> Encoder<'p> {
                 .iter()
                 .map(|&t| subst(self.program, t, &frame.subst))
                 .collect();
+            self.at(Check::Requires(id));
             return self.call_named(*def, &ty_args, args, ret, span, None);
+        }
+        if let Callee::Iface { iface_fn, .. } | Callee::Dyn { iface_fn } = callee {
+            self.interface_call(*iface_fn, span);
         }
         if self.def_depth > 0 {
             return Err(Unsupported("an operator through an interface".to_owned()));
@@ -2588,7 +2722,15 @@ impl<'p> Encoder<'p> {
             ));
         }
         if self.holds_float(ty, &mut Vec::new()) {
-            return self.unknown("equal", Ty::BOOL);
+            // An unknown function of the two values: `==` is one of them,
+            // whatever the type, since equal terms are one value (D-2887).
+            let sort = self.sorts.sort(ty)?;
+            let name = sym(&format!("equal {shown}"));
+            if self.logic.insert(name.clone(), Logic::Done).is_none() {
+                self.decls
+                    .push(format!("(declare-fun {name} ({sort} {sort}) Bool)"));
+            }
+            return Ok(app(&name, &[l.to_owned(), r.to_owned()]));
         }
         Ok(eq(l, r))
     }
@@ -2736,35 +2878,18 @@ impl<'p> Encoder<'p> {
         ty: Ty,
         span: Span,
     ) -> Result<Option<String>, Unsupported> {
-        // The shapes of the callee's parameters, which a closure passed to
-        // it crosses (D-2546).
-        let shapes: Vec<Option<Refine>> = if let Callee::Fn { def, .. } = callee {
-            self.program
-                .requires_of(*def)
-                .map_or_else(Vec::new, |(_, contract)| {
-                    contract
-                        .params
-                        .iter()
-                        .map(|p| p.as_ref().map(|r| r.shape.clone()))
-                        .collect()
-                })
-        } else {
-            Vec::new()
+        // The types written for the arguments, which the function values in
+        // them cross (D-2546).
+        let (declared, shapes, ty_args) = self.callee_types(frame, callee, args, ty);
+        let crossing = Crossing {
+            declared: &declared,
+            shapes: &shapes,
+            ty_args: &ty_args,
         };
-        let mut values = Vec::with_capacity(args.len());
-        for (i, &arg) in args.iter().enumerate() {
-            self.crossing = match shapes.get(i).cloned().flatten() {
-                Some(Refine::Fn(params)) => Some(params.to_vec()),
-                _ => None,
-            };
-            let value = self.expr(frame, arg)?;
-            self.crossing = None;
-            let Some(value) = value else {
-                return Ok(None);
-            };
-            let arg_ty = self.ty_of(frame, arg)?;
-            values.push((value, arg_ty));
-        }
+        let order: Vec<usize> = (0..args.len()).collect();
+        let Some(values) = self.arguments(frame, args, &order, &crossing)? else {
+            return Ok(None);
+        };
         match callee {
             Callee::Fn { def, ty_args, .. } => {
                 let ty_args: Vec<Ty> = ty_args
@@ -2773,6 +2898,7 @@ impl<'p> Encoder<'p> {
                     .collect();
                 // A call that `@std_call_site` redirects checks the written
                 // function's clauses on the arguments written (D-2787).
+                self.at(Check::Requires(id));
                 if let Some(site) = frame.body.call_sites.iter().find(|s| s.call == id) {
                     let written = self
                         .program
@@ -2786,6 +2912,7 @@ impl<'p> Encoder<'p> {
             Callee::Ctor { ctor, .. } => {
                 let fields: Vec<String> = values.into_iter().map(|(v, _)| v).collect();
                 let value = self.ctor_value(ty, *ctor, &fields)?;
+                self.at(Check::Construction(id));
                 self.construction(*ctor, ty, &value, &fields, span)?;
                 Ok(Some(value))
             }
@@ -2800,6 +2927,7 @@ impl<'p> Encoder<'p> {
                 if let Some(local) = local
                     && let Some(local_fn) = frame.local_fns.get(&local).copied()
                 {
+                    self.at(Check::Requires(id));
                     return self.call_local(frame, local_fn, &values, ty, span);
                 }
                 if self.expr(frame, *target)?.is_none() {
@@ -2808,9 +2936,21 @@ impl<'p> Encoder<'p> {
                 if self.def_depth > 0 {
                     return Err(Unsupported("a call through a function value".to_owned()));
                 }
-                if let Some(local) = local
-                    && let Some(Refine::Fn(params)) = frame.shapes.get(&local).cloned()
-                {
+                let flow = self.flow(frame, *target);
+                if flow == Flow::Unknown {
+                    self.obligation(
+                        Kind::Precondition,
+                        Err(Unsupported(
+                            "the refined aliases of this function value's parameters are not known"
+                                .to_owned(),
+                        )),
+                        span,
+                        format!("a call in `{}` may break a refined parameter", self.short()),
+                        "the value called here may check its arguments".to_owned(),
+                    );
+                }
+                self.at(Check::Requires(id));
+                if let Flow::Known(Some(Refine::Fn(params))) = flow {
                     // A call through a value of a refined function type
                     // proves its arguments (D-2546).
                     for (shape, (value, arg_ty)) in params.iter().zip(&values) {
@@ -2842,8 +2982,153 @@ impl<'p> Encoder<'p> {
                 if self.def_depth > 0 {
                     return Err(Unsupported("a call through an interface".to_owned()));
                 }
+                if let Callee::Iface { iface_fn, .. } | Callee::Dyn { iface_fn } = callee {
+                    self.interface_call(*iface_fn, span);
+                }
                 self.unknown("result", ty).map(Some)
             }
+        }
+    }
+
+    /// The values of `args`, evaluated in `order`, with their types, and the
+    /// obligations of the function values in them where they cross the types
+    /// of `crossing`. `None` when one never produces a value.
+    fn arguments(
+        &mut self,
+        frame: &mut Frame<'p>,
+        args: &[ExprId],
+        order: &[usize],
+        crossing: &Crossing<'_>,
+    ) -> Result<Option<Vec<(String, Ty)>>, Unsupported> {
+        let mut values = vec![(String::new(), Ty::ERROR); args.len()];
+        let mut flows = vec![Flow::Known(None); args.len()];
+        for &i in order {
+            let Some(&arg) = args.get(i) else {
+                continue;
+            };
+            if self.def_depth == 0 && flows::written_function(frame.body, arg) {
+                self.crossing = self.closure_flows(crossing, i, flows.get(..i).unwrap_or_default());
+            }
+            let value = self.expr(frame, arg)?;
+            self.crossing = None;
+            let Some(value) = value else {
+                return Ok(None);
+            };
+            let arg_ty = self.ty_of(frame, arg)?;
+            if let Some(slot) = values.get_mut(i) {
+                *slot = (value, arg_ty);
+            }
+            let flow = self.flow(frame, arg);
+            if let Some(slot) = flows.get_mut(i) {
+                *slot = flow;
+            }
+        }
+        self.cross(frame, crossing, args, &flows);
+        Ok(Some(values))
+    }
+
+    /// The value of a field that a record update of a value of `ty` writes,
+    /// with the obligation of a function value in it.
+    fn updated_field(
+        &mut self,
+        frame: &mut Frame<'p>,
+        field: &'p thir::UpdateField,
+        ty: Ty,
+    ) -> Result<Option<String>, Unsupported> {
+        // The type whose field it is, at the end of the path.
+        let step = field.steps().last().and_then(<[_]>::first).copied();
+        let (declared, shapes, ty_args) = step.map_or_else(
+            || (Vec::new(), Vec::new(), Vec::new()),
+            |(ctor, index)| {
+                let at = usize::try_from(index).unwrap_or(usize::MAX);
+                (
+                    flows::field_tys(self.program, ctor)
+                        .get(at)
+                        .copied()
+                        .into_iter()
+                        .collect(),
+                    vec![flows::field_shape(self.program, ctor, index)],
+                    if field.inner.is_empty() {
+                        type_args(self.program, ty)
+                    } else {
+                        Vec::new()
+                    },
+                )
+            },
+        );
+        let crossing = Crossing {
+            declared: &declared,
+            shapes: &shapes,
+            ty_args: &ty_args,
+        };
+        let values = self.arguments(frame, &[field.value], &[0], &crossing)?;
+        Ok(values.and_then(|v| v.into_iter().next()).map(|(v, _)| v))
+    }
+
+    /// The types that `callee` declares for `args`, the refined aliases
+    /// written in them, and its type arguments, for a call of type `ty`.
+    fn callee_types(
+        &self,
+        frame: &Frame<'p>,
+        callee: &Callee,
+        args: &[ExprId],
+        ty: Ty,
+    ) -> (Vec<Ty>, Vec<Option<Refine>>, Vec<Ty>) {
+        let program = self.program;
+        let contract_shapes = |contract: &Contract| -> Vec<Option<Refine>> {
+            contract
+                .params
+                .iter()
+                .map(|p| p.as_ref().map(|r| r.shape.clone()))
+                .collect()
+        };
+        match callee {
+            Callee::Fn { def, ty_args, .. } => (
+                program
+                    .fn_sig(*def)
+                    .map_or_else(Vec::new, |sig| sig.params.iter().map(|p| p.ty).collect()),
+                program
+                    .requires_of(*def)
+                    .map_or_else(Vec::new, |(_, contract)| contract_shapes(contract)),
+                ty_args
+                    .iter()
+                    .map(|&t| subst(program, t, &frame.subst))
+                    .collect(),
+            ),
+            Callee::Ctor { ctor, .. } => (
+                flows::field_tys(program, *ctor),
+                flows::field_shapes(program, *ctor),
+                type_args(program, ty),
+            ),
+            // A function value's parameters, an interface's and a kind of
+            // callee added since: the arguments' own types.
+            Callee::Value(target) => {
+                let declared = args
+                    .iter()
+                    .map(|&a| self.ty_of(frame, a).unwrap_or(Ty::ERROR))
+                    .collect();
+                let local_fn = match frame.body.expr(*target).map(|e| &e.kind) {
+                    Some(ExprKind::Local(l) | ExprKind::SelfRef { local: l }) => {
+                        frame.local_fns.get(l)
+                    }
+                    _ => None,
+                };
+                let shapes = match local_fn {
+                    Some(local_fn) => local_fn.contract.map_or_else(Vec::new, contract_shapes),
+                    None => match self.flow(frame, *target) {
+                        Flow::Known(Some(Refine::Fn(params))) => params.to_vec(),
+                        Flow::Known(_) | Flow::Unknown => Vec::new(),
+                    },
+                };
+                (declared, shapes, Vec::new())
+            }
+            Callee::Iface { .. } | Callee::Dyn { .. } | _ => (
+                args.iter()
+                    .map(|&a| self.ty_of(frame, a).unwrap_or(Ty::ERROR))
+                    .collect(),
+                Vec::new(),
+                Vec::new(),
+            ),
         }
     }
 
@@ -3146,11 +3431,7 @@ impl<'p> Encoder<'p> {
             let span = inner.expr(clause.cond).map_or(span, |e| e.span);
             goals.push((goal, self.program.source(span), span));
         }
-        let lets = if self.lets.len() == scope {
-            self.lets.pop().unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let lets = self.close_lets(scope);
         self.def_depth = self.def_depth.saturating_sub(1);
         for (goal, text, _) in goals {
             let goal = goal.map(|g| Self::wrap(&lets, g));
@@ -3194,11 +3475,7 @@ impl<'p> Encoder<'p> {
                 }
             }
         }
-        let lets = if self.lets.len() == scope {
-            self.lets.pop().unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let lets = self.close_lets(scope);
         self.def_depth = self.def_depth.saturating_sub(1);
         for holds in facts {
             self.fact(&Self::wrap(&lets, holds));
@@ -3230,11 +3507,7 @@ impl<'p> Encoder<'p> {
             None => Ok(()),
         }
         .and_then(|()| self.expr(&mut frame, cond));
-        let lets = if self.lets.len() == scope {
-            self.lets.pop().unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let lets = self.close_lets(scope);
         self.def_depth = self.def_depth.saturating_sub(1);
         match result? {
             Some(value) => Ok(Self::wrap(&lets, value)),
@@ -3330,11 +3603,7 @@ impl<'p> Encoder<'p> {
             let saved_measure = self.measure.take();
             let result = self.expr(&mut frame, value);
             self.measure = saved_measure;
-            let lets = if self.lets.len() == scope {
-                self.lets.pop().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+            let lets = self.close_lets(scope);
             self.def_depth = self.def_depth.saturating_sub(1);
             self.defining.pop();
             // Outside its precondition a function is defined by nothing:
@@ -3427,11 +3696,7 @@ impl<'p> Encoder<'p> {
             self.lets.push(Vec::new());
             let scope = self.lets.len();
             let result = self.expr(&mut frame, body.value);
-            let lets = if self.lets.len() == scope {
-                self.lets.pop().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+            let lets = self.close_lets(scope);
             self.def_depth = self.def_depth.saturating_sub(1);
             if let Ok(Some(term)) = result {
                 self.decls.push(format!(
@@ -3452,18 +3717,28 @@ impl<'p> Encoder<'p> {
     /// clause, or with refined parameters outside a refined function type,
     /// cannot be one in a verified module (D-2350, D-2553).
     fn fn_value(&mut self, def: DefId, span: Span) {
-        let Some((_, contract)) = self.program.requires_of(def) else {
+        let contract = self.program.requires_of(def).map(|(_, c)| c);
+        self.contract_value(self.program.short_name(def), contract, span);
+    }
+
+    /// The rule of [`Self::fn_value`] for the function `name` with the
+    /// contract `contract`, a local function's included.
+    fn contract_value(&mut self, name: &str, contract: Option<&Contract>, span: Span) {
+        let Some(contract) = contract else {
             return;
         };
         let refined = contract.params.iter().flatten().any(|r| r.shape.checks());
-        let name = self.program.short_name(def);
+        let crosses = self
+            .crossing
+            .take()
+            .is_some_and(|c| c.iter().any(|flow| *flow != Flow::Known(None)));
         if !contract.requires.is_empty() {
             self.rule(
                 span,
                 format!("`{name}` has a `requires` clause, so a verified module cannot use it as a value"),
                 "used as a value here".to_owned(),
             );
-        } else if refined && self.crossing.is_none() {
+        } else if refined && !crosses {
             self.rule(
                 span,
                 format!(
@@ -3481,9 +3756,10 @@ impl<'p> Encoder<'p> {
     fn closure(
         &mut self,
         frame: &Frame<'p>,
+        id: ExprId,
         params: &'p [thir::Param],
         body: ExprId,
-        crossing: Option<&[Option<Refine>]>,
+        crossing: Option<&[Flow]>,
     ) -> Result<(), Unsupported> {
         if self.def_depth > 0 {
             return Err(Unsupported("a closure in a contract".to_owned()));
@@ -3496,7 +3772,7 @@ impl<'p> Encoder<'p> {
         self.args.push(entered.clone());
         self.assume(entered);
         self.closure_depth = self.closure_depth.saturating_add(1);
-        let result = self.closure_body(&mut inner, params, body, crossing);
+        let result = self.closure_body(&mut inner, id, params, body, crossing);
         self.closure_depth = self.closure_depth.saturating_sub(1);
         self.args.truncate(args);
         self.pc.truncate(save);
@@ -3507,15 +3783,27 @@ impl<'p> Encoder<'p> {
     fn closure_body(
         &mut self,
         frame: &mut Frame<'p>,
+        closure: ExprId,
         params: &'p [thir::Param],
         body: ExprId,
-        crossing: Option<&[Option<Refine>]>,
+        crossing: Option<&[Flow]>,
     ) -> Result<(), Unsupported> {
-        for (i, param) in params.iter().enumerate() {
+        for ((index, param), i) in (0_u32..).zip(params).zip(0_usize..) {
             let ty = subst(self.program, param.pat.ty, &frame.subst);
             let value = self.constant("arg", ty)?;
             self.args.push(value.clone());
-            if let Some(shape) = crossing.and_then(|c| c.get(i)).cloned().flatten()
+            let given = crossing
+                .and_then(|c| c.get(i))
+                .cloned()
+                .unwrap_or(Flow::Known(None));
+            // A written type says what the parameter holds, and wraps it;
+            // otherwise it holds what the closure is called with.
+            let flow = match &param.refine {
+                Some(refined) if refined.shape.wraps() => Flow::Known(Some(refined.shape.clone())),
+                _ => given.clone(),
+            };
+            self.bind_flows(frame, &param.pat, &flow);
+            if let Flow::Known(Some(shape)) = &given
                 && let Some(shape) = shape.check_part()
                 && let Ok(holds) = self.holds(&shape, &value, ty, &[])
             {
@@ -3526,6 +3814,7 @@ impl<'p> Encoder<'p> {
             {
                 let goal = self.holds(&shape, &value, ty, &[]);
                 let text = self.refine_text(&shape);
+                self.at(Check::Param { closure, index });
                 self.obligation(
                     Kind::Assertion,
                     goal.clone(),
@@ -3588,6 +3877,7 @@ impl<'p> Encoder<'p> {
                 let ty = subst(self.program, param.pat.ty, &inner.subst);
                 let value = self.constant("arg", ty)?;
                 self.args.push(value.clone());
+                self.bind_flows(&mut inner, &param.pat, &Flow::Known(None));
                 self.bind_pat(&mut inner, &param.pat, &value, ty)?;
                 if let PatKind::Bind(l) = &param.pat.kind {
                     locals.push((*l, ty));
@@ -3598,10 +3888,12 @@ impl<'p> Encoder<'p> {
                 self.measure = None;
                 if let Some(result) = self.expr(&mut inner, inner_body)? {
                     let ret = inner.expr(inner_body)?.ty;
-                    self.leave_contract(&mut inner, contract, &result, ret)?;
+                    self.returned(&inner, inner_body, contract);
+                    self.leave_contract(&mut inner, body, contract, &result, ret)?;
                 }
-            } else {
-                self.expr(&mut inner, inner_body)?;
+            } else if self.expr(&mut inner, inner_body)?.is_some() {
+                let flow = self.flow(&inner, inner_body);
+                self.cross_one(&inner, inner_body, &flow, &Flow::Known(None));
             }
             Ok(())
         })();
@@ -3849,39 +4141,7 @@ fn match_ty(program: &Program<'_>, pattern: Ty, actual: Ty, out: &mut [Option<Ty
 
 #[cfg(test)]
 mod tests {
-    use cheby_diag::{FileId, TextRange, TextSize};
-
     use super::*;
-
-    fn obligation(query: Result<String, Unsupported>) -> Obligation {
-        Obligation {
-            function: DefId::new(ModuleId::from_u32(0), cheby_iface::DefIndex::from_u32(0)),
-            kind: Kind::Postcondition,
-            message: String::new(),
-            label: String::new(),
-            span: Span::new(FileId::new(0), TextRange::empty(TextSize::from(0_u32))),
-            place: "app::f ensures #1".to_owned(),
-            query,
-            confirm: None,
-            inputs: Vec::new(),
-            assumed: Vec::new(),
-            testable: true,
-        }
-    }
-
-    /// The hash of a line of `cheby.proofs` covers the query and the
-    /// encoding's version, and an obligation that cannot be stated has none
-    /// (D-2537, D-2558).
-    #[test]
-    fn a_hash_covers_the_query() {
-        let a = obligation(Ok("(check-sat)".to_owned()));
-        let b = obligation(Ok("(check-sat) ".to_owned()));
-        assert!(a.hash().is_some());
-        assert_ne!(a.hash(), b.hash());
-        assert_eq!(a.hash(), obligation(Ok("(check-sat)".to_owned())).hash());
-        assert_eq!(obligation(Err(Unsupported("x".to_owned()))).hash(), None);
-        assert_eq!(ENCODING_VERSION, 1);
-    }
 
     /// Strongly connected components group mutual recursion.
     #[test]
@@ -3892,5 +4152,19 @@ mod tests {
         }
         groups.sort();
         assert_eq!(groups, vec![vec![0, 1], vec![2], vec![3]]);
+    }
+
+    /// A recursion ends when some order of the parameters shrinks at each
+    /// call, and not when each call shrinks another one (D-2889).
+    #[test]
+    fn a_structural_recursion_has_an_order() {
+        use Change::{Any, Same, Smaller};
+        let ends =
+            |calls: &[[Change; 2]]| lexicographic(calls.iter().map(|c| c.to_vec()).collect(), 2);
+        assert!(ends(&[[Any, Smaller], [Same, Smaller]]));
+        assert!(ends(&[[Smaller, Any], [Same, Smaller]]));
+        assert!(ends(&[[Same, Smaller], [Smaller, Any]]));
+        assert!(!ends(&[[Smaller, Any], [Any, Smaller]]));
+        assert!(!ends(&[[Same, Same]]));
     }
 }

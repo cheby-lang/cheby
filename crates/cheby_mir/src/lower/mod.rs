@@ -53,6 +53,7 @@ mod list;
 mod modcons;
 mod panic;
 mod pat;
+mod proved;
 mod refine;
 mod scalar;
 #[cfg(test)]
@@ -702,6 +703,7 @@ pub fn lower_fn(f: &thir::FnDef, cx: &LowerCx<'_>) -> Result<Vec<Function>, Ice>
 
 /// The function of one top-level function; closures go to `pending`.
 fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Result<Function, Ice> {
+    let f = &*proved::strip(f);
     let sig = cx.defs.fn_sig(f.def)?;
     let dicts = sig
         .generics
