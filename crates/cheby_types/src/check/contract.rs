@@ -443,6 +443,21 @@ impl BodyCx<'_> {
         )
     }
 
+    /// `fields`, the fields of a record construction of `ctor` at `span`
+    /// by index, each wrapped as [`Self::wrapped_field`] says.
+    pub(crate) fn wrapped_record(
+        &mut self,
+        ctor: DefId,
+        fields: Vec<(u32, ExprId)>,
+        span: Span,
+    ) -> Result<Box<[(u32, ExprId)]>, Ice> {
+        let mut out = Vec::with_capacity(fields.len());
+        for (index, value) in fields {
+            out.push((index, self.wrapped_field(ctor, index, value, span)?));
+        }
+        Ok(out.into())
+    }
+
     /// `args`, the fields of a construction of `ctor` at `span` in field
     /// order, each wrapped as [`Self::wrapped_field`] says.
     pub(crate) fn wrapped_fields(

@@ -202,7 +202,7 @@ impl BodyCx<'_, '_> {
         };
         let this = self.b.add_param(Repr::Value, None, None)?;
         let mut args = Vec::with_capacity(params.len());
-        for _ in params.iter() {
+        for _ in params {
             args.push(self.b.add_param(Repr::Value, None, None)?);
         }
         let inner = self.define(
@@ -439,9 +439,10 @@ impl BodyCx<'_, '_> {
     }
 
     fn write_tag(&self, shape: &Refine, out: &mut String) -> Result<(), Ice> {
-        let opt = |cx: &Self, part: Option<&Refine>, out: &mut String| match part {
-            Some(part) => cx.write_tag(part, out),
-            None => {
+        let opt = |cx: &Self, part: Option<&Refine>, out: &mut String| {
+            if let Some(part) = part {
+                cx.write_tag(part, out)
+            } else {
                 out.push('_');
                 Ok(())
             }

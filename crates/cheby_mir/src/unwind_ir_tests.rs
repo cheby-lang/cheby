@@ -645,6 +645,10 @@ fn the_wrapper_helpers() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the helpers' table, with the list of those that cannot unwind"
+)]
 fn the_scope_helpers() {
     assert_eq!(RuntimeFn::ALL.len(), 53);
     // An upsert's first step takes the map over and may raise; the steps

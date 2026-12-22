@@ -1998,7 +1998,9 @@ impl RuntimeFn {
             Self::StrAppend | Self::ListAppend | Self::MapUpsert => {
                 &[(Value, Owned), (Value, Borrowed)]
             }
-            Self::StrEq | Self::MapFind => &[(Value, Borrowed), (Value, Borrowed)],
+            Self::StrEq | Self::MapFind | Self::FnWrapped => {
+                &[(Value, Borrowed), (Value, Borrowed)]
+            }
             Self::MapValueAt | Self::MapSlotTake | Self::MapUpsertFound => {
                 &[(Value, Borrowed), (U64, Borrowed)]
             }
@@ -2045,7 +2047,6 @@ impl RuntimeFn {
             | Self::ContractExit => &[],
             Self::SortStart | Self::MapToList | Self::SetToList => &[(Value, Borrowed)],
             Self::FnWrap => &[(Value, Owned), (Value, Borrowed), (Value, Borrowed)],
-            Self::FnWrapped => &[(Value, Borrowed), (Value, Borrowed)],
             Self::HeapListStart => &[(Value, Borrowed), (Bool, Borrowed), (Value, Borrowed)],
             Self::BufferFinish => &[(Value, Owned), (Value, Borrowed)],
             Self::HeapPush => &[
@@ -2109,12 +2110,12 @@ impl RuntimeFn {
             | Self::MapToList
             | Self::SetToList
             | Self::FnWrap => Some(Repr::Value),
-            Self::FnWrapped => Some(Repr::Bool),
             Self::StrEq
             | Self::Equal
             | Self::ScopeClose
             | Self::BytesInRange
-            | Self::ContractEnter => Some(Repr::Bool),
+            | Self::ContractEnter
+            | Self::FnWrapped => Some(Repr::Bool),
             Self::ListLength | Self::SplitNext => Some(Repr::Int),
             Self::BytesByte => Some(Repr::U8),
             Self::MapFind

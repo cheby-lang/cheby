@@ -361,7 +361,7 @@ impl RuntimeFunc {
             Self::BoxF32 => (&[Ptr, F32], U64),
             Self::FmodF64 => (&[F64, F64], F64),
             Self::FmodF32 => (&[F32, F32], F32),
-            Self::StrEq => (&[U64, U64], Bool),
+            Self::StrEq | Self::FnWrapped => (&[U64, U64], Bool),
             Self::Equal => (&[Ptr, U64, U64, U64], Bool),
             Self::ListLength => (&[U64], I64),
             Self::ListGet | Self::BufferStep => (&[U64, I64], U64),
@@ -369,7 +369,6 @@ impl RuntimeFunc {
                 (&[U64], U64)
             }
             Self::FnWrap => (&[U64, U64, U64], U64),
-            Self::FnWrapped => (&[U64, U64], Bool),
             Self::MapUpsertStore => (&[Ptr, U64, U64, U64, U64], U64),
             Self::MapUpsert => (&[Ptr, U64, U64, Ptr], U64),
             Self::ListSet => (&[Ptr, U64, I64, U64], U64),

@@ -413,43 +413,40 @@ impl<'a> BodyCx<'a, '_> {
         let params = self.frame.params.clone();
         // A self tail call jumps to a header that binds the parameters
         // anew (D-2333).
-        let header = match self.frame.target {
-            Some(_) => {
-                let header = self.new_block()?;
-                let mut args = Vec::with_capacity(params.len());
-                let mut fresh = Vec::with_capacity(params.len());
-                for binding in &params {
-                    let (local, repr) = match *binding {
-                        ParamBinding::Local(id, l) => {
-                            let ty = self
-                                .body
-                                .local(id)
-                                .ok_or_else(|| Ice::new("a parameter without its local"))?
-                                .ty;
-                            (l, self.repr_of(ty))
-                        }
-                        ParamBinding::Pat(_, l) => (l, Repr::Value),
-                    };
-                    args.push(Operand::Local(local));
-                    fresh.push(self.block_param(header, repr)?);
-                }
-                self.goto(header, args)?;
-                self.switch_to(header)?;
-                for (binding, &new) in params.iter().zip(&fresh) {
-                    match *binding {
-                        ParamBinding::Local(id, _) => self.bind(id, new)?,
-                        ParamBinding::Pat(pat, _) => self.bind_param(pat, Operand::Local(new))?,
+        let header = if self.frame.target.is_some() {
+            let header = self.new_block()?;
+            let mut args = Vec::with_capacity(params.len());
+            let mut fresh = Vec::with_capacity(params.len());
+            for binding in &params {
+                let (local, repr) = match *binding {
+                    ParamBinding::Local(id, l) => {
+                        let ty = self
+                            .body
+                            .local(id)
+                            .ok_or_else(|| Ice::new("a parameter without its local"))?
+                            .ty;
+                        (l, self.repr_of(ty))
                     }
+                    ParamBinding::Pat(_, l) => (l, Repr::Value),
+                };
+                args.push(Operand::Local(local));
+                fresh.push(self.block_param(header, repr)?);
+            }
+            self.goto(header, args)?;
+            self.switch_to(header)?;
+            for (binding, &new) in params.iter().zip(&fresh) {
+                match *binding {
+                    ParamBinding::Local(id, _) => self.bind(id, new)?,
+                    ParamBinding::Pat(pat, _) => self.bind_param(pat, Operand::Local(new))?,
                 }
-                // After the header, so a self jump's arguments are wrapped
-                // too (D-2820).
-                self.wrap_params(contract, Some(&fresh))?;
-                Some(header)
             }
-            None => {
-                self.wrap_params(contract, None)?;
-                None
-            }
+            // After the header, so a self jump's arguments are wrapped
+            // too (D-2820).
+            self.wrap_params(contract, Some(&fresh))?;
+            Some(header)
+        } else {
+            self.wrap_params(contract, None)?;
+            None
         };
         self.ensures = Some(Ensures {
             clauses: &contract.ensures,

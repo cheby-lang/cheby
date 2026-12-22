@@ -419,16 +419,12 @@ impl BodyCx<'_> {
             }
             self.report(diag);
         }
-        // A field whose written type wraps a function value (D-2820).
-        let mut wrapped = Vec::with_capacity(fields.len());
-        for (index, value) in fields {
-            wrapped.push((index, self.wrapped_field(info.def, index, value, span)?));
-        }
+        let fields = self.wrapped_record(info.def, fields, span)?;
         let id = self.push(
             ExprKind::Record {
                 ctor: info.def,
                 ty_args: Box::new([]),
-                fields: wrapped.into(),
+                fields,
             },
             ty,
             span,
@@ -624,7 +620,7 @@ impl BodyCx<'_> {
             // last step's constructors (D-2820).
             let mut value = value;
             if let Some(last) = steps.last() {
-                for &(ctor, index) in last.iter() {
+                for &(ctor, index) in last {
                     let wrapped = self.wrapped_field(ctor, index, value, update)?;
                     if wrapped != value {
                         value = wrapped;

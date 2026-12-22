@@ -36,7 +36,7 @@ use cheby_resolve::{ItemDef, Res, check_name};
 use cheby_syntax::SyntaxKind;
 use cheby_syntax::ast::{
     AliasDecl, AstNode, AstToken, ContractClause, FnDecl, InterfaceFn, InvariantClause, Item,
-    RecordFieldList, Refinement, RetType, Type, TypeDecl, Variant, VariantFields,
+    RecordField, RecordFieldList, Refinement, RetType, Type, TypeDecl, Variant, VariantFields,
 };
 
 use crate::infer::contains_error;
@@ -453,13 +453,13 @@ impl<'a> SigCx<'a> {
                     (CtorFields::Positional(tys.into()), written)
                 }
                 Some(VariantFields::Record(list)) => {
-                    let written = list.fields().map(|f| f.ty()).collect();
+                    let written = list.fields().map(RecordField::ty).collect();
                     (self.named_fields(list)?, written)
                 }
             }
         } else if let Some(list) = RecordFieldList::cast(node) {
             // The single-variant shorthand (§4.3.3, D-082).
-            let written = list.fields().map(|f| f.ty()).collect();
+            let written = list.fields().map(RecordField::ty).collect();
             (self.named_fields(list)?, written)
         } else {
             return Err(Ice::new("a constructor's node is not a variant"));
