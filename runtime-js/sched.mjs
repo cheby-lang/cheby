@@ -809,6 +809,7 @@ export function* runScope(timed, seconds, nanoseconds, body) {
   const isDrawing = world !== null && world.drawer === fiber;
   const s = new Scope(parent, fiber);
   const at = $at.l;
+  const level = contractLevel;
   if (failing(parent)) s.cancelled = true;
   s.after = parent.inner;
   if (s.after !== null) s.after.before = s;
@@ -839,6 +840,8 @@ export function* runScope(timed, seconds, nanoseconds, body) {
       if (fiber.world !== null) fiber.world.panicked(fiber, error);
       recordPanic(fiber, s, error);
     }
+    // What unwound out of a check did not leave it (D-2895).
+    contractLevel = level;
   }
 
   $at.l = at;

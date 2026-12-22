@@ -5375,3 +5375,15 @@ Open:
 - F12.1 adds the pairs of types and interfaces, whose lines the file does not have yet (D-2577).
 
 Plan: F16 in `docs/plan/m6-v1.md`. Spec: §4.3.5, §5.11.2, §11.9, §13.14. New diagnostic code: W0019. Tree-sitter: no change.
+
+## 2026-12-22: M6 wave 8, F12.1
+
+Goal: fix four faults that a review found in the checks of contracts and wrappers, then wrap function values at the places that D-2840 names and build data again around them in constant stack. The user delegated the choices.
+
+- **D-2895 A scope puts the level of checks back**: `fiber::scope` and `fiber::timeout` record the fiber's level of checks (D-2575) when they open, and put it back when they close, however their body ended. They are the only places where Cheby code goes on with a fiber after a panic or a cancellation passed through it: every other catch point ends the fiber. On native the level is saved in the scope, next to the bindings and the property run, and `cheby_rt_scope_close` restores it. On JS `runScope` keeps it in a local. A property runs each case in a scope, so a case no longer clears the level itself, and a fiber that fails on JS clears nothing. Why: a panic between the entry of a check and its exit left the level raised, so after two caught failures on one fiber no contract, invariant or refined alias was checked again, on either target and in both profiles, which breaks D-2531. The level at the open is the right one, and not zero, since a scope may run inside a check, whose own check must stay the only level. Rejected: a cleanup at every check that lowers the level as a panic passes, which costs every check a landing pad. Refines D-2575 and D-2623.
+
+Open:
+
+- None.
+
+Plan: F12.1 in `docs/plan/m6-v1.md`. Spec: §11.9. Tree-sitter: no change. No new diagnostic code.
