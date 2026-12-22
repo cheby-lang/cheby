@@ -174,11 +174,14 @@ pub enum RuntimeFunc {
     FnWrap,
     /// `bool cheby_rt_fn_wrapped(uint64_t f, uint64_t tag)` (D-2822).
     FnWrapped,
+    /// `uint64_t cheby_rt_map_with_values(ExecCtx *ctx, uint64_t map, uint64_t values)`
+    /// (D-2901).
+    MapWithValues,
 }
 
 impl RuntimeFunc {
     /// Every runtime function, in declaration order ([`Self::index`]).
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 65] = [
         Self::Alloc,
         Self::Dup,
         Self::Drop,
@@ -243,6 +246,7 @@ impl RuntimeFunc {
         Self::SetToList,
         Self::FnWrap,
         Self::FnWrapped,
+        Self::MapWithValues,
     ];
 
     /// The symbol.
@@ -315,6 +319,7 @@ impl RuntimeFunc {
             Self::SetToList => "cheby_set_to_list",
             Self::FnWrap => sym::FN_WRAP,
             Self::FnWrapped => sym::FN_WRAPPED,
+            Self::MapWithValues => sym::MAP_WITH_VALUES,
         }
     }
 
@@ -332,7 +337,8 @@ impl RuntimeFunc {
             | Self::MapFind
             | Self::AllocMiss
             | Self::DropReuseChecked
-            | Self::BufferFinish => (&[Ptr, U64, U64], U64),
+            | Self::BufferFinish
+            | Self::MapWithValues => (&[Ptr, U64, U64], U64),
             Self::ReleaseFields => (&[Ptr, U64], Void),
             Self::FreeUnique | Self::AllocSlow | Self::AllocMissSlow | Self::FreeUniqueSlow => {
                 (&[Ptr, U64, U64], Void)
@@ -459,6 +465,7 @@ impl RuntimeFunc {
                 | Self::SetToList
                 | Self::FnWrap
                 | Self::FnWrapped
+                | Self::MapWithValues
         )
     }
 
@@ -530,6 +537,7 @@ impl RuntimeFunc {
             Self::SetToList => 61,
             Self::FnWrap => 62,
             Self::FnWrapped => 63,
+            Self::MapWithValues => 64,
         }
     }
 
@@ -612,6 +620,7 @@ impl RuntimeFunc {
             RuntimeFn::SetToList => (Self::SetToList, false),
             RuntimeFn::FnWrap => (Self::FnWrap, false),
             RuntimeFn::FnWrapped => (Self::FnWrapped, false),
+            RuntimeFn::MapWithValues => (Self::MapWithValues, true),
         }
     }
 }

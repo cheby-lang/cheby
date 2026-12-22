@@ -918,6 +918,11 @@ pub mod sym {
     /// map inserts the key, hashing it. Generated code stores into a slot
     /// inline.
     pub const MAP_UPSERT_STORE: &str = "cheby_rt_map_upsert_store";
+    /// `uint64_t cheby_rt_map_with_values(ExecCtx *ctx, uint64_t map, uint64_t values)`:
+    /// a map of the keys of `map`, each with the element of the list
+    /// `values` at its place in `map::to_list`'s order (D-2901). Borrows
+    /// both and hashes no key.
+    pub const MAP_WITH_VALUES: &str = "cheby_rt_map_with_values";
     /// `uint64_t cheby_rt_sort_start(ExecCtx *ctx, uint64_t xs)`: the state of a
     /// direct `list::sort_with` of the borrowed `xs`, whose comparison
     /// generated code calls: an object it owns, or a tagged word for fewer
@@ -1074,7 +1079,7 @@ pub mod sym {
     /// order `symbols()` lists them first. Kernels
     /// (`cheby_<module>_<function>`) follow in `symbols()`; they come from
     /// each kernel module's registration (plan §4.3.3).
-    pub const ALL: [&str; 98] = [
+    pub const ALL: [&str; 99] = [
         ALLOC,
         DUP,
         DROP,
@@ -1135,6 +1140,7 @@ pub mod sym {
         MAP_SLOT_TAKE,
         MAP_UPSERT_FOUND,
         MAP_UPSERT_STORE,
+        MAP_WITH_VALUES,
         SORT_START,
         BUFFER_STEP,
         BUFFER_FINISH,
@@ -1339,9 +1345,9 @@ mod tests {
             assert_eq!(sym::desc_symbol(name), Some(symbol));
         }
         assert_eq!(sym::desc_symbol("dyn"), None);
-        assert_eq!(sym::ALL.get(73..96), Some(&sym::DESC_SYMBOLS[..]));
+        assert_eq!(sym::ALL.get(74..97), Some(&sym::DESC_SYMBOLS[..]));
         assert_eq!(
-            sym::ALL.get(96..),
+            sym::ALL.get(97..),
             Some(&[sym::FFI_EXTERNAL, sym::FFI_VALUE][..])
         );
         assert_eq!(

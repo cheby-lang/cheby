@@ -623,6 +623,18 @@ fn the_walk_helpers() {
         assert_eq!(walk.params(), [(Repr::Value, UseKind::Borrowed)]);
         assert_eq!(walk.ret(), Some(Repr::Value));
     }
+    // A map is built again around its wrapped values, which it borrows too
+    // (D-2901).
+    assert_eq!(
+        RuntimeFn::MapWithValues.params(),
+        [
+            (Repr::Value, UseKind::Borrowed),
+            (Repr::Value, UseKind::Borrowed)
+        ]
+    );
+    assert_eq!(RuntimeFn::MapWithValues.ret(), Some(Repr::Value));
+    assert!(RuntimeFn::MapWithValues.may_unwind());
+    assert_eq!(RuntimeFn::MapWithValues.name(), "map_with_values");
 }
 
 #[test]
@@ -650,7 +662,7 @@ fn the_wrapper_helpers() {
     reason = "the helpers' table, with the list of those that cannot unwind"
 )]
 fn the_scope_helpers() {
-    assert_eq!(RuntimeFn::ALL.len(), 53);
+    assert_eq!(RuntimeFn::ALL.len(), 54);
     // An upsert's first step takes the map over and may raise; the steps
     // after it only read and write the slot it opened.
     assert_eq!(

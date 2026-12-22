@@ -629,6 +629,8 @@ impl<'a> Builder<'_, 'a> {
             // what `map::to_list` and `set::to_list` call.
             RuntimeFn::MapToList => ("map.mjs", "$mapToList".to_owned()),
             RuntimeFn::SetToList => ("map.mjs", "$mapKeys".to_owned()),
+            // The wrapping of the function values inside a map (D-2901).
+            RuntimeFn::MapWithValues => ("map.mjs", "$mapWithValues".to_owned()),
             // The level of checks of contracts (D-2575, D-2623).
             RuntimeFn::ContractEnter => ("sched.mjs", "$contractEnter".to_owned()),
             RuntimeFn::ContractExit => ("sched.mjs", "$contractExit".to_owned()),

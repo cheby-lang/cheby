@@ -45,8 +45,9 @@ use crate::{Cache, Error};
 /// The version of the prover's encoding, which every line hashes: raised
 /// only when a change to how obligations are stated changes what a proof
 /// means, such as the fix of a soundness bug (D-2558). Version 2 is the first
-/// that wrote lines, after the fixes of D-2887 to D-2889.
-pub const ENCODING_VERSION: u32 = 2;
+/// that wrote lines, after the fixes of D-2887 to D-2889. Version 3 does
+/// not prove a call through an interface that wraps an argument (D-2904).
+pub const ENCODING_VERSION: u32 = 3;
 
 /// The lowercase hexadecimal SHA-256 of `bytes`, on every platform, for
 /// what `ring` is not built for yet (D-1011, D-2881).

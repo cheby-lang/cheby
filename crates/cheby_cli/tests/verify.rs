@@ -1772,3 +1772,179 @@ fn main() {
         .collect();
     assert_eq!(places, ["app::sound"], "{proofs}");
 }
+
+/// A verified module whose function values go where code that nothing proved
+/// may call them: to foreign code, into a `Map` and through an interface.
+const CALLBACKS: &str = "//! Hands callbacks on.
+
+import std::map
+
+/// A port that a server can listen on.
+pub type Port = Int where p => p > 0
+
+/// `f` as foreign code got it.
+@external(native, \"app_keep\")
+@external(js, \"./host.mjs\", \"keep\")
+fn keep(f: fn(Port) -> Int) -> fn(Int) -> Int
+
+/// `f`, through foreign code.
+pub fn kept(f: fn(Port) -> Int) -> fn(Int) -> Int {
+  keep(f)
+}
+
+/// A closure that relies on its own parameter's type, through foreign code.
+pub fn halved() -> fn(Int) -> Int {
+  keep(fn(port: Port) { port / 2 })
+}
+
+/// A `Map` that holds `f`.
+pub fn table(f: fn(Port) -> Int) -> map::Map<String, fn(Port) -> Int> {
+  map::from_list([(\"f\", f)])
+}
+
+/// What calls a function with a port.
+pub interface Serve {
+  /// Calls `f` with a port.
+  fn serve(value: Self, f: fn(Port) -> Int) -> Int
+}
+
+/// `f`, called by `value`.
+pub fn run<S: Serve>(value: S, f: fn(Port) -> Int) -> Int {
+  Serve::serve(value, f)
+}
+";
+
+const CALLBACKS_MAIN: &str = "//! Calls what a verified module handed on, with no port.
+
+import std::duration
+import std::env
+import std::io
+import std::map
+import std::time
+
+import app::ports
+
+type Zero {
+  Zero,
+}
+
+fn serve(_value: Zero, f: fn(Int) -> Int) -> Int {
+  f(0)
+}
+
+fn main() {
+  let f = case env::args() {
+    [\"closure\"] => ports::halved()
+    _ => ports::kept(fn(n) { n })
+  }
+  let _ = f(1)
+  io::println(\"called\")
+  let _ = f(0)
+  // JavaScript runs each call in a fiber of its own.
+  time::sleep(duration::milliseconds(50))
+}
+
+test \"a map\" {
+  let assert Some(f) = map::get(ports::table(fn(n) { n }), \"f\")
+  assert f(1) == 1
+  let _ = f(0)
+}
+
+test \"an interface\" {
+  let _ = ports::run(Zero, fn(n) { n })
+}
+";
+
+/// Each test and each run of [`CALLBACKS_MAIN`] fails at the condition of
+/// `Port`, on both targets and in both profiles.
+#[track_caller]
+fn expect_wrapped(package: &Package) {
+    const FAILED: &str = "precondition failed: Port: p > 0";
+    for flags in [
+        &[][..],
+        &["--release"],
+        &["--target", "js"],
+        &["--target", "js", "--release"],
+    ] {
+        let out = package.cheby(&[&["test"], flags].concat(), &[], None);
+        let shown = format!("{}{}", out.stdout, out.stderr);
+        assert_eq!(out.status, Some(1), "{flags:?}: {shown}");
+        assert_eq!(shown.matches(FAILED).count(), 2, "{flags:?}: {shown}");
+        assert!(shown.contains("0 passed; 2 failed"), "{flags:?}: {shown}");
+        for callback in ["parameter", "closure"] {
+            let args = [&["run"], flags, &["--", callback]].concat();
+            let out = package.cheby(&args, &[], None);
+            assert_eq!(out.stdout, "called\n", "{args:?}: {}", out.stderr);
+            assert_eq!(
+                out.stderr.matches(FAILED).count(),
+                1,
+                "{args:?}: {}",
+                out.stderr
+            );
+        }
+    }
+}
+
+/// A function value that a verified module gives to foreign code, puts in a
+/// `Map` or passes through an interface keeps a wrapper, since code that
+/// nothing proved may call it (D-2904). The wrapper of the parameter that
+/// goes on to foreign code is left out, and the one that the `@external`
+/// function makes stays. A call through an interface that wraps an argument
+/// is not proved.
+// @decisions: D-2882, D-2899, D-2903, D-2904
+#[test]
+fn a_function_value_that_leaves_a_verified_module_stays_wrapped() {
+    let package = package(
+        "capabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/host.c\"]\n\n\
+         [verify]\nmodules = [\"app::ports\"]\n",
+        &[
+            ("main.cheby", CALLBACKS_MAIN),
+            ("ports.cheby", CALLBACKS),
+            (
+                "host.c",
+                "#include <cheby.h>\n\n\
+                 cheby_value *app_keep(cheby_value *f) { return cheby_ffi_dup(f); }\n",
+            ),
+            ("host.mjs", "export const keep = (f) => f;\n"),
+        ],
+    );
+    expect_wrapped(&package);
+
+    // A solver that proves everything: what it leaves out is all that a
+    // proof may leave out.
+    #[cfg(unix)]
+    {
+        let (out, _) = Credulous::new().verify(&package, &[]);
+        assert_eq!(out.status, Some(1), "{}{}", out.stdout, out.stderr);
+        assert!(
+            out.stderr
+                .contains("the prover does not read an interface's contract at a call"),
+            "{}",
+            out.stderr
+        );
+        let proofs = package.text("cheby.proofs");
+        assert!(proofs.contains("app::ports::kept wrapper #1 "), "{proofs}");
+        for kept in ["table wrapper", "run wrapper", "keep wrapper"] {
+            assert!(!proofs.contains(kept), "{proofs}");
+        }
+        expect_wrapped(&package);
+        std::fs::remove_file(package.path().join("cheby.proofs")).unwrap();
+    }
+
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    // What is not proved is the call through the interface: that `f` goes
+    // where other arguments may come, and what the interface checks.
+    assert_eq!(status, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(" 0 disproved, 2 not proved"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        package
+            .text("cheby.proofs")
+            .contains("app::ports::kept wrapper #1 ")
+    );
+    expect_wrapped(&package);
+}

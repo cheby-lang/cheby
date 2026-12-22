@@ -759,12 +759,16 @@ impl<'p> Encoder<'p> {
     }
 
     /// Reports a call through an interface whose `requires` clauses or
-    /// refined parameters the prover does not prove (D-2576).
+    /// refined parameters the prover does not prove (D-2576). One that wraps
+    /// a function value among the arguments is reported too: the type's
+    /// function may call it with any argument its own type allows, and the
+    /// wrapper then fails (D-2903, D-2904).
     pub(super) fn interface_call(&mut self, iface_fn: DefId, span: Span) {
         let checks = match self.program.item(iface_fn).map(|i| &i.sig) {
-            Some(ItemSig::InterfaceFn(sig)) => {
-                sig.contract.as_ref().is_some_and(|c| c.check.is_some())
-            }
+            Some(ItemSig::InterfaceFn(sig)) => sig
+                .contract
+                .as_ref()
+                .is_some_and(|c| c.check.is_some() || !c.wraps.is_empty()),
             _ => false,
         };
         if checks {

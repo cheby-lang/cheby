@@ -28,15 +28,16 @@
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
     Capability, ConstSig, ContractSig, CtorFields, CtorSig, DefId, DefIndex, DefKind, FnSig,
-    GenericParam, Generics, Ice, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig,
-    ItemSig, JsKernel, ModuleInterface, Name, PackageId, ParamIdx, ParamSig, RefinementSig, Ty,
-    TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, interface_hash, sym,
+    GenericParam, Generics, Ice, IfaceItem, IndexVec, InterfaceCheck, InterfaceDef, InterfaceFnSig,
+    InvariantSig, ItemSig, JsKernel, ModuleInterface, Name, PackageId, ParamIdx, ParamSig,
+    RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, interface_hash, sym,
 };
 use cheby_resolve::{ItemDef, Res, check_name};
 use cheby_syntax::SyntaxKind;
 use cheby_syntax::ast::{
     AliasDecl, AstNode, AstToken, ContractClause, FnDecl, InterfaceFn, InvariantClause, Item,
-    RecordField, RecordFieldList, Refinement, RetType, Type, TypeDecl, Variant, VariantFields,
+    Param, RecordField, RecordFieldList, Refinement, RetType, Type, TypeDecl, Variant,
+    VariantFields,
 };
 
 use crate::infer::contains_error;
@@ -198,7 +199,9 @@ impl<'a> SigCx<'a> {
     /// function's parameters, then for the check of its `ensures` clauses
     /// its result, then whether to leave out the clauses that call through
     /// `Self`'s dictionary (D-2574, D-2864). It returns `""`: a failed
-    /// check panics itself, at the interface (D-2862).
+    /// check panics itself, at the interface (D-2862). A function that wraps
+    /// a parameter or the result takes that value alone and returns it
+    /// (D-2903).
     fn interface_check_sig(&mut self, item: &ItemDef, f: InterfaceFn<'_>) -> Result<ItemSig, Ice> {
         let fn_item = self
             .input
@@ -224,17 +227,35 @@ impl<'a> SigCx<'a> {
             };
             params.push(ParamSig { name, ty });
         }
-        if names.get(item.name).ends_with("$ensures") {
+        let check = InterfaceCheck::of(names.get(item.name))
+            .ok_or_else(|| Ice::new("an interface function's check with another name"))?;
+        if matches!(check, InterfaceCheck::Ensures | InterfaceCheck::WrapResult) {
             let ret = lowering.ret_sig(f.ret_type(), &mut Vec::new(), &mut Vec::new())?;
             params.push(ParamSig {
                 name: names.intern("result"),
                 ty: ret,
             });
         }
-        params.push(ParamSig {
-            name: names.intern("omit"),
-            ty: Ty::BOOL,
-        });
+        let wrapped = match check {
+            InterfaceCheck::Wrap(i) => usize::try_from(i).ok(),
+            InterfaceCheck::WrapResult => params.len().checked_sub(1),
+            InterfaceCheck::Requires | InterfaceCheck::Ensures => None,
+        };
+        let ret = if check.wraps() {
+            let param = wrapped
+                .filter(|&i| i < params.len())
+                .map(|i| params.swap_remove(i))
+                .ok_or_else(|| Ice::new("a wrapped parameter its function does not have"))?;
+            let ty = param.ty;
+            params = vec![param];
+            ty
+        } else {
+            params.push(ParamSig {
+                name: names.intern("omit"),
+                ty: Ty::BOOL,
+            });
+            Ty::STRING
+        };
         if params
             .iter()
             .any(|p| contains_error(&self.input.globals.types, p.ty))
@@ -246,10 +267,10 @@ impl<'a> SigCx<'a> {
             name: sym::SELF_TY,
             bounds: Box::new([self.input.def_id(iface)]),
         })?;
-        Ok(ItemSig::Fn(check_fn_sig(
-            Generics { params: generic },
-            params.into(),
-        )))
+        Ok(ItemSig::Fn(FnSig {
+            ret,
+            ..check_fn_sig(Generics { params: generic }, params.into())
+        }))
     }
 
     /// The signature of the check of the refined alias `decl`'s condition
@@ -354,15 +375,11 @@ impl<'a> SigCx<'a> {
         let initializer = self.constructor(item.attrs.initializer);
         let call_site = self.constructor(item.attrs.call_site);
         let contract = self.contract_sig(decl, item);
-        // A function whose result is checked or wrapped is called through
-        // the body that does so, never its kernel (D-2769, D-2820).
-        let ret_refined = match decl.ret_type().and_then(RetType::ty) {
-            Some(ty) => {
-                crate::refine::shape_of(self.input, ty, &self.input.resolved.sig_paths)?.is_some()
-            }
-            None => false,
-        };
-        let checked = ret_refined || contract.as_ref().is_some_and(|c| !c.ensures.is_empty());
+        // A function whose result is checked or wrapped, or whose arguments
+        // are wrapped, is called through the body that does so, never its
+        // kernel (D-2769, D-2820, D-2899).
+        let checked = crate::refine::external_is_checked(self.input, decl)?
+            || contract.as_ref().is_some_and(|c| !c.ensures.is_empty());
         Ok(ItemSig::Fn(FnSig {
             generics: sig.generics,
             params: sig.params.into(),
@@ -642,22 +659,25 @@ impl<'a> SigCx<'a> {
         Ok(ItemSig::InterfaceFn(InterfaceFnSig {
             params: params.into(),
             ret,
-            contract: self.interface_contract_sig(f, item),
+            contract: self.interface_contract_sig(f, item)?,
         }))
     }
 
     /// The contract of the interface function `f` in its interface (D-2573,
     /// D-2861): the clauses' texts and the names of the checks that item
-    /// collection made for them or for the refined aliases of the signature.
-    /// A `decreases` clause, an error there (D-2583), is left out.
+    /// collection made for them or for the refined aliases of the signature,
+    /// with those that wrap the function values of a parameter or of the
+    /// result, where its shape has any (D-2903). A `decreases` clause, an
+    /// error there (D-2583), is left out.
     fn interface_contract_sig(
         &self,
         f: InterfaceFn<'_>,
         item: &ItemDef,
-    ) -> Option<Box<ContractSig>> {
+    ) -> Result<Option<Box<ContractSig>>, Ice> {
         let mut contract = ContractSig::default();
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
+        let mut wraps = Vec::new();
         for clause in f.contract() {
             let text = clause_text(clause.syntax());
             match clause {
@@ -671,22 +691,52 @@ impl<'a> SigCx<'a> {
             if other.kind != DefKind::Check || other.node != item.node {
                 continue;
             }
-            if names.get(other.name).ends_with("$ensures") {
-                contract.ensures_check = Some(other.name);
-            } else {
-                contract.check = Some(other.name);
+            let written = match InterfaceCheck::of(names.get(other.name)) {
+                Some(InterfaceCheck::Ensures) => {
+                    contract.ensures_check = Some(other.name);
+                    continue;
+                }
+                Some(InterfaceCheck::Requires) => {
+                    contract.check = Some(other.name);
+                    continue;
+                }
+                Some(InterfaceCheck::Wrap(i)) => usize::try_from(i)
+                    .ok()
+                    .and_then(|i| f.params().nth(i))
+                    .and_then(Param::ty)
+                    .map(|ty| (Some(i), ty)),
+                Some(InterfaceCheck::WrapResult) => {
+                    f.ret_type().and_then(RetType::ty).map(|ty| (None, ty))
+                }
+                None => return Err(Ice::new("an interface function's check with another name")),
+            };
+            let Some((param, ty)) = written else {
+                return Err(Ice::new(
+                    "a wrapped type the interface function does not have",
+                ));
+            };
+            let paths = &self.input.resolved.sig_paths;
+            if !crate::refine::shape_of(self.input, ty, paths)?.is_some_and(|s| s.wraps()) {
+                continue;
+            }
+            match param {
+                Some(param) => wraps.push((param, other.name)),
+                None => contract.result_wrap = Some(other.name),
             }
         }
         if requires.is_empty()
             && ensures.is_empty()
             && contract.check.is_none()
             && contract.ensures_check.is_none()
+            && wraps.is_empty()
+            && contract.result_wrap.is_none()
         {
-            return None;
+            return Ok(None);
         }
         contract.requires = requires.into();
         contract.ensures = ensures.into();
-        Some(Box::new(contract))
+        contract.wraps = wraps.into();
+        Ok(Some(Box::new(contract)))
     }
 }
 

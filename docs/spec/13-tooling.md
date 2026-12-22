@@ -966,6 +966,6 @@ Every build reads the proof file and leaves out the checks it lists, and never r
 What a build leaves out:
 
 - The checks of `requires` and `ensures` clauses, of refined aliases and of invariants whose lines hold. An `assert` and the other panics of [§11.8](11-errors-and-panics.md#118-runtime-panics) stay, proved or not (D-2536).
-- The wrapper of a function value with refined parameters, when the parameter or the `let` that holds the value has a line. It gets one when the value is only called, or passed to a function whose parameter has the same refined type, and each such call is proved. A wrapper inside data stays (D-2882).
+- The wrapper of a function value with refined parameters, when the parameter or the `let` that holds the value has a line. It gets one when the value is only called, or passed to a function whose parameter has the same refined type, and each such call is proved. A wrapper inside data stays (D-2882), and so do those that an `@external` function makes of its parameters and those that a call through an interface makes, since code that nothing proved may call the value (D-2904).
 - Lines of the strict level count only in a build for their target. In a build for the other target they are not stale (D-2883).
 - An `ensures` clause that is not proved is not checked when its function returns through a tail call to another function ([§11.9](11-errors-and-panics.md#119-contracts)). A proof that may assume such a clause leaves nothing out until the clause is proved (D-2884).

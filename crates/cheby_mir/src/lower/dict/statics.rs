@@ -34,7 +34,7 @@
 use cheby_iface::{DefId, Ice, IndexVec, ModuleId, Ty, TyKind, builtin};
 use cheby_types::thir::{Dict, DictFn};
 
-use super::{IfaceShape, count, normalize, project};
+use super::{FnChecks, IfaceShape, count, normalize, project};
 use crate::ir::{BuiltinDesc, Const, FnKey, LayoutRef, StaticId, StaticKind, StaticObject, StrId};
 use crate::lower::{LowerCx, Pending};
 
@@ -412,8 +412,7 @@ impl Statics<'_, '_> {
             );
         for (at, f, tail) in entries {
             let n = shape.fn_index(self.cx, f)?;
-            let checks = shape.checks.get(n).copied().unwrap_or_default();
-            if checks.any() {
+            if shape.checks.get(n).is_some_and(FnChecks::any) {
                 self.pending.request_iface_entry(f, tail, omit);
                 let code = Const::Code(FnKey::IfaceEntry {
                     iface_fn: f,

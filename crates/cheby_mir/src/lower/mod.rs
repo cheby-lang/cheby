@@ -54,6 +54,7 @@ mod modcons;
 mod panic;
 mod pat;
 mod proved;
+mod rebuild;
 mod refine;
 mod scalar;
 #[cfg(test)]
@@ -170,8 +171,9 @@ pub(crate) struct Pending {
     /// type and the written type it was made for (D-2822).
     wrappers: Vec<(DefId, cheby_iface::Refine, Span, FnKey)>,
     /// The function that builds each named type's shape again with its
-    /// function values wrapped, by owner and shape (D-2823).
-    rebuilds: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
+    /// function values wrapped, by owner, shape and the written type it was
+    /// made for, where a wrapper's failure is located (D-2823, D-2898).
+    rebuilds: Vec<(DefId, cheby_iface::Refine, Span, FnKey)>,
     /// Where large literals are cut, when a test asks for another size
     /// than [`split::SPLIT_SIZE`].
     split: Option<usize>,
@@ -346,20 +348,39 @@ impl Pending {
         self.wrappers.push((owner, shape, span, key));
     }
 
-    /// The function of `owner` that builds a value of `shape` again, if it
-    /// was made (D-2823).
-    pub(crate) fn rebuild(&self, owner: DefId, shape: &cheby_iface::Refine) -> Option<FnKey> {
-        self.rebuilds.get(&(owner, shape.clone())).copied()
+    /// The function of `owner` that builds a value of `shape` again for the
+    /// type written at `span`, if it was made (D-2823).
+    pub(crate) fn rebuild(
+        &self,
+        owner: DefId,
+        shape: &cheby_iface::Refine,
+        span: Span,
+    ) -> Option<FnKey> {
+        self.rebuilds
+            .iter()
+            .find(|(o, s, at, _)| *o == owner && *at == span && s == shape)
+            .map(|&(.., key)| key)
     }
 
-    /// How many shapes `owner` has functions that build them again for.
-    pub(crate) fn rebuilds_of(&self, owner: DefId) -> usize {
-        self.rebuilds.keys().filter(|(o, _)| *o == owner).count()
+    /// How many shapes `owner` has functions that build them again for, for
+    /// the type written at `span`.
+    pub(crate) fn rebuilds_of(&self, owner: DefId, span: Span) -> usize {
+        self.rebuilds
+            .iter()
+            .filter(|(o, _, at, _)| *o == owner && *at == span)
+            .count()
     }
 
-    /// Notes that `key` builds values of `shape` again for `owner`.
-    pub(crate) fn note_rebuild(&mut self, owner: DefId, shape: cheby_iface::Refine, key: FnKey) {
-        self.rebuilds.insert((owner, shape), key);
+    /// Notes that `key` builds values of `shape` again for `owner` and the
+    /// type written at `span`.
+    pub(crate) fn note_rebuild(
+        &mut self,
+        owner: DefId,
+        shape: cheby_iface::Refine,
+        span: Span,
+        key: FnKey,
+    ) {
+        self.rebuilds.push((owner, shape, span, key));
     }
 
     /// Notes that the closure of `owner` whose body is `body` has `key`.

@@ -1,0 +1,97 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2897, D-2331
+//! A closure that calls a local function checks the function's clauses, and
+//! holds the locals that only the clauses use, in a condition or in a message
+//! (§11.9).
+
+import std::fiber
+import std::io
+import std::list
+import std::string
+
+fn attempt(f: fn() -> Int) -> String {
+  case fiber::scope(fn(_) { f() }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => string::replace(fiber::message(failure), "\n", ";")
+  }
+}
+
+interface Limit {
+  fn limit(value: Self) -> Int
+}
+
+type Small {
+  Small(Int),
+}
+
+fn limit(value: Small) -> Int {
+  let Small(n) = value
+  n
+}
+
+/// The clause of `f` is the only use of the bound in the closure.
+fn through_bound<T: Limit>(value: T, n: Int) -> String {
+  fn f(m: Int) -> Int
+    requires m < Limit::limit(value)
+  {
+    m
+  }
+  attempt(fn() { f(n) })
+}
+
+fn main() {
+  let word = "ten"
+  let most = 10
+  let banned = [3, 4]
+  fn in_message(n: Int) -> Int
+    requires n < 10 as "over {word}"
+  {
+    n
+  }
+  fn in_condition(n: Int) -> Int
+    requires n < most
+  {
+    n
+  }
+  // The clause binds locals of its own.
+  fn in_closure((a, b): (Int, Int)) -> Int
+    requires list::all(banned, fn(x) { x != a + b })
+  {
+    a + b
+  }
+  // A clause that calls a local function with a clause of its own.
+  fn through(n: Int) -> Int
+    requires in_condition(n) >= 0
+  {
+    n
+  }
+  // A self call checks the clause against its own argument.
+  fn down(n: Int) -> Int
+    requires n < most && n != 2
+  {
+    case n {
+      0 => 0
+      _ => down(n - 1)
+    }
+  }
+  io::println(attempt(fn() { in_message(3) }))
+  io::println(attempt(fn() { in_message(11) }))
+  io::println(attempt(fn() { in_condition(3) }))
+  io::println(attempt(fn() { in_condition(11) }))
+  io::println(attempt(fn() { in_closure((3, 4)) }))
+  io::println(attempt(fn() { in_closure((1, 2)) }))
+  io::println(attempt(fn() { through(4) }))
+  io::println(attempt(fn() { through(12) }))
+  io::println(attempt(fn() { down(1) }))
+  io::println(attempt(fn() { down(5) }))
+  let nested = fn(n: Int) {
+    let deeper = fn() { in_message(n) + in_condition(n) }
+    attempt(deeper)
+  }
+  io::println(nested(5))
+  io::println(nested(20))
+  io::println(through_bound(Small(3), 2))
+  io::println(through_bound(Small(3), 4))
+}

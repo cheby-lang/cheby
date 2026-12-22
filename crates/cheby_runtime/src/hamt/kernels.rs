@@ -298,6 +298,24 @@ pub unsafe extern "C" fn cheby_rt_map_upsert_store(
     })
 }
 
+/// `MapWithValues`: a map of the keys of `m`, each with the element of the
+/// list `values` at its place in [`cheby_map_to_list`]'s order, both
+/// borrowed (D-2901). The trie keeps its shape and its seed, so no key is
+/// hashed or compared. O(n).
+///
+/// # Safety
+///
+/// `ctx` is null or the running fiber's control block; `m` is a live map
+/// and `values` a live list with an element for each of its entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cheby_rt_map_with_values(ctx: *mut ExecCtx, m: u64, values: u64) -> u64 {
+    guarded(Some(ctx), || {
+        // SAFETY: forwarded from the caller, for both.
+        let (root, values) = unsafe { (map(m), list::iter(values)) };
+        ops::with_values(root, values).word()
+    })
+}
+
 /// `map::has_key`. O(log n).
 ///
 /// # Safety

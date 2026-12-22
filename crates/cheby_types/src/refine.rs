@@ -15,7 +15,7 @@ use cheby_iface::{
 };
 use cheby_resolve::Res;
 use cheby_syntax::NodeId;
-use cheby_syntax::ast::{AstNode, Item, Type};
+use cheby_syntax::ast::{AstNode, FnDecl, Item, Param, RetType, Type};
 use rustc_hash::FxHashMap;
 
 use crate::TypesInput;
@@ -29,6 +29,25 @@ pub(crate) fn shape_of(
     paths: &FxHashMap<NodeId, Res>,
 ) -> Result<Option<Refine>, Ice> {
     walk(input, ty, paths, false, &mut Vec::new())
+}
+
+/// Whether lowering makes the body of the function `decl`, were it an
+/// `@external` one, because of its signature: to check or wrap its result,
+/// whose type names a refined alias (D-2769), or to wrap a function value
+/// among its arguments (D-2899).
+pub(crate) fn external_is_checked(input: &TypesInput<'_>, decl: FnDecl<'_>) -> Result<bool, Ice> {
+    let paths = &input.resolved.sig_paths;
+    if let Some(ty) = decl.ret_type().and_then(RetType::ty)
+        && shape_of(input, ty, paths)?.is_some()
+    {
+        return Ok(true);
+    }
+    for ty in decl.params().filter_map(Param::ty) {
+        if shape_of(input, ty, paths)?.is_some_and(|shape| shape.wraps()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The shape of the definition of this module's alias `decl`, with its

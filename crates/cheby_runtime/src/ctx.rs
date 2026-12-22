@@ -514,11 +514,17 @@ impl ExecCtx {
         self.frame_size.load(Ordering::Relaxed)
     }
 
-    /// Clears the level of checks of contracts ([`abi::CTX_CONTRACT_LEVEL`])
-    /// at the start of a property's case, after a case that panicked inside
-    /// a check (D-2623).
-    pub(crate) fn reset_contract_level(&self) {
-        self.contract_level.store(0, Ordering::Relaxed);
+    /// How many checks of contracts the fiber is inside
+    /// ([`abi::CTX_CONTRACT_LEVEL`]).
+    pub(crate) fn contract_level(&self) -> u32 {
+        self.contract_level.load(Ordering::Relaxed)
+    }
+
+    /// Puts the level of checks back to `level`, what it was where a
+    /// catch point's body began: a panic or a cancellation that left a check
+    /// did not lower it (D-2895).
+    pub(crate) fn set_contract_level(&self, level: u32) {
+        self.contract_level.store(level, Ordering::Relaxed);
     }
 
     /// Leaves `size` where the releasing slow path of a large frame reads

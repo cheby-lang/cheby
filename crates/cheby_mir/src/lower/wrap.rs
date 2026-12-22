@@ -17,22 +17,21 @@
 //! - The wrapper's code is a closure of the owner, made once per shape and
 //!   written type. A failed check of an argument panics with
 //!   `precondition failed` at the written function type (D-2821).
-//! - A value that holds function values, a `List`, a tuple or a value of a
-//!   named type, is built again with its function values wrapped (D-2823).
-//!   A named type is built again by a function of its own per shape and
-//!   owner, a continuation of the owner, which calls itself for a field of
-//!   its own shape.
+//! - A value that holds function values, a `List`, the values of a `Map`, a
+//!   tuple or a value of a named type, is built again with its function
+//!   values wrapped (D-2823, D-2901). A named type is built again by a
+//!   function of its own per shape, written type and owner, a continuation of
+//!   the owner. For a type that holds itself that function is a loop over a
+//!   list of work (`lower/rebuild.rs`, D-2902).
 
 use cheby_diag::Span;
-use cheby_iface::{CtorFields, DefId, Ice, ItemSig, REBUILD_SHAPES, Refine, Ty, TypeDefKind};
+use cheby_iface::{DefId, Ice, REBUILD_SHAPES, Refine, Ty};
 
-use crate::ir::{
-    ArithOp, Callee, CmpOp, Const, FnKey, LayoutRef, Operand, RuntimeFn, Rvalue, Terminator,
-};
-use crate::layout::type_layouts;
+use crate::ir::{Callee, Const, FnKey, LayoutRef, Operand, RuntimeFn, Rvalue, Terminator};
 use crate::lower::body::{BodyCx, new_builder};
 use crate::lower::closure::owner_of;
-use crate::lower::refine::{Fail, Walk, tag_type};
+use crate::lower::rebuild::Part;
+use crate::lower::refine::{Fail, Walk};
 use crate::repr::Repr;
 
 /// The layout of a wrapper: the code word, then the wrapped value and the
@@ -60,7 +59,7 @@ impl BodyCx<'_, '_> {
 
     /// `value`, held in `repr`, with the function values that `wrap`, a
     /// wrap part, describes wrapped, as a uniform word.
-    fn wrap_part(
+    pub(super) fn wrap_part(
         &mut self,
         value: Operand,
         repr: Repr,
@@ -79,10 +78,15 @@ impl BodyCx<'_, '_> {
                 let list = self.wrap_local(value, repr)?;
                 self.rebuild_list(list, inner, span)
             }
-            // No value of a set's element or a map's key can hold a function
-            // value, which has no hash (§3.13), and a map's values are not
-            // built again yet (D-2823).
-            Refine::Set(_) | Refine::Map { .. } => {
+            Refine::Map {
+                value: Some(inner), ..
+            } => {
+                let map = self.wrap_local(value, repr)?;
+                self.rebuild_map(map, inner, span)
+            }
+            // No element of a set and no key of a map holds a function value,
+            // which has no hash (§3.13, D-2901).
+            Refine::Set(_) | Refine::Map { value: None, .. } => {
                 self.to_repr(value, repr, Repr::Value, Ty::ERROR)
             }
             Refine::Tuple(elems) => {
@@ -260,69 +264,60 @@ impl BodyCx<'_, '_> {
         inner: &Refine,
         span: Span,
     ) -> Result<Operand, Ice> {
-        let len = self.wrap_rt(RuntimeFn::ListLength, vec![Operand::Local(list)])?;
-        let header = self.new_block()?;
-        let i = self.block_param(header, Repr::Int)?;
-        let acc = self.block_param(header, Repr::Value)?;
-        self.goto(
-            header,
-            vec![
-                Operand::Const(Const::Int(0)),
-                Operand::Const(Const::EmptyList),
-            ],
-        )?;
-        self.switch_to(header)?;
-        let more = self.define(
-            Repr::Bool,
-            Rvalue::Compare {
-                op: CmpOp::Lt,
-                lhs: Operand::Local(i),
-                rhs: Operand::Local(len),
-                repr: Repr::Int,
-            },
-        )?;
-        let step = self.new_block()?;
-        let exit = self.new_block()?;
-        self.terminate(Terminator::Branch {
-            cond: Operand::Local(more),
-            then_: step,
-            else_: exit,
+        let empty = Operand::Const(Const::EmptyList);
+        let [new] = self.each_index(list, [empty], |cx, i, [new]| {
+            let elem = cx.wrap_rt(
+                RuntimeFn::ListGet,
+                vec![Operand::Local(list), Operand::Local(i)],
+            )?;
+            let wrapped = cx.wrap_part(Operand::Local(elem), Repr::Value, inner, span)?;
+            let pushed = cx.wrap_rt(RuntimeFn::ListPush, vec![Operand::Local(new), wrapped])?;
+            Ok([Operand::Local(pushed)])
         })?;
-        self.switch_to(step)?;
-        let elem = self.wrap_rt(
-            RuntimeFn::ListGet,
-            vec![Operand::Local(list), Operand::Local(i)],
+        Ok(Operand::Local(new))
+    }
+
+    /// The map of the keys of `map` with the function values in its values
+    /// wrapped as `inner` says (D-2901).
+    fn rebuild_map(
+        &mut self,
+        map: crate::ir::Local,
+        inner: &Refine,
+        span: Span,
+    ) -> Result<Operand, Ice> {
+        let pairs = self.wrap_rt(RuntimeFn::MapToList, vec![Operand::Local(map)])?;
+        let empty = Operand::Const(Const::EmptyList);
+        let [values] = self.each_index(pairs, [empty], |cx, i, [values]| {
+            let pair = cx.wrap_rt(
+                RuntimeFn::ListGet,
+                vec![Operand::Local(pairs), Operand::Local(i)],
+            )?;
+            let value = cx.tuple_field(pair, LayoutRef::Tuple(2), 1)?;
+            let wrapped = cx.wrap_part(Operand::Local(value), Repr::Value, inner, span)?;
+            let pushed = cx.wrap_rt(RuntimeFn::ListPush, vec![Operand::Local(values), wrapped])?;
+            Ok([Operand::Local(pushed)])
+        })?;
+        let new = self.wrap_rt(
+            RuntimeFn::MapWithValues,
+            vec![Operand::Local(map), Operand::Local(values)],
         )?;
-        let wrapped = self.wrap_part(Operand::Local(elem), Repr::Value, inner, span)?;
-        let pushed = self.wrap_rt(RuntimeFn::ListPush, vec![Operand::Local(acc), wrapped])?;
-        let next = self.define(
-            Repr::Int,
-            Rvalue::Wrapping {
-                op: ArithOp::Add,
-                lhs: Operand::Local(i),
-                rhs: Operand::Const(Const::Int(1)),
-                repr: Repr::Int,
-            },
-        )?;
-        self.goto(header, vec![Operand::Local(next), Operand::Local(pushed)])?;
-        self.switch_to(exit)?;
-        Ok(Operand::Local(acc))
+        Ok(Operand::Local(new))
     }
 
     /// The function of the owner that builds a value of the named shape
-    /// `shape` again with its function values wrapped (D-2823), made on
-    /// first use; `None` past [`REBUILD_SHAPES`] shapes of the owner,
-    /// where the value is kept as it is.
+    /// `shape` again with its function values wrapped for the type written at
+    /// `span` (D-2823), made on first use; `None` past [`REBUILD_SHAPES`]
+    /// shapes of that type, where the value is kept as it is.
     fn rebuild_fn(&mut self, shape: &Refine, span: Span) -> Result<Option<FnKey>, Ice> {
         let owner = owner_of(self.b.key())?;
-        if let Some(key) = self.pending.rebuild(owner, shape) {
+        if let Some(key) = self.pending.rebuild(owner, shape, span) {
             return Ok(Some(key));
         }
-        if self.pending.rebuilds_of(owner) >= REBUILD_SHAPES {
+        if self.pending.rebuilds_of(owner, span) >= REBUILD_SHAPES {
             return Ok(None);
         }
         let key = self.pending.continuation_key(owner)?;
-        self.pending.note_rebuild(owner, shape.clone(), key);
+        self.pending.note_rebuild(owner, shape.clone(), span, key);
         let b = new_builder(key, span, self.cx, self.pending)?;
         let saved = std::mem::replace(&mut self.b, b);
         let site = self.site.take();
@@ -334,100 +329,41 @@ impl BodyCx<'_, '_> {
         Ok(Some(key))
     }
 
-    /// The body of [`Self::rebuild_fn`]: a test of each constructor with a
-    /// field to wrap, which builds the value again, and the value itself
-    /// for the others.
+    /// The body of [`Self::rebuild_fn`]: the loop of `lower/rebuild.rs` for a
+    /// shape that reaches itself (D-2902), else a test of each constructor
+    /// with a field to wrap, which builds the value again, and the value
+    /// itself for the others.
     fn rebuild_body(&mut self, shape: &Refine, span: Span) -> Result<(), Ice> {
-        let Refine::Named { def, args } = shape else {
+        let cycle = self.cycle_of(shape)?;
+        if !cycle.is_empty() {
+            return self.rebuild_loop(&cycle, span);
+        }
+        let Refine::Named { def, .. } = shape else {
             return Err(Ice::new("a rebuild of a shape that is not a named type"));
         };
         let word = self.b.add_param(Repr::Value, None, None)?;
-        let defs = &self.cx.defs;
-        let is_adt = |d: DefId| {
-            matches!(
-                defs.item(d).map(|item| &item.sig),
-                Ok(ItemSig::Type(t)) if matches!(t.kind, TypeDefKind::Adt { .. })
-            )
-        };
-        let mut ctors = Vec::new();
-        for desc in type_layouts(*def, defs)? {
-            let LayoutRef::Ctor(ctor) = desc.layout else {
-                return Err(Ice::new(
-                    "a constructor's layout that is not a constructor's",
-                ));
-            };
-            let ItemSig::Ctor(sig) = &defs.item(ctor)?.sig else {
-                return Err(Ice::new("a constructor without its signature"));
-            };
-            let tys: Vec<Ty> = match &sig.fields {
-                CtorFields::Unit => Vec::new(),
-                CtorFields::Positional(tys) => tys.to_vec(),
-                CtorFields::Named(fields) => fields.iter().map(|&(_, t)| t).collect(),
-            };
-            let shapes: Vec<Option<Refine>> = tys
-                .iter()
-                .map(|&ty| {
-                    Refine::of_ty(&defs.globals.types, ty, args, &is_adt)
-                        .and_then(|s| s.wrap_part())
-                })
-                .collect();
-            if shapes.iter().any(Option::is_some) {
-                ctors.push((desc, tys, shapes));
-            }
+        let ctors: Vec<_> = self
+            .wrapped_ctors(shape)?
+            .into_iter()
+            .map(|ctor| {
+                let parts: Vec<Part> = ctor
+                    .shapes
+                    .iter()
+                    .map(|shape| shape.clone().map_or(Part::Keep, Part::Here))
+                    .collect();
+                (ctor, parts)
+            })
+            .collect();
+        let other = self.ctor_blocks(*def, &ctors, word, |cx, ctor, parts| {
+            let none = &mut Operand::Const(Const::EmptyList);
+            let rebuilt = cx.build_ctor(ctor, parts, word, none, span)?;
+            cx.terminate(Terminator::Return(rebuilt))
+        })?;
+        if let Some(other) = other {
+            self.switch_to(other)?;
+            self.terminate(Terminator::Return(Operand::Local(word)))?;
         }
-        for (desc, tys, shapes) in ctors {
-            let next = self.new_block()?;
-            if !desc.only_ctor {
-                let tag = self.define(
-                    Repr::Int,
-                    Rvalue::ReadTag {
-                        base: Operand::Local(word),
-                        ty: tag_type(desc.type_def),
-                    },
-                )?;
-                let is = self.define(
-                    Repr::Bool,
-                    Rvalue::Compare {
-                        op: CmpOp::Eq,
-                        lhs: Operand::Local(tag),
-                        rhs: Operand::Const(Const::Int(i64::from(desc.tag))),
-                        repr: Repr::Int,
-                    },
-                )?;
-                let this = self.new_block()?;
-                self.terminate(Terminator::Branch {
-                    cond: Operand::Local(is),
-                    then_: this,
-                    else_: next,
-                })?;
-                self.switch_to(this)?;
-            }
-            let mut fields = Vec::with_capacity(desc.fields.len());
-            for ((i, field), (shape, &ty)) in
-                (0_u32..).zip(&desc.fields).zip(shapes.iter().zip(&tys))
-            {
-                let read = self.define(
-                    field.repr,
-                    Rvalue::Field {
-                        base: word,
-                        layout: desc.layout,
-                        field: i,
-                    },
-                )?;
-                fields.push(match shape {
-                    Some(shape) => {
-                        let wrapped =
-                            self.wrap_part(Operand::Local(read), field.repr, shape, span)?;
-                        self.to_repr(wrapped, Repr::Value, field.repr, ty)?
-                    }
-                    None => Operand::Local(read),
-                });
-            }
-            let rebuilt = self.alloc_ctor(&desc, fields)?;
-            self.terminate(Terminator::Return(rebuilt))?;
-            self.switch_to(next)?;
-        }
-        self.terminate(Terminator::Return(Operand::Local(word)))
+        Ok(())
     }
 
     /// The tag of the function type `shape` (D-2822): its text, with each
@@ -513,7 +449,11 @@ impl BodyCx<'_, '_> {
     }
 
     /// The result of the runtime helper `func`, which has one.
-    fn wrap_rt(&mut self, func: RuntimeFn, args: Vec<Operand>) -> Result<crate::ir::Local, Ice> {
+    pub(super) fn wrap_rt(
+        &mut self,
+        func: RuntimeFn,
+        args: Vec<Operand>,
+    ) -> Result<crate::ir::Local, Ice> {
         self.b
             .call_runtime(func, args)?
             .ok_or_else(|| Ice::new(format!("runtime helper {} has no result", func.name())))

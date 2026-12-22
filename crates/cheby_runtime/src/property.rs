@@ -888,8 +888,6 @@ pub(crate) fn begin_case(
         });
     }
     me.conc.property.inner.lock().case = Some(sched.clone());
-    // A case that panicked inside a check left its level raised (D-2623).
-    me.reset_contract_level();
     case::opened(me, &sched, flags.keep_output);
 }
 

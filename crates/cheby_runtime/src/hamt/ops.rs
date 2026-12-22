@@ -1076,6 +1076,64 @@ fn compact(root: Root, coll: Collection, path: &mut Path) {
 }
 
 // ---------------------------------------------------------------------
+// New values
+
+/// A map of the keys of the borrowed `root`, each with the next of
+/// `values`, borrowed, in the order of [`Entries`]. Every node is copied and
+/// keeps its shape, so no key is hashed.
+pub(super) fn with_values(root: Root, mut values: impl Iterator<Item = Word>) -> Root {
+    let Some(top) = root.node() else {
+        return root;
+    };
+    let node = revalued(top.0, 0, &mut values);
+    Root::alloc(Collection::Map, root.count(), root.seed(), Bitmap(node))
+}
+
+/// A copy of the borrowed node `node` at `shift`, and of those below it,
+/// whose entries have the next of `values`. It calls itself at most
+/// [`PATH_LEN`] levels deep, as the hash bounds a path.
+fn revalued(node: Word, shift: u32, values: &mut impl Iterator<Item = Word>) -> Word {
+    let stride = Collection::Map.stride();
+    // The copy gives up a reference, which the borrowed node still needs.
+    dup_word(node);
+    if shift >= MAX_SHIFT {
+        let copy = Collision(node).writable(Collection::Map, 0);
+        let end = copy.len().wrapping_mul(stride);
+        give_values(Bitmap(copy.0), end, values);
+        return copy.0;
+    }
+    let copy = Bitmap(node).copy(Collection::Map, 0);
+    // It owns all that it holds at each step: an unwinding out of memory
+    // releases it whole.
+    let held = DropOnUnwind::new([copy.0]);
+    let end = copy.data_len().wrapping_mul(stride);
+    give_values(copy, end, values);
+    for at in end..copy.used(Collection::Map) {
+        let child = copy.get(at);
+        copy.put(at, revalued(child, shift.wrapping_add(BITS), values));
+        drop_word(child);
+    }
+    held.disarm();
+    copy.0
+}
+
+/// Puts the next of `values`, borrowed, in the value slot of each entry
+/// below slot `end` of `node`, a unique node of a map, whose slots start
+/// where a collision node's do. The old values stay alive: the map that
+/// `node` was copied from holds them.
+fn give_values(node: Bitmap, end: usize, values: &mut impl Iterator<Item = Word>) {
+    for at in (1..end).step_by(Collection::Map.stride()) {
+        let Some(value) = values.next() else {
+            fatal(format_args!("a map has more entries than new values"));
+        };
+        dup_word(value);
+        let old = node.get(at);
+        node.put(at, value);
+        drop_word(old);
+    }
+}
+
+// ---------------------------------------------------------------------
 // Iteration
 
 /// The entries of a borrowed root in node order (a node's own entries,

@@ -1066,6 +1066,7 @@ impl FnCx<'_> {
                     | RuntimeFn::ContractExit
                     | RuntimeFn::MapToList
                     | RuntimeFn::SetToList
+                    | RuntimeFn::MapWithValues
                     | RuntimeFn::FnWrap
                     | RuntimeFn::FnWrapped => {}
                 }

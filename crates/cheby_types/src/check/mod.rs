@@ -458,15 +458,12 @@ fn check_fn(
     };
     diags.extend(contract::misplaced_clauses(input, decl, item, ret)?);
     // An `@external` function has a body of its clauses, of the refined
-    // aliases of its parameters (D-2622, D-2719) and of those of its return
-    // type, which its result is checked against (D-2769).
-    let ret_refined = match decl.ret_type().and_then(RetType::ty) {
-        Some(ty) => crate::refine::shape_of(input, ty, &input.resolved.sig_paths)?.is_some(),
-        None => false,
-    };
+    // aliases of its parameters (D-2622, D-2719, D-2899) and of those of its
+    // return type, which its result is checked against (D-2769).
     let has_contract = decl.contract().next().is_some()
         || contract::has_requires_item(input, index)?
-        || (ret_refined && input.resolved.bodies.contains_key(&index));
+        || (input.resolved.bodies.contains_key(&index)
+            && crate::refine::external_is_checked(input, decl)?);
     let body = if decl.body().is_some() || has_contract {
         let res = body_res(input, index)?;
         let origin = match ret_span(decl) {
@@ -497,9 +494,10 @@ fn check_fn(
     // parameters (D-2622), and the body of a function without one, an
     // `@external` function with clauses, which has only them.
     let requires_check = contract::requires_check(input, index, item, body.as_ref())?;
-    // The `ensures` clauses and the refined return type of an `@external`
-    // function, which lowering checks after the foreign code returns
-    // (D-2769).
+    // What lowering does around the call of the foreign code of an
+    // `@external` function: it wraps the function values of the arguments,
+    // then checks the `ensures` clauses and the refined return type (D-2769,
+    // D-2899).
     let foreign_checks = if native_external.is_some() || js_external.is_some() {
         body.as_ref()
             .map(contract::foreign_checks)

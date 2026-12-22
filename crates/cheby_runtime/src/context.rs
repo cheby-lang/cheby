@@ -74,7 +74,7 @@
 //! every host (D-1594). `fiber_start` checks that it was done
 //! ([`release_at_exit`]).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 
@@ -437,6 +437,9 @@ pub(crate) struct ScopeSaved {
     /// and a draw ran then (`crate::property::scope_word`, D-1986): 0 when
     /// it held none.
     property: AtomicU64,
+    /// How many checks of contracts the fiber was inside at the open
+    /// (D-2895).
+    contract_level: AtomicU32,
 }
 
 impl ScopeSaved {
@@ -444,8 +447,8 @@ impl ScopeSaved {
     /// body unwinds, the frame that held the outer map may release it in
     /// its cleanup, and this copy is then the only one. Also records the
     /// depth of the stream frames, a load and a store, and the fiber's
-    /// property run, a load and a store when it holds none (D-1986).
-    /// Never raises.
+    /// property run, a load and a store when it holds none (D-1986), and
+    /// the level of its checks of contracts (D-2895). Never raises.
     pub(crate) fn save(&self, me: &ExecCtx) {
         let word = bindings_of(me);
         // SAFETY: the fiber's map, 0 or live.
@@ -455,6 +458,8 @@ impl ScopeSaved {
             .store(me.context.depth.load(Ordering::Relaxed), Ordering::Relaxed);
         self.property
             .store(crate::property::scope_word(me), Ordering::Relaxed);
+        self.contract_level
+            .store(me.contract_level(), Ordering::Relaxed);
     }
 
     /// Puts the bindings recorded at the open back on the fiber and
@@ -466,11 +471,13 @@ impl ScopeSaved {
     /// depth, which holds the stream current when the first of them
     /// started, becomes the current stream again, in the state it had
     /// reached, and the frames above it go (D-1573). With no frame above
-    /// the recorded depth, this half is a load, a load and a test. Last,
+    /// the recorded depth, this half is a load, a load and a test. Then
     /// the property run is put back as the open saw it
     /// (`crate::property::restore_at_close`, D-1986): a load and a test
-    /// when the fiber holds none. Never raises.
+    /// when the fiber holds none. The level of checks goes back too: a body
+    /// that unwound out of a check left it raised (D-2895). Never raises.
     pub(crate) fn restore(&self, me: &ExecCtx, returned: bool) {
+        me.set_contract_level(self.contract_level.load(Ordering::Relaxed));
         // Only the opening fiber touches the field: a load and a store.
         let saved = self.bindings.load(Ordering::Relaxed);
         self.bindings.store(0, Ordering::Relaxed);
