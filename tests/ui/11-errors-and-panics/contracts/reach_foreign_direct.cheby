@@ -1,10 +1,11 @@
 // @mode: check-fail
 // @milestone: M6
-// @decisions: D-2534, D-2782, D-2783
+// @decisions: D-2534, D-2782, D-2783, D-2839
 //! A contract, an invariant and the condition of a refined alias must not
 //! reach a foreign function other than those a constant may use. A call
 //! of one is E0089, and so is a call of a function whose body can reach
-//! one, in a condition or in a message after `as` (§4.2.2, §11.9).
+//! one, in a condition. A message after `as` runs only once its check has
+//! failed, so it may call any function (§4.2.2, §11.9).
 
 import std::io
 

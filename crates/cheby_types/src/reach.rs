@@ -1158,15 +1158,15 @@ impl<'b> Walk<'b> {
                 let (pre, post) = self
                     .clause
                     .map_or((Clause::Requires, Clause::Ensures), |c| (c, c));
+                // A message after `as` is built only once its check has
+                // failed, so it may reach any function (D-2839).
                 for clause in &contract.requires {
                     kids.push((clause.cond, Region::Clause(pre)));
-                    kids.extend(clause.message.map(|m| (m, Region::Clause(pre))));
                 }
                 // A measure is never evaluated (D-2628, D-2783).
                 kids.push((*inner, region));
                 for clause in &contract.ensures {
                     kids.push((clause.cond, Region::Clause(post)));
-                    kids.extend(clause.message.map(|m| (m, Region::Clause(post))));
                 }
             }
             ExprKind::Lit(_)

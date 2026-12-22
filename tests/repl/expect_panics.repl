@@ -10,6 +10,6 @@ precondition failed: no value
 > let failed: Result<Int, String> = Err("broken")
 > 1 + result::expect(failed, "a number")
 panicked at <repl:7>:1:5:
-precondition failed: a number
+precondition failed: a number: broken
 > "the session continues"
 "the session continues" : String

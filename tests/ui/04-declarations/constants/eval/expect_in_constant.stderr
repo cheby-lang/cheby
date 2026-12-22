@@ -12,5 +12,5 @@ error[E0075]: evaluating the constant `unparsed` panicked
 20 | const unparsed: Int = result::expect(int::parse("1x"), "the text is a number")
    |       ^^^^^^^^ its initializer panicked
    |
-   = note: panicked at tests/ui/04-declarations/constants/eval/expect_in_constant.cheby:20:23: precondition failed: the text is a number
+   = note: panicked at tests/ui/04-declarations/constants/eval/expect_in_constant.cheby:20:23: precondition failed: the text is a number: Nil
 
