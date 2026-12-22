@@ -294,7 +294,7 @@ impl<'a> Cx<'a> {
             Reach::default()
         };
         let clause = match &f.check_of {
-            None | Some(CheckOf::Requires(_)) => None,
+            None | Some(CheckOf::Requires(_) | CheckOf::Interface { .. }) => None,
             Some(CheckOf::Invariant(_)) => Some(Clause::Invariant),
             Some(CheckOf::Refinement(_)) => Some(Clause::Refinement),
         };
@@ -313,7 +313,12 @@ impl<'a> Cx<'a> {
             generics: sig.generics.clone(),
             seed,
             sites,
-            clauses_only: matches!(f.check_of, Some(CheckOf::Requires(_))),
+            // An interface function's check holds its clauses around `""`
+            // (D-2861).
+            clauses_only: matches!(
+                f.check_of,
+                Some(CheckOf::Requires(_) | CheckOf::Interface { .. })
+            ),
         })
     }
 

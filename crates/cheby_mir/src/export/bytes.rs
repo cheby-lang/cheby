@@ -44,8 +44,10 @@ const MAGIC: &[u8; 4] = b"CBXB";
 /// (`crate::specialize`): an export's `inline` flag, its helpers and the
 /// clone key; 4 a function's [`Function::copied_from`]; 5 the hole of a
 /// call modulo cons and its clone's key (D-2248); 6 the calls of JS
-/// functions; 7 the inline scopes of a function's positions (D-2607).
-const VERSION: u8 = 7;
+/// functions; 7 the inline scopes of a function's positions (D-2607); 8
+/// the entries of function packages that check interface contracts and
+/// the tail flag of `dyn` forwarders (D-2863).
+const VERSION: u8 = 8;
 
 /// The tag of a [`Rvalue::CallJs`].
 const JS_CALL: u8 = 26;
@@ -1008,10 +1010,12 @@ impl Writer {
             FnKey::DynForward {
                 iface_fn,
                 dyn_iface,
+                tail,
             } => {
                 self.u8(8);
                 self.def(iface_fn);
                 self.def(dyn_iface);
+                self.bool(tail);
             }
             FnKey::Continuation { owner, index } => {
                 self.u8(9);
@@ -1038,6 +1042,16 @@ impl Writer {
                         self.u32(index);
                     }
                 }
+            }
+            FnKey::IfaceEntry {
+                iface_fn,
+                tail,
+                omit,
+            } => {
+                self.u8(12);
+                self.def(iface_fn);
+                self.bool(tail);
+                self.bool(omit);
             }
         }
     }
@@ -1756,6 +1770,7 @@ impl<'a> Reader<'a> {
             8 => FnKey::DynForward {
                 iface_fn: self.def()?,
                 dyn_iface: self.def()?,
+                tail: self.bool()?,
             },
             9 => FnKey::Continuation {
                 owner: self.def()?,
@@ -1773,6 +1788,11 @@ impl<'a> Reader<'a> {
                     1 => Some(self.u32()?),
                     _ => return None,
                 },
+            },
+            12 => FnKey::IfaceEntry {
+                iface_fn: self.def()?,
+                tail: self.bool()?,
+                omit: self.bool()?,
             },
             _ => return None,
         })

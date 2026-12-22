@@ -94,7 +94,95 @@ pub(crate) fn resolve_items(
             }
         }
     }
-    refinement_checks(input, module, diags)
+    refinement_checks(input, module, diags)?;
+    interface_checks(input, module, diags)
+}
+
+/// The checks of the interface functions that carry `requires` or `ensures`
+/// clauses or name a refined alias in their signatures (D-2526, D-2573,
+/// D-2861): `<Interface>$<fn>$requires` for the `requires` clauses and the
+/// refined aliases of the parameters, and `<Interface>$<fn>$ensures` for
+/// the `ensures` clauses and the refined alias of the return type, each as
+/// visible as the interface. The entries of the function packages built
+/// where a type meets the interface call them (D-2576). The clauses are
+/// resolved once, in the scope of the function's parameters, where `Self`
+/// names the type that meets the interface, and both checks share the
+/// resolution. They follow the module's other items.
+fn interface_checks(
+    input: &ResolveInput<'_>,
+    module: &mut ResolvedModule,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<(), Ice> {
+    let indexes: Vec<DefIndex> = module.items.indices().collect();
+    for index in indexes {
+        let item = module.items.try_get(index, "item")?.clone();
+        if item.kind != DefKind::InterfaceFn {
+            continue;
+        }
+        let Some(parent) = item.parent else {
+            continue;
+        };
+        let iface = module.items.try_get(parent, "interface")?.clone();
+        let Some(f) = input
+            .tree
+            .node(item.node)
+            .and_then(cheby_syntax::ast::InterfaceFn::cast)
+        else {
+            continue;
+        };
+        let refined_params = f
+            .params()
+            .filter_map(Param::ty)
+            .any(|ty| names_refined(input, module, ty, false, &mut Vec::new()));
+        let refined_ret = f
+            .ret_type()
+            .and_then(RetType::ty)
+            .is_some_and(|ty| names_refined(input, module, ty, false, &mut Vec::new()));
+        let requires = refined_params
+            || f.contract()
+                .any(|clause| matches!(clause, ContractClause::Requires(_)));
+        let ensures = refined_ret
+            || f.contract()
+                .any(|clause| matches!(clause, ContractClause::Ensures(_)));
+        if !requires && !ensures {
+            continue;
+        }
+        let mut cx = Cx::new(input, module, diags);
+        cx.in_interface = true;
+        cx.enter_body();
+        cx.push_scope();
+        for param in f.params() {
+            let local = match param.name() {
+                Some(name) => cx.bind(name, LocalKind::Param, param.syntax().id())?,
+                None => cx.placeholder_param(param)?,
+            };
+            cx.res.params.push(local);
+        }
+        cx.contract(f.contract())?;
+        cx.pop_scope(f.syntax().text_range().end());
+        let body = cx.finish(true, input).body.unwrap_or_default();
+        let names = &input.globals.names;
+        let owner = format!("{}${}", names.get(iface.name), names.get(item.name));
+        for (keyword, wanted) in [("requires", requires), ("ensures", ensures)] {
+            if !wanted {
+                continue;
+            }
+            let check = module.items.push(crate::ItemDef {
+                name: names.intern(&crate::check_name(&owner, keyword)),
+                name_span: item.name_span,
+                kind: DefKind::Check,
+                vis: iface.vis,
+                parent: None,
+                node: item.node,
+                attrs: crate::ItemAttrs {
+                    targets: iface.attrs.targets,
+                    ..crate::ItemAttrs::default()
+                },
+            })?;
+            module.bodies.insert(check, body.clone());
+        }
+    }
+    Ok(())
 }
 
 /// The checks that refined aliases add where a declaration writes them

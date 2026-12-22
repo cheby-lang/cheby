@@ -737,6 +737,7 @@ fn uniform_keys_have_the_uniform_signature() {
         FnKey::DynForward {
             iface_fn: other(0),
             dyn_iface: other(1),
+            tail: false,
         },
     ];
     for key in keys {

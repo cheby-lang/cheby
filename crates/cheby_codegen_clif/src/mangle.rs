@@ -50,6 +50,9 @@ pub enum Kind {
     TupleFn,
     /// The code of a `dyn` dictionary's forwarding entry (D-560).
     DynFwd,
+    /// The code of a function package's entry that checks an interface's
+    /// contract (D-2863).
+    IfEntry,
     /// The unchecked inner body of a function with a large frame (D-679).
     Big,
     /// A continuation of a large literal (D-780, D-811).
@@ -73,7 +76,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Fn,
         Self::Slot,
         Self::Shim,
@@ -91,6 +94,7 @@ impl Kind {
         Self::Layout,
         Self::TupleFn,
         Self::DynFwd,
+        Self::IfEntry,
         Self::Big,
         Self::Cont,
         Self::Spec,
@@ -122,6 +126,7 @@ impl Kind {
             Self::Layout => "layout",
             Self::TupleFn => "tfn",
             Self::DynFwd => "dynfwd",
+            Self::IfEntry => "ifentry",
             Self::Big => "big",
             Self::Cont => "cont",
             Self::Spec => "spec",
@@ -372,14 +377,30 @@ pub fn tuple_fn(iface_fn: &DefName, arity: u32) -> String {
 /// the forwarding entry of `iface_fn` in the dictionaries of `dyn J`
 /// (D-560). Its field in a `J` dictionary depends on `J`, so `J` is part of
 /// the name; an interface function's item is always `Iface$fn`, so the first
-/// `$$` after it ends it, even when a module path is empty (D-602).
+/// `$$` after it ends it, even when a module path is empty (D-602). The
+/// entry of tail calls ends in `$tail` (D-2863).
 #[must_use]
-pub fn dyn_forward(iface_fn: &DefName, dyn_iface: &DefName) -> String {
+pub fn dyn_forward(iface_fn: &DefName, dyn_iface: &DefName, tail: bool) -> String {
     format!(
-        "{}$${}${}",
+        "{}$${}${}{}",
         item(Kind::DynFwd, iface_fn),
         path_part(&dyn_iface.module),
-        path_part(&dyn_iface.item)
+        path_part(&dyn_iface.item),
+        if tail { "$tail" } else { "" }
+    )
+}
+
+/// `cb$ifentry$<module path>$<interface function>$<call|tail>`, then
+/// `$omit` when it leaves out the clauses through `Self`: the entry of
+/// `iface_fn` in the function packages of its interface that checks its
+/// contract (D-2863, D-2864).
+#[must_use]
+pub fn iface_entry(iface_fn: &DefName, tail: bool, omit: bool) -> String {
+    format!(
+        "{}${}{}",
+        item(Kind::IfEntry, iface_fn),
+        if tail { "tail" } else { "call" },
+        if omit { "$omit" } else { "" }
     )
 }
 

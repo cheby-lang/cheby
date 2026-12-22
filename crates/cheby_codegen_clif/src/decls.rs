@@ -334,7 +334,8 @@ const fn owner_of(key: FnKey) -> Option<DefId> {
         | FnKey::Entry(_)
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
-        | FnKey::DynForward { .. } => None,
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. } => None,
     }
 }
 
@@ -348,6 +349,7 @@ const fn shared_key(key: FnKey) -> bool {
         FnKey::ValueShim(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Trampoline(_)
     )
 }
@@ -1409,10 +1411,17 @@ impl Decls {
             FnKey::DynForward {
                 iface_fn,
                 dyn_iface,
+                tail,
             } => mangle::dyn_forward(
                 &self.def_name(unit, iface_fn)?,
                 &self.def_name(unit, dyn_iface)?,
+                tail,
             ),
+            FnKey::IfaceEntry {
+                iface_fn,
+                tail,
+                omit,
+            } => mangle::iface_entry(&self.def_name(unit, iface_fn)?, tail, omit),
         })
     }
 
@@ -1466,6 +1475,7 @@ impl Decls {
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => Linkage::Local,

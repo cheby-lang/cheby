@@ -360,7 +360,8 @@ impl Encoder<'_> {
     }
 
     /// A function's contract (D-2340, D-2622): the clauses' texts, then the
-    /// name of the check of its `requires` clauses.
+    /// name of the check of its `requires` clauses, then that of an
+    /// interface function's `ensures` clauses (D-2861).
     fn contract(&self, out: &mut Out, contract: Option<&ContractSig>) -> Result<(), Ice> {
         let Some(contract) = contract else {
             out.byte(0);
@@ -380,12 +381,14 @@ impl Encoder<'_> {
             }
             None => out.byte(0),
         }
-        match contract.check {
-            Some(check) => {
-                out.byte(1);
-                self.name(out, check)?;
+        for check in [contract.check, contract.ensures_check] {
+            match check {
+                Some(check) => {
+                    out.byte(1);
+                    self.name(out, check)?;
+                }
+                None => out.byte(0),
             }
-            None => out.byte(0),
         }
         Ok(())
     }
@@ -573,6 +576,8 @@ impl Encoder<'_> {
                     self.ty(out, param.ty)?;
                 }
                 self.ty(out, f.ret)?;
+                // Its contract (D-2573, D-2861).
+                self.contract(out, f.contract.as_deref())?;
             }
             ItemSig::Test => out.byte(7),
             // Tag 8 was `Unsupported` (E0038 at a declaration) until the

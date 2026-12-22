@@ -93,6 +93,7 @@ impl Thir {
             value,
             ret: Ty::NIL,
             call_sites: Vec::new(),
+            iface_checks: Vec::new(),
         }
     }
 }

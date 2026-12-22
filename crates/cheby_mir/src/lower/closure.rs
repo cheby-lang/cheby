@@ -428,7 +428,8 @@ pub(super) fn owner_of(key: FnKey) -> Result<DefId, Ice> {
         | FnKey::Entry(_)
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
-        | FnKey::DynForward { .. }) => Err(Ice::new(format!("a closure inside {other:?}"))),
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }) => Err(Ice::new(format!("a closure inside {other:?}"))),
     }
 }
 

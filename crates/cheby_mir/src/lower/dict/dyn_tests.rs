@@ -307,6 +307,7 @@ fn dyn_values_satisfy_bounds_through_forwarding_dictionaries() {
             let key = FnKey::DynForward {
                 iface_fn,
                 dyn_iface: iface,
+                tail: false,
             };
             let f = unit
                 .function(key)
@@ -322,6 +323,7 @@ fn dyn_values_satisfy_bounds_through_forwarding_dictionaries() {
         let key = FnKey::DynForward {
             iface_fn: f,
             dyn_iface: iface,
+            tail: false,
         };
         let func = unit.function(key).unwrap();
         assert_eq!(func.params.len(), 2, "{text}");
@@ -363,6 +365,7 @@ fn dyn_values_satisfy_bounds_through_forwarding_dictionaries() {
         [Const::Code(FnKey::DynForward {
             iface_fn: shape,
             dyn_iface: iface,
+            tail: false,
         })]
     );
     let embedded = target(unit, &dict.fields[3]);
@@ -436,6 +439,7 @@ fn main() {
         FnKey::DynForward {
             iface_fn: b,
             dyn_iface: j,
+            tail: false,
         },
     );
     assert!(

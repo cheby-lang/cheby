@@ -115,6 +115,14 @@ pub enum CheckOf {
     /// The condition of this refined alias (D-2675), which the places
     /// that check the alias call (D-2523).
     Refinement(DefId),
+    /// The `requires` clauses and the refined aliases of the parameters of
+    /// this interface function, or with `ensures` its `ensures` clauses
+    /// and the refined alias of its return type, which the entries of the
+    /// function packages built where a type meets the interface call
+    /// (D-2576, D-2861). Its body's parameters are the function's, then
+    /// with `ensures` the result, then whether to leave out the clauses
+    /// that call through `Self`'s dictionary (D-2864).
+    Interface { iface_fn: DefId, ensures: bool },
 }
 
 /// A module constant (C13).
@@ -207,6 +215,12 @@ pub struct Body {
     /// `requires` clauses, now calls of their constructors (D-1628): each
     /// still checks the clauses of the function it names (D-2787).
     pub call_sites: Vec<CallSiteCall>,
+    /// The checks of interface functions that the entries of the function
+    /// packages this body builds call (D-2576, D-2861), sorted, so the walk
+    /// of reachability reaches them with the body: a package of an
+    /// interface reaches the checks of every function of it, those of the
+    /// interfaces it embeds included.
+    pub iface_checks: Vec<DefId>,
 }
 
 /// A call of a function with `@std_call_site` and `requires` clauses,
@@ -416,6 +430,58 @@ pub enum CallSitePart {
     Line,
     /// The column, 1-based and in code points, an `Int`.
     Column,
+}
+
+/// The dictionaries the expression `kind` holds directly: those of its
+/// callee or its operator, its function reference's, its conversion's.
+#[must_use]
+pub fn held_dicts(kind: &ExprKind) -> Vec<&Dict> {
+    fn callee<'a>(callee: &'a Callee, out: &mut Vec<&'a Dict>) {
+        match callee {
+            Callee::Fn { dicts, .. } => out.extend(dicts.iter()),
+            Callee::Iface { dict, .. } => out.push(dict),
+            Callee::Ctor { .. } | Callee::Dyn { .. } | Callee::Value(_) => {}
+        }
+    }
+    let mut out = Vec::new();
+    match kind {
+        ExprKind::Call { callee: c, .. } => callee(c, &mut out),
+        ExprKind::FnRef { dicts, .. } => out.extend(dicts.iter()),
+        ExprKind::Binary { imp, .. } | ExprKind::Neg { imp, .. } => {
+            if let OpImpl::Call(c) = imp {
+                callee(c, &mut out);
+            }
+        }
+        ExprKind::Interpolate { parts } => {
+            for part in parts {
+                if let InterpPart::Value { show: Some(c), .. } = part {
+                    callee(c, &mut out);
+                }
+            }
+        }
+        ExprKind::DynCoerce { dict, .. } => out.push(dict),
+        ExprKind::Lit(_)
+        | ExprKind::Local(_)
+        | ExprKind::Ctor { .. }
+        | ExprKind::Block { .. }
+        | ExprKind::ConstRef { .. }
+        | ExprKind::Closure { .. }
+        | ExprKind::LocalFn { .. }
+        | ExprKind::SelfRef { .. }
+        | ExprKind::Case { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Record { .. }
+        | ExprKind::RecordUpdate { .. }
+        | ExprKind::Tuple(_)
+        | ExprKind::List { .. }
+        | ExprKind::Not(_)
+        | ExprKind::Panic { .. }
+        | ExprKind::Contracted { .. }
+        | ExprKind::Refined { .. }
+        | ExprKind::CallSite(_)
+        | ExprKind::Error => {}
+    }
+    out
 }
 
 impl ExprKind {
@@ -1207,6 +1273,7 @@ mod tests {
             value: e(6),
             ret: Ty::NIL,
             call_sites: Vec::new(),
+            iface_checks: Vec::new(),
         }
     }
 

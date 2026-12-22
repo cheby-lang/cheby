@@ -1267,6 +1267,7 @@ impl<'a> BodyCx<'a> {
             value,
             ret,
             call_sites: Vec::new(),
+            iface_checks: Vec::new(),
         };
         // A test body of a std module, where D-479's warnings are not
         // reported (D-1702).
@@ -1287,6 +1288,7 @@ impl<'a> BodyCx<'a> {
         if !self.replace_call_sites(&mut body)? {
             return Ok(None);
         }
+        body.iface_checks = contract::package_checks(self.input, self.own, &body)?;
         Ok(Some(body))
     }
 

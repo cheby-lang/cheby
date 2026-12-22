@@ -543,6 +543,7 @@ pub(crate) fn warm_module(
                 value: thir::ExprId::from_u32(0),
                 ret: Ty::NIL,
                 call_sites: Vec::new(),
+                iface_checks: Vec::new(),
             },
             entry: naming.decode_entry(&entry)?,
         });

@@ -133,6 +133,7 @@ impl BodyB {
             value,
             ret,
             call_sites: Vec::new(),
+            iface_checks: Vec::new(),
         }
     }
 }

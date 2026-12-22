@@ -469,6 +469,7 @@ enum RawSig<'a> {
     InterfaceFn {
         params: Vec<(&'a str, RawTy)>,
         ret: RawTy,
+        contract: Option<RawContract<'a>>,
     },
     Test,
     Error,
@@ -480,6 +481,7 @@ struct RawContract<'a> {
     ensures: Vec<&'a str>,
     decreases: Option<&'a str>,
     check: Option<&'a str>,
+    ensures_check: Option<&'a str>,
 }
 
 /// A shape of refined aliases (D-2718), as encoded.
@@ -985,11 +987,39 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let ensures_check = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
         Ok(RawContract {
             requires,
             ensures,
             decreases,
             check,
+            ensures_check,
+        })
+    }
+
+    /// An interface function's signature: its parameters, its return type
+    /// and its contract (D-2861).
+    fn interface_fn_sig(&mut self) -> Result<RawSig<'a>, DecodeError> {
+        let count = self.u32()?;
+        let mut params = Vec::new();
+        for _ in 0..count {
+            let name = self.str()?;
+            params.push((name, self.ty()?));
+        }
+        let ret = self.ty()?;
+        let contract = if self.bool()? {
+            Some(self.contract()?)
+        } else {
+            None
+        };
+        Ok(RawSig::InterfaceFn {
+            params,
+            ret,
+            contract,
         })
     }
 
@@ -1074,18 +1104,7 @@ impl<'a> Reader<'a> {
                 let fns = self.named_sigs(SIG_INTERFACE_FN)?;
                 RawSig::Interface { embeds, fns }
             }
-            SIG_INTERFACE_FN => {
-                let count = self.u32()?;
-                let mut params = Vec::new();
-                for _ in 0..count {
-                    let name = self.str()?;
-                    params.push((name, self.ty()?));
-                }
-                RawSig::InterfaceFn {
-                    params,
-                    ret: self.ty()?,
-                }
-            }
+            SIG_INTERFACE_FN => self.interface_fn_sig()?,
             7 => RawSig::Test,
             SIG_ERROR => RawSig::Error,
             _ => return Err(DecodeError::Malformed("an unknown signature tag")),
@@ -1362,6 +1381,7 @@ impl Resolver<'_, '_> {
             ensures: c.ensures.iter().map(|&t| t.into()).collect(),
             decreases: c.decreases.map(Into::into),
             check: c.check.map(|check| self.name(check)),
+            ensures_check: c.ensures_check.map(|check| self.name(check)),
         }
     }
 
@@ -1549,9 +1569,14 @@ impl Resolver<'_, '_> {
                     .collect::<Result<_, _>>()?,
                 fns: self.numbering.children_of(index),
             }),
-            RawSig::InterfaceFn { params, ret } => ItemSig::InterfaceFn(InterfaceFnSig {
+            RawSig::InterfaceFn {
+                params,
+                ret,
+                contract,
+            } => ItemSig::InterfaceFn(InterfaceFnSig {
                 params: self.params(params)?,
                 ret: self.ty(*ret)?,
+                contract: contract.as_ref().map(|c| Box::new(self.contract(c))),
             }),
             RawSig::Test => ItemSig::Test,
             RawSig::Error => ItemSig::Error,

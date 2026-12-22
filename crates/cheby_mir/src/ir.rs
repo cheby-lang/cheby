@@ -305,8 +305,27 @@ pub enum FnKey {
     /// satisfies a bound (§8.6): it forwards the call of `iface_fn` to the
     /// dictionary the receiver carries, a dictionary of `dyn_iface` (`J`),
     /// where the function's field depends on `J` (D-524, D-602). Uniform
-    /// signature.
-    DynForward { iface_fn: DefId, dyn_iface: DefId },
+    /// signature. With `tail`, it is the entry that tail calls through
+    /// the dictionary use, and forwards to the receiver's (D-2552, D-2863).
+    DynForward {
+        iface_fn: DefId,
+        dyn_iface: DefId,
+        tail: bool,
+    },
+    /// The code of an entry of a function package that checks a contract
+    /// of the interface function `iface_fn` (D-2576, D-2863): its closure
+    /// holds the unchecked package of `iface_fn`'s interface for the type,
+    /// and it calls the check of the `requires` clauses, then the type's
+    /// function, then the check of the `ensures` clauses, without them
+    /// for `tail`, the entry of tail calls, which tail-calls the function.
+    /// With `omit`, the checks leave out the clauses that call through
+    /// `Self`'s package, because the type's functions reach foreign code
+    /// (D-2574, D-2864). Uniform signature.
+    IfaceEntry {
+        iface_fn: DefId,
+        tail: bool,
+        omit: bool,
+    },
     /// The rest of a large literal of `owner`'s body, or of the body of a
     /// closure or continuation of it, split off by lowering (D-780,
     /// D-811): numbered in creation order within the
@@ -355,6 +374,7 @@ impl FnKey {
                 | Self::Closure { .. }
                 | Self::TupleDictFn { .. }
                 | Self::DynForward { .. }
+                | Self::IfaceEntry { .. }
         )
     }
 }

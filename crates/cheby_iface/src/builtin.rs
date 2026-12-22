@@ -222,6 +222,7 @@ pub fn interface(globals: &Globals) -> ModuleInterface {
                 ty: t0,
             }]),
             ret: Ty::STRING,
+            contract: None,
         }),
     ));
     builtin(&mut items, sym::MAP, BuiltinType::Map, home("map"));

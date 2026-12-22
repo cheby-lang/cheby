@@ -112,6 +112,7 @@ fn modrec_names_code_unit_kinds() {
         FnKey::DynForward {
             iface_fn: def(0),
             dyn_iface: def(1),
+            tail: false,
         },
         FnKey::Trampoline(1),
         FnKey::Entry(EntryKind::Main(def(0))),
