@@ -877,6 +877,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2884 | F16: a proof leaves nothing out while it may assume an `ensures` clause that a tail call skips and that is not proved |
 | D-2885 | F16: proved checks are part of the build cache's keys, and the cache keeps the solver's answers |
 | D-2890 | F16: the tests that need Z3 fail in CI when it is missing |
+| D-2896 | F12.1: on JS each fiber has its own level of contract checks |
+| D-2899 | F12.1: an `@external` function wraps the function values it passes to foreign code |
+| D-2901 | F12.1: a `Map` is built again around its wrapped values without hashing a key |
+| D-2902 | F12.1: a value of a recursive type is built again by a loop over a list of work on the heap |
+| D-2903 | F12.1: an interface has one wrapping function per parameter and result to wrap, which its checked packages call |
+| D-2904 | F12.1: no proof leaves out the wrapper of a value that unproved code may call |
 
 ## Open questions
 
