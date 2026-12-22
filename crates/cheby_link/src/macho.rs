@@ -7,7 +7,8 @@
 //!   with D-2766's 13.3 as both the minimum and the SDK version,
 //!   `-dead_strip` and `-S` as D-1112's line through `cc` has them,
 //!   `-dead_strip_dylibs`, chained fixups and the ad-hoc signature, then
-//!   the objects, the archive and the stubs (D-2792).
+//!   the map file that the `.dSYM` is written from (D-2922), the objects,
+//!   the archive and the stubs (D-2792).
 //! - The stubs are `.tbd` files, the text stubs of Apple's SDKs (TAPI
 //!   version 4), which [`tbd`] writes for each link from the names the
 //!   link imports ([`imports`]): every name that an object or a member
@@ -35,6 +36,7 @@ use std::process::Command;
 use object::read::archive::ArchiveFile;
 use object::{Object as _, ObjectSymbol as _};
 
+use crate::dsym::MAP_FILE;
 use crate::link::{LLD_REMOVED_VARS, LinkJob};
 use crate::linker::Flavor;
 use crate::{LinkError, native_libs};
@@ -154,6 +156,7 @@ pub fn lld_command(
     }
     cmd.current_dir(objects)
         .args(lld_flags())
+        .args(["-map", MAP_FILE])
         .arg("-o")
         .arg(staged)
         .args(names)

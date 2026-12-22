@@ -43,7 +43,7 @@ use crate::native_libs;
     )
 )]
 /// A fresh directory for one test, removed when dropped.
-struct TestDir(PathBuf);
+pub(crate) struct TestDir(PathBuf);
 
 #[cfg_attr(
     not(unix),
@@ -53,7 +53,7 @@ struct TestDir(PathBuf);
     )
 )]
 impl TestDir {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -65,7 +65,7 @@ impl TestDir {
         Self(dir)
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -158,6 +158,7 @@ fn macho_line_is_spelled() {
         archive: Path::new("/rt/libcheby_rt_exe.a"),
         output: Path::new("/out/app"),
         lld: Some(lld),
+        debug: None,
     };
     let names = vec!["app.o".to_owned(), "cb$program.o".to_owned()];
     let stubs = vec!["stubs/libSystem.tbd".to_owned()];
@@ -179,6 +180,8 @@ fn macho_line_is_spelled() {
     expected.extend(lld_flags());
     expected.extend(
         [
+            "-map",
+            "cb$map",
             "-o",
             "/out/.cheby-link-1-0/app",
             "app.o",
@@ -226,6 +229,7 @@ fn macho_line_is_chosen_on_macos() {
             archive: Path::new("/rt/libcheby_rt_exe.a"),
             output: Path::new("/out/app"),
             lld: Some(Path::new("/cache/v1/linker/0/ld64.lld")),
+            debug: None,
         }
     }
     let objects = vec![("app".to_owned(), Vec::new())];
@@ -315,6 +319,7 @@ fn macho_lld_links_without_xcode() {
                 archive: &archive,
                 output: &output,
                 lld: Some(&lld),
+                debug: None,
             };
             link::link_with(&job, Some((LldLine::MachO, lld.as_path()))).unwrap();
             std::fs::read(&output).unwrap()
@@ -356,7 +361,7 @@ fn macho_lld_links_without_xcode() {
 /// The toolchain's `rust-lld`, the one lld at hand on every machine that
 /// builds `cheby`, which runs as `ld64.lld` with `-flavor darwin`.
 #[cfg(unix)]
-fn rust_lld() -> PathBuf {
+pub(crate) fn rust_lld() -> PathBuf {
     let libdir = std::process::Command::new("rustc")
         .args(["--print", "target-libdir"])
         .output()
@@ -778,7 +783,7 @@ fn main_object(iconv: bool) -> Vec<u8> {
 /// `_getpid` and returns 42, and `u.o`, whose `_unused` nothing calls
 /// and which jumps to `_iconvlist`. GNU's format, with a symbol index,
 /// which `lld` reads whatever the objects' format.
-fn test_archive() -> Vec<u8> {
+pub(crate) fn test_archive() -> Vec<u8> {
     // stp x29, x30, [sp, #-16]!; mov x29, sp; bl _getpid; mov w0, #42;
     // ldp x29, x30, [sp], #16; ret
     let helper: Vec<u8> = [

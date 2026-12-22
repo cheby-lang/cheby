@@ -105,10 +105,12 @@ fn build_sweeps_dead_link_dirs() {
         names(&tmp),
         BTreeSet::from([format!("cheby-objects-{alive}-0")])
     );
-    assert_eq!(
-        names(&out),
-        BTreeSet::from([format!(".cheby-link-{alive}-0"), "hello_world".to_owned()])
-    );
+    let mut left = BTreeSet::from([format!(".cheby-link-{alive}-0"), "hello_world".to_owned()]);
+    if cfg!(target_os = "macos") {
+        // D-2920.
+        left.insert("hello_world.dSYM".to_owned());
+    }
+    assert_eq!(names(&out), left);
 
     let ran = process::run(Command::new(&exe), None, TIMEOUT).unwrap();
     assert_eq!(ran.stdout, "Hello, world!\n");

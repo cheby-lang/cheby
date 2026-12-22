@@ -205,6 +205,11 @@ pub fn build_cached_with(
     }
     before_link(&output);
     let _link = crate::phases::span(crate::phases::Phase::Link);
+    let records: Vec<(&str, &CodeRecord)> = built
+        .records
+        .iter()
+        .map(|(path, record)| (path.as_str(), record))
+        .collect();
     cheby_link::link::link(&cheby_link::link::LinkJob {
         objects: &built.objects,
         c_objects: &built.c_objects,
@@ -212,6 +217,10 @@ pub fn build_cached_with(
         archive: &archive,
         output: &built.executable,
         lld: lld.as_deref(),
+        debug: Some(cheby_link::dsym::DebugRecords {
+            records: &records,
+            level: built.debug,
+        }),
     })
     .map_err(link_error)?;
     Ok(BuildOutcome::Linked {
@@ -351,6 +360,12 @@ pub(crate) struct Built {
     pub libraries: Vec<String>,
     /// The executable's absolute path.
     pub executable: PathBuf,
+    /// The code units' records with their module paths, which a macOS
+    /// executable's `.dSYM` is written from (D-2920). Empty elsewhere: no
+    /// other link reads them, and they hold as much as the objects.
+    pub records: Vec<(String, CodeRecord)>,
+    /// The debug info the build asked for (D-2644).
+    pub debug: cheby_link::object::DebugInfo,
     /// Each code unit's module path (std's included) and K8's
     /// `seal::record_hash` of the record the build replayed, in build
     /// order: the same-code test compares them with `cheby run`'s (D-914).
@@ -549,6 +564,16 @@ fn build_once(
             )
         })
         .collect();
+    let records = if cfg!(target_os = "macos") {
+        compiled
+            .code
+            .iter()
+            .map(|unit| unit.path.to_owned())
+            .zip(compiled.records)
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Objects::Ready {
         output: out,
         built: Built {
@@ -556,6 +581,8 @@ fn build_once(
             c_objects: front.all_native().flat_map(|n| n.objects.clone()).collect(),
             libraries: link_libraries(&front),
             executable,
+            records,
+            debug: stacks.debug,
             record_hashes,
         },
     })

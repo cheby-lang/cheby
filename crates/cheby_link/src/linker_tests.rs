@@ -164,6 +164,7 @@ fn linker_cc_line_names_lld_by_directory() {
             archive: Path::new("/archive/libcheby_rt_exe.a"),
             output: Path::new("/out/app"),
             lld: None,
+            debug: None,
         };
         let plain: Vec<_> = command(
             host,
@@ -242,6 +243,7 @@ fn link_stub_program(dir: &Path, lld: &Path, libraries: &[String]) -> Result<Pat
         archive: &dir.join("libstub.a"),
         output: &output,
         lld: Some(lld),
+        debug: None,
     })?;
     Ok(output)
 }

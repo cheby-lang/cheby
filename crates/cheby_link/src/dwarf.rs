@@ -1,4 +1,5 @@
-//! DWARF line tables in replayed objects (D-938).
+//! DWARF line tables in replayed objects (D-938), and the DWARF of a whole
+//! macOS executable for its `.dSYM` (D-2482, D-2923).
 //!
 //! When [`crate::object::replay`] turns a code record with positions into
 //! an object, [`write()`] adds, through `gimli::write`, a minimal DWARF 4
@@ -23,9 +24,14 @@
 //! section symbol of their section and their offset in it, as LLVM
 //! writes them). In ELF objects the offsets into other DWARF sections are
 //! relocations too, since the linker concatenates the sections; Mach-O
-//! objects keep them as plain offsets, as Apple's tools expect, and macOS
-//! executables carry no debug map until M6 anyway (D-938, D-1112). The
+//! objects keep them as plain offsets, as Apple's tools expect. The
 //! sections are `.debug_*` in ELF and `__DWARF,__debug_*` in Mach-O.
+//!
+//! The linker leaves the DWARF of Mach-O objects out of the executable
+//! (D-1112). [`linked`] writes the same units for all records of a link at
+//! once, with the addresses that the linker gave the functions in place of
+//! relocations and without the functions it dropped, and
+//! [`crate::dsym`] puts them into the `.dSYM`.
 //!
 //! A record without positions, and the program object (`program.rs`),
 //! get no DWARF.
@@ -33,14 +39,17 @@
 use cranelift_module::FuncId;
 use cranelift_object::ObjectProduct;
 use gimli::write::{
-    Address, AttributeValue, DwarfUnit, EndianVec, Expression, FileId, LineProgram, LineString,
-    Location, LocationList, Range, RangeList, Sections, UnitEntryId, Writer,
+    Address, AttributeValue, Dwarf, DwarfUnit, EndianVec, Expression, FileId, LineProgram,
+    LineString, Location, LocationList, Range, RangeList, Sections, StringTable, Unit, UnitEntryId,
+    Writer,
 };
 use gimli::{Encoding, Format, LineEncoding, Register, RunTimeEndian, SectionId};
 use object::write::{Object, Relocation, StandardSegment, SymbolId};
 use object::{BinaryFormat, RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 
-use cheby_codegen_clif::record::{CodeRecord, FunctionDebug, RecordVar, Repr, VarLoc};
+use cheby_codegen_clif::record::{
+    CodeRecord, FunctionDebug, RecordFunction, RecordVar, Repr, VarLoc,
+};
 
 use crate::LinkError;
 
@@ -101,41 +110,161 @@ pub(crate) fn write(
             frame: frame_register(object.architecture()),
         }),
     };
-    let mut dwarf = unit(record, source, full);
+    let mut dwarf = DwarfUnit::new(ENCODING);
+    let starts: Vec<Option<Start>> = (0..record.functions.len())
+        .map(|k| {
+            Some(Start(Address::Symbol {
+                symbol: k,
+                addend: 0,
+            }))
+        })
+        .collect();
+    fill_unit(
+        &mut dwarf.unit,
+        &mut dwarf.strings,
+        record,
+        source,
+        full,
+        &starts,
+    );
     let relocate_offsets = object.format() == BinaryFormat::Elf;
     let mut sections = Sections::new(RelocWriter::new(endian, relocate_offsets));
     dwarf.write(&mut sections).map_err(gimli_error)?;
     add_sections(object, &mut sections, &placed)
 }
 
-/// The compile unit of `record`, its line program and its subprograms,
-/// with full debug info's inlined calls and variables when `full` is set
-/// (D-2645). Address symbols are indices into `record.functions`.
-fn unit(record: &CodeRecord, source: &str, full: Option<Full>) -> DwarfUnit {
-    let encoding = Encoding {
-        format: Format::Dwarf32,
-        version: 4,
-        address_size: 8,
+/// The DWARF of every unit: version 4 in the 32-bit format (D-1172).
+const ENCODING: Encoding = Encoding {
+    format: Format::Dwarf32,
+    version: 4,
+    address_size: 8,
+};
+
+/// Where a function's code starts: a symbol to relocate against in an
+/// object, its number in `record.functions`, or an address in a linked
+/// executable.
+#[derive(Clone, Copy, Debug)]
+struct Start(Address);
+
+impl Start {
+    /// The address `offset` bytes into the function's code.
+    fn at(self, offset: u64) -> Address {
+        match self.0 {
+            Address::Constant(address) => Address::Constant(address.saturating_add(offset)),
+            Address::Symbol { symbol, addend } => Address::Symbol {
+                symbol,
+                addend: addend.saturating_add(i64::try_from(offset).unwrap_or(i64::MAX)),
+            },
+        }
+    }
+}
+
+/// A record of a linked executable, for [`linked`].
+#[derive(Debug)]
+pub(crate) struct LinkedRecord<'a> {
+    pub record: &'a CodeRecord,
+    /// The address of each of `record.functions` in the executable, and
+    /// `None` for a function that the linker dropped.
+    pub addresses: Vec<Option<u64>>,
+}
+
+/// The DWARF of a whole program at its linked addresses (D-2923): one
+/// compile unit for each of `records` that has a source, rows and code in
+/// the executable, as [`write()`] writes it into the record's object, and
+/// one string table. A function that the linker dropped has no entry, no
+/// row and no range. Each section comes with its `.debug_*` name.
+///
+/// # Errors
+///
+/// [`LinkError::Object`] if a record and its addresses differ in length or
+/// `gimli` refuses a section.
+pub(crate) fn linked(
+    records: &[LinkedRecord<'_>],
+    level: DebugInfo,
+    arch: object::Architecture,
+) -> Result<Vec<(&'static str, Vec<u8>)>, LinkError> {
+    let full = match level {
+        DebugInfo::Lines => None,
+        DebugInfo::Full => Some(Full {
+            frame: frame_register(arch),
+        }),
     };
-    let mut dwarf = DwarfUnit::new(encoding);
-    let (program, file, ranges) = line_program(record, source, encoding);
-    dwarf.unit.line_program = program;
-    let range_list = dwarf.unit.ranges.add(RangeList(ranges));
-    let names: Vec<(gimli::write::StringId, u64)> = record
+    let mut dwarf = Dwarf::new();
+    for LinkedRecord { record, addresses } in records {
+        let Some(source) = record.source.as_deref() else {
+            continue;
+        };
+        if addresses.len() != record.functions.len() {
+            return Err(dwarf_error("functions missing from the executable"));
+        }
+        let has_rows = record
+            .functions
+            .iter()
+            .zip(addresses)
+            .any(|(function, address)| address.is_some() && !function.positions.is_empty());
+        if !has_rows {
+            continue;
+        }
+        let starts: Vec<Option<Start>> = addresses
+            .iter()
+            .map(|address| address.map(|a| Start(Address::Constant(a))))
+            .collect();
+        let id = dwarf.units.add(Unit::new(ENCODING, LineProgram::none()));
+        fill_unit(
+            dwarf.units.get_mut(id),
+            &mut dwarf.strings,
+            record,
+            source,
+            full,
+            &starts,
+        );
+    }
+    let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
+    dwarf.write(&mut sections).map_err(gimli_error)?;
+    let mut out = Vec::new();
+    sections.for_each(|id, w| {
+        if !w.slice().is_empty() {
+            out.push((id.name(), w.slice().to_vec()));
+        }
+        Ok::<(), LinkError>(())
+    })?;
+    Ok(out)
+}
+
+/// Fills `unit` with the compile unit of `record`, its line program and
+/// its subprograms, with full debug info's inlined calls and variables
+/// when `full` is set (D-2645). `starts[k]` is where
+/// `record.functions[k]` lies; a function without one is left out.
+fn fill_unit(
+    unit: &mut Unit,
+    strings: &mut StringTable,
+    record: &CodeRecord,
+    source: &str,
+    full: Option<Full>,
+    starts: &[Option<Start>],
+) {
+    let (program, file, ranges) = line_program(record, source, starts);
+    unit.line_program = program;
+    let range_list = unit.ranges.add(RangeList(ranges));
+    let placed: Vec<(&RecordFunction, Start)> = record
         .functions
         .iter()
-        .map(|function| {
+        .zip(starts)
+        .filter_map(|(function, start)| Some((function, (*start)?)))
+        .collect();
+    let names: Vec<gimli::write::StringId> = placed
+        .iter()
+        .map(|(function, _)| {
             let name = record
                 .symbol_at(function.symbol)
                 .map_or_else(Vec::new, |s| s.name.as_bytes().to_vec());
-            let len = u64::try_from(function.bytes.len()).unwrap_or(u64::MAX);
-            (dwarf.strings.add(name), len)
+            strings.add(name)
         })
         .collect();
-    let source_name = dwarf.strings.add(source.as_bytes().to_vec());
-    let producer = dwarf.strings.add(PRODUCER.as_bytes().to_vec());
-    let root = dwarf.unit.root();
-    let cu = dwarf.unit.get_mut(root);
+    let source_name = strings.add(source.as_bytes().to_vec());
+    let producer = strings.add(PRODUCER.as_bytes().to_vec());
+    let root = unit.root();
+    let cu = unit.get_mut(root);
     cu.set(gimli::DW_AT_name, AttributeValue::StringRef(source_name));
     cu.set(gimli::DW_AT_producer, AttributeValue::StringRef(producer));
     cu.set(
@@ -153,54 +282,43 @@ fn unit(record: &CodeRecord, source: &str, full: Option<Full>) -> DwarfUnit {
         gimli::DW_AT_ranges,
         AttributeValue::RangeListRef(range_list),
     );
-    let mut subprograms = Vec::with_capacity(record.functions.len());
-    for (k, (name, len)) in names.into_iter().enumerate() {
-        let id = dwarf.unit.add(root, gimli::DW_TAG_subprogram);
+    let mut subprograms = Vec::with_capacity(placed.len());
+    for (&(function, start), name) in placed.iter().zip(names) {
+        let id = unit.add(root, gimli::DW_TAG_subprogram);
         subprograms.push(id);
-        let entry = dwarf.unit.get_mut(id);
+        let len = u64::try_from(function.bytes.len()).unwrap_or(u64::MAX);
+        let entry = unit.get_mut(id);
         entry.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
-        entry.set(
-            gimli::DW_AT_low_pc,
-            AttributeValue::Address(Address::Symbol {
-                symbol: k,
-                addend: 0,
-            }),
-        );
+        entry.set(gimli::DW_AT_low_pc, AttributeValue::Address(start.at(0)));
         // D-2649: the end as an address too, so the code of a function
         // that the linker drops is an empty range at its tombstone.
-        entry.set(
-            gimli::DW_AT_high_pc,
-            AttributeValue::Address(Address::Symbol {
-                symbol: k,
-                addend: i64::try_from(len).unwrap_or(i64::MAX),
-            }),
-        );
+        entry.set(gimli::DW_AT_high_pc, AttributeValue::Address(start.at(len)));
     }
     if let Some(full) = full {
         let mut cx = FullCx {
-            dwarf: &mut dwarf,
+            unit,
+            strings,
             source,
             file,
             frame: full.frame,
             types: Vec::new(),
             origins: Vec::new(),
         };
-        for (k, (function, &subprogram)) in record.functions.iter().zip(&subprograms).enumerate() {
-            cx.vars(k, subprogram, &function.debug);
+        for (&(function, start), &subprogram) in placed.iter().zip(&subprograms) {
+            cx.vars(start, subprogram, &function.debug);
             let len = u32::try_from(function.bytes.len()).unwrap_or(u32::MAX);
-            cx.inlined(k, subprogram, &function.debug, len);
+            cx.inlined(start, subprogram, &function.debug, len);
         }
     }
-    dwarf
 }
 
 /// The line program of `record`, whose source `source` is its file `FileId`,
 /// with a sequence per function with rows, and the code range of each
-/// function (D-1172).
+/// function (D-1172), of those that have a place in `starts`.
 fn line_program(
     record: &CodeRecord,
     source: &str,
-    encoding: Encoding,
+    starts: &[Option<Start>],
 ) -> (LineProgram, FileId, Vec<Range>) {
     let (dir, name) = match source.rsplit_once('/') {
         Some((dir, name)) => (Some(dir), name),
@@ -209,7 +327,7 @@ fn line_program(
     // Version 4 leaves directory 0, the compilation directory, out of the
     // header, and the unit has no `DW_AT_comp_dir`: "." is never written.
     let mut program = LineProgram::new(
-        encoding,
+        ENCODING,
         LineEncoding::default(),
         LineString::String(b".".to_vec()),
         None,
@@ -226,20 +344,19 @@ fn line_program(
         None,
     );
     let mut ranges = Vec::with_capacity(record.functions.len());
-    for (k, function) in record.functions.iter().enumerate() {
-        let len = u64::try_from(function.bytes.len()).unwrap_or(u64::MAX);
-        let start = Address::Symbol {
-            symbol: k,
-            addend: 0,
+    for (function, start) in record.functions.iter().zip(starts) {
+        let Some(start) = start else {
+            continue;
         };
+        let len = u64::try_from(function.bytes.len()).unwrap_or(u64::MAX);
         ranges.push(Range::StartLength {
-            begin: start,
+            begin: start.at(0),
             length: len,
         });
         if function.positions.is_empty() {
             continue;
         }
-        program.begin_sequence(Some(start));
+        program.begin_sequence(Some(start.at(0)));
         for row in &function.positions {
             let at = program.row();
             at.address_offset = u64::from(row.offset);
@@ -293,7 +410,8 @@ const FRAME_TO_CFA: i64 = 16;
 
 /// The full debug info of one unit as it is written (D-2645, D-2646).
 struct FullCx<'a> {
-    dwarf: &'a mut DwarfUnit,
+    unit: &'a mut Unit,
+    strings: &'a mut StringTable,
     /// The unit's source, the line program's file `file`.
     source: &'a str,
     file: FileId,
@@ -305,26 +423,25 @@ struct FullCx<'a> {
 }
 
 impl FullCx<'_> {
-    /// The variables of function `k` under its `subprogram` (D-2646): a
-    /// `DW_TAG_formal_parameter` or `DW_TAG_variable` each, with its name,
-    /// its type and, where code generation kept it somewhere, a location
-    /// list. A variable that lives nowhere has no location, which a
-    /// debugger shows as optimized out.
-    fn vars(&mut self, k: usize, subprogram: UnitEntryId, debug: &FunctionDebug) {
+    /// The variables of the function at `start` under its `subprogram`
+    /// (D-2646): a `DW_TAG_formal_parameter` or `DW_TAG_variable` each,
+    /// with its name, its type and, where code generation kept it
+    /// somewhere, a location list. A variable that lives nowhere has no
+    /// location, which a debugger shows as optimized out.
+    fn vars(&mut self, start: Start, subprogram: UnitEntryId, debug: &FunctionDebug) {
         if debug.vars.is_empty() {
             return;
         }
         if let Some(frame) = self.frame {
             let mut base = Expression::new();
             base.op_reg(frame);
-            self.dwarf
-                .unit
+            self.unit
                 .get_mut(subprogram)
                 .set(gimli::DW_AT_frame_base, AttributeValue::Exprloc(base));
         }
         for var in &debug.vars {
             let ty = self.var_type(var);
-            let name = self.dwarf.strings.add(var.name.as_bytes().to_vec());
+            let name = self.strings.add(var.name.as_bytes().to_vec());
             let mut locations = Vec::with_capacity(var.ranges.len());
             for range in &var.ranges {
                 let mut data = Expression::new();
@@ -338,26 +455,20 @@ impl FullCx<'_> {
                     }
                 }
                 locations.push(Location::StartEnd {
-                    begin: Address::Symbol {
-                        symbol: k,
-                        addend: i64::from(range.start),
-                    },
-                    end: Address::Symbol {
-                        symbol: k,
-                        addend: i64::from(range.end),
-                    },
+                    begin: start.at(u64::from(range.start)),
+                    end: start.at(u64::from(range.end)),
                     data,
                 });
             }
-            let location = (!locations.is_empty())
-                .then(|| self.dwarf.unit.locations.add(LocationList(locations)));
+            let location =
+                (!locations.is_empty()).then(|| self.unit.locations.add(LocationList(locations)));
             let tag = if var.param {
                 gimli::DW_TAG_formal_parameter
             } else {
                 gimli::DW_TAG_variable
             };
-            let id = self.dwarf.unit.add(subprogram, tag);
-            let entry = self.dwarf.unit.get_mut(id);
+            let id = self.unit.add(subprogram, tag);
+            let entry = self.unit.get_mut(id);
             entry.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
             entry.set(gimli::DW_AT_type, AttributeValue::UnitRef(ty));
             if let Some(location) = location {
@@ -376,10 +487,10 @@ impl FullCx<'_> {
     fn var_type(&mut self, var: &RecordVar) -> UnitEntryId {
         let (base, encoding, size) = base_type(var.repr);
         let base_id = self.named(base, |cx| {
-            let root = cx.dwarf.unit.root();
-            let id = cx.dwarf.unit.add(root, gimli::DW_TAG_base_type);
-            let name = cx.dwarf.strings.add(base.as_bytes().to_vec());
-            let entry = cx.dwarf.unit.get_mut(id);
+            let root = cx.unit.root();
+            let id = cx.unit.add(root, gimli::DW_TAG_base_type);
+            let name = cx.strings.add(base.as_bytes().to_vec());
+            let entry = cx.unit.get_mut(id);
             entry.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
             entry.set(gimli::DW_AT_encoding, AttributeValue::Encoding(encoding));
             entry.set(gimli::DW_AT_byte_size, AttributeValue::Data1(size));
@@ -389,10 +500,10 @@ impl FullCx<'_> {
             return base_id;
         }
         self.named(&var.ty, |cx| {
-            let root = cx.dwarf.unit.root();
-            let id = cx.dwarf.unit.add(root, gimli::DW_TAG_typedef);
-            let name = cx.dwarf.strings.add(var.ty.as_bytes().to_vec());
-            let entry = cx.dwarf.unit.get_mut(id);
+            let root = cx.unit.root();
+            let id = cx.unit.add(root, gimli::DW_TAG_typedef);
+            let name = cx.strings.add(var.ty.as_bytes().to_vec());
+            let entry = cx.unit.get_mut(id);
             entry.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
             entry.set(gimli::DW_AT_type, AttributeValue::UnitRef(base_id));
             id
@@ -409,12 +520,18 @@ impl FullCx<'_> {
         id
     }
 
-    /// The inlined calls of function `k`, of `len` bytes, under its
-    /// `subprogram` (D-2647): a `DW_TAG_inlined_subroutine` per inline
-    /// scope, nested as the calls were, with the code of the scope and of
-    /// the scopes inside it, its abstract origin, and the call's location
-    /// when it has one. A scope left with no code has no entry.
-    fn inlined(&mut self, k: usize, subprogram: UnitEntryId, debug: &FunctionDebug, len: u32) {
+    /// The inlined calls of the function at `function`, of `len` bytes,
+    /// under its `subprogram` (D-2647): a `DW_TAG_inlined_subroutine` per
+    /// inline scope, nested as the calls were, with the code of the scope
+    /// and of the scopes inside it, its abstract origin, and the call's
+    /// location when it has one. A scope left with no code has no entry.
+    fn inlined(
+        &mut self,
+        function: Start,
+        subprogram: UnitEntryId,
+        debug: &FunctionDebug,
+        len: u32,
+    ) {
         if debug.scopes.is_empty() {
             return;
         }
@@ -434,26 +551,20 @@ impl FullCx<'_> {
                 continue;
             };
             let origin = self.origin(&scope.name);
-            let id = self
-                .dwarf
-                .unit
-                .add(parent, gimli::DW_TAG_inlined_subroutine);
+            let id = self.unit.add(parent, gimli::DW_TAG_inlined_subroutine);
             entries.push(Some(id));
             let list = (code.len() > 1).then(|| {
                 let ranges = code
                     .iter()
                     .map(|&(start, end)| Range::StartLength {
-                        begin: Address::Symbol {
-                            symbol: k,
-                            addend: i64::from(start),
-                        },
+                        begin: function.at(u64::from(start)),
                         length: u64::from(end.saturating_sub(start)),
                     })
                     .collect();
-                self.dwarf.unit.ranges.add(RangeList(ranges))
+                self.unit.ranges.add(RangeList(ranges))
             });
             let call = scope.call.as_deref().and_then(|c| self.call_site(c));
-            let entry = self.dwarf.unit.get_mut(id);
+            let entry = self.unit.get_mut(id);
             entry.set(
                 gimli::DW_AT_abstract_origin,
                 AttributeValue::UnitRef(origin),
@@ -465,17 +576,11 @@ impl FullCx<'_> {
                 (None, Some(&(start, end))) => {
                     entry.set(
                         gimli::DW_AT_low_pc,
-                        AttributeValue::Address(Address::Symbol {
-                            symbol: k,
-                            addend: i64::from(start),
-                        }),
+                        AttributeValue::Address(function.at(u64::from(start))),
                     );
                     entry.set(
                         gimli::DW_AT_high_pc,
-                        AttributeValue::Address(Address::Symbol {
-                            symbol: k,
-                            addend: i64::from(end),
-                        }),
+                        AttributeValue::Address(function.at(u64::from(end))),
                     );
                 }
                 (None, None) => {}
@@ -497,10 +602,10 @@ impl FullCx<'_> {
         if let Some(&(_, id)) = self.origins.iter().find(|(n, _)| n == name) {
             return id;
         }
-        let root = self.dwarf.unit.root();
-        let id = self.dwarf.unit.add(root, gimli::DW_TAG_subprogram);
-        let text = self.dwarf.strings.add(name.as_bytes().to_vec());
-        let entry = self.dwarf.unit.get_mut(id);
+        let root = self.unit.root();
+        let id = self.unit.add(root, gimli::DW_TAG_subprogram);
+        let text = self.strings.add(name.as_bytes().to_vec());
+        let entry = self.unit.get_mut(id);
         entry.set(gimli::DW_AT_name, AttributeValue::StringRef(text));
         entry.set(
             gimli::DW_AT_inline,
@@ -525,7 +630,7 @@ impl FullCx<'_> {
         if !cheby_codegen_clif::record::is_diagnostic_path(path) {
             return None;
         }
-        let program = &mut self.dwarf.unit.line_program;
+        let program = &mut self.unit.line_program;
         let (dir, name) = match path.rsplit_once('/') {
             Some((dir, name)) => (Some(dir), name),
             None => (None, path),

@@ -6,8 +6,9 @@
 //! `DW_AT_name` and `DW_AT_comp_dir` and every line-table header's
 //! directories and files, Rust's and C's included, D-934), and that is
 //! identical when built from two paths under one basename. On macOS the
-//! executable is linked with `-Wl,-S` and carries no debug map until M6
-//! (D-938, D-1112): no `__DWARF` segment.
+//! executable holds no DWARF and no debug map, and the `.dSYM` beside it
+//! has that of the Cheby modules alone (D-2482, D-2924), under the same
+//! rules, and `lldb` steps through 001 by line with it (D-2926).
 //!
 //! Full debug info (D-2644): on Linux, `cheby build --debug-info` of a
 //! probe package gives a debug executable whose DWARF holds its `Int` and
@@ -15,7 +16,8 @@
 //! and a release executable whose DWARF holds the call the inliner
 //! replaced (D-2647). `llvm-dwarfdump --verify` passes on both, and gdb
 //! and lldb print the probe's variables, when the machine has them
-//! (D-2650).
+//! (D-2650). On macOS the same entries are in the `.dSYM`s, and `lldb`
+//! prints the variables and steps from line to line (D-2926).
 //!
 //! Every test links against the runtime archive next to `cheby`
 //! (`cargo build -p cheby_rt_exe` first, D-929); every `cheby` gets a
@@ -38,6 +40,8 @@ use cheby_test_support::process::{self, RunOutput};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// `lldb`'s first run on a Mac reads the system's libraries.
+const LLDB_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// 001, as `docs/examples` has it.
 fn example_001() -> PathBuf {
@@ -89,7 +93,6 @@ fn build_with(
 }
 
 /// What an executable's DWARF names, read with `gimli`.
-#[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 struct Dwarf {
     /// Each compile unit: its `DW_AT_name`, its `DW_AT_comp_dir`, and its
@@ -97,7 +100,6 @@ struct Dwarf {
     units: Vec<Unit>,
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 struct Unit {
     name: String,
@@ -108,7 +110,6 @@ struct Unit {
     rows: Vec<(String, u64)>,
 }
 
-#[cfg(target_os = "linux")]
 impl Unit {
     /// Whether this unit is a Cheby source's.
     fn is_cheby(&self) -> bool {
@@ -118,7 +119,6 @@ impl Unit {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl Dwarf {
     fn read(bytes: &[u8]) -> Self {
         use object::{Object as _, ObjectSection as _};
@@ -214,12 +214,18 @@ fn build_dwarf_linux_line_tables() {
     build(&b, &exe_b, &cache_b);
     let bytes = std::fs::read(&exe_a).unwrap();
     assert!(bytes == std::fs::read(&exe_b).unwrap(), "two builds differ");
-    let dwarf = Dwarf::read(&bytes);
+    check_lines_and_paths(
+        &Dwarf::read(&bytes),
+        &[tmp.path(), cache_a.path(), cache_b.path()],
+    );
+}
+
+/// `dwarf` has rows of `src/main.cheby`, its Cheby compile units have no
+/// absolute path and no `DW_AT_comp_dir`, and no unit names a path in one
+/// of `dirs`, a temporary directory or a directory of the link.
+fn check_lines_and_paths(dwarf: &Dwarf, dirs: &[&Path]) {
     let cheby: Vec<&Unit> = dwarf.units.iter().filter(|u| u.is_cheby()).collect();
-    let main = cheby
-        .iter()
-        .find(|u| u.name == "src/main.cheby")
-        .unwrap_or_else(|| panic!("no unit of src/main.cheby: {:#?}", dwarf.units.len()));
+    let main = cheby.iter().find(|u| u.name == "src/main.cheby").unwrap();
     assert!(
         main.rows
             .iter()
@@ -237,14 +243,15 @@ fn build_dwarf_linux_line_tables() {
             assert!(!path.starts_with('/'), "{unit:?}");
         }
     }
-    let forbidden = [
-        tmp.path().to_string_lossy().into_owned(),
-        cache_a.path().to_string_lossy().into_owned(),
-        cache_b.path().to_string_lossy().into_owned(),
+    let mut forbidden: Vec<String> = dirs
+        .iter()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .collect();
+    forbidden.extend([
         std::env::temp_dir().to_string_lossy().into_owned(),
         "cheby-objects-".to_owned(),
         ".cheby-link-".to_owned(),
-    ];
+    ]);
     for path in dwarf.paths() {
         for bad in &forbidden {
             assert!(!path.contains(bad.as_str()), "`{path}` names `{bad}`");
@@ -255,7 +262,6 @@ fn build_dwarf_linux_line_tables() {
 /// The probe of full debug info: `scaled`'s parameters and locals are an
 /// `Int` and a `Float` each, live at line 12 and line 14, and the release
 /// inliner replaces the call of `twice` at line 12, column 17.
-#[cfg(target_os = "linux")]
 const PROBE: &str = "//! A probe for full debug info.
 
 import std::io
@@ -280,7 +286,6 @@ fn twice(n: Int) -> Int {
 ";
 
 /// A debugging entry of a Cheby compile unit, read with `gimli`.
-#[cfg(target_os = "linux")]
 #[derive(Debug, PartialEq, Eq)]
 struct DebugEntry {
     /// The compile unit's name.
@@ -299,7 +304,6 @@ struct DebugEntry {
 
 /// The variables, parameters and inlined subroutines of every Cheby
 /// compile unit of the executable `bytes`.
-#[cfg(target_os = "linux")]
 fn debug_entries(bytes: &[u8]) -> Vec<DebugEntry> {
     use object::{Object as _, ObjectSection as _};
     let file = object::File::parse(bytes).unwrap();
@@ -366,7 +370,6 @@ fn debug_entries(bytes: &[u8]) -> Vec<DebugEntry> {
 
 /// The tool `name` on `PATH`, or, when `versioned`, in the newest
 /// `/usr/lib/llvm-<n>/bin`, as Debian and Ubuntu install LLVM.
-#[cfg(target_os = "linux")]
 fn find_tool(name: &str, versioned: bool) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> =
         std::env::var_os("PATH").map_or_default(|path| std::env::split_paths(&path).collect());
@@ -420,14 +423,7 @@ fn run_tool(tool: &Path, args: &[&str]) -> RunOutput {
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_dwarf_linux_full_debug_info() {
     let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
-    let root = tmp.path().join("probe");
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(
-        root.join("cheby.toml"),
-        "name = \"probe\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
-    std::fs::write(root.join("src/main.cheby"), PROBE).unwrap();
+    let root = probe_package(tmp.path());
     let dwarfdump = find_tool("llvm-dwarfdump", true);
     let archive = Path::new(CHEBY).with_file_name("libcheby_rt_exe.a");
     // GNU's `objcopy` first: it comes with the `ld` that `cc` runs, and an
@@ -472,7 +468,41 @@ fn build_dwarf_linux_full_debug_info() {
         stripped.as_deref(),
     );
 
-    let entries = debug_entries(&std::fs::read(&debug).unwrap());
+    check_probe_entries(
+        &std::fs::read(&debug).unwrap(),
+        &std::fs::read(&release).unwrap(),
+    );
+
+    if let (Some(dwarfdump), Some(_)) = (&dwarfdump, &stripped) {
+        for exe in [&debug, &release] {
+            let out = run_tool(dwarfdump, &["--verify", exe.to_str().unwrap()]);
+            assert!(out.stdout.contains("No errors."), "{}", out.stdout);
+        }
+    } else {
+        eprintln!("no llvm-dwarfdump, objcopy or archive: the DWARF is not verified");
+    }
+    debuggers_print_variables(debug.to_str().unwrap());
+}
+
+/// The package of [`PROBE`] in the new directory `<dir>/probe`.
+fn probe_package(dir: &Path) -> PathBuf {
+    let root = dir.join("probe");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("cheby.toml"),
+        "name = \"probe\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/main.cheby"), PROBE).unwrap();
+    root
+}
+
+/// The probe's full debug info (D-2646, D-2647) in `debug`, the file with
+/// the debug build's DWARF, and in `release`, the release build's: the
+/// parameters and locals with their types and locations in the first, and
+/// in the second the inlined call of `twice` and no variable.
+fn check_probe_entries(debug: &[u8], release: &[u8]) {
+    let entries = debug_entries(debug);
     for (tag, name, ty) in [
         ("DW_TAG_formal_parameter", "count", "Int"),
         ("DW_TAG_formal_parameter", "factor", "Float"),
@@ -489,7 +519,7 @@ fn build_dwarf_linux_full_debug_info() {
         };
         assert!(entries.contains(&want), "no {want:?} in {entries:#?}");
     }
-    let entries = debug_entries(&std::fs::read(&release).unwrap());
+    let entries = debug_entries(release);
     let inlined = DebugEntry {
         unit: "src/main.cheby".to_owned(),
         tag: "DW_TAG_inlined_subroutine".to_owned(),
@@ -503,16 +533,6 @@ fn build_dwarf_linux_full_debug_info() {
         entries.iter().all(|e| e.tag == "DW_TAG_inlined_subroutine"),
         "variables in a release build: {entries:#?}"
     );
-
-    if let (Some(dwarfdump), Some(_)) = (&dwarfdump, &stripped) {
-        for exe in [&debug, &release] {
-            let out = run_tool(dwarfdump, &["--verify", exe.to_str().unwrap()]);
-            assert!(out.stdout.contains("No errors."), "{}", out.stdout);
-        }
-    } else {
-        eprintln!("no llvm-dwarfdump, objcopy or archive: the DWARF is not verified");
-    }
-    debuggers_print_variables(debug.to_str().unwrap());
 }
 
 /// gdb and lldb, each when it is on `PATH`, stop the probe's debug
@@ -548,52 +568,153 @@ fn debuggers_print_variables(exe: &str) {
         eprintln!("no gdb: gdb does not read the variables");
     }
     if let Some(lldb) = find_tool("lldb", false) {
-        let out = run_tool(
-            &lldb,
-            &[
-                "--batch",
-                "-o",
-                "breakpoint set --file main.cheby --line 12",
-                "-o",
-                "breakpoint set --file main.cheby --line 14",
-                "-o",
-                "run",
-                "-o",
-                "frame variable count factor",
-                "-o",
-                "continue",
-                "-o",
-                "frame variable doubled product",
-                exe,
-            ],
-        );
-        for want in [
-            "(Int) count = 21",
-            "(Float) factor = 1.5",
-            "(Int) doubled = 42",
-            "(Float) product = 6",
-        ] {
-            assert!(out.stdout.contains(want), "no {want}: {}", out.stdout);
-        }
+        lldb_prints_variables(&lldb, exe);
     } else {
         eprintln!("no lldb: lldb does not read the variables");
     }
 }
 
-/// D-938 and D-1112 on macOS: `-Wl,-S` keeps the objects' DWARF out of
-/// the executable, which has no debug map until M6: no `__DWARF` segment
-/// and no `__debug_*` section.
+/// `lldb` stops the probe's debug executable `exe` at lines 12 and 14 and
+/// prints its parameters and its locals (D-2650, D-2926).
+fn lldb_prints_variables(lldb: &Path, exe: &str) {
+    let mut cmd = Command::new(lldb);
+    cmd.args([
+        "--batch",
+        "-o",
+        "breakpoint set --file main.cheby --line 12",
+        "-o",
+        "breakpoint set --file main.cheby --line 14",
+        "-o",
+        "run",
+        "-o",
+        "frame variable count factor",
+        "-o",
+        "continue",
+        "-o",
+        "frame variable doubled product",
+        exe,
+    ]);
+    let out = process::run(cmd, None, LLDB_TIMEOUT).unwrap();
+    assert_eq!(out.status, Some(0), "{}\n{}", out.stdout, out.stderr);
+    for want in [
+        "(Int) count = 21",
+        "(Float) factor = 1.5",
+        "(Int) doubled = 42",
+        "(Float) product = 6",
+    ] {
+        assert!(out.stdout.contains(want), "no {want}: {}", out.stdout);
+    }
+}
+
+/// Every file under `dir` with its relative path, sorted.
+#[cfg(target_os = "macos")]
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![dir.to_owned()];
+    while let Some(next) = dirs.pop() {
+        for entry in std::fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let name = path.strip_prefix(dir).unwrap().to_owned();
+                out.push((name, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The file with the DWARF in the `.dSYM` beside the executable `exe`.
+#[cfg(target_os = "macos")]
+fn dsym_file(exe: &Path) -> Vec<u8> {
+    let name = exe.file_name().unwrap();
+    let bundle = exe.with_file_name(format!("{}.dSYM", name.to_str().unwrap()));
+    std::fs::read(bundle.join("Contents/Resources/DWARF").join(name)).unwrap()
+}
+
+/// The `lldb` of Xcode or its command-line tools. A machine without it
+/// skips what needs it, but CI has it, so its absence there is a failure
+/// (D-2926).
+#[cfg(target_os = "macos")]
+fn lldb() -> Option<PathBuf> {
+    let lldb = find_tool("lldb", false);
+    assert!(
+        lldb.is_some() || std::env::var_os("CI").is_none(),
+        "CI has no lldb"
+    );
+    if lldb.is_none() {
+        eprintln!("no lldb: it does not step through the executable");
+    }
+    lldb
+}
+
+/// Runs `commands` in `lldb` on `exe`, in the directory `dir` and with one
+/// worker, so that the fiber of `main` stays on one thread, and gives what
+/// it printed and the place, `file:line`, of the frame that each
+/// `frame info` among them showed.
+#[cfg(target_os = "macos")]
+fn lldb_places(lldb: &Path, dir: &Path, exe: &Path, commands: &[&str]) -> (String, Vec<String>) {
+    let mut cmd = Command::new(lldb);
+    cmd.args(["--no-lldbinit", "--batch"])
+        .args(commands.iter().flat_map(|command| ["-o", *command]))
+        .arg(exe)
+        .current_dir(dir)
+        .env("CHEBY_THREADS", "1");
+    let out = process::run(cmd, None, LLDB_TIMEOUT).unwrap();
+    assert_eq!(out.status, Some(0), "{}\n{}", out.stdout, out.stderr);
+    let mut places = Vec::new();
+    let mut lines = out.stdout.lines();
+    while let Some(line) = lines.next() {
+        if line.trim_end() == "(lldb) frame info" {
+            // `frame #0: 0x… hello_world`… at main.cheby:5:4`.
+            let place = lines
+                .next()
+                .and_then(|frame| frame.rsplit_once(" at "))
+                .map_or("", |(_, place)| place);
+            places.push(place.split(':').take(2).collect::<Vec<_>>().join(":"));
+        }
+    }
+    (format!("{}\n{}", out.stdout, out.stderr), places)
+}
+
+/// D3's done-when on macOS (D-2482): the executable of 001 holds no DWARF
+/// and no debug map; its `.dSYM` holds the line tables of Cheby's modules
+/// and nothing of the runtime's (D-2924), with no path of the machine; two
+/// builds from two directories write the same bytes (D-934); and `lldb`,
+/// which then has the `.dSYM` alone to read, stops at `main` in line 5,
+/// steps to line 6 and runs the program to its end.
+// @decisions: D-2924, D-2926
 #[test]
 #[cfg(target_os = "macos")]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
-fn build_dwarf_macos_no_debug_map() {
+fn build_dwarf_macos_dsym() {
     use object::{Object as _, ObjectSection as _, ObjectSegment as _};
     let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
-    let root = tmp.path().join("hello_world");
-    copy_dir(&example_001(), &root);
-    let cache = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
-    let exe = tmp.path().join("x/hello_world");
-    build(&root, &exe, &cache);
+    let mut outs = Vec::new();
+    let mut caches = Vec::new();
+    for dir in ["a", "b/deeper"] {
+        let root = tmp.path().join(dir).join("hello_world");
+        copy_dir(&example_001(), &root);
+        let cache = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
+        let out = tmp.path().join(dir).join("out");
+        build(&root, &out.join("hello_world"), &cache);
+        outs.push(out);
+        caches.push(cache);
+    }
+    let files = tree(&outs[0]);
+    let names: Vec<&Path> = files.iter().map(|(name, _)| name.as_path()).collect();
+    assert_eq!(
+        names,
+        [
+            Path::new("hello_world"),
+            Path::new("hello_world.dSYM/Contents/Info.plist"),
+            Path::new("hello_world.dSYM/Contents/Resources/DWARF/hello_world"),
+        ]
+    );
+    assert!(files == tree(&outs[1]), "two builds differ");
+
+    let exe = outs[0].join("hello_world");
     let bytes = std::fs::read(&exe).unwrap();
     let file = object::File::parse(&*bytes).unwrap();
     assert!(
@@ -606,4 +727,82 @@ fn build_dwarf_macos_no_debug_map() {
             .all(|s| !s.name().unwrap_or("").starts_with("__debug_")),
         "a __debug_ section"
     );
+    assert!(file.object_map().objects().is_empty(), "a debug map");
+
+    let dsym = dsym_file(&exe);
+    assert_eq!(
+        object::File::parse(&*dsym).unwrap().mach_uuid().unwrap(),
+        file.mach_uuid().unwrap()
+    );
+    let dwarf = Dwarf::read(&dsym);
+    check_lines_and_paths(&dwarf, &[tmp.path(), caches[0].path(), caches[1].path()]);
+    assert!(dwarf.units.iter().all(Unit::is_cheby), "{dwarf:#?}");
+
+    let Some(lldb) = lldb() else {
+        return;
+    };
+    let (text, places) = lldb_places(
+        &lldb,
+        &tmp.path().join("a/hello_world"),
+        &exe,
+        &[
+            "settings set target.skip-prologue false",
+            "breakpoint set --one-shot true --file main.cheby --line 5",
+            "run",
+            "frame info",
+            "thread step-over",
+            "frame info",
+            "continue",
+        ],
+    );
+    assert_eq!(places, ["main.cheby:5", "main.cheby:6"], "{text}");
+    assert!(text.contains("Hello, world!"), "{text}");
+    assert!(text.contains("exited with status = 0"), "{text}");
+}
+
+/// `--debug-info` on macOS (D-2644): the `.dSYM`s of the probe's debug and
+/// release builds hold what the executables on Linux hold, and `lldb`
+/// prints the debug one's variables and steps through its lines.
+#[test]
+#[cfg(target_os = "macos")]
+fn build_dwarf_macos_full_debug_info() {
+    let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
+    let root = probe_package(tmp.path());
+    let cache = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
+    let (debug, release) = (tmp.path().join("x/debug"), tmp.path().join("x/release"));
+    build_with(&root, &debug, &cache, &["--debug-info"], None);
+    build_with(
+        &root,
+        &release,
+        &cache,
+        &["--release", "--debug-info"],
+        None,
+    );
+    check_probe_entries(&dsym_file(&debug), &dsym_file(&release));
+
+    let Some(lldb) = lldb() else {
+        return;
+    };
+    lldb_prints_variables(&lldb, debug.to_str().unwrap());
+    let (text, places) = lldb_places(
+        &lldb,
+        &root,
+        &debug,
+        &[
+            "breakpoint set --one-shot true --file main.cheby --line 12",
+            "run",
+            "frame info",
+            "thread step-over",
+            "frame info",
+            "thread step-over",
+            "frame info",
+            "continue",
+        ],
+    );
+    assert_eq!(
+        places,
+        ["main.cheby:12", "main.cheby:13", "main.cheby:14"],
+        "{text}"
+    );
+    assert!(text.contains("exited with status = 0"), "{text}");
 }

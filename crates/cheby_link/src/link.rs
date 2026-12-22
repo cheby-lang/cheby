@@ -12,6 +12,12 @@
 //! itself. [`link_with`] takes the line as an argument, so a link for
 //! macOS runs on any host with an `lld`.
 //!
+//! Every link for macOS, with `lld` alone or through `cc`, also makes the
+//! linker write its map file into the objects' directory, and writes the
+//! `.dSYM` of the executable from it and from the link's code records
+//! ([`LinkJob::debug`], [`crate::dsym`], D-2920 to D-2925). The two are
+//! staged and moved into place together (D-2921).
+//!
 //! `lld` alone, on Linux with an `lld` and no `[native]` code (D-2754):
 //!
 //! - The objects' directory also gets the start object `cb$crt.o`
@@ -46,7 +52,7 @@
 //!   `__start_`/`__stop_` references keep no record entries alive,
 //!   `crate::gc`); on macOS `-arch arm64 -mmacosx-version-min=<the
 //!   archive's minimum> -Wl,-dead_strip -Wl,-S` (the minimum is 13.3; no
-//!   debug map).
+//!   debug map) and `-Wl,-map,cb$map`, the map file (D-2922).
 //! - The objects are written into a fresh private temporary directory,
 //!   each named after its module path (`hello_world.o`, `std::io.o`; the
 //!   program object `cb$program.o`), and `cc` runs in that directory with
@@ -99,6 +105,7 @@ use std::process::Command;
 
 use cheby_codegen_clif::record::{CodeRecord, RecordContents, SymbolLinkage};
 
+use crate::dsym::{self, DebugRecords, MAP_FILE};
 use crate::glibc::{self, Arch, Library};
 use crate::linker::Flavor;
 use crate::stubs::{self, StubEntry};
@@ -140,6 +147,10 @@ pub struct LinkJob<'a> {
     /// The `lld` that `cc` links with, of any file name, or `None` for
     /// `cc`'s own linker (D-2601, D-2602).
     pub lld: Option<&'a Path>,
+    /// What the `.dSYM` of an executable for macOS is written from
+    /// (D-2920), or `None` for a link that writes none. A link for Linux
+    /// writes none either way: its executable carries the objects' DWARF.
+    pub debug: Option<DebugRecords<'a>>,
 }
 
 /// The directory in the objects' directory that holds the link to
@@ -510,6 +521,7 @@ pub fn command(
         .args(flags_for(host))
         .args(job.lld.map(|_| lld_args(host)).into_iter().flatten())
         .args(sanitizer_args(host, SANITIZER_RUNTIME))
+        .args((host == LinkHost::MacOs).then(|| format!("-Wl,-map,{MAP_FILE}")))
         .arg("-o")
         .arg(staged)
         .args(names)
@@ -652,8 +664,29 @@ pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(
             return Err(LinkError::LinkFailed { status, output });
         }
     }
-    std::fs::rename(&staged, job.output).map_err(|e| io("write", job.output, e))?;
-    Ok(())
+    finish(job, &staged, &objects.path, alone.map(|(line, _)| line))
+}
+
+/// Moves the linked executable `staged` to the output of `job`, with its
+/// `.dSYM` when the link is for macOS and the job has the records for one
+/// (D-2920, D-2921). `line` is that of an `lld` alone, and without one `cc`
+/// linked for the host. The linker's map file is in the directory `objects`.
+fn finish(
+    job: &LinkJob<'_>,
+    staged: &Path,
+    objects: &Path,
+    line: Option<LldLine>,
+) -> Result<(), LinkError> {
+    let macos = match line {
+        Some(line) => line == LldLine::MachO,
+        None => LinkHost::current() == LinkHost::MacOs,
+    };
+    if let Some(debug) = job.debug.filter(|_| macos) {
+        let bundle = dsym::write(staged, &objects.join(MAP_FILE), debug, object_file)?;
+        return dsym::install(staged, &bundle, job.output);
+    }
+    std::fs::rename(staged, job.output)
+        .map_err(|e| LinkError::Io(format!("cannot write `{}`: {e}", job.output.display())))
 }
 
 /// Creates `<objects>/lld/` with symbolic links to `lld` under
