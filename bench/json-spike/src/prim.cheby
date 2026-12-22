@@ -1,0 +1,58 @@
+//! The two primitives that read JSON text, written over the public API
+//! of `std`, so that the prototypes build as a package of their own.
+//!
+//! Std's parser calls two package-visible kernels instead (D-904, D-905):
+//! `bytes::json_plain_end` for the plain run of a string, and
+//! `string::from_byte_range` for the text of a range, with no copy into a
+//! `Bytes` first. `kernel/prim.cheby` is this module over those kernels,
+//! for a toolchain whose std makes them public for the measurement. The
+//! README says how the two compare.
+
+import std::bytes
+import std::string
+
+/// Returns the offset of the first byte at or after `i` that is `"`, `\`
+/// or below 0x20, or the length of `data` when there is none.
+pub fn plain_end(data: bytes::Bytes, i: Int) -> Int {
+  case bytes::get(data, i) {
+    Some(0x22) | Some(0x5C) => i
+    Some(byte) when byte >= 0x20 => plain_end(data, i + 1)
+    _ => i
+  }
+}
+
+/// Returns the bytes of `data` from `start` up to but not including `end`
+/// as text. The parser cuts only next to ASCII bytes, so the range is valid
+/// UTF-8.
+pub fn text(data: bytes::Bytes, start: Int, end: Int) -> String {
+  string::from_bytes_lossy(bytes::slice(data, start, end))
+}
+
+/// Tells whether the bytes of `data` from `start` to `end` are the text
+/// `name`. Over the public API it reads them as a `String` first.
+pub fn key_is(data: bytes::Bytes, start: Int, end: Int, name: String) -> Bool {
+  text(data, start, end) == name
+}
+
+/// Tells whether the bytes of `data` from `start` to `end` are `key`.
+pub fn same(data: bytes::Bytes, start: Int, end: Int, key: bytes::Bytes) -> Bool {
+  case end - start == bytes::length(key) {
+    True => same_from(data, start, key, 0, end - start)
+    False => False
+  }
+}
+
+/// Compares the bytes of `key` from `k` on with those of `data` from
+/// `start + k` on, `size` bytes in all.
+priv fn same_from(data: bytes::Bytes, start: Int, key: bytes::Bytes, k: Int, size: Int) -> Bool {
+  case k == size {
+    True => True
+    False => case bytes::get(data, start + k) {
+      Some(a) => case bytes::get(key, k) {
+        Some(b) when a == b => same_from(data, start, key, k + 1, size)
+        _ => False
+      }
+      None => False
+    }
+  }
+}

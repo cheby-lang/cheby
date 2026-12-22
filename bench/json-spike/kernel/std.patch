@@ -1,0 +1,129 @@
+diff --git a/crates/cheby_mir/src/never_raise.rs b/crates/cheby_mir/src/never_raise.rs
+index a9cebb42..2dd2db73 100644
+--- a/crates/cheby_mir/src/never_raise.rs
++++ b/crates/cheby_mir/src/never_raise.rs
+@@ -22,6 +22,7 @@ pub const NEVER_RAISE_KERNELS: &[&str] = &[
+     "cheby_bytes_json_plain_end",
+     "cheby_bytes_length",
+     "cheby_bytes_read_i8",
++    "cheby_string_equals_byte_range",
+     "cheby_io_eprint",
+     "cheby_io_eprintln",
+     "cheby_io_print",
+diff --git a/crates/cheby_runtime/src/text/kernels.rs b/crates/cheby_runtime/src/text/kernels.rs
+index 6babb34b..8ce2b3c7 100644
+--- a/crates/cheby_runtime/src/text/kernels.rs
++++ b/crates/cheby_runtime/src/text/kernels.rs
+@@ -797,6 +797,25 @@ pub(crate) unsafe extern "C" fn cheby_string_from_byte_range(
+     })
+ }
+ 
++/// `string::equals_byte_range`, for the spike of F3.1 only: whether the
++/// bytes of `data` from `start` to `end` are the UTF-8 of `text`.
++///
++/// # Safety
++///
++/// `text` is a live `String` and `data` a live `Bytes`, both borrowed.
++#[unsafe(no_mangle)]
++pub(crate) unsafe extern "C" fn cheby_string_equals_byte_range(
++    text: Word,
++    data: Word,
++    start: i64,
++    end: i64,
++) -> bool {
++    // SAFETY: forwarded from the caller.
++    let (text, all) = unsafe { (arg(text), values::bytes_of(data)) };
++    let (start, end) = (clamp(start, all.len()), clamp(end, all.len()));
++    all.get(start..end) == Some(text.as_bytes())
++}
++
+ /// `Ok(value)` of an owned value, which is released if the `Ok` cannot be
+ /// allocated.
+ fn ok_owned(value: Word) -> Word {
+@@ -860,7 +879,7 @@ pub(super) type Entry = (
+     reason = "taking the address of a function needs an `as` cast"
+ )]
+ #[expect(clippy::too_many_lines, reason = "one table row per kernel")]
+-pub(super) fn all() -> [Entry; 30] {
++pub(super) fn all() -> [Entry; 31] {
+     const W: &str = "Word";
+     [
+         (
+@@ -1026,6 +1045,12 @@ pub(super) fn all() -> [Entry; 30] {
+             &[W, "i64", "i64"],
+             W,
+         ),
++        (
++            "cheby_string_equals_byte_range",
++            cheby_string_equals_byte_range as *const u8,
++            &[W, W, "i64", "i64"],
++            "bool",
++        ),
+         (
+             "cheby_string_to_code_point_values",
+             cheby_string_to_code_point_values as *const u8,
+diff --git a/crates/cheby_runtime/src/unwind/mod.rs b/crates/cheby_runtime/src/unwind/mod.rs
+index 54b8d858..206e1a66 100644
+--- a/crates/cheby_runtime/src/unwind/mod.rs
++++ b/crates/cheby_runtime/src/unwind/mod.rs
+@@ -1200,6 +1200,7 @@ mod tests {
+         ("text/kernels.rs", "cheby_string_length", READS),
+         ("text/kernels.rs", "cheby_string_grapheme_length", READS),
+         ("text/kernels.rs", "cheby_string_starts_with", READS),
++        ("text/kernels.rs", "cheby_string_equals_byte_range", READS),
+         ("text/kernels.rs", "cheby_string_ends_with", READS),
+         ("text/kernels.rs", "cheby_string_contains", READS),
+         ("text/kernels.rs", "cheby_rt_split_next", READS),
+diff --git a/std/bytes.cheby b/std/bytes.cheby
+index 4c4e2b1f..a500f161 100644
+--- a/std/bytes.cheby
++++ b/std/bytes.cheby
+@@ -87,7 +87,7 @@ pub fn get(data: Bytes, index: Int) -> Option<U8>
+ @external(native, "cheby_bytes_json_plain_end")
+ @external(js, "./bytes.mjs", "json_plain_end")
+ @std_clamped(from)
+-fn json_plain_end(data: Bytes, from: Int) -> Int
++pub fn json_plain_end(data: Bytes, from: Int) -> Int
+ 
+ test "json_plain_end finds the next quote, backslash or control byte" {
+   let data = from_string("ab\"c\\d\u{1}é")
+diff --git a/std/string.cheby b/std/string.cheby
+index dba85fd0..5b3257d4 100644
+--- a/std/string.cheby
++++ b/std/string.cheby
+@@ -460,7 +460,14 @@ test "from_bytes_lossy replaces maximal subparts and keeps a byte-order mark" {
+ @external(native, "cheby_string_from_byte_range")
+ @external(js, "./string.mjs", "from_byte_range")
+ @std_clamped(start, end)
+-fn from_byte_range(data: bytes::Bytes, start: Int, end: Int) -> String
++pub fn from_byte_range(data: bytes::Bytes, start: Int, end: Int) -> String
++
++/// Tells whether the bytes of `data` from `start` up to but not including
++/// `end` are the UTF-8 of `text`, without copying them. For the spike of
++/// F3.1 only (bench/json-spike).
++@external(native, "cheby_string_equals_byte_range")
++@external(js, "./string.mjs", "equals_byte_range")
++pub fn equals_byte_range(text: String, data: bytes::Bytes, start: Int, end: Int) -> Bool
+ 
+ test "from_byte_range decodes a clamped range of bytes" {
+   let data = bytes::from_string("abcdefgé")
+diff --git a/std/string.mjs b/std/string.mjs
+index 2bf20b05..6b0de801 100644
+--- a/std/string.mjs
++++ b/std/string.mjs
+@@ -156,6 +156,15 @@ export const from_bytes = (data) => {
+   return text === undefined ? $ErrNil : $ok(text);
+ };
+ 
++export const equals_byte_range = (text, data, start, end) => {
++  const bytes = new TextEncoder().encode(text);
++  if (start < 0 || end > data.n || end - start !== bytes.length) return false;
++  for (let k = 0; k < bytes.length; k++) {
++    if (data.u[data.s + start + k] !== bytes[k]) return false;
++  }
++  return true;
++};
++
+ export const from_byte_range = (data, start, end) => {
+   const { u, s, n } = data;
+   const from = start < 0 ? 0 : start;

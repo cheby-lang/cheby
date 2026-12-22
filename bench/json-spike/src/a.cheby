@@ -1,0 +1,639 @@
+//! Prototype A of the spike F3.1: today's decoders, built with `use`
+//! through `field`, `optional_field` and `then`, reading the text in one
+//! pass (D-2566). It streams instead of probing the chain (D-2872).
+//!
+//! A decoder of an object is a chain: each `field` asks for one member and
+//! hands its value to the rest of the chain. The chain runs while the object
+//! is read. When the member a field asks for is the next one in the text,
+//! its value is decoded where it stands. A member the chain has not asked
+//! for yet is passed over, and its key and the offset of its value are kept,
+//! so a later field decodes it from there. A member the chain never asks for
+//! is skipped. The chain asks for the members in the order its source
+//! names them, so an object written in that order is read once, member by
+//! member, and nothing is kept.
+//!
+//! A key that repeats a member already given to the chain means that the
+//! chain got the wrong occurrence, since the last one wins (D-2565). The
+//! object is then read again: every member is kept first, and the chain
+//! runs over them. `parse_spans` reads every object that way, which is
+//! what the design of D-2566 costs when nothing comes in the chain's order,
+//! and which needs no probe: a field that depends on an earlier value asks
+//! for its member like any other.
+//!
+//! Errors and placeholders follow D-322, D-401, D-404 and D-2564, as in
+//! `std::json::decode`, and `then` reports only its decoder's errors when
+//! that fails (D-405).
+
+// The module has a function named `int`, so it imports `std::int` under
+// another name (§7.5.1, D-062).
+import std::bytes
+import std::int as ints
+import std::json
+
+import json_spike::prim
+import json_spike::scan
+
+/// A decoder of a `T`. `Whole` reads a value of any kind at an offset.
+/// `Chain` is a step of a chain over the members of an object: it runs on
+/// the state of the object being read.
+pub type Decoder<T> {
+  Whole(fn(Source, Int) -> scan::Got<T>),
+  Chain(fn(Members) -> Step<T>),
+}
+
+/// The text being decoded, and whether every object is read through kept
+/// members (`parse_spans`).
+pub type Source {
+  data: bytes::Bytes,
+  spans: Bool,
+}
+
+/// What a step of a chain gives: its value and the state of the object.
+pub type Step<T> {
+  value: T,
+  members: Members,
+}
+
+/// The state of the object a chain runs on.
+pub type Members {
+  source: Source,
+  /// The offset of the object's `{`, or of the value that is not an object.
+  start: Int,
+  /// Whether the value is an object, and its kind when it is not one.
+  object: Bool,
+  kind: String,
+  /// Where the reading of members goes on: just after the `{` or after
+  /// the last value read, or -1 once the `}` is read.
+  at: Int,
+  /// Whether a member was read already.
+  begun: Bool,
+  /// The offset after the value, once the `}` is read.
+  end: Int,
+  /// The members passed over.
+  kept: List<Kept>,
+  /// The names of the members given to the chain while some were unread.
+  taken: List<String>,
+  /// The offset of the value of the member just found, or -1.
+  here: Int,
+  /// Whether the member just found was read from the text, not from `kept`.
+  streamed: Bool,
+  /// A key repeated a member given to the chain.
+  again: Bool,
+  /// The offset of a syntax error, or -1.
+  broken: Int,
+  errors: scan::Errors,
+}
+
+/// A member passed over: its key, as the range of its bytes in the text,
+/// or as its text with `start` -1 when it has an escape, and the offset of
+/// its value.
+type Kept {
+  start: Int,
+  end: Int,
+  text: String,
+  value_at: Int,
+}
+
+/// Decodes `text` with `decoder`, as `json::parse` does.
+pub fn parse<T>(text: String, decoder: Decoder<T>) -> Result<T, json::Error> {
+  let data = bytes::from_string(text)
+  scan::finish(data, run(decoder, Source { data, spans: False }, 0))
+}
+
+/// Decodes `text` with `decoder`, keeping every member of every object
+/// before its chain runs.
+pub fn parse_spans<T>(text: String, decoder: Decoder<T>) -> Result<T, json::Error> {
+  let data = bytes::from_string(text)
+  scan::finish(data, run(decoder, Source { data, spans: True }, 0))
+}
+
+/// Runs `decoder` on the value at `i`.
+priv fn run<T>(decoder: Decoder<T>, source: Source, i: Int) -> scan::Got<T> {
+  case decoder {
+    Whole(read) => read(source, i)
+    Chain(chain) => open(chain, source, i)
+  }
+}
+
+/// Runs `chain` on the value at `i`: the members of an object, or a value
+/// of another kind, whose fields are all mismatches.
+priv fn open<T>(chain: fn(Members) -> Step<T>, source: Source, i: Int) -> scan::Got<T> {
+  let data = source.data
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => case source.spans {
+      False => stream(chain, source, j)
+      True => by_spans(chain, source, j)
+    }
+    _ => {
+      let end = scan::skip(data, j)
+      let kind = case end < 0 {
+        True => "Null"
+        False => scan::kind_at(data, j)
+      }
+      let step = chain(fresh(source, j, False, kind, -1, end))
+      scan::Got { value: step.value, errors: step.members.errors, at: end }
+    }
+  }
+}
+
+/// The state of a value at `start` before its chain runs.
+priv fn fresh(
+  source: Source,
+  start: Int,
+  object: Bool,
+  kind: String,
+  at: Int,
+  end: Int,
+) -> Members {
+  Members {
+    source,
+    start,
+    object,
+    kind,
+    at,
+    begun: False,
+    end,
+    kept: [],
+    taken: [],
+    here: -1,
+    streamed: False,
+    again: False,
+    broken: -1,
+    errors: scan::NoErrors,
+  }
+}
+
+/// Runs `chain` on the object whose `{` is at `j`, reading its members as
+/// the chain asks for them, then reads the rest of the object. A repeated
+/// member reads the object again through `by_spans`.
+priv fn stream<T>(chain: fn(Members) -> Step<T>, source: Source, j: Int) -> scan::Got<T> {
+  let step = chain(fresh(source, j, True, "Object", j + 1, -1))
+  let done = gather(step.members, False)
+  case {
+    done.broken >= 0 => scan::Got {
+      value: step.value,
+      errors: scan::NoErrors,
+      at: scan::fault(done.broken),
+    }
+    done.again => by_spans(chain, source, j)
+    _ => scan::Got { value: step.value, errors: done.errors, at: done.end }
+  }
+}
+
+/// Runs `chain` on the object whose `{` is at `j` once every member is kept.
+priv fn by_spans<T>(chain: fn(Members) -> Step<T>, source: Source, j: Int) -> scan::Got<T> {
+  let all = gather(fresh(source, j, True, "Object", j + 1, -1), True)
+  case all.broken >= 0 {
+    True => {
+      let step = chain(fresh(source, j, False, "Null", -1, -1))
+      scan::Got { value: step.value, errors: scan::NoErrors, at: scan::fault(all.broken) }
+    }
+    False => {
+      let step = chain(all)
+      scan::Got { value: step.value, errors: step.members.errors, at: all.end }
+    }
+  }
+}
+
+/// Reads the members left up to the `}`, keeping them when `keep` is
+/// `True`, and notes a key that repeats a member given to the chain.
+priv fn gather(members: Members, keep: Bool) -> Members {
+  case members.at < 0 || members.broken >= 0 {
+    True => members
+    False => {
+      let data = members.source.data
+      let key_at = separator(data, members.at, members.begun)
+      case {
+        key_at == -1 => {
+          let close = scan::space(data, members.at)
+          Members { ..members, at: -1, end: close + 1 }
+        }
+        key_at < -1 => Members { ..members, at: -1, broken: -2 - key_at }
+        _ => {
+          let plain = prim::plain_end(data, key_at + 1)
+          case bytes::get(data, plain) {
+            Some(0x22) => gather_key(
+              members,
+              keep,
+              key_at + 1,
+              plain,
+              "",
+              scan::colon(data, plain + 1),
+            )
+            _ => {
+              let key = scan::read_string(data, key_at)
+              gather_key(members, keep, -1, -1, key.value, value_offset(data, key.at))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Goes on with `gather` after the key from `start` to `end`, or `text`
+/// for a key with an escape, whose value is at `value_at`.
+priv fn gather_key(
+  members: Members,
+  keep: Bool,
+  start: Int,
+  end: Int,
+  text: String,
+  value_at: Int,
+) -> Members {
+  let data = members.source.data
+  let after = case value_at < 0 {
+    True => value_at
+    False => scan::skip(data, value_at)
+  }
+  case after < 0 {
+    True => Members { ..members, at: -1, broken: -1 - after }
+    False => {
+      let again = members.again || taken_has(members.taken, data, start, end, text)
+      let kept = case keep {
+        True => [..members.kept, Kept { start, end, text, value_at }]
+        False => members.kept
+      }
+      gather(Members { ..members, at: after, begun: True, kept, again }, keep)
+    }
+  }
+}
+
+/// The offset of a member's value, after its key ends at `after`, or a fault.
+priv fn value_offset(data: bytes::Bytes, after: Int) -> Int {
+  case after < 0 {
+    True => after
+    False => scan::colon(data, after)
+  }
+}
+
+/// Reads what comes after the last value, or after the `{`, at `at`: the
+/// offset of the next key, -1 for the `}`, or `-2 - offset` of a syntax
+/// error.
+priv fn separator(data: bytes::Bytes, at: Int, begun: Bool) -> Int {
+  let k = scan::space(data, at)
+  case bytes::get(data, k) {
+    Some(0x7D) => -1
+    Some(0x2C) when begun => {
+      let key_at = scan::space(data, k + 1)
+      case bytes::get(data, key_at) {
+        Some(0x22) => key_at
+        _ => -2 - key_at
+      }
+    }
+    Some(0x22) when !begun => k
+    _ => -2 - k
+  }
+}
+
+/// Tells whether the key from `start` to `end` in the text, or `text`
+/// when `start` is -1, is `name`. A plain key is compared in place.
+priv fn key_is(data: bytes::Bytes, start: Int, end: Int, text: String, name: String) -> Bool {
+  case start < 0 {
+    True => text == name
+    False => prim::key_is(data, start, end, name)
+  }
+}
+
+/// Tells whether a member given to the chain has the key from `start` to
+/// `end`, or `text`.
+priv fn taken_has(
+  taken: List<String>,
+  data: bytes::Bytes,
+  start: Int,
+  end: Int,
+  text: String,
+) -> Bool {
+  case taken {
+    [] => False
+    [name, ..rest] => key_is(data, start, end, text, name)
+      || taken_has(rest, data, start, end, text)
+  }
+}
+
+/// Finds the member `name` for a field: among the kept members, the last
+/// one with that key, or else in the text after them. It sets `here` to
+/// the offset of its value, or to -1 when there is none.
+priv fn find(members: Members, name: String) -> Members {
+  let found = search(members.kept, members.source.data, name)
+  case found >= 0 {
+    True => {
+      let taken = case members.at >= 0 {
+        True => [..members.taken, name]
+        False => members.taken
+      }
+      Members { ..members, here: found, streamed: False, taken }
+    }
+    False => case members.at >= 0 && members.broken < 0 {
+      True => scan_for(members, name)
+      False => Members { ..members, here: -1, streamed: False }
+    }
+  }
+}
+
+/// The offset of the value of the last kept member `name`, or -1.
+priv fn search(kept: List<Kept>, data: bytes::Bytes, name: String) -> Int {
+  case kept {
+    [] => -1
+    [.., last] when key_is(data, last.start, last.end, last.text, name) => last.value_at
+    [..front, _] => search(front, data, name)
+  }
+}
+
+/// Reads members from `at` until the member `name`, keeping the ones
+/// before it, and stops at its value.
+priv fn scan_for(members: Members, name: String) -> Members {
+  let data = members.source.data
+  let key_at = separator(data, members.at, members.begun)
+  case {
+    key_at == -1 => {
+      let close = scan::space(data, members.at)
+      Members { ..members, at: -1, end: close + 1, here: -1, streamed: False }
+    }
+    key_at < -1 => Members { ..members, at: -1, broken: -2 - key_at, here: -1, streamed: False }
+    _ => {
+      let plain = prim::plain_end(data, key_at + 1)
+      case bytes::get(data, plain) {
+        Some(0x22) => scan_key(members, name, key_at + 1, plain, "", scan::colon(data, plain + 1))
+        _ => {
+          let key = scan::read_string(data, key_at)
+          scan_key(members, name, -1, -1, key.value, value_offset(data, key.at))
+        }
+      }
+    }
+  }
+}
+
+/// Goes on with `scan_for` after the key from `start` to `end`, or `text`
+/// for a key with an escape, whose value is at `value_at`.
+priv fn scan_key(
+  members: Members,
+  name: String,
+  start: Int,
+  end: Int,
+  text: String,
+  value_at: Int,
+) -> Members {
+  let data = members.source.data
+  case value_at < 0 {
+    True => Members { ..members, at: -1, broken: -1 - value_at, here: -1, streamed: False }
+    False => case key_is(data, start, end, text, name) {
+      True => {
+        let taken = [..members.taken, name]
+        Members { ..members, here: value_at, streamed: True, taken }
+      }
+      False => {
+        let after = scan::skip(data, value_at)
+        case after < 0 {
+          True => Members { ..members, at: -1, broken: -1 - after, here: -1, streamed: False }
+          False => {
+            let again = members.again || taken_has(members.taken, data, start, end, text)
+            let kept = [..members.kept, Kept { start, end, text, value_at }]
+            scan_for(Members { ..members, at: after, begun: True, kept, again }, name)
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Goes on after a field decoded the member it found, whose value ended at
+/// `after`.
+priv fn resume(members: Members, after: Int) -> Members {
+  case after < 0 {
+    True => Members { ..members, at: -1, broken: -1 - after }
+    False => case members.streamed {
+      True => Members { ..members, at: after, begun: True, streamed: False }
+      False => members
+    }
+  }
+}
+
+/// Runs `decoder` as the next step of a chain: a chain goes on with the
+/// same object, and any other decoder reads the whole value again.
+priv fn go_on<T>(decoder: Decoder<T>, members: Members) -> Step<T> {
+  case decoder {
+    Chain(chain) => chain(members)
+    Whole(read) => {
+      let got = read(members.source, members.start)
+      let errors = scan::both(members.errors, got.errors)
+      Step { value: got.value, members: Members { ..members, errors } }
+    }
+  }
+}
+
+/// What `decoder` gives for a member that is missing: its result on `null`,
+/// with its errors dropped (D-401).
+priv fn missing_value<T>(decoder: Decoder<T>) -> T {
+  let got = run(decoder, Source { data: bytes::from_string("null"), spans: False }, 0)
+  got.value
+}
+
+// Chains
+
+/// Decodes the last member `name` of the object with `decoder`, then goes
+/// on with the decoder `next` returns.
+pub fn field<T, U>(name: String, decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> {
+  Chain(fn(members) {
+    case members.object {
+      False => {
+        let errors = scan::both(members.errors, scan::Mismatch("Object", members.kind))
+        go_on(next(missing_value(decoder)), Members { ..members, errors })
+      }
+      True => {
+        let found = find(members, name)
+        case found.here < 0 {
+          True => {
+            let missing = scan::Under(name, scan::Mismatch("Field", "Nothing"))
+            let errors = scan::both(found.errors, missing)
+            go_on(next(missing_value(decoder)), Members { ..found, errors })
+          }
+          False => {
+            let got = run(decoder, found.source, found.here)
+            let moved = resume(found, got.at)
+            let errors = scan::both(moved.errors, scan::under(name, got.errors))
+            go_on(next(got.value), Members { ..moved, errors })
+          }
+        }
+      }
+    }
+  })
+}
+
+/// Like `field`, but a missing member gives `default` and no error.
+pub fn optional_field<T, U>(
+  name: String,
+  default: T,
+  decoder: Decoder<T>,
+  next: fn(T) -> Decoder<U>,
+) -> Decoder<U> {
+  Chain(fn(members) {
+    case members.object {
+      False => {
+        let errors = scan::both(members.errors, scan::Mismatch("Object", members.kind))
+        go_on(next(default), Members { ..members, errors })
+      }
+      True => {
+        let found = find(members, name)
+        case found.here < 0 {
+          True => go_on(next(default), found)
+          False => {
+            let got = run(decoder, found.source, found.here)
+            let moved = resume(found, got.at)
+            let errors = scan::both(moved.errors, scan::under(name, got.errors))
+            go_on(next(got.value), Members { ..moved, errors })
+          }
+        }
+      }
+    }
+  })
+}
+
+/// Decodes the value with `decoder`, then with the decoder `next` returns.
+/// When `decoder` fails, only its errors are reported (D-405).
+pub fn then<T, U>(decoder: Decoder<T>, next: fn(T) -> Decoder<U>) -> Decoder<U> {
+  Chain(fn(members) {
+    let before = members.errors
+    let first = go_on(decoder, Members { ..members, errors: scan::NoErrors })
+    let first_errors = first.members.errors
+    let rest = go_on(next(first.value), Members { ..first.members, errors: scan::NoErrors })
+    let errors = case first_errors {
+      scan::NoErrors => rest.members.errors
+      _ => first_errors
+    }
+    Step {
+      value: rest.value,
+      members: Members { ..rest.members, errors: scan::both(before, errors) },
+    }
+  })
+}
+
+/// A decoder that gives `value`.
+pub fn success<T>(value: T) -> Decoder<T> {
+  Chain(fn(members) { Step { value, members } })
+}
+
+/// A decoder that fails with `expected` and goes on with `placeholder`.
+pub fn failure<T>(placeholder: T, expected: String) -> Decoder<T> {
+  Chain(fn(members) {
+    let errors = scan::both(members.errors, scan::Mismatch(expected, members.kind))
+    Step { value: placeholder, members: Members { ..members, errors } }
+  })
+}
+
+/// Applies `f` to what `decoder` gives.
+pub fn map<T, U>(decoder: Decoder<T>, f: fn(T) -> U) -> Decoder<U> {
+  case decoder {
+    Whole(read) => Whole(fn(source, i) {
+      let got = read(source, i)
+      scan::Got { value: f(got.value), errors: got.errors, at: got.at }
+    })
+    Chain(chain) => Chain(fn(members) {
+      let step = chain(members)
+      Step { value: f(step.value), members: step.members }
+    })
+  }
+}
+
+// Primitive decoders
+
+/// Decodes an `Int`. The placeholder is `0`.
+pub fn int() -> Decoder<Int> {
+  Whole(read_int)
+}
+
+priv fn read_int(source: Source, i: Int) -> scan::Got<Int> {
+  scan::read_int(source.data, i)
+}
+
+/// Decodes a `String`. The placeholder is `""`.
+pub fn string() -> Decoder<String> {
+  Whole(read_string)
+}
+
+priv fn read_string(source: Source, i: Int) -> scan::Got<String> {
+  scan::read_string(source.data, i)
+}
+
+/// Decodes a `Bool`. The placeholder is `False`.
+pub fn bool() -> Decoder<Bool> {
+  Whole(read_bool)
+}
+
+priv fn read_bool(source: Source, i: Int) -> scan::Got<Bool> {
+  scan::read_bool(source.data, i)
+}
+
+/// Decodes any number as a `Float` (D-402). The placeholder is `0.0`.
+pub fn float() -> Decoder<Float> {
+  Whole(read_float)
+}
+
+priv fn read_float(source: Source, i: Int) -> scan::Got<Float> {
+  scan::read_float(source.data, i)
+}
+
+/// Decodes `null` as `None` and any other value with `decoder`.
+pub fn optional<T>(decoder: Decoder<T>) -> Decoder<Option<T>> {
+  Whole(fn(source, i) {
+    case scan::is_null(source.data, i) {
+      True => scan::Got { value: None, errors: scan::NoErrors, at: scan::skip(source.data, i) }
+      False => {
+        let got = run(decoder, source, i)
+        scan::Got { value: Some(got.value), errors: got.errors, at: got.at }
+      }
+    }
+  })
+}
+
+/// Decodes an array, each element with `decoder`. The placeholder is `[]`.
+pub fn list<T>(decoder: Decoder<T>) -> Decoder<List<T>> {
+  Whole(fn(source, i) {
+    let data = source.data
+    let j = scan::space(data, i)
+    case bytes::get(data, j) {
+      Some(0x5B) => {
+        let first = scan::space(data, j + 1)
+        case bytes::get(data, first) {
+          Some(0x5D) => scan::Got { value: [], errors: scan::NoErrors, at: first + 1 }
+          _ => items(decoder, source, first, 0, [], scan::NoErrors)
+        }
+      }
+      _ => scan::mismatch("Array", [], data, j)
+    }
+  })
+}
+
+/// Reads the elements of an array from the one at `i`, the `index`th.
+priv fn items<T>(
+  decoder: Decoder<T>,
+  source: Source,
+  i: Int,
+  index: Int,
+  done: List<T>,
+  found: scan::Errors,
+) -> scan::Got<List<T>> {
+  let got = run(decoder, source, i)
+  case got.at < 0 {
+    True => scan::Got { value: [], errors: scan::NoErrors, at: got.at }
+    False => {
+      let more = case got.errors {
+        scan::NoErrors => found
+        errors => scan::both(found, scan::Under(ints::show(index), errors))
+      }
+      let k = scan::space(source.data, got.at)
+      case bytes::get(source.data, k) {
+        Some(0x2C) => items(decoder, source, k + 1, index + 1, [..done, got.value], more)
+        Some(0x5D) => scan::Got { value: [..done, got.value], errors: more, at: k + 1 }
+        _ => scan::Got { value: [], errors: scan::NoErrors, at: scan::fault(k) }
+      }
+    }
+  }
+}
+
+/// Decodes `document` by writing it as text first: `decode_value` through
+/// text, for decoders that read only text.
+pub fn decode_value<T>(document: json::Value, decoder: Decoder<T>) -> Result<T, json::Error> {
+  parse(json::to_string(document), decoder)
+}
