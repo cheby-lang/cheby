@@ -850,3 +850,38 @@ fn main() {
     );
     assert_eq!(status, Some(0));
 }
+
+/// A product of two unknowns at the strict level ends on the solver's limit
+/// of steps, not on the guard of time: `n * n` may overflow, and the prover
+/// says so at once on any machine (D-2879).
+// @decisions: D-2348, D-2879
+#[test]
+fn nonlinear_arithmetic_ends_on_the_limit_of_steps() {
+    let main = "//! Squares.
+
+fn square(n: Int) -> Int {
+  n * n
+}
+
+fn main() {
+  let _ = square(3)
+}
+";
+    let table = format!("{VERIFIED}level = \"strict\"\n");
+    let package = package(&table, &[("main.cheby", main)]);
+    let started = std::time::Instant::now();
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.starts_with("error[E0090]: arithmetic in `square` may overflow `Int`\n"),
+        "{stderr}"
+    );
+    assert!(stdout.contains("1 disproved, 0 not proved"), "{stdout}");
+}

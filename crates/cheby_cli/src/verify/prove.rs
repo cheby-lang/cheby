@@ -128,17 +128,17 @@ fn outcome(z3: &Path, obligation: &Obligation, ctors: &FxHashMap<String, CtorVie
         }
         "unknown" => Outcome::Unknown("the solver reached its limit".to_owned()),
         "timeout" => Outcome::Unknown(format!(
-            "the solver ran for {TIME_LIMIT} seconds, a limit that only stops a query on which it \
-             does not count its steps"
+            "the solver ran for {TIME_LIMIT} seconds without reaching its limit of steps, which \
+             only a fault of the solver can cause"
         )),
         other => Outcome::Unknown(format!("the solver answered `{}`", other.escape_debug())),
     }
 }
 
 /// Runs the solver on `query` and returns what it printed.
-/// The seconds after which Z3 stops a query whatever its steps: Z3 does not
-/// count the steps of every procedure, of nonlinear arithmetic among them,
-/// and without it such a query can run for hours (D-2844).
+/// The seconds after which Z3 stops a query whatever its steps. Every
+/// procedure the queries let Z3 use counts its steps (D-2879), so only a
+/// fault of the solver reaches this guard, and its answer is never a proof.
 const TIME_LIMIT: u32 = 60;
 
 fn solve(z3: &Path, query: &str) -> Result<String, String> {

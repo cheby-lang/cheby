@@ -5336,3 +5336,15 @@ Open:
 - None. F4 builds this session, and reads D-2567's goal on the reference runner.
 
 Plan: the decision table of `docs/plan/README.md`. Stdlib: `json.md` and `json/decode.md` change with F4 (OQ-json-1). Spec: §13.11.1 changes with F4. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-22: Proofs that do not depend on the machine
+
+Goal: make every answer of `cheby verify` the same on every machine before the proof file records them (D-2348). The user delegated the choice.
+
+- **D-2879 The solver uses only procedures that count their steps**: Every query turns off Z3's nlsat procedure with `(set-option :smt.arith.nl.nra false)`, so nonlinear arithmetic is left to the incremental linearization, which counts its steps, and the limit of 10,000,000 steps ends every query. The 60 seconds of D-2844 stay only as a guard against a fault of the solver: an obligation that reaches them is not proved, `cheby.proofs` never records it, and `--check` fails on it with a message that names the guard. Why: nlsat does not count its steps, so with it a query of `n * n` either proved within 60 seconds or did not, depending on the machine's speed and load, and a proof file read by every build and checked in CI must not hold such an answer. Measured on Z3 5.5.0: example 025's `n * n` at the strict level ran into the 60 seconds with nlsat and is disproved in under a second without it, every test of `cheby verify` gives the same answers, and `n * n >= 0` and `n * n > n` for `n >= 2` still prove. Rejected: keeping the time limit, which breaks D-2348; a longer one, which only moves the machine-dependent edge; and recording how long a proof took, which still lets two machines disagree. Refines D-2844.
+
+Open:
+
+- F16 writes the proof file with this rule, and F21's tests change the solver's options to bring a check back.
+
+Plan: F14 and F16 in `docs/plan/m6-v1.md`. Spec: §13.14. Tree-sitter: no change. No new diagnostic code.

@@ -750,6 +750,10 @@ impl<'p> Encoder<'p> {
                 let _ = writeln!(text, "(set-option :random-seed 0)");
                 let _ = writeln!(text, "(set-option :smt.random_seed 0)");
                 let _ = writeln!(text, "(set-option :rlimit {RLIMIT})");
+                // Z3's nlsat does not count its steps, so it could prove on a
+                // fast machine what a slow one stops: nonlinear arithmetic is
+                // left to the linearization that counts them (D-2879).
+                let _ = writeln!(text, "(set-option :smt.arith.nl.nra false)");
                 let _ = writeln!(text, "(set-option :produce-models true)");
                 text.push_str(PRELUDE);
                 text.push_str(&sorts);

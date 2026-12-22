@@ -870,6 +870,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2876    | F3.2: every decoder also reads a `json::Value`, and `json::decode_value` uses it                                 |
 | D-2877    | F3.2: `object8` is the largest, and `decode::map2` joins the object decoders of a larger record                  |
 | D-2878    | F3.2: "Generate JSON functions" writes object decoders                                                           |
+| D-2879 | `cheby verify` turns off Z3's nlsat, so every query ends on its limit of steps, and a time limit only guards against a fault |
 
 ## Open questions
 
