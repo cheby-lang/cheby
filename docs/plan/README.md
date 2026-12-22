@@ -857,6 +857,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2832    | H6: a decision of a feature a later package builds stays in the gap for that package                             |
 | D-2839    | A failed check's message after `as` may call any function; `result::expect` shows the error again                |
 | D-2840    | F12.1: function values wrapped at external parameters and in `Map` and `Set`, and data rebuilt in constant stack |
+| D-2871    | F3.1: the decoder spike is `bench/json-spike`, a package outside std, run in interleaved rounds against Rust     |
+| D-2874    | F3.2: the decoders list their fields, `decode::object1` to `decode::object8`; the `use` chain goes               |
+| D-2876    | F3.2: every decoder also reads a `json::Value`, and `json::decode_value` uses it                                 |
+| D-2877    | F3.2: `object8` is the largest, and `decode::map2` joins the object decoders of a larger record                  |
+| D-2878    | F3.2: "Generate JSON functions" writes object decoders                                                           |
 
 ## Open questions
 
