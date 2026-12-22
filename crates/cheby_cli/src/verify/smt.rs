@@ -164,12 +164,29 @@ impl Sexp {
         }
     }
 
-    /// The list's items.
+    /// The value as a term of a new query, `None` for one the solver made
+    /// up, such as an element of a declared sort or an array.
     #[must_use]
-    pub(crate) fn list(&self) -> Option<&[Self]> {
+    pub(crate) fn restate(&self) -> Option<String> {
         match self {
-            Self::List(items) => Some(items),
-            Self::Atom(_) | Self::Str(_) => None,
+            Self::Atom(text) => {
+                if text.contains("!val!") || text == "lambda" || text == "as-array" {
+                    None
+                } else if !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "~!@$%^&*_-+=<>.?/#".contains(c))
+                {
+                    Some(text.clone())
+                } else {
+                    Some(sym(text))
+                }
+            }
+            Self::Str(text) => Some(string(text)),
+            Self::List(items) => {
+                let items: Option<Vec<String>> = items.iter().map(Self::restate).collect();
+                Some(format!("({})", items?.join(" ")))
+            }
         }
     }
 }
@@ -297,10 +314,41 @@ mod tests {
     fn output_parses_back() {
         let parsed = parse("sat\n((|port| (- 3))\n (s \"a\"\"b\\u{1b}\"))\n");
         assert_eq!(parsed.first().and_then(Sexp::atom), Some("sat"));
-        let pairs = parsed.get(1).and_then(Sexp::list).unwrap_or_default();
-        let first = pairs.first().and_then(Sexp::list).unwrap_or_default();
+        let Some(Sexp::List(pairs)) = parsed.get(1) else {
+            panic!("no pairs in {parsed:?}");
+        };
+        let Some(Sexp::List(first)) = pairs.first() else {
+            panic!("no first pair in {pairs:?}");
+        };
         assert_eq!(first.first().and_then(Sexp::atom), Some("port"));
-        let second = pairs.get(1).and_then(Sexp::list).unwrap_or_default();
+        assert_eq!(
+            first.get(1).and_then(Sexp::restate).as_deref(),
+            Some("(- 3)")
+        );
+        let Some(Sexp::List(second)) = pairs.get(1) else {
+            panic!("no second pair in {pairs:?}");
+        };
         assert_eq!(second.get(1), Some(&Sexp::Str("a\"b\u{1b}".to_owned())));
+    }
+
+    /// A value of the solver's answer is restated as a term of a new query,
+    /// but not an element of a declared sort (D-2852).
+    #[test]
+    fn values_are_restated() {
+        let parsed = parse("(|Option<Int>.Some| 3) |app::T!val!0| \"a\"");
+        let restated: Vec<Option<String>> = parsed.iter().map(Sexp::restate).collect();
+        assert_eq!(
+            restated,
+            [
+                Some("(Option<Int>.Some 3)".to_owned()),
+                None,
+                Some("\"a\"".to_owned())
+            ]
+        );
+        let quoted = parse("|app::geo::Point.Point|");
+        assert_eq!(
+            quoted.first().and_then(Sexp::restate).as_deref(),
+            Some("|app::geo::Point.Point|")
+        );
     }
 }

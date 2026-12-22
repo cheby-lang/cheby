@@ -556,8 +556,9 @@ fn main() {
         "error[E0090]: the measure of `loops` may not decrease at this call\n",
         "error[E0092]: `spins` is called in a contract, so it must terminate, and its recursion needs a `decreases` clause\n",
         "error[E0092]: `half` has a `requires` clause, so a verified module cannot use it as a value\n",
-        // `spins` is not a definition, so nothing shows `spins(0)`.
-        "error[E0090]: a precondition of `guarded` may fail: `spins(n)`\n",
+        // `spins` is not a definition, so nothing shows `spins(0)`, and
+        // the values that break the call rest on it (D-2852).
+        "error[E0091]: a precondition of `guarded` may fail: `spins(n)`\n",
     ] {
         assert!(stderr.contains(expected), "{expected}{stderr}");
     }
@@ -709,6 +710,64 @@ fn main() {
         "{stdout}"
     );
     assert!(stdout.contains("\n  let _ = wrong(None)\n"), "{stdout}");
+}
+
+/// Values that break an obligation only through a value the prover does
+/// not model are no disproof, and a counterexample is confirmed before it
+/// is printed (D-2852, D-2845).
+// @decisions: D-2852, D-2845
+#[test]
+fn a_counterexample_that_rests_on_an_unknown_value_is_not_a_disproof() {
+    let main = "//! Counterexamples.
+
+/// Counts down with no measure, so the prover knows nothing of its result.
+fn count(n: Int) -> Int {
+  case n {
+    0 => 0
+    _ => count(n - 1)
+  }
+}
+
+fn positive(n: Int) -> Int {
+  let m = count(n)
+  assert m > 0
+  m
+}
+
+fn small(n: Int) -> Int {
+  assert n < 10
+  n
+}
+
+fn main() {
+  let _ = positive(1)
+  let _ = small(1)
+}
+";
+    let package = package(VERIFIED, &[("main.cheby", main)]);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.contains("error[E0091]: an assertion in `positive` may fail: `m > 0`\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("the failure rests on a value the prover does not model"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("error[E0090]: an assertion in `small` may fail: `n < 10`\n"),
+        "{stderr}"
+    );
+    assert!(
+        stdout
+            .starts_with("verify `app` at the first level: 0 proved, 1 disproved, 1 not proved\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("test \"small is disproved\""), "{stdout}");
+    assert!(!stdout.contains("positive is disproved"), "{stdout}");
 }
 
 /// A precondition that cannot hold is an error, and nothing of the body is

@@ -19,13 +19,23 @@ use super::program::Program;
 use super::smt::{self, Sexp};
 use super::sorts::CtorView;
 
+/// The value of one input in a counterexample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Value {
+    /// The parameter's name.
+    pub(crate) name: String,
+    /// The literal the note shows, when Cheby can write the value.
+    pub(crate) shown: Option<String>,
+    /// The literal a test uses, when every target accepts it (D-2850).
+    pub(crate) portable: Option<String>,
+}
+
 /// What the solver said about one obligation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Proved,
-    /// The solver found values that break it: each input's name and, when
-    /// Cheby can write it, its value.
-    Disproved(Vec<(String, Option<String>)>),
+    /// The solver found values that break it, one for each input.
+    Disproved(Vec<Value>),
     /// Not proved within the limit, or not stated, with the reason.
     Unknown(String),
     /// A rule of verified modules that the code breaks.
@@ -104,17 +114,36 @@ fn outcome(z3: &Path, obligation: &Obligation, ctors: &FxHashMap<String, CtorVie
         "unsat" => Outcome::Proved,
         "sat" => {
             let model = lines.next().unwrap_or_default();
+            if let Some(confirm) = &obligation.confirm
+                && !confirmed(z3, confirm, model)
+            {
+                return Outcome::Unknown(
+                    "the solver found values that break it, but a run with them may not: the \
+                     failure rests on a value the prover does not model, such as a result that \
+                     only a contract describes"
+                        .to_owned(),
+                );
+            }
             Outcome::Disproved(values(model, &obligation.inputs, ctors))
         }
         "unknown" => Outcome::Unknown("the solver reached its limit".to_owned()),
+        "timeout" => Outcome::Unknown(format!(
+            "the solver ran for {TIME_LIMIT} seconds, a limit that only stops a query on which it \
+             does not count its steps"
+        )),
         other => Outcome::Unknown(format!("the solver answered `{}`", other.escape_debug())),
     }
 }
 
 /// Runs the solver on `query` and returns what it printed.
+/// The seconds after which Z3 stops a query whatever its steps: Z3 does not
+/// count the steps of every procedure, of nonlinear arithmetic among them,
+/// and without it such a query can run for hours (D-2844).
+const TIME_LIMIT: u32 = 60;
+
 fn solve(z3: &Path, query: &str) -> Result<String, String> {
     let mut child = Command::new(z3)
-        .args(["-smt2", "-in"])
+        .args(["-smt2", "-in", &format!("-T:{TIME_LIMIT}")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -130,34 +159,65 @@ fn solve(z3: &Path, query: &str) -> Result<String, String> {
 }
 
 /// The values of `inputs` in the model `text` that `get-value` printed.
-fn values(
-    text: &str,
-    inputs: &[Input],
-    ctors: &FxHashMap<String, CtorView>,
-) -> Vec<(String, Option<String>)> {
-    let parsed = smt::parse(text);
-    let mut found: FxHashMap<String, &Sexp> = FxHashMap::default();
-    if let Some(pairs) = parsed.first().and_then(Sexp::list) {
+/// Whether every run with the values of `model`, the inputs and the
+/// arguments of the closures around the check, reaches the check and fails
+/// it: `confirm` with those values is unsatisfiable. A value that cannot be
+/// restated, such as a function's, stays free (D-2852).
+fn confirmed(z3: &Path, confirm: &str, model: &str) -> bool {
+    let mut query = confirm.to_owned();
+    let mut found: Vec<(String, Sexp)> = pairs(model).into_iter().collect();
+    // The order of the hash map would change the query's text.
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, value) in found {
+        if let Some(value) = value.restate() {
+            let _ = writeln!(query, "(assert (= {} {value}))", smt::sym(&name));
+        }
+    }
+    query.push_str("(check-sat)\n");
+    solve(z3, &query).is_ok_and(|output| output.trim() == "unsat")
+}
+
+/// The pairs of a `get-value` answer, by the name of each constant.
+fn pairs(text: &str) -> FxHashMap<String, Sexp> {
+    let mut found = FxHashMap::default();
+    if let Some(Sexp::List(pairs)) = smt::parse(text).into_iter().next() {
         for pair in pairs {
-            if let Some([name, value]) = pair.list()
-                && let Some(name) = name.atom()
+            if let Sexp::List(mut pair) = pair
+                && pair.len() == 2
+                && let Some(value) = pair.pop()
+                && let Some(Sexp::Atom(name)) = pair.pop()
             {
-                found.insert(name.to_owned(), value);
+                found.insert(name, value);
             }
         }
     }
+    found
+}
+
+/// The values of `inputs` in the model `text` that `get-value` printed.
+fn values(text: &str, inputs: &[Input], ctors: &FxHashMap<String, CtorView>) -> Vec<Value> {
+    let found = pairs(text);
     inputs
         .iter()
         .map(|input| {
-            let raw = input.smt.trim_matches('|');
-            let value = found.get(raw).and_then(|v| literal(v, ctors));
-            (input.name.clone(), value)
+            let value = found.get(input.smt.trim_matches('|'));
+            Value {
+                name: input.name.clone(),
+                shown: value.and_then(|v| literal(v, ctors, false)),
+                portable: value.and_then(|v| literal(v, ctors, true)),
+            }
         })
         .collect()
 }
 
 /// `value` as a Cheby literal, or `None` when Cheby cannot write it.
-pub(crate) fn literal(value: &Sexp, ctors: &FxHashMap<String, CtorView>) -> Option<String> {
+/// The Cheby literal of `value`. A `portable` one is one that every target
+/// accepts, which an integer past JS's safe range is not (D-2850).
+pub(crate) fn literal(
+    value: &Sexp,
+    ctors: &FxHashMap<String, CtorView>,
+    portable: bool,
+) -> Option<String> {
     match value {
         Sexp::Str(text) => Some(string_literal(text)),
         Sexp::Atom(atom) => {
@@ -165,7 +225,7 @@ pub(crate) fn literal(value: &Sexp, ctors: &FxHashMap<String, CtorView>) -> Opti
                 return Some(atom.clone());
             }
             if let Ok(n) = atom.parse::<i128>() {
-                return writable(n).then(|| int_literal(n));
+                return (!portable || writable(n)).then(|| int_literal(n));
             }
             let view = ctors.get(atom.as_str())?;
             view.fields.is_empty().then(|| view.name.clone())
@@ -176,7 +236,7 @@ pub(crate) fn literal(value: &Sexp, ctors: &FxHashMap<String, CtorView>) -> Opti
                 Sexp::Atom(f) if f == "-" => {
                     let [n] = rest else { return None };
                     let n = n.atom()?.parse::<i128>().ok()?.checked_neg()?;
-                    writable(n).then(|| int_literal(n))
+                    (!portable || writable(n)).then(|| int_literal(n))
                 }
                 Sexp::Atom(f) if f == "fp" => float_literal(rest),
                 Sexp::Atom(f) if f == "_" => match rest.first().and_then(Sexp::atom) {
@@ -186,12 +246,12 @@ pub(crate) fn literal(value: &Sexp, ctors: &FxHashMap<String, CtorView>) -> Opti
                 },
                 Sexp::Atom(f) if f == "seq.unit" => {
                     let [elem] = rest else { return None };
-                    Some(format!("[{}]", literal(elem, ctors)?))
+                    Some(format!("[{}]", literal(elem, ctors, portable)?))
                 }
                 Sexp::Atom(f) if f == "seq.++" => {
                     let mut elems = Vec::new();
                     for part in rest {
-                        let text = literal(part, ctors)?;
+                        let text = literal(part, ctors, portable)?;
                         let inner = text.strip_prefix('[')?.strip_suffix(']')?;
                         if !inner.is_empty() {
                             elems.push(inner.to_owned());
@@ -206,7 +266,7 @@ pub(crate) fn literal(value: &Sexp, ctors: &FxHashMap<String, CtorView>) -> Opti
                     let view = ctors.get(f.as_str())?;
                     let mut fields = Vec::new();
                     for part in rest {
-                        fields.push(literal(part, ctors)?);
+                        fields.push(literal(part, ctors, portable)?);
                     }
                     Some(view.write(&fields))
                 }
@@ -317,13 +377,13 @@ fn float_literal(parts: &[Sexp]) -> Option<String> {
 /// break it (D-2547), or `None` when one of them cannot be written.
 pub(crate) fn test_block(
     function: &str,
-    values: &[(String, Option<String>)],
+    values: &[Value],
     ret: Ty,
     program: &Program<'_>,
 ) -> Option<String> {
     let mut args = Vec::new();
-    for (_, value) in values {
-        args.push(value.clone()?);
+    for value in values {
+        args.push(value.portable.clone()?);
     }
     let call = format!("{function}({})", args.join(", "));
     let is_nil = matches!(program.kind(ret), TyKind::Named { .. }) && ret == Ty::NIL;
@@ -351,9 +411,9 @@ pub(crate) fn diagnostic(obligation: &Obligation, outcome: &Outcome) -> Option<D
             if !values.is_empty() {
                 let shown: Vec<String> = values
                     .iter()
-                    .map(|(name, value)| match value {
-                        Some(value) => format!("{name} = {value}"),
-                        None => format!("{name} = a value Cheby cannot write"),
+                    .map(|v| match &v.shown {
+                        Some(value) => format!("{} = {value}", v.name),
+                        None => format!("{} = a value Cheby cannot write", v.name),
                     })
                     .collect();
                 d = d.with_note(format!("it fails with {}", shown.join(", ")));

@@ -164,6 +164,10 @@ pub(crate) struct Obligation {
     pub(crate) place: String,
     /// The query, or why it cannot be stated.
     pub(crate) query: Result<String, Unsupported>,
+    /// The query that confirms a counterexample once the values it names
+    /// are added: that every run with them reaches the check and fails it
+    /// (D-2852). `None` when the query cannot be stated.
+    pub(crate) confirm: Option<String>,
     /// The proved function's parameters, for a counterexample; empty when
     /// a test could not reach the obligation with them alone.
     pub(crate) inputs: Vec<Input>,
@@ -207,6 +211,8 @@ struct Pending {
     facts: usize,
     decls: usize,
     in_closure: bool,
+    /// The constants a counterexample fixes besides the inputs.
+    args: Vec<String>,
 }
 
 /// Where a `case`'s subject came from, for structural recursion: the index
@@ -308,6 +314,10 @@ pub(crate) struct Encoder<'p> {
     crossing: Option<Vec<Option<Refine>>>,
     /// How deep inside closures and local functions the encoder is.
     closure_depth: u32,
+    /// The parameters of the closures and local functions around the
+    /// current point, and the constants that say each was entered: what a
+    /// counterexample inside one fixes besides the inputs (D-2852).
+    args: Vec<String>,
     /// How many obligations of each word the function has, for places.
     counts: FxHashMap<&'static str, u32>,
     /// Whether the proved item is a function a test can call.
@@ -554,8 +564,13 @@ fn smaller_bindings(pat: &Pat, from: usize, inside: bool, out: &mut Origins) {
             rest,
             suffix,
         } => {
-            for p in prefix.iter().chain(rest.as_deref()).chain(suffix.iter()) {
+            for p in prefix.iter().chain(suffix.iter()) {
                 smaller_bindings(p, from, true, out);
+            }
+            // The rest is smaller only when an element is taken off.
+            if let Some(rest) = rest {
+                let smaller = inside || !prefix.is_empty() || !suffix.is_empty();
+                smaller_bindings(rest, from, smaller, out);
             }
         }
         PatKind::Tuple(pats) | PatKind::Or(pats) => {
@@ -682,6 +697,7 @@ pub(crate) fn obligations<'p>(
         undef: FxHashMap::default(),
         crossing: None,
         closure_depth: 0,
+        args: Vec::new(),
         counts: FxHashMap::default(),
         testable: f.check_of.is_none() && program.short_name(f.def) != "main",
         valid_preds: FxHashMap::default(),
@@ -705,6 +721,7 @@ pub(crate) fn obligations<'p>(
             facts: 0,
             decls: 0,
             in_closure: false,
+            args: Vec::new(),
         });
     }
     encoder.finish()
@@ -721,6 +738,7 @@ impl<'p> Encoder<'p> {
             let n = self.counts.entry(p.kind.word()).or_insert(0);
             *n = n.saturating_add(1);
             let place = format!("{} {} #{n}", self.owner, p.kind.word());
+            let mut confirm_query = None;
             let query = p.goal.map(|goal| {
                 let mut text = String::new();
                 let _ = writeln!(text, "(set-option :random-seed 0)");
@@ -736,13 +754,25 @@ impl<'p> Encoder<'p> {
                 for fact in self.facts.iter().take(p.facts) {
                     let _ = writeln!(text, "(assert {fact})");
                 }
+                let start = text.len();
                 for cond in &p.pc {
                     let _ = writeln!(text, "(assert {cond})");
                 }
                 let _ = writeln!(text, "(assert {})", not(&goal));
                 text.push_str("(check-sat)\n");
-                if !self.inputs.is_empty() && !p.in_closure {
-                    let names: Vec<&str> = self.inputs.iter().map(|i| i.smt.as_str()).collect();
+                // The same prefix, then that no run with the values of a
+                // counterexample avoids the failure (D-2852).
+                let mut confirm = text.get(..start).unwrap_or_default().to_owned();
+                let fails = and(&[and(&p.pc), not(&goal)]);
+                let _ = writeln!(confirm, "(assert {})", not(&fails));
+                confirm_query = Some(confirm);
+                let mut names: Vec<&str> = if p.in_closure {
+                    Vec::new()
+                } else {
+                    self.inputs.iter().map(|i| i.smt.as_str()).collect()
+                };
+                names.extend(p.args.iter().map(String::as_str));
+                if !names.is_empty() {
                     let _ = writeln!(text, "(get-value ({}))", names.join(" "));
                 }
                 text
@@ -755,6 +785,7 @@ impl<'p> Encoder<'p> {
                 span: p.span,
                 place,
                 query,
+                confirm: confirm_query,
                 inputs: if p.in_closure {
                     Vec::new()
                 } else {
@@ -1020,6 +1051,7 @@ impl<'p> Encoder<'p> {
             facts: self.facts.len(),
             decls: self.decls.len(),
             in_closure: self.closure_depth > 0,
+            args: self.args.clone(),
         });
     }
 
@@ -1039,6 +1071,7 @@ impl<'p> Encoder<'p> {
             facts: 0,
             decls: 0,
             in_closure: true,
+            args: Vec::new(),
         });
     }
 
@@ -1859,17 +1892,14 @@ impl<'p> Encoder<'p> {
                         return Ok(None);
                     }
                 }
-                Stmt::Assert { cond, message } => {
+                // A message is evaluated only once the check has failed, so
+                // the proof neither reads nor proves it (D-2839).
+                Stmt::Assert { cond, .. } => {
                     let Some(value) = self.expr(frame, *cond)? else {
                         return Ok(None);
                     };
                     let span = frame.expr(*cond)?.span;
-                    let text = match message {
-                        Some(m) => frame
-                            .expr(*m)
-                            .map_or_else(|_| String::new(), |e| self.program.source(e.span)),
-                        None => self.program.source(span),
-                    };
+                    let text = self.program.source(span);
                     self.obligation(
                         Kind::Assertion,
                         Ok(value.clone()),
@@ -2304,6 +2334,19 @@ impl<'p> Encoder<'p> {
         }
         match kind {
             SortKind::Int { width, signed, .. } => self.int_op(op, l, r, ty, width, signed, span),
+            SortKind::Float { double } if op == BinOpKind::Rem => {
+                let name = sym(if double {
+                    "float.rem.64"
+                } else {
+                    "float.rem.32"
+                });
+                if self.logic.insert(name.clone(), Logic::Done).is_none() {
+                    let sort = self.sorts.sort(ty)?;
+                    self.decls
+                        .push(format!("(declare-fun {name} ({sort} {sort}) {sort})"));
+                }
+                Ok(app(&name, &[l.to_owned(), r.to_owned()]))
+            }
             SortKind::Float { double } => Ok(float_op(op, l, r, double)),
             SortKind::Bool => Ok(match op {
                 BinOpKind::Lt => and(&[not(l), r.to_owned()]),
@@ -2388,7 +2431,9 @@ impl<'p> Encoder<'p> {
                     "int.xor"
                 };
                 let f = self.int_fn(&format!("{name}.{width}.{signed}"));
-                app(&f, &args)
+                // Only an `Int` on JS can leave its range (§5.4.6).
+                let may_overflow = self.level == Level::Strict(Target::Js) && ty == Ty::INT;
+                return Ok(self.unmodelled(app(&f, &args), ty, may_overflow, span));
             }
             BinOpKind::Shl | BinOpKind::Shr => {
                 let in_range = and(&[format!("(<= 0 {r})"), format!("(< {r} {width})")]);
@@ -2411,7 +2456,8 @@ impl<'p> Encoder<'p> {
                             "int.shr"
                         };
                         let f = self.int_fn(&format!("{name}.{width}.{signed}"));
-                        app(&f, &args)
+                        let may_overflow = op == BinOpKind::Shl;
+                        return Ok(self.unmodelled(app(&f, &args), ty, may_overflow, span));
                     }
                 }
             }
@@ -2420,6 +2466,31 @@ impl<'p> Encoder<'p> {
             }
         };
         Ok(self.in_range(term, ty, span))
+    }
+
+    /// `term`, an integer operation the prover does not model: at the strict
+    /// level an obligation that it stays in range, which cannot be stated
+    /// when `may_overflow`, and after it the fact that it did.
+    fn unmodelled(&mut self, term: String, ty: Ty, may_overflow: bool, span: Span) -> String {
+        if let Some((lo, hi)) = self.range(ty) {
+            if may_overflow && matches!(self.level, Level::Strict(_)) {
+                let shown = self.sorts.display(ty);
+                self.obligation(
+                    Kind::Overflow,
+                    Err(Unsupported(
+                        "the prover does not model this operator's bits".to_owned(),
+                    )),
+                    span,
+                    format!("arithmetic in `{}` may overflow `{shown}`", self.short()),
+                    "this may overflow".to_owned(),
+                );
+            }
+            self.assume(and(&[
+                format!("(<= {} {term})", smt::int(lo)),
+                format!("(<= {term} {})", smt::int(hi)),
+            ]));
+        }
+        term
     }
 
     /// An unknown function of two integers.
@@ -2563,13 +2634,20 @@ impl<'p> Encoder<'p> {
         }
     }
 
-    /// Whether a value of `ty` holds a float inside it, whose `==` is not
-    /// the solver's equality of the whole (§3.3.2).
+    /// Whether `==` on `ty` may differ from the solver's equality of the
+    /// whole: a float inside it, whose `==` is reflexive (§3.3.2), or a value
+    /// of an unknown sort, such as a `Map`, whose equal values the solver
+    /// may hold apart (D-2848).
     fn holds_float(&self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
         let program = self.program;
         match program.kind(ty) {
             TyKind::Named { def, args } => {
-                if *def == builtin::FLOAT || *def == builtin::F32 {
+                if *def == builtin::FLOAT
+                    || *def == builtin::F32
+                    || *def == builtin::MAP
+                    || *def == builtin::SET
+                    || super::sorts::is_external(program, *def)
+                {
                     return true;
                 }
                 if seen.contains(&ty) {
@@ -2595,11 +2673,8 @@ impl<'p> Encoder<'p> {
                 })
             }
             TyKind::Tuple(elems) => elems.iter().any(|&e| self.holds_float(e, seen)),
-            TyKind::Fn { .. }
-            | TyKind::Param(_)
-            | TyKind::Dyn { .. }
-            | TyKind::Never
-            | TyKind::Error => false,
+            TyKind::Fn { .. } | TyKind::Param(_) | TyKind::Dyn { .. } => true,
+            TyKind::Never | TyKind::Error => false,
         }
     }
 }
@@ -2811,7 +2886,11 @@ impl<'p> Encoder<'p> {
             self.constant(name, ret)?
         };
         if self.def_depth == 0 {
-            self.valid(&result, ret);
+            // The result of a definition meets its type where the call
+            // returns, which only the path knows.
+            if let Some(pred) = self.valid_pred(ret) {
+                self.fact(&app(&pred, std::slice::from_ref(&result)));
+            }
             self.assume_ensures(def, ty_args, &arg_terms, &result, ret, outside);
         }
         Ok(Some(result))
@@ -3403,10 +3482,13 @@ impl<'p> Encoder<'p> {
         let save = self.pc.len();
         let measure = self.measure.take();
         let entered = self.constant("enter", Ty::BOOL)?;
+        let args = self.args.len();
+        self.args.push(entered.clone());
         self.assume(entered);
         self.closure_depth = self.closure_depth.saturating_add(1);
         let result = self.closure_body(&mut inner, params, body, crossing);
         self.closure_depth = self.closure_depth.saturating_sub(1);
+        self.args.truncate(args);
         self.pc.truncate(save);
         self.measure = measure;
         result
@@ -3422,6 +3504,7 @@ impl<'p> Encoder<'p> {
         for (i, param) in params.iter().enumerate() {
             let ty = subst(self.program, param.pat.ty, &frame.subst);
             let value = self.constant("arg", ty)?;
+            self.args.push(value.clone());
             if let Some(shape) = crossing.and_then(|c| c.get(i)).cloned().flatten()
                 && let Some(shape) = shape.check_part()
                 && let Ok(holds) = self.holds(&shape, &value, ty, &[])
@@ -3485,6 +3568,8 @@ impl<'p> Encoder<'p> {
         let save = self.pc.len();
         let measure = self.measure.take();
         let entered = self.constant("enter", Ty::BOOL)?;
+        let args = self.args.len();
+        self.args.push(entered.clone());
         self.assume(entered);
         self.closure_depth = self.closure_depth.saturating_add(1);
         let result = (|| -> Result<(), Unsupported> {
@@ -3492,6 +3577,7 @@ impl<'p> Encoder<'p> {
             for param in params {
                 let ty = subst(self.program, param.pat.ty, &inner.subst);
                 let value = self.constant("arg", ty)?;
+                self.args.push(value.clone());
                 self.bind_pat(&mut inner, &param.pat, &value, ty)?;
                 if let PatKind::Bind(l) = &param.pat.kind {
                     locals.push((*l, ty));
@@ -3510,6 +3596,7 @@ impl<'p> Encoder<'p> {
             Ok(())
         })();
         self.closure_depth = self.closure_depth.saturating_sub(1);
+        self.args.truncate(args);
         self.pc.truncate(save);
         self.measure = measure;
         result
@@ -3765,6 +3852,7 @@ mod tests {
             span: Span::new(FileId::new(0), TextRange::empty(TextSize::from(0_u32))),
             place: "app::f ensures #1".to_owned(),
             query,
+            confirm: None,
             inputs: Vec::new(),
             assumed: Vec::new(),
             testable: true,
