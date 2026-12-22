@@ -1,8 +1,8 @@
-// @decisions: D-2789
+// @decisions: D-2789, D-2861
 // @milestone: M6
 //! Hover shows a contract with its declaration: a function's clauses, a
-//! type's invariant, a refined alias's condition, and std's `requires`
-//! clauses.
+//! type's invariant, a refined alias's condition, std's `requires`
+//! clauses, and an interface function's clauses (D-2861).
 
 import std::list
 
@@ -38,4 +38,15 @@ fn main() {
   let pairs = list::windows([1, 2, 3], 2)
   //                ^ hover
   assert share == 100 && list::length(pairs) == 2
+}
+
+/// Something with a size.
+pub interface Sized {
+  fn size(value: Self) -> Int
+    ensures n => n >= 0
+}
+
+pub fn measure<T: Sized>(x: T) -> Int {
+  Sized::size(x)
+  //     ^ hover
 }

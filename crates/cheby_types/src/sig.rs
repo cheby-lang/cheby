@@ -154,6 +154,9 @@ impl<'a> SigCx<'a> {
             }
             return Ok(ItemSig::Fn(check_fn_sig(sig.generics, sig.params.into())));
         }
+        if let Some(f) = InterfaceFn::cast(node) {
+            return self.interface_check_sig(item, f);
+        }
         if let Some(decl) = Refinement::cast(node)
             .and_then(|refinement| refinement.syntax().parent())
             .and_then(AliasDecl::cast)
@@ -187,6 +190,66 @@ impl<'a> SigCx<'a> {
             ty,
         }]);
         Ok(ItemSig::Fn(check_fn_sig(generics, params)))
+    }
+
+    /// The signature of a check of an interface function `f` (D-2861):
+    /// generic over `Self` with the interface as its bound, whose
+    /// dictionary is that of the type that meets the interface, then the
+    /// function's parameters, then for the check of its `ensures` clauses
+    /// its result, then whether to leave out the clauses that call through
+    /// `Self`'s dictionary (D-2574, D-2864). It returns `""`: a failed
+    /// check panics itself, at the interface (D-2862).
+    fn interface_check_sig(&mut self, item: &ItemDef, f: InterfaceFn<'_>) -> Result<ItemSig, Ice> {
+        let fn_item = self
+            .input
+            .resolved
+            .items
+            .iter()
+            .find(|other| other.kind == DefKind::InterfaceFn && other.node == item.node)
+            .ok_or_else(|| Ice::new("an interface function's check without its function"))?;
+        let iface = fn_item
+            .parent
+            .ok_or_else(|| Ice::new("an interface function without its interface"))?;
+        let lowering = TyLowering {
+            input: self.input,
+            paths: &self.input.resolved.sig_paths,
+        };
+        let names = &self.input.globals.names;
+        let mut params = Vec::new();
+        for param in f.params() {
+            let name = intern_or_underscore(self.input, param.name().map(AstToken::text));
+            let ty = match param.ty() {
+                Some(ty) => lowering.lower_sig(ty, &mut Vec::new(), &mut Vec::new())?,
+                None => Ty::ERROR,
+            };
+            params.push(ParamSig { name, ty });
+        }
+        if names.get(item.name).ends_with("$ensures") {
+            let ret = lowering.ret_sig(f.ret_type(), &mut Vec::new(), &mut Vec::new())?;
+            params.push(ParamSig {
+                name: names.intern("result"),
+                ty: ret,
+            });
+        }
+        params.push(ParamSig {
+            name: names.intern("omit"),
+            ty: Ty::BOOL,
+        });
+        if params
+            .iter()
+            .any(|p| contains_error(&self.input.globals.types, p.ty))
+        {
+            return Ok(ItemSig::Error);
+        }
+        let mut generic = IndexVec::new();
+        generic.push(GenericParam {
+            name: sym::SELF_TY,
+            bounds: Box::new([self.input.def_id(iface)]),
+        })?;
+        Ok(ItemSig::Fn(check_fn_sig(
+            Generics { params: generic },
+            params.into(),
+        )))
     }
 
     /// The signature of the check of the refined alias `decl`'s condition
@@ -579,7 +642,51 @@ impl<'a> SigCx<'a> {
         Ok(ItemSig::InterfaceFn(InterfaceFnSig {
             params: params.into(),
             ret,
+            contract: self.interface_contract_sig(f, item),
         }))
+    }
+
+    /// The contract of the interface function `f` in its interface (D-2573,
+    /// D-2861): the clauses' texts and the names of the checks that item
+    /// collection made for them or for the refined aliases of the signature.
+    /// A `decreases` clause, an error there (D-2583), is left out.
+    fn interface_contract_sig(
+        &self,
+        f: InterfaceFn<'_>,
+        item: &ItemDef,
+    ) -> Option<Box<ContractSig>> {
+        let mut contract = ContractSig::default();
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+        for clause in f.contract() {
+            let text = clause_text(clause.syntax());
+            match clause {
+                ContractClause::Requires(_) => requires.push(text),
+                ContractClause::Ensures(_) => ensures.push(text),
+                ContractClause::Decreases(_) | ContractClause::Invariant(_) => {}
+            }
+        }
+        let names = &self.input.globals.names;
+        for other in &self.input.resolved.items {
+            if other.kind != DefKind::Check || other.node != item.node {
+                continue;
+            }
+            if names.get(other.name).ends_with("$ensures") {
+                contract.ensures_check = Some(other.name);
+            } else {
+                contract.check = Some(other.name);
+            }
+        }
+        if requires.is_empty()
+            && ensures.is_empty()
+            && contract.check.is_none()
+            && contract.ensures_check.is_none()
+        {
+            return None;
+        }
+        contract.requires = requires.into();
+        contract.ensures = ensures.into();
+        Some(Box::new(contract))
     }
 }
 

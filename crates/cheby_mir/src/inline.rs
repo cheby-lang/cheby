@@ -1830,6 +1830,7 @@ pub(crate) fn is_callee(unit: &MirModule, f: &Function) -> bool {
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }
         | FnKey::Continuation { .. }
         | FnKey::ModCons { .. }
         | FnKey::Specialized { .. } => return false,
@@ -2208,6 +2209,7 @@ pub(crate) fn is_host(f: &Function) -> bool {
             FnKey::ValueShim(_)
                 | FnKey::TupleDictFn { .. }
                 | FnKey::DynForward { .. }
+                | FnKey::IfaceEntry { .. }
                 | FnKey::Trampoline(_)
                 | FnKey::Entry(_)
         )
@@ -2416,6 +2418,7 @@ fn frame_of(
             | FnKey::ValueShim(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Trampoline(_)
             | FnKey::Entry(_) => None,
         };
@@ -2507,6 +2510,7 @@ pub(crate) const fn closure_owner(key: FnKey) -> Option<DefId> {
         FnKey::ValueShim(_)
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }
         | FnKey::Trampoline(_)
         | FnKey::Entry(_) => None,
     }
@@ -2592,6 +2596,7 @@ pub(crate) fn import(
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => None,
@@ -2625,6 +2630,7 @@ pub(crate) fn import(
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { .. } => export.def,
         };

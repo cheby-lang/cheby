@@ -672,8 +672,10 @@ fn walk<'h>(
                     }
                 }
                 // A place that checks a refined alias names its check
-                // itself (thir::Refined::checks).
-                Some(thir::CheckOf::Refinement(_)) | None => {}
+                // itself (thir::Refined::checks), and a body that builds a
+                // package of an interface its interface's checks
+                // (thir::Body::iface_checks).
+                Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Interface { .. }) | None => {}
             }
         }
         for c in &module.consts {
@@ -875,6 +877,11 @@ impl Walk<'_, '_> {
     /// Every expression of `body` reachable from its value, closures and
     /// local functions included.
     fn body(&mut self, body: &thir::Body) -> Result<(), Ice> {
+        // The checks of interface functions that the entries of the
+        // packages the body builds call (D-2576, D-2861).
+        for &check in &body.iface_checks {
+            self.item(check);
+        }
         let mut stack = vec![body.value];
         let mut seen = BTreeSet::new();
         while let Some(id) = stack.pop() {

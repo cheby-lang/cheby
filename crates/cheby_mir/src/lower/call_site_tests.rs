@@ -48,6 +48,7 @@ fn body(mut exprs: Vec<thir::Expr>, kind: ExprKind, ty: Ty, ret: Ty, span: Span)
         value,
         ret,
         call_sites: Vec::new(),
+        iface_checks: Vec::new(),
     }
 }
 

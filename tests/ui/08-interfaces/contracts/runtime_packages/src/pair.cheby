@@ -1,0 +1,14 @@
+//! A pair, which meets `Dial` when its elements do.
+
+import ui_test::api
+
+pub type Pair<T> {
+  Pair(T, T)
+}
+
+pub fn dial<T: api::Dial>(value: Pair<T>, port: Int) -> String {
+  let Pair(a, b) = value
+  let x = api::Dial::dial(a, port)
+  let y = api::Dial::dial(b, port)
+  "{x}+{y}"
+}

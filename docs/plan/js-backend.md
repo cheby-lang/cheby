@@ -60,7 +60,7 @@ The emitter's control flow comes from MIR's dominator tree, so a loop, a branch 
 | `Option`, `Result`, `Order`          | runtime classes of the same form, `None` and the three orders as shared objects                      |
 | a tuple                              | `$T2` … `$T8` with `f0` …, and above 8 elements `$TN` with an array `a`                              |
 | a function value                     | a JS function taking uniform arguments; one that may wait is a generator with itself in `.g`         |
-| a dictionary                         | an object `{ d, f0, f1, …, e0, … }`: descriptor, functions, embedded dictionaries                    |
+| a dictionary                         | an object `{ d, f0, f1, …, e0, … }`: descriptor, functions and tail entries, embedded dictionaries   |
 | a `dyn` value, a type descriptor     | `$Dyn { d, v }`, `$Desc { n, a }`                                                                    |
 | `List`, `Map`, `Set`, `Bytes`        | classes of `list.mjs`, `map.mjs` and `bytes.mjs` in `runtime-js/`                                    |
 | a handle of std                      | an object of its module's class, over `$Handle`                                                      |

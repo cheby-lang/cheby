@@ -344,10 +344,22 @@ fn key_text(m: &MirModule, key: FnKey) -> Result<String, Ice> {
         FnKey::DynForward {
             iface_fn,
             dyn_iface,
+            tail,
         } => format!(
-            "dyn_forward {} for dyn {}",
+            "dyn_forward{} {} for dyn {}",
+            if tail { " tail" } else { "" },
             def(m, iface_fn)?,
             def(m, dyn_iface)?
+        ),
+        FnKey::IfaceEntry {
+            iface_fn,
+            tail,
+            omit,
+        } => format!(
+            "iface_entry{}{} {}",
+            if tail { " tail" } else { "" },
+            if omit { " omit" } else { "" },
+            def(m, iface_fn)?
         ),
         FnKey::Continuation { owner, index } => {
             format!("continuation {}#{index}", def(m, owner)?)

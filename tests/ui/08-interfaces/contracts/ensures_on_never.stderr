@@ -1,0 +1,9 @@
+error[E0084]: a function that returns `Never` cannot have an `ensures` clause
+ --> tests/ui/08-interfaces/contracts/ensures_on_never.cheby:9:5
+  |
+9 |     ensures _ => True
+  |     ^^^^^^^ this clause would never be checked
+  |
+  = note: a function of type `Never` never returns, so there is no result to check (D-2340)
+  = help: remove the clause
+

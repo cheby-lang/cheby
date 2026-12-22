@@ -319,6 +319,7 @@ impl<'a> Unit<'a> {
             | FnKey::Closure { .. }
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::ModCons { .. }
             | FnKey::Trampoline(_) => return Ok(None),
         }))

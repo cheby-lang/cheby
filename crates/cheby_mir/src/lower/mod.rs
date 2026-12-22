@@ -180,8 +180,13 @@ pub(crate) struct Pending {
     /// function and arity (D-167).
     tuple_fns: BTreeSet<(DefId, u32)>,
     /// The [`FnKey::DynForward`] codes the unit defines, by interface
-    /// function and the interface of the `dyn` receiver (§8.6).
-    dyn_forwards: BTreeSet<(DefId, DefId)>,
+    /// function, the interface of the `dyn` receiver (§8.6) and whether it
+    /// is the entry of tail calls (D-2863).
+    dyn_forwards: BTreeSet<(DefId, DefId, bool)>,
+    /// The [`FnKey::IfaceEntry`] codes the unit defines, by interface
+    /// function, whether it is the entry of tail calls, and whether it
+    /// leaves out the clauses through `Self` (D-2863, D-2864).
+    iface_entries: BTreeSet<(DefId, bool, bool)>,
     /// In [`StaticId`] order.
     statics: Vec<StaticObject>,
     /// Arities of the trampolines the program needs (plan §4.3.4).
@@ -388,9 +393,16 @@ impl Pending {
     }
 
     /// Asks for the [`FnKey::DynForward`] of `iface_fn` for receivers of
-    /// type `dyn dyn_iface` in this unit (§8.6).
-    pub(crate) fn request_dyn_forward(&mut self, iface_fn: DefId, dyn_iface: DefId) {
-        self.dyn_forwards.insert((iface_fn, dyn_iface));
+    /// type `dyn dyn_iface` in this unit (§8.6), the entry of tail calls
+    /// with `tail` (D-2863).
+    pub(crate) fn request_dyn_forward(&mut self, iface_fn: DefId, dyn_iface: DefId, tail: bool) {
+        self.dyn_forwards.insert((iface_fn, dyn_iface, tail));
+    }
+
+    /// Asks for the [`FnKey::IfaceEntry`] of `iface_fn` in this unit
+    /// (D-2863).
+    pub(crate) fn request_iface_entry(&mut self, iface_fn: DefId, tail: bool, omit: bool) {
+        self.iface_entries.insert((iface_fn, tail, omit));
     }
 
     /// Adds a static object and returns its id (its `id` field is
@@ -805,8 +817,11 @@ fn finish_unit(
     for &(iface_fn, arity) in &pending.tuple_fns {
         functions.push(dict::tuple_fn(iface_fn, arity, cx)?);
     }
-    for &(iface_fn, dyn_iface) in &pending.dyn_forwards {
-        functions.push(dict::dyn_forward(iface_fn, dyn_iface, cx)?);
+    for &(iface_fn, dyn_iface, tail) in &pending.dyn_forwards {
+        functions.push(dict::dyn_forward(iface_fn, dyn_iface, tail, cx)?);
+    }
+    for &(iface_fn, tail, omit) in &pending.iface_entries {
+        functions.push(dict::iface_entry(iface_fn, tail, omit, cx)?);
     }
     if cx.target == Target::Native {
         functions.extend(closure::trampolines(pending.trampolines())?);
@@ -1135,9 +1150,13 @@ fn key_defs(key: FnKey, out: &mut BTreeSet<DefId>) {
         FnKey::DynForward {
             iface_fn,
             dyn_iface,
+            ..
         } => {
             out.insert(iface_fn);
             out.insert(dyn_iface);
+        }
+        FnKey::IfaceEntry { iface_fn, .. } => {
+            out.insert(iface_fn);
         }
         FnKey::Specialized { owner, origin, .. } => {
             out.insert(owner);

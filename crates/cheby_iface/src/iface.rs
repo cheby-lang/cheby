@@ -118,8 +118,18 @@ pub struct ContractSig {
     /// function of the same module with the function's parameters that
     /// returns `""` when every clause holds and the message of the first
     /// that does not otherwise. A caller calls it before the call (D-2331,
-    /// D-2622). `None` without `requires` clauses.
+    /// D-2622). `None` without `requires` clauses. For an interface
+    /// function, the check `<Interface>$<fn>$requires` of its `requires`
+    /// clauses and the refined aliases of its parameters, which panics
+    /// itself and which the entries of its function packages call (D-2576,
+    /// D-2861).
     pub check: Option<Name>,
+    /// An interface function's check `<Interface>$<fn>$ensures` of its
+    /// `ensures` clauses and the refined alias of its return type, which
+    /// the entries of its function packages call after the type's function
+    /// returns (D-2576, D-2861). Always `None` for a function, which checks
+    /// its own where it returns.
+    pub ensures_check: Option<Name>,
 }
 
 /// A type's invariant in its interface (§4.3.5, D-2340, D-2622).
@@ -294,6 +304,12 @@ pub struct InterfaceFnSig {
     /// Satisfaction compares the types only (D-020).
     pub params: Box<[ParamSig]>,
     pub ret: Ty,
+    /// The function's contract (§8.1, D-2573): its clauses' texts, which
+    /// documentation and hovers show, and the checks that the entries of a
+    /// function package call around the type's function (D-2576). `None`
+    /// when it has no clause and its signature names no refined alias.
+    /// Satisfaction ignores it (D-020).
+    pub contract: Option<Box<ContractSig>>,
 }
 
 impl InterfaceFnSig {

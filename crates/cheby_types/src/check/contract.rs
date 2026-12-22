@@ -22,7 +22,8 @@ use cheby_iface::{
 use cheby_resolve::{ItemDef, Res};
 use cheby_syntax::SyntaxKind;
 use cheby_syntax::ast::{
-    AliasDecl, AstNode, ContractClause, FnDecl, InvariantClause, Message, Refinement, TypeDecl,
+    AliasDecl, AstNode, ContractClause, FnDecl, InterfaceFn, InvariantClause, Message, Refinement,
+    TypeDecl,
 };
 
 use super::pat::PatSite;
@@ -745,9 +746,13 @@ pub(crate) fn check_invariant(
         .node(item.node)
         .ok_or_else(|| Ice::new("a contract's check without a node"))?;
     // The check of a function's `requires` clauses comes with the
-    // function, and an alias's condition has a check of its own.
+    // function, and an alias's condition has a check of its own, as have
+    // an interface function's clauses (D-2861).
     if let Some(refinement) = Refinement::cast(node) {
         return check_refinement(input, own, index, refinement, record);
+    }
+    if let Some(f) = InterfaceFn::cast(node) {
+        return check_interface(input, own, index, item, f, record);
     }
     // The check of a type's constructions: its node is the invariant, or
     // the type for one without an invariant whose fields name refined
@@ -1020,4 +1025,245 @@ fn check_refinement(
         diags,
         facts,
     ))
+}
+
+/// E0084 at each `ensures` clause of an interface function that returns
+/// `Never` (D-2340, D-2861).
+fn report_ensures_on_never(cx: &mut BodyCx<'_>, clauses: &[ContractClause<'_>]) {
+    for clause in clauses {
+        cx.report(
+            Diagnostic::new(
+                codes::ENSURES_ON_NEVER,
+                "a function that returns `Never` cannot have an `ensures` clause",
+            )
+            .with_primary(
+                keyword_span(clause.syntax()),
+                "this clause would never be checked",
+            )
+            .with_note(
+                "a function of type `Never` never returns, so there is no result to check \
+                 (D-2340)",
+            )
+            .with_help("remove the clause"),
+        );
+    }
+}
+
+/// The refined aliases an interface function's check holds (D-2526,
+/// D-2861): those of the parameters for `requires`, that of the return
+/// type for `ensures`.
+fn interface_refined(
+    cx: &mut BodyCx<'_>,
+    f: InterfaceFn<'_>,
+    ensures: bool,
+) -> Result<(Vec<Option<thir::Refined>>, Option<thir::Refined>), Ice> {
+    let mut refined_params = Vec::new();
+    let mut refined_ret = None;
+    if ensures {
+        if let Some(ty) = f.ret_type().and_then(cheby_syntax::ast::RetType::ty) {
+            refined_ret = cx.refined(ty, true, "the result")?;
+        }
+    } else {
+        for param in f.params() {
+            refined_params.push(match (param.ty(), param.name()) {
+                (Some(ty), Some(name)) => {
+                    cx.refined(ty, true, cheby_syntax::ast::AstToken::text(name))?
+                }
+                (Some(ty), None) => cx.refined(ty, true, "the argument")?,
+                (None, _) => None,
+            });
+        }
+    }
+    Ok((refined_params, refined_ret))
+}
+
+/// A check of the interface function `f`, the item `index` (D-2573,
+/// D-2861): `<Interface>$<fn>$requires`, whose body holds the `requires`
+/// clauses and the refined aliases of the parameters, or
+/// `<Interface>$<fn>$ensures`, whose body holds the `ensures` clauses and
+/// the refined alias of the return type, around `""`. Its parameters are
+/// the function's, then the result for `ensures`, then whether to leave out
+/// the clauses that call through `Self`'s dictionary (D-2864). The clauses
+/// see the parameters by the interface's names (D-2572), and `Self` is
+/// the type parameter whose bound is the interface. They name only what
+/// every place that sees the interface sees (E0083, D-2337, D-2574), and an
+/// `ensures` clause of a function that returns `Never` is E0084.
+fn check_interface(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    index: DefIndex,
+    item: &ItemDef,
+    f: InterfaceFn<'_>,
+    record: bool,
+) -> Result<CheckedItem, Ice> {
+    let ensures = input.globals.names.get(item.name).ends_with("$ensures");
+    let (fn_index, fn_item) = input
+        .resolved
+        .items
+        .iter_enumerated()
+        .find(|(_, other)| other.kind == DefKind::InterfaceFn && other.node == item.node)
+        .ok_or_else(|| Ice::new("an interface function's check without its function"))?;
+    let iface_index = fn_item
+        .parent
+        .ok_or_else(|| Ice::new("an interface function without its interface"))?;
+    let iface_item = input
+        .resolved
+        .item(iface_index)
+        .ok_or_else(|| Ice::new("an interface function's interface is missing"))?;
+    // A signature with an error was reported with the function.
+    let (Some(ItemSig::Fn(sig)), Some(ItemSig::InterfaceFn(fn_sig))) = (
+        own.item(index).map(|i| &i.sig),
+        own.item(fn_index).map(|i| &i.sig),
+    ) else {
+        return Ok((None, Vec::new(), None));
+    };
+    let res = input
+        .resolved
+        .bodies
+        .get(&index)
+        .ok_or_else(|| Ice::new("an interface function's clauses were not resolved"))?;
+    if res.params.len() != fn_sig.params.len() {
+        return Err(Ice::new(
+            "an interface function's parameters and its signature have different lengths",
+        ));
+    }
+    let audience = Audience {
+        vis: iface_item.vis,
+        own_type: None,
+        owner: fn_item.name_span,
+        what: "interface function",
+    };
+    let span = fn_item.name_span;
+    let ret = fn_sig.ret;
+    let mut cx = BodyCx::new(input, own, res, index, sig.generics.clone(), record)?;
+    for (&local, param) in res.params.iter().zip(&fn_sig.params) {
+        cx.set_local(local, InferTy::Known(param.ty))?;
+    }
+    let wanted = |clause: &ContractClause<'_>| {
+        if ensures {
+            matches!(clause, ContractClause::Ensures(_))
+        } else {
+            matches!(clause, ContractClause::Requires(_))
+        }
+    };
+    let clauses: Vec<ContractClause<'_>> = f.contract().filter(|c| wanted(c)).collect();
+    if ensures && ret == Ty::NEVER {
+        report_ensures_on_never(&mut cx, &clauses);
+    }
+    let contract = cx.contract(clauses.iter().copied(), &InferTy::Known(ret))?;
+    let (refined_params, refined_ret) = interface_refined(&mut cx, f, ensures)?;
+    let contract = with_refined(contract, refined_params, refined_ret).unwrap_or_default();
+    let exprs = clause_exprs(&contract);
+    cx.check_contract_names(clauses.iter().map(|c| c.syntax()), &exprs, audience)?;
+    let mut extra = Vec::new();
+    if ensures {
+        let name = cx.synthetic_name("%result");
+        extra.push(cx.new_local(name, InferTy::Known(ret), span)?);
+    }
+    let name = cx.synthetic_name("%omit");
+    extra.push(cx.new_local(name, InferTy::Known(Ty::BOOL), span)?);
+    let empty = cx.push(ExprKind::Lit(Lit::Str("".into())), InferTy::STRING, span)?;
+    let value = cx.contracted(empty, contract)?;
+    let body = cx.finish(value, Ty::STRING)?;
+    let diags = std::mem::take(&mut cx.diags);
+    let facts = cx.facts_out.take();
+    let Some(mut body) = body else {
+        return Ok((None, diags, facts));
+    };
+    body.params = res.params.iter().copied().chain(extra).collect();
+    Ok((
+        Some(thir::Item::Fn(thir::FnDef {
+            def: input.def_id(index),
+            span,
+            native_external: None,
+            js_external: None,
+            body: Some(body),
+            entry: None,
+            requires_check: None,
+            foreign_checks: None,
+            check_of: Some(thir::CheckOf::Interface {
+                iface_fn: input.def_id(fn_index),
+                ensures,
+            }),
+        })),
+        diags,
+        facts,
+    ))
+}
+
+/// The checks of interface functions that the entries of the function
+/// packages `body` builds call (D-2576, D-2861), sorted: for each package
+/// of an interface for a known type, or of a tuple, the checks of every
+/// function of the interface, the functions of the interfaces it embeds
+/// included. A package passed for a bound or carried by a `dyn` value was
+/// built elsewhere, and its checks were reached there.
+pub(crate) fn package_checks(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    body: &Body,
+) -> Result<Vec<DefId>, Ice> {
+    let mut ifaces = std::collections::BTreeSet::new();
+    let mut stack: Vec<&thir::Dict> = Vec::new();
+    for expr in &body.exprs {
+        stack.extend(thir::held_dicts(&expr.kind));
+    }
+    while let Some(dict) = stack.pop() {
+        match dict {
+            thir::Dict::Impl { iface, fns, .. } => {
+                ifaces.insert(*iface);
+                stack.extend(fns.iter().flat_map(|f| f.dicts.iter()));
+            }
+            thir::Dict::Tuple { iface, elems, .. } => {
+                ifaces.insert(*iface);
+                stack.extend(elems.iter());
+            }
+            thir::Dict::Embedded { of, iface } => {
+                ifaces.insert(*iface);
+                stack.push(of);
+            }
+            thir::Dict::Param { .. } | thir::Dict::Dyn { .. } => {}
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    let lookup = |d: DefId| input.item(own, d).ok();
+    for iface in ifaces {
+        for f in cheby_iface::interface_fns(iface, &lookup)? {
+            let ItemSig::InterfaceFn(sig) = &input.item(own, f)?.sig else {
+                continue;
+            };
+            let Some(contract) = &sig.contract else {
+                continue;
+            };
+            for name in [contract.check, contract.ensures_check]
+                .into_iter()
+                .flatten()
+            {
+                out.insert(check_def(input, own, f.module, name)?);
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The check named `name` of the module `module`.
+fn check_def(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    module: ModuleId,
+    name: cheby_iface::Name,
+) -> Result<DefId, Ice> {
+    let iface = if module == input.module {
+        own
+    } else {
+        input
+            .deps
+            .get(module)
+            .ok_or_else(|| Ice::new("an interface's check in a module the checker cannot see"))?
+    };
+    iface
+        .items
+        .iter_enumerated()
+        .find(|(_, item)| item.kind == DefKind::Check && item.name == name)
+        .map(|(index, _)| DefId::new(module, index))
+        .ok_or_else(|| Ice::new("an interface function's check missing from its module"))
 }

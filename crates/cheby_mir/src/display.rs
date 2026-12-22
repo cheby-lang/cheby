@@ -74,9 +74,11 @@ pub fn display_name(
         // A clone is named as the function it was made from (design T12).
         FnKey::Specialized { origin, .. } => Some(source_path(&name_of(origin)?)),
         FnKey::TupleDictFn { .. } => Some(BUILTIN_NAME.to_owned()),
-        FnKey::ValueShim(_) | FnKey::DynForward { .. } | FnKey::Entry(_) | FnKey::Trampoline(_) => {
-            None
-        }
+        FnKey::ValueShim(_)
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }
+        | FnKey::Entry(_)
+        | FnKey::Trampoline(_) => None,
     })
 }
 

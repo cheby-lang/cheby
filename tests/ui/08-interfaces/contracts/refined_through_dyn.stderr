@@ -1,0 +1,4 @@
+panicked at tests/ui/08-interfaces/contracts/refined_through_dyn.cheby:13:30:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0

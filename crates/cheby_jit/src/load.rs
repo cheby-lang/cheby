@@ -150,7 +150,8 @@ const fn owner_of(key: FnKey) -> Option<DefId> {
         | FnKey::Entry(_)
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
-        | FnKey::DynForward { .. } => None,
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. } => None,
     }
 }
 

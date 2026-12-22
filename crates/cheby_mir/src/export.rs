@@ -181,7 +181,8 @@ fn bundle(
             FnKey::Closure { .. }
             | FnKey::ValueShim(_)
             | FnKey::TupleDictFn { .. }
-            | FnKey::DynForward { .. } => {}
+            | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. } => {}
             FnKey::Item(_) => continue,
             FnKey::Continuation { .. }
             | FnKey::ModCons { .. }
@@ -981,9 +982,20 @@ fn map_key(key: FnKey, defs: &mut MapDef<'_>) -> Result<FnKey, Ice> {
         FnKey::DynForward {
             iface_fn,
             dyn_iface,
+            tail,
         } => FnKey::DynForward {
             iface_fn: defs(iface_fn)?,
             dyn_iface: defs(dyn_iface)?,
+            tail,
+        },
+        FnKey::IfaceEntry {
+            iface_fn,
+            tail,
+            omit,
+        } => FnKey::IfaceEntry {
+            iface_fn: defs(iface_fn)?,
+            tail,
+            omit,
         },
         FnKey::Continuation { owner, index } => FnKey::Continuation {
             owner: defs(owner)?,

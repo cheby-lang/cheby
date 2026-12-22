@@ -1,0 +1,10 @@
+error[E0083]: this contract names `floor`, which is not `pub`
+ --> tests/ui/08-interfaces/contracts/clause_names_private.cheby:9:23
+  |
+8 |   fn size(item: Self) -> Int
+  |      ---- the contract of this interface function is seen by every package
+9 |     ensures n => n >= floor()
+  |                       ^^^^^ named here
+  |
+  = help: every place that sees the interface function sees its contract, so the contract names only what those places can see (D-2337); make the item as visible as the interface function, or state the condition with items that are
+

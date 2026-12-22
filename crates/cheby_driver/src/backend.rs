@@ -1027,7 +1027,8 @@ fn reached_units(units: &[MirModule], lowered: &Lowered) -> Vec<MirModule> {
                 cheby_mir::FnKey::Entry(_)
                 | cheby_mir::FnKey::Trampoline(_)
                 | cheby_mir::FnKey::TupleDictFn { .. }
-                | cheby_mir::FnKey::DynForward { .. } => true,
+                | cheby_mir::FnKey::DynForward { .. }
+                | cheby_mir::FnKey::IfaceEntry { .. } => true,
             });
             copy
         })

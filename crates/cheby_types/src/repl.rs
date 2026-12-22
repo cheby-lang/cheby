@@ -1454,6 +1454,7 @@ pub fn forwarder_fn(
             value: block,
             ret: sig.ret,
             call_sites: Vec::new(),
+            iface_checks: Vec::new(),
         }),
         entry: None,
         requires_check: None,
@@ -2458,6 +2459,7 @@ mod tests {
             value: line,
             ret: Ty::INT,
             call_sites: Vec::new(),
+            iface_checks: Vec::new(),
         };
         mv.body(&mut body);
         assert_eq!(body.expr(line).unwrap().span, at(2, 4, 10));

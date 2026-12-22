@@ -1,0 +1,8 @@
+//! An interface with a contract.
+
+pub type Port = Int where n => n > 0
+
+pub interface Dial {
+  fn dial(value: Self, port: Port) -> String
+    ensures line => line != ""
+}

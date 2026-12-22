@@ -72,3 +72,21 @@
     }
   }
 }
+
+== src/main.cheby:50:10 hover
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "```cheby\nfn size(value: Self) -> Int\n  ensures n => n >= 0\nof interface Sized\n```\n```cheby\nfn(T) -> Int\n```\n\n---\n\nDefined in `lsp_test`."
+  },
+  "range": {
+    "end": {
+      "character": 13,
+      "line": 49
+    },
+    "start": {
+      "character": 9,
+      "line": 49
+    }
+  }
+}

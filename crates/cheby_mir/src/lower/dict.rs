@@ -51,6 +51,9 @@
 //!   [`FnKey::DynForward`] code ([`forward`]): unwrap the receiver and
 //!   call through the dictionary it carries.
 
+mod checked;
+#[cfg(test)]
+mod checked_tests;
 #[cfg(test)]
 mod dyn_tests;
 mod forward;
@@ -65,6 +68,8 @@ use cheby_diag::Span;
 use cheby_iface::{DefId, Generics, Ice, ItemSig, ParamIdx, Ty, TyKind, interface_fns};
 use cheby_types::thir::{Callee, Dict, DictFn, ExprId, ExprKind, InterpPart, OpImpl};
 
+pub(super) use checked::iface_entry;
+use checked::{declaring, dicts_reach_foreign, reaches_foreign};
 pub(super) use forward::dyn_forward;
 pub(super) use statics::{Statics, unit_module};
 pub(super) use tuple::tuple_fn;
@@ -77,12 +82,60 @@ use crate::lower::body::BodyCx;
 use crate::lower::closure::subtree;
 use crate::repr::Repr;
 
-/// The dictionary shape of an interface (D-524).
+/// The dictionary shape of an interface (D-524, D-2863).
 pub(super) struct IfaceShape {
     /// `interface_fns` order.
     pub(super) fns: Vec<DefId>,
+    /// The checks of each function's contract, in the order of `fns`
+    /// (D-2861).
+    pub(super) checks: Vec<FnChecks>,
+    /// The functions with a check of their result, by their place in
+    /// `fns`: each has a second entry, which tail calls use (D-2552).
+    pub(super) tails: Vec<usize>,
     /// The interfaces it embeds directly, in written order.
     pub(super) embeds: Vec<DefId>,
+}
+
+/// The checks of an interface function's contract (D-2861): the
+/// `<Interface>$<fn>$requires` and `<Interface>$<fn>$ensures` items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct FnChecks {
+    pub(super) requires: Option<DefId>,
+    pub(super) ensures: Option<DefId>,
+}
+
+impl FnChecks {
+    /// The checks of the interface function `f`.
+    pub(super) fn of(cx: &LowerCx<'_>, f: DefId) -> Result<Self, Ice> {
+        let ItemSig::InterfaceFn(sig) = &cx.defs.item(f)?.sig else {
+            return Err(Ice::new(format!("{f:?} is not an interface function")));
+        };
+        let Some(contract) = &sig.contract else {
+            return Ok(Self::default());
+        };
+        let named = |name: Option<cheby_iface::Name>| -> Result<Option<DefId>, Ice> {
+            let Some(name) = name else { return Ok(None) };
+            let iface = cx
+                .defs
+                .interface(f.module)
+                .ok_or_else(|| Ice::new("an interface's check in a module without an interface"))?;
+            iface
+                .items
+                .iter_enumerated()
+                .find(|(_, item)| item.kind == cheby_iface::DefKind::Check && item.name == name)
+                .map(|(index, _)| Some(DefId::new(f.module, index)))
+                .ok_or_else(|| Ice::new("an interface function's check missing from its module"))
+        };
+        Ok(Self {
+            requires: named(contract.check)?,
+            ensures: named(contract.ensures_check)?,
+        })
+    }
+
+    /// Whether the function has a check.
+    pub(super) const fn any(self) -> bool {
+        self.requires.is_some() || self.ensures.is_some()
+    }
 }
 
 impl IfaceShape {
@@ -93,31 +146,50 @@ impl IfaceShape {
             return Err(Ice::new(format!("{iface:?} is not an interface")));
         };
         let fns = interface_fns(iface, &|d| cx.defs.item(d).ok())?;
+        let mut checks = Vec::with_capacity(fns.len());
+        let mut tails = Vec::new();
+        for (n, &f) in fns.iter().enumerate() {
+            let c = FnChecks::of(cx, f)?;
+            if c.ensures.is_some() {
+                tails.push(n);
+            }
+            checks.push(c);
+        }
         Ok(Self {
             fns,
+            checks,
+            tails,
             embeds: def.embeds.to_vec(),
         })
     }
 
-    /// `Dict { fns, embedded }`.
+    /// Whether a function of the interface, an embedded one's included,
+    /// has a check, so a package of it for a type is two: the type's
+    /// functions, and the entries that check them (D-2863).
+    pub(super) fn checked(&self) -> bool {
+        self.checks.iter().any(|c| c.any())
+    }
+
+    /// `Dict { fns, embedded }`, where the entries of tail calls follow
+    /// the functions (D-2863).
     pub(super) fn layout(&self) -> Result<LayoutRef, Ice> {
         Ok(LayoutRef::Dict {
-            fns: count(self.fns.len())?,
+            fns: count(self.fns.len().saturating_add(self.tails.len()))?,
             embedded: count(self.embeds.len())?,
         })
     }
 
-    /// The field holding the closure of `iface_fn`: by identity, or by
-    /// name for a function of an embedded interface whose name another
-    /// embedded interface required first (§8.3, D-524).
-    pub(super) fn fn_field(&self, cx: &LowerCx<'_>, iface_fn: DefId) -> Result<u32, Ice> {
+    /// The place in `fns` of `iface_fn`: by identity, or by name for a
+    /// function of an embedded interface whose name another embedded
+    /// interface required first (§8.3, D-524).
+    pub(super) fn fn_index(&self, cx: &LowerCx<'_>, iface_fn: DefId) -> Result<usize, Ice> {
         if let Some(n) = self.fns.iter().position(|&f| f == iface_fn) {
-            return count(n.saturating_add(1));
+            return Ok(n);
         }
         let name = cx.defs.item(iface_fn)?.name;
         for (n, &f) in self.fns.iter().enumerate() {
             if cx.defs.item(f)?.name == name {
-                return count(n.saturating_add(1));
+                return Ok(n);
             }
         }
         Err(Ice::new(format!(
@@ -125,9 +197,44 @@ impl IfaceShape {
         )))
     }
 
+    /// The field holding the closure of `iface_fn`.
+    pub(super) fn fn_field(&self, cx: &LowerCx<'_>, iface_fn: DefId) -> Result<u32, Ice> {
+        count(self.fn_index(cx, iface_fn)?.saturating_add(1))
+    }
+
+    /// The field holding the entry of tail calls of `iface_fn`, when it
+    /// has a check of its result (D-2552, D-2863).
+    pub(super) fn tail_field(&self, cx: &LowerCx<'_>, iface_fn: DefId) -> Result<Option<u32>, Ice> {
+        let n = self.fn_index(cx, iface_fn)?;
+        match self.tails.iter().position(|&t| t == n) {
+            Some(k) => count(self.fns.len().saturating_add(k).saturating_add(1)).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The field of a call of `iface_fn`: the entry of tail calls for a
+    /// tail call, when the function has one, else its closure.
+    pub(super) fn call_field(
+        &self,
+        cx: &LowerCx<'_>,
+        iface_fn: DefId,
+        tail: bool,
+    ) -> Result<u32, Ice> {
+        if tail && let Some(field) = self.tail_field(cx, iface_fn)? {
+            return Ok(field);
+        }
+        self.fn_field(cx, iface_fn)
+    }
+
     /// The field holding the dictionary of the `k`th embedded interface.
     pub(super) fn embed_field(&self, k: usize) -> Result<u32, Ice> {
-        count(self.fns.len().saturating_add(k).saturating_add(1))
+        count(
+            self.fns
+                .len()
+                .saturating_add(self.tails.len())
+                .saturating_add(k)
+                .saturating_add(1),
+        )
     }
 }
 
@@ -504,8 +611,115 @@ impl BodyCx<'_, '_> {
         Ok(())
     }
 
-    /// A dictionary of `iface` for `ty` built at run time from `fns`.
+    /// A package of `iface` for `ty` built at run time from `fns`: for an
+    /// interface with contracts, the entries that check them, each holding
+    /// the unchecked package of its function's interface (D-2576, D-2863).
     fn build_impl(&mut self, iface: DefId, ty: Ty, fns: &[DictFn]) -> Result<Operand, Ice> {
+        let shape = IfaceShape::of(self.cx, iface)?;
+        if !shape.checked() {
+            return self.build_raw(iface, ty, fns);
+        }
+        let mut fields = Vec::with_capacity(
+            shape
+                .fns
+                .len()
+                .saturating_add(shape.tails.len())
+                .saturating_add(shape.embeds.len())
+                .saturating_add(1),
+        );
+        fields.push(self.desc(ty)?);
+        let mut holds: Vec<(DefId, Operand, bool)> = Vec::new();
+        let mut entries = Vec::with_capacity(shape.fns.len());
+        for (n, (&f, checks)) in shape.fns.iter().zip(&shape.checks).enumerate() {
+            if checks.any() {
+                fields.push(self.entry_closure(iface, ty, fns, f, false, &mut holds)?);
+            } else {
+                let fv = fns
+                    .get(n)
+                    .ok_or_else(|| Ice::new("a package without its function"))?;
+                let mut subs = Vec::with_capacity(fv.dicts.len());
+                for d in &fv.dicts {
+                    subs.push(self.dict_op(d)?);
+                }
+                fields.push(self.fn_value(fv.def, subs)?);
+            }
+            entries.push(f);
+        }
+        for &n in &shape.tails {
+            let f = *entries
+                .get(n)
+                .ok_or_else(|| Ice::new("a tail entry without its function"))?;
+            fields.push(self.entry_closure(iface, ty, fns, f, true, &mut holds)?);
+        }
+        for &j in &shape.embeds {
+            let sub = Dict::Impl {
+                iface: j,
+                ty,
+                fns: project(self.cx, iface, fns, j)?.into(),
+            };
+            fields.push(self.dict_op(&sub)?);
+        }
+        let layout = shape.layout()?;
+        Ok(Operand::Local(
+            self.define(Repr::Value, Rvalue::Alloc { layout, fields })?,
+        ))
+    }
+
+    /// The closure of the entry of `f`, a function of `iface` with a
+    /// check, in a package for `ty` of `fns`: its code, then the unchecked
+    /// package of `f`'s interface, built once per package in `holds`
+    /// (D-2863).
+    fn entry_closure(
+        &mut self,
+        iface: DefId,
+        ty: Ty,
+        fns: &[DictFn],
+        f: DefId,
+        tail: bool,
+        holds: &mut Vec<(DefId, Operand, bool)>,
+    ) -> Result<Operand, Ice> {
+        let decl = declaring(self.cx, f)?;
+        let (held, omit) = if let Some((_, held, omit)) = holds.iter().find(|(d, _, _)| *d == decl)
+        {
+            (held.clone(), *omit)
+        } else {
+            let projected = project(self.cx, iface, fns, decl)?;
+            let omit = reaches_foreign(self.cx, &projected)?;
+            let sub = Dict::Impl {
+                iface: decl,
+                ty,
+                fns: projected.clone().into(),
+            };
+            let held = if dict_closed(self.cx, &sub) {
+                let module = unit_module(self.cx)?;
+                Operand::Const(self.statics(&module).raw_dict(decl, ty, &projected)?)
+            } else {
+                self.build_raw(decl, ty, &projected)?
+            };
+            holds.push((decl, held.clone(), omit));
+            (held, omit)
+        };
+        self.pending.request_iface_entry(f, tail, omit);
+        Ok(Operand::Local(self.define(
+            Repr::Value,
+            Rvalue::Alloc {
+                layout: LayoutRef::Closure(1),
+                fields: vec![
+                    Operand::Const(Const::Code(FnKey::IfaceEntry {
+                        iface_fn: f,
+                        tail,
+                        omit,
+                    })),
+                    held,
+                ],
+            },
+        )?))
+    }
+
+    /// The package of `iface` for `ty` that holds the functions `fns`
+    /// unchecked, built at run time (D-2863): each entry of tail calls is
+    /// its function.
+    fn build_raw(&mut self, iface: DefId, ty: Ty, fns: &[DictFn]) -> Result<Operand, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
         if shape.fns.len() != fns.len() {
             return Err(Ice::new(format!(
@@ -527,13 +741,27 @@ impl BodyCx<'_, '_> {
             }
             fields.push(self.fn_value(f.def, subs)?);
         }
+        for &n in &shape.tails {
+            fields.push(
+                fields
+                    .get(n.saturating_add(1))
+                    .cloned()
+                    .ok_or_else(|| Ice::new("a tail entry without its function"))?,
+            );
+        }
         for &j in &shape.embeds {
+            let projected = project(self.cx, iface, fns, j)?;
             let sub = Dict::Impl {
                 iface: j,
                 ty,
-                fns: project(self.cx, iface, fns, j)?.into(),
+                fns: projected.clone().into(),
             };
-            fields.push(self.dict_op(&sub)?);
+            fields.push(if dict_closed(self.cx, &sub) {
+                let module = unit_module(self.cx)?;
+                Operand::Const(self.statics(&module).raw_dict(j, ty, &projected)?)
+            } else {
+                self.build_raw(j, ty, &projected)?
+            });
         }
         let layout = shape.layout()?;
         Ok(Operand::Local(
@@ -543,7 +771,8 @@ impl BodyCx<'_, '_> {
 
     /// A built-in tuple dictionary of `iface` (`Show` or `Compare`) for
     /// the tuple type `ty`, built at run time from the element
-    /// dictionaries `elems` (D-167).
+    /// dictionaries `elems` (D-167): for an interface with contracts, the
+    /// entries that check them around the unchecked package (D-2863).
     fn build_tuple(&mut self, iface: DefId, ty: Ty, elems: &[Dict]) -> Result<Operand, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
         if !shape.embeds.is_empty() {
@@ -556,7 +785,13 @@ impl BodyCx<'_, '_> {
         for d in elems {
             elem_ops.push(self.dict_op(d)?);
         }
-        let mut fields = Vec::with_capacity(shape.fns.len().saturating_add(1));
+        let mut fields = Vec::with_capacity(
+            shape
+                .fns
+                .len()
+                .saturating_add(shape.tails.len())
+                .saturating_add(1),
+        );
         fields.push(self.desc(ty)?);
         for &f in &shape.fns {
             self.pending.request_tuple_fn(f, arity);
@@ -575,10 +810,67 @@ impl BodyCx<'_, '_> {
             )?;
             fields.push(Operand::Local(closure));
         }
+        for &n in &shape.tails {
+            fields.push(
+                fields
+                    .get(n.saturating_add(1))
+                    .cloned()
+                    .ok_or_else(|| Ice::new("a tail entry without its function"))?,
+            );
+        }
         let layout = shape.layout()?;
-        Ok(Operand::Local(
-            self.define(Repr::Value, Rvalue::Alloc { layout, fields })?,
-        ))
+        let raw = Operand::Local(self.define(
+            Repr::Value,
+            Rvalue::Alloc {
+                layout,
+                fields: fields.clone(),
+            },
+        )?);
+        if !shape.checked() {
+            return Ok(raw);
+        }
+        let omit = dicts_reach_foreign(self.cx, elems)?;
+        let mut checked = Vec::with_capacity(fields.len());
+        checked.push(self.desc(ty)?);
+        let tails = shape.tails.iter().map(|&n| (n, true));
+        for (n, tail) in (0..shape.fns.len()).map(|n| (n, false)).chain(tails) {
+            let f = *shape
+                .fns
+                .get(n)
+                .ok_or_else(|| Ice::new("an entry without its function"))?;
+            let checks = shape.checks.get(n).copied().unwrap_or_default();
+            if checks.any() {
+                self.pending.request_iface_entry(f, tail, omit);
+                checked.push(Operand::Local(self.define(
+                    Repr::Value,
+                    Rvalue::Alloc {
+                        layout: LayoutRef::Closure(1),
+                        fields: vec![
+                            Operand::Const(Const::Code(FnKey::IfaceEntry {
+                                iface_fn: f,
+                                tail,
+                                omit,
+                            })),
+                            raw.clone(),
+                        ],
+                    },
+                )?));
+            } else {
+                checked.push(
+                    fields
+                        .get(n.saturating_add(1))
+                        .cloned()
+                        .ok_or_else(|| Ice::new("a package without its function"))?,
+                );
+            }
+        }
+        Ok(Operand::Local(self.define(
+            Repr::Value,
+            Rvalue::Alloc {
+                layout,
+                fields: checked,
+            },
+        )?))
     }
 
     /// The descriptor of `ty` as an owned uniform word: static when `ty`
@@ -637,11 +929,18 @@ impl BodyCx<'_, '_> {
     }
 
     /// The field of `dict`'s closure for `iface_fn`, read from the
-    /// dictionary object `d`.
-    fn iface_closure(&mut self, dict: &Dict, d: Operand, iface_fn: DefId) -> Result<Local, Ice> {
+    /// dictionary object `d`: its entry of tail calls for a tail call
+    /// (D-2552, D-2863).
+    fn iface_closure(
+        &mut self,
+        dict: &Dict,
+        d: Operand,
+        iface_fn: DefId,
+        tail: bool,
+    ) -> Result<Local, Ice> {
         let iface = dict_iface(dict, self.generics)?;
         let shape = IfaceShape::of(self.cx, iface)?;
-        let field = shape.fn_field(self.cx, iface_fn)?;
+        let field = shape.call_field(self.cx, iface_fn, self.tail_exit(tail))?;
         let base = self.dict_local(d)?;
         self.define(
             Repr::Value,
@@ -696,7 +995,7 @@ impl BodyCx<'_, '_> {
             let ty = self.ty(arg)?;
             ops.push(self.to_uniform(op, ty)?);
         }
-        let f = self.iface_closure(dict, d, iface_fn)?;
+        let f = self.iface_closure(dict, d, iface_fn, tail)?;
         self.call_closure(f, ops, ret_ty, tail)
     }
 
@@ -722,7 +1021,7 @@ impl BodyCx<'_, '_> {
         for (op, ty) in args {
             ops.push(self.to_uniform(op, ty)?);
         }
-        let f = self.iface_closure(dict, d, iface_fn)?;
+        let f = self.iface_closure(dict, d, iface_fn, tail)?;
         self.call_closure(f, ops, ret_ty, tail)
     }
 
@@ -762,7 +1061,7 @@ impl BodyCx<'_, '_> {
             Rvalue::Field {
                 base: dict,
                 layout: shape.layout()?,
-                field: shape.fn_field(self.cx, iface_fn)?,
+                field: shape.call_field(self.cx, iface_fn, self.tail_exit(tail))?,
             },
         )?;
         let mut call_args = Vec::with_capacity(args.len());

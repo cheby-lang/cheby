@@ -306,7 +306,8 @@ fn owner_of(unit: &MirModule, key: FnKey) -> Result<Option<String>, Ice> {
         FnKey::Entry(_)
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
-        | FnKey::DynForward { .. } => Ok(None),
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. } => Ok(None),
     }
 }
 

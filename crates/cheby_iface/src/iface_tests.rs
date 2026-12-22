@@ -131,6 +131,7 @@ fn fixture() -> Fixture {
                     ty: g.types.param(ParamIdx::from_u32(0)),
                 }]),
                 ret: float,
+                contract: None,
             }),
         ),
     ];
@@ -253,6 +254,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                         ty: t0,
                     }]),
                     ret: Ty::STRING,
+                    contract: None,
                 }),
             )
         },

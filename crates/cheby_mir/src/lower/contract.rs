@@ -281,6 +281,9 @@ impl<'a> BodyCx<'a, '_> {
     /// over the parameters, or the invariant over the parameter, each
     /// returning its message when it fails, then `""`.
     pub(super) fn run_check(&mut self, value: ExprId) -> Result<(), Ice> {
+        if let Some(ensures) = self.interface_check()? {
+            return self.run_interface_check(value, ensures);
+        }
         let e = self.expr_data(value)?;
         let ExprKind::Contracted { contract, .. } = &e.kind else {
             return Err(Ice::new("a contract's check without its clauses"));
@@ -362,6 +365,165 @@ impl<'a> BodyCx<'a, '_> {
         let empty = self.string_const("")?;
         let word = self.to_uniform(empty, Ty::STRING)?;
         self.terminate(Terminator::Return(word))
+    }
+
+    /// Whether this body is a check of an interface function's contract,
+    /// and then whether of its `ensures` clauses (D-2861).
+    fn interface_check(&self) -> Result<Option<bool>, Ice> {
+        let FnKey::Item(def) = self.b.key() else {
+            return Ok(None);
+        };
+        let name = self.cx.defs.item(def)?.name;
+        let Some(iface) = self.cx.defs.interface(def.module) else {
+            return Ok(None);
+        };
+        Ok(iface.items.iter().find_map(|item| match &item.sig {
+            ItemSig::InterfaceFn(sig) => sig.contract.as_ref().and_then(|c| {
+                if c.check == Some(name) {
+                    Some(false)
+                } else if c.ensures_check == Some(name) {
+                    Some(true)
+                } else {
+                    None
+                }
+            }),
+            ItemSig::Fn(_)
+            | ItemSig::Type(_)
+            | ItemSig::Ctor(_)
+            | ItemSig::Alias(_)
+            | ItemSig::Const(_)
+            | ItemSig::Interface(_)
+            | ItemSig::Test
+            | ItemSig::Error => None,
+        }))
+    }
+
+    /// The body of a check of an interface function's contract (D-2861):
+    /// over its parameters, the refined aliases of the parameters, then
+    /// the `requires` clauses, or over the result too, the refined alias of
+    /// the return type, then the `ensures` clauses, then `""`. A failure
+    /// panics here, at the written type or at the start of the clause's
+    /// condition, in the interface (D-2862). Its last parameter says to
+    /// leave out the clauses that call through `Self`'s package, whose
+    /// functions reach foreign code (D-2574, D-2864).
+    fn run_interface_check(&mut self, value: ExprId, ensures: bool) -> Result<(), Ice> {
+        let e = self.expr_data(value)?;
+        let ExprKind::Contracted { contract, .. } = &e.kind else {
+            return Err(Ice::new("an interface's check without its clauses"));
+        };
+        let body = self.body;
+        let (&omit, rest) = body
+            .params
+            .split_last()
+            .ok_or_else(|| Ice::new("an interface's check without its parameters"))?;
+        let omit = self.lookup(omit)?;
+        let word = if ensures {
+            "postcondition failed"
+        } else {
+            "precondition failed"
+        };
+        if ensures {
+            let &result = rest
+                .last()
+                .ok_or_else(|| Ice::new("an interface's check without its result"))?;
+            let ty = body
+                .local(result)
+                .ok_or_else(|| Ice::new("a result without its local"))?
+                .ty;
+            let value = self.lookup(result)?;
+            let result = self.to_uniform(value, ty)?;
+            if let Some(ret) = &contract.ret {
+                let fail = Fail::Panic {
+                    word,
+                    span: ret.span,
+                };
+                self.walk_refined(result.clone(), Repr::Value, ret, fail)?;
+            }
+            for clause in &contract.ensures {
+                self.bind_param(&clause.pat, result.clone())?;
+                self.interface_clause(clause.cond, clause.message, word, &omit)?;
+            }
+        } else {
+            for (refined, &param) in contract.params.iter().zip(rest) {
+                let Some(refined) = refined else { continue };
+                let ty = body
+                    .local(param)
+                    .ok_or_else(|| Ice::new("a parameter without its local"))?
+                    .ty;
+                let value = self.lookup(param)?;
+                let repr = self.repr_of(ty);
+                let fail = Fail::Panic {
+                    word,
+                    span: refined.span,
+                };
+                self.walk_refined(value, repr, refined, fail)?;
+            }
+            for clause in &contract.requires {
+                self.interface_clause(clause.cond, clause.message, word, &omit)?;
+            }
+        }
+        let empty = self.string_const("")?;
+        let word = self.to_uniform(empty, Ty::STRING)?;
+        self.terminate(Terminator::Return(word))
+    }
+
+    /// One clause of an interface's check, which panics at the start of
+    /// its condition when it fails (D-2862), and which `omit` skips when
+    /// it calls through `Self`'s package (D-2864). Continues in the block
+    /// after it.
+    fn interface_clause(
+        &mut self,
+        cond: ExprId,
+        message: Option<ExprId>,
+        word: &str,
+        omit: &Operand,
+    ) -> Result<(), Ice> {
+        let panic_here = |cx: &mut Self, text: Local, span: Span| {
+            let loc = cx.location_id(span)?;
+            cx.terminate(Terminator::Panic {
+                kind: crate::ir::PanicKind::Assert,
+                message: Some(Operand::Local(text)),
+                loc,
+            })
+        };
+        let after = self.new_block()?;
+        if self.through_self(cond)? {
+            let run = self.new_block()?;
+            self.terminate(Terminator::Branch {
+                cond: omit.clone(),
+                then_: after,
+                else_: run,
+            })?;
+            self.switch_to(run)?;
+        }
+        if self
+            .checked_condition(cond, message, word, panic_here)?
+            .is_some()
+        {
+            self.goto(after, Vec::new())?;
+        }
+        self.switch_to(after)
+    }
+
+    /// Whether the condition `cond` calls through `Self`'s package, or
+    /// passes it on (D-2864).
+    fn through_self(&self, cond: ExprId) -> Result<bool, Ice> {
+        fn names_self(dict: &thir::Dict) -> bool {
+            match dict {
+                thir::Dict::Param { param, .. } => *param == ParamIdx::from_u32(0),
+                thir::Dict::Impl { fns, .. } => fns.iter().any(|f| f.dicts.iter().any(names_self)),
+                thir::Dict::Embedded { of, .. } => names_self(of),
+                thir::Dict::Tuple { elems, .. } => elems.iter().any(names_self),
+                thir::Dict::Dyn { .. } => false,
+            }
+        }
+        for id in crate::lower::closure::subtree(self.body, cond)? {
+            let e = self.expr_data(id)?;
+            if thir::held_dicts(&e.kind).into_iter().any(names_self) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// A function's body with its contract (fn mode): the `requires`

@@ -1,0 +1,30 @@
+// @decisions: D-2573, D-2576, D-2862
+// @milestone: M6
+> interface Size {
+.   fn size(value: Self) -> Int
+.     ensures n => n >= 0
+. }
+> type Box {
+.   Box(Int),
+. }
+> fn size(b: Box) -> Int {
+.   let Box(n) = b
+.   n
+. }
+> fn measure<T: Size>(x: T) -> Int {
+.   let n = Size::size(x)
+.   n
+. }
+> measure(Box(2))
+2 : Int
+> measure(Box(-2))
+panicked at <repl:1>:3:18:
+postcondition failed: n >= 0
+  left: -2
+ right: 0
+> let d: dyn Size = Box(-3)
+> Size::size(d)
+panicked at <repl:1>:3:18:
+postcondition failed: n >= 0
+  left: -3
+ right: 0

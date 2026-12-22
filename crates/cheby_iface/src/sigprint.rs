@@ -83,7 +83,7 @@ pub fn item_signature(def: DefId, item: &IfaceItem, cx: &DisplayCx<'_>, opts: Si
         }
         ItemSig::Interface(iface) => write_interface(&mut out, def, item, iface, cx),
         ItemSig::InterfaceFn(sig) => {
-            write_interface_fn(&mut out, item, sig, cx);
+            write_interface_fn(&mut out, item, sig, cx, "  ");
             if let Some(parent) = item.parent {
                 out.push_str("\nof interface ");
                 write_def(&mut out, DefId::new(def.module, parent), cx);
@@ -166,21 +166,23 @@ fn write_fn(out: &mut String, item: &IfaceItem, sig: &FnSig, cx: &DisplayCx<'_>)
     out.push(')');
     write_ret(out, sig.ret, &cx);
     if let Some(contract) = &sig.contract {
-        write_clauses(out, contract);
+        write_clauses(out, contract, "  ");
     }
 }
 
-/// A function's clauses, each on a line of its own two spaces in: the
+/// A function's clauses, each on a line of its own `indent` in: the
 /// `requires` clauses, then the `ensures` clauses, each kind in written
-/// order, then `decreases` (D-2585, D-2630, D-2789).
-fn write_clauses(out: &mut String, contract: &ContractSig) {
+/// order, then `decreases` (D-2585, D-2630, D-2789). An interface
+/// function's go two spaces further in inside its interface's body (D-2549).
+fn write_clauses(out: &mut String, contract: &ContractSig, indent: &str) {
     let clauses = contract
         .requires
         .iter()
         .chain(&contract.ensures)
         .chain(&contract.decreases);
     for clause in clauses {
-        out.push_str("\n  ");
+        out.push('\n');
+        out.push_str(indent);
         out.push_str(clause);
     }
 }
@@ -322,7 +324,7 @@ fn write_interface(
         out.push_str("  ");
         match read_item(DefId::new(def.module, *index), cx) {
             Some(function) => match &function.sig {
-                ItemSig::InterfaceFn(sig) => write_interface_fn(out, function, sig, cx),
+                ItemSig::InterfaceFn(sig) => write_interface_fn(out, function, sig, cx, "    "),
                 ItemSig::Fn(_)
                 | ItemSig::Type(_)
                 | ItemSig::Ctor(_)
@@ -339,13 +341,14 @@ fn write_interface(
     out.push('}');
 }
 
-/// `fn add(a: Self, b: Self) -> Self`, with the interface's names (D-2572).
-/// `Self` is `ParamIdx` 0.
+/// `fn add(a: Self, b: Self) -> Self`, with the interface's names (D-2572),
+/// and its clauses `indent` in (D-2789, D-2861). `Self` is `ParamIdx` 0.
 fn write_interface_fn(
     out: &mut String,
     item: &IfaceItem,
     sig: &InterfaceFnSig,
     cx: &DisplayCx<'_>,
+    indent: &str,
 ) {
     let mut params = IndexVec::new();
     // An empty vector always has room for one element.
@@ -371,6 +374,9 @@ fn write_interface_fn(
     }
     out.push(')');
     write_ret(out, sig.ret, &cx);
+    if let Some(contract) = &sig.contract {
+        write_clauses(out, contract, indent);
+    }
 }
 
 #[cfg(test)]
@@ -525,6 +531,7 @@ mod tests {
                 ensures: Box::new(["ensures n => low <= n && n <= high".into()]),
                 decreases: None,
                 check: Some(name("clamp$requires")),
+                ensures_check: None,
             }));
         }
         let mut range = adt(Generics::empty(), &[RANGE + 1], true);
@@ -769,6 +776,11 @@ mod tests {
                         },
                     ]),
                     ret: Ty::NIL,
+                    contract: Some(Box::new(ContractSig {
+                        requires: Box::new(["requires string::length(message) > 0".into()]),
+                        check: Some(g.names.intern("Notifier$notify$requires")),
+                        ..ContractSig::default()
+                    })),
                 }),
             ),
             child(
@@ -788,6 +800,7 @@ mod tests {
                         },
                     ]),
                     ret: p0,
+                    contract: None,
                 }),
             ),
             item(
@@ -1026,13 +1039,16 @@ mod tests {
         assert_eq!(f.builtin_sig(builtin::SOME), "Some(T)\nof type Option<T>");
     }
 
+    /// An interface function's clauses follow it, two spaces further in
+    /// inside its interface's body (D-2789, D-2861).
+    // @decisions: D-2861
     #[test]
     fn interfaces() {
         let f = fixture();
         assert_eq!(
             f.sig(NOTIFIER),
-            "pub interface Notifier: Show {\n  fn notify(notifier: Self, message: String)\n  fn add(a: Self, b: Self) -> \
-             Self\n}"
+            "pub interface Notifier: Show {\n  fn notify(notifier: Self, message: String)\n    \
+             requires string::length(message) > 0\n  fn add(a: Self, b: Self) -> Self\n}"
         );
         assert_eq!(f.sig(NUM), "interface Num: b::Compare + Show");
     }
@@ -1046,7 +1062,8 @@ mod tests {
         );
         assert_eq!(
             f.sig(NOTIFY),
-            "fn notify(notifier: Self, message: String)\nof interface Notifier"
+            "fn notify(notifier: Self, message: String)\n  requires string::length(message) > 0\nof \
+             interface Notifier"
         );
         assert_eq!(
             f.builtin_sig(builtin::SHOW_FN),

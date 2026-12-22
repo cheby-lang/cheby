@@ -1,0 +1,29 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2526, D-2573, D-2862
+//! A call through a `dyn` value checks an argument against the refined
+//! alias of the interface function's parameter, and a failure panics at
+//! the type the interface wrote (§8.5, §11.9).
+
+import std::io
+
+type Port = Int where p => p > 0
+
+interface Dial {
+  fn dial(value: Self, port: Port) -> String
+}
+
+type Phone {
+  Phone(String)
+}
+
+fn dial(value: Phone, port: Int) -> String {
+  let Phone(name) = value
+  "{name}:{port}"
+}
+
+fn main() {
+  let phone: dyn Dial = Phone("home")
+  io::println(Dial::dial(phone, 443))
+  io::println(Dial::dial(phone, 0))
+}

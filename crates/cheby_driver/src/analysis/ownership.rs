@@ -1080,6 +1080,7 @@ impl<'a> Package<'a> {
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { closure: None, .. }
             | FnKey::Specialized { .. } => None,
@@ -1291,7 +1292,8 @@ const fn owner(key: FnKey) -> Option<DefId> {
         FnKey::Entry(_)
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
-        | FnKey::DynForward { .. } => None,
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. } => None,
     }
 }
 
@@ -1314,6 +1316,7 @@ const fn node(key: FnKey) -> FnKey {
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }
         | FnKey::Specialized { .. } => key,
     }
 }
@@ -1349,6 +1352,7 @@ fn called(reader: &Reader<'_>, callee: &Callee) -> Option<FnKey> {
                 | FnKey::Trampoline(_)
                 | FnKey::TupleDictFn { .. }
                 | FnKey::DynForward { .. }
+                | FnKey::IfaceEntry { .. }
                 | FnKey::Continuation { .. }
                 | FnKey::Specialized { .. }
                 | FnKey::ModCons { closure: None, .. } => return None,

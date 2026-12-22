@@ -8,7 +8,7 @@
 //! not count, so a local function that only calls itself is unused
 //! (D-516). A name that starts with `_` is never reported (§2.3). Functions without a body have no locals,
 //! and the parameters of the body of an `@external` function's clauses are
-//! not reported.
+//! not reported, nor those of an interface function's checks (D-2861).
 //! The parameters of a function, local function or closure whose body is
 //! one `todo` expression are not reported: nothing is written yet that
 //! could use them, and W0009 reports the `todo` (D-2190).
@@ -16,7 +16,7 @@
 use cheby_diag::{Diagnostic, TextRange, codes};
 use cheby_iface::{DefIndex, DefKind, Ice, PackageId};
 use cheby_resolve::{BodyRes, LocalId, LocalKind, Res};
-use cheby_syntax::ast::{AstNode, Item};
+use cheby_syntax::ast::{AstNode, InterfaceFn, Item};
 use cheby_syntax::{SyntaxKind, SyntaxNode};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -32,6 +32,8 @@ pub(super) fn unused_locals(input: &TypesInput<'_>) -> Result<Vec<Diagnostic>, I
     let mut bodies: Vec<(&DefIndex, &BodyRes)> = input.resolved.bodies.iter().collect();
     bodies.sort_by_key(|&(index, _)| *index);
     let mut out = Vec::new();
+    // The two checks of an interface function share one body (D-2861).
+    let mut interface_fns = FxHashSet::default();
     for (&index, body) in bodies {
         // The tests of a std module are not part of user builds (they are
         // checked when std itself is tested), so they warn only then.
@@ -51,7 +53,20 @@ pub(super) fn unused_locals(input: &TypesInput<'_>) -> Result<Vec<Diagnostic>, I
             .and_then(|item| input.tree.node(item.node))
             .and_then(Item::cast)
             .is_some_and(|item| matches!(item, Item::Fn(f) if f.body().is_none()));
-        body_warnings(input, body, foreign, &mut out)?;
+        // An interface function's checks: its parameters are those of the
+        // functions that satisfy it, so none is unused for want of a clause.
+        let interface_fn = input.resolved.item(index).filter(|item| {
+            input
+                .tree
+                .node(item.node)
+                .is_some_and(|node| InterfaceFn::can_cast(node.kind()))
+        });
+        if let Some(item) = interface_fn
+            && !interface_fns.insert(item.node)
+        {
+            continue;
+        }
+        body_warnings(input, body, foreign || interface_fn.is_some(), &mut out)?;
     }
     Ok(out)
 }

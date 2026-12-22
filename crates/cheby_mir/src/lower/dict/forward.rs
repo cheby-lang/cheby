@@ -21,7 +21,9 @@ use crate::ir::{Abi, Callee, FnKey, Function, LayoutRef, Operand, Rvalue, Termin
 use crate::lower::LowerCx;
 use crate::repr::Repr;
 
-/// The forwarder of `iface_fn` for receivers of type `dyn dyn_iface`.
+/// The forwarder of `iface_fn` for receivers of type `dyn dyn_iface`:
+/// with `tail`, the entry of tail calls, which forwards to the entry of
+/// tail calls of the receiver's package (D-2552, D-2863).
 ///
 /// # Errors
 ///
@@ -30,6 +32,7 @@ use crate::repr::Repr;
 pub(in crate::lower) fn dyn_forward(
     iface_fn: DefId,
     dyn_iface: DefId,
+    tail: bool,
     cx: &LowerCx<'_>,
 ) -> Result<Function, Ice> {
     let item = cx.defs.item(iface_fn)?;
@@ -46,7 +49,15 @@ pub(in crate::lower) fn dyn_forward(
     }
     let shape = IfaceShape::of(cx, dyn_iface)?;
     let layout = shape.layout()?;
-    let field = shape.fn_field(cx, iface_fn)?;
+    let field = if tail {
+        shape.tail_field(cx, iface_fn)?.ok_or_else(|| {
+            Ice::new(format!(
+                "the tail entry of a `dyn` forwarder for {iface_fn:?}, which checks no result"
+            ))
+        })?
+    } else {
+        shape.fn_field(cx, iface_fn)?
+    };
     // The builtin `Show::show` has no source; like its tuple code, its
     // forwarder reports a stack overflow at `<builtin>` (D-583).
     let (span, location) = match item.span {
@@ -60,6 +71,7 @@ pub(in crate::lower) fn dyn_forward(
         FnKey::DynForward {
             iface_fn,
             dyn_iface,
+            tail,
         },
         Abi::Cheby,
         Repr::Value,

@@ -1013,6 +1013,7 @@ pub fn infer(
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => None,
@@ -1115,6 +1116,7 @@ pub fn infer(
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => None,

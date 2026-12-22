@@ -1436,6 +1436,7 @@ const fn rewrites_calls(key: FnKey) -> bool {
         FnKey::ValueShim(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Trampoline(_)
             | FnKey::Entry(_)
     )
