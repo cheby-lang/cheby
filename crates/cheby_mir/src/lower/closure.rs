@@ -55,7 +55,7 @@ use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::refine::Fail;
 use crate::repr::Repr;
 
-pub(crate) use free::{free_locals, subtree};
+pub(crate) use free::{free_locals, local_contract, subtree, uses};
 
 impl<'a> BodyCx<'a, '_> {
     /// An anonymous function of type `ty`, also the result of desugaring

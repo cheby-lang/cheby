@@ -79,7 +79,7 @@ use crate::ir::{
 };
 use crate::lower::LowerCx;
 use crate::lower::body::BodyCx;
-use crate::lower::closure::subtree;
+use crate::lower::closure::uses;
 use crate::repr::Repr;
 
 /// The dictionary shape of an interface (D-524, D-2863).
@@ -551,7 +551,7 @@ impl BodyCx<'_, '_> {
     /// whose descriptor they need (D-499).
     pub(super) fn dict_params_used(&self, body: ExprId) -> Result<Vec<usize>, Ice> {
         let mut used = BTreeSet::new();
-        for id in subtree(self.body, body)? {
+        for id in uses(self.body, body)?.exprs {
             let e = self
                 .body
                 .expr(id)

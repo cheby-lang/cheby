@@ -1,0 +1,14 @@
+returned 3
+precondition failed: over ten;  left: 11; right: 10
+returned 3
+precondition failed: n < most;  left: 11; right: 10
+returned 7
+precondition failed: list::all(banned, fn(x) { x != a + b })
+returned 4
+precondition failed: n < most;  left: 12; right: 10
+returned 0
+precondition failed: n < most && n != 2
+returned 10
+precondition failed: over ten;  left: 20; right: 10
+returned 2
+precondition failed: m < Limit::limit(value);  left: 4; right: 3

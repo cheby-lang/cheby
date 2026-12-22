@@ -826,8 +826,8 @@ impl<'a> BodyCx<'a, '_> {
     /// The `requires` clauses of a call at `span` of the local function
     /// `own`, with `args` as uniform words: evaluated in place, with the
     /// function's parameters bound to the arguments (D-2331). Nothing when
-    /// it has none, or when a clause uses a local that this body does not
-    /// hold.
+    /// it has none. A closure that makes the call captured the outer locals
+    /// the clauses use (D-2897).
     pub(super) fn check_local_requires(
         &mut self,
         callee: ExprId,
@@ -840,44 +840,11 @@ impl<'a> BodyCx<'a, '_> {
             return Ok(());
         };
         let body: &'a thir::Body = self.body;
-        let Some((params, contract)) = body.exprs.iter().find_map(|e| {
-            let ExprKind::LocalFn {
-                local,
-                params,
-                body: fn_body,
-            } = &e.kind
-            else {
-                return None;
-            };
-            let Some(ExprKind::Contracted { contract, .. }) = body.expr(*fn_body).map(|b| &b.kind)
-            else {
-                return None;
-            };
-            let checks =
-                !contract.requires.is_empty() || contract.params.iter().any(Option::is_some);
-            (*local == own && checks).then_some((params, &**contract))
-        }) else {
+        let Some((params, contract)) = crate::lower::closure::local_contract(body, own) else {
             return Ok(());
         };
-        // The clauses' own locals are the parameters' bindings; every other
-        // local they use must be bound here.
-        let mut bound_by_params = std::collections::BTreeSet::new();
-        for p in params {
-            p.pat.walk(&mut |q| {
-                if let thir::PatKind::Bind(l) = q.kind {
-                    bound_by_params.insert(l);
-                }
-            });
-        }
-        for clause in &contract.requires {
-            for id in crate::lower::closure::subtree(body, clause.cond)? {
-                if let ExprKind::Local(l) = body.expr(id).map_or(&ExprKind::Error, |e| &e.kind)
-                    && !bound_by_params.contains(l)
-                    && self.lookup(*l).is_err()
-                {
-                    return Ok(());
-                }
-            }
+        if contract.requires.is_empty() && contract.params.iter().all(Option::is_none) {
+            return Ok(());
         }
         let args = args.to_vec();
         self.guarded(|cx| {
