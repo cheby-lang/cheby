@@ -108,7 +108,7 @@ fn cheby_new_package_checks_and_is_formatted() {
 
 /// A library skeleton checks, is formatted and has no default program
 /// (D-1855, D-1872).
-// @decisions: D-1853, D-1855, D-1872
+// @decisions: D-1853, D-1855, D-1871, D-1872
 #[test]
 fn cheby_new_library_checks_and_is_formatted() {
     let work = fresh();
@@ -139,6 +139,7 @@ fn cheby_new_library_checks_and_is_formatted() {
 
 /// A library's skeleton passes its test, and `cheby build` compiles it and
 /// writes nothing (D-1852).
+// @decisions: D-1875
 #[test]
 #[cfg_attr(
     windows,

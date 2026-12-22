@@ -179,14 +179,16 @@ fn untestable(text: &str) -> Result<Vec<(u32, String)>, String> {
         .into_iter()
         .map(|(key, value)| {
             let n = numbers::parse(&key).map_err(|e| format!("{UNTESTABLE}: {e}"))?;
-            match value {
-                toml::Value::String(reason) if !reason.trim().is_empty() => Ok((n, reason)),
-                toml::Value::String(_) => Err(format!("{UNTESTABLE}: {key} has an empty reason")),
-                other => Err(format!(
+            let Some(reason) = value.as_str() else {
+                return Err(format!(
                     "{UNTESTABLE}: the reason of {key} is a {}, not a string",
-                    other.type_str()
-                )),
+                    value.type_str()
+                ));
+            };
+            if reason.trim().is_empty() {
+                return Err(format!("{UNTESTABLE}: {key} has an empty reason"));
             }
+            Ok((n, reason.to_owned()))
         })
         .collect()
 }
