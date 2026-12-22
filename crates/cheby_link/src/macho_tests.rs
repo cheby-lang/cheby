@@ -35,9 +35,23 @@ use crate::macho::{
 };
 use crate::native_libs;
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// A fresh directory for one test, removed when dropped.
 struct TestDir(PathBuf);
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 impl TestDir {
     fn new(name: &str) -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
@@ -350,6 +364,13 @@ fn rust_lld() -> PathBuf {
     lld
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// What [`read_exe`] reads of an executable.
 #[derive(Debug, Default)]
 struct Exe {
@@ -363,6 +384,13 @@ struct Exe {
     imports: std::collections::BTreeMap<String, u16>,
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// The load commands and the imports of a Mach-O executable for arm64.
 fn read_exe(exe: &[u8]) -> Exe {
     let endian = Endianness::Little;
@@ -415,6 +443,13 @@ fn read_exe(exe: &[u8]) -> Exe {
     out
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// `(dataoff, datasize)` of `LC_CODE_SIGNATURE`, and `(fileoff, filesize)`
 /// of `__TEXT`.
 fn signature_and_text(exe: &[u8]) -> ((usize, usize), (u64, u64)) {
@@ -440,20 +475,48 @@ fn signature_and_text(exe: &[u8]) -> ((usize, usize), (u64, u64)) {
     (signature.unwrap(), text.unwrap())
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// A big-endian `u32` of the signature at `at`.
 fn be32(bytes: &[u8], at: usize) -> u32 {
     u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// A big-endian `u64` of the signature at `at`.
 fn be64(bytes: &[u8], at: usize) -> u64 {
     u64::from_be_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// The fixed part of a `CS_CodeDirectory` of version `0x20400`, which the
 /// identifier follows.
 const CODE_DIRECTORY_SIZE: usize = 88;
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// The signature of `exe` is the ad-hoc, linker-signed one that
 /// `codesign` and the kernel read (D-2795): a superblob at
 /// `LC_CODE_SIGNATURE` at the end of the file with one code directory of
@@ -516,6 +579,13 @@ fn check_signature(exe: &[u8], name: &str) {
     }
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "only the test that runs lld, which needs Unix, reads it"
+    )
+)]
 /// lld's `LC_UUID` for `exe` linked as `name` (D-2795): XXH3-64 of each
 /// MiB of the file as it was before the UUID and the signature's hashes
 /// were written, then of the basename, then XXH3-64 of those hashes in
