@@ -650,7 +650,16 @@ impl<'s> Cx<'s> {
             Ref::TyParam | Ref::SelfTy => return Err(Unknown::NotRecorded),
             Ref::Err => return Err(Unknown::UnresolvedPath),
         };
-        if target.symbol.text() == text {
+        // A dependency's root module is written with its key in
+        // `[dependencies]`, not with the package's identity (D-238).
+        let written = |module: ModuleId| {
+            self.snapshot
+                .written_path(module)
+                .is_some_and(|path| path.segments().last().is_some_and(|last| last == text))
+        };
+        if target.symbol.text() == text
+            || matches!(target.meaning, Meaning::Module(module) if written(module))
+        {
             return Ok(target);
         }
         let ns = match target.meaning {
@@ -928,7 +937,7 @@ impl<'s> Cx<'s> {
                 Some(p) => p.child(segment.text()),
             });
         }
-        match prefix.and_then(|p| self.snapshot.table().find(&p)) {
+        match prefix.and_then(|p| self.snapshot.find_written(&p)) {
             Some(module) => single(self.module_target(module), Role::Import),
             None if k == 0 && self.is_package_name(text) => Outcome::Unnamed(Unnamed::Package),
             None => Outcome::Unknown(Unknown::UnresolvedPath),
