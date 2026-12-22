@@ -1,5 +1,5 @@
 // @mode: run-pass
-// @decisions: D-090, D-535, D-539
+// @decisions: D-090, D-535, D-539, D-2284
 //! Constants are evaluated at compile time, in the dependency order of
 //! their initializers, and `main` reads their values: literals and
 //! computed values of `Int`, `String`, `List` and records, constants that

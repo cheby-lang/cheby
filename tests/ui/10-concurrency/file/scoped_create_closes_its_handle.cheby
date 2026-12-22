@@ -1,0 +1,25 @@
+// @mode: run-pass
+// @decisions: D-993
+// @capabilities: file-read, file-write
+//! `file::with_create` passes the handle to its callback and closes it when the
+//! callback returns: a handle that the callback gives back is closed, so a write
+//! to it is `Err` (§5.18).
+
+import std::file
+import std::io
+import std::result
+
+fn main() {
+  let outcome = file::with_temp_dir(fn(dir) {
+    let path = "{dir}/notes.txt"
+    let assert Ok(handle) = file::with_create(path, fn(f) {
+      let assert Ok(Nil) = file::write_line(f, "inside")
+      Ok(f)
+    })
+    let after = file::write_line(handle, "after")
+    let failed = result::is_error(after)
+    io::println("write after the callback: {failed}")
+    io::read_file(path)
+  })
+  io::println("{outcome:?}")
+}

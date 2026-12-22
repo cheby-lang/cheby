@@ -1,0 +1,18 @@
+// @mode: run-pass
+// @decisions: D-1100
+// @milestone: M3
+//! `channel::fold` receives until the channel is closed and empty, and folds each
+//! value into the accumulator in the order received (§10.5).
+
+import std::channel
+import std::fiber
+import std::io
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(2)
+  let assert Ok(total) = fiber::scope(fn(owner) {
+    let _ = fiber::spawn(owner, fn() { let assert Ok(Nil) = channel::send_all(tx, [1, 2, 3, 4]) })
+    channel::fold(rx, "", fn(acc, n) { "{acc}{n}" })
+  })
+  io::println(total)
+}

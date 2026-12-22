@@ -1,6 +1,6 @@
 // @mode: check-fail
 // @milestone: M3
-// @decisions: D-948
+// @decisions: D-948, D-1270
 // @capabilities: foreign
 //! Native foreign code returns a value of an external type only as the
 //! function's direct result (§12.5.1): outside std, `Result<Db, String>` as

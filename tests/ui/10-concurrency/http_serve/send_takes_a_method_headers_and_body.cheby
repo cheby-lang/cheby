@@ -1,0 +1,34 @@
+// @mode: run-pass
+// @decisions: D-1009
+// @milestone: M3
+// @capabilities: net-connect, net-listen
+//! `http::send` sends a request with any method, headers and body, beside
+//! `http::get`, which is `send(Get, url, [], "")` (§10.11).
+
+import std::fiber
+import std::http
+import std::io
+import std::net
+import std::option
+
+fn main() {
+  let assert Ok(listener) = net::listen("127.0.0.1", 0)
+  let port = net::local_port(listener)
+  let url = "http://127.0.0.1:{port}/orders"
+  let outcome = {
+    use owner <- fiber::scope()
+    let server = fiber::spawn(owner, fn() {
+      http::serve_on(listener, fn(request) {
+        let token = option::unwrap_or(http::request_header(request, "x-token"), "none")
+        http::text(200, http::method_name(request.method) + " " + token + " (" + request.body + ")")
+      })
+    })
+    let assert Ok(posted) = http::send(http::Post, url, [("x-token", "abc")], "one tea")
+    io::println(posted.body)
+    let assert Ok(got) = http::get(url)
+    io::println(got.body)
+    let assert Ok(Nil) = net::close_listener(listener)
+    fiber::join(server)
+  }
+  let assert Ok(Ok(Nil)) = outcome
+}

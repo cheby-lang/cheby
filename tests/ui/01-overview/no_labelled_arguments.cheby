@@ -1,0 +1,12 @@
+// @mode: parse-fail
+// @decisions: D-066
+//! There are no labelled arguments: an argument is an expression, and `name: value`
+//! in an argument list is a syntax error (§1.4).
+
+fn area(width: Int, height: Int) -> Int {
+  width * height
+}
+
+fn main() {
+  let _ = area(width: 2, height: 3)
+}

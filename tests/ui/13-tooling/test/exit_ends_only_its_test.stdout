@@ -1,0 +1,7 @@
+test ui_test "exits" ... FAILED
+test ui_test "passes" ... ok
+
+---- ui_test "exits" ----
+process::exit called with status 3
+
+test result: FAILED. 1 passed; 1 failed; 0 filtered out
