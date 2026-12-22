@@ -1,7 +1,7 @@
-//! `std::bytes` kernels (F2, D-095, D-316, D-334): the 38
+//! `std::bytes` kernels (F2, D-095, D-316, D-334): the 39
 //! `@external(native, …)` functions of `std/bytes.cheby`, over `Bytes`
-//! objects. One of them, `json_plain_end`, is package-visible:
-//! `std::json`'s parser uses it (D-904). A `Bytes` has the shape of a
+//! objects. Two of them are package-visible, for `std::json`:
+//! `json_plain_end` (D-904) and `equals_range` (D-2905). A `Bytes` has the shape of a
 //! `String` with layout id 2 (D-454): `len`, `cap`, then the bytes;
 //! [`crate::string`] holds the layout and the uniqueness-aware growth.
 //!
