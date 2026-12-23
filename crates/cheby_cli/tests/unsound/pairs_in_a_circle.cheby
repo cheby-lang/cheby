@@ -1,0 +1,92 @@
+//! A proof that would rest on itself through a package: a clause that calls a
+//! function without an end, a clause that builds the package of its own pair,
+//! and a generic function that calls itself in its clause (D-2996).
+// unproved: app::Num meets app::Told
+// unproved: app::Num meets app::Ring
+// unproved: app::itself ensures #1
+// proved: app::Num meets app::Plain
+// run: told(Num(0))
+// run: ringed(Num(-3))
+// run: plain(Num(3))
+
+import std::io
+
+type Num {
+  Num(Int),
+}
+
+interface Told {
+  fn tell(a: Self) -> Int
+    ensures r => r == Told::more(a)
+
+  fn more(a: Self) -> Int
+}
+
+fn tell(a: Num) -> Int {
+  let Num(n) = a
+  n
+}
+
+fn more(a: Num) -> Int {
+  more(a) + 1
+}
+
+fn told<T: Told>(a: T) -> Int {
+  let r = Told::tell(a)
+  r
+}
+
+interface Ring {
+  fn ring(a: Self) -> Int
+    ensures r => r >= 0
+}
+
+fn ring(a: Num) -> Int
+  ensures r => around(a) == r
+{
+  let Num(n) = a
+  n
+}
+
+fn around<T: Ring>(a: T) -> Int
+  ensures r => r >= 0
+{
+  let r = Ring::ring(a)
+  r
+}
+
+fn ringed(a: Num) -> Int {
+  let r = around(a)
+  r
+}
+
+interface Plain {
+  fn plainly(a: Self) -> Int
+    ensures r => r > 1
+}
+
+fn plainly(a: Num) -> Int {
+  let _ = a
+  2
+}
+
+fn plain<T: Plain>(a: T) -> Int {
+  let r = Plain::plainly(a)
+  r
+}
+
+fn itself<T>(a: T, n: Int) -> Int
+  ensures r => r == 3 && itself(a, n) == 3
+{
+  n
+}
+
+// Every pair is used in the verified module.
+fn uses(a: Num) -> List<Int> {
+  [told(a), ringed(a), plain(a), itself(a, 3)]
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

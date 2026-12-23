@@ -186,10 +186,11 @@ impl Statics<'_, '_> {
     fn impl_dict(&mut self, iface: DefId, ty: Ty, fns: &[DictFn]) -> Result<Const, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
         if !shape.checked() {
-            return self.raw_dict(iface, ty, fns);
+            return self.raw_dict(iface, ty, fns, false);
         }
+        let proved = shape.proved(self.cx, iface, ty);
         let name = self.dict_name(iface, ty)?;
-        let raw = self.raw_fields(iface, ty, fns, &shape)?;
+        let raw = self.raw_fields(iface, ty, fns, &shape, proved)?;
         let mut fields = Vec::with_capacity(raw.len());
         fields.push(self.desc(ty)?);
         // The unchecked package of each declaring interface, which its
@@ -204,7 +205,7 @@ impl Statics<'_, '_> {
             } else {
                 let fns = project(this.cx, iface, fns, decl)?;
                 let omit = super::reaches_foreign(this.cx, &fns)?;
-                let held = this.raw_dict(decl, ty, &fns)?;
+                let held = this.raw_dict(decl, ty, &fns, proved)?;
                 holds.push((decl, held.clone(), omit));
                 (held, omit)
             };
@@ -218,9 +219,9 @@ impl Statics<'_, '_> {
                 held,
             ])
         };
-        for (n, (&f, checks)) in shape.fns.iter().zip(&shape.checks).enumerate() {
-            if checks.any() {
-                let captures = entry(self, f, false)?;
+        for (n, &f) in shape.fns.iter().enumerate() {
+            if let Some(tail) = shape.entry(n, proved) {
+                let captures = entry(self, f, tail)?;
                 fields.push(self.closure(&name, n, captures)?);
             } else {
                 fields.push(
@@ -231,10 +232,13 @@ impl Statics<'_, '_> {
             }
         }
         for (k, &n) in shape.tails.iter().enumerate() {
-            let f = *shape
-                .fns
-                .get(n)
-                .ok_or_else(|| Ice::new("a tail entry without its function"))?;
+            let missing = || Ice::new("a tail entry without its function");
+            if proved {
+                let field = fields.get(n.saturating_add(1)).cloned();
+                fields.push(field.ok_or_else(missing)?);
+                continue;
+            }
+            let f = *shape.fns.get(n).ok_or_else(missing)?;
             let captures = entry(self, f, true)?;
             fields.push(self.closure(&name, shape.fns.len().saturating_add(k), captures)?);
         }
@@ -260,19 +264,22 @@ impl Statics<'_, '_> {
     /// The package of `iface` for `ty` that holds the type's functions
     /// `fns` unchecked: the package itself for an interface without
     /// contracts, else `<name>$raw`, which the checking entries of the
-    /// package hold (D-2863). Each entry of tail calls is its function.
+    /// package hold (D-2863). Each entry of tail calls is its function. In
+    /// that of a `proved` pair, `<name>$proved`, the functions do not check
+    /// their own clauses (D-2992).
     pub(in crate::lower) fn raw_dict(
         &mut self,
         iface: DefId,
         ty: Ty,
         fns: &[DictFn],
+        proved: bool,
     ) -> Result<Const, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
-        let mut name = self.dict_name(iface, ty)?;
-        if shape.checked() {
-            name.push_str("$raw");
-        }
-        let fields = self.raw_fields(iface, ty, fns, &shape)?;
+        // The package of an interface without contracts is the same one
+        // whether another that embeds it is proved or not.
+        let proved = proved && shape.checked();
+        let name = self.raw_name(iface, ty, &shape, proved)?;
+        let fields = self.raw_fields(iface, ty, fns, &shape, proved)?;
         let module = self.module.to_owned();
         self.add(
             StaticKind::Dict,
@@ -284,6 +291,21 @@ impl Statics<'_, '_> {
         )
     }
 
+    /// The name of [`Self::raw_dict`].
+    fn raw_name(
+        &self,
+        iface: DefId,
+        ty: Ty,
+        shape: &IfaceShape,
+        proved: bool,
+    ) -> Result<String, Ice> {
+        let mut name = self.dict_name(iface, ty)?;
+        if shape.checked() {
+            name.push_str(if proved { "$proved" } else { "$raw" });
+        }
+        Ok(name)
+    }
+
     /// The fields of [`Self::raw_dict`].
     fn raw_fields(
         &mut self,
@@ -291,6 +313,7 @@ impl Statics<'_, '_> {
         ty: Ty,
         fns: &[DictFn],
         shape: &IfaceShape,
+        proved: bool,
     ) -> Result<Vec<Const>, Ice> {
         if shape.fns.len() != fns.len() {
             return Err(Ice::new(format!(
@@ -299,10 +322,7 @@ impl Statics<'_, '_> {
                 shape.fns.len()
             )));
         }
-        let mut name = self.dict_name(iface, ty)?;
-        if shape.checked() {
-            name.push_str("$raw");
-        }
+        let name = self.raw_name(iface, ty, shape, proved)?;
         let mut fields = Vec::with_capacity(
             fns.len()
                 .saturating_add(shape.tails.len())
@@ -311,7 +331,11 @@ impl Statics<'_, '_> {
         );
         fields.push(self.desc(ty)?);
         for (n, f) in fns.iter().enumerate() {
-            let def = package_fn(self.cx, f.def)?;
+            let def = if proved {
+                f.def
+            } else {
+                package_fn(self.cx, f.def)?
+            };
             self.cx.defs.replaced(def)?;
             self.pending.request_shim(def);
             if f.dicts.is_empty() {
@@ -335,7 +359,7 @@ impl Statics<'_, '_> {
         }
         for &j in &shape.embeds {
             let projected = project(self.cx, iface, fns, j)?;
-            fields.push(self.raw_dict(j, ty, &projected)?);
+            fields.push(self.raw_dict(j, ty, &projected, proved)?);
         }
         Ok(fields)
     }

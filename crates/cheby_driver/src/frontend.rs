@@ -395,6 +395,14 @@ impl Frontend {
         self.proofs.as_ref()?.digest(module)
     }
 
+    /// The proved pairs whose packages `module` makes without checks
+    /// (D-2992).
+    pub(crate) fn pairs(&self, module: ModuleId) -> &cheby_mir::ProvedPairs {
+        self.proofs
+            .as_ref()
+            .map_or(cheby_mir::ProvedPairs::NONE, |proofs| proofs.pairs(module))
+    }
+
     /// Checks the modules of `modules` that a warm command left unchecked,
     /// since the back end needs their bodies (D-2369): those that no record
     /// answers for. [`Frontend::checked`] then has them. A module that this

@@ -1,0 +1,115 @@
+//! What a call through a bound says of its result: nothing where the build does
+//! not check it, as in a tail call and in a clause that another function
+//! evaluates, and nothing of an interface that has the same function without
+//! the clause (D-2995, D-2999, D-3009).
+// unproved: app::Num meets app::Ranked
+// unproved: app::passed ensures #1
+// unproved: app::law ensures #1
+// unproved: app::doubled ensures #1
+// unproved: app::Num meets app::Both
+// unproved: app::first ensures #1
+// proved: app::kept ensures #1
+// proved: app::second ensures #1
+// run: passed(Num(3))
+// run: passed(Num(-3))
+// run: kept(Num(3))
+// run: kept(Num(-3))
+// run: doubled(Num(3))
+// run: doubled(Num(-3))
+// run: second(both(-3))
+// run: second(both(3))
+// run: first(both(-3))
+
+import std::io
+
+type Num {
+  Num(Int),
+}
+
+interface Ranked {
+  fn rank(a: Self) -> Int
+    ensures r => r >= 0
+}
+
+fn rank(a: Num) -> Int {
+  let Num(n) = a
+  n
+}
+
+fn passed<T: Ranked>(a: T) -> Int
+  ensures r => r >= 0
+{
+  Ranked::rank(a)
+}
+
+fn kept<T: Ranked>(a: T) -> Int
+  ensures r => r >= 0
+{
+  let r = Ranked::rank(a)
+  r
+}
+
+// The clause hands on a package without checks.
+interface Lawful {
+  fn lawful(a: Self) -> Int
+    ensures r => r >= 0
+    ensures r => law(a, r)
+}
+
+fn lawful(a: Num) -> Int {
+  let Num(n) = a
+  n
+}
+
+fn law<T: Lawful>(a: T, r: Int) -> Bool
+  ensures ok => ok
+{
+  let again = Lawful::lawful(a)
+  again >= 0 || r == again
+}
+
+fn doubled<T: Lawful>(a: T) -> Int
+  ensures r => r >= 0
+{
+  let r = Lawful::lawful(a)
+  r + r
+}
+
+interface First {
+  fn grade(a: Self) -> Int
+}
+
+interface Second {
+  fn grade(a: Self) -> Int
+    ensures r => r > 0
+}
+
+interface Both: First + Second {}
+
+fn grade(a: Num) -> Int {
+  let Num(n) = a
+  n
+}
+
+fn both(n: Int) -> dyn Both {
+  Num(n)
+}
+
+fn first<T: First>(a: T) -> Int
+  ensures r => r > 0
+{
+  let r = First::grade(a)
+  r
+}
+
+fn second<T: Second>(a: T) -> Int
+  ensures r => r > 0
+{
+  let r = Second::grade(a)
+  r
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

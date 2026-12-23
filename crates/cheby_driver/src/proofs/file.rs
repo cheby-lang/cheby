@@ -7,7 +7,14 @@
 //! the function's path, the word of the check, its number among the
 //! function's checks of that word, and the hash of what its proof rests on.
 //! The lines are sorted by path, word and number, so an edit changes the
-//! lines of the functions it touches and no other.
+//! lines of the functions it touches and no other. After them comes one line
+//! per proved pair of a type and an interface (D-2990), such as
+//!
+//! ```text
+//! geometry::shape::Square meets geometry::sized::Sized 77e2…
+//! ```
+//!
+//! sorted by the two paths. A builtin type has no module in its path.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -57,17 +64,39 @@ impl std::fmt::Display for Place {
     }
 }
 
-/// The lines of a proof file: the hash of each place.
+/// A pair of a type and an interface whose contract the type's functions
+/// keep, by their paths, with the package's own name first (D-2990).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pair {
+    pub ty: String,
+    pub interface: String,
+}
+
+/// The word of a line of a pair.
+const MEETS: &str = "meets";
+
+impl std::fmt::Display for Pair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {MEETS} {}", self.ty, self.interface)
+    }
+}
+
+/// The lines of the checks in a proof file: the hash of each place.
 pub type Lines = BTreeMap<Place, String>;
+
+/// The lines of the pairs in a proof file: the hash of each.
+pub type Pairs = BTreeMap<Pair, String>;
 
 /// A proof file as it was read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProofFile {
     pub lines: Lines,
-    /// The line, from 0, of each place, and of each line that is none: one
-    /// that is malformed or names a place again, such as the marks of a
-    /// merge conflict.
+    pub pairs: Pairs,
+    /// The line, from 0, of each place and of each pair, and of each line
+    /// that is none: one that is malformed or names a place again, such as the
+    /// marks of a merge conflict.
     pub at: BTreeMap<Place, usize>,
+    pub pairs_at: BTreeMap<Pair, usize>,
     pub malformed: Vec<usize>,
 }
 
@@ -84,10 +113,38 @@ pub fn parse(text: &str) -> ProofFile {
                 file.at.insert(place.clone(), at);
                 file.lines.insert(place, hash);
             }
-            _ => file.malformed.push(at),
+            Some(_) => file.malformed.push(at),
+            None => match parse_pair(line) {
+                Some((pair, hash)) if !file.pairs.contains_key(&pair) => {
+                    file.pairs_at.insert(pair.clone(), at);
+                    file.pairs.insert(pair, hash);
+                }
+                _ => file.malformed.push(at),
+            },
         }
     }
     file
+}
+
+/// Whether `text` is a hash as a line writes it.
+fn is_hash(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn parse_pair(line: &str) -> Option<(Pair, String)> {
+    let fields: Vec<&str> = line.split(' ').collect();
+    let [ty, MEETS, interface, hash] = fields.as_slice() else {
+        return None;
+    };
+    (!ty.is_empty() && !interface.is_empty() && is_hash(hash)).then(|| {
+        (
+            Pair {
+                ty: (*ty).to_owned(),
+                interface: (*interface).to_owned(),
+            },
+            (*hash).to_owned(),
+        )
+    })
 }
 
 fn parse_line(line: &str) -> Option<(Place, String)> {
@@ -99,9 +156,8 @@ fn parse_line(line: &str) -> Option<(Place, String)> {
         fields.next()?,
     );
     let (module, item) = path.rsplit_once("::")?;
-    let hex = hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     let digits = !number.starts_with('0') && number.bytes().all(|b| b.is_ascii_digit());
-    if fields.next().is_some() || !hex || !digits || !WORDS.contains(&word) {
+    if fields.next().is_some() || !is_hash(hash) || !digits || !WORDS.contains(&word) {
         return None;
     }
     Some((
@@ -115,12 +171,15 @@ fn parse_line(line: &str) -> Option<(Place, String)> {
     ))
 }
 
-/// The text of a proof file with `lines`.
+/// The text of a proof file with `lines` and `pairs`.
 #[must_use]
-pub fn format(lines: &Lines) -> String {
+pub fn format(lines: &Lines, pairs: &Pairs) -> String {
     let mut out = String::new();
     for (place, hash) in lines {
         let _ = writeln!(out, "{place} {hash}");
+    }
+    for (pair, hash) in pairs {
+        let _ = writeln!(out, "{pair} {hash}");
     }
     out
 }
@@ -160,7 +219,17 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let text = format(&lines);
+        let pair = |ty: &str| Pair {
+            ty: ty.to_owned(),
+            interface: "app::geo::Sized".to_owned(),
+        };
+        let pairs: Pairs = [
+            (pair("app::Money"), "e".repeat(64)),
+            (pair("Int"), "f".repeat(64)),
+        ]
+        .into_iter()
+        .collect();
+        let text = format(&lines, &pairs);
         let places: Vec<&str> = text
             .lines()
             .filter_map(|l| l.rsplit_once(' '))
@@ -173,10 +242,13 @@ mod tests {
                 "app::geo::area ensures #1",
                 "app::geo::area requires #2",
                 "app::geo::area requires #10",
+                "Int meets app::geo::Sized",
+                "app::Money meets app::geo::Sized",
             ]
         );
         let file = parse(&text);
         assert_eq!(file.lines, lines);
+        assert_eq!(file.pairs, pairs);
         assert_eq!(file.malformed, Vec::<usize>::new());
         assert_eq!(parse(&text.replace('\n', "\r\n")).lines, lines);
     }
@@ -188,10 +260,13 @@ mod tests {
         let text = format!(
             "app::f requires #1 {hash}\n<<<<<<< ours\napp::f requires #1 {hash}\n\
              app::f requires #01 {hash}\napp::f knows #1 {hash}\nf requires #1 {hash}\n\
-             app::f requires #2 abc\napp::f requires #3 {hash} x\n"
+             app::f requires #2 abc\napp::f requires #3 {hash} x\n\
+             Int meets app::I {hash}\nInt meets app::I {hash}\nInt meets app::J abc\n\
+             Int  app::J {hash}\nInt meets  {hash}\nInt meets app::J {hash} x\n"
         );
         let file = parse(&text);
         assert_eq!(file.lines.len(), 1);
-        assert_eq!(file.malformed, [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(file.pairs.len(), 1);
+        assert_eq!(file.malformed, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13]);
     }
 }

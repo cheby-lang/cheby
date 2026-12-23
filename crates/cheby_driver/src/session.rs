@@ -2230,6 +2230,7 @@ impl Session {
                 },
                 sources: &self.sources,
                 target: Target::Native,
+                pairs: cheby_mir::ProvedPairs::NONE,
             };
             let unit = lower_items(&c.thir, &|_| true, &cx)?;
             cheby_mir::check_lowered(&unit)?;
@@ -2464,6 +2465,7 @@ impl Session {
                 },
                 sources: &self.sources,
                 target: Target::Native,
+                pairs: cheby_mir::ProvedPairs::NONE,
             };
             let mut unit = self.lower_items_of(module, thir, &wanted, &cx)?;
             if !self.is_std(module) {
@@ -2516,6 +2518,7 @@ impl Session {
             },
             sources: &self.sources,
             target: Target::Native,
+            pairs: cheby_mir::ProvedPairs::NONE,
         };
         if !checked.thir.tests.is_empty() {
             let tests = thir::Module {

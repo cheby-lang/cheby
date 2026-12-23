@@ -153,6 +153,12 @@ impl FnChecks {
         self.requires.is_some() || !self.wraps.is_empty() || self.of_result()
     }
 
+    /// Whether the entry wraps a function value, which no proof makes
+    /// needless (D-2904).
+    const fn wraps_any(&self) -> bool {
+        !self.wraps.is_empty() || self.result_wrap.is_some()
+    }
+
     /// Whether the entry works on the function's result, so tail calls have
     /// an entry of their own, which does not (D-2552).
     pub(super) const fn of_result(&self) -> bool {
@@ -197,6 +203,30 @@ impl IfaceShape {
     /// functions, and the entries that check them (D-2863).
     pub(super) const fn checked(&self) -> bool {
         self.checked
+    }
+
+    /// Whether `cheby verify` proved the pair of `iface`, whose shape this
+    /// is, and the type `ty`, for every type argument and every package of
+    /// its functions' bounds (D-2990). A package of it checks the `requires`
+    /// clauses, which are the callers', and nothing else (D-2992).
+    pub(super) fn proved(&self, cx: &LowerCx<'_>, iface: DefId, ty: Ty) -> bool {
+        let TyKind::Named { def, .. } = cx.defs.globals.types.kind(ty) else {
+            return false;
+        };
+        cx.pairs.holds(iface, *def) && !self.checks.iter().any(FnChecks::wraps_any)
+    }
+
+    /// The entry that a package holds for the function `n` of the interface:
+    /// `None` for the type's function itself, else whether it is one that
+    /// leaves the result alone. That of a `proved` pair is, so it serves tail
+    /// calls too (D-2992).
+    pub(super) fn entry(&self, n: usize, proved: bool) -> Option<bool> {
+        let checks = self.checks.get(n)?;
+        if proved {
+            checks.requires.is_some().then_some(checks.of_result())
+        } else {
+            checks.any().then_some(false)
+        }
     }
 
     /// `Dict { fns, embedded }`, where the entries of tail calls follow
@@ -672,7 +702,7 @@ impl BodyCx<'_, '_> {
     fn build_impl(&mut self, iface: DefId, ty: Ty, fns: &[DictFn]) -> Result<Operand, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
         if !shape.checked() {
-            return self.build_raw(iface, ty, fns);
+            return self.build_raw(iface, ty, fns, false);
         }
         let mut fields = Vec::with_capacity(
             shape
@@ -683,29 +713,27 @@ impl BodyCx<'_, '_> {
                 .saturating_add(1),
         );
         fields.push(self.desc(ty)?);
+        let proved = shape.proved(self.cx, iface, ty);
         let mut holds: Vec<(DefId, Operand, bool)> = Vec::new();
-        let mut entries = Vec::with_capacity(shape.fns.len());
-        for (n, (&f, checks)) in shape.fns.iter().zip(&shape.checks).enumerate() {
-            if checks.any() {
-                fields.push(self.entry_closure(iface, ty, fns, f, false, &mut holds)?);
+        for (n, &f) in shape.fns.iter().enumerate() {
+            if let Some(tail) = shape.entry(n, proved) {
+                fields.push(self.entry_closure(iface, ty, fns, f, tail, proved, &mut holds)?);
             } else {
                 let fv = fns
                     .get(n)
                     .ok_or_else(|| Ice::new("a package without its function"))?;
-                let mut subs = Vec::with_capacity(fv.dicts.len());
-                for d in &fv.dicts {
-                    subs.push(self.dict_op(d)?);
-                }
-                let def = package_fn(self.cx, fv.def)?;
-                fields.push(self.fn_value(def, subs)?);
+                fields.push(self.package_value(fv, proved)?);
             }
-            entries.push(f);
         }
         for &n in &shape.tails {
-            let f = *entries
-                .get(n)
-                .ok_or_else(|| Ice::new("a tail entry without its function"))?;
-            fields.push(self.entry_closure(iface, ty, fns, f, true, &mut holds)?);
+            let field = if proved {
+                fields.get(n.saturating_add(1)).cloned()
+            } else {
+                let f = shape.fns.get(n).copied();
+                f.map(|f| self.entry_closure(iface, ty, fns, f, true, false, &mut holds))
+                    .transpose()?
+            };
+            fields.push(field.ok_or_else(|| Ice::new("a tail entry without its function"))?);
         }
         for &j in &shape.embeds {
             let sub = Dict::Impl {
@@ -721,10 +749,30 @@ impl BodyCx<'_, '_> {
         ))
     }
 
+    /// The value that a package holds of the type's function `f`: the function
+    /// that checks its clauses (D-2952), or for a `proved` pair the function
+    /// itself, whose clauses the interface's imply (D-2992).
+    fn package_value(&mut self, f: &DictFn, proved: bool) -> Result<Operand, Ice> {
+        let mut subs = Vec::with_capacity(f.dicts.len());
+        for d in &f.dicts {
+            subs.push(self.dict_op(d)?);
+        }
+        let def = if proved {
+            f.def
+        } else {
+            package_fn(self.cx, f.def)?
+        };
+        self.fn_value(def, subs)
+    }
+
     /// The closure of the entry of `f`, a function of `iface` with a
     /// check, in a package for `ty` of `fns`: its code, then the unchecked
     /// package of `f`'s interface, built once per package in `holds`
     /// (D-2863).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of one package, passed on"
+    )]
     fn entry_closure(
         &mut self,
         iface: DefId,
@@ -732,6 +780,7 @@ impl BodyCx<'_, '_> {
         fns: &[DictFn],
         f: DefId,
         tail: bool,
+        proved: bool,
         holds: &mut Vec<(DefId, Operand, bool)>,
     ) -> Result<Operand, Ice> {
         let decl = declaring(self.cx, f)?;
@@ -748,9 +797,12 @@ impl BodyCx<'_, '_> {
             };
             let held = if dict_closed(self.cx, &sub) {
                 let module = unit_module(self.cx)?;
-                Operand::Const(self.statics(&module).raw_dict(decl, ty, &projected)?)
+                let raw = self
+                    .statics(&module)
+                    .raw_dict(decl, ty, &projected, proved)?;
+                Operand::Const(raw)
             } else {
-                self.build_raw(decl, ty, &projected)?
+                self.build_raw(decl, ty, &projected, proved)?
             };
             holds.push((decl, held.clone(), omit));
             (held, omit)
@@ -774,8 +826,15 @@ impl BodyCx<'_, '_> {
 
     /// The package of `iface` for `ty` that holds the functions `fns`
     /// unchecked, built at run time (D-2863): each entry of tail calls is
-    /// its function.
-    fn build_raw(&mut self, iface: DefId, ty: Ty, fns: &[DictFn]) -> Result<Operand, Ice> {
+    /// its function. In that of a `proved` pair the functions do not check
+    /// their own clauses either.
+    fn build_raw(
+        &mut self,
+        iface: DefId,
+        ty: Ty,
+        fns: &[DictFn],
+        proved: bool,
+    ) -> Result<Operand, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
         if shape.fns.len() != fns.len() {
             return Err(Ice::new(format!(
@@ -791,12 +850,7 @@ impl BodyCx<'_, '_> {
         );
         fields.push(self.desc(ty)?);
         for f in fns {
-            let mut subs = Vec::with_capacity(f.dicts.len());
-            for d in &f.dicts {
-                subs.push(self.dict_op(d)?);
-            }
-            let def = package_fn(self.cx, f.def)?;
-            fields.push(self.fn_value(def, subs)?);
+            fields.push(self.package_value(f, proved)?);
         }
         for &n in &shape.tails {
             fields.push(
@@ -815,9 +869,10 @@ impl BodyCx<'_, '_> {
             };
             fields.push(if dict_closed(self.cx, &sub) {
                 let module = unit_module(self.cx)?;
-                Operand::Const(self.statics(&module).raw_dict(j, ty, &projected)?)
+                let raw = self.statics(&module).raw_dict(j, ty, &projected, proved)?;
+                Operand::Const(raw)
             } else {
-                self.build_raw(j, ty, &projected)?
+                self.build_raw(j, ty, &projected, proved)?
             });
         }
         let layout = shape.layout()?;

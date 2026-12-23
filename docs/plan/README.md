@@ -925,6 +925,16 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2980 | H6: a `// @decisions:` line above a `test(` in `runtime-js/tests/` names what it pins, for coverage |
 | D-2981 | H6: `xtask coverage` fails on a gap, and `tests/coverage-gaps.toml` names the package that each open one waits for |
 | D-2982 | H6: the checks of a constant's type use a work list, so a type that grows as it unfolds no longer crashes the compiler |
+| D-2990 | F19: a proved pair of a type and an interface is one line of `cheby.proofs`, `TYPE meets INTERFACE` |
+| D-2991 | F19: the line of a pair rests on the interface, the type, its functions with their bodies, and all that these name |
+| D-2992 | F19: the package of a proved pair holds the type's functions, and still checks what the interface requires |
+| D-2993 | F19: a line of a pair holds everywhere only from the package that declares both the type and the interface |
+| D-2994 | F19: what the proof of a pair states, the function's own `requires` clauses included |
+| D-2995 | F19: a call through a bound proves the interface's `requires` clauses and may assume its `ensures` clauses |
+| D-2996 | F19: no proof rests on itself through a package |
+| D-2997 | F19: what `cheby verify` reports of pairs |
+| D-2998 | F19: the lines of pairs come with version 6 of the encoding |
+| D-2999 | F19: a clause that hands on the package of `Self` takes the results of its calls away from proofs |
 | D-3000 | F21: arithmetic on sized integers that a condition or a definition needs is proved to stay in range at the first level too |
 | D-3001 | F21: the first level still assumes that the arithmetic of ordinary bodies fits, and an `Int` has no bounds there |
 | D-3002 | F21: the functions that conditions call are found through every body |

@@ -154,6 +154,7 @@ macro_rules! programs {
         $($(#[$doc])*
         // @decisions: D-2960, D-2961, D-2962, D-2963, D-2964, D-2965
         // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007, D-3023
+        // @decisions: D-2577, D-2994, D-2995, D-2996, D-2999
         #[test]
         #[cfg_attr(
             windows,
@@ -200,4 +201,7 @@ programs! {
     order_at_the_strict_level
     ends_through_a_package
     functions_beside_unknown_ones
+    pairs_that_break
+    calls_through_a_bound
+    pairs_in_a_circle
 }

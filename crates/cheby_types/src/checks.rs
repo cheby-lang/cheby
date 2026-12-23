@@ -12,11 +12,111 @@
 //! of evaluation with a part before the whole: the same tree that the hash
 //! covers. An expression that the tree does not reach has no check here.
 
-use cheby_iface::{DefId, IfaceItem, ItemSig, Refine, Ty, TyInterner, TyKind};
+use cheby_iface::{DefId, IfaceItem, ItemSig, ParamIdx, Refine, Ty, TyInterner, TyKind};
 use cheby_resolve::LocalId;
 use rustc_hash::FxHashSet;
 
-use crate::thir::{Body, Callee, Check, Contract, ExprId, ExprKind, OpImpl, PatKind, Stmt};
+use crate::thir::{
+    self, Body, Callee, Check, Contract, Dict, ExprId, ExprKind, OpImpl, PatKind, Stmt,
+};
+
+/// The type parameter that `Self` is in an interface.
+const SELF: ParamIdx = ParamIdx::from_u32(0);
+
+/// How a clause of an interface uses the package of `Self`, whose functions
+/// are the type's own, without the checks of the interface (D-2863).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelfUses {
+    /// The interface's functions that it calls on `Self`.
+    pub calls: Vec<DefId>,
+    /// Whether it hands the package on, to a generic function or in a package
+    /// that holds it (D-2999).
+    pub hands_on: bool,
+}
+
+impl SelfUses {
+    /// Whether it uses the package at all. The build leaves such a clause out
+    /// for a type whose functions may reach foreign code (D-2574, D-2864).
+    #[must_use]
+    pub const fn any(&self) -> bool {
+        self.hands_on || !self.calls.is_empty()
+    }
+}
+
+/// Whether `dict` is the package of `Self`, or one that this embeds.
+#[must_use]
+pub fn is_self(dict: &Dict) -> bool {
+    match dict {
+        Dict::Param { param, .. } => *param == SELF,
+        Dict::Embedded { of, .. } => is_self(of),
+        Dict::Impl { .. } | Dict::Tuple { .. } | Dict::Dyn { .. } => false,
+    }
+}
+
+/// Whether `dict` is or holds the package of `Self`.
+fn holds_self(dict: &Dict) -> bool {
+    match dict {
+        Dict::Param { param, .. } => *param == SELF,
+        Dict::Embedded { of, .. } => holds_self(of),
+        Dict::Impl { fns, .. } => fns.iter().any(|f| f.dicts.iter().any(holds_self)),
+        Dict::Tuple { elems, .. } => elems.iter().any(holds_self),
+        Dict::Dyn { .. } => false,
+    }
+}
+
+/// The interface's function that `kind`, a part of an interface's clause,
+/// calls on `Self`.
+#[must_use]
+pub fn self_call(kind: &ExprKind) -> Option<DefId> {
+    if let ExprKind::Call { callee, .. }
+    | ExprKind::Binary {
+        imp: OpImpl::Call(callee),
+        ..
+    }
+    | ExprKind::Neg {
+        imp: OpImpl::Call(callee),
+        ..
+    } = kind
+        && let Callee::Iface { iface_fn, dict } = callee
+        && is_self(dict)
+    {
+        Some(*iface_fn)
+    } else {
+        None
+    }
+}
+
+/// How the expression `cond` of `body`, a check of an interface's function,
+/// uses the package of `Self`.
+#[must_use]
+pub fn self_uses(body: &Body, cond: ExprId) -> SelfUses {
+    let mut out = SelfUses::default();
+    let mut stack = vec![cond];
+    while let Some(expr) = stack.pop().and_then(|id| body.expr(id)) {
+        if let Some(f) = self_call(&expr.kind) {
+            out.calls.push(f);
+        } else if thir::held_dicts(&expr.kind).into_iter().any(holds_self) {
+            out.hands_on = true;
+        }
+        stack.extend(expr.kind.children());
+    }
+    out
+}
+
+/// Whether a clause of `body`, a check of an interface's function, or its
+/// message hands on the package of `Self` (D-2999).
+#[must_use]
+pub fn hands_on_self(body: &Body) -> bool {
+    let Some(ExprKind::Contracted { contract, .. }) = body.expr(body.value).map(|e| &e.kind) else {
+        return false;
+    };
+    let requires = contract.requires.iter().map(|c| (c.cond, c.message));
+    let ensures = contract.ensures.iter().map(|c| (c.cond, c.message));
+    requires
+        .chain(ensures)
+        .flat_map(|(cond, message)| std::iter::once(cond).chain(message))
+        .any(|e| self_uses(body, e).hands_on)
+}
 
 /// A wrapper that a proof may leave out, with what it wraps.
 #[derive(Clone, Debug, PartialEq, Eq)]

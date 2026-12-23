@@ -895,35 +895,6 @@ impl<'p> Encoder<'p> {
         };
         frame.flows.insert(local, flow);
     }
-
-    /// Reports a call through an interface whose `requires` clauses or
-    /// refined parameters the prover does not prove (D-2576). One that wraps
-    /// a function value among the arguments is reported too: the type's
-    /// function may call it with any argument its own type allows, and the
-    /// wrapper then fails (D-2903, D-2904).
-    pub(super) fn interface_call(&mut self, iface_fn: DefId, span: Span) {
-        let checks = match self.program.item(iface_fn).map(|i| &i.sig) {
-            Some(ItemSig::InterfaceFn(sig)) => sig
-                .contract
-                .as_ref()
-                .is_some_and(|c| c.check.is_some() || !c.wraps.is_empty()),
-            _ => false,
-        };
-        if checks {
-            self.obligation(
-                Kind::Precondition,
-                Err(Unsupported(
-                    "the prover does not read an interface's contract at a call".to_owned(),
-                )),
-                span,
-                format!(
-                    "a precondition of `{}` may fail",
-                    self.program.short_name(iface_fn)
-                ),
-                "this call may break it".to_owned(),
-            );
-        }
-    }
 }
 
 /// What parameter `i` of the function `kind` that crosses a place accepts,

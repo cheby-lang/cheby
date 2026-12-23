@@ -3,11 +3,13 @@
 //! be able to panic. The proof of a condition says only that it is true once it
 //! has a value.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_iface::{DefId, Ty, TyKind};
+use cheby_types::checks::self_call;
 use cheby_types::thir::{
-    self, BinOpKind, Body, Callee, Check, Dict, Expr, ExprId, ExprKind, Lit, OpImpl, Refined, Stmt,
+    self, BinOpKind, Body, Callee, Check, Contract, Dict, Expr, ExprId, ExprKind, Lit, OpImpl,
+    Refined, Stmt,
 };
 
 use super::encode::{self, Condition, Facts, Level, Reach};
@@ -101,7 +103,7 @@ impl<'a, 'p> Walk<'a, 'p> {
                                 body.expr(*inner).map(|e| &e.kind)
                         {
                             let roots = contract.requires.iter().map(|c| c.cond).collect();
-                            self.exprs(body, roots, of, true);
+                            self.exprs(body, roots, of, true, None);
                         }
                     }
                 }
@@ -117,7 +119,7 @@ impl<'a, 'p> Walk<'a, 'p> {
                 .and_then(|n| n.checked_sub(1))
                 .and_then(|n| contract.ensures.get(n))
         {
-            self.exprs(body, vec![clause.cond], of, true);
+            self.exprs(body, vec![clause.cond], of, true, None);
         }
     }
 
@@ -160,7 +162,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         };
         if !program.is_std(of) {
             let verified = self.facts.is_verified(of.module);
-            self.exprs(body, roots, of, verified);
+            self.exprs(body, roots, of, verified, None);
         }
     }
 
@@ -209,16 +211,60 @@ impl<'a, 'p> Walk<'a, 'p> {
         } else if !encode::ends_by_shape(body, def) {
             self.unverified.insert(def);
         }
-        self.exprs(body, vec![body.value], def, verified);
+        self.exprs(body, vec![body.value], def, verified, None);
     }
 
-    /// Walks the expressions of `body`, the body of `of`, under `roots`.
-    fn exprs(&mut self, body: &Body, roots: Vec<ExprId>, of: DefId, verified: bool) {
+    /// Walks what the `ensures` clauses of the interface's function `of`
+    /// evaluate for a type whose functions are `fns`. The proof of the pair
+    /// states what the clauses themselves need.
+    pub(crate) fn interface(
+        &mut self,
+        of: DefId,
+        body: &Body,
+        contract: &Contract,
+        fns: &BTreeMap<&'static str, DefId>,
+    ) {
+        if let Some(refined) = &contract.ret {
+            self.refined(refined);
+        }
+        let roots = contract.ensures.iter().map(|c| c.cond).collect();
+        self.exprs(body, roots, of, true, Some(fns));
+    }
+
+    /// Walks what the calls of `fns` check before them.
+    pub(crate) fn functions(&mut self, fns: impl Iterator<Item = DefId>) {
+        for def in fns {
+            self.condition(Condition::Requires(def));
+        }
+    }
+
+    /// Walks the expressions of `body`, the body of `of`, under `roots`. In
+    /// the clause of an interface, `on_self` has the type's functions that its
+    /// calls on `Self` are of.
+    fn exprs(
+        &mut self,
+        body: &Body,
+        roots: Vec<ExprId>,
+        of: DefId,
+        verified: bool,
+        on_self: Option<&BTreeMap<&'static str, DefId>>,
+    ) {
         let mut stack = roots;
         while let Some(id) = stack.pop() {
             let Some(expr) = body.expr(id) else {
                 continue;
             };
+            if let Some(fns) = on_self
+                && let Some(f) = self_call(&expr.kind)
+            {
+                let name = self.program.short_name(f);
+                if let Some(&def) = fns.get(name) {
+                    self.condition(Condition::Requires(def));
+                    self.function(def);
+                    stack.extend(expr.kind.children());
+                    continue;
+                }
+            }
             if let Some(def) = encode::named(&expr.kind) {
                 self.condition(Condition::Requires(def));
                 self.function(def);
@@ -321,14 +367,14 @@ impl<'a, 'p> Walk<'a, 'p> {
         } = kind
         {
             return match callee {
-                Callee::Fn { def, .. } => self.requires_something(*def),
+                Callee::Fn { def, .. } => self.program.asks(*def),
                 Callee::Ctor { .. } => false,
                 Callee::Iface { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => true,
             };
         }
         if let ExprKind::FnRef { def, .. } = kind {
             // The value checks the clauses at each call (D-2950).
-            return self.requires_something(*def);
+            return self.program.asks(*def);
         }
         if let ExprKind::Binary { op, lhs, rhs, .. } = kind {
             return self.operator_may_panic(*op, ty(*lhs), body.expr(*rhs).map(|e| &e.kind));
@@ -369,20 +415,6 @@ impl<'a, 'p> Walk<'a, 'p> {
             | BinOpKind::Gt
             | BinOpKind::Ge => false,
         }
-    }
-
-    /// Whether the build checks something at each call of `def`. A wrapper that
-    /// the call makes fails only where its value is called, which
-    /// [`Self::calls_unseen`] sees.
-    fn requires_something(&self, def: DefId) -> bool {
-        self.program.requires_of(def).is_some_and(|(_, contract)| {
-            !contract.requires.is_empty()
-                || contract
-                    .params
-                    .iter()
-                    .flatten()
-                    .any(|p| p.shape.checks_value())
-        })
     }
 
     /// Whether arithmetic of `ty` may leave its range, which the first level

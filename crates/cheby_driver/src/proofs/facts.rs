@@ -24,6 +24,7 @@ use cheby_iface::{
     ModuleTable, PackageId, Refine, Ty, TyKind, TypeDefKind,
 };
 use cheby_resolve::LocalId;
+use cheby_types::checks::hands_on_self;
 use cheby_types::thir::{
     self, BinOpKind, Body, Callee, CheckOf, Contract, ExprId, ExprKind, InterpPart, ListItem, Lit,
     OpImpl, Pat, PatKind, Stmt,
@@ -66,6 +67,9 @@ pub(super) struct ItemFacts {
     pub(super) needs: u32,
     /// Whether a local function of the body can leave so.
     pub(super) inner: bool,
+    /// Whether this is a check of an interface's function with a clause that
+    /// hands on the package of `Self` (D-2999).
+    pub(super) hands_on: bool,
 }
 
 /// What a proof reads of each item of a module, by [`Reference`]'s name.
@@ -101,7 +105,8 @@ impl ModuleFacts {
             w.str(name);
             w.u8(u8::from(item.defines)
                 | u8::from(item.body.is_some()) << 1
-                | u8::from(item.inner) << 2);
+                | u8::from(item.inner) << 2
+                | u8::from(item.hands_on) << 3);
             w.u32(item.needs);
             part(&mut w, &item.sig);
             if let Some(body) = &item.body {
@@ -149,6 +154,7 @@ impl ModuleFacts {
                     defines: flags & 1 != 0,
                     needs,
                     inner: flags & 4 != 0,
+                    hands_on: flags & 8 != 0,
                 },
             );
         }
@@ -330,6 +336,10 @@ pub(crate) fn of_module(thir: &thir::Module, naming: Naming<'_>) -> ModuleFacts 
                 body,
                 needs: skips.needs,
                 inner: skips.inner,
+                hands_on: f.is_some_and(|f| {
+                    matches!(f.check_of, Some(CheckOf::Interface { .. }))
+                        && f.body.as_ref().is_some_and(hands_on_self)
+                }),
                 defines: match &item.sig {
                     ItemSig::Fn(sig) if item.kind == DefKind::Fn => {
                         is_logical(sig) || naming.is_std() && takes_functions(sig, naming.globals)
@@ -707,9 +717,9 @@ impl<'a> Canon<'a> {
                 self.tag("const");
                 self.ty(sig.ty);
             }
-            // A call through an interface is an unknown value (D-2576), and
-            // what its contract checks and wraps says whether a function that
-            // makes it is proved (D-2904, D-2966).
+            // What its contract checks and wraps says whether a function that
+            // calls through it is proved, and what the proof knows of the
+            // result (D-2904, D-2966, D-2995).
             ItemSig::Interface(def) => {
                 self.tag("interface");
                 self.num(def.embeds.len());

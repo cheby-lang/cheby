@@ -6,8 +6,10 @@ import std::io
 
 import tools
 
+import shop::grades::{Handing, graded}
 import shop::limits::{Price, Weight}
 import shop::prices
+import shop::ranks
 
 fn main() {
   let n = case env::args() {
@@ -27,6 +29,12 @@ fn main() {
     ["measured"] => prices::measured(Price { cents: 0 })
     ["lent"] => prices::lent(0)
     ["mapped"] => prices::mapped(0)
+    ["ranked"] => ranks::ranked(0)
+    ["based"] => ranks::based(0)
+    ["alone"] => ranks::alone(0)
+    ["sized"] => tools::sized_unit(0)
+    ["handed"] => hand(graded(0))
+    ["weighed_by_tools"] => ranks::weighed(0)
     ["picked"] => tools::pick(0)
     _ => panic as "no such function"
   }
@@ -35,6 +43,11 @@ fn main() {
 
 fn weigh<T: Weight>(value: T) -> Int {
   let n = Weight::weight(value)
+  n
+}
+
+fn hand<T: Handing>(value: T) -> Int {
+  let n = Handing::more(value)
   n
 }
 

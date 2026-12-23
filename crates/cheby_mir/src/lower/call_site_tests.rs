@@ -205,6 +205,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         },
         sources: &sources,
         target: crate::Target::Native,
+        pairs: crate::ProvedPairs::NONE,
     };
     let lower = |n: u32| lower_items(&module, &|d| d == def(n), &cx);
     // The written function and its constructor lower as items.

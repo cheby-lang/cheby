@@ -5,4 +5,4 @@ version = "0.1.0"
 tools = { path = "../tools" }
 
 [verify]
-modules = ["shop::prices", "shop::terms"]
+modules = ["shop::prices", "shop::ranks", "shop::terms"]

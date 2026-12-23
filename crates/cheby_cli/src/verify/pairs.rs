@@ -1,0 +1,368 @@
+//! The pairs of a type and an interface that the verified modules use
+//! (§13.14.4, D-2577): which they are, what a run finds of each, and which get
+//! a line of `cheby.proofs` (D-2990).
+//!
+//! A verified module uses a pair where it makes a package of the interface for
+//! the type: for a bound, or for a `dyn` value (D-2993). The proof states each
+//! function of the interface once, for every type argument (D-2994).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cheby_driver::proofs::{Hasher, Pair, Pairs};
+use cheby_driver::{Error, VerifyPlan};
+use cheby_iface::{DefId, ModuleId, PackageId, TyKind};
+use cheby_types::checks::self_uses;
+use cheby_types::thir::{self, Body, Dict};
+use rustc_hash::FxHashMap;
+
+use super::definitions::Solver;
+use super::encode::{self, Facts, Obligation, Settled};
+use super::program::Program;
+use super::prove::{self, Outcome};
+use super::quiet::Walk;
+
+/// A pair of an interface and a type that a verified module uses.
+#[derive(Debug)]
+pub(crate) struct Used {
+    pub(crate) iface: DefId,
+    pub(crate) ty: DefId,
+    /// The first expression that hands on a package of it.
+    span: cheby_diag::Span,
+    /// Whether a module that the run was asked about uses it.
+    pub(crate) selected: bool,
+    /// The functions of the interface, those of the interfaces that it embeds
+    /// included.
+    iface_fns: Vec<DefId>,
+    /// The type's functions that satisfy them, by their names.
+    fns: BTreeMap<&'static str, DefId>,
+}
+
+/// The pairs that a dictionary makes packages of, those in it included.
+fn in_dict(program: &Program<'_>, dict: &Dict, out: &mut Vec<(DefId, DefId)>) {
+    let mut stack = vec![(dict, None)];
+    while let Some((dict, embedded)) = stack.pop() {
+        match dict {
+            Dict::Impl { iface, ty, fns } => {
+                if let TyKind::Named { def, .. } = program.kind(*ty) {
+                    out.push((embedded.unwrap_or(*iface), *def));
+                }
+                let held = fns.iter().flat_map(|f| f.dicts.iter());
+                stack.extend(held.map(|dict| (dict, None)));
+            }
+            // The package that an interface embeds is one of its own.
+            Dict::Embedded { of, iface } => stack.push((of, embedded.or(Some(*iface)))),
+            Dict::Tuple { elems, .. } => stack.extend(elems.iter().map(|dict| (dict, None))),
+            Dict::Param { .. } | Dict::Dyn { .. } => {}
+        }
+    }
+}
+
+/// The pairs that the verified `modules` use, each module with whether the run
+/// was asked about it, in the order of their first use. A pair without a
+/// contract, of the interface or of the type's functions, has nothing to prove.
+pub(crate) fn used(program: &Program<'_>, modules: &[(ModuleId, bool)]) -> Vec<Used> {
+    let mut out: Vec<Used> = Vec::new();
+    let mut known: FxHashMap<(DefId, DefId), Option<usize>> = FxHashMap::default();
+    for &(module, selected) in modules {
+        let fns = program.module_fns(module).into_iter();
+        let fns = fns.chain(program.module_checks(module));
+        let consts = program.input.bodies(module).map(|m| m.consts.iter());
+        let bodies: Vec<&Body> = fns
+            .filter_map(|f| f.body.as_ref())
+            .chain(consts.into_iter().flatten().map(|c| &c.body))
+            .collect();
+        for expr in bodies.into_iter().flat_map(|body| &body.exprs) {
+            let mut found = Vec::new();
+            for dict in thir::held_dicts(&expr.kind) {
+                in_dict(program, dict, &mut found);
+            }
+            for (iface, ty) in found {
+                let at = *known.entry((iface, ty)).or_insert_with(|| {
+                    let pair = one(program, iface, ty, expr.span)?;
+                    out.push(pair);
+                    out.len().checked_sub(1)
+                });
+                if let Some(pair) = at.and_then(|at| out.get_mut(at)) {
+                    pair.selected |= selected;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn one(program: &Program<'_>, iface: DefId, ty: DefId, span: cheby_diag::Span) -> Option<Used> {
+    let iface_fns = program.iface_fns(iface);
+    let mut fns = BTreeMap::new();
+    for &f in &iface_fns {
+        let name = program.item(f)?.name;
+        fns.insert(program.text(name), program.type_fn(ty, name)?);
+    }
+    let has_contract = iface_fns.iter().any(|&f| {
+        program
+            .iface_fn_sig(f)
+            .is_some_and(|sig| sig.contract.is_some())
+    });
+    (has_contract || fns.values().any(|&def| program.asks(def))).then_some(Used {
+        iface,
+        ty,
+        span,
+        selected: false,
+        iface_fns,
+        fns,
+    })
+}
+
+/// The type's functions that the clauses of the interfaces of `pairs` call on
+/// `Self`.
+pub(crate) fn on_self(program: &Program<'_>, pairs: &[Used]) -> Vec<DefId> {
+    let mut out = Vec::new();
+    for pair in pairs {
+        for uses in pair.uses(program) {
+            for f in uses.calls {
+                out.extend(pair.of(program, f));
+            }
+        }
+    }
+    out
+}
+
+/// What a run found of a pair.
+#[derive(Debug)]
+pub(crate) struct Found {
+    pub(crate) settled: Settled,
+    /// Why its checks stay, when no error says it.
+    why: Option<String>,
+    pub(crate) obligations: Vec<(Obligation, Outcome)>,
+    pub(crate) views: FxHashMap<String, super::sorts::CtorView>,
+    /// The functions of std that the proof assumes not to overflow (D-2544).
+    pub(crate) unchecked: BTreeSet<String>,
+}
+
+impl Used {
+    /// The type's function that satisfies `iface_fn`.
+    fn of(&self, program: &Program<'_>, iface_fn: DefId) -> Option<DefId> {
+        self.fns.get(program.short_name(iface_fn)).copied()
+    }
+
+    /// How each clause of the interface uses the package of `Self`.
+    fn uses(&self, program: &Program<'_>) -> Vec<cheby_types::checks::SelfUses> {
+        let mut out = Vec::new();
+        for &f in &self.iface_fns {
+            for (body, contract) in [program.iface_requires_of(f), program.iface_ensures_of(f)]
+                .into_iter()
+                .flatten()
+            {
+                let ensures = contract.ensures.iter().map(|c| c.cond);
+                let clauses = contract.requires.iter().map(|c| c.cond).chain(ensures);
+                out.extend(clauses.map(|cond| self_uses(body, cond)));
+            }
+        }
+        out
+    }
+
+    /// The names of the type and the interface, such as `` `Money` ``.
+    fn names(&self, program: &Program<'_>) -> (String, String) {
+        (program.path(self.ty), program.path(self.iface))
+    }
+
+    /// Why the prover has nothing to say of the pair, when it has not
+    /// (D-2994).
+    fn unsaid(&self, program: &Program<'_>) -> Option<String> {
+        if self.iface_fns.iter().any(|&f| program.iface_wraps(f)) {
+            return Some("the interface wraps function values at a call".to_owned());
+        }
+        let uses = self.uses(program);
+        if uses.iter().any(|u| u.hands_on) {
+            return Some("a clause of the interface hands on the functions of the type".to_owned());
+        }
+        let calls = uses.iter().any(|u| !u.calls.is_empty());
+        let outside = self.fns.values().find(|&&def| {
+            program
+                .fn_sig(def)
+                .and_then(|sig| sig.reach.as_deref())
+                .is_some_and(|reach| reach.foreign.is_some() || !reach.bounds.is_empty())
+        });
+        if calls && let Some(&def) = outside {
+            // The build then leaves the clause out (D-2574, D-2864).
+            return Some(format!(
+                "a clause of the interface calls the type's functions, and `{}` may reach \
+                 foreign code",
+                program.path(def)
+            ));
+        }
+        None
+    }
+
+    /// Whether no error is worth reporting: another package declares both the
+    /// type and the interface, so nobody here can mend them (D-2997).
+    fn is_foreign(&self, program: &Program<'_>, own: Option<PackageId>) -> bool {
+        let package = program.package(self.ty);
+        package != own && package == program.package(self.iface)
+    }
+
+    /// Proves the pair.
+    pub(crate) fn prove(
+        &self,
+        program: &Program<'_>,
+        facts: &Facts,
+        own: Option<PackageId>,
+        solver: Solver<'_>,
+    ) -> Found {
+        let mut found = Found {
+            settled: Settled::Kept,
+            why: self.unsaid(program),
+            obligations: Vec::new(),
+            views: FxHashMap::default(),
+            unchecked: BTreeSet::new(),
+        };
+        if found.why.is_some() {
+            return found;
+        }
+        let (ty, iface) = (program.short_name(self.ty), program.short_name(self.iface));
+        for &f in &self.iface_fns {
+            let Some(def) = self.of(program, f) else {
+                continue;
+            };
+            let own_fn = program.fn_def(def).filter(|_| program.package(def) == own);
+            let span = own_fn.map_or(self.span, |f| f.span);
+            let stated = encode::pair_obligations(program, facts, solver.level, f, &self.fns, span);
+            let mut obligations = stated.obligations;
+            for o in &mut obligations {
+                o.message = format!("`{ty}` may break the contract of `{iface}`: {}", o.message);
+                o.label = if own_fn.is_some() {
+                    format!("`{ty}` meets `{iface}` with this function")
+                } else {
+                    format!("this uses `{ty}` as `{iface}`")
+                };
+                o.span = span;
+                o.check = None;
+            }
+            let outcomes = prove::run(solver.asked, &obligations, &stated.views, solver.jobs);
+            found
+                .obligations
+                .extend(obligations.into_iter().zip(outcomes));
+            found.views.extend(stated.views);
+            found.unchecked.extend(stated.unchecked);
+        }
+        let proved = found.obligations.iter().all(|(_, o)| *o == Outcome::Proved);
+        if proved {
+            found.settled = Settled::Proved;
+        } else if self.is_foreign(program, own) {
+            found.obligations.clear();
+            found.why = Some("it is not proved, and another package declares both".to_owned());
+        } else {
+            found.settled = Settled::Reported;
+        }
+        found
+    }
+
+    /// Walks what the build evaluates no more once the pair is proved: the
+    /// `ensures` clauses of the interface, and what the type's functions
+    /// require (D-2992, D-2994).
+    pub(crate) fn walk(&self, program: &Program<'_>, walk: &mut Walk<'_, '_>) {
+        for &f in &self.iface_fns {
+            if let Some((body, contract)) = program.iface_ensures_of(f) {
+                walk.interface(f, body, contract, &self.fns);
+            }
+        }
+        walk.functions(self.fns.values().copied());
+    }
+}
+
+/// What a run writes of the pairs.
+#[derive(Debug, Default)]
+pub(crate) struct Written {
+    pub(crate) lines: Pairs,
+    /// The pairs that only modules use which the run was not asked about: their
+    /// lines stay as they are.
+    pub(crate) others: BTreeSet<Pair>,
+    /// The pairs whose checks stay, with the reason, as sentences.
+    pub(crate) kept: Vec<String>,
+}
+
+/// The functions of the verified modules that the proofs of `pairs` read as
+/// definitions, with the type's functions themselves.
+pub(crate) fn definitions(
+    program: &Program<'_>,
+    plan: &VerifyPlan,
+    hasher: &Hasher<'_>,
+    pairs: &[(Used, Found)],
+) -> Result<BTreeSet<DefId>, Error> {
+    let mut out = BTreeSet::new();
+    for (pair, _) in pairs.iter().filter(|(_, f)| f.settled == Settled::Proved) {
+        out.extend(pair.rests(program, plan, hasher)?);
+    }
+    out.retain(|def| plan.verified.contains(&program.module_path(def.module)));
+    Ok(out)
+}
+
+impl Used {
+    fn rests(
+        &self,
+        program: &Program<'_>,
+        plan: &VerifyPlan,
+        hasher: &Hasher<'_>,
+    ) -> Result<BTreeSet<DefId>, Error> {
+        let mut out: BTreeSet<DefId> = self.fns.values().copied().collect();
+        if let Some((_, proof)) = hasher.pair(self.iface, self.ty, plan.level, plan.target)? {
+            let named = proof.definitions.into_iter();
+            out.extend(named.filter_map(|(module, name)| program.function(module, &name)));
+        }
+        Ok(out)
+    }
+}
+
+/// The lines of `pairs`: without those whose proof rests on a definition that
+/// does not end (D-2996), and those of a pair whose clauses may panic where a
+/// build would leave them out (D-2963).
+pub(crate) fn written(
+    program: &Program<'_>,
+    plan: &VerifyPlan,
+    hasher: &Hasher<'_>,
+    pairs: &[(Used, Found)],
+    of: &super::lines::Found,
+    walk: &Walk<'_, '_>,
+) -> Result<Written, Error> {
+    let mut out = Written::default();
+    for (pair, found) in pairs {
+        let (ty, iface) = pair.names(program);
+        if !pair.selected {
+            out.others.insert(Pair {
+                ty,
+                interface: iface,
+            });
+            continue;
+        }
+        let why = match found.settled {
+            Settled::Reported => continue,
+            Settled::Kept => found.why.clone(),
+            Settled::Proved => {
+                let mut walk = walk.fresh();
+                pair.walk(program, &mut walk);
+                let rests = pair.rests(program, plan, hasher)?;
+                if let Some(def) = rests.iter().find(|def| of.unsound.contains(def)) {
+                    Some(format!(
+                        "it rests on `{}`, whose recursion may not end",
+                        program.path(*def)
+                    ))
+                } else if walk.is_quiet(&of.failed) {
+                    None
+                } else {
+                    Some(match walk.unverified.first() {
+                        Some(def) => format!("a clause may panic in `{}`", program.path(*def)),
+                        None => "a clause may panic".to_owned(),
+                    })
+                }
+            }
+        };
+        if let Some(why) = why {
+            out.kept.push(format!("of `{ty}` as `{iface}`: {why}"));
+        } else if let Some((pair, proof)) =
+            hasher.pair(pair.iface, pair.ty, plan.level, plan.target)?
+        {
+            out.lines.insert(pair, proof.hash);
+        }
+    }
+    Ok(out)
+}

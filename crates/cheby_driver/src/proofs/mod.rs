@@ -10,6 +10,8 @@
 //!   once the front end is done, and marks the checks of the lines that hold
 //!   in the checked bodies ([`cheby_types::thir::Body::proved`]). Lowering
 //!   leaves the marked checks out on every target (D-2883).
+//! - [`pairs`] says in which modules a proved pair of a type and an interface
+//!   lets a function package go without its checks (D-2990).
 //! - The marks of a module are part of the keys of its code in the build
 //!   cache, so an edit that a line does not survive brings its check back.
 //!
@@ -17,11 +19,12 @@
 
 pub(crate) mod facts;
 mod file;
+mod pairs;
 pub(crate) mod sha256;
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,7 +38,7 @@ use rustc_hash::FxHashMap;
 
 pub use self::facts::is_logical;
 use self::facts::{ModuleFacts, Naming, OWN, Reference};
-pub use self::file::{Lines, PROOFS_FILE, Place, ProofFile, format, parse, read};
+pub use self::file::{Lines, PROOFS_FILE, Pair, Pairs, Place, ProofFile, format, parse, read};
 use self::sha256::Digest;
 use crate::cache::front::{sealed, unsealed};
 use crate::cache::{Hash128, Key, KeyKind};
@@ -51,7 +54,9 @@ use crate::{Cache, Error};
 /// not in a line's hash, and the overflow of std's functions became an
 /// obligation (D-2945). Version 5 ends five ways to prove what is not so
 /// (D-2960 to D-2964), and its lines hash more (D-2965, D-2966). Version 6
-/// ends six more (D-3000 to D-3006).
+/// ends six more (D-3000 to D-3006), assumes what the entries of an
+/// interface's functions check, and gives no line to a function whose own
+/// contract does not end (D-2995, D-2996).
 pub const ENCODING_VERSION: u32 = 6;
 
 /// The lowercase hexadecimal SHA-256 of `bytes`, on every platform, for
@@ -71,9 +76,21 @@ pub(crate) struct Proofs {
 #[derive(Debug)]
 struct ModuleProofs {
     items: BTreeMap<String, Vec<(String, u32)>>,
+    /// The pairs whose packages the module makes without checks.
+    pairs: cheby_mir::ProvedPairs,
     /// What the code of the module depends on besides its source: a hash of
-    /// `items`.
+    /// `items` and `pairs`.
     digest: Hash128,
+}
+
+impl Default for ModuleProofs {
+    fn default() -> Self {
+        Self {
+            items: BTreeMap::new(),
+            pairs: cheby_mir::ProvedPairs::default(),
+            digest: Hash128([0; 16]),
+        }
+    }
 }
 
 /// A package whose proof file a build reads.
@@ -124,24 +141,24 @@ pub(crate) fn apply(
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    let mut holding: BTreeMap<(ModuleId, String), BTreeSet<(String, u32)>> = BTreeMap::new();
+    let mut holding: Holding = BTreeMap::new();
     let mut hasher = Hasher::new(front);
     for read in &mut files {
         read.check(&mut hasher, target, &mut holding)?;
     }
     settle(&mut hasher, &mut holding)?;
+    let mut held = pairs::Held::new();
+    for read in &mut files {
+        read.check_pairs(&hasher, target, &holding, &mut held)?;
+    }
     drop(hasher);
     let mut proofs = Proofs::default();
     for ((module, item), lines) in holding {
-        proofs
-            .modules
-            .entry(module)
-            .or_insert_with(|| ModuleProofs {
-                items: BTreeMap::new(),
-                digest: Hash128([0; 16]),
-            })
-            .items
-            .insert(item, lines.into_iter().collect());
+        let found = proofs.modules.entry(module).or_default();
+        found.items.insert(item, lines.into_iter().collect());
+    }
+    for (module, pairs) in pairs::by_module(front, &held) {
+        proofs.modules.entry(module).or_default().pairs = pairs;
     }
     for found in proofs.modules.values_mut() {
         let mut key = Key::builder(KeyKind::Proofs, crate::cache::BuildId([0; 16])).str("marks");
@@ -149,6 +166,11 @@ pub(crate) fn apply(
             key = key.str(item);
             for (word, number) in lines {
                 key = key.str(word).u64(u64::from(*number));
+            }
+        }
+        for (iface, ty) in found.pairs.iter() {
+            for def in [ty, iface] {
+                key = key.str(&pairs::path_of(front, def).unwrap_or_default());
             }
         }
         found.digest = key.finish().hash();
@@ -168,7 +190,7 @@ impl Read {
         &mut self,
         hasher: &mut Hasher<'_>,
         target: Target,
-        holding: &mut BTreeMap<(ModuleId, String), BTreeSet<(String, u32)>>,
+        holding: &mut Holding,
     ) -> Result<(), Error> {
         let verify = &self.source.verify;
         let applies = verify.level == VerifyLevel::First || verify.target == Some(target);
@@ -194,6 +216,38 @@ impl Read {
                     }
                 }
                 _ => self.stale.extend(self.file.at.get(place)),
+            }
+        }
+        self.stale.sort_unstable();
+        Ok(())
+    }
+
+    /// Adds the pairs whose lines hold to `held`, and the other lines to
+    /// `stale`. A pair whose proof relies on clauses that a tail call skips
+    /// waits for their lines, in `holding` (D-2884).
+    fn check_pairs(
+        &mut self,
+        hasher: &Hasher<'_>,
+        target: Target,
+        holding: &Holding,
+        held: &mut pairs::Held,
+    ) -> Result<(), Error> {
+        let verify = &self.source.verify;
+        let applies = verify.level == VerifyLevel::First || verify.target == Some(target);
+        for (pair, hash) in &self.file.pairs {
+            let found = match hasher.pair_at(pair, &self.source) {
+                Some(of) => hasher
+                    .pair_of(of, &self.source, verify.level, verify.target)?
+                    .map(|found| (of, found)),
+                None => None,
+            };
+            match found {
+                Some((of, (now, closure))) if now == *hash => {
+                    if applies && closure.relies.iter().all(|r| relied(holding, r)) {
+                        hasher.hold_pair(of, &self.source, held);
+                    }
+                }
+                _ => self.stale.extend(self.file.pairs_at.get(pair)),
             }
         }
         self.stale.sort_unstable();
@@ -247,10 +301,7 @@ fn in_build(module: &str, source: &Source) -> Option<String> {
 /// clauses of one whose result a tail call can return unchecked (D-2533),
 /// unless those clauses are proved too: the check would be missing in both
 /// places (D-2884).
-fn settle(
-    hasher: &mut Hasher<'_>,
-    holding: &mut BTreeMap<(ModuleId, String), BTreeSet<(String, u32)>>,
-) -> Result<(), Ice> {
+fn settle(hasher: &mut Hasher<'_>, holding: &mut Holding) -> Result<(), Ice> {
     let mut relies: BTreeMap<(ModuleId, String), Rc<Closure>> = BTreeMap::new();
     for (module, item) in holding.keys() {
         if let Some(closure) = hasher.closure(*module, item)? {
@@ -261,15 +312,7 @@ fn settle(
         let missing: Vec<(ModuleId, String)> = relies
             .iter()
             .filter(|(key, _)| holding.contains_key(*key))
-            .filter(|(_, closure)| {
-                closure.relies.iter().any(|(module, item, needs)| {
-                    let proved = holding.get(&(*module, item.clone()));
-                    let count = proved.map_or(0, |lines| {
-                        lines.iter().filter(|(word, _)| word == "ensures").count()
-                    });
-                    u32::try_from(count).unwrap_or(u32::MAX) < *needs
-                })
-            })
+            .filter(|(_, closure)| closure.relies.iter().any(|r| !relied(holding, r)))
             .map(|(key, _)| key.clone())
             .collect();
         if missing.is_empty() {
@@ -281,7 +324,23 @@ fn settle(
     }
 }
 
+/// Whether `holding` has the `ensures` lines that `relied` asks for.
+fn relied(holding: &Holding, (module, item, needs): &Relied) -> bool {
+    let proved = holding.get(&(*module, item.clone()));
+    let count = proved.map_or(0, |lines| {
+        lines.iter().filter(|(word, _)| word == "ensures").count()
+    });
+    u32::try_from(count).unwrap_or(u32::MAX) >= *needs
+}
+
 impl Proofs {
+    /// The pairs whose packages `module` makes without checks.
+    pub(crate) fn pairs(&self, module: ModuleId) -> &cheby_mir::ProvedPairs {
+        self.modules
+            .get(&module)
+            .map_or(cheby_mir::ProvedPairs::NONE, |m| &m.pairs)
+    }
+
     /// What the code of `module` depends on besides its source: `None` when
     /// none of its checks is proved.
     pub(crate) fn digest(&self, module: ModuleId) -> Option<Hash128> {
@@ -385,6 +444,19 @@ pub struct Proof {
 /// A function by module and name, and how many of its lines another needs.
 type Relied = (ModuleId, String, u32);
 
+/// The checks whose lines hold, by the module and the name of their item: the
+/// words and the numbers.
+type Holding = BTreeMap<(ModuleId, String), BTreeSet<(String, u32)>>;
+
+/// What a line is of.
+#[derive(Clone, Copy)]
+enum Of<'a> {
+    /// A check of a function or of a type.
+    Item,
+    /// A pair, with the name of its type when the language declares it.
+    Pair(&'a str),
+}
+
 /// What a function's lines share: the digest of all that its proofs may
 /// read.
 struct Closure {
@@ -400,6 +472,7 @@ pub struct Hasher<'a> {
     front: &'a Frontend,
     facts: RefCell<FxHashMap<ModuleId, Option<Rc<ModuleFacts>>>>,
     closures: FxHashMap<(ModuleId, String), Option<Rc<Closure>>>,
+    handed: OnceCell<BTreeSet<(ModuleId, String)>>,
 }
 
 impl std::fmt::Debug for Hasher<'_> {
@@ -414,6 +487,7 @@ impl<'a> Hasher<'a> {
             front,
             facts: RefCell::default(),
             closures: FxHashMap::default(),
+            handed: OnceCell::new(),
         }
     }
 
@@ -439,7 +513,13 @@ impl<'a> Hasher<'a> {
             return Ok(None);
         };
         Ok(Some(Proof {
-            hash: line_hash(ENCODING_VERSION, level, target, place, &closure.digest),
+            hash: line_hash(
+                ENCODING_VERSION,
+                level,
+                target,
+                (&place.word, place.number),
+                &closure.digest,
+            ),
             definitions: closure.definitions.clone(),
         }))
     }
@@ -462,12 +542,24 @@ impl<'a> Hasher<'a> {
         };
         let space = if item.contains('$') { "c" } else { "v" };
         let root = (module, format!("{space}:{item}"));
+        self.close(&BTreeSet::from([root]), home, Of::Item)
+    }
+
+    /// What proofs about `roots` rest on: the roots with their bodies, and all
+    /// that they and the definitions they call name, for a line of the package
+    /// `home`.
+    fn close(
+        &self,
+        roots: &BTreeSet<(ModuleId, String)>,
+        home: PackageId,
+        of: Of<'_>,
+    ) -> Result<Option<Closure>, Ice> {
         // What was read of each item: its signature, and its body too.
-        let mut read: BTreeMap<(String, String), (bool, Digest, Option<Digest>)> = BTreeMap::new();
+        let mut read: BTreeMap<(String, String), (u8, Digest, Option<Digest>)> = BTreeMap::new();
         let mut definitions: BTreeSet<(ModuleId, String)> = BTreeSet::new();
         let mut relies: BTreeSet<Relied> = BTreeSet::new();
-        let mut seen: BTreeSet<(ModuleId, String)> = BTreeSet::from([root.clone()]);
-        let mut work: VecDeque<(ModuleId, String)> = VecDeque::from([root.clone()]);
+        let mut seen: BTreeSet<(ModuleId, String)> = roots.clone();
+        let mut work: VecDeque<(ModuleId, String)> = roots.iter().cloned().collect();
         while let Some(at) = work.pop_front() {
             let Some(facts) = self.facts(at.0)? else {
                 return Ok(None);
@@ -475,10 +567,19 @@ impl<'a> Hasher<'a> {
             let Some(item) = facts.items.get(&at.1) else {
                 return Ok(None);
             };
-            let is_root = at == root;
+            let is_root = roots.contains(&at);
             let body = item.body.as_ref().filter(|_| is_root || item.defines);
-            if is_root && item.inner {
-                relies.insert((module, name_of(&at.1), item.needs));
+            // The proofs of a function assume what its local functions ensure,
+            // and those of a pair what the type's functions do.
+            let assumed = match of {
+                Of::Item => item.inner,
+                Of::Pair(_) => item.needs > 0 && !self.is_std(at.0),
+            };
+            if is_root && assumed {
+                relies.insert((at.0, name_of(&at.1), item.needs));
+            }
+            if is_root && matches!(of, Of::Pair(_)) && at.1.starts_with("v:") && item.defines {
+                definitions.insert((at.0, name_of(&at.1)));
             }
             let mut names: Vec<&Reference> = item.sig.names.iter().collect();
             if let Some(body) = body {
@@ -504,19 +605,24 @@ impl<'a> Hasher<'a> {
             let Some(path) = self.neutral(at.0, home) else {
                 return Ok(None);
             };
-            read.insert(
-                (path, at.1),
-                (is_root, item.sig.digest, body.map(|b| b.digest)),
-            );
+            // An interface whose package a clause hands on (D-2999).
+            let handed = at.1.starts_with("t:") && self.handed()?.contains(&at);
+            let flags = u8::from(is_root) | u8::from(body.is_some()) << 1 | u8::from(handed) << 2;
+            let body = body.map(|b| b.digest);
+            read.insert((path, at.1), (flags, item.sig.digest, body));
         }
         let mut out = Vec::new();
-        for ((path, name), (is_root, sig, body)) in &read {
+        if let Of::Pair(builtin) = of {
+            out.extend_from_slice(builtin.as_bytes());
+            out.push(0);
+        }
+        for ((path, name), (flags, sig, body)) in &read {
             for text in [path, name] {
                 let len = u64::try_from(text.len()).unwrap_or(u64::MAX);
                 out.extend_from_slice(&len.to_le_bytes());
                 out.extend_from_slice(text.as_bytes());
             }
-            out.push(u8::from(*is_root) | u8::from(body.is_some()) << 1);
+            out.push(*flags);
             out.extend_from_slice(sig);
             out.extend_from_slice(body.as_ref().map_or(&[], |b| b.as_slice()));
         }
@@ -540,16 +646,16 @@ impl<'a> Hasher<'a> {
             .unwrap_or(false))
     }
 
+    fn is_std(&self, module: ModuleId) -> bool {
+        let info = self.front.modules.get(module);
+        info.is_some_and(|info| info.package == PackageId::STD)
+    }
+
     /// How many `ensures` lines the function `at` needs before another proof
     /// may rely on its clauses. Std's are trusted, as an `@external`
     /// function's are (D-2349).
     fn needs(&self, at: &(ModuleId, String)) -> Result<u32, Ice> {
-        if self
-            .front
-            .modules
-            .get(at.0)
-            .is_some_and(|info| info.package == PackageId::STD)
-        {
+        if self.is_std(at.0) {
             return Ok(0);
         }
         Ok(self
@@ -638,13 +744,14 @@ impl<'a> Hasher<'a> {
     }
 }
 
-/// The hash of the line at `place` whose proof rests on what `digest` is
-/// the digest of. The function's own name and module are in that digest.
+/// The hash of the line with the word and the number `place` whose proof rests
+/// on what `digest` is the digest of. The function's own name and module are
+/// in that digest.
 fn line_hash(
     version: u32,
     level: VerifyLevel,
     target: Option<Target>,
-    place: &Place,
+    (word, number): (&str, u32),
     digest: &Digest,
 ) -> String {
     let level = match (level, target) {
@@ -662,8 +769,8 @@ fn line_hash(
     field(b"cheby.proofs");
     field(&version.to_le_bytes());
     field(level.as_bytes());
-    field(place.word.as_bytes());
-    field(&place.number.to_le_bytes());
+    field(word.as_bytes());
+    field(&number.to_le_bytes());
     field(digest);
     sha256_hex(&out)
 }

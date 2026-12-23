@@ -19,6 +19,7 @@ mod definitions;
 mod encode;
 mod lines;
 mod order;
+mod pairs;
 mod program;
 mod prove;
 mod quiet;
@@ -88,7 +89,8 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
     // Nothing to prove: every obligation is proved, and no module is left
     // that a line could be of (D-2542, D-2571).
     if plan.modules.is_empty() {
-        let code = settle(out, &root, &plan, args.check, proofs::Lines::new())
+        let none = pairs::Written::default();
+        let code = settle(out, &root, &plan, args.check, proofs::Lines::new(), none)
             .map_or_else(|code| code, |_| ExitCode::SUCCESS);
         return finish_cache(out, cache, false, code);
     }
@@ -169,12 +171,26 @@ fn prove_plan(
     // The facts of every verified module, also when the run proves some of
     // them: a line does not depend on which others were proved with it.
     let verified: Vec<cheby_iface::ModuleId> = modules.iter().map(|&(module, _)| module).collect();
-    let mut facts = encode::Facts::new(&program, &verified);
+    let used = pairs::used(&program, &modules);
+    let on_self = pairs::on_self(&program, &used);
+    let mut facts = encode::Facts::new(&program, &verified, &on_self);
     let jobs = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
         .min(8);
     let solver = definitions::Solver { level, asked, jobs };
     definitions::settle(&program, &mut facts, solver);
+    let own = verified
+        .first()
+        .and_then(|&module| input.modules().get(module))
+        .map(|info| info.package);
+    let mut met = Vec::new();
+    for pair in used {
+        let found = pair.prove(&program, &facts, own, solver);
+        met.push((pair, found));
+    }
+    for (pair, found) in &met {
+        facts.pairs.insert((pair.iface, pair.ty), found.settled);
+    }
     let facts = facts;
     let mut obligations = Vec::new();
     let mut views = rustc_hash::FxHashMap::default();
@@ -239,9 +255,10 @@ fn prove_plan(
     };
     let Written {
         lines: new,
+        pairs: new_pairs,
         others,
         loud,
-    } = match lines_of(&by, plan, &mut hasher, &proved_functions) {
+    } = match lines_of(&by, plan, &mut hasher, &proved_functions, &met) {
         Ok(found) => found,
         Err(e) => return out.error(e.message()),
     };
@@ -251,6 +268,14 @@ fn prove_plan(
         if outcome != prove::Outcome::Proved {
             obligations.push(obligation);
             outcomes.push(outcome);
+        }
+    }
+    for (pair, found) in met {
+        if pair.selected {
+            unchecked.extend(found.unchecked);
+            let (stated, answers): (Vec<_>, Vec<_>) = found.obligations.into_iter().unzip();
+            obligations.extend(stated);
+            outcomes.extend(answers);
         }
     }
     let mut diagnostics = Vec::new();
@@ -316,7 +341,10 @@ fn prove_plan(
         report.push_str(&names.join(", "));
         report.push('\n');
     }
-    let settled = settle(out, root, plan, check, new);
+    for kept in &new_pairs.kept {
+        let _ = writeln!(report, "left in the builds the checks {kept}");
+    }
+    let settled = settle(out, root, plan, check, new, new_pairs);
     if settled == Ok(true) {
         let kept = root.join(proofs::PROOFS_FILE).exists();
         let done = if kept { "wrote" } else { "removed" };
@@ -370,6 +398,7 @@ impl<'p> Prover<'_, 'p> {
 /// What a run writes, and what it proved besides what it was asked about.
 struct Written {
     lines: proofs::Lines,
+    pairs: pairs::Written,
     /// The obligations of other modules that the lines rest on.
     others: Answered,
     /// The functions outside the verified modules for which a check stays.
@@ -385,6 +414,7 @@ fn lines_of<'p>(
     plan: &cheby_driver::VerifyPlan,
     hasher: &mut proofs::Hasher<'_>,
     proved: &[lines::Proved<'p>],
+    met: &[(pairs::Used, pairs::Found)],
 ) -> Result<Written, cheby_driver::Error> {
     let program = by.program;
     let mut found = lines::Found::default();
@@ -392,6 +422,11 @@ fn lines_of<'p>(
     for p in proved {
         found.add(p);
         p.walk_all(&mut reached);
+    }
+    for (pair, found) in met {
+        if pair.selected && found.settled == encode::Settled::Proved {
+            pair.walk(program, &mut reached);
+        }
     }
     let mut rest: std::collections::BTreeSet<cheby_iface::DefId> =
         reached.verified.union(&reached.requires).copied().collect();
@@ -406,7 +441,12 @@ fn lines_of<'p>(
             others.extend(answered);
         }
     }
-    for def in lines::other_definitions(program, plan, hasher, proved)? {
+    let mut read = lines::other_definitions(program, plan, hasher, proved)?;
+    read.extend(pairs::definitions(program, plan, hasher, met)?);
+    for p in proved {
+        read.remove(&p.f.def);
+    }
+    for def in read {
         if rest.insert(def)
             && let Some(f) = program.fn_def(def)
         {
@@ -418,8 +458,10 @@ fn lines_of<'p>(
         }
     }
     let lines = lines::lines(program, plan, hasher, proved, &mut found, &reached)?;
+    let pairs = pairs::written(program, plan, hasher, met, &found, &reached)?;
     Ok(Written {
         lines,
+        pairs,
         others,
         loud: found.loud,
     })
@@ -433,8 +475,9 @@ fn settle(
     plan: &cheby_driver::VerifyPlan,
     check: bool,
     new: proofs::Lines,
+    pairs: pairs::Written,
 ) -> Result<bool, ExitCode> {
-    let change = match lines::change(root, plan, new) {
+    let change = match lines::change(root, plan, new, pairs) {
         Ok(change) => change,
         Err(e) => {
             return Err(out.error(&format!("cannot read `{}`: {e}", proofs::PROOFS_FILE)));

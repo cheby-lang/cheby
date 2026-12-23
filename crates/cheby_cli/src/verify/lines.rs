@@ -286,7 +286,10 @@ pub(crate) fn lines(
             found.loud.extend(&walk.unverified);
             walk.is_quiet(&found.failed)
         });
+        // What its own recursion says of a function that may not end would be
+        // proved from itself (D-2996).
         if places.is_empty()
+            || found.unsound.contains(&p.f.def)
             || definitions(program, plan, hasher, p)?
                 .iter()
                 .any(|def| found.unsound.contains(def))
@@ -321,7 +324,12 @@ pub(crate) struct Change {
 /// Compares the proof file at `root` with `new`, the lines of the modules
 /// of `plan`: the lines of the other verified modules stay as they are, and
 /// those of a module that is not verified go (D-2571).
-pub(crate) fn change(root: &Path, plan: &VerifyPlan, new: Lines) -> std::io::Result<Change> {
+pub(crate) fn change(
+    root: &Path,
+    plan: &VerifyPlan,
+    new: Lines,
+    pairs: super::pairs::Written,
+) -> std::io::Result<Change> {
     let before = proofs::read(root)?;
     let old = proofs::parse(before.as_deref().unwrap_or_default());
     let mut lines = new;
@@ -330,26 +338,42 @@ pub(crate) fn change(root: &Path, plan: &VerifyPlan, new: Lines) -> std::io::Res
             lines.insert(place.clone(), hash.clone());
         }
     }
-    let mut differences = Vec::new();
-    let places: BTreeSet<&Place> = old.lines.keys().chain(lines.keys()).collect();
-    for place in places {
-        match (old.lines.get(place), lines.get(place)) {
-            (Some(_), None) => differences.push(format!("`{place}` is not proved")),
-            (None, Some(_)) => differences.push(format!("`{place}` is proved and has no line")),
-            (Some(a), Some(b)) if a != b => {
-                differences.push(format!("`{place}` was proved for other code"));
-            }
-            (Some(_), Some(_)) | (None, None) => {}
+    let mut met = pairs.lines;
+    for pair in pairs.others {
+        if let Some(hash) = old.pairs.get(&pair) {
+            met.entry(pair).or_insert_with(|| hash.clone());
         }
     }
+    let mut differences = compared(&old.lines, &lines);
+    differences.extend(compared(&old.pairs, &met));
     for at in &old.malformed {
         differences.push(format!("line {} is not a proof", at.saturating_add(1)));
     }
     Ok(Change {
         before,
-        after: proofs::format(&lines),
+        after: proofs::format(&lines, &met),
         differences,
     })
+}
+
+/// How the lines `new` differ from `old`, as messages.
+fn compared<K: Ord + std::fmt::Display>(
+    old: &BTreeMap<K, String>,
+    new: &BTreeMap<K, String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let places: BTreeSet<&K> = old.keys().chain(new.keys()).collect();
+    for place in places {
+        match (old.get(place), new.get(place)) {
+            (Some(_), None) => out.push(format!("`{place}` is not proved")),
+            (None, Some(_)) => out.push(format!("`{place}` is proved and has no line")),
+            (Some(a), Some(b)) if a != b => {
+                out.push(format!("`{place}` was proved for other code"));
+            }
+            (Some(_), Some(_)) | (None, None) => {}
+        }
+    }
+    out
 }
 
 impl Change {

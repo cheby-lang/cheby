@@ -1,0 +1,182 @@
+//! A type whose function breaks the contract of an interface, by its result, by
+//! a clause of its own or by what evaluating a clause does, beside one that
+//! keeps it (D-2990, D-2992, D-2994).
+// unproved: app::Num meets app::Cmp
+// unproved: app::Num meets app::Div
+// unproved: app::Num meets app::Ranked
+// unproved: app::Num meets app::Shared
+// unproved: app::Num meets app::Limited
+// reported: `Num` may break the contract of `Cmp`
+// reported: `Num` may break the contract of `Div`: a precondition of `div` may fail
+// reported: `Num` may break the contract of `Shared`: `share` may divide by zero
+// reported: `Num` may break the contract of `Limited`: a precondition of `limit` may fail
+// proved: app::Num meets app::Diff
+// proved: app::Num meets app::Safe
+// proved: app::Num meets app::Sized
+// run: most(Num(3), Num(3))
+// run: most(Num(3), Num(4))
+// run: apart(Num(3), Num(4))
+// run: divided(Num(3), 0)
+// run: safely(Num(3), 2)
+// run: safely(Num(3), 0)
+// run: ranked(Num(-3))
+// run: sized(Num(-3))
+// run: shared(Num(0))
+// run: limited(Num(0))
+
+import std::io
+
+type Num {
+  Num(Int),
+}
+
+fn value(a: Num) -> Int {
+  let Num(n) = a
+  n
+}
+
+// Its law fails for two values that are equal.
+interface Cmp {
+  fn cmp(a: Self, b: Self) -> Int
+    ensures r => r == -Cmp::cmp(b, a)
+}
+
+fn cmp(a: Num, b: Num) -> Int {
+  case value(a) > value(b) {
+    True => 1
+    False => -1
+  }
+}
+
+fn most<T: Cmp>(a: T, b: T) -> Int {
+  let r = Cmp::cmp(a, b)
+  r
+}
+
+interface Diff {
+  fn diff(a: Self, b: Self) -> Int
+    ensures r => r == -Diff::diff(b, a)
+}
+
+fn diff(a: Num, b: Num) -> Int {
+  value(a) - value(b)
+}
+
+fn apart<T: Diff>(a: T, b: T) -> Int {
+  let r = Diff::diff(a, b)
+  r
+}
+
+// Code that nothing proves may pass 0 through the bound.
+interface Div {
+  fn div(a: Self, by: Int) -> Int
+}
+
+fn div(a: Num, by: Int) -> Int
+  requires by != 0
+{
+  value(a) / by
+}
+
+fn divided<T: Div>(a: T, by: Int) -> Int {
+  let r = Div::div(a, by)
+  r
+}
+
+interface Safe {
+  fn safe(a: Self, by: Int) -> Int
+    requires by > 0
+}
+
+fn safe(a: Num, by: Int) -> Int
+  requires by != 0
+{
+  value(a) / by
+}
+
+fn safely<T: Safe>(a: T, by: Int) -> Int
+  requires by > 0
+{
+  let r = Safe::safe(a, by)
+  r
+}
+
+interface Ranked {
+  fn rank(a: Self) -> Int
+    ensures r => r >= 0
+}
+
+fn rank(a: Num) -> Int {
+  value(a)
+}
+
+fn ranked<T: Ranked>(a: T) -> Int {
+  let r = Ranked::rank(a)
+  r
+}
+
+interface Sized {
+  fn size(a: Self) -> Int
+    ensures r => r >= 0
+}
+
+fn size(a: Num) -> Int {
+  case value(a) < 0 {
+    True => 0
+    False => value(a)
+  }
+}
+
+fn sized<T: Sized>(a: T) -> Int {
+  let r = Sized::size(a)
+  r
+}
+
+interface Shared {
+  fn share(a: Self) -> Int
+    ensures r => 10 / r > 0 || r != 1
+}
+
+fn share(a: Num) -> Int {
+  value(a)
+}
+
+fn shared<T: Shared>(a: T) -> Int {
+  let r = Shared::share(a)
+  r
+}
+
+interface Limited {
+  fn bound(a: Self) -> Int
+    ensures r => Limited::limit(a, r) > 0
+
+  fn limit(a: Self, by: Int) -> Int
+    requires by != 0
+}
+
+fn bound(a: Num) -> Int {
+  value(a)
+}
+
+fn limit(a: Num, by: Int) -> Int
+  requires by != 0
+  ensures r => r > 0
+{
+  let _ = (a, by)
+  1
+}
+
+fn limited<T: Limited>(a: T) -> Int {
+  let r = Limited::bound(a)
+  r
+}
+
+// Every pair is used in the verified module.
+fn uses(a: Num) -> List<Int> {
+  [most(a, a), apart(a, a), divided(a, 1), safely(a, 1), ranked(a), sized(a), shared(a), limited(a)]
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
