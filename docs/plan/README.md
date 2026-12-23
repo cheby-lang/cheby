@@ -896,6 +896,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2924 | D3: the runtime's and C code has names and no lines in a `.dSYM` |
 | D-2925 | D3: the `.dSYM` is laid out as `dsymutil`'s |
 | D-2926 | D3: `lldb` steps through 001 in CI on macOS, and the rest is checked on every Unix host |
+| D-2950 | F26: the value of a function with `requires` clauses checks them at each call, located where it is named |
+| D-2951 | F26: the value of a local function does so too, in place |
+| D-2952 | F26: the package of an interface holds `<function>$checked` for a function with clauses |
+| D-2953 | F26: operators and interpolated values check the clauses of the function they call |
+| D-2954 | F26: `option::expect` and std's other call-site functions check their clauses as values |
+| D-2955 | F26: in the REPL, a function with clauses never takes over the callers of another |
+| D-2956 | F26: the prover proves the clauses of a function named as a value, and no proof leaves out the check |
+| D-2957 | F26: only a check inside a check inside a check skips clauses, and the numbers' `/` and `%` panic on their own |
 
 ## Open questions
 

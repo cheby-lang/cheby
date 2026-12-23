@@ -280,7 +280,7 @@ pub fn rem(a: BigInt, b: BigInt) -> BigInt
 Return `a / b` rounded toward zero and its remainder, which has the sign of `a`, as `/` and `%` do on `Int`. They make `BigInt` satisfy `Div` and `Rem` (D-069, D-092, D-2105, D-2108).
 
 - **Requires:** `b` is not zero (D-2341).
-- **Panics:** when `b` is zero. A call of `div` or `rem` by name fails the **Requires** line, located at the start of the path that names the function (D-2787). `/` and `%` check no clause and panic with `division by zero`, as they do on `Int`, located where `/` or `%` on `Int` would be, at the start of the operator expression. Through a `Div` or `Rem` bound or a function value the panic is `division by zero` too, located in the standard library (§11.6, D-2520).
+- **Panics:** when `b` is zero. A call of `div` or `rem` by name, or through a function value, fails the **Requires** line, located at the start of the path that names the function (D-2787, D-2954). `/` and `%` check no clause and panic with `division by zero`, as they do on `Int`, located where `/` or `%` on `Int` would be, at the start of the operator expression. Through a `Div` or `Rem` bound the panic is `division by zero` too, located in the standard library (§11.6, D-2520).
 
 ```cheby
 test "div truncates and rem keeps the dividend's sign" {
@@ -307,7 +307,7 @@ pub fn modulo(a: BigInt, b: BigInt) -> BigInt
 Return `a / b` rounded toward negative infinity and its remainder, which has the sign of `b`, as in `std::int` (D-1056, D-2108).
 
 - **Requires:** `b` is not zero (D-2341).
-- **Panics:** when `b` is zero. A call by name fails the **Requires** line, and a call through a function value panics with `division by zero`, each located at the place of the call (D-2520, D-2787).
+- **Panics:** when `b` is zero. The call fails the **Requires** line, located at the start of the path that names the function, also for one named as a value (D-2520, D-2787, D-2954).
 
 ```cheby
 test "floor_div and modulo round toward negative infinity" {
