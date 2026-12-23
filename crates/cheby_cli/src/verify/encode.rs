@@ -59,7 +59,8 @@ use std::rc::Rc;
 
 use self::flows::{Crossing, Flow};
 use self::models::{Inlined, Passed};
-pub(crate) use self::pairs::{SelfFns, Settled, pair_obligations};
+use self::pairs::PairProof;
+pub(crate) use self::pairs::{SelfFns, Settled, pair_obligations, satisfies};
 use super::order;
 use super::program::Program;
 use super::smt::{self, and, app, eq, implies, ite, not, or, sym};
@@ -462,6 +463,11 @@ pub(crate) struct Encoder<'p> {
     /// The body of std that is read in place of a call: what it states is
     /// the call's (D-2935).
     inlined: Option<Inlined>,
+    /// The pair whose proof is stated, if it is one's (D-3046).
+    proves: Option<PairProof>,
+    /// Whether the proof met a type whose own pair is not proved, so that it
+    /// may succeed once that is (D-3046).
+    lacks_law: bool,
 }
 
 impl std::fmt::Debug for Encoder<'_> {
@@ -1085,6 +1091,8 @@ pub(crate) struct Stated {
     /// Whether the function was encoded: without it, the obligations say
     /// nothing of what its body does.
     pub(crate) encoded: bool,
+    /// Whether the proof of a pair lacks that of another one (D-3046).
+    pub(crate) lacks_law: bool,
 }
 
 /// The obligations of the function or check `f` of a verified module. A
@@ -1153,6 +1161,8 @@ impl<'p> Encoder<'p> {
             valid_preds: FxHashMap::default(),
             valid_stack: Vec::new(),
             inlined: None,
+            proves: None,
+            lacks_law: false,
             barred: false,
             inside: FxHashMap::default(),
         }
@@ -1291,6 +1301,7 @@ impl<'p> Encoder<'p> {
             unchecked: self.unchecked,
             conditions: self.conditions,
             encoded: true,
+            lacks_law: self.lacks_law,
         }
     }
 
@@ -3922,6 +3933,13 @@ impl<'p> Encoder<'p> {
             } else {
                 term
             }
+        } else if let Some(f) = self.paired_fn(def, ty_args)? {
+            let term = app(&f, &arg_terms);
+            if self.def_depth == 0 {
+                self.bind(name, ret, term)?
+            } else {
+                term
+            }
         } else if program.is_logical(def) {
             match self.logic_fn(def, ty_args) {
                 Ok(f) => {
@@ -3959,6 +3977,7 @@ impl<'p> Encoder<'p> {
                 self.fact(&app(&pred, std::slice::from_ref(&result)));
             }
             self.assume_ensures(def, ty_args, &arg_terms, &result, ret, outside);
+            self.kept_by_induction(def, ty_args, args, &result, ret);
         }
         Ok(Some(result))
     }

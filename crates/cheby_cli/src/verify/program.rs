@@ -92,6 +92,23 @@ impl<'a> Program<'a> {
         program
     }
 
+    /// Whether the program is std itself, checked whole, whose pairs a run of
+    /// `cheby verify --std` proves (D-3043).
+    #[must_use]
+    pub(crate) fn is_whole_std(&self) -> bool {
+        self.input.std_sources().is_some()
+    }
+
+    /// Whether std's own proof file has the pair of `iface` and `ty`: `None` for
+    /// a pair that the run proves itself, which is each one of a run over std.
+    #[must_use]
+    pub(crate) fn std_pair(&self, iface: DefId, ty: DefId) -> Option<bool> {
+        if self.is_whole_std() {
+            return None;
+        }
+        self.input.std_pair(iface, ty)
+    }
+
     /// The source text of `span`, its lines trimmed and joined by one
     /// space, as a contract's text in an interface is (D-2630).
     #[must_use]

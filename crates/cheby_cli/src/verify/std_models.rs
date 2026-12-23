@@ -76,6 +76,8 @@ pub(crate) enum Term {
     TextContains,
     TextAdd,
     TextCompare,
+    /// `bigint::compare`: the order of the two numbers.
+    BigCompare,
     MapSize,
     MapIsEmpty,
     MapGet,
@@ -283,6 +285,7 @@ const TERMS: &[(&str, Term)] = &[
     ("std::string::contains", Term::TextContains),
     ("std::string::add", Term::TextAdd),
     ("std::string::compare", Term::TextCompare),
+    ("std::bigint::compare", Term::BigCompare),
     ("std::map::size", Term::MapSize),
     ("std::map::is_empty", Term::MapIsEmpty),
     ("std::map::get", Term::MapGet),

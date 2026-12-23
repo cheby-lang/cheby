@@ -1612,15 +1612,11 @@ impl<'p> Encoder<'p> {
             Term::EndsWith => format!("(str.suffixof {b} {a})"),
             Term::TextContains => format!("(str.contains {a} {b})"),
             Term::TextAdd => format!("(str.++ {a} {b})"),
-            Term::TextCompare => {
-                let less = self.ctor_value(ret, builtin::LESS, &[])?;
-                let equal = self.ctor_value(ret, builtin::EQUAL, &[])?;
-                let greater = self.ctor_value(ret, builtin::GREATER, &[])?;
-                ite(
-                    &eq(a, b),
-                    &equal,
-                    &ite(&format!("(str.< {a} {b})"), &less, &greater),
-                )
+            Term::TextCompare => self.ordered(ret, &eq(a, b), &format!("(str.< {a} {b})"))?,
+            Term::BigCompare => {
+                let number = self.big_number(first)?;
+                let (x, y) = (app(&number, &[a.to_owned()]), app(&number, &[b.to_owned()]));
+                self.ordered(ret, &eq(&x, &y), &format!("(< {x} {y})"))?
             }
             Term::MapSize | Term::SetSize => self.contents(first)?.size(a),
             Term::MapIsEmpty | Term::SetIsEmpty => eq(&self.contents(first)?.size(a), "0"),
@@ -1631,6 +1627,42 @@ impl<'p> Encoder<'p> {
                 self.some_when(ret, &map.has(a, b), &map.at(a, b))?
             }
         })
+    }
+
+    /// The `Order` of two values, of the type `ret`: `Equal` where `equal`
+    /// holds, and else `Less` where `less` does.
+    fn ordered(&mut self, ret: Ty, equal: &str, less: &str) -> Result<String, Unsupported> {
+        let when_less = self.ctor_value(ret, builtin::LESS, &[])?;
+        let when_equal = self.ctor_value(ret, builtin::EQUAL, &[])?;
+        let greater = self.ctor_value(ret, builtin::GREATER, &[])?;
+        Ok(ite(equal, &when_equal, &ite(less, &when_less, &greater)))
+    }
+
+    /// The function from a `BigInt`, the type `ty`, to its number: that of a
+    /// `Small` is the one it holds, and that of a `Big` is unknown (D-3047).
+    fn big_number(&mut self, ty: Ty) -> Result<String, Unsupported> {
+        let name = sym("std::bigint::BigInt.number");
+        if self.logic.contains_key(&name) {
+            return Ok(name);
+        }
+        let sort = self.sorts.sort(ty)?;
+        let SortKind::Adt(ctors) = self.sorts.kind(ty)? else {
+            return Err(Unsupported("a `BigInt` that is no datatype".to_owned()));
+        };
+        let held = ctors.iter().find_map(|c| match c.fields.as_slice() {
+            [field] if field.ty == Ty::INT => Some((c.def?, field.selector.clone())),
+            _ => None,
+        });
+        let (small, number) =
+            held.ok_or_else(|| Unsupported("a `BigInt` without its small form".to_owned()))?;
+        let is_small = self.tester(ty, small, "n")?;
+        let big = sym("std::bigint::BigInt.big");
+        self.decls.push(format!("(declare-fun {big} ({sort}) Int)"));
+        let of = ite(&is_small, &format!("({number} n)"), &format!("({big} n)"));
+        self.decls
+            .push(format!("(define-fun {name} ((n {sort})) Int {of})"));
+        self.logic.insert(name.clone(), Logic::Done);
+        Ok(name)
     }
 
     /// The facts of `r`, the result of a function that the prover knows some

@@ -155,6 +155,8 @@ pub(crate) struct Frontend {
     /// The checks that the package's proof files prove, which the bodies
     /// of the modules carry as marks (D-2883).
     proofs: Option<crate::proofs::Proofs>,
+    /// The proved pairs of std (D-3042), for the modules without others.
+    std_pairs: OnceLock<cheby_mir::ProvedPairs>,
     /// Whether something asked for the checked body of a module in
     /// [`Frontend::warm`] that has none: a warm build that then fails starts
     /// again with every module checked ([`Frontend::wanted_body`]).
@@ -395,12 +397,16 @@ impl Frontend {
         self.proofs.as_ref()?.digest(module)
     }
 
-    /// The proved pairs whose packages `module` makes without checks
-    /// (D-2992).
+    /// The proved pairs whose packages `module` makes without checks, those of
+    /// std in every module (D-2992, D-3042).
     pub(crate) fn pairs(&self, module: ModuleId) -> &cheby_mir::ProvedPairs {
         self.proofs
             .as_ref()
-            .map_or(cheby_mir::ProvedPairs::NONE, |proofs| proofs.pairs(module))
+            .and_then(|proofs| proofs.pairs(module))
+            .unwrap_or_else(|| {
+                self.std_pairs
+                    .get_or_init(|| crate::proofs::std_pairs(self))
+            })
     }
 
     /// Checks the modules of `modules` that a warm command left unchecked,
@@ -4085,6 +4091,7 @@ fn run_inner(
         warm_f2,
         warm,
         proofs: None,
+        std_pairs: OnceLock::new(),
         second,
         wanted: std::sync::atomic::AtomicBool::new(false),
         trees,

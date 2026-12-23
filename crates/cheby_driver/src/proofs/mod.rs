@@ -12,15 +12,18 @@
 //!   leaves the marked checks out on every target (D-2883).
 //! - [`pairs`] says in which modules a proved pair of a type and an interface
 //!   lets a function package go without its checks (D-2990).
+//! - [`shipped`] has the proofs of std's own pairs, which every build takes
+//!   (D-3042).
 //! - The marks of a module are part of the keys of its code in the build
 //!   cache, so an edit that a line does not survive brings its check back.
 //!
-//! A build without a proof file does no work here.
+//! A build without a proof file of its own hashes nothing here.
 
 pub(crate) mod facts;
 mod file;
 mod pairs;
 pub(crate) mod sha256;
+mod shipped;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +43,8 @@ pub use self::facts::is_logical;
 use self::facts::{ModuleFacts, Naming, OWN, Reference};
 pub use self::file::{Lines, PROOFS_FILE, Pair, Pairs, Place, ProofFile, format, parse, read};
 use self::sha256::Digest;
+pub use self::shipped::std_file;
+pub(crate) use self::shipped::std_pairs;
 use crate::cache::front::{sealed, unsealed};
 use crate::cache::{Hash128, Key, KeyKind};
 use crate::frontend::{Checked, Frontend};
@@ -174,6 +179,12 @@ pub(crate) fn apply(
             }
         }
         found.digest = key.finish().hash();
+    }
+    // The pairs of std hold in every module of every build, so they are no part
+    // of what a module's code depends on (D-3042).
+    let shipped = std_pairs(front);
+    for found in proofs.modules.values_mut() {
+        found.pairs.add(&shipped);
     }
     front.mark(proofs);
     Ok(files
@@ -334,11 +345,10 @@ fn relied(holding: &Holding, (module, item, needs): &Relied) -> bool {
 }
 
 impl Proofs {
-    /// The pairs whose packages `module` makes without checks.
-    pub(crate) fn pairs(&self, module: ModuleId) -> &cheby_mir::ProvedPairs {
-        self.modules
-            .get(&module)
-            .map_or(cheby_mir::ProvedPairs::NONE, |m| &m.pairs)
+    /// The pairs whose packages `module` makes without checks, those of std
+    /// included: `None` when it has no others.
+    pub(crate) fn pairs(&self, module: ModuleId) -> Option<&cheby_mir::ProvedPairs> {
+        self.modules.get(&module).map(|m| &m.pairs)
     }
 
     /// What the code of `module` depends on besides its source: `None` when

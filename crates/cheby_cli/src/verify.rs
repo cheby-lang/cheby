@@ -14,6 +14,9 @@
 //! again with no earlier answer, writes nothing, and exits with 1 when the
 //! file would change (D-2571, D-2669). `--mutate` comes with a later package
 //! of M6, and is a tool error until then (D-2842).
+//!
+//! `--std` is the toolchain's own run (D-3043): it proves the pairs of the
+//! standard library that this `cheby` embeds, and writes its proof file.
 
 mod definitions;
 mod encode;
@@ -44,11 +47,24 @@ pub(crate) struct Args {
     pub(crate) check: bool,
     /// `--mutate`: plant faults in proved bodies (D-2672).
     pub(crate) mutate: bool,
+    /// `--std DIR`: prove the pairs of std instead, whose proof file is in
+    /// `DIR` (D-3043).
+    pub(crate) std: Option<std::path::PathBuf>,
 }
 
 /// `cheby verify [module_path…] [--check] [--mutate]` (D-2571, D-2709).
 pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
     let _phases = cheby_driver::phases::command("verify");
+    if let Some(dir) = &args.std {
+        let cache = match open_cache(out) {
+            Ok(cache) => cache,
+            Err(code) => return code,
+        };
+        let code = with_solver(out, &cache, args.check, |asked| {
+            prove_std(out, dir, asked, args.check)
+        });
+        return finish_cache(out, cache, false, code);
+    }
     let root = match package_root(out) {
         Ok(root) => root,
         Err(code) => return code,
@@ -90,10 +106,31 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
     // that a line could be of (D-2542, D-2571).
     if plan.modules.is_empty() {
         let none = pairs::Written::default();
-        let code = settle(out, &root, &plan, args.check, proofs::Lines::new(), none)
+        let renew = args.check.then_some(RENEW);
+        let code = settle(out, &root, &plan, renew, proofs::Lines::new(), none)
             .map_or_else(|code| code, |_| ExitCode::SUCCESS);
         return finish_cache(out, cache, false, code);
     }
+    let code = with_solver(out, &cache, args.check, |asked| {
+        if args.mutate {
+            return out.error(&format!(
+                "cannot plant faults in {}: `--mutate` comes later in M6 (D-2842)",
+                modules_text(&plan.modules),
+            ));
+        }
+        prove_plan(out, &root, &plan, asked, args.check)
+    });
+    finish_cache(out, cache, false, code)
+}
+
+/// Runs `run` with the solver, once that has answered its fixed query. With
+/// `check` no earlier answer counts.
+fn with_solver(
+    out: Out,
+    cache: &cheby_driver::Cache,
+    check: bool,
+    run: impl FnOnce(prove::Asked<'_>) -> ExitCode,
+) -> ExitCode {
     let releases = std::env::var(crate::self_update::RELEASES_VAR)
         .unwrap_or_else(|_| crate::self_update::DEFAULT_RELEASES.to_owned());
     let dir = cache.solver_dir();
@@ -106,20 +143,15 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
     let named = std::env::var_os(solver::Z3_VAR);
     let ready = solver::locate(named.as_deref(), &mirror)
         .and_then(|found| solver::check(&found).map(|checked| (found, checked)));
-    let code = match ready {
-        Ok(_) if args.mutate => out.error(&format!(
-            "cannot plant faults in {}: `--mutate` comes later in M6 (D-2842)",
-            modules_text(&plan.modules),
-        )),
+    match ready {
         Ok((found, solver)) => {
             let id = solver_id(&found.path, &solver.version);
-            let asked = prove::Asked {
+            run(prove::Asked {
                 z3: &found.path,
                 id: &id,
-                cache: &cache,
-                reads: !args.check,
-            };
-            prove_plan(out, &root, &plan, asked, args.check)
+                cache,
+                reads: !check,
+            })
         }
         Err(e) => {
             let code = out.error(&e.message);
@@ -128,8 +160,72 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
             }
             code
         }
+    }
+}
+
+/// Proves the pairs of the standard library that this toolchain embeds, and
+/// writes their lines to the proof file in `dir` (D-3042, D-3043). A pair that
+/// is not proved is no error: it keeps its checks, and the report says why.
+fn prove_std(out: Out, dir: &std::path::Path, asked: prove::Asked<'_>, check: bool) -> ExitCode {
+    let input = match cheby_driver::verify_std_input() {
+        Ok(input) => input,
+        Err(e) => return out.error(e.message()),
     };
-    finish_cache(out, cache, false, code)
+    let Some(sources) = input.std_sources() else {
+        return out.error("the standard library has no sources");
+    };
+    let program = program::Program::new(&input, sources);
+    let level = encode::Level::First;
+    let used = pairs::of_std(&program);
+    let on_self = pairs::on_self(&program, &used);
+    let mut facts = encode::Facts::new(&program, &[], &on_self);
+    let solver = definitions::Solver {
+        level,
+        asked,
+        jobs: jobs(),
+    };
+    definitions::settle(&program, &mut facts, solver);
+    let own = Some(cheby_iface::PackageId::STD);
+    let met = pairs::prove_all(&program, &mut facts, used, own, solver);
+    let plan = cheby_driver::VerifyPlan::of_std();
+    let walk = quiet::Walk::new(&program, &facts, level);
+    let none = lines::Found::default();
+    let written = match pairs::written(&program, &plan, &input.hasher(), &met, &none, &walk) {
+        Ok(written) => written,
+        Err(e) => return out.error(e.message()),
+    };
+    let mut report = format!(
+        "verify the standard library at {}: {} pairs proved, {} not proved\n",
+        level.name(),
+        written.lines.len(),
+        written.kept.len()
+    );
+    kept_text(&mut report, &written.kept);
+    let renew = check.then_some("run `cargo xtask verify-std`, build again and commit the file");
+    let settled = settle(out, dir, &plan, renew, proofs::Lines::new(), written);
+    if settled == Ok(true) {
+        let _ = writeln!(
+            report,
+            "wrote `{}`",
+            dir.join(proofs::PROOFS_FILE).display()
+        );
+    }
+    let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), report.as_bytes());
+    settled.map_or_else(|code| code, |_| ExitCode::SUCCESS)
+}
+
+/// The lines of the report for the pairs that keep their checks.
+fn kept_text(report: &mut String, kept: &[String]) {
+    for kept in kept {
+        let _ = writeln!(report, "left in the builds the checks {kept}");
+    }
+}
+
+/// How many solvers run at once.
+fn jobs() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(8)
 }
 
 /// Proves the obligations of `plan`'s modules with the solver at `z3` and
@@ -174,23 +270,14 @@ fn prove_plan(
     let used = pairs::used(&program, &modules);
     let on_self = pairs::on_self(&program, &used);
     let mut facts = encode::Facts::new(&program, &verified, &on_self);
-    let jobs = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(8);
+    let jobs = jobs();
     let solver = definitions::Solver { level, asked, jobs };
     definitions::settle(&program, &mut facts, solver);
     let own = verified
         .first()
         .and_then(|&module| input.modules().get(module))
         .map(|info| info.package);
-    let mut met = Vec::new();
-    for pair in used {
-        let found = pair.prove(&program, &facts, own, solver);
-        met.push((pair, found));
-    }
-    for (pair, found) in &met {
-        facts.pairs.insert((pair.iface, pair.ty), found.settled);
-    }
+    let met = pairs::prove_all(&program, &mut facts, used, own, solver);
     let facts = facts;
     let mut obligations = Vec::new();
     let mut views = rustc_hash::FxHashMap::default();
@@ -341,10 +428,13 @@ fn prove_plan(
         report.push_str(&names.join(", "));
         report.push('\n');
     }
-    for kept in &new_pairs.kept {
-        let _ = writeln!(report, "left in the builds the checks {kept}");
+    if !new_pairs.of_std.is_empty() {
+        report.push_str("relied on the proofs of the standard library for ");
+        report.push_str(&new_pairs.of_std.join(", "));
+        report.push('\n');
     }
-    let settled = settle(out, root, plan, check, new, new_pairs);
+    kept_text(&mut report, &new_pairs.kept);
+    let settled = settle(out, root, plan, check.then_some(RENEW), new, new_pairs);
     if settled == Ok(true) {
         let kept = root.join(proofs::PROOFS_FILE).exists();
         let done = if kept { "wrote" } else { "removed" };
@@ -424,7 +514,7 @@ fn lines_of<'p>(
         p.walk_all(&mut reached);
     }
     for (pair, found) in met {
-        if pair.selected && found.settled == encode::Settled::Proved {
+        if pair.selected && found.is_own_proof() {
             pair.walk(program, &mut reached);
         }
     }
@@ -467,13 +557,16 @@ fn lines_of<'p>(
     })
 }
 
-/// Writes `new` to the proof file, or with `check` only compares them:
-/// whether the file changed, or the exit code of an error, which is printed.
+/// How a user renews the proof file.
+const RENEW: &str = "run `cheby verify` and commit the file";
+
+/// Writes `new` to the proof file, or with `check`, which says how to renew
+/// it, only compares them: whether the file changed, or the exit code of an error, which is printed.
 fn settle(
     out: Out,
     root: &std::path::Path,
     plan: &cheby_driver::VerifyPlan,
-    check: bool,
+    check: Option<&str>,
     new: proofs::Lines,
     pairs: pairs::Written,
 ) -> Result<bool, ExitCode> {
@@ -486,9 +579,9 @@ fn settle(
     if !change.changes() {
         return Ok(false);
     }
-    if check {
+    if let Some(renew) = check {
         let code = out.error(&change.stale());
-        out.help("run `cheby verify` and commit the file");
+        out.help(renew);
         return Err(code);
     }
     if let Err(e) = change.write(root) {

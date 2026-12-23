@@ -185,6 +185,10 @@ impl<'a, 'p> Walk<'a, 'p> {
             return;
         }
         let verified = self.facts.is_verified(def.module);
+        if program.is_std(def) && program.is_whole_std() {
+            self.std_function(def);
+            return;
+        }
         if program.is_std(def) && !verified {
             // Std says in its contracts where a function panics, but for its
             // overflow, which only a model knows (D-2544).
@@ -212,6 +216,39 @@ impl<'a, 'p> Walk<'a, 'p> {
             self.unverified.insert(def);
         }
         self.exprs(body, vec![body.value], def, verified, None);
+    }
+
+    /// Walks the function `def` of std in a run over std itself, which has the
+    /// bodies. A call through a bound counts for nothing (D-3046): the clause
+    /// repeats the comparisons that the call before it made, the other way
+    /// round, and their packages have evaluated those already.
+    fn std_function(&mut self, def: DefId) {
+        let program = self.program;
+        if !encode::may_panic_unsaid(program, def) {
+            return;
+        }
+        let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) else {
+            self.unverified.insert(def);
+            return;
+        };
+        if !encode::ends_by_shape(body, def) {
+            self.unverified.insert(def);
+        }
+        for expr in &body.exprs {
+            let is_bound = matches!(
+                &expr.kind,
+                ExprKind::Call {
+                    callee: Callee::Iface { .. },
+                    ..
+                }
+            );
+            if !is_bound && self.may_panic(body, &expr.kind) {
+                self.unverified.insert(def);
+            }
+            for called in encode::reached(&expr.kind) {
+                self.function(called);
+            }
+        }
     }
 
     /// Walks what the `ensures` clauses of the interface's function `of`

@@ -26,8 +26,8 @@ use cheby_iface::{
 use cheby_resolve::LocalId;
 use cheby_types::checks::hands_on_self;
 use cheby_types::thir::{
-    self, BinOpKind, Body, Callee, CheckOf, Contract, ExprId, ExprKind, InterpPart, ListItem, Lit,
-    OpImpl, Pat, PatKind, Stmt,
+    self, BinOpKind, Body, Callee, CheckOf, Contract, Dict, ExprId, ExprKind, InterpPart, ListItem,
+    Lit, OpImpl, Pat, PatKind, Stmt,
 };
 use rustc_hash::FxHashMap;
 
@@ -1138,9 +1138,10 @@ impl<'a> Canon<'a> {
                 self.tag("ctor");
                 self.def(*ctor);
             }
-            Callee::Iface { iface_fn, .. } => {
+            Callee::Iface { iface_fn, dict } => {
                 self.tag("iface");
                 self.def(*iface_fn);
+                self.package(dict);
             }
             Callee::Dyn { iface_fn } => {
                 self.tag("dyn");
@@ -1154,6 +1155,24 @@ impl<'a> Canon<'a> {
                 self.tag("unknown");
                 self.names.insert((String::new(), "?".to_owned()));
             }
+        }
+    }
+
+    /// The functions of a type that is known where an interface's function is
+    /// called on it: the proof of a pair reads the one that the call is of
+    /// (D-3046).
+    fn package(&mut self, dict: &Dict) {
+        match dict {
+            Dict::Impl { fns, .. } => {
+                self.tag("impl");
+                self.num(fns.len());
+                for f in fns {
+                    self.def(f.def);
+                    self.tys(&f.ty_args);
+                }
+            }
+            Dict::Embedded { of, .. } => self.package(of),
+            Dict::Param { .. } | Dict::Tuple { .. } | Dict::Dyn { .. } => {}
         }
     }
 

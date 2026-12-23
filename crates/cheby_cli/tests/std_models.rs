@@ -44,6 +44,7 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 const IMPORTS: &str = "\
 //! The calls of a case.
 
+import std::bigint
 import std::bool
 import std::bytes
 import std::fiber
@@ -661,14 +662,14 @@ fn every_module_has_a_test() {
 }
 
 /// The modules whose few cases share a test.
-const OTHERS: [&str; 4] = ["bool", "option", "result", "string"];
+const OTHERS: [&str; 5] = ["bigint", "bool", "option", "result", "string"];
 
 #[test]
 #[cfg_attr(
     windows,
     ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
 )]
-fn calls_of_bool_option_result_and_string() {
+fn calls_of_the_modules_with_few_cases() {
     calls(|case| OTHERS.contains(&module(case)));
 }
 

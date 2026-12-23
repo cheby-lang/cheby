@@ -188,7 +188,7 @@ impl Statics<'_, '_> {
         if !shape.checked() {
             return self.raw_dict(iface, ty, fns, false);
         }
-        let proved = shape.proved(self.cx, iface, ty);
+        let proved = shape.proved(self.cx, iface, ty, fns)?;
         let name = self.dict_name(iface, ty)?;
         let raw = self.raw_fields(iface, ty, fns, &shape, proved)?;
         let mut fields = Vec::with_capacity(raw.len());
@@ -366,7 +366,9 @@ impl Statics<'_, '_> {
 
     /// The built-in package of `iface` for the tuple type `ty` (D-167): for
     /// an interface with contracts, the entries that check them around the
-    /// unchecked package `<name>$raw` (D-2863).
+    /// unchecked package `<name>$raw` (D-2863). A tuple's comparison is the
+    /// first of its elements' that decides, so it keeps the law of `Compare`
+    /// when they do: with proved elements the package has no entries (D-3044).
     fn tuple_dict(&mut self, iface: DefId, ty: Ty, elems: &[Dict]) -> Result<Const, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
         if !shape.embeds.is_empty() {
@@ -375,7 +377,8 @@ impl Statics<'_, '_> {
             )));
         }
         let name = self.dict_name(iface, ty)?;
-        let raw_name = if shape.checked() {
+        let checked = shape.checked() && !super::dicts_proved(self.cx, iface, elems)?;
+        let raw_name = if checked {
             format!("{name}$raw")
         } else {
             name.clone()
@@ -417,7 +420,7 @@ impl Statics<'_, '_> {
             fields.clone(),
             IndexVec::new(),
         )?;
-        if !shape.checked() {
+        if !checked {
             return Ok(raw);
         }
         let omit = super::dicts_reach_foreign(self.cx, elems)?;

@@ -7,17 +7,24 @@
 //! function (D-2994). What that function requires is proved from them, and what
 //! the interface ensures from what the function does. A clause's calls on `Self`
 //! are calls of the type's functions.
+//!
+//! The proof of a pair reads more than other proofs do (D-3046): a call through
+//! the package of a known type as a call of its function, one through the package
+//! of a bound or a tuple as an unknown function that keeps the interface's
+//! clauses, and the calls that a recursive function makes of itself as ones that
+//! keep them too, which is an induction over the shape of its arguments.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use cheby_types::checks::{is_self, self_uses};
-use cheby_types::thir::Callee;
+use cheby_types::thir::{Callee, Dict};
 
 use super::flows::Flow;
 use super::{
-    Body, Contract, DefId, Encoder, ExprId, ExprKind, Facts, Frame, Kind, Level, Program, Span,
-    Stated, Ty, Unsupported, match_ty, subst,
+    Body, Contract, DefId, Encoder, ExprId, ExprKind, Fact, Facts, Frame, Kind, Level, Program,
+    Span, Stated, Ty, TyKind, Unsupported, app, calls_itself, ends_by_shape, eq, match_ty, subst,
+    sym,
 };
 
 /// What a run found of a pair.
@@ -36,7 +43,21 @@ pub(crate) enum Settled {
 pub(crate) struct SelfFns {
     /// The type, with the type parameters of the function being proved.
     self_ty: Ty,
-    fns: BTreeMap<&'static str, DefId>,
+    /// The type's functions by their names: `None` for those of a package of
+    /// which only the interface's clauses are known.
+    fns: Option<BTreeMap<&'static str, DefId>>,
+}
+
+/// The pair whose proof is being stated.
+#[derive(Clone, Debug)]
+pub(super) struct PairProof {
+    iface_fn: DefId,
+    of_self: Rc<SelfFns>,
+    /// The type's function that satisfies `iface_fn`.
+    def: DefId,
+    /// Whether the body of the function is being read, so that its calls of
+    /// itself keep the interface's clauses.
+    inducts: bool,
 }
 
 /// The expressions of `body` whose value is that of the function, the local
@@ -102,6 +123,28 @@ fn self_ty(program: &Program<'_>, def: DefId, iface_fn: DefId) -> Option<Ty> {
     found
 }
 
+/// Whether `def`, a function of the type `ty`, has the signature of the
+/// interface's function `iface_fn` with `ty` as `Self`.
+#[must_use]
+pub(crate) fn satisfies(program: &Program<'_>, def: DefId, iface_fn: DefId, ty: DefId) -> bool {
+    let (Some(sig), Some(wanted)) = (program.fn_sig(def), program.iface_fn_sig(iface_fn)) else {
+        return false;
+    };
+    let Some(found) = self_ty(program, def, iface_fn) else {
+        return false;
+    };
+    let is_ty = matches!(program.kind(found), TyKind::Named { def, .. } if *def == ty);
+    let of_self = |of: Ty| subst(program, of, &[found]);
+    is_ty
+        && sig.params.len() == wanted.params.len()
+        && sig
+            .params
+            .iter()
+            .zip(&wanted.params)
+            .all(|(own, of)| own.ty == of_self(of.ty))
+        && sig.ret == of_self(wanted.ret)
+}
+
 /// The obligations of the pair whose type has the functions `fns`, by their
 /// names, for the function `iface_fn` of the interface: for every argument that
 /// the interface allows, the type's function accepts it, and gives a result
@@ -141,7 +184,13 @@ impl<'p> Encoder<'p> {
         }
         let of_self = Rc::new(SelfFns {
             self_ty,
-            fns: fns.clone(),
+            fns: Some(fns.clone()),
+        });
+        self.proves = Some(PairProof {
+            iface_fn,
+            of_self: Rc::clone(&of_self),
+            def,
+            inducts: false,
         });
         let mut params = Vec::with_capacity(wanted.params.len());
         for param in &wanted.params {
@@ -178,6 +227,12 @@ impl<'p> Encoder<'p> {
         let Some(result) = self.call_named(def, &ty_args, &params, ret, span)? else {
             return Ok(());
         };
+        // A function of std that reaches foreign code has no contract of its
+        // own that says what the foreign function's does (D-3045).
+        let is_std = program.is_whole_std() && !program.is_logical(def);
+        if self.recurses_by_shape(def) || is_std && !self.calls_itself(def) {
+            self.unfold(def, &ty_args, &params, &result, span);
+        }
         if let Some((body, contract)) = program.iface_ensures_of(iface_fn) {
             let mut frame = self_frame(body, &of_self, &params);
             self.leave_contract(&mut frame, body.value, contract, &result, wanted.ret)?;
@@ -209,9 +264,19 @@ impl<'p> Encoder<'p> {
         if on_self && let Some(of_self) = &frame.of_self {
             let missing = || Unsupported("the type does not have the function".to_owned());
             let name = program.short_name(iface_fn);
-            let def = *of_self.fns.get(name).ok_or_else(missing)?;
+            let Some(fns) = &of_self.fns else {
+                let f = self.package_fn(iface_fn, of_self.self_ty)?;
+                return Ok(Some(app(&f, &terms(args))));
+            };
+            let def = *fns.get(name).ok_or_else(missing)?;
             let ty_args = self_args(program, def, iface_fn, of_self.self_ty).ok_or_else(missing)?;
             return self.call_named(def, &ty_args, args, ret, span);
+        }
+        if self.proves.is_some()
+            && let Callee::Iface { dict, .. } = callee
+            && let Some(result) = self.packaged_call(frame, id, iface_fn, dict, args, ret, span)?
+        {
+            return Ok(Some(result));
         }
         if self.def_depth > 0 {
             return Err(Unsupported("a call through an interface".to_owned()));
@@ -238,6 +303,300 @@ impl<'p> Encoder<'p> {
             self.interface_ensures(iface_fn, self_ty, args, &result, ret);
         }
         Ok(Some(result))
+    }
+
+    /// The call `id` of `iface_fn` with `args` through `dict` in the proof of a
+    /// pair (D-3046): `None` when that says no more than another proof does.
+    #[expect(clippy::too_many_arguments, reason = "a call and where it is")]
+    fn packaged_call(
+        &mut self,
+        frame: &Frame<'p>,
+        id: ExprId,
+        iface_fn: DefId,
+        dict: &Dict,
+        args: &[(String, Ty)],
+        ret: Ty,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        let program = self.program;
+        let ty = match dict {
+            // The function that the package of a known type holds.
+            Dict::Impl { ty, .. } => {
+                let ty = subst(program, *ty, &frame.subst);
+                let TyKind::Named { def: named, .. } = program.kind(ty) else {
+                    return Ok(None);
+                };
+                let name = program.item(iface_fn).map(|item| item.name);
+                let Some(def) = name.and_then(|name| program.type_fn(*named, name)) else {
+                    return Ok(None);
+                };
+                let Some(ty_args) = self_args(program, def, iface_fn, ty) else {
+                    return Ok(None);
+                };
+                return self.call_named(def, &ty_args, args, ret, span);
+            }
+            // The package of a tuple calls those of its elements.
+            Dict::Tuple { ty, .. } => *ty,
+            // A tail call leaves the result unchecked (D-2552).
+            Dict::Param { param, .. } if !is_tail(frame.body, id) => program.types().param(*param),
+            Dict::Param { .. } | Dict::Embedded { .. } | Dict::Dyn { .. } => return Ok(None),
+        };
+        let ty = subst(program, ty, &frame.subst);
+        if !self.keeps_law(iface_fn, ty) {
+            return Ok(None);
+        }
+        let Ok(f) = self.package_fn(iface_fn, ty) else {
+            return Ok(None);
+        };
+        let term = app(&f, &terms(args));
+        if self.def_depth > 0 {
+            return Ok(Some(term));
+        }
+        self.bind(program.short_name(iface_fn), ret, term).map(Some)
+    }
+
+    /// Whether the proof of a pair may suppose that the package of `ty` keeps
+    /// the clauses of the interface that declares `iface_fn`: only where the pair
+    /// of `ty` is proved, since a check of an unproved one does not run inside
+    /// another check (D-2575, D-3044). The type parameter of a type of std stands
+    /// for such a type, as the build counts std's line only for those.
+    fn keeps_law(&mut self, iface_fn: DefId, ty: Ty) -> bool {
+        let program = self.program;
+        let parent = program.item(iface_fn).and_then(|item| item.parent);
+        let Some(iface) = parent.map(|parent| DefId::new(iface_fn.module, parent)) else {
+            return false;
+        };
+        match program.kind(ty) {
+            TyKind::Named { def, args } => {
+                // A line of std holds for the types whose pairs are proved.
+                let of_std = program.input.holds_in_std(iface, *def);
+                if (of_std || program.is_whole_std())
+                    && !args.iter().all(|&arg| self.keeps_law(iface_fn, arg))
+                {
+                    return false;
+                }
+                let proved =
+                    of_std || self.facts_of.pairs.get(&(iface, *def)) == Some(&Settled::Proved);
+                self.lacks_law |= !proved;
+                proved
+            }
+            TyKind::Tuple(elems) => elems.iter().all(|&elem| self.keeps_law(iface_fn, elem)),
+            TyKind::Param(_) => program.is_whole_std(),
+            TyKind::Fn { .. } | TyKind::Dyn { .. } | TyKind::Never | TyKind::Error => false,
+        }
+    }
+
+    /// The function `iface_fn` of the package of `ty` in the logic, of which
+    /// only the interface's `ensures` clauses are known ([`Self::keeps_law`]).
+    ///
+    /// Only an interface with a clause that calls the function on `Self` gives
+    /// one. The build leaves such a clause out for a type whose function may
+    /// reach foreign code (D-2864), so where the clause counts, equal arguments
+    /// give equal results.
+    fn package_fn(&mut self, iface_fn: DefId, ty: Ty) -> Result<String, Unsupported> {
+        let program = self.program;
+        let unknown = || Unsupported("a call through an interface".to_owned());
+        let (body, contract) = program.iface_ensures_of(iface_fn).ok_or_else(unknown)?;
+        let is_law = contract.ensures.iter().any(|clause| {
+            let uses = self_uses(body, clause.cond);
+            !uses.hands_on && uses.calls.contains(&iface_fn)
+        });
+        if !is_law || program.iface_requires_of(iface_fn).is_some() {
+            return Err(unknown());
+        }
+        let path = format!("{} of {}", program.path(iface_fn), self.sorts.display(ty));
+        let of_self = SelfFns {
+            self_ty: ty,
+            fns: None,
+        };
+        self.lawful(&path, iface_fn, of_self)
+    }
+
+    /// The function `def` with `ty_args` in the logic, where the proof of a
+    /// pair knows more of it than another proof does (D-3046): the type's own
+    /// generic function as its definition, and one of std whose pair std's
+    /// proof file has as an unknown function that keeps the clauses.
+    pub(super) fn paired_fn(
+        &mut self,
+        def: DefId,
+        ty_args: &[Ty],
+    ) -> Result<Option<String>, Unsupported> {
+        let program = self.program;
+        let Some(proof) = self.proves.clone() else {
+            return Ok(None);
+        };
+        // A function without a bound is a definition already.
+        let reach = program.fn_sig(def).and_then(|sig| sig.reach.as_deref());
+        if !reach.is_some_and(|reach| {
+            reach.foreign.is_none() && reach.calls.is_empty() && !reach.bounds.is_empty()
+        }) {
+            return Ok(None);
+        }
+        if proof.def == def {
+            return self.logic_fn(def, ty_args).map(Some);
+        }
+        let (iface_fn, name) = (proof.iface_fn, program.short_name(def));
+        if name != program.short_name(iface_fn) {
+            return Ok(None);
+        }
+        let Some(ty) = self_ty(program, def, iface_fn) else {
+            return Ok(None);
+        };
+        let TyKind::Named { def: named, .. } = program.kind(ty) else {
+            return Ok(None);
+        };
+        let iface = program.item(iface_fn).and_then(|item| item.parent);
+        let iface = iface.map(|parent| DefId::new(iface_fn.module, parent));
+        let own = program.item(def).map(|item| item.name);
+        if !iface.is_some_and(|iface| program.input.holds_in_std(iface, *named))
+            || own.and_then(|own| program.type_fn(*named, own)) != Some(def)
+        {
+            return Ok(None);
+        }
+        let self_ty = subst(program, ty, ty_args);
+        if !self.keeps_law(iface_fn, self_ty) {
+            return Ok(None);
+        }
+        let of_self = SelfFns {
+            self_ty,
+            fns: Some(BTreeMap::from([(name, def)])),
+        };
+        let path = self.logic_name(def, ty_args);
+        self.lawful(&path, iface_fn, of_self).map(Some)
+    }
+
+    /// The unknown function `path` in the logic, that of `of_self` for
+    /// `iface_fn`, which keeps the interface's `ensures` clauses for all
+    /// arguments.
+    fn lawful(
+        &mut self,
+        path: &str,
+        iface_fn: DefId,
+        of_self: SelfFns,
+    ) -> Result<String, Unsupported> {
+        let program = self.program;
+        let name = sym(path);
+        if self.logic.contains_key(&name) {
+            return Ok(name);
+        }
+        let unknown = || Unsupported(format!("no signature of `{path}`"));
+        let sig = program.iface_fn_sig(iface_fn).ok_or_else(unknown)?;
+        let (body, contract) = program.iface_ensures_of(iface_fn).ok_or_else(unknown)?;
+        let mut formals = Vec::with_capacity(sig.params.len());
+        let mut sorts = Vec::with_capacity(sig.params.len());
+        for (i, param) in sig.params.iter().enumerate() {
+            let ty = subst(program, param.ty, &[of_self.self_ty]);
+            sorts.push(self.sorts.sort(ty)?);
+            formals.push((sym(&format!("{path}.{i}")), ty));
+        }
+        let ret = subst(program, sig.ret, &[of_self.self_ty]);
+        let ret_sort = self.sorts.sort(ret)?;
+        let name = self.opaque(name, &sorts, &ret_sort)?;
+        let result = app(&name, &terms(&formals));
+        let around: Vec<String> = formals
+            .iter()
+            .zip(&sorts)
+            .map(|((formal, _), sort)| format!("({formal} {sort})"))
+            .collect();
+        for holds in self.keeps(&Rc::new(of_self), (body, contract), &formals, &result, ret) {
+            self.facts.push(Fact::always(format!(
+                "(forall ({}) (! {holds} :pattern ({result})))",
+                around.join(" ")
+            )));
+        }
+        Ok(name)
+    }
+
+    /// The `ensures` clauses of an interface, in its check `(body, contract)`,
+    /// of `result`, which the function of `of_self` gives for `args`: those
+    /// that the logic can state.
+    fn keeps(
+        &mut self,
+        of_self: &Rc<SelfFns>,
+        (body, contract): (&'p Body, &'p Contract),
+        args: &[(String, Ty)],
+        result: &str,
+        ret: Ty,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        for clause in &contract.ensures {
+            let mut frame = self_frame(body, of_self, args);
+            let holds = self.closed_term(|encoder| {
+                encoder.bind_pat(&mut frame, &clause.pat, result, ret)?;
+                encoder.expr(&mut frame, clause.cond)
+            });
+            out.extend(holds);
+        }
+        out
+    }
+
+    fn calls_itself(&self, def: DefId) -> bool {
+        let body = self.program.fn_def(def).and_then(|f| f.body.as_ref());
+        body.is_some_and(|body| calls_itself(body, def))
+    }
+
+    /// Whether the recursion of `def`, the function of the pair being proved,
+    /// follows the shape of its arguments, so that an induction over them may
+    /// assume what is proved of the calls that it makes of itself.
+    fn recurses_by_shape(&self, def: DefId) -> bool {
+        let Some(body) = self.program.fn_def(def).and_then(|f| f.body.as_ref()) else {
+            return false;
+        };
+        calls_itself(body, def)
+            && ends_by_shape(body, def)
+            && (!self.facts_of.is_verified(def.module) || self.facts_of.structural.contains(&def))
+    }
+
+    /// Reads the body of `def` for `args`, whose result is `result`: with that
+    /// come the facts of its calls of itself ([`Self::kept_by_induction`]).
+    /// What the body itself needs is stated where the function is proved.
+    fn unfold(
+        &mut self,
+        def: DefId,
+        ty_args: &[Ty],
+        args: &[(String, Ty)],
+        result: &str,
+        span: Span,
+    ) {
+        let inducts = |encoder: &mut Self, on: bool| {
+            if let Some(proof) = &mut encoder.proves {
+                proof.inducts = on;
+            }
+        };
+        let stated = self.pending.len();
+        inducts(self, true);
+        let value = self.read_body(def, ty_args, args, &[], &[], span);
+        inducts(self, false);
+        self.pending.truncate(stated);
+        if let Ok(Some(value)) = value {
+            self.fact(&eq(result, &value));
+        }
+    }
+
+    /// While the body of the pair's function is read, assumes the interface's
+    /// clauses of `result`, what the function gives for the smaller `args`.
+    pub(super) fn kept_by_induction(
+        &mut self,
+        def: DefId,
+        ty_args: &[Ty],
+        args: &[(String, Ty)],
+        result: &str,
+        ret: Ty,
+    ) {
+        let program = self.program;
+        let Some(proof) = self.proves.clone().filter(|p| p.inducts && p.def == def) else {
+            return;
+        };
+        // The clauses are proved for the function's own type parameters.
+        let own = |(i, &ty): (usize, &Ty)| matches!(program.kind(ty), TyKind::Param(p) if usize::try_from(p.as_u32()).ok() == Some(i));
+        if !ty_args.iter().enumerate().all(own) {
+            return;
+        }
+        if let Some(check) = program.iface_ensures_of(proof.iface_fn) {
+            for holds in self.keeps(&proof.of_self, check, args, result, ret) {
+                self.fact(&holds);
+            }
+        }
     }
 
     /// Proves what the interface's function `iface_fn` requires of `args`, then
@@ -341,6 +700,11 @@ impl<'p> Encoder<'p> {
             self.fact(&holds);
         }
     }
+}
+
+/// The terms of `args`.
+fn terms(args: &[(String, Ty)]) -> Vec<String> {
+    args.iter().map(|(term, _)| term.clone()).collect()
 }
 
 /// The scope of `body`, a check of an interface's function, for a type whose
