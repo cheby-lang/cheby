@@ -15,7 +15,7 @@
 use cheby_diag::{FileId, Span, TextRange};
 use cheby_iface::{DefId, Ice, ItemSig};
 
-use super::IfaceShape;
+use super::call_path;
 use crate::builder::FunctionBuilder;
 use crate::ir::{Abi, Callee, FnKey, Function, LayoutRef, Operand, Rvalue, Terminator};
 use crate::lower::LowerCx;
@@ -47,17 +47,7 @@ pub(in crate::lower) fn dyn_forward(
             "a `dyn` forwarder for {iface_fn:?}, which has no `Self` parameter"
         )));
     }
-    let shape = IfaceShape::of(cx, dyn_iface)?;
-    let layout = shape.layout()?;
-    let field = if tail {
-        shape.tail_field(cx, iface_fn)?.ok_or_else(|| {
-            Ice::new(format!(
-                "the tail entry of a `dyn` forwarder for {iface_fn:?}, which checks no result"
-            ))
-        })?
-    } else {
-        shape.fn_field(cx, iface_fn)?
-    };
+    let path = call_path(cx, dyn_iface, iface_fn, tail)?;
     // The builtin `Show::show` has no source; like its tuple code, its
     // forwarder reports a stack overflow at `<builtin>` (D-583).
     let (span, location) = match item.span {
@@ -93,14 +83,17 @@ pub(in crate::lower) fn dyn_forward(
             field: 0,
         },
     )?;
-    let closure = b.assign(
-        Repr::Value,
-        Rvalue::Field {
-            base: dict,
-            layout,
-            field,
-        },
-    )?;
+    let mut closure = dict;
+    for (layout, field) in path {
+        closure = b.assign(
+            Repr::Value,
+            Rvalue::Field {
+                base: closure,
+                layout,
+                field,
+            },
+        )?;
+    }
     let inner = b.assign(
         Repr::Value,
         Rvalue::Field {

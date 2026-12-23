@@ -899,7 +899,7 @@ fn field_refinements(
         // A field's function values are wrapped where the value is built,
         // not checked by the invariant (D-2820).
         if let Some(refined) = cx.refined(ty, true, &root)?
-            && refined.shape.checks()
+            && refined.shape.checks_value()
         {
             out.push(thir::FieldRefined {
                 ctor: input.def_id(ctor),
@@ -1313,7 +1313,7 @@ pub(crate) fn package_checks(
     let mut out = std::collections::BTreeSet::new();
     let lookup = |d: DefId| input.item(own, d).ok();
     for iface in ifaces {
-        for f in cheby_iface::interface_fns(iface, &lookup)? {
+        for f in cheby_iface::declared_interface_fns(iface, &lookup)? {
             let ItemSig::InterfaceFn(sig) = &input.item(own, f)?.sig else {
                 continue;
             };

@@ -1315,7 +1315,7 @@ impl<'p> Encoder<'p> {
         else {
             if self.expr(&mut frame, body.value)?.is_some() {
                 let flow = self.flow(&frame, body.value);
-                self.cross_one(&frame, body.value, &flow, &Flow::Known(None));
+                self.cross_one(&frame, body.value, &flow, None, &Flow::Known(None));
             }
             return Ok(());
         };
@@ -1329,7 +1329,11 @@ impl<'p> Encoder<'p> {
         }
         self.enter_contract(&mut frame, &params, contract, None)?;
         if !contract.requires.is_empty()
-            || contract.params.iter().flatten().any(|r| r.shape.checks())
+            || contract
+                .params
+                .iter()
+                .flatten()
+                .any(|r| r.shape.checks_value())
         {
             self.obligation(
                 Kind::Satisfiable,
@@ -1445,7 +1449,7 @@ impl<'p> Encoder<'p> {
     fn returned(&mut self, frame: &Frame<'p>, id: ExprId, contract: &Contract) {
         let flow = self.flow(frame, id);
         let place = contract.ret.as_ref().map(|r| r.shape.clone());
-        self.cross_one(frame, id, &flow, &Flow::Known(place));
+        self.cross_one(frame, id, &flow, None, &Flow::Known(place));
     }
 
     /// Proves the refined alias of the return type and the `ensures` clauses
@@ -1461,7 +1465,7 @@ impl<'p> Encoder<'p> {
     ) -> Result<(), Unsupported> {
         let ret = subst(self.program, ret, &frame.subst);
         if let Some(refined) = &contract.ret
-            && refined.shape.checks()
+            && refined.shape.checks_value()
         {
             self.at(Check::Ensures { at, clause: 0 });
             let goal = self.holds(&refined.shape, result, ret, &frame.subst);
@@ -2174,7 +2178,7 @@ impl<'p> Encoder<'p> {
                             };
                             let value_ty = self.ty_of(frame, *expr)?;
                             let at = frame.expr(*expr)?.span;
-                            self.shown_call(frame, show.as_ref(), &value, value_ty, at);
+                            self.shown_call(frame, show.as_ref(), (*expr, &value, value_ty), at);
                             texts.push(self.shown(&value, value_ty, *debug)?);
                         }
                     }
@@ -2201,6 +2205,7 @@ impl<'p> Encoder<'p> {
                 } else {
                     None
                 };
+                let proved = self.crossing.clone();
                 let result = self.expr(frame, *value)?;
                 self.crossing = None;
                 let Some(result) = result else {
@@ -2211,9 +2216,10 @@ impl<'p> Encoder<'p> {
                     frame,
                     *value,
                     &flow,
+                    proved.as_deref(),
                     &Flow::Known(Some(check.shape.clone())),
                 );
-                if check.shape.checks() {
+                if check.shape.checks_value() {
                     self.at(Check::Refined(id));
                     let goal = self.holds(&check.shape, &result, ty, &frame.subst);
                     let text = self.refine_text(&check.shape);
@@ -3019,6 +3025,9 @@ impl<'p> Encoder<'p> {
                 .iter()
                 .map(|&t| subst(self.program, t, &frame.subst))
                 .collect();
+            if let Some(expr) = frame.body.expr(id) {
+                self.cross_operands(frame, *def, &ty_args, &expr.kind.children());
+            }
             self.at(Check::Requires(id));
             return self.call_named(*def, &ty_args, args, ret, span);
         }
@@ -3666,6 +3675,7 @@ impl<'p> Encoder<'p> {
     ) -> Result<Option<Vec<(String, Ty)>>, Unsupported> {
         let mut values = vec![(String::new(), Ty::ERROR); args.len()];
         let mut flows = vec![Flow::Known(None); args.len()];
+        let mut proved = vec![None; args.len()];
         for &i in order {
             let Some(&arg) = args.get(i) else {
                 continue;
@@ -3679,6 +3689,9 @@ impl<'p> Encoder<'p> {
                 } else {
                     None
                 };
+                if let Some(slot) = proved.get_mut(i) {
+                    slot.clone_from(&given);
+                }
                 let Some(f) = self.passed(frame, arg, given)? else {
                     return Ok(None);
                 };
@@ -3695,6 +3708,9 @@ impl<'p> Encoder<'p> {
             }
             if self.def_depth == 0 && flows::written_function(frame.body, arg) {
                 self.crossing = self.closure_flows(crossing, i, flows.get(..i).unwrap_or_default());
+                if let Some(slot) = proved.get_mut(i) {
+                    slot.clone_from(&self.crossing);
+                }
             }
             let value = self.expr(frame, arg)?;
             self.crossing = None;
@@ -3722,7 +3738,7 @@ impl<'p> Encoder<'p> {
                         .is_some_and(|&(_, ty)| !self.passes_functions(ty))
             })
             .collect();
-        self.cross(frame, crossing, args, &flows, &skip);
+        self.cross(frame, crossing, args, &flows, &proved, &skip);
         Ok(Some(values))
     }
 
@@ -4009,7 +4025,10 @@ impl<'p> Encoder<'p> {
                 facts.push(holds);
             }
         }
-        let used = !facts.is_empty();
+        // What the functions in the result call their arguments with is assumed
+        // too, by who calls them (D-3022).
+        let ret = contract.ret.as_ref();
+        let used = !facts.is_empty() || ret.is_some_and(|r| r.shape.takes_functions());
         for holds in facts {
             self.fact(&holds);
         }
@@ -4632,14 +4651,20 @@ impl<'p> Encoder<'p> {
         let Some(contract) = contract else {
             return;
         };
-        let refined = contract.params.iter().flatten().any(|r| r.shape.checks());
-        let crosses = self
-            .crossing
-            .take()
-            .is_some_and(|c| c.iter().any(|flow| *flow != Flow::Known(None)));
+        // Each refined parameter needs a place that says something of it, which
+        // is then proved to be enough ([`Self::cross_one`]). What the place says
+        // of another parameter is of no use to it (D-3023).
+        let given = self.crossing.take().unwrap_or_default();
+        let unsaid = contract.params.iter().enumerate().any(|(i, refined)| {
+            let says = matches!(
+                given.get(i),
+                Some(Flow::Known(Some(shape))) if shape.checks_value()
+            );
+            refined.as_ref().is_some_and(|r| r.shape.checks_value()) && !says
+        });
         if !contract.requires.is_empty() {
             self.requires_value(name, Some(contract), span);
-        } else if refined && !crosses {
+        } else if unsaid {
             self.rule(
                 span,
                 format!(
@@ -4731,7 +4756,9 @@ impl<'p> Encoder<'p> {
         // A written type says what the parameter holds, and wraps it;
         // otherwise it holds what the closure is called with.
         let flow = match &param.refine {
-            Some(refined) if refined.shape.wraps() => Flow::Known(Some(refined.shape.clone())),
+            Some(refined) if refined.shape.wraps_functions() => {
+                Flow::Known(Some(refined.shape.clone()))
+            }
             _ => given.clone(),
         };
         self.bind_flows(frame, &param.pat, &flow);
@@ -4824,7 +4851,7 @@ impl<'p> Encoder<'p> {
                 }
             } else if self.expr(&mut inner, inner_body)?.is_some() {
                 let flow = self.flow(&inner, inner_body);
-                self.cross_one(&inner, inner_body, &flow, &Flow::Known(None));
+                self.cross_one(&inner, inner_body, &flow, None, &Flow::Known(None));
             }
             Ok(())
         })();
@@ -4868,7 +4895,7 @@ impl<'p> Encoder<'p> {
                 self.rely(Condition::Alias(*alias));
                 let mut parts = Vec::new();
                 if let Some(inner) = inner
-                    && inner.checks()
+                    && inner.checks_value()
                 {
                     parts.push(self.holds_at(inner, value, ty, deeper)?);
                 }
@@ -4895,7 +4922,7 @@ impl<'p> Encoder<'p> {
                 Ok(and(&parts))
             }
             Refine::List(inner) => {
-                if !inner.checks() {
+                if !inner.checks_value() {
                     return Ok("true".to_owned());
                 }
                 let elem = type_args(program, ty).first().copied().unwrap_or(Ty::ERROR);
@@ -4908,7 +4935,7 @@ impl<'p> Encoder<'p> {
                 ))
             }
             Refine::Set(inner) => {
-                if !inner.checks() {
+                if !inner.checks_value() {
                     return Ok("true".to_owned());
                 }
                 self.contents_hold(
@@ -4922,10 +4949,10 @@ impl<'p> Encoder<'p> {
                 key,
                 value: written,
             } => {
-                if !shape.checks() {
+                if !shape.checks_value() {
                     return Ok("true".to_owned());
                 }
-                let part = |shape: &Option<Box<Refine>>| shape.clone().filter(|s| s.checks());
+                let part = |shape: &Option<Box<Refine>>| shape.clone().filter(|s| s.checks_value());
                 let (key, written) = (part(key), part(written));
                 self.contents_hold(
                     ty,
@@ -4952,7 +4979,7 @@ impl<'p> Encoder<'p> {
                 let mut parts = Vec::new();
                 for (elem, field) in elems.iter().zip(fields) {
                     if let Some(elem) = elem
-                        && elem.checks()
+                        && elem.checks_value()
                     {
                         let part = app(&field.selector, &[value.to_owned()]);
                         parts.push(self.holds_at(elem, &part, field.ty, deeper)?);
@@ -4961,7 +4988,7 @@ impl<'p> Encoder<'p> {
                 Ok(and(&parts))
             }
             Refine::Named { def, args } => {
-                if !shape.checks() {
+                if !shape.checks_value() {
                     return Ok("true".to_owned());
                 }
                 let is_adt = |d: DefId| !program.ctors(d).is_empty();
@@ -4985,7 +5012,7 @@ impl<'p> Encoder<'p> {
                         else {
                             continue;
                         };
-                        if !field_shape.checks() {
+                        if !field_shape.checks_value() {
                             continue;
                         }
                         let part = app(&field.selector, &[value.to_owned()]);

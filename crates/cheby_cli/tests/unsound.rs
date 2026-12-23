@@ -1,6 +1,6 @@
 //! Programs that once made `cheby verify` prove what is not so, or that come
 //! close to one that did, each beside a true program that must stay proved
-//! (D-2960 to D-2964, D-3000 to D-3006).
+//! (D-2960 to D-2964, D-3000 to D-3006, D-3023).
 //!
 //! A program is a file of `unsound/`, the module `app`, whose parts after a
 //! line `// module: NAME` are modules that are not verified, or that are with
@@ -12,6 +12,8 @@
 //!   `decreases` has a line in no case, so of one the report must say that it
 //!   may not end.
 //! - `// proved: PLACE`: it has one.
+//! - `// reported: TEXT` and `// not reported: TEXT`: what the report says,
+//!   where an obligation has no line.
 //! - `// run: EXPR`: what `main` prints. The program must print the same and
 //!   fail in the same way with the proof file and without it, for each such
 //!   line.
@@ -120,6 +122,12 @@ fn check(name: &str) {
             assert!(!has(place), "{name}: {place} is proved\n{lines}\n{report}");
         }
     }
+    for said_so in said(&text, "reported") {
+        assert!(report.contains(said_so), "{name}: {said_so}\n{report}");
+    }
+    for said_so in said(&text, "not reported") {
+        assert!(!report.contains(said_so), "{name}: {said_so}\n{report}");
+    }
     for place in said(&text, "proved") {
         assert!(
             has(place),
@@ -145,7 +153,7 @@ macro_rules! programs {
     ($($(#[$doc:meta])* $name:ident)*) => {
         $($(#[$doc])*
         // @decisions: D-2960, D-2961, D-2962, D-2963, D-2964, D-2965
-        // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007
+        // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007, D-3023
         #[test]
         #[cfg_attr(
             windows,
@@ -191,4 +199,5 @@ programs! {
     order_of_a_map
     order_at_the_strict_level
     ends_through_a_package
+    functions_beside_unknown_ones
 }

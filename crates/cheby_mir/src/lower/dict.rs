@@ -65,7 +65,9 @@ mod tuple;
 use std::collections::BTreeSet;
 
 use cheby_diag::Span;
-use cheby_iface::{DefId, Generics, Ice, ItemSig, ParamIdx, Ty, TyKind, interface_fns};
+use cheby_iface::{
+    DefId, Generics, Ice, ItemSig, ParamIdx, Ty, TyKind, declared_interface_fns, interface_fns,
+};
 use cheby_types::thir::{Callee, Dict, DictFn, ExprId, ExprKind, InterpPart, OpImpl};
 
 pub(super) use checked::iface_entry;
@@ -95,6 +97,8 @@ pub(super) struct IfaceShape {
     pub(super) tails: Vec<usize>,
     /// The interfaces it embeds directly, in written order.
     pub(super) embeds: Vec<DefId>,
+    /// What [`Self::checked`] says.
+    checked: bool,
 }
 
 /// The checks of an interface function's contract (D-2861): the
@@ -173,10 +177,17 @@ impl IfaceShape {
             }
             checks.push(c);
         }
+        // A function of an embedded interface whose name another one required
+        // first is only in the package of its own (D-3009).
+        let mut checked = false;
+        for f in declared_interface_fns(iface, &|d| cx.defs.item(d).ok())? {
+            checked = checked || FnChecks::of(cx, f)?.any();
+        }
         Ok(Self {
             fns,
             checks,
             tails,
+            checked,
             embeds: def.embeds.to_vec(),
         })
     }
@@ -184,8 +195,8 @@ impl IfaceShape {
     /// Whether a function of the interface, an embedded one's included,
     /// has a check, so a package of it for a type is two: the type's
     /// functions, and the entries that check them (D-2863).
-    pub(super) fn checked(&self) -> bool {
-        self.checks.iter().any(FnChecks::any)
+    pub(super) const fn checked(&self) -> bool {
+        self.checked
     }
 
     /// `Dict { fns, embedded }`, where the entries of tail calls follow
@@ -432,6 +443,32 @@ fn embed_path(
         }
     }
     Ok(None)
+}
+
+/// The fields to load, in order, from a dictionary of `iface` to the
+/// closure of its function `iface_fn`, with `tail` to the entry of tail
+/// calls where there is one. A function whose name another embedded interface
+/// required first has its own checks, so its closure is that of its own
+/// interface's dictionary, which the dictionary embeds (D-3009).
+fn call_path(
+    cx: &LowerCx<'_>,
+    iface: DefId,
+    iface_fn: DefId,
+    tail: bool,
+) -> Result<Vec<(LayoutRef, u32)>, Ice> {
+    let shape = IfaceShape::of(cx, iface)?;
+    if shape.fns.contains(&iface_fn) {
+        return Ok(vec![(
+            shape.layout()?,
+            shape.call_field(cx, iface_fn, tail)?,
+        )]);
+    }
+    let own = declaring(cx, iface_fn)?;
+    let mut path = embed_path(cx, iface, own)?
+        .ok_or_else(|| Ice::new(format!("{own:?} is not embedded in {iface:?}")))?;
+    let shape = IfaceShape::of(cx, own)?;
+    path.push((shape.layout()?, shape.call_field(cx, iface_fn, tail)?));
+    Ok(path)
 }
 
 /// The dictionaries a callee holds.
@@ -1074,15 +1111,17 @@ impl BodyCx<'_, '_> {
         };
         let recv = self.dict_local(recv)?;
         let (dict, inner) = self.dyn_parts(recv)?;
-        let shape = IfaceShape::of(self.cx, dyn_iface)?;
-        let f = self.define(
-            Repr::Value,
-            Rvalue::Field {
-                base: dict,
-                layout: shape.layout()?,
-                field: shape.call_field(self.cx, iface_fn, self.tail_exit(tail))?,
-            },
-        )?;
+        let mut f = dict;
+        for (layout, field) in call_path(self.cx, dyn_iface, iface_fn, self.tail_exit(tail))? {
+            f = self.define(
+                Repr::Value,
+                Rvalue::Field {
+                    base: f,
+                    layout,
+                    field,
+                },
+            )?;
+        }
         let mut call_args = Vec::with_capacity(args.len());
         call_args.push(Operand::Local(inner));
         call_args.extend(ops);

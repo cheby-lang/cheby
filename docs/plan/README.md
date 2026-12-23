@@ -934,12 +934,18 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3006 | F21: recursion through a package or an interpolation is recursion |
 | D-3007 | F21: what a `decreases` clause shows and does not show |
 | D-3008 | F21: the prover's encoding is version 6, F19's lines of pairs included |
+| D-3009 | F19: a call checks the contract of the interface it names, where two embedded interfaces require one function |
 | D-3010 | F25: the playground's package has its `cheby.toml`, in a tab, and the capability check reads it |
 | D-3011 | F25: the page offers the line that an E0086 or E0087 asks for, and writes it by itself only for packages from before |
 | D-3012 | F25: a program that needs what a browser lacks runs on the page, after a note that says what is missing |
 | D-3013 | F25: `cargo xtask check-playground` type-checks the playground's compiler for `wasm32-wasip1`, nightly |
 | D-3014 | F25: three exercises on contracts, refined aliases and capabilities, and the code of every lesson is tested |
 | D-3015 | F25: during a milestone the playground pins a pushed commit of its branch |
+| D-3020 | F21: the wrapper of a function type that takes functions with refined parameters has no line and stays |
+| D-3021 | F21: a function value whose parameters take refined functions has an obligation wherever it crosses a type |
+| D-3022 | F21: no line rests on the function values of a function that can return them unwrapped through a tail call |
+| D-3023 | F21: each parameter of a function value is compared on its own |
+| D-3024 | F21: `function_values.rs` sends function values along every route |
 
 ## Open questions
 

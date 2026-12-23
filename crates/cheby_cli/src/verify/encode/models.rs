@@ -479,7 +479,7 @@ impl<'p> Encoder<'p> {
                 Flow::Known(_) | Flow::Unknown => None,
             },
         }?;
-        shape.check_part().filter(Refine::checks)
+        shape.check_part().filter(Refine::checks_value)
     }
 
     // The calls.

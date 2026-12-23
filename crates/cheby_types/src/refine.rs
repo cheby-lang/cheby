@@ -43,7 +43,7 @@ pub(crate) fn external_is_checked(input: &TypesInput<'_>, decl: FnDecl<'_>) -> R
         return Ok(true);
     }
     for ty in decl.params().filter_map(Param::ty) {
-        if shape_of(input, ty, paths)?.is_some_and(|shape| shape.wraps()) {
+        if shape_of(input, ty, paths)?.is_some_and(|shape| shape.wraps_functions()) {
             return Ok(true);
         }
     }

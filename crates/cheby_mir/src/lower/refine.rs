@@ -78,7 +78,7 @@ impl BodyCx<'_, '_> {
         refined: &Refined,
         fail: Fail,
     ) -> Result<(), Ice> {
-        if !refined.shape.checks() {
+        if !refined.shape.checks_value() {
             return Ok(());
         }
         self.guarded(|cx| {
@@ -103,7 +103,7 @@ impl BodyCx<'_, '_> {
         };
         let ty = self.ty(value)?;
         let repr = self.repr_of(ty);
-        if refined.shape.checks() {
+        if refined.shape.checks_value() {
             let fail = Fail::Panic {
                 word: "assertion failed",
                 span: refined.span,

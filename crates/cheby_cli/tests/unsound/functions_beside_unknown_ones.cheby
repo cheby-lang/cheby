@@ -1,0 +1,66 @@
+//! What is known of one argument says nothing of another whose type parameter
+//! holds two kinds of function values (D-3023).
+// reported: `checks` has refined parameters
+// reported: a function value in `mixed` may get
+// reported: a function value in `apart` may get
+// not reported: a function value in `same` may get
+// proved: app::same requires #1
+// run: named()
+// run: mixed()
+// run: apart()
+// run: same()
+
+import std::io
+
+type Pos = Int where p => p >= 0
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+// The place says nothing of `Pos` for the first parameter, though what it says
+// of the second is not known (D-3023).
+fn checks(p: Pos, k: fn(Int) -> Int) -> Int {
+  k(p)
+}
+
+fn call<A>(f: fn(Int, A) -> Int, x: A) -> Int {
+  f(-8, x)
+}
+
+fn named() -> Int {
+  call(checks, fn(q: Int) { q })
+}
+
+// The callee calls the closure with the last argument, not with the first.
+fn last<A>(x: A, f: fn(A) -> Int, y: A) -> Int {
+  let _ = x
+  f(y)
+}
+
+fn any(n: Int) -> Int {
+  n
+}
+
+fn mixed() -> Int {
+  let halves: fn(Pos) -> Int = fn(p: Pos) { half(p) }
+  last(any, fn(k) { k(-8) }, halves)
+}
+
+fn apart() -> Int {
+  let halves: fn(Pos) -> Int = fn(p: Pos) { half(p) }
+  let f = fn(k: fn(Int) -> Int) { k(-8) }
+  last(any, f, halves)
+}
+
+fn same() -> Int {
+  let halves: fn(Pos) -> Int = fn(p: Pos) { half(p) }
+  last(halves, fn(k) { k(8) }, halves)
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

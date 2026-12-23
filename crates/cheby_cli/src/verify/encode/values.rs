@@ -10,7 +10,7 @@
 use cheby_types::thir::{self, Callee, Dict};
 
 use super::flows::Flow;
-use super::{DefId, Encoder, ExprKind, Frame, Kind, Span, Ty, TyKind, Unsupported, subst};
+use super::{DefId, Encoder, ExprId, ExprKind, Frame, Kind, Span, Ty, TyKind, Unsupported, subst};
 
 impl<'p> Encoder<'p> {
     /// The value of the function `def`, which has `requires` clauses, of type
@@ -75,7 +75,11 @@ impl<'p> Encoder<'p> {
                         stack.extend(f.dicts.iter());
                         if self.program.requires_of(f.def).is_some_and(|(_, c)| {
                             !c.requires.is_empty()
-                                || c.params.iter().flatten().any(|r| r.shape.checks())
+                                || c.params.iter().flatten().any(|r| {
+                                    // One whose functions may be called with
+                                    // any argument is the caller's to know too.
+                                    r.shape.checks_value() || r.shape.takes_functions()
+                                })
                         }) {
                             self.package_call(*iface, f.def, span);
                         }
@@ -110,8 +114,7 @@ impl<'p> Encoder<'p> {
         &mut self,
         frame: &Frame<'p>,
         show: Option<&Callee>,
-        value: &str,
-        ty: Ty,
+        (id, value, ty): (ExprId, &str, Ty),
         span: Span,
     ) {
         let Some(Callee::Fn { def, ty_args, .. }) = show else {
@@ -122,6 +125,7 @@ impl<'p> Encoder<'p> {
             .map(|&t| subst(self.program, t, &frame.subst))
             .collect();
         let check = self.check.take();
+        self.cross_operands(frame, *def, &ty_args, &[id]);
         self.precondition(*def, &ty_args, &[(value.to_owned(), ty)], span);
         self.termination(*def, &[value.to_owned()], &ty_args, span);
         self.check = check;

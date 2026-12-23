@@ -123,7 +123,7 @@ import std::ops::{Add, Div, Mul, Sub}
 pub interface Num: Add + Sub + Mul + Div
 ```
 
-If two embedded interfaces require a function with the same name, the signatures must be identical, and the requirement is counted once. The parameters' names are not part of a signature, so the two may name them differently (D-2810). Otherwise the declaration is a compile error. An interface's own function must not have the name of a function that an embedded interface requires, even with an identical signature, since an own copy adds nothing ([§8.1](#81-declaration)) (D-505). Embedding must not be cyclic.
+If two embedded interfaces require a function with the same name, the signatures must be identical, and the requirement is counted once. The parameters' names are not part of a signature, so the two may name them differently (D-2810). Otherwise the declaration is a compile error. Each of the two keeps its own contract: a call checks the clauses of the interface that it names, also through a `dyn` value of `I` (D-3009). An interface's own function must not have the name of a function that an embedded interface requires, even with an identical signature, since an own copy adds nothing ([§8.1](#81-declaration)) (D-505). Embedding must not be cyclic.
 
 ## 8.4 Bounds
 

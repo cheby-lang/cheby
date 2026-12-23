@@ -806,12 +806,17 @@ impl<'a> BodyCx<'a, '_> {
         contract: &thir::Contract,
         fresh: Option<&[Local]>,
     ) -> Result<(), Ice> {
-        if !contract.params.iter().flatten().any(|r| r.shape.wraps()) {
+        if !contract
+            .params
+            .iter()
+            .flatten()
+            .any(|r| r.shape.wraps_functions())
+        {
             return Ok(());
         }
         let params = self.frame.params.clone();
         for (i, (binding, refined)) in params.iter().zip(contract.params.iter()).enumerate() {
-            let Some(refined) = refined.as_ref().filter(|r| r.shape.wraps()) else {
+            let Some(refined) = refined.as_ref().filter(|r| r.shape.wraps_functions()) else {
                 continue;
             };
             let (current, repr) = match *binding {
@@ -847,7 +852,7 @@ impl<'a> BodyCx<'a, '_> {
         let Some(ret) = self.ensures.as_ref().and_then(|e| e.ret) else {
             return Ok(word);
         };
-        if !ret.shape.wraps() {
+        if !ret.shape.wraps_functions() {
             return Ok(word);
         }
         self.wrap_value(word, Repr::Value, &ret.shape, ret.span)

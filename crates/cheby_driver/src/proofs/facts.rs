@@ -360,27 +360,44 @@ struct Skips {
 /// The `ensures` checks of `body`, the body of `def`, that a tail call
 /// skips (D-2533).
 fn skipped(body: &Body, def: DefId, naming: Naming<'_>) -> Skips {
-    let clauses = |id: ExprId| match body.expr(id).map(|e| &e.kind) {
-        Some(ExprKind::Contracted { contract, .. }) => {
-            !contract.ensures.is_empty() || contract.ret.as_ref().is_some_and(|r| r.shape.checks())
-        }
-        _ => false,
+    let contract = |id: ExprId| match body.expr(id).map(|e| &e.kind) {
+        Some(ExprKind::Contracted { contract, .. }) => Some(contract),
+        _ => None,
     };
+    // A caller relies on what the functions in a result call their arguments
+    // with. The wrapper that checks it has no line, so nothing says that it is
+    // proved (D-3022).
+    let unproved = |id: ExprId| {
+        let ret = contract(id).and_then(|c| c.ret.as_ref());
+        ret.is_some_and(|r| r.shape.takes_functions())
+    };
+    let clauses = |id: ExprId| {
+        unproved(id)
+            || contract(id).is_some_and(|c| {
+                let checked = c.ret.as_ref().is_some_and(|r| r.shape.checks_value());
+                checked || !c.ensures.is_empty()
+            })
+    };
+    let mut never = false;
     let own = clauses(body.value)
         && leaves(
             body,
             body.value,
             &|callee| matches!(callee, Callee::Fn { def: to, .. } if *to == def),
         );
-    let inner = cheby_types::checks::in_order(body).into_iter().any(|id| {
+    never |= own && unproved(body.value);
+    let mut inner = false;
+    for id in cheby_types::checks::in_order(body) {
         let Some(ExprKind::LocalFn {
-            local, body: inner, ..
+            local,
+            body: result,
+            ..
         }) = body.expr(id).map(|e| &e.kind)
         else {
-            return false;
+            continue;
         };
-        clauses(*inner)
-            && leaves(body, *inner, &|callee| {
+        let skips = clauses(*result)
+            && leaves(body, *result, &|callee| {
                 let Callee::Value(target) = callee else {
                     return false;
                 };
@@ -388,9 +405,13 @@ fn skipped(body: &Body, def: DefId, naming: Naming<'_>) -> Skips {
                     body.expr(*target).map(|e| &e.kind),
                     Some(ExprKind::SelfRef { local: to } | ExprKind::Local(to)) if to == local
                 )
-            })
-    });
-    let needs = if own || inner {
+            });
+        inner |= skips;
+        never |= skips && unproved(*result);
+    }
+    let needs = if never {
+        u32::MAX
+    } else if own || inner {
         let checks =
             cheby_types::checks::checks(body, true, &naming.globals.types, &|d| naming.item(d));
         let count = checks

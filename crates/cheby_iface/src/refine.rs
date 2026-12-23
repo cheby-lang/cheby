@@ -155,17 +155,23 @@ impl Refine {
     /// Whether a value that crosses this shape is checked where it
     /// crosses: a refined alias stands outside every function type's
     /// parameters, whose checks are the wrapper's (D-2819).
+    ///
+    /// This says nothing of the functions in the value. A shape always asks
+    /// something, so whether a place asks anything at all is whether it has a
+    /// shape, and [`Self::wraps_functions`] and [`Self::takes_functions`] ask
+    /// about its functions (D-3021).
     #[must_use]
-    pub fn checks(&self) -> bool {
+    pub fn checks_value(&self) -> bool {
         match self {
             Self::Param(_) | Self::Fn(_) => false,
             Self::Check { .. } => true,
-            Self::List(inner) | Self::Set(inner) => inner.checks(),
-            Self::Map { key, value } => {
-                [key, value].into_iter().flatten().any(|part| part.checks())
-            }
+            Self::List(inner) | Self::Set(inner) => inner.checks_value(),
+            Self::Map { key, value } => [key, value]
+                .into_iter()
+                .flatten()
+                .any(|part| part.checks_value()),
             Self::Tuple(elems) | Self::Named { args: elems, .. } => {
-                elems.iter().flatten().any(Self::checks)
+                elems.iter().flatten().any(Self::checks_value)
             }
         }
     }
@@ -174,17 +180,36 @@ impl Refine {
     /// with a refined alias among its parameter types stands in it
     /// (D-2525, D-2819).
     #[must_use]
-    pub fn wraps(&self) -> bool {
+    pub fn wraps_functions(&self) -> bool {
         match self {
             Self::Param(_) => false,
             Self::Fn(_) => true,
-            Self::Check { inner, .. } => inner.as_deref().is_some_and(Self::wraps),
-            Self::List(inner) | Self::Set(inner) => inner.wraps(),
-            Self::Map { key, value } => [key, value].into_iter().flatten().any(|part| part.wraps()),
+            Self::Check { inner, .. } => inner.as_deref().is_some_and(Self::wraps_functions),
+            Self::List(inner) | Self::Set(inner) => inner.wraps_functions(),
+            Self::Map { key, value } => [key, value]
+                .into_iter()
+                .flatten()
+                .any(|part| part.wraps_functions()),
             Self::Tuple(elems) | Self::Named { args: elems, .. } => {
-                elems.iter().flatten().any(Self::wraps)
+                elems.iter().flatten().any(Self::wraps_functions)
             }
         }
+    }
+
+    /// Whether a function type in this shape takes functions with refined
+    /// parameters. The place that reads such a value then relies on more than
+    /// the value: what the function calls its argument with. Only the wrapper
+    /// checks that, whatever is proved of the calls of the value itself
+    /// (D-3020).
+    #[must_use]
+    pub fn takes_functions(&self) -> bool {
+        let mut out = false;
+        self.walk(&mut |part| {
+            if let Self::Fn(params) = part {
+                out |= params.iter().flatten().any(Self::wraps_functions);
+            }
+        });
+        out
     }
 
     /// The checks of this shape that the place itself makes, without the
@@ -707,9 +732,9 @@ mod tests {
         let check = Refine::check(port, None);
         assert_eq!(Refine::fun(vec![None, None]), None);
         let fun = Refine::fun(vec![None, Some(check.clone())]).unwrap();
-        assert!(fun.wraps() && !fun.checks());
+        assert!(fun.wraps_functions() && !fun.checks_value());
         let pair = Refine::tuple(vec![Some(check.clone()), Some(fun.clone())]).unwrap();
-        assert!(pair.wraps() && pair.checks());
+        assert!(pair.wraps_functions() && pair.checks_value());
         assert_eq!(
             pair.check_part(),
             Refine::tuple(vec![Some(check.clone()), None])

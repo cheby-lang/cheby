@@ -41,7 +41,7 @@ impl Flow {
             // other does.
             (Self::Known(Some(one)), Self::Known(None))
             | (Self::Known(None), Self::Known(Some(one)))
-                if !takes_functions(&one) =>
+                if !one.takes_functions() =>
             {
                 Self::Known(Some(one))
             }
@@ -58,18 +58,6 @@ impl Flow {
             Self::Unknown => Self::Unknown,
         }
     }
-}
-
-/// Whether a function type in `shape` has a parameter that holds function
-/// values with refined parameters.
-fn takes_functions(shape: &Refine) -> bool {
-    let mut out = false;
-    shape.walk(&mut |part| {
-        if let Refine::Fn(params) = part {
-            out |= params.iter().flatten().any(Refine::wraps);
-        }
-    });
-    out
 }
 
 /// The function values that a construction or a call passes on, with the
@@ -206,7 +194,7 @@ impl<'p> Encoder<'p> {
             )),
             // The value crossed the written type, which proved that it takes
             // what the type allows.
-            ExprKind::Refined { check, .. } if check.shape.wraps() => {
+            ExprKind::Refined { check, .. } if check.shape.wraps_functions() => {
                 Flow::Known(Some(check.shape.clone()))
             }
             ExprKind::Refined { value, .. } => self.flow(frame, *value),
@@ -508,34 +496,47 @@ impl<'p> Encoder<'p> {
             return Some(params.iter().map(|&p| self.unknown_flow(p)).collect());
         };
         let solved = self.solve(crossing.declared, before, crossing.ty_args);
+        Some(self.given_flows(params, shape, &solved, crossing.ty_args))
+    }
+
+    /// What a place written `params` and `shape` calls a function with: the
+    /// flow of each of its arguments, where the callee's type parameters have
+    /// the flows `solved`.
+    fn given_flows(
+        &self,
+        params: &[Ty],
+        shape: Option<&Refine>,
+        solved: &[Option<Flow>],
+        ty_args: &[Ty],
+    ) -> Vec<Flow> {
+        let program = self.program;
         let shapes = match shape {
             Some(Refine::Fn(shapes)) => Some(shapes),
             _ => None,
         };
-        Some(
-            params
-                .iter()
-                .enumerate()
-                .map(|(i, &param)| {
-                    let written = shapes.and_then(|s| s.get(i)).and_then(Option::as_ref);
-                    let open = solved
-                        .iter()
-                        .enumerate()
-                        .any(|(n, s)| s.is_none() && names_param(program, param, n));
-                    if open {
-                        let ty = subst(program, param, crossing.ty_args);
-                        if self.may_refine(ty, &mut Vec::new()) {
-                            return Flow::Unknown;
-                        }
+        params
+            .iter()
+            .enumerate()
+            .map(|(i, &param)| {
+                let written = shapes.and_then(|s| s.get(i)).and_then(Option::as_ref);
+                let open = solved
+                    .iter()
+                    .enumerate()
+                    .any(|(n, s)| s.is_none() && names_param(program, param, n));
+                if open {
+                    let ty = subst(program, param, ty_args);
+                    if self.may_refine(ty, &mut Vec::new()) {
+                        return Flow::Unknown;
                     }
-                    self.written(param, written, &solved)
-                })
-                .collect(),
-        )
+                }
+                self.written(param, written, solved)
+            })
+            .collect()
     }
 
     /// The obligations of the values `args`, whose flows are `flows`, where
-    /// they cross the written types of `crossing`. `skip` marks the functions
+    /// they cross the written types of `crossing`. `proved` has, of each closure
+    /// written among them, what its body was proved for. `skip` marks the functions
     /// whose arguments a model proves (D-2545).
     pub(super) fn cross(
         &mut self,
@@ -543,6 +544,7 @@ impl<'p> Encoder<'p> {
         crossing: &Crossing<'_>,
         args: &[ExprId],
         flows: &[Flow],
+        proved: &[Option<Vec<Flow>>],
         skip: &[bool],
     ) {
         if self.def_depth > 0 {
@@ -556,14 +558,33 @@ impl<'p> Encoder<'p> {
                 continue;
             }
             let shape = crossing.shapes.get(i).and_then(Option::as_ref);
+            let proved = proved.get(i).and_then(Option::as_deref);
             let place = self.written(declared, shape, &params);
-            self.cross_one(frame, arg, flow, &place);
+            if place == Flow::Unknown
+                && let TyKind::Fn { params: of, .. } = self.program.kind(declared)
+            {
+                // What is known of one argument is not lost with what is not
+                // known of another (D-3023).
+                let given = self.given_flows(of, shape, &params, crossing.ty_args);
+                self.cross_parts(frame, arg, flow, proved, &given);
+            } else {
+                self.cross_one(frame, arg, flow, proved, &place);
+            }
         }
     }
 
     /// The obligation of the value of `id`, whose flow is `flow`, where it
-    /// crosses into a place with the flow `place`.
-    pub(super) fn cross_one(&mut self, frame: &Frame<'p>, id: ExprId, flow: &Flow, place: &Flow) {
+    /// crosses into a place with the flow `place`. `proved` is what the body of
+    /// a closure written there was proved for: its arguments' flows, or any
+    /// argument for `None`.
+    pub(super) fn cross_one(
+        &mut self,
+        frame: &Frame<'p>,
+        id: ExprId,
+        flow: &Flow,
+        proved: Option<&[Flow]>,
+        place: &Flow,
+    ) {
         if self.def_depth > 0 {
             return;
         }
@@ -574,15 +595,74 @@ impl<'p> Encoder<'p> {
         let Some(expr) = frame.body.expr(id) else {
             return;
         };
-        // A closure written here is proved for what the place passes, and a
-        // function with refined parameters is no value elsewhere.
-        if matches!(expr.kind, ExprKind::Closure { .. })
-            || matches!(expr.kind, ExprKind::FnRef { .. }) && place.is_none()
-        {
-            return;
-        }
         let ty = subst(self.program, expr.ty, &frame.subst);
-        let span = expr.span;
+        let mut flow = flow.clone();
+        if let ExprKind::Closure { params, .. } = &expr.kind {
+            let accepts = (0..params.len()).map(|i| {
+                let gets = parameter(place.as_ref(), i);
+                still_accepts(&expr.kind, i, None, proved, gets.as_ref())
+            });
+            flow = Flow::Known(Refine::fun(accepts.collect()));
+        } else if let Flow::Known(Some(Refine::Fn(accepts))) = &mut flow {
+            for (i, accepts) in accepts.iter_mut().enumerate() {
+                let gets = parameter(place.as_ref(), i);
+                *accepts = still_accepts(&expr.kind, i, accepts.take(), proved, gets.as_ref());
+            }
+        }
+        self.crosses(expr.span, &flow, |encoder, have, goals| {
+            encoder.fits(have, place.as_ref(), ty, goals)
+        });
+    }
+
+    /// The obligation of the function `id`, whose flow is `flow`, where the
+    /// place calls it with arguments of the flows `given`.
+    fn cross_parts(
+        &mut self,
+        frame: &Frame<'p>,
+        id: ExprId,
+        flow: &Flow,
+        proved: Option<&[Flow]>,
+        given: &[Flow],
+    ) {
+        let Some(expr) = frame.body.expr(id) else {
+            return;
+        };
+        let ty = subst(self.program, expr.ty, &frame.subst);
+        let TyKind::Fn { params, .. } = self.program.kind(ty) else {
+            return;
+        };
+        self.crosses(expr.span, flow, |encoder, have, goals| {
+            for (i, (&param, gets)) in params.iter().zip(given).enumerate() {
+                let known = match gets {
+                    Flow::Known(gets) => gets.as_ref(),
+                    Flow::Unknown => None,
+                };
+                let accepts = still_accepts(&expr.kind, i, parameter(have, i), proved, known);
+                if *gets == Flow::Unknown
+                    && (accepts.is_some() || encoder.may_refine(param, &mut Vec::new()))
+                {
+                    return Err(Unsupported(
+                        "the refined aliases of what this function gets are not known".to_owned(),
+                    ));
+                }
+                encoder.accepts(accepts.as_ref(), known, param, goals)?;
+            }
+            Ok(())
+        });
+    }
+
+    /// States what `fits` finds of a function value with the flow `flow` that
+    /// crosses into a place at `span`.
+    pub(super) fn crosses(
+        &mut self,
+        span: Span,
+        flow: &Flow,
+        fits: impl FnOnce(
+            &mut Self,
+            Option<&Refine>,
+            &mut Vec<(Refine, String)>,
+        ) -> Result<(), Unsupported>,
+    ) {
         let Flow::Known(have) = flow else {
             self.unproved_crossing(
                 span,
@@ -591,7 +671,7 @@ impl<'p> Encoder<'p> {
             return;
         };
         let mut goals = Vec::new();
-        if let Err(why) = self.fits(have.as_ref(), place.as_ref(), ty, &mut goals) {
+        if let Err(why) = fits(self, have.as_ref(), &mut goals) {
             self.unproved_crossing(span, why);
             return;
         }
@@ -625,7 +705,7 @@ impl<'p> Encoder<'p> {
 
     /// The conditions under which function values of the shape `have` inside
     /// a value of `ty` accept every argument that the shape `place` allows.
-    fn fits(
+    pub(super) fn fits(
         &mut self,
         have: Option<&Refine>,
         place: Option<&Refine>,
@@ -640,33 +720,9 @@ impl<'p> Encoder<'p> {
         let place = strip(place);
         match program.kind(ty) {
             TyKind::Fn { params, .. } => {
-                let of = |shape: Option<&Refine>, i: usize| -> Option<Refine> {
-                    match shape {
-                        Some(Refine::Fn(params)) => params.get(i).cloned().flatten(),
-                        _ => None,
-                    }
-                };
                 for (i, &param) in params.iter().enumerate() {
-                    let accepts = of(have, i);
-                    let gets = of(place, i);
-                    if accepts == gets {
-                        continue;
-                    }
-                    if let Some(shape) = accepts.as_ref().and_then(Refine::check_part)
-                        && Some(&shape) != gets.as_ref().and_then(Refine::check_part).as_ref()
-                    {
-                        let x = self.constant("arg", param)?;
-                        let given = match gets.as_ref().and_then(Refine::check_part) {
-                            Some(gets) => self.holds(&gets, &x, param, &[])?,
-                            None => "true".to_owned(),
-                        };
-                        let holds = self.holds(&shape, &x, param, &[])?;
-                        goals.push((shape, implies(&given, &holds)));
-                    }
-                    // The argument itself crosses the other way.
-                    let gets = gets.as_ref().and_then(Refine::wrap_part);
-                    let accepts = accepts.as_ref().and_then(Refine::wrap_part);
-                    self.fits(gets.as_ref(), accepts.as_ref(), param, goals)?;
+                    let (accepts, gets) = (parameter(have, i), parameter(place, i));
+                    self.accepts(accepts.as_ref(), gets.as_ref(), param, goals)?;
                 }
                 Ok(())
             }
@@ -698,6 +754,67 @@ impl<'p> Encoder<'p> {
             }
             TyKind::Error | TyKind::Never | TyKind::Param(_) | TyKind::Dyn { .. } => Ok(()),
         }
+    }
+
+    /// The conditions under which a parameter of the type `param` with the shape
+    /// `accepts` takes every argument that the shape `gets` allows.
+    pub(super) fn accepts(
+        &mut self,
+        accepts: Option<&Refine>,
+        gets: Option<&Refine>,
+        param: Ty,
+        goals: &mut Vec<(Refine, String)>,
+    ) -> Result<(), Unsupported> {
+        if accepts == gets {
+            return Ok(());
+        }
+        if let Some(shape) = accepts.and_then(Refine::check_part)
+            && Some(&shape) != gets.and_then(Refine::check_part).as_ref()
+        {
+            let x = self.constant("arg", param)?;
+            let given = match gets.and_then(Refine::check_part) {
+                Some(gets) => self.holds(&gets, &x, param, &[])?,
+                None => "true".to_owned(),
+            };
+            let holds = self.holds(&shape, &x, param, &[])?;
+            goals.push((shape, implies(&given, &holds)));
+        }
+        // The argument itself crosses the other way.
+        let gets = gets.and_then(Refine::wrap_part);
+        let accepts = accepts.and_then(Refine::wrap_part);
+        self.fits(gets.as_ref(), accepts.as_ref(), param, goals)
+    }
+
+    /// The obligations of the operands `args` of an operator, or of a value
+    /// that a string interpolates, where they cross the types of the
+    /// parameters of `def`, which the program calls.
+    pub(super) fn cross_operands(
+        &mut self,
+        frame: &Frame<'p>,
+        def: DefId,
+        ty_args: &[Ty],
+        args: &[ExprId],
+    ) {
+        let program = self.program;
+        let Some((sig, (_, contract))) = program.fn_sig(def).zip(program.requires_of(def)) else {
+            return;
+        };
+        let declared: Vec<Ty> = sig.params.iter().map(|p| p.ty).collect();
+        let shapes: Vec<Option<Refine>> = contract
+            .params
+            .iter()
+            .map(|p| p.as_ref().map(|r| r.shape.clone()))
+            .collect();
+        if !shapes.iter().flatten().any(Refine::wraps_functions) {
+            return;
+        }
+        let crossing = Crossing {
+            declared: &declared,
+            shapes: &shapes,
+            ty_args,
+        };
+        let flows: Vec<Flow> = args.iter().map(|&a| self.flow(frame, a)).collect();
+        self.cross(frame, &crossing, args, &flows, &[], &[]);
     }
 
     /// Records the flows of the names that `pat` binds in a value with the
@@ -806,6 +923,47 @@ impl<'p> Encoder<'p> {
                 "this call may break it".to_owned(),
             );
         }
+    }
+}
+
+/// What parameter `i` of the function `kind` that crosses a place accepts,
+/// without what is reported of the function itself: of the shape `accepts`,
+/// where the place gives it `gets`. `proved` is what the body of a closure was
+/// proved for.
+fn still_accepts(
+    kind: &ExprKind,
+    i: usize,
+    accepts: Option<Refine>,
+    proved: Option<&[Flow]>,
+    gets: Option<&Refine>,
+) -> Option<Refine> {
+    // One without a written type is what the closure's body was proved for,
+    // which the arguments after it may still have changed. The checks of the
+    // others are proved there.
+    if let ExprKind::Closure { params, .. } = kind {
+        if let Some(refined) = params.get(i).and_then(|p| p.refine.as_ref()) {
+            return refined.shape.wrap_part();
+        }
+        return match proved.and_then(|p| p.get(i)) {
+            // The body reports what it does with it.
+            Some(Flow::Unknown) => gets.cloned(),
+            Some(Flow::Known(shape)) => shape.clone(),
+            None => None,
+        };
+    }
+    // One with refined parameters is no value where the place says nothing of
+    // them, which its name reports (D-2553).
+    if matches!(kind, ExprKind::FnRef { .. }) && !gets.is_some_and(Refine::checks_value) {
+        return accepts.as_ref().and_then(Refine::wrap_part);
+    }
+    accepts
+}
+
+/// The shape of parameter `i` of a function with the shape `shape`.
+fn parameter(shape: Option<&Refine>, i: usize) -> Option<Refine> {
+    match strip(shape) {
+        Some(Refine::Fn(params)) => params.get(i).cloned().flatten(),
+        _ => None,
     }
 }
 
