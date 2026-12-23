@@ -42,7 +42,7 @@ mod equality;
 mod expr;
 mod external;
 
-pub use external::CONST_SAFE_MODULES;
+pub use external::{CONST_SAFE_MODULES, kernel_called};
 mod interp;
 #[cfg(test)]
 mod interp_tests;

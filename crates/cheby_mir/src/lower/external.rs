@@ -78,7 +78,9 @@
 //! flag set, and the helper releases the result on the fiber, an external
 //! one through its drop function (D-171).
 
-use cheby_iface::{DefId, FnSig, Ice, ItemSig, ModuleId, PackageId, Ty, TyKind, TypeDefKind};
+use cheby_iface::{
+    DefId, FnSig, Ice, ItemSig, ModuleId, ModuleInfo, PackageId, Ty, TyKind, TypeDefKind,
+};
 use cheby_types::thir;
 
 use crate::builder::FunctionBuilder;
@@ -423,19 +425,23 @@ pub(super) fn direct_kernel(def: DefId, defs: &Defs<'_>) -> Result<Option<Box<st
     let ItemSig::Fn(sig) = &defs.item(def)?.sig else {
         return Ok(None);
     };
-    let Some(symbol) = sig.kernel.as_deref() else {
-        return Ok(None);
-    };
+    Ok(kernel_called(sig, defs.modules.try_get(def.module)?).map(Into::into))
+}
+
+/// The native symbol that a call of the function `sig` of the module `info`
+/// calls, when the call names no code of that module ([`direct_kernel`]).
+#[must_use]
+pub fn kernel_called<'a>(sig: &'a FnSig, info: &ModuleInfo) -> Option<&'a str> {
+    let symbol = sig.kernel.as_deref()?;
     if Intrinsic::from_symbol(symbol).is_some()
         || sig.generics.params.iter().any(|p| !p.bounds.is_empty())
     {
-        return Ok(None);
+        return None;
     }
-    let info = defs.modules.try_get(def.module)?;
     let direct = info.package == PackageId::STD
         && matches!(info.path.segments(), [std, module]
             if std == "std" && DIRECT_MODULES.contains(&module.as_str()));
-    Ok(direct.then(|| symbol.into()))
+    direct.then_some(symbol)
 }
 
 impl BodyCx<'_, '_> {
