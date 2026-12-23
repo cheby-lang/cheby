@@ -1063,7 +1063,7 @@ pub fn read_bytes(reader: Reader, limit: Int) -> Result<Option<bytes::Bytes>, io
   // taken from the reader's buffer (D-1065).
   case sys_read_bytes(reader, limit) {
     Ok(read) => Ok(read)
-    Err(failure) => io::lift(Err(failure))
+    Err((code, message)) => Err(io::from_os(code, message))
   }
 }
 
@@ -1219,11 +1219,20 @@ priv fn sys_stdin(child: Child) -> Writer
 priv fn sys_output(child: Child, which: Int) -> Reader
 
 /// Waits for data and reads at most `limit` bytes of it.
+/// A block has 1 byte at least and `limit` at most, where a limit below 1 counts as 1: what
+/// `io::Source` asks of `read_bytes` is proved from this clause (D-3045).
 @std_context
 @external(native, "cheby_process_sys_read_bytes")
 @external(js, "./process.mjs", "sys_read_bytes")
 @async
 priv fn sys_read_bytes(reader: Reader, limit: Int) -> Result<Option<bytes::Bytes>, (Int, String)>
+  ensures read => case read {
+    Ok(Some(block)) => {
+      let held = bytes::length(block)
+      held == 1 || held > 1 && held <= limit
+    }
+    _ => True
+  }
 
 /// Reads the next line without its ending.
 @std_context

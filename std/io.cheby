@@ -616,10 +616,16 @@ pub fn show(error: Error) -> String {
 // it moves.
 
 /// A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the
-/// stream, at most `limit` of them, or `Ok(None)` at its end. `file::File`, `net::Connection` and
-/// the standard-stream handles satisfy it through their modules' `read_bytes` (D-1062, D-1071).
+/// stream, from 1 to `limit` of them, or `Ok(None)` at its end (D-2578). `file::File`, the
+/// standard-stream handles among them, `net::Connection` and `process::Reader` satisfy it through
+/// their modules' `read_bytes` (D-1062, D-1071).
 pub interface Source {
   fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>
+    requires limit > 0
+    ensures read => case read {
+      Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit
+      _ => True
+    }
 }
 
 /// A stream that bytes are written to. `write_bytes(sink, data)` writes all of `data`.

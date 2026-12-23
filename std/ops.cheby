@@ -5,6 +5,8 @@
 //! in a bound or in `dyn`, needs `import std::ops`. `Show` is in the
 //! prelude, not here (D-112).
 
+import std::order
+
 /// `a + b`.
 pub interface Add {
   fn add(a: Self, b: Self) -> Self
@@ -35,7 +37,9 @@ pub interface Neg {
   fn neg(a: Self) -> Self
 }
 
-/// `a < b`, `a <= b`, `a > b` and `a >= b`.
+/// `a < b`, `a <= b`, `a > b` and `a >= b`. Comparing `b` with `a` gives the reverse of comparing
+/// `a` with `b` (D-2578).
 pub interface Compare {
   fn compare(a: Self, b: Self) -> Order
+    ensures result => result == order::reverse(Compare::compare(b, a))
 }
