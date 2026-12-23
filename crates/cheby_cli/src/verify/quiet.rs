@@ -206,7 +206,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             if !self.facts.serves_contracts(def) {
                 self.unverified.insert(def);
             }
-        } else if !encode::ends_by_shape(body, def) {
+        } else if !encode::ends_by_shape(self.program, body, def) {
             self.unverified.insert(def);
         }
         self.exprs(body, vec![body.value], def, verified);

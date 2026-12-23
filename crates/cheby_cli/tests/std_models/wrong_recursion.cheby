@@ -48,9 +48,22 @@ fn uses_denies(n: Int) -> Int
   1
 }
 
-fn size(tree: Tree) -> Int {
+fn size(tree: Tree) -> Int
+  ensures r => r > 1
+{
   let Tree(_, children) = tree
   1 + list::fold(children, 0, fn(sum, child) { sum + size(child) })
+}
+
+fn same_size(tree: Tree) -> Int {
+  let Tree(_, children) = tree
+  1 + list::fold(children, 0, fn(sum, _child) { sum + same_size(tree) })
+}
+
+fn uses_same_size(tree: Tree) -> Int
+  ensures r => r == same_size(tree) - 1
+{
+  same_size(tree)
 }
 
 fn sized(tree: Tree) -> Int
