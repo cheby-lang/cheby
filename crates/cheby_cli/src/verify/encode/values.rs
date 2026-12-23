@@ -104,9 +104,9 @@ impl<'p> Encoder<'p> {
         self.check = check;
     }
 
-    /// The precondition of the `show` that an interpolated `value` of type
-    /// `ty` calls.
-    pub(super) fn shown_precondition(
+    /// The call of the `show` that an interpolated `value` of type `ty` makes:
+    /// its precondition, and its measure in a recursion (D-3006).
+    pub(super) fn shown_call(
         &mut self,
         frame: &Frame<'p>,
         show: Option<&Callee>,
@@ -123,6 +123,7 @@ impl<'p> Encoder<'p> {
             .collect();
         let check = self.check.take();
         self.precondition(*def, &ty_args, &[(value.to_owned(), ty)], span);
+        self.termination(*def, &[value.to_owned()], &ty_args, span);
         self.check = check;
     }
 }

@@ -1,17 +1,20 @@
 //! Programs that once made `cheby verify` prove what is not so, or that come
 //! close to one that did, each beside a true program that must stay proved
-//! (D-2960 to D-2964).
+//! (D-2960 to D-2964, D-3000 to D-3006).
 //!
 //! A program is a file of `unsound/`, the module `app`, whose parts after a
-//! line `// module: NAME` are modules that are not verified. Its comments say
-//! what to expect of a run with the pinned Z3:
+//! line `// module: NAME` are modules that are not verified, or that are with
+//! `// module: NAME (verified)`. Its comments say what to expect of a run
+//! with the pinned Z3:
 //!
+//! - `// verify: LINE`: a line of the manifest's `[verify]` table.
 //! - `// unproved: PLACE`: `cheby.proofs` has no line for the place. A
 //!   `decreases` has a line in no case, so of one the report must say that it
 //!   may not end.
 //! - `// proved: PLACE`: it has one.
 //! - `// run: EXPR`: what `main` prints. The program must print the same and
-//!   fail in the same way with the proof file and without it.
+//!   fail in the same way with the proof file and without it, for each such
+//!   line.
 //!
 //! A machine without Z3 skips the tests; `CI` has it.
 #![expect(
@@ -66,19 +69,29 @@ fn check(name: &str) {
     let cache = FreshDir::create("unsound-cache").unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
-    let manifest = "name = \"app\"\nversion = \"0.1.0\"\n\n[verify]\nmodules = [\"app\"]\n";
-    std::fs::write(root.join("cheby.toml"), manifest).unwrap();
-    let runs = *said(&text, "run").first().unwrap();
-    for (i, part) in text.split("// module: ").enumerate() {
-        let (module, source) = match i {
-            0 => ("main", part.replace("RUN", runs)),
-            _ => part
-                .split_once('\n')
-                .map(|(module, source)| (module, source.to_owned()))
-                .unwrap(),
-        };
+    let mut parts = text.split("// module: ");
+    let main = parts.next().unwrap();
+    let mut verified = vec!["\"app\"".to_owned()];
+    for part in parts {
+        let (head, source) = part.split_once('\n').unwrap();
+        let module = head.strip_suffix(" (verified)").unwrap_or(head);
+        if module != head {
+            verified.push(format!("\"app::{module}\""));
+        }
         std::fs::write(root.join(format!("src/{module}.cheby")), source).unwrap();
     }
+    let manifest = format!(
+        "name = \"app\"\nversion = \"0.1.0\"\n\n[verify]\nmodules = [{}]\n{}\n",
+        verified.join(", "),
+        said(&text, "verify").join("\n")
+    );
+    std::fs::write(root.join("cheby.toml"), manifest).unwrap();
+    // No clause and no call names `main`, so no line rests on what it runs.
+    let runs = |expr: &str| {
+        std::fs::write(root.join("src/main.cheby"), main.replace("RUN", expr)).unwrap();
+    };
+    let all = said(&text, "run");
+    runs(all.first().unwrap());
 
     let out = cheby(root, cache.path(), &["verify"], Some(&z3));
     let report = format!("{}\n{}", out.stderr, out.stdout);
@@ -87,17 +100,20 @@ fn check(name: &str) {
         Some(1),
         "{name}: a wrong clause is proved\n{report}"
     );
-    assert!(out.stdout.starts_with("verify `app` "), "{name}: {report}");
+    assert!(out.stdout.starts_with("verify `app`"), "{name}: {report}");
     let file = root.join("cheby.proofs");
     let lines = std::fs::read_to_string(&file).unwrap_or_default();
     let has = |place: &str| lines.contains(&format!("{place} "));
+    let may_not_end = |function: &str| {
+        report.contains(&format!("the recursion of `{function}` may not end"))
+            || report.contains(&format!("the measure of `{function}` may not decrease"))
+            || function == "outer" && report.contains("the measure of `inner`")
+    };
     for place in said(&text, "unproved") {
         if let Some((function, _)) = place.split_once(" decreases ") {
             let (_, function) = function.rsplit_once("::").unwrap();
             assert!(
-                report.contains(&format!("the recursion of `{function}` may not end"))
-                    || report.contains(&format!("the measure of `{function}` may not decrease"))
-                    || function == "outer" && report.contains("the measure of `inner`"),
+                may_not_end(function),
                 "{name}: `{function}` is said to end\n{report}"
             );
         } else {
@@ -111,21 +127,24 @@ fn check(name: &str) {
         );
     }
 
-    let with = cheby(root, cache.path(), &["run"], None);
-    if file.exists() {
+    for expr in all {
+        runs(expr);
+        std::fs::write(&file, &lines).unwrap();
+        let with = cheby(root, cache.path(), &["run"], None);
         std::fs::remove_file(&file).unwrap();
+        let without = cheby(root, cache.path(), &["run"], None);
+        assert_eq!(
+            (with.status, &with.stdout, &with.stderr),
+            (without.status, &without.stdout, &without.stderr),
+            "{name}: the proofs change what `{expr}` does\n{lines}"
+        );
     }
-    let without = cheby(root, cache.path(), &["run"], None);
-    assert_eq!(
-        (with.status, &with.stdout, &with.stderr),
-        (without.status, &without.stdout, &without.stderr),
-        "{name}: the proofs change what the program does\n{lines}"
-    );
 }
 
 macro_rules! programs {
     ($($(#[$doc:meta])* $name:ident)*) => {
         // @decisions: D-2960, D-2961, D-2962, D-2963, D-2964, D-2965
+        // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007
         $($(#[$doc])* #[test]
         #[cfg_attr(
             windows,
@@ -164,4 +183,11 @@ programs! {
     ends_by_a_constant
     last_characters
     a_check_in_a_clause
+    overflow_in_a_definition
+    overflow_in_a_condition
+    unnamed_parameters
+    last_accumulators
+    order_of_a_map
+    order_at_the_strict_level
+    ends_through_a_package
 }

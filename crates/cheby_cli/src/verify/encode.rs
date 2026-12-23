@@ -58,6 +58,7 @@ use std::rc::Rc;
 
 use self::flows::{Crossing, Flow};
 use self::models::{Inlined, Passed};
+use super::order;
 use super::program::Program;
 use super::smt::{self, and, app, eq, implies, ite, not, or, sym};
 use super::sorts::{CtorView, SortKind, Sorts, Unsupported, subst};
@@ -107,7 +108,9 @@ pub(crate) enum Kind {
     Division,
     /// A shift amount is in range.
     Shift,
-    /// Integer arithmetic stays in its type's range (strict level).
+    /// Integer arithmetic stays in its type's range: at the strict level, and
+    /// at the first where a condition or a definition needs the value of
+    /// sized arithmetic (D-3000).
     Overflow,
     /// `==` reaches no function value or handle.
     Equality,
@@ -188,6 +191,9 @@ pub(crate) struct Obligation {
     /// Whether a call of the function with the inputs reaches it: a
     /// counterexample is then a test (D-2547).
     pub(crate) testable: bool,
+    /// Whether no check of the build finds what breaks it, though the proofs
+    /// after it assume it (D-3004).
+    pub(crate) unchecked: bool,
 }
 
 /// A condition of the path to the current point.
@@ -250,6 +256,8 @@ struct Pending {
     args: Vec<String>,
     /// The clauses that were being evaluated.
     inside: Vec<Inside>,
+    /// As [`Obligation::unchecked`].
+    unchecked: bool,
 }
 
 /// What an obligation belongs to besides its own check: a condition whose
@@ -431,6 +439,9 @@ pub(crate) struct Encoder<'p> {
     check: Option<Check>,
     /// The checks that the encoder reached.
     visited: FxHashSet<Check>,
+    /// Whether every value that the body computes is needed: it is a
+    /// condition's, or a definition's that a run shows to end (D-3000).
+    total: bool,
     /// Whether the proved item is a function a test can call.
     testable: bool,
     /// The predicate of each type that every value meets.
@@ -473,9 +484,8 @@ impl Facts {
             .map(|&def| {
                 let mut out = Vec::new();
                 if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
-                    for expr in &body.exprs {
-                        if let Some(callee) = named(&expr.kind)
-                            && let Some(&to) = index.get(&callee)
+                    for callee in body.exprs.iter().flat_map(|e| reached(&e.kind)) {
+                        if let Some(&to) = index.get(&callee)
                             && !out.contains(&to)
                         {
                             out.push(to);
@@ -510,8 +520,14 @@ impl Facts {
                 facts.structural.insert(def);
             }
         }
-        // The functions that contracts call: from every clause and
-        // condition of the run, through the bodies of verified functions.
+        facts.find_contracts(program);
+        facts
+    }
+
+    /// Finds the functions that contracts call: from every clause and
+    /// condition of the run, those of local functions included, through the
+    /// bodies of all functions but std's (D-3002).
+    fn find_contracts(&mut self, program: &Program<'_>) {
         let mut work: Vec<DefId> = Vec::new();
         for (module, _) in program.input.modules().iter() {
             let Some(bodies) = program.input.bodies(module) else {
@@ -532,28 +548,38 @@ impl Facts {
                         | thir::CheckOf::Checked(_)
                         | thir::CheckOf::Interface { .. },
                     ) => Vec::new(),
-                    None => match body.exprs.get(body.value).map(|e| &e.kind) {
-                        Some(ExprKind::Contracted { contract, .. }) => contract
-                            .requires
-                            .iter()
-                            .map(|c| c.cond)
-                            .chain(contract.ensures.iter().map(|c| c.cond))
-                            .collect(),
-                        _ => Vec::new(),
-                    },
+                    None => body
+                        .exprs
+                        .iter()
+                        .filter_map(|e| {
+                            if let ExprKind::Contracted { contract, .. } = &e.kind {
+                                Some(contract)
+                            } else {
+                                None
+                            }
+                        })
+                        .flat_map(|contract| {
+                            let ensures = contract.ensures.iter().map(|c| c.cond);
+                            contract.requires.iter().map(|c| c.cond).chain(ensures)
+                        })
+                        .collect(),
                 };
                 callees_under(body, &roots, &mut work);
             }
         }
+        let mut seen: FxHashSet<DefId> = FxHashSet::default();
         while let Some(def) = work.pop() {
-            if !facts.verified.contains(&def.module) || !facts.in_contracts.insert(def) {
+            let verified = self.verified.contains(&def.module);
+            if !verified && program.is_std(def) || !seen.insert(def) {
                 continue;
+            }
+            if verified {
+                self.in_contracts.insert(def);
             }
             if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
                 callees_under(body, &[body.value], &mut work);
             }
         }
-        facts
     }
 
     /// Whether `def` calls itself, directly or through its group.
@@ -606,6 +632,13 @@ impl Facts {
                 .is_some_and(|(_, c)| c.decreases.is_some())
     }
 
+    /// Whether a contract, an invariant or the condition of a refined alias
+    /// calls `def`, a function of a verified module, so that all that it
+    /// needs to have a value is stated (D-3000).
+    pub(crate) fn serves_contracts(&self, def: DefId) -> bool {
+        self.in_contracts.contains(&def)
+    }
+
     /// Whether `module` is verified.
     pub(crate) fn is_verified(&self, module: ModuleId) -> bool {
         self.verified.contains(&module)
@@ -620,9 +653,9 @@ impl Facts {
     }
 }
 
-/// Whether `body`, the body of `def`, calls `def` by name, or passes it on.
+/// Whether `body`, the body of `def`, calls `def`, or passes it on.
 fn calls_itself(body: &Body, def: DefId) -> bool {
-    body.exprs.iter().any(|e| named(&e.kind) == Some(def))
+    body.exprs.iter().any(|e| reached(&e.kind).contains(&def))
 }
 
 /// Whether `def`, a function of std, may panic where its contract does not
@@ -640,6 +673,39 @@ pub(crate) fn ends_by_shape(body: &Body, def: DefId) -> bool {
 /// The functions that an expression gives a generic function or a conversion
 /// to call as a type's own, and that an interpolation calls.
 pub(crate) fn given_fns(kind: &ExprKind) -> Vec<DefId> {
+    let mut out = package_fns(kind);
+    out.extend(shown_calls(kind).into_iter().map(|(def, _)| def));
+    out
+}
+
+/// The functions that an expression calls, or gives as a value or as a
+/// type's own: the edges of the call graph (D-3006).
+pub(crate) fn reached(kind: &ExprKind) -> Vec<DefId> {
+    let mut out = given_fns(kind);
+    out.extend(named(kind));
+    out
+}
+
+/// The functions that an interpolation calls, each with the value it shows.
+fn shown_calls(kind: &ExprKind) -> Vec<(DefId, ExprId)> {
+    let ExprKind::Interpolate { parts } = kind else {
+        return Vec::new();
+    };
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            InterpPart::Value {
+                expr,
+                show: Some(Callee::Fn { def, .. }),
+                ..
+            } => Some((*def, *expr)),
+            InterpPart::Value { .. } | InterpPart::Text(_) => None,
+        })
+        .collect()
+}
+
+/// The functions in the packages that an expression hands on.
+pub(crate) fn package_fns(kind: &ExprKind) -> Vec<DefId> {
     fn under(dict: &Dict, out: &mut Vec<DefId>) {
         match dict {
             Dict::Impl { fns, .. } => {
@@ -656,17 +722,6 @@ pub(crate) fn given_fns(kind: &ExprKind) -> Vec<DefId> {
     let mut out = Vec::new();
     for dict in thir::held_dicts(kind) {
         under(dict, &mut out);
-    }
-    if let ExprKind::Interpolate { parts } = kind {
-        for part in parts {
-            if let InterpPart::Value {
-                show: Some(Callee::Fn { def, .. }),
-                ..
-            } = part
-            {
-                out.push(*def);
-            }
-        }
     }
     out
 }
@@ -728,14 +783,14 @@ fn named_call(kind: &ExprKind) -> Option<(DefId, Vec<ExprId>)> {
     }
 }
 
-/// The functions that the expressions under `roots` call by name or pass on.
+/// The functions that the expressions under `roots` call or pass on.
 pub(crate) fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
     let mut stack = roots.to_vec();
     while let Some(id) = stack.pop() {
         let Some(expr) = body.expr(id) else {
             continue;
         };
-        out.extend(named(&expr.kind));
+        out.extend(reached(&expr.kind));
         stack.extend(expr.kind.children());
     }
 }
@@ -749,11 +804,10 @@ pub(crate) fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>)
 /// forever.
 fn structural(body: &Body, def: DefId) -> bool {
     // What gets the function as a value may call it with anything.
-    if body
-        .exprs
-        .iter()
-        .any(|e| matches!(&e.kind, ExprKind::FnRef { def: of, .. } if *of == def))
-    {
+    if body.exprs.iter().any(|e| {
+        matches!(&e.kind, ExprKind::FnRef { def: of, .. } if *of == def)
+            || package_fns(&e.kind).contains(&def)
+    }) {
         return false;
     }
     let mut origins: Origins = FxHashMap::default();
@@ -794,9 +848,12 @@ fn structural(body: &Body, def: DefId) -> bool {
     // How each self call changes each parameter.
     let mut calls: Vec<Vec<Change>> = Vec::new();
     for expr in &body.exprs {
-        if let Some((callee, args)) = named_call(&expr.kind)
-            && callee == def
-        {
+        let shown = shown_calls(&expr.kind);
+        let shown = shown.into_iter().map(|(of, value)| (of, vec![value]));
+        for (callee, args) in named_call(&expr.kind).into_iter().chain(shown) {
+            if callee != def {
+                continue;
+            }
             calls.push(
                 args.iter()
                     .enumerate()
@@ -1008,13 +1065,16 @@ pub(crate) struct Stated {
 
 /// The obligations of the function or check `f` of a verified module. A
 /// change to how they are stated that changes what a proof means raises
-/// [`cheby_driver::proofs::ENCODING_VERSION`] (D-2558).
+/// [`cheby_driver::proofs::ENCODING_VERSION`] (D-2558). `total` asks for all
+/// that the function needs to give a value, which a condition always needs
+/// (D-3000).
 #[must_use]
 pub(crate) fn obligations<'p>(
     program: &'p Program<'p>,
     facts: &'p Facts,
     level: Level,
     f: &'p thir::FnDef,
+    total: bool,
 ) -> Stated {
     let mut encoder = Encoder {
         program,
@@ -1044,6 +1104,7 @@ pub(crate) fn obligations<'p>(
         args: Vec::new(),
         check: None,
         visited: FxHashSet::default(),
+        total: total || f.check_of.is_some() || facts.serves_contracts(f.def),
         testable: f.check_of.is_none() && program.short_name(f.def) != "main",
         valid_preds: FxHashMap::default(),
         valid_stack: Vec::new(),
@@ -1080,6 +1141,7 @@ pub(crate) fn obligations<'p>(
             in_closure: false,
             args: Vec::new(),
             inside: Vec::new(),
+            unchecked: false,
         });
     }
     Stated {
@@ -1183,6 +1245,7 @@ impl<'p> Encoder<'p> {
                 testable: self.testable
                     && !p.in_closure
                     && !matches!(p.kind, Kind::Rule | Kind::Termination | Kind::Satisfiable),
+                unchecked: p.unchecked,
             });
         }
         Stated {
@@ -1256,11 +1319,14 @@ impl<'p> Encoder<'p> {
             }
             return Ok(());
         };
-        let params: Vec<(LocalId, Ty)> = body
-            .params
-            .iter()
-            .map(|&l| (l, body.local(l).map_or(Ty::ERROR, |i| i.ty)))
-            .collect();
+        let mut params = Vec::with_capacity(body.params.len());
+        for (i, &local) in body.params.iter().enumerate() {
+            if let Some(shape) = param_shape(contract, i) {
+                frame.flows.insert(local, Flow::Known(Some(shape)));
+            }
+            let value = frame.env.get(&local).cloned().unwrap_or_default();
+            params.push((value, body.local(local).map_or(Ty::ERROR, |info| info.ty)));
+        }
         self.enter_contract(&mut frame, &params, contract, None)?;
         if !contract.requires.is_empty()
             || contract.params.iter().flatten().any(|r| r.shape.checks())
@@ -1287,10 +1353,12 @@ impl<'p> Encoder<'p> {
     /// Assumes the refined aliases of the parameters and the `requires`
     /// clauses of `contract`, which every caller proves, and evaluates the
     /// measure: what a function's or a local function's body starts from.
+    /// `params` has the value of every parameter, with a name or without, so
+    /// that each alias is of its own parameter (D-3003).
     fn enter_contract(
         &mut self,
         frame: &mut Frame<'p>,
-        params: &[(LocalId, Ty)],
+        params: &[(String, Ty)],
         contract: &'p Contract,
         local: Option<LocalId>,
     ) -> Result<(), Unsupported> {
@@ -1300,15 +1368,11 @@ impl<'p> Encoder<'p> {
                 Measure::Missing("a clause before the measure calls its own function"),
             );
         }
-        for (refined, &(local, ty)) in contract.params.iter().zip(params) {
+        for (refined, (value, ty)) in contract.params.iter().zip(params) {
             let Some(refined) = refined else {
                 continue;
             };
-            frame
-                .flows
-                .insert(local, Flow::Known(Some(refined.shape.clone())));
-            let value = frame.env.get(&local).cloned().unwrap_or_default();
-            if let Ok(holds) = self.holds(&refined.shape, &value, ty, &frame.subst) {
+            if let Ok(holds) = self.holds(&refined.shape, value, *ty, &frame.subst) {
                 self.enter(holds);
             }
         }
@@ -1552,6 +1616,7 @@ impl<'p> Encoder<'p> {
             in_closure: self.closure_depth > 0,
             args: self.args.clone(),
             inside: self.within.clone(),
+            unchecked: false,
         });
     }
 
@@ -1574,6 +1639,7 @@ impl<'p> Encoder<'p> {
             in_closure: true,
             args: Vec::new(),
             inside: self.within.clone(),
+            unchecked: false,
         });
     }
 
@@ -1943,7 +2009,7 @@ impl<'p> Encoder<'p> {
         span: Span,
     ) -> Result<Option<String>, Unsupported> {
         let expr = frame.expr(id)?;
-        for def in given_fns(&expr.kind) {
+        for def in package_fns(&expr.kind) {
             self.handed(def, span);
         }
         match &expr.kind {
@@ -1971,6 +2037,7 @@ impl<'p> Encoder<'p> {
             ExprKind::Call { callee, args } => self.call(frame, id, callee, args, ty, span),
             ExprKind::Block { stmts, tail } => self.block(frame, id, stmts, *tail),
             ExprKind::FnRef { def, ty_args, .. } => {
+                self.handed(*def, span);
                 self.fn_value(frame, *def, ty_args, ty, span)?;
                 self.unknown("fn", ty).map(Some)
             }
@@ -2107,7 +2174,7 @@ impl<'p> Encoder<'p> {
                             };
                             let value_ty = self.ty_of(frame, *expr)?;
                             let at = frame.expr(*expr)?.span;
-                            self.shown_precondition(frame, show.as_ref(), &value, value_ty, at);
+                            self.shown_call(frame, show.as_ref(), &value, value_ty, at);
                             texts.push(self.shown(&value, value_ty, *debug)?);
                         }
                     }
@@ -3116,12 +3183,27 @@ impl<'p> Encoder<'p> {
         Ok(self.in_range(term, ty, span))
     }
 
-    /// `term`, an integer operation the prover does not model: at the strict
-    /// level an obligation that it stays in range, which cannot be stated
+    /// Whether an overflow of a sized integer here is an obligation: always at
+    /// the strict level, and at the first where a condition or a definition
+    /// needs the value. A proof may not assume that something has a value
+    /// which nothing computes once a build leaves the condition out, or on
+    /// which a definition rests (D-3000). An `assert` stays in every build, so
+    /// its arithmetic is as the rest of a body's.
+    fn needs_value(&self) -> bool {
+        matches!(self.level, Level::Strict(_))
+            || self.total
+            || self
+                .within
+                .iter()
+                .any(|inside| !matches!(inside, Inside::Check(Check::Assert { .. })))
+    }
+
+    /// `term`, an integer operation the prover does not model: where its value
+    /// is needed an obligation that it stays in range, which cannot be stated
     /// when `may_overflow`, and after it the fact that it did.
     fn unmodelled(&mut self, term: String, ty: Ty, may_overflow: bool, span: Span) -> String {
         if let Some((lo, hi)) = self.range(ty) {
-            if may_overflow && matches!(self.level, Level::Strict(_)) {
+            if may_overflow && self.needs_value() {
                 let shown = self.sorts.display(ty);
                 self.obligation(
                     Kind::Overflow,
@@ -3151,16 +3233,16 @@ impl<'p> Encoder<'p> {
         name
     }
 
-    /// `term`, the result of integer arithmetic of type `ty`: at the strict
-    /// level an obligation that it stays in range, and after it, at either
-    /// level, the fact that it did, since otherwise it panicked (D-2347).
+    /// `term`, the result of integer arithmetic of type `ty`: where its value
+    /// is needed an obligation that it stays in range, and after it the fact
+    /// that it did, since otherwise it panicked (D-2347, D-3000).
     fn in_range(&mut self, term: String, ty: Ty, span: Span) -> String {
         if let Some((lo, hi)) = self.range(ty) {
             let cond = and(&[
                 format!("(<= {} {term})", smt::int(lo)),
                 format!("(<= {term} {})", smt::int(hi)),
             ]);
-            if matches!(self.level, Level::Strict(_)) {
+            if self.needs_value() {
                 let shown = self.sorts.display(ty);
                 self.obligation(
                     Kind::Overflow,
@@ -3779,9 +3861,9 @@ impl<'p> Encoder<'p> {
         if let Some(model) = model {
             if model == Model::Body {
                 // At the first level the body is a definition, as that of any
-                // function (D-2351); at the strict level it states what it
-                // needs, at each call (D-2935).
-                if self.def_depth == 0 && matches!(self.level, Level::Strict(_)) {
+                // function (D-2351); where its value is needed it states what
+                // it needs, at each call (D-2935, D-3000).
+                if self.def_depth == 0 && self.needs_value() {
                     let Some(term) = self.read_body(def, ty_args, args, &[], &[], span)? else {
                         return Ok(None);
                     };
@@ -4492,7 +4574,12 @@ impl<'p> Encoder<'p> {
             .bodies(def.module)
             .and_then(|m| m.consts.iter().find(|c| c.def == def))
             .map(|c| &c.body);
-        if let Some(body) = body {
+        // The compiler computed the value, and what depends on the order of a
+        // `Map` or a `Set` may come out otherwise when the program does
+        // (D-3005).
+        if let Some(body) = body
+            && !order::depends(program, body)
+        {
             self.logic.insert(name.clone(), Logic::Defining);
             let mut frame = Frame::new(body);
             if let Ok(term) = self.closed_term(|encoder| encoder.expr(&mut frame, body.value)) {
@@ -4718,19 +4805,18 @@ impl<'p> Encoder<'p> {
         self.enter(entered);
         self.closure_depth = self.closure_depth.saturating_add(1);
         let result = (|| -> Result<(), Unsupported> {
-            let mut locals = Vec::new();
-            for param in params {
+            let mut values = Vec::with_capacity(params.len());
+            for (i, param) in params.iter().enumerate() {
                 let ty = subst(self.program, param.pat.ty, &inner.subst);
                 let value = self.constant("arg", ty)?;
                 self.args.push(value.clone());
-                self.bind_flows(&mut inner, &param.pat, &Flow::Known(None));
+                let shape = contract.and_then(|c| param_shape(c, i));
+                self.bind_flows(&mut inner, &param.pat, &Flow::Known(shape));
                 self.bind_pat(&mut inner, &param.pat, &value, ty)?;
-                if let PatKind::Bind(l) = &param.pat.kind {
-                    locals.push((*l, ty));
-                }
+                values.push((value, ty));
             }
             if let Some(contract) = contract {
-                self.enter_contract(&mut inner, &locals, contract, Some(local))?;
+                self.enter_contract(&mut inner, &values, contract, Some(local))?;
                 if let Some(result) = self.expr(&mut inner, inner_body)? {
                     let ret = inner.expr(inner_body)?.ty;
                     self.returned(&inner, inner_body, contract);
@@ -4969,6 +5055,12 @@ impl<'p> Encoder<'p> {
             format!("`{}`", i.text.strip_prefix("invariant ").unwrap_or(&i.text))
         })
     }
+}
+
+/// The refined aliases of parameter `i` of `contract`.
+fn param_shape(contract: &Contract, i: usize) -> Option<Refine> {
+    let refined = contract.params.get(i)?.as_ref()?;
+    Some(refined.shape.clone())
 }
 
 /// The type arguments of `ty`, a named type; none for another type.

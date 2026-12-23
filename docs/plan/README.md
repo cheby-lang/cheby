@@ -922,6 +922,15 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2966 | F21: a line also hashes interfaces' contracts, wrapped fields and the bodies of std functions that take functions |
 | D-2967 | F21: one table of tests changes each thing that a line rests on, on native and JS, with a warm cache |
 | D-2968 | F23: `docs/guide/trust.md` is a page of the repository, linked from the spec, and `cheby guide` does not print it |
+| D-3000 | F21: arithmetic on sized integers that a condition or a definition needs is proved to stay in range at the first level too |
+| D-3001 | F21: the first level still assumes that the arithmetic of ordinary bodies fits, and an `Int` has no bounds there |
+| D-3002 | F21: the functions that conditions call are found through every body |
+| D-3003 | F21: a refined alias is of its own parameter, also after one without a name |
+| D-3004 | F21: a function whose fold has an accumulator that is not proved gets no line |
+| D-3005 | F21: a constant made from the order of a `Map` or a `Set` is unknown to a proof |
+| D-3006 | F21: recursion through a package or an interpolation is recursion |
+| D-3007 | F21: what a `decreases` clause shows and does not show |
+| D-3008 | F21: the prover's encoding is version 6, F19's lines of pairs included |
 
 ## Open questions
 

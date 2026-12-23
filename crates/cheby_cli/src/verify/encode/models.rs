@@ -774,6 +774,7 @@ impl<'p> Encoder<'p> {
         }
         let goal = self.holds(shape, value, ty, &[]);
         let text = self.refine_text(shape);
+        let first = self.pending.len();
         self.obligation(
             Kind::Assertion,
             goal.clone(),
@@ -785,6 +786,11 @@ impl<'p> Encoder<'p> {
             ),
             "the function's first parameter has this type".to_owned(),
         );
+        // The function checks each accumulator that it gets. The last one is
+        // the result, which no call checks (D-3004).
+        for stated in self.pending.iter_mut().skip(first) {
+            stated.unchecked = true;
+        }
         self.check = check;
         self.inlined = outer;
         if let Ok(goal) = goal {
