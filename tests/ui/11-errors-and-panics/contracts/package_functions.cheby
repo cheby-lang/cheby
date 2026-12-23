@@ -1,7 +1,7 @@
 // @mode: run-pass
 // @milestone: M6
 // @profiles: debug, release
-// @decisions: D-2952, D-2953, D-2787
+// @decisions: D-2952, D-2953, D-2957, D-2787
 //! A type's function may ask for more than the interface that it satisfies.
 //! Each call checks what it asks for: through a bound, a `dyn` value, a tuple
 //! or the standard library, where the failure is located at the function's own
