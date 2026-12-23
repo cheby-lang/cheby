@@ -934,6 +934,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3006 | F21: recursion through a package or an interpolation is recursion |
 | D-3007 | F21: what a `decreases` clause shows and does not show |
 | D-3008 | F21: the prover's encoding is version 6, F19's lines of pairs included |
+| D-3009 | F19: a call checks the contract of the interface it names, where two embedded interfaces require one function |
 
 ## Open questions
 

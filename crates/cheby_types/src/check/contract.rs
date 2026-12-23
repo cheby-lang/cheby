@@ -1313,7 +1313,7 @@ pub(crate) fn package_checks(
     let mut out = std::collections::BTreeSet::new();
     let lookup = |d: DefId| input.item(own, d).ok();
     for iface in ifaces {
-        for f in cheby_iface::interface_fns(iface, &lookup)? {
+        for f in cheby_iface::declared_interface_fns(iface, &lookup)? {
             let ItemSig::InterfaceFn(sig) = &input.item(own, f)?.sig else {
                 continue;
             };

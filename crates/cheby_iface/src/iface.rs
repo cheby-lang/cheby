@@ -678,14 +678,39 @@ pub fn interface_fns<'a>(
     iface: DefId,
     item: &dyn Fn(DefId) -> Option<&'a IfaceItem>,
 ) -> Result<Vec<DefId>, Ice> {
+    let mut names: Vec<Name> = Vec::new();
+    let mut out = declared_interface_fns(iface, item)?;
+    out.retain(|&f| {
+        let Some(name) = item(f).map(|f| f.name) else {
+            return false;
+        };
+        let first = !names.contains(&name);
+        if first {
+            names.push(name);
+        }
+        first
+    });
+    Ok(out)
+}
+
+/// The functions of [`interface_fns`] with those that it leaves out, whose
+/// name another embedded interface required first: each has the contract of
+/// its own interface (D-3009).
+///
+/// # Errors
+///
+/// As [`interface_fns`].
+pub fn declared_interface_fns<'a>(
+    iface: DefId,
+    item: &dyn Fn(DefId) -> Option<&'a IfaceItem>,
+) -> Result<Vec<DefId>, Ice> {
     let root = item(iface).ok_or_else(|| Ice::new(format!("interface {iface:?} unreadable")))?;
     if root.kind != DefKind::Interface {
         return Err(Ice::new(format!("{iface:?} is not an interface")));
     }
     let mut out = Vec::new();
-    let mut names: Vec<Name> = Vec::new();
     let mut visited: Vec<DefId> = Vec::new();
-    collect_interface_fns(iface, item, &mut visited, &mut names, &mut out)?;
+    collect_interface_fns(iface, item, &mut visited, &mut out)?;
     Ok(out)
 }
 
@@ -693,7 +718,6 @@ fn collect_interface_fns<'a>(
     iface: DefId,
     item: &dyn Fn(DefId) -> Option<&'a IfaceItem>,
     visited: &mut Vec<DefId>,
-    names: &mut Vec<Name>,
     out: &mut Vec<DefId>,
 ) -> Result<(), Ice> {
     if visited.contains(&iface) {
@@ -707,16 +731,14 @@ fn collect_interface_fns<'a>(
         return Ok(());
     };
     for &embed in &def.embeds {
-        collect_interface_fns(embed, item, visited, names, out)?;
+        collect_interface_fns(embed, item, visited, out)?;
     }
     for &index in &def.fns {
         let f = DefId::new(iface.module, index);
-        let f_item =
-            item(f).ok_or_else(|| Ice::new(format!("interface function {f:?} unreadable")))?;
-        if !names.contains(&f_item.name) {
-            names.push(f_item.name);
-            out.push(f);
+        if item(f).is_none() {
+            return Err(Ice::new(format!("interface function {f:?} unreadable")));
         }
+        out.push(f);
     }
     Ok(())
 }
@@ -815,6 +837,10 @@ mod tests {
         assert_eq!(
             interface_fns(d(7), &read).unwrap(),
             [d(1), d(3), d(5), d(8)]
+        );
+        assert_eq!(
+            declared_interface_fns(d(7), &read).unwrap(),
+            [d(1), d(3), d(5), d(6), d(8), d(9)]
         );
         assert_eq!(interface_fns(d(4), &read).unwrap(), [d(1), d(5), d(6)]);
         assert_eq!(interface_fns(d(0), &read).unwrap(), [d(1)]);
