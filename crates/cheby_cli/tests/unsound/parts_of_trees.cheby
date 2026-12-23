@@ -1,0 +1,144 @@
+//! A recursion ends when it goes to the elements that `std::list` passes to a
+//! closure, or to a field, and to nothing else that a closure gets (D-3032).
+// unproved: app::low_kid ensures #1
+// unproved: app::unknown_tree ensures #1
+// unproved: app::beside_whole ensures #1
+// unproved: app::beside_accumulator ensures #1
+// unproved: app::beside_grown ensures #1
+// unproved: app::beside_name ensures #1
+// proved: app::first_kid ensures #1
+// proved: app::root ensures #1
+// proved: app::deep ensures #1
+// proved: app::end ensures #1
+// reported: `whole` is called in a contract, so it must terminate
+// reported: `accumulator` is called in a contract, so it must terminate
+// reported: `grown` is called in a contract, so it must terminate
+// reported: `name` is called in a contract, so it must terminate
+// not reported: `fits` is called in a contract, so it must terminate
+// not reported: `linked` is called in a contract, so it must terminate
+// run: low_kid(Tree { value: 1, kids: [Tree { value: 1, kids: [] }] })
+// run: unknown_tree(Tree { value: 0, kids: [] })
+// run: first_kid(Tree { value: 1, kids: [Tree { value: 3, kids: [] }] })
+
+import std::io
+import std::list
+
+type Tree {
+  value: Int,
+  kids: List<Tree>,
+}
+
+type Link {
+  value: Int,
+  next: Option<Link>,
+}
+
+fn fits(t: Tree) -> Bool {
+  t.value > 0 && list::all(t.kids, fn(kid) { fits(kid) })
+}
+
+fn linked(link: Link) -> Bool {
+  link.value > 0
+    && case link.next {
+      Some(next) => linked(next)
+      None => True
+    }
+}
+
+fn root(t: Tree) -> Int
+  requires fits(t)
+  ensures r => r > 0
+{
+  t.value
+}
+
+fn first_kid(t: Tree) -> Int
+  requires fits(t)
+  ensures r => r > 0
+{
+  case t.kids {
+    [kid, ..] => kid.value
+    [] => 1
+  }
+}
+
+fn deep(t: Tree) -> Int
+  requires fits(t)
+  ensures r => r > 0
+{
+  case t.kids {
+    [Tree { kids: [kid, ..], value: _ }, ..] => kid.value
+    _ => 1
+  }
+}
+
+fn end(link: Link) -> Int
+  requires linked(link)
+  ensures r => r > 0
+{
+  case link.next {
+    Some(next) => next.value
+    None => link.value
+  }
+}
+
+fn low_kid(t: Tree) -> Int
+  requires fits(t)
+  ensures r => r > 1
+{
+  case t.kids {
+    [kid, ..] => kid.value
+    [] => 2
+  }
+}
+
+fn unknown_tree(t: Tree) -> Bool
+  ensures r => r && fits(t)
+{
+  True
+}
+
+fn whole(t: Tree) -> Bool {
+  list::all(t.kids, fn(_kid) { !whole(t) })
+}
+
+fn beside_whole(t: Tree) -> Int
+  ensures r => r > 0 || !whole(t) && whole(t)
+{
+  0
+}
+
+fn accumulator(t: Tree) -> Bool {
+  list::fold(t.kids, True, fn(_all, _kid) { !accumulator(t) })
+}
+
+fn beside_accumulator(t: Tree) -> Int
+  ensures r => r > 0 || !accumulator(t) && accumulator(t)
+{
+  0
+}
+
+fn grown(t: Tree) -> Bool {
+  list::all(list::push(t.kids, t), fn(kid) { !grown(kid) })
+}
+
+fn beside_grown(t: Tree) -> Int
+  ensures r => r > 0 || !grown(t) && grown(t)
+{
+  0
+}
+
+fn name(t: Tree) -> Bool {
+  list::all(t.kids, name)
+}
+
+fn beside_name(t: Tree) -> Int
+  ensures r => r > 0 && name(t)
+{
+  0
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

@@ -8,7 +8,8 @@
 //!   `Bytes` the sequence of its bytes (D-2936).
 //! - A type with constructors and a tuple are datatypes, one for each
 //!   instance with its type arguments in place, declared together where
-//!   they refer to each other.
+//!   they refer to each other. One that holds a list of itself and has no
+//!   other end gets an extra constructor there ([`ground`], D-3030).
 //! - `Map`, `Set`, function types, `dyn` types, external types and the type
 //!   parameters of the function being proved are sorts the prover knows
 //!   nothing of. Their values are equal only when the solver can show it.
@@ -22,6 +23,8 @@ use rustc_hash::FxHashMap;
 
 use super::program::Program;
 use super::smt::sym;
+
+mod ground;
 
 /// A construct the encoding does not handle: a value of it is unknown, and
 /// an obligation that needs it is not proved.
@@ -114,6 +117,8 @@ struct SortInfo {
     /// The datatypes its declaration names, by index.
     deps: Vec<usize>,
     datatype: bool,
+    /// The constructor that only the solver has, if it needs one (D-3030).
+    extra: Option<String>,
 }
 
 /// The sorts of one query.
@@ -154,7 +159,7 @@ impl<'p> Sorts<'p> {
     ///
     /// A type that grows through polymorphic recursion.
     pub(crate) fn sort(&mut self, ty: Ty) -> Result<String, Unsupported> {
-        self.index(ty).and_then(|i| {
+        self.known(ty).and_then(|i| {
             self.infos
                 .get(i)
                 .map(|info| info.smt.clone())
@@ -168,12 +173,22 @@ impl<'p> Sorts<'p> {
     ///
     /// As [`Self::sort`].
     pub(crate) fn kind(&mut self, ty: Ty) -> Result<SortKind, Unsupported> {
-        self.index(ty).and_then(|i| {
+        self.known(ty).and_then(|i| {
             self.infos
                 .get(i)
                 .map(|info| info.kind.clone())
                 .ok_or_else(|| Unsupported("a sort out of range".to_owned()))
         })
+    }
+
+    /// The place of `ty`'s sort, declared with all that it names.
+    fn known(&mut self, ty: Ty) -> Result<usize, Unsupported> {
+        let before = self.infos.len();
+        let at = self.index(ty);
+        if self.infos.len() != before {
+            self.ground();
+        }
+        at
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm per kind of type")]
@@ -293,6 +308,7 @@ impl<'p> Sorts<'p> {
             kind,
             deps: Vec::new(),
             datatype,
+            extra: None,
         });
         self.by_ty.insert(ty, at);
         at
@@ -401,7 +417,7 @@ impl<'p> Sorts<'p> {
                     let SortKind::Adt(ctors) = &info.kind else {
                         return "()".to_owned();
                     };
-                    let ctors: Vec<String> = ctors
+                    let mut ctors: Vec<String> = ctors
                         .iter()
                         .map(|ctor| {
                             let mut text = format!("({}", ctor.smt);
@@ -417,6 +433,7 @@ impl<'p> Sorts<'p> {
                             text
                         })
                         .collect();
+                    ctors.extend(info.extra.iter().map(|extra| format!("({extra})")));
                     format!("({})", ctors.join(" "))
                 })
                 .collect();
@@ -431,9 +448,24 @@ impl<'p> Sorts<'p> {
     }
 
     /// The datatypes in groups that refer to each other, each group after
-    /// the ones it refers to (Tarjan's strongly connected components, whose
-    /// order is already the one declarations need).
+    /// the ones it refers to.
     fn groups(&self) -> Vec<Vec<usize>> {
+        self.components()
+            .into_iter()
+            .map(|group| {
+                group
+                    .into_iter()
+                    .filter(|&i| self.infos.get(i).is_some_and(|info| info.datatype))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|group| !group.is_empty())
+            .collect()
+    }
+
+    /// The sorts in groups that refer to each other, each group after the ones
+    /// it refers to (Tarjan's strongly connected components, whose order is
+    /// already the one declarations need).
+    fn components(&self) -> Vec<Vec<usize>> {
         struct Walk<'s> {
             infos: &'s [SortInfo],
             index: Vec<Option<usize>>,
@@ -507,15 +539,6 @@ impl<'p> Sorts<'p> {
             }
         }
         walk.out
-            .into_iter()
-            .map(|group| {
-                group
-                    .into_iter()
-                    .filter(|&i| self.infos.get(i).is_some_and(|info| info.datatype))
-                    .collect::<Vec<_>>()
-            })
-            .filter(|group| !group.is_empty())
-            .collect()
     }
 
     /// The constructor of `ty`'s datatype that is the Cheby constructor

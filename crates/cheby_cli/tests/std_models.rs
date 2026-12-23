@@ -905,8 +905,8 @@ fn a_fold_over_a_list_of_ports_verifies() {
     for target in Target::all() {
         assert_eq!(
             package.run(target),
-            "(523, 523, [0, 1], [2, 3], [3, 0], [4, 5], [])\n\
-             (Some(443), Some(4), Ok(6), 53, 80, 133, [9], Some(1))\n\
+            "(523, 523, [0, 1], [2, 3], [3, 0], [4, 5], [], 102)\n\
+             (Some(443), Some(4), Ok(6), 53, 80, 133, [9], Some(1), 21, Some(2), [79])\n\
              [0, 1]\n",
             "{target:?}"
         );

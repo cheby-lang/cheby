@@ -956,6 +956,13 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3022 | F21: no line rests on the function values of a function that can return them unwrapped through a tail call |
 | D-3023 | F21: each parameter of a function value is compared on its own |
 | D-3024 | F21: `function_values.rs` sends function values along every route |
+| D-3030 | F15: a type that holds a list of itself has one more value in the solver, which is no value of Cheby |
+| D-3031 | F21: the definition of a function has an unknown value where no arm of a `case` gives one |
+| D-3032 | F15: a field, and an element that `std::list` passes to a closure, are smaller parts for a recursion |
+| D-3033 | F15: what a type says of its values holds of the values of the type inside them |
+| D-3034 | F21: an obligation that ends on the limit is asked again with the facts that its goal reaches |
+| D-3035 | F15: a counterexample holds only values that a program can build |
+| D-3036 | F21: the prover's encoding stays version 6 |
 
 ## Open questions
 

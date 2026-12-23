@@ -50,9 +50,11 @@ use cheby_types::thir::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+mod extra;
 mod flows;
 mod models;
 mod pairs;
+mod parts;
 mod values;
 
 use std::rc::Rc;
@@ -459,6 +461,13 @@ pub(crate) struct Encoder<'p> {
     /// The predicate of each type that every value meets.
     valid_preds: FxHashMap<Ty, Option<String>>,
     valid_stack: Vec<Ty>,
+    /// The first type of [`Self::valid_stack`] that the predicate being
+    /// written reads, and the predicates that wait for one (D-3033).
+    valid_open: usize,
+    valid_group: Vec<extra::Predicate>,
+    /// The values that the patterns of one arm take apart as records: no
+    /// condition says that they are of the language (D-3030).
+    apart: Vec<(String, Ty)>,
     /// The body of std that is read in place of a call: what it states is
     /// the call's (D-2935).
     inlined: Option<Inlined>,
@@ -522,7 +531,7 @@ impl Facts {
         }
         for &def in &nodes {
             if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref())
-                && structural(body, def)
+                && structural(program, body, def)
                 // A call of another function of the group may give the parts
                 // back whole.
                 && facts
@@ -690,8 +699,8 @@ pub(crate) fn may_panic_unsaid(program: &Program<'_>, def: DefId) -> bool {
 
 /// Whether `body`, the body of `def`, calls `def` not at all, or ends by the
 /// shape of its arguments.
-pub(crate) fn ends_by_shape(body: &Body, def: DefId) -> bool {
-    !calls_itself(body, def) || structural(body, def)
+pub(crate) fn ends_by_shape(program: &Program<'_>, body: &Body, def: DefId) -> bool {
+    !calls_itself(body, def) || structural(program, body, def)
 }
 
 /// The functions that an expression gives a generic function or a conversion
@@ -821,12 +830,11 @@ pub(crate) fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>)
 
 /// Whether the recursion of `def`, whose body is `body`, ends by the shape
 /// of its arguments (D-2351, D-2889): in some order of its parameters, each
-/// self call passes the first ones as they are, then for the next a part of
-/// it that a pattern took out, a smaller part of a list or of a constructor's
-/// fields. One parameter that shrinks at every call is the usual case. Calls
-/// that shrink different parameters and may grow the others can go on
-/// forever.
-fn structural(body: &Body, def: DefId) -> bool {
+/// self call passes the first ones as they are, then for the next a smaller
+/// part of it ([`parts`]), of a list or of a constructor's fields. One
+/// parameter that shrinks at every call is the usual case. Calls that shrink
+/// different parameters and may grow the others can go on forever.
+fn structural(program: &Program<'_>, body: &Body, def: DefId) -> bool {
     // What gets the function as a value may call it with anything.
     if body.exprs.iter().any(|e| {
         matches!(&e.kind, ExprKind::FnRef { def: of, .. } if *of == def)
@@ -834,41 +842,13 @@ fn structural(body: &Body, def: DefId) -> bool {
     }) {
         return false;
     }
-    let mut origins: Origins = FxHashMap::default();
-    let params: FxHashMap<LocalId, usize> = body
+    let params: parts::Params = body
         .params
         .iter()
         .enumerate()
         .map(|(i, &l)| (l, i))
         .collect();
-    let origin_of = |origins: &Origins, id: ExprId| -> Option<usize> {
-        match body.expr(id).map(|e| &e.kind) {
-            Some(ExprKind::Local(l)) => params.get(l).or_else(|| origins.get(l)).copied(),
-            _ => None,
-        }
-    };
-    // Patterns are visited before the calls that use their bindings, since
-    // a body's expressions come after their parts.
-    for expr in &body.exprs {
-        if let ExprKind::Case { subjects, arms, .. } = &expr.kind {
-            for arm in arms {
-                for (pat, &subject) in arm.pats.iter().zip(subjects.iter()) {
-                    if let Some(from) = origin_of(&origins, subject) {
-                        smaller_bindings(pat, from, false, &mut origins);
-                    }
-                }
-            }
-        }
-        if let ExprKind::Block { stmts, .. } = &expr.kind {
-            for stmt in stmts {
-                if let Stmt::Let { pat, init } | Stmt::LetAssert { pat, init, .. } = stmt
-                    && let Some(from) = origin_of(&origins, *init)
-                {
-                    smaller_bindings(pat, from, false, &mut origins);
-                }
-            }
-        }
-    }
+    let origins = parts::origins(program, body, &params);
     // How each self call changes each parameter.
     let mut calls: Vec<Vec<Change>> = Vec::new();
     for expr in &body.exprs {
@@ -881,15 +861,13 @@ fn structural(body: &Body, def: DefId) -> bool {
             calls.push(
                 args.iter()
                     .enumerate()
-                    .map(|(i, &arg)| match body.expr(arg).map(|e| &e.kind) {
-                        Some(ExprKind::Local(l)) if params.get(l) == Some(&i) => Change::Same,
-                        Some(ExprKind::Local(l))
-                            if !params.contains_key(l) && origins.get(l) == Some(&i) =>
-                        {
-                            Change::Smaller
-                        }
-                        _ => Change::Any,
-                    })
+                    .map(
+                        |(i, &arg)| match parts::part(body, &params, &origins, arg) {
+                            Some((from, false)) if from == i => Change::Same,
+                            Some((from, true)) if from == i => Change::Smaller,
+                            _ => Change::Any,
+                        },
+                    )
                     .collect(),
             );
         }
@@ -1152,6 +1130,9 @@ impl<'p> Encoder<'p> {
             testable: false,
             valid_preds: FxHashMap::default(),
             valid_stack: Vec::new(),
+            valid_open: usize::MAX,
+            valid_group: Vec::new(),
+            apart: Vec::new(),
             inlined: None,
             barred: false,
             inside: FxHashMap::default(),
@@ -1559,6 +1540,7 @@ impl<'p> Encoder<'p> {
             let c = sym("value");
             self.decls.push(format!("(declare-const {c} {sort})"));
             frame.env.insert(local, c.clone());
+            self.of_language(&c, ty);
             value = c;
             value_ty = ty;
         }
@@ -1699,6 +1681,7 @@ impl<'p> Encoder<'p> {
     /// invariant nothing meets has none (D-2960). A type without an invariant
     /// always has one, so that a constant of it is such a value everywhere.
     fn valid(&mut self, term: &str, ty: Ty) {
+        self.of_language(term, ty);
         if let Some(pred) = self.valid_pred(ty) {
             let valid = app(&pred, &[term.to_owned()]);
             if self.def_depth == 0 && self.plainly_valid(ty, &mut Vec::new()) {
@@ -1755,40 +1738,35 @@ impl<'p> Encoder<'p> {
     /// invariants and refined fields, which every construction checks
     /// (D-2335, D-2555). `None` when it says nothing.
     fn valid_pred(&mut self, ty: Ty) -> Option<String> {
-        if let Some(found) = self.valid_preds.get(&ty) {
-            return found.clone();
+        if let Some(found) = self.valid_preds.get(&ty).cloned() {
+            self.valid_reads(found.as_deref());
+            return found;
         }
-        if self.valid_stack.contains(&ty) {
-            return None;
+        let display = self.sorts.display(ty);
+        let name = sym(&format!("valid {display}"));
+        if let Some(at) = self.valid_stack.iter().position(|&t| t == ty) {
+            self.valid_open = self.valid_open.min(at);
+            return Some(name);
         }
         if !self.needs_valid(ty, &mut Vec::new()) {
             self.valid_preds.insert(ty, None);
             return None;
         }
         let sort = self.sorts.sort(ty).ok()?;
-        let name = sym(&format!("valid {}", self.sorts.display(ty)));
-        let x = sym(&format!("valid {}.x", self.sorts.display(ty)));
+        let x = sym(&format!("valid {display}.x"));
+        let depth = self.valid_stack.len();
+        let around = std::mem::replace(&mut self.valid_open, usize::MAX);
         self.valid_stack.push(ty);
-        let body = self.valid_body(ty, &name, &x);
+        let body = self.valid_body(ty, &x);
         self.valid_stack.pop();
-        let Some(body) = body.filter(|b| b != "true") else {
-            self.valid_preds.insert(ty, None);
-            return None;
-        };
-        let keyword = if body.contains(&name) {
-            "define-fun-rec"
-        } else {
-            "define-fun"
-        };
-        self.decls
-            .push(format!("({keyword} {name} (({x} {sort})) Bool {body})"));
-        self.valid_preds.insert(ty, Some(name.clone()));
-        Some(name)
+        let open = std::mem::replace(&mut self.valid_open, around);
+        let found = self.valid_define(name, format!("(({x} {sort}))"), body, depth, open);
+        self.valid_preds.insert(ty, found.clone());
+        found
     }
 
-    /// The body of `ty`'s predicate over `x`; a field of `ty` itself is
-    /// read through `name`.
-    fn valid_body(&mut self, ty: Ty, name: &str, x: &str) -> Option<String> {
+    /// The body of `ty`'s predicate over `x`.
+    fn valid_body(&mut self, ty: Ty, x: &str) -> Option<String> {
         match self.sorts.kind(ty).ok()? {
             SortKind::Int { .. } => {
                 let (lo, hi) = self.range(ty)?;
@@ -1811,12 +1789,7 @@ impl<'p> Encoder<'p> {
                 for ctor in &ctors {
                     let mut inside = Vec::new();
                     for field in &ctor.fields {
-                        let pred = if field.ty == ty {
-                            Some(name.to_owned())
-                        } else {
-                            self.valid_pred(field.ty)
-                        };
-                        if let Some(pred) = pred {
+                        if let Some(pred) = self.valid_pred(field.ty) {
                             inside.push(format!("({pred} ({} {x}))", field.selector));
                         }
                     }
@@ -2656,13 +2629,16 @@ impl<'p> Encoder<'p> {
         ty: Ty,
     ) -> Result<(), Unsupported> {
         let mut binds = Vec::new();
+        self.apart.clear();
         self.match_pat(pat, value, ty, &mut binds)?;
+        self.apart_are_of_language();
         for (local, term, local_ty) in binds {
             let hint = frame
                 .body
                 .local(local)
                 .map_or("x", |l| self.program.text(l.name));
             let bound = self.bind(hint, local_ty, term)?;
+            self.of_language(&bound, local_ty);
             frame.env.insert(local, bound);
         }
         Ok(())
@@ -2692,7 +2668,11 @@ impl<'p> Encoder<'p> {
                 conds.push(eq(value, &lit));
             }
             PatKind::Ctor { ctor, fields } => {
-                conds.push(self.tester(ty, *ctor, value)?);
+                let tester = self.tester(ty, *ctor, value)?;
+                if tester == "true" {
+                    self.apart.push((value.to_owned(), ty));
+                }
+                conds.push(tester);
                 if !fields.is_empty() {
                     let sort = self.sorts.ctor(ty, *ctor)?;
                     for (index, field_pat) in fields {
@@ -2758,9 +2738,12 @@ impl<'p> Encoder<'p> {
             }
             PatKind::Or(alternatives) => {
                 let mut options: Vec<(String, Vec<Bound>)> = Vec::new();
+                // What one alternative takes apart may not be there in another.
+                let apart = self.apart.len();
                 for alternative in alternatives {
                     let mut alt_binds = Vec::new();
                     let alt_conds = self.match_pat(alternative, value, ty, &mut alt_binds)?;
+                    self.apart.truncate(apart);
                     options.push((and(&alt_conds), alt_binds));
                 }
                 conds.push(or(&options
@@ -2807,16 +2790,20 @@ impl<'p> Encoder<'p> {
         frame: &mut Frame<'p>,
         subjects: &[ExprId],
         arms: &'p [thir::Arm],
-        _ty: Ty,
+        ty: Ty,
     ) -> Result<Option<String>, Unsupported> {
         let mut values = Vec::new();
         let mut flows = Vec::new();
+        // Whether a subject may be a value that no arm matches, which only the
+        // solver has (D-3030).
+        let mut open = false;
         for &subject in subjects {
             let Some(value) = self.expr(frame, subject)? else {
                 return Ok(None);
             };
             flows.push(self.flow(frame, subject));
             let subject_ty = self.ty_of(frame, subject)?;
+            open |= self.sorts.holds_extra(subject_ty);
             let value = if self.def_depth == 0 && value.starts_with('(') {
                 self.bind("subject", subject_ty, value)?
             } else {
@@ -2825,8 +2812,8 @@ impl<'p> Encoder<'p> {
             values.push((value, subject_ty));
         }
         // That an arm was not taken. The closed term leaves out an arm that
-        // gives no value, and has the value of another there, so that such an
-        // arm was not taken is something only a run knows.
+        // gives no value, so that such an arm was not taken is something only
+        // a run knows.
         let mut before: Vec<Cond> = Vec::new();
         // For each arm that produces a value, when it is taken, what holds
         // after it, and its value.
@@ -2837,6 +2824,7 @@ impl<'p> Encoder<'p> {
             let scope = self.lets_scope();
             let mut binds = Vec::new();
             let mut conds = Vec::new();
+            self.apart.clear();
             for (pat, flow) in arm.pats.iter().zip(&flows) {
                 self.bind_flows(frame, pat, flow);
             }
@@ -2844,18 +2832,25 @@ impl<'p> Encoder<'p> {
                 let matched = self.match_pat(pat, value, *subject_ty, &mut binds)?;
                 conds.extend(matched);
             }
+            let mut parts = Vec::new();
             for (local, term, local_ty) in binds {
                 let hint = frame
                     .body
                     .local(local)
                     .map_or("x", |l| self.program.text(l.name));
                 let bound = self.bind(hint, local_ty, term)?;
+                parts.push((bound.clone(), local_ty));
                 frame.env.insert(local, bound);
             }
             let matched = and(&conds);
             let save = self.pc.len();
             self.pc.extend(before.iter().cloned());
             self.enter(matched.clone());
+            // The parts are values where the arm matches.
+            self.apart_are_of_language();
+            for (part, part_ty) in parts {
+                self.of_language(&part, part_ty);
+            }
             let mut taken = matched;
             let mut diverged = false;
             if let Some(guard) = arm.guard {
@@ -2905,37 +2900,50 @@ impl<'p> Encoder<'p> {
                 sure: gives,
             });
         }
-        Ok(self.arms_value(results, ends, checked))
+        self.arms_value(results, ends, checked, open, ty)
     }
 
     /// The value of a `case` whose arms give `results`: for each that produces
     /// a value, when it is taken, what holds after it, and its value. `ends`
-    /// says that another arm produces none, and `checked` that an arm checks
-    /// something.
+    /// says that another arm produces none, `checked` that an arm checks
+    /// something, and `open` that a value of the solver may match no arm.
     fn arms_value(
         &mut self,
         results: Vec<(String, String, String)>,
         ends: bool,
         checked: bool,
-    ) -> Option<String> {
-        let (_, _, last) = results.last().cloned()?;
+        open: bool,
+        ty: Ty,
+    ) -> Result<Option<String>, Unsupported> {
+        let Some((last_exit, _, last)) = results.last().cloned() else {
+            return Ok(None);
+        };
+        // A run is in one of the arms. A closed term is one for every value of
+        // the solver, so where no arm gives a value it says so (D-3031).
+        let last = if self.def_depth > 0 && (ends || open) {
+            let none = self.no_value(ty)?;
+            ite(&last_exit, &last, &none)
+        } else {
+            last
+        };
         let value = results
             .iter()
             .rev()
             .skip(1)
             .fold(last, |rest, (exit, _, value)| ite(exit, value, &rest));
         // One of the arms is taken. When one of them never gives a value, or
-        // checks something, the rest is what a run knows once it is here, and
-        // no more than that: the closed term has a value there too.
-        if !ends {
+        // checks something, or a value of the solver matches none, the rest is
+        // what a run knows once it is here, and no more than that: the closed
+        // term has a value there too.
+        if !ends && !open {
             let exits: Vec<String> = results.iter().map(|(e, _, _)| e.clone()).collect();
             self.enter(or(&exits));
         }
-        if ends || checked {
+        if ends || checked || open {
             let after: Vec<String> = results.into_iter().map(|(_, a, _)| a).collect();
             self.assume(or(&after));
         }
-        Some(value)
+        Ok(Some(value))
     }
 
     /// A binary operator.
@@ -3955,6 +3963,7 @@ impl<'p> Encoder<'p> {
         if self.def_depth == 0 {
             // The result of a definition meets its type where the call
             // returns, which only the path knows.
+            self.of_language(&result, ret);
             if let Some(pred) = self.valid_pred(ret) {
                 self.fact(&app(&pred, std::slice::from_ref(&result)));
             }
@@ -4447,7 +4456,9 @@ impl<'p> Encoder<'p> {
         let mut ranges = Vec::new();
         if ends == Some(Ends::Runs) {
             for &param in &params {
-                if !self.plainly_valid(param, &mut Vec::new()) {
+                // The runs that were proved to end have no value that only the
+                // solver has (D-3030).
+                if self.sorts.holds_extra(param) || !self.plainly_valid(param, &mut Vec::new()) {
                     return self.opaque(name, &sorts, &ret_sort);
                 }
                 ranges.push(self.valid_pred(param));
@@ -4466,7 +4477,7 @@ impl<'p> Encoder<'p> {
             (alone, recursive, terminates)
         } else {
             let recursive = own_body.is_some_and(|body| calls_itself(body, def));
-            let terminates = own_body.is_some_and(|body| ends_by_shape(body, def));
+            let terminates = own_body.is_some_and(|body| ends_by_shape(program, body, def));
             (true, recursive, terminates)
         };
         let definable = alone && terminates;
