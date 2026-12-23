@@ -1,0 +1,299 @@
+//! A recursive local function that a contract reaches must end, as one at the top
+//! level must: `verify` proves of a call only what holds once it returns
+//! (D-3057).
+// unproved: app::in_a_clause ensures #2
+// unproved: app::called ensures #2
+// unproved: app::beside ensures #1
+// unproved: app::beside ensures #2
+// unproved: app::around ensures #2
+// unproved: app::through_another ensures #2
+// unproved: app::passed_on ensures #2
+// unproved: app::in_a_measure ensures #1
+// unproved: app::builds ensures #1
+// unproved: app::aliased ensures #1
+// unproved: app::Low meets app::Ranked
+// proved: app::by_shape ensures #1
+// proved: app::by_measure ensures #1
+// proved: app::by_measure ensures #2
+// proved: app::unreached ensures #1
+// reported: `step` runs in a contract, so it must terminate, and its recursion needs a `decreases` clause
+// reported: `inner` runs in a contract, so it must terminate
+// reported: `beside_it` runs in a contract, so it must terminate
+// reported: `outer` runs in a contract, so it must terminate
+// reported: `handed` runs in a contract, so it must terminate
+// reported: `measured` runs in a contract, so it must terminate
+// reported: `of_type` runs in a contract, so it must terminate
+// reported: `of_alias` runs in a contract, so it must terminate
+// reported: `of_pair` runs in a contract, so it must terminate
+// not reported: `walk` runs in a contract
+// not reported: `count` runs in a contract
+// not reported: `free` runs in a contract
+// run: in_a_clause(-5)
+// run: called(-5)
+// run: beside(-5)
+// run: around(-5)
+// run: through_another(-5)
+// run: in_a_measure(-5)
+// run: builds(-5)
+// run: aliased(-5)
+// run: of_low(-5)
+// run: by_shape([1, 2]) + by_measure(3) + unreached(3)
+
+import std::io
+import std::list
+
+fn in_a_clause(n: Int) -> Int
+  ensures r => {
+    fn step(k: Int) -> Int
+      ensures s => s > 0 && s < 0
+    {
+      step(k + 1) + 0
+    }
+    step(r) == 0
+  }
+  ensures r => r > 0
+{
+  n
+}
+
+fn never(n: Int) -> Int
+  ensures r => r > 0 && r < 0
+{
+  fn inner(k: Int) -> Int
+    ensures r => r > 0 && r < 0
+  {
+    inner(k + 1) + 0
+  }
+  inner(n)
+}
+
+fn called(x: Int) -> Int
+  ensures _ => never(x) == 0
+  ensures r => r > 0
+{
+  x
+}
+
+/// The clause of a local function calls one beside it.
+fn beside(x: Int) -> Int {
+  fn beside_it(k: Int) -> Int
+    ensures r => r > 0 && r < 0
+  {
+    beside_it(k + 1) + 0
+  }
+  fn asks(y: Int) -> Int
+    ensures _ => beside_it(y) == 0
+    ensures r => r > 0
+  {
+    y
+  }
+  asks(x)
+}
+
+/// The recursion goes through the function around it.
+fn whole(n: Int) -> Int
+  ensures r => r > 0 && r < 0
+{
+  fn part(k: Int) -> Int {
+    whole(k + 1)
+  }
+  part(n) + 0
+}
+
+fn around(x: Int) -> Int
+  ensures _ => whole(x) == 0
+  ensures r => r > 0
+{
+  x
+}
+
+/// It goes through a local function inside the one that calls itself.
+fn nested(n: Int) -> Int
+  ensures r => r > 0 && r < 0
+{
+  fn outer(k: Int) -> Int
+    ensures r => r > 0 && r < 0
+  {
+    fn within(j: Int) -> Int {
+      outer(j)
+    }
+    within(k) + 0
+  }
+  outer(n)
+}
+
+fn through_another(x: Int) -> Int
+  ensures _ => nested(x) == 0
+  ensures r => r > 0
+{
+  x
+}
+
+/// It goes through a function that takes the local one.
+fn by_value(n: Int) -> List<Int>
+  ensures r => list::length(r) == 1 && list::length(r) == 2
+{
+  fn handed(k: Int) -> List<Int>
+    ensures r => list::length(r) == 1 && list::length(r) == 2
+  {
+    list::flat_map([k], handed)
+  }
+  handed(n)
+}
+
+fn passed_on(x: Int) -> Int
+  ensures _ => list::length(by_value(x)) == 0
+  ensures r => r > 0
+{
+  x
+}
+
+fn in_a_measure(n: Int) -> Int
+  ensures r => r > 0
+  decreases {
+    fn measured(k: Int) -> Int
+      ensures r => r > 0 && r < 0
+    {
+      measured(k + 1) + 0
+    }
+    measured(n)
+  }
+{
+  n
+}
+
+type Held {
+  Held { n: Int },
+}
+  invariant h => {
+    fn of_type(k: Int) -> Int
+      ensures s => s > 0 && s < 0
+    {
+      of_type(k + 1) + 0
+    }
+    of_type(h.n) == 0
+  }
+
+fn builds(n: Int) -> Int
+  ensures r => r > 0
+{
+  let h = Held { n }
+  h.n
+}
+
+type Kept = Int where n => {
+  fn of_alias(k: Int) -> Int
+    ensures s => s > 0 && s < 0
+  {
+    of_alias(k + 1) + 0
+  }
+  of_alias(n) == 0
+}
+
+fn aliased(n: Int) -> Int
+  ensures r => r > 0
+{
+  let k: Kept = n
+  k
+}
+
+interface Ranked {
+  fn rank(a: Self) -> Int
+    ensures r => {
+      fn of_pair(k: Int) -> Int
+        ensures s => s > 0 && s < 0
+      {
+        of_pair(k + 1) + 0
+      }
+      of_pair(r) == 0
+    }
+    ensures r => r > 0
+}
+
+type Low {
+  Low(Int),
+}
+
+fn rank(a: Low) -> Int {
+  let Low(n) = a
+  n
+}
+
+fn ranks<T: Ranked>(a: T) -> Int
+  ensures r => r > 0
+{
+  let r = Ranked::rank(a)
+  r
+}
+
+fn of_low(n: Int) -> Int {
+  ranks(Low(n))
+}
+
+/// The recursion follows the list.
+fn length(xs: List<Int>) -> Int
+  ensures r => r >= 0
+{
+  fn walk(rest: List<Int>, acc: Int) -> Int
+    requires acc >= 0
+    ensures r => r >= acc
+  {
+    case rest {
+      [] => acc
+      [_, ..more] => walk(more, acc + 1)
+    }
+  }
+  walk(xs, 0)
+}
+
+fn by_shape(xs: List<Int>) -> Int
+  ensures _ => length(xs) >= 0
+{
+  1
+}
+
+/// It has a measure.
+fn down(n: Int) -> Int
+  requires n >= 0
+  ensures r => r == 0
+{
+  fn count(k: Int) -> Int
+    requires k >= 0
+    ensures r => r == 0
+    decreases k
+  {
+    case k {
+      0 => 0
+      _ => count(k - 1)
+    }
+  }
+  count(n)
+}
+
+fn by_measure(n: Int) -> Int
+  requires n >= 0
+  ensures _ => down(n) == 0
+  ensures r => r == n
+{
+  n
+}
+
+/// No contract reaches it, so it may run for ever.
+fn unreached(n: Int) -> Int
+  ensures r => r == n
+{
+  fn free(k: Int) -> Int {
+    case k {
+      0 => 0
+      _ => free(k - 1)
+    }
+  }
+  let zero = free(3)
+  assert zero == zero
+  n
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
