@@ -175,7 +175,7 @@ macro_rules! programs {
         // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007, D-3023
         // @decisions: D-2577, D-2994, D-2995, D-2996, D-2999
         // @decisions: D-3030, D-3031, D-3032, D-3033, D-3034, D-3035
-        // @decisions: D-3050, D-3051, D-3053, D-3054
+        // @decisions: D-3050, D-3051, D-3052, D-3053, D-3054
         #[test]
         #[cfg_attr(
             windows,
@@ -233,4 +233,5 @@ programs! {
     promises_in_a_clause
     promises_left_out
     promises_by_other_ways
+    closures_by_name
 }

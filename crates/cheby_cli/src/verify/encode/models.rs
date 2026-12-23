@@ -390,9 +390,23 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// The closure at `at`, whose body is stated where it is written, as what
+    /// a `let` binds: its calls read their results from its body (D-3052).
+    pub(super) fn bound_closure(&self, frame: &Frame<'p>, at: ExprId, span: Span) -> Passed<'p> {
+        Passed {
+            frame: frame.clone(),
+            at,
+            span,
+            given: None,
+            flow: Flow::Known(None),
+            inlined: self.inlined.clone(),
+            stated: Rc::new(Cell::new(true)),
+        }
+    }
+
     /// The value of `f` called with `args` as a closed term: `None` when it has
     /// effects, or needs what the encoding does not state.
-    fn closed(&mut self, f: &Passed<'p>, args: &[(String, Ty)]) -> Option<String> {
+    pub(super) fn closed(&mut self, f: &Passed<'p>, args: &[(String, Ty)]) -> Option<String> {
         let args: Vec<Argument> = args
             .iter()
             .map(|(v, t)| (v.clone(), *t, Flow::Known(None)))

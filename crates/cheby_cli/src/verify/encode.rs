@@ -373,6 +373,8 @@ struct Frame<'b> {
     /// The functions that the parameters of a std function's body stand for,
     /// when the body is read in place of a call (D-2935).
     passed: FxHashMap<LocalId, Rc<Passed<'b>>>,
+    /// The closures that a `let` binds to a name (D-3052).
+    closures: FxHashMap<LocalId, Rc<Passed<'b>>>,
     /// The type arguments of a generic callee's body.
     subst: Vec<Ty>,
     /// In the contract of an interface that a pair is proved to keep, the
@@ -388,6 +390,7 @@ impl<'b> Frame<'b> {
             local_fns: FxHashMap::default(),
             flows: FxHashMap::default(),
             passed: FxHashMap::default(),
+            closures: FxHashMap::default(),
             subst: Vec::new(),
             of_self: None,
         }
@@ -2745,6 +2748,13 @@ impl<'p> Encoder<'p> {
                     self.bind_flows(frame, pat, &flow);
                     let ty = subst(self.program, pat.ty, &frame.subst);
                     self.bind_pat(frame, pat, &value, ty)?;
+                    let made = frame.expr(*init)?;
+                    if let PatKind::Bind(local) = pat.kind
+                        && matches!(made.kind, ExprKind::Closure { .. })
+                    {
+                        let closure = self.bound_closure(frame, *init, made.span);
+                        frame.closures.insert(local, Rc::new(closure));
+                    }
                 }
                 Stmt::Expr(e) => {
                     if self.expr(frame, *e)?.is_none() {
@@ -3809,7 +3819,15 @@ impl<'p> Encoder<'p> {
                 }
                 let flow = self.flow(frame, *target);
                 self.at(Check::Requires(id));
-                self.call_value(&flow, &values, ty, span)
+                let result = self.call_value(&flow, &values, ty, span)?;
+                // What a closure of this body returns, its body says (D-3052).
+                if let Some(result) = &result
+                    && let Some(closure) = local.and_then(|l| frame.closures.get(&l)).cloned()
+                    && let Some(term) = self.closed(&closure, &values)
+                {
+                    self.fact(&eq(result, &term));
+                }
+                Ok(result)
             }
             Callee::Iface { .. } | Callee::Dyn { .. } => {
                 self.interface_call(frame, id, callee, &values, ty, span)
