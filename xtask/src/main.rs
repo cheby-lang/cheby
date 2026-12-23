@@ -77,6 +77,9 @@
 //!   names changed since `--base` and the model's files did not, unless
 //!   `reviewed.toml` records the review; CI runs it (D-2668, D-2712 to
 //!   D-2715; [`model_guard`]).
+//! - `check-playground`: type-checks the playground's compiler against this
+//!   checkout for `wasm32-wasip1`; `nightly.yml` runs it (D-3013;
+//!   [`playground`]).
 //! - `bench-build` (hidden): checks and compiles every function of a
 //!   package on `--jobs` threads and prints the times, the bytes of code
 //!   and the RC operations; `bench-compile` and `check-determinism` run it
@@ -105,6 +108,7 @@ mod junit;
 mod lld;
 mod model_guard;
 mod native_libs;
+mod playground;
 mod sanitize;
 mod test;
 mod tla;
@@ -274,6 +278,9 @@ enum Cmd {
     /// Fail when a Rust function a TLA+ model names changed since a commit and
     /// the model did not, unless the change was reviewed (D-2668, D-2712)
     ModelGuard(model_guard::Args),
+    /// Type-check the playground's compiler against this checkout, for `wasm32-wasip1`
+    /// (D-3013)
+    CheckPlayground(playground::Args),
     /// Check and compile every function of a package and print the front
     /// end's and the back end's times in nanoseconds, the bytes of machine
     /// code and the RC operations of the MIR
@@ -330,6 +337,7 @@ fn main() -> ExitCode {
         Cmd::Sanitize(args) => sanitize::run(&root, &args),
         Cmd::Tla(args) => tla::run(&root, &args),
         Cmd::ModelGuard(args) => model_guard::run(&root, &args),
+        Cmd::CheckPlayground(args) => playground::run(&root, &args),
         Cmd::BenchBuild { jobs, dir } => bench_build(jobs, &dir),
     };
     cache::finish();
