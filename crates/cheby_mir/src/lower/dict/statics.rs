@@ -36,6 +36,7 @@ use cheby_types::thir::{Dict, DictFn};
 
 use super::{FnChecks, IfaceShape, count, normalize, project};
 use crate::ir::{BuiltinDesc, Const, FnKey, LayoutRef, StaticId, StaticKind, StaticObject, StrId};
+use crate::lower::contract::package_fn;
 use crate::lower::{LowerCx, Pending};
 
 /// Builds static objects into a unit's [`Pending`].
@@ -310,14 +311,15 @@ impl Statics<'_, '_> {
         );
         fields.push(self.desc(ty)?);
         for (n, f) in fns.iter().enumerate() {
-            self.cx.defs.replaced(f.def)?;
-            self.pending.request_shim(f.def);
+            let def = package_fn(self.cx, f.def)?;
+            self.cx.defs.replaced(def)?;
+            self.pending.request_shim(def);
             if f.dicts.is_empty() {
-                fields.push(Const::FnValue(f.def));
+                fields.push(Const::FnValue(def));
                 continue;
             }
             let mut captures = Vec::with_capacity(f.dicts.len().saturating_add(1));
-            captures.push(Const::Code(FnKey::ValueShim(f.def)));
+            captures.push(Const::Code(FnKey::ValueShim(def)));
             for d in &f.dicts {
                 captures.push(self.dict(d)?);
             }

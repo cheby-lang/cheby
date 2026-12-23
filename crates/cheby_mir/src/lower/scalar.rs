@@ -31,6 +31,7 @@ use cheby_types::thir::{
 
 use crate::ir::{ArithOp, BitOp, CmpOp, Const, Operand, Rvalue, TagType};
 use crate::lower::body::BodyCx;
+use crate::lower::contract::panics_itself;
 use crate::repr::Repr;
 
 impl BodyCx<'_, '_> {
@@ -90,7 +91,8 @@ impl BodyCx<'_, '_> {
 
     /// `lhs op rhs`, implemented as `imp` says, of type `ty`; `tail`
     /// marks §5.15.2 tail position (the right operand of `&&` and `||`,
-    /// and the call of an overloaded arithmetic operator).
+    /// and the call of an overloaded arithmetic operator). `at` is the
+    /// operation's expression.
     #[expect(
         clippy::too_many_arguments,
         reason = "the operator's parts, as THIR holds them (plan §4.2)"
@@ -102,7 +104,7 @@ impl BodyCx<'_, '_> {
         rhs: ExprId,
         imp: &OpImpl,
         ty: Ty,
-        span: Span,
+        at: ExprId,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
         if let Some(and) = logical(op) {
@@ -114,6 +116,7 @@ impl BodyCx<'_, '_> {
             && self.compares_written(lhs, rhs, operand_ty)?
         {
             let ne = op == BinOpKind::Ne;
+            let span = self.expr_data(at)?.span;
             return self.equality_written(ne, (lhs, rhs), operand_ty, span);
         }
         let Some((l, r)) = self.operands(lhs, rhs, operand_ty)? else {
@@ -128,7 +131,7 @@ impl BodyCx<'_, '_> {
             },
             imp,
             ty,
-            span,
+            at,
             tail,
         )
     }
@@ -156,7 +159,7 @@ impl BodyCx<'_, '_> {
         operand: ExprId,
         imp: &OpImpl,
         ty: Ty,
-        span: Span,
+        at: ExprId,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
         let operand_ty = self.ty(operand)?;
@@ -172,7 +175,7 @@ impl BodyCx<'_, '_> {
                         lhs: Operand::Const(zero(repr)?),
                         rhs: v,
                         repr,
-                        loc: self.location_id(span)?,
+                        loc: self.location_id(self.expr_data(at)?.span)?,
                     }
                 } else if is_float(repr) {
                     Rvalue::FloatNeg { value: v, repr }
@@ -185,7 +188,7 @@ impl BodyCx<'_, '_> {
                 let l = self.define(repr, value)?;
                 Ok(Some(Operand::Local(l)))
             }
-            OpImpl::Call(callee) => self.call_op(callee, vec![(v, operand_ty)], ty, span, tail),
+            OpImpl::Call(callee) => self.call_op(callee, vec![(v, operand_ty)], ty, at, tail),
         }
     }
 
@@ -216,26 +219,29 @@ impl BodyCx<'_, '_> {
 
     /// `op` (not `&&` or `||`) on operands already evaluated, giving a
     /// value of type `ty`. `tail` applies to the call of an overloaded
-    /// arithmetic operator only.
+    /// arithmetic operator only. `at` is the operation's expression.
     pub(super) fn apply_binary(
         &mut self,
         op: BinOpKind,
         operands: BinaryOperands,
         imp: &OpImpl,
         ty: Ty,
-        span: Span,
+        at: ExprId,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
         match imp {
-            OpImpl::Builtin => self.builtin_binary(op, operands, span).map(Some),
+            OpImpl::Builtin => {
+                let span = self.expr_data(at)?.span;
+                self.builtin_binary(op, operands, span).map(Some)
+            }
             OpImpl::Call(callee) => {
                 let BinaryOperands { lhs, rhs, ty: oty } = operands;
                 let args = vec![(lhs, oty), (rhs, oty)];
                 let Some(test) = order_test(op) else {
-                    return self.call_op(callee, args, ty, span, tail);
+                    return self.call_op(callee, args, ty, at, tail);
                 };
                 // `compare(a, b)` and a test of its `Order` (§5.4.4).
-                let Some(order) = self.call_op(callee, args, Ty::ORDER, span, false)? else {
+                let Some(order) = self.call_op(callee, args, Ty::ORDER, at, false)? else {
                     return Ok(None);
                 };
                 let tag = self.define(
@@ -420,15 +426,20 @@ impl BodyCx<'_, '_> {
 
     /// A call of an operator's function (`OpImpl::Call`) on arguments
     /// already evaluated, each in its type's representation, giving a
-    /// value of type `ret_ty`; a tail call in tail position.
+    /// value of type `ret_ty`; a tail call in tail position. The function's
+    /// `requires` clauses are checked at the operation `at`, as at a call by
+    /// name, unless they are proved (D-2953). Those of std's operators, the
+    /// `div` and `rem` of `BigInt`, are not: the functions panic on their own
+    /// there, with the operator's message (D-2787).
     fn call_op(
         &mut self,
         callee: &ThirCallee,
         args: Vec<(Operand, Ty)>,
         ret_ty: Ty,
-        span: Span,
+        at: ExprId,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
+        let span = self.expr_data(at)?.span;
         match callee {
             ThirCallee::Fn { def, dicts, .. } => {
                 let Some(dict_ops) = self.call_dicts(dicts, span)? else {
@@ -447,6 +458,9 @@ impl BodyCx<'_, '_> {
                 for ((op, ty), &repr) in args.into_iter().zip(want) {
                     let from = self.repr_of(ty);
                     ops.push(self.to_repr(op, from, repr, ty)?);
+                }
+                if !self.proves_call(at) && !panics_itself(self.cx, *def)? {
+                    self.check_requires(*def, &dict_ops, &ops, span)?;
                 }
                 self.call_fn(*def, dict_ops, ops, ret_ty, tail)
             }

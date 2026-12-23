@@ -473,10 +473,9 @@ fn main() {
 }
 
 /// A measure that does not shrink is disproved, a function that a contract
-/// calls must terminate, and a function with a `requires` clause cannot be
-/// a value, not even for `list::map` (D-2350, D-2351, D-2543, D-2851,
-/// D-2943).
-// @decisions: D-2350, D-2351, D-2543, D-2851, D-2943
+/// calls must terminate, and a local function with a `requires` clause cannot
+/// be a value (D-2350, D-2351, D-2543, D-2851).
+// @decisions: D-2350, D-2351, D-2543, D-2851
 #[test]
 fn termination_and_function_values_follow_the_rules_of_verified_modules() {
     let main = "//! Rules.
@@ -506,13 +505,12 @@ fn guarded(n: Int) -> Int
   n
 }
 
-fn half(n: Int) -> Int
-  requires n % 2 == 0
-{
-  n / 2
-}
-
 fn halves(items: List<Int>) -> List<Int> {
+  fn half(n: Int) -> Int
+    requires n % 2 == 0
+  {
+    n / 2
+  }
   list::map(items, half)
 }
 
@@ -1905,4 +1903,358 @@ fn a_function_value_that_leaves_a_verified_module_stays_wrapped() {
             .contains("app::ports::kept wrapper #1 ")
     );
     expect_wrapped(&package);
+}
+
+/// The module of `a_verified_function_checks_its_clauses_as_a_value`.
+const SHARES: &str = "//! Shares.
+
+/// Each part of `total` split in `parts`.
+pub fn share(total: Int, parts: Int) -> Int
+  requires parts > 0
+{
+  total / parts
+}
+
+pub exposed type Pot {
+  Pot(Int),
+}
+
+/// The pot's coins in groups of `n`.
+pub fn add(a: Pot, b: Pot) -> Pot
+  requires size(b) > 0
+{
+  let Pot(coins) = a
+  Pot(coins / size(b))
+}
+
+pub fn size(pot: Pot) -> Int {
+  let Pot(coins) = pot
+  coins
+}
+
+/// These promise what holds only under their clauses.
+pub fn neg(pot: Pot) -> Pot
+  requires size(pot) > 0
+  ensures owed => size(owed) < 0
+{
+  Pot(-size(pot))
+}
+
+pub fn compare(a: Pot, b: Pot) -> Order
+  requires size(a) > 0
+  ensures _ => size(a) > 0
+{
+  case size(a) < size(b) {
+    True => Less
+    False => Greater
+  }
+}
+
+pub type Parts = Int where n => n > 0
+
+pub fn kept(parts: Parts) -> Int
+  ensures n => n > 0
+{
+  parts
+}
+
+pub fn first(all: List<Parts>) -> Int
+  ensures n => n > 0
+{
+  case all {
+    [n, ..] => n
+    [] => 1
+  }
+}
+
+/// Its functions ask for less than those of `Pot` do.
+pub interface Split {
+  fn split(value: Self) -> Int
+  fn parted(value: Self, parts: Int) -> Int
+}
+
+pub fn split(pot: Pot) -> Int
+  requires size(pot) > 0
+  ensures n => n > 0
+{
+  size(pot)
+}
+
+pub fn parted(pot: Pot, parts: Parts) -> Int
+  ensures n => n > 0
+{
+  let _ = pot
+  parts
+}
+";
+
+/// Every way that the unproved `main` reaches a function of `shares` with
+/// arguments that its proof excludes.
+const SHARES_MAIN: &str = "//! Calls what is proved.
+
+import std::fiber
+import std::io
+import std::list
+import std::ops
+import std::string
+
+import app::shares
+
+type Splitter {
+  split: fn(Int, Int) -> Int,
+}
+
+fn attempt(f: fn() -> Int) {
+  let line = case fiber::scope(fn(_) { f() }) {
+    Ok(value) => \"returned {value}\"
+    Err(failure) => string::replace(fiber::show(failure), \"\\n\", \";\")
+  }
+  io::println(line)
+}
+
+fn sum<T: ops::Add>(a: T, b: T) -> T {
+  a + b
+}
+
+fn split<T: shares::Split>(value: T) -> Int {
+  shares::Split::split(value)
+}
+
+fn parted<T: shares::Split>(value: T, parts: Int) -> Int {
+  shares::Split::parted(value, parts)
+}
+
+fn main() {
+  let none = list::length::<Int>([])
+  attempt(fn() { shares::share(12, none) })
+  attempt(fn() {
+    let f = shares::share
+    f(12, none)
+  })
+  attempt(fn() { list::fold([none], 12, shares::share) })
+  attempt(fn() {
+    let splitter = Splitter { split: shares::share }
+    (splitter.split)(12, none)
+  })
+  attempt(fn() { shares::size(shares::Pot(12) + shares::Pot(none)) })
+  attempt(fn() { shares::size(sum(shares::Pot(12), shares::Pot(none))) })
+  let empty = shares::Pot(none)
+  attempt(fn() { shares::size(-empty) })
+  attempt(fn() {
+    case empty < empty {
+      True => 1
+      False => 0
+    }
+  })
+  attempt(fn() {
+    let f = shares::kept
+    f(none)
+  })
+  attempt(fn() { list::sum(list::map([none], shares::kept), 0) })
+  attempt(fn() { list::sum(list::map([[none]], shares::first), 0) })
+  attempt(fn() { split(empty) })
+  attempt(fn() { parted(empty, none) })
+  attempt(fn() {
+    let held: dyn shares::Split = empty
+    shares::Split::split(held)
+  })
+  attempt(fn() {
+    let held: dyn shares::Split = empty
+    shares::Split::parted(held, none)
+  })
+}
+";
+
+/// What `main` prints, on each target and in both profiles.
+fn expect_clauses_checked(package: &Package) {
+    let failed = |at: &str, text: &str| {
+        format!("panicked at {at}:;precondition failed: {text};  left: 0; right: 0\n")
+    };
+    let expected = [
+        failed("src/main.cheby:37:18", "parts > 0"),
+        failed("src/main.cheby:39:13", "parts > 0"),
+        failed("src/main.cheby:42:41", "parts > 0"),
+        failed("src/main.cheby:44:38", "parts > 0"),
+        failed("src/main.cheby:47:31", "size(b) > 0"),
+        failed("src/shares.cheby:16:12", "size(b) > 0"),
+        failed("src/main.cheby:50:31", "size(pot) > 0"),
+        failed("src/main.cheby:52:10", "size(a) > 0"),
+        failed("src/main.cheby:58:13", "Parts: n > 0"),
+        failed("src/main.cheby:61:46", "Parts: n > 0"),
+        failed("src/main.cheby:62:48", "Parts: n > 0").replace('\n', "; value: element 0 of all\n"),
+        // Through a bound, then through a `dyn` value.
+        failed("src/shares.cheby:69:12", "size(pot) > 0"),
+        failed("src/shares.cheby:75:32", "Parts: n > 0"),
+        failed("src/shares.cheby:69:12", "size(pot) > 0"),
+        failed("src/shares.cheby:75:32", "Parts: n > 0"),
+    ]
+    .concat();
+    for args in [
+        ["run", "--target", "native"].as_slice(),
+        &["run", "--target", "native", "--release"],
+        &["run", "--target", "js"],
+        &["run", "--target", "js", "--release"],
+    ] {
+        let out = package.cheby(args, &[], None);
+        assert_eq!(out.status, Some(0), "{args:?}: {}", out.stderr);
+        assert_eq!(out.stdout, expected, "{args:?}");
+    }
+}
+
+/// A proof of a function's body relies on its `requires` clauses, and builds
+/// leave out the checks that it proved. So every call from code that nothing
+/// proved checks the clauses and the refined aliases of the parameters: by name,
+/// through a function value, as an operator, through a bound and through a
+/// `dyn` value, on each target and in both profiles, with a `cheby.proofs` in
+/// place as without one.
+// @decisions: D-2950, D-2952, D-2953, D-2882
+#[test]
+fn a_verified_function_checks_its_clauses_as_a_value() {
+    let package = package(
+        "\n[verify]\nmodules = [\"app::shares\"]\n",
+        &[("main.cheby", SHARES_MAIN), ("shares.cheby", SHARES)],
+    );
+    expect_clauses_checked(&package);
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    let proofs = package.text("cheby.proofs");
+    for line in [
+        "app::shares::share division #1 ",
+        "app::shares::add division #1 ",
+        "app::shares::neg ensures #1 ",
+        "app::shares::compare ensures #1 ",
+        "app::shares::kept ensures #1 ",
+        "app::shares::first ensures #1 ",
+        "app::shares::split ensures #1 ",
+        "app::shares::parted ensures #1 ",
+    ] {
+        assert!(proofs.contains(line), "{proofs}");
+    }
+    expect_clauses_checked(&package);
+}
+
+/// A module that names functions with `requires` clauses as values.
+const VALUES: &str = "//! Function values in a verified module.
+
+import std::list
+
+type Natural = Int where n => n >= 0
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+fn apply(f: fn(Natural) -> Int, n: Natural) -> Int {
+  f(n)
+}
+
+fn total(n: Int) -> Int
+  requires n == n
+{
+  n
+}
+
+fn kept(n: Natural) -> Int {
+  apply(half, n)
+}
+
+fn holds(items: List<Int>) -> List<Int> {
+  list::map(items, total)
+}
+
+fn halves(items: List<Int>) -> List<Int> {
+  list::map(items, half)
+}
+
+type Coin {
+  cents: Int,
+}
+
+fn show(coin: Coin) -> String
+  requires coin.cents < 100
+{
+  let _ = coin
+  \"a coin\"
+}
+
+/// A call by name, which has a line.
+fn direct() -> Int {
+  half(4)
+}
+
+fn label(coin: Coin) -> String {
+  \"{coin}\"
+}
+
+fn shown(coin: Coin) -> dyn Show {
+  coin
+}
+
+fn main() {
+  let _ = kept(4)
+  let _ = holds([1])
+  let _ = halves([2])
+  let coin = Coin { cents: 5 }
+  let _ = label(coin)
+  let _ = shown(coin)
+  let _ = direct()
+}
+";
+
+/// A verified module may name a function with `requires` clauses as a value.
+/// Its clauses are proved for every argument, or for those that the refined
+/// function type it crosses allows, and are reported where they can fail. So
+/// are those of an interpolated value's `show` and of a function that a
+/// package holds. No line stands for any of these checks, whatever the solver
+/// says, so no build leaves one out.
+// @decisions: D-2956, D-2350, D-2546
+#[test]
+fn a_function_with_clauses_is_proved_as_a_value() {
+    let package = package(VERIFIED, &[("main.cheby", VALUES)]);
+    #[cfg(unix)]
+    {
+        let _ = Credulous::new().verify(&package, &[]);
+        let proofs = package.text("cheby.proofs");
+        assert!(proofs.contains("app::direct requires #1 "), "{proofs}");
+        // The line of `kept` is that of the argument `n` of its call.
+        for kept in [
+            "kept requires #2",
+            "holds requires",
+            "halves requires",
+            "label requires",
+            "shown requires",
+        ] {
+            assert!(!proofs.contains(kept), "{proofs}");
+        }
+        let out = package.cheby(&["run"], &[], None);
+        assert_eq!(out.status, Some(0), "{}", out.stderr);
+        std::fs::remove_file(package.path().join("cheby.proofs")).unwrap();
+    }
+    let Some((status, stdout, stderr)) = prove(&package) else {
+        return;
+    };
+    assert_eq!(status, Some(1), "{stdout}{stderr}");
+    for (expected, at) in [
+        (
+            // An element of the list is the model's, so no run is shown (D-2958).
+            "error[E0091]: a precondition of `half` may fail: `n >= 0`\n",
+            "src/main.cheby:32:20",
+        ),
+        (
+            "a precondition of `show` may fail: `coin.cents < 100`\n",
+            "src/main.cheby:52:5",
+        ),
+        (
+            "error[E0091]: a precondition of `show` may fail in a call through `Show`\n",
+            "src/main.cheby:56:3",
+        ),
+    ] {
+        let place = format!("{expected}  --> {at}\n");
+        assert!(stderr.contains(&place), "{place}{stderr}");
+    }
+    assert_eq!(stderr.matches("error[").count(), 3, "{stderr}");
 }

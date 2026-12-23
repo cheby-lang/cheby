@@ -10,8 +10,9 @@
 //! `list::combinations` and `function::iterate`, and `expect` on `None` or
 //! `Err`, with the caller's message. A call of a function that the compiler
 //! swaps for its call-site constructor still checks the clause, at the path
-//! that names it. An operator and a call through a function value check
-//! no clause, and panic as before (§11.9).
+//! that names it, and so does each call of such a function's value. An
+//! operator on `Int` or `BigInt` checks no clause, and panics as before
+//! (§11.9).
 
 import std::bigint
 import std::function

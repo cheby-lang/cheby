@@ -30,7 +30,8 @@ use cheby_iface::{
     Capability, ConstSig, ContractSig, CtorFields, CtorSig, DefId, DefIndex, DefKind, FnSig,
     GenericParam, Generics, Ice, IfaceItem, IndexVec, InterfaceCheck, InterfaceDef, InterfaceFnSig,
     InvariantSig, ItemSig, JsKernel, ModuleInterface, Name, PackageId, ParamIdx, ParamSig,
-    RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, interface_hash, sym,
+    RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, checked_fn,
+    interface_hash, sym,
 };
 use cheby_resolve::{ItemDef, Res, check_name};
 use cheby_syntax::SyntaxKind;
@@ -153,7 +154,18 @@ impl<'a> SigCx<'a> {
             if sig.has_error(self.input) {
                 return Ok(ItemSig::Error);
             }
-            return Ok(ItemSig::Fn(check_fn_sig(sig.generics, sig.params.into())));
+            let check = check_fn_sig(sig.generics, sig.params.into());
+            // The function that checks the clauses, then calls the function,
+            // returns its result (D-2952).
+            let calls = checked_fn(self.input.globals.names.get(item.name)).is_some();
+            return Ok(ItemSig::Fn(if calls {
+                FnSig {
+                    ret: sig.ret,
+                    ..check
+                }
+            } else {
+                check
+            }));
         }
         if let Some(f) = InterfaceFn::cast(node) {
             return self.interface_check_sig(item, f);

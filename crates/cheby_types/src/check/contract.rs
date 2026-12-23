@@ -18,7 +18,7 @@
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
     CtorFields, DefId, DefIndex, DefKind, Ice, InterfaceCheck, ItemSig, ModuleId, ModuleInterface,
-    Ty, Vis, sym,
+    Ty, Vis, checked_fn, sym,
 };
 use cheby_resolve::{ItemDef, Res};
 use cheby_syntax::SyntaxKind;
@@ -643,30 +643,27 @@ pub(crate) fn has_requires_item(input: &TypesInput<'_>, index: DefIndex) -> Resu
         .any(|other| other.kind == DefKind::Check && other.node == item.node))
 }
 
-/// The check of the `requires` clauses of the function `index`, whose
-/// checked `body` holds them (D-2622): the same body, whose clauses MIR
-/// lowering turns into a function that returns the message of the clause
-/// that fails, or `""`. `None` without `requires` clauses.
-pub(crate) fn requires_check(
+/// The functions made for the `requires` clauses of the function `index`,
+/// whose checked `body` holds them: none without clauses.
+///
+/// - Their check (D-2622): the same body, whose clauses MIR lowering turns
+///   into a function that returns the message of the clause that fails, or
+///   `""`.
+/// - The function that the packages of interfaces hold (D-2952): the same
+///   body again, whose clauses lowering turns into checks that panic, before
+///   a tail call of the function.
+pub(crate) fn requires_checks(
     input: &TypesInput<'_>,
     index: DefIndex,
     item: &ItemDef,
     body: Option<&Body>,
-) -> Result<Option<Box<thir::FnDef>>, Ice> {
+) -> Result<Vec<thir::FnDef>, Ice> {
     let Some(body) = body else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     if !has_requires_item(input, index)? {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let check = input
-        .resolved
-        .items
-        .iter_enumerated()
-        .find_map(|(check, other)| {
-            (other.kind == DefKind::Check && other.node == item.node).then_some(check)
-        })
-        .ok_or_else(|| Ice::new("a function's `requires` clauses without their check"))?;
     // The check holds the `requires` clauses alone: the function checks
     // its `ensures` clauses itself.
     let mut body = body.clone();
@@ -678,17 +675,30 @@ pub(crate) fn requires_check(
         contract.ensures = Box::default();
         contract.ret = None;
     }
-    Ok(Some(Box::new(thir::FnDef {
-        def: input.def_id(check),
-        span: item.name_span,
-        native_external: None,
-        js_external: None,
-        body: Some(body),
-        entry: None,
-        requires_check: None,
-        foreign_checks: None,
-        check_of: Some(thir::CheckOf::Requires(input.def_id(index))),
-    })))
+    let of = input.def_id(index);
+    Ok(input
+        .resolved
+        .items
+        .iter_enumerated()
+        .filter(|(_, other)| other.kind == DefKind::Check && other.node == item.node)
+        .map(|(made, other)| thir::FnDef {
+            def: input.def_id(made),
+            span: item.name_span,
+            native_external: None,
+            js_external: None,
+            body: Some(body.clone()),
+            entry: None,
+            requires_checks: Vec::new(),
+            foreign_checks: None,
+            check_of: Some(
+                if checked_fn(input.globals.names.get(other.name)).is_some() {
+                    thir::CheckOf::Checked(of)
+                } else {
+                    thir::CheckOf::Requires(of)
+                },
+            ),
+        })
+        .collect())
 }
 
 /// The `ensures` clauses and the refined return type of a function with
@@ -857,7 +867,7 @@ pub(crate) fn check_invariant(
             js_external: None,
             body: Some(body),
             entry: None,
-            requires_check: None,
+            requires_checks: Vec::new(),
             foreign_checks: None,
             check_of: Some(thir::CheckOf::Invariant(ctors)),
         })),
@@ -1037,7 +1047,7 @@ fn check_refinement(
             js_external: None,
             body: Some(body),
             entry: None,
-            requires_check: None,
+            requires_checks: Vec::new(),
             foreign_checks: None,
             check_of: Some(thir::CheckOf::Refinement(input.def_id(alias_index))),
         })),
@@ -1172,7 +1182,7 @@ fn check_interface(
             js_external: None,
             body: Some(body),
             entry: None,
-            requires_check: None,
+            requires_checks: Vec::new(),
             foreign_checks: None,
             check_of: Some(of),
         })

@@ -1,0 +1,20 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2950
+//! A clause that fails in a call through a function value panics where the
+//! function is named, not where the value is called (§11.9).
+
+import std::io
+import std::list
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+fn main() {
+  let sums = list::map([8, -2], half)
+  io::println("{sums:?}")
+}

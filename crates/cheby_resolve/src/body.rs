@@ -7,7 +7,7 @@
 use cheby_diag::{Diagnostic, Span, TextRange, TextSize, codes};
 use cheby_iface::{
     DefId, DefIndex, DefKind, Ice, InterfaceCheck, Name, Namespace, ParamIdx, Ty, TyInterner,
-    TyKind,
+    TyKind, Vis,
 };
 use cheby_syntax::ast::{
     Arg, AstNode, AstToken, Block, CaseArmKind, ContractClause, CtorPatFields, Expr, FieldPatEntry,
@@ -210,10 +210,10 @@ fn interface_checks(
 /// (D-2523, D-2719), once every path of the signatures is resolved: a
 /// function whose parameter types name a refined alias, directly or
 /// through other aliases, gets the check of a `requires` clause,
-/// `<fn>$requires`, if its clauses did not give it one, and a type whose
-/// field types name one gets the check of every construction,
-/// `<Type>$invariant`, if its invariant did not give it one. They follow
-/// the module's other items. An `@external` function without clauses gets
+/// `<fn>$requires`, with the `<fn>$checked` of D-2952, if its clauses did
+/// not give it one, and a type whose field types name one gets the check of
+/// every construction, `<Type>$invariant`, if its invariant did not give it
+/// one. They follow the module's other items. An `@external` function without clauses gets
 /// a body of its parameters alone, as one with clauses has (D-2622), when
 /// a parameter type or its return type names one, inside a function type
 /// too (D-2769, D-2899).
@@ -231,7 +231,7 @@ fn refinement_checks(
         let Some(node) = input.tree.node(item.node).and_then(Item::cast) else {
             continue;
         };
-        let (keyword, vis) = match node {
+        let (keywords, vis): (&[&str], _) = match node {
             Item::Fn(f) => {
                 let has_requires = f
                     .contract()
@@ -269,7 +269,7 @@ fn refinement_checks(
                 if has_requires || !refined_params {
                     continue;
                 }
-                ("requires", item.vis)
+                (crate::items::clause_checks(input.package), item.vis)
             }
             Item::Type(t) => {
                 if t.invariant().is_some() || t.body().is_none() {
@@ -299,15 +299,30 @@ fn refinement_checks(
                 }
                 // Private to the package unless the type is `exposed`, as an
                 // invariant's check is (D-2337, D-2622).
-                let vis = if item.vis == cheby_iface::Vis::Pub && !t.is_exposed() {
-                    cheby_iface::Vis::Package
+                let vis = if item.vis == Vis::Pub && !t.is_exposed() {
+                    Vis::Package
                 } else {
                     item.vis
                 };
-                ("invariant", vis)
+                (&["invariant"], vis)
             }
             Item::Const(_) | Item::Alias(_) | Item::Interface(_) | Item::Test(_) => continue,
         };
+        push_checks(input, module, &item, keywords, vis)?;
+    }
+    Ok(())
+}
+
+/// The checks named by `keywords` of the function or type `item`, after the
+/// module's other items.
+fn push_checks(
+    input: &ResolveInput<'_>,
+    module: &mut ResolvedModule,
+    item: &crate::ItemDef,
+    keywords: &[&str],
+    vis: Vis,
+) -> Result<(), Ice> {
+    for &keyword in keywords {
         let name = input.globals.names.intern(&crate::check_name(
             input.globals.names.get(item.name),
             keyword,

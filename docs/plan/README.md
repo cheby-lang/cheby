@@ -901,10 +901,18 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2936 | F15: the contents of a `Map` and a `Set` are unknown functions of the value, and `Bytes` is a sequence; no order is known |
 | D-2937 | F15: the invariant of a fold is the refined alias of its accumulator, proved of the first one and of each result |
 | D-2940 | F15: every model of the prover has a differential case on native and JS, and a pinned digest of the function's source |
-| D-2943 | F15: a function with `requires` clauses stays no value, also where a modelled function would take it |
 | D-2944 | F15: at the strict level the report names the std functions without a model that are assumed not to overflow |
 | D-2945 | F15: the prover's encoding is version 4, so older lines of `cheby.proofs` are stale |
 | D-2946 | F15: what has no model in the prover, such as `int::pow`, `list::sum` and the order after `list::sort` |
+| D-2950 | F26: the value of a function with `requires` clauses checks them at each call, located where it is named |
+| D-2951 | F26: the value of a local function does so too, in place |
+| D-2952 | F26: the package of an interface holds `<function>$checked` for a function with clauses |
+| D-2953 | F26: operators and interpolated values check the clauses of the function they call |
+| D-2954 | F26: `option::expect` and std's other call-site functions check their clauses as values |
+| D-2955 | F26: in the REPL, a function with clauses never takes over the callers of another |
+| D-2956 | F26: the prover proves the clauses of a function named as a value, and no proof leaves out the check |
+| D-2957 | F26: only a check inside a check inside a check skips clauses, and the numbers' `/` and `%` panic on their own |
+| D-2958 | F15 and F26: a top-level function with `requires` clauses may go to a modelled function of std, which proves them for the arguments it passes |
 
 ## Open questions
 

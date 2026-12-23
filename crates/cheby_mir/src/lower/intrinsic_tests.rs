@@ -193,7 +193,7 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         js_external: None,
         body: None,
         entry: None,
-        requires_check: None,
+        requires_checks: Vec::new(),
         foreign_checks: None,
         check_of: None,
     };

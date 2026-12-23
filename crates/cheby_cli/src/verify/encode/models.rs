@@ -263,9 +263,8 @@ impl<'p> Encoder<'p> {
         {
             return Ok(Some(Rc::clone(found)));
         }
-        if let ExprKind::FnRef { def, .. } = &expr.kind {
-            let contract = program.requires_of(*def).map(|(_, c)| c);
-            self.requires_value(program.short_name(*def), contract, expr.span);
+        if let ExprKind::FnRef { .. } = &expr.kind {
+            // Its clauses are proved at the model's calls (D-2958).
         } else if let ExprKind::Local(local) | ExprKind::SelfRef { local } = &expr.kind
             && let Some(local_fn) = frame.local_fns.get(local).copied()
         {
@@ -374,8 +373,6 @@ impl<'p> Encoder<'p> {
                         ));
                     }
                 }
-                let contract = self.program.requires_of(def).map(|(_, c)| c);
-                self.barred = has_requires(contract);
                 self.call_named(def, &ty_args, &values, *ret, f.span, Some(&frame))
             }
             Function::Local(local_fn) => {

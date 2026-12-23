@@ -3,8 +3,8 @@ property failed after 1 case, shrunk in 59 runs
   command 1 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_tail_call.cheby:49:3, list 1: Nil
   command 2 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_tail_call.cheby:49:3, list 2: Nil
   switch at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_tail_call.cheby:30:22 in channel::send: fiber 3 acts (spawned at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_tail_call.cheby:49:3)
-panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_tail_call.cheby:48:16:
-the system: two commands at once
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_tail_call.cheby:49:45:
+division by zero
 seed: 0  replay: AQEH7JDp5tzZkw7J-efxtdafBwABAAEABQAAAAAB
 backtrace:
   <no frames: tail calls replaced perform's frames>

@@ -42,6 +42,17 @@ fn mapped_named(ports: List<Port>) -> List<Natural> {
   list::map(ports, next)
 }
 
+fn before(n: Int) -> Int
+  requires n >= 1
+  ensures r => r >= 0
+{
+  n - 1
+}
+
+fn mapped_requires(ports: List<Port>) -> List<Natural> {
+  list::map(ports, before)
+}
+
 fn positive(numbers: List<Int>) -> List<Natural> {
   list::filter(numbers, fn(n) { n >= 0 })
 }
@@ -124,4 +135,6 @@ fn main() {
   )
   io::println("{shown:?}")
   io::println("{more:?}")
+  let named = mapped_requires([1, 2])
+  io::println("{named:?}")
 }

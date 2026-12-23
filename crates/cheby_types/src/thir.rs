@@ -88,10 +88,11 @@ pub struct FnDef {
     /// entry, D-137, D-448): what the entry thunk needs that only the
     /// checker can resolve.
     pub entry: Option<EntryInfo>,
-    /// The check of the function's `requires` clauses (D-2622), which
-    /// [`crate::check_bodies`] moves into [`Module::fns`]: always `None`
-    /// there.
-    pub requires_check: Option<Box<FnDef>>,
+    /// The functions made for the function's `requires` clauses: their check
+    /// (D-2622), and the function that checks them and calls it (D-2952).
+    /// [`crate::check_bodies`] moves them into [`Module::fns`]: always
+    /// empty there.
+    pub requires_checks: Vec<FnDef>,
     /// For a function with an `@external`, its `ensures` clauses, the
     /// refined aliases of its return type and the function types with refined
     /// aliases of its parameters: a body whose value is an
@@ -112,6 +113,11 @@ pub struct FnDef {
 pub enum CheckOf {
     /// The `requires` clauses of this function, which its callers call.
     Requires(DefId),
+    /// The same clauses, before a call of this function, which the packages
+    /// of interfaces hold in its place (D-2952): a function with the
+    /// function's own signature that panics at the clause that fails, and
+    /// else tail-calls the function. Its body is that of the check.
+    Checked(DefId),
     /// The invariant of the type of these constructors, which each
     /// construction calls.
     Invariant(Box<[DefId]>),

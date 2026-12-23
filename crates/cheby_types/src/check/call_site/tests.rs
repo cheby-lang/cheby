@@ -632,15 +632,15 @@ fn value() -> fn(String) -> Int {
 "#;
 
 /// A call by name of a call-site function with `requires` clauses is
-/// listed with the function it names, so lowering checks the clauses; a
-/// mention as a value is not (D-2331, D-2787).
+/// listed with the function it names, so lowering checks the clauses, and so
+/// is the call that a mention as a value makes (D-2787, D-2954).
 #[test]
 fn a_call_by_name_keeps_the_clauses_of_the_written_function() {
     let b = build_with_std(&[("checked", STD_CHECKED)], &[("", CHECKED_CALLS)]);
     assert_eq!(errors(&b), Vec::<String>::new(), "{}", b.rendered());
     let say = b.def("std::checked", "say");
     let say_at = b.def("std::checked", "say_at");
-    for name in ["named", "piped"] {
+    for name in ["named", "piped", "value"] {
         let body = body(&b, name);
         let [listed] = body.call_sites.as_slice() else {
             panic!("{name}: {:?}", body.call_sites);
@@ -655,7 +655,6 @@ fn a_call_by_name_keeps_the_clauses_of_the_written_function() {
         };
         assert_eq!((*def, args.len()), (say_at, 4), "{name}");
     }
-    assert_eq!(body(&b, "value").call_sites, []);
 }
 
 /// A call of a call-site function without `requires` clauses lists

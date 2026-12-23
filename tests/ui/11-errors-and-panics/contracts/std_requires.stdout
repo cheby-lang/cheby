@@ -20,111 +20,113 @@ test ui_test "result expect as a value" ... FAILED
 test ui_test "windows as a value" ... FAILED
 
 ---- ui_test "int div" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:26:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:27:11:
 precondition failed: b != 0
   left: 0
  right: 0
 
 ---- ui_test "int rem" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:30:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:31:11:
 precondition failed: b != 0
   left: 0
  right: 0
 
 ---- ui_test "int floor_div" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:34:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:35:11:
 precondition failed: b != 0
   left: 0
  right: 0
 
 ---- ui_test "int modulo" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:38:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:39:11:
 precondition failed: b != 0
   left: 0
  right: 0
 
 ---- ui_test "i8 div" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:43:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:44:11:
 precondition failed: b != 0
   left: 0
  right: 0
 
 ---- ui_test "u64 rem" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:47:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:48:11:
 precondition failed: b != 0
   left: 0
  right: 0
 
 ---- ui_test "bigint div" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:51:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:52:11:
 precondition failed: b != from_int(0)
   left: 0
  right: 0
 
 ---- ui_test "bigint rem" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:55:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:56:11:
 precondition failed: b != from_int(0)
   left: 0
  right: 0
 
 ---- ui_test "bigint floor_div" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:59:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:60:11:
 precondition failed: b != from_int(0)
   left: 0
  right: 0
 
 ---- ui_test "bigint modulo" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:63:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:64:11:
 precondition failed: b != from_int(0)
   left: 0
  right: 0
 
 ---- ui_test "bigint operator" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:67:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:68:11:
 division by zero
 
 ---- ui_test "windows" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:71:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:72:11:
 precondition failed: n >= 1
   left: 0
  right: 1
 
 ---- ui_test "chunks" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:75:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:76:11:
 precondition failed: n >= 1
   left: -1
  right: 1
 
 ---- ui_test "combinations" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:79:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:80:11:
 precondition failed: k >= 0
   left: -1
  right: 0
 
 ---- ui_test "iterate" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:83:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:84:11:
 precondition failed: n >= 0
   left: -1
  right: 0
 
 ---- ui_test "option expect" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:87:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:88:11:
 precondition failed: no fourth element
 
 ---- ui_test "option expect in a pipe" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:93:8:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:94:8:
 precondition failed: no sixth element
 
 ---- ui_test "result expect" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:97:11:
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:98:11:
 precondition failed: not a number: Nil
 
 ---- ui_test "result expect as a value" ----
-panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:101:16:
-not a number: Nil
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:102:16:
+precondition failed: not a number: Nil
 
 ---- ui_test "windows as a value" ----
-panicked at std/list.cheby:952:5:
-list::windows needs a size of at least 1
+panicked at tests/ui/11-errors-and-panics/contracts/std_requires.cheby:107:17:
+precondition failed: n >= 1
+  left: 0
+ right: 1
 
 test result: FAILED. 0 passed; 20 failed; 0 filtered out

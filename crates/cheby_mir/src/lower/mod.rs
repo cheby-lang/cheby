@@ -30,6 +30,7 @@
 mod body;
 #[cfg(test)]
 mod call_site_tests;
+mod checked;
 mod closure;
 mod coerce;
 mod consts;
@@ -164,6 +165,9 @@ pub(crate) struct Pending {
     /// The key of each closure lowered, by its owner and body, which the
     /// clone of a function with calls modulo cons reuses (D-2248).
     made_closures: BTreeMap<(DefId, ExprId), FnKey>,
+    /// The code of each value of a function with `requires` clauses, by owner
+    /// and the expression that names the function (D-2950).
+    checked_values: BTreeMap<(DefId, ExprId), FnKey>,
     /// The function that walks each named type's shape of refined
     /// aliases, by owner and shape (D-2768).
     walks: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
@@ -320,6 +324,17 @@ impl Pending {
     /// Notes that `key` walks values of `shape` for `owner`.
     pub(crate) fn note_walk(&mut self, owner: DefId, shape: cheby_iface::Refine, key: FnKey) {
         self.walks.insert((owner, shape), key);
+    }
+
+    /// The code of the value that checks the clauses of the function that the
+    /// expression `name` of `owner` names, if it was made (D-2950).
+    pub(crate) fn checked_value(&self, owner: DefId, name: ExprId) -> Option<FnKey> {
+        self.checked_values.get(&(owner, name)).copied()
+    }
+
+    /// Notes that `key` is the code of [`Self::checked_value`].
+    pub(crate) fn note_checked_value(&mut self, owner: DefId, name: ExprId, key: FnKey) {
+        self.checked_values.insert((owner, name), key);
     }
 
     /// The code of the wrappers of `owner` at the function type `shape`

@@ -8,6 +8,8 @@
 //! block is unreachable. Every THIR construct lowers (D-554); a kind
 //! added to THIR later is an [`Ice`] until it is lowered.
 
+use std::rc::Rc;
+
 use cheby_diag::Span;
 use cheby_iface::{Generics, Ice, Idx, Name, Ty};
 use cheby_types::thir::{self, ExprId};
@@ -16,6 +18,7 @@ use crate::builder::FunctionBuilder;
 use crate::ir::{
     Abi, BlockId, Const, FnKey, Function, Local, Operand, Rvalue, Stmt, StrId, Terminator,
 };
+use crate::lower::closure::{LocalContracts, local_contracts};
 use crate::lower::contract::{Ensures, Frame, ParamBinding};
 use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::{LowerCx, Pending};
@@ -78,6 +81,7 @@ pub(super) fn lower_body(
         | FnKey::Specialized { .. }
         | FnKey::ModCons { .. } => None,
     };
+    let contracts = Rc::new(local_contracts(body));
     let b = new_builder(key, span, cx, pending)?;
     let mut lx = BodyCx {
         cx,
@@ -91,6 +95,7 @@ pub(super) fn lower_body(
         mc,
         frame: Frame::default(),
         ensures: None,
+        contracts: Rc::clone(&contracts),
     };
     lx.run(dicts)?;
     let function = lx.b.finish()?;
@@ -112,6 +117,7 @@ pub(super) fn lower_body(
             mc: Some(mc.into_clone()),
             frame: Frame::default(),
             ensures: None,
+            contracts,
         };
         clone.add_clone_params()?;
         clone.run(dicts)?;
@@ -158,6 +164,7 @@ pub(super) fn lower_checked_external(
         mc: None,
         frame: Frame::default(),
         ensures: None,
+        contracts: Rc::new(local_contracts(checks)),
     };
     lx.run_checked_external(f, foreign)?;
     lx.b.finish()
@@ -214,6 +221,9 @@ pub(super) struct BodyCx<'a, 'cx> {
     /// The `ensures` clauses of the body, once its contract is met
     /// (D-2622).
     pub(super) ensures: Option<Ensures<'a>>,
+    /// The local functions of [`Self::body`] with a contract, shared by the
+    /// closures in it.
+    pub(super) contracts: Rc<LocalContracts<'a>>,
 }
 
 /// Whether values of `ty` are built with a check, of an invariant or of
@@ -280,6 +290,9 @@ impl<'a> BodyCx<'a, '_> {
         }
         if self.is_check_body()? {
             return self.run_check(body.value);
+        }
+        if let Some(target) = self.checked_target()? {
+            return self.run_checked(target, body.value);
         }
         if let FnKey::Item(def) = self.b.key() {
             self.frame.target = Some(Target::Item(def));

@@ -535,7 +535,7 @@ pub(crate) fn warm_module(
                 js_external: None,
                 body: None,
                 entry: Some(naming.decode_entry(&entry)?),
-                requires_check: None,
+                requires_checks: Vec::new(),
                 foreign_checks: None,
                 check_of: None,
             })

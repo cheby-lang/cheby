@@ -189,7 +189,7 @@ fn fn_def(n: u32, file: FileId, body: thir::Body) -> thir::FnDef {
         js_external: None,
         body: Some(body),
         entry: (n == MAIN).then_some(EntryInfo::Nil),
-        requires_check: None,
+        requires_checks: Vec::new(),
         foreign_checks: None,
         check_of: None,
     }
@@ -293,7 +293,7 @@ fn fixture() -> Fixture {
         js_external: None,
         body: None,
         entry: None,
-        requires_check: None,
+        requires_checks: Vec::new(),
         foreign_checks: None,
         check_of: None,
     });
@@ -359,7 +359,7 @@ fn fixture() -> Fixture {
         js_external: None,
         body: None,
         entry: None,
-        requires_check: None,
+        requires_checks: Vec::new(),
         foreign_checks: None,
         check_of: None,
     });
@@ -563,7 +563,7 @@ fn reachability_follows_dictionaries_constants_and_operators() {
         js_external: None,
         body: Some(b.finish(call, Ty::NIL)),
         entry: Some(EntryInfo::Nil),
-        requires_check: None,
+        requires_checks: Vec::new(),
         foreign_checks: None,
         check_of: None,
     };
