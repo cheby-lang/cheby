@@ -188,7 +188,18 @@ fn build_default_output() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     written.sort();
-    assert_eq!(written, ["app", "app-tools-migrate"]);
+    // D-2920: a macOS executable has its `.dSYM` beside it.
+    let expected: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "app",
+            "app-tools-migrate",
+            "app-tools-migrate.dSYM",
+            "app.dSYM",
+        ]
+    } else {
+        &["app", "app-tools-migrate"]
+    };
+    assert_eq!(written, expected);
     // A relative `-o` is taken from the current directory.
     let out = cheby(&root.join("src"), &["build", "-o", "../out/x"], &cache, &[]);
     assert_eq!(out.status, Some(0), "{}", out.stderr);

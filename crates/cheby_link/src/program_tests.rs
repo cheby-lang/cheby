@@ -521,6 +521,7 @@ fn link_program_imports_runtime_id() {
         archive: &stale,
         output: &output,
         lld: None,
+        debug: None,
     })
     .unwrap_err();
     let LinkError::LinkFailed { output: text, .. } = &err else {
@@ -537,6 +538,7 @@ fn link_program_imports_runtime_id() {
         archive: &good,
         output: &output,
         lld: None,
+        debug: None,
     })
     .unwrap();
     let status = std::process::Command::new(&output).status().unwrap();
@@ -926,6 +928,7 @@ fn program_stubs_link_and_reach_unresolved() {
         archive: &dir.join("libstub.a"),
         output: &output,
         lld: None,
+        debug: None,
     })
     .unwrap();
     let status = std::process::Command::new(&output).status().unwrap();

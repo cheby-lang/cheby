@@ -238,6 +238,12 @@ jobs:
               break
             fi
           done
+      # `build_dwarf_macos_*` steps through executables with `lldb` and
+      # their `.dSYM`s (D-2926). Without developer mode macOS asks for a
+      # password at a dialog before a debugger may start a program.
+      - name: Developer mode for lldb (macOS)
+        if: runner.os == 'macOS'
+        run: sudo DevToolsSecurity -enable
       - name: Every test under cargo-nextest (D-1553, D-1558)
         run: cargo xtask test --profile ci -E 'not test(/@js$/)'
         env:

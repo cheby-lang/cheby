@@ -612,12 +612,13 @@ jobs:
             fi
           done
           exit "$failed"
-      - name: No path of a build machine in the executable
+      # On macOS the directory also holds the executable's `.dSYM` (D-2920).
+      - name: No path of a build machine in the executable and its .dSYM
         run: |
           set -euo pipefail
-          found=$(LC_ALL=C grep -a -o -E '(/home/|/Users/|/__w/|/github/)[[:print:]]*' "$RUNNER_TEMP/smoke/build/native/smoke" | sort -u || true)
+          found=$(LC_ALL=C grep -r -h -a -o -E '(/home/|/Users/|/__w/|/github/)[[:print:]]*' "$RUNNER_TEMP/smoke/build/native" | sort -u || true)
           if [ -n "$found" ]; then
-            echo "::error::the executable holds paths of a build machine (D-2118)"
+            echo "::error::the build's output holds paths of a build machine (D-2118)"
             printf '%s\n' "$found"
             exit 1
           fi

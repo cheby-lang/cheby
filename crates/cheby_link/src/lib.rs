@@ -7,7 +7,7 @@
 //!   second code generation, so an executable runs the bytes `cheby run`
 //!   runs (ADR-0047). A record with source positions also gets DWARF line
 //!   tables (`dwarf.rs`, D-938), which Linux executables keep and macOS
-//!   ones drop with `-Wl,-S` until M6.
+//!   ones leave out (`-S`).
 //! - The program object ([`program::program_object`]) holds the entries
 //!   unit, the program image `cb$image`, the C `main` and the import of
 //!   the runtime ID's symbol (D-915, D-925, D-930).
@@ -23,6 +23,9 @@
 //!   that [`macho`] writes from the link's own imports (D-2792 to
 //!   D-2796); otherwise `cc`. [`native_libs`] holds the
 //!   archive's system libraries and the build resolver of E0053 (D-943).
+//! - [`dsym`] writes the `.dSYM` beside a macOS executable, with one DWARF
+//!   for the program at the addresses of the linker's map file (D-2482,
+//!   D-2920 to D-2926).
 //! - [`linker`] finds `lld`: the one `CHEBY_LLD` names, the one embedded
 //!   in `cheby` with the feature `bundled-linker`, or one in `PATH`;
 //!   `cc` links with it when `lld` alone does not (D-2472, D-2601,
@@ -45,6 +48,9 @@ use cheby_codegen_clif::record::RecordError;
 pub mod archive;
 pub mod cc;
 pub mod crt;
+pub mod dsym;
+#[cfg(test)]
+mod dsym_tests;
 mod dwarf;
 #[cfg(test)]
 mod dwarf_full_tests;
@@ -55,6 +61,7 @@ pub mod glibc;
 #[cfg(test)]
 mod glibc_tests;
 pub mod link;
+mod link_map;
 pub mod linker;
 #[cfg(test)]
 mod linker_tests;

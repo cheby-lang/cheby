@@ -658,6 +658,7 @@ fn unreached_build_links_and_hides_the_stub() {
         archive: &archive,
         output: &exe,
         lld: None,
+        debug: None,
     })
     .unwrap();
     let run = std::process::Command::new(&exe).output().unwrap();

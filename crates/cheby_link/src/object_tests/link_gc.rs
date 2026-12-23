@@ -210,6 +210,7 @@ fn link_gc_linux_link_line_has_start_stop_gc() {
         archive: Path::new("/archive/libcheby_rt_exe.a"),
         output: Path::new("/out/app"),
         lld: None,
+        debug: None,
     };
     let names = vec!["app.o".to_owned(), "cb$program.o".to_owned()];
     let cmd = command(

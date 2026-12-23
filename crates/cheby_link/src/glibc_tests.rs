@@ -524,6 +524,7 @@ fn lld_line_links_and_runs_without_cc() {
         archive: &archive,
         output: &output,
         lld: Some(&lld),
+        debug: None,
     };
     assert_eq!(link::without_cc(&job), Some(link::LldLine::Elf(arch)));
     link::link(&job).unwrap();
@@ -585,6 +586,7 @@ fn lld_line_is_chosen_and_spelled() {
             archive: std::path::Path::new("/rt/libcheby_rt_exe.a"),
             output: std::path::Path::new("/out/app"),
             lld,
+            debug: None,
         }
     }
     let objects = vec![("app".to_owned(), Vec::new())];
