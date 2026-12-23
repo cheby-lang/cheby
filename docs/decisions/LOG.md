@@ -5483,7 +5483,7 @@ Open:
 
 - A pair of a type and an interface that `cheby verify` proves gets the type's function without an entry (D-2576, D-2577). F19, which proves the pairs, must keep `<function>$checked` in the package, or prove that every caller meets the function's clauses.
 - The prover does not prove the value of a local function with `requires` clauses (D-2350).
-- If the standard library ever gets a `cheby.proofs`, the checks inside its functions with clauses must stay, or D-2957's second case must end.
+- ~~If the standard library ever gets a `cheby.proofs`, the checks inside its functions with clauses must stay, or D-2957's second case must end.~~ → D-3042
 - A value whose clauses are proved for every argument still checks them at each call (D-2956).
 
 Plan: F26 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §4.4.3, §4.8, §8.2, §8.5, §8.5.1, §11.9, §13.5.2, §13.14.2. Stdlib: `README.md`, `bigint.md`, `option.md` and `result.md`. Diagnostics: E0092. No new diagnostic code. Tree-sitter: no change.
@@ -5521,7 +5521,7 @@ Goal: every decision that the spec cites has a test that pins it, a reason why n
 
 Open:
 
-- 13 decisions wait in `tests/coverage-gaps.toml`: D-2475, D-2477, D-2569 and D-2570 for L5, D-2476 for L6, D-2491 for L7, D-2479 for W10, D-2480 for D4, D-2481 for D6, ~~D-2577 for F19~~ (done), D-2578 and D-2579 for F20, and D-2672 for F22.
+- 13 decisions wait in `tests/coverage-gaps.toml`: D-2475, D-2477, D-2569 and D-2570 for L5, D-2476 for L6, D-2491 for L7, D-2479 for W10, D-2480 for D4, D-2481 for D6, ~~D-2577 for F19~~ (done), ~~D-2578 and D-2579 for F20~~ (done), and D-2672 for F22.
 
 Plan: H6 in `docs/plan/m6-v1.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §4.5. No new diagnostic code. Tree-sitter: no change.
 
@@ -5599,8 +5599,8 @@ Goal: `cheby verify` proves that a type's functions keep the contract of an inte
 
 Open:
 
-- F20 proves the pairs of the standard library's types. It needs the library's source among the packages whose proof file a build reads, with a `[verify]` table for its level, a choice of the pairs to prove, since no verified module uses them, and a rule by which a user's run does not prove again what the library's file holds.
-- The package of a tuple keeps its checks although the pairs of its elements are proved (D-2992).
+- ~~F20 proves the pairs of the standard library's types. It needs the library's source among the packages whose proof file a build reads, with a `[verify]` table for its level, a choice of the pairs to prove, since no verified module uses them, and a rule by which a user's run does not prove again what the library's file holds.~~ → D-3042
+- ~~The package of a tuple keeps its checks although the pairs of its elements are proved (D-2992).~~ → D-3044
 - A clause of an interface that calls through `Self` says nothing at a call through a bound (D-2995).
 
 Plan: F19 in `docs/plan/m6-v1.md`, and the decision table of `docs/plan/README.md`. Spec: §8.5, §8.5.1, §11.9, §13.14.2, §13.14.6 and §13.14.7. `docs/guide/trust.md`. No new diagnostic code. Tree-sitter: no change.
