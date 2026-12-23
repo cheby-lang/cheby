@@ -884,9 +884,25 @@ In a verified module:
 - The body of a closure is proved for every argument of its parameter types, together with what it captured (D-2350). A closure that crosses a written function type with a refined alias among its parameter types is proved for the arguments that meet the alias (D-2546).
 - A call through a function value whose written type has a refined alias among its parameter types must prove that its arguments meet the alias. The prover follows a value to the types it was made or written with, through bindings, patterns, fields, `case`, calls and results. A call through a value that it cannot follow is not proved when the value may have refined parameters, and any other call through a function value has nothing to prove (D-2350, D-2546, D-2888).
 - Where a type is used for a bound, or a value of it becomes a `dyn` value, the type's functions must keep the interface's contract: the interface's `requires` clauses and the refined aliases of its parameters must imply the function's own `requires` clauses, and its result must meet the interface's `ensures` clauses and the refined alias of its return type. A proved pair of a type and an interface is a line of the proof file, and leaves out the pair's checks in every build ([§8.5](08-interfaces.md#85-calling-interface-functions)) (D-2576, D-2577).
-- A function with a `requires` clause cannot be used as a value (D-2350, D-2546). A function whose only `requires` clauses come from refined aliases of its parameters may be used as a value where it crosses a written function type with the same refined aliases, or where it is passed to a function of std whose model proves its arguments ([§13.14.5](#13145-the-standard-library)) (D-2553).
+- A function with a `requires` clause cannot be used as a value (D-2350, D-2546). This holds also where a function of std whose model proves its arguments takes it, since a call through a value checks no `requires` clause (D-2943). A function whose only `requires` clauses come from refined aliases of its parameters may be used as a value where it crosses a written function type with the same refined aliases, or where it is passed to a function of std whose model proves its arguments ([§13.14.5](#13145-the-standard-library)) (D-2553).
 
-The prover knows which values the higher-order functions of `std::list`, `std::map`, `std::set`, `std::option` and `std::result` pass to their closures ([§13.14.5](#13145-the-standard-library)). So the check of a closure's refined parameter can be proved where the closure is passed to one of them, as in `list::map(ports, fn(port: Port) { … })` (D-2545). A proof that needs a fact about the arguments that another library function passes to a closure cannot be made. Such code is written as a recursive function, whose contract says what holds at every step ([§5.8](05-expressions.md#58-local-named-functions)).
+The prover knows which values the higher-order functions of `std::list`, `std::map`, `std::set`, `std::option` and `std::result` pass to their closures ([§13.14.5](#13145-the-standard-library)). So the check of a closure's refined parameter can be proved where the closure is passed to one of them, as in `list::map(ports, fn(port: Port) { … })` (D-2545). The refined alias of a fold's accumulator is the fold's invariant: it is proved of the first accumulator and of what each call returns, and holds of the result (D-2937):
+
+```cheby
+import std::list
+
+type Port = Int where n => n >= 1 && n <= 65_535
+
+type Natural = Int where n => n >= 0
+
+fn total(ports: List<Port>) -> Int
+  ensures sum => sum >= 0
+{
+  list::fold(ports, 0, fn(sum: Natural, port: Port) { sum + port })
+}
+```
+
+A proof that needs a fact about the arguments that another library function passes to a closure cannot be made. Such code is written as a recursive function, whose contract says what holds at every step ([§5.8](05-expressions.md#58-local-named-functions)).
 
 A function whose `requires` clauses, together with the refined aliases of its parameters, cannot all hold is an error of `cheby verify`, and nothing of its body is proved, since every obligation would hold (D-2671).
 
@@ -901,7 +917,7 @@ A function whose `requires` clauses, together with the refined aliases of its pa
 - At the first level, `"first"`, `Int` is the mathematical integers, and integer overflow is not something a proof must rule out.
 - At the strict level, `"strict"`, overflow is proved impossible against the range of the target that the key `target` names, `"native"` or `"js"` ([§3.3](03-types.md#33-numeric-types), [§12.4](12-targets-and-ffi.md#124-semantic-differences-between-targets)).
 
-A report names the level of its proofs. A function proved at the first level can still panic with `integer overflow`. At the strict level the prover knows where the arithmetic of the standard library overflows ([§13.14.5](#13145-the-standard-library)) (D-2544).
+A report names the level of its proofs. A function proved at the first level can still panic with `integer overflow`. At the strict level the prover knows where the arithmetic of the standard library overflows ([§13.14.5](#13145-the-standard-library)) (D-2544). On JS, `int::checked_add`, `int::wrapping_add` and their siblings work on 64 bits and panic for a result outside the safe-integer range, which the prover must then rule out (D-2938).
 
 ### 13.14.4 Functions in contracts
 
@@ -930,12 +946,15 @@ fn ackermann(m: Int, n: Int) -> Int
 
 ### 13.14.5 The standard library
 
-The prover knows the meaning of numbers, `Bool`, user-defined types, tuples, `Option`, `Result`, `List`, `Map`, `Set` and `String` (D-2352). Every other function of the standard library is unknown to it and keeps its contract. The order in which a `Map` or a `Set` gives its entries is not part of what the prover knows.
+The prover knows the meaning of numbers, `Bool`, user-defined types, tuples, `Option`, `Result`, `List`, `Map`, `Set`, `Bytes` and `String` (D-2352, D-2936). The order in which a `Map` or a `Set` gives its entries is not part of what the prover knows.
 
-Two parts of the standard library have models in the prover's logic. A differential test keeps each model equal to its kernel (D-2544, D-2545, ADR-0107):
+Functions of the standard library have models in the prover's logic. A differential test keeps each model equal to the function on every target (D-2544, D-2545, D-2940, ADR-0107):
 
-- At the strict level, the functions that the prover understands carry the points where they overflow. Any other function of the standard library is assumed not to overflow, and the report lists it as an assumption. The standard library writes no condition on overflow in its contracts (D-2544).
-- The higher-order functions of `std::list`, `std::map`, `std::set`, `std::option` and `std::result` carry which values they pass to their closures: the elements of their collection, or their contents (D-2545).
+- The arithmetic, comparison and conversion functions of `std::int` and of the modules of the sized integers. At the strict level they carry the points where they overflow (D-2544, D-2935).
+- The higher-order functions of `std::list`, `std::map`, `std::set`, `std::option` and `std::result`, and the folds of `std::bytes`. They carry which values they pass to their closures, the elements of their collection or their contents (D-2545), and most say what their result holds. `list::all` and its siblings may stand in a contract, as a condition over every element (D-2939).
+- The functions that build, change and read a `List`, a `Map`, a `Set` or `Bytes`, such as `list::push`, `map::insert` and `map::get`, the length, comparison and concatenation of a `String`, and the tests of what it starts with, ends with and contains (D-2936).
+
+Every other function of the standard library, such as `int::pow`, `list::sum` and `string::split`, is unknown to the prover and keeps its contract (D-2946). At the strict level it is assumed not to overflow, and the report lists each such function that the proofs called and whose arithmetic may overflow (D-2544, D-2944). The standard library writes no condition on overflow in its contracts (D-2544).
 
 The standard library ships a proof file of its own. Its build proves the pairs of its types with `ops::Compare` and `io::Source`, such as `Int`, `Float`, `String` and `file::File`, so that a call through a bound to one of them checks nothing ([§8.5](08-interfaces.md#85-calling-interface-functions)). A pair that does not prove keeps its check. A `read_bytes` that reads through an `@external` function is proved from that function's contract, which is assumed ([§13.14.2](#13142-verified-modules-and-assumptions)) (D-2579).
 
@@ -946,10 +965,10 @@ The standard library ships a proof file of its own. Its build proves the pairs o
 _Note:_ in the reference implementation, `CHEBY_Z3` names a `z3` executable of the pinned version by an absolute path, which is used as it is, and `CHEBY_RELEASES_URL` moves the releases the solver is fetched from, as for `cheby self update` (D-2707). Until its package lands in M6, `--mutate` stops with a tool error (D-2842). Each obligation is a query of its own, run with a seed of 0 and a limit of 10,000,000 steps. Z3's procedure for nonlinear arithmetic that does not count its steps, nlsat, is turned off, and a time limit only guards against a fault of the solver: an obligation that reaches it is not proved, and no proof rests on it (D-2879). A function in the prover's logic is defined by its body only when it terminates, and only within its precondition (D-2844, D-2845).
 
 - A proof that fails reports the values that break it when the solver gives them (D-2354). When Cheby literals can write those values, the report also prints a `test` block that calls the function with them and fails the same way, so a counterexample becomes a regression test (D-2547). Values that break a proof only through a value the prover does not model, such as a result that only a contract describes, are no disproof: the obligation is not proved (D-2852). A value that some target cannot write as a literal, such as an integer past JS's safe range, gives no test, and nor does a measure that does not decrease, whose call would not end (D-2850).
-- The report gives each obligation that is not proved as an error at its check, which tells a disproof from a reached limit, and then on standard output the number of obligations proved, disproved and not proved, and the assumed contracts that the proofs used (D-2841).
+- The report gives each obligation that is not proved as an error at its check, which tells a disproof from a reached limit, and then on standard output the number of obligations proved, disproved and not proved, the assumed contracts that the proofs used, and at the strict level the functions of the standard library that are assumed not to overflow (D-2841, D-2944).
 - "Not proved within the limit" is a result of its own. It does not say that the code is wrong.
 - Results are cached. A function is proved again when its body, a contract it relies on, the level or the solver's version changes (D-2354). An answer that the time limit ended is not kept (D-2885).
-- A value that the prover does not know equals no other unknown value. A condition that rests on one cannot be stated, so its obligation is not proved (D-2887).
+- A value that the prover does not know equals no other unknown value. A condition that rests on one cannot be stated, so its obligation is not proved (D-2887). A string literal with a character above U+2FFFF, the last that the solver has, is such a value (D-2942).
 
 ### 13.14.7 The proof file
 
