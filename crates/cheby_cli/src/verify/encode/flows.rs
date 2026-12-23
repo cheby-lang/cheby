@@ -110,6 +110,22 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// Whether a function of the type `ty` can get function values that check
+    /// their arguments.
+    pub(super) fn passes_functions(&self, ty: Ty) -> bool {
+        match self.program.kind(ty) {
+            TyKind::Fn { params, .. } => {
+                params.iter().any(|&p| self.may_refine(p, &mut Vec::new()))
+            }
+            TyKind::Named { .. }
+            | TyKind::Tuple(_)
+            | TyKind::Param(_)
+            | TyKind::Dyn { .. }
+            | TyKind::Never
+            | TyKind::Error => false,
+        }
+    }
+
     /// Whether a refined alias can stand in a written type that is `ty`.
     fn refinable(&self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
         if seen.contains(&ty) {
@@ -519,13 +535,15 @@ impl<'p> Encoder<'p> {
     }
 
     /// The obligations of the values `args`, whose flows are `flows`, where
-    /// they cross the written types of `crossing`.
+    /// they cross the written types of `crossing`. `skip` marks the functions
+    /// whose arguments a model proves (D-2545).
     pub(super) fn cross(
         &mut self,
         frame: &Frame<'p>,
         crossing: &Crossing<'_>,
         args: &[ExprId],
         flows: &[Flow],
+        skip: &[bool],
     ) {
         if self.def_depth > 0 {
             return;
@@ -534,6 +552,9 @@ impl<'p> Encoder<'p> {
         for (i, ((&arg, flow), &declared)) in
             args.iter().zip(flows).zip(crossing.declared).enumerate()
         {
+            if skip.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let shape = crossing.shapes.get(i).and_then(Option::as_ref);
             let place = self.written(declared, shape, &params);
             self.cross_one(frame, arg, flow, &place);

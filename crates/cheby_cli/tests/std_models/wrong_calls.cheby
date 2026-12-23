@@ -1,0 +1,140 @@
+//! False claims about functions with effects, with `requires` clauses or of an
+//! unknown kind, and about accumulators. The test `false_claims_are_not_proved`
+//! wants each function refused.
+
+import std::io
+import std::list
+import std::map
+import std::option
+import std::result
+import std::time
+
+type Port = Int where n => n >= 1 && n <= 65_535
+
+type Natural = Int where n => n >= 0
+
+fn clock_stands_still() {
+  assert list::map([1, 1], fn(_) { time::now() }) == list::map([1, 1], fn(_) { time::now() })
+}
+
+fn clock_in_a_filter(numbers: List<Int>) {
+  let kept = list::filter(numbers, fn(_) { time::now() == time::now() })
+  assert kept == numbers
+}
+
+fn unknown_filter<T>(items: List<T>, keep: fn(T) -> Bool) {
+  assert list::all(list::filter(items, keep), keep)
+}
+
+fn unknown_twice(n: Int, f: fn(Int) -> Int) {
+  assert option::map(Some(n), f) == option::map(Some(n), f)
+}
+
+fn all_panic(numbers: List<Int>) {
+  let _ = list::map(numbers, fn(_) { panic as "never" })
+  assert False
+}
+
+fn each_panics(numbers: List<Int>) {
+  list::each(numbers, fn(_) { panic as "never" })
+  assert False
+}
+
+fn lazy_panics(o: Option<Int>) {
+  let n = option::lazy_unwrap_or(o, fn() { panic as "none" })
+  assert n > 0
+}
+
+fn pair_breaks(numbers: List<Int>) -> Int {
+  let (low, _) = list::fold(numbers, (0, 0), fn(pair: (Natural, Natural), n) {
+    let (a, b) = pair
+    (a + n, b + 1)
+  })
+  low
+}
+
+fn pair_starts_wrong(numbers: List<Int>) -> Int {
+  let (low, _) = list::fold(numbers, (0, -1), fn(pair: (Natural, Natural), _) { pair })
+  low
+}
+
+fn nested(rows: List<List<Int>>) -> List<Natural> {
+  list::map(rows, fn(row) { list::fold(row, 0, fn(sum: Natural, n) { sum + n }) })
+}
+
+fn try_result(numbers: List<Int>) -> Result<Natural, String> {
+  list::try_fold(numbers, 0, fn(sum: Natural, n) { Ok(sum - n) })
+}
+
+fn try_invariant_of_an_error(numbers: List<Int>) -> Result<Int, Natural> {
+  list::try_fold(numbers, 0, fn(sum: Natural, n) {
+    case n < 0 {
+      True => Err(n)
+      False => Ok(sum + n)
+    }
+  })
+}
+
+fn closure_result(numbers: List<Int>) -> List<Natural> {
+  list::map(numbers, fn(n) -> Natural { n - 1 })
+}
+
+fn typed_result(numbers: List<Int>) -> List<Natural> {
+  list::map::<Int, Natural>(numbers, fn(n) { n - 1 })
+}
+
+fn typed_accumulator(numbers: List<Int>) -> Natural {
+  list::fold::<Int, Natural>(numbers, -1, fn(sum, n) { sum + n })
+}
+
+fn mapped_error(r: Result<Int, Int>) -> Result<Int, Natural> {
+  result::map_error(r, fn(n) { n + 1 })
+}
+
+fn captured(numbers: List<Int>, least: Int) -> List<Natural> {
+  list::filter(numbers, fn(n) { n > least })
+}
+
+fn wrong_place(numbers: List<Int>) {
+  let doubled = list::map(numbers, fn(n) { n * 2 })
+  assert list::get(doubled, 0) == list::get(numbers, 0)
+}
+
+fn scan_holds_the_first(numbers: List<Int>) {
+  assert list::length(list::scan(numbers, 0, fn(a, b) { a + b })) == list::length(numbers) + 1
+}
+
+fn map_fold_order(names: map::Map<String, Int>) {
+  assert map::fold(names, "", fn(_, name, _) { name }) == map::fold(names, "", fn(_, name, _) {
+    name
+  })
+  let last = map::fold(names, 0, fn(_, _, n) { n })
+  assert last == 0
+}
+
+fn dynamic_calls(f: fn(fn(Int) -> Int) -> Int, n: Int) {
+  assert f(fn(m) { m + n }) == n
+}
+
+fn folds_a_requires(numbers: List<Int>) -> Int {
+  fn step(sum: Int, n: Int) -> Int
+    requires sum < 100
+  {
+    sum + n
+  }
+  list::fold(numbers, 0, step)
+}
+
+fn requires_in_a_local(numbers: List<Int>) -> List<Int> {
+  fn half(n: Int) -> Int
+    requires n >= 0
+  {
+    n / 2
+  }
+  let f = half
+  list::map(numbers, f)
+}
+
+fn main() {
+  io::println("done")
+}

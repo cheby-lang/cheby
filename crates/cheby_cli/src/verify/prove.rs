@@ -232,7 +232,9 @@ fn values(text: &str, inputs: &[Input], ctors: &FxHashMap<String, CtorView>) -> 
     inputs
         .iter()
         .map(|input| {
-            let value = found.get(input.smt.trim_matches('|'));
+            let value = found
+                .get(input.smt.trim_matches('|'))
+                .filter(|_| input.written);
             Value {
                 name: input.name.clone(),
                 shown: value.and_then(|v| literal(v, ctors, false)),

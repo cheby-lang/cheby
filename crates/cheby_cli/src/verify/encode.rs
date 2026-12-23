@@ -48,11 +48,16 @@ use cheby_types::thir::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod flows;
+mod models;
+
+use std::rc::Rc;
 
 use self::flows::{Crossing, Flow};
+use self::models::{Inlined, Passed};
 use super::program::Program;
 use super::smt::{self, and, app, eq, implies, ite, not, or, sym};
 use super::sorts::{CtorView, SortKind, Sorts, Unsupported, subst};
+use super::std_models::Model;
 
 /// The limit of the solver's steps per obligation, Z3's `rlimit`, the same
 /// on every machine (D-2348).
@@ -141,6 +146,9 @@ pub(crate) struct Input {
     pub(crate) name: String,
     pub(crate) smt: String,
     pub(crate) ty: Ty,
+    /// Whether Cheby may have a literal for its values: a `Bytes` has none,
+    /// though the solver shows one as a list.
+    pub(crate) written: bool,
 }
 
 /// One obligation and the query that proves it.
@@ -171,6 +179,34 @@ pub(crate) struct Obligation {
     /// Whether a call of the function with the inputs reaches it: a
     /// counterexample is then a test (D-2547).
     pub(crate) testable: bool,
+}
+
+/// What holds on a path.
+#[derive(Clone, Debug)]
+struct Fact {
+    path: Vec<String>,
+    holds: String,
+}
+
+impl Fact {
+    /// What holds on every path.
+    fn always(holds: String) -> Self {
+        Self {
+            path: Vec::new(),
+            holds,
+        }
+    }
+
+    /// The fact where the conditions `known` hold.
+    fn on(&self, known: &FxHashSet<&str>) -> String {
+        let path: Vec<String> = self
+            .path
+            .iter()
+            .filter(|c| !known.contains(c.as_str()))
+            .cloned()
+            .collect();
+        implies(&and(&path), &self.holds)
+    }
 }
 
 /// An obligation before its query is assembled.
@@ -218,6 +254,9 @@ struct Frame<'b> {
     /// What the function values in each local accept, whose calls prove
     /// their arguments (D-2546, D-2888).
     flows: FxHashMap<LocalId, Flow>,
+    /// The functions that the parameters of a std function's body stand for,
+    /// when the body is read in place of a call (D-2935).
+    passed: FxHashMap<LocalId, Rc<Passed<'b>>>,
     /// The type arguments of a generic callee's body.
     subst: Vec<Ty>,
 }
@@ -229,6 +268,7 @@ impl<'b> Frame<'b> {
             env: FxHashMap::default(),
             local_fns: FxHashMap::default(),
             flows: FxHashMap::default(),
+            passed: FxHashMap::default(),
             subst: Vec::new(),
         }
     }
@@ -272,7 +312,7 @@ pub(crate) struct Encoder<'p> {
     sorts: Sorts<'p>,
     level: Level,
     decls: Vec<String>,
-    facts: Vec<String>,
+    facts: Vec<Fact>,
     pc: Vec<String>,
     pending: Vec<Pending>,
     fresh: u32,
@@ -280,7 +320,15 @@ pub(crate) struct Encoder<'p> {
     owner: String,
     inputs: Vec<Input>,
     assumed: BTreeSet<String>,
+    unchecked: BTreeSet<String>,
+    /// Whether the function about to be called was passed although it has
+    /// `requires` clauses: the rule that forbids it is reported, and its
+    /// clauses are neither reported again nor assumed (D-2943).
+    barred: bool,
     logic: FxHashMap<String, Logic>,
+    /// For a definition whose precondition has a quantifier, the definition
+    /// where the precondition holds.
+    inside: FxHashMap<String, String>,
     defining: Vec<String>,
     /// Inside a closed term: no constant is made, a binding is an SMT
     /// `let`, and no obligation is stated.
@@ -306,6 +354,9 @@ pub(crate) struct Encoder<'p> {
     /// The predicate of each type that every value meets.
     valid_preds: FxHashMap<Ty, Option<String>>,
     valid_stack: Vec<Ty>,
+    /// The body of std that is read in place of a call: what it states is
+    /// the call's (D-2935).
+    inlined: Option<Inlined>,
 }
 
 impl std::fmt::Debug for Encoder<'_> {
@@ -758,6 +809,9 @@ pub(crate) struct Stated {
     /// The checks that the encoder reached, with an obligation or plainly
     /// true (D-2880).
     pub(crate) visited: FxHashSet<Check>,
+    /// The functions of std without a model that it calls, which the strict
+    /// level assumes not to overflow (D-2544).
+    pub(crate) unchecked: BTreeSet<String>,
 }
 
 /// The obligations of the function or check `f` of a verified module. A
@@ -784,6 +838,7 @@ pub(crate) fn obligations<'p>(
         owner: program.path(f.def),
         inputs: Vec::new(),
         assumed: BTreeSet::new(),
+        unchecked: BTreeSet::new(),
         logic: FxHashMap::default(),
         defining: Vec::new(),
         def_depth: 0,
@@ -797,6 +852,9 @@ pub(crate) fn obligations<'p>(
         testable: f.check_of.is_none() && program.short_name(f.def) != "main",
         valid_preds: FxHashMap::default(),
         valid_stack: Vec::new(),
+        inlined: None,
+        barred: false,
+        inside: FxHashMap::default(),
     };
     let result = match &f.check_of {
         None => encoder.function_body(f),
@@ -851,18 +909,23 @@ impl<'p> Encoder<'p> {
                     text.push_str(decl);
                     text.push('\n');
                 }
+                let mut confirm = text.clone();
+                // The query asserts the path of its obligation, so a fact
+                // needs only the other conditions of its own path. Without
+                // that, a precondition with a quantifier guards every fact
+                // after it, and the solver reaches its limit.
+                let known: FxHashSet<&str> = p.pc.iter().map(String::as_str).collect();
                 for fact in self.facts.iter().take(p.facts) {
-                    let _ = writeln!(text, "(assert {fact})");
+                    let _ = writeln!(confirm, "(assert {})", fact.on(&FxHashSet::default()));
+                    let _ = writeln!(text, "(assert {})", fact.on(&known));
                 }
-                let start = text.len();
                 for cond in &p.pc {
                     let _ = writeln!(text, "(assert {cond})");
                 }
                 let _ = writeln!(text, "(assert {})", not(&goal));
                 text.push_str("(check-sat)\n");
-                // The same prefix, then that no run with the values of a
+                // The same facts, then that no run with the values of a
                 // counterexample avoids the failure (D-2852).
-                let mut confirm = text.get(..start).unwrap_or_default().to_owned();
                 let fails = and(&[and(&p.pc), not(&goal)]);
                 let _ = writeln!(confirm, "(assert {})", not(&fails));
                 confirm_query = Some(confirm);
@@ -901,6 +964,7 @@ impl<'p> Encoder<'p> {
             obligations: out,
             views: self.sorts.ctor_views(),
             visited: self.visited,
+            unchecked: self.unchecked,
         }
     }
 
@@ -926,6 +990,7 @@ impl<'p> Encoder<'p> {
                 name,
                 smt: c.clone(),
                 ty: info.ty,
+                written: !self.holds_bytes(info.ty, &mut Vec::new()),
             });
             frame.env.insert(local, c);
             // What a parameter without a refined alias is written with, a
@@ -1152,7 +1217,8 @@ impl<'p> Encoder<'p> {
     /// to: the encoder reached it, so it is proved when they are, even when
     /// they are plainly true (D-2880).
     fn at(&mut self, check: Check) {
-        if self.def_depth == 0 {
+        // The checks of a std body are not those of the proved function.
+        if self.def_depth == 0 && self.inlined.is_none() {
             self.visited.insert(check);
             self.check = Some(check);
         }
@@ -1174,6 +1240,11 @@ impl<'p> Encoder<'p> {
         if matches!(&goal, Ok(goal) if goal == "true") {
             return;
         }
+        // What a body of std states is reported where it is called.
+        let (span, label) = match &self.inlined {
+            Some(inlined) => (inlined.span, format!("{label}, in `{}`", inlined.name)),
+            None => (span, label),
+        };
         self.pending.push(Pending {
             kind,
             check: self.check.filter(|c| c.word() == kind.word()),
@@ -1224,7 +1295,8 @@ impl<'p> Encoder<'p> {
     /// sized integer always, and `Int` at the strict level.
     fn valid(&mut self, term: &str, ty: Ty) {
         if let Some(pred) = self.valid_pred(ty) {
-            self.facts.push(app(&pred, &[term.to_owned()]));
+            self.facts
+                .push(Fact::always(app(&pred, &[term.to_owned()])));
         }
     }
 
@@ -1402,7 +1474,7 @@ impl<'p> Encoder<'p> {
         self.fresh = self.fresh.saturating_add(1);
         let name = sym(&format!("{hint}!{}", self.fresh));
         self.decls.push(format!("(declare-const {name} {sort})"));
-        self.facts.push(eq(&name, &term));
+        self.facts.push(Fact::always(eq(&name, &term)));
         Ok(name)
     }
 
@@ -1457,8 +1529,10 @@ impl<'p> Encoder<'p> {
 
     /// Adds `fact`, which holds on the current path.
     fn fact(&mut self, fact: &str) {
-        let pc = and(&self.pc);
-        self.facts.push(implies(&pc, fact));
+        self.facts.push(Fact {
+            path: self.pc.clone(),
+            holds: fact.to_owned(),
+        });
     }
 
     /// Adds `cond` to the current path: what holds after a check that was
@@ -1652,7 +1726,7 @@ impl<'p> Encoder<'p> {
                 let mut texts = Vec::new();
                 for part in parts {
                     match part {
-                        InterpPart::Text(text) => texts.push(smt::string(text)),
+                        InterpPart::Text(text) => texts.push(self.text(text)?),
                         InterpPart::Value { expr, debug, .. } => {
                             let Some(value) = self.expr(frame, *expr)? else {
                                 return Ok(None);
@@ -1730,9 +1804,19 @@ impl<'p> Encoder<'p> {
                     smt::float64(f.wide)
                 }
             }
-            Lit::Str(text) => smt::string(text),
+            Lit::Str(text) => self.text(text)?,
             _ => return self.unknown("literal", ty),
         })
+    }
+
+    /// The string `text`. The solver's characters end before Unicode's do, so
+    /// one that it cannot write is unknown (D-2942).
+    fn text(&mut self, text: &str) -> Result<String, Unsupported> {
+        if text.chars().all(smt::is_char) {
+            Ok(smt::string(text))
+        } else {
+            self.unknown("text", Ty::STRING)
+        }
     }
 
     /// The value of the local `local`.
@@ -2786,6 +2870,32 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// Whether a value of `ty` holds a `Bytes`.
+    fn holds_bytes(&self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&ty) {
+            return false;
+        }
+        seen.push(ty);
+        let program = self.program;
+        match program.kind(ty) {
+            TyKind::Named { def, args } => {
+                *def == builtin::BYTES
+                    || args.iter().any(|&a| self.holds_bytes(a, seen))
+                    || program.ctors(*def).into_iter().any(|ctor| {
+                        flows::field_tys(program, ctor)
+                            .into_iter()
+                            .any(|t| self.holds_bytes(subst(program, t, args), seen))
+                    })
+            }
+            TyKind::Tuple(elems) => elems.iter().any(|&e| self.holds_bytes(e, seen)),
+            TyKind::Fn { .. }
+            | TyKind::Param(_)
+            | TyKind::Dyn { .. }
+            | TyKind::Never
+            | TyKind::Error => false,
+        }
+    }
+
     /// Whether `==` on `ty` may differ from the solver's equality of the
     /// whole: a float inside it, whose `==` is reflexive (§3.3.2), or a value
     /// of an unknown sort, such as a `Map`, whose equal values the solver
@@ -2868,7 +2978,6 @@ fn float_op(op: BinOpKind, l: &str, r: &str, double: bool) -> String {
 
 impl<'p> Encoder<'p> {
     /// A call.
-    #[expect(clippy::too_many_lines, reason = "one arm per kind of callee")]
     fn call(
         &mut self,
         frame: &mut Frame<'p>,
@@ -2886,16 +2995,43 @@ impl<'p> Encoder<'p> {
             shapes: &shapes,
             ty_args: &ty_args,
         };
+        if let Callee::Fn { def, .. } = callee
+            && let Some(model @ (Model::Body | Model::Calls(_))) = self.model(*def)
+            && self.is_higher_order(*def)
+        {
+            return self.call_higher(frame, *def, model, args, &crossing, ty, span, id);
+        }
         let order: Vec<usize> = (0..args.len()).collect();
+        let to_passed = if let Callee::Value(target) = callee
+            && let ExprKind::Local(local) = &frame.expr(*target)?.kind
+        {
+            frame.passed.get(local).cloned()
+        } else {
+            None
+        };
+        if let Some(f) = to_passed {
+            // The call that passed the function crossed the types of its
+            // parameters.
+            let crossing = Crossing {
+                declared: &[],
+                shapes: &[],
+                ty_args: &[],
+            };
+            let Some(values) = self.arguments(frame, args, &order, &crossing)? else {
+                return Ok(None);
+            };
+            let args: Vec<(String, Ty, Flow)> = values
+                .into_iter()
+                .zip(args)
+                .map(|((v, t), &a)| (v, t, self.flow(frame, a)))
+                .collect();
+            return self.apply(&f, &args, false);
+        }
         let Some(values) = self.arguments(frame, args, &order, &crossing)? else {
             return Ok(None);
         };
         match callee {
-            Callee::Fn { def, ty_args, .. } => {
-                let ty_args: Vec<Ty> = ty_args
-                    .iter()
-                    .map(|&t| subst(self.program, t, &frame.subst))
-                    .collect();
+            Callee::Fn { def, .. } => {
                 // A call that `@std_call_site` redirects checks the written
                 // function's clauses on the arguments written (D-2787).
                 self.at(Check::Requires(id));
@@ -2933,48 +3069,9 @@ impl<'p> Encoder<'p> {
                 if self.expr(frame, *target)?.is_none() {
                     return Ok(None);
                 }
-                if self.def_depth > 0 {
-                    return Err(Unsupported("a call through a function value".to_owned()));
-                }
                 let flow = self.flow(frame, *target);
-                if flow == Flow::Unknown {
-                    self.obligation(
-                        Kind::Precondition,
-                        Err(Unsupported(
-                            "the refined aliases of this function value's parameters are not known"
-                                .to_owned(),
-                        )),
-                        span,
-                        format!("a call in `{}` may break a refined parameter", self.short()),
-                        "the value called here may check its arguments".to_owned(),
-                    );
-                }
                 self.at(Check::Requires(id));
-                if let Flow::Known(Some(Refine::Fn(params))) = flow {
-                    // A call through a value of a refined function type
-                    // proves its arguments (D-2546).
-                    for (shape, (value, arg_ty)) in params.iter().zip(&values) {
-                        let Some(shape) = shape.as_ref().and_then(Refine::check_part) else {
-                            continue;
-                        };
-                        let goal = self.holds(&shape, value, *arg_ty, &[]);
-                        let text = self.refine_text(&shape);
-                        self.obligation(
-                            Kind::Precondition,
-                            goal.clone(),
-                            span,
-                            format!(
-                                "a call in `{}` may break a refined parameter: {text}",
-                                self.short()
-                            ),
-                            "this argument may not meet it".to_owned(),
-                        );
-                        if let Ok(goal) = goal {
-                            self.assume(goal);
-                        }
-                    }
-                }
-                self.unknown("result", ty).map(Some)
+                self.call_value(&flow, &values, ty, span)
             }
             // Through an interface's dictionary or a `dyn` value, and a
             // kind of callee added since.
@@ -2990,6 +3087,58 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// A call through a function value that accepts `flow`: proves the refined
+    /// aliases that the value's type is written with, and knows nothing of the
+    /// result (D-2546).
+    fn call_value(
+        &mut self,
+        flow: &Flow,
+        values: &[(String, Ty)],
+        ty: Ty,
+        span: Span,
+    ) -> Result<Option<String>, Unsupported> {
+        if self.def_depth > 0 {
+            return Err(Unsupported("a call through a function value".to_owned()));
+        }
+        if *flow == Flow::Unknown {
+            self.obligation(
+                Kind::Precondition,
+                Err(Unsupported(
+                    "the refined aliases of this function value's parameters are not known"
+                        .to_owned(),
+                )),
+                span,
+                format!("a call in `{}` may break a refined parameter", self.short()),
+                "the value called here may check its arguments".to_owned(),
+            );
+        }
+        if let Flow::Known(Some(Refine::Fn(params))) = flow {
+            // A call through a value of a refined function type
+            // proves its arguments (D-2546).
+            for (shape, (value, arg_ty)) in params.iter().zip(values) {
+                let Some(shape) = shape.as_ref().and_then(Refine::check_part) else {
+                    continue;
+                };
+                let goal = self.holds(&shape, value, *arg_ty, &[]);
+                let text = self.refine_text(&shape);
+                self.obligation(
+                    Kind::Precondition,
+                    goal.clone(),
+                    span,
+                    format!(
+                        "a call in `{}` may break a refined parameter: {text}",
+                        self.short()
+                    ),
+                    "this argument may not meet it".to_owned(),
+                );
+                if let Ok(goal) = goal {
+                    self.assume(goal);
+                }
+            }
+        }
+        self.unknown("result", ty).map(Some)
+    }
+
     /// The values of `args`, evaluated in `order`, with their types, and the
     /// obligations of the function values in them where they cross the types
     /// of `crossing`. `None` when one never produces a value.
@@ -3000,12 +3149,49 @@ impl<'p> Encoder<'p> {
         order: &[usize],
         crossing: &Crossing<'_>,
     ) -> Result<Option<Vec<(String, Ty)>>, Unsupported> {
+        self.arguments_passing(frame, args, order, crossing, None)
+    }
+
+    /// As [`Self::arguments`]; with `passed`, the call of a modelled function
+    /// (D-2545): an argument whose declared type is a function type goes
+    /// there, and is evaluated where the model calls it.
+    fn arguments_passing(
+        &mut self,
+        frame: &mut Frame<'p>,
+        args: &[ExprId],
+        order: &[usize],
+        crossing: &Crossing<'_>,
+        mut passed: Option<&mut Vec<Option<Rc<Passed<'p>>>>>,
+    ) -> Result<Option<Vec<(String, Ty)>>, Unsupported> {
         let mut values = vec![(String::new(), Ty::ERROR); args.len()];
         let mut flows = vec![Flow::Known(None); args.len()];
         for &i in order {
             let Some(&arg) = args.get(i) else {
                 continue;
             };
+            if let Some(slot) = passed.as_deref_mut().and_then(|p| p.get_mut(i))
+                && let Some(&declared) = crossing.declared.get(i)
+                && matches!(self.program.kind(declared), TyKind::Fn { .. })
+            {
+                let given = if self.def_depth == 0 {
+                    self.closure_flows(crossing, i, flows.get(..i).unwrap_or_default())
+                } else {
+                    None
+                };
+                let Some(f) = self.passed(frame, arg, given)? else {
+                    return Ok(None);
+                };
+                *slot = Some(f);
+                let arg_ty = self.ty_of(frame, arg)?;
+                if let Some(value) = values.get_mut(i) {
+                    value.1 = arg_ty;
+                }
+                let flow = self.flow(frame, arg);
+                if let Some(slot) = flows.get_mut(i) {
+                    *slot = flow;
+                }
+                continue;
+            }
             if self.def_depth == 0 && flows::written_function(frame.body, arg) {
                 self.crossing = self.closure_flows(crossing, i, flows.get(..i).unwrap_or_default());
             }
@@ -3023,7 +3209,19 @@ impl<'p> Encoder<'p> {
                 *slot = flow;
             }
         }
-        self.cross(frame, crossing, args, &flows);
+        // The model proves what the functions passed to it get, unless that
+        // holds functions in turn.
+        let skip: Vec<bool> = (0..args.len())
+            .map(|i| {
+                passed
+                    .as_deref()
+                    .is_some_and(|p| p.get(i).is_some_and(Option::is_some))
+                    && values
+                        .get(i)
+                        .is_some_and(|&(_, ty)| !self.passes_functions(ty))
+            })
+            .collect();
+        self.cross(frame, crossing, args, &flows, &skip);
         Ok(Some(values))
     }
 
@@ -3150,21 +3348,47 @@ impl<'p> Encoder<'p> {
         let outside = !self.facts_of.verified.contains(&def.module);
         self.precondition(def, ty_args, args, span);
         self.termination(def, &arg_terms, ty_args, span, frame);
+        // A function that takes functions has its model only where they are
+        // written (D-2545).
+        let model = self.model(def).filter(|_| !self.is_higher_order(def));
+        if outside && model.is_none() {
+            self.assume_no_overflow(def);
+        }
         if ret == Ty::NEVER {
             return Ok(None);
         }
-        let model = if outside {
-            super::std_models::model(def, &arg_terms)
-        } else {
-            None
-        };
-        let result = if let Some(term) = model {
-            term
+        let mut value = None;
+        if let Some(model) = model {
+            if model == Model::Body {
+                // At the first level the body is a definition, as that of any
+                // function (D-2351); at the strict level it states what it
+                // needs, at each call (D-2935).
+                if self.def_depth == 0 && matches!(self.level, Level::Strict(_)) {
+                    let Some(term) = self.read_body(def, ty_args, args, &[], &[], span)? else {
+                        return Ok(None);
+                    };
+                    value = Some(term);
+                }
+            } else {
+                value = self.model_value(model, args, ret, span)?;
+            }
+        }
+        let result = if let Some(term) = value {
+            if self.def_depth == 0 && term.starts_with('(') {
+                self.bind(name, ret, term)?
+            } else {
+                term
+            }
         } else if program.is_logical(def) {
             match self.logic_fn(def, ty_args) {
                 Ok(f) => {
                     let term = app(&f, &arg_terms);
                     if self.def_depth == 0 {
+                        // The precondition is on the path by now.
+                        let term = match self.inside.get(&f) {
+                            Some(inside) => app(inside, &arg_terms),
+                            None => term,
+                        };
                         self.bind(name, ret, term)?
                     } else {
                         term
@@ -3180,6 +3404,11 @@ impl<'p> Encoder<'p> {
         } else {
             self.constant(name, ret)?
         };
+        if self.def_depth == 0
+            && let Some(Model::Facts(facts)) = model
+        {
+            self.model_facts(facts, args, &result, ret)?;
+        }
         if self.def_depth == 0 {
             // The result of a definition meets its type where the call
             // returns, which only the path knows.
@@ -3194,6 +3423,7 @@ impl<'p> Encoder<'p> {
     /// Proves the precondition of `def` at a call with `args`, then assumes
     /// it.
     fn precondition(&mut self, def: DefId, ty_args: &[Ty], args: &[(String, Ty)], span: Span) {
+        let barred = std::mem::take(&mut self.barred);
         let program = self.program;
         let arg_terms: Vec<String> = args.iter().map(|(v, _)| v.clone()).collect();
         let name = program.short_name(def);
@@ -3225,6 +3455,9 @@ impl<'p> Encoder<'p> {
                 }
             }
             for clause in &contract.requires {
+                if barred {
+                    break;
+                }
                 let goal = self.clause(body, &arg_terms, ty_args, None, clause.cond);
                 let text = body
                     .expr(clause.cond)
@@ -3403,10 +3636,12 @@ impl<'p> Encoder<'p> {
                 "a call of a local function in a contract".to_owned(),
             ));
         }
+        let barred = std::mem::take(&mut self.barred);
         let Some(contract) = local_fn.contract else {
             return self.unknown("result", ty).map(Some);
         };
         let mut inner = frame.clone();
+        let path = self.pc.len();
         self.def_depth = self.def_depth.saturating_add(1);
         self.lets.push(Vec::new());
         let scope = self.lets.len();
@@ -3424,6 +3659,9 @@ impl<'p> Encoder<'p> {
             }
         }
         for clause in &contract.requires {
+            if barred {
+                break;
+            }
             let goal = bound
                 .clone()
                 .and_then(|()| self.expr(&mut inner, clause.cond))
@@ -3433,6 +3671,7 @@ impl<'p> Encoder<'p> {
         }
         let lets = self.close_lets(scope);
         self.def_depth = self.def_depth.saturating_sub(1);
+        self.pc.truncate(path);
         for (goal, text, _) in goals {
             let goal = goal.map(|g| Self::wrap(&lets, g));
             self.obligation(
@@ -3448,6 +3687,7 @@ impl<'p> Encoder<'p> {
         }
         let result = self.constant("result", ty)?;
         // The postcondition, with the parameters bound again.
+        let path = self.pc.len();
         self.def_depth = self.def_depth.saturating_add(1);
         self.lets.push(Vec::new());
         let scope = self.lets.len();
@@ -3477,6 +3717,7 @@ impl<'p> Encoder<'p> {
         }
         let lets = self.close_lets(scope);
         self.def_depth = self.def_depth.saturating_sub(1);
+        self.pc.truncate(path);
         for holds in facts {
             self.fact(&Self::wrap(&lets, holds));
         }
@@ -3499,16 +3740,29 @@ impl<'p> Encoder<'p> {
         for (&local, arg) in body.params.iter().zip(args) {
             frame.env.insert(local, arg.clone());
         }
+        self.closed_term(|encoder| {
+            if let Some((pat, value, ty)) = bind {
+                encoder.bind_pat(&mut frame, pat, value, ty)?;
+            }
+            encoder.expr(&mut frame, cond)
+        })
+    }
+
+    /// The closed term that `term` evaluates to: without constants and
+    /// obligations, its bindings around it. What a term that cannot be stated
+    /// left behind, such as the path of a `case` arm, goes (D-2941).
+    fn closed_term(
+        &mut self,
+        term: impl FnOnce(&mut Self) -> Result<Option<String>, Unsupported>,
+    ) -> Result<String, Unsupported> {
+        let path = self.pc.len();
         self.def_depth = self.def_depth.saturating_add(1);
         self.lets.push(Vec::new());
         let scope = self.lets.len();
-        let result = match bind {
-            Some((pat, value, ty)) => self.bind_pat(&mut frame, pat, value, ty),
-            None => Ok(()),
-        }
-        .and_then(|()| self.expr(&mut frame, cond));
+        let result = term(self);
         let lets = self.close_lets(scope);
         self.def_depth = self.def_depth.saturating_sub(1);
+        self.pc.truncate(path);
         match result? {
             Some(value) => Ok(Self::wrap(&lets, value)),
             None => Err(Unsupported("a condition that panics".to_owned())),
@@ -3524,12 +3778,7 @@ impl<'p> Encoder<'p> {
     )]
     fn logic_fn(&mut self, def: DefId, ty_args: &[Ty]) -> Result<String, Unsupported> {
         let program = self.program;
-        let targs: Vec<String> = ty_args.iter().map(|&t| self.sorts.display(t)).collect();
-        let path = if targs.is_empty() {
-            program.path(def)
-        } else {
-            format!("{}<{}>", program.path(def), targs.join(", "))
-        };
+        let path = self.logic_name(def, ty_args);
         let name = sym(&path);
         match self.logic.get(&name) {
             Some(Logic::Done) => return Ok(name),
@@ -3597,32 +3846,38 @@ impl<'p> Encoder<'p> {
                 Some(ExprKind::Contracted { body: inner, .. }) => *inner,
                 _ => body.value,
             };
-            self.def_depth = self.def_depth.saturating_add(1);
-            self.lets.push(Vec::new());
-            let scope = self.lets.len();
             let saved_measure = self.measure.take();
-            let result = self.expr(&mut frame, value);
+            let result = self.closed_term(|encoder| encoder.expr(&mut frame, value));
             self.measure = saved_measure;
-            let lets = self.close_lets(scope);
-            self.def_depth = self.def_depth.saturating_sub(1);
             self.defining.pop();
             // Outside its precondition a function is defined by nothing:
             // its body there may not terminate, and an equation such as
             // f(x) = f(x) + 1 would contradict every fact.
             let domain = self.domain(def, &formals, ty_args, &params);
-            if let (Ok(Some(term)), Ok(domain)) = (result, domain) {
+            if let (Ok(mut term), Ok(domain)) = (result, domain) {
                 let formals_text: Vec<String> = formals
                     .iter()
                     .zip(&sorts)
                     .map(|(f, s)| format!("({f} {s})"))
                     .collect();
-                let mut term = Self::wrap(&lets, term);
                 if domain != "true" {
                     let outside = sym(&format!("{path}.outside"));
                     self.decls.push(format!(
                         "(declare-fun {outside} ({}) {ret_sort})",
                         sorts.join(" ")
                     ));
+                    // A quantifier in the condition of a definition keeps the
+                    // solver busy at each call, so a call that met the
+                    // precondition reads the definition without it.
+                    if !recursive && domain.contains("(forall ") {
+                        let inside = sym(&format!("{path}.inside"));
+                        self.decls.push(format!(
+                            "(define-fun {inside} ({}) {ret_sort} {term})",
+                            formals_text.join(" "),
+                        ));
+                        term = app(&inside, &formals);
+                        self.inside.insert(name.clone(), inside);
+                    }
                     term = ite(&domain, &term, &app(&outside, &formals));
                 }
                 let keyword = if recursive {
@@ -3650,6 +3905,16 @@ impl<'p> Encoder<'p> {
         }
         self.logic.insert(name.clone(), Logic::Done);
         Ok(name)
+    }
+
+    /// The name of `def` with `ty_args` in the logic, before it is quoted.
+    fn logic_name(&self, def: DefId, ty_args: &[Ty]) -> String {
+        let path = self.program.path(def);
+        if ty_args.is_empty() {
+            return path;
+        }
+        let args: Vec<String> = ty_args.iter().map(|&t| self.sorts.display(t)).collect();
+        format!("{path}<{}>", args.join(", "))
     }
 
     /// The precondition of `def` over `formals`, as a closed term.
@@ -3692,17 +3957,9 @@ impl<'p> Encoder<'p> {
         if let Some(body) = body {
             self.logic.insert(name.clone(), Logic::Defining);
             let mut frame = Frame::new(body);
-            self.def_depth = self.def_depth.saturating_add(1);
-            self.lets.push(Vec::new());
-            let scope = self.lets.len();
-            let result = self.expr(&mut frame, body.value);
-            let lets = self.close_lets(scope);
-            self.def_depth = self.def_depth.saturating_sub(1);
-            if let Ok(Some(term)) = result {
-                self.decls.push(format!(
-                    "(define-fun {name} () {sort} {})",
-                    Self::wrap(&lets, term)
-                ));
+            if let Ok(term) = self.closed_term(|encoder| encoder.expr(&mut frame, body.value)) {
+                self.decls
+                    .push(format!("(define-fun {name} () {sort} {term})"));
                 self.logic.insert(name.clone(), Logic::Done);
                 return Ok(name);
             }
@@ -3733,11 +3990,7 @@ impl<'p> Encoder<'p> {
             .take()
             .is_some_and(|c| c.iter().any(|flow| *flow != Flow::Known(None)));
         if !contract.requires.is_empty() {
-            self.rule(
-                span,
-                format!("`{name}` has a `requires` clause, so a verified module cannot use it as a value"),
-                "used as a value here".to_owned(),
-            );
+            self.requires_value(name, Some(contract), span);
         } else if refined && !crosses {
             self.rule(
                 span,
@@ -3745,6 +3998,19 @@ impl<'p> Encoder<'p> {
                     "`{name}` has refined parameters, so a verified module can use it as a value only \
                      where it crosses a function type with the same refined aliases"
                 ),
+                "used as a value here".to_owned(),
+            );
+        }
+    }
+
+    /// The rule for a function with a `requires` clause, wherever it is used
+    /// as a value: a call through a value does not check it (D-2331), so not
+    /// even a function whose model proves the arguments takes one (D-2350).
+    fn requires_value(&mut self, name: &str, contract: Option<&Contract>, span: Span) {
+        if models::has_requires(contract) {
+            self.rule(
+                span,
+                format!("`{name}` has a `requires` clause, so a verified module cannot use it as a value"),
                 "used as a value here".to_owned(),
             );
         }
@@ -3788,7 +4054,7 @@ impl<'p> Encoder<'p> {
         body: ExprId,
         crossing: Option<&[Flow]>,
     ) -> Result<(), Unsupported> {
-        for ((index, param), i) in (0_u32..).zip(params).zip(0_usize..) {
+        for (i, param) in params.iter().enumerate() {
             let ty = subst(self.program, param.pat.ty, &frame.subst);
             let value = self.constant("arg", ty)?;
             self.args.push(value.clone());
@@ -3796,25 +4062,45 @@ impl<'p> Encoder<'p> {
                 .and_then(|c| c.get(i))
                 .cloned()
                 .unwrap_or(Flow::Known(None));
-            // A written type says what the parameter holds, and wraps it;
-            // otherwise it holds what the closure is called with.
-            let flow = match &param.refine {
-                Some(refined) if refined.shape.wraps() => Flow::Known(Some(refined.shape.clone())),
-                _ => given.clone(),
-            };
-            self.bind_flows(frame, &param.pat, &flow);
-            if let Flow::Known(Some(shape)) = &given
-                && let Some(shape) = shape.check_part()
-                && let Ok(holds) = self.holds(&shape, &value, ty, &[])
-            {
-                self.assume(holds);
-            }
-            if let Some(refined) = &param.refine
-                && let Some(shape) = refined.shape.check_part()
-            {
-                let goal = self.holds(&shape, &value, ty, &[]);
-                let text = self.refine_text(&shape);
-                self.at(Check::Param { closure, index });
+            self.closure_param(frame, (closure, i), param, (&value, ty), &given, false)?;
+        }
+        self.expr(frame, body)?;
+        Ok(())
+    }
+
+    /// Binds the parameter `param` of a closure to `value`, a value of `ty` that
+    /// holds what `given` says, and proves its refined alias. `proved` says
+    /// that the caller proves it, of every value that gets there.
+    fn closure_param(
+        &mut self,
+        frame: &mut Frame<'p>,
+        (closure, at): (ExprId, usize),
+        param: &'p thir::Param,
+        (value, ty): (&str, Ty),
+        given: &Flow,
+        proved: bool,
+    ) -> Result<(), Unsupported> {
+        // A written type says what the parameter holds, and wraps it;
+        // otherwise it holds what the closure is called with.
+        let flow = match &param.refine {
+            Some(refined) if refined.shape.wraps() => Flow::Known(Some(refined.shape.clone())),
+            _ => given.clone(),
+        };
+        self.bind_flows(frame, &param.pat, &flow);
+        if let Flow::Known(Some(shape)) = given
+            && let Some(shape) = shape.check_part()
+            && let Ok(holds) = self.holds(&shape, value, ty, &[])
+        {
+            self.assume(holds);
+        }
+        if let Some(refined) = &param.refine
+            && let Some(shape) = refined.shape.check_part()
+        {
+            let index = u32::try_from(at).unwrap_or(u32::MAX);
+            self.at(Check::Param { closure, index });
+            let goal = self.holds(&shape, value, ty, &[]);
+            let text = self.refine_text(&shape);
+            if !proved {
                 self.obligation(
                     Kind::Assertion,
                     goal.clone(),
@@ -3825,14 +4111,12 @@ impl<'p> Encoder<'p> {
                     ),
                     "an argument may not meet this type".to_owned(),
                 );
-                if let Ok(goal) = goal {
-                    self.assume(goal);
-                }
             }
-            self.bind_pat(frame, &param.pat, &value, ty)?;
+            if let Ok(goal) = goal {
+                self.assume(goal);
+            }
         }
-        self.expr(frame, body)?;
-        Ok(())
+        self.bind_pat(frame, &param.pat, value, ty)
     }
 
     /// A local function: its body is proved where it is written, as a
@@ -3976,18 +4260,41 @@ impl<'p> Encoder<'p> {
                 ))
             }
             Refine::Set(inner) => {
-                if inner.checks() {
-                    Err(Unsupported("a refined alias inside a `Set`".to_owned()))
-                } else {
-                    Ok("true".to_owned())
+                if !inner.checks() {
+                    return Ok("true".to_owned());
                 }
+                self.contents_hold(
+                    ty,
+                    value,
+                    |encoder, x, ty| encoder.holds_at(inner, x, ty, deeper),
+                    |_, _, _| Ok("true".to_owned()),
+                )
             }
-            Refine::Map { .. } => {
-                if shape.checks() {
-                    Err(Unsupported("a refined alias inside a `Map`".to_owned()))
-                } else {
-                    Ok("true".to_owned())
+            Refine::Map {
+                key,
+                value: written,
+            } => {
+                if !shape.checks() {
+                    return Ok("true".to_owned());
                 }
+                let part = |shape: &Option<Box<Refine>>| shape.clone().filter(|s| s.checks());
+                let (key, written) = (part(key), part(written));
+                self.contents_hold(
+                    ty,
+                    value,
+                    |encoder, k, ty| {
+                        key.map_or_else(
+                            || Ok("true".to_owned()),
+                            |shape| encoder.holds_at(&shape, k, ty, deeper),
+                        )
+                    },
+                    |encoder, v, ty| {
+                        written.map_or_else(
+                            || Ok("true".to_owned()),
+                            |shape| encoder.holds_at(&shape, v, ty, deeper),
+                        )
+                    },
+                )
             }
             Refine::Tuple(elems) => {
                 let SortKind::Adt(ctors) = self.sorts.kind(ty)? else {
