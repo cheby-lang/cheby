@@ -37,6 +37,21 @@ pub struct VerifyPlan {
     pub verified: Vec<String>,
 }
 
+impl VerifyPlan {
+    /// The plan of a run over std itself, which has no verified module: its
+    /// pairs are proved at the first level, which holds in a build at either
+    /// (D-3042).
+    #[must_use]
+    pub const fn of_std() -> Self {
+        Self {
+            level: VerifyLevel::First,
+            target: None,
+            modules: Vec::new(),
+            verified: Vec::new(),
+        }
+    }
+}
+
 /// How `cheby verify` starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VerifyStart {
@@ -117,7 +132,26 @@ pub fn verify_plan(root: &Path, requested: &[String]) -> Result<VerifyStart, Err
 /// function called in a contract as a definition (D-2351): the locality
 /// rule is a rule of type checking (D-246).
 pub struct VerifyInput {
-    front: crate::frontend::Frontend,
+    pub(crate) front: Front,
+}
+
+/// The front end that checked what the prover reads.
+pub(crate) enum Front {
+    /// The package's.
+    Package(Box<crate::frontend::Frontend>),
+    /// Std's own, which holds every module of std (D-3043).
+    Std(std::sync::Arc<crate::std_cache::CheckedStd>),
+}
+
+impl std::ops::Deref for Front {
+    type Target = crate::frontend::Frontend;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Package(front) => front,
+            Self::Std(std) => &std.front,
+        }
+    }
 }
 
 impl std::fmt::Debug for VerifyInput {
@@ -205,6 +239,52 @@ pub fn verify_input(
     out.sources.sort(&mut out.diagnostics);
     let input = front
         .filter(|_| !out.has_errors())
-        .map(|(front, _)| VerifyInput { front });
+        .map(|(front, _)| VerifyInput {
+            front: Front::Package(Box::new(front)),
+        });
     Ok((out, input))
+}
+
+/// The standard library that this toolchain embeds, for the prover: what
+/// `cheby verify --std` proves the pairs of (D-3043). It is checked whole, in
+/// a front end of its own.
+///
+/// # Errors
+///
+/// An internal error when std does not check.
+pub fn verify_std_input() -> Result<VerifyInput, Error> {
+    let checked = crate::std_cache::checked_std()?;
+    Ok(VerifyInput {
+        front: Front::Std(checked),
+    })
+}
+
+impl VerifyInput {
+    /// The files of std's own check, for the source text of its clauses:
+    /// `None` for a package's, whose files the check's output has.
+    #[must_use]
+    pub fn std_sources(&self) -> Option<&cheby_diag::SourceMap> {
+        match &self.front {
+            Front::Package(_) => None,
+            Front::Std(std) => Some(&std.sources),
+        }
+    }
+
+    /// Whether std's own proof file has the line of the pair of the interface
+    /// `iface` and the type `ty`, which a proof of the package may then rely on:
+    /// never for std itself, whose file the run renews.
+    #[must_use]
+    pub fn holds_in_std(&self, iface: cheby_iface::DefId, ty: cheby_iface::DefId) -> bool {
+        self.std_sources().is_none() && crate::proofs::std_pairs(&self.front).holds(iface, ty)
+    }
+
+    /// Whether the pair of the interface `iface` and the type `ty` is one of
+    /// std's, with whether std's own proof file has its line: such a pair is
+    /// proved with the toolchain, and by no package (D-3042).
+    #[must_use]
+    pub fn std_pair(&self, iface: cheby_iface::DefId, ty: cheby_iface::DefId) -> Option<bool> {
+        self.hasher()
+            .is_std_pair(iface, ty)
+            .then(|| crate::proofs::std_pairs(&self.front).holds(iface, ty))
+    }
 }

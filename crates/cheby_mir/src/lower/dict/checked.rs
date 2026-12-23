@@ -17,7 +17,7 @@
 //! the interface holds (D-2862), and a wrapper at the type that the
 //! interface writes (D-2821).
 
-use cheby_iface::{DefId, Ice, ItemSig};
+use cheby_iface::{DefId, Ice, ItemSig, Ty, TyKind};
 use cheby_types::thir::{Dict, DictFn};
 
 use super::{IfaceShape, normalize};
@@ -85,6 +85,49 @@ fn dict_reaches_foreign(cx: &LowerCx<'_>, dict: &Dict) -> Result<bool, Ice> {
         Dict::Tuple { elems, .. } => dicts_reach_foreign(cx, &elems),
         Dict::Param { .. } | Dict::Embedded { .. } | Dict::Dyn { .. } => Ok(true),
     }
+}
+
+/// Whether the pair of `iface` and the type `ty`, whose functions are `fns`, is
+/// proved. The line of a package's own pair is for every type argument and
+/// every package of a bound (D-2990). That of std's supposes that the types
+/// of the bounds keep the same contracts, so it counts where each of their
+/// pairs is proved too (D-3044).
+pub(super) fn pair_proved(
+    cx: &LowerCx<'_>,
+    iface: DefId,
+    ty: Ty,
+    fns: &[DictFn],
+) -> Result<bool, Ice> {
+    let TyKind::Named { def, .. } = cx.defs.globals.types.kind(ty) else {
+        return Ok(false);
+    };
+    if !cx.pairs.holds(iface, *def) {
+        return Ok(false);
+    }
+    if cx.pairs.supposes(iface, *def) {
+        for f in fns {
+            if !dicts_proved(cx, iface, &f.dicts)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Whether the pairs of the packages `dicts` with `iface` are all proved: not
+/// that of a type that is not known here.
+pub(super) fn dicts_proved(cx: &LowerCx<'_>, iface: DefId, dicts: &[Dict]) -> Result<bool, Ice> {
+    for dict in dicts {
+        let proved = match normalize(cx, dict)? {
+            Dict::Impl { iface: of, ty, fns } => of == iface && pair_proved(cx, iface, ty, &fns)?,
+            Dict::Tuple { elems, .. } => dicts_proved(cx, iface, &elems)?,
+            Dict::Param { .. } | Dict::Embedded { .. } | Dict::Dyn { .. } => false,
+        };
+        if !proved {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The entry of the interface function `iface_fn`, of tail calls with

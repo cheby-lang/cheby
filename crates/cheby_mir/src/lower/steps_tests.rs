@@ -96,7 +96,9 @@ fn a_heap_update_steps_in_a_stack_slot() {
 /// loop: the comparison is inlined. A heap's update is reached through
 /// `std::heap`'s generic functions, whose helpers are package-visible
 /// (D-2148), so the caller's unit clones the update for its `compare` too,
-/// and the clone of `sys_push` reads the ranks itself.
+/// and the clone of `sys_push` calls it through no closure. No proof covers
+/// the type's `compare`, so the call is of the entry that checks the law
+/// (D-3040).
 #[test]
 fn release_inlines_the_comparison_into_a_clone_of_the_loop() {
     let lowered = lower_source_release(&[("", SOURCE)], false);
@@ -122,7 +124,8 @@ fn release_inlines_the_comparison_into_a_clone_of_the_loop() {
     assert!(!push.contains("call_foreign"), "{push}");
     assert!(!push.contains("call _"), "{push}");
     assert!(!push.contains("call app::"), "{push}");
-    assert!(push.contains("field _"), "{push}");
+    let entry = "call <iface_entry std::ops::Compare::compare>(";
+    assert_eq!(push.matches(entry).count(), 1, "{push}");
     let generic = lowered.function("std::heap", "std::heap::sys_push");
     assert_eq!(generic.matches("call _").count(), 1, "{generic}");
 }

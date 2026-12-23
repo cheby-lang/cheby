@@ -963,6 +963,16 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3034 | F21: an obligation that ends on the limit is asked again with the facts that its goal reaches |
 | D-3035 | F15: a counterexample holds only values that a program can build |
 | D-3036 | F21: the prover's encoding stays version 6 |
+| D-3040 | F20: `Compare` and `Source` state their laws, every type of std keeps them, and the clamps of `read_bytes` stay |
+| D-3041 | F20: std compares the values of a caller outside tail position, so that a sort checks the law |
+| D-3042 | F20: std's proof file holds pairs only, in every build, and no `cheby verify` of a user proves them again |
+| D-3043 | F20: `cargo xtask verify-std` renews the file, `--check` runs in CI, and a test lists every pair |
+| D-3044 | F20: the pair of a `List<T>` or of a tuple counts where those of its elements are proved |
+| D-3045 | F20: `Source`'s pairs rest on a contract of the kernels behind `read_bytes` |
+| D-3046 | F20: the proof of a pair knows the functions behind the packages it calls through, and goes by induction |
+| D-3047 | F20: a model of `bigint::compare` |
+| D-3048 | F20: what the laws cost, measured |
+| D-3049 | F20: a promise or a pair of std that std's proof file does not hold counts as not proved in every condition |
 | D-3050 | F21: what a call in a condition promises is a fact only when it is proved for all that the condition reaches |
 | D-3051 | F21: a condition that calls a function whose promise is not proved keeps its check |
 | D-3052 | F21: a closure that a `let` names is read by its body |

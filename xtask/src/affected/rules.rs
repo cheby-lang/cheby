@@ -75,6 +75,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("stale_proofs", TOOLCHAIN),
     ("std_cache", TOOLCHAIN),
     ("std_models", TOOLCHAIN),
+    ("std_proofs", TOOLCHAIN),
     ("temp_root", TOOLCHAIN),
     ("test_parallel", TOOLCHAIN),
     ("tls", TOOLCHAIN),
@@ -172,6 +173,7 @@ pub(crate) enum Check {
     Clippy,
     Tests,
     TestStd,
+    VerifyStd,
     Examples,
     ChebyFmt,
     Parsers,
@@ -362,6 +364,7 @@ impl Plan {
                 Check::Rustdoc => step.env.push(("RUSTDOCFLAGS", "-D warnings")),
                 Check::RustFmt
                 | Check::TestStd
+                | Check::VerifyStd
                 | Check::Examples
                 | Check::Parsers
                 | Check::Determinism
@@ -391,6 +394,7 @@ impl Check {
             | Self::Clippy
             | Self::Tests
             | Self::TestStd
+            | Self::VerifyStd
             | Self::Examples
             | Self::ChebyFmt
             | Self::Parsers
@@ -410,6 +414,7 @@ impl Check {
             Self::Clippy => &["clippy", "--locked", "--all-targets"],
             Self::Tests => &["xtask", "test"],
             Self::TestStd => &["xtask", "test-std"],
+            Self::VerifyStd => &["xtask", "verify-std", "--check"],
             Self::Examples => &["xtask", "check-examples"],
             Self::ChebyFmt => &[
                 "run",
@@ -506,6 +511,13 @@ impl Rules<'_> {
             .and_then(|rest| rest.strip_suffix(".cheby"))
         {
             self.std_module(path, &module.replace('/', "::"), plan);
+        } else if path == "std/cheby.proofs" {
+            // Every build makes the packages of std's types by it (D-3042).
+            Self::std_proofs(path, plan);
+            plan.ask_whole(Check::TestStd, path);
+            for binary in ["pairs", "std_cache", "verify"] {
+                plan.all_of(path, format!("binary_id(cheby_cli::{binary})"));
+            }
         } else if let Some(rest) = path.strip_prefix("tests/ui/") {
             if let Some(name) = self.test_name("tests/ui/", rest) {
                 self.ui_test(path, &name, true, plan);
@@ -595,7 +607,7 @@ impl Rules<'_> {
         ] {
             plan.ask_whole(check, path);
         }
-        for check in [Check::Examples, Check::Rustdoc] {
+        for check in [Check::VerifyStd, Check::Examples, Check::Rustdoc] {
             plan.ask(check, path);
         }
         if path.starts_with("Cargo.") {
@@ -643,6 +655,7 @@ impl Rules<'_> {
             plan.ask_whole(Check::Determinism, path);
         }
         if toolchain.contains(name) || name == "cheby_cli" {
+            plan.ask(Check::VerifyStd, path);
             plan.ask(Check::Examples, path);
         }
         if name == "cheby_syntax" {
@@ -753,6 +766,18 @@ impl Rules<'_> {
         }
     }
 
+    /// Std's proof file, or a source that its lines are of (D-3043): the prover
+    /// against the file, the lines' hashes, and the list of unproved pairs.
+    fn std_proofs(path: &str, plan: &mut Plan) {
+        plan.ask(Check::VerifyStd, path);
+        for (scope, pattern) in [
+            ("package(cheby_driver)", "every_line_of_std_holds"),
+            ("binary_id(cheby_cli::std_proofs)", "std_"),
+        ] {
+            plan.tests_of(path, scope.to_owned(), pattern.to_owned());
+        }
+    }
+
     /// The std module `module`, such as `list` or `json::decode`: its test
     /// blocks and those of the std modules that import it, the tests and
     /// examples that name it, the goldens of its
@@ -760,6 +785,7 @@ impl Rules<'_> {
     /// testing").
     fn std_module(&self, path: &str, module: &str, plan: &mut Plan) {
         plan.ask(Check::TestStd, path);
+        Self::std_proofs(path, plan);
         plan.std_modules.insert(module.to_owned());
         // The test blocks of the std modules that use this one run too, as
         // a package's dependents do.
@@ -1060,7 +1086,8 @@ mod tests {
             "\\] parity\\/ui\\/05-expressions\\/pipes\\/hole$",
             "(binary_id(cheby_cli::repl) & test(/(\\] lists$)/))",
             "(binary_id(cheby_cli::conformance) & test(/(\\] 003_fizzbuzz(::test)?(@.*)?$)/))",
-            "(package(cheby_driver) & test(/(mir_of|clif_of|aot_001|std_base|std_lib)/))",
+            "(package(cheby_driver) & test(/(every_line_of_std_holds|mir_of|clif_of|aot_001|std_base|std_lib)/))",
+            "(binary_id(cheby_cli::std_proofs) & test(/(std_)/))",
             "(package(cheby_cli) & test(/(std_models::tests)/))",
             "binary_id(cheby_cli::std_cache)",
             "binary_id(cheby_fmt::corpus)",

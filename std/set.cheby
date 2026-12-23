@@ -124,7 +124,10 @@ pub fn to_list<T>(s: Set<T>) -> List<T>
 /// assert set::to_sorted_list(set::new::<Int>()) == []
 /// ```
 pub fn to_sorted_list<T: Compare>(s: Set<T>) -> List<T> {
-  list::sort_with(to_list(s), fn(a, b) { Compare::compare(a, b) })
+  list::sort_with(to_list(s), fn(a, b) {
+    let order = Compare::compare(a, b)
+    order
+  })
 }
 
 /// Combines the elements, starting from `initial`, in the set's per-process order (D-093).

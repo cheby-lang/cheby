@@ -18,7 +18,8 @@ use std::sync::Arc;
 
 use cheby_diag::{Diagnostic, FileId, SourceMap};
 use cheby_iface::{
-    DepView, Globals, Ice, InterfaceSet, ModuleId, ModuleInfo, ModuleTable, PackageId, builtin,
+    DefId, DepView, Globals, Ice, InterfaceSet, ItemSig, ModuleId, ModuleInfo, ModuleTable,
+    PackageId, builtin,
 };
 use cheby_package::ModulePath;
 use cheby_package::graph::{Graph, reachable as graph_reachable, topological_order};
@@ -29,8 +30,6 @@ use cheby_resolve::{
 use cheby_syntax::SyntaxTree;
 use cheby_types::{Tests, TypesInput, build_interface, check_bodies_with, thir};
 
-use cheby_iface::DefId;
-
 use crate::borrow::{
     BorrowMask, BuildFacts, IfaceEligibility, Masks, UnitFacts, collect_facts, infer, infer_build,
     unit_facts,
@@ -38,8 +37,8 @@ use crate::borrow::{
 use crate::lower::{lower_items_late_bound, lower_items_split, lower_tests_split};
 use crate::reach::reachable_on;
 use crate::{
-    Defs, EntryKind, EntryRequest, LowerCx, MirModule, MirOptions, Program, Root, Stage,
-    count_lowered_with, dump, dump_function, lower_entries, validate,
+    Defs, EntryKind, EntryRequest, LowerCx, MirModule, MirOptions, Program, ProvedPairs, Root,
+    Stage, count_lowered_with, dump, dump_function, lower_entries, validate,
 };
 
 /// What [`lower_source`] produced.
@@ -686,6 +685,33 @@ fn lower_code(
 /// The back end of [`lower_package_with`]: the units, each counted and
 /// checked or only validated as lowered (`mode`), and the borrow masks
 /// of [`Mode::Inferred`]. An internal error panics with the unit's dump.
+/// The pairs of std that its `cheby.proofs` has a line of, as every build
+/// takes them (D-2579, D-3042).
+fn std_pairs(modules: &ModuleTable, set: &InterfaceSet, globals: &Globals) -> ProvedPairs {
+    let find = |path: &str| {
+        let (module, name) = match path.rsplit_once("::") {
+            Some((module, name)) => {
+                let mut names = module.split("::");
+                let root = ModulePath::root(names.next()?);
+                let module = names.fold(root, |path, name| path.child(name));
+                (modules.find(&module)?, name)
+            }
+            None => (ModuleId::BUILTIN, path),
+        };
+        let (index, _) = set.get(module)?.items.iter_enumerated().find(|(_, item)| {
+            matches!(item.sig, ItemSig::Type(_) | ItemSig::Interface(_))
+                && globals.names.get(item.name) == name
+        })?;
+        Some(DefId::new(module, index))
+    };
+    let lines = include_str!("../../../std/cheby.proofs").lines();
+    ProvedPairs::of_std(lines.filter_map(|line| {
+        let mut words = line.split(' ');
+        let (ty, iface) = (words.next()?, words.nth(1)?);
+        Some((find(iface)?, find(ty)?))
+    }))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "what the front end of a test build produced"
@@ -748,6 +774,7 @@ fn back_end(
         units.push(unit);
     };
     let reach_all = mode.reaches_all();
+    let pairs = std_pairs(modules, set, globals);
     for &id in order {
         if !reach_all && !reach.needs_module(id) {
             continue;
@@ -763,7 +790,7 @@ fn back_end(
             },
             sources,
             target: mode.target(),
-            pairs: crate::ProvedPairs::NONE,
+            pairs: &pairs,
         };
         let wanted = |def| reach_all || reach.contains(def);
         push(lower_code(thir, &wanted, &cx, mode));
@@ -783,7 +810,7 @@ fn back_end(
         },
         sources,
         target: mode.target(),
-        pairs: crate::ProvedPairs::NONE,
+        pairs: &pairs,
     };
     let mut requests = vec![EntryRequest {
         kind: EntryKind::Main(main.def),

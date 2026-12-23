@@ -116,9 +116,12 @@ test "debug text sorts the elements by their text" {
 
 /// `T`'s `compare` as a function value for the updates. Its one capture is
 /// the dictionary of the bound, whose descriptor tells the runtime when the
-/// comparison is built in (D-1613).
+/// comparison is built in (D-1613). It is no tail call, so that each comparison is checked (D-3041).
 fn comparison<T: Compare>() -> fn(T, T) -> Order {
-  fn(a, b) { Compare::compare(a, b) }
+  fn(a, b) {
+    let order = Compare::compare(a, b)
+    order
+  }
 }
 
 // Updates, which the runtime runs in steps

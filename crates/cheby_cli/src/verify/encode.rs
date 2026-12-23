@@ -61,7 +61,8 @@ use std::rc::Rc;
 
 use self::flows::{Crossing, Flow};
 use self::models::{Inlined, Passed};
-pub(crate) use self::pairs::{SelfFns, Settled, pair_obligations};
+use self::pairs::PairProof;
+pub(crate) use self::pairs::{Laws, SelfFns, Settled, pair_obligations, satisfies};
 use super::order;
 use super::program::Program;
 use super::quiet::{Leans, Walk};
@@ -523,6 +524,9 @@ pub(crate) struct Encoder<'p> {
     /// The body of std that is read in place of a call: what it states is
     /// the call's (D-2935).
     inlined: Option<Inlined>,
+    /// The pair whose proof is stated, if it is one's (D-3046).
+    proves: Option<PairProof>,
+    laws: Laws,
 }
 
 impl std::fmt::Debug for Encoder<'_> {
@@ -759,7 +763,7 @@ pub(crate) fn ends_by_shape(program: &Program<'_>, body: &Body, def: DefId) -> b
 /// to call as a type's own, and that an interpolation calls.
 pub(crate) fn given_fns(kind: &ExprKind) -> Vec<DefId> {
     let mut out = package_fns(kind);
-    out.extend(shown_calls(kind).into_iter().map(|(def, _)| def));
+    out.extend(shown_fns(kind));
     out
 }
 
@@ -769,6 +773,11 @@ pub(crate) fn reached(kind: &ExprKind) -> Vec<DefId> {
     let mut out = given_fns(kind);
     out.extend(named(kind));
     out
+}
+
+/// The functions that an interpolation calls.
+pub(crate) fn shown_fns(kind: &ExprKind) -> impl Iterator<Item = DefId> {
+    shown_calls(kind).into_iter().map(|(def, _)| def)
 }
 
 /// The functions that an interpolation calls, each with the value it shows.
@@ -1118,6 +1127,7 @@ pub(crate) struct Stated {
     /// The verified items whose promises the queries take from the calls of a
     /// condition. Unless they are proved, the queries prove nothing (D-3050).
     pub(crate) leans: Leans,
+    pub(crate) laws: Laws,
 }
 
 /// The obligations of the function or check `f` of a verified module. A
@@ -1192,6 +1202,8 @@ impl<'p> Encoder<'p> {
             valid_group: Vec::new(),
             apart: Vec::new(),
             inlined: None,
+            proves: None,
+            laws: Laws::new(),
             barred: false,
             inside: FxHashMap::default(),
         }
@@ -1358,6 +1370,7 @@ impl<'p> Encoder<'p> {
             conditions: self.conditions,
             encoded: true,
             leans: self.leans,
+            laws: self.laws,
         }
     }
 
@@ -1533,7 +1546,7 @@ impl<'p> Encoder<'p> {
         measure: bool,
     ) -> Result<Option<String>, Unsupported> {
         let mut walk = Walk::new(self.program, self.facts_of, self.level);
-        let on_self = frame.of_self.as_ref().map(|of| of.fns());
+        let on_self = frame.of_self.as_ref().and_then(|of| of.fns());
         walk.clause(self.function, frame.body, cond, on_self);
         let clause = Clause {
             leans: walk.leans(),
@@ -4135,6 +4148,13 @@ impl<'p> Encoder<'p> {
             } else {
                 term
             }
+        } else if let Some(f) = self.paired_fn(def, ty_args)? {
+            let term = app(&f, &arg_terms);
+            if self.def_depth == 0 {
+                self.bind(name, ret, term)?
+            } else {
+                term
+            }
         } else if program.is_logical(def) {
             match self.logic_fn(def, ty_args) {
                 Ok(f) => {
@@ -4173,6 +4193,7 @@ impl<'p> Encoder<'p> {
                 self.meets_type(&app(&pred, std::slice::from_ref(&result)), ret);
             }
             self.assume_ensures(def, ty_args, &arg_terms, &result, ret, outside);
+            self.kept_by_induction(def, ty_args, args, &result, ret);
         }
         Ok(Some(result))
     }

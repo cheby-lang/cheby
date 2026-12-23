@@ -1,0 +1,100 @@
+//! `Weighed` keeps the law of `Compare`, but its function calls `weight`, which
+//! breaks its promise, so evaluating the law may panic and the pair keeps its
+//! checks. So does that of `Crate`, whose proof takes the law of `Weighed` from
+//! that pair (D-3044, D-3049).
+// proved: app::plain::Plain meets std::ops::Compare
+// proved: app::plain_crate::PlainCrate meets std::ops::Compare
+// unproved: app::weighed::Weighed meets std::ops::Compare
+// unproved: app::crated::Crate meets std::ops::Compare
+// run: sorted([3, 1, 2])
+// run: crates([3, 1, 2])
+// run: sorted([3, -1, 2])
+// run: crates([3, -1, 2])
+
+import std::io
+import std::list
+
+import app::crated::{Crate}
+import app::plain::{Plain}
+import app::plain_crate::{PlainCrate}
+import app::weighed::{Weighed}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+
+fn sorted(items: List<Int>) -> Int {
+  let plain = list::sort(list::map(items, fn(n) { PlainCrate([Plain(n)]) }))
+  let weighed = list::sort(list::map(items, Weighed))
+  list::length(plain) + list::length(weighed)
+}
+
+fn crates(items: List<Int>) -> Int {
+  list::length(list::sort(list::map(items, fn(n) { Crate([Weighed(n)]) })))
+}
+
+// module: weighed (verified)
+
+import std::int
+
+pub type Weighed {
+  Weighed(Int),
+}
+
+pub fn compare(a: Weighed, b: Weighed) -> Order {
+  int::compare(weight(a), weight(b))
+}
+
+fn weight(of: Weighed) -> Int
+  ensures n => n >= 0
+{
+  let Weighed(n) = of
+  n
+}
+
+// module: crated (verified)
+
+import std::list
+
+import app::weighed::{Weighed}
+
+pub type Crate {
+  Crate(List<Weighed>),
+}
+
+pub fn compare(a: Crate, b: Crate) -> Order {
+  let Crate(left) = a
+  let Crate(right) = b
+  list::compare(left, right)
+}
+
+// module: plain (verified)
+
+import std::int
+
+pub type Plain {
+  Plain(Int),
+}
+
+pub fn compare(a: Plain, b: Plain) -> Order {
+  let Plain(left) = a
+  let Plain(right) = b
+  int::compare(left, right)
+}
+
+// module: plain_crate (verified)
+
+import std::list
+
+import app::plain::{Plain}
+
+pub type PlainCrate {
+  PlainCrate(List<Plain>),
+}
+
+pub fn compare(a: PlainCrate, b: PlainCrate) -> Order {
+  let PlainCrate(left) = a
+  let PlainCrate(right) = b
+  list::compare(left, right)
+}

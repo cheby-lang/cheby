@@ -71,7 +71,7 @@ use cheby_iface::{
 use cheby_types::thir::{Callee, Dict, DictFn, ExprId, ExprKind, InterpPart, OpImpl};
 
 pub(super) use checked::iface_entry;
-use checked::{declaring, dicts_reach_foreign, reaches_foreign};
+use checked::{declaring, dicts_proved, dicts_reach_foreign, pair_proved, reaches_foreign};
 pub(super) use forward::dyn_forward;
 pub(super) use statics::{Statics, unit_module};
 pub(super) use tuple::tuple_fn;
@@ -205,15 +205,18 @@ impl IfaceShape {
         self.checked
     }
 
-    /// Whether `cheby verify` proved the pair of `iface`, whose shape this
-    /// is, and the type `ty`, for every type argument and every package of
-    /// its functions' bounds (D-2990). A package of it checks the `requires`
-    /// clauses, which are the callers', and nothing else (D-2992).
-    pub(super) fn proved(&self, cx: &LowerCx<'_>, iface: DefId, ty: Ty) -> bool {
-        let TyKind::Named { def, .. } = cx.defs.globals.types.kind(ty) else {
-            return false;
-        };
-        cx.pairs.holds(iface, *def) && !self.checks.iter().any(FnChecks::wraps_any)
+    /// Whether the pair of `iface`, whose shape this is, and the type `ty` with
+    /// the functions `fns` is proved ([`pair_proved`]). A package of it checks
+    /// the `requires` clauses, which are the callers', and nothing else
+    /// (D-2992).
+    pub(super) fn proved(
+        &self,
+        cx: &LowerCx<'_>,
+        iface: DefId,
+        ty: Ty,
+        fns: &[DictFn],
+    ) -> Result<bool, Ice> {
+        Ok(!self.checks.iter().any(FnChecks::wraps_any) && pair_proved(cx, iface, ty, fns)?)
     }
 
     /// The entry that a package holds for the function `n` of the interface:
@@ -713,7 +716,7 @@ impl BodyCx<'_, '_> {
                 .saturating_add(1),
         );
         fields.push(self.desc(ty)?);
-        let proved = shape.proved(self.cx, iface, ty);
+        let proved = shape.proved(self.cx, iface, ty, fns)?;
         let mut holds: Vec<(DefId, Operand, bool)> = Vec::new();
         for (n, &f) in shape.fns.iter().enumerate() {
             if let Some(tail) = shape.entry(n, proved) {
@@ -884,7 +887,8 @@ impl BodyCx<'_, '_> {
     /// A built-in tuple dictionary of `iface` (`Show` or `Compare`) for
     /// the tuple type `ty`, built at run time from the element
     /// dictionaries `elems` (D-167): for an interface with contracts, the
-    /// entries that check them around the unchecked package (D-2863).
+    /// entries that check them around the unchecked package (D-2863), unless
+    /// the elements' pairs are proved (D-3044).
     fn build_tuple(&mut self, iface: DefId, ty: Ty, elems: &[Dict]) -> Result<Operand, Ice> {
         let shape = IfaceShape::of(self.cx, iface)?;
         if !shape.embeds.is_empty() {
@@ -938,7 +942,7 @@ impl BodyCx<'_, '_> {
                 fields: fields.clone(),
             },
         )?);
-        if !shape.checked() {
+        if !shape.checked() || dicts_proved(self.cx, iface, elems)? {
             return Ok(raw);
         }
         let omit = dicts_reach_foreign(self.cx, elems)?;

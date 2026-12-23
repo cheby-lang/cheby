@@ -1,0 +1,112 @@
+//! A clause that sorts values of the program evaluates the law of `Compare`,
+//! so it may panic although it is true. It keeps its check where the law is not
+//! proved for the values, and a clause that sorts values of std has none to
+//! keep (D-2963, D-3042, D-3044).
+// proved: app::numbers ensures #1
+// proved: app::nested ensures #1
+// unproved: app::scores ensures #1
+// unproved: app::lists ensures #1
+// unproved: app::pairs ensures #1
+// unproved: app::least ensures #1
+// unproved: app::of_any ensures #1
+// unproved: app::by_name ensures #1
+// unproved: app::through ensures #1
+// reported: left in the builds each check whose condition may panic in
+// run: numbers([2, 1, 1])
+// run: nested([[2], [1], [1]])
+// run: scores([score::Score(1), score::Score(1)])
+// run: lists([score::Score(1), score::Score(1)])
+// run: pairs([score::Score(1), score::Score(1)])
+// run: least([score::Score(1), score::Score(1)])
+// run: of_any([score::Score(1), score::Score(1)])
+// run: by_name([score::Score(1), score::Score(1)])
+// run: through([score::Score(1), score::Score(1)])
+
+import std::io
+import std::list
+import std::ops::{Compare}
+
+import app::score
+import app::score::{Score}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+
+fn numbers(items: List<Int>) -> Int
+  ensures n => list::length(list::sort(items)) == n
+{
+  list::length(items)
+}
+
+fn nested(items: List<List<Int>>) -> Int
+  ensures n => list::length(list::sort(items)) == n
+{
+  list::length(items)
+}
+
+fn scores(items: List<Score>) -> Int
+  ensures n => list::length(list::sort(items)) == n
+{
+  list::length(items)
+}
+
+fn lists(items: List<Score>) -> Int
+  ensures n => list::length(list::sort([items, items])) == n + 2 - list::length(items)
+{
+  list::length(items)
+}
+
+fn pairs(items: List<Score>) -> Int
+  ensures n => list::length(list::sort(list::map(items, fn(item) { (1, item) }))) == n
+{
+  list::length(items)
+}
+
+fn least(items: List<Score>) -> Int
+  ensures n => list::max(items) == None || n == list::length(items)
+{
+  list::length(items)
+}
+
+fn of_any<T: Compare>(items: List<T>) -> Int
+  ensures n => list::length(list::sort(items)) == n
+{
+  list::length(items)
+}
+
+fn by_name(items: List<Score>) -> Int
+  ensures n => n == list::length(items)
+    && list::is_empty(list::sort_with([items, items], list::compare)) == False
+{
+  list::length(items)
+}
+
+fn through(items: List<Score>) -> Int
+  ensures n => score::sorted(items) == n
+{
+  score::sorted(items)
+}
+
+// module: score
+//! Two equal scores are each `Greater` than the other.
+
+import std::list
+
+pub type Score {
+  Score(Int),
+}
+
+pub fn compare(a: Score, b: Score) -> Order {
+  let Score(m) = a
+  let Score(n) = b
+  case m < n {
+    True => Less
+    False => Greater
+  }
+}
+
+pub fn sorted(items: List<Score>) -> Int {
+  list::length(list::sort(items))
+}

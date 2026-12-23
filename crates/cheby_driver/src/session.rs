@@ -2201,6 +2201,7 @@ impl Session {
             borrow: true,
             ..self.mir
         };
+        let pairs = crate::proofs::std_pairs(&self.front);
         let mut units = Vec::new();
         for &module in &self.front.order {
             if self
@@ -2230,7 +2231,7 @@ impl Session {
                 },
                 sources: &self.sources,
                 target: Target::Native,
-                pairs: cheby_mir::ProvedPairs::NONE,
+                pairs: &pairs,
             };
             let unit = lower_items(&c.thir, &|_| true, &cx)?;
             cheby_mir::check_lowered(&unit)?;
@@ -2417,6 +2418,10 @@ impl Session {
         let mut modules: Vec<ModuleId> = self.front.order.clone();
         modules.extend(self.entries.keys().copied());
         modules.push(checked.module);
+        // A session's modules make the packages of std's proved pairs without
+        // checks, as a build does (D-3042). Those of the package's own proof
+        // file keep them, since `:reload` may change the code they are of.
+        let pairs = crate::proofs::std_pairs(&self.front);
         let mut units = Vec::new();
         let mut items = Vec::new();
         let mut lowered_modules = Vec::new();
@@ -2435,26 +2440,21 @@ impl Session {
             if new.is_empty() && self.units.contains(&module) {
                 continue;
             }
-            let (thir, own, deps) =
-                if module == checked.module {
-                    (&checked.thir, &checked.iface, all.clone())
-                } else if let Some(c) = self.front.checked(module) {
-                    let own =
-                        self.front.set.get(module).ok_or_else(|| {
-                            Ice::new(format!("module {module:?} has no interface"))
-                        })?;
-                    (&c.thir, own, c.deps.clone())
-                } else {
-                    let thir = self
-                        .entries
-                        .get(&module)
-                        .ok_or_else(|| Ice::new(format!("module {module:?} was not checked")))?;
-                    let own =
-                        self.front.set.get(module).ok_or_else(|| {
-                            Ice::new(format!("module {module:?} has no interface"))
-                        })?;
-                    (thir, own, all.clone())
-                };
+            let own = || {
+                let own = self.front.set.get(module);
+                own.ok_or_else(|| Ice::new(format!("module {module:?} has no interface")))
+            };
+            let (thir, own, deps) = if module == checked.module {
+                (&checked.thir, &checked.iface, all.clone())
+            } else if let Some(c) = self.front.checked(module) {
+                (&c.thir, own()?, c.deps.clone())
+            } else {
+                let thir = self
+                    .entries
+                    .get(&module)
+                    .ok_or_else(|| Ice::new(format!("module {module:?} was not checked")))?;
+                (thir, own()?, all.clone())
+            };
             let view = DepView::new(&self.front.set, &deps);
             let cx = LowerCx {
                 defs: Defs {
@@ -2465,7 +2465,7 @@ impl Session {
                 },
                 sources: &self.sources,
                 target: Target::Native,
-                pairs: cheby_mir::ProvedPairs::NONE,
+                pairs: &pairs,
             };
             let mut unit = self.lower_items_of(module, thir, &wanted, &cx)?;
             if !self.is_std(module) {
@@ -2507,6 +2507,7 @@ impl Session {
         all: &[ModuleId],
     ) -> Result<Vec<MirModule>, Error> {
         let checked = &entry.checked;
+        let pairs = crate::proofs::std_pairs(&self.front);
         let mut units = Vec::new();
         let view = DepView::new(&self.front.set, all);
         let cx = LowerCx {
@@ -2518,7 +2519,7 @@ impl Session {
             },
             sources: &self.sources,
             target: Target::Native,
-            pairs: cheby_mir::ProvedPairs::NONE,
+            pairs: &pairs,
         };
         if !checked.thir.tests.is_empty() {
             let tests = thir::Module {

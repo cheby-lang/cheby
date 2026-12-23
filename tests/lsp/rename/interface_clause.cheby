@@ -1,0 +1,33 @@
+// @decisions: D-2573, D-3040
+//! The names that the clauses of an interface's function bind: a parameter and
+//! the name of the result, each with its uses.
+
+interface Meter {
+  fn read(meter: Self, limit: Int) -> Int
+    requires limit > 0
+    //       ^ rename most
+    ensures level => level <= limit
+    //               ^ rename shown
+    //               ^ definition
+    //                        ^ definition
+}
+
+type Dial {
+  value: Int,
+}
+
+fn read(meter: Dial, limit: Int) -> Int {
+  case meter.value > limit {
+    True => limit
+    False => meter.value
+  }
+}
+
+fn taken<T: Meter>(meter: T) -> Int {
+  let level = Meter::read(meter, 3)
+  level
+}
+
+fn main() {
+  assert taken(Dial { value: 4 }) == 3
+}

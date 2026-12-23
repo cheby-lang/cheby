@@ -36,7 +36,7 @@ pub(super) struct Scope {
 pub(super) type Held = BTreeMap<(DefId, DefId), Scope>;
 
 /// The interface `iface` and all that it embeds, directly or not.
-fn embedded(front: &Frontend, iface: DefId) -> Vec<DefId> {
+pub(super) fn embedded(front: &Frontend, iface: DefId) -> Vec<DefId> {
     let mut out = vec![iface];
     let mut at = 0_usize;
     while let Some(&next) = out.get(at) {
@@ -98,7 +98,7 @@ impl Hasher<'_> {
     }
 
     /// The line of the pair of the interface `iface` and the type `ty` in the
-    /// root package's file, and its hash.
+    /// root package's file, or in std's when both are std's, and its hash.
     ///
     /// # Errors
     ///
@@ -114,7 +114,12 @@ impl Hasher<'_> {
         let (Some(ty_path), Some(interface)) = (path_of(front, ty), path_of(front, iface)) else {
             return Ok(None);
         };
-        let Some(home) = self.package(&front.package_name) else {
+        let home = if self.is_std_pair(iface, ty) {
+            Some(PackageId::STD)
+        } else {
+            self.package(&front.package_name)
+        };
+        let Some(home) = home else {
             return Ok(None);
         };
         let pair = Pair {
@@ -292,6 +297,13 @@ impl Hasher<'_> {
             scope.packages.insert(home);
             scope.everywhere |= self.declares(home, of) && self.declares(home, ty);
         }
+    }
+
+    /// Whether std, with the language, declares both the interface and the
+    /// type, so that the pair's line is in std's file (D-3042).
+    #[must_use]
+    pub fn is_std_pair(&self, iface: DefId, ty: DefId) -> bool {
+        self.declares(PackageId::STD, iface) && self.declares(PackageId::STD, ty)
     }
 
     /// Whether the package `home` declares `def`. What the language declares

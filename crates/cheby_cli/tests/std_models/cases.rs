@@ -115,6 +115,8 @@ pub(super) const VALUES: &[(&str, &str)] = &[
     ),
     ("numbers()", "set::insert(set::insert(set::new(), 1), 2)"),
     ("floats()", "set::insert(set::insert(set::new(), 0.0), 1.5)"),
+    ("huge(80)", "bigint::pow(bigint::from_int(-2), 80)"),
+    ("huge(81)", "bigint::pow(bigint::from_int(-2), 81)"),
 ];
 
 /// Every case that is no function of integers.
@@ -220,6 +222,25 @@ pub(super) const CALLS: &[Calls] = &[
         ],
         known: &[],
         seen: &[],
+    },
+    Calls {
+        path: "std::bigint::compare",
+        exact: &[
+            "bigint::compare(bigint::from_int(1), bigint::from_int(2))",
+            "bigint::compare(bigint::from_int(2), bigint::from_int(-2))",
+            "bigint::compare(bigint::from_int(5), bigint::from_int(5))",
+        ],
+        known: &[
+            "(huge(80) < bigint::from_int(1)) == (bigint::from_int(1) > huge(80))",
+            "(huge(80) <= huge(81)) != (huge(80) > huge(81))",
+            "bigint::compare(huge(80), huge(80)) == Equal",
+        ],
+        seen: &[
+            "bigint::compare(huge(80), bigint::from_int(1))",
+            "bigint::compare(bigint::from_int(1), huge(80))",
+            "bigint::compare(huge(81), bigint::from_int(-7))",
+            "bigint::compare(huge(80), huge(81))",
+        ],
     },
     Calls {
         path: "std::bytes::new",

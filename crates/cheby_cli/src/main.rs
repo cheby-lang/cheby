@@ -381,6 +381,10 @@ enum Command {
         /// Change each proved body in small ways and exit with 1 when one still proves (D-2672)
         #[arg(long)]
         mutate: bool,
+        /// Prove the pairs of the standard library that this toolchain embeds, whose
+        /// `cheby.proofs` is in DIR: `cargo xtask verify-std` runs it (D-3043)
+        #[arg(long, value_name = "DIR", hide = true, conflicts_with_all = ["modules", "mutate"])]
+        std: Option<std::path::PathBuf>,
     },
     /// Look an API up as text; without a path, write the package's HTML documentation (§13.10)
     Doc {
@@ -799,12 +803,14 @@ fn run_command() -> ExitCode {
             modules,
             check,
             mutate,
+            std,
         } => verify::verify(
             out,
             &verify::Args {
                 modules,
                 check,
                 mutate,
+                std,
             },
         ),
         Command::Explain { code } => explain(out, &code),

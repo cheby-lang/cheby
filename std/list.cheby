@@ -730,7 +730,10 @@ pub fn product<T: Mul>(xs: List<T>, one: T) -> T {
 /// assert list::max(empty) == None
 /// ```
 pub fn max<T: Compare>(xs: List<T>) -> Option<T> {
-  max_with(xs, fn(a, b) { Compare::compare(a, b) })
+  max_with(xs, fn(a, b) {
+    let order = Compare::compare(a, b)
+    order
+  })
 }
 
 /// Returns the smallest element by `compare`, the first of equal ones (D-407, D-408).
@@ -741,7 +744,10 @@ pub fn max<T: Compare>(xs: List<T>) -> Option<T> {
 /// assert list::min(empty) == None
 /// ```
 pub fn min<T: Compare>(xs: List<T>) -> Option<T> {
-  min_with(xs, fn(a, b) { Compare::compare(a, b) })
+  min_with(xs, fn(a, b) {
+    let order = Compare::compare(a, b)
+    order
+  })
 }
 
 // list.md names the comparison parameter of `max_with`, `min_with` and
@@ -830,7 +836,11 @@ pub fn each<T>(xs: List<T>, f: fn(T)) {
 /// assert list::sort([(2, "b"), (1, "z"), (2, "a")]) == [(1, "z"), (2, "a"), (2, "b")]
 /// ```
 pub fn sort<T: Compare>(xs: List<T>) -> List<T> {
-  sort_with(xs, fn(a, b) { Compare::compare(a, b) })
+  // The comparison is no tail call, so that each one is checked (D-2552, D-3041).
+  sort_with(xs, fn(a, b) {
+    let order = Compare::compare(a, b)
+    order
+  })
 }
 
 /// Returns the elements in increasing order by `by`, where `Less` means the first argument
@@ -877,18 +887,15 @@ pub fn sort_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> List<T>
 /// assert [2] > [1, 9]
 /// ```
 pub fn compare<T: Compare>(a: List<T>, b: List<T>) -> Order {
-  fn step(left: List<T>, right: List<T>) -> Order {
-    case left, right {
-      [], [] => Equal
-      [], _ => Less
-      _, [] => Greater
-      [x, ..left_rest], [y, ..right_rest] => case Compare::compare(x, y) {
-        Equal => step(left_rest, right_rest)
-        decided => decided
-      }
+  case a, b {
+    [], [] => Equal
+    [], _ => Less
+    _, [] => Greater
+    [x, ..a_rest], [y, ..b_rest] => case Compare::compare(x, y) {
+      Equal => compare(a_rest, b_rest)
+      decided => decided
     }
   }
-  step(a, b)
 }
 
 // Text

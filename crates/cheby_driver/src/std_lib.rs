@@ -828,9 +828,9 @@ mod tests {
     }
 
     /// `std::gen` imports exactly the modules of D-1823, and through them
-    /// only `std::bigint`, which `std::int` imports (D-2106), and `std::ops`
-    /// besides. Nothing it
-    /// reaches imports `std::fiber`, `std::channel`, `std::context` or
+    /// only `std::bigint`, which `std::int` imports (D-2106), `std::ops` and
+    /// `std::order`, whose `reverse` the law of `Compare` names (D-3040),
+    /// besides. Nothing it reaches imports `std::fiber`, `std::channel`, `std::context` or
     /// `std::duration`, nor `std::gen`, an area module or `std::property`,
     /// so a program that imports it loads no more (D-1823, D-2018). And
     /// `std::random` imports neither `std::fiber` nor `std::channel`
@@ -847,7 +847,11 @@ mod tests {
         direct.sort_unstable();
         assert_eq!(direct, pinned);
         let closure = std_closure("gen");
-        let mut expected: Vec<&str> = pinned.iter().chain(&["bigint", "ops"]).copied().collect();
+        let mut expected: Vec<&str> = pinned
+            .iter()
+            .chain(&["bigint", "ops", "order"])
+            .copied()
+            .collect();
         expected.sort_unstable();
         assert_eq!(closure, expected);
         for banned in ["fiber", "channel", "context", "duration", "gen", "property"] {
