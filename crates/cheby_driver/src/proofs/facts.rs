@@ -57,7 +57,8 @@ pub(super) struct ItemFacts {
     /// Its body: a function's, a constant's or a check's.
     pub(super) body: Option<Part>,
     /// Whether a proof that names the item may read its body: a constant,
-    /// a check, and a function that the prover may take as a definition.
+    /// a check, a function that the prover may take as a definition, and one of
+    /// std that calls a function it is given.
     pub(super) defines: bool,
     /// How many `ensures` lines the function needs before a caller may rely
     /// on its clauses: all of them when a tail call can leave it with a
@@ -179,6 +180,11 @@ impl<'a> Naming<'a> {
         self.globals.names.get(name)
     }
 
+    /// Whether the module is one of std.
+    fn is_std(&self) -> bool {
+        self.own.package == PackageId::STD
+    }
+
     /// The path of `module` as [`Reference`] writes it.
     fn module(&self, module: ModuleId) -> String {
         let Some(info) = self.modules.get(module) else {
@@ -260,6 +266,16 @@ pub fn is_logical(sig: &cheby_iface::FnSig) -> bool {
         })
 }
 
+/// Whether a parameter of the function with the signature `sig` is of a
+/// function type. The prover reads such a function of std as its body at the
+/// call, with the function passed, or through a model of that body (D-2935),
+/// so a line hashes the body (D-2966).
+fn takes_functions(sig: &cheby_iface::FnSig, globals: &Globals) -> bool {
+    sig.params
+        .iter()
+        .any(|p| matches!(globals.types.kind(p.ty), TyKind::Fn { .. }))
+}
+
 /// The facts of the module that `thir` holds the bodies of.
 pub(crate) fn of_module(thir: &thir::Module, naming: Naming<'_>) -> ModuleFacts {
     let fns: FxHashMap<DefId, &thir::FnDef> = thir.fns.iter().map(|f| (f.def, f)).collect();
@@ -315,7 +331,9 @@ pub(crate) fn of_module(thir: &thir::Module, naming: Naming<'_>) -> ModuleFacts 
                 needs: skips.needs,
                 inner: skips.inner,
                 defines: match &item.sig {
-                    ItemSig::Fn(sig) if item.kind == DefKind::Fn => is_logical(sig),
+                    ItemSig::Fn(sig) if item.kind == DefKind::Fn => {
+                        is_logical(sig) || naming.is_std() && takes_functions(sig, naming.globals)
+                    }
                     ItemSig::Fn(_)
                     | ItemSig::Type(_)
                     | ItemSig::Ctor(_)
@@ -668,8 +686,41 @@ impl<'a> Canon<'a> {
                 self.tag("const");
                 self.ty(sig.ty);
             }
-            // A call through an interface is an unknown value (D-2576).
-            ItemSig::Interface(_) => self.tag("interface"),
+            // A call through an interface is an unknown value (D-2576), and
+            // what its contract checks and wraps says whether a function that
+            // makes it is proved (D-2904, D-2966).
+            ItemSig::Interface(def) => {
+                self.tag("interface");
+                self.num(def.embeds.len());
+                for &embed in &def.embeds {
+                    self.def(embed);
+                }
+                self.num(def.fns.len());
+                for &f in &def.fns {
+                    let Some(item) = own.item(f) else {
+                        continue;
+                    };
+                    self.str(self.naming.text(item.name));
+                    let ItemSig::InterfaceFn(sig) = &item.sig else {
+                        continue;
+                    };
+                    self.num(sig.params.len());
+                    for param in &sig.params {
+                        self.ty(param.ty);
+                    }
+                    self.ty(sig.ret);
+                    let contract = sig.contract.as_deref();
+                    check(self, contract.and_then(|c| c.check));
+                    check(self, contract.and_then(|c| c.ensures_check));
+                    let wraps = contract.map_or(&[][..], |c| &c.wraps);
+                    self.num(wraps.len());
+                    for &(index, name) in wraps {
+                        self.str(&index.to_string());
+                        check(self, Some(name));
+                    }
+                    check(self, contract.and_then(|c| c.result_wrap));
+                }
+            }
             ItemSig::Ctor(_) | ItemSig::InterfaceFn(_) | ItemSig::Test | ItemSig::Error => {
                 self.tag("none");
             }
@@ -696,6 +747,13 @@ impl<'a> Canon<'a> {
                         self.ty(ty);
                     }
                 }
+            }
+            // What a construction wraps in a field, which says what a proof
+            // may assume of the closure written there (D-2966).
+            self.num(sig.wraps.len());
+            for (index, shape) in &sig.wraps {
+                self.str(&index.to_string());
+                self.shape(shape);
             }
         }
     }

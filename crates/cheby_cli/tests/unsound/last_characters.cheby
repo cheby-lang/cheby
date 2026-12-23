@@ -1,0 +1,38 @@
+//! The solver's characters end before Cheby's do, so no proof may rest on a
+//! string being the last (D-2964).
+// unproved: app::top ensures #1
+// unproved: app::nothing_between ensures #1
+// proved: app::first ensures #1
+// proved: app::emoji ensures #1
+// run: top("\u{10ffff}")
+
+import std::io
+
+fn top(s: String) -> Bool
+  ensures r => r
+{
+  s < "\u{2fffe}" || s <= "\u{2ffff}" || s > "\u{2ffff}\u{2ffff}\u{2ffff}"
+}
+
+fn nothing_between(s: String) -> Bool
+  ensures r => r
+{
+  s <= "\u{2fffe}" || s >= "\u{2ffff}"
+}
+
+fn first(s: String) -> Bool
+  ensures r => r
+{
+  s >= ""
+}
+
+fn emoji(s: String) -> Bool
+  ensures r => r
+{
+  s <= "🦉" || s > "🦉"
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

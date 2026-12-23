@@ -1,0 +1,95 @@
+//! What the contracts of `shop::prices` name. The module is not verified, for a
+//! solver that proves everything says that no `requires` clause can hold.
+
+import std::int
+
+/// The least price.
+pub const least: Int = step + 9
+
+/// The step between two prices.
+pub const step: Int = 1
+
+/// A number that is not negative.
+pub type Natural = Int where n => n >= 0 as "natural"
+
+/// A number that a machine can be started on.
+pub type Port = Natural where p => p > 0 as "port"
+
+/// A limit in seconds.
+pub type Limit {
+  seconds: Int,
+}
+  invariant l => l.seconds > 0 as "limit"
+
+/// A range, with one refined end.
+pub type Range {
+  low: Port,
+  high: Int,
+}
+
+/// What a server calls with each port.
+pub type Server {
+  name: String,
+  on_port: fn(Port) -> Int,
+}
+
+/// A price, which operators compare.
+pub type Price {
+  cents: Int,
+}
+
+/// Compares two prices.
+pub fn compare(a: Price, b: Price) -> Order {
+  case {
+    a.cents < b.cents => Less
+    a.cents == b.cents => Equal
+    _ => Greater
+  }
+}
+
+/// The cents of a price.
+pub fn cents(price: Price) -> Int {
+  price.cents
+}
+
+/// The opposite of a price.
+pub fn neg(price: Price) -> Price
+  requires cents(price) > 0 as "neg"
+{
+  Price { cents: 0 - price.cents }
+}
+
+/// A price as text.
+pub fn show(price: Price) -> String
+  requires cents(price) > 0 as "show"
+{
+  int::show(price.cents)
+}
+
+/// A value with a weight.
+pub interface Weight {
+  fn weight(value: Self) -> Int
+}
+
+/// The weight of a price.
+pub fn weight(price: Price) -> Int
+  requires cents(price) > 0 as "weight"
+{
+  price.cents
+}
+
+/// No price.
+pub fn nothing() -> Price {
+  Price { cents: 0 }
+}
+
+/// A value with a size.
+pub interface Size {
+  fn size(value: Self) -> Int
+    ensures s => s >= 0 as "size"
+}
+
+/// The size of a price.
+pub fn size(value: Price) -> Int {
+  value.cents
+}

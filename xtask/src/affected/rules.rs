@@ -70,12 +70,14 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("second_check", TOOLCHAIN),
     ("single", TOOLCHAIN),
     ("sql_fixture", TOOLCHAIN),
+    ("stale_proofs", TOOLCHAIN),
     ("std_cache", TOOLCHAIN),
     ("std_models", TOOLCHAIN),
     ("temp_root", TOOLCHAIN),
     ("test_parallel", TOOLCHAIN),
     ("tls", TOOLCHAIN),
     ("ui", TOOLCHAIN),
+    ("unsound", TOOLCHAIN),
     ("verify", TOOLCHAIN),
 ];
 

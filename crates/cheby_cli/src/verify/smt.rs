@@ -104,12 +104,21 @@ pub(crate) fn int(value: i128) -> String {
     }
 }
 
-/// Whether a string literal can hold `c`: SMT-LIB's characters end at
-/// U+2FFFF, and the solver reads an escape past it as the characters that
-/// write it.
+/// Whether a string literal can hold `c`.
+///
+/// SMT-LIB's characters end at U+2FFFF, and the solver reads an escape past
+/// it as the characters that write it. Cheby's go on to U+10FFFF, so what is
+/// true of every string of the solver can be false of one of Cheby: that no
+/// character is greater than U+2FFFF, or that none is between U+2FFFE and
+/// another. A proof compares strings by the order of their characters alone,
+/// so it holds of Cheby's too when there is room above the greatest character
+/// that a query writes: the greater ones that a counterexample needs, two for
+/// each comparison, then stand for characters of the solver in the same order.
+/// The limit is the last character of plane 2 that Unicode has assigned, which
+/// leaves 1504 above it (D-2964).
 #[must_use]
 pub(crate) fn is_char(c: char) -> bool {
-    u32::from(c) <= 0x2_ffff
+    u32::from(c) <= 0x2_fa1f
 }
 
 /// A string literal of SMT-LIB 2.6: printable ASCII as it is, `"` doubled,

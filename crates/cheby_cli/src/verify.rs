@@ -15,10 +15,12 @@
 //! file would change (D-2571, D-2669). `--mutate` comes with a later package
 //! of M6, and is a tool error until then (D-2842).
 
+mod definitions;
 mod encode;
 mod lines;
 mod program;
 mod prove;
+mod quiet;
 mod smt;
 mod solver;
 mod sorts;
@@ -166,7 +168,13 @@ fn prove_plan(
     // The facts of every verified module, also when the run proves some of
     // them: a line does not depend on which others were proved with it.
     let verified: Vec<cheby_iface::ModuleId> = modules.iter().map(|&(module, _)| module).collect();
-    let facts = encode::Facts::new(&program, &verified);
+    let mut facts = encode::Facts::new(&program, &verified);
+    let jobs = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(8);
+    let solver = definitions::Solver { level, asked, jobs };
+    definitions::settle(&program, &mut facts, solver);
+    let facts = facts;
     let mut obligations = Vec::new();
     let mut views = rustc_hash::FxHashMap::default();
     let mut functions = Vec::new();
@@ -177,16 +185,14 @@ fn prove_plan(
             .into_iter()
             .chain(program.module_checks(module))
         {
-            let stated = encode::obligations(&program, &facts, level, f);
-            functions.push((f, stated.visited, stated.obligations.len()));
-            obligations.extend(stated.obligations);
-            views.extend(stated.views);
-            unchecked.extend(stated.unchecked);
+            let mut stated = encode::obligations(&program, &facts, level, f);
+            let own = std::mem::take(&mut stated.obligations);
+            views.extend(std::mem::take(&mut stated.views));
+            unchecked.extend(std::mem::take(&mut stated.unchecked));
+            functions.push((f, stated, own.len()));
+            obligations.extend(own);
         }
     }
-    let jobs = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(8);
     let mut outcomes = prove::run(asked, &obligations, &views, jobs);
     // A function whose precondition cannot hold has nothing of its body
     // proved: every obligation would hold (D-2671).
@@ -203,20 +209,38 @@ fn prove_plan(
             *outcome = prove::Outcome::Skipped;
         }
     }
+    // A clause that is true once it has a value, but whose evaluation may
+    // panic, does not count as proved (D-2963).
+    let unsafe_checks: Vec<(cheby_iface::DefId, encode::Inside)> = obligations
+        .iter()
+        .zip(&outcomes)
+        .filter(|(_, outcome)| **outcome != prove::Outcome::Proved)
+        .flat_map(|(o, _)| o.inside.iter().map(|&inside| (o.function, inside)))
+        .collect();
+    for (obligation, outcome) in obligations.iter().zip(outcomes.iter_mut()) {
+        if *outcome == prove::Outcome::Proved
+            && let Some(check) = obligation.check
+            && unsafe_checks.contains(&(obligation.function, encode::Inside::Check(check)))
+        {
+            *outcome = prove::Outcome::Skipped;
+        }
+    }
     let mut found = obligations.iter().zip(&outcomes);
     let proved_functions: Vec<lines::Proved<'_>> = functions
         .into_iter()
-        .map(|(f, visited, count)| lines::Proved::new(f, visited, found.by_ref().take(count)))
+        .map(|(f, stated, count)| lines::Proved::new(f, stated, found.by_ref().take(count)))
         .collect();
     let mut hasher = input.hasher();
-    let (new, others) = match lines_of(&program, plan, &mut hasher, &proved_functions, &mut |f| {
-        let mut stated = encode::obligations(&program, &facts, level, f);
-        stated
-            .obligations
-            .retain(|o| matches!(o.kind, encode::Kind::Termination | encode::Kind::Rule));
-        let outcomes = prove::run(asked, &stated.obligations, &stated.views, jobs);
-        stated.obligations.into_iter().zip(outcomes).collect()
-    }) {
+    let by = Prover {
+        program: &program,
+        facts: &facts,
+        solver,
+    };
+    let Written {
+        lines: new,
+        others,
+        loud,
+    } = match lines_of(&by, plan, &mut hasher, &proved_functions) {
         Ok(found) => found,
         Err(e) => return out.error(e.message()),
     };
@@ -282,6 +306,15 @@ fn prove_plan(
         report.push_str(&names.join(", "));
         report.push('\n');
     }
+    if !loud.is_empty() {
+        let names: Vec<String> = loud
+            .iter()
+            .map(|&def| format!("`{}`", program.path(def)))
+            .collect();
+        report.push_str("left in the builds each check whose condition may panic in ");
+        report.push_str(&names.join(", "));
+        report.push('\n');
+    }
     let settled = settle(out, root, plan, check, new);
     if settled == Ok(true) {
         let kept = root.join(proofs::PROOFS_FILE).exists();
@@ -300,35 +333,95 @@ fn prove_plan(
     }
 }
 
-/// The lines of the functions that a run proved, and what `prove` says of
-/// the definitions that the run left out ([`lines::other_definitions`]).
+/// What states and proves the obligations of one more function.
+#[derive(Clone, Copy)]
+struct Prover<'a, 'p> {
+    program: &'a program::Program<'p>,
+    facts: &'a encode::Facts,
+    solver: definitions::Solver<'a>,
+}
+
+/// Obligations with what the solver said of them.
+type Answered = Vec<(encode::Obligation, prove::Outcome)>;
+
+impl<'p> Prover<'_, 'p> {
+    /// The obligations of `f` of the kinds that `wanted` chooses, and what
+    /// is known of `f`.
+    fn prove(
+        self,
+        f: &'p cheby_types::thir::FnDef,
+        wanted: fn(encode::Kind) -> bool,
+    ) -> (lines::Proved<'p>, Answered) {
+        let mut stated = encode::obligations(self.program, self.facts, self.solver.level, f);
+        stated.obligations.retain(|o| wanted(o.kind));
+        let outcomes = prove::run(
+            self.solver.asked,
+            &stated.obligations,
+            &stated.views,
+            self.solver.jobs,
+        );
+        let obligations = std::mem::take(&mut stated.obligations);
+        let proved = lines::Proved::new(f, stated, obligations.iter().zip(&outcomes));
+        (proved, obligations.into_iter().zip(outcomes).collect())
+    }
+}
+
+/// What a run writes, and what it proved besides what it was asked about.
+struct Written {
+    lines: proofs::Lines,
+    /// The obligations of other modules that the lines rest on.
+    others: Answered,
+    /// The functions outside the verified modules for which a check stays.
+    loud: std::collections::BTreeSet<cheby_iface::DefId>,
+}
+
+/// The lines of the functions that a run proved. What they rest on in the
+/// verified modules that the run was not asked about is proved here too: that
+/// the definitions end ([`lines::other_definitions`]), and that what a
+/// condition evaluates does not panic (D-2963).
 fn lines_of<'p>(
-    program: &program::Program<'p>,
+    by: &Prover<'_, 'p>,
     plan: &cheby_driver::VerifyPlan,
     hasher: &mut proofs::Hasher<'_>,
     proved: &[lines::Proved<'p>],
-    prove: &mut dyn FnMut(
-        &'p cheby_types::thir::FnDef,
-    ) -> Vec<(encode::Obligation, prove::Outcome)>,
-) -> Result<(proofs::Lines, Vec<(encode::Obligation, prove::Outcome)>), cheby_driver::Error> {
-    let mut unsound: std::collections::BTreeSet<cheby_iface::DefId> = proved
-        .iter()
-        .filter(|p| !p.defines())
-        .map(|p| p.f.def)
-        .collect();
-    let mut others = Vec::new();
-    for def in lines::other_definitions(program, plan, hasher, proved)? {
-        let Some(f) = program.fn_def(def) else {
-            continue;
-        };
-        let found = prove(f);
-        if found.iter().any(|(_, o)| *o != prove::Outcome::Proved) {
-            unsound.insert(def);
-        }
-        others.extend(found);
+) -> Result<Written, cheby_driver::Error> {
+    let program = by.program;
+    let mut found = lines::Found::default();
+    let mut reached = quiet::Walk::new(program, by.facts, by.solver.level);
+    for p in proved {
+        found.add(p);
+        p.walk_all(&mut reached);
     }
-    let new = lines::lines(program, plan, hasher, proved, &unsound)?;
-    Ok((new, others))
+    let mut rest: std::collections::BTreeSet<cheby_iface::DefId> =
+        reached.verified.union(&reached.requires).copied().collect();
+    for p in proved {
+        rest.remove(&p.f.def);
+    }
+    let mut others = Vec::new();
+    for &def in &rest {
+        if let Some(f) = program.any_fn(def) {
+            let (more, answered) = by.prove(f, |_| true);
+            found.add(&more);
+            others.extend(answered);
+        }
+    }
+    for def in lines::other_definitions(program, plan, hasher, proved)? {
+        if rest.insert(def)
+            && let Some(f) = program.fn_def(def)
+        {
+            let (more, answered) = by.prove(f, |kind| {
+                matches!(kind, encode::Kind::Termination | encode::Kind::Rule)
+            });
+            found.add(&more);
+            others.extend(answered);
+        }
+    }
+    let lines = lines::lines(program, plan, hasher, proved, &mut found, &reached)?;
+    Ok(Written {
+        lines,
+        others,
+        loud: found.loud,
+    })
 }
 
 /// Writes `new` to the proof file, or with `check` only compares them:

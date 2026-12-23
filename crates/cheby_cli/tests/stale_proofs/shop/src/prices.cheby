@@ -1,0 +1,112 @@
+//! Functions whose contracts are false of 0, each for one thing that a proof
+//! rests on.
+
+import std::list
+import std::option
+import std::string
+
+import tools
+
+import shop::limits::{Limit, Port, Price, Range, Server, Size, nothing}
+import shop::rates
+
+/// Its own body and clause.
+pub fn own(n: Int) -> Int
+  ensures price => price > 0 as "own"
+{
+  n
+}
+
+/// A contract of a callee.
+pub fn called(n: Int) -> Int
+  ensures price => price > 0 as "called"
+{
+  let price = rates::low(n)
+  price
+}
+
+/// A definition of another module, what that calls, and a constant.
+pub fn defined(n: Int) -> Int
+  ensures price => rates::is_price(price) as "defined"
+{
+  n
+}
+
+/// A precondition of a callee.
+pub fn halved(n: Int) -> Int {
+  let half = rates::half(n)
+  half
+}
+
+/// An invariant.
+pub fn limited(n: Int) -> Int {
+  let limit = Limit { seconds: n }
+  limit.seconds
+}
+
+/// A refined field, whose alias rests on another.
+pub fn ranged(n: Int) -> Int {
+  let range = Range { low: n, high: n }
+  range.high
+}
+
+/// The refined parameter of a closure, which the type of a field says.
+pub fn served(name: String) -> Server {
+  Server { name, on_port: fn(port: Port) { port } }
+}
+
+/// An operator of a type.
+pub fn ordered(n: Int) -> Price
+  ensures price => price > nothing() as "ordered"
+{
+  Price { cents: n }
+}
+
+/// The precondition of an operator.
+pub fn negated(n: Int) -> Int {
+  let price = -Price { cents: n }
+  price.cents
+}
+
+/// The precondition of a function that is a value.
+pub fn valued(n: Int) -> Int {
+  let halve = rates::half
+  let half = halve(n)
+  half
+}
+
+/// The precondition of a function that a function of std calls.
+pub fn passed(n: Int) -> Int {
+  let halves = list::map([n], rates::half)
+  list::length(halves)
+}
+
+/// The precondition of the function that an interpolation calls.
+pub fn shown(n: Int) -> Int {
+  let price = Price { cents: n }
+  string::length("{price}")
+}
+
+/// A call through a bound.
+pub fn measured<T: Size>(value: T) -> Int
+  ensures n => n > 0 as "measured"
+{
+  let n = Size::size(value)
+  n
+}
+
+/// A contract of a dependency.
+pub fn lent(n: Int) -> Int
+  ensures price => price > 0 as "lent"
+{
+  let price = tools::lend(n)
+  price
+}
+
+/// A function of std that calls the one it is given.
+pub fn mapped(n: Int) -> Int
+  ensures price => price > 0 as "mapped"
+{
+  let price = option::unwrap_or(option::map(Some(n), fn(m) { m }), 1)
+  price
+}

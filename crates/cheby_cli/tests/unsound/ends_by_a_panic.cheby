@@ -1,0 +1,35 @@
+//! Nor by an arm that panics, which the definition does not have (D-2961).
+// unproved: app::low ensures #1
+// unproved: app::positive ensures #1
+// run: positive()
+
+import std::io
+
+fn f(n: Int) -> Int
+  decreases n
+{
+  case n {
+    0 => panic as "no value"
+    _ => case n == 0 {
+      True => f(n) + 1
+      False => 0
+    }
+  }
+}
+
+fn low() -> Int
+  ensures r => r > 0 || f(0) == r
+{
+  -1
+}
+
+fn positive() -> Int
+  ensures r => r > 0
+{
+  low()
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

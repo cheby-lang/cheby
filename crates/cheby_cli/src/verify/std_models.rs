@@ -11,10 +11,10 @@
 //! Every path of [`models`] has a case in `tests/std_models/cases.rs`, which
 //! compares the model with what the function returns on both targets, and
 //! pins the function's source. A test fails when a path has none, and when
-//! the source of a modelled function changes (D-2940). A change of what a
-//! modelled function returns also raises
-//! [`cheby_driver::proofs::ENCODING_VERSION`], since a line's hash does not
-//! cover the body of a function that the prover reads through its model.
+//! the source of a modelled function changes (D-2940). A change of what a kernel
+//! or a model says also raises [`cheby_driver::proofs::ENCODING_VERSION`],
+//! since a line's hash covers neither. It covers the Cheby body of a function
+//! that a proof reads (D-2966).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;

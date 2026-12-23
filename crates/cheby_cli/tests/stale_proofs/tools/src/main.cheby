@@ -1,0 +1,15 @@
+//! A dependency with a proof file of its own.
+
+/// Lends `n`.
+pub fn lend(n: Int) -> Int
+  ensures lent => lent >= n as "lend"
+{
+  n
+}
+
+/// Picks `n`.
+pub fn pick(n: Int) -> Int
+  ensures picked => picked > 0 as "picked"
+{
+  n
+}

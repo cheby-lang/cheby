@@ -913,6 +913,15 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2956 | F26: the prover proves the clauses of a function named as a value, and no proof leaves out the check |
 | D-2957 | F26: only a check inside a check inside a check skips clauses, and the numbers' `/` and `%` panic on their own |
 | D-2958 | F15 and F26: a top-level function with `requires` clauses may go to a modelled function of std, which proves them for the arguments it passes |
+| D-2960 | F21: what is known of a value holds only on the path where the value exists |
+| D-2961 | F21: a recursive function is a definition once its recursion is proved to end without reading it |
+| D-2962 | F21: every call of a recursion is compared with the measure, those of operators, closures and values included |
+| D-2963 | F21: a check inside a condition belongs to it, and a condition that may panic keeps its check |
+| D-2964 | F21: a string literal with a character above U+2FA1F is unknown to the prover |
+| D-2965 | F21: the prover's encoding is version 5, so older lines of `cheby.proofs` are stale |
+| D-2966 | F21: a line also hashes interfaces' contracts, wrapped fields and the bodies of std functions that take functions |
+| D-2967 | F21: one table of tests changes each thing that a line rests on, on native and JS, with a warm cache |
+| D-2968 | F23: `docs/guide/trust.md` is a page of the repository, linked from the spec, and `cheby guide` does not print it |
 
 ## Open questions
 

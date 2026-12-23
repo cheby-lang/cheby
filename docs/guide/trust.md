@@ -1,0 +1,77 @@
+# What a verified build guarantees, and what it trusts
+
+`cheby verify` proves that the functions of the modules you name keep their contracts, and a build then leaves out the checks it proved. This page says what you may conclude from that, and everything that the conclusion rests on. The rules are in the spec, [§13.14](../spec/13-tooling.md#1314-verification).
+
+## What is guaranteed
+
+Take a package for which `cheby verify` reports 0 disproved and 0 not proved, and a run of the program in which everything listed under "What a proof trusts" is as it should be. Then, in each function of a module that `[verify]` names:
+
+- No `assert` and no `let assert` fails, and no `panic` or `todo` is reached.
+- No integer is divided by zero, no shift is out of range, and no `==` reaches a function value or a handle.
+- Each call by name, and each operator that a function of a type implements, meets the function's `requires` clauses and the refined aliases of its parameters. Where a function with a `requires` clause is used as a value, the clause holds for every argument that the value can get.
+- Each result meets the function's `ensures` clauses, and each value that is built meets its type's invariant.
+- At the strict level no integer operation overflows on the target that `[verify]` names.
+
+A proof is about the calls that return. That a function returns at all is proved only where the page says so below.
+
+A contract says what you wrote, not what you meant. A clause that is too weak is proved as easily as a good one, and the verified function may still do the wrong thing.
+
+## What is not proved at all
+
+- **Termination.** A recursive function without a `decreases` clause may run for ever, and its `ensures` clause is proved all the same. Only the functions that a contract, an invariant or a refined alias calls, and those with a `decreases` clause, are shown to end.
+- **Memory and time.** A program can overflow the stack, run out of memory or be too slow.
+- **Fibers.** Nothing is proved about deadlocks, joined fibers, scopes or the order in which fibers run.
+- **Foreign functions.** Nothing is proved about what an `@external` function does, nor about a panic it causes.
+- **Integer overflow at the first level.** There an `Int` is a number without bounds. A proved function can still panic with `integer overflow`.
+- **Modules that `[verify]` does not name,** and the functions of dependencies.
+- **Interfaces.** The prover does not read an interface's contract yet. A call through an interface function that has a `requires` clause or refined parameters is reported as not proved, and so is a use of a type for a bound when its own function has them. The result of any call through an interface is unknown, and nothing says whether a type keeps the contract of an interface it meets. Every build checks all these contracts when the program runs.
+
+## What a build leaves out
+
+A build leaves out only the checks of `requires` and `ensures` clauses, invariants and refined aliases that have a line in `cheby.proofs` whose hash matches the code. It keeps every other check: each `assert` and `let assert`, division by zero, integer overflow, and each contract that is not proved. So when a proof is wrong, a program goes on with a value that breaks a contract, where it should have stopped. The checks that remain still run.
+
+Some checks stay although they are proved:
+
+- the `requires` clauses that a function used as a value, a call through an interface, or an interpolated string checks, since code that nothing proved may make the call,
+- a check whose condition may panic in a function that is not verified. The report names those functions.
+
+## What a proof trusts
+
+### The code of the prover
+
+- **The encoding.** `cheby verify` translates each function into questions for a solver. An error in the translation can prove what is false, and nothing proves the translation. Tests hold it: programs with false contracts, which must be refused, each next to a true one. When such an error is fixed and changes what a proof means, the encoding gets a new version, and every older line stops holding.
+- **The models of the standard library.** The prover knows many functions of `std` by a description written by hand. Each has a test that compares it with what the function returns on native and on JavaScript, for chosen arguments and not for all.
+- **The contracts of the rest of the standard library.** A function without a model is assumed to keep its contract, and the report names it when a proof used the contract. At the strict level its arithmetic is assumed not to overflow, and the report names it for that too.
+
+### The solver
+
+The proofs are found by Z3, at one pinned version. An error in Z3 can prove what is false, and its answers are not checked by another program. `cheby` fetches Z3 from the releases of Cheby and compares its SHA-256 sum with one inside the `cheby` binary before it runs. If you set `CHEBY_Z3`, your file is used and no sum is compared, only the version that it gives.
+
+### The compiler and the machine
+
+The proof is about the source, as the type checker understood it. Nothing proves that the compiler, its runtime, the kernels of the standard library, Cranelift, the linker or the JavaScript host carry out what the source says. Tests hold them, among them one set of programs that must print the same on every target. The operating system and the hardware are trusted too.
+
+### Code that is not verified
+
+- **Assumed contracts.** A function outside the verified modules is assumed to keep its `ensures` clauses, whether it is yours, a dependency's or foreign. The report lists each such contract that a proof used: `assumed the contracts of …`. A build still checks them each time such a function returns, so a broken one is a panic and not a wrong proof. One case has no check: a function that returns through a tail call. A proof that may rest on such a clause leaves nothing out until the clause is proved.
+- **Callers that are not verified.** A verified function's proof takes its `requires` clauses as given. A build checks them at each call that is not proved, in every module and package: a call by name, an operator, a call through a function value or an interface, and an interpolated string. There are two exceptions, and neither lets code go on with a broken clause. A call that a check makes inside another check is not checked, and its result decides only that check. The functions of `std` check no clause as an operator or through an interface, where they panic on their own.
+- **Foreign functions.** A foreign function that changes a value it was given, or returns one that is not of its declared type, breaks what every proof takes for granted. The types of its results are declared and not proved.
+
+### Proof files
+
+- **Your own.** A line of `cheby.proofs` is a place and a hash of what its proof rests on. The hash shows that the code is the code the line was written for. It does not show that a proof was found: anyone who can write the file can compute the hash. Run `cheby verify --check` in CI. It proves everything again, reads no earlier answer, and fails when the file would change.
+- **Those of dependencies.** A build reads the `cheby.proofs` of each dependency and leaves out what it lists. Nothing in your build proves those lines again. A line can only leave out checks of the dependency's own code, so a wrong one does no more than a change of its source, which you trust already.
+- **The cache.** A run of `cheby verify` without `--check` may reuse the answers that earlier runs left in the build cache. Only `--check` rests on none.
+
+## What the report tells you
+
+`cheby verify` prints an error for each check that is not proved, and then a summary on standard output:
+
+| Line                                                                       | What it means                                                                                         |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `verify … at the first level: 12 proved, 0 disproved, 0 not proved`        | the modules, the level and the count; "not proved" does not say that the code is wrong                |
+| `assumed the contracts of …`                                               | functions that nothing proved, whose contracts a proof used                                           |
+| `assumed that no arithmetic overflows in …`                                | strict level only: functions of `std` whose overflow the prover does not know                         |
+| `left in the builds each check whose condition may panic in …`             | functions that keep a proved check in every build                                                     |
+
+At the strict level, "0 not proved" with neither of the two `assumed` lines is the most that `cheby verify` can say. The solver, the encoding, the models and the compiler are never listed, since every proof rests on them.
