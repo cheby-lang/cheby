@@ -5584,4 +5584,4 @@ Open:
 - The package of a tuple keeps its checks although the pairs of its elements are proved (D-2992).
 - A clause of an interface that calls through `Self` says nothing at a call through a bound (D-2995).
 
-Plan: F19 in `docs/plan/m6-v1.md`, and the decision table of `docs/plan/README.md`. Spec: §8.5.1, §13.14.1, §13.14.2, §13.14.4, §13.14.6 and §13.14.7. No new diagnostic code. Tree-sitter: no change.
+Plan: F19 in `docs/plan/m6-v1.md`, and the decision table of `docs/plan/README.md`. Spec: §8.5, §8.5.1, §11.9, §13.14.2, §13.14.6 and §13.14.7. `docs/guide/trust.md`. No new diagnostic code. Tree-sitter: no change.
