@@ -10,34 +10,107 @@ use cheby_driver::{Error, VerifyPlan};
 use cheby_iface::DefId;
 use cheby_types::checks::{wrapper_calls, wrappers};
 use cheby_types::thir::{self, Check};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::encode::{Kind, Obligation};
+use super::encode::{Condition, Inside, Kind, Obligation, Stated};
 use super::program::Program;
 use super::prove::Outcome;
+use super::quiet::{Failed, Walk};
 
 /// One function or check of a type, with what the run found of it.
 #[derive(Debug)]
 pub(crate) struct Proved<'p> {
     pub(crate) f: &'p thir::FnDef,
     /// The checks that the encoder reached.
-    pub(crate) visited: FxHashSet<Check>,
-    pub(crate) obligations: Vec<(Kind, Option<Check>, bool)>,
+    visited: FxHashSet<Check>,
+    /// What each check evaluates that is written elsewhere.
+    conditions: FxHashMap<Check, BTreeSet<Condition>>,
+    obligations: Vec<Answer>,
+}
+
+/// An obligation, and whether it is proved.
+#[derive(Debug)]
+struct Answer {
+    kind: Kind,
+    check: Option<Check>,
+    inside: Vec<Inside>,
+    proved: bool,
 }
 
 impl<'p> Proved<'p> {
+    /// What the run found of `f`: `stated` without its obligations, which
+    /// `found` has.
     pub(crate) fn new<'o>(
         f: &'p thir::FnDef,
-        visited: FxHashSet<Check>,
+        stated: Stated,
         found: impl Iterator<Item = (&'o Obligation, &'o Outcome)>,
     ) -> Self {
         Self {
             f,
-            visited,
+            visited: stated.visited,
+            conditions: stated.conditions,
             obligations: found
-                .map(|(o, outcome)| (o.kind, o.check, *outcome == Outcome::Proved))
+                .map(|(o, outcome)| Answer {
+                    kind: o.kind,
+                    check: o.check,
+                    inside: o.inside.clone(),
+                    proved: *outcome == Outcome::Proved,
+                })
                 .collect(),
         }
+    }
+
+    /// Adds the function to `failed` when something that it states is not
+    /// proved.
+    fn fails(&self, failed: &mut Failed) {
+        for found in self.obligations.iter().filter(|o| !o.proved) {
+            failed.items.insert(self.f.def);
+            if found.inside.contains(&Inside::Requires(None)) {
+                failed.requires.insert(self.f.def);
+            }
+        }
+    }
+
+    /// Walks what the check `check` of the function evaluates.
+    fn walk(&self, check: Check, walk: &mut Walk<'_, '_>) {
+        if let Some(body) = self.f.body.as_ref() {
+            let conditions = self.conditions.get(&check);
+            walk.check(self.f.def, body, check, conditions.into_iter().flatten());
+        }
+    }
+
+    /// Walks what every check of the function evaluates.
+    pub(crate) fn walk_all(&self, walk: &mut Walk<'_, '_>) {
+        let mut checks: Vec<Check> = self.visited.iter().copied().collect();
+        checks.sort_unstable();
+        for check in checks {
+            self.walk(check, walk);
+        }
+    }
+
+    /// Whether `check` is proved: the run reached it, and proved each of its
+    /// obligations and each that evaluating its condition makes, since a
+    /// build that leaves out the one leaves out the others (D-2963).
+    fn holds(&self, check: Check) -> bool {
+        let locals: Vec<Inside> = self
+            .conditions
+            .get(&check)
+            .into_iter()
+            .flatten()
+            .filter_map(|condition| match condition {
+                Condition::Local(local) => Some(Inside::Requires(Some(*local))),
+                Condition::Alias(_) | Condition::Invariant(_) | Condition::Requires(_) => None,
+            })
+            .collect();
+        self.visited.contains(&check)
+            && self.obligations.iter().all(|o| {
+                o.proved
+                    || (o.check != Some(check)
+                        && !o
+                            .inside
+                            .iter()
+                            .any(|i| *i == Inside::Check(check) || locals.contains(i)))
+            })
     }
 
     /// Whether another proof may read the function as a definition: it ends,
@@ -45,11 +118,16 @@ impl<'p> Proved<'p> {
     pub(crate) fn defines(&self) -> bool {
         self.obligations
             .iter()
-            .all(|(kind, _, proved)| *proved || !matches!(kind, Kind::Termination | Kind::Rule))
+            .all(|o| o.proved || !matches!(o.kind, Kind::Termination | Kind::Rule))
     }
 
     /// The words and numbers of what is proved of the function (D-2880).
-    fn places(&self, program: &Program<'_>) -> Vec<(&'static str, u32)> {
+    /// `quiet` says whether evaluating a check cannot panic.
+    fn places(
+        &self,
+        program: &Program<'_>,
+        quiet: &mut dyn FnMut(Check) -> bool,
+    ) -> Vec<(&'static str, u32)> {
         let Some(body) = self.f.body.as_ref() else {
             return Vec::new();
         };
@@ -57,17 +135,11 @@ impl<'p> Proved<'p> {
         if self
             .obligations
             .iter()
-            .any(|(kind, _, proved)| *kind == Kind::Satisfiable && !proved)
+            .any(|o| o.kind == Kind::Satisfiable && !o.proved)
         {
             return Vec::new();
         }
-        let proved = |check: Check| {
-            self.visited.contains(&check)
-                && self
-                    .obligations
-                    .iter()
-                    .all(|(_, of, proved)| *proved || *of != Some(check))
-        };
+        let mut proved = |check: Check| self.holds(check) && quiet(check);
         let wrappers = wrappers(body);
         let param = |def: DefId, index: usize| {
             let (_, contract) = program.requires_of(def)?;
@@ -101,7 +173,7 @@ impl<'p> Proved<'p> {
                 out.push((check.word(), n));
             }
         }
-        for (kind, _, proved) in &self.obligations {
+        for Answer { kind, proved, .. } in &self.obligations {
             match kind {
                 Kind::Panic
                 | Kind::Division
@@ -169,22 +241,50 @@ fn definitions(
         .collect())
 }
 
-/// The lines of `proved`, without those of a function that reads one of
-/// `unsound` as a definition (D-2351).
+/// What a run found of the functions that the lines rest on.
+#[derive(Debug, Default)]
+pub(crate) struct Found {
+    /// The functions whose definitions do not end.
+    pub(crate) unsound: BTreeSet<DefId>,
+    pub(crate) failed: Failed,
+    /// The functions for which a proved check stays, since its condition may
+    /// panic there for all that is proved.
+    pub(crate) loud: BTreeSet<DefId>,
+}
+
+impl Found {
+    /// Adds what the run found of `proved`.
+    pub(crate) fn add(&mut self, proved: &Proved<'_>) {
+        if !proved.defines() {
+            self.unsound.insert(proved.f.def);
+        }
+        proved.fails(&mut self.failed);
+    }
+}
+
+/// The lines of `proved`, without those of a function that reads as a
+/// definition one that does not end (D-2351), and of a check whose
+/// evaluation may panic (D-2963). `walk` makes the walks over the conditions.
 pub(crate) fn lines(
     program: &Program<'_>,
     plan: &VerifyPlan,
     hasher: &mut Hasher<'_>,
     proved: &[Proved<'_>],
-    unsound: &BTreeSet<DefId>,
+    found: &mut Found,
+    walk: &Walk<'_, '_>,
 ) -> Result<Lines, Error> {
     let mut out = Lines::new();
     for p in proved {
-        let places = p.places(program);
+        let places = p.places(program, &mut |check| {
+            let mut walk = walk.fresh();
+            p.walk(check, &mut walk);
+            found.loud.extend(&walk.unverified);
+            walk.is_quiet(&found.failed)
+        });
         if places.is_empty()
             || definitions(program, plan, hasher, p)?
                 .iter()
-                .any(|def| unsound.contains(def))
+                .any(|def| found.unsound.contains(def))
         {
             continue;
         }

@@ -1,0 +1,162 @@
+//! Programs that once made `cheby verify` prove what is not so, or that come
+//! close to one that did, each beside a true program that must stay proved
+//! (D-2960 to D-2964).
+//!
+//! A program is a file of `unsound/`, the module `app`, whose parts after a
+//! line `// module: NAME` are modules that are not verified. Its comments say
+//! what to expect of a run with the pinned Z3:
+//!
+//! - `// unproved: PLACE`: `cheby.proofs` has no line for the place. A
+//!   `decreases` has a line in no case, so of one the report must say that it
+//!   may not end.
+//! - `// proved: PLACE`: it has one.
+//! - `// run: EXPR`: what `main` prints. The program must print the same and
+//!   fail in the same way with the proof file and without it.
+//!
+//! A machine without Z3 skips the tests; `CI` has it.
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers: a failed step fails the test"
+)]
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use cheby_test_support::cache::{CACHE_ENV, FreshDir};
+use cheby_test_support::process::{self, RunOutput};
+use cheby_test_support::z3::real_z3;
+
+const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
+const TIMEOUT: Duration = Duration::from_secs(600);
+
+fn cheby(root: &Path, cache: &Path, args: &[&str], z3: Option<&str>) -> RunOutput {
+    let mut cmd = Command::new(CHEBY);
+    process::clear_inherited(&mut cmd);
+    cmd.arg("--color=never")
+        .args(args)
+        .current_dir(root)
+        .env(CACHE_ENV, cache)
+        .env_remove("CHEBY_Z3");
+    if let Some(z3) = z3 {
+        cmd.env("CHEBY_Z3", z3);
+    }
+    process::run(cmd, None, TIMEOUT).unwrap()
+}
+
+/// What the comments `// WORD: …` of `text` say.
+fn said<'a>(text: &'a str, word: &str) -> Vec<&'a str> {
+    text.lines()
+        .filter_map(|line| {
+            line.strip_prefix("// ")?
+                .strip_prefix(word)?
+                .strip_prefix(": ")
+        })
+        .collect()
+}
+
+/// Proves and runs the program `name`.
+fn check(name: &str) {
+    let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
+        return;
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/unsound");
+    let text = std::fs::read_to_string(path.join(format!("{name}.cheby"))).unwrap();
+    let dir = FreshDir::create("unsound").unwrap();
+    let cache = FreshDir::create("unsound-cache").unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let manifest = "name = \"app\"\nversion = \"0.1.0\"\n\n[verify]\nmodules = [\"app\"]\n";
+    std::fs::write(root.join("cheby.toml"), manifest).unwrap();
+    let runs = *said(&text, "run").first().unwrap();
+    for (i, part) in text.split("// module: ").enumerate() {
+        let (module, source) = match i {
+            0 => ("main", part.replace("RUN", runs)),
+            _ => part
+                .split_once('\n')
+                .map(|(module, source)| (module, source.to_owned()))
+                .unwrap(),
+        };
+        std::fs::write(root.join(format!("src/{module}.cheby")), source).unwrap();
+    }
+
+    let out = cheby(root, cache.path(), &["verify"], Some(&z3));
+    let report = format!("{}\n{}", out.stderr, out.stdout);
+    assert_eq!(
+        out.status,
+        Some(1),
+        "{name}: a wrong clause is proved\n{report}"
+    );
+    assert!(out.stdout.starts_with("verify `app` "), "{name}: {report}");
+    let file = root.join("cheby.proofs");
+    let lines = std::fs::read_to_string(&file).unwrap_or_default();
+    let has = |place: &str| lines.contains(&format!("{place} "));
+    for place in said(&text, "unproved") {
+        if let Some((function, _)) = place.split_once(" decreases ") {
+            let (_, function) = function.rsplit_once("::").unwrap();
+            assert!(
+                report.contains(&format!("the recursion of `{function}` may not end"))
+                    || report.contains(&format!("the measure of `{function}` may not decrease"))
+                    || function == "outer" && report.contains("the measure of `inner`"),
+                "{name}: `{function}` is said to end\n{report}"
+            );
+        } else {
+            assert!(!has(place), "{name}: {place} is proved\n{lines}\n{report}");
+        }
+    }
+    for place in said(&text, "proved") {
+        assert!(
+            has(place),
+            "{name}: {place} is not proved\n{lines}\n{report}"
+        );
+    }
+
+    let with = cheby(root, cache.path(), &["run"], None);
+    if file.exists() {
+        std::fs::remove_file(&file).unwrap();
+    }
+    let without = cheby(root, cache.path(), &["run"], None);
+    assert_eq!(
+        (with.status, &with.stdout, &with.stderr),
+        (without.status, &without.stdout, &without.stderr),
+        "{name}: the proofs change what the program does\n{lines}"
+    );
+}
+
+macro_rules! programs {
+    ($($(#[$doc:meta])* $name:ident)*) => {
+        $($(#[$doc])* #[test]
+        fn $name() {
+            check(stringify!($name));
+        })*
+
+        /// Every file of `unsound/` is run.
+        #[test]
+        fn every_program_is_run() {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/unsound");
+            let mut files: Vec<String> = std::fs::read_dir(path)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            files.sort();
+            let mut names = [$(concat!(stringify!($name), ".cheby")),*];
+            names.sort_unstable();
+            assert_eq!(files, names);
+        }
+    };
+}
+
+programs! {
+    no_values
+    recursive_neg
+    recursive_compare
+    recursive_values
+    ends_by_its_alias
+    ends_by_its_invariant
+    ends_by_an_assertion
+    ends_by_a_panic
+    ends_by_a_contract
+    ends_by_a_constant
+    last_characters
+    a_check_in_a_clause
+}

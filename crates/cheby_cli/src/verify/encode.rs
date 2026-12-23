@@ -25,9 +25,12 @@
 //!   recursion group (D-2351, D-2543).
 //!
 //! Conditions of contracts, invariants and refined aliases are closed terms:
-//! a function they call is a definition in the logic when it is in a
-//! verified module and terminates, and an unknown function of its arguments
-//! otherwise, whose contract is assumed (D-2349, D-2351). A closure's and a
+//! a function they call is a definition in the logic when it terminates,
+//! which `definitions.rs` settles for one with a measure (D-2961), and an
+//! unknown function of its arguments otherwise, whose contract is assumed
+//! (D-2349, D-2351). A fact on a path is sure when such a definition has it
+//! too, and not when a check that the body made has given it: a proof that a
+//! recursion ends may have to tell the two apart (D-2961). A closure's and a
 //! local function's bodies are proved where they are written, for every
 //! argument, under a fresh condition that says the body runs (D-2350).
 //!
@@ -42,8 +45,8 @@ use cheby_driver::Target;
 use cheby_iface::{DefId, ItemSig, ModuleId, Refine, Ty, TyKind, builtin};
 use cheby_resolve::LocalId;
 use cheby_types::thir::{
-    self, BinOpKind, Body, Callee, Check, Contract, ExprId, ExprKind, InterpPart, ListItem, Lit,
-    OpImpl, PanicKind, Pat, PatKind, Stmt,
+    self, BinOpKind, Body, Callee, Check, Contract, Dict, ExprId, ExprKind, InterpPart, ListItem,
+    Lit, OpImpl, PanicKind, Pat, PatKind, Stmt,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -164,8 +167,13 @@ pub(crate) struct Obligation {
     pub(crate) span: Span,
     /// The check whose line it belongs to (D-2880).
     pub(crate) check: Option<Check>,
+    /// The conditions whose evaluation makes it.
+    pub(crate) inside: Vec<Inside>,
     /// The query, or why it cannot be stated.
     pub(crate) query: Result<String, Unsupported>,
+    /// For the measure of a call, the query without what checks and
+    /// contracts say, whose proof makes the function a definition (D-2961).
+    pub(crate) alone: Option<String>,
     /// The query that confirms a counterexample once the values it names
     /// are added: that every run with them reaches the check and fails it
     /// (D-2852). `None` when the query cannot be stated.
@@ -181,19 +189,33 @@ pub(crate) struct Obligation {
     pub(crate) testable: bool,
 }
 
+/// A condition of the path to the current point.
+#[derive(Clone, Debug)]
+struct Cond {
+    holds: String,
+    /// Whether the condition decides that the point is reached: a branch, or
+    /// the precondition of the proved function. The others are what a check
+    /// or a contract says once the run is past it, which a definition in the
+    /// logic, a closed term without checks, does not know (D-2961).
+    sure: bool,
+}
+
 /// What holds on a path.
 #[derive(Clone, Debug)]
 struct Fact {
     path: Vec<String>,
     holds: String,
+    /// As [`Cond::sure`]: whether it holds of the closed term too.
+    sure: bool,
 }
 
 impl Fact {
-    /// What holds on every path.
+    /// What holds on every path, of every value of the solver.
     fn always(holds: String) -> Self {
         Self {
             path: Vec::new(),
             holds,
+            sure: true,
         }
     }
 
@@ -219,12 +241,49 @@ struct Pending {
     label: String,
     span: Span,
     goal: Result<String, Unsupported>,
-    pc: Vec<String>,
+    pc: Vec<Cond>,
     facts: usize,
     decls: usize,
     in_closure: bool,
     /// The constants a counterexample fixes besides the inputs.
     args: Vec<String>,
+    /// The clauses that were being evaluated.
+    inside: Vec<Inside>,
+}
+
+/// What an obligation belongs to besides its own check: a condition whose
+/// evaluation makes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Inside {
+    /// The `requires` clauses of the proved function, or of a local one.
+    Requires(Option<LocalId>),
+    /// The condition of an `ensures` clause, of an `assert`.
+    Check(Check),
+}
+
+/// A condition that a check evaluates, written outside the body that makes
+/// the check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Condition {
+    /// The condition of a refined alias.
+    Alias(DefId),
+    /// The invariant of a constructor's type.
+    Invariant(DefId),
+    /// The `requires` clauses of a top-level function.
+    Requires(DefId),
+    /// Those of a local function.
+    Local(LocalId),
+}
+
+/// The measure that the calls of a recursion group are compared with.
+#[derive(Clone, Debug)]
+enum Measure {
+    /// The function has no `decreases` clause.
+    Absent,
+    /// Its value where the function is entered.
+    Known(Vec<String>),
+    /// It has one, but a call here cannot be compared with it: why.
+    Missing(&'static str),
 }
 
 /// Where a `case`'s subject came from, for structural recursion: the index
@@ -241,6 +300,7 @@ type Replaced<'b> = (Vec<&'b [(DefId, u32)]>, String);
 /// A local function in scope.
 #[derive(Clone, Copy, Debug)]
 struct LocalFn<'b> {
+    local: LocalId,
     params: &'b [thir::Param],
     contract: Option<&'b Contract>,
 }
@@ -303,6 +363,20 @@ pub(crate) struct Facts {
     verified: FxHashSet<ModuleId>,
     /// The types that a refined alias of the program names.
     refined: Vec<Ty>,
+    /// The functions with a measure that the logic may read as definitions,
+    /// since their recursion is proved to end without reading them (D-2961).
+    defined: FxHashMap<DefId, Ends>,
+}
+
+/// Why the recursion of a function with a measure ends, as a definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ends {
+    /// The measure shrinks at each call of the body as a closed term, for
+    /// every argument in the precondition.
+    Always,
+    /// It shrinks because of what checks and contracts say, and nothing that
+    /// the function runs fails: for every argument that a run can have.
+    Runs,
 }
 
 /// The encoder of one function's obligations.
@@ -313,7 +387,7 @@ pub(crate) struct Encoder<'p> {
     level: Level,
     decls: Vec<String>,
     facts: Vec<Fact>,
-    pc: Vec<String>,
+    pc: Vec<Cond>,
     pending: Vec<Pending>,
     fresh: u32,
     function: DefId,
@@ -335,7 +409,13 @@ pub(crate) struct Encoder<'p> {
     def_depth: u32,
     lets: Vec<Vec<(String, String)>>,
     /// The measure of the proved function at its entry.
-    measure: Option<Vec<String>>,
+    measure: Measure,
+    /// The measures of the local functions around the current point.
+    local_measures: FxHashMap<LocalId, Measure>,
+    /// The conditions being evaluated.
+    within: Vec<Inside>,
+    /// What [`Stated::conditions`] holds.
+    conditions: FxHashMap<Check, BTreeSet<Condition>>,
     /// What the closure or the named function being evaluated is called
     /// with, by the place it goes to (D-2546, D-2553).
     crossing: Option<Vec<Flow>>,
@@ -376,7 +456,8 @@ impl Facts {
             refined: flows::refined_targets(program),
             ..Self::default()
         };
-        // The call graph of the verified modules' functions.
+        // The call graph of the verified modules' functions. A function that
+        // another names as a value is called by whatever gets it.
         let mut nodes: Vec<DefId> = Vec::new();
         for &module in verified {
             for f in program.module_fns(module) {
@@ -391,7 +472,7 @@ impl Facts {
                 let mut out = Vec::new();
                 if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
                     for expr in &body.exprs {
-                        if let Some((callee, _)) = named_call(&expr.kind)
+                        if let Some(callee) = named(&expr.kind)
                             && let Some(&to) = index.get(&callee)
                             && !out.contains(&to)
                         {
@@ -483,6 +564,49 @@ impl Facts {
                 .is_some_and(|body| calls_itself(body, def))
     }
 
+    /// The recursive functions that only a measure shows to end, and that no
+    /// other function is recursive with: what [`Self::define`] is asked of.
+    #[must_use]
+    pub(crate) fn measured(&self, program: &Program<'_>) -> Vec<DefId> {
+        let mut out: Vec<DefId> = self
+            .groups
+            .iter()
+            .filter_map(|group| match group.as_slice() {
+                [def] => Some(*def),
+                _ => None,
+            })
+            .filter(|&def| {
+                self.recursive(program, def) && !self.structural.contains(&def) && {
+                    let contract = program.requires_of(def);
+                    contract.is_some_and(|(_, c)| c.decreases.is_some())
+                }
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Lets the logic read `def` as a definition from now on.
+    pub(crate) fn define(&mut self, def: DefId, ends: Ends) {
+        self.defined.insert(def, ends);
+    }
+
+    /// Whether every call that `def` makes in its recursion group is one that
+    /// a proof compares: the recursion follows the shape of an argument, or
+    /// there is none, or each function of the group has a measure.
+    pub(crate) fn compares(&self, program: &Program<'_>, def: DefId) -> bool {
+        !self.recursive(program, def)
+            || self.structural.contains(&def)
+            || program
+                .requires_of(def)
+                .is_some_and(|(_, c)| c.decreases.is_some())
+    }
+
+    /// Whether `module` is verified.
+    pub(crate) fn is_verified(&self, module: ModuleId) -> bool {
+        self.verified.contains(&module)
+    }
+
     /// Whether `def` is in `other`'s recursion group.
     fn same_group(&self, def: DefId, other: DefId) -> bool {
         match (self.group.get(&def), self.group.get(&other)) {
@@ -492,11 +616,63 @@ impl Facts {
     }
 }
 
-/// Whether `body`, the body of `def`, calls `def` by name.
+/// Whether `body`, the body of `def`, calls `def` by name, or passes it on.
 fn calls_itself(body: &Body, def: DefId) -> bool {
-    body.exprs
-        .iter()
-        .any(|e| named_call(&e.kind).is_some_and(|(callee, _)| callee == def))
+    body.exprs.iter().any(|e| named(&e.kind) == Some(def))
+}
+
+/// Whether `def`, a function of std, may panic where its contract does not
+/// say so: when its arithmetic may overflow, and no model says where.
+pub(crate) fn may_panic_unsaid(program: &Program<'_>, def: DefId) -> bool {
+    super::std_models::model(&program.path(def)).is_none() && models::may_overflow(program, def)
+}
+
+/// Whether `body`, the body of `def`, calls `def` not at all, or ends by the
+/// shape of its arguments.
+pub(crate) fn ends_by_shape(body: &Body, def: DefId) -> bool {
+    !calls_itself(body, def) || structural(body, def)
+}
+
+/// The functions that an expression gives a generic function or a conversion
+/// to call as a type's own, and that an interpolation calls.
+pub(crate) fn given_fns(kind: &ExprKind) -> Vec<DefId> {
+    fn under(dict: &Dict, out: &mut Vec<DefId>) {
+        match dict {
+            Dict::Impl { fns, .. } => {
+                for f in fns {
+                    out.push(f.def);
+                    f.dicts.iter().for_each(|d| under(d, out));
+                }
+            }
+            Dict::Embedded { of, .. } => under(of, out),
+            Dict::Tuple { elems, .. } => elems.iter().for_each(|d| under(d, out)),
+            Dict::Param { .. } | Dict::Dyn { .. } => {}
+        }
+    }
+    let mut out = Vec::new();
+    for dict in thir::held_dicts(kind) {
+        under(dict, &mut out);
+    }
+    if let ExprKind::Interpolate { parts } = kind {
+        for part in parts {
+            if let InterpPart::Value {
+                show: Some(Callee::Fn { def, .. }),
+                ..
+            } = part
+            {
+                out.push(*def);
+            }
+        }
+    }
+    out
+}
+
+/// The top-level function that an expression calls or gives as a value.
+pub(crate) fn named(kind: &ExprKind) -> Option<DefId> {
+    if let ExprKind::FnRef { def, .. } = kind {
+        return Some(*def);
+    }
+    named_call(kind).map(|(def, _)| def)
 }
 
 /// The top-level function that an expression calls by name, and the
@@ -548,16 +724,14 @@ fn named_call(kind: &ExprKind) -> Option<(DefId, Vec<ExprId>)> {
     }
 }
 
-/// The functions that the expressions under `roots` call by name.
-fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
+/// The functions that the expressions under `roots` call by name or pass on.
+pub(crate) fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
     let mut stack = roots.to_vec();
     while let Some(id) = stack.pop() {
         let Some(expr) = body.expr(id) else {
             continue;
         };
-        if let Some((def, _)) = named_call(&expr.kind) {
-            out.push(def);
-        }
+        out.extend(named(&expr.kind));
         stack.extend(expr.kind.children());
     }
 }
@@ -570,6 +744,14 @@ fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
 /// that shrink different parameters and may grow the others can go on
 /// forever.
 fn structural(body: &Body, def: DefId) -> bool {
+    // What gets the function as a value may call it with anything.
+    if body
+        .exprs
+        .iter()
+        .any(|e| matches!(&e.kind, ExprKind::FnRef { def: of, .. } if *of == def))
+    {
+        return false;
+    }
     let mut origins: Origins = FxHashMap::default();
     let params: FxHashMap<LocalId, usize> = body
         .params
@@ -812,6 +994,12 @@ pub(crate) struct Stated {
     /// The functions of std without a model that it calls, which the strict
     /// level assumes not to overflow (D-2544).
     pub(crate) unchecked: BTreeSet<String>,
+    /// The conditions that each check evaluates besides those written in the
+    /// body.
+    pub(crate) conditions: FxHashMap<Check, BTreeSet<Condition>>,
+    /// Whether the function was encoded: without it, the obligations say
+    /// nothing of what its body does.
+    pub(crate) encoded: bool,
 }
 
 /// The obligations of the function or check `f` of a verified module. A
@@ -843,7 +1031,10 @@ pub(crate) fn obligations<'p>(
         defining: Vec::new(),
         def_depth: 0,
         lets: Vec::new(),
-        measure: None,
+        measure: Measure::Absent,
+        local_measures: FxHashMap::default(),
+        within: Vec::new(),
+        conditions: FxHashMap::default(),
         crossing: None,
         closure_depth: 0,
         args: Vec::new(),
@@ -863,6 +1054,7 @@ pub(crate) fn obligations<'p>(
         // interface's checks state no obligation of their own (D-2576).
         Some(thir::CheckOf::Requires(_) | thir::CheckOf::Interface { .. }) => Ok(()),
     };
+    let whole = result.is_ok();
     if let Err(why) = result {
         let span = f.span;
         encoder.pending.clear();
@@ -879,9 +1071,13 @@ pub(crate) fn obligations<'p>(
             decls: 0,
             in_closure: false,
             args: Vec::new(),
+            inside: Vec::new(),
         });
     }
-    encoder.finish()
+    Stated {
+        encoded: whole,
+        ..encoder.finish()
+    }
 }
 
 impl<'p> Encoder<'p> {
@@ -893,6 +1089,7 @@ impl<'p> Encoder<'p> {
         let mut out = Vec::with_capacity(pending.len());
         for p in pending {
             let mut confirm_query = None;
+            let mut alone_query = None;
             let query = p.goal.map(|goal| {
                 let mut text = String::new();
                 let _ = writeln!(text, "(set-option :random-seed 0)");
@@ -910,23 +1107,41 @@ impl<'p> Encoder<'p> {
                     text.push('\n');
                 }
                 let mut confirm = text.clone();
+                if p.kind == Kind::Termination {
+                    // What the closed term of the body knows too: a function
+                    // with checks or contracts that can fail reaches the call
+                    // in the logic all the same (D-2961).
+                    let mut alone = text.clone();
+                    let sure = || p.pc.iter().filter(|c| c.sure).map(|c| c.holds.as_str());
+                    let known: FxHashSet<&str> = sure().collect();
+                    for fact in self.facts.iter().take(p.facts).filter(|f| f.sure) {
+                        let _ = writeln!(alone, "(assert {})", fact.on(&known));
+                    }
+                    for cond in sure() {
+                        let _ = writeln!(alone, "(assert {cond})");
+                    }
+                    let _ = writeln!(alone, "(assert {})", not(&goal));
+                    alone.push_str("(check-sat)\n");
+                    alone_query = Some(alone);
+                }
                 // The query asserts the path of its obligation, so a fact
                 // needs only the other conditions of its own path. Without
                 // that, a precondition with a quantifier guards every fact
                 // after it, and the solver reaches its limit.
-                let known: FxHashSet<&str> = p.pc.iter().map(String::as_str).collect();
+                let known: FxHashSet<&str> = p.pc.iter().map(|c| c.holds.as_str()).collect();
                 for fact in self.facts.iter().take(p.facts) {
                     let _ = writeln!(confirm, "(assert {})", fact.on(&FxHashSet::default()));
                     let _ = writeln!(text, "(assert {})", fact.on(&known));
                 }
                 for cond in &p.pc {
-                    let _ = writeln!(text, "(assert {cond})");
+                    let _ = writeln!(text, "(assert {})", cond.holds);
                 }
                 let _ = writeln!(text, "(assert {})", not(&goal));
                 text.push_str("(check-sat)\n");
                 // The same facts, then that no run with the values of a
                 // counterexample avoids the failure (D-2852).
-                let fails = and(&[and(&p.pc), not(&goal)]);
+                let path: Vec<String> = p.pc.iter().map(|c| c.holds.clone()).collect();
+                let fails = and(&[and(&path), not(&goal)]);
                 let _ = writeln!(confirm, "(assert {})", not(&fails));
                 confirm_query = Some(confirm);
                 let mut names: Vec<&str> = if p.in_closure {
@@ -948,6 +1163,8 @@ impl<'p> Encoder<'p> {
                 span: p.span,
                 check: p.check,
                 query,
+                alone: alone_query,
+                inside: p.inside,
                 confirm: confirm_query,
                 inputs: if p.in_closure {
                     Vec::new()
@@ -965,6 +1182,8 @@ impl<'p> Encoder<'p> {
             views: self.sorts.ctor_views(),
             visited: self.visited,
             unchecked: self.unchecked,
+            conditions: self.conditions,
+            encoded: true,
         }
     }
 
@@ -1034,7 +1253,7 @@ impl<'p> Encoder<'p> {
             .iter()
             .map(|&l| (l, body.local(l).map_or(Ty::ERROR, |i| i.ty)))
             .collect();
-        self.enter_contract(&mut frame, &params, contract)?;
+        self.enter_contract(&mut frame, &params, contract, None)?;
         if !contract.requires.is_empty()
             || contract.params.iter().flatten().any(|r| r.shape.checks())
         {
@@ -1065,7 +1284,14 @@ impl<'p> Encoder<'p> {
         frame: &mut Frame<'p>,
         params: &[(LocalId, Ty)],
         contract: &'p Contract,
+        local: Option<LocalId>,
     ) -> Result<(), Unsupported> {
+        if contract.decreases.is_some() {
+            self.set_measure(
+                local,
+                Measure::Missing("a clause before the measure calls its own function"),
+            );
+        }
         for (refined, &(local, ty)) in contract.params.iter().zip(params) {
             let Some(refined) = refined else {
                 continue;
@@ -1075,20 +1301,71 @@ impl<'p> Encoder<'p> {
                 .insert(local, Flow::Known(Some(refined.shape.clone())));
             let value = frame.env.get(&local).cloned().unwrap_or_default();
             if let Ok(holds) = self.holds(&refined.shape, &value, ty, &frame.subst) {
-                self.assume(holds);
+                self.enter(holds);
             }
         }
         for clause in &contract.requires {
             // A clause's own panics are obligations of the function: a
             // clause is evaluated at every call (D-2575).
-            if let Some(cond) = self.expr(frame, clause.cond)? {
-                self.assume(cond);
+            if let Some(cond) = self.condition(frame, clause.cond, Inside::Requires(local))? {
+                self.enter(cond);
             }
         }
         if let Some(measure) = contract.decreases {
-            self.measure = self.measure_terms(frame, measure).ok();
+            let terms = self.measure_terms(frame, measure).map_or(
+                Measure::Missing("the prover cannot state the measure"),
+                Measure::Known,
+            );
+            self.set_measure(local, terms);
         }
         Ok(())
+    }
+
+    /// The value of the condition `cond`, whose evaluation is a part of
+    /// `inside`: what is not proved of it leaves that not proved (D-2963).
+    fn condition(
+        &mut self,
+        frame: &mut Frame<'p>,
+        cond: ExprId,
+        inside: Inside,
+    ) -> Result<Option<String>, Unsupported> {
+        let depth = self.within.len();
+        self.within.push(inside);
+        let value = self.expr(frame, cond);
+        self.within.truncate(depth);
+        value
+    }
+
+    /// Records the measure of the proved function, or of a local one.
+    fn set_measure(&mut self, local: Option<LocalId>, measure: Measure) {
+        match local {
+            None => self.measure = measure,
+            Some(local) => {
+                self.local_measures.insert(local, measure);
+            }
+        }
+    }
+
+    /// Takes away the measures around a closure or a local function, which
+    /// may run at any time, so no measure of a call around it says that a
+    /// call in it is a smaller one. Returns what puts them back.
+    fn hide_measures(&mut self) -> (Measure, FxHashMap<LocalId, Measure>) {
+        const WHY: &str = "the call is in a function value or a local function, \
+                           which may run at any time";
+        let hidden = |measure: &Measure| match measure {
+            Measure::Absent => Measure::Absent,
+            Measure::Known(_) | Measure::Missing(_) => Measure::Missing(WHY),
+        };
+        let locals = self
+            .local_measures
+            .iter()
+            .map(|(&local, measure)| (local, hidden(measure)))
+            .collect();
+        let measure = hidden(&self.measure);
+        (
+            std::mem::replace(&mut self.measure, measure),
+            std::mem::replace(&mut self.local_measures, locals),
+        )
     }
 
     /// Proves that the function values in the result `id` of a body accept
@@ -1114,9 +1391,9 @@ impl<'p> Encoder<'p> {
         if let Some(refined) = &contract.ret
             && refined.shape.checks()
         {
+            self.at(Check::Ensures { at, clause: 0 });
             let goal = self.holds(&refined.shape, result, ret, &frame.subst);
             let text = self.refine_text(&refined.shape);
-            self.at(Check::Ensures { at, clause: 0 });
             self.obligation(
                 Kind::Postcondition,
                 goal.clone(),
@@ -1131,14 +1408,15 @@ impl<'p> Encoder<'p> {
         for (number, clause) in (1_u32..).zip(&contract.ensures) {
             let save = self.lets_scope();
             self.bind_pat(frame, &clause.pat, result, ret)?;
-            let cond = self.expr(frame, clause.cond)?;
+            let check = Check::Ensures { at, clause: number };
+            let cond = self.condition(frame, clause.cond, Inside::Check(check))?;
             self.end_lets_scope(save);
             let Some(cond) = cond else {
                 continue;
             };
             let span = frame.expr(clause.cond)?.span;
             let text = self.program.source(span);
-            self.at(Check::Ensures { at, clause: number });
+            self.at(check);
             self.obligation(
                 Kind::Postcondition,
                 Ok(cond.clone()),
@@ -1224,6 +1502,14 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// Records that the check whose obligations are being stated evaluates
+    /// `condition`.
+    fn rely(&mut self, condition: Condition) {
+        if let Some(check) = self.check {
+            self.conditions.entry(check).or_default().insert(condition);
+        }
+    }
+
     /// States an obligation under the current path. Nothing is stated
     /// inside a closed term.
     fn obligation(
@@ -1257,6 +1543,7 @@ impl<'p> Encoder<'p> {
             decls: self.decls.len(),
             in_closure: self.closure_depth > 0,
             args: self.args.clone(),
+            inside: self.within.clone(),
         });
     }
 
@@ -1278,6 +1565,7 @@ impl<'p> Encoder<'p> {
             decls: 0,
             in_closure: true,
             args: Vec::new(),
+            inside: self.within.clone(),
         });
     }
 
@@ -1291,13 +1579,61 @@ impl<'p> Encoder<'p> {
         Ok(name)
     }
 
-    /// Assumes that `term`, a value of `ty`, is in its type's range: a
-    /// sized integer always, and `Int` at the strict level.
+    /// Assumes that `term`, a value of `ty` that the current path has, is in
+    /// its type's range: a sized integer always, and `Int` at the strict
+    /// level. On another path there may be no such value, as a type whose
+    /// invariant nothing meets has none (D-2960). A type without an invariant
+    /// always has one, so that a constant of it is such a value everywhere.
     fn valid(&mut self, term: &str, ty: Ty) {
         if let Some(pred) = self.valid_pred(ty) {
-            self.facts
-                .push(Fact::always(app(&pred, &[term.to_owned()])));
+            let valid = app(&pred, &[term.to_owned()]);
+            if self.def_depth == 0 && self.plainly_valid(ty, &mut Vec::new()) {
+                self.facts.push(Fact {
+                    path: Vec::new(),
+                    holds: valid,
+                    sure: false,
+                });
+            } else {
+                self.fact(&valid);
+            }
         }
+    }
+
+    /// Whether [`Self::valid_pred`] says all there is to say of `ty`, without
+    /// a function that a condition calls: a range of integers, inside types
+    /// that are not recursive.
+    fn plainly_valid(&mut self, ty: Ty, around: &mut Vec<Ty>) -> bool {
+        if !self.needs_valid(ty, &mut Vec::new()) {
+            return true;
+        }
+        if around.contains(&ty) {
+            return false;
+        }
+        around.push(ty);
+        let plain = match self.sorts.kind(ty) {
+            Ok(SortKind::Seq(elem)) => self.plainly_valid(elem, around),
+            Ok(SortKind::Adt(ctors)) => {
+                ctors
+                    .iter()
+                    .all(|c| c.def.is_none_or(|d| self.program.ctor_check(d).is_none()))
+                    && ctors
+                        .iter()
+                        .flat_map(|c| c.fields.iter().map(|f| f.ty))
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .all(|field| self.plainly_valid(field, around))
+            }
+            Ok(
+                SortKind::Int { .. }
+                | SortKind::Bool
+                | SortKind::Str
+                | SortKind::Float { .. }
+                | SortKind::Opaque,
+            ) => true,
+            Err(_) => false,
+        };
+        around.pop();
+        plain
     }
 
     /// The predicate that every value of `ty` meets: its integers are in
@@ -1527,19 +1863,41 @@ impl<'p> Encoder<'p> {
         )))
     }
 
-    /// Adds `fact`, which holds on the current path.
+    /// Adds `fact`, which holds on the current path because a check or a
+    /// contract says so. Nothing inside a closed term.
     fn fact(&mut self, fact: &str) {
-        self.facts.push(Fact {
-            path: self.pc.clone(),
-            holds: fact.to_owned(),
-        });
+        self.add_fact(fact, false);
     }
 
-    /// Adds `cond` to the current path: what holds after a check that was
-    /// proved, or a branch that was taken. Nothing inside a closed term.
-    fn assume(&mut self, cond: String) {
+    /// Adds `fact`, which holds on the current path by what the terms in it
+    /// mean.
+    fn truth(&mut self, fact: &str) {
+        self.add_fact(fact, true);
+    }
+
+    fn add_fact(&mut self, fact: &str, sure: bool) {
         if self.def_depth == 0 {
-            self.pc.push(cond);
+            self.facts.push(Fact {
+                path: self.pc.iter().map(|c| c.holds.clone()).collect(),
+                holds: fact.to_owned(),
+                sure,
+            });
+        }
+    }
+
+    /// Adds `holds` to the current path: what holds after a check, whether
+    /// it is proved or made by the build. Nothing inside a closed term.
+    fn assume(&mut self, holds: String) {
+        if self.def_depth == 0 {
+            self.pc.push(Cond { holds, sure: false });
+        }
+    }
+
+    /// Adds `holds` to the current path: the condition of a branch that is
+    /// taken, which a closed term has too. Nothing inside a closed term.
+    fn enter(&mut self, holds: String) {
+        if self.def_depth == 0 {
+            self.pc.push(Cond { holds, sure: true });
         }
     }
 }
@@ -1576,6 +1934,9 @@ impl<'p> Encoder<'p> {
         span: Span,
     ) -> Result<Option<String>, Unsupported> {
         let expr = frame.expr(id)?;
+        for def in given_fns(&expr.kind) {
+            self.handed(def, span);
+        }
         match &expr.kind {
             ExprKind::Lit(lit) => self.literal(lit, ty).map(Some),
             ExprKind::Local(local) | ExprKind::SelfRef { local } => {
@@ -1585,6 +1946,10 @@ impl<'p> Encoder<'p> {
                         .local(*local)
                         .map_or("?", |l| self.program.text(l.name));
                     self.contract_value(name, local_fn.contract, span);
+                    let measure = self.local_measures.get(local);
+                    if measure.is_some_and(|m| !matches!(m, Measure::Absent)) {
+                        self.given_away(name, span);
+                    }
                 }
                 self.local(frame, *local, ty).map(Some)
             }
@@ -1810,7 +2175,8 @@ impl<'p> Encoder<'p> {
     }
 
     /// The string `text`. The solver's characters end before Unicode's do, so
-    /// one that it cannot write is unknown (D-2942).
+    /// one that it cannot write, or that leaves too few characters above it,
+    /// is unknown (D-2942, D-2964).
     fn text(&mut self, text: &str) -> Result<String, Unsupported> {
         if text.chars().all(smt::is_char) {
             Ok(smt::string(text))
@@ -1910,6 +2276,7 @@ impl<'p> Encoder<'p> {
         let Some((check, contract)) = self.program.ctor_check(ctor) else {
             return Ok(());
         };
+        self.rely(Condition::Invariant(ctor));
         let args = type_args(self.program, ty);
         let type_name = self.type_name(ty);
         for field in contract.fields.iter().filter(|f| f.ctor == ctor) {
@@ -1988,7 +2355,7 @@ impl<'p> Encoder<'p> {
                 .collect();
             let test = self.tester(ty, ctor, base)?;
             let save = self.pc.len();
-            self.assume(test.clone());
+            self.enter(test.clone());
             for (i, (slot, field)) in fields.iter_mut().zip(&sort.fields).enumerate() {
                 // The updates in this field, with the rest of their paths.
                 let mut here = Vec::new();
@@ -2107,12 +2474,13 @@ impl<'p> Encoder<'p> {
                 // A message is evaluated only once the check has failed, so
                 // the proof neither reads nor proves it (D-2839).
                 Stmt::Assert { cond, .. } => {
-                    let Some(value) = self.expr(frame, *cond)? else {
+                    let check = Check::Assert { block, index };
+                    let Some(value) = self.condition(frame, *cond, Inside::Check(check))? else {
                         return Ok(None);
                     };
                     let span = frame.expr(*cond)?.span;
                     let text = self.program.source(span);
-                    self.at(Check::Assert { block, index });
+                    self.at(check);
                     self.obligation(
                         Kind::Assertion,
                         Ok(value.clone()),
@@ -2305,7 +2673,7 @@ impl<'p> Encoder<'p> {
 
 /// Whether `==` on a type can reach a function value or a handle (§3.13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Reach {
+pub(crate) enum Reach {
     Never,
     Maybe,
     Always,
@@ -2336,8 +2704,15 @@ impl<'p> Encoder<'p> {
             };
             values.push((value, subject_ty));
         }
-        let mut before: Vec<String> = Vec::new();
-        let mut results: Vec<(String, String)> = Vec::new();
+        // That an arm was not taken. The closed term leaves out an arm that
+        // gives no value, and has the value of another there, so that such an
+        // arm was not taken is something only a run knows.
+        let mut before: Vec<Cond> = Vec::new();
+        // For each arm that produces a value, when it is taken, what holds
+        // after it, and its value.
+        let mut results: Vec<(String, String, String)> = Vec::new();
+        let mut ends = false;
+        let mut checked = false;
         for arm in arms {
             let scope = self.lets_scope();
             let mut binds = Vec::new();
@@ -2360,13 +2735,13 @@ impl<'p> Encoder<'p> {
             let matched = and(&conds);
             let save = self.pc.len();
             self.pc.extend(before.iter().cloned());
-            self.assume(matched.clone());
+            self.enter(matched.clone());
             let mut taken = matched;
             let mut diverged = false;
             if let Some(guard) = arm.guard {
                 match self.expr(frame, guard)? {
                     Some(value) => {
-                        self.assume(value.clone());
+                        self.enter(value.clone());
                         taken = and(&[taken, value]);
                     }
                     None => diverged = true,
@@ -2377,36 +2752,70 @@ impl<'p> Encoder<'p> {
             } else {
                 self.expr(frame, arm.body)?
             };
-            let exit = and(self.pc.get(save..).unwrap_or_default());
+            // The value is the arm's where the arm is taken, whatever the
+            // checks in it say.
+            let passed = self.pc.get(save..).unwrap_or_default();
+            checked |= passed.iter().any(|c| !c.sure);
+            let conds = |sure: bool| -> Vec<String> {
+                passed
+                    .iter()
+                    .filter(|c| c.sure || !sure)
+                    .map(|c| c.holds.clone())
+                    .collect()
+            };
+            let (exit, after) = (and(&conds(true)), and(&conds(false)));
             self.pc.truncate(save);
             let lets = self.end_lets_scope(scope);
             let taken = Self::wrap(&lets, taken);
+            let gives = body.is_some();
             if let Some(value) = body {
                 let exit = if self.def_depth > 0 {
-                    let mut all = before.clone();
+                    let mut all: Vec<String> = before.iter().map(|c| c.holds.clone()).collect();
                     all.push(taken.clone());
                     and(&all)
                 } else {
                     exit
                 };
-                results.push((exit, Self::wrap(&lets, value)));
+                results.push((exit, after, Self::wrap(&lets, value)));
+            } else {
+                ends = true;
             }
-            before.push(not(&taken));
+            before.push(Cond {
+                holds: not(&taken),
+                sure: gives,
+            });
         }
-        let Some((last_exit, last)) = results.last().cloned() else {
-            return Ok(None);
-        };
-        let exits: Vec<String> = results.iter().map(|(e, _)| e.clone()).collect();
+        Ok(self.arms_value(results, ends, checked))
+    }
+
+    /// The value of a `case` whose arms give `results`: for each that produces
+    /// a value, when it is taken, what holds after it, and its value. `ends`
+    /// says that another arm produces none, and `checked` that an arm checks
+    /// something.
+    fn arms_value(
+        &mut self,
+        results: Vec<(String, String, String)>,
+        ends: bool,
+        checked: bool,
+    ) -> Option<String> {
+        let (_, _, last) = results.last().cloned()?;
         let value = results
             .iter()
             .rev()
             .skip(1)
-            .fold(last, |rest, (exit, value)| ite(exit, value, &rest));
-        if self.def_depth == 0 {
-            self.assume(or(&exits));
+            .fold(last, |rest, (exit, _, value)| ite(exit, value, &rest));
+        // One of the arms is taken. When one of them never gives a value, or
+        // checks something, the rest is what a run knows once it is here, and
+        // no more than that: the closed term has a value there too.
+        if !ends {
+            let exits: Vec<String> = results.iter().map(|(e, _, _)| e.clone()).collect();
+            self.enter(or(&exits));
         }
-        let _ = last_exit;
-        Ok(Some(value))
+        if ends || checked {
+            let after: Vec<String> = results.into_iter().map(|(_, a, _)| a).collect();
+            self.assume(or(&after));
+        }
+        Some(value)
     }
 
     /// A binary operator.
@@ -2428,7 +2837,7 @@ impl<'p> Encoder<'p> {
             };
             let and_op = op == BinOpKind::And;
             let save = self.pc.len();
-            self.assume(if and_op { left.clone() } else { not(&left) });
+            self.enter(if and_op { left.clone() } else { not(&left) });
             let right = self.expr(frame, rhs)?;
             self.pc.truncate(save);
             return Ok(Some(match right {
@@ -2533,7 +2942,7 @@ impl<'p> Encoder<'p> {
                 .map(|&t| subst(self.program, t, &frame.subst))
                 .collect();
             self.at(Check::Requires(id));
-            return self.call_named(*def, &ty_args, args, ret, span, None);
+            return self.call_named(*def, &ty_args, args, ret, span);
         }
         if let Callee::Iface { iface_fn, .. } | Callee::Dyn { iface_fn } = callee {
             self.interface_call(*iface_fn, span);
@@ -2773,7 +3182,7 @@ impl<'p> Encoder<'p> {
     /// `l == r` on `ty`, with the obligation that it reaches no function
     /// value or handle (§3.13, D-2548).
     fn equality(&mut self, l: &str, r: &str, ty: Ty, span: Span) -> Result<String, Unsupported> {
-        let reach = self.reach(ty, &mut Vec::new());
+        let reach = reach(self.program, ty, &mut Vec::new());
         let shown = self.sorts.display(ty);
         match reach {
             Reach::Never => {}
@@ -2817,57 +3226,6 @@ impl<'p> Encoder<'p> {
             return Ok(app(&name, &[l.to_owned(), r.to_owned()]));
         }
         Ok(eq(l, r))
-    }
-
-    /// Whether `==` on `ty` may reach a function value or a handle.
-    fn reach(&self, ty: Ty, seen: &mut Vec<Ty>) -> Reach {
-        let program = self.program;
-        match program.kind(ty) {
-            TyKind::Fn { .. } => Reach::Always,
-            TyKind::Param(_) | TyKind::Dyn { .. } => Reach::Maybe,
-            TyKind::Never | TyKind::Error => Reach::Never,
-            TyKind::Tuple(elems) => elems
-                .iter()
-                .map(|&e| self.reach(e, seen))
-                .max()
-                .unwrap_or(Reach::Never),
-            TyKind::Named { def, args } => {
-                if super::sorts::is_external(program, *def) {
-                    return Reach::Always;
-                }
-                if *def == builtin::LIST || *def == builtin::MAP || *def == builtin::SET {
-                    let inner = args
-                        .iter()
-                        .map(|&a| self.reach(a, seen))
-                        .max()
-                        .unwrap_or(Reach::Never);
-                    return inner.min(Reach::Maybe);
-                }
-                if seen.contains(&ty) {
-                    return Reach::Never;
-                }
-                seen.push(ty);
-                let mut out = Reach::Never;
-                for ctor in program.ctors(*def) {
-                    if let Some(ItemSig::Ctor(sig)) = program.item(ctor).map(|i| &i.sig) {
-                        let tys: Vec<Ty> = match &sig.fields {
-                            cheby_iface::CtorFields::Unit => Vec::new(),
-                            cheby_iface::CtorFields::Positional(tys) => tys.to_vec(),
-                            cheby_iface::CtorFields::Named(fields) => {
-                                fields.iter().map(|&(_, t)| t).collect()
-                            }
-                        };
-                        for field in tys {
-                            let field = subst(program, field, args);
-                            if self.reach(field, seen) != Reach::Never {
-                                out = Reach::Maybe;
-                            }
-                        }
-                    }
-                }
-                out
-            }
-        }
     }
 
     /// Whether a value of `ty` holds a `Bytes`.
@@ -2937,6 +3295,56 @@ impl<'p> Encoder<'p> {
             TyKind::Tuple(elems) => elems.iter().any(|&e| self.holds_float(e, seen)),
             TyKind::Fn { .. } | TyKind::Param(_) | TyKind::Dyn { .. } => true,
             TyKind::Never | TyKind::Error => false,
+        }
+    }
+}
+
+/// Whether `==` on `ty` may reach a function value or a handle.
+pub(crate) fn reach(program: &Program<'_>, ty: Ty, seen: &mut Vec<Ty>) -> Reach {
+    match program.kind(ty) {
+        TyKind::Fn { .. } => Reach::Always,
+        TyKind::Param(_) | TyKind::Dyn { .. } => Reach::Maybe,
+        TyKind::Never | TyKind::Error => Reach::Never,
+        TyKind::Tuple(elems) => elems
+            .iter()
+            .map(|&e| reach(program, e, seen))
+            .max()
+            .unwrap_or(Reach::Never),
+        TyKind::Named { def, args } => {
+            if super::sorts::is_external(program, *def) {
+                return Reach::Always;
+            }
+            if *def == builtin::LIST || *def == builtin::MAP || *def == builtin::SET {
+                let inner = args
+                    .iter()
+                    .map(|&a| reach(program, a, seen))
+                    .max()
+                    .unwrap_or(Reach::Never);
+                return inner.min(Reach::Maybe);
+            }
+            if seen.contains(&ty) {
+                return Reach::Never;
+            }
+            seen.push(ty);
+            let mut out = Reach::Never;
+            for ctor in program.ctors(*def) {
+                if let Some(ItemSig::Ctor(sig)) = program.item(ctor).map(|i| &i.sig) {
+                    let tys: Vec<Ty> = match &sig.fields {
+                        cheby_iface::CtorFields::Unit => Vec::new(),
+                        cheby_iface::CtorFields::Positional(tys) => tys.to_vec(),
+                        cheby_iface::CtorFields::Named(fields) => {
+                            fields.iter().map(|&(_, t)| t).collect()
+                        }
+                    };
+                    for field in tys {
+                        let field = subst(program, field, args);
+                        if reach(program, field, seen) != Reach::Never {
+                            out = Reach::Maybe;
+                        }
+                    }
+                }
+            }
+            out
         }
     }
 }
@@ -3043,7 +3451,7 @@ impl<'p> Encoder<'p> {
                     let args = values.get(..written).unwrap_or(&values);
                     self.precondition(site.written, &ty_args, args, span);
                 }
-                self.call_named(*def, &ty_args, &values, ty, span, Some(frame))
+                self.call_named(*def, &ty_args, &values, ty, span)
             }
             Callee::Ctor { ctor, .. } => {
                 let fields: Vec<String> = values.into_iter().map(|(v, _)| v).collect();
@@ -3340,14 +3748,13 @@ impl<'p> Encoder<'p> {
         args: &[(String, Ty)],
         ret: Ty,
         span: Span,
-        frame: Option<&Frame<'p>>,
     ) -> Result<Option<String>, Unsupported> {
         let program = self.program;
         let arg_terms: Vec<String> = args.iter().map(|(v, _)| v.clone()).collect();
         let name = program.short_name(def);
         let outside = !self.facts_of.verified.contains(&def.module);
         self.precondition(def, ty_args, args, span);
-        self.termination(def, &arg_terms, ty_args, span, frame);
+        self.termination(def, &arg_terms, ty_args, span);
         // A function that takes functions has its model only where they are
         // written (D-2545).
         let model = self.model(def).filter(|_| !self.is_higher_order(def));
@@ -3428,6 +3835,7 @@ impl<'p> Encoder<'p> {
         let arg_terms: Vec<String> = args.iter().map(|(v, _)| v.clone()).collect();
         let name = program.short_name(def);
         if let Some((body, contract)) = program.requires_of(def) {
+            self.rely(Condition::Requires(def));
             for (i, refined) in contract.params.iter().enumerate() {
                 let Some(refined) = refined else {
                     continue;
@@ -3517,22 +3925,43 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// The obligation, never proved, that the recursion ends although
+    /// `name`, a function of it, goes where the prover does not see its calls.
+    fn given_away(&mut self, name: &str, span: Span) {
+        self.obligation(
+            Kind::Termination,
+            Err(Unsupported(
+                "what gets the function may call it with any argument".to_owned(),
+            )),
+            span,
+            format!(
+                "the recursion of `{}` may not end: `{name}` is used as a value here",
+                self.short()
+            ),
+            "no measure is compared for its calls".to_owned(),
+        );
+    }
+
+    /// [`Self::given_away`] for the top-level function `def`, when it is in
+    /// the proved function's recursion group and that has a measure.
+    fn handed(&mut self, def: DefId, span: Span) {
+        if self.facts_of.same_group(def, self.function) && !matches!(self.measure, Measure::Absent)
+        {
+            self.given_away(self.program.short_name(def), span);
+        }
+    }
+
     /// At a call of `def` in the proved function's recursion group, the
-    /// obligation that the measure decreases (D-2351, D-2543).
-    fn termination(
-        &mut self,
-        def: DefId,
-        args: &[String],
-        ty_args: &[Ty],
-        span: Span,
-        frame: Option<&Frame<'p>>,
-    ) {
-        if self.def_depth > 0 || frame.is_none() || !self.facts_of.same_group(def, self.function) {
+    /// obligation that the measure decreases (D-2351, D-2543). A call that
+    /// has no measure to be compared with is not proved to end (D-2961).
+    fn termination(&mut self, def: DefId, args: &[String], ty_args: &[Ty], span: Span) {
+        if self.def_depth > 0 || !self.facts_of.same_group(def, self.function) {
             return;
         }
-        let Some(before) = self.measure.clone() else {
+        let before = self.measure.clone();
+        if matches!(before, Measure::Absent) {
             return;
-        };
+        }
         let program = self.program;
         let callee = program.requires_of(def);
         let Some((body, Some(measure))) = callee.map(|(b, c)| (b, c.decreases)) else {
@@ -3555,12 +3984,30 @@ impl<'p> Encoder<'p> {
                 let ty = body.expr(measure).map_or(Ty::INT, |e| e.ty);
                 self.components(&term, ty)
             });
-        let goal = after.map(|after| {
+        self.decreases(self.short(), &before, after, span);
+    }
+
+    /// The obligation that the measure `after` of a call of the recursion of
+    /// `name` is smaller than `before`.
+    fn decreases(
+        &mut self,
+        name: &str,
+        before: &Measure,
+        after: Result<Vec<String>, Unsupported>,
+        span: Span,
+    ) {
+        let before = match before {
+            Measure::Absent => return,
+            Measure::Known(terms) => Ok(terms),
+            Measure::Missing(why) => Err(Unsupported((*why).to_owned())),
+        };
+        let goal = before.and_then(|before| {
+            let after = after?;
             let mut options = Vec::new();
-            for (i, (new, old)) in after.iter().zip(&before).enumerate() {
+            for (i, (new, old)) in after.iter().zip(before).enumerate() {
                 let mut parts: Vec<String> = after
                     .iter()
-                    .zip(&before)
+                    .zip(before)
                     .take(i)
                     .map(|(n, o)| eq(n, o))
                     .collect();
@@ -3568,16 +4015,13 @@ impl<'p> Encoder<'p> {
                 parts.push(format!("(< {new} {old})"));
                 options.push(and(&parts));
             }
-            or(&options)
+            Ok(or(&options))
         });
         self.obligation(
             Kind::Termination,
             goal,
             span,
-            format!(
-                "the measure of `{}` may not decrease at this call",
-                self.short()
-            ),
+            format!("the measure of `{name}` may not decrease at this call"),
             "this call may not make the measure smaller, or may make it negative".to_owned(),
         );
     }
@@ -3621,6 +4065,24 @@ impl<'p> Encoder<'p> {
         self.components(&term, ty)
     }
 
+    /// The obligation that a call of the local function `local` with the
+    /// measure `after` decreases it, inside the function itself.
+    fn local_decreases(
+        &mut self,
+        frame: &Frame<'p>,
+        local: LocalId,
+        after: Result<Vec<String>, Unsupported>,
+        span: Span,
+    ) {
+        if let Some(before) = self.local_measures.get(&local).cloned() {
+            let name = frame
+                .body
+                .local(local)
+                .map_or("?", |l| self.program.text(l.name));
+            self.decreases(name, &before, after, span);
+        }
+    }
+
     /// A call of a local function: proves its precondition and assumes its
     /// postcondition, as for a top-level function.
     fn call_local(
@@ -3640,6 +4102,7 @@ impl<'p> Encoder<'p> {
         let Some(contract) = local_fn.contract else {
             return self.unknown("result", ty).map(Some);
         };
+        self.rely(Condition::Local(local_fn.local));
         let mut inner = frame.clone();
         let path = self.pc.len();
         self.def_depth = self.def_depth.saturating_add(1);
@@ -3669,6 +4132,12 @@ impl<'p> Encoder<'p> {
             let span = inner.expr(clause.cond).map_or(span, |e| e.span);
             goals.push((goal, self.program.source(span), span));
         }
+        let after = contract.decreases.map(|measure| {
+            let ty = inner.expr(measure)?.ty;
+            bound.clone()?;
+            let term = self.expr(&mut inner, measure)?;
+            Ok((term, ty))
+        });
         let lets = self.close_lets(scope);
         self.def_depth = self.def_depth.saturating_sub(1);
         self.pc.truncate(path);
@@ -3685,8 +4154,29 @@ impl<'p> Encoder<'p> {
                 self.assume(goal);
             }
         }
+        if let Some(after) = after {
+            let after = after.and_then(|(term, ty)| {
+                let term = term.ok_or_else(|| Unsupported("a measure that panics".to_owned()))?;
+                self.components(&Self::wrap(&lets, term), ty)
+            });
+            self.local_decreases(frame, local_fn.local, after, span);
+        }
+        self.local_result(frame, &local_fn, contract, args, ty)
+            .map(Some)
+    }
+
+    /// What a call of a local function with the contract `contract` gives: an
+    /// unknown value that meets the postcondition, with the parameters bound
+    /// again.
+    fn local_result(
+        &mut self,
+        frame: &Frame<'p>,
+        local_fn: &LocalFn<'p>,
+        contract: &'p Contract,
+        args: &[(String, Ty)],
+        ty: Ty,
+    ) -> Result<String, Unsupported> {
         let result = self.constant("result", ty)?;
-        // The postcondition, with the parameters bound again.
         let path = self.pc.len();
         self.def_depth = self.def_depth.saturating_add(1);
         self.lets.push(Vec::new());
@@ -3721,7 +4211,7 @@ impl<'p> Encoder<'p> {
         for holds in facts {
             self.fact(&Self::wrap(&lets, holds));
         }
-        Ok(Some(result))
+        Ok(result)
     }
 
     /// Evaluates the condition `cond` of `body`, a contract's or a check's,
@@ -3806,11 +4296,24 @@ impl<'p> Encoder<'p> {
         }
         let ret_sort = self.sorts.sort(ret)?;
         // A function of a verified module terminates when its recursion
-        // is structural or its measure is proved; one outside them, std's
+        // is structural or its measure is proved, which is settled before the
+        // rest is stated (D-2961); one outside them, std's
         // included, only when it does not call itself or its recursion is
         // structural (D-2351, D-2845).
         let verified = self.facts_of.verified.contains(&def.module);
         let own_body = program.fn_def(def).and_then(|f| f.body.as_ref());
+        // Where a run is what shows that the recursion ends, the definition
+        // holds for the arguments that a run can have.
+        let ends = self.facts_of.defined.get(&def).copied();
+        let mut ranges = Vec::new();
+        if ends == Some(Ends::Runs) {
+            for &param in &params {
+                if !self.plainly_valid(param, &mut Vec::new()) {
+                    return self.opaque(name, &sorts, &ret_sort);
+                }
+                ranges.push(self.valid_pred(param));
+            }
+        }
         let (alone, recursive, terminates) = if verified {
             let recursive = self.facts_of.recursive(program, def);
             let alone = self
@@ -3819,15 +4322,12 @@ impl<'p> Encoder<'p> {
                 .get(&def)
                 .and_then(|&g| self.facts_of.groups.get(g))
                 .is_some_and(|group| group.len() == 1);
-            let terminates = !recursive
-                || self.facts_of.structural.contains(&def)
-                || program
-                    .requires_of(def)
-                    .is_some_and(|(_, c)| c.decreases.is_some());
+            let terminates =
+                !recursive || self.facts_of.structural.contains(&def) || ends.is_some();
             (alone, recursive, terminates)
         } else {
             let recursive = own_body.is_some_and(|body| calls_itself(body, def));
-            let terminates = !recursive || own_body.is_some_and(|body| structural(body, def));
+            let terminates = own_body.is_some_and(|body| ends_by_shape(body, def));
             (true, recursive, terminates)
         };
         let definable = alone && terminates;
@@ -3846,14 +4346,26 @@ impl<'p> Encoder<'p> {
                 Some(ExprKind::Contracted { body: inner, .. }) => *inner,
                 _ => body.value,
             };
-            let saved_measure = self.measure.take();
             let result = self.closed_term(|encoder| encoder.expr(&mut frame, value));
-            self.measure = saved_measure;
             self.defining.pop();
             // Outside its precondition a function is defined by nothing:
             // its body there may not terminate, and an equation such as
             // f(x) = f(x) + 1 would contradict every fact.
-            let domain = self.domain(def, &formals, ty_args, &params);
+            let domain = self
+                .domain(def, &formals, ty_args, &params)
+                .map(|requires| {
+                    let mut parts: Vec<String> = ranges
+                        .iter()
+                        .zip(&formals)
+                        .filter_map(|(pred, formal)| {
+                            Some(app(pred.as_ref()?, std::slice::from_ref(formal)))
+                        })
+                        .collect();
+                    if requires != "true" || parts.is_empty() {
+                        parts.push(requires);
+                    }
+                    and(&parts)
+                });
             if let (Ok(mut term), Ok(domain)) = (result, domain) {
                 let formals_text: Vec<String> = formals
                     .iter()
@@ -3894,6 +4406,21 @@ impl<'p> Encoder<'p> {
             }
             self.logic.remove(&name);
         }
+        self.opaque(name, &sorts, &ret_sort)
+    }
+
+    /// The logic function `name` of values of `sorts`, of which nothing is
+    /// known but that equal arguments give equal results.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "what a definition that cannot be stated falls back to"
+    )]
+    fn opaque(
+        &mut self,
+        name: String,
+        sorts: &[String],
+        ret_sort: &str,
+    ) -> Result<String, Unsupported> {
         if sorts.is_empty() {
             self.decls
                 .push(format!("(declare-const {name} {ret_sort})"));
@@ -3966,7 +4493,11 @@ impl<'p> Encoder<'p> {
         }
         self.decls.push(format!("(declare-const {name} {sort})"));
         self.logic.insert(name.clone(), Logic::Done);
-        self.valid(&name, ty);
+        // A constant has its value before the program runs.
+        if let Some(pred) = self.valid_pred(ty) {
+            self.facts
+                .push(Fact::always(app(&pred, std::slice::from_ref(&name))));
+        }
         Ok(name)
     }
 
@@ -3976,6 +4507,7 @@ impl<'p> Encoder<'p> {
     fn fn_value(&mut self, def: DefId, span: Span) {
         let contract = self.program.requires_of(def).map(|(_, c)| c);
         self.contract_value(self.program.short_name(def), contract, span);
+        self.handed(def, span);
     }
 
     /// The rule of [`Self::fn_value`] for the function `name` with the
@@ -4032,17 +4564,17 @@ impl<'p> Encoder<'p> {
         }
         let mut inner = frame.clone();
         let save = self.pc.len();
-        let measure = self.measure.take();
         let entered = self.constant("enter", Ty::BOOL)?;
+        let measures = self.hide_measures();
         let args = self.args.len();
         self.args.push(entered.clone());
-        self.assume(entered);
+        self.enter(entered);
         self.closure_depth = self.closure_depth.saturating_add(1);
         let result = self.closure_body(&mut inner, id, params, body, crossing);
         self.closure_depth = self.closure_depth.saturating_sub(1);
         self.args.truncate(args);
         self.pc.truncate(save);
-        self.measure = measure;
+        (self.measure, self.local_measures) = measures;
         result
     }
 
@@ -4143,17 +4675,18 @@ impl<'p> Encoder<'p> {
         frame.local_fns.insert(
             local,
             LocalFn {
+                local,
                 params,
                 contract: contract.map(|c| &**c),
             },
         );
         let mut inner = frame.clone();
         let save = self.pc.len();
-        let measure = self.measure.take();
         let entered = self.constant("enter", Ty::BOOL)?;
+        let measures = self.hide_measures();
         let args = self.args.len();
         self.args.push(entered.clone());
-        self.assume(entered);
+        self.enter(entered);
         self.closure_depth = self.closure_depth.saturating_add(1);
         let result = (|| -> Result<(), Unsupported> {
             let mut locals = Vec::new();
@@ -4168,8 +4701,7 @@ impl<'p> Encoder<'p> {
                 }
             }
             if let Some(contract) = contract {
-                self.enter_contract(&mut inner, &locals, contract)?;
-                self.measure = None;
+                self.enter_contract(&mut inner, &locals, contract, Some(local))?;
                 if let Some(result) = self.expr(&mut inner, inner_body)? {
                     let ret = inner.expr(inner_body)?.ty;
                     self.returned(&inner, inner_body, contract);
@@ -4184,7 +4716,7 @@ impl<'p> Encoder<'p> {
         self.closure_depth = self.closure_depth.saturating_sub(1);
         self.args.truncate(args);
         self.pc.truncate(save);
-        self.measure = measure;
+        (self.measure, self.local_measures) = measures;
         result
     }
 
@@ -4218,6 +4750,7 @@ impl<'p> Encoder<'p> {
         match shape {
             Refine::Param(_) | Refine::Fn(_) => Ok("true".to_owned()),
             Refine::Check { alias, inner } => {
+                self.rely(Condition::Alias(*alias));
                 let mut parts = Vec::new();
                 if let Some(inner) = inner
                     && inner.checks()

@@ -152,8 +152,9 @@ fn a_changed_function_fails_until_its_model_is_read_again() {
         "the source of these functions changed: {changed:?}\n\
          Read their models in `src/verify/std_models.rs` and `src/verify/encode/models.rs` \
          again, and change them and their cases where the functions now return something else. \
-         If what one returns changed, or the prover reads its body, raise \
-         `cheby_driver::proofs::ENCODING_VERSION`. Then write `tests/std_models/pins.txt` again \
+         If what a kernel or a model says changed, raise \
+         `cheby_driver::proofs::ENCODING_VERSION`: a line hashes the Cheby body of a function \
+         that a proof reads, but neither of these (D-2966). Then write `tests/std_models/pins.txt` again \
          with `CHEBY_BLESS=1 cargo xtask test -E 'binary_id(cheby_cli::bin/cheby)' std_models`."
     );
     assert_eq!(pinned, pins, "`pins.txt` holds a function without a model");

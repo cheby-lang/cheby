@@ -27,12 +27,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use super::super::program::Program;
 use super::super::std_models::{Arith, Calls, Facts, Model, Outcome, Over, Passes, Term};
 use super::flows::{Crossing, Flow};
 use super::{
     Contract, DefId, Encoder, ExprId, ExprKind, Fact, Frame, Kind, Level, LocalFn, Logic, Refine,
-    SortKind, Span, Target, Ty, TyKind, Unsupported, and, app, builtin, eq, implies, ite, not, or,
-    smt, subst, sym, type_args,
+    SortKind, Span, Target, Ty, TyKind, Unsupported, and, app, builtin, eq, given_fns, implies,
+    ite, not, or, smt, subst, sym, type_args,
 };
 use cheby_types::thir::{self, Check};
 
@@ -172,6 +173,50 @@ fn forall(var: &str, sort: &str, body: &str, patterns: &[String]) -> String {
     )
 }
 
+/// Whether the arithmetic of `def`, a function of std, may overflow, by the
+/// types of its signature. The report does not name `io::println`.
+pub(crate) fn may_overflow(program: &Program<'_>, def: DefId) -> bool {
+    program.fn_sig(def).is_none_or(|sig| {
+        sig.generics.params.iter().any(|p| !p.bounds.is_empty())
+            || sig
+                .params
+                .iter()
+                .map(|p| p.ty)
+                .chain([sig.ret])
+                .any(|ty| may_count(program, ty))
+    })
+}
+
+/// Whether a value of `ty` may be a number whose arithmetic overflows.
+fn may_count(program: &Program<'_>, ty: Ty) -> bool {
+    const PLAIN: [DefId; 7] = [
+        builtin::STRING,
+        builtin::BOOL,
+        builtin::FLOAT,
+        builtin::F32,
+        builtin::NIL_TY,
+        builtin::NEVER,
+        builtin::ORDER,
+    ];
+    const HOLDERS: [DefId; 5] = [
+        builtin::LIST,
+        builtin::OPTION,
+        builtin::RESULT,
+        builtin::MAP,
+        builtin::SET,
+    ];
+    match program.kind(ty) {
+        TyKind::Named { def, args } if HOLDERS.contains(def) => {
+            args.iter().any(|&arg| may_count(program, arg))
+        }
+        TyKind::Named { def, .. } => !PLAIN.contains(def),
+        TyKind::Tuple(elems) => elems.iter().any(|&elem| may_count(program, elem)),
+        TyKind::Fn { params, ret } => params.iter().chain([ret]).any(|&ty| may_count(program, ty)),
+        TyKind::Dyn { .. } | TyKind::Error => true,
+        TyKind::Param(_) | TyKind::Never => false,
+    }
+}
+
 impl<'p> Encoder<'p> {
     /// The model of `def`: `None` for a function of a verified module, and for
     /// one of std that has none.
@@ -198,50 +243,9 @@ impl<'p> Encoder<'p> {
         if self.def_depth > 0 || !matches!(self.level, Level::Strict(_)) {
             return;
         }
-        let program = self.program;
-        let path = program.path(def);
-        let counts = program.fn_sig(def).is_none_or(|sig| {
-            sig.generics.params.iter().any(|p| !p.bounds.is_empty())
-                || sig
-                    .params
-                    .iter()
-                    .map(|p| p.ty)
-                    .chain([sig.ret])
-                    .any(|ty| self.may_count(ty))
-        });
-        if path.starts_with("std::") && counts {
+        let path = self.program.path(def);
+        if path.starts_with("std::") && may_overflow(self.program, def) {
             self.unchecked.insert(path);
-        }
-    }
-
-    /// Whether a value of `ty` may be a number whose arithmetic overflows, so
-    /// that the report does not name `io::println`.
-    fn may_count(&self, ty: Ty) -> bool {
-        const PLAIN: [DefId; 7] = [
-            builtin::STRING,
-            builtin::BOOL,
-            builtin::FLOAT,
-            builtin::F32,
-            builtin::NIL_TY,
-            builtin::NEVER,
-            builtin::ORDER,
-        ];
-        const HOLDERS: [DefId; 5] = [
-            builtin::LIST,
-            builtin::OPTION,
-            builtin::RESULT,
-            builtin::MAP,
-            builtin::SET,
-        ];
-        match self.program.kind(ty) {
-            TyKind::Named { def, args } if HOLDERS.contains(def) => {
-                args.iter().any(|&arg| self.may_count(arg))
-            }
-            TyKind::Named { def, .. } => !PLAIN.contains(def),
-            TyKind::Tuple(elems) => elems.iter().any(|&elem| self.may_count(elem)),
-            TyKind::Fn { params, ret } => params.iter().chain([ret]).any(|&ty| self.may_count(ty)),
-            TyKind::Dyn { .. } | TyKind::Error => true,
-            TyKind::Param(_) | TyKind::Never => false,
         }
     }
 
@@ -266,6 +270,9 @@ impl<'p> Encoder<'p> {
         if let ExprKind::FnRef { def, .. } = &expr.kind {
             let contract = program.requires_of(*def).map(|(_, c)| c);
             self.requires_value(program.short_name(*def), contract, expr.span);
+            for given in given_fns(&expr.kind) {
+                self.handed(given, expr.span);
+            }
         } else if let ExprKind::Local(local) | ExprKind::SelfRef { local } = &expr.kind
             && let Some(local_fn) = frame.local_fns.get(local).copied()
         {
@@ -376,7 +383,7 @@ impl<'p> Encoder<'p> {
                 }
                 let contract = self.program.requires_of(def).map(|(_, c)| c);
                 self.barred = has_requires(contract);
-                self.call_named(def, &ty_args, &values, *ret, f.span, Some(&frame))
+                self.call_named(def, &ty_args, &values, *ret, f.span)
             }
             Function::Local(local_fn) => {
                 self.barred = has_requires(local_fn.contract);
@@ -682,7 +689,7 @@ impl<'p> Encoder<'p> {
         let entered = self.constant("enter", Ty::BOOL)?;
         let args = self.args.len();
         self.args.push(entered.clone());
-        self.assume(entered);
+        self.enter(entered);
         self.closure_depth = self.closure_depth.saturating_add(1);
         let result = self.any_call(site, invariant.as_ref());
         self.closure_depth = self.closure_depth.saturating_sub(1);
@@ -712,7 +719,7 @@ impl<'p> Encoder<'p> {
         let at_a_time = if site.calls.over == Over::Map { 2 } else { 1 };
         for element in elements.chunks(at_a_time) {
             let member = self.member(site, element)?;
-            self.assume(member);
+            self.enter(member);
         }
         if let Some(shape) = invariant
             && let Some(acc) = values.first()
@@ -1776,7 +1783,7 @@ impl<'p> Encoder<'p> {
             }
         };
         for fact in found {
-            self.fact(&fact);
+            self.truth(&fact);
         }
         Ok(())
     }

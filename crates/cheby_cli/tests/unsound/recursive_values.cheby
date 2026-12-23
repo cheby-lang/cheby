@@ -1,0 +1,55 @@
+//! A function that a recursion gives away as a value, or calls where no
+//! measure can be compared, is not shown to end (D-2962).
+// unproved: app::given decreases #1
+// unproved: app::enclosed decreases #1
+// unproved: app::outer decreases #1
+// proved: app::down ensures #1
+// run: down(3)
+
+import std::io
+import std::list
+
+fn given(n: Int) -> List<Int>
+  decreases n
+{
+  let _ = list::map([n], given)
+  [n]
+}
+
+fn enclosed(n: Int) -> Int
+  decreases n
+{
+  let again = fn(x: Int) { enclosed(x) }
+  again(n)
+}
+
+fn outer(n: Int) -> Int {
+  fn inner(m: Int) -> Int
+    decreases m
+  {
+    inner(m) + 1
+  }
+  inner(n)
+}
+
+fn down(n: Int) -> Int
+  requires n >= 0
+  ensures r => r == 0
+{
+  fn inner(m: Int) -> Int
+    requires m >= 0
+    ensures r => r == 0
+    decreases m
+  {
+    case m {
+      0 => 0
+      _ => inner(m - 1)
+    }
+  }
+  inner(n)
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

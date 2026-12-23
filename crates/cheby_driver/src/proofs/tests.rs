@@ -248,6 +248,87 @@ fn a_line_holds_for_its_level_and_its_module() {
     assert_eq!((checks.len(), warnings.as_str()), (13, ""));
 }
 
+/// The lines of another version of the encoding hold nowhere, and each part
+/// of a line's place is in its hash (D-2558, D-2670).
+// @decisions: D-2558, D-2670, D-2967
+#[test]
+fn every_part_of_a_line_is_in_its_hash() {
+    let (source, proofs) = proved();
+    let root = copy("version", &source, &proofs);
+    let (_, input) = verify_input(&root, None).unwrap();
+    let input = input.unwrap();
+    let module = input.local_module("app").unwrap();
+    let hasher = &mut input.hasher();
+    let first = VerifyLevel::First;
+    let earlier: Lines = parse(&proofs)
+        .lines
+        .keys()
+        .map(|place| {
+            let closure = hasher.closure(module, &place.item).unwrap().unwrap();
+            let hash = |version| super::line_hash(version, first, None, place, &closure.digest);
+            let now = hasher.proof(module, place, first, None).unwrap().unwrap();
+            assert_eq!(hash(super::ENCODING_VERSION), now.hash);
+            (place.clone(), hash(super::ENCODING_VERSION - 1))
+        })
+        .collect();
+    let (checks, warnings) = checks_left(&copy("earlier", &source, &format(&earlier)));
+    assert_eq!(checks.len(), 13);
+    assert!(warnings.contains("W0019"), "{warnings}");
+
+    let place = earlier.keys().next().unwrap();
+    let hash = |level, target, place: &super::Place, digest: u8| {
+        super::line_hash(super::ENCODING_VERSION, level, target, place, &[digest; 32])
+    };
+    let strict = VerifyLevel::Strict;
+    let mut all = vec![
+        hash(first, None, place, 0),
+        hash(first, None, place, 1),
+        hash(strict, Some(Target::Native), place, 0),
+        hash(strict, Some(Target::Js), place, 0),
+        hash(
+            first,
+            None,
+            &super::Place {
+                word: "division".to_owned(),
+                ..place.clone()
+            },
+            0,
+        ),
+        hash(
+            first,
+            None,
+            &super::Place {
+                number: place.number.saturating_add(1),
+                ..place.clone()
+            },
+            0,
+        ),
+    ];
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 6);
+}
+
+/// A line hashes the body of a function of std that the prover reads at the
+/// call, one that takes a function among them, so that another body brings
+/// the check back without a new version of the encoding (D-2966).
+// @decisions: D-2670, D-2935, D-2966
+#[test]
+fn a_line_hashes_the_bodies_of_std_that_a_proof_reads() {
+    let whole = crate::std_cache::checked_std().unwrap();
+    let defines = |module: &str, name: &str| {
+        let path = crate::parse_module_path(module).unwrap();
+        let module = whole.front.modules.find(&path).unwrap();
+        let facts = super::facts_of(&whole.front, module).unwrap();
+        let item = &facts.items[&format!("v:{name}")];
+        item.defines && item.body.is_some()
+    };
+    assert!(defines("std::int", "clamp"));
+    assert!(defines("std::option", "map"));
+    assert!(defines("std::list", "map"));
+    assert!(!defines("std::io", "println"));
+}
+
 /// A proof that assumes the `ensures` clause of a function whose tail call
 /// returns unchecked leaves nothing out until that clause is proved
 /// (D-2533, D-2884).

@@ -1,0 +1,54 @@
+//! A call through an operator is a call of the recursion too (D-2962).
+// unproved: app::low ensures #1
+// unproved: app::positive ensures #1
+// proved: app::half ensures #1
+// run: positive()
+
+import std::io
+
+type Box {
+  n: Int,
+}
+
+fn neg(b: Box) -> Box
+  decreases 0
+{
+  let c = -b
+  Box { n: c.n + 1 }
+}
+
+fn low() -> Int
+  ensures r => r > 0 || neg(Box { n: r }) == Box { n: 0 }
+{
+  -1
+}
+
+fn positive() -> Int
+  ensures r => r > 0
+{
+  low()
+}
+
+type Even {
+  n: Int,
+}
+
+fn sub(a: Even, b: Even) -> Even
+  decreases b.n
+{
+  case b.n > 0 {
+    True => a - Even { n: b.n - 1 }
+    False => a
+  }
+}
+
+fn half() -> Even
+  ensures r => r == Even { n: 4 } - Even { n: 2 }
+{
+  Even { n: 4 }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

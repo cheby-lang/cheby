@@ -905,6 +905,15 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2944 | F15: at the strict level the report names the std functions without a model that are assumed not to overflow |
 | D-2945 | F15: the prover's encoding is version 4, so older lines of `cheby.proofs` are stale |
 | D-2946 | F15: what has no model in the prover, such as `int::pow`, `list::sum` and the order after `list::sort` |
+| D-2960 | F21: what is known of a value holds only on the path where the value exists |
+| D-2961 | F21: a recursive function is a definition once its recursion is proved to end without reading it |
+| D-2962 | F21: every call of a recursion is compared with the measure, those of operators, closures and values included |
+| D-2963 | F21: a check inside a condition belongs to it, and a condition that may panic keeps its check |
+| D-2964 | F21: a string literal with a character above U+2FA1F is unknown to the prover |
+| D-2965 | F21: the prover's encoding is version 5, so older lines of `cheby.proofs` are stale |
+| D-2966 | F21: a line also hashes interfaces' contracts, wrapped fields and the bodies of std functions that take functions |
+| D-2967 | F21: one table of tests changes each thing that a line rests on, on native and JS, with a warm cache |
+| D-2968 | F23: `docs/guide/trust.md` is a page of the repository, linked from the spec, and `cheby guide` does not print it |
 
 ## Open questions
 

@@ -49,8 +49,9 @@ use crate::{Cache, Error};
 /// not prove a call through an interface that wraps an argument (D-2904).
 /// Version 4 reads std through its models (D-2544, D-2545): what they say is
 /// not in a line's hash, and the overflow of std's functions became an
-/// obligation (D-2945).
-pub const ENCODING_VERSION: u32 = 4;
+/// obligation (D-2945). Version 5 ends five ways to prove what is not so
+/// (D-2960 to D-2964), and its lines hash more (D-2965, D-2966).
+pub const ENCODING_VERSION: u32 = 5;
 
 /// The lowercase hexadecimal SHA-256 of `bytes`, on every platform, for
 /// what `ring` is not built for yet (D-1011, D-2881).
@@ -435,26 +436,8 @@ impl<'a> Hasher<'a> {
         let Some(closure) = self.closure(module, &place.item)? else {
             return Ok(None);
         };
-        let level = match (level, target) {
-            (VerifyLevel::First, _) => "first".to_owned(),
-            (VerifyLevel::Strict, target) => {
-                format!("strict {}", target.unwrap_or(Target::Native))
-            }
-        };
-        let mut out = Vec::new();
-        let mut field = |bytes: &[u8]| {
-            let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-            out.extend_from_slice(&len.to_le_bytes());
-            out.extend_from_slice(bytes);
-        };
-        field(b"cheby.proofs");
-        field(&ENCODING_VERSION.to_le_bytes());
-        field(level.as_bytes());
-        field(place.word.as_bytes());
-        field(&place.number.to_le_bytes());
-        field(&closure.digest);
         Ok(Some(Proof {
-            hash: sha256_hex(&out),
+            hash: line_hash(ENCODING_VERSION, level, target, place, &closure.digest),
             definitions: closure.definitions.clone(),
         }))
     }
@@ -651,6 +634,36 @@ impl<'a> Hasher<'a> {
         }
         Ok(facts)
     }
+}
+
+/// The hash of the line at `place` whose proof rests on what `digest` is
+/// the digest of. The function's own name and module are in that digest.
+fn line_hash(
+    version: u32,
+    level: VerifyLevel,
+    target: Option<Target>,
+    place: &Place,
+    digest: &Digest,
+) -> String {
+    let level = match (level, target) {
+        (VerifyLevel::First, _) => "first".to_owned(),
+        (VerifyLevel::Strict, target) => {
+            format!("strict {}", target.unwrap_or(Target::Native))
+        }
+    };
+    let mut out = Vec::new();
+    let mut field = |bytes: &[u8]| {
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(bytes);
+    };
+    field(b"cheby.proofs");
+    field(&version.to_le_bytes());
+    field(level.as_bytes());
+    field(place.word.as_bytes());
+    field(&place.number.to_le_bytes());
+    field(digest);
+    sha256_hex(&out)
 }
 
 /// The name of the item `key`, without the space it is in.

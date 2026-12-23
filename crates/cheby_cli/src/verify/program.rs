@@ -249,6 +249,34 @@ impl<'a> Program<'a> {
             .and_then(contracted)
     }
 
+    /// The function that checks the refined alias `alias`.
+    #[must_use]
+    pub(crate) fn alias_check_fn(&self, alias: DefId) -> Option<&'a thir::FnDef> {
+        self.alias_checks.get(&alias).copied()
+    }
+
+    /// The function that checks the constructions of `ctor`'s type.
+    #[must_use]
+    pub(crate) fn ctor_check_fn(&self, ctor: DefId) -> Option<&'a thir::FnDef> {
+        self.ctor_checks.get(&ctor).copied()
+    }
+
+    /// The function or the check of a type `def`.
+    #[must_use]
+    pub(crate) fn any_fn(&self, def: DefId) -> Option<&'a thir::FnDef> {
+        self.fn_def(def).or_else(|| {
+            let bodies = self.input.bodies(def.module)?;
+            bodies.fns.iter().find(|f| f.def == def)
+        })
+    }
+
+    /// Whether `def` is of the standard library or the language.
+    #[must_use]
+    pub(crate) fn is_std(&self, def: DefId) -> bool {
+        let module = self.module_path(def.module);
+        module.is_empty() || module == "std" || module.starts_with("std::")
+    }
+
     /// The check of the constructions of `ctor`'s type: the refined
     /// aliases of the fields and the invariant.
     #[must_use]

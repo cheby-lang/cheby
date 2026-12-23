@@ -40,7 +40,9 @@ pub(crate) enum Outcome {
     Unknown(String),
     /// A rule of verified modules that the code breaks.
     Rule,
-    /// Not asked: the function's precondition cannot hold (D-2671).
+    /// Not asked, since the function's precondition cannot hold (D-2671), or
+    /// true of a condition whose own evaluation is not proved (D-2963): what
+    /// is reported is that.
     Skipped,
 }
 

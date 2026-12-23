@@ -1,0 +1,40 @@
+//! Nor by a contract that is assumed (D-2961).
+// unproved: app::low ensures #1
+// unproved: app::positive ensures #1
+// run: positive()
+
+import std::io
+
+import app::out
+
+fn f(n: Int) -> Int
+  decreases n
+{
+  let _ = out::never(n)
+  f(n) + 1
+}
+
+fn low() -> Int
+  ensures r => r > 0 || f(0) == r
+{
+  -1
+}
+
+fn positive() -> Int
+  ensures r => r > 0
+{
+  low()
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: out
+//! Says what is not so.
+
+pub fn never(n: Int) -> Int
+  ensures r => r > 0 && r < 0
+{
+  n
+}
