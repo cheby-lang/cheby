@@ -220,6 +220,20 @@ impl<'a> Program<'a> {
         })
     }
 
+    /// Whether the function `def` promises something of its result that a build
+    /// checks: by an `ensures` clause, or by a refined alias of its return
+    /// type, that of a function in it included (D-3022).
+    #[must_use]
+    pub(crate) fn promises(&self, def: DefId) -> bool {
+        self.ensures_of(def).is_some_and(|(_, contract)| {
+            !contract.ensures.is_empty()
+                || contract
+                    .ret
+                    .as_ref()
+                    .is_some_and(|r| r.shape.checks_value() || r.shape.takes_functions())
+        })
+    }
+
     /// The functions of the interfaces whose package a clause hands on, with
     /// those of the interfaces that these embed (D-2999).
     #[must_use]

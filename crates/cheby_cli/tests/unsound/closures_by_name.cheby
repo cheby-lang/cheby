@@ -1,0 +1,104 @@
+//! A closure that a `let` names returns what its body says, once it returns
+//! (D-3052).
+// unproved: app::down ensures #1
+// unproved: app::miscounts ensures #1
+// unproved: app::effects ensures #1
+// unproved: app::chosen ensures #1
+// unproved: app::past ensures #1
+// proved: app::up ensures #1
+// proved: app::captures ensures #1
+// proved: app::halves ensures #1
+// proved: app::parts ensures #1
+// run: down(1) + miscounts(1) + chosen(1) + up(1) + captures(1) + parts(1)
+// run: effects(1)
+// run: past(255)
+// run: halves(0)
+
+import std::io
+import std::u8
+
+fn up(x: Int) -> Int
+  ensures r => r > x
+{
+  let next = fn(n: Int) { n + 1 }
+  next(x)
+}
+
+fn down(x: Int) -> Int
+  ensures r => r > x
+{
+  let next = fn(n: Int) { n - 1 }
+  next(x)
+}
+
+fn captures(x: Int) -> Int
+  ensures r => r == x + 3
+{
+  let by = 3
+  let add = fn(n) { n + by }
+  add(x)
+}
+
+fn miscounts(x: Int) -> Int
+  ensures r => r == x + 4
+{
+  let by = 3
+  let add = fn(n) { n + by }
+  add(x)
+}
+
+/// Two calls of a closure with an effect may give two results.
+fn effects(x: Int) -> Bool
+  ensures r => !r
+{
+  let say = fn(n: Int) {
+    io::println("{n}")
+    n
+  }
+  say(x) == x
+}
+
+fn chosen(x: Int) -> Int
+  ensures r => r > x
+{
+  let f = case x > 0 {
+    True => fn(n) { n - 1 }
+    False => fn(n) { n + 1 }
+  }
+  f(x)
+}
+
+fn half(n: Int) -> Int
+  requires n > 0
+{
+  10 / n
+}
+
+/// What follows the call holds because `half` returned.
+fn halves(x: Int) -> Int
+  requires x >= 0
+  ensures r => r == x
+{
+  let f = fn(n: Int) { half(n + 1) }
+  let _ = f(x)
+  x
+}
+
+fn parts(x: Int) -> Int
+  ensures r => r == x + x
+{
+  let add = fn((a, b): (Int, Int)) { a + b }
+  add((x, x))
+}
+
+fn past(x: U8) -> U8
+  ensures r => r > x
+{
+  let f = fn(n: U8) { n }
+  u8::wrapping_add(f(x), 1)
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

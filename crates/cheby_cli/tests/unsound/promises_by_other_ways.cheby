@@ -1,0 +1,387 @@
+//! The ways other than a call by name in which a condition gets a value that
+//! something unproved promises: a package, an operator, a field, a container and
+//! a type of the function's own parameter (D-3050).
+// unproved: app::ver::by_pair ensures #1
+// unproved: app::ver::by_operator ensures #1
+// unproved: app::ver::by_applied ensures #1
+// unproved: app::ver::by_list ensures #1
+// unproved: app::ver::by_option ensures #1
+// unproved: app::ver::by_type ensures #1
+// unproved: app::ver::by_refined ensures #1
+// unproved: app::ver::by_ends ensures #1
+// unproved: app::ver::by_local ensures #1
+// unproved: app::ver::of_pair ensures #1
+// unproved: app::meets::Taker meets app::kinds::Takes
+// proved: app::ver::of_operator ensures #1
+// proved: app::ver::of_list ensures #1
+// proved: app::ver::of_type ensures #1
+// proved: app::ver::through_bound ensures #1
+// proved: app::high::High meets app::kinds::Ranked
+// run: out::by_pair(-5)
+// run: out::by_operator(-5)
+// run: out::by_applied(-5)
+// run: out::by_list(-5)
+// run: out::by_option(-5)
+// run: out::by_type(-5)
+// run: out::by_refined(-5)
+// run: out::by_ends(-5)
+// run: out::by_local(-5)
+// run: out::by_meeting(-5)
+// run: out::of_pair(5) + out::of_operator(5) + out::of_list(5) + out::of_type(5)
+
+import std::io
+
+import app::out
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: kinds (verified)
+//! Interfaces and types.
+
+import app::base
+import app::numbers::{Natural}
+
+pub interface Ranked {
+  fn rank(a: Self) -> Int
+    ensures r => r > 0
+}
+
+pub interface Takes {
+  fn take(a: Self, n: Int) -> Int
+    requires base::bad(n) == n
+}
+
+pub exposed type Held {
+  Held { n: Int },
+}
+  invariant h => base::bad(h.n) == h.n
+
+pub type Kept = Int where n => base::bad(n) == n
+// module: numbers (verified)
+//! An alias.
+
+pub type Natural = Int where n => n >= 0
+// module: base
+//! What promises and does not keep it.
+
+import app::numbers::{Natural}
+
+pub exposed type Sum {
+  Sum(Int),
+}
+
+pub fn bad(n: Int) -> Int
+  ensures r => r > 0
+{
+  n
+}
+
+pub fn add(a: Sum, b: Sum) -> Sum
+  ensures r => value(r) > 0
+{
+  Sum(value(a) + value(b))
+}
+
+pub fn value(a: Sum) -> Int {
+  let Sum(n) = a
+  n
+}
+
+fn naturals(n: Int) -> List<Natural> {
+  [n]
+}
+
+fn maybe(n: Int) -> Option<Natural> {
+  Some(n)
+}
+// module: low
+//! A type that breaks the interface's contract.
+
+pub exposed type Low {
+  Low(Int),
+}
+
+pub fn rank(a: Low) -> Int {
+  let Low(n) = a
+  n
+}
+// module: high (verified)
+//! One that keeps it, and one whose operator does.
+
+pub exposed type High {
+  High(Int),
+}
+
+pub fn rank(a: High) -> Int {
+  let High(n) = a
+  case n > 0 {
+    True => n
+    False => 1
+  }
+}
+
+pub fn add(a: High, b: High) -> High
+  ensures r => rank(r) > 0
+{
+  High(rank(a) + rank(b))
+}
+// module: meets (verified)
+//! A type whose function asks for what only a broken promise gives.
+
+pub exposed type Taker {
+  Taker,
+}
+
+pub fn take(_a: Taker, n: Int) -> Int
+  requires n > 0
+{
+  10 / n
+}
+// module: ver (verified)
+//! Functions whose conditions get such values.
+
+import std::list
+
+import app::base::{Sum, bad, maybe, naturals, value}
+import app::high::{High}
+import app::kinds::{Held, Kept, Ranked, Takes}
+import app::low::{Low}
+import app::meets::{Taker}
+import app::numbers::{Natural}
+
+fn through_bound<T: Ranked>(a: T) -> Int
+  ensures r => r > 0
+{
+  let r = Ranked::rank(a)
+  r
+}
+
+fn by_pair(x: Int) -> Int
+  requires through_bound(Low(x)) == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn by_operator(x: Int) -> Int
+  requires value(Sum(x) + Sum(0)) == x
+  ensures r => r > 0
+{
+  x
+}
+
+/// A function value with a refined result.
+fn apply(f: fn(Int) -> Natural, x: Int) -> Int
+  ensures r => r >= 0
+{
+  let r = f(x)
+  r
+}
+
+fn by_applied(x: Int) -> Int
+  requires apply(fn(n) { n }, x) == x
+  ensures r => r >= 0
+{
+  x
+}
+
+fn by_list(x: Int) -> Int
+  requires naturals(x) == [x]
+  ensures r => r >= 0
+{
+  x
+}
+
+fn by_option(x: Int) -> Int
+  requires maybe(x) == Some(x)
+  ensures r => r >= 0
+{
+  x
+}
+
+/// The invariant says no more than its condition does.
+fn by_type(h: Held) -> Int
+  ensures r => r > 0
+{
+  h.n
+}
+
+fn by_refined(x: Kept) -> Int
+  ensures r => r > 0
+{
+  x
+}
+
+/// A clause of a clause.
+fn asks(x: Int) -> Bool
+  ensures r => !r || bad(x) == x
+{
+  x == bad(x)
+}
+
+fn by_ends(x: Int) -> Int
+  requires asks(x)
+  ensures r => r > 0
+{
+  x
+}
+
+fn by_local(x: Int) -> Int
+  ensures r => r > 0
+{
+  fn local(n: Int) -> Bool
+    ensures r => !r || bad(n) == n
+  {
+    True
+  }
+  case local(x) {
+    True => x
+    False => 1
+  }
+}
+
+fn meeting(x: Int) -> Int
+  requires bad(x) == x
+{
+  takes(Taker, x)
+}
+
+fn takes<T: Takes>(a: T, x: Int) -> Int
+  requires bad(x) == x
+{
+  let r = Takes::take(a, x)
+  r
+}
+
+/// True, but the walk does not look for the line of a pair, so what a function
+/// gets from a package is not proved there.
+fn of_pair(x: Int) -> Int
+  requires through_bound(High(x)) == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn of_operator(x: Int) -> Int
+  requires High(x) + High(1) == High(x + 1)
+  ensures r => r > 0
+{
+  x + 1
+}
+
+fn some(x: Int) -> List<Natural> {
+  case x < 0 {
+    True => [0]
+    False => [x]
+  }
+}
+
+fn of_list(x: Int) -> Int
+  requires list::contains(some(x), x)
+  ensures r => r >= 0
+{
+  x
+}
+
+type Even = Int where n => half(n) * 2 == n && half(n) > 0
+
+fn half(n: Int) -> Int {
+  n / 2
+}
+
+fn of_type(x: Even) -> Int
+  ensures r => r > 0
+{
+  x
+}
+// module: out
+//! Functions whose clauses call those of `ver`, inside a check.
+
+import app::kinds::{Held}
+import app::ver
+
+fn by_pair(x: Int) -> Int
+  requires ver::by_pair(x) == x
+{
+  x
+}
+
+fn by_operator(x: Int) -> Int
+  requires ver::by_operator(x) == x
+{
+  x
+}
+
+fn by_applied(x: Int) -> Int
+  requires ver::by_applied(x) == x
+{
+  x
+}
+
+fn by_list(x: Int) -> Int
+  requires ver::by_list(x) == x
+{
+  x
+}
+
+fn by_option(x: Int) -> Int
+  requires ver::by_option(x) == x
+{
+  x
+}
+
+fn by_refined(x: Int) -> Int
+  requires ver::by_refined(x) == x
+{
+  x
+}
+
+fn by_ends(x: Int) -> Int
+  requires ver::by_ends(x) == x
+{
+  x
+}
+
+fn by_local(x: Int) -> Int
+  requires ver::by_local(x) == x
+{
+  x
+}
+
+fn of_pair(x: Int) -> Int
+  requires ver::of_pair(x) == x
+{
+  x
+}
+
+fn of_list(x: Int) -> Int
+  requires ver::of_list(x) == x
+{
+  x
+}
+
+fn of_type(x: Int) -> Int
+  requires ver::of_type(x) == x
+{
+  x
+}
+
+fn by_type(x: Int) -> Int
+  requires ver::by_type(Held { n: x }) == x
+{
+  x
+}
+
+fn by_meeting(x: Int) -> Int
+  requires ver::meeting(x) < 100
+{
+  x
+}
+
+fn of_operator(x: Int) -> Int
+  requires ver::of_operator(x) == x + 1
+{
+  x
+}

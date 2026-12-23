@@ -16,10 +16,10 @@ use cheby_types::thir::{self, Body, Dict};
 use rustc_hash::FxHashMap;
 
 use super::definitions::Solver;
-use super::encode::{self, Facts, Obligation, Settled};
+use super::encode::{self, Facts, Laws, Obligation, Settled};
 use super::program::Program;
 use super::prove::{self, Outcome};
-use super::quiet::Walk;
+use super::quiet::{Leans, Walk};
 
 /// A pair of an interface and a type that a verified module uses.
 #[derive(Debug)]
@@ -188,8 +188,9 @@ pub(crate) struct Found {
     pub(crate) views: FxHashMap<String, super::sorts::CtorView>,
     /// The functions of std that the proof assumes not to overflow (D-2544).
     pub(crate) unchecked: BTreeSet<String>,
-    /// Whether the proof lacks that of another pair (D-3046).
-    lacks_law: bool,
+    /// The verified items whose proofs stand behind this one (D-3050).
+    pub(crate) leans: Leans,
+    laws: Laws,
 }
 
 /// Proves `used`, those that need the proof of another pair after it, and adds
@@ -216,7 +217,8 @@ pub(crate) fn prove_all(
     while progress {
         progress = false;
         for (pair, found) in &mut met {
-            if found.lacks_law && found.settled != Settled::Proved {
+            let lacks_law = found.laws.values().any(|proved| !proved);
+            if lacks_law && found.settled != Settled::Proved {
                 *found = pair.prove(program, facts, own, solver);
                 progress |= found.settled == Settled::Proved;
             }
@@ -336,7 +338,8 @@ impl Used {
                 obligations: Vec::new(),
                 views: FxHashMap::default(),
                 unchecked: BTreeSet::new(),
-                lacks_law: false,
+                leans: Leans::default(),
+                laws: Laws::new(),
             };
         }
         let mut found = Found {
@@ -346,7 +349,8 @@ impl Used {
             obligations: Vec::new(),
             views: FxHashMap::default(),
             unchecked: BTreeSet::new(),
-            lacks_law: false,
+            leans: Leans::default(),
+            laws: Laws::new(),
         };
         if found.why.is_some() {
             return found;
@@ -376,7 +380,8 @@ impl Used {
                 .extend(obligations.into_iter().zip(outcomes));
             found.views.extend(stated.views);
             found.unchecked.extend(stated.unchecked);
-            found.lacks_law |= stated.lacks_law;
+            found.leans.extend(&stated.leans);
+            found.laws.extend(stated.laws);
         }
         let proved = found.obligations.iter().all(|(_, o)| *o == Outcome::Proved);
         if proved {
@@ -457,6 +462,49 @@ impl Used {
     }
 }
 
+/// The pairs of `pairs` whose proofs count for nothing, with the reason: one
+/// rests on a definition that does not end (D-2996), on what an item promises
+/// that is not proved (D-3050), or on the law of a pair of these (D-3044).
+fn fallen(
+    program: &Program<'_>,
+    plan: &VerifyPlan,
+    hasher: &Hasher<'_>,
+    pairs: &[(Used, Found)],
+    of: &super::lines::Found,
+) -> Result<BTreeMap<(DefId, DefId), String>, Error> {
+    let mut out = BTreeMap::new();
+    for (pair, found) in pairs.iter().filter(|(_, f)| f.is_own_proof()) {
+        let rests = pair.rests(program, plan, hasher)?;
+        let why = if let Some(def) = rests.iter().find(|def| of.unsound.contains(def)) {
+            let path = program.path(*def);
+            format!("it rests on `{path}`, whose recursion may not end")
+        } else if !found.leans.hold(&of.failed) {
+            "a clause calls a function that is not proved".to_owned()
+        } else {
+            continue;
+        };
+        out.insert((pair.iface, pair.ty), why);
+    }
+    let mut more = true;
+    while more {
+        more = false;
+        for (pair, found) in pairs.iter().filter(|(_, f)| f.is_own_proof()) {
+            let key = (pair.iface, pair.ty);
+            if out.contains_key(&key) {
+                continue;
+            }
+            if let Some((iface, ty)) = found.laws.keys().find(|law| out.contains_key(law)) {
+                let (ty, iface) = (program.path(*ty), program.path(*iface));
+                let why =
+                    format!("it rests on the pair of `{ty}` and `{iface}`, which is not proved");
+                out.insert(key, why);
+                more = true;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The lines of `pairs`: without those whose proof rests on a definition that
 /// does not end (D-2996), and those of a pair whose clauses may panic where a
 /// build would leave them out (D-2963).
@@ -469,6 +517,7 @@ pub(crate) fn written(
     walk: &Walk<'_, '_>,
 ) -> Result<Written, Error> {
     let mut out = Written::default();
+    let fallen = fallen(program, plan, hasher, pairs, of)?;
     for (pair, found) in pairs {
         let (ty, iface) = pair.names(program);
         if !pair.selected {
@@ -488,12 +537,8 @@ pub(crate) fn written(
             Settled::Proved => {
                 let mut walk = walk.fresh();
                 pair.walk(program, &mut walk);
-                let rests = pair.rests(program, plan, hasher)?;
-                if let Some(def) = rests.iter().find(|def| of.unsound.contains(def)) {
-                    Some(format!(
-                        "it rests on `{}`, whose recursion may not end",
-                        program.path(*def)
-                    ))
+                if let Some(why) = fallen.get(&(pair.iface, pair.ty)) {
+                    Some(why.clone())
                 } else if walk.is_quiet(&of.failed) {
                     None
                 } else {

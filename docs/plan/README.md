@@ -972,6 +972,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3046 | F20: the proof of a pair knows the functions behind the packages it calls through, and goes by induction |
 | D-3047 | F20: a model of `bigint::compare` |
 | D-3048 | F20: what the laws cost, measured |
+| D-3050 | F21: what a call in a condition promises is a fact only when it is proved for all that the condition reaches |
+| D-3051 | F21: a condition that calls a function whose promise is not proved keeps its check |
+| D-3052 | F21: a closure that a `let` names is read by its body |
+| D-3053 | F21: a function whose clause needs what is not proved gets no line |
+| D-3054 | F21: a table says what stands behind each fact of a proof at each level of checks |
+| D-3055 | F21: the prover's encoding stays version 6 |
 
 ## Open questions
 

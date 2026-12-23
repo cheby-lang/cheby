@@ -2440,26 +2440,21 @@ impl Session {
             if new.is_empty() && self.units.contains(&module) {
                 continue;
             }
-            let (thir, own, deps) =
-                if module == checked.module {
-                    (&checked.thir, &checked.iface, all.clone())
-                } else if let Some(c) = self.front.checked(module) {
-                    let own =
-                        self.front.set.get(module).ok_or_else(|| {
-                            Ice::new(format!("module {module:?} has no interface"))
-                        })?;
-                    (&c.thir, own, c.deps.clone())
-                } else {
-                    let thir = self
-                        .entries
-                        .get(&module)
-                        .ok_or_else(|| Ice::new(format!("module {module:?} was not checked")))?;
-                    let own =
-                        self.front.set.get(module).ok_or_else(|| {
-                            Ice::new(format!("module {module:?} has no interface"))
-                        })?;
-                    (thir, own, all.clone())
-                };
+            let own = || {
+                let own = self.front.set.get(module);
+                own.ok_or_else(|| Ice::new(format!("module {module:?} has no interface")))
+            };
+            let (thir, own, deps) = if module == checked.module {
+                (&checked.thir, &checked.iface, all.clone())
+            } else if let Some(c) = self.front.checked(module) {
+                (&c.thir, own()?, c.deps.clone())
+            } else {
+                let thir = self
+                    .entries
+                    .get(&module)
+                    .ok_or_else(|| Ice::new(format!("module {module:?} was not checked")))?;
+                (thir, own()?, all.clone())
+            };
             let view = DepView::new(&self.front.set, &deps);
             let cx = LowerCx {
                 defs: Defs {

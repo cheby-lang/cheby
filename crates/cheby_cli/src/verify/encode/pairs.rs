@@ -38,6 +38,10 @@ pub(crate) enum Settled {
     Kept,
 }
 
+/// The pairs of the run, an interface and a type each, whose laws a proof asks
+/// for, and whether they were proved by then (D-3044, D-3046).
+pub(crate) type Laws = BTreeMap<(DefId, DefId), bool>;
+
 /// The functions of a type that an interface's calls on `Self` reach.
 #[derive(Clone, Debug)]
 pub(crate) struct SelfFns {
@@ -58,6 +62,13 @@ pub(super) struct PairProof {
     /// Whether the body of the function is being read, so that its calls of
     /// itself keep the interface's clauses.
     inducts: bool,
+}
+
+impl SelfFns {
+    /// The type's functions, by their names, where they are known.
+    pub(super) const fn fns(&self) -> Option<&BTreeMap<&'static str, DefId>> {
+        self.fns.as_ref()
+    }
 }
 
 /// The expressions of `body` whose value is that of the function, the local
@@ -377,7 +388,10 @@ impl<'p> Encoder<'p> {
                 }
                 let proved =
                     of_std || self.facts_of.pairs.get(&(iface, *def)) == Some(&Settled::Proved);
-                self.lacks_law |= !proved;
+                if !of_std {
+                    // The law is no more proved than that pair is (D-3050).
+                    self.laws.insert((iface, *def), proved);
+                }
                 proved
             }
             TyKind::Tuple(elems) => elems.iter().all(|&elem| self.keeps_law(iface_fn, elem)),
@@ -697,7 +711,7 @@ impl<'p> Encoder<'p> {
             self.assumed.insert(program.path(iface_fn));
         }
         for holds in known {
-            self.fact(&holds);
+            self.promise(&holds);
         }
     }
 }

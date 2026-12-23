@@ -517,6 +517,7 @@ fn lines_of<'p>(
     for (pair, found) in met {
         if pair.selected && found.is_own_proof() {
             pair.walk(program, &mut reached);
+            reached.lean(&found.leans);
         }
     }
     let mut rest: std::collections::BTreeSet<cheby_iface::DefId> =

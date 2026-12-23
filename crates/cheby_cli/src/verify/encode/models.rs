@@ -32,8 +32,8 @@ use super::super::std_models::{Arith, Calls, Facts, Model, Outcome, Over, Passes
 use super::flows::{Crossing, Flow};
 use super::{
     Contract, DefId, Encoder, ExprId, ExprKind, Fact, Frame, Kind, Level, LocalFn, Logic, Refine,
-    SortKind, Span, Target, Ty, TyKind, Unsupported, and, app, builtin, eq, given_fns, implies,
-    ite, not, or, smt, subst, sym, type_args,
+    SortKind, Span, Target, Ty, TyKind, Unsupported, Withheld, and, app, builtin, eq, given_fns,
+    implies, ite, not, or, smt, subst, sym, type_args,
 };
 use cheby_types::thir::{self, Check};
 
@@ -390,9 +390,23 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// The closure at `at`, whose body is stated where it is written, as what
+    /// a `let` binds: its calls read their results from its body (D-3052).
+    pub(super) fn bound_closure(&self, frame: &Frame<'p>, at: ExprId, span: Span) -> Passed<'p> {
+        Passed {
+            frame: frame.clone(),
+            at,
+            span,
+            given: None,
+            flow: Flow::Known(None),
+            inlined: self.inlined.clone(),
+            stated: Rc::new(Cell::new(true)),
+        }
+    }
+
     /// The value of `f` called with `args` as a closed term: `None` when it has
     /// effects, or needs what the encoding does not state.
-    fn closed(&mut self, f: &Passed<'p>, args: &[(String, Ty)]) -> Option<String> {
+    pub(super) fn closed(&mut self, f: &Passed<'p>, args: &[(String, Ty)]) -> Option<String> {
         let args: Vec<Argument> = args
             .iter()
             .map(|(v, t)| (v.clone(), *t, Flow::Known(None)))
@@ -412,6 +426,16 @@ impl<'p> Encoder<'p> {
     ) -> Vec<String> {
         let mut out = Vec::new();
         let program = self.program;
+        if let Some(clause) = &self.clause {
+            // Nothing says so of a function that a condition passes on, unless
+            // it is proved (D-3050).
+            if clause.broken.is_empty() {
+                self.leans.extend(&clause.leans);
+            } else if self.withheld != Withheld::LetIn {
+                self.withheld = Withheld::LeftOut;
+                return out;
+            }
+        }
         match self.function(f) {
             Ok(Function::Named { def, ty_args }) => {
                 let Some((body, contract)) = program.ensures_of(def) else {
@@ -548,7 +572,7 @@ impl<'p> Encoder<'p> {
             && let Some(result) = &result
             && let Some(pred) = self.valid_pred(ty)
         {
-            self.fact(&app(&pred, std::slice::from_ref(result)));
+            self.meets_type(&app(&pred, std::slice::from_ref(result)), ty);
         }
         Ok(result)
     }
@@ -918,13 +942,36 @@ impl<'p> Encoder<'p> {
     }
 
     /// A result of the call of `site`, with what is known of it.
-    #[expect(clippy::too_many_lines, reason = "one arm per kind of result")]
     fn outcome(
         &mut self,
         site: &Site<'_, 'p>,
         invariant: Option<&Refine>,
     ) -> Result<String, Unsupported> {
         let r = self.constant(site.name, site.ty)?;
+        for fact in self.outcome_facts(site, invariant, &r)? {
+            self.fact(&fact);
+        }
+        if self.withheld == Withheld::LeftOut {
+            // Once more with what nothing proves, so that an obligation that
+            // needs it says whose promise that is (D-3050).
+            self.withheld = Withheld::LetIn;
+            let more = self.outcome_facts(site, invariant, &r);
+            self.withheld = Withheld::Nothing;
+            for fact in more? {
+                self.promise(&fact);
+            }
+        }
+        Ok(r)
+    }
+
+    /// What is known of `r`, a result of the call of `site`.
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of result")]
+    fn outcome_facts(
+        &mut self,
+        site: &Site<'_, 'p>,
+        invariant: Option<&Refine>,
+        r: &str,
+    ) -> Result<Vec<String>, Unsupported> {
         let (coll, coll_ty) = collection(site)?;
         let over = site.calls.over;
         let mut facts: Vec<String> = Vec::new();
@@ -932,16 +979,16 @@ impl<'p> Encoder<'p> {
             Outcome::Unknown => {}
             Outcome::Folded => {
                 if let Some(shape) = invariant {
-                    facts.extend(self.holds(shape, &r, site.ty, &[]).ok());
+                    facts.extend(self.holds(shape, r, site.ty, &[]).ok());
                 }
                 if let Some((initial, _)) = site.args.get(1) {
                     let empty = eq(&self.size_of(over, &coll, coll_ty)?, "0");
-                    facts.push(implies(&empty, &eq(&r, initial)));
+                    facts.push(implies(&empty, &eq(r, initial)));
                 }
             }
             Outcome::TryFolded => {
-                let ok = self.tester(site.ty, builtin::OK, &r)?;
-                let last = self.payload(site.ty, builtin::OK, &r)?;
+                let ok = self.tester(site.ty, builtin::OK, r)?;
+                let last = self.payload(site.ty, builtin::OK, r)?;
                 let ty = site.params.first().copied().unwrap_or(Ty::ERROR);
                 if let Some(shape) = invariant
                     && let Ok(holds) = self.holds(shape, &last, ty, &[])
@@ -954,10 +1001,10 @@ impl<'p> Encoder<'p> {
                 }
             }
             Outcome::Scanned => {
-                facts.push(eq(&len(&r), &len(&coll)));
+                facts.push(eq(&len(r), &len(&coll)));
                 let ty = site.params.first().copied().unwrap_or(Ty::ERROR);
                 if let Some(shape) = invariant {
-                    facts.extend(self.every(Over::List, &r, site.ty, |encoder, element| {
+                    facts.extend(self.every(Over::List, r, site.ty, |encoder, element| {
                         encoder.holds(shape, element.first()?, ty, &[]).ok()
                     })?);
                 }
@@ -965,7 +1012,7 @@ impl<'p> Encoder<'p> {
             Outcome::Mapped if over == Over::Set => {
                 let from = self.contents(coll_ty)?;
                 let to = self.contents(site.ty)?;
-                facts.push(self.each_stored(&to, &r, |encoder, y| {
+                facts.push(self.each_stored(&to, r, |encoder, y| {
                     let x = encoder.skolem(&to, from.key, y)?;
                     let known = encoder.known_result(site, std::slice::from_ref(&x), y);
                     Ok(and(&[from.stored(&coll, &x), known]))
@@ -973,19 +1020,19 @@ impl<'p> Encoder<'p> {
                 facts.push(self.each_stored(&from, &coll, |encoder, x| {
                     let x = (x.to_owned(), from.key);
                     let y = encoder.closed(site.f, std::slice::from_ref(&x));
-                    Ok(y.map_or_else(|| "true".to_owned(), |y| to.has(&r, &y)))
+                    Ok(y.map_or_else(|| "true".to_owned(), |y| to.has(r, &y)))
                 })?);
-                facts.push(format!("(<= {} {})", to.size(&r), from.size(&coll)));
+                facts.push(format!("(<= {} {})", to.size(r), from.size(&coll)));
             }
             Outcome::Mapped => {
-                facts.push(eq(&len(&r), &len(&coll)));
-                facts.push(self.same_places(&r, &coll, |encoder, x, y| {
+                facts.push(eq(&len(r), &len(&coll)));
+                facts.push(self.same_places(r, &coll, |encoder, x, y| {
                     encoder.known_result(site, &[x.to_owned()], y)
                 }));
             }
             Outcome::TryMapped => {
-                let ok = self.tester(site.ty, builtin::OK, &r)?;
-                let list = self.payload(site.ty, builtin::OK, &r)?;
+                let ok = self.tester(site.ty, builtin::OK, r)?;
+                let list = self.payload(site.ty, builtin::OK, r)?;
                 facts.push(implies(&ok, &eq(&len(&list), &len(&coll))));
                 let all = self.same_places(&list, &coll, |encoder, x, y| {
                     match encoder.ctor_value(site.returns, builtin::OK, &[y.to_owned()]) {
@@ -995,16 +1042,16 @@ impl<'p> Encoder<'p> {
                 });
                 facts.push(implies(&ok, &all));
                 // An `Err` is what the function returned for some element.
-                let failed = self.tester(site.ty, builtin::ERR, &r)?;
-                let error = self.payload(site.ty, builtin::ERR, &r)?;
+                let failed = self.tester(site.ty, builtin::ERR, r)?;
+                let error = self.payload(site.ty, builtin::ERR, r)?;
                 let error = self.ctor_value(site.returns, builtin::ERR, &[error])?;
                 let i = self.constant("i", Ty::INT)?;
                 let of = self.known_result(site, &[nth(&coll, &i)], &error);
                 facts.push(implies(&failed, &and(&[within(&i, &len(&coll)), of])));
             }
             Outcome::FilterMapped => {
-                facts.push(format!("(<= {} {})", len(&r), len(&coll)));
-                facts.push(self.comes_from(&r, &coll, |encoder, x, y| {
+                facts.push(format!("(<= {} {})", len(r), len(&coll)));
+                facts.push(self.comes_from(r, &coll, |encoder, x, y| {
                     match encoder.ctor_value(site.returns, builtin::SOME, &[y.to_owned()]) {
                         Ok(y) => encoder.known_result(site, &[x.to_owned()], &y),
                         Err(_) => "true".to_owned(),
@@ -1013,10 +1060,10 @@ impl<'p> Encoder<'p> {
             }
             Outcome::Filtered if over != Over::List => {
                 let from = self.contents(coll_ty)?;
-                let kept = self.each_stored(&from, &r, |encoder, x| {
+                let kept = self.each_stored(&from, r, |encoder, x| {
                     let mut parts = vec![from.stored(&coll, x)];
                     if from.at.is_some() {
-                        parts.push(eq(&from.at(&r, x), &from.at(&coll, x)));
+                        parts.push(eq(&from.at(r, x), &from.at(&coll, x)));
                     }
                     parts.extend(encoder.at_element(site, &from.element(&coll, x)));
                     Ok(and(&parts))
@@ -1024,20 +1071,20 @@ impl<'p> Encoder<'p> {
                 facts.push(kept);
                 facts.extend(self.every(over, &coll, coll_ty, |encoder, element| {
                     let keep = encoder.at_element(site, element)?;
-                    Some(implies(&keep, &from.stored(&r, element.first()?)))
+                    Some(implies(&keep, &from.stored(r, element.first()?)))
                 })?);
-                facts.push(format!("(<= {} {})", from.size(&r), from.size(&coll)));
+                facts.push(format!("(<= {} {})", from.size(r), from.size(&coll)));
             }
             Outcome::Filtered => {
-                facts.push(format!("(<= {} {})", len(&r), len(&coll)));
-                facts.push(self.comes_from(&r, &coll, |encoder, x, y| {
+                facts.push(format!("(<= {} {})", len(r), len(&coll)));
+                facts.push(self.comes_from(r, &coll, |encoder, x, y| {
                     let mut parts = vec![eq(y, x)];
                     parts.extend(encoder.at_element(site, &[y.to_owned()]));
                     and(&parts)
                 }));
             }
             Outcome::Partitioned => {
-                let halves = self.tuple_fields(site.ty, &r)?;
+                let halves = self.tuple_fields(site.ty, r)?;
                 let mut lens = Vec::new();
                 for (half, kept) in halves.iter().zip([true, false]) {
                     lens.push(len(half));
@@ -1054,8 +1101,8 @@ impl<'p> Encoder<'p> {
                 facts.push(eq(&len(&coll), &app("+", &lens)));
             }
             Outcome::Found => {
-                let some = self.tester(site.ty, builtin::SOME, &r)?;
-                let found = self.payload(site.ty, builtin::SOME, &r)?;
+                let some = self.tester(site.ty, builtin::SOME, r)?;
+                let found = self.payload(site.ty, builtin::SOME, r)?;
                 let element = if over == Over::Map {
                     let pair = type_args(self.program, site.ty)
                         .first()
@@ -1073,9 +1120,9 @@ impl<'p> Encoder<'p> {
                 }
             }
             Outcome::FoundMapped => {
-                let some = self.tester(site.ty, builtin::SOME, &r)?;
+                let some = self.tester(site.ty, builtin::SOME, r)?;
                 let at = self.constant("at", Ty::INT)?;
-                let known = self.known_result(site, &[nth(&coll, &at)], &r);
+                let known = self.known_result(site, &[nth(&coll, &at)], r);
                 facts.push(implies(&some, &and(&[within(&at, &len(&coll)), known])));
                 let none = self.every(over, &coll, coll_ty, |encoder, element| {
                     let term = encoder.at_element(site, element)?;
@@ -1087,8 +1134,8 @@ impl<'p> Encoder<'p> {
                 }
             }
             Outcome::Position => {
-                let some = self.tester(site.ty, builtin::SOME, &r)?;
-                let at = self.payload(site.ty, builtin::SOME, &r)?;
+                let some = self.tester(site.ty, builtin::SOME, r)?;
+                let at = self.payload(site.ty, builtin::SOME, r)?;
                 let mut parts = vec![within(&at, &len(&coll))];
                 parts.extend(self.at_element(site, &[nth(&coll, &at)]));
                 parts.extend(self.before(site, &coll, &at, true));
@@ -1098,10 +1145,10 @@ impl<'p> Encoder<'p> {
                 }
             }
             Outcome::Any => {
-                facts.extend(self.every_element(site, true)?.map(|t| eq(&r, &not(&t))));
+                facts.extend(self.every_element(site, true)?.map(|t| eq(r, &not(&t))));
             }
             Outcome::All => {
-                facts.extend(self.every_element(site, false)?.map(|t| eq(&r, &t)));
+                facts.extend(self.every_element(site, false)?.map(|t| eq(r, &t)));
             }
             Outcome::Counted => {
                 let most = self.size_of(over, &coll, coll_ty)?;
@@ -1114,11 +1161,11 @@ impl<'p> Encoder<'p> {
                 let taken = format!("(seq.extract {coll} 0 {at})");
                 let dropped = format!("(seq.extract {coll} {at} (- {all} {at}))");
                 if site.calls.result == Outcome::TakenWhile {
-                    facts.push(eq(&r, &taken));
+                    facts.push(eq(r, &taken));
                 } else if site.calls.result == Outcome::DroppedWhile {
-                    facts.push(eq(&r, &dropped));
+                    facts.push(eq(r, &dropped));
                 } else {
-                    let halves = self.tuple_fields(site.ty, &r)?;
+                    let halves = self.tuple_fields(site.ty, r)?;
                     facts.extend(both_are(&halves, &[taken, dropped]));
                 }
                 facts.extend(self.before(site, &coll, &at, false));
@@ -1126,37 +1173,34 @@ impl<'p> Encoder<'p> {
                     facts.push(or(&[eq(&at, &all), not(&keeps)]));
                 }
             }
-            Outcome::Sorted => facts = self.sorted(&r, &coll),
-            Outcome::Extreme => facts = self.extreme(&r, site.ty, &coll)?,
+            Outcome::Sorted => facts = self.sorted(r, &coll),
+            Outcome::Extreme => facts = self.extreme(r, site.ty, &coll)?,
             Outcome::MappedValues => {
                 let from = self.contents(coll_ty)?;
                 let to = self.contents(site.ty)?;
-                let known = self.each_stored(&to, &r, |encoder, k| {
+                let known = self.each_stored(&to, r, |encoder, k| {
                     let element = from.element(&coll, k);
-                    let known = encoder.known_result(site, &element, &to.at(&r, k));
+                    let known = encoder.known_result(site, &element, &to.at(r, k));
                     Ok(and(&[from.stored(&coll, k), known]))
                 })?;
                 facts.push(known);
                 let sort = self.sorts.sort(from.key)?;
                 self.fresh = self.fresh.saturating_add(1);
                 let k = sym(&format!("k!{}", self.fresh));
-                let (new, old) = (to.has(&r, &k), from.has(&coll, &k));
+                let (new, old) = (to.has(r, &k), from.has(&coll, &k));
                 facts.push(forall(
                     &k,
                     &sort,
                     &eq(&new, &old),
                     &[new.clone(), old.clone()],
                 ));
-                facts.push(eq(&to.size(&r), &from.size(&coll)));
+                facts.push(eq(&to.size(r), &from.size(&coll)));
             }
             Outcome::Upserted => {
                 return Err(Unsupported("an update without its key".to_owned()));
             }
         }
-        for fact in facts {
-            self.fact(&fact);
-        }
-        Ok(r)
+        Ok(facts)
     }
 
     /// That the function of `site` returned `True` for each element before `at`,
@@ -1197,7 +1241,7 @@ impl<'p> Encoder<'p> {
         let none = self.ctor_value(option, builtin::NONE, &[])?;
         let found = self.bind("found", option, ite(&map.has(&m, key), &some, &none))?;
         if let Some(pred) = self.valid_pred(option) {
-            self.fact(&app(&pred, std::slice::from_ref(&found)));
+            self.meets_type(&app(&pred, std::slice::from_ref(&found)), option);
         }
         self.held(&map, &m, key)?;
         let given = site.f.given.as_ref().and_then(|g| g.first()).cloned();
@@ -1615,8 +1659,9 @@ impl<'p> Encoder<'p> {
             Term::TextCompare => self.ordered(ret, &eq(a, b), &format!("(str.< {a} {b})"))?,
             Term::BigCompare => {
                 let number = self.big_number(first)?;
-                let (x, y) = (app(&number, &[a.to_owned()]), app(&number, &[b.to_owned()]));
-                self.ordered(ret, &eq(&x, &y), &format!("(< {x} {y})"))?
+                let left = app(&number, &[a.to_owned()]);
+                let right = app(&number, &[b.to_owned()]);
+                self.ordered(ret, &eq(&left, &right), &format!("(< {left} {right})"))?
             }
             Term::MapSize | Term::SetSize => self.contents(first)?.size(a),
             Term::MapIsEmpty | Term::SetIsEmpty => eq(&self.contents(first)?.size(a), "0"),
