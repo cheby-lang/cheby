@@ -55,6 +55,8 @@ mod flows;
 mod models;
 mod pairs;
 mod parts;
+mod same;
+mod vacuity;
 mod values;
 
 use std::rc::Rc;
@@ -63,6 +65,8 @@ use self::flows::{Crossing, Flow};
 use self::models::{Inlined, Passed};
 use self::pairs::PairProof;
 pub(crate) use self::pairs::{Laws, SelfFns, Settled, pair_obligations, satisfies};
+pub(crate) use self::same::same;
+pub(crate) use self::vacuity::Vacuity;
 use super::order;
 use super::program::Program;
 use super::quiet::{Leans, Walk};
@@ -125,10 +129,13 @@ pub(crate) enum Kind {
     /// A rule of verified modules, such as a function with a `requires`
     /// clause used as a value (D-2350): never proved.
     Rule,
-    /// The precondition of a function can hold: an error when the solver
-    /// shows it cannot, since every obligation of the body would then hold
-    /// (D-2671).
+    /// A contract can hold where the proofs after it take it for granted: an
+    /// error when the solver shows it cannot, since every obligation would
+    /// then hold (D-2671, D-3060).
     Satisfiable,
+    /// A changed body means the same as the one it was made from (D-3066):
+    /// stated by `--mutate` alone.
+    Same,
 }
 
 impl Kind {
@@ -149,6 +156,7 @@ impl Kind {
             Self::Termination => "decreases",
             Self::Rule => "rule",
             Self::Satisfiable => "satisfiable",
+            Self::Same => "same",
         }
     }
 }
@@ -204,6 +212,8 @@ pub(crate) struct Obligation {
     /// and nothing proves (D-3050): a proof of it is none, and says why there
     /// is none.
     pub(crate) promised: Option<Promised>,
+    /// For [`Kind::Satisfiable`], what tells whose fault it is.
+    pub(crate) vacuity: Option<Vacuity>,
 }
 
 /// A query that takes for granted what nothing proves, and the paths of the
@@ -306,6 +316,8 @@ struct Pending {
     inside: Vec<Inside>,
     /// As [`Obligation::unchecked`].
     unchecked: bool,
+    /// Where the contract starts that [`Kind::Satisfiable`] asks about.
+    start: Option<vacuity::Start>,
 }
 
 /// What an obligation belongs to besides its own check: a condition whose
@@ -413,7 +425,7 @@ enum Logic {
 }
 
 /// What the encoder knows of the package's functions, computed once.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Facts {
     /// The recursion group of each function of a verified module.
     group: FxHashMap<DefId, usize>,
@@ -527,6 +539,8 @@ pub(crate) struct Encoder<'p> {
     /// The pair whose proof is stated, if it is one's (D-3046).
     proves: Option<PairProof>,
     laws: Laws,
+    /// The expressions that `--mutate` compares.
+    compares: Option<same::Compared<'p>>,
 }
 
 impl std::fmt::Debug for Encoder<'_> {
@@ -1143,7 +1157,20 @@ pub(crate) fn obligations<'p>(
     f: &'p thir::FnDef,
     total: bool,
 ) -> Stated {
+    obligations_with(program, facts, level, f, total, |_| {})
+}
+
+/// As [`obligations`], of an encoder that `change` has changed.
+fn obligations_with<'p>(
+    program: &'p Program<'p>,
+    facts: &'p Facts,
+    level: Level,
+    f: &'p thir::FnDef,
+    total: bool,
+    change: impl FnOnce(&mut Encoder<'p>),
+) -> Stated {
     let mut encoder = Encoder::new(program, facts, level, f.def);
+    change(&mut encoder);
     encoder.total = total || f.check_of.is_some() || facts.serves_contracts(f.def);
     encoder.testable = f.check_of.is_none() && program.short_name(f.def) != "main";
     let result = match &f.check_of {
@@ -1206,6 +1233,7 @@ impl<'p> Encoder<'p> {
             laws: Laws::new(),
             barred: false,
             inside: FxHashMap::default(),
+            compares: None,
         }
     }
 
@@ -1230,6 +1258,7 @@ impl<'p> Encoder<'p> {
                 args: Vec::new(),
                 inside: Vec::new(),
                 unchecked: false,
+                start: None,
             });
         }
         Stated {
@@ -1271,23 +1300,19 @@ impl<'p> Encoder<'p> {
             let mut confirm_query = None;
             let mut alone_query = None;
             let mut promised = None;
+            let mut vacuity = None;
             let query = p.goal.map(|goal| {
-                let mut text = String::new();
-                let _ = writeln!(text, "(set-option :random-seed 0)");
-                let _ = writeln!(text, "(set-option :smt.random_seed 0)");
-                let _ = writeln!(text, "(set-option :rlimit {RLIMIT})");
-                // Z3's nlsat does not count its steps, so it could prove on a
-                // fast machine what a slow one stops: nonlinear arithmetic is
-                // left to the linearization that counts them (D-2879).
-                let _ = writeln!(text, "(set-option :smt.arith.nl.nra false)");
-                let _ = writeln!(text, "(set-option :produce-models true)");
-                text.push_str(PRELUDE);
+                let mut text = vacuity::options();
                 text.push_str(&sorts);
                 for decl in self.decls.iter().take(p.decls) {
                     text.push_str(decl);
                     text.push('\n');
                 }
                 let mut confirm = text.clone();
+                if let Some(start) = p.start {
+                    text.push_str(vacuity::ASKS);
+                    vacuity = Some(start.vacuity(&text, &self.facts, &p.pc));
+                }
                 if p.kind == Kind::Termination {
                     // What the closed term of the body knows too: a function
                     // with checks or contracts that can fail reaches the call
@@ -1360,6 +1385,7 @@ impl<'p> Encoder<'p> {
                     && !matches!(p.kind, Kind::Rule | Kind::Termination | Kind::Satisfiable),
                 unchecked: p.unchecked,
                 promised,
+                vacuity,
             });
         }
         Stated {
@@ -1403,6 +1429,8 @@ impl<'p> Encoder<'p> {
             // caller proves (D-2888).
             frame.flows.insert(local, Flow::Known(None));
         }
+        let ty_of = |&local: &LocalId| body.local(local).map_or(Ty::ERROR, |info| info.ty);
+        let tys: Vec<Ty> = body.params.iter().map(ty_of).collect();
         let value = frame.expr(body.value)?;
         let decreases = if let ExprKind::Contracted { contract, .. } = &value.kind {
             contract.decreases
@@ -1429,10 +1457,14 @@ impl<'p> Encoder<'p> {
             contract,
         } = &value.kind
         else {
-            if self.expr(&mut frame, body.value)?.is_some() {
+            let name = program.short_name(f.def);
+            let vacuity = self.arguments_exist(name, None, &tys, None, f.span);
+            if let Some(result) = self.expr(&mut frame, body.value)? {
+                self.compare_results(&frame, body.value, &result)?;
                 let flow = self.flow(&frame, body.value);
                 self.cross_one(&frame, body.value, &flow, None, &Flow::Known(None));
             }
+            self.covered(vacuity);
             return Ok(());
         };
         let mut params = Vec::with_capacity(body.params.len());
@@ -1441,32 +1473,18 @@ impl<'p> Encoder<'p> {
                 frame.flows.insert(local, Flow::Known(Some(shape)));
             }
             let value = frame.env.get(&local).cloned().unwrap_or_default();
-            params.push((value, body.local(local).map_or(Ty::ERROR, |info| info.ty)));
+            params.push((value, ty_of(&local)));
         }
         self.enter_contract(&mut frame, &params, contract, None)?;
-        if !contract.requires.is_empty()
-            || contract
-                .params
-                .iter()
-                .flatten()
-                .any(|r| r.shape.checks_value())
-        {
-            self.obligation(
-                Kind::Satisfiable,
-                Ok("false".to_owned()),
-                f.span,
-                format!(
-                    "the `requires` clauses of `{}` cannot all hold",
-                    program.short_name(f.def)
-                ),
-                "no call can meet this function's precondition".to_owned(),
-            );
-        }
+        let name = program.short_name(f.def);
+        let vacuity = self.arguments_exist(name, Some(contract), &tys, None, f.span);
         let result = self.expr(&mut frame, *inner)?;
         if let Some(result) = result {
+            self.compare_results(&frame, *inner, &result)?;
             self.returned(&frame, *inner, contract);
             self.leave_contract(&mut frame, body.value, contract, &result, body.ret)?;
         }
+        self.covered(vacuity);
         Ok(())
     }
 
@@ -1703,10 +1721,15 @@ impl<'p> Encoder<'p> {
         {
             self.assume(holds);
         }
+        let mut holds = Vec::new();
         for clause in &contract.ensures {
             self.bind_pat(&mut frame, &clause.pat, &value, value_ty)?;
-            self.in_clause(&mut frame, clause.cond, false)?;
+            holds.extend(self.in_clause(&mut frame, clause.cond, false)?);
         }
+        for cond in holds {
+            self.assume(cond);
+        }
+        self.value_exists(f, contract);
         Ok(())
     }
 
@@ -1781,6 +1804,7 @@ impl<'p> Encoder<'p> {
                     )
                 }
             }),
+            start: None,
         });
     }
 
@@ -1804,6 +1828,7 @@ impl<'p> Encoder<'p> {
             args: Vec::new(),
             inside: self.within.clone(),
             unchecked: false,
+            start: None,
         });
     }
 
@@ -2201,6 +2226,9 @@ impl<'p> Encoder<'p> {
     /// The value of the expression `id`, `None` when it never produces one.
     /// A construct the encoding lacks gives an unknown value.
     fn expr(&mut self, frame: &mut Frame<'p>, id: ExprId) -> Result<Option<String>, Unsupported> {
+        if let Some(found) = self.compared(frame, id) {
+            return found;
+        }
         let expr = frame.expr(id)?;
         let ty = subst(self.program, expr.ty, &frame.subst);
         let span = expr.span;
@@ -4192,7 +4220,11 @@ impl<'p> Encoder<'p> {
             if let Some(pred) = self.valid_pred(ret) {
                 self.meets_type(&app(&pred, std::slice::from_ref(&result)), ret);
             }
+            let mark = self.mark();
             self.assume_ensures(def, ty_args, &arg_terms, &result, ret, outside);
+            if outside {
+                self.promise_exists(mark, def, span);
+            }
             self.kept_by_induction(def, ty_args, args, &result, ret);
         }
         Ok(Some(result))
@@ -5115,12 +5147,19 @@ impl<'p> Encoder<'p> {
                 values.push((value, ty));
             }
             if let Some(contract) = contract {
+                let mark = self.mark();
                 self.enter_contract(&mut inner, &values, contract, Some(local))?;
+                let info = inner.body.local(local);
+                let name = info.map_or("the function", |i| self.program.text(i.name));
+                let tys: Vec<Ty> = values.iter().map(|&(_, ty)| ty).collect();
+                let span = info.map_or(inner.expr(body)?.span, |i| i.span);
+                let vacuity = self.arguments_exist(name, Some(contract), &tys, Some(mark), span);
                 if let Some(result) = self.expr(&mut inner, inner_body)? {
                     let ret = inner.expr(inner_body)?.ty;
                     self.returned(&inner, inner_body, contract);
                     self.leave_contract(&mut inner, body, contract, &result, ret)?;
                 }
+                self.covered(vacuity);
             } else if self.expr(&mut inner, inner_body)?.is_some() {
                 let flow = self.flow(&inner, inner_body);
                 self.cross_one(&inner, inner_body, &flow, None, &Flow::Known(None));

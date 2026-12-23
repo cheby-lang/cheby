@@ -12,8 +12,9 @@
 //! What is proved goes to `cheby.proofs` ([`lines`], D-2537), which every
 //! build reads to leave out the proved checks. `--check` proves everything
 //! again with no earlier answer, writes nothing, and exits with 1 when the
-//! file would change (D-2571, D-2669). `--mutate` comes with a later package
-//! of M6, and is a tool error until then (D-2842).
+//! file would change (D-2571, D-2669). `--mutate` then
+//! changes the proved bodies in memory and reports each change that no proof
+//! finds ([`mutate`], D-2672).
 //!
 //! `--std` is the toolchain's own run (D-3043): it proves the pairs of the
 //! standard library that this `cheby` embeds, and writes its proof file.
@@ -21,6 +22,7 @@
 mod definitions;
 mod encode;
 mod lines;
+mod mutate;
 mod order;
 mod pairs;
 mod program;
@@ -31,6 +33,7 @@ mod smt;
 mod solver;
 mod sorts;
 mod std_models;
+mod vacuity;
 
 use std::fmt::Write as _;
 use std::process::ExitCode;
@@ -62,7 +65,7 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
             Err(code) => return code,
         };
         let code = with_solver(out, &cache, args.check, |asked| {
-            prove_std(out, dir, asked, args.check)
+            prove_std(out, dir, asked, args)
         });
         return finish_cache(out, cache, false, code);
     }
@@ -113,13 +116,7 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
         return finish_cache(out, cache, false, code);
     }
     let code = with_solver(out, &cache, args.check, |asked| {
-        if args.mutate {
-            return out.error(&format!(
-                "cannot plant faults in {}: `--mutate` comes later in M6 (D-2842)",
-                modules_text(&plan.modules),
-            ));
-        }
-        prove_plan(out, &root, &plan, asked, args.check)
+        prove_plan(out, &root, &plan, asked, args)
     });
     finish_cache(out, cache, false, code)
 }
@@ -152,6 +149,7 @@ fn with_solver(
                 id: &id,
                 cache,
                 reads: !check,
+                writes: true,
             })
         }
         Err(e) => {
@@ -167,7 +165,7 @@ fn with_solver(
 /// Proves the pairs of the standard library that this toolchain embeds, and
 /// writes their lines to the proof file in `dir` (D-3042, D-3043). A pair that
 /// is not proved is no error: it keeps its checks, and the report says why.
-fn prove_std(out: Out, dir: &std::path::Path, asked: prove::Asked<'_>, check: bool) -> ExitCode {
+fn prove_std(out: Out, dir: &std::path::Path, asked: prove::Asked<'_>, args: &Args) -> ExitCode {
     let input = match cheby_driver::verify_std_input() {
         Ok(input) => input,
         Err(e) => return out.error(e.message()),
@@ -202,8 +200,13 @@ fn prove_std(out: Out, dir: &std::path::Path, asked: prove::Asked<'_>, check: bo
         written.kept.len()
     );
     kept_text(&mut report, &written.kept);
-    let renew = check.then_some("run `cargo xtask verify-std`, build again and commit the file");
-    let settled = settle(out, dir, &plan, renew, proofs::Lines::new(), written);
+    let renew = "run `cargo xtask verify-std`, build again and commit the file";
+    let settled = if args.mutate && !args.check {
+        Ok(false)
+    } else {
+        let renew = args.check.then_some(renew);
+        settle(out, dir, &plan, renew, proofs::Lines::new(), written)
+    };
     if settled == Ok(true) {
         let _ = writeln!(
             report,
@@ -211,8 +214,27 @@ fn prove_std(out: Out, dir: &std::path::Path, asked: prove::Asked<'_>, check: bo
             dir.join(proofs::PROOFS_FILE).display()
         );
     }
+    let mut survived = false;
+    if args.mutate {
+        let run = mutate::Run {
+            program: &program,
+            facts: &facts,
+            solver,
+            verified: &[],
+            on_self: &on_self,
+            pairs: mutate::proved_pairs(&met),
+        };
+        let found = run.report(&[], "the standard library");
+        out.errors(&found.survivors, sources);
+        survived = !found.survivors.is_empty();
+        report.push_str(&found.text);
+    }
     let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), report.as_bytes());
-    settled.map_or_else(|code| code, |_| ExitCode::SUCCESS)
+    match settled {
+        Err(code) => code,
+        Ok(_) if survived => ExitCode::FAILURE,
+        Ok(_) => ExitCode::SUCCESS,
+    }
 }
 
 /// The lines of the report for the pairs that keep their checks.
@@ -241,7 +263,7 @@ fn prove_plan(
     root: &std::path::Path,
     plan: &cheby_driver::VerifyPlan,
     asked: prove::Asked<'_>,
-    check: bool,
+    args: &Args,
 ) -> ExitCode {
     let (checked, input) = match cheby_driver::verify_input(root, plan.target) {
         Ok(found) => found,
@@ -278,7 +300,7 @@ fn prove_plan(
         .first()
         .and_then(|&module| input.modules().get(module))
         .map(|info| info.package);
-    let met = pairs::prove_all(&program, &mut facts, used, own, solver);
+    let mut met = pairs::prove_all(&program, &mut facts, used, own, solver);
     let facts = facts;
     let mut obligations = Vec::new();
     let mut views = rustc_hash::FxHashMap::default();
@@ -299,27 +321,17 @@ fn prove_plan(
         }
     }
     let mut outcomes = prove::run(asked, &obligations, &views, jobs);
-    // A function whose precondition cannot hold has nothing of its body
-    // proved: every obligation would hold (D-2671).
-    let vacuous: Vec<cheby_iface::DefId> = obligations
+    vacuity::settle(&obligations, &mut outcomes);
+    let leans = functions
         .iter()
-        .zip(&outcomes)
-        .filter(|(o, outcome)| {
-            o.kind == encode::Kind::Satisfiable && **outcome == prove::Outcome::Rule
-        })
-        .map(|(o, _)| o.function)
+        .map(|(f, stated, _)| (f.def, stated.leans.clone()))
         .collect();
-    for (obligation, outcome) in obligations.iter().zip(outcomes.iter_mut()) {
-        if vacuous.contains(&obligation.function) && obligation.kind != encode::Kind::Satisfiable {
-            *outcome = prove::Outcome::Skipped;
-        }
-    }
     // A clause that is true once it has a value, but whose evaluation may
     // panic, does not count as proved (D-2963).
     let unsafe_checks: Vec<(cheby_iface::DefId, encode::Inside)> = obligations
         .iter()
         .zip(&outcomes)
-        .filter(|(_, outcome)| **outcome != prove::Outcome::Proved)
+        .filter(|(_, outcome)| !outcome.stands())
         .flat_map(|(o, _)| o.inside.iter().map(|&inside| (o.function, inside)))
         .collect();
     for (obligation, outcome) in obligations.iter().zip(outcomes.iter_mut()) {
@@ -353,19 +365,22 @@ fn prove_plan(
     // A definition of another module that does not end is reported here too,
     // since the lines that rest on it are not written.
     for (obligation, outcome) in others {
-        if outcome != prove::Outcome::Proved {
+        if !outcome.stands() {
             obligations.push(obligation);
             outcomes.push(outcome);
         }
     }
-    for (pair, found) in met {
+    for (pair, found) in &mut met {
         if pair.selected {
-            unchecked.extend(found.unchecked);
-            let (stated, answers): (Vec<_>, Vec<_>) = found.obligations.into_iter().unzip();
+            unchecked.append(&mut found.unchecked);
+            let own = std::mem::take(&mut found.obligations);
+            let (stated, answers): (Vec<_>, Vec<_>) = own.into_iter().unzip();
             obligations.extend(stated);
             outcomes.extend(answers);
         }
     }
+    vacuity::settle_promises(&obligations, &mut outcomes, &leans);
+    let mut open = std::collections::BTreeSet::new();
     let mut diagnostics = Vec::new();
     let mut tests = Vec::new();
     let mut tested = Vec::new();
@@ -373,6 +388,8 @@ fn prove_plan(
     let mut assumed = std::collections::BTreeSet::new();
     for (obligation, outcome) in obligations.iter().zip(&outcomes) {
         match outcome {
+            // That a contract can hold is no obligation of the code (D-3061).
+            prove::Outcome::Proved if obligation.kind == encode::Kind::Satisfiable => {}
             prove::Outcome::Proved => proved = proved.saturating_add(1),
             prove::Outcome::Disproved(values) => {
                 disproved = disproved.saturating_add(1);
@@ -393,12 +410,19 @@ fn prove_plan(
             prove::Outcome::Unknown(_) | prove::Outcome::Rule => {
                 unknown = unknown.saturating_add(1);
             }
+            prove::Outcome::Undecided => {
+                let of = obligation.vacuity.as_ref().and_then(|v| v.of.clone());
+                open.insert(of.unwrap_or_else(|| program.path(obligation.function)));
+            }
             prove::Outcome::Skipped => {}
         }
         if !matches!(outcome, prove::Outcome::Rule | prove::Outcome::Skipped) {
             assumed.extend(obligation.assumed.iter().cloned());
         }
-        if let Some(diagnostic) = prove::diagnostic(obligation, outcome) {
+        // Each pair with an interface says the same of the interface's clauses.
+        if let Some(diagnostic) = prove::diagnostic(obligation, outcome)
+            && !diagnostics.contains(&diagnostic)
+        {
             diagnostics.push(diagnostic);
         }
     }
@@ -413,6 +437,12 @@ fn prove_plan(
         report.push_str("assumed the contracts of ");
         report.push_str(&names.join(", "));
         report.push('\n');
+    }
+    if !open.is_empty() {
+        let names: Vec<String> = open.iter().map(|name| format!("`{name}`")).collect();
+        report.push_str("not known whether the contracts of ");
+        report.push_str(&names.join(", "));
+        report.push_str(" can hold\n");
     }
     if !unchecked.is_empty() {
         let names: Vec<String> = unchecked.iter().map(|name| format!("`{name}`")).collect();
@@ -435,7 +465,11 @@ fn prove_plan(
         report.push('\n');
     }
     kept_text(&mut report, &new_pairs.kept);
-    let settled = settle(out, root, plan, check.then_some(RENEW), new, new_pairs);
+    let settled = if args.mutate && !args.check {
+        Ok(false)
+    } else {
+        settle(out, root, plan, args.check.then_some(RENEW), new, new_pairs)
+    };
     if settled == Ok(true) {
         let kept = root.join(proofs::PROOFS_FILE).exists();
         let done = if kept { "wrote" } else { "removed" };
@@ -445,8 +479,29 @@ fn prove_plan(
         report.push_str("a test that fails the same way:\n");
         report.push_str(test);
     }
+    let mut survived = false;
+    if args.mutate {
+        let wrong = mutate::unproved(&obligations, &outcomes);
+        let proved: Vec<&cheby_types::thir::FnDef> = proved_functions
+            .iter()
+            .map(|p| p.f)
+            .filter(|f| f.check_of.is_none() && !wrong.contains(&f.def))
+            .collect();
+        let run = mutate::Run {
+            program: &program,
+            facts: &facts,
+            solver,
+            verified: &verified,
+            on_self: &on_self,
+            pairs: mutate::proved_pairs(&met),
+        };
+        let found = run.report(&proved, &modules_text(&plan.modules));
+        out.errors(&found.survivors, &checked.sources);
+        survived = !found.survivors.is_empty();
+        report.push_str(&found.text);
+    }
     let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), report.as_bytes());
-    if disproved == 0 && unknown == 0 && settled.is_ok() {
+    if disproved == 0 && unknown == 0 && !survived && settled.is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -474,12 +529,13 @@ impl<'p> Prover<'_, 'p> {
     ) -> (lines::Proved<'p>, Answered) {
         let mut stated = encode::obligations(self.program, self.facts, self.solver.level, f, false);
         stated.obligations.retain(|o| wanted(o.kind));
-        let outcomes = prove::run(
+        let mut outcomes = prove::run(
             self.solver.asked,
             &stated.obligations,
             &stated.views,
             self.solver.jobs,
         );
+        vacuity::settle(&stated.obligations, &mut outcomes);
         let obligations = std::mem::take(&mut stated.obligations);
         let proved = lines::Proved::new(f, stated, obligations.iter().zip(&outcomes));
         (proved, obligations.into_iter().zip(outcomes).collect())

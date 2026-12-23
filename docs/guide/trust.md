@@ -14,7 +14,7 @@ Take a package for which `cheby verify` reports 0 disproved and 0 not proved, an
 
 A proof is about the calls that return. That a function returns at all is proved only where the page says so below.
 
-A contract says what you wrote, not what you meant. A clause that is too weak is proved as easily as a good one, and the verified function may still do the wrong thing.
+A contract says what you wrote, not what you meant. A clause that is too weak is proved as easily as a good one, and the verified function may still do the wrong thing. `cheby verify --mutate` looks for such clauses: it changes the bodies of the proved functions in small ways, one at a time, and reports each change that is still proved. That none is reported shows that the contracts find those changes, up to 64 for each function, and not that they say all you mean. It names the functions that it did not change because their contracts promise nothing of the result.
 
 ## What is not proved at all
 
@@ -57,6 +57,7 @@ The proof is about the source, as the type checker understood it. Nothing proves
 ### Code that is not verified
 
 - **Assumed contracts.** A function outside the verified modules is assumed to keep its `ensures` clauses, whether it is yours, a dependency's or foreign. The report lists each such contract that a proof used: `assumed the contracts of …`. A build checks them when such a function returns, so a broken one is a panic and not a wrong proof. Two cases have no check. One is a function that returns through a tail call. A proof that may rest on such a clause leaves nothing out until the clause is proved. The other is a call that a check makes inside another check. A proof never takes the clause for granted where that matters: in a `requires`, `ensures` or `decreases` clause, an invariant or the condition of a refined alias, a promise counts only when it is proved, together with those of everything the call reaches. In a body it counts, because what the body returns inside a check of a check decides that check and nothing else. The same holds of a function that returns a function value and promises what that value calls its arguments with, as `fn(fn(Natural) -> Int) -> Int` does.
+- **Assumed contracts that contradict each other.** From two promises that cannot both be kept, everything follows, and a proof after such a call would say nothing. `cheby verify` looks at each call in a verified function: where the solver shows that what the callee promises cannot hold, the call is an error (E0093) and the function gets no line. Where the solver cannot tell, the report says so: `not known whether the contracts of … can hold`. A promise that is wrong but possible is not found this way. In a build the check of the callee fails when it returns, so even then the program stops there.
 - **Callers that are not verified.** A verified function's proof takes its `requires` clauses as given. A build checks them at each call that is not proved, in every module and package: a call by name, an operator, a call through a function value or an interface, and an interpolated string. There are two exceptions, and neither lets code go on with a broken clause. A call that a check makes inside another check is not checked. Its result decides only that check, and a proof knows nothing of a function's result outside its `requires` clauses. The functions of `std` check no clause of their own as an operator or through an interface, where they panic on their own. What an interface requires, as `io::Source` does, is checked there too.
 - **Foreign functions.** A foreign function that changes a value it was given, or returns one that is not of its declared type, breaks what every proof takes for granted. The types of its results are declared and not proved.
 
@@ -71,13 +72,14 @@ The proof is about the source, as the type checker understood it. Nothing proves
 
 `cheby verify` prints an error for each check that is not proved, and then a summary on standard output:
 
-| Line                                                                       | What it means                                                                                         |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `verify … at the first level: 12 proved, 0 disproved, 0 not proved`        | the modules, the level and the count; "not proved" does not say that the code is wrong                |
-| `assumed the contracts of …`                                               | functions that nothing proved, whose contracts a proof used                                           |
-| `assumed that no arithmetic overflows in …`                                | strict level only: functions of `std` whose overflow the prover does not know                         |
-| `left in the builds each check whose condition may panic in …`             | functions that keep a proved check in every build                                                     |
-| `left in the builds the checks of … as …: …`                               | a type and an interface whose pair no proof covers, and why                                           |
-| `relied on the proofs of the standard library for …`                       | types of `std` whose pairs with an interface came proved with the toolchain                           |
+| Line                                                                | What it means                                                                                              |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `verify … at the first level: 12 proved, 0 disproved, 0 not proved` | the modules, the level and the count; "not proved" does not say that the code is wrong                     |
+| `assumed the contracts of …`                                        | functions that nothing proved, whose contracts a proof used                                                |
+| `not known whether the contracts of … can hold`                     | contracts that the solver could not show to be possible; if one is not, the proofs that use it say nothing |
+| `assumed that no arithmetic overflows in …`                         | strict level only: functions of `std` whose overflow the prover does not know                              |
+| `left in the builds each check whose condition may panic in …`      | functions that keep a proved check in every build                                                          |
+| `left in the builds the checks of … as …: …`                        | a type and an interface whose pair no proof covers, and why                                                |
+| `relied on the proofs of the standard library for …`                | types of `std` whose pairs with an interface came proved with the toolchain                                |
 
-At the strict level, "0 not proved" with neither of the two `assumed` lines is the most that `cheby verify` can say. The solver, the encoding, the models and the compiler are never listed, since every proof rests on them.
+At the strict level, "0 not proved" with neither of the two `assumed` lines nor the `not known` line is the most that `cheby verify` can say. The solver, the encoding, the models and the compiler are never listed, since every proof rests on them.

@@ -82,6 +82,88 @@ fn std_file_is_what_the_prover_proves() {
     );
 }
 
+/// The changes of std's own functions that the proofs of its pairs do not find
+/// are those of `std_proofs/survivors.txt`, each with a reason. So a law that
+/// says less than before, and a function that no proof reads any more, fail
+/// until someone has looked at them.
+///
+/// Each entry is the function, the changed lines as they are and as they would
+/// be, and `why:`. `CHEBY_BLESS=1` writes the list and keeps the reasons; a
+/// new entry gets `why: ?`, which fails until it has one.
+// @decisions: D-2672, D-3068
+#[test]
+fn std_contracts_find_the_changes_but_the_listed() {
+    let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
+        return;
+    };
+    let dir = FreshDir::create("std-mutants").unwrap();
+    let file = dir.path().join("cheby.proofs");
+    std::fs::write(&file, "none of this is read\n").unwrap();
+    let out = verify(dir.path(), &["--mutate"], &z3);
+    let report = format!("{}\n{}", out.stderr, out.stdout);
+    assert_eq!(out.status, Some(1), "{report}");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(kept, "none of this is read\n", "it writes nothing");
+    assert!(
+        out.stdout.contains("\nmutate the standard library: "),
+        "{report}"
+    );
+    assert!(!out.stdout.contains("not tried: "), "{report}");
+
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std_proofs/survivors.txt");
+    let known = || std::fs::read_to_string(&golden).unwrap_or_default();
+    let found = survivors(&out.stderr);
+    if std::env::var_os("CHEBY_BLESS").is_some_and(|v| v == "1") {
+        let known = known();
+        let known = entries(&known);
+        let mut list = String::new();
+        for entry in &found {
+            let why = known.iter().find(|(change, _)| change == entry);
+            let why = why.map_or("?", |(_, why)| why);
+            writeln!(list, "{entry}\nwhy: {why}\n").unwrap();
+        }
+        std::fs::write(&golden, list.trim_end().to_owned() + "\n").unwrap();
+    }
+    let known = known();
+    let known = entries(&known);
+    let changes: Vec<&str> = known.iter().map(|(change, _)| *change).collect();
+    assert_eq!(
+        changes, found,
+        "the changes of std that its proofs do not find have changed. Look at each one, write the \
+         list again with `CHEBY_BLESS=1 cargo xtask test -E 'binary_id(cheby_cli::std_proofs)'` \
+         and give each new entry a reason"
+    );
+    for (change, why) in known {
+        assert!(why.len() > 1, "no reason is given for\n{change}");
+    }
+}
+
+/// The entries of the list `text`, each with its reason.
+fn entries(text: &str) -> Vec<(&str, &str)> {
+    text.split_terminator("\n\n")
+        .filter_map(|entry| entry.trim_end().split_once("\nwhy: "))
+        .collect()
+}
+
+/// The function and the changed lines of each error of `report`.
+fn survivors(report: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for error in report.split("error[E0094]: `").skip(1) {
+        let mut entry = error.split('`').next().unwrap().to_owned();
+        let diff = error
+            .lines()
+            .skip_while(|line| !line.contains("= note: - "))
+            .map(|line| line.trim_start().trim_start_matches("= note: "))
+            .take_while(|line| line.starts_with("- ") || line.starts_with("+ "));
+        for line in diff {
+            entry.push('\n');
+            entry.push_str(line);
+        }
+        out.push(entry);
+    }
+    out
+}
+
 /// `--check` fails on a file with a line too few, a line too many and a line of
 /// other code, and says how to renew it.
 #[test]

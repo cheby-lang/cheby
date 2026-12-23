@@ -616,6 +616,16 @@ pub(crate) fn model(path: &str) -> Option<Model> {
     models().get(path).copied()
 }
 
+/// Whether a proof reads a term written here in place of the body of the std
+/// function at `path`.
+#[must_use]
+pub(crate) fn replaces_body(path: &str) -> bool {
+    model(path).is_some_and(|model| match model {
+        Model::Checked(_) | Model::Wrapping(_) | Model::Term(_) | Model::Calls(_) => true,
+        Model::Body | Model::Facts(_) => false,
+    })
+}
+
 /// Whether `module` has a wrapping conversion from `from`: where some
 /// number of the one is outside the other.
 fn wraps(module: &str, from: &str) -> bool {

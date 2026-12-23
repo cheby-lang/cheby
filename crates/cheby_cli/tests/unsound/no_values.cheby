@@ -9,7 +9,10 @@
 // unproved: app::never_returned ensures #1
 // unproved: app::in_a_list ensures #1
 // unproved: app::given_a_function ensures #1
-// proved: app::holds ensures #1
+// unproved: app::holds ensures #1
+// reported: no value can meet the condition of `Empty`
+// reported: no value of `Bad` can meet its invariant
+// not reported: `holds` cannot all hold
 // proved: app::lengths ensures #1
 // proved: app::every ensures #1
 // run: in_a_closure() + in_a_field()
@@ -125,7 +128,8 @@ fn given_a_function() -> Int
   2
 }
 
-/// A parameter is a value that the caller has.
+/// A parameter is a value that the caller has, so everything would hold here,
+/// and the invariant is the error (D-3062).
 fn holds(b: Bad) -> Int
   ensures r => r == 7
 {

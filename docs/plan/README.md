@@ -979,6 +979,16 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3053 | F21: a function whose clause needs what is not proved gets no line |
 | D-3054 | F21: a table says what stands behind each fact of a proof at each level of checks |
 | D-3055 | F21: the prover's encoding stays version 6 |
+| D-3060 | F22: E0093 for a contract that cannot hold, whether the function is called or not |
+| D-3061 | F22: a contract that the solver cannot judge is no error, and the report names it |
+| D-3062 | F22: a type or an alias without values has the error, not the functions that take it |
+| D-3063 | F22: the clauses of an interface are judged at the interface |
+| D-3064 | F22: what an unproved callee promises and cannot hold is an error at the call |
+| D-3065 | F22: the changes that `cheby verify --mutate` makes, in the checked tree in memory; E0094 |
+| D-3066 | F22: a change that is proved to give the same function is only counted |
+| D-3067 | F22: functions that promise nothing are named, and an endless recursion is told from a weak contract |
+| D-3068 | F22: at most 64 changes for a function; a test lists those of std that no proof finds |
+| D-3069 | F22: nothing of a changed body reaches the cache or a proof file |
 
 ## Open questions
 

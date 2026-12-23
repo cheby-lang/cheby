@@ -241,6 +241,8 @@ codes! {
     E0090 Error 90 DISPROVED "obligation of `cheby verify` that the solver disproves";
     E0091 Error 91 NOT_PROVED "obligation of `cheby verify` that is not proved";
     E0092 Error 92 VERIFY_RULE "code that a verified module may not hold";
+    E0093 Error 93 CANNOT_HOLD "contract that no call or no value can meet";
+    E0094 Error 94 STILL_PROVED "proved function whose contract also holds of a changed body";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";

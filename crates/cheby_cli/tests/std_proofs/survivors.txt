@@ -1,0 +1,134 @@
+std::bool::compare
+- False, True => Less
+- True, False => Greater
++ False, True => Greater
++ True, False => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::duration::compare
+- a.seconds < b.seconds => Less
+- a.seconds > b.seconds => Greater
++ a.seconds < b.seconds => Greater
++ a.seconds > b.seconds => Less
+why: an order with one part reversed meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::duration::compare
+- a.nanoseconds < b.nanoseconds => Less
+- a.nanoseconds > b.nanoseconds => Greater
++ a.nanoseconds < b.nanoseconds => Greater
++ a.nanoseconds > b.nanoseconds => Less
+why: an order with one part reversed meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::f32::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::float::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::i16::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::i32::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::i64::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::i8::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::int::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::list::compare
+- [], _ => Less
+- _, [] => Greater
++ [], _ => Greater
++ _, [] => Less
+why: an order with one part reversed meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::list::compare
+- [x, ..a_rest], [y, ..b_rest] => case Compare::compare(x, y) {
++ [x, ..a_rest], [y, ..b_rest] => case Compare::compare(y, x) {
+why: an order with one part reversed meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::log::compare
+- ints::compare(rank(a), rank(b))
++ ints::compare(rank(b), rank(a))
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::time::compare
+- duration::compare(a.since_epoch, b.since_epoch)
++ duration::compare(b.since_epoch, a.since_epoch)
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::time::instant::compare
+- duration::compare(a.since_origin, b.since_origin)
++ duration::compare(b.since_origin, a.since_origin)
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::u16::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::u32::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::u64::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::u8::compare
+- a < b => Less
+- a > b => Greater
++ a < b => Greater
++ a > b => Less
+why: the reversed order meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::uuid::compare
+- case u64::compare(a.high, b.high) {
++ case u64::compare(b.high, a.high) {
+why: an order with one part reversed meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
+
+std::uuid::compare
+- Equal => u64::compare(a.low, b.low)
++ Equal => u64::compare(b.low, a.low)
+why: an order with one part reversed meets the law of `Compare` too, and no interface can say which one a type means; the module's tests do
