@@ -1,0 +1,34 @@
+//! Calls the function of `shop::prices` that the argument names with 0, and
+//! prints its result.
+
+import std::env
+import std::io
+
+import tools
+
+import shop::limits::{Price}
+import shop::prices
+
+fn main() {
+  let n = case env::args() {
+    ["own"] => prices::own(0)
+    ["called"] => prices::called(0)
+    ["defined"] => prices::defined(0)
+    ["halved"] => prices::halved(0)
+    ["limited"] => prices::limited(0)
+    ["ranged"] => prices::ranged(0)
+    ["served"] => serve(0)
+    ["ordered"] => prices::ordered(0).cents
+    ["measured"] => prices::measured(Price { cents: 0 })
+    ["lent"] => prices::lent(0)
+    ["mapped"] => prices::mapped(0)
+    ["picked"] => tools::pick(0)
+    _ => panic as "no such function"
+  }
+  io::println("{n}")
+}
+
+fn serve(port: Int) -> Int {
+  let server = prices::served("a")
+  (server.on_port)(port)
+}

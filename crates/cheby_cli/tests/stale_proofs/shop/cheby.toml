@@ -1,0 +1,8 @@
+name = "shop"
+version = "0.1.0"
+
+[dependencies]
+tools = { path = "../tools" }
+
+[verify]
+modules = ["shop::limits", "shop::prices", "shop::terms"]

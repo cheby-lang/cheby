@@ -1,0 +1,61 @@
+//! What the contracts of `shop::prices` name.
+
+/// The least price.
+pub const least: Int = step + 9
+
+/// The step between two prices.
+pub const step: Int = 1
+
+/// A number that is not negative.
+pub type Natural = Int where n => n >= 0 as "natural"
+
+/// A number that a machine can be started on.
+pub type Port = Natural where p => p > 0 as "port"
+
+/// A limit in seconds.
+pub type Limit {
+  seconds: Int,
+}
+  invariant l => l.seconds > 0 as "limit"
+
+/// A range, with one refined end.
+pub type Range {
+  low: Port,
+  high: Int,
+}
+
+/// What a server calls with each port.
+pub type Server {
+  name: String,
+  on_port: fn(Port) -> Int,
+}
+
+/// A price, which operators compare.
+pub type Price {
+  cents: Int,
+}
+
+/// Compares two prices.
+pub fn compare(a: Price, b: Price) -> Order {
+  case {
+    a.cents < b.cents => Less
+    a.cents == b.cents => Equal
+    _ => Greater
+  }
+}
+
+/// No price.
+pub fn nothing() -> Price {
+  Price { cents: 0 }
+}
+
+/// A value with a size.
+pub interface Size {
+  fn size(value: Self) -> Int
+    ensures s => s >= 0 as "size"
+}
+
+/// The size of a price.
+pub fn size(value: Price) -> Int {
+  value.cents
+}

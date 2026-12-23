@@ -1,0 +1,11 @@
+//! Items with the names of others, which nothing uses yet.
+
+/// A number that a machine can be started on.
+pub type Port = Int where p => p > 0 as "port"
+
+/// The least of the rates.
+pub fn low(n: Int) -> Int
+  ensures rate => rate > n - 1 as "low"
+{
+  n
+}

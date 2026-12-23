@@ -1,0 +1,924 @@
+//! What a line of `cheby.proofs` rests on: each test proves the package of
+//! `stale_proofs/`, changes one thing, and shows that the build has the check
+//! back, by running the program and seeing it fail, and that `cheby verify
+//! --check` fails (F21, D-2669, D-2670, D-2967).
+//!
+//! The solver is a script that proves everything, and the contracts of
+//! `shop::prices` are false of 0. So the program prints a result as long as
+//! the build leaves the check out, and a line that holds too long is seen at
+//! once.
+//!
+//! [`ROWS`] is the table. The rows run in each of four builds, native and JS,
+//! debug and release, in one package whose build cache has the results of the
+//! proved package and of every row before: the files are changed, the program
+//! runs, and then the change is undone and it runs again. `cheby build` runs
+//! the rows of [`LINKED`].
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers: a failed step fails the test"
+)]
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use cheby_test_support::cache::{CACHE_ENV, FreshDir};
+use cheby_test_support::js::JsHost;
+use cheby_test_support::process::{self, RunOutput};
+
+const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
+const TIMEOUT: Duration = Duration::from_secs(600);
+
+/// One change to the files of the packages.
+#[derive(Clone, Copy)]
+enum Change {
+    /// The first of the text in the file is another.
+    Edit(&'static str, &'static str, &'static str),
+    /// The whole text of the file is another.
+    Text(&'static str, fn(&str) -> String),
+    Remove(&'static str),
+}
+
+use Change::{Edit, Remove, Text};
+
+/// What a change does to the check of the function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum After {
+    /// It is back, and `--check` fails.
+    Back,
+    /// It is back in a build, but the proof file is as it should be: it is a
+    /// dependency's file that changed, which `cheby verify` does not read.
+    BackOnly,
+    /// The line holds, for nothing that its proof rests on changed.
+    Holds,
+    /// The line holds, but the file is not what `cheby verify` writes.
+    HoldsOnly,
+}
+
+use After::{Back, BackOnly, Holds, HoldsOnly};
+
+struct Row {
+    /// What a proof rests on, and what changes.
+    what: &'static str,
+    /// The argument of the program, which says what it calls.
+    calls: &'static str,
+    changes: &'static [Change],
+    after: After,
+}
+
+const fn row(
+    what: &'static str,
+    calls: &'static str,
+    after: After,
+    changes: &'static [Change],
+) -> Row {
+    Row {
+        what,
+        calls,
+        changes,
+        after,
+    }
+}
+
+const PRICES: &str = "shop/src/prices.cheby";
+const RATES: &str = "shop/src/rates.cheby";
+const LIMITS: &str = "shop/src/limits.cheby";
+const MAIN: &str = "shop/src/main.cheby";
+const TERMS: &str = "shop/src/terms.cheby";
+const MANIFEST: &str = "shop/cheby.toml";
+const PROOFS: &str = "shop/cheby.proofs";
+const TOOLS: &str = "tools/src/main.cheby";
+const TOOLS_PROOFS: &str = "tools/cheby.proofs";
+
+const ROWS: &[Row] = &[
+    // The function itself.
+    row(
+        "the body",
+        "own",
+        Back,
+        &[Edit(PRICES, "\"own\"\n{\n  n\n", "\"own\"\n{\n  n + 0\n")],
+    ),
+    row(
+        "the function's own clause",
+        "own",
+        Back,
+        &[Edit(
+            PRICES,
+            "price > 0 as \"own\"",
+            "price >= 1 as \"own\"",
+        )],
+    ),
+    row(
+        "a clause more, before the proved one",
+        "own",
+        Back,
+        &[Edit(
+            PRICES,
+            "  ensures price => price > 0 as \"own\"",
+            "  ensures price => price >= 0\n  ensures price => price > 0 as \"own\"",
+        )],
+    ),
+    row(
+        "a comment and the place",
+        "own",
+        Holds,
+        &[Edit(
+            PRICES,
+            "/// Its own body and clause.",
+            "// Moves the lines.\n\n/// Its body.",
+        )],
+    ),
+    // Its callees.
+    row(
+        "a callee's `ensures`",
+        "called",
+        Back,
+        &[Edit(
+            RATES,
+            "rate >= n as \"low\"",
+            "rate >= n + 0 as \"low\"",
+        )],
+    ),
+    row(
+        "a callee's `requires`",
+        "halved",
+        Back,
+        &[Edit(RATES, "n > 0 as \"half\"", "n >= 1 as \"half\"")],
+    ),
+    row(
+        "a callee's body, which is a definition",
+        "called",
+        Back,
+        &[Edit(RATES, "\"low\"\n{\n  n\n", "\"low\"\n{\n  n + 0\n")],
+    ),
+    row(
+        "the body of a function that the clause calls",
+        "defined",
+        Back,
+        &[Edit(
+            RATES,
+            "above(n, limits::least)",
+            "above(n + 0, limits::least)",
+        )],
+    ),
+    row(
+        "the body of what that one calls",
+        "defined",
+        Back,
+        &[Edit(RATES, "n > least", "n + 0 > least")],
+    ),
+    row(
+        "a function that only another function calls",
+        "own",
+        HoldsOnly,
+        &[Edit(RATES, "  n / 2\n", "  n / 3\n")],
+    ),
+    // Constants, types and aliases.
+    row(
+        "a constant",
+        "defined",
+        Back,
+        &[Edit(
+            LIMITS,
+            "least: Int = step + 9",
+            "least: Int = step + 8",
+        )],
+    ),
+    row(
+        "a constant that the constant names",
+        "defined",
+        Back,
+        &[Edit(LIMITS, "step: Int = 1", "step: Int = 2")],
+    ),
+    row(
+        "an invariant",
+        "limited",
+        Back,
+        &[Edit(LIMITS, "l.seconds > 0", "l.seconds >= 1")],
+    ),
+    row(
+        "a field more",
+        "limited",
+        Back,
+        &[
+            Edit(
+                LIMITS,
+                "  seconds: Int,\n",
+                "  seconds: Int,\n  tries: Int,\n",
+            ),
+            Edit(
+                PRICES,
+                "Limit { seconds: n }",
+                "Limit { seconds: n, tries: 1 }",
+            ),
+        ],
+    ),
+    row(
+        "two fields whose names have the same letters one after the other",
+        "ranged",
+        Back,
+        &[
+            Edit(
+                LIMITS,
+                "  low: Port,\n  high: Int,\n",
+                "  lo: Port,\n  whigh: Int,\n",
+            ),
+            Edit(PRICES, "low: n, high: n", "lo: n, whigh: n"),
+            Edit(PRICES, "range.high", "range.whigh"),
+        ],
+    ),
+    row(
+        "a refined alias",
+        "ranged",
+        Back,
+        &[Edit(LIMITS, "p > 0 as \"port\"", "p >= 1 as \"port\"")],
+    ),
+    row(
+        "an alias that the alias rests on",
+        "ranged",
+        Back,
+        &[Edit(
+            LIMITS,
+            "n >= 0 as \"natural\"",
+            "n > -1 as \"natural\"",
+        )],
+    ),
+    row(
+        "the alias of a field that the closure is written for",
+        "served",
+        Back,
+        &[Edit(
+            LIMITS,
+            "on_port: fn(Port) -> Int",
+            "on_port: fn(Int) -> Int",
+        )],
+    ),
+    row(
+        "the function of an operator",
+        "ordered",
+        Back,
+        &[Edit(LIMITS, "    _ => Greater", "    _ => Less")],
+    ),
+    row(
+        "an interface's contract",
+        "measured",
+        Back,
+        &[Edit(LIMITS, "s >= 0 as \"size\"", "s >= -1 as \"size\"")],
+    ),
+    row(
+        "the function that meets an interface, which no proof reads",
+        "measured",
+        Holds,
+        &[Edit(LIMITS, "  value.cents\n", "  value.cents + 0\n")],
+    ),
+    // Items by name.
+    row(
+        "the function has another name",
+        "own",
+        Back,
+        &[
+            Edit(PRICES, "pub fn own(", "pub fn owned("),
+            Edit(MAIN, "prices::own(0)", "prices::owned(0)"),
+        ],
+    ),
+    row(
+        "two functions change their names",
+        "own",
+        Back,
+        &[
+            Edit(PRICES, "pub fn own(", "pub fn other("),
+            Edit(PRICES, "pub fn lent(", "pub fn own("),
+            Edit(PRICES, "pub fn other(", "pub fn lent("),
+            Edit(PRICES, "price > 0 as \"lent\"", "price > 0 as \"own\""),
+        ],
+    ),
+    row(
+        "the function is in another module",
+        "own",
+        Back,
+        &[
+            Edit(
+                TERMS,
+                "/// The least of the rates.",
+                "/// Its own body and clause.\npub fn own(n: Int) -> Int\n  ensures price => price > 0 \
+                 as \"own\"\n{\n  n\n}\n\n/// The least of the rates.",
+            ),
+            Edit(
+                MAIN,
+                "import shop::prices\n",
+                "import shop::prices\nimport shop::terms\n",
+            ),
+            Edit(MAIN, "prices::own(0)", "terms::own(0)"),
+        ],
+    ),
+    row(
+        "the callee is another function of the same name",
+        "called",
+        Back,
+        &[
+            Edit(
+                PRICES,
+                "import shop::rates\n",
+                "import shop::rates\nimport shop::terms\n",
+            ),
+            Edit(PRICES, "rates::low(n)", "terms::low(n)"),
+        ],
+    ),
+    row(
+        "the import names another alias of the same name",
+        "ranged",
+        Back,
+        &[
+            Edit(
+                LIMITS,
+                "//! What the contracts of `shop::prices` name.\n",
+                "//! What the contracts of `shop::prices` name.\n\nimport shop::terms::{Port}\n",
+            ),
+            Edit(
+                LIMITS,
+                "/// A number that a machine can be started on.\npub type Port = Natural where p => p > 0 as \"port\"\n\n",
+                "",
+            ),
+            Edit(
+                PRICES,
+                "import shop::limits::{Limit, Port,",
+                "import shop::limits::{Limit,",
+            ),
+            Edit(
+                PRICES,
+                "import shop::rates\n",
+                "import shop::rates\nimport shop::terms::{Port}\n",
+            ),
+        ],
+    ),
+    // A dependency.
+    row(
+        "a contract of a dependency",
+        "lent",
+        Back,
+        &[Edit(
+            TOOLS,
+            "lent >= n as \"lend\"",
+            "lent >= n + 0 as \"lend\"",
+        )],
+    ),
+    row(
+        "a body of a dependency, which is a definition",
+        "lent",
+        Back,
+        &[Edit(TOOLS, "\"lend\"\n{\n  n\n", "\"lend\"\n{\n  n + 0\n")],
+    ),
+    row(
+        "a dependency's proved function",
+        "picked",
+        BackOnly,
+        &[Edit(
+            TOOLS,
+            "\"picked\"\n{\n  n\n",
+            "\"picked\"\n{\n  n + 0\n",
+        )],
+    ),
+    row(
+        "a dependency's proof file goes",
+        "picked",
+        BackOnly,
+        &[Remove(TOOLS_PROOFS)],
+    ),
+    row(
+        "a dependency's proof file is this package's",
+        "picked",
+        BackOnly,
+        &[Text(TOOLS_PROOFS, |text| text.replace("tools::", "shop::"))],
+    ),
+    row(
+        "a dependency does not verify the module",
+        "picked",
+        BackOnly,
+        &[Edit(
+            "tools/cheby.toml",
+            "modules = [\"tools\"]",
+            "modules = []",
+        )],
+    ),
+    row(
+        "a dependency's proofs do not depend on this package's file",
+        "picked",
+        HoldsOnly,
+        &[Remove(PROOFS)],
+    ),
+    // The manifest.
+    row(
+        "the level",
+        "own",
+        Back,
+        &[Edit(
+            MANIFEST,
+            "[verify]\n",
+            "[verify]\nlevel = \"strict\"\ntarget = \"native\"\n",
+        )],
+    ),
+    row(
+        "the module is not verified",
+        "own",
+        Back,
+        &[Edit(MANIFEST, "\"shop::prices\", ", "")],
+    ),
+    row(
+        "another module is verified too",
+        "own",
+        HoldsOnly,
+        &[Edit(
+            MANIFEST,
+            "\"shop::prices\", ",
+            "\"shop::prices\", \"shop::rates\", ",
+        )],
+    ),
+    row(
+        "there is no `[verify]` table",
+        "own",
+        Back,
+        &[Edit(
+            MANIFEST,
+            "\n[verify]\nmodules = [\"shop::limits\", \"shop::prices\", \"shop::terms\"]\n",
+            "",
+        )],
+    ),
+    // The file.
+    row("the file goes", "own", Back, &[Remove(PROOFS)]),
+    row(
+        "the line goes",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| without(text, "::own "))],
+    ),
+    row(
+        "the hash is another line's",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            let (own, other) = (hash(text, "::own "), hash(text, "::called "));
+            text.replace(&own, &other)
+        })],
+    ),
+    row(
+        "the line is another function's with this name",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            without(text, "::own ").replace("::called ", "::own ")
+        })],
+    ),
+    row(
+        "the hash is written in capitals",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            let own = hash(text, "::own ");
+            text.replace(&own, &own.to_uppercase())
+        })],
+    ),
+    row(
+        "the hash is cut",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            let own = hash(text, "::own ");
+            let (cut, _) = own.split_at(63);
+            text.replace(&own, cut)
+        })],
+    ),
+    row(
+        "the file ends inside the line",
+        "ranged",
+        Back,
+        &[Text(PROOFS, |text| {
+            let at = text.find("::ranged ").unwrap();
+            let (kept, _) = text.split_at(at.saturating_add(40));
+            kept.to_owned()
+        })],
+    ),
+    row(
+        "the name is in other letters",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| text.replace("::own ", "::Own "))],
+    ),
+    row(
+        "the number is another",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            text.replace("::own ensures #1", "::own ensures #2")
+        })],
+    ),
+    row(
+        "the word is another",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            text.replace("::own ensures", "::own requires")
+        })],
+    ),
+    row(
+        "a tab stands for a space",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            text.replace("::own ensures ", "::own\tensures ")
+        })],
+    ),
+    row(
+        "a wrong line of the same place comes first",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| {
+            format!("shop::prices::own ensures #1 {}\n{text}", "0".repeat(64))
+        })],
+    ),
+    row(
+        "the line is there twice",
+        "own",
+        HoldsOnly,
+        &[Text(PROOFS, |text| format!("{text}{text}"))],
+    ),
+    row(
+        "the lines are in another order",
+        "own",
+        HoldsOnly,
+        &[Text(PROOFS, |text| {
+            let mut lines: Vec<&str> = text.lines().rev().collect();
+            lines.push("");
+            lines.join("\n")
+        })],
+    ),
+    row(
+        "the lines end as on Windows",
+        "own",
+        Holds,
+        &[Text(PROOFS, |text| text.replace('\n', "\r\n"))],
+    ),
+    row(
+        "the file is no text",
+        "own",
+        Back,
+        &[Text(PROOFS, |text| text.replace('\n', "\0"))],
+    ),
+];
+
+/// The hash of the first line of `text` whose place has `name`.
+fn hash(text: &str, name: &str) -> String {
+    let line = text.lines().find(|line| line.contains(name)).unwrap();
+    line.rsplit(' ').next().unwrap().to_owned()
+}
+
+/// `text` without the lines whose place has `name`.
+fn without(text: &str, name: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| !line.contains(name))
+        .collect()
+}
+
+/// A kind of build whose checks a line may leave out.
+#[derive(Clone, Copy, Debug)]
+struct Build {
+    js: bool,
+    release: bool,
+    /// `cheby build` and the file it writes, not `cheby run`.
+    executable: bool,
+}
+
+const NATIVE: Build = Build {
+    js: false,
+    release: false,
+    executable: false,
+};
+
+const JS: Build = Build { js: true, ..NATIVE };
+
+/// The packages `shop` and `tools`, proved, with a build cache.
+struct Shop {
+    dir: FreshDir,
+    cache: FreshDir,
+    /// The files as they were proved.
+    files: BTreeMap<PathBuf, String>,
+    host: Option<JsHost>,
+    build: Build,
+}
+
+impl Shop {
+    /// The packages, proved by a solver that proves everything, with
+    /// `changes` made before that. `None` on a machine that cannot run
+    /// `build`.
+    fn new(build: Build, changes: &[Change]) -> Option<Self> {
+        let host = match JsHost::from_env().unwrap() {
+            Ok(host) => Some(host),
+            Err(why) => {
+                assert!(std::env::var_os("CI").is_none(), "{why}");
+                if build.js {
+                    eprintln!("skipped: {why}");
+                    return None;
+                }
+                None
+            }
+        };
+        let mut shop = Self {
+            dir: FreshDir::create("stale-proofs").unwrap(),
+            cache: FreshDir::create("stale-proofs-cache").unwrap(),
+            files: BTreeMap::new(),
+            host,
+            build,
+        };
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stale_proofs");
+        for package in ["shop", "tools"] {
+            shop.copy(&from, &format!("{package}/cheby.toml"));
+            for entry in std::fs::read_dir(from.join(package).join("src")).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                shop.copy(&from, &format!("{package}/src/{name}"));
+            }
+        }
+        shop.make(changes);
+        let z3 = shop.dir.path().join("z3");
+        let version = include_str!("../src/verify/solver.rs")
+            .lines()
+            .find_map(|line| line.strip_prefix("pub(crate) const Z3_VERSION: &str = \""))
+            .and_then(|rest| rest.strip_suffix("\";"))
+            .unwrap();
+        let script = format!(
+            "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *:version*) printf '(:version \
+             \"%s\")\\nunsat\\n' '{version}' ;;\n  *) echo unsat ;;\nesac\n"
+        );
+        std::fs::write(&z3, script).unwrap();
+        std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for package in ["tools", "shop"] {
+            let out = shop.cheby(package, &["verify"]);
+            assert_eq!(out.status, Some(0), "{package}: {}", out.stderr);
+        }
+        for path in [
+            MANIFEST,
+            PRICES,
+            RATES,
+            LIMITS,
+            MAIN,
+            TERMS,
+            PROOFS,
+            TOOLS,
+            TOOLS_PROOFS,
+            "tools/cheby.toml",
+        ] {
+            let path = shop.dir.path().join(path);
+            let text = std::fs::read_to_string(&path).unwrap();
+            shop.files.insert(path, text);
+        }
+        Some(shop)
+    }
+
+    fn copy(&self, from: &Path, path: &str) {
+        let to = self.dir.path().join(path);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, std::fs::read_to_string(from.join(path)).unwrap()).unwrap();
+    }
+
+    fn cheby(&self, package: &str, args: &[&str]) -> RunOutput {
+        let mut cmd = Command::new(CHEBY);
+        process::clear_inherited(&mut cmd);
+        cmd.arg("--color=never")
+            .args(args)
+            .current_dir(self.dir.path().join(package))
+            .env(CACHE_ENV, self.cache.path())
+            .env("CHEBY_Z3", self.dir.path().join("z3"));
+        process::run(cmd, None, TIMEOUT).unwrap()
+    }
+
+    fn make(&self, changes: &[Change]) {
+        for change in changes {
+            let (Edit(name, ..) | Text(name, _) | Remove(name)) = *change;
+            let path = self.dir.path().join(name);
+            let before = std::fs::read_to_string(&path).unwrap();
+            let after = match *change {
+                Edit(_, from, to) => {
+                    assert!(before.contains(from), "{name} has no {from:?}\n{before}");
+                    before.replacen(from, to, 1)
+                }
+                Text(_, edit) => edit(&before),
+                Remove(_) => {
+                    std::fs::remove_file(path).unwrap();
+                    continue;
+                }
+            };
+            assert_ne!(before, after, "{name} does not change");
+            std::fs::write(path, after).unwrap();
+        }
+    }
+
+    /// Puts every file back as it was proved.
+    fn undo(&self) {
+        for (path, text) in &self.files {
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    /// Runs the program with the argument `calls`.
+    fn run(&self, calls: &str) -> RunOutput {
+        let Build {
+            js,
+            release,
+            executable,
+        } = self.build;
+        let mut args = vec![if executable { "build" } else { "run" }];
+        if js {
+            args.extend(["--target", "js"]);
+        }
+        if release {
+            args.push("--release");
+        }
+        let host = self.host.map(JsHost::name);
+        if !executable {
+            if let (true, Some(host)) = (js, host) {
+                args.extend(["--host", host]);
+            }
+            args.extend(["--", calls]);
+            return self.cheby("shop", &args);
+        }
+        let to = self.dir.path().join(if js { "out" } else { "out.exe" });
+        let to = to.display().to_string();
+        args.extend(["-o", &to]);
+        let out = self.cheby("shop", &args);
+        if out.status != Some(0) {
+            return out;
+        }
+        let mut cmd = match host {
+            Some(host) if js => {
+                let mut cmd = Command::new(host);
+                cmd.arg(Path::new(&to).join("main.mjs"));
+                cmd
+            }
+            _ => Command::new(&to),
+        };
+        cmd.arg(calls);
+        process::run(cmd, None, TIMEOUT).unwrap()
+    }
+
+    /// Whether the program runs the check that is false of 0.
+    fn checks(&self, what: &str, calls: &str) -> bool {
+        let out = self.run(calls);
+        let shown = format!("{what}: {}\n{}", out.stdout, out.stderr);
+        if out.status == Some(0) {
+            assert_eq!(out.stdout, "0\n", "{shown}");
+            return false;
+        }
+        assert!(out.stderr.contains("panicked at "), "{shown}");
+        assert!(out.stderr.contains(" failed: "), "{shown}");
+        true
+    }
+}
+
+/// Runs the rows of `rows` in `build`.
+fn table(build: Build, before: &[Change], rows: &[Row]) {
+    let Some(shop) = Shop::new(build, before) else {
+        return;
+    };
+    let mut wrong = Vec::new();
+    let mut proved: BTreeMap<&str, bool> = BTreeMap::new();
+    for row in rows {
+        if build.executable && !LINKED.contains(&row.what) {
+            continue;
+        }
+        // The closure of `served` is called through the wrapper of its field,
+        // which checks the argument as long as it is there.
+        let left_out = !*proved
+            .entry(row.calls)
+            .or_insert_with(|| shop.checks("proved", row.calls));
+        if !left_out && row.calls != "served" {
+            wrong.push(format!("the proof of `{}` leaves nothing out", row.calls));
+        }
+        shop.make(row.changes);
+        let back = matches!(row.after, Back | BackOnly);
+        if shop.checks(row.what, row.calls) != back {
+            wrong.push(if back {
+                format!("{}: the check of `{}` is not back", row.what, row.calls)
+            } else {
+                format!("{}: the line of `{}` does not hold", row.what, row.calls)
+            });
+        }
+        // The answer is the same in every build.
+        if !build.js && !build.release {
+            let out = shop.cheby("shop", &["verify", "--check"]);
+            let changed = !matches!(row.after, Holds | BackOnly);
+            let said = ["does not hold what `cheby verify` proves", "`[verify]`"]
+                .iter()
+                .any(|text| out.stderr.contains(text));
+            if (out.status == Some(1)) != changed || said != changed {
+                wrong.push(format!(
+                    "{}: `cheby verify --check` gives {:?}\n{}",
+                    row.what, out.status, out.stderr
+                ));
+            }
+        }
+        shop.undo();
+        if left_out && shop.checks(row.what, row.calls) {
+            wrong.push(format!("{}: undone, the check is still there", row.what));
+        }
+    }
+    assert!(wrong.is_empty(), "{build:?}:\n{}", wrong.join("\n"));
+}
+
+/// At the strict level a line is of one target, too.
+const STRICT: &[Row] = &[
+    row(
+        "the target",
+        "own",
+        Back,
+        &[Edit(MANIFEST, "target = \"native\"", "target = \"js\"")],
+    ),
+    row(
+        "the level",
+        "own",
+        Back,
+        &[Edit(
+            MANIFEST,
+            "level = \"strict\"\ntarget = \"native\"\n",
+            "",
+        )],
+    ),
+];
+
+/// Linking takes longer than `cheby run`, so executables run these rows only.
+const LINKED: &[&str] = &[
+    "the body",
+    "a callee's `ensures`",
+    "a constant that the constant names",
+    "a dependency's proof file goes",
+    "the hash is another line's",
+];
+
+macro_rules! builds {
+    ($($name:ident: $build:expr;)*) => {
+        $(
+            // @decisions: D-2538, D-2558, D-2669, D-2670, D-2881, D-2883, D-2966, D-2967
+            #[test]
+            fn $name() {
+                table($build, &[], ROWS);
+            }
+        )*
+    };
+}
+
+builds! {
+    a_change_brings_the_check_back_native: NATIVE;
+    a_change_brings_the_check_back_native_release: Build { release: true, ..NATIVE };
+    a_change_brings_the_check_back_js: JS;
+    a_change_brings_the_check_back_js_release: Build { release: true, ..JS };
+    a_change_brings_the_check_back_executable:
+        Build { release: true, executable: true, ..NATIVE };
+    a_change_brings_the_check_back_js_program:
+        Build { release: true, executable: true, ..JS };
+}
+
+/// An answer that one solver gave is not another's: a line rests on what the
+/// solver of the run says, or on an earlier answer of the same one, and
+/// `--check` reads none (D-2669, D-2967).
+// @decisions: D-2558, D-2669, D-2967
+#[test]
+fn an_answer_is_of_one_solver() {
+    let shop = Shop::new(NATIVE, &[]).unwrap();
+    let z3 = shop.dir.path().join("z3");
+    let believes = std::fs::read_to_string(&z3).unwrap();
+    let doubts = believes.replace("echo unsat", "echo unknown");
+    assert_ne!(believes, doubts);
+    let proofs = std::fs::read_to_string(shop.dir.path().join(PROOFS)).unwrap();
+    std::fs::write(&z3, doubts).unwrap();
+    for args in [&["verify", "--check"][..], &["verify"]] {
+        let out = shop.cheby("shop", args);
+        assert_eq!(out.status, Some(1), "{}", out.stderr);
+        assert!(out.stderr.contains("not proved"), "{}", out.stderr);
+    }
+    assert!(!shop.dir.path().join(PROOFS).exists());
+    assert!(shop.checks("another solver", "own"));
+
+    // The first solver writes the file again: a line's hash does not say which
+    // solver answered (D-2558).
+    std::fs::write(&z3, believes).unwrap();
+    let out = shop.cheby("shop", &["verify"]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let again = std::fs::read_to_string(shop.dir.path().join(PROOFS)).unwrap();
+    assert_eq!(again, proofs);
+}
+
+/// The strict level's lines are of one level and target.
+// @decisions: D-2558, D-2883, D-2967
+#[test]
+fn a_strict_line_is_of_its_level_and_target() {
+    let strict = [Edit(
+        MANIFEST,
+        "[verify]\n",
+        "[verify]\nlevel = \"strict\"\ntarget = \"native\"\n",
+    )];
+    table(NATIVE, &strict, STRICT);
+    // They leave nothing out of a build for the other target.
+    if let Some(shop) = Shop::new(JS, &strict) {
+        assert!(shop.checks("another target", "own"));
+    }
+}

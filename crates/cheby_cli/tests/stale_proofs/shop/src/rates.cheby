@@ -1,0 +1,27 @@
+//! Functions that `shop::prices` calls. Their module is not verified, so their
+//! contracts are assumed.
+
+import shop::limits
+
+/// The least of the rates.
+pub fn low(n: Int) -> Int
+  ensures rate => rate >= n as "low"
+{
+  n
+}
+
+/// Whether `n` is a price.
+pub fn is_price(n: Int) -> Bool {
+  above(n, limits::least)
+}
+
+fn above(n: Int, least: Int) -> Bool {
+  n > least
+}
+
+/// The half of `n`.
+pub fn half(n: Int) -> Int
+  requires n > 0 as "half"
+{
+  n / 2
+}
