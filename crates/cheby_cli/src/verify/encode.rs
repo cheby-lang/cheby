@@ -50,8 +50,10 @@ use cheby_types::thir::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+mod compared;
 mod extra;
 mod flows;
+mod locals;
 mod models;
 mod pairs;
 mod parts;
@@ -59,7 +61,10 @@ mod values;
 
 use std::rc::Rc;
 
+pub(crate) use self::compared::{Reach, compared, reach};
+pub(crate) use self::flows::field_tys;
 use self::flows::{Crossing, Flow};
+pub(crate) use self::locals::evaluated;
 use self::models::{Inlined, Passed};
 pub(crate) use self::pairs::{SelfFns, Settled, pair_obligations};
 use super::order;
@@ -414,7 +419,7 @@ enum Logic {
 /// What the encoder knows of the package's functions, computed once.
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
-    /// The recursion group of each function of a verified module.
+    /// The recursion group of each function of the program.
     group: FxHashMap<DefId, usize>,
     groups: Vec<Vec<DefId>>,
     /// The functions that only call themselves, and whose self calls take
@@ -544,10 +549,12 @@ impl Facts {
             refined: flows::refined_targets(program),
             ..Self::default()
         };
-        // The call graph of the verified modules' functions. A function that
-        // another names as a value is called by whatever gets it.
+        // The call graph of the program's functions, those outside the
+        // verified modules included: two that call each other end no more than
+        // one that calls itself (D-3057). A function that another names as a
+        // value is called by whatever gets it.
         let mut nodes: Vec<DefId> = Vec::new();
-        for &module in verified {
+        for (module, _) in program.input.modules().iter() {
             for f in program.module_fns(module) {
                 nodes.push(f.def);
             }
@@ -582,15 +589,12 @@ impl Facts {
             facts.groups.push(defs);
         }
         for &def in &nodes {
-            if let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref())
+            // A call of another function of the group may give the parts back
+            // whole.
+            if facts.is_alone(def)
+                && let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref())
+                && calls_itself(body, def)
                 && structural(program, body, def)
-                // A call of another function of the group may give the parts
-                // back whole.
-                && facts
-                    .group
-                    .get(&def)
-                    .and_then(|&g| facts.groups.get(g))
-                    .is_some_and(|group| group.len() == 1)
             {
                 facts.structural.insert(def);
             }
@@ -608,15 +612,15 @@ impl Facts {
     /// pair of another keeps its checks, without an error (D-2994).
     fn find_contracts(&mut self, program: &Program<'_>, on_self: &[DefId]) {
         let ends = |def: &DefId| {
-            let measured = program.fn_def(*def).and_then(|f| f.body.as_ref());
-            !self.recursive(program, *def)
-                || self.structural.contains(def)
-                || measured.is_some_and(|body| {
-                    matches!(
-                        body.expr(body.value).map(|e| &e.kind),
-                        Some(ExprKind::Contracted { contract, .. }) if contract.decreases.is_some()
-                    )
-                })
+            let body = program.fn_def(*def).and_then(|f| f.body.as_ref());
+            let measured = body.is_some_and(|body| {
+                matches!(
+                    body.expr(body.value).map(|e| &e.kind),
+                    Some(ExprKind::Contracted { contract, .. }) if contract.decreases.is_some()
+                )
+            });
+            (!self.recursive(program, *def) || self.structural.contains(def) || measured)
+                && body.is_none_or(|body| locals::all_end(program, body, true))
         };
         let mut work: Vec<DefId> = on_self.iter().copied().filter(ends).collect();
         for (module, _) in program.input.modules().iter() {
@@ -632,22 +636,10 @@ impl Facts {
                         vec![body.value]
                     }
                     Some(thir::CheckOf::Requires(_) | thir::CheckOf::Checked(_)) => Vec::new(),
-                    // The clauses of an interface hold in its own checks.
-                    Some(thir::CheckOf::Interface { .. }) | None => body
-                        .exprs
-                        .iter()
-                        .filter_map(|e| {
-                            if let ExprKind::Contracted { contract, .. } = &e.kind {
-                                Some(contract)
-                            } else {
-                                None
-                            }
-                        })
-                        .flat_map(|contract| {
-                            let ensures = contract.ensures.iter().map(|c| c.cond);
-                            contract.requires.iter().map(|c| c.cond).chain(ensures)
-                        })
-                        .collect(),
+                    // The clauses of an interface hold in its own checks. What
+                    // a measure calls need not end: its promises are then no
+                    // facts (D-3050).
+                    Some(thir::CheckOf::Interface { .. }) | None => locals::clauses(body, false),
                 };
                 callees_under(body, &roots, &mut work);
             }
@@ -667,6 +659,23 @@ impl Facts {
         }
     }
 
+    /// Whether no other function is in `def`'s recursion group.
+    fn is_alone(&self, def: DefId) -> bool {
+        let group = self.group.get(&def).and_then(|&g| self.groups.get(g));
+        group.is_some_and(|group| group.len() == 1)
+    }
+
+    /// Whether `def`, a function that nothing proves, ends by the shape of its
+    /// arguments, or has no recursion: neither of its own nor through other
+    /// functions, nor in a local function (D-3057).
+    pub(crate) fn ends_by_shape(&self, program: &Program<'_>, def: DefId) -> bool {
+        (!self.recursive(program, def) || self.structural.contains(&def))
+            && program
+                .fn_def(def)
+                .and_then(|f| f.body.as_ref())
+                .is_some_and(|body| locals::all_end(program, body, false))
+    }
+
     /// Whether `def` calls itself, directly or through its group.
     fn recursive(&self, program: &Program<'_>, def: DefId) -> bool {
         let Some(group) = self.group.get(&def).and_then(|&g| self.groups.get(g)) else {
@@ -679,15 +688,15 @@ impl Facts {
                 .is_some_and(|body| calls_itself(body, def))
     }
 
-    /// The recursive functions that only a measure shows to end, and that no
-    /// other function is recursive with: what [`Self::define`] is asked of.
+    /// The recursive functions of the verified modules that only a measure shows
+    /// to end, and that no other function is recursive with: what [`Self::define`] is asked of.
     #[must_use]
     pub(crate) fn measured(&self, program: &Program<'_>) -> Vec<DefId> {
         let mut out: Vec<DefId> = self
             .groups
             .iter()
             .filter_map(|group| match group.as_slice() {
-                [def] => Some(*def),
+                [def] => Some(*def).filter(|def| self.is_verified(def.module)),
                 _ => None,
             })
             .filter(|&def| {
@@ -743,16 +752,17 @@ fn calls_itself(body: &Body, def: DefId) -> bool {
     body.exprs.iter().any(|e| reached(&e.kind).contains(&def))
 }
 
-/// Whether `def`, a function of std, may panic where its contract does not
-/// say so: when its arithmetic may overflow, and no model says where.
-pub(crate) fn may_panic_unsaid(program: &Program<'_>, def: DefId) -> bool {
-    super::std_models::model(&program.path(def)).is_none() && models::may_overflow(program, def)
-}
+/// The function of std that a condition may call and that does not stop for
+/// every function that it is given (D-1611, D-3058).
+const RUNS_ON: &str = "std::function::fixpoint";
 
-/// Whether `body`, the body of `def`, calls `def` not at all, or ends by the
-/// shape of its arguments.
-pub(crate) fn ends_by_shape(program: &Program<'_>, body: &Body, def: DefId) -> bool {
-    !calls_itself(body, def) || structural(program, body, def)
+/// Whether `def`, a function of std, may give no value where its contract does
+/// not say so: when its arithmetic may overflow, and no model says where, or
+/// when it may run for ever.
+pub(crate) fn may_panic_unsaid(program: &Program<'_>, def: DefId) -> bool {
+    let path = program.path(def);
+    path == RUNS_ON
+        || super::std_models::model(&path).is_none() && models::may_overflow(program, def)
 }
 
 /// The functions that an expression gives a generic function or a conversion
@@ -868,15 +878,13 @@ fn named_call(kind: &ExprKind) -> Option<(DefId, Vec<ExprId>)> {
     }
 }
 
-/// The functions that the expressions under `roots` call or pass on.
-pub(crate) fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
-    let mut stack = roots.to_vec();
-    while let Some(id) = stack.pop() {
-        let Some(expr) = body.expr(id) else {
-            continue;
-        };
-        out.extend(reached(&expr.kind));
-        stack.extend(expr.kind.children());
+/// The functions that evaluating `roots` calls or passes on, those that a
+/// local function or a closure named there does included.
+fn callees_under(body: &Body, roots: &[ExprId], out: &mut Vec<DefId>) {
+    for id in evaluated(body, roots) {
+        if let Some(expr) = body.expr(id) {
+            out.extend(reached(&expr.kind));
+        }
     }
 }
 
@@ -900,31 +908,43 @@ fn structural(program: &Program<'_>, body: &Body, def: DefId) -> bool {
         .enumerate()
         .map(|(i, &l)| (l, i))
         .collect();
-    let origins = parts::origins(program, body, &params);
-    // How each self call changes each parameter.
-    let mut calls: Vec<Vec<Change>> = Vec::new();
+    let mut calls: Vec<Vec<ExprId>> = Vec::new();
     for expr in &body.exprs {
         let shown = shown_calls(&expr.kind);
         let shown = shown.into_iter().map(|(of, value)| (of, vec![value]));
-        for (callee, args) in named_call(&expr.kind).into_iter().chain(shown) {
-            if callee != def {
-                continue;
-            }
-            calls.push(
-                args.iter()
-                    .enumerate()
-                    .map(
-                        |(i, &arg)| match parts::part(body, &params, &origins, arg) {
-                            Some((from, false)) if from == i => Change::Same,
-                            Some((from, true)) if from == i => Change::Smaller,
-                            _ => Change::Any,
-                        },
-                    )
-                    .collect(),
-            );
-        }
+        let made = named_call(&expr.kind).into_iter().chain(shown);
+        calls.extend(made.filter(|(of, _)| *of == def).map(|(_, args)| args));
     }
-    !calls.is_empty() && lexicographic(calls, body.params.len())
+    let calls = calls.iter().map(Vec::as_slice).collect();
+    shrinks(program, body, &params, body.params.len(), calls)
+}
+
+/// Whether `calls`, the arguments of each self call of a function of `body`
+/// with `count` parameters, of which `params` have a name, shrink them as
+/// [`structural`] says.
+fn shrinks(
+    program: &Program<'_>,
+    body: &Body,
+    params: &parts::Params,
+    count: usize,
+    calls: Vec<&[ExprId]>,
+) -> bool {
+    let origins = parts::origins(program, body, params);
+    // How each self call changes each parameter.
+    let changes: Vec<Vec<Change>> = calls
+        .into_iter()
+        .map(|args| {
+            args.iter()
+                .enumerate()
+                .map(|(i, &arg)| match parts::part(body, params, &origins, arg) {
+                    Some((from, false)) if from == i => Change::Same,
+                    Some((from, true)) if from == i => Change::Smaller,
+                    Some(_) | None => Change::Any,
+                })
+                .collect()
+        })
+        .collect();
+    !changes.is_empty() && lexicographic(changes, count)
 }
 
 /// How a self call changes a parameter.
@@ -2241,6 +2261,11 @@ impl<'p> Encoder<'p> {
             ExprKind::Block { stmts, tail } => self.block(frame, id, stmts, *tail),
             ExprKind::FnRef { def, ty_args, .. } => {
                 self.handed(*def, span);
+                let given: Vec<Ty> = ty_args
+                    .iter()
+                    .map(|&t| subst(self.program, t, &frame.subst))
+                    .collect();
+                self.compares(*def, &given, span);
                 self.fn_value(frame, *def, ty_args, ty, span)?;
                 self.unknown("fn", ty).map(Some)
             }
@@ -2255,6 +2280,7 @@ impl<'p> Encoder<'p> {
                 params,
                 body,
             } => {
+                self.local_ends(frame, *local, params, *body, span);
                 self.local_fn(frame, *local, params, *body)?;
                 self.nil().map(Some)
             }
@@ -2280,7 +2306,7 @@ impl<'p> Encoder<'p> {
                     .iter()
                     .filter_map(|(_, e)| args.iter().position(|a| a == e))
                     .collect();
-                let declared = flows::field_tys(self.program, *ctor);
+                let declared = field_tys(self.program, *ctor);
                 let shapes = flows::field_shapes(self.program, *ctor);
                 let ty_args = type_args(self.program, ty);
                 let crossing = Crossing {
@@ -2971,14 +2997,6 @@ impl<'p> Encoder<'p> {
     }
 }
 
-/// Whether `==` on a type can reach a function value or a handle (§3.13).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Reach {
-    Never,
-    Maybe,
-    Always,
-}
-
 impl<'p> Encoder<'p> {
     /// A `case`: each arm's value under the condition that it is taken, the
     /// earlier arms' conditions false.
@@ -3580,7 +3598,7 @@ impl<'p> Encoder<'p> {
                 *def == builtin::BYTES
                     || args.iter().any(|&a| self.holds_bytes(a, seen))
                     || program.ctors(*def).into_iter().any(|ctor| {
-                        flows::field_tys(program, ctor)
+                        field_tys(program, ctor)
                             .into_iter()
                             .any(|t| self.holds_bytes(subst(program, t, args), seen))
                     })
@@ -3635,56 +3653,6 @@ impl<'p> Encoder<'p> {
             TyKind::Tuple(elems) => elems.iter().any(|&e| self.holds_float(e, seen)),
             TyKind::Fn { .. } | TyKind::Param(_) | TyKind::Dyn { .. } => true,
             TyKind::Never | TyKind::Error => false,
-        }
-    }
-}
-
-/// Whether `==` on `ty` may reach a function value or a handle.
-pub(crate) fn reach(program: &Program<'_>, ty: Ty, seen: &mut Vec<Ty>) -> Reach {
-    match program.kind(ty) {
-        TyKind::Fn { .. } => Reach::Always,
-        TyKind::Param(_) | TyKind::Dyn { .. } => Reach::Maybe,
-        TyKind::Never | TyKind::Error => Reach::Never,
-        TyKind::Tuple(elems) => elems
-            .iter()
-            .map(|&e| reach(program, e, seen))
-            .max()
-            .unwrap_or(Reach::Never),
-        TyKind::Named { def, args } => {
-            if super::sorts::is_external(program, *def) {
-                return Reach::Always;
-            }
-            if *def == builtin::LIST || *def == builtin::MAP || *def == builtin::SET {
-                let inner = args
-                    .iter()
-                    .map(|&a| reach(program, a, seen))
-                    .max()
-                    .unwrap_or(Reach::Never);
-                return inner.min(Reach::Maybe);
-            }
-            if seen.contains(&ty) {
-                return Reach::Never;
-            }
-            seen.push(ty);
-            let mut out = Reach::Never;
-            for ctor in program.ctors(*def) {
-                if let Some(ItemSig::Ctor(sig)) = program.item(ctor).map(|i| &i.sig) {
-                    let tys: Vec<Ty> = match &sig.fields {
-                        cheby_iface::CtorFields::Unit => Vec::new(),
-                        cheby_iface::CtorFields::Positional(tys) => tys.to_vec(),
-                        cheby_iface::CtorFields::Named(fields) => {
-                            fields.iter().map(|&(_, t)| t).collect()
-                        }
-                    };
-                    for field in tys {
-                        let field = subst(program, field, args);
-                        if reach(program, field, seen) != Reach::Never {
-                            out = Reach::Maybe;
-                        }
-                    }
-                }
-            }
-            out
         }
     }
 }
@@ -3990,33 +3958,60 @@ impl<'p> Encoder<'p> {
         field: &'p thir::UpdateField,
         ty: Ty,
     ) -> Result<Option<String>, Unsupported> {
-        // The type whose field it is, at the end of the path.
-        let step = field.steps().last().and_then(<[_]>::first).copied();
-        let (declared, shapes, ty_args) = step.map_or_else(
-            || (Vec::new(), Vec::new(), Vec::new()),
-            |(ctor, index)| {
-                let at = usize::try_from(index).unwrap_or(usize::MAX);
-                (
-                    flows::field_tys(self.program, ctor)
-                        .get(at)
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    vec![flows::field_shape(self.program, ctor, index)],
-                    if field.inner.is_empty() {
-                        type_args(self.program, ty)
-                    } else {
-                        Vec::new()
-                    },
-                )
-            },
-        );
-        let crossing = Crossing {
+        // The type whose field it is, at the end of the path, with the field of
+        // each of its constructors.
+        let step = field.steps().last().unwrap_or_default();
+        let declared: Vec<Ty> = step
+            .first()
+            .and_then(|&(ctor, index)| {
+                let at = usize::try_from(index).ok()?;
+                field_tys(self.program, ctor).get(at).copied()
+            })
+            .into_iter()
+            .collect();
+        let ty_args = if field.inner.is_empty() {
+            type_args(self.program, ty)
+        } else {
+            Vec::new()
+        };
+        let mut places: Vec<Option<Refine>> = Vec::new();
+        for &(ctor, index) in step {
+            let place = flows::field_shape(self.program, ctor, index);
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        let args = [field.value];
+        if let [_] = places.as_slice() {
+            let crossing = Crossing {
+                declared: &declared,
+                shapes: &places,
+                ty_args: &ty_args,
+            };
+            let values = self.arguments(frame, &args, &[0], &crossing)?;
+            return Ok(values.and_then(|v| v.into_iter().next()).map(|(v, _)| v));
+        }
+        // The constructors write the field's function type with other refined
+        // aliases, and the value goes to any of them: it is proved without what
+        // one of them says, and then crosses each (D-3058).
+        let plain = Crossing {
             declared: &declared,
-            shapes: &shapes,
+            shapes: &[],
             ty_args: &ty_args,
         };
-        let values = self.arguments(frame, &[field.value], &[0], &crossing)?;
+        let values = self.arguments(frame, &args, &[0], &plain)?;
+        let flow = self.flow(frame, field.value);
+        let proved = flows::written_function(frame.body, field.value)
+            .then(|| self.closure_flows(&plain, 0, &[]))
+            .flatten();
+        let (flows, proved) = ([flow], [proved]);
+        for place in places.into_iter().flatten() {
+            let crossing = Crossing {
+                shapes: &[Some(place)],
+                ..plain
+            };
+            self.cross(frame, &crossing, &args, &flows, &proved, &[]);
+        }
         Ok(values.and_then(|v| v.into_iter().next()).map(|(v, _)| v))
     }
 
@@ -4051,7 +4046,7 @@ impl<'p> Encoder<'p> {
                     .collect(),
             ),
             Callee::Ctor { ctor, .. } => (
-                flows::field_tys(program, *ctor),
+                field_tys(program, *ctor),
                 flows::field_shapes(program, *ctor),
                 type_args(program, ty),
             ),
@@ -4109,6 +4104,9 @@ impl<'p> Encoder<'p> {
         let model = self.model(def).filter(|_| !self.is_higher_order(def));
         if outside && model.is_none() {
             self.assume_no_overflow(def);
+        }
+        if model != Some(Model::Body) {
+            self.compares(def, ty_args, span);
         }
         if ret == Ty::NEVER {
             return Ok(None);
@@ -4172,9 +4170,37 @@ impl<'p> Encoder<'p> {
             if let Some(pred) = self.valid_pred(ret) {
                 self.meets_type(&app(&pred, std::slice::from_ref(&result)), ret);
             }
-            self.assume_ensures(def, ty_args, &arg_terms, &result, ret, outside);
+            self.assume_ensures(def, ty_args, &arg_terms, &result, ret);
         }
         Ok(Some(result))
+    }
+
+    /// Where the value of a call of `def`, a function of std, is needed, the
+    /// obligation that it neither compares nor hashes a function value or a
+    /// handle (D-3058). A body that is read states it at its own `==`.
+    fn compares(&mut self, def: DefId, ty_args: &[Ty], span: Span) {
+        let program = self.program;
+        if self.def_depth > 0
+            || !self.needs_value()
+            || !program.is_std(def)
+            || self.facts_of.is_verified(def.module)
+            || !compared(program, def, ty_args)
+        {
+            return;
+        }
+        let name = program.path(def);
+        self.obligation(
+            Kind::Equality,
+            Err(Unsupported(format!(
+                "`{name}` compares or hashes values that may hold a function value or a handle"
+            ))),
+            span,
+            format!(
+                "`{name}` in `{}` may compare or hash a function value or a handle",
+                self.short()
+            ),
+            "the values that it compares are given here".to_owned(),
+        );
     }
 
     /// Proves the precondition of `def` at a call with `args`, then assumes
@@ -4250,7 +4276,6 @@ impl<'p> Encoder<'p> {
         args: &[String],
         result: &str,
         ret: Ty,
-        outside: bool,
     ) {
         let program = self.program;
         let Some((body, contract)) = program.ensures_of(def) else {
@@ -4281,9 +4306,38 @@ impl<'p> Encoder<'p> {
         for holds in facts {
             self.promise(&holds);
         }
-        if used && outside {
-            self.assumed.insert(program.path(def));
+        if used {
+            self.rests_on_contract(def);
         }
+    }
+
+    /// Records for the report that a proof took the contract of `def`, when
+    /// nothing proves it: the function is not verified, or an `@external`
+    /// stands for its body on a target that the proof is for. The proof of the
+    /// body then says nothing of what runs there, and that build keeps the
+    /// checks of the result (D-2904, D-3059).
+    fn rests_on_contract(&mut self, def: DefId) {
+        let program = self.program;
+        let path = program.path(def);
+        if !self.facts_of.is_verified(def.module) {
+            self.assumed.insert(format!("`{path}`"));
+            return;
+        }
+        let foreign = program.fn_def(def).map_or((false, false), |f| {
+            (f.native_external.is_some(), f.js_external.is_some())
+        });
+        let (native, js) = match self.level {
+            Level::First => foreign,
+            Level::Strict(Target::Native) => (foreign.0, false),
+            Level::Strict(Target::Js) => (false, foreign.1),
+        };
+        let on = match (native, js) {
+            (false, false) => return,
+            (true, false) => "on native",
+            (false, true) => "on js",
+            (true, true) => "on native and js",
+        };
+        self.assumed.insert(format!("`{path}` {on}"));
     }
 
     /// The obligation, never proved, that the recursion ends although
@@ -4662,7 +4716,6 @@ impl<'p> Encoder<'p> {
         // included, only when it does not call itself or its recursion is
         // structural (D-2351, D-2845).
         let verified = self.facts_of.verified.contains(&def.module);
-        let own_body = program.fn_def(def).and_then(|f| f.body.as_ref());
         // Where a run is what shows that the recursion ends, the definition
         // holds for the arguments that a run can have.
         let ends = self.facts_of.defined.get(&def).copied();
@@ -4677,23 +4730,13 @@ impl<'p> Encoder<'p> {
                 ranges.push(self.valid_pred(param));
             }
         }
-        let (alone, recursive, terminates) = if verified {
-            let recursive = self.facts_of.recursive(program, def);
-            let alone = self
-                .facts_of
-                .group
-                .get(&def)
-                .and_then(|&g| self.facts_of.groups.get(g))
-                .is_some_and(|group| group.len() == 1);
-            let terminates =
-                !recursive || self.facts_of.structural.contains(&def) || ends.is_some();
-            (alone, recursive, terminates)
+        let recursive = self.facts_of.recursive(program, def);
+        let terminates = if verified {
+            !recursive || self.facts_of.structural.contains(&def) || ends.is_some()
         } else {
-            let recursive = own_body.is_some_and(|body| calls_itself(body, def));
-            let terminates = own_body.is_some_and(|body| ends_by_shape(program, body, def));
-            (true, recursive, terminates)
+            self.facts_of.ends_by_shape(program, def)
         };
-        let definable = alone && terminates;
+        let definable = self.facts_of.is_alone(def) && terminates;
         if definable && let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
             self.logic.insert(name.clone(), Logic::Defining);
             self.defining.push(name.clone());
@@ -5043,6 +5086,48 @@ impl<'p> Encoder<'p> {
             }
         }
         self.bind_pat(frame, &param.pat, value, ty)
+    }
+
+    /// The rule for a recursive local function that a condition runs: one
+    /// written in a clause or named there, and one of a function that a
+    /// condition calls. Its `ensures` clauses are proved of the calls that
+    /// return, so where nothing says that they do, they may be false (D-3057).
+    fn local_ends(
+        &mut self,
+        frame: &Frame<'p>,
+        local: LocalId,
+        params: &[thir::Param],
+        inner: ExprId,
+        span: Span,
+    ) {
+        // What a body of std that is read in place of a call does is std's.
+        if self.def_depth > 0 || self.inlined.is_some() {
+            return;
+        }
+        let body = frame.body;
+        let measured = matches!(
+            body.expr(inner).map(|e| &e.kind),
+            Some(ExprKind::Contracted { contract, .. }) if contract.decreases.is_some()
+        );
+        let in_condition = || {
+            self.facts_of.in_contracts.contains(&self.function)
+                || evaluated(body, &locals::clauses(body, true)).contains(&inner)
+        };
+        if measured
+            || locals::ends_by_shape(self.program, body, local, params, inner)
+            || !in_condition()
+        {
+            return;
+        }
+        let name = body.local(local).map_or("?", |l| self.program.text(l.name));
+        self.rule(
+            span,
+            format!(
+                "`{name}` runs in a contract, so it must terminate, and its recursion needs a \
+                 `decreases` clause"
+            ),
+            "a recursive local function without a measure".to_owned(),
+        );
     }
 
     /// A local function: its body is proved where it is written, as a

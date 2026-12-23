@@ -969,6 +969,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3053 | F21: a function whose clause needs what is not proved gets no line |
 | D-3054 | F21: a table says what stands behind each fact of a proof at each level of checks |
 | D-3055 | F21: the prover's encoding stays version 6 |
+| D-3056 | F21: an update of a field path counts as a construction of each record on its way |
+| D-3057 | F21: a recursive local function that a contract reaches must end, and so must unverified functions that call each other |
+| D-3058 | F21: a walk over the checked tree lists the forms it reads, and a test puts every form in a clause |
+| D-3059 | F21: the report names a verified function that foreign code replaces on a target |
 
 ## Open questions
 

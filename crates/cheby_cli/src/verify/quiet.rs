@@ -15,7 +15,7 @@ use cheby_resolve::LocalId;
 use cheby_types::checks::self_call;
 use cheby_types::thir::{
     self, BinOpKind, Body, Callee, Check, Contract, Dict, Expr, ExprId, ExprKind, Lit, OpImpl,
-    Refined, Stmt,
+    Refined, Stmt, UpdateField,
 };
 
 use super::encode::{self, Condition, Facts, Level, Reach};
@@ -274,7 +274,7 @@ impl<'a, 'p> Walk<'a, 'p> {
                 self.breaks(def);
             }
         } else {
-            if !encode::ends_by_shape(self.program, body, def) {
+            if !self.facts.ends_by_shape(program, def) {
                 self.unverified.insert(def);
             }
             // Its `ensures` clauses are assumed elsewhere because the build
@@ -321,22 +321,17 @@ impl<'a, 'p> Walk<'a, 'p> {
         verified: bool,
         on_self: Option<&BTreeMap<&'static str, DefId>>,
     ) {
-        let mut locals = Vec::new();
-        let mut stack = roots.to_vec();
-        while let Some(id) = stack.pop() {
+        for id in encode::evaluated(body, roots) {
             let Some(expr) = body.expr(id) else {
                 continue;
             };
-            // A local function that is written outside the condition.
+            // A local function may be written outside the condition, and what
+            // it states is then the function's around it.
             if let ExprKind::Local(local) | ExprKind::SelfRef { local } = &expr.kind
-                && !locals.contains(local)
-                && let Some(inner) = local_body(body, *local)
+                && verified
+                && is_local_fn(body, *local)
             {
-                locals.push(*local);
-                stack.push(inner);
-                if verified {
-                    self.verified.insert(of);
-                }
+                self.verified.insert(of);
             }
             if let Some(fns) = on_self
                 && let Some(f) = self_call(&expr.kind)
@@ -345,13 +340,17 @@ impl<'a, 'p> Walk<'a, 'p> {
                 if let Some(&def) = fns.get(name) {
                     self.condition(Condition::Requires(def));
                     self.function(def);
-                    stack.extend(expr.kind.children());
                     continue;
                 }
             }
             if let Some(def) = encode::named(&expr.kind) {
                 self.condition(Condition::Requires(def));
                 self.function(def);
+            }
+            // A call that `@std_call_site` redirects makes the checks of the
+            // function that is written (D-2787).
+            if let Some(site) = body.call_sites.iter().find(|s| s.call == id) {
+                self.condition(Condition::Requires(site.written));
             }
             for def in encode::given_fns(&expr.kind) {
                 // Comparing and writing a value of std panics nowhere. What a
@@ -372,14 +371,14 @@ impl<'a, 'p> Walk<'a, 'p> {
             {
                 self.unverified.insert(of);
                 self.broken.insert(iface_call(&expr.kind).unwrap_or(of));
-            } else if !verified && self.may_panic(body, &expr.kind) {
+            } else if !verified && self.may_panic(body, id, &expr.kind) {
                 self.unverified.insert(of);
             }
-            stack.extend(expr.kind.children());
         }
     }
 
-    /// The constructors whose checks evaluating `kind` itself makes.
+    /// The constructors whose checks evaluating `kind` itself makes. An update
+    /// of a field path builds the value of each step again (D-2894, D-3056).
     fn built(&self, body: &Body, kind: &ExprKind) -> Vec<DefId> {
         if let ExprKind::Ctor { ctor, .. }
         | ExprKind::Record { ctor, .. }
@@ -390,13 +389,21 @@ impl<'a, 'p> Walk<'a, 'p> {
         {
             return vec![*ctor];
         }
-        if let ExprKind::RecordUpdate { base, .. } = kind
-            && let Some(base) = body.expr(*base)
+        let ExprKind::RecordUpdate { base, fields } = kind else {
+            return Vec::new();
+        };
+        let mut out: Vec<DefId> = fields
+            .iter()
+            .flat_map(UpdateField::steps)
+            .flatten()
+            .map(|&(ctor, _)| ctor)
+            .collect();
+        if let Some(base) = body.expr(*base)
             && let TyKind::Named { def, .. } = self.program.kind(base.ty)
         {
-            return self.program.ctors(*def);
+            out.extend(self.program.ctors(*def));
         }
-        Vec::new()
+        out
     }
 
     /// Whether `expr` calls, or gives another function to call, a function
@@ -426,10 +433,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             return false;
         }
         if let ExprKind::Local(used) = &expr.kind {
-            return !body
-                .exprs
-                .iter()
-                .any(|e| matches!(&e.kind, ExprKind::LocalFn { local, .. } if local == used));
+            return !is_local_fn(body, *used);
         }
         !matches!(
             &expr.kind,
@@ -482,7 +486,7 @@ impl<'a, 'p> Walk<'a, 'p> {
                         || contract.params.iter().flatten().any(refines)
                         || contract.ret.as_ref().is_some_and(refines))
             }
-            ExprKind::Refined { check, .. } => check.shape.checks_value(),
+            ExprKind::Refined { check, .. } => refines(check),
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Ctor { .. }
@@ -503,43 +507,75 @@ impl<'a, 'p> Walk<'a, 'p> {
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
             | ExprKind::CallSite(_)
-            | ExprKind::Error
-            | _ => false,
+            | ExprKind::Error => false,
+            // A kind added since may make any check (D-3058).
+            _ => true,
         }
     }
 
     /// Whether evaluating `kind` itself may panic for another reason, where
     /// nothing is proved of it.
-    fn may_panic(&self, body: &Body, kind: &ExprKind) -> bool {
+    fn may_panic(&self, body: &Body, id: ExprId, kind: &ExprKind) -> bool {
         let ty = |id: ExprId| body.expr(id).map_or(Ty::ERROR, |e| e.ty);
-        if let ExprKind::Call { callee, .. }
-        | ExprKind::Binary {
-            imp: OpImpl::Call(callee),
-            ..
-        }
-        | ExprKind::Neg {
-            imp: OpImpl::Call(callee),
-            ..
-        } = kind
-        {
-            return matches!(callee, Callee::Fn { def, .. } if self.program.asks(*def));
-        }
-        if let ExprKind::FnRef { def, .. } = kind {
+        match kind {
+            ExprKind::Call { callee, .. }
+            | ExprKind::Binary {
+                imp: OpImpl::Call(callee),
+                ..
+            }
+            | ExprKind::Neg {
+                imp: OpImpl::Call(callee),
+                ..
+            } => {
+                let site = body.call_sites.iter().find(|s| s.call == id);
+                let panics = if let Callee::Fn { def, ty_args, .. } = callee {
+                    self.program.asks(*def) || self.compares(*def, ty_args)
+                } else {
+                    false
+                };
+                panics || site.is_some_and(|site| self.program.asks(site.written))
+            }
             // The value checks the clauses at each call (D-2950).
-            return self.program.asks(*def);
-        }
-        if let ExprKind::Binary { op, lhs, rhs, .. } = kind {
-            return self.operator_may_panic(*op, ty(*lhs), body.expr(*rhs).map(|e| &e.kind));
-        }
-        if let ExprKind::Neg { operand, .. } = kind {
-            return self.overflows(ty(*operand));
-        }
-        if let ExprKind::Block { stmts, .. } = kind {
-            return stmts
+            ExprKind::FnRef { def, ty_args, .. } => {
+                self.program.asks(*def) || self.compares(*def, ty_args)
+            }
+            ExprKind::Binary { op, lhs, rhs, .. } => {
+                self.operator_may_panic(*op, ty(*lhs), body.expr(*rhs).map(|e| &e.kind))
+            }
+            ExprKind::Neg { operand, .. } => self.overflows(ty(*operand)),
+            ExprKind::Block { stmts, .. } => stmts
                 .iter()
-                .any(|s| matches!(s, Stmt::Assert { .. } | Stmt::LetAssert { .. }));
+                .any(|s| !matches!(s, Stmt::Let { .. } | Stmt::Expr(_))),
+            ExprKind::Lit(_)
+            | ExprKind::Local(_)
+            | ExprKind::Ctor { .. }
+            | ExprKind::ConstRef { .. }
+            | ExprKind::Closure { .. }
+            | ExprKind::LocalFn { .. }
+            | ExprKind::SelfRef { .. }
+            | ExprKind::Case { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Record { .. }
+            | ExprKind::RecordUpdate { .. }
+            | ExprKind::Tuple(_)
+            | ExprKind::List { .. }
+            | ExprKind::Not(_)
+            | ExprKind::Interpolate { .. }
+            | ExprKind::DynCoerce { .. }
+            | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
+            | ExprKind::CallSite(_)
+            | ExprKind::Error => false,
+            // A kind added since may panic for all that is known (D-3058).
+            ExprKind::Panic { .. } | _ => true,
         }
-        matches!(kind, ExprKind::Panic { .. })
+    }
+
+    /// Whether `def`, called at `ty_args`, is a function of std that may compare
+    /// or hash a function value or a handle (D-3058). The walk sees the
+    /// operators of any other function.
+    fn compares(&self, def: DefId, ty_args: &[Ty]) -> bool {
+        self.program.is_std(def) && encode::compared(self.program, def, ty_args)
     }
 
     /// [`Self::may_panic`] for the built-in operator `op` on values of `ty`,
@@ -593,20 +629,11 @@ fn iface_call(kind: &ExprKind) -> Option<DefId> {
     None
 }
 
-/// The body of the local function `local` of `body`.
-fn local_body(body: &Body, local: LocalId) -> Option<ExprId> {
-    body.exprs.iter().find_map(|e| {
-        if let ExprKind::LocalFn {
-            local: named,
-            body: inner,
-            ..
-        } = &e.kind
-            && *named == local
-        {
-            return Some(*inner);
-        }
-        None
-    })
+/// Whether `local` is a local function of `body`.
+fn is_local_fn(body: &Body, local: LocalId) -> bool {
+    body.exprs
+        .iter()
+        .any(|e| matches!(&e.kind, ExprKind::LocalFn { local: named, .. } if *named == local))
 }
 
 fn is_float(ty: Ty) -> bool {

@@ -970,7 +970,7 @@ fn strip(shape: Option<&Refine>) -> Option<&Refine> {
 }
 
 /// The declared types of the fields of `ctor`.
-pub(super) fn field_tys(program: &Program<'_>, ctor: DefId) -> Vec<Ty> {
+pub(crate) fn field_tys(program: &Program<'_>, ctor: DefId) -> Vec<Ty> {
     match program.item(ctor).map(|i| &i.sig) {
         Some(ItemSig::Ctor(sig)) => match &sig.fields {
             cheby_iface::CtorFields::Unit => Vec::new(),

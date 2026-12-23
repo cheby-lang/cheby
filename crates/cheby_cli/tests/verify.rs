@@ -685,6 +685,68 @@ fn main() {
     assert!(stdout.contains("\n  let _ = wrong(None)\n"), "{stdout}");
 }
 
+/// A verified function that an `@external` replaces on one target keeps its
+/// `ensures` there, so what others take from it is assumed there, and the
+/// report says so (D-3059).
+// @decisions: D-2349, D-3059
+#[test]
+fn a_contract_that_foreign_code_keeps_is_assumed_on_its_target() {
+    let main = "//! Foreign code in place of a body.
+
+@external(js, \"./code.mjs\", \"two\")
+fn same(n: Int) -> Int
+  ensures r => r == n
+{
+  n
+}
+
+/// Nothing is taken from it.
+@external(js, \"./code.mjs\", \"two\")
+fn silent(n: Int) -> Int {
+  n
+}
+
+fn one() -> Int
+  ensures r => r == 1
+{
+  let r = same(1)
+  r
+}
+
+fn main() {
+  let _ = one()
+  let _ = silent(1)
+}
+";
+    let foreign = "capabilities = [\"foreign\"]\n";
+    let assumed = |table: &str| {
+        let table = format!("{foreign}{VERIFIED}{table}");
+        let package = package(
+            &table,
+            &[
+                ("main.cheby", main),
+                ("code.mjs", "export const two = () => 2n;\n"),
+            ],
+        );
+        let (status, stdout, stderr) = prove(&package)?;
+        assert_eq!((status, stderr.as_str()), (Some(0), ""), "{stdout}");
+        let lines = package.text("cheby.proofs");
+        assert!(lines.contains("app::one ensures #1 "), "{lines}");
+        let said = stdout
+            .lines()
+            .find(|line| line.starts_with("assumed the contracts of "));
+        Some(said.map(str::to_owned))
+    };
+    let Some(first) = assumed("") else {
+        return;
+    };
+    let on_js = "assumed the contracts of `app::same` on js";
+    assert_eq!(first.as_deref(), Some(on_js));
+    let strict = |target: &str| assumed(&format!("level = \"strict\"\ntarget = \"{target}\"\n"));
+    assert_eq!(strict("js").flatten().as_deref(), Some(on_js));
+    assert_eq!(strict("native"), Some(None));
+}
+
 /// Values that break an obligation only through a value the prover does
 /// not model are no disproof, and a counterexample is confirmed before it
 /// is printed (D-2852, D-2845).

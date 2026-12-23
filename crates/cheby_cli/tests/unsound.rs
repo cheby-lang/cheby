@@ -1,7 +1,7 @@
 //! Programs that once made `cheby verify` prove what is not so, or that come
 //! close to one that did, each beside a true program that must stay proved
 //! (D-2960 to D-2964, D-3000 to D-3006, D-3023, D-3030 to D-3035, D-3050 to
-//! D-3054).
+//! D-3054, D-3056 to D-3058).
 //!
 //! A program is a file of `unsound/`, the module `app`, whose parts after a
 //! line `// module: NAME` are modules that are not verified, or that are with
@@ -25,6 +25,7 @@
     reason = "test helpers: a failed step fails the test"
 )]
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -76,16 +77,16 @@ fn said<'a>(text: &'a str, word: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Proves and runs the program `name`.
+/// Proves and runs the program `name`, which has a wrong clause.
 fn check(name: &str) {
-    let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
-        return;
-    };
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/unsound");
     let text = std::fs::read_to_string(path.join(format!("{name}.cheby"))).unwrap();
-    let dir = FreshDir::create("unsound").unwrap();
-    let cache = FreshDir::create("unsound-cache").unwrap();
-    let root = dir.path();
+    check_program(name, &text, Some(1));
+}
+
+/// Writes the package that `text` describes to `root`, all but `main.cheby`,
+/// whose text it returns.
+fn write_program<'a>(root: &Path, text: &'a str) -> &'a str {
     std::fs::create_dir_all(root.join("src")).unwrap();
     let mut parts = text.split("// module: ");
     let main = parts.next().unwrap();
@@ -101,23 +102,37 @@ fn check(name: &str) {
     let manifest = format!(
         "name = \"app\"\nversion = \"0.1.0\"\n\n[verify]\nmodules = [{}]\n{}\n",
         verified.join(", "),
-        said(&text, "verify").join("\n")
+        said(text, "verify").join("\n")
     );
     std::fs::write(root.join("cheby.toml"), manifest).unwrap();
+    main
+}
+
+/// Proves and runs the program `text`. `status` is what `cheby verify` must
+/// exit with, when that says something.
+fn check_program(name: &str, text: &str, status: Option<i32>) {
+    let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
+        return;
+    };
+    let dir = FreshDir::create("unsound").unwrap();
+    let cache = FreshDir::create("unsound-cache").unwrap();
+    let root = dir.path();
+    let main = write_program(root, text);
     // No clause and no call names `main`, so no line rests on what it runs.
     let runs = |expr: &str| {
         std::fs::write(root.join("src/main.cheby"), main.replace("RUN", expr)).unwrap();
     };
-    let all = said(&text, "run");
+    let all = said(text, "run");
     runs(all.first().unwrap());
 
     let out = cheby(root, cache.path(), &["verify"], Some(&z3));
     let report = format!("{}\n{}", out.stderr, out.stdout);
-    assert_eq!(
-        out.status,
-        Some(1),
-        "{name}: a wrong clause is proved\n{report}"
-    );
+    if status.is_some() {
+        assert_eq!(
+            out.status, status,
+            "{name}: a wrong clause is proved\n{report}"
+        );
+    }
     assert!(out.stdout.starts_with("verify `app`"), "{name}: {report}");
     let file = root.join("cheby.proofs");
     let lines = std::fs::read_to_string(&file).unwrap_or_default();
@@ -127,7 +142,7 @@ fn check(name: &str) {
             || report.contains(&format!("the measure of `{function}` may not decrease"))
             || function == "outer" && report.contains("the measure of `inner`")
     };
-    for place in said(&text, "unproved") {
+    for place in said(text, "unproved") {
         if let Some((function, _)) = place.split_once(" decreases ") {
             let (_, function) = function.rsplit_once("::").unwrap();
             assert!(
@@ -138,13 +153,13 @@ fn check(name: &str) {
             assert!(!has(place), "{name}: {place} is proved\n{lines}\n{report}");
         }
     }
-    for said_so in said(&text, "reported") {
+    for said_so in said(text, "reported") {
         assert!(report.contains(said_so), "{name}: {said_so}\n{report}");
     }
-    for said_so in said(&text, "not reported") {
+    for said_so in said(text, "not reported") {
         assert!(!report.contains(said_so), "{name}: {said_so}\n{report}");
     }
-    for place in said(&text, "proved") {
+    for place in said(text, "proved") {
         assert!(
             has(place),
             "{name}: {place} is not proved\n{lines}\n{report}"
@@ -168,6 +183,132 @@ fn check(name: &str) {
     }
 }
 
+/// A function of `forms.cheby`.
+struct Form<'a> {
+    /// The variants of the checked tree that it is said to use.
+    uses: Vec<&'a str>,
+    /// What is said of it: `form`, `quiet`, `inside` or `refused`.
+    word: &'a str,
+    name: &'a str,
+    /// The lines of its body, all but the last, which is `r`.
+    body: &'a str,
+}
+
+/// The items of `forms.cheby` that its forms use, and the forms.
+fn forms(text: &str) -> (&str, Vec<Form<'_>>) {
+    let at = text.find("\n// form: ").unwrap();
+    let (shared, rest) = text.split_at(at);
+    let (_, shared) = shared.split_once("\n\n").unwrap();
+    let forms = rest
+        .split("\n// ")
+        .skip(1)
+        .map(|part| {
+            let (head, function) = part.split_once('\n').unwrap();
+            let (word, uses) = head.split_once(": ").unwrap();
+            let (name, body) = function
+                .strip_prefix("fn ")
+                .unwrap()
+                .split_once("(n: Int) -> Int {\n")
+                .unwrap();
+            Form {
+                uses: uses.split(", ").collect(),
+                word,
+                name,
+                body: body.trim_end().strip_suffix("  r\n}").unwrap(),
+            }
+        })
+        .collect();
+    (shared, forms)
+}
+
+/// How a clause of the verified module `ver` uses a form.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    /// It calls a function of a module that is not verified.
+    Calls,
+    /// It calls a function of a verified module.
+    CallsVerified,
+    /// It has the form's own lines.
+    Holds,
+}
+
+/// Puts each form in a clause that is true of whatever the form gives, so only
+/// what may keep the form from giving a value keeps the check.
+fn check_forms(name: &str, how: Use) {
+    let program = forms_program(how, |form| form.word != "refused");
+    check_program(name, &program, None);
+}
+
+/// The program of the forms that `pick` takes, as [`check_program`] reads it.
+fn forms_program(how: Use, pick: fn(&Form<'_>) -> bool) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/forms.cheby");
+    let text = std::fs::read_to_string(path).unwrap();
+    let (shared, forms) = forms(&text);
+    let imports: Vec<&str> = shared
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with("import "))
+        .collect();
+    let items: Vec<&str> = shared
+        .lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix("pub ").unwrap_or(line);
+            let line = line.strip_prefix("exposed ").unwrap_or(line);
+            let (word, rest) = line.split_once(' ')?;
+            matches!(word, "type" | "interface" | "const" | "fn").then(|| {
+                rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+            })?
+        })
+        .collect();
+    let mut program = String::new();
+    let mut ver = String::new();
+    let mut base = shared.to_owned();
+    for form in forms.iter().filter(|form| pick(form)) {
+        let Form { name, body, .. } = form;
+        let word = if form.word == "quiet" || form.word == "inside" && how != Use::Calls {
+            "proved"
+        } else {
+            "unproved"
+        };
+        writeln!(program, "// {word}: app::ver::{name} ensures #1").unwrap();
+        let clause = if how == Use::Holds {
+            format!("{{\n{body}  r == 0 || True\n}}")
+        } else {
+            writeln!(base, "\nfn {name}(n: Int) -> Int {{\n{body}  r\n}}").unwrap();
+            format!("base::{name}(n) == 0 || True")
+        };
+        writeln!(
+            ver,
+            "\nfn {name}(n: Int) -> Int\n  ensures _ => {clause}\n{{\n  n\n}}"
+        )
+        .unwrap();
+    }
+    // One run of each kind of panic: a check that stays is the one that a build
+    // without proofs has.
+    for name in ["build_record", "update_path", "by_name", "hashes_function"] {
+        writeln!(program, "// run: ver::{name}(-1)").unwrap();
+    }
+    program.push_str(
+        "// run: ver::quiet_updates(-1)\n\nimport std::io\n\nimport app::ver\n\n\
+         fn main() {\n  let n = RUN\n  io::println(\"{n}\")\n}\n",
+    );
+    let verified = if how == Use::CallsVerified {
+        " (verified)"
+    } else {
+        ""
+    };
+    write!(program, "// module: base{verified}\n{base}").unwrap();
+    program.push_str("// module: ver (verified)\n");
+    if how == Use::Holds {
+        program.push_str(&imports.join("\n"));
+        writeln!(program, "\nimport app::base::{{{}}}", items.join(", ")).unwrap();
+    } else {
+        program.push_str("import app::base\n");
+    }
+    program.push_str(&ver);
+    program
+}
+
 macro_rules! programs {
     ($($(#[$doc:meta])* $name:ident)*) => {
         $($(#[$doc])*
@@ -176,6 +317,7 @@ macro_rules! programs {
         // @decisions: D-2577, D-2994, D-2995, D-2996, D-2999
         // @decisions: D-3030, D-3031, D-3032, D-3033, D-3034, D-3035
         // @decisions: D-3050, D-3051, D-3052, D-3053, D-3054
+        // @decisions: D-3056, D-3057, D-3058
         #[test]
         #[cfg_attr(
             windows,
@@ -199,6 +341,81 @@ macro_rules! programs {
             assert_eq!(files, names);
         }
     };
+}
+
+// @decisions: D-3056, D-3057, D-3058
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn forms_that_a_clause_calls() {
+    check_forms("forms_that_a_clause_calls", Use::Calls);
+}
+
+// @decisions: D-3056, D-3057, D-3058
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn verified_forms_that_a_clause_calls() {
+    check_forms("verified_forms_that_a_clause_calls", Use::CallsVerified);
+}
+
+// @decisions: D-3056, D-3057, D-3058
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn forms_in_a_clause() {
+    check_forms("forms_in_a_clause", Use::Holds);
+}
+
+/// The forms that no clause may use, whose calls the walks need not follow.
+// @decisions: D-2557, D-3058
+#[test]
+fn forms_that_no_clause_may_use() {
+    for how in [Use::Calls, Use::Holds] {
+        let program = forms_program(how, |form| form.word == "refused");
+        let dir = FreshDir::create("unsound").unwrap();
+        let cache = FreshDir::create("unsound-cache").unwrap();
+        let main = write_program(dir.path(), &program);
+        let main = main.replace("RUN", "ver::by_field(1)");
+        std::fs::write(dir.path().join("src/main.cheby"), main).unwrap();
+        let out = cheby(dir.path(), cache.path(), &["check"], None);
+        let refused = out.stderr.matches("error[E0089]").count();
+        let errors = out.stderr.matches("error[").count();
+        assert_eq!((refused, errors), (4, 4), "{}", out.stderr);
+    }
+}
+
+/// A form that is added to the checked tree needs a function in
+/// `forms.cheby` (D-3058).
+#[test]
+fn every_form_is_in_a_clause() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tree = std::fs::read_to_string(root.join("../cheby_types/src/thir.rs")).unwrap();
+    let text = std::fs::read_to_string(root.join("tests/forms.cheby")).unwrap();
+    let (_, forms) = forms(&text);
+    let used: Vec<&str> = forms.iter().flat_map(|f| f.uses.iter().copied()).collect();
+    for name in ["ExprKind", "Stmt", "PatKind", "Callee"] {
+        let (_, variants) = tree.split_once(&format!("pub enum {name} {{\n")).unwrap();
+        let (variants, _) = variants.split_once("\n}").unwrap();
+        for variant in variants.lines().filter_map(|line| {
+            let line = line.strip_prefix("    ")?;
+            line.starts_with(|c: char| c.is_ascii_uppercase())
+                .then(|| line.split(|c: char| !c.is_alphanumeric()).next())?
+        }) {
+            // A call site is a string or a number that the compiler writes,
+            // and an error is in no body that is checked.
+            assert!(
+                matches!(variant, "CallSite" | "Error") || used.contains(&variant),
+                "`{name}::{variant}` is in no function of forms.cheby"
+            );
+        }
+    }
 }
 
 programs! {
@@ -234,4 +451,9 @@ programs! {
     promises_left_out
     promises_by_other_ways
     closures_by_name
+    updates_of_paths
+    local_recursion
+    recursion_outside
+    functions_in_variants
+    compared_functions
 }
