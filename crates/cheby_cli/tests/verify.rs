@@ -2095,6 +2095,10 @@ fn expect_clauses_checked(package: &Package) {
         &["run", "--target", "js"],
         &["run", "--target", "js", "--release"],
     ] {
+        // JavaScript output needs `std::digest`, on Windows from M6 (D-2130).
+        if cfg!(windows) && args.contains(&"js") {
+            continue;
+        }
         let out = package.cheby(args, &[], None);
         assert_eq!(out.status, Some(0), "{args:?}: {}", out.stderr);
         assert_eq!(out.stdout, expected, "{args:?}");
