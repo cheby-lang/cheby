@@ -1,0 +1,22 @@
+# The decisions that the spec cites and whose test comes with a package of
+# M6 that is not built yet, each with the package's name in
+# `docs/plan/m6-v1.md` (D-2981). `cargo xtask coverage` fails when an entry
+# is out of order, is not an entry of the decision log, is not cited in the
+# spec, is named by a test or stands in `untestable.toml`, and when the plan
+# has no such package or its `Status` section says that it is done, with a
+# sentence that starts as `F19 is done:` or `F19 and F20 are done:`. A new
+# decision gets a line only when its package brings the test.
+
+D-2475 = "L5"
+D-2476 = "L6"
+D-2477 = "L5"
+D-2479 = "W10"
+D-2480 = "D4"
+D-2481 = "D6"
+D-2491 = "L7"
+D-2569 = "L5"
+D-2570 = "L5"
+D-2577 = "F19"
+D-2578 = "F20"
+D-2579 = "F20"
+D-2672 = "F22"

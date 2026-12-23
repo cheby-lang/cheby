@@ -1213,6 +1213,7 @@ mod tests {
         );
     }
 
+    // @decisions: D-559
     #[test]
     fn type_keys_match_mirs_encoding() {
         let mut h = SipHasher13::new_with_keys(0, 0);

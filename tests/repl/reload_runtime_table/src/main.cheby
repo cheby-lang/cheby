@@ -1,0 +1,6 @@
+//! A package whose `[runtime]` table gives each REPL entry a stack of 1 MiB, for
+//! the `reload_runtime_table` transcript, which changes the table.
+
+fn main() {
+  Nil
+}

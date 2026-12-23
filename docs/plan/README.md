@@ -853,7 +853,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2824    | F12: the release profile folds no wrapper yet                                                                    |
 | D-2829    | H6: `tests/untestable.toml` lists each decision no test can pin, with its reason, checked                        |
 | D-2830    | H6: a `// @decisions:` line above a Rust `#[test]` names what it pins, for coverage                              |
-| D-2831    | H6: `xtask coverage` reports its gap, and fails on it once the gap is zero                                       |
+| ~~D-2831~~ | Superseded by D-2981                                                                                             |
 | D-2832    | H6: a decision of a feature a later package builds stays in the gap for that package                             |
 | D-2839    | A failed check's message after `as` may call any function; `result::expect` shows the error again                |
 | D-2840    | F12.1: function values wrapped at external parameters and in `Map` and `Set`, and data rebuilt in constant stack |
@@ -922,6 +922,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2966 | F21: a line also hashes interfaces' contracts, wrapped fields and the bodies of std functions that take functions |
 | D-2967 | F21: one table of tests changes each thing that a line rests on, on native and JS, with a warm cache |
 | D-2968 | F23: `docs/guide/trust.md` is a page of the repository, linked from the spec, and `cheby guide` does not print it |
+| D-2980 | H6: a `// @decisions:` line above a `test(` in `runtime-js/tests/` names what it pins, for coverage |
+| D-2981 | H6: `xtask coverage` fails on a gap, and `tests/coverage-gaps.toml` names the package that each open one waits for |
+| D-2982 | H6: the checks of a constant's type use a work list, so a type that grows as it unfolds no longer crashes the compiler |
 | D-3000 | F21: arithmetic on sized integers that a condition or a definition needs is proved to stay in range at the first level too |
 | D-3001 | F21: the first level still assumes that the arithmetic of ordinary bodies fits, and an `Int` has no bounds there |
 | D-3002 | F21: the functions that conditions call are found through every body |

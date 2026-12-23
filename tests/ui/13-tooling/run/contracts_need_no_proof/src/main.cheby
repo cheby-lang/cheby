@@ -1,0 +1,19 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2344
+//! `cheby run` proves nothing: a contract that no proof covers, and that some
+//! argument breaks, gives neither an error nor a warning, and the check is made
+//! when the program runs (§13.14).
+
+import std::io
+
+pub fn half(n: Int) -> Int
+  ensures result => result * 2 == n
+{
+  n / 2
+}
+
+fn main() {
+  let two = half(4)
+  io::println("{two}")
+}

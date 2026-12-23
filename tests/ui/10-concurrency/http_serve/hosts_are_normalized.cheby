@@ -1,0 +1,42 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2276
+// @capabilities: net-connect, net-listen
+//! The host of a URL is sent in one form on every target: an IPv4 address in
+//! four decimal parts and an IPv6 address compressed. A host name outside
+//! ASCII is an invalid URL (`std::http`).
+
+import std::fiber
+import std::gen
+import std::http
+import std::io
+import std::list
+import std::net
+import std::option
+import std::property
+import std::string
+
+fn host_sent(address: String, written: String) -> String {
+  let assert Ok(listener) = net::listen(address, 0)
+  let port = net::local_port(listener)
+  fiber::spawn_detached(fn() {
+    http::serve_on(listener, fn(request) {
+      http::text(200, option::unwrap_or(http::request_header(request, "host"), "none"))
+    })
+  })
+  let assert Ok(response) = http::get("http://{written}:{port}/")
+  string::replace(response.body, ":{port}", "")
+}
+
+fn main() {
+  property::for_all(gen::constant(Nil), fn(_) {
+    let sent = list::map(["127.1", "0x7f.0.0.1", "2130706433"], fn(host) {
+      host_sent("127.0.0.1", host)
+    })
+    assert sent == ["127.0.0.1", "127.0.0.1", "127.0.0.1"]
+    assert host_sent("::1", "[0:0:0:0:0:0:0:1]") == "[::1]"
+  })
+  let assert Err(error) = http::get("http://bücher.example/")
+  let invalid = http::is_invalid_url(error)
+  io::println("normalized, {invalid}")
+}

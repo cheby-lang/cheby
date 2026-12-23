@@ -205,6 +205,8 @@ mod tests {
 
     const MESSY: &str = "import std::list\nimport std::io\n\nfn  main( ) {\n  let s =  \"é🙂\"\n  io::println(s)\n}\n\n\n\nfn f(xs: List<Int>) -> Int { list::length(xs) }\n";
 
+    /// The client asks for tabs of width 8, and gets `cheby fmt`'s form.
+    // @decisions: D-079
     #[test]
     fn edits_reach_cheby_fmt_byte_for_byte() {
         let edits = format(MESSY);

@@ -1,0 +1,20 @@
+// @milestone: M6
+// @decisions: D-830
+> fn depth(n: Int) -> Int {
+.   case n {
+.     0 => 0
+.     _ => 1 + depth(n - 1)
+.   }
+. }
+> import std::io
+> io::write_file("cheby.toml", r#"name = "deep"
+. version = "0.1.0"
+. [runtime]
+. main-stack = "64MiB"
+. "#)
+Ok(Nil) : Result<Nil, io::Error>
+> :reload
+no module changed
+> depth(100_000)
+panicked at <repl:1>:1:4:
+stack overflow

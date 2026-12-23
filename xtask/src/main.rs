@@ -32,12 +32,14 @@
 //! The commands that build `cheby` ([`build_cheby`]) build the runtime
 //! archive `libcheby_rt_exe.a` in the same cargo invocation, since
 //! `cheby build` links it (D-929).
-//! - `coverage`: lists decisions cited in the spec that no UI test, REPL
-//!   transcript, LSP golden test or Rust test names, reading `@decisions`
+//! - `coverage`: fails on a decision cited in the spec that no UI test, REPL
+//!   transcript, LSP golden test, Rust test or test of the JavaScript
+//!   runtime names, reading `@decisions`
 //!   from each test's header (`src/main.cheby` of a package test), from
 //!   each transcript's header (D-638), from each test under `tests/lsp/`
-//!   (D-1352) and from the comments of each `#[test]` function (D-2830),
-//!   and checks the list of decisions that no test can pin (D-2829;
+//!   (D-1352) and from the comments of each `#[test]` function (D-2830) and
+//!   `test(` (D-2980). It checks the lists of decisions that no test can pin
+//!   (D-2829) and of those whose package is not built (D-2981;
 //!   [`coverage`]).
 //! - `decisions`: `show`, `search`, `next-id` and `lint` for the decision
 //!   log, and `next-adr` for the ADRs; CI runs `lint` (D-1940, D-1941,
@@ -208,8 +210,8 @@ enum Cmd {
         #[arg(long)]
         archive: Option<PathBuf>,
     },
-    /// List decisions cited in the spec that no test names, and check the list
-    /// of those no test can pin (D-2829)
+    /// Fail on a decision cited in the spec that no test names, unless a checked
+    /// list gives the reason no test can pin it (D-2829) or its package (D-2981)
     Coverage,
     /// Read, number and check the decision log, and number ADRs (D-1940,
     /// D-1943)

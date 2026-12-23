@@ -121,9 +121,11 @@ test("TLS trusts the host's authorities, and checks the name", async () => {
   }
 });
 
+// @decisions: D-2274, D-2305
 test("a browser has no files, sockets or processes, and no input", async () => {
-  const { stdout, status } = await run("browser", { env: { CHEBY_TEST_BROWSER: "1" } });
-  assert.equal(stdout.replaceAll("error 15\n", "."), "end\n.........");
+  const { stdout, stderr, status } = await run("browser", { env: { CHEBY_TEST_BROWSER: "1" } });
+  assert.equal(stdout.replaceAll("error 15\n", "."), "end\n.........end\nout\nok\nok\n");
+  assert.equal(stderr, "err\n");
   assert.equal(status, 0);
 });
 

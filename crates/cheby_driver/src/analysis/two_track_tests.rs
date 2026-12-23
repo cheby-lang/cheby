@@ -437,6 +437,7 @@ fn cycle_keeps_e0040_in_report_and_types_in_snapshot() {
     assert!(!report.clean);
 }
 
+// @decisions: D-1355
 #[test]
 fn validate_error_counts_as_broken() {
     let b = "//! B.\n\npub fn g() -> Int {\n  2\n}\n\n\

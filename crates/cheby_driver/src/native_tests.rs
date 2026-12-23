@@ -127,6 +127,7 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// D-942, D-972: one package at two paths, through two caches, gives the
 /// same C-object records and blobs, and the same library file: no package
 /// or cache path is in a key or a record.
+// @decisions: D-942
 #[test]
 #[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_two_paths() {
@@ -166,6 +167,7 @@ fn native_cc_two_paths() {
 
 /// D-942's dependency check: a second run hits; an edit of a header the
 /// source includes recompiles, and the library gets a new path (D-712).
+// @decisions: D-942
 #[test]
 #[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_header_edit_recompiles() {
@@ -313,6 +315,7 @@ fn label_prefix() -> &'static str {
 /// D-942: a failed compile is a tool error that names the source and shows
 /// the compiler's output; a failed link names the package (plan §7 Q6
 /// (4)).
+// @decisions: D-942
 #[test]
 #[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_failures_are_tool_errors() {

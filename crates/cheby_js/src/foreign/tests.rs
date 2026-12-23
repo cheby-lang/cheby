@@ -86,6 +86,7 @@ fn places(files: &Files<'_>) -> Vec<String> {
     files.iter().map(|(place, _)| place.to_owned()).collect()
 }
 
+// @decisions: D-2258
 #[test]
 fn static_imports_are_followed() {
     collect(
@@ -117,6 +118,7 @@ fn static_imports_are_followed() {
     );
 }
 
+// @decisions: D-2258
 #[test]
 fn only_the_specifier_of_the_helpers_is_rewritten() {
     let text = "#!/usr/bin/env node\r\n/* é */ import {some} from 'cheby:ffi' // why\r\n\texport const f = () => import(`cheby:ffi`);";
@@ -134,6 +136,7 @@ fn only_the_specifier_of_the_helpers_is_rewritten() {
     );
 }
 
+// @decisions: D-2300
 #[test]
 fn a_file_outside_src_stays_in_the_package_directory() {
     collect(
@@ -170,6 +173,7 @@ fn a_file_outside_src_stays_in_the_package_directory() {
 }
 
 #[cfg(unix)]
+// @decisions: D-2300
 #[test]
 fn a_linked_file_is_one_module() {
     let dir = Scratch::new();
@@ -192,6 +196,7 @@ fn a_linked_file_is_one_module() {
 }
 
 #[cfg(unix)]
+// @decisions: D-2258
 #[test]
 fn a_link_out_of_the_package_is_an_error() {
     let (dir, other) = (Scratch::new(), Scratch::new());
@@ -207,7 +212,7 @@ fn a_link_out_of_the_package_is_an_error() {
     );
 }
 
-// @decisions: D-2299
+// @decisions: D-2258, D-2299, D-2300
 #[test]
 fn a_wrong_import_is_an_error_at_its_place() {
     let dir = Scratch::new();
@@ -244,6 +249,22 @@ fn a_wrong_import_is_an_error_at_its_place() {
         refused(&[("src/main.mjs", "import './a.mjs?x';"), ("src/a.mjs", "")]),
         "src/main.mjs:1:8: `./a.mjs?x` has a `?`, and an import of a file is its plain path"
     );
+    for (specifier, mark) in [
+        ("./a.mjs#x", "#"),
+        ("./a%2e.mjs", "%"),
+        ("./s\\\\a.mjs", "\\"),
+    ] {
+        let message = refused(&[
+            ("src/main.mjs", &*format!("import '{specifier}';")),
+            ("src/a.mjs", ""),
+        ]);
+        assert!(
+            message.ends_with(&format!(
+                "has a `{mark}`, and an import of a file is its plain path"
+            )),
+            "{message}"
+        );
+    }
     assert_eq!(
         refused(&[("src/main.mjs", "import 'cheby:io';")]),
         "src/main.mjs:1:8: there is no module `cheby:io`: the only one that `cheby` has for foreign code is `cheby:ffi`"
@@ -342,6 +363,7 @@ fn exports_are_found_through_other_files() {
     assert!(files.external("geo", "./main.mjs", "default").is_err());
 }
 
+// @decisions: D-2300
 #[test]
 fn a_file_that_is_no_module_is_copied() {
     collect(
@@ -359,6 +381,7 @@ fn a_file_that_is_no_module_is_copied() {
     );
 }
 
+// @decisions: D-2300
 #[test]
 fn a_dynamic_import_is_followed_when_its_file_is_there() {
     let main =

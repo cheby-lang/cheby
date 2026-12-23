@@ -1,0 +1,6 @@
+error[E0042]: cannot find value `assume` in this scope
+  --> tests/ui/13-tooling/diagnostics/no_assume.cheby:10:3
+   |
+10 |   assume(n % 2 == 0)
+   |   ^^^^^^ not found
+

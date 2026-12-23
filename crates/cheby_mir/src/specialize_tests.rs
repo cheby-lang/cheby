@@ -72,6 +72,7 @@ fn main() {
 /// gets a clone without the dictionary, whose comparison is `int::compare`
 /// inlined: no indirect call is left, and its recursive calls call the
 /// clone. The `priv` helpers it calls come along as clones too.
+// @decisions: D-1780
 #[test]
 fn a_dictionary_clone_compares_directly() {
     let lowered = lower_source_release(&[("", SORTED_MAP)], false);

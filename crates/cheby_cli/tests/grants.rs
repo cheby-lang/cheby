@@ -195,6 +195,7 @@ const NET_GRANT: &str = "\n[grants]\n\"https://packages.example/net\" = [\"net-c
 /// to add; a dependency that gains one in an update stops the build again,
 /// at the grant, and so does a REPL session (D-2499, D-2514, D-2738,
 /// D-2740).
+// @decisions: D-2740
 #[test]
 fn a_dependency_that_gains_a_capability_stops_the_build() {
     let world = with_net("gains");

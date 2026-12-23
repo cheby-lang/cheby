@@ -78,6 +78,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("tls", TOOLCHAIN),
     ("ui", TOOLCHAIN),
     ("unsound", TOOLCHAIN),
+    ("verified_types", TOOLCHAIN),
     ("verify", TOOLCHAIN),
 ];
 
@@ -452,6 +453,13 @@ pub(crate) fn plan(paths: &[String], workspace: &Workspace, lookup: &dyn Lookup)
             // A Rust test's `// @decisions:` line counts for coverage (D-2830).
             plan.ask(Check::Coverage, path);
         }
+        // So does a JavaScript test's (D-2980), and the plan's status says
+        // which packages' tests are due (D-2981).
+        if path == crate::coverage::PLAN
+            || (path.starts_with(crate::coverage::JS_TESTS) && has_extension(path, "mjs"))
+        {
+            plan.ask(Check::Coverage, path);
+        }
         if has_extension(path, "toml") {
             plan.ask(Check::Taplo, path);
         }
@@ -522,9 +530,9 @@ impl Rules<'_> {
             }
             plan.package(path, "cheby_test_support");
             plan.package(path, "xtask");
-        } else if path == crate::coverage::UNTESTABLE {
-            // The decisions that no test can pin, which coverage checks
-            // (D-2829).
+        } else if matches!(path, crate::coverage::UNTESTABLE | crate::coverage::GAPS) {
+            // The decisions that no test can pin, and those whose package is
+            // not built, which coverage checks (D-2829, D-2981).
             plan.ask(Check::Coverage, path);
         } else if path == "tests/tree-sitter-cheby.rev" {
             plan.ask(Check::Parsers, path);
@@ -1184,12 +1192,21 @@ mod tests {
             commands(&[".github/workflows/ci.yml"]),
             ["cargo xtask decisions lint", "typos", "actionlint"]
         );
-        // The list of decisions that no test can pin (D-2829).
-        let reasons = commands(&["tests/untestable.toml"]);
-        assert!(
-            reasons.contains(&"cargo xtask coverage".to_owned()),
-            "{reasons:?}"
-        );
+        // What coverage reads besides the spec and the tests: the lists of
+        // decisions without a test (D-2829, D-2981), the plan's status, and
+        // the headers of the JavaScript runtime's tests (D-2980).
+        for path in [
+            "tests/untestable.toml",
+            "tests/coverage-gaps.toml",
+            "docs/plan/m6-v1.md",
+            "runtime-js/tests/sched.test.mjs",
+        ] {
+            let found = commands(&[path]);
+            assert!(
+                found.contains(&"cargo xtask coverage".to_owned()),
+                "{path}: {found:?}"
+            );
+        }
         let lock = commands(&["Cargo.lock"]);
         assert!(lock.contains(&"cargo clippy --locked --all-targets --workspace".to_owned()));
         assert!(lock.contains(&"cargo xtask test".to_owned()));

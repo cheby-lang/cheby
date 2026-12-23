@@ -1,7 +1,7 @@
 // @mode: run-fail
 // @milestone: M6
 // @profiles: debug, release
-// @decisions: D-2526, D-2573, D-2861, D-2862
+// @decisions: D-2526, D-2573, D-2580, D-2861, D-2862
 //! A call through a bound checks the refined aliases of the interface
 //! function's parameters and its `requires` clauses before the call. The
 //! refined alias fails at the type the interface wrote, and the clause at

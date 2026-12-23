@@ -704,6 +704,7 @@ mod tests {
     /// module stays planned. Tier 4's `std::context` ships with M4's native
     /// work (D-1049, D-1563), and `std::log` ships on native before M4's JS
     /// runtime, so the planned list is empty (D-1614, D-1633).
+    // @decisions: D-1633
     #[test]
     fn m3_tier3_modules_ship() {
         for path in [
@@ -1542,7 +1543,7 @@ mod tests {
     /// same text (D-2439). Any other is a `test` block of the same name in
     /// the page's module, or in a module that imports it, where a test that
     /// needs that module lives (D-145, D-630).
-    // @decisions: D-479
+    // @decisions: D-479, D-630
     #[test]
     fn stdlib_spec_tests_are_in_std() {
         const RENAMED: &[(&str, &str, &str)] = &[
