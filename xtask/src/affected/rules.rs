@@ -56,6 +56,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("lsp", &["cheby_lsp"]),
     ("native", TOOLCHAIN),
     ("new", &["cheby_driver"]),
+    ("pairs", TOOLCHAIN),
     ("path_dependencies", TOOLCHAIN),
     ("phases", TOOLCHAIN),
     ("process", TOOLCHAIN),
