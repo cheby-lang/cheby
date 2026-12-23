@@ -92,6 +92,7 @@ The [overview](docs/spec/01-overview.md) lists what Cheby has, what it deliberat
 | [`docs/plan/`](docs/plan/README.md)               | Implementation plan, milestones M0-M7                   |
 | [`docs/examples/`](docs/examples/)                | 37 example programs with goldens, the conformance suite |
 | [`docs/diagnostics/`](docs/diagnostics/README.md) | Explanations of diagnostic codes, for `cheby explain`   |
+| [`docs/guide/trust.md`](docs/guide/trust.md)      | What `cheby verify` guarantees, and what it trusts      |
 | [`crates/`](crates/)                              | The compiler, runtime and tools, one Cargo workspace    |
 | [`std/`](std/)                                    | The standard library's Cheby sources and JS kernels     |
 | [`runtime-js/`](runtime-js/)                      | The JavaScript runtime                                  |
