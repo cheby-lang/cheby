@@ -125,7 +125,12 @@ fn check(name: &str) {
 
 macro_rules! programs {
     ($($(#[$doc:meta])* $name:ident)*) => {
+        // @decisions: D-2960, D-2961, D-2962, D-2963, D-2964, D-2965
         $($(#[$doc])* #[test]
+        #[cfg_attr(
+            windows,
+            ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+        )]
         fn $name() {
             check(stringify!($name));
         })*
