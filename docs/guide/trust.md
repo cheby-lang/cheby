@@ -18,11 +18,11 @@ A contract says what you wrote, not what you meant. A clause that is too weak is
 
 ## What is not proved at all
 
-- **Termination.** A recursive function without a `decreases` clause may run for ever, and its `ensures` clause is proved all the same. Only the functions that a contract, an invariant or a refined alias calls, and those with a `decreases` clause, are shown to end.
+- **Termination.** A recursive function without a `decreases` clause may run for ever, and its `ensures` clause is proved all the same. A function with a `decreases` clause, or one that a contract, an invariant or a refined alias calls, is shown to end its own recursion: the calls that it and the functions recursive with it make of each other. That does not show that every function it calls ends, nor what it calls through a bound, a `dyn` value or a function value that it is given.
 - **Memory and time.** A program can overflow the stack, run out of memory or be too slow.
 - **Fibers.** Nothing is proved about deadlocks, joined fibers, scopes or the order in which fibers run.
 - **Foreign functions.** Nothing is proved about what an `@external` function does, nor about a panic it causes.
-- **Integer overflow at the first level.** There an `Int` is a number without bounds. A proved function can still panic with `integer overflow`.
+- **Integer overflow at the first level.** There an `Int` is a number without bounds. A proved function can still panic with `integer overflow`. A clause that a build leaves out holds of these numbers, so the build may go on where computing the clause would have passed the end of `Int`. For the sized integers, such as `U8`, a clause is proved to stay in range at both levels.
 - **Modules that `[verify]` does not name,** and the functions of dependencies.
 - **Interfaces.** The prover does not read an interface's contract yet. A call through an interface function that has a `requires` clause or refined parameters is reported as not proved, and so is a use of a type for a bound when its own function has them. The result of any call through an interface is unknown, and nothing says whether a type keeps the contract of an interface it meets. Every build checks all these contracts when the program runs.
 
@@ -41,6 +41,7 @@ Some checks stay although they are proved:
 
 - **The encoding.** `cheby verify` translates each function into questions for a solver. An error in the translation can prove what is false, and nothing proves the translation. Tests hold it: programs with false contracts, which must be refused, each next to a true one. When such an error is fixed and changes what a proof means, the encoding gets a new version, and every older line stops holding.
 - **The models of the standard library.** The prover knows many functions of `std` by a description written by hand. Each has a test that compares it with what the function returns on native and on JavaScript, for chosen arguments and not for all.
+- **One order for equal maps.** A proof takes two equal maps, or two equal sets, to give their entries in the same order. The order depends on a seed of the process, so this holds within a run. It does not hold between a map made inside a case of a property test, which has a seed of its own, and one from outside the case, such as a constant. Nor does it hold for two keys whose 64-bit hashes are equal. A constant whose value depends on the order is unknown to a proof, because the compiler computed it with another seed.
 - **The contracts of the rest of the standard library.** A function without a model is assumed to keep its contract, and the report names it when a proof used the contract. At the strict level its arithmetic is assumed not to overflow, and the report names it for that too.
 
 ### The solver

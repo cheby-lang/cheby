@@ -201,6 +201,11 @@ impl<'a, 'p> Walk<'a, 'p> {
         };
         if verified {
             self.verified.insert(def);
+            // What it needs to have a value is stated only when the prover
+            // knew that a condition calls it (D-3000).
+            if !self.facts.serves_contracts(def) {
+                self.unverified.insert(def);
+            }
         } else if !encode::ends_by_shape(body, def) {
             self.unverified.insert(def);
         }

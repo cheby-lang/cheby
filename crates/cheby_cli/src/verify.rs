@@ -18,6 +18,7 @@
 mod definitions;
 mod encode;
 mod lines;
+mod order;
 mod program;
 mod prove;
 mod quiet;
@@ -185,7 +186,7 @@ fn prove_plan(
             .into_iter()
             .chain(program.module_checks(module))
         {
-            let mut stated = encode::obligations(&program, &facts, level, f);
+            let mut stated = encode::obligations(&program, &facts, level, f, false);
             let own = std::mem::take(&mut stated.obligations);
             views.extend(std::mem::take(&mut stated.views));
             unchecked.extend(std::mem::take(&mut stated.unchecked));
@@ -352,7 +353,7 @@ impl<'p> Prover<'_, 'p> {
         f: &'p cheby_types::thir::FnDef,
         wanted: fn(encode::Kind) -> bool,
     ) -> (lines::Proved<'p>, Answered) {
-        let mut stated = encode::obligations(self.program, self.facts, self.solver.level, f);
+        let mut stated = encode::obligations(self.program, self.facts, self.solver.level, f, false);
         stated.obligations.retain(|o| wanted(o.kind));
         let outcomes = prove::run(
             self.solver.asked,

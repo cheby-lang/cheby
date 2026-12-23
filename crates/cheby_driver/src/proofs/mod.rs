@@ -50,8 +50,9 @@ use crate::{Cache, Error};
 /// Version 4 reads std through its models (D-2544, D-2545): what they say is
 /// not in a line's hash, and the overflow of std's functions became an
 /// obligation (D-2945). Version 5 ends five ways to prove what is not so
-/// (D-2960 to D-2964), and its lines hash more (D-2965, D-2966).
-pub const ENCODING_VERSION: u32 = 5;
+/// (D-2960 to D-2964), and its lines hash more (D-2965, D-2966). Version 6
+/// ends six more (D-3000 to D-3006).
+pub const ENCODING_VERSION: u32 = 6;
 
 /// The lowercase hexadecimal SHA-256 of `bytes`, on every platform, for
 /// what `ring` is not built for yet (D-1011, D-2881).

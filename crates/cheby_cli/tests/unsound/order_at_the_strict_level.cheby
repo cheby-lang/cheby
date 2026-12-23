@@ -1,0 +1,100 @@
+//! As `order_of_a_map`, at the strict level (D-3005).
+// verify: level = "strict"
+// unproved: app::keys ensures #1
+// unproved: app::values ensures #1
+// unproved: app::shown ensures #1
+// unproved: app::read ensures #1
+// proved: app::sizes ensures #1
+// proved: app::twice ensures #1
+// run: keys()
+// run: values()
+// run: shown()
+// run: read()
+// run: sizes()
+
+import std::io
+import std::list
+import std::map
+import std::set
+import std::string
+
+type Bag {
+  items: map::Map<Int, Int>,
+}
+
+/// Shows the keys in the map's order.
+fn show(b: Bag) -> String {
+  let texts = list::map(map::keys(b.items), fn(n) { "{n}" })
+  string::join(texts, " ")
+}
+
+const pairs: List<(Int, Int)> = list::map(list::range(0, 100), fn(n) { (n, n * 3) })
+
+const stock: map::Map<Int, Int> = map::from_list(pairs)
+
+const ids: List<Int> = map::keys(stock)
+
+const amounts: List<Int> = listed(stock)
+
+const text: String = written(Bag { items: stock })
+
+const first: Option<Int> = list::first(ids)
+
+const both: Int = map::size(map::merge(stock, map::from_list([(1, 1)])))
+
+fn listed(m: map::Map<Int, Int>) -> List<Int> {
+  set::to_list(set::from_list(map::values(m)))
+}
+
+fn written<T: Show>(value: T) -> String {
+  "{value}"
+}
+
+fn keys() -> Bool
+  ensures r => r
+{
+  let now = map::keys(stock)
+  now == ids
+}
+
+fn values() -> Bool
+  ensures r => r
+{
+  let now = listed(stock)
+  now == amounts
+}
+
+fn shown() -> Bool
+  ensures r => r
+{
+  let now = written(Bag { items: stock })
+  now == text
+}
+
+/// What reads such a constant depends on the order too.
+fn read() -> Bool
+  ensures r => r
+{
+  let now = map::keys(stock)
+  list::take(now, 50) == list::take(ids, 50) && list::first(now) == first
+}
+
+fn sizes() -> Int
+  ensures r => r == both
+{
+  map::size(map::merge(stock, map::from_list([(1, 1)])))
+}
+
+/// One run has one order.
+fn twice(m: map::Map<Int, Int>) -> Bool
+  ensures r => r
+{
+  let one = map::keys(m)
+  let two = map::keys(m)
+  one == two
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

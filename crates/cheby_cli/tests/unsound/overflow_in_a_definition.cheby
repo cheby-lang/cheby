@@ -1,0 +1,108 @@
+//! What only an overflow reaches is not reached, so a recursion there gives a
+//! definition no value: arithmetic that a definition needs is proved to stay
+//! in its type's range, at the first level too (D-3000).
+// unproved: app::sum ensures #1
+// unproved: app::negated ensures #1
+// unproved: app::product ensures #1
+// proved: app::holds ensures #1
+// run: sum(1)
+// run: negated(1)
+// run: product(1)
+// run: sum(123_456)
+// run: holds(9)
+
+import std::int
+import std::io
+import std::list
+
+fn f(x: U8) -> Int
+  decreases 1
+{
+  let y = x + 200
+  case {
+    x > 55 => f(x) + 1
+    y == 0 => 1
+    _ => 0
+  }
+}
+
+fn sum(x: Int) -> Int
+  ensures r => r == 7
+{
+  case x == 123_456 {
+    True => f(100)
+    False => 0
+  }
+}
+
+fn g(x: I8) -> Int
+  decreases 1
+{
+  let y = -x
+  case {
+    x == -128 => g(x) + 1
+    y == 0 => 1
+    _ => 0
+  }
+}
+
+fn negated(x: Int) -> Int
+  ensures r => r == 7
+{
+  case x == 123_456 {
+    True => g(-128)
+    False => 0
+  }
+}
+
+fn h(x: I32) -> Int
+  decreases 1
+{
+  let y = x * x
+  case {
+    x > 50_000 => h(x) + 1
+    y == 0 => 1
+    _ => 0
+  }
+}
+
+fn product(x: Int) -> Int
+  ensures r => r == 7
+{
+  case x == 123_456 {
+    True => h(60_000)
+    False => 0
+  }
+}
+
+/// Smaller by its contract alone: a definition has no value of `list::find`.
+fn pred(x: U8) -> U8
+  requires x > 0
+  ensures r => r < x
+{
+  case list::find([x - 1], fn(_) { True }) {
+    Some(y) => y
+    None => 0
+  }
+}
+
+/// A run shows that this ends, and nothing in it overflows.
+fn depth(x: U8) -> Int
+  decreases int::from_u8(x)
+{
+  case x > 0 {
+    True => depth(pred(x)) + 1
+    False => 0
+  }
+}
+
+fn holds(n: Int) -> Int
+  ensures r => r == n + depth(0)
+{
+  n
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

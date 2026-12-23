@@ -60,7 +60,7 @@ pub(crate) fn settle(program: &Program<'_>, facts: &mut Facts, solver: Solver<'_
 
 /// Why the recursion of `def` ends, by the definitions settled so far.
 fn ends(program: &Program<'_>, facts: &Facts, solver: Solver<'_>, def: DefId) -> Option<Ends> {
-    let stated = encode::obligations(program, facts, solver.level, program.fn_def(def)?);
+    let stated = encode::obligations(program, facts, solver.level, program.fn_def(def)?, false);
     if !stated.encoded {
         return None;
     }
@@ -86,8 +86,9 @@ fn ends(program: &Program<'_>, facts: &Facts, solver: Solver<'_>, def: DefId) ->
 }
 
 /// Whether every run of `def` within its precondition gives a value: nothing
-/// that it or a function it calls states is left unproved, and each of them
-/// is one whose calls the prover sees.
+/// that it or a function it calls states is left unproved, its overflow of
+/// sized integers included (D-3000), and each of them is one whose calls the
+/// prover sees.
 fn runs_through(program: &Program<'_>, facts: &Facts, solver: Solver<'_>, def: DefId) -> bool {
     let mut seen: Vec<DefId> = Vec::new();
     let mut work = vec![def];
@@ -136,7 +137,7 @@ fn runs_through(program: &Program<'_>, facts: &Facts, solver: Solver<'_>, def: D
             }
             work.extend(encode::named(&expr.kind));
         }
-        let stated = encode::obligations(program, facts, solver.level, f);
+        let stated = encode::obligations(program, facts, solver.level, f, true);
         if !stated.encoded || !solver.proves(&stated.obligations, &stated) {
             return false;
         }

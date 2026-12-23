@@ -35,6 +35,8 @@ struct Answer {
     check: Option<Check>,
     inside: Vec<Inside>,
     proved: bool,
+    /// Whether no check of the build finds what breaks it (D-3004).
+    unchecked: bool,
 }
 
 impl<'p> Proved<'p> {
@@ -55,6 +57,7 @@ impl<'p> Proved<'p> {
                     check: o.check,
                     inside: o.inside.clone(),
                     proved: *outcome == Outcome::Proved,
+                    unchecked: o.unchecked,
                 })
                 .collect(),
         }
@@ -132,10 +135,12 @@ impl<'p> Proved<'p> {
             return Vec::new();
         };
         // Every obligation holds under a precondition that cannot (D-2671).
+        // And what nothing proves or checks, the rest was proved from
+        // (D-3004).
         if self
             .obligations
             .iter()
-            .any(|o| o.kind == Kind::Satisfiable && !o.proved)
+            .any(|o| !o.proved && (o.kind == Kind::Satisfiable || o.unchecked))
         {
             return Vec::new();
         }

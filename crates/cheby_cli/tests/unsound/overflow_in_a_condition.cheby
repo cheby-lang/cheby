@@ -1,0 +1,180 @@
+//! A condition that a build leaves out takes with it the overflow that its
+//! evaluation finds, so its arithmetic on sized integers is proved to stay in
+//! range, and so is that of the functions it calls (D-3000).
+// unproved: app::keeps ensures #1
+// unproved: app::few ensures #1
+// unproved: app::inner ensures #1
+// unproved: app::far ensures #1
+// unproved: app::absolute ensures #1
+// unproved: app::calls_under requires #1
+// unproved: app::calls_few requires #1
+// unproved: app::calls_out requires #1
+// unproved: app::makes invariant #1
+// unproved: app::takes requires #1
+// proved: app::keeps_well ensures #1
+// proved: app::under ensures #1
+// proved: app::calls_well requires #1
+// proved: app::ordinary ensures #1
+// proved: app::whole ensures #1
+// run: keeps(255)
+// run: keeps(254)
+// run: calls_under(255)
+// run: calls_few(100)
+// run: calls_out(255)
+// run: makes(255)
+// run: takes(255)
+// run: inner(255)
+// run: far(255)
+// run: absolute(-128)
+// run: keeps_well(200)
+// run: ordinary(255)
+
+import std::i8
+import std::io
+
+import app::out
+
+type Small = U8 where n => n + 100 > 0
+
+type Box {
+  n: U8,
+}
+  invariant b => b.n + 1 > b.n
+
+fn keeps(x: U8) -> U8
+  ensures r => r + 1 <= 255
+{
+  x
+}
+
+fn keeps_well(x: U8) -> U8
+  ensures r => r == 255 || r + 1 <= 255
+{
+  x
+}
+
+/// Each call checks the first clause, and what it computes is what the second
+/// one needs.
+fn under(x: U8) -> U8
+  requires x + 1 > 0
+  ensures r => r + 1 > 0
+{
+  x
+}
+
+fn calls_under(x: U8) -> U8 {
+  under(x)
+}
+
+fn more(x: U8) -> U8 {
+  x + 200
+}
+
+fn few(x: U8) -> U8
+  requires more(x) > 255 || x < 5
+  ensures r => more(r) > 199
+{
+  x
+}
+
+fn calls_few(x: U8) -> U8
+  requires x == 100
+{
+  few(x)
+}
+
+fn calls_out(x: U8) -> U8 {
+  out::needs(x)
+}
+
+fn makes(x: U8) -> U8 {
+  let b = Box { n: x }
+  b.n
+}
+
+fn small(x: Small) -> U8 {
+  x
+}
+
+fn takes(x: U8) -> U8 {
+  small(x)
+}
+
+/// The clause of a local function is a condition too.
+fn inner(x: U8) -> U8 {
+  fn step(n: U8) -> U8
+    ensures r => next(r) > 0
+  {
+    n
+  }
+  step(x)
+}
+
+fn next(x: U8) -> U8 {
+  x + 1
+}
+
+/// And so is what a function that nothing verifies calls.
+fn far(x: U8) -> U8
+  ensures r => out::beyond(r)
+{
+  x
+}
+
+/// The functions of std are read as they are written.
+fn absolute(x: I8) -> I8
+  ensures r => i8::abs(r) >= 0
+{
+  x
+}
+
+fn below(x: U8) -> U8
+  requires x < 100 && x + 100 < 200
+{
+  x
+}
+
+fn calls_well(x: U8) -> U8
+  requires x < 50
+{
+  below(x)
+}
+
+/// Every build finds the overflow of a body.
+fn ordinary(x: U8) -> U8
+  ensures r => r > x
+{
+  x + 1
+}
+
+/// An `Int` has no bounds at the first level (D-2347).
+fn whole(x: Int) -> Int
+  ensures r => r + 1 > x
+{
+  x
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: out
+//! A module that is not verified.
+
+import app::deep
+
+pub fn needs(x: U8) -> U8
+  requires x + 1 > 0
+{
+  x
+}
+
+pub fn beyond(x: U8) -> Bool {
+  deep::next(x) > 0
+}
+// module: deep (verified)
+//! A module that is verified and that no clause names.
+
+pub fn next(x: U8) -> U8 {
+  x + 1
+}
