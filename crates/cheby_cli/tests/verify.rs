@@ -1959,7 +1959,7 @@ pub fn share(total: Int, parts: Int) -> Int
   total / parts
 }
 
-pub type Pot {
+pub exposed type Pot {
   Pot(Int),
 }
 
@@ -1974,6 +1974,61 @@ pub fn add(a: Pot, b: Pot) -> Pot
 pub fn size(pot: Pot) -> Int {
   let Pot(coins) = pot
   coins
+}
+
+/// These promise what holds only under their clauses.
+pub fn neg(pot: Pot) -> Pot
+  requires size(pot) > 0
+  ensures owed => size(owed) < 0
+{
+  Pot(-size(pot))
+}
+
+pub fn compare(a: Pot, b: Pot) -> Order
+  requires size(a) > 0
+  ensures _ => size(a) > 0
+{
+  case size(a) < size(b) {
+    True => Less
+    False => Greater
+  }
+}
+
+pub type Parts = Int where n => n > 0
+
+pub fn kept(parts: Parts) -> Int
+  ensures n => n > 0
+{
+  parts
+}
+
+pub fn first(all: List<Parts>) -> Int
+  ensures n => n > 0
+{
+  case all {
+    [n, ..] => n
+    [] => 1
+  }
+}
+
+/// Its functions ask for less than those of `Pot` do.
+pub interface Split {
+  fn split(value: Self) -> Int
+  fn parted(value: Self, parts: Int) -> Int
+}
+
+pub fn split(pot: Pot) -> Int
+  requires size(pot) > 0
+  ensures n => n > 0
+{
+  size(pot)
+}
+
+pub fn parted(pot: Pot, parts: Parts) -> Int
+  ensures n => n > 0
+{
+  let _ = pot
+  parts
 }
 ";
 
@@ -2005,6 +2060,14 @@ fn sum<T: ops::Add>(a: T, b: T) -> T {
   a + b
 }
 
+fn split<T: shares::Split>(value: T) -> Int {
+  shares::Split::split(value)
+}
+
+fn parted<T: shares::Split>(value: T, parts: Int) -> Int {
+  shares::Split::parted(value, parts)
+}
+
 fn main() {
   let none = list::length::<Int>([])
   attempt(fn() { shares::share(12, none) })
@@ -2019,6 +2082,30 @@ fn main() {
   })
   attempt(fn() { shares::size(shares::Pot(12) + shares::Pot(none)) })
   attempt(fn() { shares::size(sum(shares::Pot(12), shares::Pot(none))) })
+  let empty = shares::Pot(none)
+  attempt(fn() { shares::size(-empty) })
+  attempt(fn() {
+    case empty < empty {
+      True => 1
+      False => 0
+    }
+  })
+  attempt(fn() {
+    let f = shares::kept
+    f(none)
+  })
+  attempt(fn() { list::sum(list::map([none], shares::kept), 0) })
+  attempt(fn() { list::sum(list::map([[none]], shares::first), 0) })
+  attempt(fn() { split(empty) })
+  attempt(fn() { parted(empty, none) })
+  attempt(fn() {
+    let held: dyn shares::Split = empty
+    shares::Split::split(held)
+  })
+  attempt(fn() {
+    let held: dyn shares::Split = empty
+    shares::Split::parted(held, none)
+  })
 }
 ";
 
@@ -2028,12 +2115,22 @@ fn expect_clauses_checked(package: &Package) {
         format!("panicked at {at}:;precondition failed: {text};  left: 0; right: 0\n")
     };
     let expected = [
-        failed("src/main.cheby:29:18", "parts > 0"),
-        failed("src/main.cheby:31:13", "parts > 0"),
-        failed("src/main.cheby:34:41", "parts > 0"),
-        failed("src/main.cheby:36:38", "parts > 0"),
-        failed("src/main.cheby:39:31", "size(b) > 0"),
+        failed("src/main.cheby:37:18", "parts > 0"),
+        failed("src/main.cheby:39:13", "parts > 0"),
+        failed("src/main.cheby:42:41", "parts > 0"),
+        failed("src/main.cheby:44:38", "parts > 0"),
+        failed("src/main.cheby:47:31", "size(b) > 0"),
         failed("src/shares.cheby:16:12", "size(b) > 0"),
+        failed("src/main.cheby:50:31", "size(pot) > 0"),
+        failed("src/main.cheby:52:10", "size(a) > 0"),
+        failed("src/main.cheby:58:13", "Parts: n > 0"),
+        failed("src/main.cheby:61:46", "Parts: n > 0"),
+        failed("src/main.cheby:62:48", "Parts: n > 0").replace("\n", "; value: element 0 of all\n"),
+        // Through a bound, then through a `dyn` value.
+        failed("src/shares.cheby:69:12", "size(pot) > 0"),
+        failed("src/shares.cheby:75:32", "Parts: n > 0"),
+        failed("src/shares.cheby:69:12", "size(pot) > 0"),
+        failed("src/shares.cheby:75:32", "Parts: n > 0"),
     ]
     .concat();
     for args in [
@@ -2050,8 +2147,9 @@ fn expect_clauses_checked(package: &Package) {
 
 /// A proof of a function's body relies on its `requires` clauses, and builds
 /// leave out the checks that it proved. So every call from code that nothing
-/// proved checks the clauses: by name, through a function value, as an operator
-/// and through a bound, with a `cheby.proofs` in place as without one.
+/// proved checks the clauses and the refined aliases of the parameters: by name,
+/// through a function value, as an operator, through a bound and through a
+/// `dyn` value, on each target and in both profiles, with a `cheby.proofs` in place as without one.
 // @decisions: D-2950, D-2952, D-2953, D-2882
 #[test]
 fn a_verified_function_checks_its_clauses_as_a_value() {
@@ -2068,6 +2166,12 @@ fn a_verified_function_checks_its_clauses_as_a_value() {
     for line in [
         "app::shares::share division #1 ",
         "app::shares::add division #1 ",
+        "app::shares::neg ensures #1 ",
+        "app::shares::compare ensures #1 ",
+        "app::shares::kept ensures #1 ",
+        "app::shares::first ensures #1 ",
+        "app::shares::split ensures #1 ",
+        "app::shares::parted ensures #1 ",
     ] {
         assert!(proofs.contains(line), "{proofs}");
     }

@@ -1,0 +1,13 @@
++: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:86:27:;precondition failed: add;  left: 0; right: 0
+-: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:87:27:;precondition failed: sub;  left: 0; right: 0
+*: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:88:27:;precondition failed: mul;  left: 0; right: 0
+/: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:89:27:;precondition failed: div;  left: 0; right: 0
+%: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:90:27:;precondition failed: rem;  left: 0; right: 0
+neg: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:91:29:;precondition failed: neg;  left: 0; right: 0
+<: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:92:29:;precondition failed: compare;  left: 0; right: 0
+<=: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:93:30:;precondition failed: compare;  left: 0; right: 0
+>: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:94:29:;precondition failed: compare;  left: 0; right: 0
+>=: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:95:30:;precondition failed: compare;  left: 0; right: 0
+==: returned 0
+inner: panicked at tests/ui/11-errors-and-panics/contracts/operator_functions.cheby:97:37:;precondition failed: mul;  left: 0; right: 0
+holds: returned -6
