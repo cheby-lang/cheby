@@ -36,7 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cheby_iface::{DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId};
+use cheby_iface::{CHECKED, DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId};
 use cheby_mir::reach::{Mention, Reach, body_mentions, entry_mentions};
 use cheby_types::thir;
 use rustc_hash::FxHashMap;
@@ -185,6 +185,16 @@ impl<'f> Summaries<'f> {
         Some(DefId::new(def.module, *index))
     }
 
+    /// The function that a package of an interface holds in place of the
+    /// function `def` with a check (D-2952), which Reach's walk reaches with
+    /// the check.
+    fn checked_of(&self, def: DefId) -> Option<DefId> {
+        let item = self.front.set.get(def.module)?.item(def.index)?;
+        let name = format!("{}${CHECKED}", self.front.globals.names.get(item.name));
+        let index = self.names.get(&def.module)?.get(name.as_str())?;
+        Some(DefId::new(def.module, *index))
+    }
+
     /// Whether `def` is a constructor.
     fn is_ctor(&self, def: DefId) -> bool {
         self.front
@@ -284,6 +294,9 @@ impl<'f> Summaries<'f> {
                 walk.reach.insert_item(def, true);
             } else if let Some(check) = self.check_of(def) {
                 walk.item(self, check, Some(def))?;
+                if let Some(checked) = self.checked_of(def) {
+                    walk.item(self, checked, Some(def))?;
+                }
             }
             for item in &mentions {
                 walk.mention(self, item, Some(def))?;

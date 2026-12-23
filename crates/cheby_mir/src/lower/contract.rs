@@ -30,11 +30,14 @@
 //!   check runs (D-2575, D-2623).
 
 use cheby_diag::Span;
-use cheby_iface::{DefId, DefKind, Ice, InterfaceCheck, ItemSig, ParamIdx, Ty, TyKind};
+use cheby_iface::{
+    DefId, DefKind, Ice, InterfaceCheck, ItemSig, PackageId, ParamIdx, Ty, TyKind, checked_fn,
+};
 use cheby_resolve::LocalId;
 use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind, Pat};
 
 use crate::ir::{BlockId, Callee, FnKey, Local, Operand, RuntimeFn, Rvalue, Terminator};
+use crate::lower::LowerCx;
 use crate::lower::body::{BodyCx, copies_checked};
 use crate::lower::modcons::{ModCons, Target};
 use crate::lower::refine::Fail;
@@ -75,18 +78,150 @@ pub(super) struct Ensures<'a> {
     pub(super) params: Vec<ParamBinding<'a>>,
 }
 
+/// Whether a call of `def` has something to check first: its `requires`
+/// clauses, or the refined aliases of its parameters (D-2622, D-2719).
+pub(super) fn has_requires(cx: &LowerCx<'_>, def: DefId) -> Result<bool, Ice> {
+    Ok(matches!(
+        &cx.defs.item(def)?.sig,
+        ItemSig::Fn(sig) if sig.contract.as_ref().is_some_and(|c| c.check.is_some())
+    ))
+}
+
+/// Whether an operator, or a call through a bound or `dyn`, leaves the
+/// clauses of the function `def` to the function: one of std's, which panics
+/// on its own when a clause does not hold (D-2341, D-2787).
+pub(super) fn panics_itself(cx: &LowerCx<'_>, def: DefId) -> Result<bool, Ice> {
+    Ok(cx.defs.modules.try_get(def.module)?.package == PackageId::STD)
+}
+
+/// The function that a package of an interface holds for the type's function
+/// `def`: the function itself, or for one with `requires` clauses
+/// `<function>$checked`, which checks them at every call through the package
+/// (D-2952). Std's functions check no clause there: each panics on its own
+/// when its clause does not hold, and `div` and `rem` of the numbers with the
+/// message of the operator (D-2787).
+pub(super) fn package_fn(cx: &LowerCx<'_>, def: DefId) -> Result<DefId, Ice> {
+    if !has_requires(cx, def)? || panics_itself(cx, def)? {
+        return Ok(def);
+    }
+    let names = &cx.defs.globals.names;
+    let name = names.get(cx.defs.item(def)?.name);
+    cx.defs
+        .interface(def.module)
+        .ok_or_else(|| Ice::new("a function with clauses in a module without an interface"))?
+        .items
+        .iter_enumerated()
+        .find(|(_, item)| {
+            item.kind == DefKind::Check && checked_fn(names.get(item.name)) == Some(name)
+        })
+        .map(|(index, _)| DefId::new(def.module, index))
+        .ok_or_else(|| Ice::new("a function with clauses without its checked one"))
+}
+
 impl<'a> BodyCx<'a, '_> {
     /// Whether this body is the check of a contract or an invariant. The
     /// function that wraps a value of an interface function (D-2903) is
-    /// lowered as any other function.
+    /// lowered as any other function, and so is the one that checks a
+    /// function's clauses and calls it (D-2952) by [`Self::run_checked`].
     pub(super) fn is_check_body(&self) -> Result<bool, Ice> {
         let FnKey::Item(def) = self.b.key() else {
             return Ok(false);
         };
         let item = self.cx.defs.item(def)?;
-        let names = &self.cx.defs.globals.names;
+        let name = self.cx.defs.globals.names.get(item.name);
         Ok(item.kind == DefKind::Check
-            && !InterfaceCheck::of(names.get(item.name)).is_some_and(InterfaceCheck::wraps))
+            && checked_fn(name).is_none()
+            && !InterfaceCheck::of(name).is_some_and(InterfaceCheck::wraps))
+    }
+
+    /// The function that this body checks the `requires` clauses of and then
+    /// calls, when it is the one that packages hold in its place (D-2952).
+    pub(super) fn checked_target(&self) -> Result<Option<DefId>, Ice> {
+        let FnKey::Item(def) = self.b.key() else {
+            return Ok(None);
+        };
+        let item = self.cx.defs.item(def)?;
+        if item.kind != DefKind::Check {
+            return Ok(None);
+        }
+        let names = &self.cx.defs.globals.names;
+        let Some(target) = checked_fn(names.get(item.name)) else {
+            return Ok(None);
+        };
+        let iface = self
+            .cx
+            .defs
+            .interface(def.module)
+            .ok_or_else(|| Ice::new("a checked function in a module without an interface"))?;
+        iface
+            .items
+            .iter_enumerated()
+            .find(|(_, item)| item.kind == DefKind::Fn && names.get(item.name) == target)
+            .map(|(index, _)| Some(DefId::new(def.module, index)))
+            .ok_or_else(|| Ice::new("a checked function without its function"))
+    }
+
+    /// The body of the function that packages hold in place of `target`
+    /// (D-2952): the refined aliases of the parameters and the `requires`
+    /// clauses in `value`, each of which panics where it is written, as an
+    /// interface's do (D-2862), then the tail call.
+    pub(super) fn run_checked(&mut self, target: DefId, value: ExprId) -> Result<(), Ice> {
+        let e = self.expr_data(value)?;
+        let ExprKind::Contracted { contract, .. } = &e.kind else {
+            return Err(Ice::new("a checked function without its clauses"));
+        };
+        let params = &self.body.params;
+        self.guarded(|cx| {
+            for (refined, &param) in contract.params.iter().zip(params) {
+                let Some(refined) = refined else { continue };
+                let ty = cx
+                    .body
+                    .local(param)
+                    .ok_or_else(|| Ice::new("a parameter without its local"))?
+                    .ty;
+                let value = cx.lookup(param)?;
+                let repr = cx.repr_of(ty);
+                let fail = Fail::Panic {
+                    word: "precondition failed",
+                    span: refined.span,
+                };
+                cx.walk_refined(value, repr, refined, fail)?;
+            }
+            for clause in &contract.requires {
+                let panic_here = |cx: &mut Self, text: Local, span: Span| {
+                    let loc = cx.location_id(span)?;
+                    cx.terminate(Terminator::Panic {
+                        kind: crate::ir::PanicKind::Assert,
+                        message: Some(Operand::Local(text)),
+                        loc,
+                    })
+                };
+                if cx
+                    .checked_condition(
+                        clause.cond,
+                        clause.message,
+                        "precondition failed",
+                        panic_here,
+                    )?
+                    .is_none()
+                {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(()))
+        })?;
+        let mut args = Vec::with_capacity(self.dict_params.len().saturating_add(params.len()));
+        for dict in &self.dict_params {
+            let dict = dict.ok_or_else(|| Ice::new("a checked function without a dictionary"))?;
+            args.push(Operand::Local(dict));
+        }
+        for &param in params {
+            args.push(self.lookup(param)?);
+        }
+        self.terminate(Terminator::TailCall {
+            callee: Callee::Direct(target),
+            args,
+        })
     }
 
     /// The name of the refined alias whose condition this body checks, if
@@ -828,6 +963,14 @@ impl<'a> BodyCx<'a, '_> {
         })
     }
 
+    /// Whether a call of the local `own` has something to check first: it is a
+    /// local function with `requires` clauses or parameters of refined types.
+    pub(super) fn local_checks(&self, own: LocalId) -> bool {
+        self.contracts.get(&own).is_some_and(|(_, contract)| {
+            !contract.requires.is_empty() || contract.params.iter().any(Option::is_some)
+        })
+    }
+
     /// The `requires` clauses of a call at `span` of the local function
     /// `own`, with `args` as uniform words: evaluated in place, with the
     /// function's parameters bound to the arguments (D-2331). Nothing when
@@ -835,22 +978,16 @@ impl<'a> BodyCx<'a, '_> {
     /// the clauses use (D-2897).
     pub(super) fn check_local_requires(
         &mut self,
-        callee: ExprId,
+        own: LocalId,
         args: &[Operand],
         span: Span,
     ) -> Result<(), Ice> {
-        let (ExprKind::Local(own) | ExprKind::SelfRef { local: own }) =
-            self.expr_data(callee)?.kind
-        else {
-            return Ok(());
-        };
-        let body: &'a thir::Body = self.body;
-        let Some((params, contract)) = crate::lower::closure::local_contract(body, own) else {
-            return Ok(());
-        };
-        if contract.requires.is_empty() && contract.params.iter().all(Option::is_none) {
+        if !self.local_checks(own) {
             return Ok(());
         }
+        let Some(&(params, contract)) = self.contracts.get(&own) else {
+            return Ok(());
+        };
         let args = args.to_vec();
         self.guarded(|cx| {
             let saved = cx.locals.clone();

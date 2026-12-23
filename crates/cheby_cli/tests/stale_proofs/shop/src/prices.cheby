@@ -1,7 +1,9 @@
 //! Functions whose contracts are false of 0, each for one thing that a proof
 //! rests on.
 
+import std::list
 import std::option
+import std::string
 
 import tools
 
@@ -58,6 +60,31 @@ pub fn ordered(n: Int) -> Price
   ensures price => price > nothing() as "ordered"
 {
   Price { cents: n }
+}
+
+/// The precondition of an operator.
+pub fn negated(n: Int) -> Int {
+  let price = -Price { cents: n }
+  price.cents
+}
+
+/// The precondition of a function that is a value.
+pub fn valued(n: Int) -> Int {
+  let halve = rates::half
+  let half = halve(n)
+  half
+}
+
+/// The precondition of a function that a function of std calls.
+pub fn passed(n: Int) -> Int {
+  let halves = list::map([n], rates::half)
+  list::length(halves)
+}
+
+/// The precondition of the function that an interpolation calls.
+pub fn shown(n: Int) -> Int {
+  let price = Price { cents: n }
+  string::length("{price}")
 }
 
 /// A call through a bound.

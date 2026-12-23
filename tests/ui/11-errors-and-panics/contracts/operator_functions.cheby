@@ -1,0 +1,99 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2953, D-570, D-2787
+//! Every operator that a type's functions implement checks their `requires`
+//! clauses: `+`, `-`, `*`, `/`, `%`, a negation and the four comparisons. A
+//! failure is located at the start of the operator's expression, as the panic
+//! of a built-in operator is. `==` calls no function of the type, so it has
+//! no clause to check (§8.7, §11.9).
+
+import std::fiber
+import std::int
+import std::io
+import std::string
+
+/// What `f` returned, or where and why it panicked.
+fn attempt(what: String, f: fn() -> Int) {
+  let line = case fiber::scope(fn(_) { f() }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => string::replace(fiber::show(failure), "\n", ";")
+  }
+  io::println("{what}: {line}")
+}
+
+type Num {
+  Num(Int),
+}
+
+fn get(n: Num) -> Int {
+  let Num(value) = n
+  value
+}
+
+fn add(a: Num, b: Num) -> Num
+  requires get(b) > 0 as "add"
+{
+  Num(get(a) + get(b))
+}
+
+fn sub(a: Num, b: Num) -> Num
+  requires get(b) > 0 as "sub"
+{
+  Num(get(a) - get(b))
+}
+
+fn mul(a: Num, b: Num) -> Num
+  requires get(b) > 0 as "mul"
+{
+  Num(get(a) * get(b))
+}
+
+fn div(a: Num, b: Num) -> Num
+  requires get(b) > 0 as "div"
+{
+  Num(get(a) / get(b))
+}
+
+fn rem(a: Num, b: Num) -> Num
+  requires get(b) > 0 as "rem"
+{
+  Num(get(a) % get(b))
+}
+
+fn neg(n: Num) -> Num
+  requires get(n) > 0 as "neg"
+{
+  Num(-get(n))
+}
+
+fn compare(a: Num, b: Num) -> Order
+  requires get(b) > 0 as "compare"
+{
+  int::compare(get(a), get(b))
+}
+
+fn count(holds: Bool) -> Int {
+  case holds {
+    True => 1
+    False => 0
+  }
+}
+
+fn main() {
+  let six = Num(6)
+  let zero = Num(0)
+  attempt("+", fn() { get(six + zero) })
+  attempt("-", fn() { get(six - zero) })
+  attempt("*", fn() { get(six * zero) })
+  attempt("/", fn() { get(six / zero) })
+  attempt("%", fn() { get(six % zero) })
+  attempt("neg", fn() { get(-zero) })
+  attempt("<", fn() { count(six < zero) })
+  attempt("<=", fn() { count(six <= zero) })
+  attempt(">", fn() { count(six > zero) })
+  attempt(">=", fn() { count(six >= zero) })
+  attempt("==", fn() { count(six == zero) })
+  attempt("inner", fn() { get(six + six * zero) })
+  attempt("holds", fn() { get(-(six + six * six % Num(5) - Num(2) / Num(2))) })
+}

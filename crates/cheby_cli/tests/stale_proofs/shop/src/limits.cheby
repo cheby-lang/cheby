@@ -1,4 +1,7 @@
-//! What the contracts of `shop::prices` name.
+//! What the contracts of `shop::prices` name. The module is not verified, for a
+//! solver that proves everything says that no `requires` clause can hold.
+
+import std::int
 
 /// The least price.
 pub const least: Int = step + 9
@@ -42,6 +45,37 @@ pub fn compare(a: Price, b: Price) -> Order {
     a.cents == b.cents => Equal
     _ => Greater
   }
+}
+
+/// The cents of a price.
+pub fn cents(price: Price) -> Int {
+  price.cents
+}
+
+/// The opposite of a price.
+pub fn neg(price: Price) -> Price
+  requires cents(price) > 0 as "neg"
+{
+  Price { cents: 0 - price.cents }
+}
+
+/// A price as text.
+pub fn show(price: Price) -> String
+  requires cents(price) > 0 as "show"
+{
+  int::show(price.cents)
+}
+
+/// A value with a weight.
+pub interface Weight {
+  fn weight(value: Self) -> Int
+}
+
+/// The weight of a price.
+pub fn weight(price: Price) -> Int
+  requires cents(price) > 0 as "weight"
+{
+  price.cents
 }
 
 /// No price.

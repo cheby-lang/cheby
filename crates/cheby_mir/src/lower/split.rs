@@ -281,7 +281,7 @@ impl BodyCx<'_, '_> {
                 Items::Tuple(elems) => (elems.get(n).copied(), None),
             };
             if let Some(e) = expr {
-                for l in free_locals(self.body, &[], e, None)? {
+                for l in free_locals(self.body, &self.contracts, &[], e, None)? {
                     uses.locals.insert(l, n);
                 }
                 for d in self.dict_params_used(e)? {

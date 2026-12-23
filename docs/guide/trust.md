@@ -8,7 +8,7 @@ Take a package for which `cheby verify` reports 0 disproved and 0 not proved, an
 
 - No `assert` and no `let assert` fails, and no `panic` or `todo` is reached.
 - No integer is divided by zero, no shift is out of range, and no `==` reaches a function value or a handle.
-- Each call by name meets the callee's `requires` clauses, and the refined aliases of its parameters.
+- Each call by name, and each operator that a function of a type implements, meets the function's `requires` clauses and the refined aliases of its parameters. Where a function with a `requires` clause is used as a value, the clause holds for every argument that the value can get.
 - Each result meets the function's `ensures` clauses, and each value that is built meets its type's invariant.
 - At the strict level no integer operation overflows on the target that `[verify]` names.
 
@@ -24,13 +24,16 @@ A contract says what you wrote, not what you meant. A clause that is too weak is
 - **Foreign functions.** Nothing is proved about what an `@external` function does, nor about a panic it causes.
 - **Integer overflow at the first level.** There an `Int` is a number without bounds. A proved function can still panic with `integer overflow`.
 - **Modules that `[verify]` does not name,** and the functions of dependencies.
-- **Interfaces.** The prover does not read an interface's contract yet. A call through an interface that has a `requires` clause or refined parameters is reported as not proved, the result of any call through an interface is unknown, and nothing says whether a type keeps the contract of an interface it meets. Every build checks these contracts when the program runs.
+- **Interfaces.** The prover does not read an interface's contract yet. A call through an interface function that has a `requires` clause or refined parameters is reported as not proved, and so is a use of a type for a bound when its own function has them. The result of any call through an interface is unknown, and nothing says whether a type keeps the contract of an interface it meets. Every build checks all these contracts when the program runs.
 
 ## What a build leaves out
 
 A build leaves out only the checks of `requires` and `ensures` clauses, invariants and refined aliases that have a line in `cheby.proofs` whose hash matches the code. It keeps every other check: each `assert` and `let assert`, division by zero, integer overflow, and each contract that is not proved. So when a proof is wrong, a program goes on with a value that breaks a contract, where it should have stopped. The checks that remain still run.
 
-A proved check also stays when evaluating its condition may panic in a function that is not verified. The report names those functions.
+Some checks stay although they are proved:
+
+- the `requires` clauses that a function used as a value, a call through an interface, or an interpolated string checks, since code that nothing proved may make the call,
+- a check whose condition may panic in a function that is not verified. The report names those functions.
 
 ## What a proof trusts
 
@@ -51,8 +54,7 @@ The proof is about the source, as the type checker understood it. Nothing proves
 ### Code that is not verified
 
 - **Assumed contracts.** A function outside the verified modules is assumed to keep its `ensures` clauses, whether it is yours, a dependency's or foreign. The report lists each such contract that a proof used: `assumed the contracts of …`. A build still checks them each time such a function returns, so a broken one is a panic and not a wrong proof. One case has no check: a function that returns through a tail call. A proof that may rest on such a clause leaves nothing out until the clause is proved.
-- **Callers that are not verified.** A verified function's proof takes its `requires` clauses as given. A build checks them at each call by name, in every module and package.
-- **Calls that no build checks.** A `requires` clause is not checked when the function is called through a function value or an operator, or when a type's function is called through an interface. Code that is not verified can then call a verified function with arguments that break the clause, and what was proved with the clause does not hold in that call. In a verified module, using a function with a `requires` clause as a value is an error.
+- **Callers that are not verified.** A verified function's proof takes its `requires` clauses as given. A build checks them at each call that is not proved, in every module and package: a call by name, an operator, a call through a function value or an interface, and an interpolated string. There are two exceptions, and neither lets code go on with a broken clause. A call that a check makes inside another check is not checked, and its result decides only that check. The functions of `std` check no clause as an operator or through an interface, where they panic on their own.
 - **Foreign functions.** A foreign function that changes a value it was given, or returns one that is not of its declared type, breaks what every proof takes for granted. The types of its results are declared and not proved.
 
 ### Proof files

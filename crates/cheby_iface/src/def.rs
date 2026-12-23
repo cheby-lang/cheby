@@ -14,8 +14,10 @@ pub enum DefKind {
     Ctor,
     Test,
     /// A function the compiler makes for a contract (D-2622): the check of
-    /// a function's `requires` clauses, named `<function>$requires`, or of
-    /// a type's invariant, named `<Type>$invariant`. It is a function in
+    /// a function's `requires` clauses, named `<function>$requires`, with
+    /// the function `<function>$checked` that checks them and calls it
+    /// (D-2952), or of a type's invariant, named `<Type>$invariant`. It is a
+    /// function in
     /// every phase after checking, with an [`crate::ItemSig::Fn`]
     /// signature, but no source names it, so name resolution, the
     /// documentation and the language server leave it out.

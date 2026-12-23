@@ -1,0 +1,149 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2950, D-2954, D-2331, D-2532, D-2821
+//! A function with `requires` clauses that is named as a value checks them at
+//! each call of the value, wherever the value went, and a failure is located
+//! where the function is named (§11.9). So does one whose parameters have
+//! refined types, and one of the standard library.
+
+import std::bigint
+import std::fiber
+import std::function
+import std::int
+import std::io
+import std::list
+import std::option
+import std::string
+
+/// What `f` returned, or where and why it panicked.
+fn attempt(what: String, f: fn() -> Int) {
+  let line = case fiber::scope(fn(_) { f() }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => string::replace(fiber::show(failure), "\n", ";")
+  }
+  io::println("{what}: {line}")
+}
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+type Port = Int where p => p > 0
+
+fn open(port: Port) -> Int {
+  port
+}
+
+/// Its clause uses the package of its bound, which the value holds.
+fn padded<T: Show>(value: T, width: Int) -> Int
+  requires width >= string::length(Show::show(value))
+{
+  width - string::length(Show::show(value))
+}
+
+fn padding<T: Show>(value: T, width: Int) -> Int {
+  let f = padded
+  f(value, width)
+}
+
+type Job {
+  run: fn(Int) -> Int,
+}
+
+fn never() -> Int
+  requires half(3) > 5 as "never runs"
+{
+  3
+}
+
+fn pick(checked: Bool) -> fn(Int) -> Int {
+  case checked {
+    True => half
+    False => int::abs
+  }
+}
+
+/// A constant's initializer runs the same code.
+const halves: List<Int> = list::map([4, 6], half)
+
+fn in_values() {
+  attempt("let", fn() {
+    let f = half
+    f(-1)
+  })
+  attempt("holds", fn() {
+    let f = half
+    f(9)
+  })
+  attempt("block", fn() { { half }(-1) })
+  attempt("list", fn() {
+    let assert [f] = [half]
+    f(-3)
+  })
+  attempt("field", fn() {
+    let job = Job { run: half }
+    (job.run)(-1)
+  })
+  attempt("update", fn() {
+    let job = Job { ..Job { run: int::abs }, run: half }
+    (job.run)(-1)
+  })
+  attempt("result", fn() { pick(True)(-1) })
+  attempt("map", fn() { list::sum(list::map([4, -2], half), 0) })
+  attempt("spawn", fn() {
+    let joined = fiber::scope(fn(owner) { fiber::join(fiber::spawn(owner, never)) })
+    case joined {
+      Ok(value) => value
+      Err(failure) => fiber::raise(failure)
+    }
+  })
+  attempt("refined", fn() {
+    let f = open
+    f(-1)
+  })
+  attempt("generic", fn() { padding("abcdef", 3) })
+  attempt("generic holds", fn() { padding("abcdef", 30) })
+}
+
+/// These check at the call that they write, as before.
+fn at_calls() {
+  attempt("pipe", fn() {
+    -1
+    |> half
+  })
+  attempt("capture", fn() {
+    let f = padded("abcdef", _)
+    f(3)
+  })
+}
+
+fn of_std() {
+  attempt("windows", fn() {
+    let f = list::windows
+    list::length(f([1, 2], 0))
+  })
+  attempt("iterate", fn() {
+    let f = function::iterate
+    f(1, -1, fn(n) { n })
+  })
+  attempt("fold", fn() { list::fold([5, 0], 10, int::div) })
+  attempt("expect", fn() {
+    let f = option::expect
+    f(None, "nothing there")
+  })
+  attempt("bigint", fn() {
+    let f = bigint::div
+    let zero = bigint::from_int(0)
+    string::length(bigint::show(f(zero, zero)))
+  })
+}
+
+fn main() {
+  io::println("{halves:?}")
+  in_values()
+  at_calls()
+  of_std()
+}

@@ -541,6 +541,12 @@ impl ReplSession {
                 .into();
                 let generation = text_generations.get(&text).copied().unwrap_or(0);
                 text_generations.insert(text.clone(), generation.saturating_add(1));
+                // A forwarder calls its function by name, so its code checks
+                // the clauses: it has none itself (D-2955).
+                let sig = ItemSig::Fn(FnSig {
+                    contract: None,
+                    ..sig.clone()
+                });
                 plan.add.push(NewForwarder {
                     ty,
                     target: define.def,
@@ -552,7 +558,7 @@ impl ReplSession {
                         span: item.span,
                         targets: item.targets,
                         deprecated: None,
-                        sig: item.sig.clone(),
+                        sig,
                     },
                     text,
                     generation,
@@ -1207,7 +1213,9 @@ fn redefinition_kind(
 }
 
 /// Whether two signatures are the same for callers: function parameters
-/// and results (not parameter names), or a constant's type. A constructor
+/// and results (not parameter names), with no `requires` clauses in either,
+/// since the callers check those of the function they were compiled against
+/// (D-2955), or a constant's type. A constructor
 /// is never the same as anything: its type changed with it.
 fn same_signature(old: &ItemSig, new: &ItemSig) -> bool {
     match (old, new) {
@@ -1227,6 +1235,11 @@ fn same_fn(a: &FnSig, b: &FnSig) -> bool {
         && a.js_kernel == b.js_kernel
         && a.params.len() == b.params.len()
         && a.params.iter().zip(&b.params).all(|(x, y)| x.ty == y.ty)
+        // A caller and a function value check the clauses themselves, so
+        // they must not reach a function whose clauses they do not have.
+        && [a, b]
+            .into_iter()
+            .all(|sig| sig.contract.as_ref().is_none_or(|c| c.check.is_none()))
         // What a caller's contract may call depends on what the function
         // reaches, so a redefinition that changes it checks the callers
         // again (D-2780).
@@ -1458,7 +1471,7 @@ pub fn forwarder_fn(
             proved: Vec::new(),
         }),
         entry: None,
-        requires_check: None,
+        requires_checks: Vec::new(),
         foreign_checks: None,
         check_of: None,
     })

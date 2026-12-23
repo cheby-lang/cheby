@@ -151,7 +151,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         js_external: None,
         body: Some(body),
         entry: None,
-        requires_check: None,
+        requires_checks: Vec::new(),
         foreign_checks: None,
         check_of: None,
     };

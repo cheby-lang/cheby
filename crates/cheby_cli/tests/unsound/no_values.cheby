@@ -8,6 +8,7 @@
 // unproved: app::in_an_option ensures #1
 // unproved: app::never_returned ensures #1
 // unproved: app::in_a_list ensures #1
+// unproved: app::given_a_function ensures #1
 // proved: app::holds ensures #1
 // proved: app::lengths ensures #1
 // proved: app::every ensures #1
@@ -108,6 +109,20 @@ fn in_a_list(xs: List<Bad>) -> Int
     [] => 2
     [b, ..] => b.n
   }
+}
+
+fn only(b: Bad) -> Int
+  requires b.n == 1
+{
+  b.n
+}
+
+/// The clause of `only` is proved for every argument of its value (D-2956).
+fn given_a_function() -> Int
+  ensures r => r == 1
+{
+  let _ = only
+  2
 }
 
 /// A parameter is a value that the caller has.

@@ -1,0 +1,20 @@
+[2, 3]
+let: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:74:13:;precondition failed: n >= 0;  left: -1; right: 0
+holds: returned 4
+block: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:81:29:;precondition failed: n >= 0;  left: -1; right: 0
+list: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:83:23:;precondition failed: n >= 0;  left: -3; right: 0
+field: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:87:26:;precondition failed: n >= 0;  left: -1; right: 0
+update: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:91:51:;precondition failed: n >= 0;  left: -1; right: 0
+result: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:64:13:;precondition failed: n >= 0;  left: -1; right: 0
+map: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:95:54:;precondition failed: n >= 0;  left: -2; right: 0
+spawn: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:97:75:;precondition failed: never runs;  left: 1; right: 5
+refined: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:104:13:;precondition failed: Port: p > 0;  left: -1; right: 0
+generic: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:48:11:;precondition failed: width >= string::length(Show::show(value));  left: 3; right: 6
+generic holds: returned 24
+pipe: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:114:5:;precondition failed: n >= 0;  left: -1; right: 0
+capture: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:118:13:;precondition failed: width >= string::length(Show::show(value));  left: 3; right: 6
+windows: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:125:13:;precondition failed: n >= 1;  left: 0; right: 1
+iterate: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:129:13:;precondition failed: n >= 0;  left: -1; right: 0
+fold: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:132:49:;precondition failed: b != 0;  left: 0; right: 0
+expect: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:134:13:;precondition failed: nothing there
+bigint: panicked at tests/ui/11-errors-and-panics/contracts/function_values.cheby:138:13:;precondition failed: b != from_int(0);  left: 0; right: 0

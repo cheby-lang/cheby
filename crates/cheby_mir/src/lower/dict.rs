@@ -80,6 +80,7 @@ use crate::ir::{
 use crate::lower::LowerCx;
 use crate::lower::body::BodyCx;
 use crate::lower::closure::uses;
+use crate::lower::contract::package_fn;
 use crate::repr::Repr;
 
 /// The dictionary shape of an interface (D-524, D-2863).
@@ -568,7 +569,7 @@ impl BodyCx<'_, '_> {
     /// whose descriptor they need (D-499).
     pub(super) fn dict_params_used(&self, body: ExprId) -> Result<Vec<usize>, Ice> {
         let mut used = BTreeSet::new();
-        for id in uses(self.body, body)?.exprs {
+        for id in uses(self.body, &self.contracts, body)?.exprs {
             let e = self
                 .body
                 .expr(id)
@@ -658,7 +659,8 @@ impl BodyCx<'_, '_> {
                 for d in &fv.dicts {
                     subs.push(self.dict_op(d)?);
                 }
-                fields.push(self.fn_value(fv.def, subs)?);
+                let def = package_fn(self.cx, fv.def)?;
+                fields.push(self.fn_value(def, subs)?);
             }
             entries.push(f);
         }
@@ -756,7 +758,8 @@ impl BodyCx<'_, '_> {
             for d in &f.dicts {
                 subs.push(self.dict_op(d)?);
             }
-            fields.push(self.fn_value(f.def, subs)?);
+            let def = package_fn(self.cx, f.def)?;
+            fields.push(self.fn_value(def, subs)?);
         }
         for &n in &shape.tails {
             fields.push(

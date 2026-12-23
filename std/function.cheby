@@ -14,7 +14,7 @@
 pub fn iterate<T>(x: T, n: Int, f: fn(T) -> T) -> T
   requires n >= 0
 {
-  // A call through a function value skips the `requires` clause (D-2331).
+  // A call inside a check of a check skips the `requires` clause (D-2957).
   guard n >= 0 else {
     panic as "function::iterate needs a count of at least 0"
   }

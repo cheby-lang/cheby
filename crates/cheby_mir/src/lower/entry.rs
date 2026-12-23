@@ -37,6 +37,7 @@ use crate::ir::{
     Callee, CmpOp, Const, EntryKind, FnKey, Function, JsCallee, JsParam, JsRet, LayoutRef, Local,
     Operand, RuntimeFn, Rvalue, Stmt, TagType, Terminator, UnitKind,
 };
+use crate::lower::contract::package_fn;
 use crate::lower::dict::{IfaceShape, Statics, dict_closed, dict_iface};
 use crate::lower::{LowerCx, Pending, closure, finish_unit};
 use crate::repr::{CType, ForeignSig, Repr};
@@ -238,8 +239,9 @@ fn show_call(
         && let [f] = fns.as_ref()
         && f.dicts.is_empty()
     {
-        cx.defs.replaced(f.def)?;
-        return Ok(ShowCall::Direct(f.def));
+        let show = package_fn(cx, f.def)?;
+        cx.defs.replaced(show)?;
+        return Ok(ShowCall::Direct(show));
     }
     if !dict_closed(cx, dict) {
         // A `main` or test has no type parameters, and a `dyn` error type

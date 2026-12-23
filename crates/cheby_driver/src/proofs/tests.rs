@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use cheby_iface::checked_fn;
+
 use super::{Lines, PROOFS_FILE, format, parse};
 use crate::tests::{dumped, golden, package, test_package};
 use crate::{Target, VerifyLevel, dump_mir, verify_input};
@@ -37,7 +39,10 @@ fn checks_left(root: &Path) -> (Vec<(String, usize)>, String) {
     (left(&mir), out.render())
 }
 
-/// The functions of `mir` with a check, with how many.
+/// The functions of `mir` with a check, with how many. A function that
+/// checks the clauses of another for the packages of interfaces always
+/// checks them, since any code may call through a package (D-2952), so it
+/// does not count.
 fn left(mir: &str) -> Vec<(String, usize)> {
     let mut found: Vec<(String, usize)> = Vec::new();
     let mut name = "";
@@ -45,7 +50,7 @@ fn left(mir: &str) -> Vec<(String, usize)> {
         if let Some(rest) = line.strip_prefix("fn ") {
             name = rest.split('(').next().unwrap_or(rest);
         }
-        if CHECKS.iter().any(|check| line.contains(check)) {
+        if checked_fn(name).is_none() && CHECKS.iter().any(|check| line.contains(check)) {
             match found.last_mut() {
                 Some((last, count)) if last == name => *count = count.saturating_add(1),
                 _ => found.push((name.to_owned(), 1)),
@@ -86,12 +91,15 @@ fn rehashed(root: &Path, lines: &Lines, level: VerifyLevel, target: Option<Targe
 /// annotation, a closure's parameter, a wrapper or a local function. An
 /// `assert` stays. The hashes of the checked-in file hold on every platform
 /// (D-2881).
-// @decisions: D-2536, D-2537, D-2880, D-2881, D-2882, D-2883
+// @decisions: D-2536, D-2537, D-2880, D-2881, D-2882, D-2883, D-2952
 #[test]
 fn mir_of_a_proved_build() {
     let (out, mir) = dump_mir(&test_package("proved")).unwrap();
     assert_eq!(out.render(), "");
     assert_eq!(left(&mir), []);
+    // What a package would hold for `half` checks its clause all the same.
+    let packaged = dumped(&mir, &["fn app::half$checked("]);
+    assert!(packaged.contains(CHECKS[0]), "{packaged}");
     let picked = dumped(
         &mir,
         &[

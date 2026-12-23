@@ -1,0 +1,7 @@
+map: panicked at tests/ui/11-errors-and-panics/contracts/dependency_values/src/main.cheby:34:54:;precondition failed: n >= 0;  left: -2; right: 0
+made there: panicked at bank@0.1.0/src/main.cheby:21:3:;precondition failed: n >= 0;  left: -2; right: 0
+holds: returned 4
+operator: panicked at tests/ui/11-errors-and-panics/contracts/dependency_values/src/main.cheby:37:42:;precondition failed: cents(a) >= 0;  left: -5; right: 0
+bound: panicked at bank@0.1.0/src/main.cheby:25:12:;precondition failed: cents(a) >= 0;  left: -5; right: 0
+interpolated: panicked at tests/ui/11-errors-and-panics/contracts/dependency_values/src/main.cheby:39:51:;precondition failed: cents(m) < 100;  left: 500; right: 100
+dyn: panicked at bank@0.1.0/src/main.cheby:31:12:;precondition failed: cents(m) < 100;  left: 500; right: 100

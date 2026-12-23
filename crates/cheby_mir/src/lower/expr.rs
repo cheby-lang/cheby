@@ -49,11 +49,11 @@ impl<'a> BodyCx<'a, '_> {
         let (ty, span) = (e.ty, e.span);
         match &e.kind {
             ExprKind::Lit(lit) => self.lit(lit, ty, span),
-            ExprKind::Local(l) => self.lookup(*l).map(Some),
+            ExprKind::Local(l) => self.local_value(id, *l, span),
             ExprKind::Ctor { ctor, .. } => self.unit_ctor(*ctor, id, ty, span),
             ExprKind::Call { callee, args } => self.call(id, callee, args, ty, span, tail),
             ExprKind::Block { stmts, tail: value } => self.block(stmts, *value, span, tail),
-            ExprKind::FnRef { def, dicts, .. } => self.fn_ref(*def, dicts, span),
+            ExprKind::FnRef { def, dicts, .. } => self.fn_ref(id, *def, dicts, span),
             ExprKind::ConstRef { def } => self.const_ref(*def, ty, span),
             ExprKind::Closure { params, body } => self.closure(params, *body, ty, span),
             ExprKind::LocalFn {
@@ -61,7 +61,7 @@ impl<'a> BodyCx<'a, '_> {
                 params,
                 body,
             } => self.local_fn(*local, params, *body, span),
-            ExprKind::SelfRef { local } => self.self_ref(*local),
+            ExprKind::SelfRef { local } => self.local_value(id, *local, span),
             ExprKind::Case { subjects, arms, .. } => self.case(subjects, arms, ty, span, tail),
             ExprKind::Field {
                 base,
@@ -79,10 +79,10 @@ impl<'a> BodyCx<'a, '_> {
             ExprKind::Tuple(elems) => self.tuple(elems, ty, span),
             ExprKind::List { items } => self.list(items, ty, span),
             ExprKind::Binary { op, lhs, rhs, imp } => {
-                self.binary(*op, *lhs, *rhs, imp, ty, span, tail)
+                self.binary(*op, *lhs, *rhs, imp, ty, id, tail)
             }
             ExprKind::Not(operand) => self.not(*operand, ty, span),
-            ExprKind::Neg { operand, imp } => self.neg(*operand, imp, ty, span, tail),
+            ExprKind::Neg { operand, imp } => self.neg(*operand, imp, ty, id, tail),
             ExprKind::Interpolate { parts } => self.interpolate(parts, ty, span),
             ExprKind::Panic { kind, message } => self.panic_expr(*kind, *message, ty, span),
             ExprKind::DynCoerce { value, iface, dict } => {

@@ -125,6 +125,17 @@ fn folds_a_requires(numbers: List<Int>) -> Int {
   list::fold(numbers, 0, step)
 }
 
+priv fn before(n: Int) -> Int
+  requires n >= 1
+  ensures r => r >= 0
+{
+  n - 1
+}
+
+fn maps_a_requires(numbers: List<Int>) -> List<Int> {
+  list::map(numbers, before)
+}
+
 fn requires_in_a_local(numbers: List<Int>) -> List<Int> {
   fn half(n: Int) -> Int
     requires n >= 0

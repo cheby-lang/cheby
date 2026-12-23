@@ -191,6 +191,20 @@ impl InterfaceCheck {
     }
 }
 
+/// The end of the name of the function `<function>$checked` that item
+/// collection makes for a function with a check of its `requires` clauses
+/// (D-2952): with the function's own signature, it checks the clauses, panics
+/// at the one that fails, and tail-calls the function. The packages of
+/// interfaces hold it in the function's place.
+pub const CHECKED: &str = "checked";
+
+/// The function that `name`, the name of a [`crate::DefKind::Check`],
+/// checks and then calls, when it is one of [`CHECKED`].
+#[must_use]
+pub fn checked_fn(name: &str) -> Option<&str> {
+    name.strip_suffix(CHECKED)?.strip_suffix('$')
+}
+
 /// A type's invariant in its interface (§4.3.5, D-2340, D-2622).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct InvariantSig {

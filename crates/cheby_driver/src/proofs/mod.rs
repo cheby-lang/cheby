@@ -309,7 +309,7 @@ impl Proofs {
             let own = f.check_of.is_none();
             if matches!(
                 f.check_of,
-                Some(CheckOf::Requires(_) | CheckOf::Interface { .. })
+                Some(CheckOf::Requires(_) | CheckOf::Checked(_) | CheckOf::Interface { .. })
             ) {
                 continue;
             }
@@ -330,9 +330,10 @@ impl Proofs {
             body.proved = proved;
         }
         // The check of a function's `requires` clauses holds a copy of them,
-        // with the same expressions.
+        // with the same expressions, and so does the function that a package
+        // holds (D-2952).
         for f in &mut checked.thir.fns {
-            if let Some(CheckOf::Requires(of)) = &f.check_of
+            if let Some(CheckOf::Requires(of) | CheckOf::Checked(of)) = &f.check_of
                 && let Some(proved) = marks.get(of)
                 && let Some(body) = f.body.as_mut()
             {

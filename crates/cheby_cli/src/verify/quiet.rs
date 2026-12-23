@@ -321,6 +321,10 @@ impl<'a, 'p> Walk<'a, 'p> {
                 Callee::Iface { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => true,
             };
         }
+        if let ExprKind::FnRef { def, .. } = kind {
+            // The value checks the clauses at each call (D-2950).
+            return self.requires_something(*def);
+        }
         if let ExprKind::Binary { op, lhs, rhs, .. } = kind {
             return self.operator_may_panic(*op, ty(*lhs), body.expr(*rhs).map(|e| &e.kind));
         }

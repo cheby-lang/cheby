@@ -104,7 +104,7 @@ impl BodyCx<'_, '_> {
                     rhs: r.clone(),
                     ty: operand_ty,
                 };
-                let Some(ok) = self.apply_binary(*op, operands, imp, Ty::BOOL, span, false)? else {
+                let Some(ok) = self.apply_binary(*op, operands, imp, Ty::BOOL, cond, false)? else {
                     return Ok(None);
                 };
                 (ok, Some((l, r, operand_ty)))

@@ -1,0 +1,114 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2952, D-2953, D-2957, D-2787
+//! A type's function may ask for more than the interface that it satisfies.
+//! Each call checks what it asks for: through a bound, a `dyn` value, a tuple
+//! or the standard library, where the failure is located at the function's own
+//! clause, and as an operator or in an interpolated string, where it is located
+//! in the program's text (§8.5, §11.9). A division by zero keeps its message.
+
+import std::bigint
+import std::fiber
+import std::int
+import std::io
+import std::list
+import std::ops
+import std::string
+
+/// What `f` returned, or where and why it panicked.
+fn attempt(what: String, f: fn() -> Int) {
+  let line = case fiber::scope(fn(_) { f() }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => string::replace(fiber::show(failure), "\n", ";")
+  }
+  io::println("{what}: {line}")
+}
+
+type Money {
+  cents: Int,
+}
+
+fn add(a: Money, b: Money) -> Money
+  requires a.cents >= 0 && b.cents >= 0
+{
+  Money { cents: a.cents + b.cents }
+}
+
+fn neg(a: Money) -> Money
+  requires a.cents > 0
+{
+  Money { cents: -a.cents }
+}
+
+fn show(m: Money) -> String
+  requires m.cents < 1000
+{
+  int::show(m.cents)
+}
+
+fn compare(a: Money, b: Money) -> Order
+  requires a.cents < 50
+{
+  int::compare(a.cents, b.cents)
+}
+
+type Port = Int where p => p > 0
+
+/// Its function has a refined parameter, which the interface does not write.
+interface Shift {
+  fn shift(value: Self, by: Int) -> Int
+}
+
+fn shift(value: Money, by: Port) -> Int {
+  value.cents + by
+}
+
+fn shifted<T: Shift>(value: T, by: Int) -> Int {
+  Shift::shift(value, by)
+}
+
+fn sum<T: ops::Add>(a: T, b: T) -> T {
+  a + b
+}
+
+fn ratio<T: ops::Div>(a: T, b: T) -> T {
+  a / b
+}
+
+fn text<T: Show>(value: T) -> Int {
+  string::length(Show::show(value))
+}
+
+fn main() {
+  let bad = Money { cents: -5 }
+  let good = Money { cents: 5 }
+  let big = Money { cents: 5000 }
+  attempt("operator", fn() { (bad + good).cents })
+  attempt("operator holds", fn() { (good + good).cents })
+  attempt("negation", fn() { (-bad).cents })
+  attempt("comparison", fn() {
+    case big < good {
+      True => 1
+      False => 0
+    }
+  })
+  attempt("interpolated", fn() { string::length("{good} {big}") })
+  attempt("bound", fn() { sum(bad, good).cents })
+  attempt("bound holds", fn() { sum(good, good).cents })
+  attempt("show", fn() { text(big) })
+  attempt("tuple", fn() { text((good, big)) })
+  attempt("list of values", fn() { list::length(list::map([big], Show::show)) })
+  attempt("dyn", fn() {
+    let shown: dyn Show = big
+    string::length(Show::show(shown))
+  })
+  attempt("sort", fn() { list::length(list::sort([big, good])) })
+  attempt("refined", fn() { shifted(good, 0) })
+  // An operator of the standard library's numbers checks no clause.
+  attempt("division", fn() { ratio(1, 0) })
+  attempt("bigint", fn() {
+    let zero = bigint::from_int(0)
+    string::length(bigint::show(ratio(zero, zero)))
+  })
+}

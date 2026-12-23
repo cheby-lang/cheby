@@ -825,7 +825,7 @@ const FIRST: &str = "\n[verify]\nmodules = [\"app\"]\n";
 
 /// Programs that claim something false through each group of models: the
 /// prover refuses every function of them that is not `priv`.
-// @decisions: D-2544, D-2545, D-2553, D-2935, D-2936, D-2937, D-2938, D-2939, D-2941, D-2942
+// @decisions: D-2544, D-2545, D-2553, D-2935, D-2936, D-2937, D-2938, D-2939, D-2941, D-2942, D-2958
 #[test]
 fn false_claims_are_not_proved() {
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
@@ -884,7 +884,7 @@ fn false_claims_are_not_proved() {
 /// What the models are for: folds over a `List<Port>`, functions given by name,
 /// and the contents of maps and sets. The program then runs without the checks
 /// that the proofs leave out.
-// @decisions: D-2545, D-2553, D-2935, D-2936, D-2937, D-2939
+// @decisions: D-2545, D-2553, D-2935, D-2936, D-2937, D-2939, D-2958
 #[test]
 #[cfg_attr(
     windows,
@@ -906,7 +906,8 @@ fn a_fold_over_a_list_of_ports_verifies() {
         assert_eq!(
             package.run(target),
             "(523, 523, [0, 1], [2, 3], [3, 0], [4, 5], [])\n\
-             (Some(443), Some(4), Ok(6), 53, 80, 133, [9], Some(1))\n",
+             (Some(443), Some(4), Ok(6), 53, 80, 133, [9], Some(1))\n\
+             [0, 1]\n",
             "{target:?}"
         );
     }

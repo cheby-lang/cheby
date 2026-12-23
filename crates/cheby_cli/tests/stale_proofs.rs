@@ -263,6 +263,16 @@ const ROWS: &[Row] = &[
         &[Edit(LIMITS, "    _ => Greater", "    _ => Less")],
     ),
     row(
+        "the `requires` of an operator's function",
+        "negated",
+        Back,
+        &[Edit(
+            LIMITS,
+            "cents(price) > 0 as \"neg\"",
+            "cents(price) >= 1 as \"neg\"",
+        )],
+    ),
+    row(
         "an interface's contract",
         "measured",
         Back,
@@ -334,8 +344,8 @@ const ROWS: &[Row] = &[
         &[
             Edit(
                 LIMITS,
-                "//! What the contracts of `shop::prices` name.\n",
-                "//! What the contracts of `shop::prices` name.\n\nimport shop::terms::{Port}\n",
+                "import std::int\n",
+                "import std::int\n\nimport shop::terms::{Port}\n",
             ),
             Edit(
                 LIMITS,
@@ -442,7 +452,7 @@ const ROWS: &[Row] = &[
         Back,
         &[Edit(
             MANIFEST,
-            "\n[verify]\nmodules = [\"shop::limits\", \"shop::prices\", \"shop::terms\"]\n",
+            "\n[verify]\nmodules = [\"shop::prices\", \"shop::terms\"]\n",
             "",
         )],
     ),
@@ -875,6 +885,47 @@ builds! {
         Build { release: true, executable: true, ..NATIVE };
     a_change_brings_the_check_back_js_program:
         Build { release: true, executable: true, ..JS };
+}
+
+/// The checks of a function's `requires` clauses where no call names it, which
+/// have no line although the solver proves everything: the argument of the
+/// program, and the clause that fails (D-2950 to D-2958).
+const STAY: &[(&str, &str)] = &[
+    // The function is a value.
+    ("valued", "half"),
+    // A function of std gets it.
+    ("passed", "half"),
+    // A string interpolates a value of its type.
+    ("shown", "show"),
+    // An interface calls it.
+    ("weighed", "weight"),
+];
+
+// @decisions: D-2950, D-2952, D-2953, D-2956, D-2958, D-2967
+#[test]
+fn no_line_leaves_out_a_check_that_no_call_by_name_makes() {
+    for (js, release) in [(false, false), (false, true), (true, false), (true, true)] {
+        let build = Build {
+            js,
+            release,
+            executable: false,
+        };
+        let Some(shop) = Shop::new(build, &[]) else {
+            continue;
+        };
+        let proofs = std::fs::read_to_string(shop.dir.path().join(PROOFS)).unwrap();
+        for (calls, clause) in STAY {
+            assert!(!proofs.contains(&format!("::{calls} ")), "{proofs}");
+            let out = shop.run(calls);
+            let failed = format!("precondition failed: {clause}");
+            assert!(
+                out.status != Some(0) && out.stderr.contains(&failed),
+                "{build:?}, {calls}: {}\n{}",
+                out.stdout,
+                out.stderr
+            );
+        }
+    }
 }
 
 /// An answer that one solver gave is not another's: a line rests on what the

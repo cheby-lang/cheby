@@ -5,14 +5,18 @@
 // unproved: app::builds ensures #1
 // unproved: app::reaches ensures #1
 // unproved: app::chunks ensures #1
+// unproved: app::maps ensures #1
+// unproved: app::reaches_a_value ensures #1
 // proved: app::divides_well ensures #1
 // proved: app::calls_well ensures #1
 // proved: app::reaches_well ensures #1
 // proved: app::trims ensures #1
-// run: divides() + calls() + builds() + reaches()
+// proved: app::maps_well ensures #1
+// run: divides() + calls() + builds() + reaches() + maps() + reaches_a_value()
 
 import std::io
 import std::list
+import std::option
 import std::string
 
 import app::out
@@ -76,6 +80,25 @@ fn chunks() -> Int
   0
 }
 
+/// The value of a function checks its `requires` clause too (D-2950).
+fn maps() -> Int
+  ensures r => option::is_some(option::map(Some(r), half))
+{
+  -4
+}
+
+fn maps_well() -> Int
+  ensures r => option::is_some(option::map(Some(r), half))
+{
+  4
+}
+
+fn reaches_a_value() -> Int
+  ensures r => out::halves(r)
+{
+  -4
+}
+
 fn trims(s: String) -> String
   ensures r => string::trim(r) == string::trim(r)
 {
@@ -89,9 +112,21 @@ fn main() {
 // module: out
 //! A module that is not verified.
 
+import std::option
+
 pub fn risky(n: Int) -> Bool {
   assert n > 0
   True
+}
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+pub fn halves(n: Int) -> Bool {
+  option::is_some(option::map(Some(n), half))
 }
 
 pub fn small(n: Int) -> Bool {

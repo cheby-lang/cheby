@@ -120,7 +120,7 @@ pub fn expect<T>(o: Option<T>, message: String) -> T
 Returns the value of a `Some`, and panics with `message` on `None` (D-1646). It is for a lookup that cannot fail, such as a parent in a union-find, where the reason stays next to the call.
 
 - **Requires:** `o` is a `Some`, with `message` as the precondition's message (D-2341, D-2788).
-- **Panics:** on `None`. A call by name fails the **Requires** line, with `precondition failed: ` and `message`, and a call through a function value panics with `message` alone (D-2787, D-2788). The panic is located at the place of the call, the start of the path that names `expect`, as a `let assert` is located at its pattern: in a pipe stage that is the stage, and for `expect` passed as a function value the place where it is named (§4.8, §11.6, D-1629, D-1647).
+- **Panics:** on `None`. The call fails the **Requires** line, with `precondition failed: ` and `message` (D-2787, D-2788, D-2954). The panic is located at the place of the call, the start of the path that names `expect`, as a `let assert` is located at its pattern: in a pipe stage that is the stage, and for `expect` passed as a function value the place where it is named (§4.8, §11.6, D-1629, D-1647).
 - **Cost:** O(1). Informative.
 
 ```cheby
