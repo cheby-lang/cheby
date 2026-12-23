@@ -307,7 +307,7 @@ fn copy(
 }
 
 /// The type behind the aliases of `ty`.
-fn unaliased(mut ty: Ty, types: &ConstTypes<'_>) -> Result<Ty, Ice> {
+pub(crate) fn unaliased(mut ty: Ty, types: &ConstTypes<'_>) -> Result<Ty, Ice> {
     while let TyKind::Named { def, args } = types.types.kind(ty) {
         let Some(item) = (types.item)(*def) else {
             break;
