@@ -1,0 +1,472 @@
+//! What the calls of a function's own clause promise is no fact where nothing
+//! proves it: the clause may run inside another check, where those calls check
+//! nothing (D-2575, D-3050).
+// unproved: app::ver::by_contract ensures #1
+// unproved: app::ver::by_alias ensures #1
+// unproved: app::ver::by_invariant ensures #1
+// unproved: app::ver::by_pattern ensures #1
+// unproved: app::ver::by_bound ensures #1
+// unproved: app::ver::by_proved ensures #1
+// unproved: app::ver::by_helper ensures #1
+// unproved: app::ver::by_elements ensures #1
+// unproved: app::ver::by_argument ensures #1
+// unproved: app::ver::by_precondition ensures #1
+// unproved: app::ver::by_construction ensures #1
+// unproved: app::ver::by_let ensures #1
+// unproved: app::ver::by_result ensures #2
+// unproved: app::ver::by_measure decreases #1
+// unproved: app::ver::inner ensures #1
+// proved: app::ver::rests ensures #1
+// proved: app::ver::double ensures #1
+// proved: app::ver::by_double ensures #1
+// proved: app::ver::by_plain ensures #1
+// proved: app::ver::by_natural ensures #1
+// proved: app::ver::by_pos ensures #1
+// proved: app::ver::by_count ensures #1
+// proved: app::ver::by_length ensures #1
+// proved: app::ver::in_body ensures #1
+// proved: app::ver::in_an_assert ensures #1
+// proved: app::ver::doubles ensures #1
+// reported: nothing proves the promise of `app::base::bad`
+// reported: nothing proves the promise of `app::kinds::rank`
+// not reported: by_elements is disproved
+// run: out::by_contract(-5)
+// run: out::by_contract(5)
+// run: out::by_alias(-5)
+// run: out::by_invariant(-5)
+// run: out::by_pattern(-5)
+// run: out::by_bound(-5)
+// run: out::by_bound(5)
+// run: out::by_proved(-5)
+// run: out::by_helper(-5)
+// run: out::by_elements(-5)
+// run: out::by_argument(-5)
+// run: out::by_precondition(-5)
+// run: out::by_construction(-5)
+// run: out::by_let(-5)
+// run: out::by_result(-5)
+// run: out::by_double(-5)
+// run: out::by_double(5)
+// run: out::in_body(-5)
+// run: out::in_an_assert(-5)
+
+import std::io
+
+import app::out
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: kinds (verified)
+//! Types and an interface.
+
+pub type Natural = Int where n => n >= 0
+
+pub exposed type Pos {
+  Pos { n: Int },
+}
+  invariant p => p.n > 0
+
+pub interface Ranked {
+  fn rank(a: Self) -> Int
+    ensures r => r > 0
+}
+// module: base
+//! What promises and does not keep it.
+
+import app::kinds
+
+fn bad(n: Int) -> Int
+  ensures r => r > 0
+{
+  n
+}
+
+fn natural(n: Int) -> kinds::Natural {
+  n
+}
+
+fn pos(n: Int) -> kinds::Pos {
+  kinds::Pos { n }
+}
+
+/// Promises nothing itself.
+fn passes(n: Int) -> Int {
+  bad(n)
+}
+
+/// Neither does this, and it calls nothing.
+fn plain(n: Int) -> Int {
+  n + 1
+}
+// module: ver (verified)
+//! Functions whose clauses call those.
+
+import std::list
+
+import app::base
+import app::kinds::{Natural, Pos, Ranked}
+
+fn by_contract(x: Int) -> Int
+  requires base::bad(x) == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn by_alias(x: Int) -> Int
+  requires base::natural(x) == x
+  ensures r => r >= 0
+{
+  x
+}
+
+fn by_invariant(x: Int) -> Int
+  requires base::pos(x).n == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn is_of(p: Pos, x: Int) -> Bool {
+  p.n == x
+}
+
+fn by_pattern(x: Int) -> Int
+  requires case base::pos(x) {
+    Pos { n } => n == x && is_of(Pos { n }, x)
+  }
+  ensures r => r > 0
+{
+  x
+}
+
+fn by_bound<T: Ranked>(a: T, x: Int) -> Int
+  requires Ranked::rank(a) == x
+  ensures r => r > 0
+{
+  x
+}
+
+/// Its own line rests on the check that a build makes of `bad`, which it does
+/// not where `rests` is called in a check of a check.
+fn rests(x: Int) -> Int
+  ensures r => r > 0
+{
+  let r = base::bad(x)
+  r
+}
+
+fn by_proved(x: Int) -> Int
+  requires rests(x) == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn helps(x: Int) -> Int
+  ensures r => r > 0
+{
+  let r = base::passes(x)
+  case r > 0 {
+    True => r
+    False => rests(x)
+  }
+}
+
+fn by_helper(x: Int) -> Int
+  requires helps(x) == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn by_elements(x: Int) -> Int
+  requires list::all(list::map([x], base::bad), fn(r) { r == x })
+  ensures r => r > 0
+{
+  x
+}
+
+fn number(p: Pos) -> Int
+  ensures r => r > 0
+{
+  p.n
+}
+
+/// `number` is proved, of the values that a `Pos` can have.
+fn by_argument(x: Int) -> Int
+  requires number(base::pos(x)) == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn same(n: Int) -> Int
+  requires n > 0
+  ensures r => r > 0
+{
+  n
+}
+
+/// The clause calls `same` with what `same` does not take.
+fn by_precondition(x: Int) -> Int
+  requires same(x) == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn by_construction(x: Int) -> Int
+  requires Pos { n: x }.n == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn by_let(x: Int) -> Int
+  requires {
+    let n: Natural = x
+    n == x
+  }
+  ensures r => r >= 0
+{
+  x
+}
+
+/// The second clause may rest on the first, but not on what its calls say.
+fn by_result(x: Int) -> Int
+  ensures r => base::bad(r) == r
+  ensures r => r > 0
+{
+  x
+}
+
+/// No build evaluates a measure.
+fn by_measure(n: Int) -> Int
+  decreases base::bad(n)
+{
+  by_measure(n - 1)
+}
+
+fn inner(x: Int) -> Int
+  ensures r => r > 0
+{
+  fn local(n: Int) -> Int
+    requires base::bad(n) == n
+    ensures r => r > 0
+  {
+    n
+  }
+  local(x)
+}
+
+fn double(n: Int) -> Int
+  ensures r => r == n + n
+{
+  n + n
+}
+
+/// A clause that calls a proved helper says what the helper promises.
+fn by_double(x: Int) -> Int
+  requires double(x) > 0
+  ensures r => r > 0
+{
+  x
+}
+
+/// A helper without a promise is known by its body.
+fn by_plain(x: Int) -> Int
+  requires base::plain(x) > 1
+  ensures r => r > 0
+{
+  x
+}
+
+fn floor(n: Int) -> Natural {
+  case n < 0 {
+    True => 0
+    False => n
+  }
+}
+
+fn by_natural(x: Int) -> Int
+  requires floor(x) == x
+  ensures r => r >= 0
+{
+  x
+}
+
+fn above(n: Int) -> Pos {
+  case n > 0 {
+    True => Pos { n }
+    False => Pos { n: 1 }
+  }
+}
+
+fn by_pos(x: Int) -> Int
+  requires number(above(x)) == x
+  ensures r => r > 0
+{
+  x
+}
+
+/// The recursion keeps the promise only by its own.
+fn count(items: List<Int>) -> Int
+  ensures r => r >= 0
+{
+  case items {
+    [] => 0
+    [_, ..rest] => count(rest) + 1
+  }
+}
+
+fn by_count(items: List<Int>, x: Int) -> Int
+  requires count(items) == x
+  ensures r => r >= 0
+{
+  x
+}
+
+fn by_length(items: List<Int>, x: Int) -> Int
+  requires list::length(items) == x && base::bad(x) == x
+  ensures r => r >= 0
+{
+  x
+}
+
+/// In a body a build checks what `bad` promises, wherever a proof can rest on
+/// the result.
+fn in_body(x: Int) -> Int
+  ensures r => r > 0
+{
+  let r = base::bad(x)
+  r + 1
+}
+
+fn in_an_assert(x: Int) -> Int
+  ensures r => r > 0
+{
+  assert base::bad(x) == x
+  x
+}
+
+fn doubles(x: Int) -> Int
+  requires x > 0
+  ensures r => double(r) > 0
+{
+  x
+}
+// module: low
+//! A type that breaks the interface's contract.
+
+pub exposed type Low {
+  Low(Int),
+}
+
+pub fn rank(a: Low) -> Int {
+  let Low(n) = a
+  n
+}
+// module: out
+//! Functions whose clauses call those of `ver`, inside a check.
+
+import app::low::{Low}
+import app::ver
+
+fn by_contract(x: Int) -> Int
+  requires ver::by_contract(x) == x
+{
+  x
+}
+
+fn by_alias(x: Int) -> Int
+  requires ver::by_alias(x) == x
+{
+  x
+}
+
+fn by_invariant(x: Int) -> Int
+  requires ver::by_invariant(x) == x
+{
+  x
+}
+
+fn by_pattern(x: Int) -> Int
+  requires ver::by_pattern(x) == x
+{
+  x
+}
+
+fn by_bound(x: Int) -> Int
+  requires ver::by_bound(Low(x), x) == x
+{
+  x
+}
+
+fn by_proved(x: Int) -> Int
+  requires ver::by_proved(x) == x
+{
+  x
+}
+
+fn by_helper(x: Int) -> Int
+  requires ver::by_helper(x) == x
+{
+  x
+}
+
+fn by_elements(x: Int) -> Int
+  requires ver::by_elements(x) == x
+{
+  x
+}
+
+fn by_argument(x: Int) -> Int
+  requires ver::by_argument(x) == x
+{
+  x
+}
+
+fn by_precondition(x: Int) -> Int
+  requires ver::by_precondition(x) == x
+{
+  x
+}
+
+fn by_construction(x: Int) -> Int
+  requires ver::by_construction(x) == x
+{
+  x
+}
+
+fn by_let(x: Int) -> Int
+  requires ver::by_let(x) == x
+{
+  x
+}
+
+fn by_result(x: Int) -> Int
+  requires ver::by_result(x) == x
+{
+  x
+}
+
+fn by_double(x: Int) -> Int
+  requires ver::by_double(x) == x
+{
+  x
+}
+
+fn in_body(x: Int) -> Int
+  requires ver::in_body(x) == x + 1
+{
+  x
+}
+
+fn in_an_assert(x: Int) -> Int
+  requires ver::in_an_assert(x) == x
+{
+  x
+}

@@ -64,6 +64,7 @@ use self::models::{Inlined, Passed};
 pub(crate) use self::pairs::{SelfFns, Settled, pair_obligations};
 use super::order;
 use super::program::Program;
+use super::quiet::{Leans, Walk};
 use super::smt::{self, and, app, eq, implies, ite, not, or, sym};
 use super::sorts::{CtorView, SortKind, Sorts, Unsupported, subst};
 use super::std_models::Model;
@@ -196,8 +197,46 @@ pub(crate) struct Obligation {
     /// counterexample is then a test (D-2547).
     pub(crate) testable: bool,
     /// Whether no check of the build finds what breaks it, though the proofs
-    /// after it assume it (D-3004).
+    /// after it assume it (D-3004, D-3050).
     pub(crate) unchecked: bool,
+    /// The query with what the calls of the function's own conditions promise
+    /// and nothing proves (D-3050): a proof of it is none, and says why there
+    /// is none.
+    pub(crate) promised: Option<Promised>,
+}
+
+/// A query that takes for granted what nothing proves, and the paths of the
+/// functions that promise it.
+#[derive(Clone, Debug)]
+pub(crate) struct Promised {
+    pub(crate) query: String,
+    pub(crate) by: Vec<String>,
+}
+
+/// What stands behind the promises of the calls in the condition that is being
+/// evaluated: a check may evaluate it where nothing checks those calls
+/// (D-2575, D-3050).
+#[derive(Debug)]
+struct Clause {
+    /// The functions whose promises nothing proves. With one of them, a
+    /// promise of any call is no fact, since a broken value goes on into the
+    /// next call.
+    broken: BTreeSet<DefId>,
+    /// The verified items that must be proved without exception.
+    leans: Leans,
+    /// Whether it is a measure, which no build evaluates.
+    measure: bool,
+}
+
+/// Whether what the functions passed to calls promise is left out of what is
+/// known of the results, since nothing proves it (D-3050).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Withheld {
+    Nothing,
+    /// Something was left out.
+    LeftOut,
+    /// It is let in, for a fact that no proof has.
+    LetIn,
 }
 
 /// A condition of the path to the current point.
@@ -218,6 +257,9 @@ struct Fact {
     holds: String,
     /// As [`Cond::sure`]: whether it holds of the closed term too.
     sure: bool,
+    /// The condition whose calls promise it, when nothing proves the promise:
+    /// no query of a proof has the fact (D-3050).
+    promise: Option<Rc<Clause>>,
 }
 
 impl Fact {
@@ -227,6 +269,7 @@ impl Fact {
             path: Vec::new(),
             holds,
             sure: true,
+            promise: None,
         }
     }
 
@@ -330,6 +373,8 @@ struct Frame<'b> {
     /// The functions that the parameters of a std function's body stand for,
     /// when the body is read in place of a call (D-2935).
     passed: FxHashMap<LocalId, Rc<Passed<'b>>>,
+    /// The closures that a `let` binds to a name (D-3052).
+    closures: FxHashMap<LocalId, Rc<Passed<'b>>>,
     /// The type arguments of a generic callee's body.
     subst: Vec<Ty>,
     /// In the contract of an interface that a pair is proved to keep, the
@@ -345,6 +390,7 @@ impl<'b> Frame<'b> {
             local_fns: FxHashMap::default(),
             flows: FxHashMap::default(),
             passed: FxHashMap::default(),
+            closures: FxHashMap::default(),
             subst: Vec::new(),
             of_self: None,
         }
@@ -438,6 +484,12 @@ pub(crate) struct Encoder<'p> {
     local_measures: FxHashMap<LocalId, Measure>,
     /// The conditions being evaluated.
     within: Vec<Inside>,
+    /// The condition of the function being evaluated, when there is one.
+    clause: Option<Rc<Clause>>,
+    /// What [`Stated::leans`] holds.
+    leans: Leans,
+    /// What became of the promises of the functions passed to calls.
+    withheld: Withheld,
     /// What [`Stated::conditions`] holds.
     conditions: FxHashMap<Check, BTreeSet<Condition>>,
     /// What the closure or the named function being evaluated is called
@@ -1063,6 +1115,9 @@ pub(crate) struct Stated {
     /// Whether the function was encoded: without it, the obligations say
     /// nothing of what its body does.
     pub(crate) encoded: bool,
+    /// The verified items whose promises the queries take from the calls of a
+    /// condition. Unless they are proved, the queries prove nothing (D-3050).
+    pub(crate) leans: Leans,
 }
 
 /// The obligations of the function or check `f` of a verified module. A
@@ -1120,6 +1175,9 @@ impl<'p> Encoder<'p> {
             measure: Measure::Absent,
             local_measures: FxHashMap::default(),
             within: Vec::new(),
+            clause: None,
+            leans: Leans::default(),
+            withheld: Withheld::Nothing,
             conditions: FxHashMap::default(),
             crossing: None,
             closure_depth: 0,
@@ -1168,6 +1226,29 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// `query` with those of `facts` that nothing proves too, on a path where
+    /// `known` holds, when there are any.
+    fn promised<'f>(
+        &self,
+        query: &str,
+        facts: impl Iterator<Item = &'f Fact>,
+        known: &FxHashSet<&str>,
+    ) -> Option<Promised> {
+        let mut by = BTreeSet::new();
+        let mut query = query.to_owned();
+        for fact in facts {
+            if let Some(clause) = &fact.promise {
+                by.extend(clause.broken.iter().map(|&def| self.program.path(def)));
+                let _ = writeln!(query, "(assert {})", fact.on(known));
+            }
+        }
+        query.push_str("(check-sat)\n");
+        (!by.is_empty()).then(|| Promised {
+            query,
+            by: by.into_iter().collect(),
+        })
+    }
+
     /// The queries of the pending obligations.
     fn finish(mut self) -> Stated {
         let sorts = self.sorts.declarations();
@@ -1177,6 +1258,7 @@ impl<'p> Encoder<'p> {
         for p in pending {
             let mut confirm_query = None;
             let mut alone_query = None;
+            let mut promised = None;
             let query = p.goal.map(|goal| {
                 let mut text = String::new();
                 let _ = writeln!(text, "(set-option :random-seed 0)");
@@ -1216,7 +1298,8 @@ impl<'p> Encoder<'p> {
                 // that, a precondition with a quantifier guards every fact
                 // after it, and the solver reaches its limit.
                 let known: FxHashSet<&str> = p.pc.iter().map(|c| c.holds.as_str()).collect();
-                for fact in self.facts.iter().take(p.facts) {
+                let facts = || self.facts.iter().take(p.facts);
+                for fact in facts().filter(|f| f.promise.is_none()) {
                     let _ = writeln!(confirm, "(assert {})", fact.on(&FxHashSet::default()));
                     let _ = writeln!(text, "(assert {})", fact.on(&known));
                 }
@@ -1224,6 +1307,7 @@ impl<'p> Encoder<'p> {
                     let _ = writeln!(text, "(assert {})", cond.holds);
                 }
                 let _ = writeln!(text, "(assert {})", not(&goal));
+                promised = self.promised(&text, facts(), &known);
                 text.push_str("(check-sat)\n");
                 // The same facts, then that no run with the values of a
                 // counterexample avoids the failure (D-2852).
@@ -1263,6 +1347,7 @@ impl<'p> Encoder<'p> {
                     && !p.in_closure
                     && !matches!(p.kind, Kind::Rule | Kind::Termination | Kind::Satisfiable),
                 unchecked: p.unchecked,
+                promised,
             });
         }
         Stated {
@@ -1272,6 +1357,7 @@ impl<'p> Encoder<'p> {
             unchecked: self.unchecked,
             conditions: self.conditions,
             encoded: true,
+            leans: self.leans,
         }
     }
 
@@ -1424,8 +1510,39 @@ impl<'p> Encoder<'p> {
     ) -> Result<Option<String>, Unsupported> {
         let depth = self.within.len();
         self.within.push(inside);
-        let value = self.expr(frame, cond);
+        // An `assert` is a part of its body: the calls in it check what those
+        // beside it do, and no build leaves it out.
+        let value = if matches!(inside, Inside::Check(Check::Assert { .. })) {
+            self.expr(frame, cond)
+        } else {
+            self.in_clause(frame, cond, false)
+        };
         self.within.truncate(depth);
+        value
+    }
+
+    /// The value of `cond`, a condition of the proved item or, with `measure`,
+    /// its measure. The item's check may run inside another one, where the
+    /// calls of `cond` check nothing (D-2575), and nothing evaluates a measure
+    /// at all. So what those calls promise is a fact only when it is proved,
+    /// and with it what every function that they reach promises (D-3050).
+    fn in_clause(
+        &mut self,
+        frame: &mut Frame<'p>,
+        cond: ExprId,
+        measure: bool,
+    ) -> Result<Option<String>, Unsupported> {
+        let mut walk = Walk::new(self.program, self.facts_of, self.level);
+        let on_self = frame.of_self.as_ref().map(|of| of.fns());
+        walk.clause(self.function, frame.body, cond, on_self);
+        let clause = Clause {
+            leans: walk.leans(),
+            broken: walk.broken,
+            measure,
+        };
+        let around = self.clause.replace(Rc::new(clause));
+        let value = self.expr(frame, cond);
+        self.clause = around;
         value
     }
 
@@ -1575,7 +1692,7 @@ impl<'p> Encoder<'p> {
         }
         for clause in &contract.ensures {
             self.bind_pat(&mut frame, &clause.pat, &value, value_ty)?;
-            self.expr(&mut frame, clause.cond)?;
+            self.in_clause(&mut frame, clause.cond, false)?;
         }
         Ok(())
     }
@@ -1638,7 +1755,19 @@ impl<'p> Encoder<'p> {
             in_closure: self.closure_depth > 0,
             args: self.args.clone(),
             inside: self.within.clone(),
-            unchecked: false,
+            unchecked: self.clause.as_ref().is_some_and(|clause| {
+                clause.measure || {
+                    // What only a contract, an invariant or a refined alias
+                    // checks. The other panics come at every depth.
+                    matches!(
+                        kind,
+                        Kind::Precondition
+                            | Kind::Postcondition
+                            | Kind::Invariant
+                            | Kind::Assertion
+                    )
+                }
+            }),
         });
     }
 
@@ -1689,9 +1818,10 @@ impl<'p> Encoder<'p> {
                     path: Vec::new(),
                     holds: valid,
                     sure: false,
+                    promise: None,
                 });
             } else {
-                self.fact(&valid);
+                self.meets_type(&valid, ty);
             }
         }
     }
@@ -1956,6 +2086,65 @@ impl<'p> Encoder<'p> {
         self.add_fact(fact, false);
     }
 
+    /// Adds `fact`, that a value of `ty` that a call returned, or that an
+    /// expression made, meets its type. That its integers are in range holds
+    /// everywhere, while the construction of a value of a type with an
+    /// invariant or a refined field is checked, or not (D-3050).
+    fn meets_type(&mut self, fact: &str, ty: Ty) {
+        if self.is_built_checked(ty, &mut Vec::new()) {
+            self.promise(fact);
+        } else {
+            self.fact(fact);
+        }
+    }
+
+    /// Adds `fact`, which holds because a call keeps its contract. In a
+    /// condition of the proved item that is so only when it is proved
+    /// (D-3050).
+    fn promise(&mut self, fact: &str) {
+        let Some(clause) = self.clause.clone().filter(|_| self.def_depth == 0) else {
+            self.fact(fact);
+            return;
+        };
+        self.fact(fact);
+        if clause.broken.is_empty() {
+            self.leans.extend(&clause.leans);
+        } else if let Some(fact) = self.facts.last_mut() {
+            fact.promise = Some(clause);
+        }
+    }
+
+    /// Whether a value of `ty` holds one of a type whose constructions are
+    /// checked.
+    fn is_built_checked(&mut self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&ty) {
+            return false;
+        }
+        seen.push(ty);
+        match self.sorts.kind(ty) {
+            Ok(SortKind::Seq(elem)) => self.is_built_checked(elem, seen),
+            Ok(SortKind::Adt(ctors)) => {
+                ctors
+                    .iter()
+                    .any(|c| c.def.is_some_and(|d| self.program.ctor_check(d).is_some()))
+                    || ctors
+                        .iter()
+                        .flat_map(|c| c.fields.iter().map(|f| f.ty))
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .any(|field| self.is_built_checked(field, seen))
+            }
+            Ok(
+                SortKind::Int { .. }
+                | SortKind::Bool
+                | SortKind::Str
+                | SortKind::Float { .. }
+                | SortKind::Opaque,
+            )
+            | Err(_) => false,
+        }
+    }
+
     /// Adds `fact`, which holds on the current path by what the terms in it
     /// mean.
     fn truth(&mut self, fact: &str) {
@@ -1968,6 +2157,7 @@ impl<'p> Encoder<'p> {
                 path: self.pc.iter().map(|c| c.holds.clone()).collect(),
                 holds: fact.to_owned(),
                 sure,
+                promise: None,
             });
         }
     }
@@ -2558,6 +2748,13 @@ impl<'p> Encoder<'p> {
                     self.bind_flows(frame, pat, &flow);
                     let ty = subst(self.program, pat.ty, &frame.subst);
                     self.bind_pat(frame, pat, &value, ty)?;
+                    let made = frame.expr(*init)?;
+                    if let PatKind::Bind(local) = pat.kind
+                        && matches!(made.kind, ExprKind::Closure { .. })
+                    {
+                        let closure = self.bound_closure(frame, *init, made.span);
+                        frame.closures.insert(local, Rc::new(closure));
+                    }
                 }
                 Stmt::Expr(e) => {
                     if self.expr(frame, *e)?.is_none() {
@@ -3622,7 +3819,15 @@ impl<'p> Encoder<'p> {
                 }
                 let flow = self.flow(frame, *target);
                 self.at(Check::Requires(id));
-                self.call_value(&flow, &values, ty, span)
+                let result = self.call_value(&flow, &values, ty, span)?;
+                // What a closure of this body returns, its body says (D-3052).
+                if let Some(result) = &result
+                    && let Some(closure) = local.and_then(|l| frame.closures.get(&l)).cloned()
+                    && let Some(term) = self.closed(&closure, &values)
+                {
+                    self.fact(&eq(result, &term));
+                }
+                Ok(result)
             }
             Callee::Iface { .. } | Callee::Dyn { .. } => {
                 self.interface_call(frame, id, callee, &values, ty, span)
@@ -3965,7 +4170,7 @@ impl<'p> Encoder<'p> {
             // returns, which only the path knows.
             self.of_language(&result, ret);
             if let Some(pred) = self.valid_pred(ret) {
-                self.fact(&app(&pred, std::slice::from_ref(&result)));
+                self.meets_type(&app(&pred, std::slice::from_ref(&result)), ret);
             }
             self.assume_ensures(def, ty_args, &arg_terms, &result, ret, outside);
         }
@@ -3979,6 +4184,7 @@ impl<'p> Encoder<'p> {
         let program = self.program;
         let arg_terms: Vec<String> = args.iter().map(|(v, _)| v.clone()).collect();
         let name = program.short_name(def);
+        let first = self.pending.len();
         if let Some((body, contract)) = program.requires_of(def) {
             self.rely(Condition::Requires(def));
             for (i, refined) in contract.params.iter().enumerate() {
@@ -4027,6 +4233,13 @@ impl<'p> Encoder<'p> {
                 }
             }
         }
+        // Std's functions panic on their own where a clause of theirs is
+        // broken, however deep in checks they run (D-2957).
+        if program.is_std(def) && self.clause.as_ref().is_some_and(|c| !c.measure) {
+            for stated in self.pending.iter_mut().skip(first) {
+                stated.unchecked = false;
+            }
+        }
     }
 
     /// Assumes the postcondition of `def` of `result`.
@@ -4066,7 +4279,7 @@ impl<'p> Encoder<'p> {
         let ret = contract.ret.as_ref();
         let used = !facts.is_empty() || ret.is_some_and(|r| r.shape.takes_functions());
         for holds in facts {
-            self.fact(&holds);
+            self.promise(&holds);
         }
         if used && outside {
             self.assumed.insert(program.path(def));
@@ -4206,7 +4419,7 @@ impl<'p> Encoder<'p> {
         frame: &mut Frame<'p>,
         expr: ExprId,
     ) -> Result<Vec<String>, Unsupported> {
-        let Some(term) = self.expr(frame, expr)? else {
+        let Some(term) = self.in_clause(frame, expr, true)? else {
             return Err(Unsupported("a measure that panics".to_owned()));
         };
         let ty = self.ty_of(frame, expr)?;
@@ -4357,7 +4570,7 @@ impl<'p> Encoder<'p> {
         self.def_depth = self.def_depth.saturating_sub(1);
         self.pc.truncate(path);
         for holds in facts {
-            self.fact(&Self::wrap(&lets, holds));
+            self.promise(&Self::wrap(&lets, holds));
         }
         Ok(result)
     }

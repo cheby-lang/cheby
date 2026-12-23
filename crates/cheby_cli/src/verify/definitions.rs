@@ -75,6 +75,7 @@ fn ends(program: &Program<'_>, facts: &Facts, solver: Solver<'_>, def: DefId) ->
             Some(Obligation {
                 query: Ok(o.alone.clone()?),
                 confirm: None,
+                promised: None,
                 ..o.clone()
             })
         })

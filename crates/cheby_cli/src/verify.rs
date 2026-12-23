@@ -427,6 +427,7 @@ fn lines_of<'p>(
     for (pair, found) in met {
         if pair.selected && found.settled == encode::Settled::Proved {
             pair.walk(program, &mut reached);
+            reached.lean(&found.leans);
         }
     }
     let mut rest: std::collections::BTreeSet<cheby_iface::DefId> =

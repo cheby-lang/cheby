@@ -26,7 +26,9 @@ pub interface Base {
 pub interface Rank: Base {
   fn rank(value: Self) -> Int
     ensures r => is_rank(r) as "rank"
-    ensures r => r <= Rank::most(value)
+    ensures r => r <= Rank::top(value)
+
+  fn top(value: Self) -> Int
 
   fn most(value: Self) -> Level
 }
@@ -57,6 +59,12 @@ pub fn rank(value: Grade) -> Int
 {
   let r = whole(value.points)
   r
+}
+
+/// The top rank of a grade, which the clause calls. It promises nothing, since
+/// a clause that calls what promises something unproved has no line (D-3051).
+pub fn top(value: Grade) -> Int {
+  value.points
 }
 
 /// The greatest rank of a grade.

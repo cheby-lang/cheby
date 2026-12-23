@@ -1,6 +1,7 @@
 //! Programs that once made `cheby verify` prove what is not so, or that come
 //! close to one that did, each beside a true program that must stay proved
-//! (D-2960 to D-2964, D-3000 to D-3006, D-3023, D-3030 to D-3035).
+//! (D-2960 to D-2964, D-3000 to D-3006, D-3023, D-3030 to D-3035, D-3050 to
+//! D-3054).
 //!
 //! A program is a file of `unsound/`, the module `app`, whose parts after a
 //! line `// module: NAME` are modules that are not verified, or that are with
@@ -16,7 +17,7 @@
 //!   where an obligation has no line.
 //! - `// run: EXPR`: what `main` prints. The program must print the same and
 //!   fail in the same way with the proof file and without it, for each such
-//!   line.
+//!   line, natively and on the JavaScript host.
 //!
 //! A machine without Z3 skips the tests; `CI` has it.
 #![expect(
@@ -29,6 +30,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use cheby_test_support::cache::{CACHE_ENV, FreshDir};
+use cheby_test_support::js::JsHost;
 use cheby_test_support::process::{self, RunOutput};
 use cheby_test_support::z3::real_z3;
 
@@ -47,6 +49,20 @@ fn cheby(root: &Path, cache: &Path, args: &[&str], z3: Option<&str>) -> RunOutpu
         cmd.env("CHEBY_Z3", z3);
     }
     process::run(cmd, None, TIMEOUT).unwrap()
+}
+
+/// The builds that every program runs in: native, and JavaScript where there is
+/// a host.
+fn builds() -> Vec<Vec<&'static str>> {
+    let mut out = vec![vec!["run"]];
+    match JsHost::from_env().unwrap() {
+        Ok(host) => out.push(vec!["run", "--target", "js", "--host", host.name()]),
+        Err(why) => {
+            assert!(std::env::var_os("CI").is_none(), "{why}");
+            eprintln!("native only: {why}");
+        }
+    }
+    out
 }
 
 /// What the comments `// WORD: …` of `text` say.
@@ -135,17 +151,20 @@ fn check(name: &str) {
         );
     }
 
+    let builds = builds();
     for expr in all {
         runs(expr);
-        std::fs::write(&file, &lines).unwrap();
-        let with = cheby(root, cache.path(), &["run"], None);
-        std::fs::remove_file(&file).unwrap();
-        let without = cheby(root, cache.path(), &["run"], None);
-        assert_eq!(
-            (with.status, &with.stdout, &with.stderr),
-            (without.status, &without.stdout, &without.stderr),
-            "{name}: the proofs change what `{expr}` does\n{lines}"
-        );
+        for args in &builds {
+            std::fs::write(&file, &lines).unwrap();
+            let with = cheby(root, cache.path(), args, None);
+            std::fs::remove_file(&file).unwrap();
+            let without = cheby(root, cache.path(), args, None);
+            assert_eq!(
+                (with.status, &with.stdout, &with.stderr),
+                (without.status, &without.stdout, &without.stderr),
+                "{name}: the proofs change what `{expr}` does in {args:?}\n{lines}"
+            );
+        }
     }
 }
 
@@ -156,6 +175,7 @@ macro_rules! programs {
         // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007, D-3023
         // @decisions: D-2577, D-2994, D-2995, D-2996, D-2999
         // @decisions: D-3030, D-3031, D-3032, D-3033, D-3034, D-3035
+        // @decisions: D-3050, D-3051, D-3052, D-3053, D-3054
         #[test]
         #[cfg_attr(
             windows,
@@ -210,4 +230,8 @@ programs! {
     endless_types
     parts_of_trees
     many_facts
+    promises_in_a_clause
+    promises_left_out
+    promises_by_other_ways
+    closures_by_name
 }

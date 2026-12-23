@@ -101,8 +101,33 @@ pub(crate) fn run(
         .collect()
 }
 
-/// The outcome of one obligation.
+/// The outcome of one obligation. One that only a promise shows which nothing
+/// proves is not proved, and the reason says whose promise it is (D-3050).
 fn outcome(
+    asked: Asked<'_>,
+    obligation: &Obligation,
+    ctors: &FxHashMap<String, CtorView>,
+) -> Outcome {
+    let found = outcome_of(asked, obligation, ctors);
+    let Some(promised) = &obligation.promised else {
+        return found;
+    };
+    if obligation.kind != Kind::Satisfiable
+        && matches!(found, Outcome::Disproved(_) | Outcome::Unknown(_))
+        && answer(asked, &promised.query)
+            .is_ok_and(|output| output.lines().next().map(str::trim) == Some("unsat"))
+    {
+        let names: Vec<String> = promised.by.iter().map(|name| format!("`{name}`")).collect();
+        return Outcome::Unknown(format!(
+            "it rests on what a call in a clause promises, and nothing proves the promise of {}. \
+             A build does not check it where the clause runs inside another check",
+            names.join(", ")
+        ));
+    }
+    found
+}
+
+fn outcome_of(
     asked: Asked<'_>,
     obligation: &Obligation,
     ctors: &FxHashMap<String, CtorView>,

@@ -19,7 +19,7 @@ use super::definitions::Solver;
 use super::encode::{self, Facts, Obligation, Settled};
 use super::program::Program;
 use super::prove::{self, Outcome};
-use super::quiet::Walk;
+use super::quiet::{Leans, Walk};
 
 /// A pair of an interface and a type that a verified module uses.
 #[derive(Debug)]
@@ -137,6 +137,8 @@ pub(crate) struct Found {
     pub(crate) views: FxHashMap<String, super::sorts::CtorView>,
     /// The functions of std that the proof assumes not to overflow (D-2544).
     pub(crate) unchecked: BTreeSet<String>,
+    /// The verified items whose proofs stand behind this one (D-3050).
+    pub(crate) leans: Leans,
 }
 
 impl Used {
@@ -215,6 +217,7 @@ impl Used {
             obligations: Vec::new(),
             views: FxHashMap::default(),
             unchecked: BTreeSet::new(),
+            leans: Leans::default(),
         };
         if found.why.is_some() {
             return found;
@@ -244,6 +247,7 @@ impl Used {
                 .extend(obligations.into_iter().zip(outcomes));
             found.views.extend(stated.views);
             found.unchecked.extend(stated.unchecked);
+            found.leans.extend(&stated.leans);
         }
         let proved = found.obligations.iter().all(|(_, o)| *o == Outcome::Proved);
         if proved {
@@ -346,6 +350,8 @@ pub(crate) fn written(
                         "it rests on `{}`, whose recursion may not end",
                         program.path(*def)
                     ))
+                } else if !found.leans.hold(&of.failed) {
+                    Some("a clause calls a function that is not proved".to_owned())
                 } else if walk.is_quiet(&of.failed) {
                     None
                 } else {

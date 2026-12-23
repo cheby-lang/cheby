@@ -2,10 +2,16 @@
 //! left out is evaluated no more, so nothing that its evaluation reaches may
 //! be able to panic. The proof of a condition says only that it is true once it
 //! has a value.
+//!
+//! And whether what the calls of a condition promise is a fact for a proof
+//! (D-3050). Where the condition is evaluated inside another check, nothing
+//! checks those calls (D-2575), so only a proof stands behind what they
+//! promise: theirs, and that of every function that they reach.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_iface::{DefId, Ty, TyKind};
+use cheby_resolve::LocalId;
 use cheby_types::checks::self_call;
 use cheby_types::thir::{
     self, BinOpKind, Body, Callee, Check, Contract, Dict, Expr, ExprId, ExprKind, Lit, OpImpl,
@@ -25,6 +31,26 @@ pub(crate) struct Failed {
     pub(crate) requires: BTreeSet<DefId>,
 }
 
+/// The verified items whose proofs stand behind what a proof took from the
+/// calls of a condition (D-3050).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Leans {
+    pub(crate) items: BTreeSet<DefId>,
+    pub(crate) requires: BTreeSet<DefId>,
+}
+
+impl Leans {
+    pub(crate) fn extend(&mut self, other: &Self) {
+        self.items.extend(&other.items);
+        self.requires.extend(&other.requires);
+    }
+
+    /// Whether all of it is proved, by what `failed` says.
+    pub(crate) fn hold(&self, failed: &Failed) -> bool {
+        self.items.is_disjoint(&failed.items) && self.requires.is_disjoint(&failed.requires)
+    }
+}
+
 /// The walk over what a condition evaluates.
 pub(crate) struct Walk<'a, 'p> {
     program: &'a Program<'p>,
@@ -37,6 +63,10 @@ pub(crate) struct Walk<'a, 'p> {
     pub(crate) requires: BTreeSet<DefId>,
     /// What may panic for all that is proved.
     pub(crate) unverified: BTreeSet<DefId>,
+    /// Those of [`Self::unverified`] that may do so because a contract, an
+    /// invariant or a refined alias is broken there: where nothing is checked
+    /// they go on instead (D-3050).
+    pub(crate) broken: BTreeSet<DefId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,7 +94,41 @@ impl<'a, 'p> Walk<'a, 'p> {
             verified: BTreeSet::new(),
             requires: BTreeSet::new(),
             unverified: BTreeSet::new(),
+            broken: BTreeSet::new(),
         }
+    }
+
+    /// Walks the condition `cond` of `body`, a clause of `of` or a local
+    /// function in it. In the clause of an interface, `on_self` has the type's
+    /// functions.
+    pub(crate) fn clause(
+        &mut self,
+        of: DefId,
+        body: &Body,
+        cond: ExprId,
+        on_self: Option<&BTreeMap<&'static str, DefId>>,
+    ) {
+        self.exprs(body, &[cond], of, true, on_self);
+    }
+
+    /// The verified items that the walk reached.
+    pub(crate) fn leans(&self) -> Leans {
+        Leans {
+            items: self.verified.clone(),
+            requires: self.requires.clone(),
+        }
+    }
+
+    /// Adds what `leans` names to what the walk reached.
+    pub(crate) fn lean(&mut self, leans: &Leans) {
+        self.verified.extend(&leans.items);
+        self.requires.extend(&leans.requires);
+    }
+
+    /// Records that `def` states a promise that nothing proves.
+    fn breaks(&mut self, def: DefId) {
+        self.unverified.insert(def);
+        self.broken.insert(def);
     }
 
     /// A walk over the same program that has reached nothing.
@@ -102,8 +166,9 @@ impl<'a, 'p> Walk<'a, 'p> {
                             && let Some(ExprKind::Contracted { contract, .. }) =
                                 body.expr(*inner).map(|e| &e.kind)
                         {
-                            let roots = contract.requires.iter().map(|c| c.cond).collect();
-                            self.exprs(body, roots, of, true, None);
+                            let roots: Vec<ExprId> =
+                                contract.requires.iter().map(|c| c.cond).collect();
+                            self.exprs(body, &roots, of, true, None);
                         }
                     }
                 }
@@ -119,7 +184,7 @@ impl<'a, 'p> Walk<'a, 'p> {
                 .and_then(|n| n.checked_sub(1))
                 .and_then(|n| contract.ensures.get(n))
         {
-            self.exprs(body, vec![clause.cond], of, true, None);
+            self.exprs(body, &[clause.cond], of, true, None);
         }
     }
 
@@ -155,14 +220,14 @@ impl<'a, 'p> Walk<'a, 'p> {
                 if self.facts.is_verified(def.module) {
                     self.requires.insert(def);
                 }
-                let roots = contract.requires.iter().map(|c| c.cond).collect();
+                let roots: Vec<ExprId> = contract.requires.iter().map(|c| c.cond).collect();
                 (def, body, roots)
             }
             Condition::Local(_) => return,
         };
         if !program.is_std(of) {
             let verified = self.facts.is_verified(of.module);
-            self.exprs(body, roots, of, verified, None);
+            self.exprs(body, &roots, of, verified, None);
         }
     }
 
@@ -195,10 +260,10 @@ impl<'a, 'p> Walk<'a, 'p> {
         }
         // The body of a function that is no definition is in no line's hash.
         if !program.is_logical(def) {
-            self.unverified.insert(def);
+            self.breaks(def);
         }
         let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) else {
-            self.unverified.insert(def);
+            self.breaks(def);
             return;
         };
         if verified {
@@ -206,12 +271,19 @@ impl<'a, 'p> Walk<'a, 'p> {
             // What it needs to have a value is stated only when the prover
             // knew that a condition calls it (D-3000).
             if !self.facts.serves_contracts(def) {
+                self.breaks(def);
+            }
+        } else {
+            if !encode::ends_by_shape(self.program, body, def) {
                 self.unverified.insert(def);
             }
-        } else if !encode::ends_by_shape(self.program, body, def) {
-            self.unverified.insert(def);
+            // Its `ensures` clauses are assumed elsewhere because the build
+            // checks them. That check is a panic too (D-3051).
+            if program.promises(def) {
+                self.breaks(def);
+            }
         }
-        self.exprs(body, vec![body.value], def, verified, None);
+        self.exprs(body, &[body.value], def, verified, None);
     }
 
     /// Walks what the `ensures` clauses of the interface's function `of`
@@ -227,8 +299,8 @@ impl<'a, 'p> Walk<'a, 'p> {
         if let Some(refined) = &contract.ret {
             self.refined(refined);
         }
-        let roots = contract.ensures.iter().map(|c| c.cond).collect();
-        self.exprs(body, roots, of, true, Some(fns));
+        let roots: Vec<ExprId> = contract.ensures.iter().map(|c| c.cond).collect();
+        self.exprs(body, &roots, of, true, Some(fns));
     }
 
     /// Walks what the calls of `fns` check before them.
@@ -244,16 +316,28 @@ impl<'a, 'p> Walk<'a, 'p> {
     fn exprs(
         &mut self,
         body: &Body,
-        roots: Vec<ExprId>,
+        roots: &[ExprId],
         of: DefId,
         verified: bool,
         on_self: Option<&BTreeMap<&'static str, DefId>>,
     ) {
-        let mut stack = roots;
+        let mut locals = Vec::new();
+        let mut stack = roots.to_vec();
         while let Some(id) = stack.pop() {
             let Some(expr) = body.expr(id) else {
                 continue;
             };
+            // A local function that is written outside the condition.
+            if let ExprKind::Local(local) | ExprKind::SelfRef { local } = &expr.kind
+                && !locals.contains(local)
+                && let Some(inner) = local_body(body, *local)
+            {
+                locals.push(*local);
+                stack.push(inner);
+                if verified {
+                    self.verified.insert(of);
+                }
+            }
             if let Some(fns) = on_self
                 && let Some(f) = self_call(&expr.kind)
             {
@@ -274,7 +358,7 @@ impl<'a, 'p> Walk<'a, 'p> {
                 // type of another package gives is in no line's hash.
                 let plain = matches!(self.program.short_name(def), "compare" | "show");
                 if !(plain && self.program.is_std(def)) {
-                    self.unverified.insert(def);
+                    self.breaks(def);
                 }
             }
             for ctor in self.built(body, &expr.kind) {
@@ -283,7 +367,12 @@ impl<'a, 'p> Walk<'a, 'p> {
             if let ExprKind::Refined { check, .. } = &expr.kind {
                 self.refined(check);
             }
-            if self.calls_unseen(body, expr) || !verified && self.may_panic(body, &expr.kind) {
+            if self.calls_unseen(body, expr)
+                || !verified && self.may_break(body, &expr.kind, roots.contains(&id))
+            {
+                self.unverified.insert(of);
+                self.broken.insert(iface_call(&expr.kind).unwrap_or(of));
+            } else if !verified && self.may_panic(body, &expr.kind) {
                 self.unverified.insert(of);
             }
             stack.extend(expr.kind.children());
@@ -322,7 +411,15 @@ impl<'a, 'p> Walk<'a, 'p> {
                 Dict::Param { .. } | Dict::Dyn { .. } => true,
             }
         }
-        if thir::held_dicts(&expr.kind).into_iter().any(unseen) {
+        if thir::held_dicts(&expr.kind).into_iter().any(unseen)
+            || matches!(
+                &expr.kind,
+                ExprKind::Call {
+                    callee: Callee::Dyn { .. },
+                    ..
+                }
+            )
+        {
             return true;
         }
         if !matches!(self.program.kind(expr.ty), TyKind::Fn { .. }) {
@@ -344,11 +441,15 @@ impl<'a, 'p> Walk<'a, 'p> {
         )
     }
 
-    /// Whether evaluating `kind` itself may panic, where nothing is proved of
-    /// it. An `ensures` clause is assumed, as everywhere (D-2349).
-    fn may_panic(&self, body: &Body, kind: &ExprKind) -> bool {
+    /// Whether evaluating `kind` itself makes a check of a contract, an
+    /// invariant or a refined alias that nothing proves. Std's functions
+    /// panic on their own where a clause of theirs is broken, at every depth
+    /// of checks (D-2957). `root` says that `kind` is the function's own body,
+    /// whose clauses are its caller's.
+    fn may_break(&self, body: &Body, kind: &ExprKind, root: bool) -> bool {
         let program = self.program;
-        let ty = |id: ExprId| body.expr(id).map_or(Ty::ERROR, |e| e.ty);
+        let refines =
+            |refined: &Refined| refined.shape.checks_value() || refined.shape.wrap_part().is_some();
         if self
             .built(body, kind)
             .into_iter()
@@ -356,6 +457,61 @@ impl<'a, 'p> Walk<'a, 'p> {
         {
             return true;
         }
+        match kind {
+            ExprKind::Call { callee, .. }
+            | ExprKind::Binary {
+                imp: OpImpl::Call(callee),
+                ..
+            }
+            | ExprKind::Neg {
+                imp: OpImpl::Call(callee),
+                ..
+            } => match callee {
+                Callee::Fn { def, .. } => program.asks(*def) && !program.is_std(*def),
+                Callee::Ctor { .. } => false,
+                Callee::Iface { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => true,
+            },
+            ExprKind::FnRef { def, .. } => program.asks(*def) && !program.is_std(*def),
+            ExprKind::Closure { params, .. } => params
+                .iter()
+                .any(|p| p.refine.as_deref().is_some_and(refines)),
+            ExprKind::Contracted { contract, .. } => {
+                !root
+                    && (!contract.requires.is_empty()
+                        || !contract.ensures.is_empty()
+                        || contract.params.iter().flatten().any(refines)
+                        || contract.ret.as_ref().is_some_and(refines))
+            }
+            ExprKind::Refined { check, .. } => check.shape.checks_value(),
+            ExprKind::Lit(_)
+            | ExprKind::Local(_)
+            | ExprKind::Ctor { .. }
+            | ExprKind::Block { .. }
+            | ExprKind::ConstRef { .. }
+            | ExprKind::LocalFn { .. }
+            | ExprKind::SelfRef { .. }
+            | ExprKind::Case { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Record { .. }
+            | ExprKind::RecordUpdate { .. }
+            | ExprKind::Tuple(_)
+            | ExprKind::List { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Not(_)
+            | ExprKind::Neg { .. }
+            | ExprKind::Interpolate { .. }
+            | ExprKind::Panic { .. }
+            | ExprKind::DynCoerce { .. }
+            | ExprKind::CallSite(_)
+            | ExprKind::Error
+            | _ => false,
+        }
+    }
+
+    /// Whether evaluating `kind` itself may panic for another reason, where
+    /// nothing is proved of it.
+    fn may_panic(&self, body: &Body, kind: &ExprKind) -> bool {
+        let ty = |id: ExprId| body.expr(id).map_or(Ty::ERROR, |e| e.ty);
         if let ExprKind::Call { callee, .. }
         | ExprKind::Binary {
             imp: OpImpl::Call(callee),
@@ -366,11 +522,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             ..
         } = kind
         {
-            return match callee {
-                Callee::Fn { def, .. } => self.program.asks(*def),
-                Callee::Ctor { .. } => false,
-                Callee::Iface { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => true,
-            };
+            return matches!(callee, Callee::Fn { def, .. } if self.program.asks(*def));
         }
         if let ExprKind::FnRef { def, .. } = kind {
             // The value checks the clauses at each call (D-2950).
@@ -388,7 +540,6 @@ impl<'a, 'p> Walk<'a, 'p> {
                 .any(|s| matches!(s, Stmt::Assert { .. } | Stmt::LetAssert { .. }));
         }
         matches!(kind, ExprKind::Panic { .. })
-            || matches!(kind, ExprKind::Refined { check, .. } if check.shape.checks_value())
     }
 
     /// [`Self::may_panic`] for the built-in operator `op` on values of `ty`,
@@ -422,6 +573,40 @@ impl<'a, 'p> Walk<'a, 'p> {
     fn overflows(&self, ty: Ty) -> bool {
         !is_float(ty) && (ty != Ty::INT || matches!(self.level, Level::Strict(_)))
     }
+}
+
+/// The interface's function that `kind` calls.
+fn iface_call(kind: &ExprKind) -> Option<DefId> {
+    if let ExprKind::Call { callee, .. }
+    | ExprKind::Binary {
+        imp: OpImpl::Call(callee),
+        ..
+    }
+    | ExprKind::Neg {
+        imp: OpImpl::Call(callee),
+        ..
+    } = kind
+        && let Callee::Iface { iface_fn, .. } | Callee::Dyn { iface_fn } = callee
+    {
+        return Some(*iface_fn);
+    }
+    None
+}
+
+/// The body of the local function `local` of `body`.
+fn local_body(body: &Body, local: LocalId) -> Option<ExprId> {
+    body.exprs.iter().find_map(|e| {
+        if let ExprKind::LocalFn {
+            local: named,
+            body: inner,
+            ..
+        } = &e.kind
+            && *named == local
+        {
+            return Some(*inner);
+        }
+        None
+    })
 }
 
 fn is_float(ty: Ty) -> bool {
