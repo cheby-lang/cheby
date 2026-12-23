@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/main_error_show.cheby:13:12:
+precondition failed: problem.code < 100
+  left: 404
+ right: 100

@@ -1,5 +1,5 @@
 // @mode: run-fail
-// @decisions: D-1629, D-1647
+// @decisions: D-1629, D-1647, D-2954
 //! `option::expect` named as a function value panics at the place where
 //! it is named, whichever call of the value panics (§4.8, §11.6).
 
