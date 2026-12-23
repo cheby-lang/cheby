@@ -172,6 +172,27 @@ const ROWS: &[Row] = &[
         Back,
         &[Edit(RATES, "n > least", "n + 0 > least")],
     ),
+    // Such a function has an `ensures` clause that nothing proves (D-3051).
+    row(
+        "a promise of a function that the clause calls",
+        "defined",
+        Back,
+        &[Edit(
+            RATES,
+            "is_price(n: Int) -> Bool {\n",
+            "is_price(n: Int) -> Bool\n  ensures ok => ok as \"kept\"\n{\n",
+        )],
+    ),
+    row(
+        "a promise of what that one calls",
+        "defined",
+        Back,
+        &[Edit(
+            RATES,
+            "least: Int) -> Bool {\n",
+            "least: Int) -> Bool\n  ensures ok => ok as \"kept\"\n{\n",
+        )],
+    ),
     row(
         "a function that only another function calls",
         "own",
@@ -543,8 +564,18 @@ const ROWS: &[Row] = &[
         Back,
         &[Edit(
             GRADES,
-            "-> Points {\n  value.points",
-            "-> Points {\n  0 + value.points",
+            "top(value: Grade) -> Int {\n  value.points",
+            "top(value: Grade) -> Int {\n  0 + value.points",
+        )],
+    ),
+    row(
+        "a promise of the function that the clause calls on `Self`",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "top(value: Grade) -> Int {",
+            "top(value: Grade) -> Points {",
         )],
     ),
     row(

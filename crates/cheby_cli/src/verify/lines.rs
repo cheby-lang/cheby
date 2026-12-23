@@ -15,7 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::encode::{Condition, Inside, Kind, Obligation, Stated};
 use super::program::Program;
 use super::prove::Outcome;
-use super::quiet::{Failed, Walk};
+use super::quiet::{Failed, Leans, Walk};
 
 /// One function or check of a type, with what the run found of it.
 #[derive(Debug)]
@@ -26,6 +26,8 @@ pub(crate) struct Proved<'p> {
     /// What each check evaluates that is written elsewhere.
     conditions: FxHashMap<Check, BTreeSet<Condition>>,
     obligations: Vec<Answer>,
+    /// The verified items whose proofs stand behind these (D-3050).
+    leans: Leans,
 }
 
 /// An obligation, and whether it is proved.
@@ -51,6 +53,7 @@ impl<'p> Proved<'p> {
             f,
             visited: stated.visited,
             conditions: stated.conditions,
+            leans: stated.leans,
             obligations: found
                 .map(|(o, outcome)| Answer {
                     kind: o.kind,
@@ -82,13 +85,15 @@ impl<'p> Proved<'p> {
         }
     }
 
-    /// Walks what every check of the function evaluates.
+    /// Walks what every check of the function evaluates, and what its proofs
+    /// lean on.
     pub(crate) fn walk_all(&self, walk: &mut Walk<'_, '_>) {
         let mut checks: Vec<Check> = self.visited.iter().copied().collect();
         checks.sort_unstable();
         for check in checks {
             self.walk(check, walk);
         }
+        walk.lean(&self.leans);
     }
 
     /// Whether `check` is proved: the run reached it, and proved each of its
@@ -286,6 +291,11 @@ pub(crate) fn lines(
             found.loud.extend(&walk.unverified);
             walk.is_quiet(&found.failed)
         });
+        // What the proofs took from the calls of a clause is not proved
+        // (D-3050).
+        if !p.leans.hold(&found.failed) {
+            continue;
+        }
         // What its own recursion says of a function that may not end would be
         // proved from itself (D-2996).
         if places.is_empty()

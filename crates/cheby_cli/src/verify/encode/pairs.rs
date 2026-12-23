@@ -39,6 +39,13 @@ pub(crate) struct SelfFns {
     fns: BTreeMap<&'static str, DefId>,
 }
 
+impl SelfFns {
+    /// The type's functions, by their names.
+    pub(super) const fn fns(&self) -> &BTreeMap<&'static str, DefId> {
+        &self.fns
+    }
+}
+
 /// The expressions of `body` whose value is that of the function, the local
 /// function or the closure around them: a call there is a tail call, or
 /// becomes one once the lines of a contract hold (D-2995).
@@ -338,7 +345,7 @@ impl<'p> Encoder<'p> {
             self.assumed.insert(program.path(iface_fn));
         }
         for holds in known {
-            self.fact(&holds);
+            self.promise(&holds);
         }
     }
 }
