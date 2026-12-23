@@ -1,6 +1,6 @@
 //! Programs that once made `cheby verify` prove what is not so, or that come
 //! close to one that did, each beside a true program that must stay proved
-//! (D-2960 to D-2964, D-3000 to D-3006, D-3023, D-3030 to D-3035).
+//! (D-2960 to D-2964, D-3000 to D-3006, D-3023, D-3030 to D-3035, D-3044, D-3046).
 //!
 //! A program is a file of `unsound/`, the module `app`, whose parts after a
 //! line `// module: NAME` are modules that are not verified, or that are with
@@ -156,6 +156,7 @@ macro_rules! programs {
         // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007, D-3023
         // @decisions: D-2577, D-2994, D-2995, D-2996, D-2999
         // @decisions: D-3030, D-3031, D-3032, D-3033, D-3034, D-3035
+        // @decisions: D-3042, D-3044, D-3046
         #[test]
         #[cfg_attr(
             windows,
@@ -205,6 +206,8 @@ programs! {
     pairs_that_break
     calls_through_a_bound
     pairs_in_a_circle
+    pairs_by_the_law
+    trees_that_compare
     last_arms
     trees
     endless_types

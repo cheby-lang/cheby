@@ -12,7 +12,7 @@ use cheby_types::thir::{
     Refined, Stmt,
 };
 
-use super::encode::{self, Condition, Facts, Level, Reach};
+use super::encode::{self, Condition, Facts, Level, Reach, Settled};
 use super::program::Program;
 
 /// What a run found of the items that conditions reach.
@@ -37,6 +37,9 @@ pub(crate) struct Walk<'a, 'p> {
     pub(crate) requires: BTreeSet<DefId>,
     /// What may panic for all that is proved.
     pub(crate) unverified: BTreeSet<DefId>,
+    /// Whether the condition is a clause of an interface, for a line of a pair,
+    /// whose hash has the functions in the packages that are handed on (D-3046).
+    of_pair: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,6 +67,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             verified: BTreeSet::new(),
             requires: BTreeSet::new(),
             unverified: BTreeSet::new(),
+            of_pair: false,
         }
     }
 
@@ -192,7 +196,9 @@ impl<'a, 'p> Walk<'a, 'p> {
         if program.is_std(def) && !verified {
             // Std says in its contracts where a function panics, but for its
             // overflow, which only a model knows (D-2544).
-            if encode::may_panic_unsaid(program, def) {
+            // The line of a pair has the body of one that compares or writes.
+            let plain = self.of_pair && self.is_plain(def);
+            if !plain && encode::may_panic_unsaid(program, def) {
                 self.unverified.insert(def);
             }
             return;
@@ -231,7 +237,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             self.unverified.insert(def);
             return;
         };
-        if !encode::ends_by_shape(body, def) {
+        if !encode::ends_by_shape(self.program, body, def) {
             self.unverified.insert(def);
         }
         for expr in &body.exprs {
@@ -261,6 +267,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         contract: &Contract,
         fns: &BTreeMap<&'static str, DefId>,
     ) {
+        self.of_pair = true;
         if let Some(refined) = &contract.ret {
             self.refined(refined);
         }
@@ -306,13 +313,11 @@ impl<'a, 'p> Walk<'a, 'p> {
                 self.condition(Condition::Requires(def));
                 self.function(def);
             }
-            for def in encode::given_fns(&expr.kind) {
-                // Comparing and writing a value of std panics nowhere. What a
-                // type of another package gives is in no line's hash.
-                let plain = matches!(self.program.short_name(def), "compare" | "show");
-                if !(plain && self.program.is_std(def)) {
-                    self.unverified.insert(def);
-                }
+            for def in encode::shown_fns(&expr.kind) {
+                self.given(def, false);
+            }
+            for dict in thir::held_dicts(&expr.kind) {
+                self.package(dict);
             }
             for ctor in self.built(body, &expr.kind) {
                 self.condition(Condition::Invariant(ctor));
@@ -325,6 +330,53 @@ impl<'a, 'p> Walk<'a, 'p> {
             }
             stack.extend(expr.kind.children());
         }
+    }
+
+    /// Walks the functions of the package `dict`, which an expression hands on.
+    fn package(&mut self, dict: &Dict) {
+        match dict {
+            Dict::Impl { iface, ty, fns } => {
+                let proved = self.of_pair
+                    && matches!(self.program.kind(*ty), TyKind::Named { def, .. }
+                        if self.facts.pairs.get(&(*iface, *def)) == Some(&Settled::Proved));
+                // A build checks a pair of std that std's own file has not
+                // (D-3042), so its function may panic there.
+                let is_checked = matches!(self.program.kind(*ty), TyKind::Named { def, .. }
+                    if self.program.std_pair(*iface, *def) == Some(false));
+                for f in fns {
+                    if is_checked {
+                        self.unverified.insert(f.def);
+                    }
+                    self.given(f.def, proved);
+                    f.dicts.iter().for_each(|dict| self.package(dict));
+                }
+            }
+            Dict::Embedded { of, .. } => self.package(of),
+            Dict::Tuple { elems, .. } => elems.iter().for_each(|dict| self.package(dict)),
+            // [`Self::calls_unseen`] has these.
+            Dict::Param { .. } | Dict::Dyn { .. } => {}
+        }
+    }
+
+    /// Walks the function `def` of a package, whose pair with the interface is
+    /// `proved`.
+    fn given(&mut self, def: DefId, proved: bool) {
+        if self.is_plain(def) {
+            return;
+        }
+        // Another function is called with arguments that nobody has proved, and
+        // a line of a check has no hash of it.
+        if proved && !self.program.asks(def) {
+            self.function(def);
+        } else {
+            self.unverified.insert(def);
+        }
+    }
+
+    /// Whether `def` is a function of std that compares or writes values of a
+    /// type of std, which panics only where a function that it is given does.
+    fn is_plain(&self, def: DefId) -> bool {
+        self.program.is_std(def) && matches!(self.program.short_name(def), "compare" | "show")
     }
 
     /// The constructors whose checks evaluating `kind` itself makes.
@@ -406,6 +458,12 @@ impl<'a, 'p> Walk<'a, 'p> {
             return match callee {
                 Callee::Fn { def, .. } => self.program.asks(*def),
                 Callee::Ctor { .. } => false,
+                // [`Self::package`] walks the functions of the package.
+                Callee::Iface { iface_fn, .. }
+                    if self.of_pair && program.iface_requires_of(*iface_fn).is_none() =>
+                {
+                    false
+                }
                 Callee::Iface { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => true,
             };
         }

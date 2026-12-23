@@ -713,7 +713,7 @@ pub(crate) fn ends_by_shape(program: &Program<'_>, body: &Body, def: DefId) -> b
 /// to call as a type's own, and that an interpolation calls.
 pub(crate) fn given_fns(kind: &ExprKind) -> Vec<DefId> {
     let mut out = package_fns(kind);
-    out.extend(shown_calls(kind).into_iter().map(|(def, _)| def));
+    out.extend(shown_fns(kind));
     out
 }
 
@@ -723,6 +723,11 @@ pub(crate) fn reached(kind: &ExprKind) -> Vec<DefId> {
     let mut out = given_fns(kind);
     out.extend(named(kind));
     out
+}
+
+/// The functions that an interpolation calls.
+pub(crate) fn shown_fns(kind: &ExprKind) -> impl Iterator<Item = DefId> {
+    shown_calls(kind).into_iter().map(|(def, _)| def)
 }
 
 /// The functions that an interpolation calls, each with the value it shows.

@@ -543,7 +543,7 @@ impl<'p> Encoder<'p> {
             return false;
         };
         calls_itself(body, def)
-            && ends_by_shape(body, def)
+            && ends_by_shape(self.program, body, def)
             && (!self.facts_of.is_verified(def.module) || self.facts_of.structural.contains(&def))
     }
 

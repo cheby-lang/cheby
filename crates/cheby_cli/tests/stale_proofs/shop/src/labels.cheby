@@ -1,0 +1,15 @@
+//! A type whose `compare` other types call through a package. It breaks the
+//! law of `Compare` for two labels of 0.
+
+import std::int
+
+pub type Label {
+  number: Int,
+}
+
+pub fn compare(a: Label, b: Label) -> Order {
+  case a.number == 0 && b.number == 0 {
+    True => Less
+    False => int::compare(a.number, b.number)
+  }
+}

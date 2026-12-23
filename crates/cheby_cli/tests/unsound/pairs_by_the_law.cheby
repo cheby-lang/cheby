@@ -1,0 +1,171 @@
+//! The proof that a type keeps the law of `Compare` may use the law of the
+//! types inside it, through a list and through a tuple, but only where their
+//! own pairs are proved: a check does not run inside another one (D-3044,
+//! D-3046).
+// proved: app::block::Block meets std::ops::Compare
+// proved: app::cell::Cell meets std::ops::Compare
+// proved: app::mixed::Mixed meets std::ops::Compare
+// unproved: app::score::Score meets std::ops::Compare
+// unproved: app::scores::Scores meets std::ops::Compare
+// unproved: app::table::Table meets std::ops::Compare
+// unproved: app::first::First meets std::ops::Compare
+// reported: relied on the proofs of the standard library for
+// reported: `List` as `std::ops::Compare`
+// run: text(list::sort([block::of(2), block::of(1), block::of(1)]))
+// run: text(list::sort([mixed::of(2), mixed::of(1), mixed::of(1)]))
+// run: text(list::sort([[cell::Cell { rank: 2 }], [cell::Cell { rank: 1 }]]))
+// run: text(list::sort([score::Score(1), score::Score(1)]))
+// run: text(list::sort([[score::Score(1)], [score::Score(1)]]))
+// run: text(list::sort([(1, score::Score(1)), (1, score::Score(1))]))
+// run: text(list::sort([scores::of(1), scores::of(1)]))
+// run: text(list::sort([table::of(1), table::of(1)]))
+// run: text(list::sort([first::First { a: 1, b: 2 }, first::First { a: 1, b: 3 }]))
+
+import std::io
+import std::list
+
+import app::block
+import app::cell
+import app::first
+import app::mixed
+import app::score
+import app::scores
+import app::table
+
+fn text<T>(items: List<T>) -> String {
+  "{items:?}"
+}
+
+fn main() {
+  io::println(RUN)
+}
+
+fn uses() {
+  let _ = list::sort([block::of(1)])
+  let _ = list::sort([cell::Cell { rank: 1 }])
+  let _ = list::sort([mixed::of(1)])
+  let _ = list::sort([score::Score(1)])
+  let _ = list::sort([scores::of(1)])
+  let _ = list::sort([table::of(1)])
+  let _ = list::sort([first::First { a: 1, b: 1 }])
+  Nil
+}
+
+// module: block (verified)
+//! A list of a type whose module comes after this one.
+
+import std::list
+
+import app::cell
+
+pub type Block {
+  cells: List<cell::Cell>,
+}
+
+pub fn of(n: Int) -> Block {
+  Block { cells: [cell::Cell { rank: 1 }, cell::Cell { rank: n }] }
+}
+
+pub fn compare(a: Block, b: Block) -> Order {
+  list::compare(a.cells, b.cells)
+}
+
+// module: cell (verified)
+//! A type that keeps the law on its own.
+
+import std::int
+
+pub type Cell {
+  rank: Int,
+}
+
+pub fn compare(a: Cell, b: Cell) -> Order {
+  int::compare(a.rank, b.rank)
+}
+
+// module: mixed (verified)
+//! A tuple, a list and a tuple of lists, of proved types.
+
+import std::ops::{Compare}
+
+import app::cell
+
+pub type Mixed {
+  parts: (Int, cell::Cell, List<(String, Int)>),
+}
+
+pub fn of(n: Int) -> Mixed {
+  Mixed { parts: (1, cell::Cell { rank: 1 }, [("a", n)]) }
+}
+
+pub fn compare(a: Mixed, b: Mixed) -> Order {
+  Compare::compare(b.parts, a.parts)
+}
+
+// module: score (verified)
+//! Two equal scores are each `Greater` than the other.
+
+pub type Score {
+  Score(Int)
+}
+
+pub fn compare(a: Score, b: Score) -> Order {
+  let Score(m) = a
+  let Score(n) = b
+  case m < n {
+    True => Less
+    False => Greater
+  }
+}
+
+// module: scores (verified)
+//! A list of a type that breaks the law breaks it too.
+
+import std::list
+
+import app::score
+
+pub type Scores {
+  all: List<score::Score>,
+}
+
+pub fn of(n: Int) -> Scores {
+  Scores { all: [score::Score(n)] }
+}
+
+pub fn compare(a: Scores, b: Scores) -> Order {
+  list::compare(a.all, b.all)
+}
+
+// module: table (verified)
+//! So does a tuple of one.
+
+import std::ops::{Compare}
+
+import app::score
+
+pub type Table {
+  parts: (Int, score::Score),
+}
+
+pub fn of(n: Int) -> Table {
+  Table { parts: (1, score::Score(n)) }
+}
+
+pub fn compare(a: Table, b: Table) -> Order {
+  Compare::compare(a.parts, b.parts)
+}
+
+// module: first (verified)
+//! The law of a tuple's parts says nothing of a `compare` that mixes them.
+
+import std::ops::{Compare}
+
+pub type First {
+  a: Int,
+  b: Int,
+}
+
+pub fn compare(a: First, b: First) -> Order {
+  Compare::compare((a.a, a.b), (b.a, a.b + 1))
+}

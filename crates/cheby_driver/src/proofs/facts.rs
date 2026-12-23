@@ -47,6 +47,10 @@ pub(super) type Reference = (String, String);
 pub(super) struct Part {
     pub(super) digest: Digest,
     pub(super) names: Vec<Reference>,
+    /// The functions in the packages that the part hands on, which only the
+    /// line of a pair rests on (D-3046): its proof may use what an interface
+    /// promises of them.
+    pub(super) given: Vec<Reference>,
 }
 
 /// What a proof reads of one item.
@@ -82,9 +86,12 @@ impl ModuleFacts {
     /// The facts as a record of the build cache.
     pub(super) fn encode(&self) -> Vec<u8> {
         let mut names: BTreeSet<&Reference> = BTreeSet::new();
-        for item in self.items.values() {
-            names.extend(&item.sig.names);
-            names.extend(item.body.iter().flat_map(|b| &b.names));
+        for part in self
+            .items
+            .values()
+            .flat_map(|i| i.body.iter().chain([&i.sig]))
+        {
+            names.extend(part.names.iter().chain(&part.given));
         }
         let index: BTreeMap<&Reference, u32> = names.iter().copied().zip(0_u32..).collect();
         let mut w = Writer::new();
@@ -95,9 +102,11 @@ impl ModuleFacts {
         }
         let part = |w: &mut Writer, part: &Part| {
             w.raw(&part.digest);
-            w.len(part.names.len());
-            for name in &part.names {
-                w.u32(index.get(name).copied().unwrap_or(u32::MAX));
+            for list in [&part.names, &part.given] {
+                w.len(list.len());
+                for name in list {
+                    w.u32(index.get(name).copied().unwrap_or(u32::MAX));
+                }
             }
         };
         w.len(self.items.len());
@@ -126,13 +135,17 @@ impl ModuleFacts {
         }
         let part = |r: &mut Reader<'_>| -> Option<Part> {
             let digest = Digest::try_from(r.take(32)?).ok()?;
-            let mut found = Vec::new();
-            for _ in 0..r.len()? {
-                found.push(names.get(usize::try_from(r.u32()?).ok()?)?.clone());
-            }
+            let mut list = || -> Option<Vec<Reference>> {
+                let mut found = Vec::new();
+                for _ in 0..r.len()? {
+                    found.push(names.get(usize::try_from(r.u32()?).ok()?)?.clone());
+                }
+                Some(found)
+            };
             Some(Part {
                 digest,
-                names: found,
+                names: list()?,
+                given: list()?,
             })
         };
         let mut items = BTreeMap::new();
@@ -498,6 +511,8 @@ struct Canon<'a> {
     naming: Naming<'a>,
     out: Vec<u8>,
     names: BTreeSet<Reference>,
+    /// [`Part::given`].
+    given: BTreeSet<Reference>,
     /// The locals met so far, numbered in the order they are written, so a
     /// contract does not change with the locals of the body it came with.
     locals: FxHashMap<LocalId, usize>,
@@ -511,6 +526,7 @@ impl<'a> Canon<'a> {
             naming,
             out: Vec::new(),
             names: BTreeSet::new(),
+            given: BTreeSet::new(),
             locals: FxHashMap::default(),
             exprs: FxHashMap::default(),
         }
@@ -520,6 +536,7 @@ impl<'a> Canon<'a> {
         Part {
             digest: sha256::digest(&self.out),
             names: self.names.into_iter().collect(),
+            given: self.given.into_iter().collect(),
         }
     }
 
@@ -895,6 +912,9 @@ impl<'a> Canon<'a> {
             return;
         };
         self.ty(expr.ty);
+        for dict in thir::held_dicts(&expr.kind) {
+            self.give(dict);
+        }
         match &expr.kind {
             ExprKind::Lit(lit) => {
                 self.tag("lit");
@@ -1138,10 +1158,9 @@ impl<'a> Canon<'a> {
                 self.tag("ctor");
                 self.def(*ctor);
             }
-            Callee::Iface { iface_fn, dict } => {
+            Callee::Iface { iface_fn, .. } => {
                 self.tag("iface");
                 self.def(*iface_fn);
-                self.package(dict);
             }
             Callee::Dyn { iface_fn } => {
                 self.tag("dyn");
@@ -1158,21 +1177,21 @@ impl<'a> Canon<'a> {
         }
     }
 
-    /// The functions of a type that is known where an interface's function is
-    /// called on it: the proof of a pair reads the one that the call is of
-    /// (D-3046).
-    fn package(&mut self, dict: &Dict) {
+    /// Notes the functions of the package `dict` and of those inside it. Which
+    /// they are follows from the types, which the digest covers.
+    fn give(&mut self, dict: &Dict) {
         match dict {
             Dict::Impl { fns, .. } => {
-                self.tag("impl");
-                self.num(fns.len());
                 for f in fns {
-                    self.def(f.def);
-                    self.tys(&f.ty_args);
+                    let named = self.naming.reference(f.def).map(|(reference, _)| reference);
+                    let unknown = || (String::new(), "?".to_owned());
+                    self.given.insert(named.unwrap_or_else(unknown));
+                    f.dicts.iter().for_each(|dict| self.give(dict));
                 }
             }
-            Dict::Embedded { of, .. } => self.package(of),
-            Dict::Param { .. } | Dict::Tuple { .. } | Dict::Dyn { .. } => {}
+            Dict::Embedded { of, .. } => self.give(of),
+            Dict::Tuple { elems, .. } => elems.iter().for_each(|dict| self.give(dict)),
+            Dict::Param { .. } | Dict::Dyn { .. } => {}
         }
     }
 

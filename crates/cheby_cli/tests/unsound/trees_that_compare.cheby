@@ -1,0 +1,42 @@
+//! A type that compares the lists of itself inside it keeps its check: its
+//! proof would need the law of `Compare` for the smaller values that
+//! `list::compare` passes on, which only the package of the type has
+//! (D-3044).
+// unproved: app::Tree meets std::ops::Compare
+// proved: app::same ensures #1
+// run: text(list::sort([Tree { value: 1, kids: [leaf(3)] }, Tree { value: 1, kids: [leaf(2)] }]))
+
+import std::int
+import std::io
+import std::list
+
+type Tree {
+  value: Int,
+  kids: List<Tree>,
+}
+
+fn leaf(value: Int) -> Tree {
+  Tree { value: value, kids: [] }
+}
+
+fn compare(a: Tree, b: Tree) -> Order {
+  case int::compare(a.value, b.value) {
+    Equal => list::compare(a.kids, b.kids)
+    decided => decided
+  }
+}
+
+fn same(n: Int) -> Int
+  ensures m => m == n
+{
+  n
+}
+
+fn text<T>(items: List<T>) -> String {
+  "{items:?}"
+}
+
+fn main() {
+  let _ = list::sort([leaf(same(2)), leaf(1)])
+  io::println(RUN)
+}

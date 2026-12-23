@@ -578,7 +578,11 @@ impl<'a> Hasher<'a> {
                 return Ok(None);
             };
             let is_root = roots.contains(&at);
-            let body = item.body.as_ref().filter(|_| is_root || item.defines);
+            // The proof of a pair may use what std's file proves of a function
+            // of std, which is so for the body that this one has (D-3046).
+            let is_pair = matches!(of, Of::Pair(_));
+            let reads = is_root || item.defines || is_pair && self.is_std(at.0);
+            let body = item.body.as_ref().filter(|_| reads);
             // The proofs of a function assume what its local functions ensure,
             // and those of a pair what the type's functions do.
             let assumed = match of {
@@ -588,12 +592,16 @@ impl<'a> Hasher<'a> {
             if is_root && assumed {
                 relies.insert((at.0, name_of(&at.1), item.needs));
             }
-            if is_root && matches!(of, Of::Pair(_)) && at.1.starts_with("v:") && item.defines {
+            if is_root && is_pair && at.1.starts_with("v:") && item.defines {
                 definitions.insert((at.0, name_of(&at.1)));
             }
             let mut names: Vec<&Reference> = item.sig.names.iter().collect();
             if let Some(body) = body {
                 names.extend(&body.names);
+            }
+            if is_pair {
+                names.extend(&item.sig.given);
+                names.extend(body.iter().flat_map(|b| &b.given));
             }
             for name in names {
                 let Some(next) = self.resolve(at.0, name) else {
