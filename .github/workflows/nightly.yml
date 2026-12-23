@@ -137,6 +137,11 @@
 #   (D-2664). A run on a slow CPU of the label (D-1314) fails only the
 #   night, never a push. Its first reading of the ratio confirms D-2665's
 #   provisional settlement of OQ-P12 (D-2483).
+# - `the playground`: `cargo xtask check-playground` type-checks the
+#   compiler of cheby-lang/playground, at the head of its `main`, against
+#   this commit for `wasm32-wasip1` (D-3013). It fails when a change here
+#   breaks a build that nothing else makes, or when the playground has yet
+#   to follow a changed interface, so it is no check of a push.
 # - The `rc_differential` fuzz jobs, the `other seeds` job, both
 #   sanitizer jobs and the `compile-speed budgets` job build `cheby_cli`,
 #   and the `TLA+ models` job builds xtask, which links the same
@@ -357,6 +362,22 @@ jobs:
           name: tla-logs
           path: target/tla/*.log
           if-no-files-found: ignore
+
+  playground:
+    name: the playground
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: playground
+      - uses: ./.github/actions/c-compiler
+      - name: The target of the playground's compiler
+        run: rustup target add wasm32-wasip1
+      - name: cargo xtask check-playground
+        run: cargo xtask check-playground
 
   budgets:
     name: compile-speed budgets

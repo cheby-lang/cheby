@@ -34,6 +34,7 @@ Sibling repositories, usually checked out next to this one:
 
 - `../tree-sitter-cheby`: the editor grammar and highlight queries.
 - `../zed-cheby`: the Zed extension, which copies the highlight queries and pins a grammar commit.
+- `../playground`: the playground and its learning track, which pin a commit of this repository and the grammar's (D-2460). `cargo xtask check-playground` type-checks its compiler against this checkout, as `nightly.yml` does (D-3013).
 
 ## Source of truth
 
