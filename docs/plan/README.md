@@ -889,6 +889,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2908 | F4: a syntax error still wins, but functions given to a decoder may have run before it |
 | D-2909 | F4: `http::json` and `uuid::to_json` use `json::Json` |
 | D-2911 | F4: `json_roundtrip` before and after the redesign, against Rust |
+| D-2935 | F15: the prover reads some std functions as their own body at each call, with their overflow as obligations of the call |
+| D-2936 | F15: the contents of a `Map` and a `Set` are unknown functions of the value, and `Bytes` is a sequence; no order is known |
+| D-2937 | F15: the invariant of a fold is the refined alias of its accumulator, proved of the first one and of each result |
+| D-2940 | F15: every model of the prover has a differential case on native and JS, and a pinned digest of the function's source |
+| D-2943 | F15: a function with `requires` clauses stays no value, also where a modelled function would take it |
+| D-2944 | F15: at the strict level the report names the std functions without a model that are assumed not to overflow |
+| D-2945 | F15: the prover's encoding is version 4, so older lines of `cheby.proofs` are stale |
+| D-2946 | F15: what has no model in the prover, such as `int::pow`, `list::sum` and the order after `list::sort` |
 
 ## Open questions
 
