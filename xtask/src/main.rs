@@ -52,6 +52,9 @@
 //!   warning in any std module (D-1955); `--release` builds them in the
 //!   release profile, and `--seed N`, a whole number from 0 to 2^53 - 1,
 //!   sets the seed of every std test's session, 0 by default (D-1983).
+//! - `verify-std`: proves the pairs of std's own types and interfaces and
+//!   writes `std/cheby.proofs`, which `cheby` embeds; `--check` writes nothing
+//!   and fails when the file would change (D-3042, D-3043).
 //! - `test-browsers`: runs some examples, built for `js`, in headless
 //!   Chromium, Firefox and `WebKit` (D-2286; [`browsers`]).
 //! - `bench-compile`: compile-speed numbers on generated projects (I1,
@@ -257,6 +260,12 @@ enum Cmd {
         #[arg(long, value_parser = ["node", "bun"])]
         host: Option<String>,
     },
+    /// Prove the pairs of the standard library with Z3 and write `std/cheby.proofs` (D-3043)
+    VerifyStd {
+        /// Write nothing, and fail when the file would change
+        #[arg(long)]
+        check: bool,
+    },
     /// Run some examples, built for `js`, in headless browsers (D-2286)
     TestBrowsers(browsers::Args),
     /// Measure compile speed on generated projects (D-247)
@@ -329,6 +338,7 @@ fn main() -> ExitCode {
             host,
         } => js_host(&target, host.as_deref())
             .and_then(|js| test_std(filter.as_deref(), release, seed, js)),
+        Cmd::VerifyStd { check } => verify_std(&root, check),
         Cmd::TestBrowsers(args) => browsers::run(&root, &args),
         Cmd::BenchCompile(args) => bench::run(&root, &args),
         Cmd::BenchBudgets(args) => bench_budgets::run(&root, &args),
@@ -403,6 +413,27 @@ fn test_std(
             "{} std tests failed, {} did not build, and std has {warnings}",
             counts.failed, counts.not_built
         ))
+    }
+}
+
+/// Proves the pairs of std with a `cheby` built from this checkout, whose std
+/// is the one it embeds, and writes their lines or, with `check`, compares them
+/// (D-3043). The binary embeds the file too, so a new one counts from the next
+/// build.
+fn verify_std(root: &Path, check: bool) -> Result<(), String> {
+    let cheby = build_cheby(root)?;
+    let mut command = Command::new(&cheby);
+    command.args(["verify", "--std"]).arg(root.join("std"));
+    if check {
+        command.arg("--check");
+    }
+    let status = command
+        .status()
+        .map_err(|e| format!("cannot run {}: {e}", cheby.display()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("std's proof file does not hold what the prover proves".to_owned())
     }
 }
 
