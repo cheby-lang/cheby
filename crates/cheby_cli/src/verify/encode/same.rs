@@ -2,11 +2,11 @@
 //! (D-3066): at the place of the change, or in the result.
 
 use cheby_iface::DefId;
-use cheby_types::thir::{self, Body, ExprId};
+use cheby_types::thir::{self, Body, ExprId, ExprKind};
 use rustc_hash::FxHashMap;
 
 use super::{
-    CtorView, Encoder, Facts, Frame, Kind, Level, Obligation, Program, Unsupported, eq,
+    CtorView, Encoder, Facts, Frame, Kind, Level, Obligation, Program, Unsupported, eq, locals,
     obligations_with,
 };
 
@@ -72,9 +72,35 @@ impl Facts {
         self.recursive(program, def)
     }
 
-    /// Whether the recursion of the function follows the shape of an argument.
-    pub(crate) fn ends_by_shape(&self, def: DefId) -> bool {
-        self.structural.contains(&def)
+    /// The name of a recursive function of which nothing shows that it ends:
+    /// `def`, or a local function in it. It has no measure, and does not
+    /// follow the shape of its arguments.
+    pub(crate) fn endless(&self, program: &Program<'_>, def: DefId) -> Option<String> {
+        let body = program.fn_def(def)?.body.as_ref()?;
+        let measured = |id: ExprId| {
+            matches!(
+                body.expr(id).map(|e| &e.kind),
+                Some(ExprKind::Contracted { contract, .. }) if contract.decreases.is_some()
+            )
+        };
+        if self.recursive(program, def) && !self.structural.contains(&def) && !measured(body.value)
+        {
+            return Some(program.short_name(def).to_owned());
+        }
+        body.exprs.iter().find_map(|expr| {
+            let ExprKind::LocalFn {
+                local,
+                params,
+                body: inner,
+            } = &expr.kind
+            else {
+                return None;
+            };
+            let ends =
+                measured(*inner) || locals::ends_by_shape(program, body, *local, params, *inner);
+            let name = body.local(*local).map(|l| program.text(l.name));
+            name.filter(|_| !ends).map(str::to_owned)
+        })
     }
 }
 

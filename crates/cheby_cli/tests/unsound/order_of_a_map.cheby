@@ -4,12 +4,14 @@
 // unproved: app::values ensures #1
 // unproved: app::shown ensures #1
 // unproved: app::read ensures #1
+// unproved: app::debugged ensures #1
 // proved: app::sizes ensures #1
 // proved: app::twice ensures #1
 // run: keys()
 // run: values()
 // run: shown()
 // run: read()
+// run: debugged()
 // run: sizes()
 
 import std::io
@@ -40,6 +42,8 @@ const text: String = written(Bag { items: stock })
 
 const first: Option<Int> = list::first(ids)
 
+const debug: String = debug_text(stock)
+
 const both: Int = map::size(map::merge(stock, map::from_list([(1, 1)])))
 
 fn listed(m: map::Map<Int, Int>) -> List<Int> {
@@ -48,6 +52,11 @@ fn listed(m: map::Map<Int, Int>) -> List<Int> {
 
 fn written<T: Show>(value: T) -> String {
   "{value}"
+}
+
+/// Shows a map with `:?`, which writes it in its order (D-3058).
+fn debug_text(m: map::Map<Int, Int>) -> String {
+  "{m:?}"
 }
 
 fn keys() -> Bool
@@ -77,6 +86,13 @@ fn read() -> Bool
 {
   let now = map::keys(stock)
   list::take(now, 50) == list::take(ids, 50) && list::first(now) == first
+}
+
+fn debugged() -> Bool
+  ensures r => r
+{
+  let now = debug_text(stock)
+  now == debug
 }
 
 fn sizes() -> Int

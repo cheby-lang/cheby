@@ -449,7 +449,8 @@ fn skipped(body: &Body, def: DefId, naming: Naming<'_>) -> Skips {
 }
 
 /// Whether the value of the expression `id` can come from a tail call of a
-/// function that `own` does not name.
+/// function that `own` does not name. A form that is not in the list counts as
+/// one that can, which keeps its checks (D-3058).
 fn leaves(body: &Body, id: ExprId, own: &dyn Fn(&Callee) -> bool) -> bool {
     let mut work = vec![id];
     while let Some(id) = work.pop() {
@@ -499,8 +500,8 @@ fn leaves(body: &Body, id: ExprId, own: &dyn Fn(&Callee) -> bool) -> bool {
             | ExprKind::DynCoerce { .. }
             | ExprKind::Refined { .. }
             | ExprKind::CallSite(_)
-            | ExprKind::Error
-            | _ => {}
+            | ExprKind::Error => {}
+            _ => return true,
         }
     }
     false

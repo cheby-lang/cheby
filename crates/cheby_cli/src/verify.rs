@@ -433,7 +433,7 @@ fn prove_plan(
         level.name()
     );
     if !assumed.is_empty() {
-        let names: Vec<String> = assumed.iter().map(|name| format!("`{name}`")).collect();
+        let names: Vec<String> = assumed.into_iter().collect();
         report.push_str("assumed the contracts of ");
         report.push_str(&names.join(", "));
         report.push('\n');

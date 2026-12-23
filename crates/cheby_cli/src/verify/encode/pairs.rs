@@ -23,8 +23,7 @@ use cheby_types::thir::{Callee, Dict};
 use super::flows::Flow;
 use super::{
     Body, Contract, DefId, Encoder, ExprId, ExprKind, Fact, Facts, Frame, Kind, Level, Program,
-    Span, Stated, Ty, TyKind, Unsupported, app, calls_itself, ends_by_shape, eq, match_ty, subst,
-    sym,
+    Span, Stated, Ty, TyKind, Unsupported, app, calls_itself, eq, match_ty, subst, sym,
 };
 
 /// What a run found of a pair.
@@ -94,7 +93,32 @@ fn is_tail(body: &Body, id: ExprId) -> bool {
             Some(ExprKind::Block { tail, .. }) => stack.extend(tail),
             Some(ExprKind::Case { arms, .. }) => stack.extend(arms.iter().map(|a| a.body)),
             Some(ExprKind::Binary { rhs, .. }) => stack.push(*rhs),
-            _ => {}
+            Some(
+                ExprKind::Lit(_)
+                | ExprKind::Local(_)
+                | ExprKind::Ctor { .. }
+                | ExprKind::Call { .. }
+                | ExprKind::FnRef { .. }
+                | ExprKind::ConstRef { .. }
+                | ExprKind::Closure { .. }
+                | ExprKind::LocalFn { .. }
+                | ExprKind::SelfRef { .. }
+                | ExprKind::Field { .. }
+                | ExprKind::Record { .. }
+                | ExprKind::RecordUpdate { .. }
+                | ExprKind::Tuple(_)
+                | ExprKind::List { .. }
+                | ExprKind::Not(_)
+                | ExprKind::Neg { .. }
+                | ExprKind::Interpolate { .. }
+                | ExprKind::Panic { .. }
+                | ExprKind::DynCoerce { .. }
+                | ExprKind::CallSite(_)
+                | ExprKind::Error,
+            )
+            | None => {}
+            // A kind added since may have a tail (D-3058).
+            Some(_) => return true,
         }
     }
     false
@@ -566,9 +590,7 @@ impl<'p> Encoder<'p> {
         let Some(body) = self.program.fn_def(def).and_then(|f| f.body.as_ref()) else {
             return false;
         };
-        calls_itself(body, def)
-            && ends_by_shape(self.program, body, def)
-            && (!self.facts_of.is_verified(def.module) || self.facts_of.structural.contains(&def))
+        calls_itself(body, def) && self.facts_of.ends_by_shape(self.program, def)
     }
 
     /// Reads the body of `def` for `args`, whose result is `result`: with that
@@ -718,7 +740,7 @@ impl<'p> Encoder<'p> {
             }
         }
         if !known.is_empty() && !self.facts_of.is_verified(iface_fn.module) {
-            self.assumed.insert(program.path(iface_fn));
+            self.assumed.insert(format!("`{}`", program.path(iface_fn)));
         }
         for holds in known {
             self.promise(&holds);

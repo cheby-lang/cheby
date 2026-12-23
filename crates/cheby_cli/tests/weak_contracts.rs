@@ -735,12 +735,42 @@ fn main() {{
     assert_eq!(run.status, Some(1), "{}", run.stderr);
     run.says("+ _ => down(n + 1)");
     run.says(
-        "it gives the same results where it ends: the function has no `decreases` clause, so a \
-         body whose recursion never ends is proved too",
+        "it gives the same results where it ends: `down` has no `decreases` clause, so a body whose recursion never ends is proved too",
     );
     run.says("= help: give `down` a `decreases` clause");
     let run = verify(&down("  decreases n\n"), &["--mutate"]).unwrap();
     assert!(!run.stderr.contains("down(n + 1)"), "{}", run.stderr);
+
+    // So does a local function.
+    let run = verify(
+        "//! A local recursion.
+
+fn zero(n: Int) -> Int
+  requires n >= 0
+  ensures r => r == 0
+{
+  fn step(m: Int) -> Int
+    requires m >= 0
+    ensures r => r == 0
+  {
+    case m {
+      0 => 0
+      _ => step(m - 1)
+    }
+  }
+
+  step(n)
+}
+
+fn main() {
+  let _ = zero(3)
+}
+",
+        &["--mutate"],
+    )
+    .unwrap();
+    run.says("+ _ => step(m + 1)");
+    run.says("= help: give `step` a `decreases` clause");
 }
 
 /// A function gets at most 64 changes, spread over its body, and the report

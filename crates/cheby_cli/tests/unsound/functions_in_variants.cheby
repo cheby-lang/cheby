@@ -1,0 +1,74 @@
+//! An update puts a function value in the field of whichever constructor the
+//! value has, and each may ask the function for something else (D-2546, D-3058).
+// unproved: app::closes ensures #1
+// proved: app::of_both assert #1
+// reported: a function value in `names` may get an argument that breaks its own type
+// reported: a function value in `closes` may get an argument that breaks its own type
+// reported: a function value in `free` may get an argument that breaks its own type
+// not reported: a function value in `of_both`
+// run: call(names(B { f: fn(n) { n }, n: 1 }))
+// run: call(closes(B { f: fn(n) { n }, n: 1 }))
+// run: call(free(B { f: fn(n) { n }, n: 1 }))
+// run: call_same(of_both(D { f: fn(n) { n }, n: 1 }))
+
+import std::io
+
+type Natural = Int where n => n >= 0
+
+/// The fields have one type, and one of them is written with an alias.
+type Mixed {
+  A { f: fn(Natural) -> Int, n: Int },
+  B { f: fn(Int) -> Int, n: Int },
+}
+
+type Same {
+  C { f: fn(Natural) -> Int, n: Int },
+  D { f: fn(Natural) -> Int, n: Int },
+}
+
+fn half(n: Natural) -> Int {
+  assert n >= 0
+  n
+}
+
+fn names(m: Mixed) -> Mixed {
+  Mixed { ..m, f: half }
+}
+
+fn closes(m: Mixed) -> Mixed
+  ensures r => r.n > 0
+{
+  Mixed { ..m, f: fn(n: Natural) { n } }
+}
+
+/// The update wraps any function in what one of the fields asks for.
+fn free(m: Mixed) -> Mixed {
+  let plain = fn(n: Int) { n }
+  Mixed { ..m, f: plain }
+}
+
+fn of_both(s: Same) -> Same {
+  Same { ..s, f: fn(n) {
+    assert n >= 0
+    n
+  } }
+}
+
+fn call(m: Mixed) -> Int {
+  case m {
+    A { f, .. } => f(1)
+    B { f, .. } => f(-1)
+  }
+}
+
+fn call_same(s: Same) -> Int {
+  case s {
+    C { f, .. } => f(1)
+    D { f, .. } => f(2)
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

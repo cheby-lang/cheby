@@ -1,0 +1,590 @@
+//! Each form of the language that can build a value, call a function or panic, in
+//! a function that needs `n >= 0` to give a value. `unsound.rs` puts every one in
+//! a clause that is true whatever the function gives, by a call and as it is
+//! written, and expects that the clause keeps its check (D-3056 to D-3058).
+//!
+//! - `// form: NAMES`: the function after it uses these variants of the checked
+//!   tree and may panic.
+//! - `// quiet: NAMES`: it uses them and cannot, so its clause leaves the build.
+//! - `// inside: NAMES`: the same where the function is verified or in the clause.
+//!   A call of a local function of an unverified one keeps the check.
+//! - `// refused: NAMES`: no clause may use them, since they can reach any
+//!   function (D-2557).
+//!
+//! The last line of each function is `r`.
+
+import std::int
+import std::list
+import std::map
+import std::option
+import std::set
+
+pub type Natural = Int where n => n >= 0
+
+pub exposed type Held {
+  Held(Natural),
+}
+
+pub exposed type Low {
+  Low { n: Int },
+}
+  invariant l => l.n >= 0
+
+pub exposed type Outer {
+  Outer { low: Low, name: String },
+}
+
+pub exposed type Free {
+  Free { n: Int, more: List<Int> },
+}
+
+pub exposed type Over {
+  Over { free: Free },
+}
+
+/// Its functions fail for a negative number.
+pub exposed type Weak {
+  Weak(Int),
+}
+
+pub exposed type Acts {
+  Acts { f: fn(Int) -> Int },
+}
+
+pub interface Ranked {
+  fn rank(a: Self) -> Int
+}
+
+const five: Int = 5
+
+fn bad(n: Int) -> Int {
+  assert n >= 0
+  n
+}
+
+pub fn rank(a: Weak) -> Int {
+  let Weak(n) = a
+  bad(n)
+}
+
+pub fn add(a: Weak, b: Weak) -> Weak {
+  Weak(rank(a) + rank(b))
+}
+
+pub fn neg(a: Weak) -> Weak {
+  Weak(rank(a))
+}
+
+pub fn compare(a: Weak, _b: Weak) -> Order {
+  case rank(a) {
+    0 => Less
+    _ => Greater
+  }
+}
+
+pub fn show(a: Weak) -> String {
+  let n = rank(a)
+  "{n}"
+}
+
+fn best<T: Ranked>(a: T) -> Int {
+  Ranked::rank(a)
+}
+
+fn of_dyn(a: dyn Ranked) -> Int {
+  Ranked::rank(a)
+}
+
+fn low() -> Low {
+  Low { n: 1 }
+}
+
+fn low_of(n: Int) -> Low {
+  Low { n: bad(n) }
+}
+
+fn free() -> Free {
+  Free { n: 1, more: [] }
+}
+
+fn kept(n: Natural) -> Int {
+  n
+}
+
+fn natural(n: Int) -> Natural {
+  n
+}
+
+fn asks(n: Int) -> Int
+  requires n >= 0
+{
+  n
+}
+
+fn promises(n: Int) -> Int
+  ensures r => r >= 0
+{
+  n
+}
+
+fn ping(n: Int) -> Int {
+  pong(n) + 1
+}
+
+fn pong(n: Int) -> Int {
+  case n >= 0 {
+    True => 0
+    False => ping(n)
+  }
+}
+
+// form: Call, Ctor
+fn build(n: Int) -> Int {
+  let Held(r) = Held(n)
+  r
+}
+
+// form: Ctor, FnRef
+fn build_by_value(n: Int) -> Int {
+  let r = list::length(list::map([n], Held))
+  r
+}
+
+// form: Record
+fn build_record(n: Int) -> Int {
+  let l = Low { n }
+  let r = l.n
+  r
+}
+
+// form: RecordUpdate
+fn update(n: Int) -> Int {
+  let l = Low { ..low(), n }
+  let r = l.n
+  r
+}
+
+// form: RecordUpdate
+fn update_path(n: Int) -> Int {
+  let o = Outer { low: low(), name: "a" }
+  let changed = Outer { ..o, low.n: n }
+  let r = changed.low.n
+  r
+}
+
+// form: RecordUpdate
+fn update_paths(n: Int) -> Int {
+  let o = Outer { low: low(), name: "a" }
+  let changed = Outer { ..o, name: "b", low.n: n }
+  let r = changed.low.n
+  r
+}
+
+// form: RecordUpdate
+fn update_value(n: Int) -> Int {
+  let f = Free { ..free(), n: bad(n) }
+  let r = f.n
+  r
+}
+
+// form: RecordUpdate, Field
+fn update_base(n: Int) -> Int {
+  let l = Low { ..low_of(n), n: 1 }
+  let r = l.n
+  r
+}
+
+// form: Refined, Let
+fn refined_let(n: Int) -> Int {
+  let r: Natural = n
+  r
+}
+
+// form: Refined, LetAssert
+fn refined_let_assert(n: Int) -> Int {
+  let assert r: Natural = n
+  r
+}
+
+// form: Call, Fn
+fn refined_parameter(n: Int) -> Int {
+  let r = kept(n)
+  r
+}
+
+// form: Contracted
+fn refined_result(n: Int) -> Int {
+  let r = natural(n)
+  r
+}
+
+// form: Closure
+fn refined_closure(n: Int) -> Int {
+  let r = option::unwrap_or(option::map(Some(n), fn(m: Natural) { m }), 0)
+  r
+}
+
+// form: LocalFn, Contracted
+fn refined_local(n: Int) -> Int {
+  fn local(m: Natural) -> Int {
+    m
+  }
+  let r = local(n)
+  r
+}
+
+// form: Contracted
+fn needs(n: Int) -> Int {
+  let r = asks(n)
+  r
+}
+
+// form: Contracted
+fn keeps(n: Int) -> Int {
+  let r = promises(n)
+  r
+}
+
+// form: Binary
+fn operator(n: Int) -> Int {
+  let Weak(r) = Weak(n) + Weak(0)
+  r
+}
+
+// form: Binary
+fn comparison(n: Int) -> Int {
+  let r = case Weak(n) < Weak(0) {
+    True => 1
+    False => 0
+  }
+  r
+}
+
+// form: Neg
+fn negation(n: Int) -> Int {
+  let Weak(r) = -Weak(n)
+  r
+}
+
+// form: Interpolate
+fn text(n: Int) -> Int {
+  let weak = Weak(n)
+  let r = list::length(["{weak}"])
+  r
+}
+
+// refused: Interpolate, DynCoerce
+fn text_of_dyn(n: Int) -> Int {
+  let weak: dyn Show = Weak(n)
+  let r = list::length(["{weak}"])
+  r
+}
+
+// form: Binary, Tuple
+fn comparison_of_tuples(n: Int) -> Int {
+  let r = case (Weak(n), 1) < (Weak(0), 1) {
+    True => 1
+    False => 0
+  }
+  r
+}
+
+// form: Call
+fn by_package(n: Int) -> Int {
+  let r = list::length(list::sort([Weak(n), Weak(0)]))
+  r
+}
+
+// form: Call, Iface
+fn bound(n: Int) -> Int {
+  let r = best(Weak(n))
+  r
+}
+
+// refused: DynCoerce, Dyn
+fn dynamic(n: Int) -> Int {
+  let r = of_dyn(Weak(n))
+  r
+}
+
+// form: FnRef
+fn by_name(n: Int) -> Int {
+  let r = list::length(list::map([n], bad))
+  r
+}
+
+// refused: Value, Closure
+fn by_closure(n: Int) -> Int {
+  let f = fn(m: Int) { bad(m) }
+  let r = f(n)
+  r
+}
+
+// refused: Value, Field
+fn by_field(n: Int) -> Int {
+  let a = Acts { f: bad }
+  let r = (a.f)(n)
+  r
+}
+
+// form: LocalFn, Local
+fn by_local(n: Int) -> Int {
+  fn local(m: Int) -> Int {
+    bad(m)
+  }
+  let r = local(n)
+  r
+}
+
+// form: LocalFn, SelfRef
+fn by_itself(n: Int) -> Int {
+  fn down(m: Int) -> Int {
+    case m {
+      0 => 0
+      _ => down(m - 1) + 0
+    }
+  }
+  let r = down(n)
+  r
+}
+
+// form: Call
+fn by_each_other(n: Int) -> Int {
+  let r = ping(n)
+  r
+}
+
+// form: Case, Wild
+fn subject(n: Int) -> Int {
+  let r = case bad(n) {
+    _ => 1
+  }
+  r
+}
+
+// form: Case, Lit
+fn arm(n: Int) -> Int {
+  let r = case n {
+    0 => 1
+    _ => bad(n)
+  }
+  r
+}
+
+// form: Case, Bind, As, Or
+fn guarded(n: Int) -> Int {
+  let r = case n {
+    1 | 2 as m => m
+    m when bad(m) > 9 => m
+    _ => 0
+  }
+  r
+}
+
+// form: Tuple
+fn tuple(n: Int) -> Int {
+  let (r, _) = (1, bad(n))
+  r
+}
+
+// form: List
+fn item(n: Int) -> Int {
+  let r = list::length([1, bad(n)])
+  r
+}
+
+// form: List
+fn spread(n: Int) -> Int {
+  let r = list::length([1, ..[bad(n)]])
+  r
+}
+
+// form: Not
+fn inverse(n: Int) -> Int {
+  let r = case !(bad(n) == 1) {
+    True => 1
+    False => 0
+  }
+  r
+}
+
+// form: Block, Expr
+fn statement(n: Int) -> Int {
+  let r = {
+    let _ = bad(n)
+    1
+  }
+  r
+}
+
+// form: Assert
+fn asserts(n: Int) -> Int {
+  assert n >= 0
+  let r = n
+  r
+}
+
+// form: LetAssert, List
+fn asserts_pattern(n: Int) -> Int {
+  let assert [r, ..] = list::filter([n], fn(m) { m >= 0 })
+  r
+}
+
+// form: Panic
+fn panics(n: Int) -> Int {
+  let r = case n >= 0 {
+    True => n
+    False => panic as "negative"
+  }
+  r
+}
+
+// form: Panic
+fn has_todo(n: Int) -> Int {
+  let r = case n >= 0 {
+    True => n
+    False => todo as "negative"
+  }
+  r
+}
+
+// form: Binary
+fn divides(n: Int) -> Int {
+  let r = case n >= 0 {
+    True => 1
+    False => 1 / (n - n)
+  }
+  r
+}
+
+// form: Binary
+fn remains(n: Int) -> Int {
+  let r = case n >= 0 {
+    True => 1
+    False => 1 % (n - n)
+  }
+  r
+}
+
+// form: Binary
+fn shifts(n: Int) -> Int {
+  let r = 1 << n
+  r
+}
+
+// form: Binary
+fn sized(n: Int) -> Int {
+  let small: U8 = case n >= 0 {
+    True => 1
+    False => 0
+  }
+  let r = int::from_u8(small - 1)
+  r
+}
+
+// form: Binary
+fn equal_functions(n: Int) -> Int {
+  let acts = case n >= 0 {
+    True => []
+    False => [Acts { f: bad }]
+  }
+  let r = case acts == acts {
+    True => 1
+    False => 0
+  }
+  r
+}
+
+// form: Call
+fn contains_function(n: Int) -> Int {
+  let acts = case n >= 0 {
+    True => []
+    False => [Acts { f: bad }]
+  }
+  let r = case list::contains(acts, Acts { f: bad }) {
+    True => 1
+    False => 0
+  }
+  r
+}
+
+// form: Call
+fn hashes_function(n: Int) -> Int {
+  let acts = case n >= 0 {
+    True => []
+    False => [Acts { f: bad }]
+  }
+  let r = set::size(set::from_list(acts))
+  r
+}
+
+// form: FnRef
+fn hashes_by_name(n: Int) -> Int {
+  let acts = case n >= 0 {
+    True => []
+    False => [(Acts { f: bad }, 1)]
+  }
+  let r = list::length(list::map([acts], map::from_list))
+  r
+}
+
+// quiet: Lit, Local, ConstRef, Binary, Block
+fn quiet_numbers(n: Int) -> Int {
+  let r = {
+    let m = n + five
+    m * 2
+  }
+  r
+}
+
+// quiet: Record, RecordUpdate, Field
+fn quiet_updates(n: Int) -> Int {
+  let o = Over { free: free() }
+  let changed = Over { ..o, free.n: n }
+  let r = changed.free.n
+  r
+}
+
+// quiet: Call, Ctor, Closure, FnRef
+fn quiet_calls(n: Int) -> Int {
+  let weak = list::map([n], fn(m) { Weak(m) })
+  let some = list::map([n], Some)
+  let r = list::length(weak) + list::length(some)
+  r
+}
+
+// inside: LocalFn
+fn quiet_local(n: Int) -> Int {
+  fn local(m: Int) -> Int {
+    m + 1
+  }
+  let r = local(n)
+  r
+}
+
+// inside: LocalFn, SelfRef, List
+fn quiet_recursion(n: Int) -> Int {
+  fn sum(xs: List<Int>) -> Int {
+    case xs {
+      [] => 0
+      [x, ..rest] => x + sum(rest)
+    }
+  }
+  let r = sum([n, 1])
+  r
+}
+
+// quiet: Case, Tuple, Not, Neg, Interpolate
+fn quiet_cases(n: Int) -> Int {
+  let r = case (!(n == 1), "{n}") {
+    (True, _) => -n
+    (False, _) => 0
+  }
+  r
+}
+
+// quiet: Call
+fn quiet_contents(n: Int) -> Int {
+  let r = map::size(map::from_list([(n, 1)])) + set::size(set::from_list([n]))
+  r
+}

@@ -9,11 +9,12 @@
 
 use std::collections::BTreeSet;
 
-use cheby_iface::DefId;
-use cheby_types::thir::{Body, ExprKind};
+use cheby_iface::{DefId, Ty, TyKind, builtin};
+use cheby_types::thir::{Body, ExprKind, InterpPart};
 
 use super::encode;
 use super::program::Program;
+use super::sorts::subst;
 
 /// The functions of `std::map` and `std::set` whose result depends on the
 /// order. The others that do so call one of these.
@@ -60,6 +61,9 @@ pub(crate) fn depends(program: &Program<'_>, body: &Body) -> bool {
     let mut work = vec![body];
     while let Some(body) = work.pop() {
         for expr in &body.exprs {
+            if prints_order(program, body, &expr.kind) {
+                return true;
+            }
             let mut reached = encode::reached(&expr.kind);
             if let ExprKind::ConstRef { def } = &expr.kind {
                 reached.push(*def);
@@ -87,6 +91,48 @@ pub(crate) fn depends(program: &Program<'_>, body: &Body) -> bool {
         }
     }
     false
+}
+
+/// Whether `kind` writes the entries of a `Map` or a `Set` with debug
+/// printing, which gives them in their order (D-3058).
+fn prints_order(program: &Program<'_>, body: &Body, kind: &ExprKind) -> bool {
+    let ExprKind::Interpolate { parts } = kind else {
+        return false;
+    };
+    parts.iter().any(|part| match part {
+        InterpPart::Value {
+            expr, debug: true, ..
+        } => body
+            .expr(*expr)
+            .is_none_or(|e| holds_order(program, e.ty, &mut Vec::new())),
+        InterpPart::Value { .. } | InterpPart::Text(_) => false,
+    })
+}
+
+/// Whether a value of `ty` may hold a `Map` or a `Set`. A type parameter may
+/// stand for one, and a `dyn` value may hold one.
+fn holds_order(program: &Program<'_>, ty: Ty, seen: &mut Vec<Ty>) -> bool {
+    match program.kind(ty) {
+        TyKind::Param(_) | TyKind::Dyn { .. } => true,
+        TyKind::Tuple(elems) => elems.iter().any(|&e| holds_order(program, e, seen)),
+        TyKind::Named { def, args } => {
+            if *def == builtin::MAP || *def == builtin::SET {
+                return true;
+            }
+            if seen.contains(&ty) {
+                return false;
+            }
+            seen.push(ty);
+            args.iter().any(|&a| holds_order(program, a, seen))
+                || program.ctors(*def).into_iter().any(|ctor| {
+                    encode::field_tys(program, ctor)
+                        .into_iter()
+                        .any(|t| holds_order(program, subst(program, t, args), seen))
+                })
+        }
+        // A function is written as `<fn>`.
+        TyKind::Fn { .. } | TyKind::Never | TyKind::Error => false,
+    }
 }
 
 /// The body of the function or the constant `def`.

@@ -1,0 +1,162 @@
+//! Comparing or hashing a function value panics, also where a function of std
+//! does it, whose contract does not say so (§3.13, D-2548, D-3058).
+// unproved: app::ver::contains ensures #1
+// unproved: app::ver::keyed ensures #1
+// unproved: app::ver::grouped ensures #1
+// unproved: app::ver::distinct ensures #1
+// unproved: app::ver::any_type ensures #1
+// unproved: app::ver::by_value ensures #1
+// unproved: app::ver::own_map ensures #1
+// unproved: app::ver::own_set ensures #1
+// unproved: app::ver::own_value ensures #1
+// proved: app::ver::numbers ensures #1
+// proved: app::ver::own_numbers ensures #1
+// proved: app::ver::sizes ensures #1
+// reported: `std::map::from_list` in `own_map` may compare or hash a function value or a handle
+// reported: `std::set::from_list` in `own_set` may compare or hash a function value or a handle
+// not reported: in `own_numbers` may compare or hash
+// not reported: in `sizes` may compare or hash
+// run: ver::contains(acts())
+// run: ver::keyed(acts())
+// run: ver::grouped(acts())
+// run: ver::distinct(acts())
+// run: ver::any_type(acts())
+// run: ver::by_value(acts())
+// run: ver::own_map(acts())
+// run: ver::own_set(acts())
+// run: ver::own_value(acts())
+// run: ver::numbers(1) + ver::own_numbers(1) + ver::sizes(acts())
+
+import std::io
+
+import app::base::{Acts}
+import app::ver
+
+fn acts() -> Acts {
+  Acts { f: fn(n) { n } }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: base
+//! What compares and is not verified.
+
+import std::list
+import std::map
+import std::set
+
+pub exposed type Acts {
+  Acts { f: fn(Int) -> Int },
+}
+
+fn contains(a: Acts) -> Bool {
+  list::contains([a], a)
+}
+
+fn keyed(a: Acts) -> Int {
+  map::size(map::from_list([(a, 1)]))
+}
+
+fn grouped(a: Acts) -> Int {
+  set::size(set::from_list([a]))
+}
+
+fn distinct(a: Acts) -> Int {
+  list::length(list::unique([a, a]))
+}
+
+fn any_type<T>(a: T) -> Bool {
+  set::contains(set::from_list([a]), a)
+}
+
+fn by_value(a: Acts) -> Int {
+  list::length(list::map([[a]], set::from_list))
+}
+
+fn numbers(n: Int) -> Int {
+  map::size(map::from_list([(n, 1)])) + set::size(set::from_list([n]))
+}
+// module: ver (verified)
+//! Clauses that call those, and that compare themselves.
+
+import std::list
+import std::map
+import std::set
+
+import app::base
+import app::base::{Acts}
+
+fn contains(a: Acts) -> Int
+  ensures _ => base::contains(a) == base::contains(a)
+{
+  1
+}
+
+fn keyed(a: Acts) -> Int
+  ensures _ => base::keyed(a) == base::keyed(a)
+{
+  1
+}
+
+fn grouped(a: Acts) -> Int
+  ensures _ => base::grouped(a) == base::grouped(a)
+{
+  1
+}
+
+fn distinct(a: Acts) -> Int
+  ensures _ => base::distinct(a) == base::distinct(a)
+{
+  1
+}
+
+fn any_type(a: Acts) -> Int
+  ensures _ => base::any_type(a) == base::any_type(a)
+{
+  1
+}
+
+fn by_value(a: Acts) -> Int
+  ensures _ => base::by_value(a) == base::by_value(a)
+{
+  1
+}
+
+fn own_map(a: Acts) -> Int
+  ensures _ => map::size(map::from_list([(a, 1)])) >= 0
+{
+  1
+}
+
+fn own_set(a: Acts) -> Int
+  ensures _ => set::contains(set::from_list([a]), a)
+{
+  1
+}
+
+fn own_value(a: Acts) -> Int
+  ensures _ => list::length(list::map([[a]], set::from_list)) == 1
+{
+  1
+}
+
+fn numbers(n: Int) -> Int
+  ensures _ => base::numbers(n) == base::numbers(n)
+{
+  1
+}
+
+fn own_numbers(n: Int) -> Int
+  ensures _ => set::contains(set::from_list([n]), n)
+{
+  1
+}
+
+/// Nothing is hashed here.
+fn sizes(_a: Acts) -> Int
+  ensures _ => map::size(map::new::<Acts, Int>()) == 0
+{
+  1
+}

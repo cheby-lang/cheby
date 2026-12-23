@@ -1,0 +1,188 @@
+//! Functions that are not verified and call each other may run for ever, and so
+//! may `function::fixpoint`, so a clause that reaches them keeps its check
+//! (D-2964, D-3057, D-3058).
+// unproved: app::ver::pair ensures #1
+// unproved: app::ver::three ensures #1
+// unproved: app::ver::shown ensures #1
+// unproved: app::ver::compared ensures #1
+// unproved: app::ver::local ensures #1
+// unproved: app::ver::by_value ensures #1
+// unproved: app::ver::wrong ensures #1
+// unproved: app::ver::fixed ensures #1
+// unproved: app::ver::fixed_there ensures #1
+// proved: app::ver::chain ensures #1
+// proved: app::ver::shape ensures #1
+// reported: left in the builds each check whose condition may panic in
+// run: ver::pair(-5)
+// run: ver::three(-5)
+// run: ver::shown(-5)
+// run: ver::compared(-5)
+// run: ver::local(-5)
+// run: ver::by_value(-5)
+// run: ver::chain(5) + ver::shape(5) + ver::fixed(5)
+
+import std::io
+
+import app::ver
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: base
+//! Functions that call each other.
+
+import std::function
+import std::list
+
+pub exposed type Weak {
+  Weak(Int),
+}
+
+fn ping(n: Int) -> Int {
+  pong(n) + 1
+}
+
+fn pong(n: Int) -> Int {
+  ping(n) + 0
+}
+
+fn one(n: Int) -> Int {
+  two(n) + 1
+}
+
+fn two(n: Int) -> Int {
+  three(n) + 1
+}
+
+fn three(n: Int) -> Int {
+  one(n) + 1
+}
+
+/// Its interpolation calls `show`, which calls it.
+fn text(a: Weak) -> String {
+  "{a}"
+}
+
+pub fn show(a: Weak) -> String {
+  text(a)
+}
+
+pub fn compare(a: Weak, b: Weak) -> Order {
+  case less(a, b) {
+    True => Less
+    False => Greater
+  }
+}
+
+fn less(a: Weak, b: Weak) -> Bool {
+  a < b
+}
+
+/// Only its local function calls it again.
+fn local(n: Int) -> Int {
+  fn again(k: Int) -> Int {
+    local(k)
+  }
+  again(n) + 0
+}
+
+fn by_value(n: Int) -> Int {
+  list::length(list::map([n], by_value_too))
+}
+
+fn by_value_too(n: Int) -> Int {
+  by_value(n) + 0
+}
+
+fn fixed(n: Int) -> Int {
+  function::fixpoint(n, fn(k) { k / 2 })
+}
+
+fn first(n: Int) -> Int {
+  second(n) + 1
+}
+
+fn second(n: Int) -> Int {
+  sum([n, 1]) + sum([])
+}
+
+fn sum(xs: List<Int>) -> Int {
+  case xs {
+    [] => 0
+    [x, ..rest] => x + sum(rest)
+  }
+}
+// module: ver (verified)
+//! Clauses that call them.
+
+import std::function
+
+import app::base
+import app::base::{Weak}
+
+fn pair(x: Int) -> Int
+  ensures _ => base::ping(x) == base::ping(x)
+{
+  x
+}
+
+fn three(x: Int) -> Int
+  ensures _ => base::three(x) == base::three(x)
+{
+  x
+}
+
+fn shown(x: Int) -> Int
+  ensures _ => base::text(Weak(x)) == base::text(Weak(x))
+{
+  x
+}
+
+fn compared(x: Int) -> Int
+  ensures _ => base::less(Weak(x), Weak(x)) == base::less(Weak(x), Weak(x))
+{
+  x
+}
+
+fn local(x: Int) -> Int
+  ensures _ => base::local(x) == base::local(x)
+{
+  x
+}
+
+fn by_value(x: Int) -> Int
+  ensures _ => base::by_value(x) == base::by_value(x)
+{
+  x
+}
+
+fn fixed(x: Int) -> Int
+  ensures _ => function::fixpoint(x, fn(k) { k / 2 }) == 0 || True
+{
+  x
+}
+
+fn fixed_there(x: Int) -> Int
+  ensures _ => base::fixed(x) == 0 || True
+{
+  x
+}
+
+fn wrong(x: Int) -> Int
+  ensures r => r > 0
+{
+  x
+}
+
+fn chain(x: Int) -> Int
+  ensures _ => base::first(x) == base::first(x)
+{
+  x
+}
+
+fn shape(x: Int) -> Int
+  ensures _ => base::sum([x]) == base::sum([x])
+{
+  x
+}

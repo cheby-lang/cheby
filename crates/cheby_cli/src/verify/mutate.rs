@@ -78,8 +78,9 @@ struct Subject<'a, 'p> {
     facts: Facts,
     /// The queries of the unchanged body, which are proved.
     known: FxHashSet<String>,
-    /// Whether nothing shows that its recursion ends.
-    endless: bool,
+    /// The recursive function in it, or itself, of which nothing shows that it
+    /// ends.
+    endless: Option<String>,
     faults: Vec<Fault>,
     left_out: usize,
 }
@@ -217,10 +218,7 @@ impl<'a, 'p> Run<'a, 'p> {
             let known = self.proved(&stated)?;
             Some((facts, known))
         })?;
-        let ends = |(_, c): (_, &cheby_types::thir::Contract)| c.decreases.is_some();
-        let endless = self.facts.is_recursive(self.program, f.def)
-            && !self.facts.ends_by_shape(f.def)
-            && !self.program.requires_of(f.def).is_some_and(ends);
+        let endless = self.facts.endless(self.program, f.def);
         let mut faults = faults::of(self.program, f);
         let all = faults.len();
         if all > LIMIT {
@@ -282,9 +280,9 @@ impl<'a, 'p> Run<'a, 'p> {
             facts = Facts::new(&program, self.verified, self.on_self);
             definitions::settle(&program, &mut facts, solver);
             facts.pairs.clone_from(&subject.facts.pairs);
-            if self.facts.ends_by_shape(changed.def) && !facts.ends_by_shape(changed.def) {
-                return Verdict::Found;
-            }
+        }
+        if subject.endless.is_none() && facts.endless(&program, changed.def).is_some() {
+            return Verdict::Found;
         }
         for stated in state(
             &program,
@@ -327,11 +325,11 @@ impl<'a, 'p> Run<'a, 'p> {
         // Equal values are not all where another call may do something else,
         // or never return.
         let is_logical = self.program.is_logical(subject.f.def);
-        if (!fault.calls || is_logical && !subject.endless) && all(&same.here) {
+        if (!fault.calls || is_logical && subject.endless.is_none()) && all(&same.here) {
             return Verdict::Same;
         }
         if is_logical && all(&same.result) {
-            return if subject.endless {
+            return if subject.endless.is_some() {
                 Verdict::Survives(Meaning::IfItEnds)
             } else {
                 Verdict::Same
@@ -360,8 +358,11 @@ impl<'a, 'p> Run<'a, 'p> {
         )
         .with_primary(fault.at, &fault.label)
         .with_note(fault.diff(self.program));
-        let ends = "the function has no `decreases` clause, so a body whose recursion never ends is \
-                    proved too";
+        let endless = subject.endless.as_deref().unwrap_or_default();
+        let ends = format!(
+            "`{endless}` has no `decreases` clause, so a body whose recursion never ends is \
+             proved too"
+        );
         let says = match meaning {
             Meaning::Differs(values) => {
                 let with = prove::shown(values);
@@ -374,10 +375,9 @@ impl<'a, 'p> Run<'a, 'p> {
         };
         found = found.with_note(says);
         if *meaning == Meaning::IfItEnds {
-            let name = self.program.short_name(subject.f.def);
-            return found.with_help(format!("give `{name}` a `decreases` clause"));
+            return found.with_help(format!("give `{endless}` a `decreases` clause"));
         }
-        if subject.endless {
+        if subject.endless.is_some() {
             found = found.with_note(ends);
         }
         let of = if subject.own {

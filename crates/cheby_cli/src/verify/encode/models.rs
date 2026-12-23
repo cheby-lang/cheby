@@ -458,8 +458,8 @@ impl<'p> Encoder<'p> {
                         out.push(holds);
                     }
                 }
-                if !out.is_empty() && !self.facts_of.verified.contains(&def.module) {
-                    self.assumed.insert(program.path(def));
+                if !out.is_empty() {
+                    self.rests_on_contract(def);
                 }
             }
             Ok(Function::Local(local_fn)) => {
@@ -535,6 +535,7 @@ impl<'p> Encoder<'p> {
                 self.read_body(def, crossing.ty_args, &values, &flows, &passed, span)?
             }
             Model::Calls(calls) => {
+                self.compares(def, crossing.ty_args, span);
                 let Some((f, at)) = passed
                     .iter()
                     .flatten()
