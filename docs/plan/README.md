@@ -896,6 +896,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2924 | D3: the runtime's and C code has names and no lines in a `.dSYM` |
 | D-2925 | D3: the `.dSYM` is laid out as `dsymutil`'s |
 | D-2926 | D3: `lldb` steps through 001 in CI on macOS, and the rest is checked on every Unix host |
+| D-2927 | D3: a `.dSYM` holds `.debug_aranges`, through which `lldb` finds the module of an address |
 
 ## Open questions
 

@@ -528,6 +528,8 @@ struct Unit {
     functions: BTreeMap<String, (u64, u64)>,
     /// The unit's ranges, sorted.
     ranges: Vec<(u64, u64)>,
+    /// What `.debug_aranges` gives the unit, sorted.
+    aranges: Vec<(u64, u64)>,
     /// Every row: its address and its line, or `None` at a sequence's end.
     rows: Vec<(u64, Option<u64>)>,
     /// The tag and name of each entry below a subprogram, with its range
@@ -560,6 +562,17 @@ fn units(bytes: &[u8]) -> BTreeMap<String, Unit> {
             read.ranges.push((range.begin, range.end));
         }
         read.ranges.sort_unstable();
+        let mut sets = dwarf.debug_aranges.headers();
+        while let Some(set) = sets.next().unwrap() {
+            if Some(set.debug_info_offset()) == header.debug_info_offset() {
+                let mut entries = set.entries();
+                while let Some(entry) = entries.next().unwrap() {
+                    let range = entry.range();
+                    read.aranges.push((range.begin, range.end));
+                }
+            }
+        }
+        read.aranges.sort_unstable();
         let mut rows = unit.line_program.clone().unwrap().rows();
         while let Some((_, row)) = rows.next_row().unwrap() {
             let line = row.line().map(std::num::NonZero::get);
@@ -704,6 +717,8 @@ fn dsym_describes_the_linked_program() {
         let mut ranges: Vec<(u64, u64)> = unit.functions.values().copied().collect();
         ranges.sort_unstable();
         assert_eq!(unit.ranges, ranges);
+        // `lldb` finds the unit of an address through these alone (D-2927).
+        assert_eq!(unit.aranges, ranges);
         let mut rows: Vec<(u64, Option<u64>)> = first_lines
             .iter()
             .flat_map(|&(name, line)| {

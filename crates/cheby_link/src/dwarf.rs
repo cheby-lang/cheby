@@ -172,7 +172,9 @@ pub(crate) struct LinkedRecord<'a> {
 /// compile unit for each of `records` that has a source, rows and code in
 /// the executable, as [`write()`] writes it into the record's object, and
 /// one string table. A function that the linker dropped has no entry, no
-/// row and no range. Each section comes with its `.debug_*` name.
+/// row and no range. `.debug_aranges` gives each unit's code again, since
+/// `lldb` finds the unit of an address in a `.dSYM` there alone (D-2927).
+/// Each section comes with its `.debug_*` name.
 ///
 /// # Errors
 ///
@@ -190,6 +192,8 @@ pub(crate) fn linked(
         }),
     };
     let mut dwarf = Dwarf::new();
+    // The code of each unit, in the units' order: addresses and lengths.
+    let mut code: Vec<Vec<(u64, u64)>> = Vec::new();
     for LinkedRecord { record, addresses } in records {
         let Some(source) = record.source.as_deref() else {
             continue;
@@ -209,6 +213,17 @@ pub(crate) fn linked(
             .iter()
             .map(|address| address.map(|a| Start(Address::Constant(a))))
             .collect();
+        let mut ranges = Vec::with_capacity(addresses.len());
+        for (function, address) in record.functions.iter().zip(addresses) {
+            if let Some(address) = *address
+                && !function.bytes.is_empty()
+            {
+                let len = u64::try_from(function.bytes.len())
+                    .map_err(|_| dwarf_error("a function past 64 bits"))?;
+                ranges.push((address, len));
+            }
+        }
+        code.push(ranges);
         let id = dwarf.units.add(Unit::new(ENCODING, LineProgram::none()));
         fill_unit(
             dwarf.units.get_mut(id),
@@ -228,7 +243,56 @@ pub(crate) fn linked(
         }
         Ok::<(), LinkError>(())
     })?;
+    if !code.is_empty() {
+        let info = out
+            .iter()
+            .find(|(name, _)| *name == SectionId::DebugInfo.name())
+            .map_or(&[][..], |(_, bytes)| bytes);
+        let aranges = address_ranges(info, &code)?;
+        out.push((SectionId::DebugAranges.name(), aranges));
+    }
     Ok(out)
+}
+
+/// The section `.debug_aranges` (DWARF 4, §6.1.2), which `gimli` does not
+/// write: for each unit of `.debug_info`, `info`, the addresses and lengths
+/// of its functions in `code`, which holds one list per unit, in order.
+fn address_ranges(info: &[u8], code: &[Vec<(u64, u64)>]) -> Result<Vec<u8>, LinkError> {
+    let bad = || dwarf_error("units that differ from their code");
+    let mut out = Vec::new();
+    let mut unit = 0_usize;
+    for ranges in code {
+        // A set: its length after this field, version 2, the unit's offset,
+        // eight bytes per address and none per segment, four of padding up
+        // to a multiple of a pair's size, the pairs, and a pair of zeros.
+        let len = ranges
+            .len()
+            .checked_add(1)
+            .and_then(|pairs| pairs.checked_mul(16))
+            .and_then(|pairs| pairs.checked_add(12))
+            .and_then(|len| u32::try_from(len).ok())
+            .ok_or_else(bad)?;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&2_u16.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(unit).map_err(|_| bad())?.to_le_bytes());
+        out.extend_from_slice(&[8, 0, 0, 0, 0, 0]);
+        for &(address, len) in ranges.iter().chain([&(0, 0)]) {
+            out.extend_from_slice(&address.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+        }
+        // A unit starts with its length after this field (`ENCODING`).
+        let field = info.get(unit..).and_then(<[u8]>::first_chunk::<4>);
+        let after = usize::try_from(u32::from_le_bytes(*field.ok_or_else(bad)?));
+        unit = unit
+            .checked_add(4)
+            .and_then(|start| start.checked_add(after.ok()?))
+            .ok_or_else(bad)?;
+    }
+    if unit == info.len() {
+        Ok(out)
+    } else {
+        Err(bad())
+    }
 }
 
 /// Fills `unit` with the compile unit of `record`, its line program and
