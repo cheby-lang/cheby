@@ -2125,7 +2125,7 @@ fn expect_clauses_checked(package: &Package) {
         failed("src/main.cheby:52:10", "size(a) > 0"),
         failed("src/main.cheby:58:13", "Parts: n > 0"),
         failed("src/main.cheby:61:46", "Parts: n > 0"),
-        failed("src/main.cheby:62:48", "Parts: n > 0").replace("\n", "; value: element 0 of all\n"),
+        failed("src/main.cheby:62:48", "Parts: n > 0").replace('\n', "; value: element 0 of all\n"),
         // Through a bound, then through a `dyn` value.
         failed("src/shares.cheby:69:12", "size(pot) > 0"),
         failed("src/shares.cheby:75:32", "Parts: n > 0"),
@@ -2149,7 +2149,8 @@ fn expect_clauses_checked(package: &Package) {
 /// leave out the checks that it proved. So every call from code that nothing
 /// proved checks the clauses and the refined aliases of the parameters: by name,
 /// through a function value, as an operator, through a bound and through a
-/// `dyn` value, on each target and in both profiles, with a `cheby.proofs` in place as without one.
+/// `dyn` value, on each target and in both profiles, with a `cheby.proofs` in
+/// place as without one.
 // @decisions: D-2950, D-2952, D-2953, D-2882
 #[test]
 fn a_verified_function_checks_its_clauses_as_a_value() {
