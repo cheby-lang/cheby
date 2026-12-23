@@ -122,6 +122,7 @@ fn main() {
     positive([3, -1, 0]),
     guarded([4, 5]),
     guarded([4, 3]),
+    total([22, 80]),
   )
   let more = (
     largest([22, 443, 80]),
@@ -132,6 +133,9 @@ fn main() {
     sum_ports(names),
     ports_of(set::from_list([9])),
     map::get(bumped(map::new(), "a"), "a"),
+    known(added(names, "ftp", 21), "ftp"),
+    largest([1, 2]),
+    mapped([80]),
   )
   io::println("{shown:?}")
   io::println("{more:?}")

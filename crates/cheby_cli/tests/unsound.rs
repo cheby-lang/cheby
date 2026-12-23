@@ -205,4 +205,5 @@ programs! {
     trees
     endless_types
     parts_of_trees
+    many_facts
 }

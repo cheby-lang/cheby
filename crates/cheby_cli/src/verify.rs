@@ -22,6 +22,7 @@ mod order;
 mod program;
 mod prove;
 mod quiet;
+mod relevant;
 mod smt;
 mod solver;
 mod sorts;

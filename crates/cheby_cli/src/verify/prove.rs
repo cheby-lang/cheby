@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 
 use super::encode::{Input, Kind, Obligation};
 use super::program::Program;
+use super::relevant;
 use super::smt::{self, Sexp};
 use super::sorts::CtorView;
 
@@ -153,6 +154,9 @@ fn outcome(
             }
             Outcome::Disproved(values(&model, &obligation.inputs, ctors))
         }
+        // The facts that have nothing to do with the goal may be what used up
+        // the steps. A proof without them is one (D-3034).
+        "unknown" if proved_by_less(asked, query) => Outcome::Proved,
         "unknown" => Outcome::Unknown("the solver reached its limit".to_owned()),
         "timeout" => Outcome::Unknown(format!(
             "the solver ran for {TIME_LIMIT} seconds without reaching its limit of steps, which \
@@ -204,6 +208,15 @@ fn without_extra(asked: Asked<'_>, query: &str, model: &str) -> String {
         }
     }
     model.to_owned()
+}
+
+/// Whether the facts of `query` that its goal reaches prove it, where all of
+/// them did not within the limit. It is one more query with the same limit, so
+/// an obligation takes at most twice the steps of one.
+fn proved_by_less(asked: Asked<'_>, query: &str) -> bool {
+    relevant::reduced(query)
+        .and_then(|less| answer(asked, &less).ok())
+        .is_some_and(|output| output.lines().next().map(str::trim) == Some("unsat"))
 }
 
 /// What the solver prints for `query`: its limit is a count of steps, so an
