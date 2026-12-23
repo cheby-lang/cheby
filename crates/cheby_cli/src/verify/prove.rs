@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 
 use super::encode::{Input, Kind, Obligation};
 use super::program::Program;
+use super::relevant;
 use super::smt::{self, Sexp};
 use super::sorts::CtorView;
 
@@ -130,9 +131,19 @@ fn outcome(
     match answer {
         "unsat" => Outcome::Proved,
         "sat" => {
-            let model = lines.next().unwrap_or_default();
+            let mut model = lines.next().unwrap_or_default().to_owned();
+            if holds_extra(&model) {
+                model = without_extra(asked, query, &model);
+            }
+            if holds_extra(&model) {
+                return Outcome::Unknown(
+                    "the solver found only values that no program can build: a type that holds \
+                     a list of itself has one more value there"
+                        .to_owned(),
+                );
+            }
             if let Some(confirm) = &obligation.confirm
-                && !confirmed(asked, confirm, model)
+                && !confirmed(asked, confirm, &model)
             {
                 return Outcome::Unknown(
                     "the solver found values that break it, but a run with them may not: the \
@@ -141,8 +152,11 @@ fn outcome(
                         .to_owned(),
                 );
             }
-            Outcome::Disproved(values(model, &obligation.inputs, ctors))
+            Outcome::Disproved(values(&model, &obligation.inputs, ctors))
         }
+        // The facts that have nothing to do with the goal may be what used up
+        // the steps. A proof without them is one (D-3034).
+        "unknown" if proved_by_less(asked, query) => Outcome::Proved,
         "unknown" => Outcome::Unknown("the solver reached its limit".to_owned()),
         "timeout" => Outcome::Unknown(format!(
             "the solver ran for {TIME_LIMIT} seconds without reaching its limit of steps, which \
@@ -150,6 +164,59 @@ fn outcome(
         )),
         other => Outcome::Unknown(format!("the solver answered `{}`", other.escape_debug())),
     }
+}
+
+/// Whether a value of `model` holds one that only the solver has (D-3030).
+fn holds_extra(model: &str) -> bool {
+    pairs(model).values().any(Sexp::holds_extra)
+}
+
+/// The values of `model` without those that only the solver has, when they
+/// break the goal of `query` as well: `model` itself otherwise. The elements of
+/// lists that are none leave them, and when the goal needs an element, a value
+/// of the model stands there. The solver judges both, so neither is a guess.
+fn without_extra(asked: Asked<'_>, query: &str, model: &str) -> String {
+    let mut found: Vec<(String, Sexp)> = pairs(model).into_iter().collect();
+    // The order of the hash map would change the query's text.
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let fewer: Vec<(String, Sexp)> = found
+        .iter()
+        .map(|(name, value)| (name.clone(), value.without_extra()))
+        .collect();
+    let one = found
+        .iter()
+        .find_map(|(_, lacks)| fewer.iter().find_map(|(_, value)| value.stand_in(lacks)));
+    let other = one.map(|one| {
+        found
+            .iter()
+            .map(|(name, value)| (name.clone(), value.replace_extra(&one)))
+            .collect::<Vec<_>>()
+    });
+    for values in std::iter::once(fewer).chain(other) {
+        let mut equations = String::new();
+        for (name, value) in values {
+            if let Some(value) = value.restate() {
+                let _ = writeln!(equations, "(assert (= {} {value}))", smt::sym(&name));
+            }
+        }
+        let fixed = query.replacen("(check-sat)\n", &format!("{equations}(check-sat)\n"), 1);
+        if let Ok(output) = answer(asked, &fixed)
+            && let Some(values) = output.strip_prefix("sat")
+            && !holds_extra(values)
+        {
+            return values.trim_start().to_owned();
+        }
+    }
+    model.to_owned()
+}
+
+/// Whether the facts of `query` that its goal reaches prove it, where all of
+/// them did not within the limit. It is one more query with the same limit, so
+/// an obligation takes at most twice the steps of one.
+fn proved_by_less(asked: Asked<'_>, query: &str) -> bool {
+    relevant::reduced(query)
+        .and_then(|less| answer(asked, &less).ok())
+        .is_some_and(|output| output.lines().next().map(str::trim) == Some("unsat"))
 }
 
 /// What the solver prints for `query`: its limit is a count of steps, so an

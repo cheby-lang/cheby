@@ -7,6 +7,10 @@
 
 use std::fmt::Write as _;
 
+/// What the name of a constructor ends with that only the solver has (D-3030):
+/// no name of Cheby holds a space.
+pub(crate) const EXTRA: &str = ".(no value)";
+
 /// The symbol for `name`, quoted: a quoted symbol holds any printable
 /// character but `|` and `\`, which become `/`.
 #[must_use]
@@ -179,6 +183,87 @@ impl Sexp {
             Self::Atom(text) => Some(text),
             Self::Str(_) | Self::List(_) => None,
         }
+    }
+
+    /// Whether the value holds one that is no value of the language (D-3030).
+    #[must_use]
+    pub(crate) fn holds_extra(&self) -> bool {
+        match self {
+            Self::Atom(text) => text.ends_with(EXTRA),
+            Self::Str(_) => false,
+            Self::List(items) => items.iter().any(Self::holds_extra),
+        }
+    }
+
+    /// The sort of a value in this one that is none of the language.
+    fn extra_sort(&self) -> Option<&str> {
+        match self {
+            Self::Atom(text) => text.strip_suffix(EXTRA),
+            Self::Str(_) => None,
+            Self::List(items) => items.iter().find_map(Self::extra_sort),
+        }
+    }
+
+    /// A value of the language in this one that has the sort which `of` lacks
+    /// a value of.
+    #[must_use]
+    pub(crate) fn stand_in(&self, of: &Self) -> Option<Self> {
+        let sort = of.extra_sort()?;
+        let is_one = |name: &str| {
+            name.strip_prefix(sort)
+                .is_some_and(|rest| rest.starts_with('.'))
+        };
+        match self {
+            Self::Atom(text) => (is_one(text) && !self.holds_extra()).then(|| self.clone()),
+            Self::Str(_) => None,
+            Self::List(items) => {
+                let built = items.first().and_then(Self::atom).is_some_and(is_one);
+                if built && !self.holds_extra() {
+                    return Some(self.clone());
+                }
+                items.iter().find_map(|item| item.stand_in(of))
+            }
+        }
+    }
+
+    /// The value with `with` in the place of each one that is no value of the
+    /// language.
+    #[must_use]
+    pub(crate) fn replace_extra(&self, with: &Self) -> Self {
+        match self {
+            Self::Atom(text) if text.ends_with(EXTRA) => with.clone(),
+            Self::Atom(_) | Self::Str(_) => self.clone(),
+            Self::List(items) => {
+                Self::List(items.iter().map(|item| item.replace_extra(with)).collect())
+            }
+        }
+    }
+
+    /// The value without the elements of its lists that are no value of the
+    /// language, as far as that alone makes it one.
+    #[must_use]
+    pub(crate) fn without_extra(&self) -> Self {
+        let Self::List(items) = self else {
+            return self.clone();
+        };
+        let items: Vec<Self> = items.iter().map(Self::without_extra).collect();
+        let head = items.first().and_then(Self::atom);
+        if head == Some("seq.unit")
+            && let Some(sort) = items
+                .get(1)
+                .and_then(Self::atom)
+                .and_then(|name| name.strip_suffix(EXTRA))
+        {
+            return Self::List(vec![
+                Self::Atom("as".to_owned()),
+                Self::Atom("seq.empty".to_owned()),
+                Self::List(vec![
+                    Self::Atom("Seq".to_owned()),
+                    Self::Atom(sort.to_owned()),
+                ]),
+            ]);
+        }
+        Self::List(items)
     }
 
     /// The value as a term of a new query, `None` for one the solver made

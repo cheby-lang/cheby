@@ -1,0 +1,94 @@
+//! Where the facts of a long path use up the solver's steps, an obligation is
+//! asked again with those that its goal reaches (D-3034). A proof of these is
+//! one of all of them, and what they do not prove stays unproved.
+// unproved: app::wrong ensures #1
+// unproved: app::wrong requires #12
+// unproved: app::reached panic #1
+// proved: app::not_reached panic #1
+// proved: app::long requires #7
+// proved: app::largest ensures #1
+// proved: app::grown ensures #1
+// run: start("long")
+// run: start("wrong")
+// run: start("reached")
+// run: start("not reached")
+
+import std::io
+import std::list
+
+type Port = Int where n => n >= 1 && n <= 65_535
+
+fn grown(ports: List<Port>, by: Port) -> List<Port>
+  ensures r => list::length(r) == list::length(ports) + 1
+{
+  list::map(list::push(ports, by), fn(_p) -> Port { by })
+}
+
+fn largest(ports: List<Port>) -> Port
+  requires !list::is_empty(ports)
+  ensures r => r >= 1
+{
+  case list::max(ports) {
+    Some(p) => p
+    None => panic as "empty"
+  }
+}
+
+fn long(ports: List<Port>) -> Int {
+  let a = grown(ports, 1)
+  let b = grown(list::push(ports, 2), 2)
+  let c = grown(list::push(ports, 3), 3)
+  let d = grown(list::push(ports, 4), 4)
+  let e = grown(list::push(ports, 5), 5)
+  let f = grown(list::push(ports, 6), 6)
+  largest(a) + largest(b) + largest(c) + largest(d) + largest(e) + largest(f)
+}
+
+fn wrong(ports: List<Port>) -> Int
+  ensures r => r > 16
+{
+  let a = grown(ports, 1)
+  let b = grown(list::push(ports, 2), 2)
+  let c = grown(list::push(ports, 3), 3)
+  let d = grown(list::push(ports, 4), 4)
+  let e = grown(list::push(ports, 5), 5)
+  largest(a) + largest(b) + largest(c) + largest(d) + largest(e) + largest(ports)
+}
+
+fn reached(ports: List<Port>) -> Int {
+  let a = grown(ports, 1)
+  let b = grown(list::push(ports, 2), 2)
+  let c = grown(list::push(ports, 3), 3)
+  let d = grown(list::push(ports, 4), 4)
+  let count = list::length(a) + list::length(b) + list::length(c)
+  case list::length(d) == list::length(ports) + 2 {
+    True => panic as "reached"
+    False => count
+  }
+}
+
+fn not_reached(ports: List<Port>) -> Int {
+  let a = grown(ports, 1)
+  let b = grown(list::push(ports, 2), 2)
+  let c = grown(list::push(ports, 3), 3)
+  let d = grown(list::push(ports, 4), 4)
+  let count = list::length(a) + list::length(b) + list::length(c)
+  case list::length(d) == list::length(ports) + 1 {
+    True => panic as "not reached"
+    False => count
+  }
+}
+
+fn start(which: String) -> Int {
+  case which {
+    "long" => long([1])
+    "wrong" => wrong([1])
+    "reached" => reached([1])
+    _ => not_reached([1])
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
