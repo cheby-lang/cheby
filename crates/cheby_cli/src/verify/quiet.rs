@@ -342,7 +342,7 @@ impl<'a, 'p> Walk<'a, 'p> {
                 .any(|s| matches!(s, Stmt::Assert { .. } | Stmt::LetAssert { .. }));
         }
         matches!(kind, ExprKind::Panic { .. })
-            || matches!(kind, ExprKind::Refined { check, .. } if check.shape.checks())
+            || matches!(kind, ExprKind::Refined { check, .. } if check.shape.checks_value())
     }
 
     /// [`Self::may_panic`] for the built-in operator `op` on values of `ty`,
@@ -371,11 +371,17 @@ impl<'a, 'p> Walk<'a, 'p> {
         }
     }
 
-    /// Whether the build checks something at each call of `def`.
+    /// Whether the build checks something at each call of `def`. A wrapper that
+    /// the call makes fails only where its value is called, which
+    /// [`Self::calls_unseen`] sees.
     fn requires_something(&self, def: DefId) -> bool {
         self.program.requires_of(def).is_some_and(|(_, contract)| {
             !contract.requires.is_empty()
-                || contract.params.iter().flatten().any(|p| p.shape.checks())
+                || contract
+                    .params
+                    .iter()
+                    .flatten()
+                    .any(|p| p.shape.checks_value())
         })
     }
 

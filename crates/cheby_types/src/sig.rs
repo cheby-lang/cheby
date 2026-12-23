@@ -728,7 +728,8 @@ impl<'a> SigCx<'a> {
                 ));
             };
             let paths = &self.input.resolved.sig_paths;
-            if !crate::refine::shape_of(self.input, ty, paths)?.is_some_and(|s| s.wraps()) {
+            if !crate::refine::shape_of(self.input, ty, paths)?.is_some_and(|s| s.wraps_functions())
+            {
                 continue;
             }
             match param {

@@ -935,6 +935,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3007 | F21: what a `decreases` clause shows and does not show |
 | D-3008 | F21: the prover's encoding is version 6, F19's lines of pairs included |
 | D-3009 | F19: a call checks the contract of the interface it names, where two embedded interfaces require one function |
+| D-3020 | F21: the wrapper of a function type that takes functions with refined parameters has no line and stays |
+| D-3021 | F21: a function value whose parameters take refined functions has an obligation wherever it crosses a type |
+| D-3022 | F21: no line rests on the function values of a function that can return them unwrapped through a tail call |
+| D-3023 | F21: each parameter of a function value is compared on its own |
+| D-3024 | F21: `function_values.rs` sends function values along every route |
 
 ## Open questions
 

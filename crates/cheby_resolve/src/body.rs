@@ -404,10 +404,9 @@ fn names_refined(
             ..
         }) = input.deps.item(def)
             && (alias.refinement.is_some()
-                || alias
-                    .shape
-                    .as_ref()
-                    .is_some_and(|shape| shape.checks() || (in_fns && shape.wraps())))
+                || alias.shape.as_ref().is_some_and(|shape| {
+                    shape.checks_value() || (in_fns && shape.wraps_functions())
+                }))
         {
             return true;
         }

@@ -114,7 +114,11 @@ pub fn checks<'a>(
                         .map(|w| w.check)
                         .filter(|c| matches!(c, Check::WrapParam { at, .. } if *at == id)),
                 );
-                if contract.ret.as_ref().is_some_and(|r| r.shape.checks()) {
+                if contract
+                    .ret
+                    .as_ref()
+                    .is_some_and(|r| r.shape.checks_value())
+                {
                     out.push(Check::Ensures { at: id, clause: 0 });
                 }
                 for (clause, _) in (1_u32..).zip(&contract.ensures) {
@@ -122,7 +126,7 @@ pub fn checks<'a>(
                 }
             }
             ExprKind::Refined { check, .. } => {
-                if check.shape.checks() {
+                if check.shape.checks_value() {
                     out.push(Check::Refined(id));
                 }
                 if wrappers.iter().any(|w| w.check == Check::WrapLet(id)) {
@@ -131,7 +135,11 @@ pub fn checks<'a>(
             }
             ExprKind::Closure { params, .. } => {
                 for (index, param) in (0_u32..).zip(params) {
-                    if param.refine.as_ref().is_some_and(|r| r.shape.checks()) {
+                    if param
+                        .refine
+                        .as_ref()
+                        .is_some_and(|r| r.shape.checks_value())
+                    {
                         out.push(Check::Param { closure: id, index });
                     }
                 }
@@ -208,7 +216,11 @@ fn checked_local_fns(body: &Body) -> FxHashSet<LocalId> {
         } = &expr.kind
             && let Some(contract) = contract_of(body, *inner)
             && (!contract.requires.is_empty()
-                || contract.params.iter().flatten().any(|r| r.shape.checks()))
+                || contract
+                    .params
+                    .iter()
+                    .flatten()
+                    .any(|r| r.shape.checks_value()))
         {
             out.insert(*local);
         }
@@ -227,14 +239,16 @@ fn contract_of(body: &Body, id: ExprId) -> Option<&Contract> {
 /// The wrappers of `body` that a proof may leave out: those of parameters
 /// and `let` bindings whose whole written type is a function type with
 /// refined parameters (D-2882). One inside data stays, since what reads the
-/// data may call it from anywhere.
+/// data may call it from anywhere, and so does one of a function type that
+/// takes such functions in turn: it checks what the value calls its arguments
+/// with, which no call of the value proves (D-3020).
 #[must_use]
 pub fn wrappers(body: &Body) -> Vec<Wrapper> {
     let mut out = Vec::new();
     let mut of_params = |at: ExprId, contract: &Contract, locals: &[Option<LocalId>]| {
         for ((index, refined), local) in (0_u32..).zip(&contract.params).zip(locals) {
             if let (Some(refined), Some(local)) = (refined, local)
-                && matches!(refined.shape, Refine::Fn(_))
+                && may_go(&refined.shape)
             {
                 out.push(Wrapper {
                     check: Check::WrapParam { at, index },
@@ -268,7 +282,7 @@ pub fn wrappers(body: &Body) -> Vec<Wrapper> {
             if let Stmt::Let { pat, init } = stmt
                 && let Some(local) = bound(&pat.kind)
                 && let Some(ExprKind::Refined { check, .. }) = body.expr(*init).map(|e| &e.kind)
-                && matches!(check.shape, Refine::Fn(_))
+                && may_go(&check.shape)
             {
                 out.push(Wrapper {
                     check: Check::WrapLet(*init),
@@ -279,6 +293,12 @@ pub fn wrappers(body: &Body) -> Vec<Wrapper> {
         }
     }
     out
+}
+
+/// Whether the wrapper of `shape` checks nothing once the calls of the value
+/// are proved.
+fn may_go(shape: &Refine) -> bool {
+    matches!(shape, Refine::Fn(_)) && !shape.takes_functions()
 }
 
 /// The local that a pattern of one name binds.

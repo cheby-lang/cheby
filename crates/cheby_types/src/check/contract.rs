@@ -899,7 +899,7 @@ fn field_refinements(
         // A field's function values are wrapped where the value is built,
         // not checked by the invariant (D-2820).
         if let Some(refined) = cx.refined(ty, true, &root)?
-            && refined.shape.checks()
+            && refined.shape.checks_value()
         {
             out.push(thir::FieldRefined {
                 ctor: input.def_id(ctor),
