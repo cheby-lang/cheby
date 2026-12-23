@@ -1,0 +1,9 @@
+error[E0069]: the constant `alpha` depends on itself
+  --> tests/ui/04-declarations/constants/eval/cycle_is_reported_at_the_smallest_name.cheby:14:7
+   |
+14 | const alpha: Int = next_mid()
+   |       ^^^^^ `alpha` needs its own value while it is computed
+   |
+   = note: its initializer reaches its own value through a function call
+   = help: give it a value that does not depend on itself
+

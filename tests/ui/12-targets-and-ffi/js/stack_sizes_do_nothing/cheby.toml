@@ -1,0 +1,7 @@
+name = "ui_test"
+version = "0.1.0"
+targets = ["js"]
+
+[runtime]
+fiber-stack = "1MiB"
+main-stack = "1MiB"

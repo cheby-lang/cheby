@@ -124,3 +124,21 @@ fn every_code_block_checks_formats_and_passes() {
     }
     assert!(tests >= 2, "{tests} blocks have tests");
 }
+
+/// D-1982: the guide has a section on property tests, whose code is one of
+/// the blocks that [`every_code_block_checks_formats_and_passes`] runs.
+// @decisions: D-1982
+#[test]
+fn a_section_teaches_property_tests() {
+    let guide = guide();
+    let (_, section) = guide.split_once("\n## Property tests\n").unwrap();
+    let section = section.split("\n## ").next().unwrap();
+    assert!(
+        blocks(section).iter().any(|block| {
+            block.contains("\nimport std::gen\n")
+                && block.contains("\ntest \"")
+                && block.contains("property::for_all(")
+        }),
+        "{section}"
+    );
+}

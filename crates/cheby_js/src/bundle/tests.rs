@@ -245,6 +245,23 @@ fn every_error_is_reported_at_once() {
     );
 }
 
+/// D-2300: a bundle takes only JavaScript files.
+// @decisions: D-2300
+#[test]
+fn a_file_that_is_not_javascript_is_an_error() {
+    let found = refused(&[
+        (
+            "src/main.mjs",
+            "import data from \"./data.json\";\nexport const f = data;",
+        ),
+        ("src/data.json", "1"),
+    ]);
+    assert_eq!(
+        found,
+        ["`src/data.json` cannot be bundled: only `.mjs` and `.js` files can"]
+    );
+}
+
 #[test]
 fn an_import_cycle_is_an_error() {
     let found = refused(&[
@@ -376,6 +393,7 @@ fn a_package_file_is_taken_whole() {
     assert!(text.contains("const other = 1;"), "{text}");
 }
 
+// @decisions: D-2296
 #[test]
 fn only_the_host_s_entry_starts_the_program() {
     let dir = Scratch::new();

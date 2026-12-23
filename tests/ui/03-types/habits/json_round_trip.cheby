@@ -1,0 +1,40 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-210
+//! `std::json` ships with the standard library: a value type, encoding, and
+//! decoders, which are values that a program builds. No type gets an encoding
+//! or a decoder that nobody wrote (§8.2).
+
+import std::io
+import std::json
+import std::json::decode
+
+type Book {
+  title: String,
+  pages: Int,
+}
+
+fn to_json(value: Book) -> json::Json {
+  json::object([("title", json::string(value.title)), ("pages", json::int(value.pages))])
+}
+
+fn book() -> decode::Decoder<Book> {
+  decode::object2(
+    fn(title, pages) { Book { title, pages } },
+    decode::field("title", decode::string()),
+    decode::field("pages", decode::int()),
+  )
+}
+
+fn main() {
+  let text = json::to_string(json::list([Book { title: "Dune", pages: 412 }]))
+  io::println(text)
+  let back = json::parse(text, decode::list(book()))
+  io::println("{back:?}")
+  let assert Ok(value) = json::parse_value(r#"[1, null, {"a": true}]"#)
+  io::println("{value:?}")
+  case json::parse(r#"{"title": 7}"#, book()) {
+    Ok(_) => io::println("decoded")
+    Err(error) => io::println(json::show(error))
+  }
+}

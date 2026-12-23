@@ -135,6 +135,7 @@ mod tests {
         }
     }
 
+    // @decisions: D-467
     #[test]
     fn flag_scanning() {
         assert_eq!(scan_flag(args(&["check"])), None);
@@ -158,6 +159,7 @@ mod tests {
         assert_eq!(scan_flag(args(&["--color"])), None);
     }
 
+    // @decisions: D-467
     #[test]
     fn precedence() {
         let all = [
@@ -197,6 +199,7 @@ mod tests {
         assert_eq!(forced(ColorWhen::Auto, env(&[])), None);
     }
 
+    // @decisions: D-467
     #[test]
     fn terminal_decides_when_nothing_forces() {
         use cheby_diag::Colors;

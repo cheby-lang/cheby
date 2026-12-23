@@ -136,6 +136,7 @@ priv fn inner(s: String) -> Bool {
     assert_eq!(of(&m, "app::inner"), mask(&[0]), "{m:?}");
 }
 
+// @decisions: D-787
 #[test]
 fn borrow_package_visible_function_is_borrowed() {
     // D-787: not `pub` is enough.
@@ -157,6 +158,7 @@ fn check(s: String) -> Bool {
     assert_eq!(of(&m, "app::check"), mask(&[0]), "{m:?}");
 }
 
+// @decisions: D-787
 #[test]
 fn borrow_package_visible_function_named_by_another_module_borrows() {
     // D-787 refines D-250: a package-visible function that another module

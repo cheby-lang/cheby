@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2353
+//! There is no statement that states a fact without proof: `assume` is a name
+//! like any other, and none is declared (§13.14).
+
+pub fn half(n: Int) -> Int
+  requires n >= 0
+{
+  assume(n % 2 == 0)
+  n / 2
+}

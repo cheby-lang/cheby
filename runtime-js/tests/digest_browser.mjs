@@ -33,10 +33,19 @@ const main = function* () {
 const outcome = await startRun(fn(main));
 if (outcome.kind !== "value") console.error(outcome);
 
+const panicOf = () => {
+  try {
+    digest.sys_hash(256, data);
+    return "no panic";
+  } catch (error) {
+    return error.message;
+  }
+};
+
 // Outside a run, as when a constant is evaluated, nothing can wait (D-2459).
-try {
-  digest.sys_hash(256, data);
-  console.log("no panic");
-} catch (error) {
-  console.log(error.message);
-}
+console.log(panicOf());
+
+// A page that is neither from HTTPS nor from localhost has no `subtle`
+// (D-2302).
+Object.defineProperty(globalThis, "crypto", { value: {} });
+console.log(panicOf());

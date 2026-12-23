@@ -16,6 +16,7 @@ use crate::abi::PanicKind;
 use crate::fiber::StackPool;
 use crate::panic::cheby_rt_panic;
 
+// @decisions: D-740
 #[test]
 fn the_threads_variable_parses_as_d658_says() {
     let parse = |value: Option<&str>| parse_threads(value.map(OsStr::new), 8);

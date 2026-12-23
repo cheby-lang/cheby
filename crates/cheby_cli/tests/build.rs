@@ -33,6 +33,10 @@ use cheby_test_support::process::{self, RunOutput};
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How the errors about the runtime archive say to build it (D-1114).
+const BUILD_ARCHIVE: &str =
+    "build it with `cargo build -p cheby_rt_exe`, with the profile of this `cheby`";
+
 /// The examples' directory, `docs/examples`.
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples")
@@ -287,6 +291,7 @@ fn build_panic() {
 
 /// A missing runtime archive is a tool error naming the path and the
 /// command that builds it (D-929); nothing is written.
+// @decisions: D-1114
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_missing_archive() {
@@ -303,16 +308,13 @@ fn build_missing_archive() {
         &[("CHEBY_RT_ARCHIVE", missing.to_str().unwrap())],
     );
     assert_eq!(out.status, Some(1));
-    assert!(out.stderr.starts_with("error: "), "{}", out.stderr);
-    assert!(
-        out.stderr.contains(missing.to_str().unwrap()),
-        "{}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("cargo build -p cheby_rt_exe"),
-        "{}",
-        out.stderr
+    assert_eq!(
+        out.stderr,
+        format!(
+            "error: the runtime archive `{}` does not exist, and `cheby build` links it into every \
+             executable; {BUILD_ARCHIVE}\n",
+            missing.display()
+        )
     );
     assert!(!exe.exists());
     // A relative CHEBY_RT_ARCHIVE is a tool error too.
@@ -323,7 +325,123 @@ fn build_missing_archive() {
         &[("CHEBY_RT_ARCHIVE", "libcheby_rt_exe.a")],
     );
     assert_eq!(out.status, Some(1));
-    assert!(out.stderr.contains("absolute"), "{}", out.stderr);
+    assert_eq!(
+        out.stderr,
+        "error: CHEBY_RT_ARCHIVE must be an absolute path, but it is `libcheby_rt_exe.a`\n"
+    );
+    // One that is there and is no archive.
+    let text = tmp.path().join("text.a");
+    std::fs::write(&text, "no archive\n").unwrap();
+    let out = cheby(
+        &root,
+        &["build", "-o", exe.to_str().unwrap()],
+        &cache,
+        &[("CHEBY_RT_ARCHIVE", text.to_str().unwrap())],
+    );
+    assert_eq!(out.status, Some(1));
+    let head = format!(
+        "error: the runtime archive `{}` cannot be read (",
+        text.display()
+    );
+    assert!(out.stderr.starts_with(&head), "{}", out.stderr);
+    assert!(
+        out.stderr.ends_with(&format!("); {BUILD_ARCHIVE}\n")),
+        "{}",
+        out.stderr
+    );
+}
+
+/// D-1114: without `cc` on `PATH`, and when `cc` fails, the build is a tool
+/// error with its own text, and nothing is written. A `cheby` without an
+/// `lld` of its own links with `cc` (D-2759), as a development build does.
+// @decisions: D-1114
+#[test]
+#[cfg(unix)]
+fn build_without_a_working_cc() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = FreshDir::create("cheby-build-cc-fails").unwrap();
+    let root = tmp.path().join("hello_world");
+    copy_dir(&example_001(), &root);
+    let exe = tmp.path().join("nothing.exe");
+    let cache = fresh_cache();
+    let build = |path: &Path| {
+        let out = cheby(
+            &root,
+            &["build", "-o", exe.to_str().unwrap()],
+            &cache,
+            &[("PATH", path.to_str().unwrap())],
+        );
+        assert_eq!(out.status, Some(1), "{}", out.stderr);
+        assert!(!exe.exists());
+        out.stderr
+    };
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let missing = build(&bin);
+    assert!(
+        missing.starts_with(
+            "error: `cheby build --target native` needs a C compiler and linker, but `cc` could \
+             not be run from PATH: "
+        ),
+        "{missing}"
+    );
+    let cc = bin.join("cc");
+    std::fs::write(&cc, "#!/bin/sh\necho 'no space left'\nexit 7\n").unwrap();
+    std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        build(&bin),
+        "error: linking with `cc` failed (exit status: 7):\nno space left\n"
+    );
+}
+
+/// D-933: `cc` comes from `PATH` and `CC`, `LD`, `CFLAGS` and `LDFLAGS` change
+/// nothing: with a compiler and a linker that do not exist and flags that no
+/// compiler takes, the executable is the same bytes.
+// @decisions: D-933
+#[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn build_ignores_the_environments_compiler() {
+    let tmp = FreshDir::create("cheby-build-env").unwrap();
+    let root = package_files(
+        tmp.path(),
+        "targets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/twice.c\"]\n",
+        &[
+            (
+                "twice.c",
+                "#include <stdint.h>\n#include <cheby.h>\nint64_t app_twice(int64_t n) { return n * 2; }\n",
+            ),
+            (
+                "main.cheby",
+                "//! Calls C.\n\nimport std::io\n\n@external(native, \"app_twice\")\nfn twice(n: Int) -> Int\n\n\
+                 fn main() {\n  let n = twice(21)\n  io::println(\"{n}\")\n}\n",
+            ),
+        ],
+    );
+    let build = |out: &str, env: &[(&str, &str)]| {
+        let exe = tmp.path().join(out).join("app");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        // A cache of its own, so that the C source is compiled again.
+        let built = cheby(
+            &root,
+            &["build", "-o", exe.to_str().unwrap()],
+            &fresh_cache(),
+            env,
+        );
+        assert_eq!(built.status, Some(0), "{}", built.stderr);
+        std::fs::read(&exe).unwrap()
+    };
+    let plain = build("plain", &[]);
+    let changed = build(
+        "changed",
+        &[
+            ("CC", "/nowhere/cc"),
+            ("LD", "/nowhere/ld"),
+            ("CFLAGS", "--no-such-flag"),
+            ("LDFLAGS", "--no-such-flag"),
+        ],
+    );
+    assert!(plain == changed, "the environment changed the executable");
 }
 
 /// `CHEBY_LLD` names the `lld` a build links with (D-2601): a relative
@@ -588,6 +706,7 @@ fn build_without_xcode() {
 
 /// An archive without this `cheby`'s runtime ID's symbol is the stale
 /// archive's tool error, before anything links (D-930).
+// @decisions: D-1114
 #[test]
 #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_stale_archive() {
@@ -605,22 +724,20 @@ fn build_stale_archive() {
         &[("CHEBY_RT_ARCHIVE", stale.to_str().unwrap())],
     );
     assert_eq!(out.status, Some(1));
-    assert!(
-        out.stderr.contains(stale.to_str().unwrap()),
-        "{}",
-        out.stderr
+    let head = format!(
+        "error: the runtime archive `{}` was built from other runtime sources than this `cheby` (it \
+         does not define `cheby_rt_id$",
+        stale.display()
     );
+    let rest = out.stderr.strip_prefix(&head).unwrap_or_else(|| {
+        panic!("{}", out.stderr);
+    });
+    let (hash, rest) = rest.split_once('`').unwrap();
     assert!(
-        out.stderr.contains("other runtime sources"),
-        "{}",
-        out.stderr
+        hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{hash}"
     );
-    assert!(out.stderr.contains("cheby_rt_id$"), "{}", out.stderr);
-    assert!(
-        out.stderr.contains("cargo build -p cheby_rt_exe"),
-        "{}",
-        out.stderr
-    );
+    assert_eq!(rest, format!("); {BUILD_ARCHIVE}\n"));
     assert!(!exe.exists());
 }
 

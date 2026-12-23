@@ -1,0 +1,4 @@
+[{"title":"Dune","pages":412}]
+Ok([Book { title: "Dune", pages: 412 }])
+Array([Int(1), Null, Object([("a", Bool(True))])])
+unexpected JSON: expected String, found Int at title; expected Field, found Nothing at pages

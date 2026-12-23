@@ -52,6 +52,7 @@ fn main() {
 /// A call of `Compare::compare` through `Int`'s static dictionary is a
 /// direct call of `int::compare`, which is inlined, and the `Order` it
 /// gives goes to its arm: no call, no field read and no tag read is left.
+// @decisions: D-1780
 #[test]
 fn a_static_dictionary_call_is_direct() {
     let lowered = lower_source_release(&[("", SOURCE)], false);
@@ -66,6 +67,7 @@ fn a_static_dictionary_call_is_direct() {
 
 /// A call of a function value is a direct call of its function, with the
 /// unboxes its value shim makes, and then inlined.
+// @decisions: D-1780
 #[test]
 fn a_function_value_call_is_direct() {
     let lowered = lower_source_release(&[("", SOURCE)], false);

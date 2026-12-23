@@ -157,6 +157,7 @@ fn native_cc_compiles_and_records_what_it_read() {
 
 /// D-942, D-264: one source compiled in two package roots with two header
 /// directories gives the same object bytes, and no root reaches them.
+// @decisions: D-942
 #[test]
 #[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_two_paths_give_one_object() {

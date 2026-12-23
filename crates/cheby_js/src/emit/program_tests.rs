@@ -11,7 +11,14 @@ use crate::values::{Code, Values};
 
 /// What the module `app` with `source` becomes, and what it prints.
 fn program(source: &str) -> (String, String) {
-    let built = build(&[("", source)], false, true);
+    program_of(source, true)
+}
+
+/// [`program`] with every function of the modules it loads unless
+/// `only_reached`, as the standard library's records hold them: a type's own
+/// equality is in no call.
+fn program_of(source: &str, only_reached: bool) -> (String, String) {
+    let built = build(&[("", source)], false, only_reached);
     let mut values = Values::new("app");
     for (name, value) in &built.consts {
         let mut code = Code::default();
@@ -49,6 +56,7 @@ fn program(source: &str) -> (String, String) {
     }
     let out = Command::new("node")
         .arg(dir.join("main.mjs"))
+        .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
     let error = String::from_utf8(out.stderr).unwrap();
@@ -227,6 +235,123 @@ fn what_may_hold_a_handle_is_flagged_and_released() {
     );
     assert!(function(&text, "sender").contains("$fc("), "{text}");
     assert!(function(&text, "chain").contains(".h = 1;"), "{text}");
+}
+
+/// Functions that wait, and functions that only read, write and compute.
+const WAITS: &str = r#"
+import std::channel
+import std::file
+import std::io
+import std::result
+
+fn square(n: Int) -> Int {
+  n * n
+}
+
+fn received(rx: channel::Receiver<Int>) -> Int {
+  result::unwrap_or(channel::receive(rx), 0)
+}
+
+fn total(rx: channel::Receiver<Int>) -> Int {
+  received(rx) + square(3)
+}
+
+fn kept(path: String) -> Bool {
+  let _ = io::write_file(path, "kept")
+  let _ = file::list_dir(path)
+  io::print("")
+  io::eprint("")
+  let _ = file::write(file::stdout(), "")
+  case io::read_file(path) {
+    Ok(_) => True
+    Err(_) => False
+  }
+}
+
+fn typed() -> String {
+  case io::read_line() {
+    Ok(Some(line)) => line
+    _ => ""
+  }
+}
+
+fn typed_file() -> String {
+  case file::read_line(file::stdin()) {
+    Ok(Some(line)) => line
+    _ => ""
+  }
+}
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(1)
+  let _ = channel::send(tx, 4)
+  let sum = total(rx)
+  let refused = !kept("")
+  let ended = typed() == typed_file()
+  io::println("{sum} {refused} {ended}")
+}
+"#;
+
+/// D-014: a function that reaches a suspension point is a generator, however
+/// many calls away, and any other is a plain function. D-2273 and D-2326: files
+/// and output are no suspension points, and a read of standard input is one,
+/// through `std::io` as through the handle that `file::stdin` gives.
+// @decisions: D-014, D-2273, D-2326
+#[test]
+fn only_what_reaches_a_wait_is_a_generator() {
+    let (text, out) = program_of(WAITS, false);
+    assert_eq!(out, "13 True True\n");
+    for name in ["received", "total", "typed", "typed_file", "main"] {
+        assert!(text.contains(&format!("function* app${name}$s(")), "{text}");
+        assert!(!text.contains(&format!("function app${name}(")), "{text}");
+    }
+    for name in ["square", "kept"] {
+        assert!(text.contains(&format!("function app${name}(")), "{text}");
+        assert!(!text.contains(&format!("app${name}$s")), "{text}");
+    }
+}
+
+/// A list built by a call modulo cons, whose loop writes the hole of the node
+/// before.
+const MODULO_CONS: &str = r#"
+import std::io
+
+type Chain {
+  End,
+  Link(Int, Chain),
+}
+
+fn count_down(n: Int) -> Chain {
+  case n {
+    0 => End
+    _ => Link(n, count_down(n - 1))
+  }
+}
+
+fn sum(links: Chain, total: Int) -> Int {
+  case links {
+    End => total
+    Link(n, rest) => sum(rest, total + n)
+  }
+}
+
+fn main() {
+  let total = sum(count_down(200_000), 0)
+  io::println("{total}")
+}
+"#;
+
+/// D-2312: the clone of a call modulo cons is a loop in its function, and no
+/// function of its own. A chain of 200,000 links is deeper than the host's
+/// stack.
+// @decisions: D-2312
+#[test]
+fn a_call_modulo_cons_is_a_loop_in_its_function() {
+    let (text, out) = program(MODULO_CONS);
+    assert_eq!(out, "20000100000\n");
+    let code = function(&text, "count_down");
+    assert_eq!(text.matches("count_down").count(), 2, "{text}");
+    assert_eq!(code.matches("for (;;)").count(), 1, "{code}");
 }
 
 const JOINS: &str = r#"

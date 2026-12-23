@@ -310,6 +310,44 @@ fn has_node() -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
+/// The constants are really evaluated on the JS host: with no `node` on
+/// `PATH` that way fails, and native evaluation needs no host.
+// @decisions: D-2448
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "evaluates constants with JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn js_consteval_runs_on_the_host() {
+    let root = Path::new(TMP).join("js_consteval_host");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = write(&root, "values", VALUES).unwrap();
+    let empty = root.join("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let check = |js: bool| {
+        let mut cmd = Command::new(CHEBY);
+        cmd.args(["build", "--target", "js"])
+            .current_dir(&dir)
+            .env("NO_COLOR", "1")
+            .env("PATH", &empty)
+            .env("CHEBY_CACHE", root.join(format!("cache-{js}")))
+            .env("CHEBY_CONST_EVAL", if js { "js" } else { "native" })
+            .env("TMPDIR", Path::new(TMP));
+        process::run(cmd, None, Duration::from_secs(120)).unwrap()
+    };
+    let native = check(false);
+    assert_eq!(native.status, Some(0), "{}", native.stderr);
+    let js = check(true);
+    assert_ne!(js.status, Some(0));
+    assert!(
+        js.stderr
+            .contains("the constants could not be evaluated through the JS back end: "),
+        "{}",
+        js.stderr
+    );
+}
+
+// @decisions: D-2448
 #[test]
 #[cfg_attr(
     windows,

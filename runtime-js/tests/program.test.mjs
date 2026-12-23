@@ -34,6 +34,7 @@ test("the end of main ends the program", async () => {
   assert.deepEqual(await run("listener"), { stdout: "over\n", stderr: "", status: 3 });
 });
 
+// @decisions: D-2308
 test("a panic is reported as native reports it", async () => {
   assert.deepEqual(await run("panic"), {
     stdout: "before",
@@ -116,6 +117,7 @@ test("a stream that is closed at the start takes everything", () => {
   assert.equal(stderr, "0\n");
 });
 
+// @decisions: D-2274
 test("a page gets its output by lines, and has no input, arguments or files", () => {
   const { stdout, stderr } = spawnSync(process.execPath, [BROWSER], { encoding: "utf8" });
   assert.equal(stderr, "");
@@ -165,6 +167,7 @@ test("arguments, environment and name", async () => {
   assert.deepEqual(JSON.parse(named.stdout).slice(5, 7), [1, "geo"]);
 });
 
+// @decisions: D-2307
 test("an error of the runtime is fatal and shows the host's stack", async () => {
   const got = await run("broken");
   assert.equal(got.status, 134);
@@ -185,6 +188,7 @@ const readAll = function* () {
   }
 };
 
+// @decisions: D-2254, D-2295
 test("run's options replace the host's streams", async () => {
   const out = [];
   const err = [];
@@ -218,6 +222,7 @@ test("run's options replace the host's streams", async () => {
   }
 });
 
+// @decisions: D-2295
 test("run ends with each status and does not end the host", async () => {
   const err = [];
   const quiet = { stdout: () => {}, stderr: (text) => err.push(text) };
@@ -249,12 +254,20 @@ test("run ends with each status and does not end the host", async () => {
   assert.equal(await start(print, full, "geo"), 1);
 });
 
+// @decisions: D-2295
 test("run refuses a second program at the same time, and wrong options", async () => {
-  const slow = fn(() => wait(sleep(0, 5_000_000)));
-  const first = start(slow, {}, "geo");
-  await assert.rejects(start(slow, {}, "geo"), /already running/);
+  const slow = fn(function* () {
+    yield* wait(sleep(0, 5_000_000));
+    $print("first\n");
+  });
+  const out = [];
+  const first = start(slow, { stdout: (text) => out.push(text) }, "geo");
+  const other = { stdout: () => out.push("the refused run's") };
+  await assert.rejects(start(slow, other, "geo"), /already running/);
   assert.equal(await first, 0);
-  assert.equal(await start(slow, {}, "geo"), 0);
+  // The refused run changed nothing of the one that goes on.
+  assert.deepEqual(out, ["first\n"]);
+  assert.equal(await start(slow, { stdout: () => {} }, "geo"), 0);
   await assert.rejects(start(slow, { stdout: "x" }, "geo"), TypeError);
   await assert.rejects(start(slow, { args: "x" }, "geo"), TypeError);
 });

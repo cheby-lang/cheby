@@ -3978,8 +3978,40 @@ fn main() {
         );
     }
 
+    /// D-1769: a release build compiles with Cranelift's `speed`, unless the
+    /// `clif` lever is off, and a debug build with `none`. Nothing else of the
+    /// settings changes with it, frame pointers included.
+    // @decisions: D-1769
+    #[test]
+    fn release_code_is_compiled_for_speed() {
+        let release = |off: &str| MirOptions {
+            release: Some(cheby_mir::ReleaseOptions::parse_off(off).unwrap()),
+            ..MirOptions::default()
+        };
+        let level = |mir| codegen_options(mir, false).opt_level;
+        assert_eq!(level(MirOptions::default()), OptLevel::None);
+        assert_eq!(level(release("")), OptLevel::Speed);
+        assert_eq!(level(release("clif")), OptLevel::None);
+        let flags = |opt| {
+            let text = cheby_codegen_clif::isa::flags_with(opt)
+                .unwrap()
+                .to_string();
+            text.lines()
+                .filter(|line| !line.starts_with("opt_level"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flags(OptLevel::Speed), flags(OptLevel::None));
+        assert!(
+            flags(OptLevel::Speed)
+                .iter()
+                .any(|line| line.contains("preserve_frame_pointers") && line.contains("true")),
+        );
+    }
+
     /// Under naive counting nothing is reused, so the report is its one
     /// line, and no site is recorded (D-746, D-852).
+    // @decisions: D-746
     #[test]
     #[cfg_attr(
         windows,
