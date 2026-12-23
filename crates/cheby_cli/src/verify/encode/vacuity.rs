@@ -243,17 +243,33 @@ impl Encoder<'_> {
     }
 
     /// States that a call of `def`, whose contract nothing proves, can return
-    /// after `mark` with what the contract promises (D-3064).
-    pub(super) fn promise_exists(&mut self, mark: Mark, def: DefId, span: Span) {
+    /// after `mark` with what the contract promises, which are the facts after
+    /// `known`, and with a value of the type `ret` (D-3064).
+    pub(super) fn promise_exists(
+        &mut self,
+        mark: Mark,
+        known: Mark,
+        def: DefId,
+        ret: Ty,
+        span: Span,
+    ) {
         // In a condition the promise of such a call is no fact (D-3050).
-        if self.clause.is_some() || self.mark().facts == mark.facts {
+        if self.clause.is_some() {
+            return;
+        }
+        // What std returns is made of values that the program has.
+        let mut because = BTreeSet::new();
+        if !self.program.is_std(def) {
+            self.checks_of(ret, &mut Vec::new(), &mut because);
+        }
+        if because.is_empty() && self.mark().facts == known.facts {
             return;
         }
         let name = self.program.short_name(def);
         self.can_hold(
             Some(mark),
             Some(self.program.path(def)),
-            BTreeSet::new(),
+            because,
             span,
             format!("what `{name}` promises cannot hold here"),
             "with this promise, everything after the call would be proved",

@@ -4212,16 +4212,17 @@ impl<'p> Encoder<'p> {
             self.model_facts(facts, args, &result, ret)?;
         }
         if self.def_depth == 0 {
+            let mark = self.mark();
             // The result of a definition meets its type where the call
             // returns, which only the path knows.
             self.of_language(&result, ret);
             if let Some(pred) = self.valid_pred(ret) {
                 self.meets_type(&app(&pred, std::slice::from_ref(&result)), ret);
             }
-            let mark = self.mark();
+            let known = self.mark();
             self.assume_ensures(def, ty_args, &arg_terms, &result, ret);
             if outside {
-                self.promise_exists(mark, def, span);
+                self.promise_exists(mark, known, def, ret, span);
             }
             self.kept_by_induction(def, ty_args, args, &result, ret);
         }

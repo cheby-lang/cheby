@@ -343,10 +343,13 @@ impl<'p> Encoder<'p> {
         if ret == Ty::NEVER {
             return Ok(None);
         }
+        let mark = self.mark();
         let result = self.unknown(program.short_name(iface_fn), ret)?;
+        let known = self.mark();
         if !is_tail(frame.body, id) {
             self.interface_ensures(iface_fn, self_ty, args, &result, ret);
         }
+        self.promise_exists(mark, known, iface_fn, ret, span);
         Ok(Some(result))
     }
 

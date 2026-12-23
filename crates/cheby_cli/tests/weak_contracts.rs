@@ -331,6 +331,24 @@ fn main() {{
 
 const OTHER: &str = "//! Not verified: its contracts are assumed.
 
+/// A value that nothing is.
+pub type Bad {
+  n: Int,
+}
+  invariant b => b.n > 0 && b.n < 0
+
+/// Never returns.
+pub fn bad(n: Int) -> Bad {
+  Bad { n: n }
+}
+
+/// Promises too much.
+pub interface Broken {
+  fn broken(value: Self) -> Int
+    ensures r => r > 0
+    ensures r => r < 0
+}
+
 /// Two promises that no number keeps.
 pub fn both(n: Int) -> Int
   ensures r => r > n
@@ -363,6 +381,7 @@ pub fn above_zero(n: Int) -> Int
 fn an_assumed_promise_that_cannot_hold_has_the_error_at_the_call() {
     let main = "//! Calls of what nothing proves.
 
+import app::other::{Broken}
 import app::other
 
 fn seven(n: Int) -> Int
@@ -390,8 +409,22 @@ fn never(n: Int) -> Int
   other::above_zero(n)
 }
 
+fn no_value(n: Int) -> Int
+  ensures r => r == 7
+{
+  let _ = other::bad(n)
+  n
+}
+
+fn through_a_bound<T: Broken>(value: T) -> Int
+  ensures r => r == 7
+{
+  let n = Broken::broken(value)
+  n
+}
+
 fn main() {
-  let _ = seven(1) + more(1) + guarded(1) + never(-1)
+  let _ = seven(1) + more(1) + guarded(1) + never(-1) + no_value(1)
 }
 ";
     let Some(package) = Package::new(&[("main.cheby", main), ("other.cheby", OTHER)]) else {
@@ -401,11 +434,15 @@ fn main() {
     assert_eq!(run.status, Some(1));
     run.says("error[E0093]: what `both` promises cannot hold here");
     run.says("error[E0093]: what `above_zero` promises cannot hold here");
-    assert_eq!(run.errors("E0093"), 2, "{}", run.stderr);
+    run.says("error[E0093]: what `bad` promises cannot hold here");
+    run.says("error[E0093]: what `broken` promises cannot hold here");
+    assert_eq!(run.errors("E0093"), 4, "{}", run.stderr);
     assert!(run.has("app::more ensures #1"), "{:?}", run.lines);
     assert!(run.has("app::guarded ensures #1"), "{:?}", run.lines);
     let of = |name: &str| run.lines.iter().any(|line| line.contains(name));
-    assert!(!of("::seven ") && !of("::never "), "{:?}", run.lines);
+    for name in ["::seven ", "::never ", "::no_value ", "::through_a_bound "] {
+        assert!(!of(name), "{name}: {:?}", run.lines);
+    }
 }
 
 /// A contract that the solver cannot decide is no error, keeps its lines, and

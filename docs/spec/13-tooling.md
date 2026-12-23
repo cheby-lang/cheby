@@ -915,7 +915,7 @@ A contract that cannot hold is an error of `cheby verify`, since everything woul
 - The `requires` clauses of a function, together with the refined aliases and the types of its parameters, when no arguments meet all of them. It makes no difference whether the function is called, nor whether the clause is written as `False`. For a local function it counts what is known where the function is declared, and a function that no run gets to has no error (D-3060).
 - The `requires` clauses of an interface's function, once, at the interface (D-3063).
 - An invariant or the condition of a refined alias that no value meets. That is the only error: a function that takes such a value has none of its own (D-3062).
-- What a function outside the verified modules, or an `@external` function, promises, where a call of it could then never return. The error is at the call (D-3064).
+- What a function outside the verified modules, an `@external` function or, at a call through a bound or a `dyn` value, an interface promises, where the call could then never return. The error is at the call (D-3064).
 
 A contract is in error only when it is shown that nothing can meet it. The report names the contracts for which the solver finds neither, and their proofs count (D-3061).
 
