@@ -1,0 +1,175 @@
+== diagnostics
+{}
+
+== src/main.cheby:7:14 rename most
+{
+  "answer": {
+    "documentChanges": [
+      {
+        "edits": [
+          {
+            "newText": "most",
+            "range": {
+              "end": {
+                "character": 28,
+                "line": 5
+              },
+              "start": {
+                "character": 23,
+                "line": 5
+              }
+            }
+          },
+          {
+            "newText": "most",
+            "range": {
+              "end": {
+                "character": 18,
+                "line": 6
+              },
+              "start": {
+                "character": 13,
+                "line": 6
+              }
+            }
+          },
+          {
+            "newText": "most",
+            "range": {
+              "end": {
+                "character": 35,
+                "line": 8
+              },
+              "start": {
+                "character": 30,
+                "line": 8
+              }
+            }
+          }
+        ],
+        "textDocument": {
+          "uri": "src/main.cheby",
+          "version": 1
+        }
+      }
+    ]
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:9:22 rename shown
+{
+  "answer": {
+    "documentChanges": [
+      {
+        "edits": [
+          {
+            "newText": "shown",
+            "range": {
+              "end": {
+                "character": 17,
+                "line": 8
+              },
+              "start": {
+                "character": 12,
+                "line": 8
+              }
+            }
+          },
+          {
+            "newText": "shown",
+            "range": {
+              "end": {
+                "character": 26,
+                "line": 8
+              },
+              "start": {
+                "character": 21,
+                "line": 8
+              }
+            }
+          }
+        ],
+        "textDocument": {
+          "uri": "src/main.cheby",
+          "version": 3
+        }
+      }
+    ]
+  },
+  "showMessage": []
+}
+
+== src/main.cheby:9:22 definition
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 26,
+        "line": 8
+      },
+      "start": {
+        "character": 21,
+        "line": 8
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 17,
+        "line": 8
+      },
+      "start": {
+        "character": 12,
+        "line": 8
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 17,
+        "line": 8
+      },
+      "start": {
+        "character": 12,
+        "line": 8
+      }
+    },
+    "targetUri": "src/main.cheby"
+  }
+]
+
+== src/main.cheby:9:31 definition
+[
+  {
+    "originSelectionRange": {
+      "end": {
+        "character": 35,
+        "line": 8
+      },
+      "start": {
+        "character": 30,
+        "line": 8
+      }
+    },
+    "targetRange": {
+      "end": {
+        "character": 28,
+        "line": 5
+      },
+      "start": {
+        "character": 23,
+        "line": 5
+      }
+    },
+    "targetSelectionRange": {
+      "end": {
+        "character": 28,
+        "line": 5
+      },
+      "start": {
+        "character": 23,
+        "line": 5
+      }
+    },
+    "targetUri": "src/main.cheby"
+  }
+]
