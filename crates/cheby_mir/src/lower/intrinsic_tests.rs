@@ -231,6 +231,7 @@ impl Fixture {
             },
             sources: &self.sources,
             target: crate::Target::Native,
+            pairs: crate::ProvedPairs::NONE,
         };
         let wanted: Vec<DefId> = wanted.iter().map(|&n| def(n)).collect();
         lower_items(&self.thir, &|d| wanted.contains(&d), &cx)

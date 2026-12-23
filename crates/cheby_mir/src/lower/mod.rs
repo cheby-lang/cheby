@@ -100,6 +100,38 @@ pub struct LowerCx<'a> {
     /// body (§12.5), and whether code may use what only the native runtime
     /// has, such as an address inside a map.
     pub target: Target,
+    /// The pairs of a type and an interface that `cheby verify` proved, whose
+    /// packages the unit makes without the checks of the results (D-2990).
+    pub pairs: &'a ProvedPairs,
+}
+
+/// Pairs of an interface and a type that are proved, for the units of one
+/// module: a package of such a pair holds the type's functions without the
+/// checks that the proof makes needless (D-2577, D-2992).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProvedPairs(BTreeSet<(DefId, DefId)>);
+
+impl ProvedPairs {
+    /// No pair, as in a build without `cheby.proofs`.
+    pub const NONE: &'static Self = &Self(BTreeSet::new());
+
+    /// Whether the pair of the interface `iface` and the type `ty` is proved.
+    #[must_use]
+    pub fn holds(&self, iface: DefId, ty: DefId) -> bool {
+        self.0.contains(&(iface, ty))
+    }
+
+    /// The pairs, each an interface and a type.
+    pub fn iter(&self) -> impl Iterator<Item = (DefId, DefId)> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+impl FromIterator<(DefId, DefId)> for ProvedPairs {
+    /// The pairs, each an interface and a type.
+    fn from_iter<I: IntoIterator<Item = (DefId, DefId)>>(pairs: I) -> Self {
+        Self(pairs.into_iter().collect())
+    }
 }
 
 impl LowerCx<'_> {

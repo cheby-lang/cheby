@@ -13,3 +13,38 @@ pub fn pick(n: Int) -> Int
 {
   n
 }
+
+/// A value with a size.
+pub interface Sized {
+  fn size(value: Self) -> Int
+    ensures n => n > 0 as "size"
+}
+
+/// A type that meets it, for a solver that proves everything.
+pub type Unit {
+  size: Int,
+}
+
+/// A unit.
+pub fn unit(n: Int) -> Unit {
+  Unit { size: n }
+}
+
+/// The size of a unit.
+pub fn size(value: Unit) -> Int {
+  value.size
+}
+
+/// A call through a bound, whose clause rests on the interface.
+pub fn sized<T: Sized>(value: T) -> Int
+  ensures n => n > 0 as "sized"
+{
+  let n = Sized::size(value)
+  n
+}
+
+/// The size of a unit through the bound.
+pub fn sized_unit(of: Int) -> Int {
+  let n = sized(unit(of))
+  n
+}

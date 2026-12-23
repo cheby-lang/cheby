@@ -88,6 +88,8 @@ const RATES: &str = "shop/src/rates.cheby";
 const LIMITS: &str = "shop/src/limits.cheby";
 const MAIN: &str = "shop/src/main.cheby";
 const TERMS: &str = "shop/src/terms.cheby";
+const GRADES: &str = "shop/src/grades.cheby";
+const ONLY: &str = "shop/src/only.cheby";
 const MANIFEST: &str = "shop/cheby.toml";
 const PROOFS: &str = "shop/cheby.proofs";
 const TOOLS: &str = "tools/src/main.cheby";
@@ -419,6 +421,297 @@ const ROWS: &[Row] = &[
         HoldsOnly,
         &[Remove(PROOFS)],
     ),
+    // A pair of a type and an interface (D-2991).
+    row(
+        "the body of a pair's function",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "whole(value.points)",
+            "whole(value.points + 0)",
+        )],
+    ),
+    row(
+        "a `requires` clause of a pair's function",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "  ensures r => r >= points_of",
+            "  requires points_of(value) > -5\n  ensures r => r >= points_of",
+        )],
+    ),
+    row(
+        "the `ensures` clause of a pair's function",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "r >= points_of(value)",
+            "r > points_of(value) - 1",
+        )],
+    ),
+    row(
+        "the refined result of a pair's function",
+        "ranked",
+        Back,
+        &[Edit(GRADES, "n > -8", "n > -80")],
+    ),
+    row(
+        "the interface's `ensures` clause",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "is_rank(r) as \"rank\"",
+            "is_rank(r + 0) as \"rank\"",
+        )],
+    ),
+    row(
+        "the interface has a `requires` clause",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "    ensures r => is_rank(r)",
+            "    requires least < 1\n    ensures r => is_rank(r)",
+        )],
+    ),
+    row(
+        "the refined result of the interface",
+        "ranked",
+        Back,
+        &[Edit(GRADES, "n > -9", "n > -90")],
+    ),
+    row(
+        "the clause of an interface that the interface embeds",
+        "ranked",
+        Back,
+        &[Edit(GRADES, "n > 0 as \"base\"", "n >= 1 as \"base\"")],
+    ),
+    row(
+        "the interface embeds one more",
+        "ranked",
+        Back,
+        &[
+            Edit(GRADES, "Rank: Base {", "Rank: Base + Extra {"),
+            Edit(
+                GRADES,
+                "/// The points of",
+                "/// Nothing more.\npub interface Extra {}\n\n/// The points of",
+            ),
+        ],
+    ),
+    row(
+        "the interface has one more function",
+        "ranked",
+        Back,
+        &[
+            Edit(
+                GRADES,
+                "  fn most(value: Self)",
+                "  fn least_of(value: Self) -> Int\n\n  fn most(value: Self)",
+            ),
+            Edit(
+                GRADES,
+                "/// The points of",
+                "/// The least rank.\npub fn least_of(_value: Grade) -> Int {\n  1\n}\n\n/// The \
+                 points of",
+            ),
+        ],
+    ),
+    row(
+        "what the interface's clause calls",
+        "ranked",
+        Back,
+        &[Edit(GRADES, "r > least", "r >= least + 1")],
+    ),
+    row(
+        "a constant that this names",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "pub const least: Int = 0",
+            "pub const least: Int = 1 - 1",
+        )],
+    ),
+    row(
+        "the function that the interface's clause calls on `Self`",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "-> Points {\n  value.points",
+            "-> Points {\n  0 + value.points",
+        )],
+    ),
+    row(
+        "a callee's `ensures`, of a pair's function",
+        "ranked",
+        Back,
+        &[Edit(
+            GRADES,
+            "r >= n as \"whole\"",
+            "r > n - 1 as \"whole\"",
+        )],
+    ),
+    row(
+        "a callee's body, of a pair's function",
+        "ranked",
+        Back,
+        &[Edit(GRADES, "{\n  n\n}", "{\n  n + 0\n}")],
+    ),
+    row(
+        "the invariant of the type",
+        "ranked",
+        Back,
+        &[Edit(GRADES, "g.points > -7", "g.points > -70")],
+    ),
+    row(
+        "a field of the type",
+        "ranked",
+        Back,
+        &[
+            Edit(GRADES, "  points: Int,", "  points: Int,\n  extra: Int,"),
+            Edit(GRADES, "Grade { points }", "Grade { points, extra: 0 }"),
+        ],
+    ),
+    row(
+        "another bound of a pair's function, which calls the same function",
+        "alone",
+        HoldsOnly,
+        &[
+            Edit(
+                ONLY,
+                "import shop::grades::{Base}",
+                "import shop::grades::{Base, Rank}",
+            ),
+            Edit(ONLY, "<T: Base>", "<T: Rank>"),
+        ],
+    ),
+    row(
+        "a comment and the place, of a pair",
+        "ranked",
+        Holds,
+        &[Edit(
+            GRADES,
+            "/// The rank of a grade.",
+            "// Moves the lines.\n\n/// The rank.",
+        )],
+    ),
+    row(
+        "a function of the type that the interface does not name",
+        "ranked",
+        Holds,
+        &[Edit(
+            GRADES,
+            "  Grade { points }",
+            "  let made = Grade { points }\n  made",
+        )],
+    ),
+    // The lines of pairs in the files (D-2990, D-2993).
+    row(
+        "the pair's line goes",
+        "ranked",
+        Back,
+        &[Text(PROOFS, |text| {
+            without(text, "Grade meets shop::grades::Rank ")
+        })],
+    ),
+    row(
+        "the pair's hash is another's",
+        "ranked",
+        Back,
+        &[Text(PROOFS, |text| {
+            let rank = hash(text, "Grade meets shop::grades::Rank ");
+            text.replace(&rank, &hash(text, "Grade meets shop::grades::Base "))
+        })],
+    ),
+    row(
+        "the pair's line is of another type",
+        "ranked",
+        Back,
+        &[Text(PROOFS, |text| {
+            let grade = "shop::grades::Grade meets shop::grades::Rank";
+            text.replace(grade, "shop::only::Only meets shop::grades::Rank")
+        })],
+    ),
+    row(
+        "the pair's word is another",
+        "ranked",
+        Back,
+        &[Text(PROOFS, |text| text.replace(" meets ", " Meets "))],
+    ),
+    row(
+        "the line of an interface is one for what it embeds",
+        "based",
+        HoldsOnly,
+        &[Text(PROOFS, |text| {
+            without(text, "Grade meets shop::grades::Base ")
+        })],
+    ),
+    row(
+        "the level, of a pair",
+        "ranked",
+        Back,
+        &[Edit(
+            MANIFEST,
+            "[verify]\n",
+            "[verify]\nlevel = \"strict\"\ntarget = \"native\"\n",
+        )],
+    ),
+    row(
+        "no verified module uses the pair",
+        "ranked",
+        HoldsOnly,
+        &[Edit(MANIFEST, "\"shop::ranks\", ", "")],
+    ),
+    row(
+        "a dependency's pair",
+        "sized",
+        Back,
+        &[Edit(TOOLS, "  value.size", "  value.size + 0")],
+    ),
+    row(
+        "a dependency's file has the pair for its own modules",
+        "sized",
+        BackOnly,
+        &[Text(TOOLS_PROOFS, |text| without(text, "Unit meets "))],
+    ),
+    row(
+        "this package's file has the pair for its own modules",
+        "weighed_by_tools",
+        Holds,
+        &[Text(TOOLS_PROOFS, |text| without(text, "Unit meets "))],
+    ),
+    row(
+        "the file of the package of the type and the interface has it for all",
+        "weighed_by_tools",
+        HoldsOnly,
+        &[Text(PROOFS, |text| without(text, "Unit meets "))],
+    ),
+    // A clause that gives a dependency's function the package of `Self`, which
+    // checks nothing (D-2999).
+    row(
+        "a clause hands on what a dependency's proof rests on",
+        "handed",
+        Back,
+        &[
+            Edit(
+                GRADES,
+                "import tools::{Sized}",
+                "import tools\nimport tools::{Sized}",
+            ),
+            Edit(
+                GRADES,
+                "  fn more(value: Self) -> Int\n",
+                "  fn more(value: Self) -> Int\n    ensures _ => tools::sized(value) >= 0 as \
+                 \"handing\"\n",
+            ),
+        ],
+    ),
     // The manifest.
     row(
         "the level",
@@ -452,7 +745,7 @@ const ROWS: &[Row] = &[
         Back,
         &[Edit(
             MANIFEST,
-            "\n[verify]\nmodules = [\"shop::prices\", \"shop::terms\"]\n",
+            "\n[verify]\nmodules = [\"shop::prices\", \"shop::ranks\", \"shop::terms\"]\n",
             "",
         )],
     ),
@@ -673,6 +966,8 @@ impl Shop {
             LIMITS,
             MAIN,
             TERMS,
+            GRADES,
+            ONLY,
             PROOFS,
             TOOLS,
             TOOLS_PROOFS,
@@ -860,6 +1155,8 @@ const LINKED: &[&str] = &[
     "the body",
     "a callee's `ensures`",
     "a constant that the constant names",
+    "the body of a pair's function",
+    "the pair's line goes",
     "a dependency's proof file goes",
     "the hash is another line's",
 ];
@@ -868,6 +1165,7 @@ macro_rules! builds {
     ($($name:ident: $build:expr;)*) => {
         $(
             // @decisions: D-2538, D-2558, D-2669, D-2670, D-2881, D-2883, D-2966, D-2967
+            // @decisions: D-2990, D-2991, D-2993, D-2999
             #[test]
             fn $name() {
                 table($build, &[], ROWS);

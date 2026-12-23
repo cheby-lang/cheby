@@ -1,0 +1,82 @@
+fn shim app::rank(_0: value, _1: value) -> value check str#0 {
+  entry unwind bb3
+  str#0 = "src/main.cheby:18:4"
+bb0:
+  drop _0
+  tail_call app::rank(_1)
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+bb3:
+  drop _1
+  goto bb2()
+}
+fn shim app::above(_0: value, _1: value, _2: value) -> value check str#0 {
+  entry unwind bb4
+  str#0 = "src/main.cheby:23:4"
+bb0:
+  drop _0
+  _3: int = unbox int _2
+  drop _2
+  tail_call app::above(_1, _3)
+bb1:
+  resume
+bb2:
+  drop _0
+  goto bb1()
+bb3:
+  drop _1
+  goto bb2()
+bb4:
+  drop _2
+  goto bb3()
+}
+fn iface_entry tail app::Ranked::above(_0: value, _1: value, _2: value) -> value check str#0 {
+  entry unwind bb6
+  str#0 = "src/main.cheby:9:6"
+bb0:
+  _3: value = field _0.1 of closure/1
+  dup _3
+  drop _0
+  _4: bool = call_runtime contract_enter()
+  branch _4, bb1, bb2
+bb1:
+  _5: int = unbox int _2
+  dup _3
+  dup _1
+  _6: value = call app::Ranked$above$requires(_3, _1, _5, const bool false) ; unwind bb9
+  drop _6
+  call_runtime contract_exit()
+  goto bb2()
+bb2:
+  _7: value = field _3.2 of dict/4+0
+  dup _7
+  drop _3
+  tail_call _7(_1, _2)
+bb3:
+  resume
+bb4:
+  drop _0
+  goto bb3()
+bb5:
+  drop _1
+  goto bb4()
+bb6:
+  drop _2
+  goto bb5()
+bb7:
+  drop _1
+  goto bb3()
+bb8:
+  drop _2
+  goto bb7()
+bb9:
+  drop _3
+  goto bb8()
+}
+static#0 desc app$Player = desc_nominal(str#0, str#1) str#0 = "Player" str#1 = "app"
+static#1 dict app$app::Ranked$app::Player$proved = dict/4+0(static#0, fn app::rank, fn app::above, fn app::rank, fn app::above)
+static#2 fnval app$app::Ranked$app::Player$1 = closure/1(code <iface_entry tail app::Ranked::above>, static#1)
+static#3 dict app$app::Ranked$app::Player = dict/4+0(static#0, fn app::rank, static#2, fn app::rank, static#2)

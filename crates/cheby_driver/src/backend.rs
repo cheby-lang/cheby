@@ -2720,6 +2720,7 @@ fn lower_module(
         },
         sources,
         target: Target::Native,
+        pairs: front.pairs(module),
     };
     let cx = cx_with(&code_deps);
     let tests_cx = cx_with(&tests_deps);
@@ -2894,6 +2895,7 @@ pub(crate) fn lower_entry_unit(
         },
         sources,
         target,
+        pairs: cheby_mir::ProvedPairs::NONE,
     };
     let unit = lower_entries(entries, &cx)?;
     check_lowered(&unit)?;

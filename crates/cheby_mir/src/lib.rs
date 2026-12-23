@@ -116,7 +116,7 @@ pub use ir::{
 };
 pub use layout::{FieldDesc, LayoutDesc, ctor_layout, type_key, type_layouts};
 pub use lower::{
-    CONST_SAFE_MODULES, EntryRequest, LowerCx, lower_entries, lower_fn, lower_items,
+    CONST_SAFE_MODULES, EntryRequest, LowerCx, ProvedPairs, lower_entries, lower_fn, lower_items,
     lower_items_late_bound, lower_items_with_initializers, lower_module, lower_tests,
     scalar_literal,
 };

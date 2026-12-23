@@ -772,13 +772,12 @@ fn main() {
     assert!(!stderr.contains("divide"), "{stderr}");
 }
 
-/// An interface whose functions carry contracts verifies beside them: a
-/// call through a bound is an unknown value, and the interface's own
-/// checks state no obligation until the pairs of types and interfaces are
-/// proved (D-2576, D-2861).
-// @decisions: D-2576, D-2861
+/// The contract of an interface is no obligation of the interface. It is one of
+/// the pair of a type and the interface, where verified code uses the type for
+/// a bound (D-2577, D-2861).
+// @decisions: D-2576, D-2577, D-2861
 #[test]
-fn an_interface_with_contracts_states_no_obligation_of_its_own() {
+fn an_interface_with_contracts_states_the_obligation_of_a_pair() {
     let main = "//! An interface with a contract, a type that meets it, and a call through a bound.
 
 /// A value with a size.
@@ -816,9 +815,12 @@ fn main() {
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        "verify `app` at the first level: 0 proved, 0 disproved, 0 not proved\n"
+        "verify `app` at the first level: 1 proved, 0 disproved, 0 not proved\n\
+         wrote `cheby.proofs`\n"
     );
     assert_eq!(status, Some(0));
+    let proofs = package.text("cheby.proofs");
+    assert!(proofs.contains("app::Count meets app::Size "), "{proofs}");
 }
 
 /// A product of two unknowns at the strict level ends on the solver's limit
@@ -1874,7 +1876,7 @@ fn a_function_value_that_leaves_a_verified_module_stays_wrapped() {
         assert_eq!(out.status, Some(1), "{}{}", out.stdout, out.stderr);
         assert!(
             out.stderr
-                .contains("the prover does not read an interface's contract at a call"),
+                .contains("the interface wraps function values at a call"),
             "{}",
             out.stderr
         );
@@ -2253,8 +2255,9 @@ fn a_function_with_clauses_is_proved_as_a_value() {
             "src/main.cheby:52:5",
         ),
         (
-            "error[E0091]: a precondition of `show` may fail in a call through `Show`\n",
-            "src/main.cheby:56:3",
+            "error[E0090]: `Coin` may break the contract of `Show`: a precondition of `show` \
+             may fail: `coin.cents < 100`\n",
+            "src/main.cheby:39:4",
         ),
     ] {
         let place = format!("{expected}  --> {at}\n");

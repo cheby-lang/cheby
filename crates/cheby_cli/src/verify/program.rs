@@ -3,9 +3,13 @@
 //! constructions, and the names that messages and the solver's symbols use.
 
 use cheby_driver::VerifyInput;
-use cheby_iface::{DefId, FnSig, IfaceItem, ItemSig, ModuleId, Ty, TyInterner, TyKind};
+use cheby_iface::{
+    DefId, DefKind, FnSig, IfaceItem, InterfaceCheck, InterfaceFnSig, ItemSig, ModuleId, PackageId,
+    Ty, TyInterner, TyKind, declared_interface_fns,
+};
+use cheby_types::checks::hands_on_self;
 use cheby_types::thir::{self, Body, CheckOf, Contract, ExprKind};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The checked package as the prover reads it.
 pub(crate) struct Program<'a> {
@@ -20,6 +24,10 @@ pub(crate) struct Program<'a> {
     alias_checks: FxHashMap<DefId, &'a thir::FnDef>,
     /// The check of a type's constructions, by each constructor.
     ctor_checks: FxHashMap<DefId, &'a thir::FnDef>,
+    /// The checks of the `requires` clauses of an interface's function and of
+    /// its `ensures` clauses, by the function (D-2576).
+    iface_requires: FxHashMap<DefId, &'a thir::FnDef>,
+    iface_ensures: FxHashMap<DefId, &'a thir::FnDef>,
 }
 
 impl std::fmt::Debug for Program<'_> {
@@ -41,6 +49,8 @@ impl<'a> Program<'a> {
             requires: FxHashMap::default(),
             alias_checks: FxHashMap::default(),
             ctor_checks: FxHashMap::default(),
+            iface_requires: FxHashMap::default(),
+            iface_ensures: FxHashMap::default(),
         };
         for (module, _) in input.modules().iter() {
             let Some(bodies) = input.bodies(module) else {
@@ -59,11 +69,20 @@ impl<'a> Program<'a> {
                             program.ctor_checks.insert(*ctor, f);
                         }
                     }
-                    // Calls through a bound or `dyn` are unknown values, so
-                    // nothing looks an interface's checks up (D-2576).
+                    Some(CheckOf::Interface { iface_fn, check }) => match check {
+                        InterfaceCheck::Requires => {
+                            program.iface_requires.insert(*iface_fn, f);
+                        }
+                        InterfaceCheck::Ensures => {
+                            program.iface_ensures.insert(*iface_fn, f);
+                        }
+                        // What wraps function values is never proved
+                        // (D-2904).
+                        InterfaceCheck::Wrap(_) | InterfaceCheck::WrapResult => {}
+                    },
                     // The function of a package has the clauses of its
                     // function's check (D-2952).
-                    Some(CheckOf::Interface { .. } | CheckOf::Checked(_)) => {}
+                    Some(CheckOf::Checked(_)) => {}
                     None => {
                         program.fns.insert(f.def, f);
                     }
@@ -130,6 +149,113 @@ impl<'a> Program<'a> {
             | ItemSig::Test
             | ItemSig::Error => None,
         }
+    }
+
+    /// The signature of the interface's function `def`.
+    #[must_use]
+    pub(crate) fn iface_fn_sig(&self, def: DefId) -> Option<&'a InterfaceFnSig> {
+        if let ItemSig::InterfaceFn(sig) = &self.item(def)?.sig {
+            Some(sig)
+        } else {
+            None
+        }
+    }
+
+    /// The body and the contract that hold the `requires` clauses of the
+    /// interface's function `def` with the refined aliases of its parameters.
+    /// The body's parameters are the function's, then one that says whether to
+    /// leave out the clauses through `Self`.
+    #[must_use]
+    pub(crate) fn iface_requires_of(&self, def: DefId) -> Option<(&'a Body, &'a Contract)> {
+        let f = self.iface_requires.get(&def)?;
+        f.body.as_ref().and_then(contracted)
+    }
+
+    /// The same for the `ensures` clauses and the refined alias of the return
+    /// type: after the function's parameters comes the result.
+    #[must_use]
+    pub(crate) fn iface_ensures_of(&self, def: DefId) -> Option<(&'a Body, &'a Contract)> {
+        let f = self.iface_ensures.get(&def)?;
+        f.body.as_ref().and_then(contracted)
+    }
+
+    /// Whether a function package wraps function values at a call of the
+    /// interface's function `def` (D-2903).
+    #[must_use]
+    pub(crate) fn iface_wraps(&self, def: DefId) -> bool {
+        self.iface_fn_sig(def)
+            .and_then(|sig| sig.contract.as_deref())
+            .is_some_and(|c| !c.wraps.is_empty() || c.result_wrap.is_some())
+    }
+
+    /// Whether the build checks something at each call of `def`: its `requires`
+    /// clauses, a refined alias of a parameter, or what a parameter's function
+    /// calls its own arguments with (D-3021).
+    #[must_use]
+    pub(crate) fn asks(&self, def: DefId) -> bool {
+        self.requires_of(def).is_some_and(|(_, contract)| {
+            !contract.requires.is_empty()
+                || contract
+                    .params
+                    .iter()
+                    .flatten()
+                    .any(|p| p.shape.checks_value() || p.shape.takes_functions())
+        })
+    }
+
+    /// The functions of the interfaces whose package a clause hands on, with
+    /// those of the interfaces that these embed (D-2999).
+    #[must_use]
+    pub(crate) fn handed_on(&self) -> FxHashSet<DefId> {
+        let mut out = FxHashSet::default();
+        // In whatever order they come, the set is the same.
+        for (&f, check) in self.iface_requires.iter().chain(&self.iface_ensures) {
+            if check.body.as_ref().is_some_and(hands_on_self)
+                && let Some(iface) = self.item(f).and_then(|item| item.parent)
+            {
+                out.extend(self.iface_fns(DefId::new(f.module, iface)));
+            }
+        }
+        out
+    }
+
+    /// The functions that `iface` and the interfaces that it embeds declare,
+    /// those of one name included (D-3009).
+    #[must_use]
+    pub(crate) fn iface_fns(&self, iface: DefId) -> Vec<DefId> {
+        declared_interface_fns(iface, &|def| self.item(def)).unwrap_or_default()
+    }
+
+    /// The function `name` of the type `ty`: that of its own module, and for a
+    /// type of the language that of the module of std which has its functions
+    /// (§8.2).
+    #[must_use]
+    pub(crate) fn type_fn(&self, ty: DefId, name: cheby_iface::Name) -> Option<DefId> {
+        let ItemSig::Type(def) = &self.item(ty)?.sig else {
+            return None;
+        };
+        let module = match &def.home {
+            Some(home) => self.input.modules().find(home)?,
+            None => ty.module,
+        };
+        let iface = self.input.interfaces().get(module)?;
+        iface
+            .items
+            .iter_enumerated()
+            .find(|(_, item)| item.kind == DefKind::Fn && item.name == name)
+            .map(|(index, _)| DefId::new(module, index))
+    }
+
+    /// The package that declares `def`: std for what the language declares.
+    #[must_use]
+    pub(crate) fn package(&self, def: DefId) -> Option<PackageId> {
+        if def.module == ModuleId::BUILTIN {
+            return Some(PackageId::STD);
+        }
+        self.input
+            .modules()
+            .get(def.module)
+            .map(|info| info.package)
     }
 
     /// The path of `module`, such as `app::billing`; empty for the builtin

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use cheby_iface::checked_fn;
 
-use super::{Lines, PROOFS_FILE, format, parse};
+use super::{Lines, PROOFS_FILE, Pairs, format, parse};
 use crate::tests::{dumped, golden, package, test_package};
 use crate::{Target, VerifyLevel, dump_mir, verify_input};
 
@@ -83,7 +83,7 @@ fn rehashed(root: &Path, lines: &Lines, level: VerifyLevel, target: Option<Targe
             (place.clone(), proof.hash)
         })
         .collect();
-    format(&lines)
+    format(&lines, &Pairs::new())
 }
 
 /// A build of a package whose every check is proved has none left (D-2536),
@@ -273,19 +273,22 @@ fn every_part_of_a_line_is_in_its_hash() {
         .keys()
         .map(|place| {
             let closure = hasher.closure(module, &place.item).unwrap().unwrap();
-            let hash = |version| super::line_hash(version, first, None, place, &closure.digest);
+            let at = (place.word.as_str(), place.number);
+            let hash = |version| super::line_hash(version, first, None, at, &closure.digest);
             let now = hasher.proof(module, place, first, None).unwrap().unwrap();
             assert_eq!(hash(super::ENCODING_VERSION), now.hash);
             (place.clone(), hash(super::ENCODING_VERSION - 1))
         })
         .collect();
-    let (checks, warnings) = checks_left(&copy("earlier", &source, &format(&earlier)));
+    let (checks, warnings) =
+        checks_left(&copy("earlier", &source, &format(&earlier, &Pairs::new())));
     assert_eq!(checks.len(), 13);
     assert!(warnings.contains("W0019"), "{warnings}");
 
     let place = earlier.keys().next().unwrap();
     let hash = |level, target, place: &super::Place, digest: u8| {
-        super::line_hash(super::ENCODING_VERSION, level, target, place, &[digest; 32])
+        let at = (place.word.as_str(), place.number);
+        super::line_hash(super::ENCODING_VERSION, level, target, at, &[digest; 32])
     };
     let strict = VerifyLevel::Strict;
     let mut all = vec![
@@ -389,4 +392,113 @@ fn main() {
     let (checks, warnings) = checks_left(&copy("waits_checked_one", &checked, &one));
     assert_eq!(names(&checks), ["app::positive"]);
     assert_eq!(warnings, "");
+}
+
+/// A pair of an interface with every kind of clause and a type whose functions
+/// have clauses of their own.
+const MET: &str = "//! A pair.
+
+interface Ranked {
+  fn rank(value: Self) -> Int
+    ensures r => r >= 0
+
+  fn above(value: Self, by: Int) -> Int
+    requires by > 0
+    ensures r => r > 0
+}
+
+type Player {
+  Player(Int)
+}
+
+fn rank(value: Player) -> Int {
+  let Player(n) = value
+  int::max(n, 0)
+}
+
+fn above(value: Player, by: Int) -> Int
+  requires by != 0
+{
+  let Player(n) = value
+  int::max(n, by)
+}
+
+fn best<T: Ranked>(a: T) -> Int {
+  let r = Ranked::rank(a)
+  r + Ranked::above(a, 1)
+}
+
+fn main() {
+  let _ = best(Player(3))
+}
+";
+
+/// The line of the pair of `ty` and `iface` in the package at `root`.
+fn met(root: &Path, ty: &str, iface: &str) -> String {
+    let (out, input) = verify_input(root, None).unwrap();
+    let input = input.unwrap_or_else(|| panic!("{}", out.render()));
+    let hasher = input.hasher();
+    let module = input.local_module("app").unwrap();
+    let front = hasher.front;
+    let own = front.set.get(module).unwrap();
+    let find = |name: &str| {
+        let (index, _) = own
+            .items
+            .iter_enumerated()
+            .find(|(_, item)| front.globals.names.get(item.name) == name)
+            .unwrap();
+        cheby_iface::DefId::new(module, index)
+    };
+    let (pair, proof) = hasher
+        .pair(find(iface), find(ty), VerifyLevel::First, None)
+        .unwrap()
+        .unwrap();
+    format(&Lines::new(), &Pairs::from([(pair, proof.hash)]))
+}
+
+/// The package of a proved pair holds the type's functions: no code checks
+/// what the interface ensures and what they require themselves. What the
+/// interface requires is checked before a tail call (D-2992).
+// @decisions: D-2577, D-2990, D-2992, D-2998
+#[test]
+fn mir_of_a_proved_pair() {
+    let source = MET.replace("//! A pair.\n", "//! A pair.\n\nimport std::int\n");
+    let bare = copy("pair_bare", &source, "");
+    let line = met(&bare, "Player", "Ranked");
+    assert!(line.starts_with("app::Player meets app::Ranked "), "{line}");
+    let dicts = |mir: &str| {
+        let ends = ["fn shim app::", "fn iface_entry "];
+        let heads: Vec<&str> = mir
+            .lines()
+            .filter(|l| ends.iter().any(|head| l.starts_with(head)))
+            .collect();
+        let lines = mir.lines().filter(|l| l.starts_with("static#"));
+        lines.fold(dumped(mir, &heads), |text, line| text + line + "\n")
+    };
+    let (_, before) = dump_mir(&bare).unwrap();
+    let before = dicts(&before);
+    let (out, after) = dump_mir(&copy("pair", &source, &line)).unwrap();
+    assert_eq!(out.render(), "");
+    let after = dicts(&after);
+    golden("proved_pair.mir", &after);
+    for check in [
+        "Ranked$rank$ensures",
+        "Ranked$above$ensures",
+        "above$checked",
+    ] {
+        assert!(before.contains(check), "{before}");
+        assert!(!after.contains(check), "{after}");
+    }
+    assert!(after.contains("Ranked$above$requires"), "{after}");
+
+    // A line of another pair, or of other code, changes nothing but the
+    // warning.
+    let wrong = line.replace(" meets app::Ranked ", " meets app::Other ");
+    let (out, mir) = dump_mir(&copy("pair_wrong", &source, &wrong)).unwrap();
+    assert!(out.render().contains("W0019"), "{}", out.render());
+    assert_eq!(dicts(&mir), before);
+    let edited = source.replace("int::max(n, 0)", "int::max(n, 1)");
+    let (out, mir) = dump_mir(&copy("pair_edited", &edited, &line)).unwrap();
+    assert!(out.render().contains("W0019"), "{}", out.render());
+    assert_eq!(dicts(&mir), before);
 }

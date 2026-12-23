@@ -763,6 +763,7 @@ fn back_end(
             },
             sources,
             target: mode.target(),
+            pairs: crate::ProvedPairs::NONE,
         };
         let wanted = |def| reach_all || reach.contains(def);
         push(lower_code(thir, &wanted, &cx, mode));
@@ -782,6 +783,7 @@ fn back_end(
         },
         sources,
         target: mode.target(),
+        pairs: crate::ProvedPairs::NONE,
     };
     let mut requests = vec![EntryRequest {
         kind: EntryKind::Main(main.def),

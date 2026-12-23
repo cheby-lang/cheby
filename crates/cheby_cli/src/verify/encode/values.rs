@@ -5,12 +5,15 @@
 //! Each such call checks the clauses at run time, so it can fail. What cannot
 //! be proved for every call is therefore reported, and none of it is a check
 //! that a line of `cheby.proofs` names: a build always keeps these checks
-//! (D-2956).
+//! (D-2956), but for a package of a proved pair, which has a line of its own
+//! (D-2992, D-2995).
 
 use cheby_types::thir::{self, Callee, Dict};
 
 use super::flows::Flow;
-use super::{DefId, Encoder, ExprId, ExprKind, Frame, Kind, Span, Ty, TyKind, Unsupported, subst};
+use super::{
+    DefId, Encoder, ExprId, ExprKind, Frame, Kind, Settled, Span, Ty, TyKind, Unsupported, subst,
+};
 
 impl<'p> Encoder<'p> {
     /// The value of the function `def`, which has `requires` clauses, of type
@@ -67,26 +70,35 @@ impl<'p> Encoder<'p> {
         if self.def_depth > 0 {
             return;
         }
-        let mut stack = thir::held_dicts(kind);
-        while let Some(dict) = stack.pop() {
+        let held = thir::held_dicts(kind).into_iter();
+        let mut stack: Vec<(&Dict, Option<DefId>)> = held.map(|dict| (dict, None)).collect();
+        while let Some((dict, embedded)) = stack.pop() {
             match dict {
-                Dict::Impl { iface, fns, .. } => {
+                Dict::Impl { iface, ty, fns } => {
+                    let iface = embedded.unwrap_or(*iface);
+                    // The proof of the pair covers the clauses, or its error
+                    // says that they may fail (D-2995).
+                    let settled = match self.program.kind(*ty) {
+                        TyKind::Named { def, .. } => self.facts_of.pairs.get(&(iface, *def)),
+                        TyKind::Tuple(_)
+                        | TyKind::Fn { .. }
+                        | TyKind::Param(_)
+                        | TyKind::Dyn { .. }
+                        | TyKind::Never
+                        | TyKind::Error => None,
+                    };
+                    let known = matches!(settled, Some(Settled::Proved | Settled::Reported));
                     for f in fns {
-                        stack.extend(f.dicts.iter());
-                        if self.program.requires_of(f.def).is_some_and(|(_, c)| {
-                            !c.requires.is_empty()
-                                || c.params.iter().flatten().any(|r| {
-                                    // One whose functions may be called with
-                                    // any argument is the caller's to know too.
-                                    r.shape.checks_value() || r.shape.takes_functions()
-                                })
-                        }) {
-                            self.package_call(*iface, f.def, span);
+                        stack.extend(f.dicts.iter().map(|dict| (dict, None)));
+                        if !known && self.program.asks(f.def) {
+                            self.package_call(iface, f.def, span);
                         }
                     }
                 }
-                Dict::Tuple { elems, .. } => stack.extend(elems.iter()),
-                Dict::Embedded { of, .. } => stack.push(of),
+                Dict::Tuple { elems, .. } => {
+                    stack.extend(elems.iter().map(|dict| (dict, None)));
+                }
+                Dict::Embedded { of, iface } => stack.push((of, embedded.or(Some(*iface)))),
                 Dict::Param { .. } | Dict::Dyn { .. } => {}
             }
         }

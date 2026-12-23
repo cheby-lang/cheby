@@ -52,12 +52,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 mod flows;
 mod models;
+mod pairs;
 mod values;
 
 use std::rc::Rc;
 
 use self::flows::{Crossing, Flow};
 use self::models::{Inlined, Passed};
+pub(crate) use self::pairs::{SelfFns, Settled, pair_obligations};
 use super::order;
 use super::program::Program;
 use super::smt::{self, and, app, eq, implies, ite, not, or, sym};
@@ -328,6 +330,9 @@ struct Frame<'b> {
     passed: FxHashMap<LocalId, Rc<Passed<'b>>>,
     /// The type arguments of a generic callee's body.
     subst: Vec<Ty>,
+    /// In the contract of an interface that a pair is proved to keep, the
+    /// type's functions that its calls on `Self` are of.
+    of_self: Option<Rc<SelfFns>>,
 }
 
 impl<'b> Frame<'b> {
@@ -339,6 +344,7 @@ impl<'b> Frame<'b> {
             flows: FxHashMap::default(),
             passed: FxHashMap::default(),
             subst: Vec::new(),
+            of_self: None,
         }
     }
 
@@ -375,6 +381,12 @@ pub(crate) struct Facts {
     /// The functions with a measure that the logic may read as definitions,
     /// since their recursion is proved to end without reading them (D-2961).
     defined: FxHashMap<DefId, Ends>,
+    /// The pairs of an interface and a type that the verified modules use, once
+    /// the run has tried to prove them (D-2994).
+    pub(crate) pairs: FxHashMap<(DefId, DefId), Settled>,
+    /// The functions of the interfaces whose package a clause hands on
+    /// without the entries that check it (D-2999).
+    handed: FxHashSet<DefId>,
 }
 
 /// Why the recursion of a function with a measure ends, as a definition.
@@ -463,7 +475,9 @@ impl std::fmt::Debug for Encoder<'_> {
 impl Facts {
     /// The facts of `program` with the verified modules `verified`.
     #[must_use]
-    pub(crate) fn new(program: &Program<'_>, verified: &[ModuleId]) -> Self {
+    /// `on_self` has the functions that the clauses of interfaces call on the
+    /// types whose pairs the run proves.
+    pub(crate) fn new(program: &Program<'_>, verified: &[ModuleId], on_self: &[DefId]) -> Self {
         let mut facts = Self {
             verified: verified.iter().copied().collect(),
             refined: flows::refined_targets(program),
@@ -520,15 +534,30 @@ impl Facts {
                 facts.structural.insert(def);
             }
         }
-        facts.find_contracts(program);
+        facts.handed = program.handed_on();
+        facts.find_contracts(program, on_self);
         facts
     }
 
     /// Finds the functions that contracts call: from every clause and
     /// condition of the run, those of local functions included, through the
     /// bodies of all functions but std's (D-3002).
-    fn find_contracts(&mut self, program: &Program<'_>) {
-        let mut work: Vec<DefId> = Vec::new();
+    ///
+    /// Of `on_self` only those whose recursion may be proved to end count: the
+    /// pair of another keeps its checks, without an error (D-2994).
+    fn find_contracts(&mut self, program: &Program<'_>, on_self: &[DefId]) {
+        let ends = |def: &DefId| {
+            let measured = program.fn_def(*def).and_then(|f| f.body.as_ref());
+            !self.recursive(program, *def)
+                || self.structural.contains(def)
+                || measured.is_some_and(|body| {
+                    matches!(
+                        body.expr(body.value).map(|e| &e.kind),
+                        Some(ExprKind::Contracted { contract, .. }) if contract.decreases.is_some()
+                    )
+                })
+        };
+        let mut work: Vec<DefId> = on_self.iter().copied().filter(ends).collect();
         for (module, _) in program.input.modules().iter() {
             let Some(bodies) = program.input.bodies(module) else {
                 continue;
@@ -541,14 +570,9 @@ impl Facts {
                     Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Invariant(_)) => {
                         vec![body.value]
                     }
-                    // An interface's checks are proved with the pairs of
-                    // types and interfaces, which come later (D-2576).
-                    Some(
-                        thir::CheckOf::Requires(_)
-                        | thir::CheckOf::Checked(_)
-                        | thir::CheckOf::Interface { .. },
-                    ) => Vec::new(),
-                    None => body
+                    Some(thir::CheckOf::Requires(_) | thir::CheckOf::Checked(_)) => Vec::new(),
+                    // The clauses of an interface hold in its own checks.
+                    Some(thir::CheckOf::Interface { .. }) | None => body
                         .exprs
                         .iter()
                         .filter_map(|e| {
@@ -1076,81 +1100,93 @@ pub(crate) fn obligations<'p>(
     f: &'p thir::FnDef,
     total: bool,
 ) -> Stated {
-    let mut encoder = Encoder {
-        program,
-        facts_of: facts,
-        sorts: Sorts::new(program),
-        level,
-        decls: Vec::new(),
-        facts: Vec::new(),
-        pc: Vec::new(),
-        pending: Vec::new(),
-        fresh: 0,
-        function: f.def,
-        owner: program.path(f.def),
-        inputs: Vec::new(),
-        assumed: BTreeSet::new(),
-        unchecked: BTreeSet::new(),
-        logic: FxHashMap::default(),
-        defining: Vec::new(),
-        def_depth: 0,
-        lets: Vec::new(),
-        measure: Measure::Absent,
-        local_measures: FxHashMap::default(),
-        within: Vec::new(),
-        conditions: FxHashMap::default(),
-        crossing: None,
-        closure_depth: 0,
-        args: Vec::new(),
-        check: None,
-        visited: FxHashSet::default(),
-        total: total || f.check_of.is_some() || facts.serves_contracts(f.def),
-        testable: f.check_of.is_none() && program.short_name(f.def) != "main",
-        valid_preds: FxHashMap::default(),
-        valid_stack: Vec::new(),
-        inlined: None,
-        barred: false,
-        inside: FxHashMap::default(),
-    };
+    let mut encoder = Encoder::new(program, facts, level, f.def);
+    encoder.total = total || f.check_of.is_some() || facts.serves_contracts(f.def);
+    encoder.testable = f.check_of.is_none() && program.short_name(f.def) != "main";
     let result = match &f.check_of {
         None => encoder.function_body(f),
         Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Invariant(_)) => encoder.check_body(f),
-        // A call through a bound or `dyn` is an unknown value here, so an
-        // interface's checks state no obligation of their own (D-2576).
+        // An interface's checks are proved with the pairs of a type and the
+        // interface (D-2994).
         Some(
             thir::CheckOf::Requires(_)
             | thir::CheckOf::Checked(_)
             | thir::CheckOf::Interface { .. },
         ) => Ok(()),
     };
-    let whole = result.is_ok();
-    if let Err(why) = result {
-        let span = f.span;
-        encoder.pending.clear();
-        encoder.visited.clear();
-        encoder.pending.push(Pending {
-            kind: Kind::Assertion,
-            check: None,
-            message: format!("`{}` cannot be encoded for the solver", encoder.owner),
-            label: why.0.clone(),
-            span,
-            goal: Err(why),
-            pc: Vec::new(),
-            facts: 0,
-            decls: 0,
-            in_closure: false,
-            args: Vec::new(),
-            inside: Vec::new(),
-            unchecked: false,
-        });
-    }
-    Stated {
-        encoded: whole,
-        ..encoder.finish()
-    }
+    encoder.stated(result, f.span)
 }
 
 impl<'p> Encoder<'p> {
+    /// An encoder of the function `of` that has stated nothing.
+    fn new(program: &'p Program<'p>, facts: &'p Facts, level: Level, of: DefId) -> Self {
+        Self {
+            program,
+            facts_of: facts,
+            sorts: Sorts::new(program),
+            level,
+            decls: Vec::new(),
+            facts: Vec::new(),
+            pc: Vec::new(),
+            pending: Vec::new(),
+            fresh: 0,
+            function: of,
+            owner: program.path(of),
+            inputs: Vec::new(),
+            assumed: BTreeSet::new(),
+            unchecked: BTreeSet::new(),
+            logic: FxHashMap::default(),
+            defining: Vec::new(),
+            def_depth: 0,
+            lets: Vec::new(),
+            measure: Measure::Absent,
+            local_measures: FxHashMap::default(),
+            within: Vec::new(),
+            conditions: FxHashMap::default(),
+            crossing: None,
+            closure_depth: 0,
+            args: Vec::new(),
+            check: None,
+            visited: FxHashSet::default(),
+            total: false,
+            testable: false,
+            valid_preds: FxHashMap::default(),
+            valid_stack: Vec::new(),
+            inlined: None,
+            barred: false,
+            inside: FxHashMap::default(),
+        }
+    }
+
+    /// What was stated of an item at `span` whose encoding gave `result`: one
+    /// obligation that is not proved when it could not be encoded.
+    fn stated(mut self, result: Result<(), Unsupported>, span: Span) -> Stated {
+        let whole = result.is_ok();
+        if let Err(why) = result {
+            self.pending.clear();
+            self.visited.clear();
+            self.pending.push(Pending {
+                kind: Kind::Assertion,
+                check: None,
+                message: format!("`{}` cannot be encoded for the solver", self.owner),
+                label: why.0.clone(),
+                span,
+                goal: Err(why),
+                pc: Vec::new(),
+                facts: 0,
+                decls: 0,
+                in_closure: false,
+                args: Vec::new(),
+                inside: Vec::new(),
+                unchecked: false,
+            });
+        }
+        Stated {
+            encoded: whole,
+            ..self.finish()
+        }
+    }
+
     /// The queries of the pending obligations.
     fn finish(mut self) -> Stated {
         let sorts = self.sorts.declarations();
@@ -3020,6 +3056,9 @@ impl<'p> Encoder<'p> {
         ret: Ty,
         span: Span,
     ) -> Result<Option<String>, Unsupported> {
+        if let Callee::Iface { .. } | Callee::Dyn { .. } = callee {
+            return self.interface_call(frame, id, callee, args, ret, span);
+        }
         if let Callee::Fn { def, ty_args, .. } = callee {
             let ty_args: Vec<Ty> = ty_args
                 .iter()
@@ -3030,12 +3069,6 @@ impl<'p> Encoder<'p> {
             }
             self.at(Check::Requires(id));
             return self.call_named(*def, &ty_args, args, ret, span);
-        }
-        if let Callee::Iface { iface_fn, .. } | Callee::Dyn { iface_fn } = callee {
-            self.interface_call(*iface_fn, span);
-        }
-        if self.def_depth > 0 {
-            return Err(Unsupported("an operator through an interface".to_owned()));
         }
         self.unknown("op", ret).map(Some)
     }
@@ -3583,17 +3616,11 @@ impl<'p> Encoder<'p> {
                 self.at(Check::Requires(id));
                 self.call_value(&flow, &values, ty, span)
             }
-            // Through an interface's dictionary or a `dyn` value, and a
-            // kind of callee added since.
-            Callee::Iface { .. } | Callee::Dyn { .. } | _ => {
-                if self.def_depth > 0 {
-                    return Err(Unsupported("a call through an interface".to_owned()));
-                }
-                if let Callee::Iface { iface_fn, .. } | Callee::Dyn { iface_fn } = callee {
-                    self.interface_call(*iface_fn, span);
-                }
-                self.unknown("result", ty).map(Some)
+            Callee::Iface { .. } | Callee::Dyn { .. } => {
+                self.interface_call(frame, id, callee, &values, ty, span)
             }
+            // A kind of callee added since.
+            _ => self.unknown("result", ty).map(Some),
         }
     }
 

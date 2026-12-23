@@ -24,15 +24,16 @@ A contract says what you wrote, not what you meant. A clause that is too weak is
 - **Foreign functions.** Nothing is proved about what an `@external` function does, nor about a panic it causes.
 - **Integer overflow at the first level.** There an `Int` is a number without bounds. A proved function can still panic with `integer overflow`. A clause that a build leaves out holds of these numbers, so the build may go on where computing the clause would have passed the end of `Int`. For the sized integers, such as `U8`, a clause is proved to stay in range at both levels.
 - **Modules that `[verify]` does not name,** and the functions of dependencies.
-- **Interfaces.** The prover does not read an interface's contract yet. A call through an interface function that has a `requires` clause or refined parameters is reported as not proved, and so is a use of a type for a bound when its own function has them. The result of any call through an interface is unknown, and nothing says whether a type keeps the contract of an interface it meets. Every build checks all these contracts when the program runs.
+- **Some pairs of a type and an interface.** Where verified code uses a type for a bound or makes a `dyn` value of it, the run proves that the type's functions keep the interface's contract, for every argument and every caller. Where it cannot state that, as for an interface that wraps function values, the pair keeps its checks and the report names it. No run looks at the pairs that only code outside the verified modules uses. A verified function takes the contract of an interface for granted after a call through a bound, since the pair is proved or the build checks it. A clause that calls a function of the interface itself, as a law does, says nothing at such a call, and nor does anything after a tail call.
 
 ## What a build leaves out
 
-A build leaves out only the checks of `requires` and `ensures` clauses, invariants and refined aliases that have a line in `cheby.proofs` whose hash matches the code. It keeps every other check: each `assert` and `let assert`, division by zero, integer overflow, and each contract that is not proved. So when a proof is wrong, a program goes on with a value that breaks a contract, where it should have stopped. The checks that remain still run.
+A build leaves out only the checks of `requires` and `ensures` clauses, invariants and refined aliases that have a line in `cheby.proofs` whose hash matches the code. The line of a pair of a type and an interface stands for all that the pair's functions promise. A build keeps every other check: each `assert` and `let assert`, division by zero, integer overflow, and each contract that is not proved. So when a proof is wrong, a program goes on with a value that breaks a contract, where it should have stopped. The checks that remain still run.
 
 Some checks stay although they are proved:
 
-- the `requires` clauses that a function used as a value, a call through an interface, or an interpolated string checks, since code that nothing proved may make the call,
+- the `requires` clauses that a function used as a value or an interpolated string checks, and those that an interface states, since code that nothing proved may make the call. What a type's own function requires beyond them is not checked through a proved pair, since the proof shows that the interface's clauses imply it,
+- the wrapper of a function value that takes functions with refined parameters in turn,
 - a check whose condition may panic in a function that is not verified. The report names those functions.
 
 ## What a proof trusts
@@ -61,7 +62,7 @@ The proof is about the source, as the type checker understood it. Nothing proves
 ### Proof files
 
 - **Your own.** A line of `cheby.proofs` is a place and a hash of what its proof rests on. The hash shows that the code is the code the line was written for. It does not show that a proof was found: anyone who can write the file can compute the hash. Run `cheby verify --check` in CI. It proves everything again, reads no earlier answer, and fails when the file would change.
-- **Those of dependencies.** A build reads the `cheby.proofs` of each dependency and leaves out what it lists. Nothing in your build proves those lines again. A line can only leave out checks of the dependency's own code, so a wrong one does no more than a change of its source, which you trust already.
+- **Those of dependencies.** A build reads the `cheby.proofs` of each dependency and leaves out what it lists. Nothing in your build proves those lines again. A line can only leave out checks of the dependency's own code, so a wrong one does no more than a change of its source, which you trust already. The line of a pair counts in your code when the dependency declares both the type and the interface. When it declares only one of them, the line counts in its own modules and your code keeps the checks.
 - **The cache.** A run of `cheby verify` without `--check` may reuse the answers that earlier runs left in the build cache. Only `--check` rests on none.
 
 ## What the report tells you
@@ -74,5 +75,6 @@ The proof is about the source, as the type checker understood it. Nothing proves
 | `assumed the contracts of …`                                               | functions that nothing proved, whose contracts a proof used                                           |
 | `assumed that no arithmetic overflows in …`                                | strict level only: functions of `std` whose overflow the prover does not know                         |
 | `left in the builds each check whose condition may panic in …`             | functions that keep a proved check in every build                                                     |
+| `left in the builds the checks of … as …: …`                               | a type and an interface whose pair no proof covers, and why                                           |
 
 At the strict level, "0 not proved" with neither of the two `assumed` lines is the most that `cheby verify` can say. The solver, the encoding, the models and the compiler are never listed, since every proof rests on them.

@@ -1,0 +1,40 @@
+//! Functions that use a type for a bound and make `dyn` values of it.
+
+import tools
+
+import shop::grades::{Base, Rank, graded}
+import shop::only::{only}
+
+/// A call through a bound.
+pub fn ranked(points: Int) -> Int {
+  best(graded(points))
+}
+
+/// A call through a `dyn` value of an interface that the pair's one embeds.
+pub fn based(points: Int) -> Int {
+  let value: dyn Rank = graded(points)
+  let n = Base::base(value)
+  n
+}
+
+/// A type that meets the interface when its argument does.
+pub fn alone(points: Int) -> Int {
+  let n = lowest(only(graded(points)))
+  n
+}
+
+/// The type of another package that this one's function takes for a bound.
+pub fn weighed(points: Int) -> Int {
+  let n = tools::sized(tools::unit(points))
+  n
+}
+
+fn best<T: Rank>(value: T) -> Int {
+  let r = Rank::rank(value)
+  r
+}
+
+fn lowest<T: Base>(value: T) -> Int {
+  let n = Base::base(value)
+  n
+}

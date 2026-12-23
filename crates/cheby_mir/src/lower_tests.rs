@@ -409,6 +409,7 @@ impl Fixture {
             },
             sources: &self.sources,
             target: crate::Target::Native,
+            pairs: crate::ProvedPairs::NONE,
         };
         let wanted: Vec<DefId> = wanted.iter().map(|&n| def(n)).collect();
         lower_items(&self.thir, &|d| wanted.contains(&d), &cx)
@@ -605,6 +606,7 @@ fn result_mains_show_dyn_errors_through_forwarding_dictionaries() {
         },
         sources: &f.sources,
         target: crate::Target::Native,
+        pairs: crate::ProvedPairs::NONE,
     };
     let dyn_show = f.globals.types.intern(cheby_iface::TyKind::Dyn {
         iface: builtin::SHOW,

@@ -11,7 +11,7 @@ pub(crate) mod consteval;
 mod consts;
 mod embedded;
 mod host;
-mod memo;
+pub(crate) mod memo;
 mod output;
 mod records;
 pub(crate) mod test;
