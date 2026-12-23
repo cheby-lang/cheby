@@ -294,7 +294,9 @@ impl<'a> Cx<'a> {
             Reach::default()
         };
         let clause = match &f.check_of {
-            None | Some(CheckOf::Requires(_) | CheckOf::Interface { .. }) => None,
+            None | Some(CheckOf::Requires(_) | CheckOf::Checked(_) | CheckOf::Interface { .. }) => {
+                None
+            }
             Some(CheckOf::Invariant(_)) => Some(Clause::Invariant),
             Some(CheckOf::Refinement(_)) => Some(Clause::Refinement),
         };
@@ -317,7 +319,7 @@ impl<'a> Cx<'a> {
             // (D-2861).
             clauses_only: matches!(
                 f.check_of,
-                Some(CheckOf::Requires(_) | CheckOf::Interface { .. })
+                Some(CheckOf::Requires(_) | CheckOf::Checked(_) | CheckOf::Interface { .. })
             ),
         })
     }

@@ -48,6 +48,7 @@ use cheby_types::thir::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod flows;
+mod values;
 
 use self::flows::{Crossing, Flow};
 use super::program::Program;
@@ -393,9 +394,11 @@ impl Facts {
                     }
                     // An interface's checks are proved with the pairs of
                     // types and interfaces, which come later (D-2576).
-                    Some(thir::CheckOf::Requires(_) | thir::CheckOf::Interface { .. }) => {
-                        Vec::new()
-                    }
+                    Some(
+                        thir::CheckOf::Requires(_)
+                        | thir::CheckOf::Checked(_)
+                        | thir::CheckOf::Interface { .. },
+                    ) => Vec::new(),
                     None => match body.exprs.get(body.value).map(|e| &e.kind) {
                         Some(ExprKind::Contracted { contract, .. }) => contract
                             .requires
@@ -803,7 +806,11 @@ pub(crate) fn obligations<'p>(
         Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Invariant(_)) => encoder.check_body(f),
         // A call through a bound or `dyn` is an unknown value here, so an
         // interface's checks state no obligation of their own (D-2576).
-        Some(thir::CheckOf::Requires(_) | thir::CheckOf::Interface { .. }) => Ok(()),
+        Some(
+            thir::CheckOf::Requires(_)
+            | thir::CheckOf::Checked(_)
+            | thir::CheckOf::Interface { .. },
+        ) => Ok(()),
     };
     if let Err(why) = result {
         let span = f.span;
@@ -1482,6 +1489,7 @@ impl<'p> Encoder<'p> {
         let expr = frame.expr(id)?;
         let ty = subst(self.program, expr.ty, &frame.subst);
         let span = expr.span;
+        self.held_packages(&expr.kind, span);
         if ty == Ty::NEVER {
             // Its parts may still hold obligations, and the path ends.
             if let ExprKind::Panic { kind, message } = &expr.kind {
@@ -1522,8 +1530,8 @@ impl<'p> Encoder<'p> {
             }
             ExprKind::Call { callee, args } => self.call(frame, id, callee, args, ty, span),
             ExprKind::Block { stmts, tail } => self.block(frame, id, stmts, *tail),
-            ExprKind::FnRef { def, .. } => {
-                self.fn_value(*def, span);
+            ExprKind::FnRef { def, ty_args, .. } => {
+                self.fn_value(frame, *def, ty_args, ty, span)?;
                 self.unknown("fn", ty).map(Some)
             }
             ExprKind::ConstRef { def } => self.constant_ref(*def, ty).map(Some),
@@ -1653,11 +1661,13 @@ impl<'p> Encoder<'p> {
                 for part in parts {
                     match part {
                         InterpPart::Text(text) => texts.push(smt::string(text)),
-                        InterpPart::Value { expr, debug, .. } => {
+                        InterpPart::Value { expr, debug, show } => {
                             let Some(value) = self.expr(frame, *expr)? else {
                                 return Ok(None);
                             };
                             let value_ty = self.ty_of(frame, *expr)?;
+                            let at = frame.expr(*expr)?.span;
+                            self.shown_precondition(frame, show.as_ref(), &value, value_ty, at);
                             texts.push(self.shown(&value, value_ty, *debug)?);
                         }
                     }
@@ -3713,16 +3723,35 @@ impl<'p> Encoder<'p> {
         Ok(name)
     }
 
-    /// A function by name used as a value: a function with a `requires`
-    /// clause, or with refined parameters outside a refined function type,
-    /// cannot be one in a verified module (D-2350, D-2553).
-    fn fn_value(&mut self, def: DefId, span: Span) {
+    /// A function by name used as a value of type `ty`: the `requires` clauses
+    /// of one are proved for its calls ([`Self::checked_value`], D-2956). A
+    /// function with refined parameters alone cannot be one outside a refined
+    /// function type in a verified module (D-2553).
+    fn fn_value(
+        &mut self,
+        frame: &Frame<'p>,
+        def: DefId,
+        ty_args: &[Ty],
+        ty: Ty,
+        span: Span,
+    ) -> Result<(), Unsupported> {
         let contract = self.program.requires_of(def).map(|(_, c)| c);
+        if self.def_depth == 0 && contract.is_some_and(|c| !c.requires.is_empty()) {
+            let ty_args: Vec<Ty> = ty_args
+                .iter()
+                .map(|&t| subst(self.program, t, &frame.subst))
+                .collect();
+            let crossing = self.crossing.take();
+            return self.checked_value(def, &ty_args, ty, crossing.as_deref(), span);
+        }
         self.contract_value(self.program.short_name(def), contract, span);
+        Ok(())
     }
 
-    /// The rule of [`Self::fn_value`] for the function `name` with the
-    /// contract `contract`, a local function's included.
+    /// The rules for the value of the function `name` with the contract
+    /// `contract`, a local function's included: one with `requires` clauses
+    /// cannot be a value in a verified module (D-2350), nor one with refined
+    /// parameters outside a refined function type (D-2553).
     fn contract_value(&mut self, name: &str, contract: Option<&Contract>, span: Span) {
         let Some(contract) = contract else {
             return;

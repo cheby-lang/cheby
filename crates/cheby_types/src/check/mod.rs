@@ -195,7 +195,7 @@ fn check_bodies_inner(
         facts.bodies.extend(body_facts);
         match checked {
             Some(thir::Item::Fn(mut f)) => {
-                requires_checks.extend(f.requires_check.take().map(|check| *check));
+                requires_checks.append(&mut f.requires_checks);
                 module.fns.push(f);
             }
             Some(thir::Item::Const(c)) => module.consts.push(c),
@@ -491,9 +491,10 @@ fn check_fn(
         None
     };
     // The check of the `requires` clauses, a function over the same
-    // parameters (D-2622), and the body of a function without one, an
-    // `@external` function with clauses, which has only them.
-    let requires_check = contract::requires_check(input, index, item, body.as_ref())?;
+    // parameters (D-2622), the function that makes the check and calls this
+    // one (D-2952), and the body of a function without one, an `@external`
+    // function with clauses, which has only them.
+    let requires_checks = contract::requires_checks(input, index, item, body.as_ref())?;
     // What lowering does around the call of the foreign code of an
     // `@external` function: it wraps the function values of the arguments,
     // then checks the `ensures` clauses and the refined return type (D-2769,
@@ -537,7 +538,7 @@ fn check_fn(
             js_external,
             body,
             entry,
-            requires_check,
+            requires_checks,
             foreign_checks,
             check_of: None,
         })),

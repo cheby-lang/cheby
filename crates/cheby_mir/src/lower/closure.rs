@@ -39,23 +39,26 @@ mod free;
 mod tests;
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use cheby_diag::{FileId, Span, TextRange};
 use cheby_iface::{DefId, Ice, Ty};
 use cheby_resolve::LocalId;
-use cheby_types::thir::{Dict, ExprId, Param};
+use cheby_types::thir::{Dict, ExprId, ExprKind, Param};
 
 use crate::abi::abi_sig;
 use crate::builder::FunctionBuilder;
-use crate::ir::{Abi, Callee, Const, FnKey, Function, LayoutRef, Operand, Rvalue, Terminator};
+use crate::ir::{
+    Abi, Callee, Const, FnKey, Function, LayoutRef, Local, Operand, Rvalue, Terminator,
+};
 use crate::lower::LowerCx;
 use crate::lower::body::{BodyCx, new_builder};
-use crate::lower::contract::{Frame, ParamBinding};
+use crate::lower::contract::{Frame, ParamBinding, has_requires};
 use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::refine::Fail;
 use crate::repr::Repr;
 
-pub(crate) use free::{free_locals, local_contract, subtree, uses};
+pub(crate) use free::{LocalContracts, free_locals, local_contracts, subtree, uses};
 
 impl<'a> BodyCx<'a, '_> {
     /// An anonymous function of type `ty`, also the result of desugaring
@@ -92,16 +95,29 @@ impl<'a> BodyCx<'a, '_> {
         Ok(Some(Operand::Const(Const::Nil)))
     }
 
-    /// A local function's own name inside its body: its `self` (D-453,
-    /// D-499), which the function's code binds to the local function's
-    /// local, as a closure nested in it binds its capture.
-    pub(super) fn self_ref(&self, local: LocalId) -> Result<Option<Operand>, Ice> {
+    /// The local `local` as a value, named by the expression `id`: also a
+    /// local function's own name inside its body, its `self` (D-453, D-499),
+    /// which the function's code binds to the local function's local, as a
+    /// closure nested in it binds its capture. The value of a local function
+    /// with `requires` clauses checks them at each call (D-2951).
+    pub(super) fn local_value(
+        &mut self,
+        id: ExprId,
+        local: LocalId,
+        span: Span,
+    ) -> Result<Option<Operand>, Ice> {
+        if self.local_checks(local) {
+            return self.checked_local(id, local, span).map(Some);
+        }
         self.lookup(local).map(Some)
     }
 
-    /// A top-level function as a value, with its dictionaries (D-453).
+    /// A top-level function as a value, with its dictionaries (D-453): for one
+    /// with `requires` clauses, a value that checks them at each call
+    /// (D-2950).
     pub(super) fn fn_ref(
         &mut self,
+        id: ExprId,
         def: DefId,
         dicts: &[Dict],
         span: Span,
@@ -109,6 +125,9 @@ impl<'a> BodyCx<'a, '_> {
         let Some(dict_ops) = self.call_dicts(dicts, span)? else {
             return Ok(None);
         };
+        if has_requires(self.cx, def)? {
+            return self.checked_fn_value(id, def, dict_ops, span).map(Some);
+        }
         self.fn_value(def, dict_ops).map(Some)
     }
 
@@ -146,8 +165,21 @@ impl<'a> BodyCx<'a, '_> {
         span: Span,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
-        let Some(f) = self.expr_as(callee, Repr::Value)? else {
-            return Ok(None);
+        // A local function called by its name is checked at the call, below.
+        let named = if let ExprKind::Local(l) | ExprKind::SelfRef { local: l } =
+            self.expr_data(callee)?.kind
+            && self.local_checks(l)
+        {
+            Some(l)
+        } else {
+            None
+        };
+        let f = match named {
+            Some(own) => self.lookup(own)?,
+            None => match self.expr_as(callee, Repr::Value)? {
+                Some(f) => f,
+                None => return Ok(None),
+            },
         };
         let mut ops = Vec::with_capacity(args.len());
         for &arg in args {
@@ -159,8 +191,10 @@ impl<'a> BodyCx<'a, '_> {
         }
         // A local function's `requires` clauses, at the call (D-2331),
         // unless they are proved (D-2536).
-        if !self.proves_call(call) {
-            self.check_local_requires(callee, &ops, span)?;
+        if let Some(own) = named
+            && !self.proves_call(call)
+        {
+            self.check_local_requires(own, &ops, span)?;
         }
         if self.is_self_jump(&cheby_types::thir::Callee::Value(callee), tail)? {
             // A self tail call of a local function with `ensures` clauses
@@ -194,7 +228,7 @@ impl<'a> BodyCx<'a, '_> {
         body: ExprId,
         span: Span,
     ) -> Result<Option<Operand>, Ice> {
-        let captures = free_locals(self.body, params, body, own)?;
+        let captures = free_locals(self.body, &self.contracts, params, body, own)?;
         // The enclosing item's dictionaries the closure needs follow the
         // captured locals (D-453).
         let dicts = self.dict_params_used(body)?;
@@ -223,10 +257,25 @@ impl<'a> BodyCx<'a, '_> {
             self.pending.note_closure(owner, body, key);
             key
         };
+        self.alloc_closure(key, &shape).map(Some)
+    }
+
+    /// The closure object of the code `key` with the captures `shape`.
+    pub(super) fn alloc_closure(
+        &mut self,
+        key: FnKey,
+        shape: &Captures<'_>,
+    ) -> Result<Operand, Ice> {
+        let Captures {
+            layout,
+            locals: captures,
+            dicts,
+            ..
+        } = *shape;
         let mut fields =
             Vec::with_capacity(captures.len().saturating_add(dicts.len()).saturating_add(1));
         fields.push(Operand::Const(Const::Code(key)));
-        for &l in &captures {
+        for &l in captures {
             let ty = self
                 .body
                 .local(l)
@@ -235,11 +284,11 @@ impl<'a> BodyCx<'a, '_> {
             let value = self.lookup(l)?;
             fields.push(self.to_uniform(value, ty)?);
         }
-        for &n in &dicts {
+        for &n in dicts {
             fields.push(Operand::Local(self.dict_param_at(n)?));
         }
         let closure = self.define(Repr::Value, Rvalue::Alloc { layout, fields })?;
-        Ok(Some(Operand::Local(closure)))
+        Ok(Operand::Local(closure))
     }
 
     /// Lowers the code of a closure into a new function with key `key`.
@@ -285,6 +334,7 @@ impl<'a> BodyCx<'a, '_> {
             mc,
             frame: Frame::default(),
             ensures: None,
+            contracts: Rc::clone(&self.contracts),
         };
         inner.closure_body(shape, params, body)?;
         let mc = inner.mc.take().map(ModCons::into_clone);
@@ -306,6 +356,7 @@ impl<'a> BodyCx<'a, '_> {
                 mc: Some(mc),
                 frame: Frame::default(),
                 ensures: None,
+                contracts: Rc::clone(&self.contracts),
             };
             clone.add_clone_params()?;
             clone.closure_body(shape, params, body)?;
@@ -315,26 +366,15 @@ impl<'a> BodyCx<'a, '_> {
         Ok(function)
     }
 
-    /// The body of a closure's code: captures from `self` (locals, then
-    /// dictionaries), parameters, then the body in tail position,
-    /// returning a uniform word.
-    fn closure_body(
-        &mut self,
-        shape: &Captures<'_>,
-        params: &'a [Param],
-        body: ExprId,
-    ) -> Result<(), Ice> {
+    /// Binds the captures `shape` of the closure `this`, whose code this is,
+    /// from its fields: the dictionaries, then the locals.
+    pub(super) fn bind_captures(&mut self, this: Local, shape: &Captures<'_>) -> Result<(), Ice> {
         let Captures {
             layout,
-            own,
             locals: captures,
             dicts,
+            ..
         } = *shape;
-        let this = self.b.add_param(Repr::Value, None, None)?;
-        let mut args = Vec::with_capacity(params.len());
-        for _ in params {
-            args.push(self.b.add_param(Repr::Value, None, None)?);
-        }
         for (k, &n) in dicts.iter().enumerate() {
             let field = count(captures.len().saturating_add(k).saturating_add(1))?;
             let dict = self.define(
@@ -369,6 +409,25 @@ impl<'a> BodyCx<'a, '_> {
             let value = self.from_uniform(Operand::Local(word), ty)?;
             self.bind_name(l, name, ty, value)?;
         }
+        Ok(())
+    }
+
+    /// The body of a closure's code: captures from `self` (locals, then
+    /// dictionaries), parameters, then the body in tail position,
+    /// returning a uniform word.
+    fn closure_body(
+        &mut self,
+        shape: &Captures<'_>,
+        params: &'a [Param],
+        body: ExprId,
+    ) -> Result<(), Ice> {
+        let own = shape.own;
+        let this = self.b.add_param(Repr::Value, None, None)?;
+        let mut args = Vec::with_capacity(params.len());
+        for _ in params {
+            args.push(self.b.add_param(Repr::Value, None, None)?);
+        }
+        self.bind_captures(this, shape)?;
         if let Some(own) = own {
             // SelfRef (D-453): the function's own closure.
             let decl = self
@@ -404,17 +463,17 @@ impl<'a> BodyCx<'a, '_> {
 
 /// What a closure object holds besides its code word.
 #[derive(Clone, Copy)]
-struct Captures<'c> {
+pub(super) struct Captures<'c> {
     /// `Closure(locals + dicts)`.
-    layout: LayoutRef,
+    pub(super) layout: LayoutRef,
     /// The local function's own name, if it is one.
-    own: Option<LocalId>,
+    pub(super) own: Option<LocalId>,
     /// The captured locals, fields `1..=locals.len()`.
-    locals: &'c [LocalId],
+    pub(super) locals: &'c [LocalId],
     /// The captured dictionaries of the enclosing item's bounds, by
     /// their index in [`BodyCx::dict_params`], in the fields after the
     /// locals.
-    dicts: &'c [usize],
+    pub(super) dicts: &'c [usize],
 }
 
 /// The item that owns the closures and continuations of a body with key
@@ -439,7 +498,7 @@ pub(super) fn owner_of(key: FnKey) -> Result<DefId, Ice> {
 }
 
 /// A count of fields or captures as a `u32`.
-fn count(n: usize) -> Result<u32, Ice> {
+pub(super) fn count(n: usize) -> Result<u32, Ice> {
     u32::try_from(n).map_err(|_| Ice::new("too many captures"))
 }
 

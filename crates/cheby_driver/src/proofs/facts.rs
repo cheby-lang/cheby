@@ -268,7 +268,12 @@ pub(crate) fn of_module(thir: &thir::Module, naming: Naming<'_>) -> ModuleFacts 
         .iter()
         .filter_map(|f| match f.check_of {
             Some(CheckOf::Requires(of)) => Some((of, f)),
-            Some(CheckOf::Invariant(_) | CheckOf::Refinement(_) | CheckOf::Interface { .. })
+            Some(
+                CheckOf::Checked(_)
+                | CheckOf::Invariant(_)
+                | CheckOf::Refinement(_)
+                | CheckOf::Interface { .. },
+            )
             | None => None,
         })
         .collect();

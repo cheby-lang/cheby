@@ -37,7 +37,7 @@
 //! constructors' shapes are checked with the signatures (`cheby_types`).
 
 use cheby_diag::{Diagnostic, Span, codes};
-use cheby_iface::{DefIndex, DefKind, Ice, IndexVec, Name, Namespace, PackageId, Vis};
+use cheby_iface::{CHECKED, DefIndex, DefKind, Ice, IndexVec, Name, Namespace, PackageId, Vis};
 use cheby_package::{Capability, Target, Targets};
 use cheby_syntax::NodeId;
 use cheby_syntax::ast::{
@@ -239,22 +239,25 @@ impl Cx<'_, '_> {
                     attrs,
                 )?;
                 // The check of its `requires` clauses, which every caller
-                // calls (D-2331, D-2622).
+                // calls (D-2331, D-2622), and the function that a package
+                // holds in its place (D-2952).
                 if f.contract()
                     .any(|clause| matches!(clause, ContractClause::Requires(_)))
                 {
-                    self.push(
-                        &check_name(name.text(), "requires"),
-                        name.span(),
-                        DefKind::Check,
-                        vis,
-                        None,
-                        f.syntax().id(),
-                        ItemAttrs {
-                            targets,
-                            ..ItemAttrs::default()
-                        },
-                    )?;
+                    for &keyword in clause_checks(self.input.package) {
+                        self.push(
+                            &check_name(name.text(), keyword),
+                            name.span(),
+                            DefKind::Check,
+                            vis,
+                            None,
+                            f.syntax().id(),
+                            ItemAttrs {
+                                targets,
+                                ..ItemAttrs::default()
+                            },
+                        )?;
+                    }
                 }
             }
             Item::Type(t) => {
@@ -1268,6 +1271,18 @@ impl Cx<'_, '_> {
 #[must_use]
 pub fn check_name(item: &str, keyword: &str) -> String {
     format!("{item}${keyword}")
+}
+
+/// The checks that a function of `package` with `requires` clauses gets
+/// (D-2622, D-2952). A package of an interface holds std's functions
+/// themselves, which panic on their own (D-2787), so they need no function
+/// that checks the clauses and then calls them.
+pub(crate) fn clause_checks(package: PackageId) -> &'static [&'static str] {
+    if package == PackageId::STD {
+        &["requires"]
+    } else {
+        &["requires", CHECKED]
+    }
 }
 
 fn duplicate(text: &str, span: Span, first: Span, what: &str) -> Diagnostic {

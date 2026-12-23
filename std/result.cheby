@@ -166,9 +166,9 @@ pub fn lazy_unwrap_or<T, E>(r: Result<T, E>, default: fn() -> T) -> T {
 /// place where it is named, so the panic reports the caller's location and
 /// no program reaches this body (D-1647, D-1630). A call checks the
 /// `requires` clause first, so on an `Err` it fails as a precondition with
-/// `message`, then `: ` and the error's `show`; a call through a function
-/// value reaches `expect_at`'s panic, with the same text (D-2341, D-2787,
-/// D-2788, D-2839).
+/// `message`, then `: ` and the error's `show`, also for a call through a
+/// function value, at the place where `expect` is named (D-2341, D-2787,
+/// D-2839, D-2954).
 ///
 /// ```cheby
 /// import std::int

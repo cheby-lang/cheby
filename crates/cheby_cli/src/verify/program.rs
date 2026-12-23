@@ -61,7 +61,9 @@ impl<'a> Program<'a> {
                     }
                     // Calls through a bound or `dyn` are unknown values, so
                     // nothing looks an interface's checks up (D-2576).
-                    Some(CheckOf::Interface { .. }) => {}
+                    // The function of a package has the clauses of its
+                    // function's check (D-2952).
+                    Some(CheckOf::Interface { .. } | CheckOf::Checked(_)) => {}
                     None => {
                         program.fns.insert(f.def, f);
                     }

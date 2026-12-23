@@ -20,7 +20,9 @@
 //!   facts keep the function that is written, as `check::key` does.
 //! - A swapped call of a function with `requires` clauses is listed in
 //!   [`Body::call_sites`], so lowering still checks the clauses of the
-//!   function written there, at the call site (D-2331, D-2787).
+//!   function written there, at the call site (D-2331, D-2787). The call in
+//!   the closure of a mention is listed too, so the value checks them at
+//!   each call, at the mention (D-2954).
 //! - A constructor has the generics of the function it stands for, which
 //!   `decl::call_site` checks in std's own module, so the recorded type
 //!   arguments and dictionaries fit it unchanged.
@@ -210,8 +212,17 @@ impl BodyCx<'_> {
             };
             let parts = site_parts(body, site)?;
             let kind = &body.exprs.try_get(id, "expression")?.kind;
+            // A call of the function's name or of its value checks the clauses
+            // of the function (D-2787, D-2954); an operator checks none.
+            let checked = has_requires(self.input, self.own, which.def)?;
             if matches!(kind, ExprKind::FnRef { .. }) {
-                self.value_closure(body, id, ctor, ty, site, parts)?;
+                let call = self.value_closure(body, id, ctor, ty, site, parts)?;
+                if checked {
+                    body.call_sites.push(thir::CallSiteCall {
+                        call,
+                        written: which.def,
+                    });
+                }
                 continue;
             }
             if matches!(kind, ExprKind::Binary { .. } | ExprKind::Neg { .. }) {
@@ -233,10 +244,7 @@ impl BodyCx<'_> {
             let mut all = std::mem::take(args).into_vec();
             all.extend(parts);
             *args = all.into();
-            // The call still checks the clauses of the function it names
-            // (D-2787); an operator and a function value check none, as a
-            // call through an interface or a value does not (D-2331).
-            if has_requires(self.input, self.own, which.def)? {
+            if checked {
                 body.call_sites.push(thir::CallSiteCall {
                     call: id,
                     written: which.def,
@@ -248,8 +256,9 @@ impl BodyCx<'_> {
 
     /// Turns the function value `id` of type `ty` into the closure
     /// `fn(a, …) { ctor(a, …, path, line, column) }`, whose last three
-    /// arguments are `parts`, the place of the mention (D-1629). The
-    /// value's type arguments and dictionaries become the call's.
+    /// arguments are `parts`, the place of the mention (D-1629), and returns
+    /// that call. The value's type arguments and dictionaries become the
+    /// call's.
     fn value_closure(
         &mut self,
         body: &mut Body,
@@ -258,7 +267,7 @@ impl BodyCx<'_> {
         ty: Ty,
         site: Span,
         parts: [ExprId; 3],
-    ) -> Result<(), Ice> {
+    ) -> Result<ExprId, Ice> {
         let ExprKind::FnRef { ty_args, dicts, .. } = &body.exprs.try_get(id, "expression")?.kind
         else {
             return Err(Ice::new("a call-site function value changed its kind"));
@@ -316,7 +325,7 @@ impl BodyCx<'_> {
             params: thir_params.into(),
             body: call,
         };
-        Ok(())
+        Ok(call)
     }
 }
 

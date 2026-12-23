@@ -13,20 +13,25 @@
 //! local function that names it does capture it, like any outer local.
 //!
 //! A call of a local function evaluates the function's `requires` clauses
-//! where it stands (D-2331), so what the clauses use counts as used by the
-//! call ([`uses`], D-2897).
+//! where it stands (D-2331), and so does each call of its value (D-2951), so
+//! what the clauses use counts as used by the function's name ([`uses`],
+//! D-2897).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_iface::Ice;
 use cheby_resolve::LocalId;
 use cheby_types::thir::{self, ExprId, ExprKind, Param, PatKind};
 
+/// The local functions of a body that have a contract, with their
+/// parameters: [`local_contracts`].
+pub(crate) type LocalContracts<'a> = BTreeMap<LocalId, (&'a [Param], &'a thir::Contract)>;
+
 /// The outer locals that a closure or local function with `params` and
 /// body `value` uses, in first-use order (evaluation order, §5.15.1, then
 /// nested bodies in place), so capture order never depends on hashing
-/// (D-264). What the clauses of a local function it calls use comes last
-/// (D-2897). `own` is a local function's own name, which is never a
+/// (D-264). What the clauses of a local function it names use comes last
+/// (D-2897). `contracts` are the body's [`local_contracts`]. `own` is a local function's own name, which is never a
 /// capture.
 ///
 /// # Errors
@@ -34,6 +39,7 @@ use cheby_types::thir::{self, ExprId, ExprKind, Param, PatKind};
 /// An [`Ice`] for an expression id outside `body`.
 pub(crate) fn free_locals(
     body: &thir::Body,
+    contracts: &LocalContracts<'_>,
     params: &[Param],
     value: ExprId,
     own: Option<LocalId>,
@@ -46,7 +52,7 @@ pub(crate) fn free_locals(
     let Uses {
         exprs,
         params: outer,
-    } = uses(body, value)?;
+    } = uses(body, contracts, value)?;
     for p in outer {
         bind_pat(&p.pat, &mut bound);
     }
@@ -100,40 +106,38 @@ pub(crate) fn free_locals(
 /// The expressions that the code of an expression evaluates ([`uses`]).
 pub(crate) struct Uses<'a> {
     pub(crate) exprs: Vec<ExprId>,
-    /// The parameters of the called local functions, which their clauses
-    /// bind to the arguments of the call.
+    /// The parameters of the named local functions, which their clauses
+    /// bind to the arguments of a call.
     params: Vec<&'a Param>,
 }
 
 /// The expressions that the code of `root` evaluates: its [`subtree`], then
 /// the `requires` clauses, with their messages, of each local function that it
-/// calls, and of those that the clauses call, since the caller evaluates them
-/// at the call (D-2331, D-2897).
-pub(crate) fn uses(body: &thir::Body, root: ExprId) -> Result<Uses<'_>, Ice> {
+/// names, and of those that the clauses name, since the caller evaluates them
+/// at the call (D-2331, D-2897), and the function's value at each call of it
+/// (D-2951).
+pub(crate) fn uses<'a>(
+    body: &thir::Body,
+    contracts: &LocalContracts<'a>,
+    root: ExprId,
+) -> Result<Uses<'a>, Ice> {
     let mut out = Uses {
         exprs: subtree(body, root)?,
         params: Vec::new(),
     };
-    let mut called: BTreeSet<LocalId> = BTreeSet::new();
+    let mut named: BTreeSet<LocalId> = BTreeSet::new();
     let mut at = 0_usize;
     while let Some(&id) = out.exprs.get(at) {
         at = at.saturating_add(1);
-        let ExprKind::Call {
-            callee: thir::Callee::Value(value),
-            ..
-        } = &expr(body, id)?.kind
-        else {
+        let (ExprKind::Local(f) | ExprKind::SelfRef { local: f }) = expr(body, id)?.kind else {
             continue;
         };
-        let (ExprKind::Local(f) | ExprKind::SelfRef { local: f }) = expr(body, *value)?.kind else {
+        let Some(&(params, contract)) = contracts.get(&f) else {
             continue;
         };
-        if !called.insert(f) {
+        if !named.insert(f) {
             continue;
         }
-        let Some((params, contract)) = local_contract(body, f) else {
-            continue;
-        };
         out.params.extend(params);
         for clause in &contract.requires {
             out.exprs.extend(subtree(body, clause.cond)?);
@@ -145,29 +149,29 @@ pub(crate) fn uses(body: &thir::Body, root: ExprId) -> Result<Uses<'_>, Ice> {
     Ok(out)
 }
 
-/// The parameters and the contract of the local function `own` of `body`,
-/// if `own` is one and has a contract.
-pub(crate) fn local_contract(
-    body: &thir::Body,
-    own: LocalId,
-) -> Option<(&[Param], &thir::Contract)> {
-    body.exprs.iter().find_map(|e| {
-        let ExprKind::LocalFn {
-            local,
-            params,
-            body: value,
-        } = &e.kind
-        else {
-            return None;
-        };
-        if *local != own {
-            return None;
-        }
-        match body.expr(*value).map(|b| &b.kind) {
-            Some(ExprKind::Contracted { contract, .. }) => Some((&**params, &**contract)),
-            _ => None,
-        }
-    })
+/// The parameters and the contract of each local function of `body` that has
+/// a contract. A body's lowering finds them once, since a large literal asks
+/// for the uses of each of its items.
+pub(crate) fn local_contracts(body: &thir::Body) -> LocalContracts<'_> {
+    body.exprs
+        .iter()
+        .filter_map(|e| {
+            let ExprKind::LocalFn {
+                local,
+                params,
+                body: value,
+            } = &e.kind
+            else {
+                return None;
+            };
+            match body.expr(*value).map(|b| &b.kind) {
+                Some(ExprKind::Contracted { contract, .. }) => {
+                    Some((*local, (&**params, &**contract)))
+                }
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// The expressions of the tree rooted at `root` in pre-order, children in

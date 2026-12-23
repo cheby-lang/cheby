@@ -598,7 +598,7 @@ struct Walk<'a, 'h> {
     /// The check of each function's `requires` clauses and of each
     /// constructor's invariant, which a call or a construction calls
     /// (D-2622).
-    checks: BTreeMap<DefId, DefId>,
+    checks: BTreeMap<DefId, Vec<DefId>>,
 }
 
 /// The items of `program` reachable from `roots`.
@@ -658,17 +658,17 @@ fn walk<'h>(
     hooks: Option<&'h HooksOf<'h>>,
 ) -> Result<Reach, Ice> {
     let mut index = BTreeMap::new();
-    let mut checks = BTreeMap::new();
+    let mut checks: BTreeMap<DefId, Vec<DefId>> = BTreeMap::new();
     for module in program.values() {
         for f in &module.fns {
             index.insert(f.def, ItemRef::Fn(f));
             match &f.check_of {
-                Some(thir::CheckOf::Requires(of)) => {
-                    checks.insert(*of, f.def);
+                Some(thir::CheckOf::Requires(of) | thir::CheckOf::Checked(of)) => {
+                    checks.entry(*of).or_default().push(f.def);
                 }
                 Some(thir::CheckOf::Invariant(ctors)) => {
                     for &ctor in ctors {
-                        checks.insert(ctor, f.def);
+                        checks.entry(ctor).or_default().push(f.def);
                     }
                 }
                 // A place that checks a refined alias names its check
@@ -714,7 +714,7 @@ fn walk<'h>(
         walk.owner = Some(def);
         match walk.index.get(&def).copied() {
             Some(ItemRef::Fn(f)) => {
-                if let Some(&check) = walk.checks.get(&def) {
+                for check in walk.checks.get(&def).cloned().unwrap_or_default() {
                     walk.item(check);
                 }
                 if let Some(body) = body_on(f, target) {
@@ -784,7 +784,7 @@ impl Walk<'_, '_> {
         if ctor.module == ModuleId::BUILTIN {
             return;
         }
-        if let Some(&check) = self.checks.get(&ctor) {
+        for check in self.checks.get(&ctor).cloned().unwrap_or_default() {
             self.item(check);
         }
         if let Some(met) = &mut self.met

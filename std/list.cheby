@@ -947,7 +947,7 @@ test "a bound names an operator interface" {
 pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>>
   requires n >= 1
 {
-  // A call through a function value skips the `requires` clause (D-2331).
+  // A call inside a check of a check skips the `requires` clause (D-2957).
   guard n >= 1 else {
     panic as "list::windows needs a size of at least 1"
   }
@@ -974,7 +974,7 @@ pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>>
 pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>>
   requires n >= 1
 {
-  // A call through a function value skips the `requires` clause (D-2331).
+  // A call inside a check of a check skips the `requires` clause (D-2957).
   guard n >= 1 else {
     panic as "list::chunks needs a size of at least 1"
   }
@@ -1040,7 +1040,7 @@ pub fn pairs<T>(xs: List<T>) -> List<(T, T)> {
 pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>>
   requires k >= 0
 {
-  // A call through a function value skips the `requires` clause (D-2331).
+  // A call inside a check of a check skips the `requires` clause (D-2957).
   guard k >= 0 else {
     panic as "list::combinations needs a size of at least 0"
   }
