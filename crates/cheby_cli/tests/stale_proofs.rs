@@ -90,6 +90,10 @@ const MAIN: &str = "shop/src/main.cheby";
 const TERMS: &str = "shop/src/terms.cheby";
 const GRADES: &str = "shop/src/grades.cheby";
 const ONLY: &str = "shop/src/only.cheby";
+const RANKS: &str = "shop/src/ranks.cheby";
+const LABELS: &str = "shop/src/labels.cheby";
+const CRATES: &str = "shop/src/crates.cheby";
+const BUNDLES: &str = "shop/src/bundles.cheby";
 const MANIFEST: &str = "shop/cheby.toml";
 const PROOFS: &str = "shop/cheby.proofs";
 const TOOLS: &str = "tools/src/main.cheby";
@@ -743,6 +747,25 @@ const ROWS: &[Row] = &[
             ),
         ],
     ),
+    // What the proof of a pair knows of the types inside the type (D-3046).
+    row(
+        "the function of a type inside a list",
+        "sorted",
+        Back,
+        &[Edit(LABELS, "a.number == 0 &&", "a.number + 0 == 0 &&")],
+    ),
+    row(
+        "the function of a type inside a tuple",
+        "bundled",
+        Back,
+        &[Edit(LABELS, "a.number == 0 &&", "a.number + 0 == 0 &&")],
+    ),
+    row(
+        "the pair of a type inside a list",
+        "sorted",
+        Back,
+        &[Text(PROOFS, |text| without(text, "Label meets "))],
+    ),
     // The manifest.
     row(
         "the level",
@@ -999,6 +1022,10 @@ impl Shop {
             TERMS,
             GRADES,
             ONLY,
+            RANKS,
+            LABELS,
+            CRATES,
+            BUNDLES,
             PROOFS,
             TOOLS,
             TOOLS_PROOFS,
@@ -1255,6 +1282,26 @@ fn no_line_leaves_out_a_check_that_no_call_by_name_makes() {
             );
         }
     }
+}
+
+/// The line of a pair rests on the functions that the type's own function calls
+/// through packages: those of the types inside a list and a tuple.
+// @decisions: D-3046
+#[test]
+fn a_pair_rests_on_the_types_inside() {
+    let line = |changes: &[Change], pair: &str| {
+        let shop = Shop::new(NATIVE, changes).unwrap();
+        hash(
+            &std::fs::read_to_string(shop.dir.path().join(PROOFS)).unwrap(),
+            pair,
+        )
+    };
+    let other = [Edit(LABELS, "a.number == 0 &&", "a.number + 0 == 0 &&")];
+    for pair in ["Label meets ", "Crate meets ", "Bundle meets "] {
+        assert_eq!(line(&[], pair), line(&[], pair));
+        assert_ne!(line(&[], pair), line(&other, pair), "{pair}");
+    }
+    assert_eq!(line(&[], "Grade meets "), line(&other, "Grade meets "));
 }
 
 /// An answer that one solver gave is not another's: a line rests on what the

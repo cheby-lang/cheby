@@ -209,7 +209,10 @@ pub fn to_list<K, V>(m: Map<K, V>) -> List<(K, V)>
 /// assert map::to_sorted_list(map::new::<Int, Int>()) == []
 /// ```
 pub fn to_sorted_list<K: Compare, V>(m: Map<K, V>) -> List<(K, V)> {
-  list::sort_with(to_list(m), fn((a, _), (b, _)) { Compare::compare(a, b) })
+  list::sort_with(to_list(m), fn((a, _), (b, _)) {
+    let order = Compare::compare(a, b)
+    order
+  })
 }
 
 /// Combines the entries, starting from `initial`, in the map's per-process order (D-093).

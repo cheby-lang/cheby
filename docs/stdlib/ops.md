@@ -29,10 +29,13 @@ pub interface Neg {
 
 pub interface Compare {
   fn compare(a: Self, b: Self) -> Order
+    ensures result => result == order::reverse(Compare::compare(b, a))
 }
 ```
 
-_Note:_ D-2572 names the parameters of these functions, such as `fn add(a: Self, b: Self) -> Self`, and D-2578 gives `compare` the clause `ensures order => order == order::reverse(Compare::compare(b, a))`. The declarations above change with std in F17 and F20, since a test compares them with std (D-2445).
+A `compare` must order its type. The clause states the part of that which two values show: comparing `b` with `a` gives the reverse of comparing `a` with `b` (D-2578). A call through a bound, such as those that `list::sort`, `std::heap` and the sorted collections make, checks it, and a `compare` that breaks it is a panic with `postcondition failed`. An operator checks nothing. The types of std keep the law, and calls to their `compare` check nothing in any build (D-3040, D-3042). To drop the check for a type of your own, use it for the bound in a module that `[verify]` names and run `cheby verify` ([§13.14](../spec/13-tooling.md#1314-verification)).
+
+That the order is transitive takes three values to show, so no clause says it: when `a` is not greater than `b` and `b` is not greater than `c`, `a` must not be greater than `c`. A `compare` that breaks this passes the check, and what a sort makes of such values is not specified.
 
 | Interface | Operators                            | Built-in types that satisfy it                                                                               |
 | --------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |

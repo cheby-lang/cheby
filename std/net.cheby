@@ -225,7 +225,7 @@ pub fn read_bytes(connection: Connection, limit: Int) -> Result<Option<bytes::By
   // cancellation cannot drop the bytes just read.
   case sys_read_bytes(connection, limit) {
     Ok(read) => Ok(read)
-    Err(failure) => io::lift(Err(failure))
+    Err((code, message)) => Err(io::from_os(code, message))
   }
 }
 
@@ -433,6 +433,8 @@ priv fn sys_accept(listener: Listener) -> Result<Connection, (Int, String)>
 priv fn sys_connect(host: String, port: Int) -> Result<Connection, (Int, String)>
 
 /// Waits for data and reads at most `limit` bytes of it.
+/// A block has 1 byte at least and `limit` at most, where a limit below 1 counts as 1: what
+/// `io::Source` asks of `read_bytes` is proved from this clause (D-3045).
 @std_context
 @external(native, "cheby_net_sys_read_bytes")
 @external(js, "./net.mjs", "sys_read_bytes")
@@ -441,6 +443,13 @@ priv fn sys_read_bytes(
   connection: Connection,
   limit: Int,
 ) -> Result<Option<bytes::Bytes>, (Int, String)>
+  ensures read => case read {
+    Ok(Some(block)) => {
+      let held = bytes::length(block)
+      held == 1 || held > 1 && held <= limit
+    }
+    _ => True
+  }
 
 /// Writes all of `data`, waiting while the buffer is full.
 @std_context

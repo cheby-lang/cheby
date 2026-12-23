@@ -55,10 +55,10 @@
       }
     },
     {
-      "detail": "pub interface Source {\n  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, io::Error>\n}",
+      "detail": "pub interface Source {\n  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, io::Error>\n    requires limit > 0\n    ensures read => case read { Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit _ => True }\n}",
       "documentation": {
         "kind": "markdown",
-        "value": "A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the\nstream, at most `limit` of them, or `Ok(None)` at its end. `file::File`, `net::Connection` and\nthe standard-stream handles satisfy it through their modules' `read_bytes` (D-1062, D-1071)."
+        "value": "A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the\nstream, from 1 to `limit` of them, or `Ok(None)` at its end (D-2578). `file::File`, the\nstandard-stream handles among them, `net::Connection` and `process::Reader` satisfy it through\ntheir modules' `read_bytes` (D-1062, D-1071)."
       },
       "kind": 8,
       "label": "Source",
@@ -89,7 +89,7 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, io::Error>\nof interface io::Source",
+      "detail": "fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, io::Error>\n  requires limit > 0\n  ensures read => case read { Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit _ => True }\nof interface io::Source",
       "insertTextFormat": 2,
       "kind": 2,
       "label": "read_bytes",
@@ -120,7 +120,7 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "fn compare(a: Self, b: Self) -> Order\nof interface ops::Compare",
+      "detail": "fn compare(a: Self, b: Self) -> Order\n  ensures result => result == order::reverse(Compare::compare(b, a))\nof interface ops::Compare",
       "insertTextFormat": 2,
       "kind": 2,
       "label": "compare",

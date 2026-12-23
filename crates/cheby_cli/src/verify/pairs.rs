@@ -10,13 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cheby_driver::proofs::{Hasher, Pair, Pairs};
 use cheby_driver::{Error, VerifyPlan};
-use cheby_iface::{DefId, ModuleId, PackageId, TyKind};
+use cheby_iface::{DefId, ItemSig, ModuleId, PackageId, TyKind, Vis};
 use cheby_types::checks::self_uses;
 use cheby_types::thir::{self, Body, Dict};
 use rustc_hash::FxHashMap;
 
 use super::definitions::Solver;
-use super::encode::{self, Facts, Obligation, Settled};
+use super::encode::{self, Facts, Laws, Obligation, Settled};
 use super::program::Program;
 use super::prove::{self, Outcome};
 use super::quiet::{Leans, Walk};
@@ -91,6 +91,58 @@ pub(crate) fn used(program: &Program<'_>, modules: &[(ModuleId, bool)]) -> Vec<U
     out
 }
 
+/// The pairs of std (D-3042): each interface of std whose functions have a
+/// clause, with each type of std or the language that satisfies it, by path. No
+/// verified module of std uses them, so std's file has every one that proves.
+/// An interface without a clause has none: what a function of std requires, it
+/// checks on its own (D-2787).
+pub(crate) fn of_std(program: &Program<'_>) -> Vec<Used> {
+    let mut ifaces = Vec::new();
+    let mut types = Vec::new();
+    for (module, info) in program.input.modules().iter() {
+        if info.package != PackageId::STD && module != ModuleId::BUILTIN {
+            continue;
+        }
+        let Some(own) = program.input.interfaces().get(module) else {
+            continue;
+        };
+        for (index, item) in own.items.iter_enumerated() {
+            let def = DefId::new(module, index);
+            match &item.sig {
+                ItemSig::Interface(_) => ifaces.push(def),
+                ItemSig::Type(_) if item.vis != Vis::Priv => types.push(def),
+                ItemSig::Type(_)
+                | ItemSig::Fn(_)
+                | ItemSig::Ctor(_)
+                | ItemSig::Alias(_)
+                | ItemSig::Const(_)
+                | ItemSig::InterfaceFn(_)
+                | ItemSig::Test
+                | ItemSig::Error => {}
+            }
+        }
+    }
+    let mut out: Vec<Used> = Vec::new();
+    for &iface in &ifaces {
+        for &ty in &types {
+            let Some(first) = program.iface_fns(iface).first().copied() else {
+                continue;
+            };
+            let span = program.item(first).and_then(|item| item.span);
+            if let Some(span) = span
+                && let Some(mut pair) = one(program, iface, ty, span)
+                && pair.has_law(program)
+                && pair.satisfies(program)
+            {
+                pair.selected = true;
+                out.push(pair);
+            }
+        }
+    }
+    out.sort_by_key(|pair| pair.names(program));
+    out
+}
+
 fn one(program: &Program<'_>, iface: DefId, ty: DefId, span: cheby_diag::Span) -> Option<Used> {
     let iface_fns = program.iface_fns(iface);
     let mut fns = BTreeMap::new();
@@ -98,19 +150,16 @@ fn one(program: &Program<'_>, iface: DefId, ty: DefId, span: cheby_diag::Span) -
         let name = program.item(f)?.name;
         fns.insert(program.text(name), program.type_fn(ty, name)?);
     }
-    let has_contract = iface_fns.iter().any(|&f| {
-        program
-            .iface_fn_sig(f)
-            .is_some_and(|sig| sig.contract.is_some())
-    });
-    (has_contract || fns.values().any(|&def| program.asks(def))).then_some(Used {
+    let pair = Used {
         iface,
         ty,
         span,
         selected: false,
         iface_fns,
         fns,
-    })
+    };
+    let asks = pair.fns.values().any(|&def| program.asks(def));
+    (asks || pair.has_law(program)).then_some(pair)
 }
 
 /// The type's functions that the clauses of the interfaces of `pairs` call on
@@ -131,6 +180,8 @@ pub(crate) fn on_self(program: &Program<'_>, pairs: &[Used]) -> Vec<DefId> {
 #[derive(Debug)]
 pub(crate) struct Found {
     pub(crate) settled: Settled,
+    /// Whether std's own proof file decided it (D-3042).
+    is_std: bool,
     /// Why its checks stay, when no error says it.
     why: Option<String>,
     pub(crate) obligations: Vec<(Obligation, Outcome)>,
@@ -139,6 +190,49 @@ pub(crate) struct Found {
     pub(crate) unchecked: BTreeSet<String>,
     /// The verified items whose proofs stand behind this one (D-3050).
     pub(crate) leans: Leans,
+    laws: Laws,
+}
+
+/// Proves `used`, those that need the proof of another pair after it, and adds
+/// what it found to `facts`.
+pub(crate) fn prove_all(
+    program: &Program<'_>,
+    facts: &mut Facts,
+    used: Vec<Used>,
+    own: Option<PackageId>,
+    solver: Solver<'_>,
+) -> Vec<(Used, Found)> {
+    let mut met: Vec<(Used, Found)> = Vec::with_capacity(used.len());
+    for pair in used {
+        let found = pair.prove(program, facts, own, solver);
+        met.push((pair, found));
+    }
+    let settled = |facts: &mut Facts, met: &[(Used, Found)]| {
+        for (pair, found) in met {
+            facts.pairs.insert((pair.iface, pair.ty), found.settled);
+        }
+    };
+    settled(facts, &met);
+    let mut progress = true;
+    while progress {
+        progress = false;
+        for (pair, found) in &mut met {
+            let lacks_law = found.laws.values().any(|proved| !proved);
+            if lacks_law && found.settled != Settled::Proved {
+                *found = pair.prove(program, facts, own, solver);
+                progress |= found.settled == Settled::Proved;
+            }
+        }
+        settled(facts, &met);
+    }
+    met
+}
+
+impl Found {
+    /// Whether this run proved the pair, and no file did.
+    pub(crate) fn is_own_proof(&self) -> bool {
+        self.settled == Settled::Proved && !self.is_std
+    }
 }
 
 impl Used {
@@ -163,6 +257,24 @@ impl Used {
         out
     }
 
+    /// Whether a function of the interface has a clause or a refined alias.
+    fn has_law(&self, program: &Program<'_>) -> bool {
+        self.iface_fns.iter().any(|&f| {
+            program
+                .iface_fn_sig(f)
+                .is_some_and(|sig| sig.contract.is_some())
+        })
+    }
+
+    /// Whether the type's functions have the signatures of the interface's, for
+    /// the type with its own type parameters (§8.2).
+    fn satisfies(&self, program: &Program<'_>) -> bool {
+        self.iface_fns.iter().all(|&f| {
+            self.of(program, f)
+                .is_some_and(|def| encode::satisfies(program, def, f, self.ty))
+        })
+    }
+
     /// The names of the type and the interface, such as `` `Money` ``.
     fn names(&self, program: &Program<'_>) -> (String, String) {
         (program.path(self.ty), program.path(self.iface))
@@ -183,7 +295,9 @@ impl Used {
             program
                 .fn_sig(def)
                 .and_then(|sig| sig.reach.as_deref())
-                .is_some_and(|reach| reach.foreign.is_some() || !reach.bounds.is_empty())
+                .is_some_and(|reach| {
+                    reach.foreign.is_some() || !reach.bounds.is_empty() && !program.is_whole_std()
+                })
         });
         if calls && let Some(&def) = outside {
             // The build then leaves the clause out (D-2574, D-2864).
@@ -211,13 +325,32 @@ impl Used {
         own: Option<PackageId>,
         solver: Solver<'_>,
     ) -> Found {
+        if let Some(holds) = program.std_pair(self.iface, self.ty) {
+            let why = "the standard library's own proofs do not have it";
+            return Found {
+                settled: if holds {
+                    Settled::Proved
+                } else {
+                    Settled::Kept
+                },
+                is_std: true,
+                why: (!holds).then(|| why.to_owned()),
+                obligations: Vec::new(),
+                views: FxHashMap::default(),
+                unchecked: BTreeSet::new(),
+                leans: Leans::default(),
+                laws: Laws::new(),
+            };
+        }
         let mut found = Found {
             settled: Settled::Kept,
+            is_std: false,
             why: self.unsaid(program),
             obligations: Vec::new(),
             views: FxHashMap::default(),
             unchecked: BTreeSet::new(),
             leans: Leans::default(),
+            laws: Laws::new(),
         };
         if found.why.is_some() {
             return found;
@@ -248,10 +381,19 @@ impl Used {
             found.views.extend(stated.views);
             found.unchecked.extend(stated.unchecked);
             found.leans.extend(&stated.leans);
+            found.laws.extend(stated.laws);
         }
         let proved = found.obligations.iter().all(|(_, o)| *o == Outcome::Proved);
         if proved {
             found.settled = Settled::Proved;
+        } else if program.is_whole_std() {
+            // The pair keeps its checks, which a test of std lists (D-3042).
+            let first = found
+                .obligations
+                .iter()
+                .find(|(_, o)| *o != Outcome::Proved);
+            found.why = first.map(|(o, _)| o.message.clone());
+            found.obligations.clear();
         } else if self.is_foreign(program, own) {
             found.obligations.clear();
             found.why = Some("it is not proved, and another package declares both".to_owned());
@@ -281,6 +423,9 @@ pub(crate) struct Written {
     /// The pairs that only modules use which the run was not asked about: their
     /// lines stay as they are.
     pub(crate) others: BTreeSet<Pair>,
+    /// The pairs that std's own proof file has, as the report names them: a
+    /// package proves none of them again and writes no line (D-3042).
+    pub(crate) of_std: Vec<String>,
     /// The pairs whose checks stay, with the reason, as sentences.
     pub(crate) kept: Vec<String>,
 }
@@ -294,7 +439,7 @@ pub(crate) fn definitions(
     pairs: &[(Used, Found)],
 ) -> Result<BTreeSet<DefId>, Error> {
     let mut out = BTreeSet::new();
-    for (pair, _) in pairs.iter().filter(|(_, f)| f.settled == Settled::Proved) {
+    for (pair, _) in pairs.iter().filter(|(_, f)| f.is_own_proof()) {
         out.extend(pair.rests(program, plan, hasher)?);
     }
     out.retain(|def| plan.verified.contains(&program.module_path(def.module)));
@@ -317,6 +462,49 @@ impl Used {
     }
 }
 
+/// The pairs of `pairs` whose proofs count for nothing, with the reason: one
+/// rests on a definition that does not end (D-2996), on what an item promises
+/// that is not proved (D-3050), or on the law of a pair of these (D-3044).
+fn fallen(
+    program: &Program<'_>,
+    plan: &VerifyPlan,
+    hasher: &Hasher<'_>,
+    pairs: &[(Used, Found)],
+    of: &super::lines::Found,
+) -> Result<BTreeMap<(DefId, DefId), String>, Error> {
+    let mut out = BTreeMap::new();
+    for (pair, found) in pairs.iter().filter(|(_, f)| f.is_own_proof()) {
+        let rests = pair.rests(program, plan, hasher)?;
+        let why = if let Some(def) = rests.iter().find(|def| of.unsound.contains(def)) {
+            let path = program.path(*def);
+            format!("it rests on `{path}`, whose recursion may not end")
+        } else if !found.leans.hold(&of.failed) {
+            "a clause calls a function that is not proved".to_owned()
+        } else {
+            continue;
+        };
+        out.insert((pair.iface, pair.ty), why);
+    }
+    let mut more = true;
+    while more {
+        more = false;
+        for (pair, found) in pairs.iter().filter(|(_, f)| f.is_own_proof()) {
+            let key = (pair.iface, pair.ty);
+            if out.contains_key(&key) {
+                continue;
+            }
+            if let Some((iface, ty)) = found.laws.keys().find(|law| out.contains_key(law)) {
+                let (ty, iface) = (program.path(*ty), program.path(*iface));
+                let why =
+                    format!("it rests on the pair of `{ty}` and `{iface}`, which is not proved");
+                out.insert(key, why);
+                more = true;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The lines of `pairs`: without those whose proof rests on a definition that
 /// does not end (D-2996), and those of a pair whose clauses may panic where a
 /// build would leave them out (D-2963).
@@ -329,6 +517,7 @@ pub(crate) fn written(
     walk: &Walk<'_, '_>,
 ) -> Result<Written, Error> {
     let mut out = Written::default();
+    let fallen = fallen(program, plan, hasher, pairs, of)?;
     for (pair, found) in pairs {
         let (ty, iface) = pair.names(program);
         if !pair.selected {
@@ -341,17 +530,15 @@ pub(crate) fn written(
         let why = match found.settled {
             Settled::Reported => continue,
             Settled::Kept => found.why.clone(),
+            Settled::Proved if found.is_std => {
+                out.of_std.push(format!("`{ty}` as `{iface}`"));
+                continue;
+            }
             Settled::Proved => {
                 let mut walk = walk.fresh();
                 pair.walk(program, &mut walk);
-                let rests = pair.rests(program, plan, hasher)?;
-                if let Some(def) = rests.iter().find(|def| of.unsound.contains(def)) {
-                    Some(format!(
-                        "it rests on `{}`, whose recursion may not end",
-                        program.path(*def)
-                    ))
-                } else if !found.leans.hold(&of.failed) {
-                    Some("a clause calls a function that is not proved".to_owned())
+                if let Some(why) = fallen.get(&(pair.iface, pair.ty)) {
+                    Some(why.clone())
                 } else if walk.is_quiet(&of.failed) {
                     None
                 } else {

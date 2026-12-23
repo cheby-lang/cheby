@@ -42,7 +42,7 @@ mod equality;
 mod expr;
 mod external;
 
-pub use external::CONST_SAFE_MODULES;
+pub use external::{CONST_SAFE_MODULES, kernel_called};
 mod interp;
 #[cfg(test)]
 mod interp_tests;
@@ -109,28 +109,61 @@ pub struct LowerCx<'a> {
 /// module: a package of such a pair holds the type's functions without the
 /// checks that the proof makes needless (D-2577, D-2992).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProvedPairs(BTreeSet<(DefId, DefId)>);
+pub struct ProvedPairs {
+    all: BTreeSet<(DefId, DefId)>,
+    /// Those of std. The proof of one whose functions have bounds, such as the
+    /// comparison of a `List<T>`, supposes that the pairs of the bounds' types
+    /// are proved too (D-3044).
+    of_std: BTreeSet<(DefId, DefId)>,
+}
 
 impl ProvedPairs {
     /// No pair, as in a build without `cheby.proofs`.
-    pub const NONE: &'static Self = &Self(BTreeSet::new());
+    pub const NONE: &'static Self = &Self {
+        all: BTreeSet::new(),
+        of_std: BTreeSet::new(),
+    };
+
+    /// The proved pairs of std.
+    pub fn of_std(pairs: impl IntoIterator<Item = (DefId, DefId)>) -> Self {
+        let all: BTreeSet<(DefId, DefId)> = pairs.into_iter().collect();
+        Self {
+            of_std: all.clone(),
+            all,
+        }
+    }
 
     /// Whether the pair of the interface `iface` and the type `ty` is proved.
     #[must_use]
     pub fn holds(&self, iface: DefId, ty: DefId) -> bool {
-        self.0.contains(&(iface, ty))
+        self.all.contains(&(iface, ty))
+    }
+
+    /// Whether the proved pair of `iface` and `ty` supposes that those of its
+    /// functions' bounds are proved.
+    pub(crate) fn supposes(&self, iface: DefId, ty: DefId) -> bool {
+        self.of_std.contains(&(iface, ty))
+    }
+
+    /// Adds the pairs of `others`.
+    pub fn add(&mut self, others: &Self) {
+        self.all.extend(&others.all);
+        self.of_std.extend(&others.of_std);
     }
 
     /// The pairs, each an interface and a type.
     pub fn iter(&self) -> impl Iterator<Item = (DefId, DefId)> + '_ {
-        self.0.iter().copied()
+        self.all.iter().copied()
     }
 }
 
 impl FromIterator<(DefId, DefId)> for ProvedPairs {
     /// The pairs, each an interface and a type.
     fn from_iter<I: IntoIterator<Item = (DefId, DefId)>>(pairs: I) -> Self {
-        Self(pairs.into_iter().collect())
+        Self {
+            all: pairs.into_iter().collect(),
+            of_std: BTreeSet::new(),
+        }
     }
 }
 

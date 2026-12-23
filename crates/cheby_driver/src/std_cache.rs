@@ -408,8 +408,9 @@ fn check_std() -> Result<CheckedStd, Error> {
         &mut sources,
         &mut diagnostics,
     )?;
-    if diagnostics.iter().any(Diagnostic::is_error) {
-        return Err(Ice::new("the standard library does not check").into());
+    if let Some(error) = diagnostics.iter().find(|d| d.is_error()) {
+        let text = cheby_diag::render_all(std::slice::from_ref(error), &sources);
+        return Err(Ice::new(format!("the standard library does not check: {text}")).into());
     }
     Ok(CheckedStd { front, sources })
 }

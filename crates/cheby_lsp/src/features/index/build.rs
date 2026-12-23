@@ -715,9 +715,25 @@ impl<'s> Cx<'s> {
     }
 
     /// The local `slot` of the body of `item` (D-1365): its item, name and
-    /// ordinal among the item's locals of that name, in source order.
+    /// ordinal among the item's locals of that name, in source order. The
+    /// clauses of an interface's function are the body of each check made
+    /// from them (D-2573), and the first check has their locals.
     fn local(&self, item: DefIndex, slot: u32) -> Result<Target, Unknown> {
         let resolved = self.resolved.ok_or(Unknown::BodyLost)?;
+        let check = |index: DefIndex| {
+            let item = resolved.item(index)?;
+            (item.kind == DefKind::Check).then_some(item)
+        };
+        let item = check(item).map_or(item, |of| {
+            let same = |index: &DefIndex| check(*index).is_some_and(|c| c.node == of.node);
+            resolved
+                .bodies
+                .keys()
+                .copied()
+                .filter(same)
+                .min()
+                .unwrap_or(item)
+        });
         let body = resolved.bodies.get(&item).ok_or(Unknown::NotRecorded)?;
         let at = usize::try_from(slot).map_err(|_| Unknown::NotRecorded)?;
         let decl = body.locals.iter().nth(at).ok_or(Unknown::NotRecorded)?;
@@ -729,10 +745,16 @@ impl<'s> Cx<'s> {
             .filter(|&(n, other)| other.name == decl.name && (other.span.range.start(), n) < key)
             .count();
         let ordinal = u32::try_from(before).map_err(|_| Unknown::NotRecorded)?;
-        let owner = self
-            .snapshot
-            .key_of(resolved.def_id(item))
-            .ok_or(Unknown::NotRecorded)?;
+        let owner = match check(item) {
+            Some(check) => {
+                let name = self.text_of(check.name);
+                Symbol::item(self.out.index.path.clone(), SymbolNs::Value, name)
+            }
+            None => self
+                .snapshot
+                .key_of(resolved.def_id(item))
+                .ok_or(Unknown::NotRecorded)?,
+        };
         Ok(Target {
             symbol: owner.with_member(Member::Local {
                 name: self.text_of(decl.name).into(),

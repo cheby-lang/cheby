@@ -12,15 +12,18 @@
 //!   leaves the marked checks out on every target (D-2883).
 //! - [`pairs`] says in which modules a proved pair of a type and an interface
 //!   lets a function package go without its checks (D-2990).
+//! - [`shipped`] has the proofs of std's own pairs, which every build takes
+//!   (D-3042).
 //! - The marks of a module are part of the keys of its code in the build
 //!   cache, so an edit that a line does not survive brings its check back.
 //!
-//! A build without a proof file does no work here.
+//! A build without a proof file of its own hashes nothing here.
 
 pub(crate) mod facts;
 mod file;
 mod pairs;
 pub(crate) mod sha256;
+mod shipped;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +43,8 @@ pub use self::facts::is_logical;
 use self::facts::{ModuleFacts, Naming, OWN, Reference};
 pub use self::file::{Lines, PROOFS_FILE, Pair, Pairs, Place, ProofFile, format, parse, read};
 use self::sha256::Digest;
+pub use self::shipped::std_file;
+pub(crate) use self::shipped::std_pairs;
 use crate::cache::front::{sealed, unsealed};
 use crate::cache::{Hash128, Key, KeyKind};
 use crate::frontend::{Checked, Frontend};
@@ -174,6 +179,12 @@ pub(crate) fn apply(
             }
         }
         found.digest = key.finish().hash();
+    }
+    // The pairs of std hold in every module of every build, so they are no part
+    // of what a module's code depends on (D-3042).
+    let shipped = std_pairs(front);
+    for found in proofs.modules.values_mut() {
+        found.pairs.add(&shipped);
     }
     front.mark(proofs);
     Ok(files
@@ -334,11 +345,10 @@ fn relied(holding: &Holding, (module, item, needs): &Relied) -> bool {
 }
 
 impl Proofs {
-    /// The pairs whose packages `module` makes without checks.
-    pub(crate) fn pairs(&self, module: ModuleId) -> &cheby_mir::ProvedPairs {
-        self.modules
-            .get(&module)
-            .map_or(cheby_mir::ProvedPairs::NONE, |m| &m.pairs)
+    /// The pairs whose packages `module` makes without checks, those of std
+    /// included: `None` when it has no others.
+    pub(crate) fn pairs(&self, module: ModuleId) -> Option<&cheby_mir::ProvedPairs> {
+        self.modules.get(&module).map(|m| &m.pairs)
     }
 
     /// What the code of `module` depends on besides its source: `None` when
@@ -568,7 +578,11 @@ impl<'a> Hasher<'a> {
                 return Ok(None);
             };
             let is_root = roots.contains(&at);
-            let body = item.body.as_ref().filter(|_| is_root || item.defines);
+            // The proof of a pair may use what std's file proves of a function
+            // of std, which is so for the body that this one has (D-3046).
+            let is_pair = matches!(of, Of::Pair(_));
+            let reads = is_root || item.defines || is_pair && self.is_std(at.0);
+            let body = item.body.as_ref().filter(|_| reads);
             // The proofs of a function assume what its local functions ensure,
             // and those of a pair what the type's functions do.
             let assumed = match of {
@@ -578,12 +592,16 @@ impl<'a> Hasher<'a> {
             if is_root && assumed {
                 relies.insert((at.0, name_of(&at.1), item.needs));
             }
-            if is_root && matches!(of, Of::Pair(_)) && at.1.starts_with("v:") && item.defines {
+            if is_root && is_pair && at.1.starts_with("v:") && item.defines {
                 definitions.insert((at.0, name_of(&at.1)));
             }
             let mut names: Vec<&Reference> = item.sig.names.iter().collect();
             if let Some(body) = body {
                 names.extend(&body.names);
+            }
+            if is_pair {
+                names.extend(&item.sig.given);
+                names.extend(body.iter().flat_map(|b| &b.given));
             }
             for name in names {
                 let Some(next) = self.resolve(at.0, name) else {

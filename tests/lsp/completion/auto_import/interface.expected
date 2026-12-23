@@ -85,10 +85,10 @@
           }
         }
       ],
-      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n    ensures result => result == order::reverse(Compare::compare(b, a))\n}",
       "documentation": {
         "kind": "markdown",
-        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
+        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`. Comparing `b` with `a` gives the reverse of comparing\n`a` with `b` (D-2578)."
       },
       "filterText": "Compare",
       "kind": 8,
@@ -135,10 +135,10 @@
           }
         }
       ],
-      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n    ensures result => result == order::reverse(Compare::compare(b, a))\n}",
       "documentation": {
         "kind": "markdown",
-        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
+        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`. Comparing `b` with `a` gives the reverse of comparing\n`a` with `b` (D-2578)."
       },
       "filterText": "Compare",
       "kind": 8,

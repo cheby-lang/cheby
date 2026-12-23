@@ -1,4 +1,5 @@
 # The sources of the functions that `src/verify/std_models.rs` models (D-2940).
+std::bigint::compare 3019443d4ae659a6
 std::bool::compare aef692ec67b79bb9
 std::bytes::append fc6e2d6be226aa6b
 std::bytes::drop_last 905c7552301be16b
@@ -204,9 +205,9 @@ std::list::is_empty 7e925636a6cd1d6c
 std::list::last d8d80395c462bbba
 std::list::length 9dc76d00ec4b7486
 std::list::map 89406d7ef965ab26
-std::list::max f5504874adee1a78
+std::list::max 8b34cc88c0de94cc
 std::list::max_with 8ef105f9894f59ee
-std::list::min a41a793a9ab1daba
+std::list::min b0475f107cbd3226
 std::list::min_with c361ccca8cadc9e4
 std::list::new abbb6a4f853aef0a
 std::list::partition 43a1a5d1d510bd4c
@@ -219,7 +220,7 @@ std::list::reverse 2b9111b9a9d60a2c
 std::list::scan be184b58aa7f12ba
 std::list::set 5a12f25c60108b53
 std::list::slice 38beb1ba1d9b4afc
-std::list::sort 69033a76f1f23b4b
+std::list::sort 606303cb3b34c58c
 std::list::sort_with 0cb35e2ca722e780
 std::list::split_at a4208b797cc4a362
 std::list::split_when e26ab3b8fada0450
@@ -253,7 +254,7 @@ std::map::pop 42278651a2f1b94f
 std::map::remove f3fde560fb684072
 std::map::size 5627d4a6e1bd10b5
 std::map::to_list a2c5841cf6fa6e7b
-std::map::to_sorted_list 7de37979d9b378d2
+std::map::to_sorted_list cf968d0ee9f25aba
 std::map::try_fold faa0be8768a644c6
 std::map::upsert 929e63e6a8c2c173
 std::map::values f6da30225c07a253
@@ -296,7 +297,7 @@ std::set::new 45d74a7e46214d6a
 std::set::remove 909fb19f2e5c2ed8
 std::set::size 7940a412825b7b19
 std::set::to_list 514924c9b3eb690d
-std::set::to_sorted_list 2855f2b54f6d1d02
+std::set::to_sorted_list 492b450098a4d1ea
 std::set::try_fold d8f88f1c89cb9664
 std::set::union 590b6ca339e19f93
 std::string::add b13d4554b7a77af3

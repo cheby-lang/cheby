@@ -321,12 +321,18 @@ Two interfaces stand for streams of bytes, so that one function can take a file,
 ```cheby
 pub interface Source {
   fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>
+    requires limit > 0
+    ensures read => case read {
+      Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit
+      _ => True
+    }
 }
 ```
 
-A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the stream, at most `limit` of them, or `Ok(None)` at its end, as `file::read_bytes` and `net::read_bytes` do (D-1072).
+A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the stream, from 1 to `limit` of them, or `Ok(None)` at its end, as `file::read_bytes` and `net::read_bytes` do (D-1072, D-2578).
 
-_Note:_ D-2572 and D-2578 make this `fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>`, with `requires limit > 0` and an `ensures` clause that a block holds from 1 to `limit` bytes. The declaration above changes with std in F17 and F20, since a test compares it with std (D-2445).
+- **Requires:** `limit > 0`. A call through the interface checks it for every type. `file::read_bytes`, `net::read_bytes` and `process::read_bytes` go on counting a `limit` below 1 as 1 when they are called by name (D-3040).
+- **Ensures:** a block is never empty and never longer than `limit`, so a reader needs no case for either. A call through the interface checks it of a program's own type and is a panic with `postcondition failed` where it is broken. The types of std keep it, and their blocks are not checked (D-2579, D-3042).
 
 A generic function names the interface with its module ([§8.5](../spec/08-interfaces.md#85-calling-interface-functions)):
 

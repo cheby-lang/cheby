@@ -1,7 +1,7 @@
 //! Programs that once made `cheby verify` prove what is not so, or that come
 //! close to one that did, each beside a true program that must stay proved
-//! (D-2960 to D-2964, D-3000 to D-3006, D-3023, D-3030 to D-3035, D-3050 to
-//! D-3054, D-3056 to D-3058).
+//! (D-2960 to D-2964, D-3000 to D-3006, D-3023, D-3030 to D-3035, D-3044,
+//! D-3046, D-3050 to D-3054, D-3056 to D-3058).
 //!
 //! A program is a file of `unsound/`, the module `app`, whose parts after a
 //! line `// module: NAME` are modules that are not verified, or that are with
@@ -232,6 +232,72 @@ enum Use {
     Holds,
 }
 
+/// Puts a call of each form in the `compare` of a type of its own, which keeps
+/// the law of `Compare` where it gives a value. Evaluating the law calls it the
+/// other way round, so what may keep the form from giving a value keeps the
+/// checks of the pair (D-3046, D-3049). `base` is what follows the name of the
+/// module of the forms: whether it is verified.
+fn check_forms_in_pairs(name: &str, base: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/forms.cheby");
+    let text = std::fs::read_to_string(path).unwrap();
+    let (shared, forms) = forms(&text);
+    let forms: Vec<&Form<'_>> = forms.iter().filter(|f| f.word != "refused").collect();
+    let is_quiet = |word| word == "quiet" || word == "inside" && !base.is_empty();
+    let mut program = String::new();
+    for Form { name, word, .. } in &forms {
+        let word = if is_quiet(*word) {
+            "proved"
+        } else {
+            "unproved"
+        };
+        writeln!(
+            program,
+            "// {word}: app::in_{name}::Kind meets std::ops::Compare"
+        )
+        .unwrap();
+    }
+    for name in [
+        "build_record",
+        "update_path",
+        "by_each_other",
+        "hashes_function",
+    ] {
+        writeln!(program, "// run: in_{name}::sorted(1, -1)").unwrap();
+        writeln!(program, "// run: in_{name}::sorted(-1, 1)").unwrap();
+    }
+    program.push_str("// run: in_quiet_updates::sorted(1, -1)\n\nimport std::io\n\n");
+    for Form { name, .. } in &forms {
+        writeln!(program, "import app::in_{name}").unwrap();
+    }
+    program.push_str("\nfn main() {\n  let n = RUN\n  io::println(\"{n}\")\n}\n\nfn uses() {\n");
+    for Form { name, .. } in &forms {
+        writeln!(program, "  let _ = in_{name}::sorted(1, 2)").unwrap();
+    }
+    write!(program, "  Nil\n}}\n// module: base{base}\n{shared}").unwrap();
+    for Form { name, body, .. } in &forms {
+        writeln!(program, "\nfn {name}(n: Int) -> Int {{\n{body}  r\n}}").unwrap();
+    }
+    for Form { name, .. } in &forms {
+        write!(
+            program,
+            "// module: in_{name} (verified)\n\
+             import std::int\n\
+             import std::list\n\n\
+             import app::base\n\n\
+             pub type Kind {{\n  Kind(Int),\n}}\n\n\
+             pub fn compare(a: Kind, b: Kind) -> Order {{\n  \
+               let Kind(m) = a\n  \
+               let Kind(n) = b\n  \
+               let _ = base::{name}(m)\n  \
+               int::compare(m, n)\n}}\n\n\
+             pub fn sorted(m: Int, n: Int) -> Int {{\n  \
+               list::length(list::sort([Kind(m), Kind(n)]))\n}}\n"
+        )
+        .unwrap();
+    }
+    check_program(name, &program, None);
+}
+
 /// Puts each form in a clause that is true of whatever the form gives, so only
 /// what may keep the form from giving a value keeps the check.
 fn check_forms(name: &str, how: Use) {
@@ -316,6 +382,7 @@ macro_rules! programs {
         // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007, D-3023
         // @decisions: D-2577, D-2994, D-2995, D-2996, D-2999
         // @decisions: D-3030, D-3031, D-3032, D-3033, D-3034, D-3035
+        // @decisions: D-3042, D-3044, D-3046, D-3049
         // @decisions: D-3050, D-3051, D-3052, D-3053, D-3054
         // @decisions: D-3056, D-3057, D-3058
         #[test]
@@ -371,6 +438,26 @@ fn verified_forms_that_a_clause_calls() {
 )]
 fn forms_in_a_clause() {
     check_forms("forms_in_a_clause", Use::Holds);
+}
+
+// @decisions: D-3046, D-3049, D-3056, D-3057, D-3058
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn forms_in_a_pair() {
+    check_forms_in_pairs("forms_in_a_pair", "");
+}
+
+// @decisions: D-3046, D-3049, D-3056, D-3057, D-3058
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn verified_forms_in_a_pair() {
+    check_forms_in_pairs("verified_forms_in_a_pair", " (verified)");
 }
 
 /// The forms that no clause may use, whose calls the walks need not follow.
@@ -442,6 +529,10 @@ programs! {
     pairs_that_break
     calls_through_a_bound
     pairs_in_a_circle
+    pairs_by_the_law
+    trees_that_compare
+    laws_in_a_clause
+    pairs_that_fall
     last_arms
     trees
     endless_types

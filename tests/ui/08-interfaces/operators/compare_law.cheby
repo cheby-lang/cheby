@@ -1,0 +1,71 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2578, D-3040, D-3041, D-3044
+//! `Compare` ensures that comparing `b` with `a` gives the reverse of comparing
+//! `a` with `b` (§8.7). Each function of std that orders values checks it, for
+//! a type of the program, in a tuple and in a list too. An operator and a
+//! direct call of the type's function check nothing.
+
+import std::fiber
+import std::heap
+import std::io
+import std::list
+import std::map
+import std::set
+import std::sorted_map
+import std::sorted_multimap
+import std::sorted_set
+
+// Counts in tens, and two scores of the same ten are each `Greater` than the
+// other.
+type Score {
+  Score(Int),
+}
+
+fn compare(a: Score, b: Score) -> Order {
+  let Score(m) = a
+  let Score(n) = b
+  case m / 10 < n / 10 {
+    True => Less
+    False => Greater
+  }
+}
+
+fn tried<T>(name: String, work: fn() -> T) {
+  let outcome = fiber::scope(fn(_) {
+    let _ = work()
+    Nil
+  })
+  case outcome {
+    Ok(Nil) => io::println("{name}: no check")
+    Err(failure) => {
+      let message = fiber::message(failure)
+      io::println("{name}: {message}")
+    }
+  }
+}
+
+fn main() {
+  let twice = [Score(1), Score(1)]
+  tried("direct", fn() { compare(Score(1), Score(1)) })
+  tried("operator", fn() { Score(1) < Score(1) })
+  tried("different scores", fn() { list::sort([Score(20), Score(10), Score(30)]) })
+  tried("sort", fn() { list::sort(twice) })
+  tried("max", fn() { list::max(twice) })
+  tried("min", fn() { list::min(twice) })
+  tried("max_index", fn() { list::max_index(twice) })
+  tried("min_index", fn() { list::min_index(twice) })
+  tried("list::compare", fn() { list::compare(twice, twice) })
+  tried("a list of lists", fn() { list::sort([twice, twice]) })
+  tried("a list of tuples", fn() { list::sort([(1, Score(1)), (1, Score(1))]) })
+  tried("tuples of lists", fn() { list::sort([(twice, 1), (twice, 1)]) })
+  tried("heap", fn() { heap::from_list(twice) })
+  let as_map = map::from_list([(Score(1), "a"), (Score(2), "b")])
+  tried("map::to_sorted_list", fn() { map::to_sorted_list(as_map) })
+  let as_set = set::from_list([Score(1), Score(2)])
+  tried("set::to_sorted_list", fn() { set::to_sorted_list(as_set) })
+  tried("sorted_set", fn() { sorted_set::from_list(twice) })
+  tried("sorted_map", fn() { sorted_map::from_list([(Score(1), "a"), (Score(1), "b")]) })
+  tried("sorted_multimap", fn() { sorted_multimap::from_list([(Score(1), "a"), (Score(1), "b")]) })
+}

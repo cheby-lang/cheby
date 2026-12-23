@@ -128,6 +128,7 @@ cargo xtask model-guard --base main   # a function the scheduler's TLA+ model na
 cargo xtask cross-check           # compiler parser against tree-sitter
 cargo xtask test-std              # std's own test blocks, one module at a time; std's warnings fail it
 cargo xtask test-std --target js  # the same tests on Node; `--host bun` on Bun
+cargo xtask verify-std --check    # std/cheby.proofs is what the prover proves; without the flag it is renewed
 cargo xtask test-browsers         # some examples in Chromium, Firefox and WebKit; needs Playwright
 node --test runtime-js/tests/*.test.mjs   # the JavaScript runtime's own tests; also `bun test`
 cargo xtask check-examples        # cheby check in every example

@@ -467,7 +467,7 @@ pub fn read_bytes(file: File, limit: Int) -> Result<Option<bytes::Bytes>, io::Er
   // As in `read_line`: no call follows the kernel on success.
   case sys_read_bytes(file, limit) {
     Ok(read) => Ok(read)
-    Err(failure) => io::lift(Err(failure))
+    Err((code, message)) => Err(io::from_os(code, message))
   }
 }
 
@@ -1033,11 +1033,20 @@ priv fn sys_read_line(file: File) -> Result<Option<String>, (Int, String)>
 
 /// Takes at most `limit` bytes from the handle's buffer, refilling it if
 /// it must.
+/// A block has 1 byte at least and `limit` at most, where a limit below 1 counts as 1: what
+/// `io::Source` asks of `read_bytes` is proved from this clause (D-3045).
 @std_context
 @external(native, "cheby_file_sys_read_bytes")
 @external(js, "./file.mjs", "sys_read_bytes")
 @async
 priv fn sys_read_bytes(file: File, limit: Int) -> Result<Option<bytes::Bytes>, (Int, String)>
+  ensures read => case read {
+    Ok(Some(block)) => {
+      let held = bytes::length(block)
+      held == 1 || held > 1 && held <= limit
+    }
+    _ => True
+  }
 
 /// Writes text as UTF-8.
 @std_context

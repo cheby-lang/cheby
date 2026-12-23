@@ -35,6 +35,8 @@ fn main() {
     ["sized"] => tools::sized_unit(0)
     ["handed"] => hand(graded(0))
     ["weighed_by_tools"] => ranks::weighed(0)
+    ["sorted"] => ranks::sorted(0)
+    ["bundled"] => ranks::bundled(0)
     ["picked"] => tools::pick(0)
     _ => panic as "no such function"
   }

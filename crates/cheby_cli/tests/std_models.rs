@@ -44,6 +44,7 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 const IMPORTS: &str = "\
 //! The calls of a case.
 
+import std::bigint
 import std::bool
 import std::bytes
 import std::fiber
@@ -661,14 +662,14 @@ fn every_module_has_a_test() {
 }
 
 /// The modules whose few cases share a test.
-const OTHERS: [&str; 4] = ["bool", "option", "result", "string"];
+const OTHERS: [&str; 5] = ["bigint", "bool", "option", "result", "string"];
 
 #[test]
 #[cfg_attr(
     windows,
     ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
 )]
-fn calls_of_bool_option_result_and_string() {
+fn calls_of_the_modules_with_few_cases() {
     calls(|case| OTHERS.contains(&module(case)));
 }
 
@@ -826,6 +827,7 @@ const FIRST: &str = "\n[verify]\nmodules = [\"app\"]\n";
 /// Programs that claim something false through each group of models: the
 /// prover refuses every function of them that is not `priv`.
 // @decisions: D-2544, D-2545, D-2553, D-2935, D-2936, D-2937, D-2938, D-2939, D-2941, D-2942, D-2958
+// @decisions: D-3047
 #[test]
 fn false_claims_are_not_proved() {
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {

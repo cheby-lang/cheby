@@ -502,3 +502,29 @@ fn mir_of_a_proved_pair() {
     assert!(out.render().contains("W0019"), "{}", out.render());
     assert_eq!(dicts(&mir), before);
 }
+
+/// Each line of std's own proof file holds for the sources that are embedded
+/// beside it. A build takes the lines without hashing them (D-3042), so this
+/// test is what a change of std's code fails on: `cargo xtask verify-std`
+/// renews the file.
+// @decisions: D-2579, D-3042
+#[test]
+fn every_line_of_std_holds() {
+    let std = crate::verify_std_input().unwrap();
+    let file = super::std_file();
+    assert!(file.lines.is_empty() && file.malformed.is_empty());
+    assert!(!file.pairs.is_empty());
+    let hasher = std.hasher();
+    let mut stale = Vec::new();
+    for (pair, hash) in &file.pairs {
+        let ids = super::shipped::in_front(&std.front, pair);
+        let holds = ids.is_some_and(|(iface, ty)| {
+            let found = hasher.pair(iface, ty, VerifyLevel::First, None).unwrap();
+            found.is_some_and(|(_, proof)| proof.hash == *hash)
+        });
+        if !holds {
+            stale.push(pair.to_string());
+        }
+    }
+    assert_eq!(stale, Vec::<String>::new(), "run `cargo xtask verify-std`");
+}

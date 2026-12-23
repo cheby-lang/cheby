@@ -1,0 +1,17 @@
+//! A type that compares a list of labels.
+
+import std::list
+
+import shop::labels::{Label}
+
+pub type Crate {
+  labels: List<Label>,
+}
+
+pub fn packed(number: Int) -> Crate {
+  Crate { labels: [Label { number: number }] }
+}
+
+pub fn compare(a: Crate, b: Crate) -> Order {
+  list::compare(a.labels, b.labels)
+}

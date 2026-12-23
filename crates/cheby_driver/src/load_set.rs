@@ -36,7 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cheby_iface::{CHECKED, DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId};
+use cheby_iface::{CHECKED, DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId, PackageId};
 use cheby_mir::reach::{Mention, Reach, body_mentions, entry_mentions};
 use cheby_types::thir;
 use rustc_hash::FxHashMap;
@@ -363,11 +363,44 @@ impl<'f> Summaries<'f> {
             if entry.kind == MentionerKind::Test && !tests {
                 continue;
             }
+            let is_check = self.is_std_check(module, &entry.item);
             for item in &entry.mentions {
-                out.insert(self.resolve(item)?.module);
+                let def = self.resolve(item)?;
+                if !(is_check && self.is_kernel(def)) {
+                    out.insert(def.module);
+                }
             }
         }
         Ok(out)
+    }
+
+    /// Whether `name` is a check of a std module. Such a check only calls the
+    /// kernels that it names, and a direct call of a kernel names no code of
+    /// its module (D-976). So the clause of `io::Source`, which calls
+    /// `bytes::length`, does not make every program with `std::io` load
+    /// `std::bytes` (D-1297, D-3048).
+    fn is_std_check(&self, module: ModuleId, name: &str) -> bool {
+        let info = self.front.modules.get(module);
+        info.is_some_and(|info| info.package == PackageId::STD)
+            && self
+                .names
+                .get(&module)
+                .and_then(|names| names.get(name))
+                .and_then(|&index| self.front.set.get(module)?.item(index))
+                .is_some_and(|item| item.kind == DefKind::Check)
+    }
+
+    /// Whether a call of `def` is one of its kernel, in native code.
+    fn is_kernel(&self, def: DefId) -> bool {
+        let item = self
+            .front
+            .set
+            .get(def.module)
+            .and_then(|m| m.item(def.index));
+        let (Some(item), Some(info)) = (item, self.front.modules.get(def.module)) else {
+            return false;
+        };
+        matches!(&item.sig, ItemSig::Fn(sig) if cheby_mir::kernel_called(sig, info).is_some())
     }
 }
 

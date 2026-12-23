@@ -4,9 +4,9 @@ error[E0048]: this function takes 1 argument but 2 arguments were supplied
 10  |   let a = list::sort([2, 1], int::compare)
     |                     ^^^^^^^^^^^^^^^^^^^^^^ expected 1 argument
     |
-   ::: std/list.cheby:832:8
+   ::: std/list.cheby:838:8
     |
-832 | pub fn sort<T: Compare>(xs: List<T>) -> List<T> {
+838 | pub fn sort<T: Compare>(xs: List<T>) -> List<T> {
     |        ---- `sort` is declared here
     |
     = help: `list::sort` orders by the elements' own `compare`; to order by a function, call `list::sort_with`
@@ -30,9 +30,9 @@ error[E0048]: this function takes 1 argument but 2 arguments were supplied
 12  |   let c = list::min([2, 1], int::compare)
     |                    ^^^^^^^^^^^^^^^^^^^^^^ expected 1 argument
     |
-   ::: std/list.cheby:743:8
+   ::: std/list.cheby:746:8
     |
-743 | pub fn min<T: Compare>(xs: List<T>) -> Option<T> {
+746 | pub fn min<T: Compare>(xs: List<T>) -> Option<T> {
     |        --- `min` is declared here
     |
     = help: `list::min` orders by the elements' own `compare`; to order by a function, call `list::min_with`

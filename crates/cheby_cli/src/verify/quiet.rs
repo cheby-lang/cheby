@@ -18,7 +18,7 @@ use cheby_types::thir::{
     Refined, Stmt, UpdateField,
 };
 
-use super::encode::{self, Condition, Facts, Level, Reach};
+use super::encode::{self, Condition, Facts, Level, Reach, Settled};
 use super::program::Program;
 
 /// What a run found of the items that conditions reach.
@@ -63,6 +63,9 @@ pub(crate) struct Walk<'a, 'p> {
     pub(crate) requires: BTreeSet<DefId>,
     /// What may panic for all that is proved.
     pub(crate) unverified: BTreeSet<DefId>,
+    /// Whether the condition is a clause of an interface, for a line of a pair,
+    /// whose hash has the functions in the packages that are handed on (D-3046).
+    of_pair: bool,
     /// Those of [`Self::unverified`] that may do so because a contract, an
     /// invariant or a refined alias is broken there: where nothing is checked
     /// they go on instead (D-3050).
@@ -94,6 +97,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             verified: BTreeSet::new(),
             requires: BTreeSet::new(),
             unverified: BTreeSet::new(),
+            of_pair: false,
             broken: BTreeSet::new(),
         }
     }
@@ -250,11 +254,21 @@ impl<'a, 'p> Walk<'a, 'p> {
             return;
         }
         let verified = self.facts.is_verified(def.module);
+        if program.is_std(def) && program.is_whole_std() {
+            self.std_function(def);
+            return;
+        }
         if program.is_std(def) && !verified {
             // Std says in its contracts where a function panics, but for its
             // overflow, which only a model knows (D-2544).
-            if encode::may_panic_unsaid(program, def) {
+            // The line of a pair has the body of one that compares or writes.
+            let plain = self.of_pair && self.is_plain(def);
+            if !plain && encode::may_panic_unsaid(program, def) {
                 self.unverified.insert(def);
+            }
+            // No line of std proves a promise of a function (D-3042).
+            if program.promises(def) {
+                self.breaks(def);
             }
             return;
         }
@@ -286,6 +300,45 @@ impl<'a, 'p> Walk<'a, 'p> {
         self.exprs(body, &[body.value], def, verified, None);
     }
 
+    /// Walks the function `def` of std in a run over std itself, which has the
+    /// bodies. A call through a bound counts for nothing (D-3046): the clause
+    /// repeats the comparisons that the call before it made, the other way
+    /// round, and their packages have evaluated those already.
+    fn std_function(&mut self, def: DefId) {
+        let program = self.program;
+        if !encode::may_panic_unsaid(program, def) {
+            return;
+        }
+        let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) else {
+            self.unverified.insert(def);
+            return;
+        };
+        if !self.facts.ends_by_shape(program, def) {
+            self.unverified.insert(def);
+        }
+        for (id, expr) in body.exprs.iter_enumerated() {
+            let is_bound = matches!(
+                &expr.kind,
+                ExprKind::Call {
+                    callee: Callee::Iface { .. },
+                    ..
+                }
+            );
+            if is_bound {
+                // Quiet, but the law is no fact by a check there (D-3050): the
+                // proof has it from the pair of the parameter (D-3044).
+                self.broken.insert(def);
+            } else if self.may_break(body, &expr.kind, false) {
+                self.breaks(def);
+            } else if self.may_panic(body, id, &expr.kind) {
+                self.unverified.insert(def);
+            }
+            for called in encode::reached(&expr.kind) {
+                self.function(called);
+            }
+        }
+    }
+
     /// Walks what the `ensures` clauses of the interface's function `of`
     /// evaluate for a type whose functions are `fns`. The proof of the pair
     /// states what the clauses themselves need.
@@ -296,6 +349,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         contract: &Contract,
         fns: &BTreeMap<&'static str, DefId>,
     ) {
+        self.of_pair = true;
         if let Some(refined) = &contract.ret {
             self.refined(refined);
         }
@@ -352,13 +406,11 @@ impl<'a, 'p> Walk<'a, 'p> {
             if let Some(site) = body.call_sites.iter().find(|s| s.call == id) {
                 self.condition(Condition::Requires(site.written));
             }
-            for def in encode::given_fns(&expr.kind) {
-                // Comparing and writing a value of std panics nowhere. What a
-                // type of another package gives is in no line's hash.
-                let plain = matches!(self.program.short_name(def), "compare" | "show");
-                if !(plain && self.program.is_std(def)) {
-                    self.breaks(def);
-                }
+            for def in encode::shown_fns(&expr.kind) {
+                self.given(def, false);
+            }
+            for dict in thir::held_dicts(&expr.kind) {
+                self.package(dict);
             }
             for ctor in self.built(body, &expr.kind) {
                 self.condition(Condition::Invariant(ctor));
@@ -375,6 +427,53 @@ impl<'a, 'p> Walk<'a, 'p> {
                 self.unverified.insert(of);
             }
         }
+    }
+
+    /// Walks the functions of the package `dict`, which an expression hands on.
+    fn package(&mut self, dict: &Dict) {
+        match dict {
+            Dict::Impl { iface, ty, fns } => {
+                let proved = self.of_pair
+                    && matches!(self.program.kind(*ty), TyKind::Named { def, .. }
+                        if self.facts.pairs.get(&(*iface, *def)) == Some(&Settled::Proved));
+                // A build checks a pair of std that std's own file has not
+                // (D-3042), so its function may panic there.
+                let is_checked = matches!(self.program.kind(*ty), TyKind::Named { def, .. }
+                    if self.program.std_pair(*iface, *def) == Some(false));
+                for f in fns {
+                    if is_checked {
+                        self.breaks(f.def);
+                    }
+                    self.given(f.def, proved);
+                    f.dicts.iter().for_each(|dict| self.package(dict));
+                }
+            }
+            Dict::Embedded { of, .. } => self.package(of),
+            Dict::Tuple { elems, .. } => elems.iter().for_each(|dict| self.package(dict)),
+            // [`Self::calls_unseen`] has these.
+            Dict::Param { .. } | Dict::Dyn { .. } => {}
+        }
+    }
+
+    /// Walks the function `def` of a package, whose pair with the interface is
+    /// `proved`.
+    fn given(&mut self, def: DefId, proved: bool) {
+        if self.is_plain(def) {
+            return;
+        }
+        // Another function is called with arguments that nobody has proved, and
+        // a line of a check has no hash of it.
+        if proved && !self.program.asks(def) {
+            self.function(def);
+        } else {
+            self.breaks(def);
+        }
+    }
+
+    /// Whether `def` is a function of std that compares or writes values of a
+    /// type of std, which panics only where a function that it is given does.
+    fn is_plain(&self, def: DefId) -> bool {
+        self.program.is_std(def) && matches!(self.program.short_name(def), "compare" | "show")
     }
 
     /// The constructors whose checks evaluating `kind` itself makes. An update
@@ -473,6 +572,12 @@ impl<'a, 'p> Walk<'a, 'p> {
             } => match callee {
                 Callee::Fn { def, .. } => program.asks(*def) && !program.is_std(*def),
                 Callee::Ctor { .. } => false,
+                // [`Self::package`] walks the functions of the package.
+                Callee::Iface { iface_fn, .. }
+                    if self.of_pair && program.iface_requires_of(*iface_fn).is_none() =>
+                {
+                    false
+                }
                 Callee::Iface { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => true,
             },
             ExprKind::FnRef { def, .. } => program.asks(*def) && !program.is_std(*def),

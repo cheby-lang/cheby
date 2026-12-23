@@ -1,0 +1,16 @@
+NaN and 1.0: Greater Less
+NaN and NaN: Equal Equal
+0.0 and -0.0: Equal Equal
+infinities: Greater Less
+Int: Less Greater
+String: Less Greater
+Bool: Less Greater
+Order: Less Greater
+BigInt: Greater Less
+Duration: Greater Less
+Level: Less Greater
+List: Greater Less
+shorter List: Less Greater
+tuple: Greater Less
+List of tuples: Less Greater
+[[], [1, 9], [2], [2, 1]]

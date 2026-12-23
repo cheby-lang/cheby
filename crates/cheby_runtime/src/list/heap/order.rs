@@ -3,8 +3,8 @@
 //! those, recursively, decided from the element type's descriptor.
 //!
 //! The kernels receive `compare` as a closure that `std/heap.cheby` builds
-//! in a function bounded by `T: Compare`, `fn(a, b) { Compare::compare(a,
-//! b) }`. Its only capture is that bound's dictionary (plan §5.4: a
+//! in a function bounded by `T: Compare`, which calls `Compare::compare(a,
+//! b)`. Its only capture is that bound's dictionary (plan §5.4: a
 //! closure holds its captured locals, here none, then the dictionaries its
 //! body uses), and field 0 of a dictionary is the descriptor of its type
 //! (D-499, D-524, §8.6.1). So [`native_key`] reads the element type from

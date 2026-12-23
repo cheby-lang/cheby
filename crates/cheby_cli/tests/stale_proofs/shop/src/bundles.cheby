@@ -1,0 +1,17 @@
+//! A type that compares a tuple with a label.
+
+import std::ops::{Compare}
+
+import shop::labels::{Label}
+
+pub type Bundle {
+  parts: (Int, Label),
+}
+
+pub fn tied(number: Int) -> Bundle {
+  Bundle { parts: (1, Label { number: number }) }
+}
+
+pub fn compare(a: Bundle, b: Bundle) -> Order {
+  Compare::compare(a.parts, b.parts)
+}
