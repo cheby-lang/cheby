@@ -175,7 +175,7 @@ macro_rules! programs {
         // @decisions: D-3000, D-3001, D-3002, D-3003, D-3004, D-3005, D-3006, D-3007, D-3023
         // @decisions: D-2577, D-2994, D-2995, D-2996, D-2999
         // @decisions: D-3030, D-3031, D-3032, D-3033, D-3034, D-3035
-        // @decisions: D-3042, D-3044, D-3046
+        // @decisions: D-3042, D-3044, D-3046, D-3049
         // @decisions: D-3050, D-3051, D-3052, D-3053, D-3054
         #[test]
         #[cfg_attr(
@@ -229,6 +229,7 @@ programs! {
     pairs_by_the_law
     trees_that_compare
     laws_in_a_clause
+    pairs_that_fall
     last_arms
     trees
     endless_types

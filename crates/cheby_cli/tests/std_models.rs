@@ -827,6 +827,7 @@ const FIRST: &str = "\n[verify]\nmodules = [\"app\"]\n";
 /// Programs that claim something false through each group of models: the
 /// prover refuses every function of them that is not `priv`.
 // @decisions: D-2544, D-2545, D-2553, D-2935, D-2936, D-2937, D-2938, D-2939, D-2941, D-2942, D-2958
+// @decisions: D-3047
 #[test]
 fn false_claims_are_not_proved() {
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
