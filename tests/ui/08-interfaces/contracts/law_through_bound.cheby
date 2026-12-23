@@ -1,7 +1,7 @@
 // @mode: run-fail
 // @milestone: M6
 // @profiles: debug, release
-// @decisions: D-2573, D-2576, D-2861, D-2862
+// @decisions: D-2573, D-2576, D-2580, D-2861, D-2862
 //! A call through a bound checks the interface function's `ensures`
 //! clause after the call, in the entry of the type's function package,
 //! and a failure panics at the start of the clause's condition in the

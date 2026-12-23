@@ -28,7 +28,7 @@ use super::fiber::{AfterSwitch, park};
 use super::io::{Direction, IoHandle};
 use super::testing::{self, Mailbox};
 use super::turn::Turn;
-use super::{DetachedGroup, Runtime, deadlock};
+use super::{DetachedGroup, Runtime, TimerTarget, WaitOp, deadlock};
 use crate::abi::Word;
 use crate::alloc::Domain;
 use crate::ctx::ExecCtx;
@@ -2054,6 +2054,128 @@ fn case_the_fiber_after_the_timers_is_a_decision() {
             timers_wake(&runtime, &[1, 2], vec![0, 0, 0, 1]),
             (vec![2, 3], 1, String::new(), vec![0, 0, 0]),
             "{at}: one fiber woken"
+        );
+        runtime.shutdown();
+    }
+}
+
+/// A timer of [`case_a_wake_by_the_system_joins_the_firings_decision`]: it
+/// wakes the member that waits at `mailbox`, then writes to `host_end` and
+/// waits on the host until the system has woken fiber 2, which reads there.
+struct WakesTwo {
+    case: CaseRef,
+    mailbox: Arc<Mailbox>,
+    host_end: Mutex<TcpStream>,
+}
+
+impl TimerTarget for WakesTwo {
+    fn fire(&self) {
+        self.mailbox.send(1, false);
+        self.host_end.lock().write_all(b"ping").unwrap();
+        wait_until(|| self.case.seen().members.contains(&(2, Phase::Held)));
+    }
+}
+
+/// What [`system_wake`] saw: the fibers in the order they acted after the
+/// firing, the world lines and the world.
+type SystemWake = (Vec<u32>, String, Vec<i64>);
+
+/// One run of [`case_a_wake_by_the_system_joins_the_firings_decision`],
+/// replaying `world` leniently.
+fn system_wake(runtime: &Runtime, world: Vec<i64>) -> SystemWake {
+    let (mut stream, host_end) = pair();
+    let seen: Arc<Mutex<SystemWake>> = Arc::default();
+    let kept = Arc::clone(&seen);
+    in_a_case(runtime, move |me| {
+        property::end_case(me);
+        property::begin_case(me, Mode::Lenient, Vec::new(), world, 0, RENDERED);
+        let case = case_of(me);
+        let shared = Arc::clone(me.sched.runtime().unwrap());
+        let handle = Arc::new(IoHandle::register(&shared, &mut stream).unwrap());
+        let order: Arc<Mutex<Vec<u32>>> = Arc::default();
+        let (mailbox, done) = (Arc::new(Mailbox::default()), Arc::new(Mailbox::default()));
+        let ends = |number: u32| {
+            let (order, done) = (Arc::clone(&order), Arc::clone(&done));
+            move || {
+                let last = {
+                    let mut order = order.lock();
+                    order.push(number);
+                    order.len() == 2
+                };
+                if last {
+                    done.send(1, true);
+                }
+            }
+        };
+        {
+            // Fiber 2 waits on the system.
+            let end = ends(2);
+            testing::spawn(me, false, move |reader| {
+                assert_eq!(read_some(reader, &handle, &mut stream).unwrap(), b"ping");
+                handle.deregister(&mut stream);
+                end();
+            });
+        }
+        {
+            // Fiber 3 waits for the timer.
+            let (end, mailbox) = (ends(3), Arc::clone(&mailbox));
+            testing::spawn(me, false, move |sleeper| {
+                assert_eq!(mailbox.receive(sleeper), 1);
+                end();
+            });
+        }
+        let target = Arc::new(WakesTwo {
+            case: case.clone(),
+            mailbox,
+            host_end: Mutex::new(host_end),
+        });
+        let timer = case.arm_nanos(1_000_000, target, WaitOp::Sleep);
+        assert_eq!(done.receive(me), 1);
+        drop(timer);
+        let order = order.lock().clone();
+        property::end_case(me);
+        *kept.lock() = (
+            order,
+            property::last_world_lines(me),
+            property::last_world(me),
+        );
+        property::begin(me, Mode::Generate, Vec::new(), 0, false, true);
+        0
+    });
+    std::mem::take(&mut *seen.lock())
+}
+
+/// D-2086, D-2079: a fiber that the system wakes while the case fires its
+/// timers is a candidate of the decision after the firing. The timer wakes
+/// fiber 3 alone, which would decide nothing, and fiber 2's socket becomes
+/// readable during the firing, so the one that acts next is a recorded
+/// choice between the two: choice 0 is fiber 3, which acted last, and
+/// choice 1 is fiber 2, with its line. The world's first choice is the pick
+/// at the body's wait. At one worker and at eight, with the migration
+/// stress mode off and on.
+// @decisions: D-2086
+#[test]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+fn case_a_wake_by_the_system_joins_the_firings_decision() {
+    let unknown = "<unknown location>";
+    for (threads, stress) in worker_counts() {
+        let runtime = testing::tuned(threads, stress, true);
+        let at = format!("{threads} workers, stress {stress}");
+        assert_eq!(
+            system_wake(&runtime, Vec::new()),
+            (vec![3, 2], String::new(), vec![0, 0]),
+            "{at}: choice 0"
+        );
+        assert_eq!(
+            system_wake(&runtime, vec![0, 1]),
+            (
+                vec![2, 3],
+                format!(
+                    "  switch after the timers at {unknown}: fiber 2 acts (spawned at {unknown})\n"
+                ),
+                vec![0, 1]
+            ),
+            "{at}: choice 1"
         );
         runtime.shutdown();
     }

@@ -40,6 +40,7 @@ test("bytes are copied in, and floats are boxed", () => {
   assert.equal(ffi.f32Get(ffi.f32New(0.1)), Math.fround(0.1));
 });
 
+// @decisions: D-2306
 test("a value that a helper keeps is counted", () => {
   const freed = [];
   const thing = new Thing(freed);

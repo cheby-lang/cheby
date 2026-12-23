@@ -1,0 +1,9 @@
+error[E0078]: the constant `shallow` holds an `Int` that JavaScript cannot represent exactly
+  --> tests/ui/04-declarations/constants/eval/js_range_of_a_growing_type/src/main.cheby:15:11
+   |
+15 | pub const shallow: Nest<Bool> = nested(10)
+   |           ^^^^^^^ this constant exists on `js`
+   |
+   = note: it holds `9007199254740993`, outside ±(2^53 - 1), the range of integers JavaScript represents exactly
+   = help: keep its `Int`s between `int::min_safe` and `int::max_safe`, or mark the constant `@target(native)`
+

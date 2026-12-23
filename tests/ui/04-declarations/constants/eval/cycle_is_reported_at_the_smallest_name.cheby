@@ -1,0 +1,30 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-594
+//! When only constants of a cycle are left to evaluate, the first by the
+//! build order of modules and then by name comes next, wherever the module
+//! declares it, and its evaluation finds the cycle: here `alpha` (§4.5).
+
+import std::io
+
+const zeta: Int = next_alpha()
+
+const mid: Int = next_zeta()
+
+const alpha: Int = next_mid()
+
+fn next_alpha() -> Int {
+  alpha + 1
+}
+
+fn next_zeta() -> Int {
+  zeta + 1
+}
+
+fn next_mid() -> Int {
+  mid + 1
+}
+
+fn main() {
+  io::println("{zeta} {mid} {alpha}")
+}

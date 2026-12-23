@@ -8,12 +8,14 @@
 //! runtime walks the value along it with a worklist
 //! ([`cheby_runtime::consteval::find_out_of_js_range`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use cheby_iface::{
     BuiltinType, CtorFields, DefId, Ice, IfaceItem, ItemSig, Ty, TyInterner, TyKind, TypeDefKind,
 };
 use cheby_runtime::consteval::RangeNode;
+
+use crate::graph::unaliased;
 
 /// What the JS range check reads about types: the type table and the
 /// interface items of every module of the build.
@@ -31,7 +33,7 @@ impl std::fmt::Debug for ConstTypes<'_> {
 }
 
 /// More nodes than this means a type that keeps growing as it is
-/// unfolded (polymorphic recursion); the rest of it is not checked.
+/// unfolded (polymorphic recursion); the rest of it is not checked (D-619).
 const MAX_NODES: usize = 1 << 16;
 
 /// The range graph of a constant's type, rooted at index 0, or `None` when
@@ -45,8 +47,19 @@ pub(crate) fn range_graph(types: &ConstTypes<'_>, ty: Ty) -> Result<Option<Vec<R
         types,
         nodes: Vec::new(),
         memo: HashMap::new(),
+        work: VecDeque::new(),
+        rest: None,
     };
     builder.node(ty)?;
+    // A work list and no recursion: a type that grows as it unfolds would
+    // take a frame per node (D-2982). The oldest first, so that the types
+    // nearest the constant's own are the ones checked.
+    while let Some((index, ty)) = builder.work.pop_front() {
+        let node = builder.make(ty)?;
+        if let Some(slot) = builder.nodes.get_mut(index) {
+            *slot = node;
+        }
+    }
     let nodes = builder.nodes;
     Ok(holds_int(&nodes).then_some(nodes))
 }
@@ -78,28 +91,36 @@ struct Builder<'b, 'a> {
     types: &'b ConstTypes<'a>,
     nodes: Vec<RangeNode>,
     memo: HashMap<Ty, usize>,
+    /// The nodes that are opaque until [`Builder::make`] fills them, each
+    /// with its type.
+    work: VecDeque<(usize, Ty)>,
+    /// The opaque node of every type past [`MAX_NODES`].
+    rest: Option<usize>,
 }
 
 impl Builder<'_, '_> {
-    /// The node of `ty`, made once per type. A type met again while its
-    /// node is being made (a recursive type) refers to the same index.
+    /// The node of `ty`, one per type, which the work list fills. A type
+    /// met again, as in a recursive type, refers to the same index.
     fn node(&mut self, ty: Ty) -> Result<usize, Ice> {
+        let ty = unaliased(ty, self.types)?;
         if let Some(&index) = self.memo.get(&ty) {
             return Ok(index);
         }
-        let index = self.nodes.len();
-        if index >= MAX_NODES {
+        if self.nodes.len() >= MAX_NODES {
             // D-619: a type that grows without bound as it unfolds is not
             // checked past this point.
+            if let Some(index) = self.rest {
+                return Ok(index);
+            }
+            let index = self.nodes.len();
             self.nodes.push(RangeNode::Opaque);
+            self.rest = Some(index);
             return Ok(index);
         }
+        let index = self.nodes.len();
         self.nodes.push(RangeNode::Opaque);
         self.memo.insert(ty, index);
-        let node = self.make(ty)?;
-        if let Some(slot) = self.nodes.get_mut(index) {
-            *slot = node;
-        }
+        self.work.push_back((index, ty));
         Ok(index)
     }
 
@@ -169,12 +190,9 @@ impl Builder<'_, '_> {
                     ))
                 }
             },
-            ItemSig::Alias(alias) => {
-                let target = subst(self.types.types, alias.target, args)?;
-                let index = self.node(target)?;
-                Ok(self.nodes.get(index).cloned().unwrap_or(RangeNode::Opaque))
-            }
-            ItemSig::Fn(_)
+            // [`Builder::node`] replaced an alias by its target.
+            ItemSig::Alias(_)
+            | ItemSig::Fn(_)
             | ItemSig::Ctor(_)
             | ItemSig::Const(_)
             | ItemSig::Interface(_)

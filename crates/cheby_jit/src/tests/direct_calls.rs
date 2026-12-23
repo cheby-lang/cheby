@@ -124,6 +124,7 @@ fn symbols(record: &CodeRecord, linkage: SymbolLinkage) -> Vec<&str> {
 /// A release record imports its callee's function, masked as its slot
 /// would be, and no slot; the callee's record defines that name and still
 /// defines its slot. The call runs, across units of one batch and of two.
+// @decisions: D-1768
 #[test]
 #[cfg_attr(
     windows,
@@ -186,6 +187,7 @@ fn direct_calls_import_the_masked_function() {
 /// A caller compiled against another mask than its callee's names another
 /// symbol, so its batch fails to resolve instead of calling with the wrong
 /// convention (D-917, D-1109), as a debug caller's slot does.
+// @decisions: D-1768
 #[test]
 #[cfg_attr(
     windows,

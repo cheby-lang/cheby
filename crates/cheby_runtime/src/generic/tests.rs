@@ -310,6 +310,7 @@ fn user_constructors_use_the_layout_table() {
     assert_eq!(live_objects(), before);
 }
 
+// @decisions: D-559
 #[test]
 fn hashing_uses_the_type_key_and_tag_not_the_layout_id() {
     // The same type registered twice gets two sets of ids (as two JITs in

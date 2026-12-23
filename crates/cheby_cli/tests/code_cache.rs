@@ -1519,7 +1519,7 @@ fn lines(log: &[String], prefix: &str) -> Vec<String> {
 /// test run; after an edit of a body that `main` inlined, a release run
 /// compiles that module and `main`'s, and not the third. Each prints what
 /// a release run on a fresh cache prints (D-972).
-// @decisions: D-2591
+// @decisions: D-2591, D-2594
 #[test]
 #[cfg_attr(
     windows,
@@ -1593,6 +1593,16 @@ fn release_records_one_body_edit_compiles_one_module() {
         ["code.run rel::numbers miss"]
     );
     assert_eq!(misses(&one.log, "release "), ["release rel::numbers miss"]);
+    // The build checked every module of the package all the same, and a
+    // module is parsed only to be checked (D-2594). A debug build checks
+    // none that the cache answers for.
+    assert_eq!(
+        lines(&one.log, "parse "),
+        ["parse rel", "parse rel::numbers", "parse rel::words"]
+    );
+    cheby(&dir, &["run"], &cache, &log, &[]);
+    let debug = cheby(&dir, &["run"], &cache, &log, &[]);
+    assert_eq!(lines(&debug.log, "parse "), Vec::<String>::new());
     let one_test = cheby(&dir, &test, &cache, &log, &[]);
     same_output(&fresh(&test, 2), &one_test);
     assert_eq!(

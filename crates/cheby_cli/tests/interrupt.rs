@@ -489,6 +489,7 @@ fn until_interrupted_a_second_sigint_ends_a_stuck_executable() {
 /// came, or, when that scope closed before the signal was acted on, takes
 /// the default action; it is never charged to a later scope. After it the
 /// default action stays, so a second SIGINT always ends the program.
+// @decisions: D-1299
 #[test]
 #[cfg_attr(
     windows,

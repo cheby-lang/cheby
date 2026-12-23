@@ -56,6 +56,7 @@ fn const_cache_key_is_the_same_in_both_profiles() {
     assert_eq!(key(&super::consts::settings(release)), key(&base));
 }
 
+// @decisions: D-1260
 #[test]
 fn const_cache_key_holds_every_seed_input() {
     let build = BuildId([7; 16]);
@@ -552,7 +553,7 @@ fn cache_hit_const_memory_limit_one_verdict_either_order() {
 /// A constant that panics is cached with its diagnostics (D-977) and
 /// replayed: a warm `cheby check` and a warm `cheby run` print what the
 /// cold ones do, and evaluate nothing.
-// @decisions: D-977
+// @decisions: D-977, D-1260
 #[test]
 #[cfg_attr(
     windows,
@@ -587,7 +588,7 @@ fn main() {
 
 /// D-964: a constant that runs out of time is never cached: the machine's
 /// speed is outside the key, so the next command evaluates it again.
-// @decisions: D-964
+// @decisions: D-964, D-1260
 #[test]
 #[cfg_attr(
     windows,

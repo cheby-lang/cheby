@@ -2505,7 +2505,7 @@ mod tests {
 
     /// `cheby fmt [--check] [PATH…]` with `-` for standard input
     /// (D-1031), the global flags, and no `--deny-warnings`.
-    // @decisions: D-1031
+    // @decisions: D-079, D-1031
     #[test]
     fn parses_the_fmt_arguments() {
         let cli = Cli::try_parse_from(["cheby", "fmt"]).unwrap();
@@ -2540,5 +2540,10 @@ mod tests {
         assert!(matches!(cli.command, Command::Fmt { check: false, .. }));
         assert!(Cli::try_parse_from(["cheby", "fmt", "--deny-warnings", "-"]).is_err());
         assert!(Cli::try_parse_from(["cheby", "fmt", "--width", "80"]).is_err());
+        // No option changes the style (D-079).
+        let command = Cli::command();
+        let fmt = command.find_subcommand("fmt").unwrap();
+        let ids: Vec<&str> = fmt.get_arguments().map(|a| a.get_id().as_str()).collect();
+        assert_eq!(ids, ["check", "paths"]);
     }
 }

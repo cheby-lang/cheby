@@ -92,6 +92,10 @@ const programs = {
     say(show(yield* wait(net.sys_listen("", 0))));
     say(show(yield* wait(net.sys_connect("", 0))));
     say(show(yield* children.start("")));
+    // The standard streams as files are those of `std::io` (D-2305).
+    say(show(yield* wait(file.sys_read_bytes(file.sys_std_stream(0), 1))));
+    say(show(yield* wait(file.sys_write(file.sys_std_stream(1), "out\n"))));
+    say(show(yield* wait(file.sys_write(file.sys_std_stream(2), "err\n"))));
   },
   *fetch() {
     globalThis.fetch = async (url, { method, headers, body, signal }) => {

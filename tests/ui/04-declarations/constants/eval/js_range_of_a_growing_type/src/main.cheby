@@ -1,0 +1,28 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-619
+//! The check of a constant's `Int`s for `js` walks at most 65,536 types. A
+//! type that grows as it unfolds, through polymorphic recursion, can use them
+//! up, and an `Int` inside the types past them is not checked (§4.5): of these
+//! two constants, which hold the same `Int` at different depths, only the
+//! first is reported.
+
+pub type Nest<T> {
+  Last(Int),
+  More(Nest<List<T>>),
+}
+
+pub const shallow: Nest<Bool> = nested(10)
+
+pub const deep: Nest<Bool> = nested(70_000)
+
+fn nested<T>(depth: Int) -> Nest<T> {
+  case depth {
+    0 => Last(9_007_199_254_740_991 + 2)
+    _ => More(nested(depth - 1))
+  }
+}
+
+fn main() {
+  Nil
+}

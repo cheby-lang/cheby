@@ -108,6 +108,8 @@ struct Unit {
     files: Vec<String>,
     /// The rows of the line table: (file name, line).
     rows: Vec<(String, u64)>,
+    /// The address of each of `rows`.
+    addresses: Vec<u64>,
 }
 
 impl Unit {
@@ -162,6 +164,7 @@ impl Dwarf {
                     if row.end_sequence() {
                         continue;
                     }
+                    read.addresses.push(row.address());
                     let name = row.file(header).map_or_default(|f| text(f.path_name()));
                     read.rows
                         .push((name, row.line().map_or(0, std::num::NonZero::get)));
@@ -217,6 +220,62 @@ fn build_dwarf_linux_line_tables() {
     check_lines_and_paths(
         &Dwarf::read(&bytes),
         &[tmp.path(), cache_a.path(), cache_b.path()],
+    );
+}
+
+/// D-1289: the linker drops a function that nothing calls, and its rows stay
+/// in the line table at an address outside `.text`, where a debugger skips
+/// them. The rows of the code that runs are in `.text`.
+// @decisions: D-1289
+#[test]
+#[cfg(target_os = "linux")]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+fn build_dwarf_linux_dropped_functions() {
+    use object::{Object as _, ObjectSection as _};
+
+    let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
+    let root = tmp.path().join("dropped");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("cheby.toml"),
+        "name = \"dropped\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/main.cheby"),
+        "//! One function runs, and nothing calls the other.\n\nimport std::io\n\nfn unused(n: Int) -> Int {\n  n * 3\n}\n\nfn main() {\n  io::println(\"runs\")\n}\n",
+    )
+    .unwrap();
+    let cache = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
+    let exe = tmp.path().join("dropped.exe");
+    build(&root, &exe, &cache);
+    let bytes = std::fs::read(&exe).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    let text = file.section_by_name(".text").unwrap();
+    let code = text.address()..text.address() + text.size();
+    let dwarf = Dwarf::read(&bytes);
+    let main = dwarf
+        .units
+        .iter()
+        .find(|u| u.name == "src/main.cheby")
+        .unwrap();
+    let at = |lines: std::ops::RangeInclusive<u64>| -> Vec<u64> {
+        main.rows
+            .iter()
+            .zip(&main.addresses)
+            .filter(|((name, line), _)| name.ends_with("main.cheby") && lines.contains(line))
+            .map(|(_, &address)| address)
+            .collect()
+    };
+    let (dropped, kept) = (at(5..=7), at(9..=11));
+    assert!(!dropped.is_empty(), "{:?}", main.rows);
+    assert!(
+        dropped.iter().all(|address| !code.contains(address)),
+        "{dropped:x?} in {code:x?}"
+    );
+    assert!(
+        !kept.is_empty() && kept.iter().all(|address| code.contains(address)),
+        "{kept:x?} in {code:x?}"
     );
 }
 

@@ -226,6 +226,7 @@ fn const_cache_warm_run_parses_no_constant_module() {
 /// record and parses no std module, a release run with a lever off
 /// compiles std and the package again, and a debug run after them still
 /// hits its own records. Every run prints what the first printed.
+// @decisions: D-1767
 #[test]
 #[cfg_attr(
     windows,
@@ -285,6 +286,7 @@ fn const_cache_release_shares_constants_and_not_code() {
 
 /// `CHEBY_RELEASE_OFF` is read only with `--release`: a name that is no
 /// lever is a tool error of a release run, and a debug run ignores it.
+// @decisions: D-1767
 #[test]
 #[cfg_attr(
     windows,

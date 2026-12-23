@@ -240,6 +240,57 @@ fn unsupported_constructs_reached_from_main_exit_with_one() {
 }
 
 /// `cheby check` runs every implemented phase now, not only syntax.
+/// D-282: `cheby check` reports a type error in a `test` block and a name
+/// that one of the package's targets lacks, and leaves the package's
+/// directory as it was, with or without errors.
+// @decisions: D-282
+#[test]
+fn check_sees_tests_and_targets_and_writes_no_file() {
+    let names = |dir: &Path| {
+        let mut out: Vec<PathBuf> = [dir.to_path_buf(), dir.join("src")]
+            .iter()
+            .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        out.sort();
+        out
+    };
+    let good = "//! Root.\n\nfn main() {\n  Nil\n}\n";
+    let in_test =
+        format!("{good}\ntest \"adds\" {{\n  let n: Int = \"one\"\n  assert n == 1\n}}\n");
+    let on_target = "//! Root.\n\n@target(native)\nfn here() -> Int {\n  1\n}\n\nfn main() {\n  let _ = here()\n}\n";
+    let both = (
+        "cheby.toml",
+        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\", \"js\"]\n",
+    );
+    for (name, source, expected) in [
+        ("check_clean", good, None),
+        (
+            "check_test",
+            in_test.as_str(),
+            Some("error[E0047]: mismatched types\n"),
+        ),
+        (
+            "check_target",
+            on_target,
+            Some("error[E0067]: `here` exists only on `native`"),
+        ),
+    ] {
+        let dir = package(name, &[both, ("src/main.cheby", source)]);
+        let before = names(&dir);
+        let out = cheby(&dir, &["check"]);
+        assert_eq!(out.stdout, "", "{name}");
+        match expected {
+            None => assert_eq!((out.stderr.as_str(), out.status), ("", Some(0)), "{name}"),
+            Some(head) => {
+                assert!(out.stderr.starts_with(head), "{name}: {}", out.stderr);
+                assert_eq!(out.status, Some(1), "{name}");
+            }
+        }
+        assert_eq!(names(&dir), before, "{name}");
+    }
+}
+
 #[test]
 fn check_reports_resolution_errors() {
     let dir = package(
@@ -1303,6 +1354,32 @@ fn an_invalid_thread_count_stops_run_test_and_repl() {
     }
 }
 
+/// D-746: `CHEBY_RC` names a mode, an empty value is the default, and any
+/// other value is an error of the build and of the session, with status 1.
+// @decisions: D-746
+#[test]
+fn an_invalid_rc_mode_stops_run_and_repl() {
+    let hello = repo_root().join("docs/examples/001_hello_world");
+    let dir = Path::new(TMP).join(format!("repl-rc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = [("CHEBY_RC", "bogus")];
+    let line = "error: CHEBY_RC must be `naive` or `perceus`, not `bogus`\n";
+    for out in [
+        cheby_env(&hello, &["run"], &env, None),
+        cheby_env(&dir, &["repl"], &env, Some(b"1 + 1\n")),
+    ] {
+        assert_eq!(out.stderr, line);
+        assert_eq!(out.stdout, "");
+        assert_eq!(out.status, Some(1));
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    for mode in ["", "naive", "perceus"] {
+        let out = cheby_env(&hello, &["run"], &[("CHEBY_RC", mode)], None);
+        assert_eq!(out.stdout, "Hello, world!\n", "{mode}: {}", out.stderr);
+        assert_eq!(out.status, Some(0), "{mode}");
+    }
+}
+
 /// D-742: the REPL compiles with the unwind edges `CHEBY_UNWIND_EDGES`
 /// selects, so an invalid value stops it when the session starts, with
 /// the MIR options' error.
@@ -1381,6 +1458,45 @@ fn a_panic_without_unwind_edges_is_fatal_with_its_report() {
     assert_eq!(out.stdout, "before\n");
     assert!(!out.stderr.contains("fatal"), "{}", out.stderr);
     assert_eq!(out.status, Some(101), "{}", out.stderr);
+}
+
+/// D-820: the report of a raise in code without unwind edges goes to the
+/// real standard error, never to the capture of the test that raised, which
+/// no host would replay after the process ended. What the test itself wrote
+/// before stays in its capture and is lost.
+// @decisions: D-820
+#[test]
+fn a_panicking_test_without_unwind_edges_reports_to_the_real_stderr() {
+    let dir = package(
+        "edgeless_test",
+        &[
+            MANIFEST,
+            (
+                "src/main.cheby",
+                "//! A test that panics.\n\nimport std::io\n\nfn main() {\n  Nil\n}\n\ntest \"stops\" {\n  io::eprintln(\"captured\")\n  panic as \"stop here\"\n}\n",
+            ),
+        ],
+    );
+    let out = cheby_env(&dir, &["test"], &[("CHEBY_UNWIND_EDGES", "off")], None);
+    assert!(
+        out.stderr
+            .contains("panicked at src/main.cheby:11:3:\nstop here\n"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.ends_with(EDGELESS), "{}", out.stderr);
+    assert!(!out.stderr.contains("captured"), "{}", out.stderr);
+    assert!(
+        matches!(out.status, Some(code) if code != 0),
+        "{}: {}",
+        out.describe_status(),
+        out.stderr
+    );
+    // With the edges, the report is in the test's block on standard output,
+    // and the test's own text goes to where the test wrote it.
+    let out = cheby(&dir, &["test"]);
+    assert_eq!(out.stderr, "captured\n");
+    assert!(out.stdout.contains("stop here"), "{}", out.stdout);
 }
 
 /// D-770: constant evaluation carries the setting like

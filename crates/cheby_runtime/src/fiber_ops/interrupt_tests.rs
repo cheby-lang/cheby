@@ -278,6 +278,7 @@ fn until_interrupted_none_open_takes_the_default() {
 /// its action again. The next scope, armed after the signal, is no target
 /// and installs nothing: the default action stays for the rest of the
 /// process, so a second Ctrl-C would end it.
+// @decisions: D-1299
 #[test]
 #[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_a_signal_is_never_charged_to_a_later_scope() {

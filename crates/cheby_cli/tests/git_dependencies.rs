@@ -248,6 +248,76 @@ fn a_package_is_added_and_used_offline() {
     );
 }
 
+/// D-1870: a path dependency has no entry in `cheby.lock`, and its git
+/// dependency has one, with a checksum. An edit of the path dependency needs
+/// no update.
+// @decisions: D-1870
+#[test]
+fn a_path_dependency_is_not_locked_and_its_git_dependencies_are() {
+    let world = with_shapes("path");
+    let tools = |n: u32| {
+        format!(
+            "//! Tools.\n\nimport shapes::point\n\n/// A number.\npub fn total() -> Int {{\n  point::number() + {n}\n}}\n"
+        )
+    };
+    world.write(
+        "tools/cheby.toml",
+        &library("tools", "0.1.0", &at("v1.0.0")),
+    );
+    world.write("tools/src/sums.cheby", &tools(1));
+    world.app(
+        "\n[dependencies]\ntools = { path = \"../tools\" }\n",
+        "//! App.\n\nimport std::io\n\nimport tools::sums\n\nfn main() {\n  let n = sums::total()\n  io::println(\"{n}\")\n}\n",
+    );
+    world.prints(&["update"], "added packages.example/shapes@1.0.0\n");
+    let lock = world.read("app/cheby.lock");
+    assert_eq!(lock.matches("url = ").count(), 1, "{lock}");
+    assert!(
+        lock.contains("url = \"packages.example/shapes\"\n"),
+        "{lock}"
+    );
+    assert!(lock.contains("checksum = \""), "{lock}");
+    assert!(!lock.contains("tools"), "{lock}");
+    world.prints(&["run"], "101\n");
+    world.write("tools/src/sums.cheby", &tools(2));
+    world.offline();
+    world.prints(&["run"], "102\n");
+    assert_eq!(world.read("app/cheby.lock"), lock);
+}
+
+/// D-1876: `git` on `PATH` fetches, and without one a fetch is a tool error.
+/// What is fetched already needs none.
+// @decisions: D-1876
+#[test]
+fn fetching_needs_git_on_path() {
+    let world = with_shapes("no-git");
+    world.app(&at("v1.0.0"), MAIN);
+    let empty = world.dir.join("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let without_git = |args: &[&str]| {
+        let mut cmd = Command::new(CHEBY);
+        cmd.arg("--color=never")
+            .args(args)
+            .current_dir(world.dir.join("app"))
+            .env(CACHE_ENV, world.cache.path());
+        world.env(&mut cmd);
+        cmd.env("PATH", &empty);
+        process::run(cmd, None, TIMEOUT).unwrap()
+    };
+    let out = without_git(&["update"]);
+    assert_eq!(
+        (out.stdout.as_str(), out.stderr.as_str(), out.status),
+        (
+            "",
+            "error: git dependencies need `git` on `PATH`\n",
+            Some(1)
+        )
+    );
+    world.prints(&["update"], "added packages.example/shapes@1.0.0\n");
+    let out = without_git(&["check"]);
+    assert_eq!((out.stderr.as_str(), out.status), ("", Some(0)));
+}
+
 /// A location names the package by its URL and version (D-468), and a
 /// repository over two URLs is one package.
 #[test]

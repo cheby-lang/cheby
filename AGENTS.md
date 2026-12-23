@@ -121,7 +121,7 @@ cargo build --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked
 cargo fmt --all --check
 cargo xtask test                  # every test under cargo-nextest, the harnesses included
-cargo xtask coverage              # decisions cited in the spec that no test names
+cargo xtask coverage              # a decision cited in the spec has a test, a reason or a package to come
 cargo xtask decisions lint        # the decision log's form, every D-NNN names an entry, ADR numbers
 cargo xtask model-guard --base main   # a function the scheduler's TLA+ model names changed alone
 cargo xtask cross-check           # compiler parser against tree-sitter

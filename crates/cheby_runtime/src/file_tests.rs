@@ -768,6 +768,82 @@ fn file_kernel_cancelled_refill_leaves_its_line_for_the_next_read() {
     }
 }
 
+/// Waits until the refill of `state`'s buffer that has passed its hook has
+/// ended: it holds the buffer's lock from before the hook on.
+fn refilled(state: &FileState) {
+    let Target::Disk(disk) = &state.target else {
+        panic!("a standard stream has no refill of its own");
+    };
+    drop(disk.inner.lock());
+}
+
+/// D-1209: an abandoned refill that meets the end of the file keeps it for
+/// the next read on the handle, which gets it without a read of its own. The
+/// file grows by a line after the refill, so a next read that asked the file
+/// again would get that line. The read after it does.
+// @decisions: D-1209
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+)]
+fn file_kernel_cancelled_refill_leaves_the_end_for_the_next_read() {
+    for threads in THREADS {
+        let dir = scratch(&format!("cancelled-refill-end-{threads}"));
+        let path = at(&dir, "lines.txt");
+        fs::write(&path, "").unwrap();
+        let hook = JobHook::new(&path, "refill");
+        hooks::install(&hook);
+        let first: Slot = Arc::default();
+        let after: Arc<Mutex<Vec<Got>>> = Arc::default();
+        {
+            let (path, hook, first, after) = (
+                path,
+                Arc::clone(&hook),
+                Arc::clone(&first),
+                Arc::clone(&after),
+            );
+            run_root(threads, move |me| {
+                let source = opened(me, &path, 0);
+                let scope = open_scope(me);
+                let fiber = {
+                    let source = Arc::clone(&source);
+                    spawn_work(me, scope, &hook, &first, move |me| {
+                        got(&read_line_on(me, &source), Clone::clone)
+                    })
+                };
+                yield_until(me, || hook.started.load(Ordering::SeqCst));
+                cancel::cancel(&state_of(scope));
+                close_scope(me, scope);
+                release(fiber);
+                // The abandoned refill meets the end of the empty file.
+                hook.open();
+                yield_until(me, || hook.passed.load(Ordering::SeqCst));
+                refilled(&source);
+                fs::write(&path, "late\n").unwrap();
+                let mut reads = Vec::new();
+                for _ in 0..2 {
+                    reads.push(got(&read_line_on(me, &source), Clone::clone));
+                }
+                *after.lock() = reads;
+                0
+            });
+        }
+        hooks::remove(&hook);
+        assert_eq!(
+            first.lock().clone(),
+            Some((Got::Cancelled, false)),
+            "{threads} workers"
+        );
+        assert_eq!(
+            *after.lock(),
+            [Got::Done(None), Got::Done(Some(b"late".to_vec()))],
+            "{threads} workers"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// D-1066, D-1067: a scratch directory is `cheby-<16 hex digits>`, mode
 /// 0700, under the run's root when one is set and the host's temporary
 /// directory otherwise; [`TestRoot`] is `cheby-test-<16 hex digits>`, and

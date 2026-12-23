@@ -1,0 +1,28 @@
+// @mode: run-pass
+// @milestone: M6
+// @flags: --target js
+// @decisions: D-2278
+//! The stack sizes of `[runtime]` and of `fiber::spawn_with_stack` have no
+//! effect on JS, where a fiber has no stack of its own: a recursion that needs
+//! more than the 1 MiB they ask for runs in the host's stack (§12.4).
+
+import std::fiber
+import std::io
+
+fn depth(n: Int) -> Int {
+  case n {
+    0 => 0
+    _ => 1 + depth(n - 1)
+  }
+}
+
+fn main() {
+  let sizes = {
+    use owner <- fiber::scope()
+    let given = fiber::spawn_with_stack(owner, 1_048_576, fn() { depth(5_000) })
+    let default = fiber::spawn(owner, fn() { depth(5_000) })
+    (fiber::join(given), fiber::join(default))
+  }
+  let plain = depth(5_000)
+  io::println("{plain} {sizes:?}")
+}

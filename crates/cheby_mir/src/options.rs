@@ -557,6 +557,7 @@ pub(crate) fn unwind_recording(module: &mut MirModule) -> Result<Vec<Recorded>, 
 mod tests {
     use super::*;
 
+    // @decisions: D-746
     #[test]
     fn rc_modes_parse_by_name() {
         assert_eq!(MirOptions::parse_rc("naive"), Ok(RcMode::Naive));
@@ -580,6 +581,7 @@ mod tests {
         );
     }
 
+    // @decisions: D-746
     #[test]
     fn defaults_are_perceus_with_unwind_edges() {
         let options = MirOptions::default();

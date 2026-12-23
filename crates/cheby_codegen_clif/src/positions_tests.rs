@@ -94,6 +94,7 @@ fn defined_with(unit: &MirModule, opts: &CodegenOptions) -> Vec<crate::DefinedCo
 /// function, in increasing order; the rows stay sorted by strictly
 /// increasing offset inside the code; and no libcall appears, which the
 /// compile itself checks (`define_with_stats` refuses one).
+// @decisions: D-1769
 #[test]
 fn release_code_keeps_call_sites_and_sorted_rows() {
     let release = CodegenOptions {

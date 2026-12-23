@@ -175,7 +175,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         0o644,
     ));
     let bytes = tarball(&top, entries, context.time)?;
-    let path = out.join(format!("cheby-{}.tar.gz", context.target));
+    let path = out.join(asset_name(&context.target));
     fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let version = out.join("version.txt");
     fs::write(&version, format!("{version_line}\n"))
@@ -186,6 +186,12 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         bytes.len()
     );
     Ok(())
+}
+
+/// The archive's name on a release, which holds no version, so that
+/// `releases/latest/download/<name>` is always the newest one (D-2114).
+fn asset_name(target: &str) -> String {
+    format!("cheby-{target}.tar.gz")
 }
 
 /// The version in `cheby <version> (<commit> <date>)`.
@@ -649,7 +655,7 @@ mod install_tests {
     use std::process::{Command, Output};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{Entry, tarball};
+    use super::{Entry, asset_name, tarball};
 
     const LINE: &str = "cheby 0.1.0 (1a2b3c4d 2026-11-30)";
 
@@ -707,7 +713,7 @@ mod install_tests {
             0,
         )
         .unwrap();
-        let asset = format!("cheby-{}.tar.gz", target());
+        let asset = asset_name(&target());
         fs::write(out.join(&asset), bytes).unwrap();
         let sum = Command::new("shasum")
             .args(["-a", "256"])
@@ -719,11 +725,16 @@ mod install_tests {
         fs::write(out.join("SHA256SUMS"), format!("{sum}  {asset}\n")).unwrap();
     }
 
+    fn install(root: &Path, args: &[&str]) -> Output {
+        install_on(root, args, "/usr/bin:/bin:/usr/sbin:/sbin")
+    }
+
+    /// [`install`] with `PATH`.
     #[expect(
         clippy::unwrap_used,
         reason = "a test helper: a failed run fails the test"
     )]
-    fn install(root: &Path, args: &[&str]) -> Output {
+    fn install_on(root: &Path, args: &[&str], path: &str) -> Output {
         let script = cheby_test_support::repo_root().join("dist/install.sh");
         Command::new("sh")
             .arg(script)
@@ -731,7 +742,7 @@ mod install_tests {
             .env_clear()
             .env("HOME", root.join("home"))
             .env("SHELL", "/bin/zsh")
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("PATH", path)
             .env("TMPDIR", root)
             .env(
                 "CHEBY_RELEASES_URL",
@@ -749,6 +760,7 @@ mod install_tests {
         )
     }
 
+    // @decisions: D-2114
     #[test]
     fn installs_into_cheby_home_and_adds_it_to_path_once() {
         let root = TestDir::new("stable");
@@ -776,6 +788,7 @@ mod install_tests {
         assert!(!root.0.join("home/.zshrc").exists());
     }
 
+    // @decisions: D-2114
     #[test]
     fn a_version_reads_its_release() {
         let root = TestDir::new("version");
@@ -785,6 +798,7 @@ mod install_tests {
         assert!(output.status.success(), "{}", text(&output));
     }
 
+    // @decisions: D-2114
     #[test]
     fn a_wrong_sum_installs_nothing() {
         let root = TestDir::new("sum");
@@ -802,6 +816,54 @@ mod install_tests {
             text(&output)
         );
         assert!(!root.0.join("home/.cheby/bin/cheby").exists());
+    }
+
+    /// D-2767: a glibc older than 2.36 is refused before anything is
+    /// downloaded, and 2.36 is installed on. A `getconf` first on `PATH`
+    /// stands in for the system's.
+    // @decisions: D-2767
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn glibc_2_36_is_the_oldest() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = TestDir::new("glibc");
+        release(&root.0, "latest/download");
+        fs::create_dir_all(root.0.join("home")).unwrap();
+        let bin = root.0.join("tools");
+        fs::create_dir_all(&bin).unwrap();
+        let getconf = bin.join("getconf");
+        let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display());
+        let installed = root.0.join("home/.cheby/bin/cheby");
+        for (version, refused) in [
+            ("2.35", true),
+            ("2.28", true),
+            ("2.36", false),
+            ("3.0", false),
+        ] {
+            fs::write(&getconf, format!("#!/bin/sh\necho 'glibc {version}'\n")).unwrap();
+            fs::set_permissions(&getconf, fs::Permissions::from_mode(0o755)).unwrap();
+            let output = install_on(&root.0, &["--no-modify-path"], &path);
+            if refused {
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{version}: {}",
+                    text(&output)
+                );
+                assert_eq!(
+                    text(&output),
+                    format!(
+                        "error: this system has glibc {version}, and the release needs glibc 2.36 \
+                         or newer\n"
+                    )
+                );
+                assert!(!installed.exists(), "{version}");
+            } else {
+                assert!(output.status.success(), "{version}: {}", text(&output));
+                fs::remove_file(&installed).unwrap();
+            }
+        }
     }
 
     #[test]
