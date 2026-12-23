@@ -1,0 +1,247 @@
+//! False claims about equal collections, function values that a model hands on,
+//! early ends, and text the solver cannot write. The test
+//! `false_claims_are_not_proved` wants each function refused but the `priv` ones.
+
+import std::bytes
+import std::int
+import std::io
+import std::list
+import std::map
+import std::option
+import std::set
+import std::string
+
+type Port = Int where n => n >= 1 && n <= 65_535
+
+type Natural = Int where n => n >= 0
+
+type Small = Int where n => n >= 0 && n < 100
+
+type Handler = fn(Port) -> Int
+
+fn equal_maps_in_one_order(a: map::Map<String, Int>, b: map::Map<String, Int>) {
+  case a == b {
+    True => {
+      assert map::to_list(a) == map::to_list(b)
+    }
+    False => Nil
+  }
+}
+
+fn equal_sets_in_one_order(a: set::Set<Int>, b: set::Set<Int>) {
+  case a == b {
+    True => {
+      assert set::to_list(a) == set::to_list(b)
+    }
+    False => Nil
+  }
+}
+
+fn equal_sets_found(a: set::Set<Int>, b: set::Set<Int>) {
+  case a == b {
+    True => {
+      assert set::find(a, fn(n) { n > 0 }) == set::find(b, fn(n) { n > 0 })
+    }
+    False => Nil
+  }
+}
+
+fn equal_maps_with_minus_zero(a: map::Map<Float, Int>, b: map::Map<Float, Int>) {
+  case a == b {
+    True => {
+      assert map::keys(a) == map::keys(b)
+    }
+    False => Nil
+  }
+}
+
+priv fn grows(n: Int) -> Int {
+  1 + list::fold([n], 0, fn(_, x) { grows(x) })
+}
+
+fn no_fixed_point() {
+  assert grows(1) == 1 + grows(1)
+  assert False
+}
+
+priv fn grows_in_option(n: Int) -> Int {
+  1 + option::unwrap_or(option::map(Some(n), grows_in_option), 0)
+}
+
+fn no_fixed_point_in_option() {
+  assert grows_in_option(1) > 0
+  assert False
+}
+
+priv fn denies(n: Int) -> Bool {
+  list::any([n], fn(x) { !denies(x) })
+}
+
+fn no_fixed_point_in_any() {
+  let told = denies(1)
+  assert told != denies(1)
+}
+
+fn no_local_fixed_point() {
+  fn step(n: Int) -> Int {
+    1 + option::unwrap_or(option::map(Some(n), step), 0)
+  }
+  let _ = step(1)
+  assert step(1) == 0
+}
+
+fn constructors(numbers: List<Int>) {
+  assert list::map(numbers, Some) == [Some(1)]
+}
+
+fn handlers_called(handlers: List<Handler>) -> List<Int> {
+  list::map(handlers, fn(handler) { handler(-3) })
+}
+
+fn handler_or(handler: Option<Handler>) -> Int {
+  let f = option::unwrap_or(handler, fn(n: Port) { n })
+  f(-1)
+}
+
+fn handler_of_map(handlers: map::Map<String, Handler>) -> Int {
+  let f = map::get_or(handlers, "a", fn(n: Port) { n })
+  f(0)
+}
+
+fn folded_handler(numbers: List<Int>) -> Int {
+  let f = list::fold(numbers, fn(n: Port) { n }, fn(f: Handler, _) { f })
+  f(-3)
+}
+
+fn folded_plain(numbers: List<Int>) -> Int {
+  let f = list::fold(numbers, fn(n: Int) { n }, fn(_, _) { fn(n: Port) { n } })
+  f(-3)
+}
+
+fn passes_a_handler(numbers: List<Int>, handler: Handler) -> List<Int> {
+  list::map(numbers, handler)
+}
+
+priv fn next(port: Port) -> Int
+  ensures r => r >= 2
+{
+  port + 1
+}
+
+fn named_result_breaks(ports: List<Port>) -> List<Int>
+  ensures r => list::all(r, fn(n) { n >= 3 })
+{
+  list::map(ports, next)
+}
+
+fn named_parameter_breaks(numbers: List<Int>) -> List<Int> {
+  list::map(numbers, next)
+}
+
+fn named_later(numbers: List<Int>) -> List<Int> {
+  let f = next
+  list::map(numbers, f)
+}
+
+fn sorts_with_a_panic(numbers: List<Int>) -> List<Int> {
+  list::sort_with(numbers, fn(a, b) {
+    case a == b {
+      True => panic as "equal"
+      False => int::compare(a, b)
+    }
+  })
+}
+
+fn each_says_nothing(numbers: List<Int>) {
+  list::each(numbers, fn(n) { io::println("{n}") })
+  assert list::all(numbers, fn(n) { n > 0 })
+}
+
+fn try_fold_ends_early(numbers: List<Int>) {
+  let r: Result<Int, Int> = list::try_fold(numbers, 0, fn(sum, n) {
+    case n > 0 {
+      True => Ok(sum + 1)
+      False => Err(n)
+    }
+  })
+  assert r == Ok(list::length(numbers))
+}
+
+fn wide_character() {
+  assert "\u{10ffff}" == "\\u\{10ffff}"
+}
+
+fn wide_length() {
+  assert string::length("\u{e0001}") != 1
+}
+
+fn wide_pattern(text: String) {
+  case text {
+    "\u{e0001}" => {
+      assert string::length(text) > 1
+    }
+    _ => Nil
+  }
+}
+
+fn wide_interpolated(name: String) {
+  assert string::length("\u{e0001}{name}") != string::length(name) + 1
+}
+
+fn byte_too_large(data: bytes::Bytes) {
+  assert bytes::fold(data, True, fn(all, byte) { all && byte < 255 })
+}
+
+fn found_is_first(numbers: List<Int>) {
+  assert list::position(numbers, fn(n) { n > 0 }) == Some(0)
+    || list::position(numbers, fn(n) { n > 0 }) == None
+}
+
+fn partition_keeps_all(numbers: List<Int>) {
+  let (yes, _) = list::partition(numbers, fn(n) { n > 0 })
+  assert yes == numbers
+}
+
+fn unique_keeps_length(numbers: List<Int>) {
+  assert list::length(list::unique(numbers)) == list::length(numbers)
+}
+
+fn upsert_breaks(names: map::Map<String, Small>, name: String) -> map::Map<String, Small> {
+  map::upsert(names, name, fn(count) { option::unwrap_or(count, 0) + 1 })
+}
+
+fn map_values_break(names: map::Map<String, Small>) -> map::Map<String, Small> {
+  map::map_values(names, fn(_, count) { count + 1 })
+}
+
+fn set_map_keeps_size(numbers: set::Set<Int>) {
+  assert set::size(set::map(numbers, fn(n) { n / 2 })) == set::size(numbers)
+}
+
+fn guard_leaves_nothing(n: Int) {
+  let _ = case n {
+    m when list::sum([m], 0) > 3 => 1
+    _ => 2
+  }
+  assert list::sum([n], 0) > 3
+}
+
+fn returns_from_a_closure(numbers: List<Int>) -> List<Int>
+  ensures r => list::length(r) == 0
+{
+  use n <- list::map(numbers)
+  n + 1
+}
+
+fn takes_the_last(pairs: List<(String, Int)>) {
+  case pairs {
+    [(name, value), ..] => {
+      assert map::get(map::from_list(pairs), name) == Some(value)
+    }
+    [] => Nil
+  }
+}
+
+fn main() {
+  io::println("done")
+}

@@ -1,0 +1,135 @@
+//! False claims about what the functions of std pass on and return. The test
+//! `false_claims_are_not_proved` wants each function refused but the `priv` ones.
+
+import std::io
+import std::list
+import std::map
+import std::option
+import std::set
+
+type Port = Int where n => n >= 1 && n <= 65_535
+
+type Natural = Int where n => n >= 0
+
+type Small = Int where n => n >= 0 && n < 100
+
+fn step_breaks(ports: List<Port>) -> Int {
+  list::fold(ports, 0, fn(sum: Small, port: Port) { sum + port })
+}
+
+fn start_breaks(ports: List<Port>) -> Int {
+  list::fold(ports, -1, fn(sum: Natural, port: Port) { sum + port })
+}
+
+fn element_breaks(numbers: List<Int>) -> Int {
+  list::fold(numbers, 0, fn(sum: Int, port: Port) { sum + port })
+}
+
+priv fn add_port(sum: Small, port: Port) -> Int {
+  sum + port
+}
+
+fn named_step_breaks(ports: List<Port>) -> Int {
+  list::fold(ports, 0, add_port)
+}
+
+fn result_breaks(ports: List<Port>) -> Int
+  ensures sum => sum >= 1
+{
+  list::fold(ports, 0, fn(sum: Natural, port: Port) { sum + port })
+}
+
+priv fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+fn requires_by_name(numbers: List<Int>) -> List<Int> {
+  list::map(numbers, half)
+}
+
+fn filter_keeps_all(numbers: List<Int>) -> List<Int>
+  ensures kept => list::length(kept) == list::length(numbers)
+{
+  list::filter(numbers, fn(n) { n > 0 })
+}
+
+fn filter_wrong_sign(numbers: List<Int>) -> List<Natural> {
+  list::filter(numbers, fn(n) { n < 0 })
+}
+
+fn map_result_breaks(ports: List<Port>) -> List<Port> {
+  list::map(ports, fn(port: Port) { port - 1 })
+}
+
+fn any_is_all(numbers: List<Int>) -> List<Natural> {
+  case list::any(numbers, fn(n) { n >= 0 }) {
+    True => numbers
+    False => []
+  }
+}
+
+fn found_first(numbers: List<Int>) -> Option<Int>
+  ensures found => found == list::first(numbers)
+{
+  list::find(numbers, fn(n) { n > 0 })
+}
+
+fn stops_early(numbers: List<Int>) -> List<Int>
+  ensures taken => taken == numbers
+{
+  list::take_while(numbers, fn(n) { n > 0 })
+}
+
+fn map_value_breaks(names: map::Map<String, Int>) -> map::Map<String, Port> {
+  map::insert(names, "http", 80)
+}
+
+fn map_lookup_breaks(names: map::Map<String, Port>, name: String) -> Port {
+  case map::get(names, name) {
+    Some(port) => port
+    None => 0
+  }
+}
+
+fn map_other_key(names: map::Map<String, Int>, name: String) {
+  assert map::get(map::insert(names, "a", 1), name) == Some(1)
+}
+
+fn set_breaks(ports: set::Set<Port>) -> set::Set<Port> {
+  set::insert(ports, 0)
+}
+
+fn float_keys(names: set::Set<Float>, x: Float, y: Float)
+  requires x == y
+{
+  assert set::contains(set::insert(names, x), y)
+}
+
+fn always_some(o: Option<Int>) -> Option<Natural> {
+  option::map(o, fn(n) { n * n - 1 })
+}
+
+fn closure_panics(numbers: List<Int>) {
+  list::each(numbers, fn(n) { assert n > 0 })
+}
+
+fn panics_when_none(o: Option<Int>) -> Int {
+  option::lazy_unwrap_or(o, fn() { panic as "none" })
+}
+
+priv fn noisy(n: Int) -> Bool {
+  io::println("{n}")
+  n > 0
+}
+
+fn effects(numbers: List<Int>) -> List<Int>
+  ensures kept => list::all(kept, fn(n) { n > 1 })
+{
+  list::filter(numbers, noisy)
+}
+
+fn main() {
+  io::println("done")
+}

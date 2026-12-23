@@ -104,6 +104,14 @@ pub(crate) fn int(value: i128) -> String {
     }
 }
 
+/// Whether a string literal can hold `c`: SMT-LIB's characters end at
+/// U+2FFFF, and the solver reads an escape past it as the characters that
+/// write it.
+#[must_use]
+pub(crate) fn is_char(c: char) -> bool {
+    u32::from(c) <= 0x2_ffff
+}
+
 /// A string literal of SMT-LIB 2.6: printable ASCII as it is, `"` doubled,
 /// and every other character, `\` included, as `\u{…}`.
 #[must_use]

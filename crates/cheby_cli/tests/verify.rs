@@ -281,53 +281,9 @@ fn a_named_solver_is_checked_and_proves() {
     );
 }
 
-/// The pinned Z3: `CHEBY_Z3` when the test run has it, or the one that
-/// `cheby verify` fetches into a cache under the target directory, shared
-/// by every test. `None`, with a message, when neither works, and a failure
-/// under `CI`, which would otherwise be green with nothing proved.
-// @decisions: D-2890
+/// The pinned Z3, or `None` where there is none.
 fn real_z3() -> Option<String> {
-    if let Some(named) = std::env::var_os("CHEBY_Z3") {
-        return Some(named.to_string_lossy().into_owned());
-    }
-    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-verify-z3-cache");
-    let find = || {
-        let solvers = cache.join("v1/solver");
-        let mut found: Vec<_> = std::fs::read_dir(&solvers)
-            .ok()?
-            .filter_map(Result::ok)
-            .map(|entry| {
-                entry
-                    .path()
-                    .join(format!("z3{}", std::env::consts::EXE_SUFFIX))
-            })
-            .filter(|path| path.is_file())
-            .collect();
-        found.sort();
-        found.pop().map(|path| path.display().to_string())
-    };
-    if let Some(found) = find() {
-        return Some(found);
-    }
-    // A run with a module to prove fetches the solver.
-    let package = Package::new("\n[verify]\nmodules = [\"app::billing\"]\n", BILLING);
-    let mut cmd = Command::new(CHEBY);
-    cmd.args(["--color=never", "verify"])
-        .current_dir(package.path())
-        .env(CACHE_ENV, &cache)
-        .env_remove("CHEBY_Z3");
-    let out = process::run(cmd, None, TIMEOUT).unwrap();
-    let found = find();
-    if found.is_none() {
-        let why = format!(
-            "no Z3 to prove with: set CHEBY_Z3, or let `cheby verify` fetch it: {}",
-            out.stderr
-        );
-        let ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty() && v != "false");
-        assert!(!ci, "{why}");
-        eprintln!("skipped: {why}");
-    }
-    found
+    cheby_test_support::z3::real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR"))
 }
 
 /// A package `app` whose modules are `files`, each a path under `src/` and
@@ -518,8 +474,9 @@ fn main() {
 
 /// A measure that does not shrink is disproved, a function that a contract
 /// calls must terminate, and a function with a `requires` clause cannot be
-/// a value (D-2350, D-2351, D-2543, D-2851).
-// @decisions: D-2350, D-2351, D-2543, D-2851
+/// a value, not even for `list::map` (D-2350, D-2351, D-2543, D-2851,
+/// D-2943).
+// @decisions: D-2350, D-2351, D-2543, D-2851, D-2943
 #[test]
 fn termination_and_function_values_follow_the_rules_of_verified_modules() {
     let main = "//! Rules.

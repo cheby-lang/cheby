@@ -71,6 +71,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("single", TOOLCHAIN),
     ("sql_fixture", TOOLCHAIN),
     ("std_cache", TOOLCHAIN),
+    ("std_models", TOOLCHAIN),
     ("temp_root", TOOLCHAIN),
     ("test_parallel", TOOLCHAIN),
     ("tls", TOOLCHAIN),
@@ -769,6 +770,9 @@ impl Rules<'_> {
                 "mir_of|clif_of|aot_001|std_base|std_lib",
             ),
             ("package(cheby_resolve)", "std_"),
+            // The prover's models pin the sources they were read against
+            // (D-2940).
+            ("package(cheby_cli)", "std_models::tests"),
         ] {
             plan.tests_of(path, scope.to_owned(), pattern.to_owned());
         }
@@ -1045,6 +1049,7 @@ mod tests {
             "(binary_id(cheby_cli::repl) & test(/(\\] lists$)/))",
             "(binary_id(cheby_cli::conformance) & test(/(\\] 003_fizzbuzz(::test)?(@.*)?$)/))",
             "(package(cheby_driver) & test(/(mir_of|clif_of|aot_001|std_base|std_lib)/))",
+            "(package(cheby_cli) & test(/(std_models::tests)/))",
             "binary_id(cheby_cli::std_cache)",
             "binary_id(cheby_fmt::corpus)",
         ] {

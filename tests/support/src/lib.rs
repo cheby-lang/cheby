@@ -8,7 +8,8 @@
 //! conformance harness (D-1025), the `@js` trials (D-2286), the HTTP fixture of the examples
 //! (D-1027), the repositories of their git dependencies (D-1889), sessions
 //! with a server (D-1892), and the language server harness's client, golden tests and
-//! diagnostics parity (D-1352, D-1348).
+//! diagnostics parity (D-1352, D-1348), and the solver of the prover's tests
+//! (D-2890).
 
 pub mod aot;
 pub mod cache;
@@ -27,6 +28,7 @@ pub mod repl;
 pub mod session;
 pub mod threads;
 pub mod ui;
+pub mod z3;
 
 use std::path::{Path, PathBuf};
 

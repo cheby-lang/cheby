@@ -1,0 +1,76 @@
+//! False claims at the strict level on native. The test
+//! `false_claims_are_not_proved` wants each function refused.
+
+import std::int
+import std::io
+import std::list
+
+type Port = Int where n => n >= 1 && n <= 65_535
+
+type Natural = Int where n => n >= 0
+
+fn absolute(n: Int) -> Int {
+  int::abs(n)
+}
+
+fn negated(n: Int) -> Int {
+  int::neg(n)
+}
+
+fn added(a: Int, b: Int) -> Int {
+  int::add(a, b)
+}
+
+fn added_by_name(numbers: List<Int>) -> Int {
+  list::fold(numbers, 0, int::add)
+}
+
+fn halves(a: Int, b: Int) -> Int
+  requires b != 0
+{
+  int::div(a, b)
+}
+
+fn divided_by_name(numbers: List<Int>) -> List<Int> {
+  list::map(numbers, fn(n) { int::rem(7, n) })
+}
+
+fn total(ports: List<Port>) -> Natural {
+  list::fold(ports, 0, fn(sum: Natural, port: Port) { sum + port })
+}
+
+fn wraps(a: Int, b: Int)
+  requires a > 0 && b > 0
+{
+  assert int::wrapping_add(a, b) > 0
+}
+
+fn checked_is_ok(a: Int, b: Int) {
+  assert int::checked_add(a, b) == Ok(a + b)
+}
+
+fn leaves_no_path(n: Int) {
+  fn odd(m: Int) -> Bool {
+    case n > 3 {
+      True => panic as "large"
+      False => m > 0
+    }
+  }
+  assert list::all([1], odd) || True
+  assert n > 3
+}
+
+fn leaves_no_path_in_a_guard(n: Int) {
+  fn odd(m: Int) -> Bool {
+    case m {
+      _ when n > 3 => panic as "large"
+      _ => True
+    }
+  }
+  assert list::any([1], odd) || True
+  assert n > 3
+}
+
+fn main() {
+  io::println("done")
+}

@@ -130,8 +130,9 @@ pub(crate) fn verify(out: Out, args: &Args) -> ExitCode {
 /// Proves the obligations of `plan`'s modules with the solver at `z3` and
 /// prints the report: the diagnostics of the obligations that are not
 /// proved, then on stdout the summary, the contracts that the proofs
-/// assumed (D-2349) and a `test` block for each counterexample that Cheby
-/// can write (D-2547).
+/// assumed (D-2349), the functions of std that the strict level assumes not
+/// to overflow (D-2544), and a `test` block for each counterexample that
+/// Cheby can write (D-2547).
 #[expect(clippy::too_many_lines, reason = "the run and its report in one place")]
 fn prove_plan(
     out: Out,
@@ -169,6 +170,7 @@ fn prove_plan(
     let mut obligations = Vec::new();
     let mut views = rustc_hash::FxHashMap::default();
     let mut functions = Vec::new();
+    let mut unchecked = std::collections::BTreeSet::new();
     for &(module, _) in modules.iter().filter(|(_, selected)| *selected) {
         for f in program
             .module_fns(module)
@@ -179,6 +181,7 @@ fn prove_plan(
             functions.push((f, stated.visited, stated.obligations.len()));
             obligations.extend(stated.obligations);
             views.extend(stated.views);
+            unchecked.extend(stated.unchecked);
         }
     }
     let jobs = std::thread::available_parallelism()
@@ -270,6 +273,12 @@ fn prove_plan(
     if !assumed.is_empty() {
         let names: Vec<String> = assumed.iter().map(|name| format!("`{name}`")).collect();
         report.push_str("assumed the contracts of ");
+        report.push_str(&names.join(", "));
+        report.push('\n');
+    }
+    if !unchecked.is_empty() {
+        let names: Vec<String> = unchecked.iter().map(|name| format!("`{name}`")).collect();
+        report.push_str("assumed that no arithmetic overflows in ");
         report.push_str(&names.join(", "));
         report.push('\n');
     }

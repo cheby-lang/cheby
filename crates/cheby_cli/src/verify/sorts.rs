@@ -4,14 +4,16 @@
 //!   integer, and at the strict level one whose operations must stay in the
 //!   type's range (D-2347).
 //! - `Bool` is SMT's `Bool`, `String` SMT's `String`, `Float` and `F32` the
-//!   IEEE sorts of their widths, and a `List` a sequence of its elements.
+//!   IEEE sorts of their widths, a `List` a sequence of its elements, and a
+//!   `Bytes` the sequence of its bytes (D-2936).
 //! - A type with constructors and a tuple are datatypes, one for each
 //!   instance with its type arguments in place, declared together where
 //!   they refer to each other.
-//! - `Map`, `Set`, `Bytes`, function types, `dyn` types, external types and
-//!   the type parameters of the function being proved are sorts the
-//!   prover knows nothing of. Their values are equal only when the
-//!   solver can show it.
+//! - `Map`, `Set`, function types, `dyn` types, external types and the type
+//!   parameters of the function being proved are sorts the prover knows
+//!   nothing of. Their values are equal only when the solver can show it.
+//!   What a `Map` and a `Set` hold is said by unknown functions of the value
+//!   (`encode/models.rs`).
 
 use std::fmt::Write as _;
 
@@ -46,7 +48,7 @@ pub(crate) enum SortKind {
     Float {
         double: bool,
     },
-    /// A `List` of the type.
+    /// A `List` of the type, or a `Bytes`, a sequence of `U8`.
     Seq(Ty),
     /// A datatype: a type with constructors, or a tuple.
     Adt(Vec<CtorSort>),
@@ -251,8 +253,12 @@ impl<'p> Sorts<'p> {
                         "(_ FloatingPoint 8 24)".to_owned(),
                         SortKind::Float { double: false },
                     )
-                } else if def == builtin::LIST {
-                    let elem = args.first().copied().unwrap_or(Ty::ERROR);
+                } else if def == builtin::LIST || def == builtin::BYTES {
+                    let elem = if def == builtin::BYTES {
+                        program.types().named(builtin::U8, [])
+                    } else {
+                        args.first().copied().unwrap_or(Ty::ERROR)
+                    };
                     let inner = self.index(elem)?;
                     let inner_smt = self
                         .infos
