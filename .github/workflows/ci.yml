@@ -80,6 +80,8 @@
 # - `std-tests`: checks and runs the standard library's own tests, one module
 #   at a time (D-479, D-542). Every std module builds and every test passes,
 #   so a failure fails CI. A warning in a std module fails it too (D-1955).
+#   It then proves std's own pairs and compares them with
+#   `std/cheby.proofs`, which every build relies on (D-2579, D-3043).
 # - `rc-naive`: the UI tests (under nextest's `ci` profile, D-1558, with
 #   their report rendered as `junit-rc-naive.html`, D-1559) and the
 #   standard library's tests under M1's
@@ -127,14 +129,14 @@
 #   cfg.
 # - The C compiler: `cheby_cli` links mimalloc as its global allocator
 #   (D-890), which libmimalloc-sys compiles from C during the build, as
-#   C++17 under MSVC. Every job that builds `cheby_cli` (`test`, `rc-naive`,
-#   `js`, `browsers`, `examples`, `bench`, `bench-gate` and `sanitize-cfg`) first runs
-#   `.github/actions/c-compiler`. It
+#   C++17 under MSVC. Every job that builds `cheby_cli` (`test`, `std-tests`,
+#   `rc-naive`, `js`, `browsers`, `examples`, `bench`, `bench-gate` and
+#   `sanitize-cfg`) first runs `.github/actions/c-compiler`. It
 #   installs nothing: it names the image's compiler (gcc on Ubuntu, Xcode's
 #   clang on macOS, MSVC's `cl.exe` for the runner's architecture on
 #   Windows, found through vswhere as the `cc` crate finds it) and fails
-#   before the build when there is none. `fmt`, `cross-check` and
-#   `std-tests` build no `cheby_cli`.
+#   before the build when there is none. `fmt` and `cross-check` build no
+#   `cheby_cli`.
 
 name: CI
 
@@ -379,12 +381,17 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
       - name: Run the standard library's tests
         run: cargo xtask test-std
       # Std's release code: inlined and optimized, its masks inferred over it
       # (design T16).
       - name: Run the standard library's tests in the release profile
         run: cargo xtask test-std --release
+      # The pairs that std ships as proved, from an empty cache and with the
+      # Z3 that `cheby verify` fetches (D-2579, D-3043).
+      - name: Prove the standard library's pairs
+        run: cargo xtask verify-std --check
 
   rc-naive:
     runs-on: ubuntu-24.04
