@@ -21,7 +21,7 @@ Rank 1 is the next thing to start. Within a group, a lower rank goes first. Size
 | 2    | A Lean 4 model of the language, the sequential core first                              | Verification | XL   | Done, D-2360 | M6's features logged | 1.0 waits for its proofs (D-2362), which are M7's exit; it starts when the sessions on capabilities and `std::json` are logged (D-2489); `formal/` does not exist yet    |
 | 3    | Contracts: `requires`, `ensures` and `invariant`, checked in every build               | Language     | M    | Done, D-2328 | Nothing              | Gates 1.0 and is built in M6 (D-2468, D-2535); checked in every build, with proved checks left out (D-2531, D-2536); std's argument conditions become contracts (D-2341) |
 | 4    | Decide `memo::fix` with this year's Advent of Code cases                               | Std          | S    | Yes          | Nothing              | The note said "reconsider after AoC 2026"; the evidence is fresh now                                                                                                     |
-| 5    | Playground and learning track: their open items and a test in CI                       | Ecosystem    | L    | Done, D-2447 | Nothing              | Built in `cheby-lang/playground` (D-2460), with a track of 61 exercises (D-2461); the cheapest way to try Cheby                                                          |
+| 5    | Playground and learning track: their open items and a test in CI                       | Ecosystem    | L    | Done, D-2447 | Nothing              | Built in `cheby-lang/playground` (D-2460), with a track of 64 exercises (D-2461, D-3014); the cheapest way to try Cheby                                                  |
 
 ## Next
 

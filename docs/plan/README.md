@@ -925,6 +925,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-2980 | H6: a `// @decisions:` line above a `test(` in `runtime-js/tests/` names what it pins, for coverage |
 | D-2981 | H6: `xtask coverage` fails on a gap, and `tests/coverage-gaps.toml` names the package that each open one waits for |
 | D-2982 | H6: the checks of a constant's type use a work list, so a type that grows as it unfolds no longer crashes the compiler |
+| D-3010 | F25: the playground's package has its `cheby.toml`, in a tab, and the capability check reads it |
+| D-3011 | F25: the page offers the line that an E0086 or E0087 asks for, and writes it by itself only for packages from before |
+| D-3012 | F25: a program that needs what a browser lacks runs on the page, after a note that says what is missing |
+| D-3013 | F25: `cargo xtask check-playground` type-checks the playground's compiler for `wasm32-wasip1`, nightly |
+| D-3014 | F25: three exercises on contracts, refined aliases and capabilities, and the code of every lesson is tested |
+| D-3015 | F25: during a milestone the playground pins a pushed commit of its branch |
 
 ## Open questions
 

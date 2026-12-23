@@ -4417,8 +4417,8 @@ Open:
 - Highlighting in the site's editor: the spike uses a mode with the keywords of tree-sitter-cheby's queries. tree-sitter-cheby through `web-tree-sitter`, or a Lezer grammar, would follow the grammar (D-2449).
 - The tutorial: its lessons, its exercises and how an exercise is checked, such as by `cheby test` in the browser.
 - A smaller module: leaving the JIT and the native runtime out of the browser's build, and caching the module and the records in the browser (D-2452).
-- A test of the playground in CI, in Node and in the browsers of `tests/browser`.
-- What a program that uses `std::process`, files or sockets does in the browser. In the spike it fails when it runs, and the page offers no example that needs them (D-2456).
+- ~~A test of the playground in CI, in Node and in the browsers of `tests/browser`.~~ Done: the playground's CI drives Chromium. Node, Firefox and WebKit are open in the session of F25 (D-3014).
+- ~~What a program that uses `std::process`, files or sockets does in the browser. In the spike it fails when it runs, and the page offers no example that needs them (D-2456).~~ → D-3012
 - Constant evaluation in `cheby check` and the language server of the browser's compiler, and folding constants in its release builds (D-2455).
 - ~~Limits of constant evaluation that the browser's compiler enforces itself, such as a step count in the program that evaluates, in place of the page's restart (D-2455).~~ → D-2458
 
@@ -4947,7 +4947,7 @@ Goal: bring M6's features to the playground (D-2447, D-2460) before 1.0, as the 
 
 Open:
 
-- How the playground's package meets the capability check: every capability, as a single file and the REPL have (D-2500), or a set that the page declares (F25).
+- ~~How the playground's package meets the capability check: every capability, as a single file and the REPL have (D-2500), or a set that the page declares (F25).~~ → D-3010 to D-3012
 - `cheby verify` in the browser, through a WebAssembly build of Z3, after F14.
 
 Plan: F25 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. Tree-sitter: no change. No new diagnostic code.
@@ -5524,3 +5524,21 @@ Open:
 - 13 decisions wait in `tests/coverage-gaps.toml`: D-2475, D-2477, D-2569 and D-2570 for L5, D-2476 for L6, D-2491 for L7, D-2479 for W10, D-2480 for D4, D-2481 for D6, D-2577 for F19, D-2578 and D-2579 for F20, and D-2672 for F22.
 
 Plan: H6 in `docs/plan/m6-v1.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §4.5. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-23: M6 wave 9, F25
+
+Goal: the playground checks, runs and teaches contracts, refined aliases and capabilities, and a change here that breaks its build is seen the next night (D-2716, D-2461, D-2447). The user was not available, so the package decided what follows.
+
+- **D-3010 The playground's package has its `cheby.toml`, and the check reads it**: The page shows the package's `cheby.toml` in a tab of the editor, saves it and shares it with the modules, and gives it to the compiler as it is. A new package declares `capabilities = []` and `targets = ["js"]`, the one target that a page runs. An example or an exercise brings its own `cheby.toml`, with that target when it names none. So `io::println` and every example run with no step more, and the capability check is the one that `cheby check` makes. Why: the page is a package of several modules (D-2447), and the check is learned by meeting it: a name, an error, a line in the manifest. Rejected: every capability, as a single file has (D-2500), where the check could be neither shown nor taught and a downloaded package would fail at home. Rejected: the capabilities that a browser gives, declared by the page out of sight, which warns with W0016 on every small program or hides the warning, and shows an error whose fix the reader cannot make. Refines D-2447.
+- **D-3011 The page offers the line that an E0086 or E0087 asks for**: The compiler of the page gives, with the diagnostics, the text of `cheby.toml` after the edit in the error's help (D-2687, D-2805), and the Output tab has a button that writes it. The page never writes it by itself, with one exception: a package saved or shared before the page had a `cheby.toml` gets the capabilities that its code needs when it is opened, since it ran before. Why: one press is no wall, and the reader sees the line that it adds. Links that people have shared must go on working, and nobody chose their manifest. Rejected: an addition without a question in every package, which would make a declaration that nobody reads. Refines D-3010.
+- **D-3012 A capability that a browser lacks is declared as any other, and the page says so before the run**: A package that declares `file-read`, `file-write`, `net-listen` or `process` compiles and runs on the page. A note before its output names what a browser does not have, and the calls give the error for which `io::is_unsupported` is `True` (D-2274). For `net-connect` the note says that only web servers that let the page ask them can be reached. `env` and `foreign` work and have no note. The examples that import such modules, or declare such a capability, stay out of the page's list. Why: the program is right and only the host is not, so a compile error would teach something false, while an `Err` alone could be taken for a missing file. Refines D-2274.
+- **D-3013 `cargo xtask check-playground` type-checks the playground's compiler every night**: The command lays out the playground's `compiler/` and `vendor/` with this checkout in the place of its submodule, under `target/check-playground`, and runs `cargo check` on the library for `wasm32-wasip1`. It takes the playground from `--playground`, from a sibling `../playground`, or from GitHub. A job of `nightly.yml` runs it against the playground's `main`. Why: M6 broke the playground's build with one new field of `BuildOptions`, and no build here compiles for `wasm32-wasip1` or uses the crates as the playground does. A check costs no code generation. Rejected: a job of `ci.yml`, since a changed interface needs a change in the other repository after it, and `main` would be red until then. Rejected: `cargo check` of the workspace for that target, which fails in `region` and `cranelift-jit` without the copies that the playground patches in, and would not see a changed interface. Refines D-2460.
+- **D-3014 The track teaches contracts, refined aliases and capabilities, and its lessons' code is tested**: Three concept exercises join the track: `fogholm-ferry` on contracts, `lantern-parade` on refined aliases and `customs-house` on capabilities, whose learner edits `cheby.toml`. An exercise's `cheby.toml` has a tab when the learner edits it or when it declares a capability. `track/verify.mjs` also formats and tests every `cheby` block of the lessons, instructions and hints, each as a single file. Why: M6 broke five exercises and the code in the lessons of three of them, which nothing compiled. `cheby verify` has one sentence in the lesson on contracts, since it does not run in a browser (D-2716). Refines D-2461.
+- **D-3015 During a milestone the playground pins a pushed commit of its branch**: F25 pins the newest commit of `m6` on GitHub and the grammar at its `tests/tree-sitter-cheby.rev`. When M6 is on `main`, the pin moves to that commit of `main`, before the playground's branch is merged. Why: a submodule can only name a commit that GitHub has, and the site on `main` must not depend on a branch that is deleted. Refines D-2460
+.
+Open:
+
+- A run of the playground's tests in Firefox and WebKit, and of its module in Node (D-2447's session): its CI drives Chromium only.
+- `cheby verify` in the browser, through a WebAssembly build of Z3 (D-2716).
+
+Plan: F25 in `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
