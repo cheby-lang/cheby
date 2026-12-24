@@ -62,7 +62,7 @@ A file under the `src/` directory of a package is a module of that package and i
 
 `cheby explain` prints the long explanation of a diagnostic code such as `E0012`, with examples and fixes ([§13.8](#138-diagnostics-and-warnings)) (D-420).
 
-`cheby guide` prints the guide for coding agents to standard output: what differs in Cheby from the languages a language model has seen, small programs, one of them with property tests, and the commands that answer a question, such as `cheby check --fix` and `cheby doc <path>`. `cheby new` writes the same text as `AGENTS.md`. The guide's text is informative, and it changes with the toolchain (D-1952, D-1982).
+`cheby guide` prints the guide for coding agents to standard output: what differs in Cheby from the languages a language model has seen, small programs, one of them with property tests and one whose contracts `cheby verify` proves, and the commands that answer a question, such as `cheby check --fix` and `cheby doc <path>`. `cheby new` writes the same text as `AGENTS.md`. The guide's text is informative, and it changes with the toolchain (D-1952, D-1982, D-2673, D-3080).
 
 `cheby completions <shell>` prints to standard output a script that turns completion of the `cheby` command on in `bash`, `elvish`, `fish`, `powershell` or `zsh`. The script holds no list of commands: it asks `cheby` for the candidates each time. A shell should therefore run the command and source its output when it starts, and keep no copy, since the script and the way it asks are not specified and change with the toolchain (D-1958).
 
@@ -873,7 +873,7 @@ The panics that a value causes are these (D-2548):
 
 The panics about scopes, joined fibers and foreign functions are not among them.
 
-A proof reads a call as an unknown value that meets the callee's `ensures` clauses. A call cannot change a value that its caller holds (D-017), so this holds whether or not the callee has effects, and code that reads files or talks to fibers is verified like any other (D-2346).
+A proof reads a call as an unknown value that meets the callee's `ensures` clauses. Where the callee has no effects and is shown to terminate, the proof reads its body as well, as in a contract ([§13.14.4](#13144-functions-in-contracts)) (D-2845). A call cannot change a value that its caller holds (D-017), so this holds whether or not the callee has effects, and code that reads files or talks to fibers is verified like any other (D-2346).
 
 ### 13.14.2 Verified modules and assumptions
 

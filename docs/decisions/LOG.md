@@ -5765,7 +5765,23 @@ Open:
 - The law of `Compare` does not say that the order is transitive, so a `compare` that always answers `Equal` meets it. Std's changes never make one, since each replaces one arm.
 - `--mutate` tries no change of a clause. A `requires` clause that is stronger than the body needs is not found.
 - What a change does to the effects of a function, such as a line that is not printed, no contract can say, and the changes of such code are proved.
-- `docs/guide/agents.md` has no section on contracts yet: F24 writes it.
+- ~~`docs/guide/agents.md` has no section on contracts yet: F24 writes it.~~ Done: D-3080.
 - The slow sort of D-3048 on Node stays as it is. Four shapes of `list::compare` that keep the recursion which the proof needs were timed in a package of their own, and none was faster than the others beyond the noise of a busy machine. The package did not show the slowdown itself.
 
 Plan: F22 in `docs/plan/m6-v1.md`, the decision table of `docs/plan/README.md`, `docs/plan/testing.md` and `architecture.md`. Spec: §13.14.2, §13.14.6 and §13.14.7. `docs/guide/trust.md`. New diagnostic codes: E0093 and E0094. Tree-sitter: no change.
+
+## 2026-12-24: M6 wave 9, F24
+
+Goal: the guide teaches contracts and `cheby verify` in one short section, whose rules are the mistakes a newcomer makes. The user delegated the choices.
+
+- **D-3080 What the guide says of contracts**: `docs/guide/agents.md` has the section "Contracts and `cheby verify`": which form to choose, one module that verifies, what is written wrong first, what the prover knows of a call, the `[verify]` table and `cheby.proofs`, a table from each answer to an action, `--mutate`, and the three ways of D-2673 never to get a pass, each with what to do instead. The rules were chosen by writing about 40 small packages from the guide as it was and keeping the mistakes that came up. For the rest it names `cheby explain` and `trust.md` by the repository's address, since the guide stands in packages that have no `docs/`. Why: the section is read whole each time, so it holds what goes wrong and not the whole of §13.14. Rejected: a page of its own that the guide links to, which an agent in a package cannot open; printing `trust.md` with `cheby guide` (D-2968). Extends D-2673.
+- **D-3081 The guide's contracts are proved in its test**: `tests/guide.rs` puts each block that has a clause or an invariant into a package as its one verified module and runs `cheby verify --mutate`, which must exit with status 0 and must have tried a change. Why: a guide that shows a contract which does not verify, or a weak one, teaches the mistake. Rejected: `cheby verify` alone, which passes a weak contract. Extends D-1952.
+- **D-3082 The guide has a section on interfaces and JSON**: One module shows an interface whose function names its parameter (D-2572), a type that meets it, a decoder and a `to_json`. Why: the guide did not mention interfaces or `std::json`, and `impl` and derived encoders are habits from other languages. Extends D-1952.
+- **D-3083 The spec says when a proof reads a body**: §13.14.1 and the page of E0091 said that a call is read through the callee's `ensures` clauses alone. They now say that the body of an effect-free callee that is shown to terminate is read too, as D-2845 decided and the prover does. Why: the guide must say when a helper needs an `ensures` clause, and the two texts gave a wrong answer. Refines D-2346.
+
+Open:
+
+- A fact about every element of a list is not proved of `rest` in `[first, ..rest]`, whether it comes from `list::all` or from a type such as `List<Natural>`. Z3 uses up its steps on the `seq.extract` under the quantifier, also with a pattern and with the elements of `rest` related to those of the list. So `fn tail(xs: List<Natural>) -> List<Natural>` is not proved. The guide teaches a recursive predicate until the encoding changes.
+- An insertion into a sorted list whose order is a recursive predicate runs into the time limit of 60 seconds, not the limit of steps, and the note calls it a fault of the solver.
+
+Plan: the decision table of `docs/plan/README.md`. Spec: §13.2 and §13.14.1. `docs/diagnostics/E0091.md`. No new diagnostic code. Tree-sitter: no change.
