@@ -972,33 +972,21 @@ mod tests {
         assert_eq!(registered.len(), 32);
     }
 
-    /// `std::heap`'s kernels have the C signatures of their `@external`
-    /// declarations in `std/heap.cheby`, and none is `@std_context`: they
-    /// call `compare` back through `callback::call`, as
-    /// `list::sort_with`'s kernel does (D-1613, D-526). The updates a direct
-    /// call reaches are intrinsics, which have no kernel (D-693).
+    /// Every binding of `std::heap` is an intrinsic: a heap's updates call
+    /// `compare` from generated code, so no kernel is registered for one
+    /// (D-693, D-1787, D-3115).
     #[test]
-    fn heap_kernels_match_their_declarations() {
+    fn heap_declares_only_intrinsics() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
         let source = std::fs::read_to_string(root.join("heap.cheby")).unwrap();
-        let mut declared = BTreeMap::new();
-        for (symbol, context, signature) in kernel_declarations(&source) {
-            if sym::INTRINSICS.contains(&symbol.as_str()) {
-                continue;
-            }
-            assert!(!context, "{symbol} is `@std_context`");
+        let declared = kernel_declarations(&source);
+        assert_eq!(declared.len(), 4);
+        for (symbol, _, _) in declared {
             assert!(
-                declared.insert(symbol.clone(), signature).is_none(),
-                "{symbol} is declared twice"
+                sym::INTRINSICS.contains(&symbol.as_str()),
+                "{symbol} is a kernel"
             );
         }
-        let registered: BTreeMap<String, (Vec<&'static str>, &'static str)> =
-            list::heap_signatures()
-                .into_iter()
-                .map(|(name, params, result)| (name.to_owned(), (params.to_vec(), result)))
-                .collect();
-        assert_eq!(registered, declared);
-        assert_eq!(registered.len(), 4);
     }
 
     /// `std::bigint`'s kernels have the C signatures of their `@external`

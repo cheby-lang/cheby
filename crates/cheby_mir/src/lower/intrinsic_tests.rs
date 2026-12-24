@@ -357,7 +357,7 @@ fn intrinsic_table() {
         Some(Intrinsic::ListSortWith)
     );
     // The kernel a direct call no longer reaches is no intrinsic.
-    assert_eq!(Intrinsic::from_symbol("cheby_list_sort_with"), None);
+    assert_eq!(Intrinsic::from_symbol("cheby_list_append"), None);
     assert_eq!(
         Intrinsic::from_symbol("cheby_rt_std_list_push"),
         Some(Intrinsic::ListPush)

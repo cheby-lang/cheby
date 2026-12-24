@@ -1,10 +1,9 @@
 //! The steps of a direct call of `std::heap`'s updates and of
 //! `heap::to_list`, whose comparison generated code calls.
 //!
-//! The kernels of this module's parent call `compare` back through a
-//! trampoline from Rust (D-526) unless it is built in. The std intrinsics
-//! that replace them at a call (`cheby_mir`'s `lower/intrinsic.rs`) run
-//! D-1613's sifts in steps instead, and call `compare` themselves:
+//! The std intrinsics that `std/heap.cheby` binds (`cheby_mir`'s
+//! `lower/intrinsic.rs`) run D-1613's sifts in steps, and call `compare`
+//! themselves (D-1787):
 //!
 //! ```text
 //! slot = heap_slot()                        // a stack slot for a [`Steps`]
@@ -18,7 +17,7 @@
 //! ```
 //!
 //! `heap_pop` and `heap_heapify` start the same way. A start does the
-//! kernel's work up to its sift and takes the list over as the kernel's
+//! update's work up to its sift and takes the list over as the
 //! wrapper would leave it: the list it returns is the argument itself at
 //! count one, updated in place, or a new root sharing the argument's tree,
 //! which the first write under a shared node copies a path of. Generated
@@ -28,14 +27,14 @@
 //! hold nothing of their own. When the element type's `compare` is built
 //! in, the start sifts natively and the first step returns 0.
 //!
-//! `heap::to_list` pops a scratch copy, as the kernel does. Its state is a
+//! `heap::to_list` pops a scratch copy. Its state is a
 //! `Bytes` object, like a sort's (`list/steps.rs`), with the copy and the
 //! popped elements, borrowed from the list the finish is given.
 //!
 //! Each step's answer is the tag of the `Order` that `compare` returned
 //! (0 `Less`, 1 `Equal`, 2 `Greater`): `before` holds when it is the
 //! heap's direction's. The sifts below ask for the comparisons in the
-//! order of the kernel's [`sift_up`] and [`sift_down`], so a `compare`
+//! order of [`sift_up`] and [`sift_down`], so a `compare`
 //! that is not a consistent order gives the same heap and sees the same
 //! calls.
 
@@ -57,7 +56,7 @@ fn direction(max: bool) -> i64 {
     if max { 2 } else { 0 }
 }
 
-/// D-1613's sift-up, stopped at a comparison: the kernel's [`sift_up`]
+/// D-1613's sift-up, stopped at a comparison: [`sift_up`]
 /// with its loop turned inside out.
 #[derive(Clone, Copy, Debug)]
 struct Up<P> {
@@ -102,7 +101,7 @@ impl<P: Copy> Up<P> {
     }
 }
 
-/// D-1613's sift-down, stopped at a comparison: the kernel's
+/// D-1613's sift-down, stopped at a comparison:
 /// [`sift_down`] with its loop turned inside out.
 #[derive(Clone, Copy, Debug)]
 struct Down<P> {
@@ -297,7 +296,7 @@ impl Array {
     /// Takes the list over for generated code: returns it, owned, and
     /// keeps borrowing it. A root this array made is given away; the
     /// argument's root gets a reference.
-    fn detach(&mut self) -> Word {
+    pub(super) fn detach(&mut self) -> Word {
         let word = self.root.word();
         if !self.owned {
             dup_word(word);
@@ -573,7 +572,7 @@ impl Steps {
     }
 }
 
-/// The header of `heap::to_list`'s state: the kernel's pops of a scratch
+/// The header of `heap::to_list`'s state: the pops of a scratch
 /// copy, stopped at a comparison. The copy's `n` words and the popped
 /// elements' `n` follow it.
 #[repr(C)]

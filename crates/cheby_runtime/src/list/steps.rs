@@ -1,12 +1,11 @@
 //! The steps of a direct `list::sort_with` and `heap::to_list`, whose
 //! comparison generated code calls.
 //!
-//! The kernels `cheby_list_sort_with` (D-1448) and `cheby_heap_sys_to_list`
-//! (D-1613) call their comparison back through a trampoline from Rust
-//! (D-526). The std intrinsics that replace them at a call
-//! (`cheby_mir`'s `lower/intrinsic.rs`) run the same algorithm in steps
-//! instead, and call the comparison themselves, as an ordinary call that
-//! the release profile can clone and inline (D-1780):
+//! The std intrinsics that `list::sort_with` (D-1448) and
+//! `heap::to_list` (D-1613) bind (`cheby_mir`'s `lower/intrinsic.rs`) run
+//! their algorithm in steps and call the comparison themselves, as an
+//! ordinary call that the release profile can clone and inline (D-1780,
+//! D-1787):
 //!
 //! ```text
 //! st = start(xs)                  // SortStart or HeapListStart
@@ -22,7 +21,7 @@
 //! `Less`, 1 `Equal`, 2 `Greater`), and runs the algorithm up to its next
 //! comparison: it returns the address of the two elements to compare, the
 //! state's [`Pair`], or 0 once the algorithm is done. The elements and the
-//! order of the comparisons are the kernels', so every comparison, even one
+//! order of the comparisons are fixed, so every comparison, even one
 //! that is not a consistent order, gives the same result and sees the same
 //! calls.
 //!
@@ -34,7 +33,7 @@
 //! hold the elements of `xs` borrowed: `xs` is an argument of the step
 //! that finishes, so generated code holds it until then. A sort of fewer
 //! than two elements has no object: its state is [`NOTHING`], and the
-//! finish returns `xs` itself, as the kernel does.
+//! finish returns `xs` itself.
 
 use super::heap;
 use super::node::{Root, drop_word, dup_word, register};
@@ -215,7 +214,7 @@ pub unsafe extern "C" fn cheby_rt_sort_start(ctx: *mut ExecCtx, xs: u64) -> u64 
 impl Sort {
     /// Takes the answer to the pending comparison, if any, and merges up
     /// to the next one: the address of the pair, or 0 when done. The
-    /// merges are the kernel's: runs of `width` in adjacent pairs, front to
+    /// merges are D-1448's: runs of `width` in adjacent pairs, front to
     /// back, a last run without a partner copied as it is, and the right
     /// run's front element taken only on `Greater`.
     fn step(&mut self, buffers: &mut [Word], tag: i64) -> Word {

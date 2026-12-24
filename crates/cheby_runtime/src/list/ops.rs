@@ -6,7 +6,9 @@
 //! by node, where it is unique (D-274, §9.3).
 
 use super::buffers;
-use super::node::{BIG_ROOT_SIZE, M, MAX_NODE_SIZE, Node, Root, View, drop_word, dup_word, empty};
+use super::node::{
+    BIG_ROOT_SIZE, Big, M, MAX_NODE_SIZE, Node, Pieces, Root, View, drop_word, dup_word,
+};
 use super::tree;
 use crate::abi::{self, Word};
 use crate::stats::{self, Event};
@@ -676,17 +678,56 @@ impl Drop for Iter {
     }
 }
 
-/// A list of the given owned elements, in order. Pushes in place, so the
-/// cost is amortized O(1) allocation per element.
+/// A list of the given owned elements, in order. Fills one leaf after the
+/// other and hands each to the tree whole, so an element costs one write
+/// and the tree changes once per leaf (D-3114). The list has no head or
+/// tail leaf: a list the runtime builds may be made static or shared
+/// without the walk that folds them into the tree.
 pub(crate) fn from_iter(items: impl IntoIterator<Item = Word>) -> Root {
-    // SAFETY: the static empty list is a live list.
-    let empty = unsafe { Root::from_word(empty()) };
-    let list = items.into_iter().fold(empty, push);
-    // A list the runtime builds may be made static or shared without the
-    // walk that folds a big root's leaves into its tree, so it leaves
-    // here with them folded.
-    if let Some(big) = list.big() {
-        buffers::settle(big);
+    let mut items = items.into_iter();
+    let (mut tree, mut len) = (None, 0_usize);
+    while let Some(first) = items.next() {
+        let leaf = leaf_of(first, &mut items);
+        len = len.saturating_add(leaf.slots());
+        tree = Some(match tree {
+            Some(tree) => tree::push_leaf(tree, leaf),
+            None => leaf,
+        });
     }
-    list
+    let view = View {
+        tree,
+        offset: 0,
+        len,
+    };
+    // A list of more than one leaf grows and shrinks through the leaves at
+    // its ends, so it starts under the root that has room for them.
+    if len > M {
+        Big::new(Pieces::of(view)).root()
+    } else {
+        Root::new(view)
+    }
+}
+
+/// A leaf of the owned `first` and what `items` has after it, up to [`M`]
+/// elements. It has room for as many as `items` promises, and grows by
+/// doubling when more come.
+fn leaf_of(first: Word, items: &mut impl Iterator<Item = Word>) -> Node {
+    let promised = items.size_hint().0.saturating_add(1);
+    let mut leaf = Node::new_leaf(promised.min(M));
+    let mut cap = leaf.cap();
+    leaf.put_elem(0, first);
+    let mut len = 1;
+    while len < M
+        && let Some(elem) = items.next()
+    {
+        if len == cap {
+            leaf.set_len(len);
+            leaf = tree::leaf_with_room(leaf, len.saturating_add(1));
+            cap = leaf.cap();
+        }
+        leaf.put_elem(len, elem);
+        len = len.saturating_add(1);
+    }
+    leaf.set_len(len);
+    leaf
 }

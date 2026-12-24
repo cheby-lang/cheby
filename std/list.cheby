@@ -1295,13 +1295,39 @@ test "max_index and min_index point at max and min" {
   assert at_max == max(xs)
 }
 
-// `sort_with` as its kernel runs it, calling `by` back from the runtime
-// (D-1448, D-526). A direct call of `sort_with` runs the same algorithm in
-// steps and calls `by` itself, so the tests below compare the two.
-
-@external(native, "cheby_list_sort_with")
-@external(js, "./list.mjs", "sort_with")
-priv fn kernel_sort_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> List<T>
+/// D-1448's merge sort in Cheby, which `sort_with` must follow call for
+/// call on every target: runs of one element, merged in adjacent pairs from
+/// the front, where the right run's front element goes first only on
+/// `Greater` (D-3115).
+priv fn test_merge_sort<T>(xs: List<T>, by: fn(T, T) -> Order) -> List<T> {
+  fn merge(a: List<T>, b: List<T>, out: List<T>) -> List<T> {
+    case a, b {
+      [], _ => append(out, b)
+      _, [] => append(out, a)
+      [x, ..more_a], [y, ..more_b] => {
+        case by(x, y) {
+          Greater => merge(a, more_b, push(out, y))
+          Less | Equal => merge(more_a, b, push(out, x))
+        }
+      }
+    }
+  }
+  fn round(runs: List<List<T>>, out: List<List<T>>) -> List<List<T>> {
+    case runs {
+      [] => out
+      [alone] => push(out, alone)
+      [a, b, ..rest] => round(rest, push(out, merge(a, b, [])))
+    }
+  }
+  fn rounds(runs: List<List<T>>) -> List<T> {
+    case runs {
+      [] => []
+      [only] => only
+      _ => rounds(round(runs, []))
+    }
+  }
+  rounds(map(xs, fn(x) { [x] }))
+}
 
 /// A comparison of `Int`s for the tests below, chosen by `kind`: in order,
 /// reversed, always `Equal`, and two that are not consistent orders.
@@ -1331,13 +1357,13 @@ priv fn test_numbers(n: Int) -> List<Int> {
   map(range(0, n), fn(i) { i * 7919 % 211 - 100 })
 }
 
-test "sort_with sorts as its kernel does for any comparison" {
+test "sort_with sorts as the merge sort in Cheby does for any comparison" {
   let sizes = [0, 1, 2, 3, 5, 31, 32, 33, 34, 100, 1000, 1025]
   each(sizes, fn(n) {
     let xs = test_numbers(n)
     each(range(0, 5), fn(kind) {
       let by = test_order(kind)
-      assert sort_with(xs, by) == kernel_sort_with(xs, by)
+      assert sort_with(xs, by) == test_merge_sort(xs, by)
     })
   })
 }
@@ -1345,6 +1371,6 @@ test "sort_with sorts as its kernel does for any comparison" {
 test "sort_with keeps equal elements in their order" {
   let tagged = map(range(0, 300), fn(i) { (i % 7, i) })
   let by_first = fn((a, _), (b, _)) { int::compare(a, b) }
-  assert sort_with(tagged, by_first) == kernel_sort_with(tagged, by_first)
-  assert sort_with(tagged, fn(_, _) { Greater }) == kernel_sort_with(tagged, fn(_, _) { Greater })
+  assert sort_with(tagged, by_first) == test_merge_sort(tagged, by_first)
+  assert sort_with(tagged, fn(_, _) { Greater }) == test_merge_sort(tagged, fn(_, _) { Greater })
 }

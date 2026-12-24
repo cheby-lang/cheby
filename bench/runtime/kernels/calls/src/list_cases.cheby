@@ -1,0 +1,44 @@
+//! The functions of `std::list`.
+
+import std::int
+import std::list
+
+import calls::timer::{Case, constant, linear}
+
+/// `n` numbers in a scrambled order.
+pub fn numbers(n: Int) -> List<Int> {
+  list::map(list::range(0, n), fn(i) { i * 7919 % 100_003 })
+}
+
+/// The last element, and the length.
+pub fn ends(xs: List<Int>) -> Int {
+  list::length(xs) + list::get_or(xs, list::length(xs) - 1, 0)
+}
+
+pub fn cases() -> List<Case> {
+  [
+    constant("list::take", fn(n) {
+      let xs = numbers(n)
+      fn(i) { list::length(list::take(xs, i % n)) }
+    }),
+    constant("list::drop", fn(n) {
+      let xs = numbers(n)
+      fn(i) { list::length(list::drop(xs, i % n)) }
+    }),
+    constant("list::split_at", fn(n) {
+      let xs = numbers(n)
+      fn(i) {
+        let (a, b) = list::split_at(xs, i % n)
+        list::length(a) * 3 + list::length(b)
+      }
+    }),
+    linear("list::unique", fn(n) {
+      let xs = numbers(n)
+      fn(_) { ends(list::unique(xs)) }
+    }),
+    linear("list::sort_with", fn(n) {
+      let xs = numbers(n)
+      fn(_) { ends(list::sort_with(xs, int::compare)) }
+    }),
+  ]
+}

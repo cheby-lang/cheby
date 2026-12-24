@@ -1,0 +1,80 @@
+//! The functions of `std::string`.
+
+import std::list
+import std::string
+
+import calls::timer::{Case, constant, linear}
+
+/// `n` words separated by spaces.
+fn sentence(n: Int) -> String {
+  string::join(list::map(list::range(0, n), fn(i) { "w{i}" }), " ")
+}
+
+/// The function `f` of a text of `n` words, whose result's end is read.
+fn texts(name: String, wrap: fn(String) -> String, f: fn(String) -> String) -> Case {
+  constant(name, fn(n) {
+    let text = wrap(sentence(n))
+    fn(i) {
+      let out = f(text)
+      case string::ends_with(out, " ") {
+        True => i % 5
+        False => 1
+      }
+    }
+  })
+}
+
+pub fn cases() -> List<Case> {
+  [
+    texts("string::trim", fn(s) { "  {s} \n" }, string::trim),
+    texts("string::trim, nothing to do", fn(s) { s }, string::trim),
+    texts("string::trim_start", fn(s) { "  {s} \n" }, string::trim_start),
+    texts("string::trim_end", fn(s) { "  {s} \n" }, string::trim_end),
+    texts("string::remove_prefix", fn(s) { s }, string::remove_prefix(_, "w0")),
+    texts("string::remove_prefix, absent", fn(s) { s }, string::remove_prefix(_, "x0")),
+    texts("string::remove_suffix", fn(s) { "{s}, end" }, string::remove_suffix(_, ", end")),
+    texts("string::remove_suffix, absent", fn(s) { s }, string::remove_suffix(_, ", end")),
+    linear("string::pad_start", fn(n) {
+      fn(_) { string::length(string::pad_start("ab", n, ".")) }
+    }),
+    linear("string::pad_end", fn(n) { fn(_) { string::length(string::pad_end("ab", n, ".")) } }),
+    linear("string::to_code_point_values", fn(n) {
+      let text = sentence(n)
+      fn(_) { list::length(string::to_code_point_values(text)) }
+    }),
+    linear("string::to_code_point_values, not ASCII", fn(n) {
+      let text = string::repeat("aé日😀", n)
+      fn(_) { list::length(string::to_code_point_values(text)) }
+    }),
+    linear("string::from_code_point_values", fn(n) {
+      let values = string::to_code_point_values(sentence(n))
+      fn(_) {
+        case string::from_code_point_values(values) {
+          Ok(text) => string::length(text)
+          Err(Nil) => 0
+        }
+      }
+    }),
+    linear("string::from_code_point_values, not ASCII", fn(n) {
+      let values = string::to_code_point_values(string::repeat("aé日😀", n))
+      fn(_) {
+        case string::from_code_point_values(values) {
+          Ok(text) => string::length(text)
+          Err(Nil) => 0
+        }
+      }
+    }),
+    linear("string::to_code_points", fn(n) {
+      let text = sentence(n)
+      fn(_) { list::length(string::to_code_points(text)) }
+    }),
+    linear("string::split", fn(n) {
+      let text = sentence(n)
+      fn(_) { list::length(string::split(text, " ")) }
+    }),
+    linear("string::words", fn(n) {
+      let text = sentence(n)
+      fn(_) { list::length(string::words(text)) }
+    }),
+  ]
+}

@@ -191,16 +191,7 @@ mod tests {
     ///   the `Some` through the fiber's control block before the call,
     ///   keeps the map's path as pointers into the map's own nodes, and
     ///   allocates nothing through `ctx` after it.
-    /// - `list/heap/mod.rs`: the comparison of a heap's updates used as
-    ///   values, over scratch buffers.
-    /// - `list/kernels.rs`: `list::sort_with` used as a value, over
-    ///   scratch buffers.
-    pub(crate) const AUDITED: &[(&str, usize)] = &[
-        ("generic/hooks.rs", 3),
-        ("hamt/kernels.rs", 1),
-        ("list/heap/mod.rs", 1),
-        ("list/kernels.rs", 1),
-    ];
+    pub(crate) const AUDITED: &[(&str, usize)] = &[("generic/hooks.rs", 3), ("hamt/kernels.rs", 1)];
 
     /// Every `.rs` file under `dir`, sorted.
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
