@@ -31,9 +31,9 @@ error[E0048]: this function takes 2 arguments but 3 arguments were supplied
 19  |   let _doubled = list::map(xs, fn(x) { x * 2 }, 3)
     |                           ^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 arguments
     |
-   ::: std/list.cheby:435:8
+   ::: std/list.cheby:438:8
     |
-435 | pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
+438 | pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
     |        --- `map` is declared here
 
 error[E0048]: this function takes 2 arguments but 1 argument was supplied
@@ -42,8 +42,8 @@ error[E0048]: this function takes 2 arguments but 1 argument was supplied
 20  |   let _none = list::map(xs)
     |                        ^^^^ expected 2 arguments
     |
-   ::: std/list.cheby:435:8
+   ::: std/list.cheby:438:8
     |
-435 | pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
+438 | pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
     |        --- `map` is declared here
 

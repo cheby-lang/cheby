@@ -88,7 +88,7 @@ pub(super) fn id_at(at: usize) -> u32 {
 }
 
 /// The layout of constructor `ctor` of type `ty` in module `module`.
-fn ctor_layout(
+pub(super) fn ctor_layout(
     module: &str,
     ty: DefId,
     ctor: DefId,

@@ -1,8 +1,8 @@
-//! The native comparison of `std::heap`'s kernels (D-1613): the built-in
+//! The native comparison of `std::heap`'s updates (D-1613): the built-in
 //! `compare` of `Int`, the sized integer types, `String` and tuples of
 //! those, recursively, decided from the element type's descriptor.
 //!
-//! The kernels receive `compare` as a closure that `std/heap.cheby` builds
+//! The updates receive `compare` as a closure that `std/heap.cheby` builds
 //! in a function bounded by `T: Compare`, which calls `Compare::compare(a,
 //! b)`. Its only capture is that bound's dictionary (plan §5.4: a
 //! closure holds its captured locals, here none, then the dictionaries its

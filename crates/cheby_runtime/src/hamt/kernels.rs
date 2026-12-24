@@ -2,20 +2,21 @@
 //! borrowed, results owned (D-187, D-455); `Int` is `i64` and `Bool` is
 //! `bool`.
 //!
-//! `insert`, `remove` and `upsert` update the collection in place when its
-//! count is exactly one: the `@external` wrapper owns that reference and
-//! drops it after the call, so the kernel changes the root, adds a
-//! reference and returns it (plan §6). Costs follow `docs/stdlib/map.md`
-//! and `set.md` (D-300): `new`, `size` and `is_empty` O(1); lookups and
-//! updates O(log n), at most 14 nodes deep; `from_list`, `keys`, `values`
-//! and `to_list` O(n).
+//! `insert`, `remove` and `pop` update the collection in place when its count is
+//! exactly one: the `@external` wrapper owns that reference and drops it
+//! after the call, so the kernel changes the root, adds a reference and
+//! returns it (plan §6). `map::upsert` has no kernel: it is a std intrinsic
+//! whose body calls the helpers `cheby_rt_map_upsert` and its two others,
+//! and the callback itself (D-3117). `from_list` and
+//! `map::has_key` are Cheby over these kernels (D-3116). Costs follow
+//! `docs/stdlib/map.md` and `set.md` (D-300): `new`, `size` and `is_empty`
+//! O(1); lookups and updates O(log n), at most 14 nodes deep; `keys`,
+//! `values` and `to_list` O(n).
 
 use super::node::{Collection, Root, drop_word, dup_word};
 use super::ops::{self, Entries, Found};
 use crate::abi::Word;
-use crate::callback;
 use crate::ctx::ExecCtx;
-use crate::entry;
 use crate::list;
 use crate::unwind::guard::{DropOnUnwind, guarded};
 use crate::values;
@@ -50,21 +51,6 @@ fn listed(root: Root, coll: Collection, f: impl FnMut((Word, Option<Word>)) -> W
     list::from_iter(Entries::new(root, coll).map(f))
 }
 
-/// Builds from a borrowed list of elements under the current seed.
-///
-/// # Safety
-///
-/// `items` is a live list whose elements `entry` accepts.
-unsafe fn from_items(
-    items: Word,
-    coll: Collection,
-    entry: impl Fn(Word) -> (Word, Option<Word>),
-) -> Word {
-    // SAFETY: forwarded from the caller; the iterator keeps the list alive.
-    let elements = unsafe { list::iter(items) };
-    ops::build(coll, entry::current_seed(), elements.map(entry)).word()
-}
-
 // ---------------------------------------------------------------------
 // `std::map`
 
@@ -72,29 +58,6 @@ unsafe fn from_items(
 #[unsafe(no_mangle)]
 pub extern "C" fn cheby_map_new() -> u64 {
     Root::empty(Collection::Map).word()
-}
-
-/// `map::from_list`: the last value wins for a repeated key (D-329), and
-/// the first key stays. O(n) amortized, in place.
-///
-/// # Safety
-///
-/// `pairs` is a live list of pairs.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_map_from_list(pairs: u64) -> u64 {
-    // SAFETY: forwarded from the caller.
-    guarded(None, || unsafe {
-        from_items(pairs, Collection::Map, |pair| {
-            // SAFETY: the elements are live pairs.
-            let parts = values::read_tuple(pair);
-            let [key, value] = *parts.as_slice() else {
-                crate::panic::fatal(format_args!("map::from_list: not a pair"))
-            };
-            dup_word(key);
-            dup_word(value);
-            (key, Some(value))
-        })
-    })
 }
 
 /// `map::size`. O(1).
@@ -176,14 +139,14 @@ pub unsafe extern "C" fn cheby_rt_map_value_at(address: u64) -> u64 {
     value
 }
 
-/// `MapUpsert` (`map::upsert` at a direct call, whose callback generated
-/// code calls): `m` owned, `key` borrowed. Returns a root of the caller's
+/// `MapUpsert` (`map::upsert`, whose callback generated code calls):
+/// `m` owned, `key` borrowed. Returns a root of the caller's
 /// own, unique or empty, with the path to the key's entry writable, and
 /// writes to `out` the address of the entry's value slot, that address
 /// plus 1 for a key that was absent and is now in with a placeholder
 /// value, or 1 for an empty map, whose key is not hashed
 /// (`ops::upsert_open`). The key is hashed and compared as by
-/// [`cheby_map_upsert`]. `m` is consumed even when it raises. O(log n).
+/// [`cheby_map_insert`]. `m` is consumed even when it raises. O(log n).
 ///
 /// # Safety
 ///
@@ -316,19 +279,6 @@ pub unsafe extern "C" fn cheby_rt_map_with_values(ctx: *mut ExecCtx, m: u64, val
     })
 }
 
-/// `map::has_key`. O(log n).
-///
-/// # Safety
-///
-/// `m` is a live map and `key` a live uniform word.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_map_has_key(m: u64, key: u64) -> bool {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        ops::find(unsafe { map(m) }, Collection::Map, key).is_some()
-    })
-}
-
 /// `map::insert`. O(log n); in place at count one.
 ///
 /// # Safety
@@ -377,45 +327,6 @@ pub unsafe extern "C" fn cheby_map_pop(m: u64, key: u64) -> u64 {
         let pair = values::tuple(&[found, root.word()]);
         held.disarm();
         pair
-    })
-}
-
-/// `map::upsert`: one lookup, then `update` called once through
-/// `callback::call` (D-484, D-526) with `Some` of the stored value (moved
-/// out when the path is this map's alone) or `None`, and its result
-/// stored in place at count one (§9.3). When `update` panics, a drop
-/// guard removes the key's entry, whose value
-/// was moved out, before the map is released (D-697, `ops::upsert`).
-///
-/// # Safety
-///
-/// `m` is a live map, `key` a live uniform word and `update` a live
-/// closure of one parameter; called on an entry's thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_map_upsert(m: u64, key: u64, update: u64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let root = unsafe { map(m) };
-        // One lookup of the running fiber serves the `Some` and the call:
-        // the kernel runs on one fiber from its start to its end.
-        let ctx = entry::current_ctx();
-        ops::upsert(root, key, |previous| {
-            // The moved-out value is released if its `Some` cannot be
-            // allocated.
-            let held = DropOnUnwind::new([previous.unwrap_or(0)]);
-            let argument = match previous {
-                // SAFETY: `ctx` is the fiber running on this thread, or none.
-                Some(value) => unsafe {
-                    values::some_for(ctx.unwrap_or(std::ptr::null_mut()), value)
-                },
-                None => values::none(),
-            };
-            held.disarm();
-            // SAFETY: on the caller's entry thread, whose control block is
-            // `ctx`; the closure is borrowed and its argument given away.
-            unsafe { callback::call_in(ctx, update, &[argument]) }
-        })
-        .word()
     })
 }
 
@@ -480,23 +391,6 @@ pub unsafe extern "C" fn cheby_map_to_list(m: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn cheby_set_new() -> u64 {
     Root::empty(Collection::Set).word()
-}
-
-/// `set::from_list`: each element once, the first copy kept. O(n)
-/// amortized, in place.
-///
-/// # Safety
-///
-/// `items` is a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_set_from_list(items: u64) -> u64 {
-    // SAFETY: forwarded from the caller.
-    guarded(None, || unsafe {
-        from_items(items, Collection::Set, |item| {
-            dup_word(item);
-            (item, None)
-        })
-    })
 }
 
 /// `set::size`. O(1).
@@ -606,23 +500,19 @@ pub unsafe extern "C" fn cheby_set_to_list(s: u64) -> u64 {
     clippy::as_conversions,
     reason = "taking the address of a function needs an `as` cast"
 )]
-pub(super) fn all() -> [(&'static str, *const u8); 22] {
+pub(super) fn all() -> [(&'static str, *const u8); 18] {
     [
         ("cheby_map_new", cheby_map_new as *const u8),
-        ("cheby_map_from_list", cheby_map_from_list as *const u8),
         ("cheby_map_size", cheby_map_size as *const u8),
         ("cheby_map_is_empty", cheby_map_is_empty as *const u8),
         ("cheby_map_get", cheby_map_get as *const u8),
-        ("cheby_map_has_key", cheby_map_has_key as *const u8),
         ("cheby_map_insert", cheby_map_insert as *const u8),
         ("cheby_map_remove", cheby_map_remove as *const u8),
         ("cheby_map_pop", cheby_map_pop as *const u8),
-        ("cheby_map_upsert", cheby_map_upsert as *const u8),
         ("cheby_map_keys", cheby_map_keys as *const u8),
         ("cheby_map_values", cheby_map_values as *const u8),
         ("cheby_map_to_list", cheby_map_to_list as *const u8),
         ("cheby_set_new", cheby_set_new as *const u8),
-        ("cheby_set_from_list", cheby_set_from_list as *const u8),
         ("cheby_set_size", cheby_set_size as *const u8),
         ("cheby_set_is_empty", cheby_set_is_empty as *const u8),
         ("cheby_set_contains", cheby_set_contains as *const u8),

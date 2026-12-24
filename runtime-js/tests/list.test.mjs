@@ -183,10 +183,9 @@ const ownedOperations = {
   },
   split(x, m, next) {
     const i = next(m.length + 1);
-    const halves = lend(x, (y) => list.split_at(y, i));
-    const front = $dup(halves.f0);
-    const back = $dup(halves.f1);
-    $drop(halves);
+    // As `list::split_at` does it: the front of a list still in use first.
+    const front = lend($dup(x), (y) => list.slice(y, 0, i));
+    const back = lend(x, (y) => list.slice(y, i, m.length));
     return [
       [front, m.slice(0, i)],
       [back, m.slice(i)],
@@ -252,18 +251,6 @@ test("the bounds of every kernel follow list.md", () => {
     [-9007199254740991, 9007199254740991, "1,2,3"],
   ]) {
     assert.equal(text(list.slice(x, start, end)), expected);
-  }
-  assert.equal(text(list.take(x, -1)), "");
-  assert.equal(text(list.take(x, 5)), "1,2,3");
-  assert.equal(text(list.drop(x, -1)), "1,2,3");
-  assert.equal(text(list.drop(x, 5)), "");
-  for (const [at, front, back] of [
-    [-1, "", "1,2,3"],
-    [1, "1", "2,3"],
-    [9, "1,2,3", ""],
-  ]) {
-    const { f0, f1 } = list.split_at(x, at);
-    assert.deepEqual([text(f0), text(f1)], [front, back]);
   }
 });
 

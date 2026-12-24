@@ -34,9 +34,9 @@ pub fn new<K, V>() -> Map<K, V>
 /// assert fruit == map::from_list([("apple", 2), ("pear", 3)])
 /// assert map::get(fruit, "pear") == Some(3)
 /// ```
-@external(native, "cheby_map_from_list")
-@external(js, "./map.mjs", "from_list")
-pub fn from_list<K, V>(pairs: List<(K, V)>) -> Map<K, V>
+pub fn from_list<K, V>(pairs: List<(K, V)>) -> Map<K, V> {
+  list::fold(pairs, new(), fn(m, (key, value)) { insert(m, key, value) })
+}
 
 // Size
 
@@ -80,9 +80,12 @@ pub fn get<K, V>(m: Map<K, V>, key: K) -> Option<V>
 /// assert map::has_key(ages, "ada")
 /// assert !map::has_key(ages, "alan")
 /// ```
-@external(native, "cheby_map_has_key")
-@external(js, "./map.mjs", "has_key")
-pub fn has_key<K, V>(m: Map<K, V>, key: K) -> Bool
+pub fn has_key<K, V>(m: Map<K, V>, key: K) -> Bool {
+  case get(m, key) {
+    Some(_) => True
+    None => False
+  }
+}
 
 // Updating
 
@@ -146,7 +149,7 @@ test "pop removes a key and returns its value" {
 /// })
 /// assert counts == map::from_list([("a", 1), ("b", 2)])
 /// ```
-@external(native, "cheby_map_upsert")
+@external(native, "cheby_rt_std_map_upsert")
 @external(js, "./map.mjs", "upsert")
 pub fn upsert<K, V>(m: Map<K, V>, key: K, update: fn(Option<V>) -> V) -> Map<K, V>
 
@@ -401,4 +404,22 @@ test "count counts the matching entries" {
   assert count(scores, fn(_, value) { value > 1 }) == 2
   assert count(scores, fn(key, _) { key == "z" }) == 0
   assert count(new::<String, Int>(), fn(_, _) { True }) == 0
+}
+
+test "from_list keeps the first of equal keys and the last of their values" {
+  let zeros = from_list([(0.0, "a"), (-0.0, "b"), (0.0, "c")])
+  assert "{zeros:?}" == "map::from_list([(0.0, \"c\")])"
+  let negative = from_list([(-0.0, "a"), (0.0, "b")])
+  assert "{negative:?}" == "map::from_list([(-0.0, \"b\")])"
+}
+
+test "from_list and has_key agree with insert and get" {
+  let pairs = list::map(list::range(0, 1_500), fn(i) { (i * 7 % 1_000, i) })
+  let built = from_list(pairs)
+  assert size(built) == 1_000
+  assert built == list::fold(pairs, new(), fn(m, (key, value)) { insert(m, key, value) })
+  list::each(list::range(-5, 1_005), fn(key) {
+    assert has_key(built, key) == (get(built, key) != None)
+    assert has_key(built, key) == (key >= 0 && key < 1_000)
+  })
 }

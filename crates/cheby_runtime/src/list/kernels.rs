@@ -11,19 +11,15 @@
 //! intrinsics whose bodies call the helpers `cheby_rt_list_push` and
 //! `cheby_rt_list_prepend`, which own both arguments (D-1758).
 
-use std::cmp::Ordering;
-
 use super::buffers;
 use super::node::{Root, drop_word, dup_word, register};
 use super::ops;
 use crate::abi::{PanicKind, Word};
 use crate::alloc::{self, scratch::ScratchVec};
-use crate::callback;
 use crate::ctx::ExecCtx;
 use crate::entry;
 use crate::generic::{self, Reached};
 use crate::panic::fatal;
-use crate::rc;
 use crate::unwind::guard::{DropOnUnwind, guarded};
 use crate::unwind::raise::raise_panic;
 use crate::values;
@@ -425,8 +421,9 @@ pub unsafe extern "C" fn cheby_list_set(xs: u64, index: i64, item: u64) -> u64 {
     })
 }
 
-/// `list::slice`, clamped (D-298). O(1), or O(log n) in place at count
-/// one, where it releases the elements it cuts (D-894).
+/// `list::slice`, clamped (D-298), which `list::take`, `list::drop` and
+/// `list::split_at` are written over (D-3116). O(1), or O(log n) in place at
+/// count one, where it releases the elements it cuts (D-894).
 ///
 /// # Safety
 ///
@@ -438,62 +435,6 @@ pub unsafe extern "C" fn cheby_list_slice(xs: u64, start: i64, end: i64) -> u64 
         let xs = unsafe { root(xs) };
         let len = ops::len(xs);
         slice_kernel(xs, ops::clamp(start, len), ops::clamp(end, len))
-    })
-}
-
-/// `list::take`, clamped (D-298). As `list::slice`.
-///
-/// # Safety
-///
-/// `xs` is a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_list_take(xs: u64, count: i64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let xs = unsafe { root(xs) };
-        slice_kernel(xs, 0, ops::clamp(count, ops::len(xs)))
-    })
-}
-
-/// `list::drop`, clamped (D-298). As `list::slice`.
-///
-/// # Safety
-///
-/// `xs` is a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_list_drop(xs: u64, count: i64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let xs = unsafe { root(xs) };
-        let len = ops::len(xs);
-        slice_kernel(xs, ops::clamp(count, len), len)
-    })
-}
-
-/// `list::split_at`, clamped (D-298): the tuple `(take, drop)`. O(1). At
-/// count one the back half reuses the list's root, so a split allocates
-/// the front's root and the tuple; it cuts nothing, since each element is
-/// in one half (D-894).
-///
-/// # Safety
-///
-/// `xs` is a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_list_split_at(xs: u64, count: i64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let xs = unsafe { root(xs) };
-        let len = ops::len(xs);
-        let count = ops::clamp(count, len);
-        // The front first: it shares the tree, which the back's in-place
-        // cut must then keep whole.
-        let front = DropOnUnwind::new([ops::slice(xs, 0, count).word()]);
-        let back = DropOnUnwind::new([slice_kernel(xs, count, len)]);
-        let ([front_word], [back_word]) = (front.words(), back.words());
-        let pair = values::tuple(&[front_word, back_word]);
-        front.disarm();
-        back.disarm();
-        pair
     })
 }
 
@@ -548,110 +489,6 @@ pub unsafe extern "C" fn cheby_list_unique(xs: u64) -> u64 {
         }
         super::from_iter(kept.drain())
     })
-}
-
-/// `list::sort_with`'s kernel (D-1448): a stable bottom-up merge sort that
-/// calls `by` through `callback::call` (D-484, D-526). A direct call of
-/// `list::sort_with` runs the same merges in steps instead (`steps.rs`);
-/// this kernel stays for std's tests, which compare the two. Runs of one element are
-/// merged in adjacent pairs, front to back, and a last run without a
-/// partner waits for the next round, until one run is left. A merge takes
-/// from the left run unless `by` of the two front elements returns
-/// `Greater`, and copies what is left of either run once the other is
-/// empty. These are the pairs and the order of the Cheby merge sort this
-/// kernel replaced, so every `by`, even one that is not a consistent
-/// order, gives the same list and sees the same calls. O(n log n) calls.
-///
-/// Elements are borrowed from `xs` into scratch buffers, which the memory
-/// limit counts (D-617) and an unwinding from a panicking `by` drops
-/// (D-697); each call gets its two arguments as new references, and the
-/// result holds new references.
-///
-/// # Safety
-///
-/// `xs` is a live list and `by` a live closure of two parameters that
-/// returns an `Order`; called on an entry's thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_list_sort_with(xs: u64, by: u64) -> u64 {
-    guarded(None, || {
-        register();
-        let mut from: ScratchVec<Word> = ScratchVec::new();
-        // SAFETY: forwarded from the caller.
-        from.extend(unsafe { super::iter(xs) });
-        let n = from.len();
-        if n < 2 {
-            dup_word(xs);
-            return xs;
-        }
-        let mut into: ScratchVec<Word> = ScratchVec::new();
-        into.extend(std::iter::repeat_n(0, n));
-        let mut width = 1_usize;
-        while width < n {
-            let mut start = 0;
-            while start < n {
-                let middle = start.saturating_add(width).min(n);
-                let end = middle.saturating_add(width).min(n);
-                let (Some(left), Some(right), Some(out)) = (
-                    from.get(start..middle),
-                    from.get(middle..end),
-                    into.get_mut(start..end),
-                ) else {
-                    fatal(format_args!("`list::sort_with` lost a run at {start}"));
-                };
-                // SAFETY: on the caller's entry thread, as required.
-                unsafe { merge(left, right, out, by) };
-                start = end;
-            }
-            std::mem::swap(&mut from, &mut into);
-            width = width.saturating_mul(2);
-        }
-        for &item in from.iter() {
-            dup_word(item);
-        }
-        super::from_iter(from.drain())
-    })
-}
-
-/// Merges two sorted runs of borrowed elements into `out`, which is as
-/// long as both, for [`cheby_list_sort_with`].
-///
-/// # Safety
-///
-/// As for [`cheby_list_sort_with`]; the elements are live.
-unsafe fn merge(left: &[Word], right: &[Word], out: &mut [Word], by: Word) {
-    let (mut i, mut j) = (0, 0);
-    for slot in out.iter_mut() {
-        let next = match (left.get(i), right.get(j)) {
-            (Some(&a), Some(&b)) => {
-                dup_word(a);
-                dup_word(b);
-                // SAFETY: on the caller's entry thread; the closure is
-                // borrowed and its arguments given away.
-                let order = unsafe { callback::call(by, &[a, b]) };
-                // SAFETY: `by` returns an `Order`, owned.
-                let greater = unsafe { values::word_to_order(order) } == Ordering::Greater;
-                // SAFETY: the result is owned.
-                unsafe { rc::drop(order) };
-                if greater {
-                    j = j.saturating_add(1);
-                    b
-                } else {
-                    i = i.saturating_add(1);
-                    a
-                }
-            }
-            (Some(&a), None) => {
-                i = i.saturating_add(1);
-                a
-            }
-            (None, Some(&b)) => {
-                j = j.saturating_add(1);
-                b
-            }
-            (None, None) => fatal(format_args!("`list::sort_with` merged past its runs")),
-        };
-        *slot = next;
-    }
 }
 
 /// An open-addressing hash table of the indices of the kept elements of
@@ -716,17 +553,13 @@ impl Table {
     clippy::as_conversions,
     reason = "taking the address of a function needs an `as` cast"
 )]
-pub(super) fn all() -> [(&'static str, *const u8); 10] {
+pub(super) fn all() -> [(&'static str, *const u8); 6] {
     [
         ("cheby_list_length", cheby_list_length as *const u8),
         ("cheby_list_get", cheby_list_get as *const u8),
         ("cheby_list_append", cheby_list_append as *const u8),
         ("cheby_list_set", cheby_list_set as *const u8),
         ("cheby_list_slice", cheby_list_slice as *const u8),
-        ("cheby_list_take", cheby_list_take as *const u8),
-        ("cheby_list_drop", cheby_list_drop as *const u8),
-        ("cheby_list_split_at", cheby_list_split_at as *const u8),
         ("cheby_list_unique", cheby_list_unique as *const u8),
-        ("cheby_list_sort_with", cheby_list_sort_with as *const u8),
     ]
 }

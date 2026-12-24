@@ -983,7 +983,7 @@ pub mod sym {
     pub const COUNTING_OFF: u8 = crate::stats::COUNTING_OFF;
     /// Std externals whose bodies the compiler generates (D-693, D-1758).
     /// Never registered.
-    pub const INTRINSICS: [&str; 8] = [
+    pub const INTRINSICS: [&str; 9] = [
         "cheby_rt_scope_run",
         "cheby_rt_std_list_push",
         "cheby_rt_std_list_prepend",
@@ -992,6 +992,7 @@ pub mod sym {
         "cheby_rt_std_heap_pop",
         "cheby_rt_std_heap_from_list",
         "cheby_rt_std_heap_to_list",
+        "cheby_rt_std_map_upsert",
     ];
     /// `void cheby_io_print(void *ctx, uint64_t text)`, `text` borrowed;
     /// `@std_context` (D-2042).

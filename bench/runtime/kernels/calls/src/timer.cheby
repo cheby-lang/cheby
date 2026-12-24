@@ -1,0 +1,72 @@
+//! Times one function at one size.
+
+import std::duration
+import std::int
+import std::time
+
+/// One function to measure. `make(n)` prepares an input of `n` elements
+/// and gives the call to time, whose result must depend on the function's.
+/// A call that looks at all `n` elements is `linear`.
+pub type Case {
+  name: String,
+  linear: Bool,
+  make: fn(Int) -> fn(Int) -> Int,
+}
+
+/// A case whose call takes about the same time at every size.
+pub fn constant(name: String, make: fn(Int) -> fn(Int) -> Int) -> Case {
+  Case { name, linear: False, make }
+}
+
+/// A case whose call takes a time that grows with the size.
+pub fn linear(name: String, make: fn(Int) -> fn(Int) -> Int) -> Case {
+  Case { name, linear: True, make }
+}
+
+/// Combines a call's result with what the calls before gave.
+fn mix(sum: Int, next: Int) -> Int {
+  (sum * 7 + next) % 1_000_003
+}
+
+fn spin(left: Int, sum: Int, f: fn(Int) -> Int) -> Int {
+  case left {
+    0 => sum
+    _ => spin(left - 1, mix(sum, f(left)), f)
+  }
+}
+
+/// How often a case is called at size `n` for `work` steps.
+fn rounds(c: Case, work: Int, n: Int) -> Int {
+  case c.linear {
+    True => int::max(1, work / n)
+    False => work
+  }
+}
+
+/// Calls `c` at size `n` and returns a checksum of the results.
+pub fn checksum(c: Case, work: Int, n: Int) -> Int {
+  let make = c.make
+  spin(rounds(c, work, n), 0, make(n))
+}
+
+/// The least time of one call in picoseconds, of `times` measurements
+/// after a warm-up.
+pub fn best(c: Case, work: Int, n: Int, times: Int) -> Int {
+  let make = c.make
+  let f = make(n)
+  let count = rounds(c, work, n)
+  let _ = spin(count, 0, f)
+  fn measure(left: Int, least: Int) -> Int {
+    case left {
+      0 => least
+      _ => {
+        let start = time::monotonic()
+        let sum = spin(count, 0, f)
+        let took = duration::to_nanoseconds(time::elapsed(start))
+        // The sum is used, so no call is left out.
+        measure(left - 1, int::min(least, took + sum / 1_000_003))
+      }
+    }
+  }
+  measure(times, 1_000_000_000_000) * 1000 / count
+}

@@ -41,13 +41,11 @@ mod tree;
 mod tests;
 
 pub use heap::{
-    cheby_heap_sys_from_list, cheby_heap_sys_pop, cheby_heap_sys_push, cheby_heap_sys_to_list,
     cheby_rt_heap_heapify, cheby_rt_heap_list_start, cheby_rt_heap_pop, cheby_rt_heap_push,
     cheby_rt_heap_step,
 };
 pub use kernels::{
-    cheby_list_append, cheby_list_drop, cheby_list_get, cheby_list_length, cheby_list_set,
-    cheby_list_slice, cheby_list_sort_with, cheby_list_split_at, cheby_list_take,
+    cheby_list_append, cheby_list_get, cheby_list_length, cheby_list_set, cheby_list_slice,
     cheby_list_unique, cheby_rt_list_append, cheby_rt_list_get, cheby_rt_list_length,
     cheby_rt_list_prepend, cheby_rt_list_push, cheby_rt_list_set, cheby_rt_list_slice,
     cheby_rt_list_slice_owned, cheby_rt_list_uncons, cheby_rt_list_uncons_owned,
@@ -68,7 +66,6 @@ use crate::abi::Word;
 pub(crate) fn kernels(out: &mut Vec<(&'static str, *const u8)>) {
     node::register();
     out.extend(kernels::all());
-    out.extend(heap::all());
 }
 
 /// Registers the list layouts (26-29) once per process, as `kernels`
@@ -80,11 +77,6 @@ pub(crate) fn register_kinds() {
 
 /// The std module paths whose kernels this module registers completely.
 pub(crate) const COMPLETE: &[&str] = &["list", "heap"];
-
-/// The C signatures of the `std::heap` kernels, for the test that compares
-/// them with their declarations.
-#[cfg(test)]
-pub(crate) use heap::signatures as heap_signatures;
 
 /// The elements of a borrowed list, in order, each borrowed: valid while
 /// the iterator lives (it holds a reference to the list). O(1) amortized
@@ -141,8 +133,7 @@ pub(crate) unsafe fn get(list: Word, index: usize) -> Option<Word> {
 }
 
 /// A list of the given owned elements, in order; the result is owned.
-/// Pushes in place, so the cost is O(n) with amortized O(1) allocation per
-/// element.
+/// O(n), with one allocation per leaf.
 pub(crate) fn from_iter(items: impl IntoIterator<Item = Word>) -> Word {
     node::register();
     ops::from_iter(items).word()

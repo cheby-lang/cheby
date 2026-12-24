@@ -739,88 +739,6 @@ pub(super) fn build(
 // ---------------------------------------------------------------------
 // Upsert
 
-/// `map::upsert` on a borrowed root with one lookup (D-484, §9.3): calls
-/// `update` once with the stored value (moved out when this code owns the
-/// path) or `None`, and stores its result. `update` takes ownership of
-/// its argument and returns an owned value.
-pub(super) fn upsert(root: Root, key: Word, update: impl FnOnce(Option<Word>) -> Word) -> Root {
-    let coll = Collection::Map;
-    let Some(top) = root.node() else {
-        let value = update(None);
-        // `update` runs first, as it always did; its result is released if
-        // the key then raises while it is hashed (D-697).
-        let held = DropOnUnwind::new([value]);
-        let seed = crate::entry::current_seed();
-        let hash = key_hash(key, seed);
-        held.disarm();
-        dup_word(key);
-        return single(coll, seed, hash, key, Some(value));
-    };
-    let mut path = Path::at(top, key_hash(key, root.seed()));
-    path.walk(coll, key);
-    let target = writable_root(root, coll);
-    let Spot::Found(at) = path.spot else {
-        path.make_writable(target, coll, coll.stride());
-        let guard = UpsertGuard {
-            target,
-            entry: None,
-        };
-        let value = update(None);
-        guard.disarm();
-        dup_word(key);
-        put_new(target, coll, &mut path, key, Some(value), &|stored| {
-            key_hash(stored, root.seed())
-        });
-        return target;
-    };
-    path.make_writable(target, coll, 0);
-    // Bitmap and collision nodes keep their slots at the same offsets.
-    let node = Bitmap(path.last());
-    let slot = at.wrapping_add(1);
-    let old = node.get(slot);
-    // The path is this code's alone now, so nothing else can see the hole
-    // while `update` runs.
-    node.put(slot, HOLE);
-    let guard = UpsertGuard {
-        target,
-        entry: Some((&path, at)),
-    };
-    let value = update(Some(old));
-    guard.disarm();
-    node.put(slot, value);
-    target
-}
-
-/// `upsert`'s drop guard (D-697): when `update` unwinds, the stored value
-/// it was given is gone and the slot holds [`HOLE`], so the key's entry is
-/// removed (without compaction, which may allocate) and the reference the
-/// result would have been is released. The map the caller borrowed is
-/// then whole again: unchanged when it was shared, since the path was
-/// copied, or, when it was unique, without the entry, released by the
-/// caller's cleanup.
-struct UpsertGuard<'a> {
-    target: Root,
-    /// The path, writable in `target`, and the slot of the key whose value
-    /// was moved out. Borrowed, so arming the guard copies no path.
-    entry: Option<(&'a Path, usize)>,
-}
-
-impl UpsertGuard<'_> {
-    /// `update` returned: nothing to undo.
-    fn disarm(self) {
-        let _disarmed = std::mem::ManuallyDrop::new(self);
-    }
-}
-
-impl Drop for UpsertGuard<'_> {
-    fn drop(&mut self) {
-        if let Some((path, at)) = &self.entry {
-            remove_entry(self.target, Collection::Map, path, *at);
-        }
-        drop_word(self.target.word());
-    }
-}
-
 /// What [`upsert_open`] says of the key besides its map: the map is
 /// empty and the key was not hashed.
 pub(super) const UPSERT_EMPTY: u64 = 1;
@@ -835,8 +753,8 @@ pub(super) const UPSERT_EMPTY: u64 = 1;
 /// - that address plus 1 when the key was absent: the key, with a reference
 ///   added, is in now, with [`HOLE`] as its value and the count raised;
 /// - [`UPSERT_EMPTY`] when the map is empty: nothing was done and the key
-///   was not hashed, since the kernel calls `update` before it hashes the
-///   key of an empty map ([`upsert`]).
+///   was not hashed, since the callback is called before the key of an
+///   empty map is hashed (D-233).
 ///
 /// The rest of the upsert is generated code's: it moves the value out (and
 /// leaves [`HOLE`]), calls the callback, and stores its result in the
@@ -844,8 +762,8 @@ pub(super) const UPSERT_EMPTY: u64 = 1;
 /// else sees the slot meanwhile, and [`HOLE`] is a tagged word, which a
 /// release of the root skips: when the callback raises, the root is an
 /// ordinary map, released by the caller's cleanup. The key is hashed and
-/// compared before any change, as [`upsert`] does it, and the root's
-/// update is counted in place or copied once, as there (D-768).
+/// compared before any change, and the root's update is counted in place or
+/// copied once (D-768).
 ///
 /// When the hash raises, or memory runs out, `root` is released.
 pub(super) fn upsert_open(root: Root, key: Word) -> (Root, u64) {
@@ -955,11 +873,10 @@ pub(super) fn pop(root: Root, key: Word) -> (Root, Option<Word>) {
 
 /// Removes the entry at slot `at` of the last node of `path`, writable in
 /// `target`, and releases its words; the trie is left uncompacted. It
-/// allocates nothing, so `upsert`'s drop guard may call it while an
-/// unwinding runs.
+/// allocates nothing.
 ///
-/// Inlined into its three callers: called from `remove` and `pop` both,
-/// it stayed a call in `remove`, which cost `lru_cache` 0.4% of its
+/// Inlined into its two callers: called from `remove` and `pop` both, it
+/// stayed a call in `remove`, which cost `lru_cache` 0.4% of its
 /// instructions.
 #[expect(
     clippy::inline_always,

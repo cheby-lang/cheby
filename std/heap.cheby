@@ -381,26 +381,87 @@ test "pushes and pops of many elements keep the heap order" {
   assert to_list(from_list(numbers)) == list::sort(numbers)
 }
 
-// The kernels of the updates, which call `compare` back from the runtime
-// (D-1613, D-526). A direct call of `sys_push` and the others runs the
-// same sifts in steps and calls `compare` itself, so the tests below
-// compare the two.
+// D-1613's algorithm in Cheby over a list, which the updates must follow
+// call for call on every target (D-3115). `first` is the `Order` with
+// which an element goes before another.
 
-@external(native, "cheby_heap_sys_push")
-@external(js, "./heap.mjs", "sys_push")
-priv fn kernel_push<T>(items: List<T>, item: T, max: Bool, by: fn(T, T) -> Order) -> List<T>
+/// `items` with the elements at `i` and `j` exchanged.
+priv fn test_swap(items: List<Int>, i: Int, j: Int) -> List<Int> {
+  let assert Some(a) = list::get(items, i)
+  let assert Some(b) = list::get(items, j)
+  list::set(list::set(items, i, b), j, a)
+}
 
-@external(native, "cheby_heap_sys_pop")
-@external(js, "./heap.mjs", "sys_pop")
-priv fn kernel_pop<T>(items: List<T>, max: Bool, by: fn(T, T) -> Order) -> List<T>
+/// Whether the element at `i` goes before the one at `j`.
+priv fn test_before(
+  items: List<Int>,
+  i: Int,
+  j: Int,
+  first: Order,
+  by: fn(Int, Int) -> Order,
+) -> Bool {
+  let assert Some(a) = list::get(items, i)
+  let assert Some(b) = list::get(items, j)
+  by(a, b) == first
+}
 
-@external(native, "cheby_heap_sys_from_list")
-@external(js, "./heap.mjs", "sys_from_list")
-priv fn kernel_from_list<T>(items: List<T>, max: Bool, by: fn(T, T) -> Order) -> List<T>
+priv fn test_sift_up(
+  items: List<Int>,
+  i: Int,
+  first: Order,
+  by: fn(Int, Int) -> Order,
+) -> List<Int> {
+  let parent = (i - 1) / 2
+  case i > 0 && test_before(items, i, parent, first, by) {
+    True => test_sift_up(test_swap(items, i, parent), parent, first, by)
+    False => items
+  }
+}
 
-@external(native, "cheby_heap_sys_to_list")
-@external(js, "./heap.mjs", "sys_to_list")
-priv fn kernel_to_list<T>(items: List<T>, max: Bool, by: fn(T, T) -> Order) -> List<T>
+priv fn test_sift_down(
+  items: List<Int>,
+  i: Int,
+  first: Order,
+  by: fn(Int, Int) -> Order,
+) -> List<Int> {
+  let n = list::length(items)
+  let left = 2 * i + 1
+  case left < n {
+    False => items
+    True => {
+      let child = case left + 1 < n && test_before(items, left + 1, left, first, by) {
+        True => left + 1
+        False => left
+      }
+      case test_before(items, child, i, first, by) {
+        True => test_sift_down(test_swap(items, i, child), child, first, by)
+        False => items
+      }
+    }
+  }
+}
+
+priv fn test_push(
+  items: List<Int>,
+  item: Int,
+  first: Order,
+  by: fn(Int, Int) -> Order,
+) -> List<Int> {
+  test_sift_up(list::push(items, item), list::length(items), first, by)
+}
+
+priv fn test_pop(items: List<Int>, first: Order, by: fn(Int, Int) -> Order) -> List<Int> {
+  let last = list::length(items) - 1
+  case last > 0 {
+    True => test_sift_down(list::take(test_swap(items, 0, last), last), 0, first, by)
+    False => []
+  }
+}
+
+priv fn test_heapify(items: List<Int>, first: Order, by: fn(Int, Int) -> Order) -> List<Int> {
+  let positions = list::range(0, list::length(items) / 2)
+  list::fold_right(positions, items, fn(h, i) { test_sift_down(h, i, first, by) })
+}
 
 /// A comparison of `Int`s for the tests below, chosen by `kind`: in order,
 /// reversed, always `Equal`, and two that are not consistent orders. None
@@ -440,18 +501,19 @@ priv fn test_pops(items: List<Int>, take: fn(List<Int>) -> List<Int>) -> List<Li
   step(items, [])
 }
 
-test "the updates sift as their kernels do for any comparison" {
+test "the updates sift as the algorithm in Cheby does for any comparison" {
   list::each([0, 1, 2, 3, 5, 31, 32, 33, 34, 100, 1000], fn(n) {
     let xs = list::map(list::range(0, n), fn(i) { i * 7919 % 211 - 100 })
     list::each(list::range(0, 5), fn(kind) {
       let by = test_order(kind)
-      list::each([False, True], fn(largest) {
-        assert sys_from_list(xs, largest, by) == kernel_from_list(xs, largest, by)
+      list::each([(False, Less), (True, Greater)], fn((largest, first)) {
+        assert sys_from_list(xs, largest, by) == test_heapify(xs, first, by)
         let pushed = list::fold(xs, [], fn(h, x) { sys_push(h, x, largest, by) })
-        assert pushed == list::fold(xs, [], fn(h, x) { kernel_push(h, x, largest, by) })
-        assert sys_to_list(pushed, largest, by) == kernel_to_list(pushed, largest, by)
+        assert pushed == list::fold(xs, [], fn(h, x) { test_push(h, x, first, by) })
         let popped = test_pops(pushed, fn(h) { sys_pop(h, largest, by) })
-        assert popped == test_pops(pushed, fn(h) { kernel_pop(h, largest, by) })
+        assert popped == test_pops(pushed, fn(h) { test_pop(h, first, by) })
+        let tops = list::filter_map([pushed, ..popped], list::first)
+        assert sys_to_list(pushed, largest, by) == tops
       })
     })
   })

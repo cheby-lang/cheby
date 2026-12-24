@@ -10,15 +10,16 @@ is that each checksum matches the baseline's.
 
 ## Layout
 
-| Path               | What it holds                                                 |
-| ------------------ | ------------------------------------------------------------- |
-| `<group>/<name>/`  | One benchmark: a Cheby package with `cheby.toml` and `src/`   |
-| `rc/`              | The RC group: reference counting and in-place updates (D-718) |
-| `fiber/`           | The fiber group: fibers, scopes and channels (M2)             |
-| `time/`            | The time group: reading the clocks (D-1577)                   |
-| `collections/`     | The collections group: the seven Cheby collections (D-664)    |
-| `json/`            | The JSON group: parsing, decoding and writing JSON (D-899)    |
-| `baseline-m1.json` | M1's results for the RC group, the committed reference        |
+| Path               | What it holds                                                                 |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `<group>/<name>/`  | One benchmark: a Cheby package with `cheby.toml` and `src/`                   |
+| `rc/`              | The RC group: reference counting and in-place updates (D-718)                 |
+| `fiber/`           | The fiber group: fibers, scopes and channels (M2)                             |
+| `time/`            | The time group: reading the clocks (D-1577)                                   |
+| `collections/`     | The collections group: the seven Cheby collections (D-664)                    |
+| `json/`            | The JSON group: parsing, decoding and writing JSON (D-899)                    |
+| `kernels/`         | The kernels group: calls of the functions the kernel review measured (D-3113) |
+| `baseline-m1.json` | M1's results for the RC group, the committed reference                        |
 
 The RC group has five benchmarks:
 
@@ -82,6 +83,17 @@ and has no baseline file:
 | ----------- | ------- | ------------------------------------------------------------------------------------------------------------------ |
 | `roundtrip` | 20,000  | records (4.7 MB) read with `json::parse` and record decoders, the active ones changed and written with `to_string` |
 | `value`     | 9,000   | items read with `parse_value`, written with `to_pretty_string`, and read back to an equal value                    |
+
+The kernels group has one program, `calls`, which calls the functions of `List`, `Map`, `Set`, `String` and `Bytes`
+whose kernels M6's review measured (D-274, D-3111), each on 8, 1,000 and 50,000 elements. Its verdicts are in
+[`docs/perf/kernels.md`](../../docs/perf/kernels.md). It is reported, never gated, and has no baseline file. With a
+second argument, a part of a function's name or `all`, the program prints the time of one call instead, as
+`<name>|<size>|<picoseconds>`:
+
+```sh
+cd bench/runtime/kernels/calls
+cheby run --release -- 100000 list::
+```
 
 A group is a directory of `bench/runtime`, and its benchmarks are the subdirectories that hold a
 `cheby.toml`. A new group or benchmark needs no change to the command.

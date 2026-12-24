@@ -1,13 +1,12 @@
 // The kernels of `std::set` (D-484). runtime-js/map.mjs has the sets.
 
 import {
-  $EmptySet, $mapHas, $mapKeys, $mapRemove, $setFromList, $setGet, $setInsert,
+  $EmptySet, $mapHas, $mapKeys, $mapRemove, $setGet, $setInsert,
 } from "../runtime-js/map.mjs";
 
 const empty = () => $EmptySet;
 export { empty as new };
 
-export const from_list = $setFromList;
 export const size = (s) => s.n;
 export const is_empty = (s) => s.n === 0;
 export const contains = $mapHas;

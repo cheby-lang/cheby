@@ -4,6 +4,6 @@ warning[W0013]: negative `count` passed to `set_thread_count`
 13 |   runtime::set_thread_count(-3)
    |                             ^^ this `count` is negative
    |
-   = note: `set_thread_count` clamps a `count` that is out of range, so a negative one acts like the smallest useful value
+   = note: `set_thread_count` clamps an out-of-range `count`, so a negative one acts like the smallest useful value
    = help: pass the `count` you mean
 

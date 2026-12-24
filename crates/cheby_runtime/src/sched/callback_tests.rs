@@ -1,12 +1,12 @@
 //! Fibers that park and yield inside kernel callbacks (D-2652, D-2697).
 //! Nothing pins such a fiber to its worker, so the kernel's frames below
 //! the closure resume on another thread. The tests go through the kernels
-//! a Cheby program reaches, `map::upsert` used as a value and the walks of
-//! `==` and debug text that call D-342's hooks, with trampolines that park
-//! or yield where generated code would.
+//! a Cheby program reaches, the walks of `==` and debug text that call
+//! D-342's hooks, the only ones that call closures (D-3117), with
+//! trampolines that park or yield where generated code would.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use super::testing::{Mailbox, config, hang, scaled, spawn, start_root_with, tuned};
@@ -15,8 +15,6 @@ use crate::abi::{self, Word, layout as ids};
 use crate::alloc;
 use crate::ctx::ExecCtx;
 use crate::entry::{Callbacks, EntryConfig, EntryOutcome, MIN_STACK_SIZE};
-use crate::generic::tests::{captures, closure};
-use crate::hamt::{cheby_map_get, cheby_map_new, cheby_map_upsert};
 use crate::layout::{self, FieldKind, LayoutInfo};
 use crate::object::{self, read_field, word_to_ptr, write_field};
 use crate::{rc, values};
@@ -25,42 +23,6 @@ use crate::{rc, values};
 /// times `CHEBY_HARNESS_SCALE` (D-872).
 fn cap() -> Duration {
     scaled(Duration::from_secs(10))
-}
-
-/// A closure of one capture, the address of `shared` as an `Int`, through
-/// which a test's trampoline reaches what the test shares with it.
-/// `shared` must outlive the closure's calls.
-fn closure_over<T>(shared: &Arc<T>) -> Word {
-    let address = i64::try_from(Arc::as_ptr(shared).expose_provenance()).unwrap();
-    closure(&[values::int_word(address)])
-}
-
-/// What a closure built by [`closure_over`] names.
-///
-/// # Safety
-///
-/// `closure` was built by [`closure_over`] over a `T`, which outlives the
-/// reference.
-unsafe fn shared_of<'a, T>(closure: Word) -> &'a T {
-    // SAFETY: forwarded from the caller: a live closure of one capture.
-    let capture = unsafe { captures(closure) }.first().copied().unwrap();
-    // SAFETY: the capture is a tagged `Int`.
-    let address = usize::try_from(unsafe { values::word_to_i64(capture) }).unwrap();
-    // SAFETY: forwarded from the caller: the address of a live `T`.
-    unsafe { &*std::ptr::with_exposed_provenance::<T>(address) }
-}
-
-/// The `Int` in a borrowed `Option<Int>`, or `None`.
-///
-/// # Safety
-///
-/// `option` is a live `Option<Int>`.
-unsafe fn option_int(option: Word) -> Option<i64> {
-    // SAFETY: forwarded from the caller.
-    unsafe { values::read_option(option) }.map(|word| {
-        // SAFETY: the payload is an `Int`.
-        unsafe { values::word_to_i64(word) }
-    })
 }
 
 /// What the first test's trampoline shares with it.
@@ -74,54 +36,59 @@ struct Gate {
     resumed_on: AtomicUsize,
 }
 
-/// The trampoline of a one-parameter closure over a [`Gate`]: it parks on
-/// the gate's mailbox, as a closure that receives on a channel does, and
-/// returns the word it got as an `Int`, releasing its argument.
-unsafe extern "C" fn parks_on_the_gate(ctx: *mut ExecCtx, closure: u64, argument: u64) -> u64 {
-    // SAFETY: the running fiber's control block, and the test's closure,
-    // whose gate the test keeps.
-    let (me, gate) = unsafe { (&*ctx, shared_of::<Gate>(closure)) };
-    gate.parked_on
+/// The gate of the hook below: hook closures capture nothing.
+static GATE: LazyLock<Gate> = LazyLock::new(Gate::default);
+
+/// The `equal` hook's trampoline of the first test: it parks on the gate's
+/// mailbox, as a hook that receives on a channel would, and says whether
+/// the word it got is 7, releasing both arguments.
+unsafe extern "C" fn parks_on_the_gate(ctx: *mut ExecCtx, _: u64, a: u64, b: u64) -> u64 {
+    // SAFETY: the running fiber's control block.
+    let me = unsafe { &*ctx };
+    GATE.parked_on
         .store(me.sched.worker().wrapping_add(1), Ordering::SeqCst);
-    let word = gate.mailbox.receive(me);
-    gate.resumed_on
+    let word = GATE.mailbox.receive(me);
+    GATE.resumed_on
         .store(me.sched.worker().wrapping_add(1), Ordering::SeqCst);
-    // SAFETY: the trampoline owns its argument.
-    unsafe { rc::drop(argument) };
-    values::int_word(i64::try_from(word).unwrap_or(-1))
+    // SAFETY: the trampoline owns its arguments.
+    unsafe {
+        rc::drop(a);
+        rc::drop(b);
+    }
+    values::bool_word(word == 7)
 }
 
 /// D-2652, H3.1's done-when: a fiber parked inside a kernel callback
-/// resumes on another worker. The root calls `map::upsert` as a value,
-/// and its closure parks. A second fiber, on the runtime's one worker,
+/// resumes on another worker. The root compares two values of a hooked
+/// type, and the hook parks. A second fiber, on the runtime's one worker,
 /// then starts a second worker, wakes the root into its own worker's
 /// deque, and keeps that worker busy, with no entry check, until the root
 /// has resumed. Only the new worker can resume it, by stealing it, and the
-/// kernel's frames finish the upsert there. Under D-687's pin the root
+/// kernel's frames finish the comparison there. Under D-687's pin the root
 /// waited in its worker's targeted queue, which no other worker reads,
 /// until the busy fiber gave up: D-1321's first limit.
 #[test]
 #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_parked_inside_a_callback_resumes_on_another_worker() {
     let runtime = tuned(1, false, true);
-    let gate = Arc::new(Gate::default());
     let gave_up = Arc::new(AtomicBool::new(false));
     let entry = EntryConfig {
         callbacks: Callbacks {
-            t1: Some(parks_on_the_gate),
+            t2: Some(parks_on_the_gate),
             ..Callbacks::default()
         },
         ..config(MIN_STACK_SIZE)
     };
     let domain = Arc::clone(&entry.domain);
+    let id = hooked_type("Parked");
     let outcome = {
-        let (gate, gave_up) = (Arc::clone(&gate), Arc::clone(&gave_up));
+        let gave_up = Arc::clone(&gave_up);
         start_root_with(&runtime, &entry, move |me| {
             {
-                let (gate, gave_up) = (Arc::clone(&gate), Arc::clone(&gave_up));
+                let gave_up = Arc::clone(&gave_up);
                 spawn(me, false, move |fiber| {
                     // One worker: the root runs until it parks.
-                    while !gate.mailbox.parked() {
+                    while !GATE.mailbox.parked() {
                         park(fiber, AfterSwitch::Requeue);
                     }
                     let Some(shared) = fiber.sched.runtime() else {
@@ -131,9 +98,9 @@ fn a_fiber_parked_inside_a_callback_resumes_on_another_worker() {
                     shared.set_thread_count(2);
                     // Woken by a running fiber, the root goes to this
                     // worker's deque, which the new worker steals from.
-                    gate.mailbox.send(7, false);
+                    GATE.mailbox.send(7, false);
                     let begun = Instant::now();
-                    while gate.resumed_on.load(Ordering::SeqCst) == 0 {
+                    while GATE.resumed_on.load(Ordering::SeqCst) == 0 {
                         if begun.elapsed() > cap() {
                             gave_up.store(true, Ordering::SeqCst);
                             break;
@@ -142,24 +109,16 @@ fn a_fiber_parked_inside_a_callback_resumes_on_another_worker() {
                     }
                 });
             }
-            let update = closure_over(&gate);
-            let key = values::int_word(1);
-            // SAFETY: the static empty map, a tagged key and a closure of
-            // one parameter whose trampoline the entry has, all borrowed.
-            let map = unsafe { cheby_map_upsert(cheby_map_new(), key, update) };
-            // SAFETY: a live map and key, borrowed; the result is owned.
-            let found = unsafe { cheby_map_get(map, key) };
-            // SAFETY: an `Option<Int>`.
-            let value = unsafe { option_int(found) };
+            let (a, b) = (hooked_value(id, 1), hooked_value(id, 1));
+            let ctx = std::ptr::from_ref(me).cast_mut();
+            // SAFETY: live values of one type, borrowed, on the running fiber.
+            let equal = unsafe { crate::helpers::cheby_rt_equal(ctx, a, b, 0) };
             // SAFETY: the references this fiber owns.
             unsafe {
-                rc::drop(found);
-                rc::drop(map);
-                rc::drop(update);
+                rc::drop(a);
+                rc::drop(b);
             }
-            value
-                .and_then(|value| u64::try_from(value).ok())
-                .unwrap_or(u64::MAX)
+            u64::from(equal)
         })
     };
     let word = match outcome.recv_timeout(hang()) {
@@ -171,9 +130,9 @@ fn a_fiber_parked_inside_a_callback_resumes_on_another_worker() {
         !gave_up.load(Ordering::SeqCst),
         "the root waited for the worker it parked on"
     );
-    assert_eq!(word, 7, "the upsert stored the closure's result");
-    let parked_on = gate.parked_on.load(Ordering::SeqCst);
-    let resumed_on = gate.resumed_on.load(Ordering::SeqCst);
+    assert_eq!(word, 1, "the comparison has the hook's result");
+    let parked_on = GATE.parked_on.load(Ordering::SeqCst);
+    let resumed_on = GATE.resumed_on.load(Ordering::SeqCst);
     assert!(parked_on != 0 && resumed_on != 0);
     assert_ne!(
         parked_on, resumed_on,
@@ -199,100 +158,6 @@ impl Moves {
     }
 }
 
-/// The trampoline of a one-parameter closure over [`Moves`], an update of
-/// `map::upsert`: it yields twice and returns one more than the value it
-/// got, or 1 for `None`, releasing its argument.
-unsafe extern "C" fn yields_and_counts(ctx: *mut ExecCtx, closure: u64, previous: u64) -> u64 {
-    // SAFETY: the running fiber's control block, and the test's closure,
-    // whose counter the test keeps.
-    let (me, moves) = unsafe { (&*ctx, shared_of::<Moves>(closure)) };
-    moves.yield_once(me);
-    moves.yield_once(me);
-    // SAFETY: an owned `Option<Int>`, released once read.
-    let count = unsafe { option_int(previous) }.unwrap_or(0);
-    // SAFETY: as above.
-    unsafe { rc::drop(previous) };
-    values::int_word(count.wrapping_add(1))
-}
-
-/// D-2652, D-1320: the migration stress mode moves fibers inside kernel
-/// callbacks too, and the kernel's frames resume wherever they land.
-/// Three fibers each update a map of their own 100 times with
-/// `map::upsert` as a value, whose closure yields twice. Every update
-/// lands, the domain frees everything, and callbacks moved. Under
-/// `runtime-stress` both sanitizers watch the kernel's frames move
-/// between threads.
-#[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn the_stress_mode_moves_fibers_inside_kernel_callbacks() {
-    const FIBERS: u64 = 3;
-    const UPDATES: i64 = 100;
-    let runtime = tuned(4, true, true);
-    let moves = Arc::new(Moves::default());
-    let entry = EntryConfig {
-        callbacks: Callbacks {
-            t1: Some(yields_and_counts),
-            ..Callbacks::default()
-        },
-        ..config(MIN_STACK_SIZE)
-    };
-    let domain = Arc::clone(&entry.domain);
-    let outcome = {
-        let moves = Arc::clone(&moves);
-        start_root_with(&runtime, &entry, move |me| {
-            let done = Arc::new(AtomicU64::new(0));
-            let right = Arc::new(AtomicU64::new(0));
-            for _ in 0..FIBERS {
-                let (moves, done, right) =
-                    (Arc::clone(&moves), Arc::clone(&done), Arc::clone(&right));
-                spawn(me, false, move |fiber| {
-                    let update = closure_over(&moves);
-                    let key = values::int_word(5);
-                    let mut map = cheby_map_new();
-                    for _ in 0..UPDATES {
-                        // SAFETY: a live map, a tagged key and a closure of
-                        // one parameter whose trampoline the entry has.
-                        let next = unsafe { cheby_map_upsert(map, key, update) };
-                        // SAFETY: the reference this fiber owns.
-                        unsafe { rc::drop(map) };
-                        map = next;
-                    }
-                    // SAFETY: a live map and key, borrowed.
-                    let found = unsafe { cheby_map_get(map, key) };
-                    // SAFETY: an `Option<Int>`.
-                    if unsafe { option_int(found) } == Some(UPDATES) {
-                        right.fetch_add(1, Ordering::SeqCst);
-                    }
-                    // SAFETY: the references this fiber owns.
-                    unsafe {
-                        rc::drop(found);
-                        rc::drop(map);
-                        rc::drop(update);
-                    }
-                    let _ = fiber;
-                    done.fetch_add(1, Ordering::SeqCst);
-                });
-            }
-            let begun = Instant::now();
-            while done.load(Ordering::SeqCst) < FIBERS && begun.elapsed() < cap() {
-                park(me, AfterSwitch::Requeue);
-            }
-            right.load(Ordering::SeqCst)
-        })
-    };
-    let right = match outcome.recv_timeout(hang()) {
-        Ok(EntryOutcome::Returned(word)) => word,
-        other => panic!("the root fiber did not return: {other:?}"),
-    };
-    runtime.shutdown();
-    assert_eq!(right, FIBERS, "a fiber's map lost an update");
-    assert!(
-        moves.0.load(Ordering::SeqCst) > 0,
-        "no callback moved to another worker"
-    );
-    assert_eq!(domain.live_objects(), 0);
-}
-
 /// The code word of the hook closures.
 const HOOK: u64 = 0x40;
 
@@ -305,6 +170,27 @@ fn hook() -> Word {
     // SAFETY: the layout table keeps it for ever.
     unsafe { alloc::forget(word) };
     word
+}
+
+/// A type with one raw field, registered as `name` with the three hooks:
+/// its layout id.
+fn hooked_type(name: &str) -> abi::LayoutId {
+    let key = layout::type_key("callback_tests", name);
+    let ctor = format!("callback_tests.{name}.{name}");
+    let id = layout::register_consecutive(vec![
+        LayoutInfo::ctor(&ctor, 0, &[(FieldKind::Int, None)]).named(name, name, false, key),
+    ])
+    .unwrap();
+    layout::set_hooks(id, [hook(), hook(), hook()]).unwrap();
+    id
+}
+
+/// A fresh value of the hooked type `id`.
+fn hooked_value(id: abi::LayoutId, raw: u64) -> Word {
+    let obj = alloc::alloc_object(16, abi::header(1, 0, id));
+    // SAFETY: a fresh object with one raw field.
+    unsafe { write_field(obj, 8, raw) };
+    object::ptr_to_word(obj)
 }
 
 /// The moves of the hooks below: hook closures capture nothing.
@@ -367,23 +253,11 @@ fn walks_that_call_hooks_resume_on_another_worker() {
         ..config(MIN_STACK_SIZE)
     };
     let domain = Arc::clone(&entry.domain);
-    let key = layout::type_key("callback_tests", "Hooked");
-    let id = layout::register_consecutive(vec![
-        LayoutInfo::ctor("callback_tests.Hooked.Hooked", 0, &[(FieldKind::Int, None)])
-            .named("Hooked", "Hooked", false, key),
-    ])
-    .unwrap();
-    layout::set_hooks(id, [hook(), hook(), hook()]).unwrap();
+    let id = hooked_type("Hooked");
     let outcome = start_root_with(&runtime, &entry, move |me| {
         let make = |last: u64| {
             let items: Vec<Word> = (0..LEN)
-                .map(|index| {
-                    let obj = alloc::alloc_object(16, abi::header(1, 0, id));
-                    let raw = if index + 1 == LEN { last } else { index };
-                    // SAFETY: a fresh object with one raw field.
-                    unsafe { write_field(obj, 8, raw) };
-                    object::ptr_to_word(obj)
-                })
+                .map(|index| hooked_value(id, if index + 1 == LEN { last } else { index }))
                 .collect();
             values::tuple(&items)
         };

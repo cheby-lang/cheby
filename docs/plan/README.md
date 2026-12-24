@@ -1030,6 +1030,20 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3107 | A release build lowers together what it can, and hashes an import once |
 | D-3108 | Std's first use compiles its records without loading them |
 | D-3109 | The budgets after the fixes, and what is left of the first use's growth |
+| D-3110 | A kernel moves only when its Cheby version holds on both targets |
+| D-3111 | How the factor is read for a kernel |
+| D-3112 | What the moves may cost beside their time |
+| D-3113 | The benchmark group `kernels` |
+| D-3114 | A list that the runtime builds is filled leaf by leaf |
+| D-3115 | The kernels that only std's tests called are gone |
+| D-3116 | `take`, `drop`, `split_at`, `has_key` and the two `from_list` are Cheby over their kernels |
+| D-3117 | `map::upsert` is an intrinsic, and no native kernel of std calls a closure |
+| D-3118 | `map::pop` stays a kernel, for its one lookup |
+| D-3119 | `is_empty` and `set::contains` stay kernels |
+| D-3120 | The kernels of `std::string` stay |
+| D-3121 | A loop over bytes or code points stays a kernel without a benchmark of its own |
+| D-3122 | The integers of `std::bytes` stay kernels |
+| D-3123 | The moves cost no first use, and the kernel review is closed |
 | D-3130 | A link for Windows takes seven libraries of Microsoft |
 | D-3131 | Microsoft's packages come from nuget.org and Visual Studio, pinned in a list |
 | D-3132 | Microsoft's libraries are fetched into `v1/windows/`, checked before they are read |

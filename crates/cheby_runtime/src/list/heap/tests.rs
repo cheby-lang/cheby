@@ -1,4 +1,4 @@
-//! Tests of the heap kernels on lists built in Rust: the native comparison
+//! Tests of the heap's updates on lists built in Rust: the native comparison
 //! read from descriptors and closures, D-1613's algorithm on the list tree
 //! against the same algorithm on a slice, and ownership: a shared list
 //! never changes, a unique one changes in place, and the accounting
@@ -22,6 +22,7 @@ use crate::alloc::{alloc_object, live};
 use crate::desc::{self, StaticNominal, StaticText};
 use crate::generic::tests::closure;
 use crate::object::{ptr_to_word, write_field};
+use crate::rc;
 use crate::string::new_string;
 
 /// Runs `f` and checks that the domain's live count returns to its start.
@@ -248,8 +249,8 @@ fn model(values: &[i64], pushed: &[i64], max: bool) -> Vec<i64> {
     out
 }
 
-/// What the kernels' steps give for [`model`]'s, with a native `compare`.
-fn kernels(values: &[i64], pushed: &[i64], max: bool) -> Vec<i64> {
+/// What the updates give for [`model`]'s, with a native `compare`.
+fn updates(values: &[i64], pushed: &[i64], max: bool) -> Vec<i64> {
     let before = ints_before(max);
     let list = int_list(values);
     // SAFETY: a fresh list.
@@ -263,7 +264,7 @@ fn kernels(values: &[i64], pushed: &[i64], max: bool) -> Vec<i64> {
         unsafe { sift_up(&mut array, end, &before) };
     }
     let mut list = {
-        let heap = array.into_word();
+        let heap = array.detach();
         drop_word(list);
         heap
     };
@@ -284,7 +285,7 @@ fn kernels(values: &[i64], pushed: &[i64], max: bool) -> Vec<i64> {
         array.set(0, moved);
         // SAFETY: as above.
         unsafe { sift_down(&mut array, 0, &before) };
-        let next = array.into_word();
+        let next = array.detach();
         drop_word(list);
         list = next;
     }
@@ -306,7 +307,7 @@ fn the_tree_runs_the_algorithm_of_a_slice() {
             let values = scrambled(n);
             let pushed: Vec<i64> = scrambled(n / 3 + 1).iter().map(|v| v * 3).collect();
             for max in [false, true] {
-                let got = kernels(&values, &pushed, max);
+                let got = updates(&values, &pushed, max);
                 assert_eq!(got, model(&values, &pushed, max), "n = {n}, max = {max}");
                 let mut sorted = got.clone();
                 sorted.sort_unstable();
@@ -335,7 +336,7 @@ fn a_shared_list_never_changes() {
         let end = array.len() - 1;
         // SAFETY: as above.
         unsafe { sift_up(&mut array, end, &before) };
-        let heap = array.into_word();
+        let heap = array.detach();
         assert_ne!(heap, list);
         assert_eq!(ints(list), values);
         assert_eq!(ints(heap).first(), Some(&-1_000));
@@ -354,7 +355,7 @@ fn a_unique_list_changes_in_place() {
         assert!(!array.owned, "a unique list is the array's own");
         // SAFETY: tagged `Int`s compared natively.
         unsafe { heapify(&mut array, &ints_before(false)) };
-        let heap = array.into_word();
+        let heap = array.detach();
         assert_eq!(heap, list);
         assert_eq!(ints(heap).first(), Some(&-500));
         drop_word(heap);
@@ -373,7 +374,7 @@ fn a_view_of_part_of_a_tree_is_copied() {
         assert!(array.owned);
         // SAFETY: tagged `Int`s compared natively.
         unsafe { heapify(&mut array, &ints_before(true)) };
-        let heap = array.into_word();
+        let heap = array.detach();
         assert_eq!(ints(heap).first(), values[7..400].iter().max());
         assert_eq!(ints(view.word()), values[7..400]);
         for word in [heap, view.word(), list] {
@@ -396,7 +397,7 @@ fn heaps_of_strings_release_what_they_pop() {
             let mut array = Array::new(unsafe { Root::from_word(list) });
             // SAFETY: strings compared natively.
             unsafe { heapify(&mut array, &before) };
-            let heap = array.into_word();
+            let heap = array.detach();
             drop_word(list);
             list = heap;
         }
@@ -419,7 +420,7 @@ fn heaps_of_strings_release_what_they_pop() {
             array.set(0, moved);
             // SAFETY: as above.
             unsafe { sift_down(&mut array, 0, &before) };
-            let next = array.into_word();
+            let next = array.detach();
             drop_word(list);
             list = next;
         }

@@ -180,7 +180,7 @@ pub fn set<T>(xs: List<T>, index: Int, item: T) -> List<T>
 @std_clamped(start, end)
 pub fn slice<T>(xs: List<T>, start: Int, end: Int) -> List<T>
 
-/// Returns the first `count` elements of `xs`.
+/// Returns the first `amount` elements of `xs`.
 ///
 /// ```cheby
 /// let negative = 0 - 1
@@ -188,12 +188,12 @@ pub fn slice<T>(xs: List<T>, start: Int, end: Int) -> List<T>
 /// assert list::take([1, 2, 3], 10) == [1, 2, 3]
 /// assert list::take([1, 2, 3], negative) == []
 /// ```
-@external(native, "cheby_list_take")
-@external(js, "./list.mjs", "take")
-@std_clamped(count)
-pub fn take<T>(xs: List<T>, count: Int) -> List<T>
+@std_clamped(amount)
+pub fn take<T>(xs: List<T>, amount: Int) -> List<T> {
+  slice(xs, 0, amount)
+}
 
-/// Returns `xs` without its first `count` elements.
+/// Returns `xs` without its first `amount` elements.
 ///
 /// ```cheby
 /// let negative = 0 - 1
@@ -201,21 +201,24 @@ pub fn take<T>(xs: List<T>, count: Int) -> List<T>
 /// assert list::drop([1, 2, 3], 10) == []
 /// assert list::drop([1, 2, 3], negative) == [1, 2, 3]
 /// ```
-@external(native, "cheby_list_drop")
-@external(js, "./list.mjs", "drop")
-@std_clamped(count)
-pub fn drop<T>(xs: List<T>, count: Int) -> List<T>
+@std_clamped(amount)
+pub fn drop<T>(xs: List<T>, amount: Int) -> List<T> {
+  slice(xs, amount, length(xs))
+}
 
-/// Splits `xs` after its first `count` elements.
+/// Splits `xs` after its first `amount` elements.
 ///
 /// ```cheby
 /// assert list::split_at([1, 2, 3, 4], 1) == ([1], [2, 3, 4])
 /// assert list::split_at([1, 2], 5) == ([1, 2], [])
 /// ```
-@external(native, "cheby_list_split_at")
-@external(js, "./list.mjs", "split_at")
-@std_clamped(count)
-pub fn split_at<T>(xs: List<T>, count: Int) -> (List<T>, List<T>)
+@std_clamped(amount)
+pub fn split_at<T>(xs: List<T>, amount: Int) -> (List<T>, List<T>) {
+  // The front first: the back then reuses the root of a list that nothing
+  // else holds (D-894).
+  let front = take(xs, amount)
+  (front, drop(xs, amount))
+}
 
 /// The length of the longest prefix of `xs` whose elements all satisfy
 /// `keep`. It stops calling `keep` at the first element that fails, and
@@ -754,9 +757,9 @@ pub fn min<T: Compare>(xs: List<T>) -> Option<T> {
 // `sort_with` `compare`, which is also the name of this module's
 // `compare` function, so a body could not bind it (§5.2.3, D-062).
 // These three functions have Cheby bodies, so the parameter is called
-// `by` here (D-483). `take`, `drop` and `split_at` keep their parameter
-// `count`, the name of `list::count`, because kernels have no body that
-// would bind it.
+// `by` here (D-483). `take`, `drop` and `split_at`, with `take_last`
+// and `drop_last`, count in `amount`, because `count` is a function of
+// this module.
 
 /// Returns the largest element by `by`, the last of equal ones (D-408, D-409).
 ///
@@ -1170,11 +1173,11 @@ pub fn split_when<T>(xs: List<T>, is_separator: fn(T) -> Bool) -> List<List<T>> 
   step(xs, [], [])
 }
 
-// The stdlib spec calls the count of `take_last` and `drop_last` `count`,
-// the name of this module's `count` function, so their bodies call it
-// `amount` (D-483).
+// The count of `take_last` and `drop_last` is `amount`, as that of `take`
+// is, because `count` is the name of a function of this module
+// (D-483).
 
-/// Returns the last `count` elements of `xs` (D-1653).
+/// Returns the last `amount` elements of `xs` (D-1653).
 ///
 /// ```cheby
 /// let negative = 0 - 1
@@ -1200,7 +1203,7 @@ test "take_last keeps a suffix" {
   assert take_last([1, 2, 3], int::min_safe) == []
 }
 
-/// Returns `xs` without its last `count` elements (D-1653).
+/// Returns `xs` without its last `amount` elements (D-1653).
 ///
 /// ```cheby
 /// let negative = 0 - 1
@@ -1295,13 +1298,39 @@ test "max_index and min_index point at max and min" {
   assert at_max == max(xs)
 }
 
-// `sort_with` as its kernel runs it, calling `by` back from the runtime
-// (D-1448, D-526). A direct call of `sort_with` runs the same algorithm in
-// steps and calls `by` itself, so the tests below compare the two.
-
-@external(native, "cheby_list_sort_with")
-@external(js, "./list.mjs", "sort_with")
-priv fn kernel_sort_with<T>(xs: List<T>, by: fn(T, T) -> Order) -> List<T>
+/// D-1448's merge sort in Cheby, which `sort_with` must follow call for
+/// call on every target: runs of one element, merged in adjacent pairs from
+/// the front, where the right run's front element goes first only on
+/// `Greater` (D-3115).
+priv fn test_merge_sort<T>(xs: List<T>, by: fn(T, T) -> Order) -> List<T> {
+  fn merge(a: List<T>, b: List<T>, out: List<T>) -> List<T> {
+    case a, b {
+      [], _ => append(out, b)
+      _, [] => append(out, a)
+      [x, ..more_a], [y, ..more_b] => {
+        case by(x, y) {
+          Greater => merge(a, more_b, push(out, y))
+          Less | Equal => merge(more_a, b, push(out, x))
+        }
+      }
+    }
+  }
+  fn round(runs: List<List<T>>, out: List<List<T>>) -> List<List<T>> {
+    case runs {
+      [] => out
+      [alone] => push(out, alone)
+      [a, b, ..rest] => round(rest, push(out, merge(a, b, [])))
+    }
+  }
+  fn rounds(runs: List<List<T>>) -> List<T> {
+    case runs {
+      [] => []
+      [only] => only
+      _ => rounds(round(runs, []))
+    }
+  }
+  rounds(map(xs, fn(x) { [x] }))
+}
 
 /// A comparison of `Int`s for the tests below, chosen by `kind`: in order,
 /// reversed, always `Equal`, and two that are not consistent orders.
@@ -1331,13 +1360,13 @@ priv fn test_numbers(n: Int) -> List<Int> {
   map(range(0, n), fn(i) { i * 7919 % 211 - 100 })
 }
 
-test "sort_with sorts as its kernel does for any comparison" {
+test "sort_with sorts as the merge sort in Cheby does for any comparison" {
   let sizes = [0, 1, 2, 3, 5, 31, 32, 33, 34, 100, 1000, 1025]
   each(sizes, fn(n) {
     let xs = test_numbers(n)
     each(range(0, 5), fn(kind) {
       let by = test_order(kind)
-      assert sort_with(xs, by) == kernel_sort_with(xs, by)
+      assert sort_with(xs, by) == test_merge_sort(xs, by)
     })
   })
 }
@@ -1345,6 +1374,24 @@ test "sort_with sorts as its kernel does for any comparison" {
 test "sort_with keeps equal elements in their order" {
   let tagged = map(range(0, 300), fn(i) { (i % 7, i) })
   let by_first = fn((a, _), (b, _)) { int::compare(a, b) }
-  assert sort_with(tagged, by_first) == kernel_sort_with(tagged, by_first)
-  assert sort_with(tagged, fn(_, _) { Greater }) == kernel_sort_with(tagged, fn(_, _) { Greater })
+  assert sort_with(tagged, by_first) == test_merge_sort(tagged, by_first)
+  assert sort_with(tagged, fn(_, _) { Greater }) == test_merge_sort(tagged, fn(_, _) { Greater })
+}
+
+test "take, drop and split_at clamp their count" {
+  let sizes = [0, 1, 31, 32, 33, 64, 1056, 1057]
+  each(sizes, fn(n) {
+    let xs = test_numbers(n)
+    let near = map([0, 1, 31, 32, 33, n - 1, n, n + 1], fn(at) { [at, -at] })
+    let far = [int::min_safe, int::max_safe]
+    each(append(far, flatten(near)), fn(at) {
+      let (before, after) = partition(enumerate(xs), fn((i, _)) { i < at })
+      let front = map(before, fn((_, x)) { x })
+      let back = map(after, fn((_, x)) { x })
+      assert take(xs, at) == front
+      assert drop(xs, at) == back
+      assert split_at(xs, at) == (front, back)
+      assert append(take(xs, at), drop(xs, at)) == xs
+    })
+  })
 }
