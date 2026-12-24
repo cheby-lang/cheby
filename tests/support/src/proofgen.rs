@@ -8,7 +8,10 @@
 //! forms whose parts are evaluated in an order that shows, packages of
 //! interfaces, function values with refined parameters, an interpolation's
 //! `show`, mutual tail calls, clauses that call functions of a module that is
-//! not verified, and orders of a type's own.
+//! not verified, orders of a type's own, interfaces that a recursive function
+//! meets for some arguments only, functions of a type with effects, function
+//! values in handles, foreign functions with a body in Cheby, and a second
+//! package with proofs of its own.
 //!
 //! `main` calls each function alone for each value of a grid, catches its panic
 //! and prints the value or the panic, so one function hides no other.
@@ -20,6 +23,12 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::progen::source::Source;
+
+mod depends;
+mod duties;
+mod effects;
+mod handles;
+mod twins;
 
 /// Marks a number of a verified module, which an edit may change.
 const MARK: char = '\u{1}';
@@ -35,7 +44,22 @@ const BYTES: &[&str] = &["0", "1", "55", "56", "120", "200", "254", "255"];
 /// know.
 const LOW: &str = "\
 //! Functions of which nothing is proved.
+import std::channel
+import std::list
 import std::string
+
+pub fn ticks() -> channel::Receiver<Int> {
+  let (tx, rx) = channel::new(64)
+  let _ = channel::send_all(tx, list::range(1, 65))
+  rx
+}
+
+pub fn tick(rx: channel::Receiver<Int>) -> Int {
+  case channel::receive(rx) {
+    Ok(n) => n
+    Err(_) => 0
+  }
+}
 
 pub fn some(n: Int) -> Int {
   let text = \"{n:?}\"
@@ -59,11 +83,18 @@ pub fn broken(n: Int) -> Int
 }
 ";
 
+/// Where the package that a generated one depends on is, from its root.
+pub const DEPENDENCY: &str = "dep";
+
 /// A generated package.
 #[derive(Clone, Debug)]
 pub struct Package {
     /// The names and texts of its verified modules, with marked numbers.
     modules: Vec<(String, String)>,
+    /// The verified module of the package that it depends on.
+    rules: String,
+    /// Other files, by their paths.
+    files: Vec<(String, String)>,
     main: String,
     /// How many functions `main` calls.
     pub functions: usize,
@@ -73,6 +104,8 @@ pub struct Package {
 #[must_use]
 pub fn package(seed: u64) -> Package {
     let mut modules = Vec::new();
+    let mut rules = String::new();
+    let mut files = Vec::new();
     let mut main = String::new();
     let mut functions = 0_usize;
     for (at, &(name, family)) in FAMILIES.iter().enumerate() {
@@ -83,16 +116,22 @@ pub fn package(seed: u64) -> Package {
             source: Source::Seeded(seed.wrapping_mul(64).wrapping_add(at)),
             text: String::new(),
             calls: String::new(),
+            rules: String::new(),
+            files: Vec::new(),
             name,
             functions: 0,
         };
         family(&mut module);
         main.push_str(&module.calls);
         functions = functions.saturating_add(module.functions);
+        rules.push_str(&module.rules);
+        files.append(&mut module.files);
         modules.push((name.to_owned(), with_imports(&module.text)));
     }
     Package {
         modules,
+        rules: format!("//! A generated module of a dependency.\n{rules}"),
+        files,
         main,
         functions,
     }
@@ -108,7 +147,9 @@ impl Package {
         let put = |path: &str, text: &str| {
             std::fs::write(root.join(path), text).map_err(|e| format!("cannot write {path}: {e}"))
         };
-        std::fs::create_dir_all(root.join("src")).map_err(|e| e.to_string())?;
+        for dir in ["src", DEPENDENCY, "dep/src"] {
+            std::fs::create_dir_all(root.join(dir)).map_err(|e| e.to_string())?;
+        }
         let mut listed = Vec::new();
         let mut imports = String::new();
         for (name, text) in &self.modules {
@@ -117,10 +158,21 @@ impl Package {
             let _ = writeln!(imports, "import app::{name}");
         }
         put("src/low.cheby", LOW)?;
+        for (path, text) in &self.files {
+            put(path, text)?;
+        }
+        put("dep/src/rules.cheby", &self.rules.replace(MARK, ""))?;
+        put(
+            "dep/cheby.toml",
+            "name = \"dep\"\nkind = \"library\"\nversion = \"0.1.0\"\n\n\
+             [verify]\nmodules = [\"dep::rules\"]\n",
+        )?;
         put(
             "cheby.toml",
             &format!(
-                "name = \"app\"\nversion = \"0.1.0\"\n\n[verify]\nmodules = [{}]\n",
+                "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n\n\
+                 [dependencies]\ndep = {{ path = \"{DEPENDENCY}\" }}\n\n\
+                 [verify]\nmodules = [{}]\n",
                 listed.join(", ")
             ),
         )?;
@@ -145,7 +197,8 @@ impl Package {
     pub fn edited(&self, seed: u64) -> Self {
         let mut source = Source::Seeded(!seed);
         let mut out = self.clone();
-        for (_, text) in &mut out.modules {
+        let own = out.modules.iter_mut().map(|(_, text)| text);
+        for text in own.chain([&mut out.rules]) {
             let marks: Vec<usize> = text.match_indices(MARK).map(|(at, _)| at).collect();
             if marks.is_empty() {
                 continue;
@@ -168,18 +221,26 @@ impl Package {
 
 /// `text` after the imports of the modules it names.
 fn with_imports(text: &str) -> String {
-    let std: Vec<String> = ["int", "list", "string"]
-        .iter()
-        .filter(|name| text.contains(&format!("{name}::")))
-        .map(|name| format!("import std::{name}\n"))
-        .collect();
+    let std: Vec<String> = [
+        "channel", "context", "fiber", "heap", "int", "list", "selector", "string",
+    ]
+    .iter()
+    .filter(|name| text.contains(&format!("{name}::")))
+    .map(|name| format!("import std::{name}\n"))
+    .collect();
     let gap = if std.is_empty() { "" } else { "\n" };
+    let dep = if text.contains("rules::") {
+        "import dep::rules\n\n"
+    } else {
+        ""
+    };
     let own = if text.contains("low::") {
         "import app::low\n"
     } else {
         ""
     };
-    format!("//! A generated module.\n{}{gap}{own}{text}", std.concat())
+    let std = std.concat();
+    format!("//! A generated module.\n{std}{gap}{dep}{own}{text}")
 }
 
 type Family = fn(&mut Module);
@@ -188,6 +249,11 @@ type Family = fn(&mut Module);
 const FAMILIES: &[(&str, Family)] = &[
     ("cons", cons),
     ("deep", deep),
+    ("depends", depends::depends),
+    ("duties", duties::duties),
+    ("effects", effects::effects),
+    ("handles", handles::handles),
+    ("heaps", effects::heaps),
     ("limits", limits),
     ("lists", lists),
     ("locals", locals),
@@ -197,6 +263,7 @@ const FAMILIES: &[(&str, Family)] = &[
     ("shown", shown),
     ("sorts", sorts),
     ("tails", tails),
+    ("twins", twins::twins),
     ("updates", updates),
     ("values", values),
 ];
@@ -207,6 +274,9 @@ struct Module {
     text: String,
     /// The lines of `main` that call its functions.
     calls: String,
+    /// What it adds to the dependency's module, and files beside it.
+    rules: String,
+    files: Vec<(String, String)>,
     name: &'static str,
     functions: usize,
 }

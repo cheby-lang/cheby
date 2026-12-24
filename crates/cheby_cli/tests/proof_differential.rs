@@ -52,6 +52,11 @@ const FLOORS: Counts = Counts {
     panics: 100,
 };
 
+/// The packages of a generated one, from its root, those that others depend on
+/// first, and the proof file of each.
+const PACKAGES_OF_ONE: [&str; 2] = [proofgen::DEPENDENCY, "."];
+type Lines = [String; PACKAGES_OF_ONE.len()];
+
 /// What the runs of some packages showed.
 #[derive(Clone, Copy, Debug, Default)]
 struct Counts {
@@ -96,13 +101,17 @@ impl Setup {
         process::run(cmd, None, TIMEOUT).unwrap()
     }
 
-    /// Runs the package in `root` with the proof file `lines` and without one,
-    /// and gives the output without it, or what the proofs changed.
-    fn compare(&self, root: &Path, args: &[&str], lines: &str) -> Result<String, String> {
-        let file = root.join("cheby.proofs");
-        std::fs::write(&file, lines).unwrap();
+    /// Runs the package in `root` with the proof files `lines` and without them,
+    /// and gives the output without them, or what the proofs changed.
+    fn compare(&self, root: &Path, args: &[&str], lines: &Lines) -> Result<String, String> {
+        let files = PACKAGES_OF_ONE.map(|dir| root.join(dir).join("cheby.proofs"));
+        for (file, lines) in files.iter().zip(lines) {
+            std::fs::write(file, lines).unwrap();
+        }
         let with = self.run(root, args);
-        std::fs::remove_file(&file).unwrap();
+        for file in &files {
+            std::fs::remove_file(file).unwrap();
+        }
         let without = self.run(root, args);
         if (with.status, &with.stdout) == (without.status, &without.stdout) {
             return Ok(without.stdout);
@@ -131,17 +140,23 @@ impl Setup {
         let dir = FreshDir::create("proofs-differ").unwrap();
         let root = dir.path();
         package.write(root).unwrap();
-        let out = self.run(root, &["verify"]);
-        if !out.stdout.starts_with("verify `") {
-            let errors = out.stderr.split("\n\n").filter(|e| e.starts_with("error"));
-            let errors: Vec<&str> = errors.collect();
-            return Err(format!(
-                "no package:\n{}\n{}",
-                out.stdout,
-                errors.join("\n\n")
-            ));
+        let mut lines = Lines::default();
+        let mut report = String::new();
+        for (dir, lines) in PACKAGES_OF_ONE.iter().zip(&mut lines) {
+            let out = self.run(&root.join(dir), &["verify"]);
+            if !out.stdout.starts_with("verify `") {
+                let errors = out.stderr.split("\n\n").filter(|e| e.starts_with("error"));
+                let errors: Vec<&str> = errors.collect();
+                return Err(format!(
+                    "no package:\n{}\n{}",
+                    out.stdout,
+                    errors.join("\n\n")
+                ));
+            }
+            let file = root.join(dir).join("cheby.proofs");
+            *lines = std::fs::read_to_string(file).unwrap_or_default();
+            report = out.stderr;
         }
-        let lines = std::fs::read_to_string(root.join("cheby.proofs")).unwrap_or_default();
         // The release profile lowers a call modulo cons and an inlined one in
         // its own way.
         let native: &[&str] = if seed % 4 == 3 {
@@ -168,7 +183,8 @@ impl Setup {
             ));
         }
         let edited = self.check_edited(root, &package.edited(seed), &lines);
-        let whys: Vec<&str> = [&run, &js, &edited]
+        let said = run.clone().and_then(|output| unsaid(&output, &report));
+        let whys: Vec<&str> = [&run, &js, &edited, &said]
             .into_iter()
             .filter_map(|result| result.as_ref().err().map(String::as_str))
             .collect();
@@ -183,14 +199,14 @@ impl Setup {
         Ok(Counts {
             packages: 1,
             functions: u64::try_from(package.functions).unwrap(),
-            lines: u64::try_from(lines.lines().count()).unwrap(),
+            lines: u64::try_from(lines.concat().lines().count()).unwrap(),
             values: count(": PANIC", false),
             panics: count(": PANIC", true),
         })
     }
 
     /// Runs `edited` with the `lines` proved before the edit.
-    fn check_edited(&self, root: &Path, edited: &Package, lines: &str) -> Result<String, String> {
+    fn check_edited(&self, root: &Path, edited: &Package, lines: &Lines) -> Result<String, String> {
         edited.write(root).unwrap();
         let checked = self.run(root, &["check"]);
         if checked.status != Some(0) {
@@ -204,12 +220,30 @@ impl Setup {
     }
 }
 
+/// Finds a function of the family `handles` that gave a function value an
+/// argument that breaks its type in `output`, although `report`, the errors of
+/// `cheby verify`, does not name it: a value in a handle has no wrapper that a
+/// line would leave out, so only the report shows a wrong proof (D-3093).
+fn unsaid(output: &str, report: &str) -> Result<String, String> {
+    for line in output.lines() {
+        if let Some(call) = line.strip_prefix("handles::")
+            && line.contains(": PANIC")
+            && line.contains("Kept")
+            && let Some((name, _)) = call.split_once('(')
+            && !report.contains(&format!("`{name}`"))
+        {
+            return Err(format!("the report says nothing of `{name}`: {line}"));
+        }
+    }
+    Ok(String::new())
+}
+
 fn number(name: &str) -> Option<u64> {
     let text = std::env::var(name).ok()?;
     Some(text.parse().unwrap())
 }
 
-// @decisions: D-3077
+// @decisions: D-3077, D-3096
 #[test]
 fn proofs_change_nothing_that_a_program_does() {
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
