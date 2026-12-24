@@ -5,6 +5,7 @@
 //! the submodules, by appendix section.
 
 mod attrs;
+mod clauses;
 mod exprs;
 mod items;
 mod patterns;

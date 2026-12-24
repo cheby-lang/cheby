@@ -16,8 +16,8 @@
 // reported: `name` is called in a contract, so it must terminate
 // not reported: `fits` is called in a contract, so it must terminate
 // not reported: `linked` is called in a contract, so it must terminate
-// run: low_kid(Tree { value: 1, kids: [Tree { value: 1, kids: [] }] })
 // run: unknown_tree(Tree { value: 0, kids: [] })
+// run: low_kid(Tree { value: 1, kids: [Tree { value: 1, kids: [] }] })
 // run: first_kid(Tree { value: 1, kids: [Tree { value: 3, kids: [] }] })
 
 import std::io

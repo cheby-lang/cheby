@@ -1,0 +1,29 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-3084
+//! Only a type alias has a `where` condition, so the type of a field, a
+//! parameter or a result has none (§4.4.1).
+
+type Account {
+  balance: Int where n => n >= 0,
+  limit: Int where limit > 0,
+}
+
+interface Sized {
+  fn size(value: Self) -> Int where n => n >= 0
+}
+
+fn half(n: Int where n => n % 2 == 0, unit: Int) -> Int where n => n >= 0 {
+  n / 2 * unit
+}
+
+fn third(n: Int) -> Int
+  where n > 0
+{
+  n / 3
+}
+
+fn main() {
+  let account = Account { balance: 1, limit: 2 }
+  assert half(account.balance, third(3)) == 0
+}

@@ -1,0 +1,16 @@
+error[E0013]: a `where` condition names the value before it
+ --> tests/ui/04-declarations/refined_aliases/condition_without_name.cheby:6:26
+  |
+6 | type Natural = Int where n >= 0
+  |                          ^^^^^^
+  |
+  = help: name the value first: `where n => n >= 0`
+
+error[E0013]: a `where` condition names the value before it
+ --> tests/ui/04-declarations/refined_aliases/condition_without_name.cheby:8:26
+  |
+8 | type Percent = Int where (0 <= n && n <= 100)
+  |                          ^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: name the value first, as in `where n => n >= 0`
+

@@ -1,0 +1,18 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-3084
+//! No value changes, so there is no `old`, and a name for the result is bound
+//! only by the pattern of an `ensures` clause (§4.2.2).
+
+fn next(n: Int) -> Int
+  requires result > 0
+  ensures after => after == old(n) + 1
+  ensures after => result > 0 && after > 0
+{
+  n + 1
+}
+
+fn main() {
+  let result = next(1)
+  assert result == 2
+}

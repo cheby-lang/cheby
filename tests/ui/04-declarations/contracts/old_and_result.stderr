@@ -1,0 +1,24 @@
+error[E0042]: cannot find value `result` in this scope
+ --> tests/ui/04-declarations/contracts/old_and_result.cheby:8:12
+  |
+8 |   requires result > 0
+  |            ^^^^^^ not found
+  |
+  = help: nothing has returned here; state it of the result, as in `ensures result => result >= 0`
+
+error[E0042]: cannot find value `old` in this scope
+ --> tests/ui/04-declarations/contracts/old_and_result.cheby:9:29
+  |
+9 |   ensures after => after == old(n) + 1
+  |                             ^^^ not found
+  |
+  = help: Cheby has no `old`: no value changes, so a parameter is still what the caller gave
+
+error[E0042]: cannot find value `result` in this scope
+  --> tests/ui/04-declarations/contracts/old_and_result.cheby:10:20
+   |
+10 |   ensures after => result > 0 && after > 0
+   |                    ^^^^^^ not found
+   |
+   = help: the pattern before `=>` names the value, and it has another name here
+

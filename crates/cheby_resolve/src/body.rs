@@ -610,6 +610,36 @@ fn resolve_item(
     Ok(cx.finish(has_body, input))
 }
 
+/// A clause whose names other languages write in another way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Clause {
+    /// `requires` or `decreases`, which hold before the call.
+    Before,
+    /// `ensures` or an invariant, whose pattern names the value.
+    Named,
+}
+
+impl Clause {
+    /// The help for `old` or `result` where neither is a name in scope
+    /// (D-3084).
+    fn help(self, name: &str) -> Option<&'static str> {
+        match (name, self) {
+            ("old", _) => Some(
+                "Cheby has no `old`: no value changes, so a parameter is still what the caller \
+                 gave",
+            ),
+            ("result", Self::Before) => Some(
+                "nothing has returned here; state it of the result, as in \
+                 `ensures result => result >= 0`",
+            ),
+            ("result", Self::Named) => {
+                Some("the pattern before `=>` names the value, and it has another name here")
+            }
+            _ => None,
+        }
+    }
+}
+
 struct Cx<'a, 'd> {
     paths: PathCx<'a>,
     diags: &'d mut Vec<Diagnostic>,
@@ -631,6 +661,9 @@ struct Cx<'a, 'd> {
     /// what they belong to, and the index of their scope, so E0044 can
     /// tell a clash with a binding from around it.
     binding_params: Option<(&'static str, usize)>,
+    /// The kind of clause that is being resolved, for the helps on `old`
+    /// and `result` (D-3084).
+    clause: Option<Clause>,
     /// Where the names of the current `let`, `use` or `let guard` become
     /// visible. `None` elsewhere: a name is visible from its own end.
     visible_from: Option<TextSize>,
@@ -752,6 +785,7 @@ impl<'a, 'd> Cx<'a, 'd> {
             in_sig: true,
             later_fns: Vec::new(),
             binding_params: None,
+            clause: None,
             visible_from: None,
             body_from: 0,
         }
@@ -1173,6 +1207,7 @@ impl Cx<'_, '_> {
         clauses: impl Iterator<Item = ContractClause<'t>>,
     ) -> Result<(), Ice> {
         for clause in clauses {
+            self.clause = Some(Clause::Before);
             match clause {
                 ContractClause::Requires(c) => {
                     if let Some(cond) = c.condition() {
@@ -1195,6 +1230,7 @@ impl Cx<'_, '_> {
                 }
             }
         }
+        self.clause = None;
         Ok(())
     }
 
@@ -1208,6 +1244,7 @@ impl Cx<'_, '_> {
         node: SyntaxNode<'_>,
     ) -> Result<(), Ice> {
         self.push_scope();
+        self.clause = Some(Clause::Named);
         if let Some(pat) = pat {
             self.pat(pat, LocalKind::Let, &mut PatState::default())?;
         }
@@ -1217,6 +1254,7 @@ impl Cx<'_, '_> {
         if let Some(message) = message.and_then(Message::value) {
             self.expr(message)?;
         }
+        self.clause = None;
         self.pop_scope(node.text_range().end());
         Ok(())
     }
@@ -1433,6 +1471,10 @@ impl Cx<'_, '_> {
         }
         let Some(entry) = self.paths.scope.get(Namespace::Value, name).copied() else {
             let mut diag = self.paths.unknown(name, span, Namespace::Value, "value");
+            if let Some(help) = self.clause.and_then(|clause| clause.help(self.text(name))) {
+                diag.helps.clear();
+                diag = diag.with_help(help);
+            }
             if diag.helps.is_empty() {
                 let text = self.text(name);
                 let mut locals: Vec<&str> = self

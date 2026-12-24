@@ -1,0 +1,14 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-3084
+//! An invariant names the value before its condition (§4.3.5).
+
+type Account {
+  balance: Int,
+}
+  invariant balance >= 0
+
+fn main() {
+  let account = Account { balance: 1 }
+  assert account.balance == 1
+}

@@ -1,0 +1,34 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-3084
+//! An invariant stands after the `}` of its type, not among the fields or the
+//! variants (§4.3.5). The type's `}` still closes it, so the items after it
+//! parse.
+
+type Account {
+  balance: Int,
+  owner: String,
+  invariant account => account.balance >= 0
+}
+
+type Range {
+  low: Int,
+  high: Int
+  invariant range => range.low <= range.high
+}
+
+type Shape {
+  Square(Int),
+  Point,
+  invariant shape => shape != Square(0),
+}
+
+type Stock {
+  count: Int,
+  requires count >= 0
+}
+
+fn main() {
+  let account = Account { balance: 1, owner: "Ada" }
+  assert account.balance == 1
+}

@@ -209,7 +209,7 @@ fn number(name: &str) -> Option<u64> {
     Some(text.parse().unwrap())
 }
 
-// @decisions: D-3077
+// @decisions: D-3077, D-3087
 #[test]
 #[cfg_attr(
     windows,

@@ -736,6 +736,43 @@ impl<'a> Parser<'a> {
         });
     }
 
+    /// How deep in brackets the outermost `=>` or `->` of this clause
+    /// stands, from the current token to the end of its line, or `None`
+    /// without one (D-3084). A line goes on inside brackets, and a clause
+    /// ends before its `as` message.
+    pub(crate) fn arrow_ahead(&self) -> Option<usize> {
+        let mut depth = 0_usize;
+        let mut found: Option<usize> = None;
+        for raw in self.input.current().raw..self.lexed.len() {
+            let kind = self.lexed.kind(raw);
+            if matches!(kind, L_PAREN | L_BRACK | L_BRACE) {
+                depth = depth.saturating_add(1);
+            } else if matches!(kind, R_PAREN | R_BRACK | R_BRACE) {
+                let Some(outer) = depth.checked_sub(1) else {
+                    break;
+                };
+                depth = outer;
+            } else if matches!(kind, FAT_ARROW | SyntaxKind::THIN_ARROW) {
+                found = Some(found.map_or(depth, |least| least.min(depth)));
+            }
+            if found == Some(0) || (depth == 0 && matches!(kind, NEWLINE | EOF | SyntaxKind::AS_KW))
+            {
+                break;
+            }
+        }
+        found
+    }
+
+    /// The number of errors so far, for [`Self::errors_from`].
+    pub(crate) const fn error_count(&self) -> usize {
+        self.errors.len()
+    }
+
+    /// Takes the errors reported since `error_count` gave `at`.
+    pub(crate) fn errors_from(&mut self, at: usize) -> Vec<Diagnostic> {
+        self.errors.split_off(at.min(self.errors.len()))
+    }
+
     /// Whether a `=>` follows the current token on its line (D-2185).
     pub(crate) fn fat_arrow_later_on_line(&self) -> bool {
         let from = self.input.current().raw.saturating_add(1);
