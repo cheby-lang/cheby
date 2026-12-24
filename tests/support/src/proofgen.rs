@@ -8,7 +8,8 @@
 //! forms whose parts are evaluated in an order that shows, packages of
 //! interfaces, function values with refined parameters, an interpolation's
 //! `show`, mutual tail calls, clauses that call functions of a module that is
-//! not verified, and orders of a type's own.
+//! not verified, orders of a type's own, and the parts of lists whose elements
+//! meet a condition.
 //!
 //! `main` calls each function alone for each value of a grid, catches its panic
 //! and prints the value or the panic, so one function hides no other.
@@ -28,6 +29,8 @@ const MARK: char = '\u{1}';
 const INTS: &[&str] = &["-2", "-1", "0", "1", "2", "3"];
 /// Those of a parameter that a recursion counts down.
 const COUNTS: &[&str] = &["0", "1", "2"];
+/// Those of a parameter that is a list of `Int`.
+const LISTS: &[&str] = &["[]", "[1]", "[-1]", "[0, 2]", "[1, 2, 3]", "[2, 1, 0]"];
 /// Those of a parameter of type `U8`.
 const BYTES: &[&str] = &["0", "1", "55", "56", "120", "200", "254", "255"];
 
@@ -199,6 +202,8 @@ const FAMILIES: &[(&str, Family)] = &[
     ("tails", tails),
     ("updates", updates),
     ("values", values),
+    // A family's place gives its choices, so a new one comes last.
+    ("parts", parts),
 ];
 
 /// A module that is being written.
@@ -737,4 +742,80 @@ fn sorts(m: &mut Module) {
     let text = "fn less(m: Int, n: Int) -> Bool\n  \
                 ensures r => !r || Key(n) > Key(m)\n{\n  let z = Key(m) < Key(n)\n  z\n}";
     m.function("less", text, &[INTS, INTS]);
+}
+
+/// Lists whose every element meets a condition, their parts, and lists that are
+/// made from them: the rest, the first elements, an element put in, and an
+/// index.
+fn parts(m: &mut Module) {
+    let atom = m.atom("v");
+    let claim = if m.source.chance(60) {
+        atom.clone()
+    } else {
+        m.atom("v")
+    };
+    m.item(&format!(
+        "type Kept = Int where v => {atom}\n\n\
+         fn every(t: List<Int>) -> Bool {{\n  list::all(t, fn(v) {{ {claim} }})\n}}"
+    ));
+    let forms = [
+        "case t {\n    [_, ..rest] => rest\n    [] => []\n  }",
+        "case t {\n    [_, _, ..rest] => rest\n    _ => t\n  }",
+        "case t {\n    [a, b, ..rest] => [b, a, ..rest]\n    _ => t\n  }",
+        "case t {\n    [a, _, ..rest] => [a, ..rest]\n    _ => [NEW, ..t]\n  }",
+        "case t {\n    [a, ..rest] => [a, NEW, ..rest]\n    [] => [NEW]\n  }",
+        "[NEW, ..t]",
+        "list::push(t, NEW)",
+        "list::append(t, [NEW])",
+        "list::append(list::drop(t, AT), t)",
+        "list::take(t, AT)",
+    ];
+    for i in 0..4 {
+        let form = m.pick(&forms);
+        let new = if m.source.chance(50) {
+            m.small()
+        } else {
+            m.base("x")
+        };
+        let body = form.replace("NEW", &new).replace("AT", &m.small());
+        let (taken, clause) = match m.source.below(4) {
+            0 => (
+                "List<Int>",
+                "  requires every(t)\n  ensures r => every(r)\n",
+            ),
+            1 => ("List<Int>", "  ensures r => !every(t) || every(r)\n"),
+            _ => ("List<Kept>", "  ensures r => every(r)\n"),
+        };
+        let given = m.pick(&["List<Int>", "List<Int>", "List<Kept>"]);
+        let name = format!("part{i}");
+        let text = format!("fn {name}(t: {taken}, x: Int) -> {given}\n{clause}{{\n  {body}\n}}");
+        m.function(&name, &text, &[LISTS, INTS]);
+    }
+    let (from, other) = (
+        m.pick(&["[v, ..]", "[_, v, ..]", "[_, _, v, ..]"]),
+        m.small(),
+    );
+    let text = format!(
+        "fn at(t: List<Kept>) -> Int\n  ensures v => {claim} || v == {other}\n{{\n  \
+         case t {{\n    {from} => v\n    _ => {other}\n  }}\n}}"
+    );
+    m.function("at", &text, &[LISTS]);
+    let total = m.atom("r");
+    let text = format!(
+        "fn total(t: List<Kept>) -> Int\n  ensures r => {total} || t == []\n{{\n  \
+         case t {{\n    [v] => v\n    [v, ..rest] => v + total(rest)\n    [] => 0\n  }}\n}}"
+    );
+    m.function("total", &text, &[LISTS]);
+    m.item(
+        "fn rising(t: List<Int>, least: Int) -> Bool {\n  case t {\n    \
+         [v, ..rest] => least <= v && rising(rest, v)\n    [] => True\n  }\n}",
+    );
+    let (op, below) = (m.pick(&["<", "<", "<=", ">"]), m.pick(&["v", "v", "least"]));
+    let text = format!(
+        "fn insert(t: List<Int>, x: Int, least: Int) -> List<Int>\n  \
+         requires rising(t, least) && least <= x\n  ensures r => rising(r, least)\n{{\n  \
+         case t {{\n    [v, ..rest] when v {op} x => [v, ..insert(rest, x, {below})]\n    \
+         _ => [x, ..t]\n  }}\n}}"
+    );
+    m.function("insert", &text, &[LISTS, INTS, &["-1", "0"]]);
 }

@@ -1007,6 +1007,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3082 | F24: the guide shows an interface and JSON |
 | D-3083 | F24: the spec and E0091 say when a proof reads a callee's body |
 | D-3084 | F15: a clause written as in another language gets the clause to write |
+| D-3085 | F15: the solver is asked first with the cases of a list written out |
+| D-3086 | F15: an obligation with a recursive function may still end on the time limit |
+| D-3087 | F15: the generator of contracts has a family for the parts of lists |
 
 ## Open questions
 

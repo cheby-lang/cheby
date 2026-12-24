@@ -15,6 +15,7 @@ use cheby_iface::{Ty, TyKind};
 use rustc_hash::FxHashMap;
 
 use super::encode::{Input, Kind, Obligation};
+use super::ground;
 use super::program::Program;
 use super::relevant;
 use super::smt::{self, Sexp};
@@ -126,10 +127,14 @@ pub(crate) fn stands(asked: Asked<'_>, obligation: &Obligation) -> bool {
     let Ok(query) = &obligation.query else {
         return false;
     };
+    if proved_by_cases(asked, query) {
+        return true;
+    }
     let output = answer(asked, query).unwrap_or_default();
     match output.lines().next().map(str::trim) {
         Some("unsat") => true,
         Some("unknown") => proved_by_less(asked, query),
+        Some("timeout") => proved_by_fewer_cases(asked, query),
         _ => false,
     }
 }
@@ -172,6 +177,9 @@ fn outcome_of(
         Ok(query) => query,
         Err(why) => return Outcome::Unknown(format!("the prover cannot state it: {}", why.0)),
     };
+    if obligation.kind != Kind::Satisfiable && proved_by_cases(asked, query) {
+        return Outcome::Proved;
+    }
     let output = match answer(asked, query) {
         Ok(output) => output,
         Err(e) => return Outcome::Unknown(e),
@@ -211,6 +219,7 @@ fn outcome_of(
         // The facts that have nothing to do with the goal may be what used up
         // the steps. A proof without them is one (D-3034).
         "unknown" if proved_by_less(asked, query) => Outcome::Proved,
+        "timeout" if proved_by_fewer_cases(asked, query) => Outcome::Proved,
         "unknown" => Outcome::Unknown("the solver reached its limit".to_owned()),
         "timeout" => Outcome::Unknown(format!(
             "the solver did not finish in {TIME_LIMIT} seconds, which a busy machine can cause: run \
@@ -286,13 +295,30 @@ fn without_extra(asked: Asked<'_>, query: &str, model: &str) -> String {
     model.to_owned()
 }
 
+/// Whether the solver says that `query` has no model.
+fn has_none(asked: Asked<'_>, query: &str) -> bool {
+    answer(asked, query).is_ok_and(|output| output.lines().next().map(str::trim) == Some("unsat"))
+}
+
+/// Whether the cases of the quantifiers and the recursive functions of
+/// `query` that its lists and its calls name prove it (D-3085). It comes
+/// first, since it takes a few thousand steps where the query itself may take
+/// all of its own, and its limit is a tenth of theirs.
+fn proved_by_cases(asked: Asked<'_>, query: &str) -> bool {
+    ground::stated(query).is_some_and(|cases| has_none(asked, &cases))
+}
+
 /// Whether the facts of `query` that its goal reaches prove it, where all of
-/// them did not within the limit. It is one more query with the same limit, so
-/// an obligation takes at most twice the steps of one.
+/// them did not within the limit.
 fn proved_by_less(asked: Asked<'_>, query: &str) -> bool {
     relevant::reduced(query)
-        .and_then(|less| answer(asked, &less).ok())
-        .is_some_and(|output| output.lines().next().map(str::trim) == Some("unsat"))
+        .is_some_and(|less| proved_by_cases(asked, &less) || has_none(asked, &less))
+}
+
+/// As [`proved_by_less`], where the solver ran into the time guard: only the
+/// question without quantifiers, since the other may take as long again.
+fn proved_by_fewer_cases(asked: Asked<'_>, query: &str) -> bool {
+    relevant::reduced(query).is_some_and(|less| proved_by_cases(asked, &less))
 }
 
 /// What the solver prints for `query`: its limit is a count of steps, so an

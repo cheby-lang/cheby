@@ -512,9 +512,8 @@ What the prover knows:
   bodies.
 - Nothing of what `list::sum`, `int::pow` or `string::split` return. Use `list::fold` with an
   accumulator of a refined type, `fn(sum: Natural, n) { sum + n }`, or a recursive function.
-- Little of "every element" when your own function takes a list apart. Neither `list::all` nor
-  `List<Cents>` is carried over to `rest`. A recursive `fn all_positive(prices: List<Int>) -> Bool`
-  in the clause is.
+- "Every element", by `list::all` or by a type such as `List<Cents>`, also of `rest` in
+  `[first, ..rest]` and of a list such as `[first, ..others]`.
 - At the default level an `Int` has no bounds, so overflow is not ruled out. `level = "strict"` in
   `[verify]` proves that too.
 
