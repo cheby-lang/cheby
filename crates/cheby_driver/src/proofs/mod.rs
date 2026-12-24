@@ -310,8 +310,9 @@ fn in_build(module: &str, source: &Source) -> Option<String> {
 
 /// Drops the lines of each function whose proofs may assume the `ensures`
 /// clauses of one whose result a tail call can return unchecked (D-2533),
-/// unless those clauses are proved too: the check would be missing in both
-/// places (D-2884).
+/// or of a call of itself that a build does not check (D-3070), unless those
+/// clauses are proved too: the check would be missing in both places
+/// (D-2884).
 fn settle(hasher: &mut Hasher<'_>, holding: &mut Holding) -> Result<(), Ice> {
     let mut relies: BTreeMap<(ModuleId, String), Rc<Closure>> = BTreeMap::new();
     for (module, item) in holding.keys() {
@@ -583,14 +584,16 @@ impl<'a> Hasher<'a> {
             let is_pair = matches!(of, Of::Pair(_));
             let reads = is_root || item.defines || is_pair && self.is_std(at.0);
             let body = item.body.as_ref().filter(|_| reads);
-            // The proofs of a function assume what its local functions ensure,
-            // and those of a pair what the type's functions do.
+            // The proofs of a function assume what its local functions and its
+            // calls of itself ensure (D-3070), and those of a pair what the
+            // type's functions do.
             let assumed = match of {
-                Of::Item => item.inner,
-                Of::Pair(_) => item.needs > 0 && !self.is_std(at.0),
+                Of::Item => item.own,
+                Of::Pair(_) if self.is_std(at.0) => 0,
+                Of::Pair(_) => item.own.max(item.needs),
             };
-            if is_root && assumed {
-                relies.insert((at.0, name_of(&at.1), item.needs));
+            if is_root && assumed > 0 {
+                relies.insert((at.0, name_of(&at.1), assumed));
             }
             if is_root && is_pair && at.1.starts_with("v:") && item.defines {
                 definitions.insert((at.0, name_of(&at.1)));

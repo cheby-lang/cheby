@@ -1,0 +1,64 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2246, D-2333, D-2625, D-3073
+//! A self call may have other type arguments than the call it is made in. The
+//! `ensures` clauses are checked once all the same, for the outermost call:
+//! with its arguments and with the functions of its type (§5.15.3, §5.15.4).
+
+import std::fiber
+import std::io
+import std::list
+import std::string
+
+fn attempt<T: Show>(run_it: fn() -> T) {
+  case fiber::scope(fn(_) { run_it() }) {
+    Ok(value) => io::println("returned {value}")
+    Err(failure) => io::println(fiber::message(failure))
+  }
+}
+
+/// In tail position, a number becomes a text and then a longer one.
+fn sink<T: Show>(n: Int, x: T) -> Int
+  ensures r => string::length("{x}") == r as "sink of {x}"
+{
+  case n <= 0 {
+    True => string::length("{x}") + 0
+    False => sink(n - 1, "a text")
+  }
+}
+
+/// Modulo cons, where the last call has another type too.
+fn chain<T: Show>(n: Int, x: T) -> List<Int>
+  ensures items => list::is_empty(items) || string::length("{x}") > 1 as "chain of {x}"
+{
+  case n <= 0 {
+    True => []
+    False => [string::length("{x}"), ..chain(n - 1, (n, "text"))]
+  }
+}
+
+fn total(items: List<Int>) -> Int {
+  list::fold(items, 0, fn(a, b) { a + b })
+}
+
+/// Without a bound, so nothing says which type it is.
+fn nested<T>(n: Int, x: T) -> Int
+  ensures r => r > 1 as "nested"
+{
+  case n <= 0 {
+    True => n + 1
+    False => nested(n - 1, [x])
+  }
+}
+
+fn main() {
+  attempt(fn() { sink(0, 12) })
+  attempt(fn() { sink(3, 12) })
+  attempt(fn() { sink(3, "longer") })
+  attempt(fn() { total(chain(3, 12)) })
+  attempt(fn() { total(chain(3, 7)) })
+  attempt(fn() { nested(4, 1) })
+  attempt(fn() { total(chain(100_000, 12)) })
+  attempt(fn() { sink(1_000_000, "longer") })
+}

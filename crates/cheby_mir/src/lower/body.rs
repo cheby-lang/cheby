@@ -345,7 +345,9 @@ impl<'a> BodyCx<'a, '_> {
             clauses: &contract.ensures,
             ret: contract.ret.as_ref(),
             header: None,
+            header_dicts: false,
             params: self.frame.params.clone(),
+            dicts: self.dict_params.clone(),
         });
         let result = self.wrap_return(result)?;
         self.check_ensures_word(&result)?;

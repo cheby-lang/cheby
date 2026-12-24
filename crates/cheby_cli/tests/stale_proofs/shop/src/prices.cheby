@@ -87,6 +87,15 @@ pub fn shown(n: Int) -> Int {
   string::length("{price}")
 }
 
+/// What the function that an interpolation calls asks for.
+pub fn told(n: Int) -> Int
+  ensures price => price > 0 as "told"
+{
+  let price = Price { cents: n + 1 }
+  let _ = "{price}"
+  n
+}
+
 /// A call through a bound.
 pub fn measured<T: Size>(value: T) -> Int
   ensures n => n > 0 as "measured"
