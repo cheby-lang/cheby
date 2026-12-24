@@ -431,8 +431,9 @@ test "a channel of three slots is a queue of three slots" {
 ## Contracts and `cheby verify`
 
 A contract says what a function needs and what it gives. Without a proof, a build checks it while
-the program runs, and a broken one panics. `cheby verify` proves it for every value. Choose the form
-by what the rule is about:
+the program runs, and a broken one panics. Only an `ensures` clause of a function that returns by a
+tail call to another function goes unchecked. `cheby verify` proves contracts for every value. Choose
+the form by what the rule is about:
 
 - **Input that may be wrong**: no contract. Look at it with `case` and return a `Result`. A broken
   contract is a bug of the program.

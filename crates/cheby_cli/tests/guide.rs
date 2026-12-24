@@ -179,14 +179,13 @@ fn has_contract(block: &str) -> bool {
 
 /// Every block with a contract verifies as the only module of a package, and
 /// its contracts allow no change of its bodies, so the guide shows no weak
-/// one.
+/// one. [`a_section_teaches_contracts`] holds that there is such a block.
 // @decisions: D-3081
 #[test]
 fn every_block_with_a_contract_verifies() {
     let guide = guide();
     let blocks = blocks(&guide);
     let verified: Vec<_> = blocks.iter().filter(|block| has_contract(block)).collect();
-    assert!(!verified.is_empty());
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
         return;
     };
