@@ -2,7 +2,8 @@
 //! `docs/guide/agents.md`, `cheby new` writes it as `AGENTS.md`, and every
 //! `cheby` code block of the guide is a module that checks without a
 //! diagnostic, is in `cheby fmt`'s form and passes its own tests, as a
-//! single file (D-1949). So a renamed std function or a changed rule fails
+//! single file (D-1949). `cheby verify --mutate` proves each block that has a
+//! contract and finds no change that it allows (D-3081), which needs Z3. So a renamed std function or a changed rule fails
 //! here before the guide teaches it.
 #![expect(
     clippy::unwrap_used,
@@ -16,6 +17,7 @@ use std::time::Duration;
 use cheby_test_support::cache::{CACHE_ENV, FreshDir};
 use cheby_test_support::process::{self, RunOutput};
 use cheby_test_support::repo_root;
+use cheby_test_support::z3::real_z3;
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(300);
@@ -141,4 +143,81 @@ fn a_section_teaches_property_tests() {
         }),
         "{section}"
     );
+}
+
+/// D-2673: the guide has a section on contracts, with the ways never to get a
+/// pass.
+// @decisions: D-2673, D-3080
+#[test]
+fn a_section_teaches_contracts() {
+    let guide = guide();
+    let (_, section) = guide
+        .split_once("\n## Contracts and `cheby verify`\n")
+        .unwrap();
+    let section = section.split("\n## ").next().unwrap();
+    assert!(
+        blocks(section).iter().any(|block| has_contract(block)),
+        "{section}"
+    );
+    let (_, never) = section.split_once("\nNever get a pass").unwrap();
+    for way in [
+        "Weakening an `ensures` clause",
+        "Strengthening a `requires` clause",
+        "Dropping a module from `modules`",
+    ] {
+        assert!(never.contains(way), "{way}:\n{never}");
+    }
+}
+
+/// Whether a block of the guide states a contract, which `cheby verify` can
+/// prove.
+fn has_contract(block: &str) -> bool {
+    ["  requires ", "  ensures ", "  invariant "]
+        .iter()
+        .any(|clause| block.lines().any(|line| line.starts_with(clause)))
+}
+
+/// Every block with a contract verifies as the only module of a package, and
+/// its contracts allow no change of its bodies, so the guide shows no weak
+/// one.
+// @decisions: D-3081
+#[test]
+fn every_block_with_a_contract_verifies() {
+    let guide = guide();
+    let blocks = blocks(&guide);
+    let verified: Vec<_> = blocks.iter().filter(|block| has_contract(block)).collect();
+    assert!(!verified.is_empty());
+    let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
+        return;
+    };
+    let cache = FreshDir::create("cli-guide-cache").unwrap();
+    for block in verified {
+        let dir = FreshDir::create("cli-guide-verify").unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("cheby.toml"),
+            "name = \"app\"\nversion = \"0.1.0\"\n\n[verify]\nmodules = [\"app\"]\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("src/main.cheby"), block).unwrap();
+        let mut cmd = Command::new(CHEBY);
+        process::clear_inherited(&mut cmd);
+        cmd.args(["--color=never", "verify", "--mutate"])
+            .current_dir(dir.path())
+            .env(CACHE_ENV, cache.path())
+            .env("CHEBY_Z3", &z3);
+        let out = process::run(cmd, None, TIMEOUT).unwrap();
+        assert_eq!(
+            (out.status, out.stderr.as_str()),
+            (Some(0), ""),
+            "{block}\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains(" 0 disproved, 0 not proved")
+                && !out.stdout.contains("mutate `app`: 0 changes"),
+            "{}",
+            out.stdout
+        );
+    }
 }

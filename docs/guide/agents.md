@@ -19,6 +19,7 @@ cheby explain E0042                # the long explanation of a diagnostic code
 cheby run                          # run `main`
 cheby test                         # run the `test` blocks and the examples in doc comments
 cheby test --report-failures-only  # only the failures and the summary
+cheby verify                       # prove the contracts of the modules that `[verify]` names
 cheby doc                          # write the package's HTML documentation
 cheby fmt                          # format every file of the package
 ```
@@ -164,6 +165,60 @@ test "add parses both sides" {
   assert first_or_zero([7, 8]) == 7
 }
 ```
+
+## Interfaces and JSON
+
+```cheby
+//! Books, read from JSON and written to it.
+
+import std::json
+import std::json::decode
+
+type Book {
+  title: String,
+  pages: Int,
+}
+
+interface Priced {
+  fn price(item: Self) -> Int
+}
+
+/// `Book` meets `Priced` by having this function.
+fn price(book: Book) -> Int {
+  book.pages * 2
+}
+
+fn total<T: Priced>(first: T, second: T) -> Int {
+  Priced::price(first) + Priced::price(second)
+}
+
+fn to_json(book: Book) -> json::Json {
+  json::object([("title", json::string(book.title)), ("pages", json::int(book.pages))])
+}
+
+fn decoder() -> decode::Decoder<Book> {
+  decode::object2(
+    fn(title, pages) { Book { title, pages } },
+    decode::field("title", decode::string()),
+    decode::optional_field("pages", 0, decode::int()),
+  )
+}
+
+test "a book survives JSON" {
+  let book = Book { title: "Tea", pages: 90 }
+  let text = json::to_string(to_json(book))
+  assert json::parse(text, decoder()) == Ok(book)
+  assert total(book, book) == 360
+}
+```
+
+- There is no `impl` and no `derive`. A type meets an interface when the module that declares it has
+  the interface's functions, with the type in place of `Self`.
+- An interface's function names its parameters, as any function does: `fn price(item: Self) -> Int`,
+  not `fn price(Self) -> Int`. The type's function may use other names.
+- Call the function through the interface, `Priced::price(first)`, where the type is a parameter.
+- JSON is read by a decoder that you write and written by functions that give a `json::Json`. A
+  decoder reports every value that does not fit, with its path.
 
 ## Documentation and its examples
 
@@ -373,6 +428,134 @@ test "a channel of three slots is a queue of three slots" {
 }
 ```
 
+## Contracts and `cheby verify`
+
+A contract says what a function needs and what it gives. Without a proof, a build checks it while
+the program runs, and a broken one panics. `cheby verify` proves it for every value. Choose the form
+by what the rule is about:
+
+- **Input that may be wrong**: no contract. Look at it with `case` and return a `Result`. A broken
+  contract is a bug of the program.
+- **One value, in many places**: a refined type, such as `Cents` below.
+- **The fields of a type together**: an `invariant`.
+- **Parameters and the result together**: `requires` and `ensures`.
+- **One example, an effect, or what a clause cannot say**: a `test`.
+
+```cheby
+//! An account that cannot be overdrawn.
+
+type Cents = Int where n => n > 0
+
+pub type Account {
+  balance: Int,
+}
+  invariant account => account.balance >= 0
+
+/// Takes `amount` out of `account`.
+fn withdraw(account: Account, amount: Cents) -> Account
+  requires amount <= account.balance
+  ensures after => after.balance == account.balance - amount
+{
+  Account { balance: account.balance - amount }
+}
+
+/// The sum of `prices`, in the simplest form, for contracts to name.
+fn total(prices: List<Int>) -> Int {
+  case prices {
+    [] => 0
+    [first, ..rest] => first + total(rest)
+  }
+}
+
+/// `sum` and all of `prices`, in constant stack.
+fn add_all(prices: List<Int>, sum: Int) -> Int
+  ensures result => result == sum + total(prices)
+{
+  case prices {
+    [] => sum
+    [first, ..rest] => add_all(rest, sum + first)
+  }
+}
+
+/// Buys everything in `prices`, which may be any input.
+pub fn buy(account: Account, prices: List<Int>) -> Result<Account, String> {
+  let price = add_all(prices, 0)
+  case price > 0 && price <= account.balance {
+    True => Ok(withdraw(account, price))
+    False => Err("cannot pay {price}")
+  }
+}
+
+test "buy" {
+  let account = Account { balance: 10 }
+  assert buy(account, [3, 4]) == Ok(Account { balance: 3 })
+  assert buy(account, [3, 8]) == Err("cannot pay 11")
+}
+```
+
+What is written wrong first:
+
+- Each clause has a line of its own between the signature and the `{`, which has one too. There is
+  no comma. An `invariant` comes after the `}` of its type, not inside.
+- `ensures` and `invariant` name the value they speak of: `ensures n => n >= 0`. There is no
+  `result`, and no `old`, since nothing changes.
+- A clause is a `Bool` expression. "If `a` then `b`" is `!a || b`, or a `case`. There is no
+  `forall`: call a function, such as `list::all` or a recursive one of your own.
+- `main` has no contract.
+
+What the prover knows:
+
+- It does no induction. What holds of every result of a recursive function stands in that function's
+  own `ensures` clause, its accumulator included, as in `add_all`.
+- Of a function with effects, it knows only the `ensures` clauses. Other functions are read by their
+  bodies.
+- Nothing of what `list::sum`, `int::pow` or `string::split` return. Use `list::fold` with an
+  accumulator of a refined type, `fn(sum: Natural, n) { sum + n }`, or a recursive function.
+- Little of "every element" when your own function takes a list apart. Neither `list::all` nor
+  `List<Cents>` is carried over to `rest`. A recursive `fn all_positive(prices: List<Int>) -> Bool`
+  in the clause is.
+- At the default level an `Int` has no bounds, so overflow is not ruled out. `level = "strict"` in
+  `[verify]` proves that too.
+
+`cheby verify` needs a package whose `cheby.toml` names the modules, by their full paths:
+
+```toml
+[verify]
+modules = ["my_app", "my_app::billing"]
+```
+
+It writes `cheby.proofs`, the list of the checks that builds leave out from then on. Commit the file
+and never edit it. After a change of the code its old lines no longer count, and builds check again
+until the next run. In CI, run `cheby verify --check`: it writes nothing and fails when a proof
+fails or the file is out of date.
+
+| Answer                     | What to do                                                                                                                 |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| E0090, disproved           | The note has values that break it. Decide whether the body or the contract is wrong, fix that, and keep the printed `test` |
+| E0091, not modelled        | The proof needs more of a call's result: give the callee an `ensures` clause                                               |
+| E0091, limit reached       | The code may be right. `assert` a fact on the way, make the function smaller, avoid products of two variables              |
+| E0092, no measure          | A recursive function that a contract calls must end: `decreases n`, an `Int` that shrinks and stays at least 0             |
+| E0093, cannot hold         | No value meets the contract, so a proof would say nothing. Correct the contract, not the body                              |
+| `assumed the contracts of` | Nothing proved these functions. Add their module to `modules`, or test them if they are foreign                            |
+| `left in the builds`       | Proved, but the check stays, as when its condition may panic. Nothing is wrong                                             |
+
+Once all is proved, run `cheby verify --mutate`. It changes the bodies in small ways, and E0094 is a
+change that the contract does not notice. Say what the result is, not only its bounds: `n >= a` also
+holds of `a + 1`. If the contract leaves that open on purpose, pin it with a `test`. The line
+`not changed` names the functions whose contracts promise nothing.
+
+Never get a pass in one of these ways:
+
+- **Weakening an `ensures` clause.** Correct the body, or give the prover the step it lacks.
+- **Strengthening a `requires` clause.** It moves the failure to the callers. Handle the value in
+  the body and return an `Option` or a `Result`.
+- **Dropping a module from `modules`**, or lowering `level`. Leave the error and report which check
+  is not proved and why: builds still make it.
+
+A contract changes only when it does not say what was meant, and then you say so.
+`cheby explain E0091` and its neighbours have more, and `trust.md` in the guide of Cheby's
+repository, https://github.com/cheby-lang/cheby, lists what a proof rests on.
+
 ## Leaks
 
 Data is immutable and counted, not traced, so ordinary values cannot form a cycle and are freed as
@@ -576,3 +759,5 @@ browser has no files, sockets or processes: their functions return an error for 
 | `True => 1,` before the next arm | `True => 1`, then the next arm on its own line            |
 | `panic!("m")`, `panic("m")`      | `panic as "m"`                                            |
 | `Map<String, Int>`               | `map::Map<String, Int>` after `import std::map`           |
+| `impl Show for Book { … }`       | `fn show(book: Book) -> String` in the module of `Book`   |
+| `assert!(n > 0)` on a parameter  | `requires n > 0`, on a line after the signature           |
