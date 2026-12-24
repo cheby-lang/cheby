@@ -25,8 +25,9 @@ threads-required = 2
 
 # D-2940: a trial of the prover's models runs as many solvers as there are
 # CPUs, and an overloaded machine would end their queries on the time guard.
+# D-3077: the generated packages are proved two at a time.
 [[profile.default.overrides]]
-filter = 'binary_id(cheby_cli::std_models)'
+filter = 'binary_id(cheby_cli::std_models) | binary_id(cheby_cli::proof_differential)'
 threads-required = 2
 
 # D-1558: CI runs `cargo xtask test --profile ci`. A test that passes on a

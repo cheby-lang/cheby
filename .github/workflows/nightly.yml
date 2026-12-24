@@ -121,6 +121,12 @@
 #   summary. A failing property's report ends with its seed and token, so
 #   a finding is replayed with `cheby test --seed N` or `cargo xtask
 #   test-std --seed N` and the test's name as the filter.
+# - `proofs`: `proof_differential` (D-3077) for 40 minutes from the seed of
+#   the run, its number times 1,000,000. It generates packages with
+#   contracts, proves them, and runs each with and without its proof file, on
+#   native and on Node. The seed and the counts go to the step summary, and a
+#   finding names the seed that repeats it with `CHEBY_PROOF_SEED`. Z3 is the
+#   pinned one, which the test fetches (D-2540, D-2890).
 # - `TLA+ models`: `cargo xtask tla` checks the TLA+ model of the
 #   scheduler, docs/models/scheduler (D-2367, D-2614), with TLC from
 #   tla2tools.jar at the version and SHA-256 that xtask/src/tla.rs pins
@@ -142,7 +148,7 @@
 #   this commit for `wasm32-wasip1` (D-3013). It fails when a change here
 #   breaks a build that nothing else makes, or when the playground has yet
 #   to follow a changed interface, so it is no check of a push.
-# - The `rc_differential` fuzz jobs, the `other seeds` job, both
+# - The `rc_differential` fuzz jobs, the `other seeds` and `proofs` jobs, both
 #   sanitizer jobs and the `compile-speed budgets` job build `cheby_cli`,
 #   and the `TLA+ models` job builds xtask, which links the same
 #   mimalloc. Its libmimalloc-sys compiles from C, so they first run
@@ -339,6 +345,36 @@ jobs:
           echo "cargo xtask test-std --seed $seed"
           echo "Std: \`cargo xtask test-std --seed $seed\`" >> "$GITHUB_STEP_SUMMARY"
           cargo xtask test-std --seed "$seed"
+
+  proofs:
+    name: proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: proofs
+      - uses: ./.github/actions/c-compiler
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.151
+      - name: Generated packages with and without their proofs
+        env:
+          CHEBY_PROOF_SECONDS: 2400
+        run: |
+          export CHEBY_PROOF_SEED=$(( GITHUB_RUN_NUMBER * 1000000 ))
+          echo "Proofs: \`CHEBY_PROOF_SEED=$CHEBY_PROOF_SEED\`" >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          status=0
+          cargo xtask test -E 'binary_id(cheby_cli::proof_differential)' --no-capture 2>&1 \
+            | tee "$RUNNER_TEMP/proofs.log" || status=$?
+          grep '^Counts' "$RUNNER_TEMP/proofs.log" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
 
   tla:
     name: TLA+ models

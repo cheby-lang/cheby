@@ -1,0 +1,12 @@
+returned 2
+postcondition failed: sink of 12
+  left: 2
+ right: 6
+returned 6
+returned 20
+postcondition failed: chain of 7
+postcondition failed: nested
+  left: 1
+ right: 1
+returned 1288888
+returned 6

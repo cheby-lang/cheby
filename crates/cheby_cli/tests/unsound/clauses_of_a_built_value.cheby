@@ -1,0 +1,250 @@
+//! A build checks the clauses of a function that calls itself modulo cons once,
+//! on the finished value (D-2625), so no build checks what the inner call
+//! promises, and the function's lines need all its clauses proved (D-3070). The
+//! invariants of the values that it builds are its lines too. A line of a
+//! function with an unproved clause is written, and no build counts it.
+// unproved: app::build ensures #1
+// proved: app::build ensures #2
+// unproved: app::green ensures #1
+// proved: app::green invariant #1
+// proved: app::green invariant #2
+// unproved: app::items ensures #1
+// proved: app::items ensures #2
+// unproved: app::updated ensures #1
+// proved: app::updated ensures #2
+// unproved: app::paired ensures #1
+// proved: app::paired ensures #2
+// proved: app::uses_build ensures #1
+// proved: app::ones ensures #1
+// proved: app::ones ensures #2
+// proved: app::lit invariant #1
+// proved: app::lit invariant #2
+// run: chain_end(build(0))
+// run: chain_end(build(1))
+// run: uses_build(1)
+// run: green_end(green(1))
+// run: last(items(1))
+// run: cell_end(updated(1))
+// run: pair_end(paired(1))
+// run: last(ones(3)) + green_end(lit(2))
+
+import std::io
+import std::string
+
+fn unknown(n: Int) -> Int {
+  let text = "{n:?}"
+  string::length(text) - 1
+}
+
+type Chain {
+  End(Int),
+  Link(Int, Chain),
+}
+
+fn end_is_kept(c: Chain) -> Bool {
+  case c {
+    End(k) => k != 0
+    _ => True
+  }
+}
+
+fn next_is_kept(c: Chain) -> Bool {
+  case c {
+    Link(_, End(k)) => k != 0
+    _ => True
+  }
+}
+
+fn build(n: Int) -> Chain
+  ensures r => end_is_kept(r)
+  ensures r => next_is_kept(r)
+{
+  case n <= 0 {
+    True => End(unknown(n))
+    False => Link(n, build(n - 1))
+  }
+}
+
+fn uses_build(n: Int) -> Int
+  ensures r => r != 0
+{
+  let c = build(n)
+  let z = case c {
+    Link(_, End(k)) => k
+    _ => 1
+  }
+  z
+}
+
+fn chain_end(c: Chain) -> Int {
+  case c {
+    End(k) => k
+    Link(_, rest) => chain_end(rest)
+  }
+}
+
+type Green {
+  Stop(Int),
+  More(Int, Green),
+}
+  invariant g => case g {
+    More(_, Stop(k)) => k != 0
+    _ => True
+  }
+
+fn stops_well(g: Green) -> Bool {
+  case g {
+    Stop(k) => k != 0
+    _ => True
+  }
+}
+
+/// The invariant of `More` rests on the clause.
+fn green(n: Int) -> Green
+  ensures r => stops_well(r)
+{
+  case n <= 0 {
+    True => Stop(unknown(n))
+    False => More(n, green(n - 1))
+  }
+}
+
+fn lit(n: Int) -> Green
+  ensures r => stops_well(r)
+{
+  case n <= 0 {
+    True => Stop(7)
+    False => More(n, lit(n - 1))
+  }
+}
+
+fn green_end(g: Green) -> Int {
+  case g {
+    Stop(k) => k
+    More(_, rest) => green_end(rest)
+  }
+}
+
+fn one_is_kept(all: List<Int>) -> Bool {
+  case all {
+    [k] => k != 0
+    _ => True
+  }
+}
+
+fn two_are_kept(all: List<Int>) -> Bool {
+  case all {
+    [_, k] => k != 0
+    _ => True
+  }
+}
+
+fn items(n: Int) -> List<Int>
+  ensures r => one_is_kept(r)
+  ensures r => two_are_kept(r)
+{
+  case n <= 0 {
+    True => [unknown(n)]
+    False => [n, ..items(n - 1)]
+  }
+}
+
+fn ones(n: Int) -> List<Int>
+  ensures r => one_is_kept(r)
+  ensures r => two_are_kept(r)
+{
+  case n <= 0 {
+    True => [1]
+    False => [n, ..ones(n - 1)]
+  }
+}
+
+fn last(all: List<Int>) -> Int {
+  case all {
+    [] => 0
+    [k] => k
+    [_, ..rest] => last(rest)
+  }
+}
+
+type Cell {
+  at: Int,
+  rest: Cells,
+}
+
+type Cells {
+  Last(Int),
+  Held(Cell),
+}
+
+fn cell_is_kept(c: Cells) -> Bool {
+  case c {
+    Last(k) => k != 0
+    _ => True
+  }
+}
+
+fn inner_is_kept(c: Cells) -> Bool {
+  case c {
+    Held(Cell { rest: Last(k), .. }) => k != 0
+    _ => True
+  }
+}
+
+fn updated(n: Int) -> Cells
+  ensures r => cell_is_kept(r)
+  ensures r => inner_is_kept(r)
+{
+  case n <= 0 {
+    True => Last(unknown(n))
+    False => Held(Cell { ..Cell { at: n, rest: Last(1) }, rest: updated(n - 1) })
+  }
+}
+
+fn cell_end(c: Cells) -> Int {
+  case c {
+    Last(k) => k
+    Held(Cell { rest, .. }) => cell_end(rest)
+  }
+}
+
+type Pairs {
+  Alone(Int),
+  Pair((Int, Pairs)),
+}
+
+fn none_is_kept(p: Pairs) -> Bool {
+  case p {
+    Alone(k) => k != 0
+    _ => True
+  }
+}
+
+fn pair_is_kept(p: Pairs) -> Bool {
+  case p {
+    Pair((_, Alone(k))) => k != 0
+    _ => True
+  }
+}
+
+fn paired(n: Int) -> Pairs
+  ensures r => none_is_kept(r)
+  ensures r => pair_is_kept(r)
+{
+  case n <= 0 {
+    True => Alone(unknown(n))
+    False => Pair((n, paired(n - 1)))
+  }
+}
+
+fn pair_end(p: Pairs) -> Int {
+  case p {
+    Alone(k) => k
+    Pair((_, rest)) => pair_end(rest)
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

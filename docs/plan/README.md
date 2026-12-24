@@ -993,6 +993,15 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3067 | F22: functions that promise nothing are named, and an endless recursion is told from a weak contract |
 | D-3068 | F22: at most 64 changes for a function; a test lists those of std that no proof finds |
 | D-3069 | F22: nothing of a changed body reaches the cache or a proof file |
+| D-3070 | F21: the lines of a function that calls itself in tail position or modulo cons need all its `ensures` lines |
+| D-3071 | F21: a table says where the compiler moves, merges or drops a check, and what stands behind the facts there |
+| D-3072 | F21: a call modulo cons wraps the function values of its result |
+| D-3073 | F21: the check of a result uses the type arguments of the outermost call |
+| D-3074 | F21: the prover evaluates a computed callee before the arguments |
+| D-3075 | F21: the report of the time limit names a busy machine |
+| D-3076 | F21: the hash of a line has the `show` that an interpolation calls |
+| D-3077 | F21: generated packages with contracts run with and without their proofs, nightly for 40 minutes |
+| D-3078 | F21: the encoding stays version 6 for the sixth attack |
 | D-3080 | F24: the guide's section on contracts, chosen from the mistakes of a newcomer |
 | D-3081 | F24: the guide's test proves its contracts and changes the bodies |
 | D-3082 | F24: the guide shows an interface and JSON |

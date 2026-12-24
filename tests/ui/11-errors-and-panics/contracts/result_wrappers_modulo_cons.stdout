@@ -1,0 +1,9 @@
+returned 9
+precondition failed: Positive: n > 0
+  left: -1
+ right: 0
+returned 9
+precondition failed: Positive: n > 0
+  left: -1
+ right: 0
+returned 100000

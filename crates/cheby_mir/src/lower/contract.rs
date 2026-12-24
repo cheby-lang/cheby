@@ -74,8 +74,13 @@ pub(super) struct Ensures<'a> {
     /// The block a self tail call jumps to, with the new arguments as its
     /// parameters, when the function has a target.
     pub(super) header: Option<BlockId>,
+    /// Whether the header takes the new packages after the arguments.
+    pub(super) header_dicts: bool,
     /// The parameters as the call bound them.
     pub(super) params: Vec<ParamBinding<'a>>,
+    /// The packages of the bounds as the call bound them, by their index in
+    /// [`BodyCx::dict_params`]. A self call can have others (D-3073).
+    pub(super) dicts: Vec<Option<Local>>,
 }
 
 /// Whether a call of `def` has something to check first: its `requires`
@@ -741,16 +746,27 @@ impl<'a> BodyCx<'a, '_> {
                     }
                 });
             }
+            // Its packages too: a self call can give the clone others (D-3073).
+            let mut dicts = self.dict_params.clone();
+            if self.carries_packages() {
+                for slot in dicts.iter_mut().flatten() {
+                    *slot = self.b.add_param(Repr::Value, None, None)?;
+                }
+            }
             self.ensures = Some(Ensures {
                 clauses: &contract.ensures,
                 ret: contract.ret.as_ref(),
                 header: None,
+                header_dicts: false,
                 params: carried,
+                dicts,
             });
             self.wrap_params(contract, None)?;
             return self.expr(body, tail);
         }
         let params = self.frame.params.clone();
+        let dicts = self.dict_params.clone();
+        let header_dicts = self.calls_itself_at_other_types()?;
         // A self tail call jumps to a header that binds the parameters
         // anew (D-2333).
         let header = if self.frame.target.is_some() {
@@ -772,6 +788,15 @@ impl<'a> BodyCx<'a, '_> {
                 args.push(Operand::Local(local));
                 fresh.push(self.block_param(header, repr)?);
             }
+            if header_dicts {
+                args.extend(dicts.iter().flatten().map(|&dict| Operand::Local(dict)));
+                for i in 0..dicts.len() {
+                    let new = self.block_param(header, Repr::Value)?;
+                    if let Some(slot) = self.dict_params.get_mut(i) {
+                        *slot = Some(new);
+                    }
+                }
+            }
             self.goto(header, args)?;
             self.switch_to(header)?;
             for (binding, &new) in params.iter().zip(&fresh) {
@@ -792,7 +817,9 @@ impl<'a> BodyCx<'a, '_> {
             clauses: &contract.ensures,
             ret: contract.ret.as_ref(),
             header,
+            header_dicts,
             params,
+            dicts,
         });
         self.expr(body, tail)
     }
@@ -855,12 +882,61 @@ impl<'a> BodyCx<'a, '_> {
         if !ret.shape.wraps_functions() {
             return Ok(word);
         }
-        self.wrap_value(word, Repr::Value, &ret.shape, ret.span)
+        self.with_outer_packages(|cx| cx.wrap_value(word, Repr::Value, &ret.shape, ret.span))
     }
 
-    /// Whether a call of `callee` with type arguments `ty_args` in tail
-    /// position is a self tail call of a function with `ensures` clauses,
-    /// which jumps to the header (D-2333).
+    /// Whether a call modulo cons hands the clone the packages of the
+    /// outermost call. The self calls of a local function have those of the
+    /// function around it.
+    fn carries_packages(&self) -> bool {
+        self.mc.as_ref().is_some_and(ModCons::is_of_item)
+    }
+
+    /// Runs `f`, which checks the result, with the packages of the call that
+    /// the result is checked for: in the clone, the outermost one's (D-3073).
+    fn with_outer_packages<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, Ice>,
+    ) -> Result<T, Ice> {
+        let Some(dicts) = self.ensures.as_ref().map(|e| e.dicts.clone()) else {
+            return f(self);
+        };
+        let own = std::mem::replace(&mut self.dict_params, dicts);
+        let result = f(self);
+        self.dict_params = own;
+        result
+    }
+
+    /// Whether the body of a top-level function with bounds calls the function
+    /// with type arguments that are not its own parameters, so a self call can
+    /// have other packages than the call it is made in.
+    fn calls_itself_at_other_types(&self) -> Result<bool, Ice> {
+        let Some(Target::Item(own)) = self.frame.target else {
+            return Ok(false);
+        };
+        if self.dict_params.is_empty() {
+            return Ok(false);
+        }
+        let types = &self.cx.defs.globals.types;
+        for id in self.body.exprs.indices() {
+            if let ExprKind::Call {
+                callee: ThirCallee::Fn { def, ty_args, .. },
+                ..
+            } = &self.expr_data(id)?.kind
+                && *def == own
+                && !(0_u32..)
+                    .zip(ty_args)
+                    .all(|(i, &t)| t == types.param(ParamIdx::from_u32(i)))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a call of `callee` in tail position is a self tail call of a
+    /// function with `ensures` clauses, which jumps to the header (D-2333),
+    /// whatever its type arguments are (D-3073).
     pub(super) fn is_self_jump(&self, callee: &ThirCallee, tail: bool) -> Result<bool, Ice> {
         let Some(Ensures {
             header: Some(_), ..
@@ -872,12 +948,7 @@ impl<'a> BodyCx<'a, '_> {
             return Ok(false);
         }
         Ok(match (callee, self.frame.target) {
-            (ThirCallee::Fn { def, ty_args, .. }, Some(Target::Item(own))) if *def == own => {
-                let types = &self.cx.defs.globals.types;
-                ty_args.iter().enumerate().all(|(i, &t)| {
-                    u32::try_from(i).is_ok_and(|i| t == types.param(ParamIdx::from_u32(i)))
-                })
-            }
+            (ThirCallee::Fn { def, .. }, Some(Target::Item(own))) => *def == own,
             (ThirCallee::Value(c), Some(Target::Local(own))) => matches!(
                 self.expr_data(*c)?.kind,
                 ExprKind::SelfRef { local } if local == own
@@ -886,17 +957,25 @@ impl<'a> BodyCx<'a, '_> {
         })
     }
 
-    /// A self tail call's jump to the header with `args`, as the header
-    /// takes them.
-    pub(super) fn self_jump(&mut self, args: Vec<Operand>) -> Result<Option<Operand>, Ice> {
+    /// A self tail call's jump to the header with `args`, and with the
+    /// packages `dicts` where the header takes them.
+    pub(super) fn self_jump(
+        &mut self,
+        mut args: Vec<Operand>,
+        dicts: Vec<Operand>,
+    ) -> Result<Option<Operand>, Ice> {
         let Some(Ensures {
             header: Some(header),
+            header_dicts,
             ..
         }) = &self.ensures
         else {
             return Err(Ice::new("a self jump without its header"));
         };
         let header = *header;
+        if *header_dicts {
+            args.extend(dicts);
+        }
         self.goto(header, args)?;
         Ok(None)
     }
@@ -907,6 +986,12 @@ impl<'a> BodyCx<'a, '_> {
         let Some(ensures) = self.ensures.clone() else {
             return Ok(());
         };
+        self.with_outer_packages(|cx| cx.check_result(word, &ensures))
+    }
+
+    /// [`BodyCx::check_ensures_word`] with the packages of the call that
+    /// `word` is the result of.
+    fn check_result(&mut self, word: &Operand, ensures: &Ensures<'a>) -> Result<(), Ice> {
         self.guarded(|cx| {
             // The refined aliases of the return type, then the clauses
             // (D-2555), each located at what it checks (D-2554).
@@ -953,19 +1038,20 @@ impl<'a> BodyCx<'a, '_> {
         Ok(())
     }
 
-    /// The arguments of the outermost call that a call modulo cons hands
-    /// to the clone after its own, so the clone checks the `ensures`
-    /// clauses against them when it finishes the value (D-2625). None
-    /// without `ensures` clauses.
+    /// The arguments of the outermost call, then its packages (D-3073), that
+    /// a call modulo cons hands to the clone after its own, so the clone
+    /// checks the `ensures` clauses against them when it finishes the value
+    /// (D-2625). None without `ensures` clauses.
     pub(super) fn carried_args(&self) -> Vec<Operand> {
-        self.ensures.as_ref().map_or_else(Vec::new, |e| {
-            e.params
-                .iter()
-                .map(|binding| match *binding {
-                    ParamBinding::Local(_, l) | ParamBinding::Pat(_, l) => Operand::Local(l),
-                })
-                .collect()
-        })
+        let Some(e) = &self.ensures else {
+            return Vec::new();
+        };
+        let args = e.params.iter().map(|binding| match *binding {
+            ParamBinding::Local(_, l) | ParamBinding::Pat(_, l) => l,
+        });
+        let dicts = e.dicts.iter().flatten().copied();
+        let dicts = dicts.filter(|_| self.carries_packages());
+        args.chain(dicts).map(Operand::Local).collect()
     }
 
     /// Whether a call of the local `own` has something to check first: it is a

@@ -69,8 +69,10 @@ pub(super) struct ItemFacts {
     /// on its clauses: all of them when a tail call can leave it with a
     /// result that no build checks (D-2533, D-2884), and none otherwise.
     pub(super) needs: u32,
-    /// Whether a local function of the body can leave so.
-    pub(super) inner: bool,
+    /// How many the function's own lines need: all of them when it calls itself
+    /// where a build checks the result for the outermost call alone, or a local
+    /// function of the body does or can leave so (D-3070), and none otherwise.
+    pub(super) own: u32,
     /// Whether this is a check of an interface's function with a clause that
     /// hands on the package of `Self` (D-2999).
     pub(super) hands_on: bool,
@@ -114,9 +116,9 @@ impl ModuleFacts {
             w.str(name);
             w.u8(u8::from(item.defines)
                 | u8::from(item.body.is_some()) << 1
-                | u8::from(item.inner) << 2
-                | u8::from(item.hands_on) << 3);
+                | u8::from(item.hands_on) << 2);
             w.u32(item.needs);
+            w.u32(item.own);
             part(&mut w, &item.sig);
             if let Some(body) = &item.body {
                 part(&mut w, body);
@@ -153,6 +155,7 @@ impl ModuleFacts {
             let name = r.str()?.to_owned();
             let flags = r.u8()?;
             let needs = r.u32()?;
+            let own = r.u32()?;
             let sig = part(&mut r)?;
             let body = if flags & 2 == 0 {
                 None
@@ -166,8 +169,8 @@ impl ModuleFacts {
                     body,
                     defines: flags & 1 != 0,
                     needs,
-                    inner: flags & 4 != 0,
-                    hands_on: flags & 8 != 0,
+                    own,
+                    hands_on: flags & 4 != 0,
                 },
             );
         }
@@ -348,7 +351,7 @@ pub(crate) fn of_module(thir: &thir::Module, naming: Naming<'_>) -> ModuleFacts 
                 sig: sig.finish(),
                 body,
                 needs: skips.needs,
-                inner: skips.inner,
+                own: skips.own,
                 hands_on: f.is_some_and(|f| {
                     matches!(f.check_of, Some(CheckOf::Interface { .. }))
                         && f.body.as_ref().is_some_and(hands_on_self)
@@ -377,11 +380,11 @@ pub(crate) fn of_module(thir: &thir::Module, naming: Naming<'_>) -> ModuleFacts 
 #[derive(Clone, Copy, Default)]
 struct Skips {
     needs: u32,
-    inner: bool,
+    own: u32,
 }
 
-/// The `ensures` checks of `body`, the body of `def`, that a tail call
-/// skips (D-2533).
+/// The `ensures` checks of `body`, the body of `def`, that a call in tail
+/// position or modulo cons skips (D-2533, D-3070).
 fn skipped(body: &Body, def: DefId, naming: Naming<'_>) -> Skips {
     let contract = |id: ExprId| match body.expr(id).map(|e| &e.kind) {
         Some(ExprKind::Contracted { contract, .. }) => Some(contract),
@@ -401,15 +404,21 @@ fn skipped(body: &Body, def: DefId, naming: Naming<'_>) -> Skips {
                 checked || !c.ensures.is_empty()
             })
     };
-    let mut never = false;
-    let own = clauses(body.value)
-        && leaves(
-            body,
-            body.value,
-            &|callee| matches!(callee, Callee::Fn { def: to, .. } if *to == def),
-        );
-    never |= own && unproved(body.value);
-    let mut inner = false;
+    let exits_of = |id: ExprId, calls: &dyn Fn(&Callee) -> bool| {
+        if clauses(id) {
+            exits(body, id, calls)
+        } else {
+            Exits::default()
+        }
+    };
+    let outer = exits_of(
+        body.value,
+        &|callee| matches!(callee, Callee::Fn { def: to, .. } if *to == def),
+    );
+    // The wrapper of the result is made once too where the function repeats, and
+    // no proof of the function's own rests on it.
+    let mut never = outer.leaves && unproved(body.value);
+    let mut inner = Exits::default();
     for id in cheby_types::checks::in_order(body) {
         let Some(ExprKind::LocalFn {
             local,
@@ -419,22 +428,20 @@ fn skipped(body: &Body, def: DefId, naming: Naming<'_>) -> Skips {
         else {
             continue;
         };
-        let skips = clauses(*result)
-            && leaves(body, *result, &|callee| {
-                let Callee::Value(target) = callee else {
-                    return false;
-                };
-                matches!(
-                    body.expr(*target).map(|e| &e.kind),
-                    Some(ExprKind::SelfRef { local: to } | ExprKind::Local(to)) if to == local
-                )
-            });
-        inner |= skips;
-        never |= skips && unproved(*result);
+        let found = exits_of(*result, &|callee| {
+            let Callee::Value(target) = callee else {
+                return false;
+            };
+            let kind = body.expr(*target).map(|e| &e.kind);
+            matches!(kind, Some(ExprKind::SelfRef { local: to }) if to == local)
+        });
+        inner.leaves |= found.leaves;
+        inner.repeats |= found.repeats;
+        never |= found.leaves && unproved(*result);
     }
-    let needs = if never {
+    let all = if never {
         u32::MAX
-    } else if own || inner {
+    } else if outer.any() || inner.any() {
         let checks =
             cheby_types::checks::checks(body, true, &naming.globals.types, &|d| naming.item(d));
         let count = checks
@@ -445,40 +452,78 @@ fn skipped(body: &Body, def: DefId, naming: Naming<'_>) -> Skips {
     } else {
         0
     };
-    Skips { needs, inner }
+    let when = |needed: bool| if needed { all } else { 0 };
+    Skips {
+        needs: when(outer.leaves || never),
+        own: when(outer.repeats || inner.any()),
+    }
 }
 
-/// Whether the value of the expression `id` can come from a tail call of a
-/// function that `own` does not name. A form that is not in the list counts as
-/// one that can, which keeps its checks (D-3058).
-fn leaves(body: &Body, id: ExprId, own: &dyn Fn(&Callee) -> bool) -> bool {
-    let mut work = vec![id];
-    while let Some(id) = work.pop() {
+/// The results of a function that no build checks against the arguments of the
+/// call that gives them.
+#[derive(Clone, Copy, Default)]
+struct Exits {
+    /// The result of the function can be that of a tail call, which nothing
+    /// checks for the function itself (D-2533).
+    leaves: bool,
+    /// The function can call itself in tail position or modulo cons: its
+    /// proofs assume its clauses of the inner call, and a build checks them for
+    /// the outermost call alone (D-3070).
+    repeats: bool,
+}
+
+impl Exits {
+    const fn any(self) -> bool {
+        self.leaves || self.repeats
+    }
+}
+
+/// The unchecked results of the function whose value is the expression `id`.
+/// `calls` says of a callee whether it is the function itself.
+fn exits(body: &Body, id: ExprId, calls: &dyn Fn(&Callee) -> bool) -> Exits {
+    let mut out = Exits::default();
+    // Each expression with whether data is built around it: then its value is a
+    // part of the result, and only a call of the function itself is no ordinary
+    // call. Any part counts, not only the last one (§5.15.4), which asks for
+    // more lines than it must and reads no order.
+    let mut work = vec![(id, false)];
+    while let Some((id, inside)) = work.pop() {
         let Some(expr) = body.expr(id) else {
             continue;
         };
         match &expr.kind {
-            ExprKind::Contracted { body, .. } => work.push(*body),
-            ExprKind::Block { tail, .. } => work.extend(tail),
-            ExprKind::Case { arms, .. } => work.extend(arms.iter().map(|a| a.body)),
+            ExprKind::Contracted { body, .. } => work.push((*body, inside)),
+            ExprKind::Block { tail, .. } => work.extend(tail.map(|tail| (tail, inside))),
+            ExprKind::Case { arms, .. } => work.extend(arms.iter().map(|a| (a.body, inside))),
             ExprKind::Binary {
                 op: BinOpKind::And | BinOpKind::Or,
                 rhs,
                 ..
-            } => work.push(*rhs),
-            ExprKind::Call { callee, .. } => {
-                if !matches!(callee, Callee::Ctor { .. }) && !own(callee) {
-                    return true;
-                }
+            } => work.push((*rhs, inside)),
+            ExprKind::Call {
+                callee: Callee::Ctor { .. },
+                args,
+            } => work.extend(args.iter().map(|&arg| (arg, true))),
+            ExprKind::Record { fields, .. } => {
+                work.extend(fields.iter().map(|&(_, value)| (value, true)));
             }
-            ExprKind::Binary {
+            ExprKind::RecordUpdate { fields, .. } => {
+                work.extend(fields.iter().map(|field| (field.value, true)));
+            }
+            ExprKind::Tuple(elems) => work.extend(elems.iter().map(|&elem| (elem, true))),
+            ExprKind::List { items } => work.extend(items.iter().map(|item| match item {
+                ListItem::Elem(e) | ListItem::Spread(e) => (*e, true),
+            })),
+            ExprKind::Call { callee, .. } if calls(callee) => out.repeats = true,
+            ExprKind::Call { .. }
+            | ExprKind::Binary {
                 imp: OpImpl::Call(_),
                 ..
             }
             | ExprKind::Neg {
                 imp: OpImpl::Call(_),
                 ..
-            } => return true,
+            } => out.leaves |= !inside,
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Ctor { .. }
@@ -488,10 +533,6 @@ fn leaves(body: &Body, id: ExprId, own: &dyn Fn(&Callee) -> bool) -> bool {
             | ExprKind::LocalFn { .. }
             | ExprKind::SelfRef { .. }
             | ExprKind::Field { .. }
-            | ExprKind::Record { .. }
-            | ExprKind::RecordUpdate { .. }
-            | ExprKind::Tuple(_)
-            | ExprKind::List { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Not(_)
             | ExprKind::Neg { .. }
@@ -501,10 +542,16 @@ fn leaves(body: &Body, id: ExprId, own: &dyn Fn(&Callee) -> bool) -> bool {
             | ExprKind::Refined { .. }
             | ExprKind::CallSite(_)
             | ExprKind::Error => {}
-            _ => return true,
+            // A kind added since may be any call (D-3058).
+            _ => {
+                return Exits {
+                    leaves: true,
+                    repeats: true,
+                };
+            }
         }
     }
-    false
+    out
 }
 
 /// Writes one part of an item by path.
@@ -1062,9 +1109,13 @@ impl<'a> Canon<'a> {
                             self.tag("text");
                             self.str(text);
                         }
-                        InterpPart::Value { expr, debug, .. } => {
+                        InterpPart::Value { expr, debug, show } => {
                             self.tag("value");
                             self.flag(*debug);
+                            // Its clauses are checked here (D-2953).
+                            if let Some(show) = show {
+                                self.callee(body, show);
+                            }
                             self.expr(body, *expr);
                         }
                     }

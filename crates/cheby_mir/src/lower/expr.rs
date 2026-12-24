@@ -174,7 +174,7 @@ impl<'a> BodyCx<'a, '_> {
                 if self.is_self_jump(callee, tail)? {
                     // A self tail call of a function with `ensures`
                     // clauses (D-2333).
-                    return self.self_jump(ops);
+                    return self.self_jump(ops, dict_ops);
                 }
                 if self.mod_cons_item_call(*def, tail) {
                     // A self call modulo cons, or a self jump in the clone

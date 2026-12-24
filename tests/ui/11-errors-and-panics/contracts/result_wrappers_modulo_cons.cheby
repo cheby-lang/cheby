@@ -1,0 +1,50 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2820, D-2525, D-3072
+//! The function values of a result are wrapped where the return type says so,
+//! and once the value is complete when a call modulo cons builds it (§4.4.3,
+//! §5.15.4).
+
+import std::fiber
+import std::io
+import std::list
+
+type Positive = Int where n => n > 0
+
+/// Each function has the parameter that the return type gives it.
+fn adders(n: Int) -> List<fn(Positive) -> Int> {
+  case n {
+    0 => []
+    _ => [fn(x) { x + n }, ..adders(n - 1)]
+  }
+}
+
+/// The same with a clause.
+fn counted(n: Int) -> List<fn(Positive) -> Int>
+  ensures all => list::length(all) == n
+{
+  case n {
+    0 => []
+    _ => [fn(x) { x + n }, ..counted(n - 1)]
+  }
+}
+
+fn each(all: List<fn(Int) -> Int>, x: Int) -> Int {
+  list::fold(all, 0, fn(sum, f) { sum + f(x) })
+}
+
+fn attempt(run_it: fn() -> Int) {
+  case fiber::scope(fn(_) { run_it() }) {
+    Ok(value) => io::println("returned {value}")
+    Err(failure) => io::println(fiber::message(failure))
+  }
+}
+
+fn main() {
+  attempt(fn() { each(adders(3), 1) })
+  attempt(fn() { each(adders(3), -1) })
+  attempt(fn() { each(counted(3), 1) })
+  attempt(fn() { each(counted(3), -1) })
+  attempt(fn() { list::length(adders(100_000)) })
+}

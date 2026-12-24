@@ -1,0 +1,114 @@
+//! The proof of a pair assumes what the type's function promises of its call of
+//! itself, which no build checks, so it needs the function's own lines too
+//! (D-3070). The lines of `Looped` are written, and no build counts them.
+// proved: app::looped::Looped meets app::limits::Limit
+// unproved: app::looped::limit ensures #1
+// proved: app::looped::limit ensures #2
+// unproved: app::deep::Deep meets app::limits::Limit
+// unproved: app::deep::limit ensures #1
+// proved: app::steady::Steady meets app::limits::Limit
+// proved: app::steady::limit ensures #1
+// run: through(Looped { left: 1, last: 0 })
+// run: through(Looped { left: 0, last: 0 })
+// run: through(Looped { left: 1, last: 4 })
+// run: through(Deep { left: 1, last: 0 })
+// run: through(Deep { left: 0, last: 0 })
+// run: through(Deep { left: 2, last: 0 })
+// run: through(Steady { left: 2 })
+
+import std::io
+
+import app::deep::{Deep}
+import app::limits::{Limit}
+import app::looped::{Looped}
+import app::steady::{Steady}
+
+fn through<T: Limit>(of: T) -> Int {
+  let z = Limit::limit(of)
+  z
+}
+
+fn uses() -> Int {
+  let a = through(Looped { left: 1, last: 1 })
+  let b = through(Deep { left: 1, last: 1 })
+  let c = through(Steady { left: 1 })
+  case a > b {
+    True => a
+    False => c
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: limits (verified)
+//! An interface whose clause is on the value too.
+
+pub interface Limit {
+  fn is_far(it: Self) -> Bool
+  fn limit(it: Self) -> Int
+    ensures r => r != 0 || Limit::is_far(it)
+}
+// module: looped (verified)
+//! The second clause of the type's function rests on the first.
+
+pub exposed type Looped {
+  left: Int,
+  last: Int,
+}
+
+pub fn is_far(_it: Looped) -> Bool {
+  False
+}
+
+pub fn limit(it: Looped) -> Int
+  ensures r => it.left > 0 || r != 0
+  ensures r => it.left <= 0 || r != 0
+{
+  case it.left <= 0 {
+    True => it.last
+    False => limit(Looped { ..it, left: it.left - 1 })
+  }
+}
+// module: deep (verified)
+//! Only the clause of the inner call and the function's body together give what
+//! the interface asks for, and an unproved clause is no fact there (D-3050).
+
+pub exposed type Deep {
+  left: Int,
+  last: Int,
+}
+
+pub fn is_far(it: Deep) -> Bool {
+  it.left > 1
+}
+
+pub fn limit(it: Deep) -> Int
+  ensures r => it.left > 0 || r != 0
+  decreases it.left
+{
+  case it.left <= 0 {
+    True => it.last
+    False => limit(Deep { ..it, left: it.left - 1 })
+  }
+}
+// module: steady (verified)
+//! A type whose own clause is proved.
+
+pub exposed type Steady {
+  left: Int,
+}
+
+pub fn is_far(_it: Steady) -> Bool {
+  False
+}
+
+pub fn limit(it: Steady) -> Int
+  ensures r => r != 0
+{
+  case it.left <= 0 {
+    True => 3
+    False => limit(Steady { left: it.left - 1 })
+  }
+}
