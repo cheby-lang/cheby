@@ -378,12 +378,13 @@ enum Command {
         /// Write nothing, and exit with 1 when `cheby.proofs` would change (D-2571)
         #[arg(long)]
         check: bool,
-        /// Change each proved body in small ways and exit with 1 when one still proves (D-2672)
+        /// Look for weak contracts: change each proved body in small ways, one at a time, write
+        /// nothing, and exit with 1 when a changed body still proves (D-2672)
         #[arg(long)]
         mutate: bool,
         /// Prove the pairs of the standard library that this toolchain embeds, whose
         /// `cheby.proofs` is in DIR: `cargo xtask verify-std` runs it (D-3043)
-        #[arg(long, value_name = "DIR", hide = true, conflicts_with_all = ["modules", "mutate"])]
+        #[arg(long, value_name = "DIR", hide = true, conflicts_with = "modules")]
         std: Option<std::path::PathBuf>,
     },
     /// Look an API up as text; without a path, write the package's HTML documentation (§13.10)

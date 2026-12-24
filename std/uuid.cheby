@@ -545,6 +545,9 @@ test "compare follows the bytes" {
   assert compare(small, large) == Less
   assert compare(large, small) == Greater
   assert compare(small, small) == Equal
+  let next = Uuid { high: 2, low: 1 }
+  assert compare(large, next) == Less
+  assert compare(next, large) == Greater
   assert list::sort([max_value, example_v7, nil]) == [nil, example_v7, max_value]
 }
 

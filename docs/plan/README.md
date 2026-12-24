@@ -983,6 +983,16 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3057 | F21: a recursive local function that a contract reaches must end, and so must unverified functions that call each other |
 | D-3058 | F21: a walk over the checked tree lists the forms it reads, and a test puts every form in a clause |
 | D-3059 | F21: the report names a verified function that foreign code replaces on a target |
+| D-3060 | F22: E0093 for a contract that cannot hold, whether the function is called or not |
+| D-3061 | F22: a contract that the solver cannot judge is no error, and the report names it |
+| D-3062 | F22: a type or an alias without values has the error, not the functions that take it |
+| D-3063 | F22: the clauses of an interface are judged at the interface |
+| D-3064 | F22: what an unproved callee promises and cannot hold is an error at the call |
+| D-3065 | F22: the changes that `cheby verify --mutate` makes, in the checked tree in memory; E0094 |
+| D-3066 | F22: a change that is proved to give the same function is only counted |
+| D-3067 | F22: functions that promise nothing are named, and an endless recursion is told from a weak contract |
+| D-3068 | F22: at most 64 changes for a function; a test lists those of std that no proof finds |
+| D-3069 | F22: nothing of a changed body reaches the cache or a proof file |
 
 ## Open questions
 

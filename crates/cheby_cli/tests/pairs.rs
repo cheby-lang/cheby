@@ -39,7 +39,7 @@ impl Packages {
             .unwrap();
         let script = format!(
             "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *:version*) printf '(:version \
-             \"%s\")\\nunsat\\n' '{version}' ;;\n  *) echo unsat ;;\nesac\n"
+             \"%s\")\\nunsat\\n' '{version}' ;;\n  *'can hold'*) echo sat ;;\n  *) echo unsat ;;\nesac\n"
         );
         let z3 = dir.path().join("z3");
         std::fs::write(&z3, script).unwrap();

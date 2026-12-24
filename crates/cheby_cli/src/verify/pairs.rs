@@ -16,10 +16,11 @@ use cheby_types::thir::{self, Body, Dict};
 use rustc_hash::FxHashMap;
 
 use super::definitions::Solver;
-use super::encode::{self, Facts, Laws, Obligation, Settled};
+use super::encode::{self, Facts, Kind, Laws, Obligation, Settled};
 use super::program::Program;
 use super::prove::{self, Outcome};
 use super::quiet::{Leans, Walk};
+use super::vacuity;
 
 /// A pair of an interface and a type that a verified module uses.
 #[derive(Debug)]
@@ -241,6 +242,34 @@ impl Used {
         self.fns.get(program.short_name(iface_fn)).copied()
     }
 
+    /// The interface and the type.
+    pub(crate) const fn key(&self) -> (DefId, DefId) {
+        (self.iface, self.ty)
+    }
+
+    /// The type's functions of whose results the interface promises something.
+    pub(crate) fn promised(&self, program: &Program<'_>) -> Vec<DefId> {
+        self.iface_fns
+            .iter()
+            .filter(|&&f| program.iface_ensures_of(f).is_some())
+            .filter_map(|&f| self.of(program, f))
+            .collect()
+    }
+
+    /// What the proof of the pair states, by the functions of the interface.
+    pub(crate) fn stated(
+        &self,
+        program: &Program<'_>,
+        facts: &Facts,
+        level: encode::Level,
+    ) -> Vec<encode::Stated> {
+        self.iface_fns
+            .iter()
+            .filter(|&&f| self.of(program, f).is_some())
+            .map(|&f| encode::pair_obligations(program, facts, level, f, &self.fns, self.span))
+            .collect()
+    }
+
     /// How each clause of the interface uses the package of `Self`.
     fn uses(&self, program: &Program<'_>) -> Vec<cheby_types::checks::SelfUses> {
         let mut out = Vec::new();
@@ -365,6 +394,9 @@ impl Used {
             let stated = encode::pair_obligations(program, facts, solver.level, f, &self.fns, span);
             let mut obligations = stated.obligations;
             for o in &mut obligations {
+                if o.kind == Kind::Satisfiable {
+                    continue;
+                }
                 o.message = format!("`{ty}` may break the contract of `{iface}`: {}", o.message);
                 o.label = if own_fn.is_some() {
                     format!("`{ty}` meets `{iface}` with this function")
@@ -374,7 +406,8 @@ impl Used {
                 o.span = span;
                 o.check = None;
             }
-            let outcomes = prove::run(solver.asked, &obligations, &stated.views, solver.jobs);
+            let mut outcomes = prove::run(solver.asked, &obligations, &stated.views, solver.jobs);
+            vacuity::settle(&obligations, &mut outcomes);
             found
                 .obligations
                 .extend(obligations.into_iter().zip(outcomes));
@@ -383,15 +416,12 @@ impl Used {
             found.leans.extend(&stated.leans);
             found.laws.extend(stated.laws);
         }
-        let proved = found.obligations.iter().all(|(_, o)| *o == Outcome::Proved);
+        let proved = found.obligations.iter().all(|(_, o)| o.stands());
         if proved {
             found.settled = Settled::Proved;
         } else if program.is_whole_std() {
             // The pair keeps its checks, which a test of std lists (D-3042).
-            let first = found
-                .obligations
-                .iter()
-                .find(|(_, o)| *o != Outcome::Proved);
+            let first = found.obligations.iter().find(|(_, o)| !o.stands());
             found.why = first.map(|(o, _)| o.message.clone());
             found.obligations.clear();
         } else if self.is_foreign(program, own) {

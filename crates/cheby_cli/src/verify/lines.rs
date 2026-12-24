@@ -59,7 +59,7 @@ impl<'p> Proved<'p> {
                     kind: o.kind,
                     check: o.check,
                     inside: o.inside.clone(),
-                    proved: *outcome == Outcome::Proved,
+                    proved: outcome.stands(),
                     unchecked: o.unchecked,
                 })
                 .collect(),
@@ -202,7 +202,8 @@ impl<'p> Proved<'p> {
                 | Kind::Assertion
                 | Kind::Pattern
                 | Kind::Rule
-                | Kind::Satisfiable => {}
+                | Kind::Satisfiable
+                | Kind::Same => {}
             }
         }
         out

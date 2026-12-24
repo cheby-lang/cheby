@@ -240,10 +240,19 @@ impl<'p> Encoder<'p> {
             });
             params.push((value, ty));
         }
-        if let Some((body, contract)) = program.iface_requires_of(iface_fn) {
+        let vacuity = if let Some((body, contract)) = program.iface_requires_of(iface_fn) {
             let mut frame = self_frame(body, &of_self, &params);
+            let mark = self.mark();
             self.enter_contract(&mut frame, &params, contract, None)?;
-        }
+            // Said of the interface, whose clauses no type can mend, and so
+            // not where the type itself has no value (D-3063).
+            let at = program.item(iface_fn).and_then(|item| item.span);
+            let tys: Vec<Ty> = params.iter().map(|&(_, ty)| ty).collect();
+            let at = at.unwrap_or(span);
+            self.arguments_exist(name, Some(contract), &tys, Some(mark), at)
+        } else {
+            None
+        };
         // The functions among the arguments cross from the interface's types
         // to the function's own, which wraps them (D-3021).
         let given = program.iface_requires_of(iface_fn).map(|(_, c)| c);
@@ -272,6 +281,7 @@ impl<'p> Encoder<'p> {
             let mut frame = self_frame(body, &of_self, &params);
             self.leave_contract(&mut frame, body.value, contract, &result, wanted.ret)?;
         }
+        self.covered(vacuity);
         Ok(())
     }
 
@@ -333,10 +343,13 @@ impl<'p> Encoder<'p> {
         if ret == Ty::NEVER {
             return Ok(None);
         }
+        let mark = self.mark();
         let result = self.unknown(program.short_name(iface_fn), ret)?;
+        let known = self.mark();
         if !is_tail(frame.body, id) {
             self.interface_ensures(iface_fn, self_ty, args, &result, ret);
         }
+        self.promise_exists(mark, known, iface_fn, ret, span);
         Ok(Some(result))
     }
 

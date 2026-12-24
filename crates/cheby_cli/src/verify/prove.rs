@@ -39,12 +39,25 @@ pub(crate) enum Outcome {
     Disproved(Vec<Value>),
     /// Not proved within the limit, or not stated, with the reason.
     Unknown(String),
-    /// A rule of verified modules that the code breaks.
+    /// A rule of verified modules that the code breaks, or a contract that
+    /// cannot hold.
     Rule,
+    /// The solver cannot tell whether a contract can hold, which is no error
+    /// (D-3061).
+    Undecided,
     /// Not asked, since the function's precondition cannot hold (D-2671), or
     /// true of a condition whose own evaluation is not proved (D-2963): what
     /// is reported is that.
     Skipped,
+}
+
+impl Outcome {
+    /// Whether nothing speaks against the obligation: it is proved, or it asks
+    /// whether a contract can hold and the solver does not say no.
+    #[must_use]
+    pub(crate) fn stands(&self) -> bool {
+        matches!(self, Self::Proved | Self::Undecided)
+    }
 }
 
 /// The solver, and the answers of earlier runs (D-2354).
@@ -56,6 +69,8 @@ pub(crate) struct Asked<'a> {
     pub(crate) cache: &'a cheby_driver::Cache,
     /// Whether an earlier answer is taken: not by `--check` (D-2669).
     pub(crate) reads: bool,
+    /// Whether the answers are kept: not those of a changed body (D-3069).
+    pub(crate) writes: bool,
 }
 
 /// Runs every obligation through the solver, at most `jobs` at a time; the
@@ -101,9 +116,27 @@ pub(crate) fn run(
         .collect()
 }
 
+/// Whether `obligation` is proved, or for a contract, whether nothing says that
+/// it cannot hold: what [`Outcome::stands`] says of the outcome, without the
+/// queries that only its report needs.
+pub(crate) fn stands(asked: Asked<'_>, obligation: &Obligation) -> bool {
+    if matches!(obligation.kind, Kind::Rule | Kind::Satisfiable) {
+        return outcome_of(asked, obligation, &FxHashMap::default()).stands();
+    }
+    let Ok(query) = &obligation.query else {
+        return false;
+    };
+    let output = answer(asked, query).unwrap_or_default();
+    match output.lines().next().map(str::trim) {
+        Some("unsat") => true,
+        Some("unknown") => proved_by_less(asked, query),
+        _ => false,
+    }
+}
+
 /// The outcome of one obligation. One that only a promise shows which nothing
 /// proves is not proved, and the reason says whose promise it is (D-3050).
-fn outcome(
+pub(crate) fn outcome(
     asked: Asked<'_>,
     obligation: &Obligation,
     ctors: &FxHashMap<String, CtorView>,
@@ -146,12 +179,8 @@ fn outcome_of(
     let mut lines = output.splitn(2, '\n');
     let answer = lines.next().unwrap_or_default().trim();
     if obligation.kind == Kind::Satisfiable {
-        // Only a precondition that is shown to be impossible is an error.
-        return if answer == "unsat" {
-            Outcome::Rule
-        } else {
-            Outcome::Proved
-        };
+        let before = obligation.vacuity.as_ref().and_then(|v| v.before.as_ref());
+        return can_hold(asked, answer, before.map(String::as_str));
     }
     match answer {
         "unsat" => Outcome::Proved,
@@ -188,6 +217,28 @@ fn outcome_of(
              only a fault of the solver can cause"
         )),
         other => Outcome::Unknown(format!("the solver answered `{}`", other.escape_debug())),
+    }
+}
+
+/// What `answer` says of a contract, where `before` is the query of what was
+/// known without it. Only one that is shown to be impossible is an error, and
+/// only where a run is known to get so far (D-3060, D-3061).
+fn can_hold(asked: Asked<'_>, answer: &str, before: Option<&str>) -> Outcome {
+    match answer {
+        "sat" => Outcome::Proved,
+        "unsat" => {
+            let Some(before) = before else {
+                return Outcome::Rule;
+            };
+            let output = self::answer(asked, before).unwrap_or_default();
+            match output.lines().next().map(str::trim) {
+                Some("sat") => Outcome::Rule,
+                // No run gets there, so no contract is to blame.
+                Some("unsat") => Outcome::Proved,
+                _ => Outcome::Undecided,
+            }
+        }
+        _ => Outcome::Undecided,
     }
 }
 
@@ -255,7 +306,7 @@ fn answer(asked: Asked<'_>, query: &str) -> Result<String, String> {
     }
     let output = solve(asked.z3, query)?;
     let first = output.lines().next().unwrap_or_default().trim();
-    if matches!(first, "sat" | "unsat" | "unknown") {
+    if asked.writes && matches!(first, "sat" | "unsat" | "unknown") {
         asked.cache.keep_solver_answer(asked.id, query, &output);
     }
     Ok(output)
@@ -528,10 +579,29 @@ pub(crate) fn test_block(
     ))
 }
 
+/// `values` as a report shows them.
+pub(crate) fn shown(values: &[Value]) -> String {
+    let shown: Vec<String> = values
+        .iter()
+        .map(|v| match &v.shown {
+            Some(value) => format!("{} = {value}", v.name),
+            None => format!("{} = a value Cheby cannot write", v.name),
+        })
+        .collect();
+    shown.join(", ")
+}
+
 /// The diagnostic of an obligation that is not proved.
 pub(crate) fn diagnostic(obligation: &Obligation, outcome: &Outcome) -> Option<Diagnostic> {
     match outcome {
-        Outcome::Proved | Outcome::Skipped => None,
+        Outcome::Proved | Outcome::Undecided | Outcome::Skipped => None,
+        Outcome::Rule if obligation.kind == Kind::Satisfiable => Some(
+            Diagnostic::new(codes::CANNOT_HOLD, &obligation.message)
+                .with_primary(obligation.span, &obligation.label)
+                .with_note(
+                    "everything follows from a contract that cannot hold, so no proof rests on it",
+                ),
+        ),
         Outcome::Rule => Some(
             Diagnostic::new(codes::VERIFY_RULE, &obligation.message)
                 .with_primary(obligation.span, &obligation.label),
@@ -540,14 +610,7 @@ pub(crate) fn diagnostic(obligation: &Obligation, outcome: &Outcome) -> Option<D
             let mut d = Diagnostic::new(codes::DISPROVED, &obligation.message)
                 .with_primary(obligation.span, &obligation.label);
             if !values.is_empty() {
-                let shown: Vec<String> = values
-                    .iter()
-                    .map(|v| match &v.shown {
-                        Some(value) => format!("{} = {value}", v.name),
-                        None => format!("{} = a value Cheby cannot write", v.name),
-                    })
-                    .collect();
-                d = d.with_note(format!("it fails with {}", shown.join(", ")));
+                d = d.with_note(format!("it fails with {}", shown(values)));
             }
             Some(d)
         }

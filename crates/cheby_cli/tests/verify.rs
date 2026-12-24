@@ -227,9 +227,8 @@ fn fake_z3(path: &Path, version: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A solver named by `CHEBY_Z3` is checked and then proves, and
-/// `--mutate` waits for a later package (D-2707, D-2842).
-// @decisions: D-2707, D-2842
+/// A solver named by `CHEBY_Z3` is checked and then proves (D-2707).
+// @decisions: D-2707
 #[cfg(unix)]
 #[test]
 fn a_named_solver_is_checked_and_proves() {
@@ -258,11 +257,6 @@ fn a_named_solver_is_checked_and_proves() {
     let out = package.verify(&["--check"], &env);
     assert_eq!((out.status, out.stderr.as_str()), (Some(0), ""));
     assert!(!package.path().join("cheby.proofs").exists());
-    let out = package.verify(&["--mutate", "app"], &env);
-    assert_eq!(
-        failed(&out),
-        "error: cannot plant faults in `app`: `--mutate` comes later in M6 (D-2842)\n"
-    );
     fake_z3(&z3, "4.8.17");
     let out = package.verify(&[], &env);
     let stderr = failed(&out);
@@ -363,7 +357,7 @@ fn main() {
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        "verify `app` at the first level: 16 proved, 0 disproved, 0 not proved\n\
+        "verify `app` at the first level: 13 proved, 0 disproved, 0 not proved\n\
          wrote `cheby.proofs`\n"
     );
     assert_eq!(status, Some(0));
@@ -407,7 +401,7 @@ fn main() {
     );
     assert_eq!(
         stdout,
-        "verify `app` at the first level: 2 proved, 1 disproved, 0 not proved
+        "verify `app` at the first level: 1 proved, 1 disproved, 0 not proved
 wrote `cheby.proofs`
 a test that fails the same way:
 test \"next_port is disproved\" {
@@ -448,7 +442,7 @@ fn main() {
     assert_eq!((status, stderr.as_str()), (Some(0), ""));
     assert_eq!(
         stdout,
-        "verify `app` at the first level: 2 proved, 0 disproved, 0 not proved\n\
+        "verify `app` at the first level: 1 proved, 0 disproved, 0 not proved\n\
          wrote `cheby.proofs`\n"
     );
     for target in ["native", "js"] {
@@ -465,7 +459,7 @@ fn main() {
         assert_eq!(stderr.matches("error[").count(), 1, "{target}: {stderr}");
         assert!(
             stdout.starts_with(&format!(
-                "verify `app` at the strict level for {target}: 3 proved, 1 disproved, 0 not proved\n"
+                "verify `app` at the strict level for {target}: 2 proved, 1 disproved, 0 not proved\n"
             )),
             "{target}: {stdout}"
         );
@@ -576,7 +570,7 @@ fn main() {
     );
     assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
     assert!(
-        stdout.contains(": 4 proved, 1 disproved, 0 not proved\n"),
+        stdout.contains(": 3 proved, 1 disproved, 0 not proved\n"),
         "{stdout}"
     );
 }
@@ -828,7 +822,7 @@ fn main() {
     };
     assert_eq!(status, Some(1));
     assert!(
-        stderr.starts_with("error[E0092]: the `requires` clauses of `never` cannot all hold\n"),
+        stderr.starts_with("error[E0093]: the `requires` clauses of `never` cannot all hold\n"),
         "{stderr}"
     );
     assert!(!stderr.contains("divide"), "{stderr}");
@@ -1296,6 +1290,7 @@ impl Credulous {
             format!(
                 "#!/bin/sh\ninput=$(cat)\necho run >> \"$0.log\"\ncase \"$input\" in\n  \
                  *:version*) printf '(:version \"%s\")\\nunsat\\n' '{}' ;;\n  \
+                 *'can hold'*) echo sat ;;\n  \
                  *) cat \"$0.answer\" ;;\nesac\n",
                 pinned_version()
             ),

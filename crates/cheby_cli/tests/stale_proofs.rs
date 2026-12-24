@@ -1005,7 +1005,7 @@ impl Shop {
             .unwrap();
         let script = format!(
             "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *:version*) printf '(:version \
-             \"%s\")\\nunsat\\n' '{version}' ;;\n  *) echo unsat ;;\nesac\n"
+             \"%s\")\\nunsat\\n' '{version}' ;;\n  *'can hold'*) echo sat ;;\n  *) echo unsat ;;\nesac\n"
         );
         std::fs::write(&z3, script).unwrap();
         std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755)).unwrap();

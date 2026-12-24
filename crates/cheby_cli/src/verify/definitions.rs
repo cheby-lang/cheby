@@ -35,7 +35,7 @@ impl Solver<'_> {
     fn proves(self, obligations: &[Obligation], stated: &Stated) -> bool {
         prove::run(self.asked, obligations, &stated.views, self.jobs)
             .iter()
-            .all(|outcome| *outcome == Outcome::Proved)
+            .all(Outcome::stands)
     }
 }
 

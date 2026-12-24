@@ -125,6 +125,32 @@ impl<'a> Program<'a> {
         text.lines().map(str::trim).collect::<Vec<_>>().join(" ")
     }
 
+    /// The program with `f` in the place of the function that has its id.
+    #[must_use]
+    pub(crate) fn with<'b>(&'b self, f: &'b thir::FnDef) -> Program<'b>
+    where
+        'a: 'b,
+    {
+        let mut fns: FxHashMap<DefId, &'b thir::FnDef> = self.fns.clone();
+        fns.insert(f.def, f);
+        Program {
+            input: self.input,
+            sources: self.sources,
+            fns,
+            requires: self.requires.clone(),
+            alias_checks: self.alias_checks.clone(),
+            ctor_checks: self.ctor_checks.clone(),
+            iface_requires: self.iface_requires.clone(),
+            iface_ensures: self.iface_ensures.clone(),
+        }
+    }
+
+    /// The text of `file`.
+    #[must_use]
+    pub(crate) fn file_text(&self, file: cheby_diag::FileId) -> Option<&'a str> {
+        self.sources.file(file).map(cheby_diag::SourceFile::text)
+    }
+
     /// The type interner.
     #[must_use]
     pub(crate) fn types(&self) -> &'a TyInterner {

@@ -54,7 +54,8 @@
 //!   sets the seed of every std test's session, 0 by default (D-1983).
 //! - `verify-std`: proves the pairs of std's own types and interfaces and
 //!   writes `std/cheby.proofs`, which `cheby` embeds; `--check` writes nothing
-//!   and fails when the file would change (D-3042, D-3043).
+//!   and fails when the file would change, and `--mutate` lists the changes of
+//!   std's functions that the proofs do not find (D-3042, D-3043, D-3068).
 //! - `test-browsers`: runs some examples, built for `js`, in headless
 //!   Chromium, Firefox and `WebKit` (D-2286; [`browsers`]).
 //! - `bench-compile`: compile-speed numbers on generated projects (I1,
@@ -265,6 +266,10 @@ enum Cmd {
         /// Write nothing, and fail when the file would change
         #[arg(long)]
         check: bool,
+        /// Write nothing, change the functions of the pairs one at a time, and list the changes
+        /// that still prove, whose known ones `std_proofs/survivors.txt` explains (D-3068)
+        #[arg(long)]
+        mutate: bool,
     },
     /// Run some examples, built for `js`, in headless browsers (D-2286)
     TestBrowsers(browsers::Args),
@@ -338,7 +343,7 @@ fn main() -> ExitCode {
             host,
         } => js_host(&target, host.as_deref())
             .and_then(|js| test_std(filter.as_deref(), release, seed, js)),
-        Cmd::VerifyStd { check } => verify_std(&root, check),
+        Cmd::VerifyStd { check, mutate } => verify_std(&root, check, mutate),
         Cmd::TestBrowsers(args) => browsers::run(&root, &args),
         Cmd::BenchCompile(args) => bench::run(&root, &args),
         Cmd::BenchBudgets(args) => bench_budgets::run(&root, &args),
@@ -420,18 +425,23 @@ fn test_std(
 /// is the one it embeds, and writes their lines or, with `check`, compares them
 /// (D-3043). The binary embeds the file too, so a new one counts from the next
 /// build.
-fn verify_std(root: &Path, check: bool) -> Result<(), String> {
+fn verify_std(root: &Path, check: bool, mutate: bool) -> Result<(), String> {
     let cheby = build_cheby(root)?;
     let mut command = Command::new(&cheby);
     command.args(["verify", "--std"]).arg(root.join("std"));
     if check {
         command.arg("--check");
     }
+    if mutate {
+        command.arg("--mutate");
+    }
     let status = command
         .status()
         .map_err(|e| format!("cannot run {}: {e}", cheby.display()))?;
     if status.success() {
         Ok(())
+    } else if mutate {
+        Err("a changed function of std is still proved".to_owned())
     } else {
         Err("std's proof file does not hold what the prover proves".to_owned())
     }

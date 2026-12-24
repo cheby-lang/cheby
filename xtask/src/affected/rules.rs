@@ -83,6 +83,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("unsound", TOOLCHAIN),
     ("verified_types", TOOLCHAIN),
     ("verify", TOOLCHAIN),
+    ("weak_contracts", TOOLCHAIN),
 ];
 
 /// The harness directories under `tests/` and the binary each is the
