@@ -70,7 +70,9 @@ struct Placed {
 /// # Errors
 ///
 /// [`LinkError::Object`] if a function is missing from the object or
-/// `gimli` or `object` refuse a section or a relocation.
+/// `gimli` or `object` refuse a section or a relocation, and
+/// [`LinkError::Record`] when full debug info is asked for and the
+/// record's is malformed.
 pub(crate) fn write(
     product: &mut ObjectProduct,
     record: &CodeRecord,
@@ -126,7 +128,7 @@ pub(crate) fn write(
         source,
         full,
         &starts,
-    );
+    )?;
     let relocate_offsets = object.format() == BinaryFormat::Elf;
     let mut sections = Sections::new(RelocWriter::new(endian, relocate_offsets));
     dwarf.write(&mut sections).map_err(gimli_error)?;
@@ -179,7 +181,8 @@ pub(crate) struct LinkedRecord<'a> {
 /// # Errors
 ///
 /// [`LinkError::Object`] if a record and its addresses differ in length or
-/// `gimli` refuses a section.
+/// `gimli` refuses a section, and [`LinkError::Record`] when full debug
+/// info is asked for and a record's is malformed.
 pub(crate) fn linked(
     records: &[LinkedRecord<'_>],
     level: DebugInfo,
@@ -232,7 +235,7 @@ pub(crate) fn linked(
             source,
             full,
             &starts,
-        );
+        )?;
     }
     let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
     dwarf.write(&mut sections).map_err(gimli_error)?;
@@ -299,6 +302,10 @@ fn address_ranges(info: &[u8], code: &[Vec<(u64, u64)>]) -> Result<Vec<u8>, Link
 /// its subprograms, with full debug info's inlined calls and variables
 /// when `full` is set (D-2645). `starts[k]` is where
 /// `record.functions[k]` lies; a function without one is left out.
+///
+/// # Errors
+///
+/// [`LinkError::Record`] when the record's debug info is malformed.
 fn fill_unit(
     unit: &mut Unit,
     strings: &mut StringTable,
@@ -306,7 +313,7 @@ fn fill_unit(
     source: &str,
     full: Option<Full>,
     starts: &[Option<Start>],
-) {
+) -> Result<(), LinkError> {
     let (program, file, ranges) = line_program(record, source, starts);
     unit.line_program = program;
     let range_list = unit.ranges.add(RangeList(ranges));
@@ -359,6 +366,8 @@ fn fill_unit(
         entry.set(gimli::DW_AT_high_pc, AttributeValue::Address(start.at(len)));
     }
     if let Some(full) = full {
+        let debug = record.function_debug()?;
+        let debug = debug.iter().zip(starts).filter(|(_, s)| s.is_some());
         let mut cx = FullCx {
             unit,
             strings,
@@ -368,12 +377,15 @@ fn fill_unit(
             types: Vec::new(),
             origins: Vec::new(),
         };
-        for (&(function, start), &subprogram) in placed.iter().zip(&subprograms) {
-            cx.vars(start, subprogram, &function.debug);
+        for ((&(function, start), &subprogram), (debug, _)) in
+            placed.iter().zip(&subprograms).zip(debug)
+        {
+            cx.vars(start, subprogram, debug);
             let len = u32::try_from(function.bytes.len()).unwrap_or(u32::MAX);
-            cx.inlined(start, subprogram, &function.debug, len);
+            cx.inlined(start, subprogram, debug, len);
         }
     }
+    Ok(())
 }
 
 /// The line program of `record`, whose source `source` is its file `FileId`,

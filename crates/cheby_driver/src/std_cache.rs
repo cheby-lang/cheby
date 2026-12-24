@@ -62,7 +62,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use cheby_codegen_clif::record::CodeRecord;
 use cheby_diag::{Diagnostic, SourceMap};
 use cheby_iface::{Ice, ModuleId, PackageId};
-use cheby_jit::{BatchCx, BatchUnit, Jit, JitOptions};
 use cheby_mir::borrow::{self, BorrowMask};
 use cheby_mir::{FnKey, MirModule, MirOptions, ReleaseOptions, UnitKind};
 use cheby_package::{Manifest, ModulePath};
@@ -1114,12 +1113,13 @@ pub(crate) fn first_use(
     }
     let code = compile_whole(&whole, mir)?;
     let build = at.store.build_id();
-    for (module, record) in &code {
+    // In parallel: a record is encoded and hashed twice.
+    code.par_iter().for_each(|(module, record)| {
         let key = std_code_key(build, module, settings);
         let _ = at
             .store
             .put_record(&key, &crate::cache::seal::seal_code(record));
-    }
+    });
     // Std reports no diagnostics: every record names the blob of the front
     // end's three empty lists (`frontend.rs`'s `DIAGNOSTIC_LISTS`).
     let empty = crate::cache::replay::empty_blob(3);
@@ -1149,8 +1149,9 @@ pub(crate) fn first_use(
 }
 
 /// Every unit of `whole` with its masks when `mir` borrows, counted with
-/// `mir` (D-718), compiled alone into its code record in a JIT of its own
-/// (D-1217) that is dropped once the records are taken: by module path.
+/// `mir` (D-718), compiled alone into its code record as a JIT host compiles
+/// a unit of its first batch (D-1217, [`crate::aot::fresh_records`]), and
+/// loaded nowhere (D-3108): by module path.
 fn compile_whole(whole: &WholeStd, mir: MirOptions) -> Result<BTreeMap<String, CodeRecord>, Ice> {
     // A release build's std is optimized, its masks inferred over the
     // optimized code (design T9).
@@ -1172,22 +1173,12 @@ fn compile_whole(whole: &WholeStd, mir: MirOptions) -> Result<BTreeMap<String, C
         })
         .collect();
     counted.into_iter().collect::<Result<(), Ice>>()?;
-    let codegen = crate::backend::codegen_options(mir, false);
-    let options = JitOptions {
-        stub_unresolved: true,
-        ..JitOptions::from_env()
-    };
-    let mut jit = Jit::configured(codegen, options).map_err(|e| Ice::new(e.to_string()))?;
-    let batch: Vec<BatchUnit<'_>> = units.iter().map(BatchUnit::Mir).collect();
-    let records = jit
-        .compile_units(&batch, &BatchCx { test_ordinals: &[] })
+    let refs: Vec<&MirModule> = units.iter().collect();
+    let records = crate::aot::fresh_records(&refs, &crate::aot::build_codegen(mir))
         .map_err(|e| Ice::new(e.to_string()))?;
-    let mut out = BTreeMap::new();
-    for (unit, record) in units.iter().zip(records) {
-        let record =
-            record.ok_or_else(|| Ice::new(format!("std's `{}` gave no record", unit.path)))?;
-        out.insert(unit.path.to_string(), record);
-    }
-    drop(jit);
-    Ok(out)
+    Ok(units
+        .iter()
+        .map(|unit| unit.path.to_string())
+        .zip(records)
+        .collect())
 }

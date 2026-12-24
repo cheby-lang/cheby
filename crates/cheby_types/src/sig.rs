@@ -188,11 +188,8 @@ impl<'a> SigCx<'a> {
         let ty_index = self
             .input
             .resolved
-            .items
-            .iter_enumerated()
-            .find_map(|(index, other)| {
-                (other.kind == DefKind::Type && other.node == decl.syntax().id()).then_some(index)
-            })
+            .item_at(decl.syntax().id(), DefKind::Type)
+            .map(|(index, _)| index)
             .ok_or_else(|| Ice::new("an invariant's check without its type"))?;
         let generics = plain_generics(self.input, decl.type_params())?;
         let types = &self.input.globals.types;
@@ -218,9 +215,8 @@ impl<'a> SigCx<'a> {
         let fn_item = self
             .input
             .resolved
-            .items
-            .iter()
-            .find(|other| other.kind == DefKind::InterfaceFn && other.node == item.node)
+            .item_at(item.node, DefKind::InterfaceFn)
+            .map(|(_, other)| other)
             .ok_or_else(|| Ice::new("an interface function's check without its function"))?;
         let iface = fn_item
             .parent
@@ -292,11 +288,8 @@ impl<'a> SigCx<'a> {
         let alias_index = self
             .input
             .resolved
-            .items
-            .iter_enumerated()
-            .find_map(|(index, other)| {
-                (other.kind == DefKind::Alias && other.node == decl.syntax().id()).then_some(index)
-            })
+            .item_at(decl.syntax().id(), DefKind::Alias)
+            .map(|(index, _)| index)
             .ok_or_else(|| Ice::new("a refinement's check without its alias"))?;
         let Some(alias) =
             self.lowering
@@ -336,9 +329,8 @@ impl<'a> SigCx<'a> {
         let has_check = self
             .input
             .resolved
-            .items
-            .iter()
-            .any(|other| other.kind == DefKind::Check && other.node == item.node);
+            .item_at(item.node, DefKind::Check)
+            .is_some();
         if requires.is_empty() && ensures.is_empty() && contract.decreases.is_none() && !has_check {
             return None;
         }
@@ -390,8 +382,11 @@ impl<'a> SigCx<'a> {
         // A function whose result is checked or wrapped, or whose arguments
         // are wrapped, is called through the body that does so, never its
         // kernel (D-2769, D-2820, D-2899).
-        let checked = crate::refine::external_is_checked(self.input, decl)?
-            || contract.as_ref().is_some_and(|c| !c.ensures.is_empty());
+        let kernel = self.kernel(item);
+        let js_kernel = self.js_kernel(item);
+        let checked = (kernel.is_some() || js_kernel.is_some())
+            && (crate::refine::external_is_checked(self.input, decl)?
+                || contract.as_ref().is_some_and(|c| !c.ensures.is_empty()));
         Ok(ItemSig::Fn(FnSig {
             generics: sig.generics,
             params: sig.params.into(),
@@ -400,8 +395,8 @@ impl<'a> SigCx<'a> {
             initializer,
             call_site_counts: call_site.is_some() && item.attrs.call_site_counts,
             call_site,
-            kernel: self.kernel(item).filter(|_| !checked),
-            js_kernel: self.js_kernel(item).filter(|_| !checked),
+            kernel: kernel.filter(|_| !checked),
+            js_kernel: js_kernel.filter(|_| !checked),
             capability: self.capability(item),
             contract,
             // Found from the bodies once they are checked (D-2780).
@@ -495,17 +490,16 @@ impl<'a> SigCx<'a> {
             });
         // The check of every construction, which item collection made for
         // the invariant or for the refined aliases of the fields (D-2719).
+        // Its node is the invariant, or the type without one.
         let names = &self.input.globals.names;
-        let check_text = check_name(names.get(item.name), "invariant");
+        let check_node = decl
+            .invariant()
+            .map_or_else(|| decl.syntax().id(), |clause| clause.syntax().id());
         let check = self
             .input
             .resolved
-            .items
-            .iter()
-            .any(|other| {
-                other.kind == DefKind::Check && names.get(other.name) == check_text.as_str()
-            })
-            .then(|| names.intern(&check_text));
+            .item_at(check_node, DefKind::Check)
+            .map(|_| names.intern(&check_name(names.get(item.name), "invariant")));
         Ok(ItemSig::Type(TypeDef {
             generics,
             kind,
@@ -699,8 +693,8 @@ impl<'a> SigCx<'a> {
             }
         }
         let names = &self.input.globals.names;
-        for other in &self.input.resolved.items {
-            if other.kind != DefKind::Check || other.node != item.node {
+        for (_, other) in self.input.resolved.items_at(item.node) {
+            if other.kind != DefKind::Check {
                 continue;
             }
             let written = match InterfaceCheck::of(names.get(other.name)) {

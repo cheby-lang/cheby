@@ -13,7 +13,9 @@
 use cheby_iface::ModuleId;
 use cheby_mir::{DebugVar, Local, MirModule, Pos, PosRef, Positions, UnitKind};
 
-use crate::record::{CodeRecord, RECORD_VERSION, RecordError, RecordingModule};
+use crate::record::{
+    CodeRecord, FunctionDebug, RECORD_VERSION, RecordDebug, RecordError, RecordingModule,
+};
 use crate::record_tests::{code, code_model_unit, located_unit, named, record};
 use crate::{CodegenOptions, SourceRow, UnitCx, compile_unit, isa};
 
@@ -187,24 +189,24 @@ fn variables_change_no_machine_code() {
         assert_eq!(labeled.check(), Ok(()));
         assert_eq!(CodeRecord::decode(&labeled.encode()).unwrap(), labeled);
         let mut bad = labeled.clone();
-        if let Some(var) = bad
-            .functions
+        let debug = labeled.function_debug().unwrap();
+        let mut past = debug.clone();
+        if let Some(var) = past
             .iter_mut()
-            .flat_map(|f| f.debug.vars.iter_mut())
+            .flat_map(|f| f.vars.iter_mut())
             .find(|v| !v.ranges.is_empty())
         {
             var.ranges[0].end = u32::MAX;
-            assert!(bad.check().is_err(), "{}", unit.path);
+            bad.debug = RecordDebug::of(&past);
+            assert!(bad.function_debug().is_err(), "{}", unit.path);
         }
         assert_eq!(plain.symbols, labeled.symbols, "{}", unit.path);
         assert_eq!(plain.data, labeled.data, "{}", unit.path);
         assert_eq!(plain.functions.len(), labeled.functions.len());
-        for (a, b) in plain.functions.iter().zip(&labeled.functions) {
-            assert_eq!(a.bytes, b.bytes, "{}", unit.path);
-            assert_eq!(a.relocs, b.relocs, "{}", unit.path);
-            assert_eq!(a.positions, b.positions, "{}", unit.path);
-            assert_eq!(a.debug.vars.len(), 0);
-            located += b.debug.vars.iter().filter(|v| !v.ranges.is_empty()).count();
+        assert_eq!(plain.functions, labeled.functions, "{}", unit.path);
+        for (a, b) in plain.function_debug().unwrap().iter().zip(&debug) {
+            assert_eq!(a.vars.len(), 0);
+            located += b.vars.iter().filter(|v| !v.ranges.is_empty()).count();
         }
     }
     assert!(located > 0, "no variable has a place");
@@ -295,12 +297,13 @@ fn record_positions_same_unit_twice_same_bytes() {
 }
 
 /// A record of version 1, which had no positions, is refused like any
-/// other version, and the version is 5 (D-938; 3 since the module records
+/// other version, and the version is 6 (D-938; 3 since the module records
 /// name their functions, D-1041; 4 since records hold their profile; 5
-/// since they hold debug info, D-2645).
+/// since they hold debug info, D-2645; 6 since they hold it in one
+/// piece, D-3103).
 #[test]
 fn record_positions_old_version_refused() {
-    assert_eq!(RECORD_VERSION, 5);
+    assert_eq!(RECORD_VERSION, 6);
     let mut bytes = record(&with_positions(code_model_unit())).encode();
     bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
     assert_eq!(CodeRecord::decode(&bytes), Err(RecordError::Version(1)));
@@ -379,4 +382,43 @@ fn record_positions_checked() {
     long.extend_from_slice(&bytes[at + 3..]);
     assert_eq!(CodeRecord::decode(&bytes), Ok(one));
     assert!(CodeRecord::decode(&long).is_err());
+}
+
+/// D-3103: a record takes its debug info as bytes, which only
+/// [`CodeRecord::function_debug`] reads and refuses: cut short, with a byte
+/// more, or of another number of functions.
+#[test]
+fn debug_info_is_read_where_it_is_asked_for() {
+    let mut unit = with_positions(code_model_unit());
+    for f in &mut unit.functions {
+        f.positions.vars = vec![DebugVar {
+            local: Local::from_u32(0),
+            name: "v".into(),
+            ty: "Int".into(),
+        }];
+    }
+    let good = record(&unit);
+    let debug = good.function_debug().unwrap();
+    assert_eq!(debug.len(), good.functions.len());
+    assert!(debug.iter().any(|d| !d.is_empty()));
+    assert_eq!(RecordDebug::of(&debug), good.debug);
+    let some = debug.iter().find(|d| !d.is_empty()).unwrap();
+    for count in [debug.len() - 1, debug.len() + 1] {
+        assert!(count > 0);
+        let mut other = good.clone();
+        other.debug = RecordDebug::of(&vec![some.clone(); count]);
+        assert_eq!(CodeRecord::decode(&other.encode()), Ok(other.clone()));
+        assert!(matches!(
+            other.function_debug(),
+            Err(RecordError::Malformed(_))
+        ));
+    }
+    let mut none = good;
+    none.debug = RecordDebug::default();
+    assert!(
+        none.function_debug()
+            .unwrap()
+            .iter()
+            .all(FunctionDebug::is_empty)
+    );
 }

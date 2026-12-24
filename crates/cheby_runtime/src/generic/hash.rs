@@ -314,6 +314,7 @@ unsafe fn leaf_hash(word: Word, seed: u64) -> Option<u64> {
 /// # Safety
 ///
 /// As for [`hash`].
+#[inline(never)] // its frame would burden the leaves' path (D-3106)
 pub(super) unsafe fn walk_hash(word: Word, seed: u64) -> Result<u64, Reached> {
     let mut hasher = Hasher::new(seed);
     // The first step runs before the walk's stack exists: a leaf leaves no

@@ -160,22 +160,41 @@ fn owner_of(ranges: &[(TextRange, DefIndex)], range: TextRange) -> Option<DefInd
 ///
 /// An [`Ice`] when a recorded node is missing from the tree or is not a
 /// path or a name.
+pub(crate) fn path_uses(input: &TypesInput<'_>) -> Result<Vec<PathUse>, Ice> {
+    path_uses_of(input, |_| true)
+}
+
+/// The uses of [`path_uses`] whose resolution is `wanted`, sorted by
+/// position. The rest cost a look at their resolution alone.
+///
+/// # Errors
+///
+/// As [`path_uses`].
 #[expect(
     clippy::iter_over_hash_type,
     reason = "the uses are sorted before they are returned"
 )]
-pub(crate) fn path_uses(input: &TypesInput<'_>) -> Result<Vec<PathUse>, Ice> {
-    let ranges = item_ranges(input);
+pub(crate) fn path_uses_of(
+    input: &TypesInput<'_>,
+    wanted: impl Fn(Res) -> bool,
+) -> Result<Vec<PathUse>, Ice> {
+    let ranges = std::cell::LazyCell::new(|| item_ranges(input));
     let mut out = Vec::new();
     for (&node, &res) in &input.resolved.sig_paths {
-        out.push(path_use(input, node, res, None, &ranges)?);
+        if wanted(res) {
+            out.push(path_use(input, node, res, None, &ranges)?);
+        }
     }
     for (&index, body) in &input.resolved.bodies {
         for (&node, &res) in &body.paths {
-            out.push(path_use(input, node, res, Some(index), &ranges)?);
+            if wanted(res) {
+                out.push(path_use(input, node, res, Some(index), &ranges)?);
+            }
         }
         for (&node, &res) in &body.names {
-            out.push(name_use(input, node, res, index)?);
+            if wanted(res) {
+                out.push(name_use(input, node, res, index)?);
+            }
         }
     }
     out.sort_by_key(|u| {

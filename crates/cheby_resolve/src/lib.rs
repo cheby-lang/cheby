@@ -119,9 +119,33 @@ pub struct ResolvedModule {
     pub generics: FxHashMap<DefIndex, Vec<(Name, ParamIdx)>>,
     /// One per `Fn`, `Const` or `Test` item with a body.
     pub bodies: FxHashMap<DefIndex, BodyRes>,
+    /// Every item by its declaration node, sorted
+    /// ([`ResolvedModule::items_at`]).
+    by_node: Vec<(NodeId, DefIndex)>,
 }
 
 impl ResolvedModule {
+    /// The items whose declaration node is `node`, in `DefIndex` order:
+    /// the function, type or alias, and the checks made for it, which share
+    /// its node or have their clause's (D-2622, D-2675, D-2719). A search
+    /// in a sorted table: the checker asks for every item, so a pass over
+    /// the items here would make a module's check quadratic (D-3105).
+    pub fn items_at(&self, node: NodeId) -> impl Iterator<Item = (DefIndex, &ItemDef)> {
+        let from = self.by_node.partition_point(|&(at, _)| at < node);
+        self.by_node
+            .iter()
+            .skip(from)
+            .take_while(move |&&(at, _)| at == node)
+            .filter_map(|&(_, index)| Some((index, self.items.get(index)?)))
+    }
+
+    /// The item of kind `kind` whose declaration node is `node`, the first
+    /// of several.
+    #[must_use]
+    pub fn item_at(&self, node: NodeId, kind: DefKind) -> Option<(DefIndex, &ItemDef)> {
+        self.items_at(node).find(|(_, item)| item.kind == kind)
+    }
+
     #[must_use]
     pub fn item(&self, index: DefIndex) -> Option<&ItemDef> {
         self.items.get(index)
@@ -420,8 +444,16 @@ pub fn resolve_module(input: &ResolveInput<'_>) -> Result<(ResolvedModule, Vec<D
         sig_paths: FxHashMap::default(),
         generics: FxHashMap::default(),
         bodies: FxHashMap::default(),
+        by_node: Vec::new(),
     };
     body::resolve_items(input, &mut module, &mut diags)?;
+    // After the last item is made.
+    module.by_node = module
+        .items
+        .iter_enumerated()
+        .map(|(index, item)| (item.node, index))
+        .collect();
+    module.by_node.sort_unstable();
     Ok((module, diags))
 }
 

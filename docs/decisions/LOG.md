@@ -5961,10 +5961,10 @@ Goal: take the collections' second reading (H4) and D-252's gate (R3) on a quiet
 Open:
 
 - The user's reading of D-252's gate, at CP2 (D-3101).
-- `#[inline(never)]` on `walk_hash` and `walk_equal`: two lines for 2% of the instructions of a map-heavy program. It was tried and not kept, since this task only measures.
+- ~~`#[inline(never)]` on `walk_hash` and `walk_equal`: two lines for 2% of the instructions of a map-heavy program. It was tried and not kept, since this task only measures.~~ → D-3106
 - SipHash itself is about 10% of both programs. D-281 lets another function replace it without changing any program.
-- A warm `cheby run` decodes and checks the debug info of every code record (D-2645, D-2646) and does not use it. It is the likely cause of `deep`'s slowdown.
-- `has_requires_item` and `requires_checks` scan every item of a module for each of its functions, so the check of a large module is quadratic: 133 ms became 332 ms for 100k lines in 6 modules.
-- The release build of `deep` got 20% slower, and its cause was not looked for.
+- ~~A warm `cheby run` decodes and checks the debug info of every code record (D-2645, D-2646) and does not use it. It is the likely cause of `deep`'s slowdown.~~ → D-3103, D-3104
+- ~~`has_requires_item` and `requires_checks` scan every item of a module for each of its functions, so the check of a large module is quadratic: 133 ms became 332 ms for 100k lines in 6 modules.~~ → D-3105
+- ~~The release build of `deep` got 20% slower, and its cause was not looked for.~~ → D-3107
 
 Plan: the decision table of `docs/plan/README.md`, `docs/plan/stdlib.md` and `docs/plan/testing.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

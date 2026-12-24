@@ -120,6 +120,8 @@ fn traps(len: usize) -> Vec<u8> {
 /// `far`, so `run`'s direct call of `far` crosses it.
 fn padded(record: &CodeRecord, path: &str, pad: usize) -> CodeRecord {
     let mut out = record.clone();
+    // It is in the order of the functions.
+    out.debug = cheby_codegen_clif::record::RecordDebug::default();
     let at_of = |item: &str| {
         let symbol = format!("cb$fn${path}${item}");
         out.functions
@@ -142,7 +144,6 @@ fn padded(record: &CodeRecord, path: &str, pad: usize) -> CodeRecord {
             bytes: traps(pad),
             relocs: Vec::new(),
             positions: Vec::new(),
-            debug: cheby_codegen_clif::record::FunctionDebug::default(),
         },
     );
     out

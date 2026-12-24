@@ -16,6 +16,7 @@
 
 use cheby_codegen_clif::record::CodeRecord;
 
+#[cfg(test)]
 use super::Hash128;
 use super::front::{sealed, unsealed};
 
@@ -33,6 +34,7 @@ pub(crate) fn unseal_code(bytes: &[u8]) -> Option<CodeRecord> {
 }
 
 /// The identity N9's same-code test compares: `Hash128::of(&record.encode())`.
+#[cfg(test)]
 pub(crate) fn record_hash(record: &CodeRecord) -> Hash128 {
     Hash128::of(&record.encode())
 }

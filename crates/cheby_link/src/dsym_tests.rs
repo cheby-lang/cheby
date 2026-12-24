@@ -36,8 +36,8 @@ use cranelift_codegen::binemit::Reloc;
 
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordFunction, RecordReloc, RecordScope, RecordSymbol, RecordVar,
-    Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordReloc, RecordScope, RecordSymbol,
+    RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::LinkError;
@@ -234,6 +234,7 @@ fn record(source: &str, functions: Vec<TestFunction>) -> CodeRecord {
             linkage: f.linkage,
         })
         .collect();
+    let debug: Vec<FunctionDebug> = functions.iter().map(|f| f.debug.clone()).collect();
     let functions = functions
         .into_iter()
         .zip(0..)
@@ -273,7 +274,6 @@ fn record(source: &str, functions: Vec<TestFunction>) -> CodeRecord {
                 bytes: f.code.iter().flat_map(|w| w.to_le_bytes()).collect(),
                 relocs,
                 positions: vec![row(0, f.line), row(8, f.line + 1)],
-                debug: f.debug,
             }
         })
         .collect();
@@ -283,6 +283,7 @@ fn record(source: &str, functions: Vec<TestFunction>) -> CodeRecord {
         data: Vec::new(),
         source: Some(source.to_owned()),
         profile: cheby_mir::Profile::Debug,
+        debug: RecordDebug::of(&debug),
     }
 }
 

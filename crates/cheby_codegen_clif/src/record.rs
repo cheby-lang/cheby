@@ -22,6 +22,8 @@
 //!   inline scopes of its release code and where their code lies, and the
 //!   variables of its debug code with their types and locations, from
 //!   which `cheby_link` writes full debug info when a build asks for it.
+//!   Nothing else reads it, so a record keeps it encoded, in one piece
+//!   ([`RecordDebug`], D-3103).
 //!
 //! Nothing in a record is an address, an absolute path, a hash-map order
 //! or an id other than a declaration index, so its bytes follow from the
@@ -39,8 +41,9 @@
 //! | profile   | `u8`: 0 debug, 1 release ([`CodeRecord::profile`])                                                    |
 //! | source    | 0 for none, or 1 then the path (`u32` length, UTF-8 bytes)                                            |
 //! | symbols   | `u32` count, then each: kind `u8`, linkage `u8`, name (`u32` length, UTF-8 bytes)                     |
-//! | functions | `u32` count, then each: symbol `u32`, align `u64`, code (`u32` length, bytes), relocations, positions, debug info |
+//! | functions | `u32` count, then each: symbol `u32`, align `u64`, code (`u32` length, bytes), relocations, positions |
 //! | data      | `u32` count, then each: symbol `u32`, align `u64` (0: none), contents, relocations                    |
+//! | debug     | `u32` length, then the debug info of every function in their order, or no byte when none has any       |
 //!
 //! A symbol's kind is 0 for a function, 1 for read-only data and 2 for
 //! writable data; its linkage 0 `Local`, 1 `Hidden`, 2 `Import`, 3
@@ -54,7 +57,7 @@
 //! object's contents are 0 then its bytes (`u32` length, bytes), or 1
 //! then the zero-filled size (`u64`); its relocations are a `u32` count,
 //! then each: offset `u32`, symbol `u32`, addend `i64`, every one an
-//! absolute pointer-sized word. Nothing follows the data.
+//! absolute pointer-sized word. Nothing follows the debug info.
 //!
 //! A function's debug info is three tables, each a `u32` count, with every
 //! number below unsigned LEB128 and every text a `u32` length and UTF-8
@@ -70,13 +73,16 @@
 //!
 //! Version 2 (D-938) added the source and the positions; version 1, which
 //! had neither, is refused like every other ([`RecordError::Version`]).
-//! Version 4 added the profile, and version 5 the debug info.
+//! Version 4 added the profile, and version 5 the debug info, which
+//! version 6 moved behind the data (D-3103).
 //!
 //! [`CodeRecord::decode`] reads exactly this form and never panics
 //! (D-422): every length and count is checked against the bytes that
 //! remain, nothing is preallocated from a count, and the result is checked
 //! as [`RecordingModule::finish`] checks a fresh record, so
-//! `encode(decode(b)) == b` for every `b` it accepts.
+//! `encode(decode(b)) == b` for every `b` it accepts. It takes the debug
+//! info as it is: [`CodeRecord::function_debug`], which a build with full
+//! debug info calls, reads and checks it.
 
 use std::fmt;
 
@@ -98,8 +104,8 @@ pub use cheby_mir::Repr;
 /// is refused, never read. Version 2 holds the source positions of D-938.
 /// Version 3 (D-1041) holds the module records' function names. Version 4
 /// holds the profile. Version 5 holds each function's debug info (D-2645,
-/// D-2646).
-pub const RECORD_VERSION: u32 = 5;
+/// D-2646), and version 6 holds it in one piece (D-3103).
+pub const RECORD_VERSION: u32 = 6;
 
 /// The first bytes of an encoded record.
 const MAGIC: [u8; 4] = *b"cbcr";
@@ -263,10 +269,6 @@ pub struct RecordFunction {
     /// inside the code, lines and columns from 1, in the record's
     /// [`CodeRecord::source`]; empty for code without positions.
     pub positions: Vec<SourceRow>,
-    /// What full debug info adds to the rows (D-2645, D-2646): the calls
-    /// inlined into the function and their code, and its variables. Empty
-    /// for code without positions.
-    pub debug: FunctionDebug,
 }
 
 /// What full debug info knows of a function besides its rows (D-2481):
@@ -294,6 +296,34 @@ impl FunctionDebug {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.scopes.is_empty() && self.scope_rows.is_empty() && self.vars.is_empty()
+    }
+}
+
+/// The debug info of a record's functions, encoded (D-3103). Only a build
+/// with full debug info reads it, through [`CodeRecord::function_debug`]:
+/// `cheby run` and the other builds carry it as bytes and never look
+/// inside.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordDebug(Vec<u8>);
+
+impl RecordDebug {
+    /// The debug info of `functions`, one for each function of a record, in
+    /// the record's order.
+    #[must_use]
+    pub fn of(functions: &[FunctionDebug]) -> Self {
+        let mut out = Writer(Vec::new());
+        if functions.iter().any(|f| !f.is_empty()) {
+            for function in functions {
+                out.debug(function);
+            }
+        }
+        Self(out.0)
+    }
+
+    /// Whether no function has any.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -417,6 +447,10 @@ pub struct CodeRecord {
     /// settings, so the JIT and the linker refuse a batch that mixes
     /// profiles.
     pub profile: cheby_mir::Profile,
+    /// What full debug info adds to the functions' rows (D-2645, D-2646):
+    /// the calls inlined into each and their code, and its variables. Empty
+    /// for code without positions. [`CodeRecord::function_debug`] reads it.
+    pub debug: RecordDebug,
 }
 
 /// Why a record could not be made, read or replayed.
@@ -474,6 +508,11 @@ pub struct RecordingModule {
     /// The symbol index of each `DataId`, by its index.
     datas: Vec<u32>,
     functions: Vec<RecordFunction>,
+    /// The debug info of each of `functions`.
+    debug: Vec<FunctionDebug>,
+    /// The index in `functions` of the function each symbol names, by
+    /// symbol index.
+    function_of: Vec<Option<usize>>,
     data: Vec<RecordData>,
     /// The first request a record cannot hold; [`RecordingModule::finish`]
     /// returns it.
@@ -507,6 +546,8 @@ impl RecordingModule {
             funcs: Vec::new(),
             datas: Vec::new(),
             functions: Vec::new(),
+            debug: Vec::new(),
+            function_of: Vec::new(),
             data: Vec::new(),
             failed: None,
             source: None,
@@ -534,17 +575,9 @@ impl RecordingModule {
     /// [`RecordError::Malformed`] if `func` is not a function the record
     /// defines.
     pub fn set_positions(&mut self, func: FuncId, rows: Vec<SourceRow>) -> Result<(), RecordError> {
-        let symbol = usize::try_from(func.as_u32())
-            .ok()
-            .and_then(|i| self.funcs.get(i))
-            .copied()
-            .ok_or(RecordError::Malformed(
-                "positions of an undeclared function",
-            ))?;
         let function = self
-            .functions
-            .iter_mut()
-            .find(|f| f.symbol == symbol)
+            .defined_at(func)
+            .and_then(|at| self.functions.get_mut(at))
             .ok_or(RecordError::Malformed("positions of an undefined function"))?;
         function.positions = rows;
         Ok(())
@@ -559,22 +592,20 @@ impl RecordingModule {
     /// [`RecordError::Malformed`] if `func` is not a function the record
     /// defines.
     pub fn set_debug(&mut self, func: FuncId, debug: FunctionDebug) -> Result<(), RecordError> {
-        let symbol = usize::try_from(func.as_u32())
-            .ok()
-            .and_then(|i| self.funcs.get(i))
-            .copied()
-            .ok_or(RecordError::Malformed(
-                "debug info of an undeclared function",
-            ))?;
-        let function = self
-            .functions
-            .iter_mut()
-            .find(|f| f.symbol == symbol)
+        let place = self
+            .defined_at(func)
+            .and_then(|at| self.debug.get_mut(at))
             .ok_or(RecordError::Malformed(
                 "debug info of an undefined function",
             ))?;
-        function.debug = debug;
+        *place = debug;
         Ok(())
+    }
+
+    /// The index in `functions` of `func`, when it is defined.
+    fn defined_at(&self, func: FuncId) -> Option<usize> {
+        let symbol = self.func_symbol(func)?;
+        *self.function_of.get(usize::try_from(symbol).ok()?)?
     }
 
     /// The record, symbols in declaration order.
@@ -595,8 +626,10 @@ impl RecordingModule {
             data: self.data,
             source: self.source,
             profile: self.profile,
+            debug: RecordDebug::of(&self.debug),
         };
         record.check()?;
+        record.check_debug(&self.debug)?;
         Ok(record)
     }
 
@@ -663,6 +696,7 @@ impl RecordingModule {
             linkage,
         });
         self.defined.push(false);
+        self.function_of.push(None);
         if is_function {
             self.funcs.push(index);
         } else {
@@ -853,13 +887,19 @@ impl Module for RecordingModule {
             });
         }
         self.define_symbol(symbol)?;
+        if let Some(at) = usize::try_from(symbol)
+            .ok()
+            .and_then(|symbol| self.function_of.get_mut(symbol))
+        {
+            *at = Some(self.functions.len());
+        }
+        self.debug.push(FunctionDebug::default());
         self.functions.push(RecordFunction {
             symbol,
             align: alignment,
             bytes: bytes.to_vec(),
             relocs: recorded,
             positions: Vec::new(),
-            debug: FunctionDebug::default(),
         });
         Ok(())
     }
@@ -1230,13 +1270,44 @@ impl CodeRecord {
                 last = Some(row.offset);
             }
         }
-        for function in &self.functions {
-            check_debug(&function.debug, function.bytes.len())?;
-            if !function.debug.is_empty() && self.source.is_none() {
-                return Err(RecordError::Malformed("debug info without a source"));
-            }
+        if !self.debug.is_empty() && self.source.is_none() {
+            return Err(RecordError::Malformed("debug info without a source"));
         }
         Ok(())
+    }
+
+    /// The debug info of each function (D-2645, D-2646), in the order of
+    /// [`CodeRecord::functions`], read and checked here and not by
+    /// [`CodeRecord::decode`] (D-3103). Never panics (D-422).
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Malformed`] when it is not what
+    /// [`RecordDebug::of`] writes for the record's functions, or does not
+    /// fit their code.
+    pub fn function_debug(&self) -> Result<Vec<FunctionDebug>, RecordError> {
+        if self.debug.is_empty() {
+            return Ok(vec![FunctionDebug::default(); self.functions.len()]);
+        }
+        let mut input = Reader(&self.debug.0);
+        let mut out = Vec::with_capacity(self.functions.len());
+        for _ in &self.functions {
+            out.push(input.debug()?);
+        }
+        if !input.0.is_empty() {
+            return Err(RecordError::Malformed("bytes after the debug info"));
+        }
+        self.check_debug(&out)?;
+        Ok(out)
+    }
+
+    /// Checks the debug info `debug` of each function against its code
+    /// ([`check_debug`]).
+    fn check_debug(&self, debug: &[FunctionDebug]) -> Result<(), RecordError> {
+        self.functions
+            .iter()
+            .zip(debug)
+            .try_for_each(|(function, debug)| check_debug(debug, function.bytes.len()))
     }
 
     fn check_target(&self, symbol: u32) -> Result<(), RecordError> {
@@ -1279,7 +1350,6 @@ impl CodeRecord {
                 out.i64(reloc.addend);
             }
             out.rows(&function.positions);
-            out.debug(&function.debug);
         }
         out.count(self.data.len());
         for object in &self.data {
@@ -1302,6 +1372,7 @@ impl CodeRecord {
                 out.i64(reloc.addend);
             }
         }
+        out.blob(&self.debug.0);
         out.0
     }
 
@@ -1364,14 +1435,12 @@ impl CodeRecord {
                 });
             }
             let positions = input.rows()?;
-            let debug = input.debug()?;
             functions.push(RecordFunction {
                 symbol,
                 align,
                 bytes: code,
                 relocs,
                 positions,
-                debug,
             });
         }
         let mut data = Vec::new();
@@ -1401,6 +1470,7 @@ impl CodeRecord {
                 relocs,
             });
         }
+        let debug = RecordDebug(input.blob()?.to_vec());
         if !input.0.is_empty() {
             return Err(RecordError::Malformed("bytes after the record"));
         }
@@ -1410,6 +1480,7 @@ impl CodeRecord {
             data,
             source,
             profile,
+            debug,
         };
         record.check()?;
         Ok(record)
@@ -1713,7 +1784,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A function's debug info, as [`Writer::debug`] writes it; a number
-    /// out of range is malformed ([`CodeRecord::check`] checks the rest).
+    /// out of range is malformed ([`check_debug`] checks the rest).
     fn debug(&mut self) -> Result<FunctionDebug, RecordError> {
         let too_large = || RecordError::Malformed("debug info out of range");
         let mut scopes = Vec::new();

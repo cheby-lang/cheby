@@ -29,6 +29,12 @@
 //! (D-712): only the read-write slots of earlier batches change, through
 //! the JIT's release stores (`Jit::write_slot`, `Jit::set_const`).
 //!
+//! A new segment takes more than the allocation needs once much is
+//! committed ([`ReservedArena::headroom`]), so a large program has few
+//! segments: each costs system calls to commit and to protect, and an
+//! allocation looks through the open ones (D-3104). Pages that nothing
+//! writes use no memory on Unix.
+//!
 //! The reservation is released by `free_memory` and on drop.
 //!
 //! **A record's functions in one span** (K4d; D-914, D-922;
@@ -57,6 +63,9 @@ use cranelift_module::{ModuleError, ModuleResult};
 /// PC-relative relocation on x86-64 and aarch64 reaches (see the module
 /// documentation).
 pub(crate) const ARENA_SIZE: usize = 1 << 30;
+
+/// The most bytes a segment takes beyond the allocation it is made for.
+const MAX_HEADROOM: usize = 1 << 20;
 
 /// The final protection of a segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +147,9 @@ pub(crate) struct ReservedArena {
     /// Bytes of the reservation handed to segments, a multiple of `page`.
     used: usize,
     segments: Vec<Segment>,
+    /// How many of `segments`, from the first, are finalized. The rest are
+    /// open.
+    finalized: usize,
     usage: Arc<Usage>,
     /// The code run in progress: its segment's index in `segments` and the
     /// bytes it still holds for the run (module docs).
@@ -185,6 +197,7 @@ impl ReservedArena {
             page,
             used: 0,
             segments: Vec::new(),
+            finalized: 0,
             usage,
             run: None,
         })
@@ -215,6 +228,37 @@ impl ReservedArena {
         Ok(start)
     }
 
+    /// Commits the `pages` bytes an allocation needs, whole pages, and an
+    /// eighth of what is committed besides, at most [`MAX_HEADROOM`], when
+    /// the reservation has room for it. Returns the offset and the length.
+    fn commit_with_headroom(&mut self, pages: usize) -> io::Result<(usize, usize)> {
+        let more = (self.used / 8).min(MAX_HEADROOM);
+        let len = align_up(more, self.page)
+            .filter(|_| more >= self.page)
+            .and_then(|more| pages.checked_add(more))
+            .filter(|&len| len <= self.size.saturating_sub(self.used))
+            .unwrap_or(pages);
+        Ok((self.commit(len)?, len))
+    }
+
+    /// The newest open segment of `protection` with room for `size` bytes
+    /// aligned to `align`, and where they start in it. The newest is nearly
+    /// always the one with room.
+    fn open_with_room(
+        &self,
+        size: usize,
+        align: usize,
+        protection: Protection,
+    ) -> Option<(usize, usize)> {
+        (self.finalized..self.segments.len()).rev().find_map(|i| {
+            let segment = self
+                .segments
+                .get(i)
+                .filter(|s| s.protection == protection)?;
+            Some((i, segment.fit(size, align)?))
+        })
+    }
+
     fn allocate_inner(
         &mut self,
         size: usize,
@@ -239,11 +283,8 @@ impl ReservedArena {
             }
         }
         // An open segment of the same protection with room.
-        if let Some(segment) = self
-            .segments
-            .iter_mut()
-            .find(|s| s.protection == protection && s.fit(size, align).is_some())
-            && let Some(offset) = segment.fit(size, align)
+        if let Some((i, offset)) = self.open_with_room(size, align, protection)
+            && let Some(segment) = self.segments.get_mut(i)
         {
             segment.position = offset.saturating_add(size);
             let at = segment.start.saturating_add(offset);
@@ -257,9 +298,9 @@ impl ReservedArena {
             s.protection == protection && !s.finalized && s.start.saturating_add(s.len) == self.used
         });
         if grow {
-            let added = self.commit(pages)?;
+            let (added, len) = self.commit_with_headroom(pages)?;
             if let Some(segment) = self.segments.last_mut() {
-                segment.len = added.saturating_add(pages).saturating_sub(segment.start);
+                segment.len = added.saturating_add(len).saturating_sub(segment.start);
                 if let Some(offset) = segment.fit(size, align) {
                     segment.position = offset.saturating_add(size);
                     let at = segment.start.saturating_add(offset);
@@ -268,10 +309,10 @@ impl ReservedArena {
             }
         }
         // A new segment, page aligned, so any `align <= page` fits at 0.
-        let start = self.commit(pages)?;
+        let (start, len) = self.commit_with_headroom(pages)?;
         self.segments.push(Segment {
             start,
-            len: pages,
+            len,
             position: size,
             protection,
             finalized: false,
@@ -285,11 +326,7 @@ impl ReservedArena {
     /// executable one at the end of the committed part, else a new one.
     fn open_run(&mut self, want: usize, align: usize) -> io::Result<(usize, usize)> {
         let too_large = || io::Error::other("JIT code run too large");
-        if let Some(i) = self
-            .segments
-            .iter()
-            .position(|s| s.protection == Protection::ReadExecute && s.fit(want, align).is_some())
-        {
+        if let Some((i, _)) = self.open_with_room(want, align, Protection::ReadExecute) {
             return Ok((i, want));
         }
         let used = self.used;
@@ -304,17 +341,17 @@ impl ReservedArena {
         });
         if let Some((i, missing)) = grow {
             let pages = align_up(missing.max(1), self.page).ok_or_else(too_large)?;
-            let added = self.commit(pages)?;
+            let (added, len) = self.commit_with_headroom(pages)?;
             if let Some(segment) = self.segments.get_mut(i) {
-                segment.len = added.saturating_add(pages).saturating_sub(segment.start);
+                segment.len = added.saturating_add(len).saturating_sub(segment.start);
                 return Ok((i, want));
             }
         }
         let pages = align_up(want.max(1), self.page).ok_or_else(too_large)?;
-        let start = self.commit(pages)?;
+        let (start, len) = self.commit_with_headroom(pages)?;
         self.segments.push(Segment {
             start,
-            len: pages,
+            len,
             position: 0,
             protection: Protection::ReadExecute,
             finalized: false,
@@ -379,6 +416,7 @@ impl ReservedArena {
             }
             segment.finalized = true;
         }
+        self.finalized = self.segments.len();
         // Make every thread see the new code before any runs it.
         wasmtime_internal_jit_icache_coherence::pipeline_flush_mt()
             .map_err(|e| io::Error::other(format!("cannot flush the pipelines: {e}")))?;
@@ -399,6 +437,7 @@ impl ReservedArena {
         // On failure the range is leaked, never reused.
         self.base = ptr::null_mut();
         self.segments.clear();
+        self.finalized = 0;
         self.run = None;
         self.used = 0;
     }
@@ -731,6 +770,43 @@ mod tests {
         assert_eq!(usage.reserved(), 0);
         assert_eq!(usage.committed(), 0);
         assert!(arena.allocate(8, 8, JITMemoryKind::Writable).is_err());
+    }
+
+    /// A large program's code and data, allocated in turns, lie in few
+    /// segments (D-3104), at the price of an eighth more pages, and the
+    /// headroom gives way where the reservation ends.
+    #[test]
+    fn many_allocations_share_few_segments() {
+        let mut arena = ReservedArena::new(64 << 20).unwrap();
+        let usage = arena.usage();
+        let protections = [
+            Protection::ReadExecute,
+            Protection::Read,
+            Protection::ReadWrite,
+        ];
+        let mut asked = 0;
+        while asked < 48 << 20 {
+            for protection in protections {
+                for size in [700, 3000, 5000] {
+                    arena.allocate_inner(size, 16, protection).unwrap();
+                    asked += size;
+                }
+            }
+        }
+        assert!(arena.segments.len() < 160, "{}", arena.segments.len());
+        assert!(
+            usage.committed() < asked + asked / 5,
+            "{}",
+            usage.committed()
+        );
+        // What is left is less than the headroom would take.
+        let left = arena.size - arena.used;
+        arena.finalize(BranchProtection::None).unwrap();
+        arena
+            .allocate(left - arena.page, 8, JITMemoryKind::ReadOnly)
+            .unwrap();
+        arena.allocate(8, 8, JITMemoryKind::Writable).unwrap();
+        assert!(arena.allocate(8, 8, JITMemoryKind::Executable).is_err());
     }
 
     #[test]

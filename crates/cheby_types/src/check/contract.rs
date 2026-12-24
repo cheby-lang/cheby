@@ -18,7 +18,7 @@
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
     CtorFields, DefId, DefIndex, DefKind, Ice, InterfaceCheck, ItemSig, ModuleId, ModuleInterface,
-    Ty, Vis, checked_fn, sym,
+    Ty, TypeDefKind, Vis, checked_fn, sym,
 };
 use cheby_resolve::{ItemDef, Res};
 use cheby_syntax::SyntaxKind;
@@ -636,11 +636,7 @@ pub(crate) fn has_requires_item(input: &TypesInput<'_>, index: DefIndex) -> Resu
         .resolved
         .item(index)
         .ok_or_else(|| Ice::new("a function missing from its module"))?;
-    Ok(input
-        .resolved
-        .items
-        .iter()
-        .any(|other| other.kind == DefKind::Check && other.node == item.node))
+    Ok(input.resolved.item_at(item.node, DefKind::Check).is_some())
 }
 
 /// The functions made for the `requires` clauses of the function `index`,
@@ -678,9 +674,8 @@ pub(crate) fn requires_checks(
     let of = input.def_id(index);
     Ok(input
         .resolved
-        .items
-        .iter_enumerated()
-        .filter(|(_, other)| other.kind == DefKind::Check && other.node == item.node)
+        .items_at(item.node)
+        .filter(|(_, other)| other.kind == DefKind::Check)
         .map(|(made, other)| thir::FnDef {
             def: input.def_id(made),
             span: item.name_span,
@@ -796,12 +791,14 @@ pub(crate) fn check_invariant(
     };
     let (ty_index, ty_item) = input
         .resolved
-        .items
-        .iter_enumerated()
-        .find(|(_, other)| other.kind == DefKind::Type && other.node == decl.syntax().id())
+        .item_at(decl.syntax().id(), DefKind::Type)
         .ok_or_else(|| Ice::new("an invariant's check without its type"))?;
     let Some(ItemSig::Type(ty_def)) = own.item(ty_index).map(|i| &i.sig) else {
         return Ok((None, Vec::new(), None));
+    };
+    let ctors: &[DefIndex] = match &ty_def.kind {
+        TypeDefKind::Adt { ctors } => ctors,
+        TypeDefKind::Builtin(_) | TypeDefKind::External => &[],
     };
     let generics = ty_def.generics.clone();
     let types = &input.globals.types;
@@ -840,7 +837,7 @@ pub(crate) fn check_invariant(
                 let exprs = clause_exprs(&contract);
                 cx.check_contract_names(std::iter::once(clause.syntax()), &exprs, audience)?;
             }
-            contract.fields = field_refinements(&cx, ty_index, decl)?.into();
+            contract.fields = field_refinements(&cx, ctors, decl)?.into();
             let value = cx.contracted(empty, contract)?;
             cx.finish(value, Ty::STRING)?
         }
@@ -852,13 +849,7 @@ pub(crate) fn check_invariant(
         return Ok((None, diags, facts));
     };
     body.params = vec![param];
-    let ctors: Box<[DefId]> = input
-        .resolved
-        .items
-        .iter_enumerated()
-        .filter(|(_, other)| other.kind == DefKind::Ctor && other.parent == Some(ty_index))
-        .map(|(ctor, _)| input.def_id(ctor))
-        .collect();
+    let ctors: Box<[DefId]> = ctors.iter().map(|&ctor| input.def_id(ctor)).collect();
     Ok((
         Some(thir::Item::Fn(thir::FnDef {
             def: input.def_id(index),
@@ -876,24 +867,17 @@ pub(crate) fn check_invariant(
     ))
 }
 
-/// The refined aliases of the fields of each constructor of the type
-/// `ty_index`, declared by `decl`, in the order of the constructors and of
+/// The refined aliases of the fields of each of `ctors`, the constructors
+/// of the type that `decl` declares, in the order of the constructors and of
 /// their fields (D-2523, D-2555). A named field's path ends with its name,
 /// a positional one's with `field N of Ctor` (D-2721).
 fn field_refinements(
     cx: &BodyCx<'_>,
-    ty_index: DefIndex,
+    ctors: &[DefIndex],
     decl: TypeDecl<'_>,
 ) -> Result<Vec<thir::FieldRefined>, Ice> {
     use cheby_syntax::ast::{AstToken, TypeBody, VariantFields};
     let input = cx.input;
-    let ctors: Vec<DefIndex> = input
-        .resolved
-        .items
-        .iter_enumerated()
-        .filter(|(_, other)| other.kind == DefKind::Ctor && other.parent == Some(ty_index))
-        .map(|(ctor, _)| ctor)
-        .collect();
     let mut out = Vec::new();
     let mut push = |ctor: DefIndex, index: usize, ty, root: String| -> Result<(), Ice> {
         // A field's function values are wrapped where the value is built,
@@ -911,7 +895,7 @@ fn field_refinements(
     };
     match decl.body() {
         Some(TypeBody::Variants(list)) => {
-            for (variant, &ctor) in list.variants().filter(|v| v.name().is_some()).zip(&ctors) {
+            for (variant, &ctor) in list.variants().filter(|v| v.name().is_some()).zip(ctors) {
                 let ctor_name = variant.name().map_or("?", |n| n.text()).to_owned();
                 match variant.fields() {
                     Some(VariantFields::Positional(fields)) => {
@@ -967,9 +951,7 @@ fn check_refinement(
         .ok_or_else(|| Ice::new("a refinement outside an alias declaration"))?;
     let (alias_index, alias_item) = input
         .resolved
-        .items
-        .iter_enumerated()
-        .find(|(_, other)| other.kind == DefKind::Alias && other.node == decl.syntax().id())
+        .item_at(decl.syntax().id(), DefKind::Alias)
         .ok_or_else(|| Ice::new("a refinement's check without its alias"))?;
     // An alias with an error, such as a cycle, has no condition to check.
     let Some(ItemSig::Alias(alias)) = own.item(alias_index).map(|i| &i.sig) else {
@@ -1130,9 +1112,7 @@ fn check_interface(
     let ensures = check == InterfaceCheck::Ensures;
     let (fn_index, fn_item) = input
         .resolved
-        .items
-        .iter_enumerated()
-        .find(|(_, other)| other.kind == DefKind::InterfaceFn && other.node == item.node)
+        .item_at(item.node, DefKind::InterfaceFn)
         .ok_or_else(|| Ice::new("an interface function's check without its function"))?;
     let iface_index = fn_item
         .parent

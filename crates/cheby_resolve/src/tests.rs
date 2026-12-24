@@ -2158,3 +2158,71 @@ fn module_scope_iter_lists_a_namespace() {
     assert!(types.contains(&"String"));
     assert!(!types.contains(&"main"));
 }
+
+/// D-3105: the table of items by node gives what a pass over the items
+/// gives: a function with its check, a type with an invariant and one with a
+/// refined field, an alias, and an interface function with its checks. A
+/// type and its invariant's check have different nodes.
+#[test]
+fn items_at_gives_every_item_of_a_node() {
+    let b = build(&[(
+        "",
+        "//! Checks.
+
+type Port = Int where n => n > 0
+
+type Range { low: Int, high: Int }
+  invariant r => r.low <= r.high
+
+type Host { port: Port }
+
+interface Bounded {
+  fn bound(value: Self, limit: Int) -> Int
+    requires limit > 0
+    ensures result => result <= limit
+}
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+fn open(port: Port) -> Port {
+  port
+}
+
+fn main() {
+  let _ = half(4)
+  Nil
+}
+",
+    )]);
+    assert_eq!(b.codes(), Vec::<&str>::new());
+    let app = b.resolved("app");
+    let mut checks = 0;
+    let mut shared = 0;
+    for (_, item) in app.items.iter_enumerated() {
+        let found: Vec<DefIndex> = app.items_at(item.node).map(|(index, _)| index).collect();
+        let scanned: Vec<DefIndex> = app
+            .items
+            .iter_enumerated()
+            .filter(|(_, other)| other.node == item.node)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(found, scanned);
+        assert_eq!(
+            app.item_at(item.node, item.kind).map(|(index, _)| index),
+            scanned
+                .iter()
+                .copied()
+                .find(|&index| app.item(index).unwrap().kind == item.kind)
+        );
+        checks += usize::from(item.kind == DefKind::Check);
+        shared += usize::from(scanned.len() > 1);
+    }
+    // The alias, the two types, the interface function twice, and the two
+    // functions, whose checks may come with a function that makes them.
+    assert!(checks >= 7, "{checks}");
+    assert!(shared >= 8, "{shared}");
+}
