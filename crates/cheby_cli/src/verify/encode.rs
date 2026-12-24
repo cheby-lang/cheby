@@ -3705,6 +3705,16 @@ fn float_op(op: BinOpKind, l: &str, r: &str, double: bool) -> String {
     }
 }
 
+/// The local function of `frame` that the callee `target` names, whose call
+/// evaluates nothing before the arguments.
+fn local_fn_of<'p>(frame: &Frame<'p>, target: ExprId) -> Result<Option<LocalFn<'p>>, Unsupported> {
+    let kind = &frame.expr(target)?.kind;
+    let (ExprKind::Local(local) | ExprKind::SelfRef { local }) = kind else {
+        return Ok(None);
+    };
+    Ok(frame.local_fns.get(local).copied())
+}
+
 impl<'p> Encoder<'p> {
     /// A call.
     fn call(
@@ -3756,6 +3766,13 @@ impl<'p> Encoder<'p> {
                 .collect();
             return self.apply(&f, &args, false);
         }
+        // A computed callee is evaluated before the arguments (§5.15.1).
+        if let Callee::Value(target) = callee
+            && local_fn_of(frame, *target)?.is_none()
+            && self.expr(frame, *target)?.is_none()
+        {
+            return Ok(None);
+        }
         let Some(values) = self.arguments(frame, args, &order, &crossing)? else {
             return Ok(None);
         };
@@ -3789,14 +3806,9 @@ impl<'p> Encoder<'p> {
                 } else {
                     None
                 };
-                if let Some(local) = local
-                    && let Some(local_fn) = frame.local_fns.get(&local).copied()
-                {
+                if let Some(local_fn) = local_fn_of(frame, *target)? {
                     self.at(Check::Requires(id));
                     return self.call_local(frame, local_fn, &values, ty, span);
-                }
-                if self.expr(frame, *target)?.is_none() {
-                    return Ok(None);
                 }
                 let flow = self.flow(frame, *target);
                 self.at(Check::Requires(id));

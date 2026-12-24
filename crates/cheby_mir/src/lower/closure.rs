@@ -199,7 +199,7 @@ impl<'a> BodyCx<'a, '_> {
         if self.is_self_jump(&cheby_types::thir::Callee::Value(callee), tail)? {
             // A self tail call of a local function with `ensures` clauses
             // (D-2333).
-            return self.self_jump(ops);
+            return self.self_jump(ops, Vec::new());
         }
         if self.mod_cons_value_call(callee, tail)? {
             // A local function's self call modulo cons, or its self jump

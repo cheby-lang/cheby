@@ -419,6 +419,12 @@ impl ModCons<'_> {
             .transpose()
     }
 
+    /// Whether the function is a top-level one, whose self calls hand on the
+    /// packages of its bounds.
+    pub(super) const fn is_of_item(&self) -> bool {
+        matches!(self.target, Target::Item(_))
+    }
+
     /// Whether this is the clone.
     pub(super) const fn is_clone(&self) -> bool {
         self.clone.is_some()
@@ -497,8 +503,9 @@ impl<'a> BodyCx<'a, '_> {
             }
             None => self.list_op(RuntimeFn::ListAppend, Operand::Local(params.root), value)?,
         };
-        // The value is finished: the clone of a function with `ensures`
-        // clauses checks it once (D-2625).
+        // The value is finished: the clone wraps it (D-2820, D-3072), and that
+        // of a function with `ensures` clauses checks it once (D-2625).
+        let result = self.wrap_return(result)?;
         self.check_ensures_word(&result)?;
         self.terminate(Terminator::Return(result))?;
         Ok(true)

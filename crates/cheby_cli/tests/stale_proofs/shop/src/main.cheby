@@ -25,6 +25,7 @@ fn main() {
     ["valued"] => prices::valued(0)
     ["passed"] => prices::passed(0)
     ["shown"] => prices::shown(0)
+    ["told"] => prices::told(0)
     ["weighed"] => weigh(Price { cents: 0 })
     ["measured"] => prices::measured(Price { cents: 0 })
     ["lent"] => prices::lent(0)

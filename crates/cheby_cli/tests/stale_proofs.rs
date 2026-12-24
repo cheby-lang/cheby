@@ -300,6 +300,16 @@ const ROWS: &[Row] = &[
         )],
     ),
     row(
+        "the `requires` of the `show` that an interpolation calls",
+        "told",
+        Back,
+        &[Edit(
+            LIMITS,
+            "cents(price) > 0 as \"show\"",
+            "cents(price) >= 0 as \"show\"",
+        )],
+    ),
+    row(
         "an interface's contract",
         "measured",
         Back,
@@ -1223,7 +1233,7 @@ macro_rules! builds {
     ($($name:ident: $build:expr;)*) => {
         $(
             // @decisions: D-2538, D-2558, D-2669, D-2670, D-2881, D-2883, D-2966, D-2967
-            // @decisions: D-2990, D-2991, D-2993, D-2999
+            // @decisions: D-2990, D-2991, D-2993, D-2999, D-3076
             #[test]
             fn $name() {
                 table($build, &[], ROWS);

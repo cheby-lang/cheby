@@ -184,8 +184,8 @@ fn outcome_of(
         "unknown" if proved_by_less(asked, query) => Outcome::Proved,
         "unknown" => Outcome::Unknown("the solver reached its limit".to_owned()),
         "timeout" => Outcome::Unknown(format!(
-            "the solver ran for {TIME_LIMIT} seconds without reaching its limit of steps, which \
-             only a fault of the solver can cause"
+            "the solver did not finish in {TIME_LIMIT} seconds, which a busy machine can cause: run \
+             `cheby verify` again when it does less"
         )),
         other => Outcome::Unknown(format!("the solver answered `{}`", other.escape_debug())),
     }
@@ -261,12 +261,13 @@ fn answer(asked: Asked<'_>, query: &str) -> Result<String, String> {
     Ok(output)
 }
 
-/// Runs the solver on `query` and returns what it printed.
 /// The seconds after which Z3 stops a query whatever its steps. Every
-/// procedure the queries let Z3 use counts its steps (D-2879), so only a
-/// fault of the solver reaches this guard, and its answer is never a proof.
+/// procedure the queries let Z3 use counts its steps (D-2879), so a query ends
+/// before this guard unless the machine is too busy to give it the time or the
+/// solver is at fault (D-3075). Its answer is never a proof.
 const TIME_LIMIT: u32 = 60;
 
+/// Runs the solver on `query` and returns what it printed.
 fn solve(z3: &Path, query: &str) -> Result<String, String> {
     let mut child = Command::new(z3)
         .args(["-smt2", "-in", &format!("-T:{TIME_LIMIT}")])

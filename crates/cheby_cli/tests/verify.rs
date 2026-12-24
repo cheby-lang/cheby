@@ -1658,7 +1658,7 @@ fn check_proves_again_and_compares_the_file() {
 /// An obligation that ends on the time guard is not proved: it gets no
 /// line, no later run takes the answer, and `--check` fails with a message
 /// that names the guard (D-2879).
-// @decisions: D-2879, D-2885
+// @decisions: D-2879, D-2885, D-3075
 #[cfg(unix)]
 #[test]
 fn the_time_guard_proves_nothing() {
@@ -1667,8 +1667,8 @@ fn the_time_guard_proves_nothing() {
     let (out, _) = solver.verify(&package, &[]);
     assert_eq!(out.status, Some(0), "{}", out.stderr);
     solver.answer("timeout");
-    let guard = "the solver ran for 60 seconds without reaching its limit of steps, which only a \
-                 fault of the solver can cause";
+    let guard = "the solver did not finish in 60 seconds, which a busy machine can cause: run \
+                 `cheby verify` again when it does less";
     let (out, _) = solver.verify(&package, &["--check"]);
     assert_eq!(out.status, Some(1));
     assert!(out.stderr.contains(guard), "{}", out.stderr);
