@@ -179,8 +179,8 @@ pub(super) struct Release<'a> {
 /// The package modules each package module of a build imports, directly or
 /// not, itself included, as one bit per module (D-3107). In a deep import
 /// graph their number grows with the square of the build's modules, so a
-/// list of their paths, hashed for each module, took a fifth of the
-/// release passes' time at 400 modules.
+/// list of their paths, hashed for each module, cost 290 million
+/// instructions on the main thread at 400 modules.
 struct Closures {
     /// The package modules, sorted by path. A module's place is its bit.
     modules: Vec<(String, ModuleId)>,
@@ -731,38 +731,49 @@ impl<'a> Release<'a> {
         let Some((store, build, _)) = self.store() else {
             return Ok(());
         };
-        let fresh: Vec<(&(UnitPart, ModuleId), &FreshUnit)> = fresh.iter().collect();
+        let fresh: Vec<_> = fresh.iter().collect();
         let written: Vec<Result<(), Ice>> = fresh
             .par_iter()
-            .map(|&(&(part, module), unit)| {
-            let Some(state) = self.units.get(&(part, module)) else {
-                return Ok(());
-            };
-            let (Some(reads), Some(exports)) = (&state.reads, &state.exports) else {
-                return Ok(());
-            };
-            let base = self.base(part, module, unit.code, build);
-            // A failed write is skipped (D-1129).
-            let _ = store.put_hint(&base, &sealed(encode_reads(reads)));
-            let key = exports_key(unit.identity, build);
-            let payload = sealed(encode_exports(exports));
-            match store.get_record(&key).filter(|_| self.read) {
-                Some(bytes) => {
-                    if cfg!(debug_assertions) && bytes != payload {
-                        let path = self.front.modules.try_get(module)?.path.to_string();
-                        return Err(Ice::new(format!(
-                            "the exports record of `{path}` ({}) differs from its fresh exports (D-2592, D-1131)",
-                            part.tag()
-                        )));
-                    }
-                }
-                None => {
-                    let _ = store.put_record(&key, &payload);
+            .map(|&(&(part, module), unit)| self.write_unit(store, build, part, module, unit))
+            .collect();
+        written.into_iter().collect()
+    }
+
+    /// Writes the release records of one fresh unit ([`Release::write`]).
+    fn write_unit(
+        &self,
+        store: &StoreShare,
+        build: BuildId,
+        part: UnitPart,
+        module: ModuleId,
+        unit: &FreshUnit,
+    ) -> Result<(), Ice> {
+        let Some(state) = self.units.get(&(part, module)) else {
+            return Ok(());
+        };
+        let (Some(reads), Some(exports)) = (&state.reads, &state.exports) else {
+            return Ok(());
+        };
+        let base = self.base(part, module, unit.code, build);
+        // A failed write is skipped (D-1129).
+        let _ = store.put_hint(&base, &sealed(encode_reads(reads)));
+        let key = exports_key(unit.identity, build);
+        let payload = sealed(encode_exports(exports));
+        match store.get_record(&key).filter(|_| self.read) {
+            Some(bytes) => {
+                if cfg!(debug_assertions) && bytes != payload {
+                    let path = self.front.modules.try_get(module)?.path.to_string();
+                    return Err(Ice::new(format!(
+                        "the exports record of `{path}` ({}) differs from its fresh exports (D-2592, D-1131)",
+                        part.tag()
+                    )));
                 }
             }
-            Ok(())
-        }).collect();
-        written.into_iter().collect()
+            None => {
+                let _ = store.put_record(&key, &payload);
+            }
+        }
+        Ok(())
     }
 }
 

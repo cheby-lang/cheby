@@ -30,7 +30,7 @@
 //! the JIT's release stores (`Jit::write_slot`, `Jit::set_const`).
 //!
 //! A new segment takes more than the allocation needs once much is
-//! committed ([`ReservedArena::headroom`]), so a large program has few
+//! committed ([`ReservedArena::commit_with_headroom`]), so a large program has few
 //! segments: each costs system calls to commit and to protect, and an
 //! allocation looks through the open ones (D-3104). Pages that nothing
 //! writes use no memory on Unix.

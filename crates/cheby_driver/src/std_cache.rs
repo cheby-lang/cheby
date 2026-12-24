@@ -1113,7 +1113,7 @@ pub(crate) fn first_use(
     }
     let code = compile_whole(&whole, mir)?;
     let build = at.store.build_id();
-    // In parallel: a record is encoded and hashed twice.
+    // In parallel: each record is encoded, and hashed for its seal.
     code.par_iter().for_each(|(module, record)| {
         let key = std_code_key(build, module, settings);
         let _ = at
