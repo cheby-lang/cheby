@@ -155,6 +155,8 @@ pub(crate) enum Passes {
 pub(crate) enum Outcome {
     /// Nothing is known.
     Unknown,
+    /// Nothing is known but that an `Err` ends the calls.
+    TriedEach,
     /// The last accumulator.
     Folded,
     /// `Ok` of the last accumulator, or an `Err` of the function.
@@ -447,7 +449,7 @@ const CALLS: &[(&str, Over, Passes, Outcome)] = &[
         "std::list::try_each",
         Over::List,
         Passes::Element,
-        Outcome::Unknown,
+        Outcome::TriedEach,
     ),
     (
         "std::list::sort_with",

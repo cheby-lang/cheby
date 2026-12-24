@@ -3,6 +3,7 @@
 // unproved: app::maps ensures #1
 // unproved: app::through_a_bound ensures #1
 // unproved: app::twice ensures #1
+// unproved: app::guards ensures #1
 // unproved: app::asks requires #1
 // proved: app::numbers ensures #1
 // proved: app::plain ensures #1
@@ -10,6 +11,7 @@
 // run: maps(ticks([1, 2]))
 // run: through_a_bound(ticks([1, 2]))
 // run: twice(ticks([1, 2]))
+// run: guards(ticks([1, 2]))
 // run: numbers(3) && plain(name::of("a")) && debugs(name::of("a"))
 
 import std::channel
@@ -58,6 +60,15 @@ fn twice(t: Tick) -> Bool
   let a = "{t}"
   let b = "{t}"
   a == b
+}
+
+fn guards(t: Tick) -> Bool
+  ensures r => r
+{
+  case 1 {
+    _ when "{t}" == "1" => "{t}" == "1"
+    _ => True
+  }
 }
 
 fn needs(same: Bool) -> Bool

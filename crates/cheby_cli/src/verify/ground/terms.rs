@@ -240,7 +240,8 @@ impl Terms {
         }
         if is_rest
             && let Some([whole, before, size]) = self.args(list, "seq.extract")
-            && let Some(before) = self.literal(before)
+            // A part that starts before the first element is empty (D-3099).
+            && let Some(before) = self.literal(before).filter(|&at| at >= 0)
         {
             let length = self.app("seq.len", &[whole]);
             if size == self.sum(&[(length, 1)], before.checked_neg()?) {

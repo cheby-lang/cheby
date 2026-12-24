@@ -1,0 +1,80 @@
+//! Two interfaces that another one embeds may each have a function of one name.
+//! A type's function meets the contract of each on its own.
+// proved: app::Num meets app::Low
+// unproved: app::Num meets app::High
+// unproved: app::Num meets app::Top
+// proved: app::low ensures #1
+// proved: app::high ensures #1
+// proved: app::top ensures #1
+// run: lows(3) + tops(20)
+// run: tops(3)
+
+import std::io
+
+interface Low {
+  fn rate(x: Self, n: Int) -> Int
+    requires n > 5
+    ensures r => r > 0
+}
+
+interface High {
+  fn rate(x: Self, n: Int) -> Int
+    requires n > 0
+    ensures r => r > 10
+}
+
+interface Both: Low + High {}
+
+interface Again: High + Low {}
+
+interface Top: Both + Again {}
+
+type Num {
+  Num(Int),
+}
+
+fn rate(x: Num, n: Int) -> Int {
+  let Num(k) = x
+  case k > 0 && n > 0 {
+    True => k
+    False => 1
+  }
+}
+
+fn low<T: Low>(x: T, n: Int) -> Int
+  requires n > 5
+  ensures r => r > 0
+{
+  let r = Low::rate(x, n)
+  r
+}
+
+fn high<T: High>(x: T, n: Int) -> Int
+  requires n > 0
+  ensures r => r > 10
+{
+  let r = High::rate(x, n)
+  r
+}
+
+fn top<T: Top>(x: T, n: Int) -> Int
+  requires n > 5
+  ensures r => r > 11
+{
+  let a = low(x, n)
+  let b = high(x, n)
+  a + b
+}
+
+fn lows(k: Int) -> Int {
+  low(Num(k), 6)
+}
+
+fn tops(k: Int) -> Int {
+  top(Num(k), 6)
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

@@ -19,8 +19,8 @@ use super::{
 /// What was known before a contract was.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Mark {
-    conditions: usize,
-    facts: usize,
+    pub(super) conditions: usize,
+    pub(super) facts: usize,
 }
 
 /// What an obligation of [`Kind::Satisfiable`] has besides the others.

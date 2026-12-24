@@ -1,9 +1,13 @@
 //! Two values of a type of std that compares itself may be equal and not the
 //! same, so what holds of one does not hold of the other (D-3092).
 // unproved: app::first ensures #1
+// unproved: app::inside ensures #1
+// unproved: app::zeros ensures #1
 // proved: app::itself ensures #1
 // proved: app::lists ensures #1
 // run: first(both(1, 2), both(2, 1))
+// run: inside(Some(both(1, 2)), Some(both(2, 1)))
+// run: zeros((0.0, 1), (-0.0, 1))
 // run: itself(both(1, 2)) && lists([1], [1])
 
 import std::heap
@@ -30,6 +34,26 @@ fn first(a: heap::Heap<Task>, b: heap::Heap<Task>) -> Bool
 {
   case a == b {
     True => heap::peek(a) == heap::peek(b)
+    False => True
+  }
+}
+
+fn inside(a: Option<heap::Heap<Task>>, b: Option<heap::Heap<Task>>) -> Bool
+  ensures r => r
+{
+  case a, b {
+    Some(x), Some(y) when a == b => heap::peek(x) == heap::peek(y)
+    _, _ => True
+  }
+}
+
+fn zeros(a: (Float, Int), b: (Float, Int)) -> Bool
+  ensures r => r
+{
+  let (x, _) = a
+  let (y, _) = b
+  case a == b {
+    True => 1.0 / x == 1.0 / y
     False => True
   }
 }

@@ -1018,6 +1018,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3095 | F21: a call that cannot return here is E0091 and no contradiction of the contract |
 | D-3096 | F21: the generator writes interfaces, effects, handles, foreign functions and a second package |
 | D-3097 | F21: the encoding stays version 6 for the seventh attack |
+| D-3098 | F21: a run past a call of std knows that the function it passed on returned |
+| D-3099 | F21: the rest of a part that starts before its list is not simplified |
 | D-3100 | H4: no collection moves to a kernel, 0.25 to 1.27 times the persistent Rust tree |
 | D-3101 | R3: what D-252's gate reads, and code per type is not built until the user has read it |
 | D-3102 | The budgets after wave 9, read on a quiet machine |

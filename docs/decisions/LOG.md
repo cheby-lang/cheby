@@ -5968,3 +5968,18 @@ Open:
 - The release build of `deep` got 20% slower, and its cause was not looked for.
 
 Plan: the decision table of `docs/plan/README.md`, `docs/plan/stdlib.md` and `docs/plan/testing.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-24: M6 F21, after the eighth attack
+
+Goal: no E0090 for a clause that no run with its values reaches, and the condition that one rule of the questions without quantifiers lacks. The eighth attack found no false proof.
+
+- **D-3098 A run past a call of std knows that the function it passed on returned**: With `list::filter([n], fn(k) { pos(k) > 0 })`, where `pos` promises `n > 0` and panics otherwise, the report said that a later clause fails with `n = -30_204`, while a run panics inside `pos`. The models of D-2545 stated what the result holds and left out that each call returned. Now the encoder keeps what the function's body is past at its end, the checks that it made and what its calls promise, as a condition on the element. A promise is in it as D-3090 and D-3050 state it, under its own conditions, and one that nothing proves is not. The condition is a fact for every element that the call surely passed on: all of them for `map`, `filter`, `filter_map`, `flat_map`, `partition`, `count`, `each`, `split_when`, `map_values`, `fold` and `scan`, all of them for a function that may stop when its result says that it did not, and the first one of a list in each case. The rest cannot be stated: which elements came before a hit, which accumulator or pair a call got, and a promise about a result that is no term. The path then has an unknown condition, which holds where the elements are few enough or all meet the condition. No proof follows from it, and the question that confirms a counterexample (D-2852) cannot settle it, so the answer is E0091. Why: an E0090 says that a run with these values fails there, and a user who tries it sees another failure. Rejected: E0091 after every call with a function that has a contract, since it hides failures that a run does reach, and stating which elements came before a hit, since that needs one quantifier inside another in every query with `find` or `any`. So a failure that is real may be E0091 after such a call. Extends D-2545. Refines D-2852.
+- **D-3099 The rest of a part that starts before its list is not simplified**: `simpler_list` of `ground/terms.rs` turned the rest of `(seq.extract s -1 n)` into a part of `s`, while such a part is empty and so is its rest. The rule now asks that the start is not negative. The encoder writes no negative start, so no proof rested on it, and a test in `tests/ground.rs` states the query by hand. Why: each rule there must be true on its own, since a later change of the encoder would not look at it (D-3085). Refines D-3085.
+
+The programs of the attack held four forms that no test had. They are now in `tests/unsound`: interfaces that embed two others with functions of one name, a refined alias of a refined alias, a `compare` and a `show` with `requires` clauses that std reaches inside a list, and two functions of one interface that call each other. The programs for D-3091 and D-3092 have three more functions.
+
+Open:
+
+- A function value that goes to a function without a model, such as `sorted_map::map_values`, or to a function of the package still has no such condition: a counterexample may need a run in which that call does not return.
+
+Plan: the decision table of `docs/plan/README.md` and `docs/plan/testing.md` §3. Spec: §13.14.6. `E0091.md`. No new diagnostic code. Tree-sitter: no change.

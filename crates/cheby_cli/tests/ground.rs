@@ -523,6 +523,31 @@ fn only_what_is_so_is_proved() {
     assert!(proved * 10 > asked * 6, "{proved} of {asked} are proved");
 }
 
+/// A part that starts before the first element is empty, and so is the rest of
+/// it. The prover writes no such start, and a stated law must hold all the same.
+// @decisions: D-3099
+#[test]
+fn the_rest_of_a_part_that_starts_before_a_list_is_empty() {
+    let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
+        return;
+    };
+    for (start, size) in [(-1, "(+ (seq.len |s|) 1)"), (0, "(seq.len |s|)")] {
+        let part = format!("(seq.extract |s| {} {size})", number(start));
+        let query = format!(
+            "{PRELUDE}(declare-const |s| (Seq Int))\n\
+             (assert (and (= (seq.len |s|) 1) (= (seq.nth |s| 0) 4)))\n\
+             (assert (= (|sum| (seq.extract {part} 1 (- (seq.len {part}) 1))) 0))\n\
+             (check-sat)\n",
+        );
+        let question = ground::stated(&query).unwrap();
+        let answer = ask(&z3, &question);
+        assert!(
+            !answer.contains("unsat") && !answer.contains("error"),
+            "{start}: {answer}\n{question}"
+        );
+    }
+}
+
 /// A query about numbers has no question of its own, and one about lists always
 /// has the same.
 // @decisions: D-3085

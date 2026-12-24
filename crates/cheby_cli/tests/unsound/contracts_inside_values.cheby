@@ -1,0 +1,61 @@
+//! A type's own `compare` and `show` may ask something of a value that is inside
+//! a tuple, a list or an option.
+// unproved: app::key::Key meets std::ops::Compare
+// proved: app::sorts ensures #1
+// reported: `Key` may break the contract of `Compare`
+// reported: `Key` may break the contract of `Show`
+// run: sorts(1)
+// run: sorts(-1)
+// run: less(-1)
+// run: shows(1)
+// run: shows(7)
+
+import std::io
+import std::list
+
+import app::key
+
+fn sorts(n: Int) -> Int
+  ensures r => r == 2
+{
+  list::length(list::sort([(1, key::of(n)), (1, key::of(4))]))
+}
+
+fn less(n: Int) -> Bool {
+  [key::of(n)] < [key::of(2)]
+}
+
+fn shows(n: Int) -> String {
+  let some = [Some(key::of(n))]
+  "{some}"
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: key (verified)
+//! What it compares and shows has conditions.
+
+import std::int
+
+pub exposed type Key {
+  n: Int,
+}
+
+pub fn of(n: Int) -> Key {
+  Key { n: n }
+}
+
+pub fn compare(a: Key, b: Key) -> Order
+  requires a.n >= 0
+  requires b.n >= 0
+{
+  int::compare(a.n, b.n)
+}
+
+pub fn show(a: Key) -> String
+  requires a.n != 7
+{
+  int::show(a.n)
+}
