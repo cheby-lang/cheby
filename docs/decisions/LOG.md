@@ -5960,7 +5960,7 @@ Goal: take the collections' second reading (H4) and D-252's gate (R3) on a quiet
 
 Open:
 
-- The user's reading of D-252's gate, at CP2 (D-3101).
+- ~~The user's reading of D-252's gate, at CP2 (D-3101).~~ → D-3140
 - ~~`#[inline(never)]` on `walk_hash` and `walk_equal`: two lines for 2% of the instructions of a map-heavy program. It was tried and not kept, since this task only measures.~~ → D-3106
 - SipHash itself is about 10% of both programs. D-281 lets another function replace it without changing any program.
 - ~~A warm `cheby run` decodes and checks the debug info of every code record (D-2645, D-2646) and does not use it. It is the likely cause of `deep`'s slowdown.~~ → D-3103, D-3104
@@ -6024,3 +6024,15 @@ Open:
 - W12 may need more libraries for a package's C code, such as `oldnames.lib`: a name in `LIBRARIES` and a new list.
 
 Plan: the decision table of `docs/plan/README.md` and `docs/plan/architecture.md`. Spec: §13.1. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-24: M6 R3, the user's reading of D-252's gate
+
+Goal: settle whether equality, hashing and debug printing are generated per type in M6 (D-2484, D-3101).
+
+- **D-3140 Equality, hashing and debug printing stay one runtime routine in 1.0**: Release builds generate no code per type, and D-252's "may" stays open for a later version. Why: the user read the gate and chose it. The routine costs 16.2% and 14.1% of the two map-heavy programs, above D-2484's 5%, but SipHash is most of it, and code per type would call it on the same bytes. What such code would remove is about 2.3% and at most 1%, and D-3106 has since saved about 2% without it. It would add a second implementation that must agree with the routine for ever, and larger executables. Adding it later changes no behaviour, so 1.0 closes no door. Both programs have `Int` and `String` keys, and a map with records as keys was not measured. Rejected: building it in M6. Settles D-2484's gate against the number it names. Refines D-252, D-2484 and D-3101.
+
+Open:
+
+- A program with records as map keys, whose equality and hashing walk the layout tables: its reading would be the reason to take D-252 up again after 1.0.
+
+Plan: the decision table of `docs/plan/README.md`, `docs/plan/m6-v1.md` and `docs/plan/feature-ideas.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
